@@ -90,7 +90,7 @@ test('runtime cards hide unselected deployments and state missing installs', { t
     assert.match(css, /\.ln-runtime-cards\{grid-template-columns:1fr/,
       'runtime cards must collapse to one column on a phone')
   } finally {
-    await rm(fixture, { recursive: true, force: true })
+    await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 })
   }
 })
 
@@ -246,7 +246,7 @@ test('390x844 runtime cards cover none, missing, installed and disabled deployme
   } finally {
     if (browser) await browser.close()
     if (server) await new Promise(resolve => server.close(resolve))
-    await rm(fixture, { recursive: true, force: true })
+    await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 })
   }
 })
 
