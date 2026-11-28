@@ -65,6 +65,9 @@ pub(super) fn start_execution_workers(
         shutdown.clone(),
     ));
     workers.spawn(process_housekeeping(core.clone(), shutdown.clone()));
+    // Push egress is a driver like any other: it starts with the Core, observes
+    // the notification journal, and stops on the same shutdown signal.
+    workers.spawn(push::process_push_delivery(core.clone(), shutdown.clone()));
     workers
 }
 

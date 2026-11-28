@@ -113,6 +113,7 @@ pub mod notification;
 pub mod pending_thread_draft;
 pub mod planned_shutdown;
 pub mod platform;
+pub mod push_delivery;
 pub mod read_model;
 pub(crate) mod remote_bundle_owner;
 pub mod remote_catalog;

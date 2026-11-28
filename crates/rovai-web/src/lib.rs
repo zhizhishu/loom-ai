@@ -366,6 +366,11 @@ fn routes(state: WebState) -> Router {
         // Web root; only these names are served, never a directory.
         .route("/loom-favicon-9bd461c1.png", get(favicon_png))
         .route("/loom-favicon.svg", get(favicon_svg))
+        // The only service worker: a plain root file that receives push and opens the
+        // notification's same-origin link. It has no fetch handler and keeps no cache, so
+        // it is never an offline shell; the boundary middleware already answers every
+        // non-hashed file `no-store`, and the registration URL carries no query.
+        .route("/push-sw.js", get(push_service_worker))
         .route(
             "/preview-assets/{token}/{*path}",
             get(resources::preview_asset),
@@ -1003,6 +1008,9 @@ async fn favicon_png(State(state): State<WebState>) -> Response {
 }
 async fn favicon_svg(State(state): State<WebState>) -> Response {
     static_file(&state, "loom-favicon.svg").await
+}
+async fn push_service_worker(State(state): State<WebState>) -> Response {
+    static_file(&state, "push-sw.js").await
 }
 
 async fn static_file(state: &WebState, relative: &str) -> Response {

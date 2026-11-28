@@ -7,6 +7,7 @@ use rusqlite::OptionalExtension;
 mod config;
 use rovai_core::creation_preferences;
 mod mission;
+pub(crate) mod push;
 mod transport;
 mod web_commands;
 pub use config::{CoreConfig, RemovedSkillProjectRoots};
@@ -13179,6 +13180,17 @@ impl Core {
                     .resolve_approval(&mut database, &params.envelope())?;
                 Ok(serde_json::to_value(execution.result)?)
             }
+            // Push delivery is the one admitted egress surface for the shared notification
+            // settings: the browser stores or forgets its own subscription, the user names a
+            // Bark server, one test gesture is queued, and the bounded ledger is read back.
+            // The device key has no read path and nothing here logs a request body; the
+            // delivery worker that owns egress drains `push::take_pending_tests`.
+            "push.status.get"
+            | "push.subscription.upsert"
+            | "push.subscription.remove"
+            | "push.config.save"
+            | "push.test.send"
+            | "push.ledger.list" => push::dispatch(&request.method, request.params.clone()),
             "notifications.inbox" => {
                 let params: NotificationInboxParams =
                     serde_json::from_value(request.params.clone())?;

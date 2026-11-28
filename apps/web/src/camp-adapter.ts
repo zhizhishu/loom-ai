@@ -8,6 +8,7 @@ import { ConsoleClient, HttpRequestError, WEB_OPERATIONS, type WebOperation } fr
 import { createBrowserNavigationHistory } from './navigation-history'
 import { browserEditingRecovery } from './editing-recovery'
 import { browserPreferences } from './preferences'
+import { createBrowserPushNotifications } from './push-notifications'
 import { createServerUpdates } from './server-updates'
 import { restorableFilePreviewRequest } from '../../desktop/src/renderer/src/file-preview-session'
 import { parseFileReference } from '../../desktop/src/file-preview-reference'
@@ -46,6 +47,11 @@ export function createThreadAdapter(transport: ConsoleClient, selectWorkspaceDir
     selectSkillImportDirectory: async () => (await selectWorkspaceDirectory())?.projectPath ?? null,
     selectRuntimeExecutable: null,
     revealMcpConfig: null,
+    // Device push is a browser capability: no Desktop mount registers a port, so
+    // the shared notification page renders no push section there.
+    pushNotifications: createBrowserPushNotifications(
+      <T,>(operation: WebOperation, params?: unknown): Promise<T> => transport.request<T>(operation, params)
+    ),
     get channels() { return transport.channels === 'desktop' ? channelAdapter : null },
     request: <T,>(method: CoreMethod, params?: unknown): Promise<T> => {
       if (!(WEB_OPERATIONS as readonly string[]).includes(method)) return Promise.reject(new Error(`尚未开放此 Web 操作：${method}`))

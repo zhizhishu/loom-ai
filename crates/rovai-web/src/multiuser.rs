@@ -25,6 +25,9 @@ const MAX_RECORD_ID_BYTES: usize = 128;
 /// Core's current notification projection schema, kept in sync by hand so the
 /// empty multi-user projections stay shape-compatible without forwarding.
 const NOTIFICATION_SCHEMA_VERSION: i64 = 11;
+/// Core's push ledger bound (`application::push::LEDGER_CAPACITY`), kept in sync
+/// by hand so the empty projection never advertises a different capacity.
+const PUSH_LEDGER_CAPACITY: usize = 256;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -340,6 +343,27 @@ impl Multiuser {
                 "code": "multiuser.notifications_unavailable",
                 "payload": {}
             })),
+            // Push configuration and egress are process-global: one Core holds one
+            // Bark server, one subscription set and one ledger. A non-owner may not
+            // read the owner's ledger or state, and may not replace the server a
+            // banner would go to, so the read operations answer an empty projection
+            // and the writes are denied before Core sees them.
+            Operation::PushStatusGet => Gate::Respond(json!({
+                "webPushEnabled": false,
+                "applicationServerKey": null,
+                "subscriptionCount": 0,
+                "thisDeviceSubscribed": false,
+                "bark": {"server": null, "keyConfigured": false}
+            })),
+            Operation::PushLedgerList => Gate::Respond(json!({
+                "entries": [],
+                "capacity": PUSH_LEDGER_CAPACITY,
+                "size": 0
+            })),
+            Operation::PushSubscriptionUpsert
+            | Operation::PushSubscriptionRemove
+            | Operation::PushConfigSave
+            | Operation::PushTestSend => Gate::Deny,
             _ => Gate::Allow,
         }
     }
@@ -847,6 +871,39 @@ mod tests {
             store.gate("boba", &operation("camps.create"), &json!({})),
             Gate::Allow
         ));
+        // Push is process-global: the owner's ledger is never projected to another
+        // user, and only the owner may replace the server a banner would use.
+        match store.gate("boba", &operation("push.status.get"), &json!({})) {
+            Gate::Respond(value) => {
+                assert_eq!(value["subscriptionCount"], 0);
+                assert_eq!(value["thisDeviceSubscribed"], false);
+                assert_eq!(value["bark"]["keyConfigured"], false);
+                assert_eq!(value["bark"]["server"], json!(null));
+            }
+            _ => panic!("push.status.get must respond with an empty projection"),
+        }
+        match store.gate("boba", &operation("push.ledger.list"), &json!({})) {
+            Gate::Respond(value) => {
+                assert_eq!(value["entries"], json!([]));
+                assert_eq!(value["size"], 0);
+                assert_eq!(value["capacity"], json!(PUSH_LEDGER_CAPACITY));
+            }
+            _ => panic!("push.ledger.list must respond with an empty projection"),
+        }
+        for method in [
+            "push.subscription.upsert",
+            "push.subscription.remove",
+            "push.config.save",
+            "push.test.send",
+        ] {
+            assert!(
+                matches!(
+                    store.gate("boba", &operation(method), &json!({})),
+                    Gate::Deny
+                ),
+                "{method} must never reach Core from a non-owner"
+            );
+        }
     }
 
     // Owns the response filters and creation recording of the acceptance chain.
