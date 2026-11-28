@@ -116,7 +116,8 @@
         is read from $env:OCT_API_KEY, the oct-chat Pi catalog is written, the member model
         is frozen explicitly and every model-driven step is PASS/FAIL;
       * -InstallOnly (CI): EXTRACT, INSTALL, START, LOGIN, member, RUNTIME_SELECTION,
-        RUNTIME_SELECTION_PI_DSH, RUNTIME_SELECTION_CLAUDE, CAMP, PPTX_UPLOAD and STOP only.
+        RUNTIME_SELECTION_PI_DSH, RUNTIME_SELECTION_CLAUDE, RUNTIME_SELECTION_CLAUDE_MISSING,
+        CAMP, PPTX_UPLOAD and STOP only.
         No credential is read,
         required or set, no scripted/loopback provider is started, no models.json/
         settings.json and no member model are written, the model rows are reported N/A, and
@@ -128,6 +129,8 @@
         installer writes no -Runtimes value there, so it records the all-four default; the
         row then requires runtime.installations.list to report exactly codex-cli, pi,
         deepseek-harness and claude-code-cli, compared as a set so the order is irrelevant.
+        That instance is installed and started while the fake codex/claude stubs are on
+        PATH, because the runner ships neither CLI.
       * RUNTIME_SELECTION_PI_DSH is a second, fully isolated install made with
         `-Runtimes pi,dsh` (the installer's own alias for pi + deepseek-harness) under
         <workRoot>\sel, on its own port (default -RuntimeSelectionPort 18991) with its own
@@ -143,32 +146,69 @@
         <workRoot>\selclaude, on its own port (default -ClaudeRuntimePort 18992) with its
         own installation, data and log directories. It requires
         runtime.installations.list to report exactly claude-code-cli AND requires the
-        Claude admission to be released, judged from two independent pieces of real
-        read-back evidence, never from this script's own assumptions:
+        Claude admission to be released, judged from real read-back evidence, never from
+        this script's own assumptions:
           - runtime.status.get reports a runtimePlatformAdmission row whose runtimeKind is
             claude-code-cli, whose platform is the host platform the same answer reports,
             and whose status allows Runtime use (`qualified`/`preview`); the
             `disabled` + `runtime_disabled_by_policy` answer that the un-opted-in product
-            policy returns is a FAIL here;
-          - runtime.product.check {runtimeKind:'claude-code-cli'} answers completed with a
-            ready outcome, i.e. the Host really admitted and launched the product check.
+            policy returns is a FAIL here. Per the 06:00 decision this admission row is
+            the ONLY Claude gate: a probe that is not ready and a model that is not
+            installed are NOT required;
+          - runtime.product.check {runtimeKind:'claude-code-cli'} is still called and its
+            answer is recorded, but it is ADVISORY only (row
+            RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK, never a FAIL): the stub CLI answers
+            `--version` and nothing else, so the product's own probe cannot be expected to
+            reach ready on the fake CLI.
         Both reads are read-only observations of the instance: this harness never starts a
         Claude probe itself, never writes probe state and never sets the policy switch.
-        LOOM_CLAUDE_RUNTIME_ENABLED is decided by the INSTALLER (工兵4): selecting
-        claude-code-cli at install time makes Start-Loom.cmd export it as 1, and a
-        selection without Claude removes it
-        (scripts/manage-loom-personal.ps1 Set-ClaudeRuntimeEnvironment). The harness must
-        therefore never write that variable, and it strips it from its own process
+      * RUNTIME_SELECTION_CLAUDE_MISSING is a FOURTH isolated install, made with
+        `-Runtimes claude` under <workRoot>\selmissing on its own port (default
+        -ClaudeMissingPort 18993) while NO claude CLI is reachable: the fake-CLI stub
+        directory is not on that instance's PATH and every PATH directory that holds a
+        real claude/codex executable is dropped for it. The row requires only that the
+        instance installs, starts, logs in and that runtime.installations.list SUCCEEDS as
+        a request; the list is expected to be empty (or to be missing claude-code-cli).
+        Per the 06:00 decision that product gap (an empty list with no "unavailable"/
+        "not installed" expression, where the UI should tell the user to install Claude
+        Code) is a PASS whose detail records the follow-up, NOT a FAIL: only a request
+        that ERRORS is a FAIL. runtime.status.get is read as extra evidence and its
+        runtimeAvailability row for claude-code-cli is quoted in the detail, because that
+        row is where the product can express "missing".
+
+    Fake CLI stubs (Windows runner only, never inside the repository):
+      * codex and claude are not installed on the acceptance runner, so the default
+        install and the Claude-only install would both come up short. The harness therefore
+        writes two minimal stubs, <workRoot>\fakecli\codex.cmd and ...\claude.cmd, that
+        answer `--version` with a product-acceptable version line and exit 0; they are
+        never a product, never installed and never copied anywhere outside the short work
+        root. Each stub's path and SHA-256 is recorded in the evidence, the stubs are
+        removed in the harness's finally block, and nothing is ever written to a fixed path
+        outside <workRoot>.
+      * The stub directory is prepended to this process PATH only for the install, the
+        start and the measure of the instances that NEED it (the default all-four instance
+        and the Claude-only instance); the previous PATH is restored in a finally block, so
+        the pi,dsh group, the missing-Claude group and every later acceptance step run with
+        the untouched PATH.
+      * ROVAI_CODEX_BIN / ROVAI_CLAUDE_CODE_BIN (the product's per-Runtime executable
+        overrides, honoured ahead of PATH) are stripped from the process environment for the
+        same reason LOOM_CLAUDE_RUNTIME_ENABLED is: only what the harness decides may decide
+        which executable a group sees.
+      * LOOM_CLAUDE_RUNTIME_ENABLED is decided by the INSTALLER: selecting claude-code-cli
+        at install time makes Start-Loom.cmd export it as 1, and a selection without Claude
+        removes it (scripts/manage-loom-personal.ps1 Set-ClaudeRuntimeEnvironment). The
+        harness therefore never writes that variable, and it strips it from its own process
         environment before every child (Manage-Loom.ps1 and Start-Loom.cmd) so a polluted
         parent shell cannot smuggle an opt-in into a non-Claude instance or mask a missing
-        one. It needs no credential, no model and no member, and it is torn down through
-        the same exact-tree stop before the primary instance is stopped.
-      * The selection is also cross-checked against installation.json (the value the
-        launcher exports as LOOM_ENABLED_RUNTIMES) so a broken hidden instance cannot be
-        explained away by the catalog alone.
+        one.
+      * Each group's selection is also cross-checked against installation.json (the value
+        the launcher exports as LOOM_ENABLED_RUNTIMES), so a broken hidden instance cannot
+        be explained away by the catalog alone.
       * Every runtime-selection group reuses one install -> start -> login -> measure ->
-        exact-tree stop + directory cleanup helper, so the three groups cannot drift and
-        an aborted group leaves no listener or directory behind.
+        exact-tree stop + directory cleanup helper, so the four groups cannot drift and an
+        aborted group leaves no listener or directory behind. That helper owns the PATH
+        save/restore for its own group, so a group that throws still restores PATH before it
+        tears anything down.
 
     Hard rules encoded below:
       * in the default mode the model credential is read from $env:OCT_API_KEY only, fails
@@ -198,6 +238,11 @@ param(
     # It must differ from both other ports: an admission row must be measured on the
     # instance that was installed with Claude selected, not on a neighbour.
     [int]$ClaudeRuntimePort = 18992,
+    # Port of the isolated `-Runtimes claude` instance used by
+    # RUNTIME_SELECTION_CLAUDE_MISSING, i.e. the same selection on a machine where no
+    # claude CLI is reachable. Its own listener keeps it independent of the Claude-only
+    # group above (the two would otherwise have to run in sequence on one port).
+    [int]$ClaudeMissingPort = 18993,
     # CI install-only mode. Absent (the real-machine default) every step runs unchanged.
     [switch]$InstallOnly
 )
@@ -207,20 +252,35 @@ Set-StrictMode -Version Latest
 if ($Port -in @(64851, 64852)) { throw 'Port 64851/64852 belongs to the owner instances; choose 18990.' }
 if ($RuntimeSelectionPort -in @(64851, 64852)) { throw 'Port 64851/64852 belongs to the owner instances; choose 18991.' }
 if ($ClaudeRuntimePort -in @(64851, 64852)) { throw 'Port 64851/64852 belongs to the owner instances; choose 18992.' }
+if ($ClaudeMissingPort -in @(64851, 64852)) { throw 'Port 64851/64852 belongs to the owner instances; choose 18993.' }
 if ($RuntimeSelectionPort -eq $Port) {
     throw "-RuntimeSelectionPort must differ from -Port: the runtime-selection instance runs while port $Port is under test."
 }
 if ($ClaudeRuntimePort -eq $Port -or $ClaudeRuntimePort -eq $RuntimeSelectionPort) {
     throw '-ClaudeRuntimePort must differ from -Port and -RuntimeSelectionPort: the Claude-only instance is measured on its own listener.'
 }
+if ($ClaudeMissingPort -in @($Port, $RuntimeSelectionPort, $ClaudeRuntimePort)) {
+    throw '-ClaudeMissingPort must differ from -Port, -RuntimeSelectionPort and -ClaudeRuntimePort: the missing-Claude instance is measured on its own listener.'
+}
 
 $script:Origin = "http://127.0.0.1:$Port"
-$script:SelectionOrigin = "http://127.0.0.1:$RuntimeSelectionPort"
 # The product policy switch for Claude Code admission
 # (crates/rovai-core/src/runtime_platform_admission.rs:62). It is the INSTALLER's
 # decision (scripts/manage-loom-personal.ps1 Set-ClaudeRuntimeEnvironment); the harness
 # only strips inherited copies so no child inherits a parent-shell value.
 $script:ClaudeRuntimeEnvName = 'LOOM_CLAUDE_RUNTIME_ENABLED'
+# The two per-Runtime executable overrides the product honours ahead of PATH
+# (crates/rovai-core/src/agent_profile.rs:255-275). A group must be decided by the PATH
+# this harness controls, so inherited copies are stripped from every child exactly like
+# the Claude policy switch above.
+$script:RuntimeBinOverrideNames = @('ROVAI_CODEX_BIN', 'ROVAI_CLAUDE_CODE_BIN')
+# Fake CLI stubs (<workRoot>\fakecli\codex.cmd and ...\claude.cmd). $script:FakeCliPath is the
+# directory that is prepended to PATH only while an instance that needs the stubs is
+# installed/started/measured; $script:FakeCliStubs records the created files so the finally
+# block can report and remove them.
+$script:FakeCliPath = $null
+$script:FakeCliStubs = New-Object 'Collections.Generic.List[object]'
+$script:FakeCliPathSaved = $null
 # The instance every request helper talks to. It starts as the primary instance and is
 # switched to an isolated selection instance only while that group is measured, so the
 # existing login/request helpers measure the instance under test without a second copy.
@@ -232,21 +292,24 @@ $script:AdminToken = $null
 $script:SessionToken = $null
 $script:Evidence = [ordered]@{}
 # Fallback log location only; Assert-ShortWorkRoot replaces it with <workRoot>\logs.
-# selLogs, selRoot, selClaudeLogs and selClaudeRoot are pre-registered as $null so log
-# collection stays StrictMode-safe when Assert-ShortWorkRoot throws before the isolated
-# instance paths exist.
-$script:Paths = [ordered]@{ logs = [IO.Path]::GetTempPath(); selLogs = $null; selRoot = $null; selClaudeLogs = $null; selClaudeRoot = $null }
+# selLogs, selRoot, selClaudeLogs, selClaudeRoot, selMissingLogs, selMissingRoot and
+# fakeCli are pre-registered as $null so log collection stays StrictMode-safe when
+# Assert-ShortWorkRoot throws before the isolated instance paths exist.
+$script:Paths = [ordered]@{ logs = [IO.Path]::GetTempPath(); selLogs = $null; selRoot = $null; selClaudeLogs = $null; selClaudeRoot = $null; selMissingLogs = $null; selMissingRoot = $null; fakeCli = $null }
 $script:Launcher = $null
 $script:InstallDirectory = $null
 $script:DataDirectory = $null
 $script:InstallOnly = [bool]$InstallOnly
-# The isolated `-Runtimes pi,dsh` and `-Runtimes claude` instances live entirely beside
-# the primary one. Their launchers are local to Invoke-IsolatedRuntimeSelection, which
-# always stops and cleans its own instance, so no script-level handle can go stale.
+# The isolated `-Runtimes pi,dsh`, `-Runtimes claude` and missing-Claude instances live
+# entirely beside the primary one. Their launchers are local to
+# Invoke-IsolatedRuntimeSelection, which always stops and cleans its own instance, so no
+# script-level handle can go stale.
 $script:SelectionInstallDirectory = $null
 $script:SelectionDataDirectory = $null
 $script:ClaudeInstallDirectory = $null
 $script:ClaudeDataDirectory = $null
+$script:MissingClaudeInstallDirectory = $null
+$script:MissingClaudeDataDirectory = $null
 
 # --------------------------------------------------------------------------------------
 # reporting, redaction, tiny helpers
@@ -307,6 +370,216 @@ function Wait-Until([scriptblock]$Probe, [int]$TimeoutSeconds, [int]$IntervalMil
 
 function Get-FileSha256([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+# --------------------------------------------------------------------------------------
+# fake CLI stubs (codex / claude) and the PATH scope that owns them
+#
+# The Windows acceptance runner ships neither codex nor claude, so a default install (all
+# four Runtimes) and a `-Runtimes claude` install would both come up short for reasons that
+# have nothing to do with the product under test. The harness therefore writes two
+# minimal, throwaway CLI stubs INSIDE the short work root and only puts their directory on
+# PATH for the instances that need them.
+#
+#   * The stubs are batch files because the product's discovery treats a plain
+#     `*.cmd` on PATH as a WindowsCommandShim candidate
+#     (crates/rovai-core/src/runtime_discovery.rs:1934-1988) and its version probe runs
+#     exactly one bounded `--version` (runtime_discovery.rs:1481-1486, :1337-1345).
+#   * They print ONE line and exit 0, for `--version`/`-V`/`version` and for anything else
+#     too: they are not a product, never answer a model request and never install anything.
+#     Only the first non-empty stdout line is read as the version
+#     (runtime_discovery.rs:1548-1565), so a plain `x.y.z` line is enough; claude/codex have
+#     no minimum-version gate (runtime_discovery.rs:1351-1362 only gates grok/dsh/pi).
+#   * They live under <workRoot>\fakecli, i.e. never at a fixed path outside the work root,
+#     their path and SHA-256 are recorded, and the harness's finally block removes them.
+# --------------------------------------------------------------------------------------
+
+function New-FakeCliStub([string]$Directory, [string]$Name, [string]$VersionLine) {
+    # Writes <Directory>\<Name>.cmd. The content is fixed (no user input is interpolated
+    # besides the caller-chosen name and version line), so the recorded SHA-256 identifies
+    # exactly what ran. `@echo off` keeps the batch banner out of the first stdout line.
+    $path = Join-Path $Directory ($Name + '.cmd')
+    $lines = @(
+        '@echo off',
+        'rem LOOM acceptance fake CLI stub (windows-real-install-acceptance.draft.ps1).',
+        'rem Answers --version with one version line and exits 0. Not a product.',
+        # The parentheses are load-bearing: without them `'echo ' + $VersionLine` inside @()
+        # is two separate array elements, the stub would print a blank line first, and the
+        # product's "first non-empty stdout line" would no longer be the version line.
+        ('echo ' + $VersionLine),
+        'exit /b 0'
+    )
+    $content = ($lines -join "`r`n") + "`r`n"
+    [IO.File]::WriteAllText($path, $content, [Text.Encoding]::ASCII)
+    return $path
+}
+
+function Initialize-FakeCliStubs {
+    # Creates the stub directory under the short work root and fills it with the two CLIs the
+    # runtime-selection groups need. Every file is recorded (path, bytes, sha256) so the
+    # report can name exactly what was placed on PATH, and each one is verified by running
+    # `--version` through cmd.exe before any product instance is installed: a stub the shell
+    # cannot execute would make the selection rows fail for the wrong reason.
+    $directory = New-Directory $script:Paths['fakeCli']
+    $stubs = @(
+        [ordered]@{ name = 'codex'; versionLine = 'codex-cli 0.0.0-loom-acceptance-stub' },
+        [ordered]@{ name = 'claude'; versionLine = '1.0.0 (Claude Code)' }
+    )
+    foreach ($stub in $stubs) {
+        $path = New-FakeCliStub $directory ([string]$stub['name']) ([string]$stub['versionLine'])
+        $probe = & cmd.exe /d /c ('"' + $path + '" --version') 2>&1
+        $probeText = (@($probe) -join ' ').Trim()
+        if ($probeText -notlike ('*' + [string]$stub['versionLine'] + '*')) {
+            throw ("the fake {0} stub at {1} did not answer --version: {2}" -f $stub['name'], $path, $probeText)
+        }
+        $entry = [ordered]@{
+            name = [string]$stub['name']
+            path = $path
+            versionLine = [string]$stub['versionLine']
+            byteSize = [int64](Get-Item -LiteralPath $path).Length
+            sha256 = Get-FileSha256 $path
+            versionProbeOutput = $probeText
+        }
+        [void]$script:FakeCliStubs.Add($entry)
+    }
+    $script:FakeCliPath = $directory
+    $script:Evidence['fakeCliStubs'] = [ordered]@{
+        directory = $directory
+        insideWorkRoot = [bool]([IO.Path]::GetFullPath($directory).StartsWith(
+                ([IO.Path]::GetFullPath($script:Paths['work']).TrimEnd('\') + '\'),
+                [StringComparison]::OrdinalIgnoreCase))
+        files = @($script:FakeCliStubs | ForEach-Object { $_.Clone() })
+        lifetime = 'created per run under <workRoot>\fakecli, removed in the harness finally block'
+    }
+    Add-Result 'RUNTIME_SELECTION_FAKE_CLI' 'PASS' ("wrote {0} fake CLI stub(s) under {1}: {2}" -f `
+            $script:FakeCliStubs.Count, $directory,
+            (($script:FakeCliStubs | ForEach-Object { '{0} ({1} sha256 {2})' -f $_.path, $_.versionLine, $_.sha256 }) -join '; '))
+    return $directory
+}
+
+function Push-FakeCliPath {
+    # Prepends the stub directory to THIS process PATH and returns the previous value.
+    # Start-Loom.cmd / Manage-Loom.ps1 are spawned by Start-Process and inherit the process
+    # environment at spawn time, so the child's discovery sees the stubs; discovery in the
+    # already-spawned child keeps the environment it captured. An empty or missing stub
+    # directory is a no-op, never an empty PATH, so a failure here cannot break the run
+    # before the group reports.
+    $previous = [Environment]::GetEnvironmentVariable('PATH', 'Process')
+    if (-not $script:FakeCliPath -or -not [IO.Directory]::Exists($script:FakeCliPath)) {
+        # No stub directory (creation failed or already removed): leave PATH untouched and
+        # report it, so the caller's Pop is a harmless no-op instead of an empty PATH.
+        $script:FakeCliPathSaved = $null
+        return $previous
+    }
+    $prefix = [IO.Path]::GetFullPath($script:FakeCliPath).TrimEnd('\')
+    $parts = New-Object 'Collections.Generic.List[string]'
+    $parts.Add($prefix)
+    if ($previous) {
+        foreach ($part in $previous.Split(';')) {
+            if (-not $part) { continue }
+            if ([string]::Equals($part.TrimEnd('\'), $prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $parts.Add($part)
+        }
+    }
+    $joined = $parts -join ';'
+    [Environment]::SetEnvironmentVariable('PATH', $joined, 'Process')
+    $script:FakeCliPathSaved = $previous
+    return $previous
+}
+
+function Pop-FakeCliPath($Previous) {
+    # Restores the exact PATH that was in place before Push-FakeCliPath. Called from a finally
+    # block of every group that pushes, so the pi,dsh group, the missing-Claude group and
+    # every later acceptance step run with the untouched PATH.
+    $restore = if ($null -ne $Previous) { [string]$Previous } else { [string]([Environment]::GetEnvironmentVariable('PATH', 'Process')) }
+    [Environment]::SetEnvironmentVariable('PATH', $restore, 'Process')
+    $script:FakeCliPathSaved = $null
+}
+
+function Assert-NoFakeCliOnPath {
+    # Guard for the missing-Claude group: the stub directory must NOT be on PATH, otherwise
+    # the group would prove nothing. Throws when it is, because that is a harness bug, not a
+    # product result.
+    if (-not $script:FakeCliPath) { return }
+    $prefix = [IO.Path]::GetFullPath($script:FakeCliPath).TrimEnd('\')
+    foreach ($part in ([Environment]::GetEnvironmentVariable('PATH', 'Process') -split ';')) {
+        if (-not $part) { continue }
+        if ([string]::Equals($part.TrimEnd('\'), $prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "the fake CLI directory $prefix is still on PATH; the missing-Claude group must run without it."
+        }
+    }
+}
+
+function New-MissingRuntimeSearchPath {
+    # PATH for the missing-Claude group: the inherited PATH minus every directory that holds
+    # a real claude or codex executable, minus the harness stub directory. The runner is not
+    # supposed to have either CLI, but the group has to be deterministic on a machine where
+    # one IS installed, so those directories are dropped and reported. Returns both the new
+    # value and the list of dropped directories for the evidence.
+    $suffixes = @('claude.cmd', 'claude.exe', 'claude.bat', 'claude.ps1',
+        'codex.cmd', 'codex.exe', 'codex.bat', 'codex.ps1')
+    $stubPrefix = if ($script:FakeCliPath) { [IO.Path]::GetFullPath($script:FakeCliPath).TrimEnd('\') } else { $null }
+    $kept = New-Object 'Collections.Generic.List[string]'
+    $dropped = New-Object 'Collections.Generic.List[string]'
+    foreach ($part in ([Environment]::GetEnvironmentVariable('PATH', 'Process') -split ';')) {
+        if (-not $part) { continue }
+        if ($stubPrefix -and [string]::Equals($part.TrimEnd('\'), $stubPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $dropped.Add($part)
+            continue
+        }
+        $holdsCli = $false
+        foreach ($suffix in $suffixes) {
+            if ([IO.File]::Exists((Join-Path $part $suffix))) { $holdsCli = $true; break }
+        }
+        if ($holdsCli) { $dropped.Add($part) } else { $kept.Add($part) }
+    }
+    $value = $kept -join ';'
+    return [ordered]@{
+        path = $value
+        dropped = @($dropped)
+        stubDirectoryOnPath = $false
+    }
+}
+
+function Clear-InheritedRuntimeBinOverrides {
+    # Removes ROVAI_CODEX_BIN / ROVAI_CLAUDE_CODE_BIN from the process environment. Those
+    # overrides are honoured ahead of PATH by the product
+    # (crates/rovai-core/src/agent_profile.rs:255-275,
+    # crates/rovai-core/src/runtime_discovery.rs:596-620), so a value leaked in from the
+    # calling shell could point a group at a real CLI (missing-Claude group) or away from the
+    # harness stub (default and Claude-only groups). Returns the names that were removed.
+    $removed = New-Object 'Collections.Generic.List[string]'
+    foreach ($name in $script:RuntimeBinOverrideNames) {
+        $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+        if ($null -ne $value) { $removed.Add($name) }
+        Remove-Item ('Env:' + $name) -ErrorAction SilentlyContinue
+    }
+    return $removed.ToArray()
+}
+
+function Remove-FakeCliStubs {
+    # Removes the stub directory, reports the outcome with Add-Result, and restores PATH first
+    # if a group died between push and pop. A stub that survives is a FAIL: it would sit in
+    # the work root and could be discovered by a later run.
+    $directory = $script:Paths['fakeCli']
+    $ok = $true
+    if ($null -ne $script:FakeCliPathSaved) { Pop-FakeCliPath $script:FakeCliPathSaved }
+    if ($directory -and [IO.Directory]::Exists($directory)) {
+        try { [IO.Directory]::Delete($directory, $true) } catch {
+            Add-Result 'RUNTIME_SELECTION_FAKE_CLI_CLEANUP' 'FAIL' ("could not remove the fake CLI directory {0}: {1}" -f `
+                    $directory, (Hide-Secrets $_.Exception.Message))
+            $ok = $false
+        }
+    }
+    $paths = @($script:FakeCliStubs | ForEach-Object { [string]$_.path })
+    $leftover = @($paths | Where-Object { $_ -and [IO.File]::Exists($_) })
+    if ($leftover.Count -gt 0) {
+        Add-Result 'RUNTIME_SELECTION_FAKE_CLI_CLEANUP' 'FAIL' ('fake CLI stub(s) still on disk: ' + ($leftover -join ', '))
+        $ok = $false
+    } elseif ($ok -and $paths.Count -gt 0) {
+        Add-Result 'RUNTIME_SELECTION_FAKE_CLI_CLEANUP' 'PASS' ('removed {0} fake CLI stub(s) from {1}' -f $paths.Count, $directory)
+    }
+    return $ok
 }
 
 # --------------------------------------------------------------------------------------
@@ -693,13 +966,26 @@ function Assert-ShortWorkRoot {
     $script:Paths['selClaudeLogs'] = New-Directory (Join-Path $script:Paths['selClaudeRoot'] 'logs')
     $script:ClaudeInstallDirectory = Join-Path $script:Paths['selClaudeRoot'] 'inst'
     $script:ClaudeDataDirectory = Join-Path $script:Paths['selClaudeRoot'] 'data'
+    # The isolated -Runtimes claude instance WITHOUT a reachable claude CLI: same shape, its
+    # own install, data and log directory under the same short root.
+    $script:Paths['selMissingRoot'] = New-Directory (Join-Path $root 'selmissing')
+    $script:Paths['selMissingLogs'] = New-Directory (Join-Path $script:Paths['selMissingRoot'] 'logs')
+    $script:MissingClaudeInstallDirectory = Join-Path $script:Paths['selMissingRoot'] 'inst'
+    $script:MissingClaudeDataDirectory = Join-Path $script:Paths['selMissingRoot'] 'data'
+    # The fake codex/claude stubs live here and nowhere else: inside the short work root, so
+    # they are never written to a fixed machine location and are removed with the run.
+    $script:Paths['fakeCli'] = Join-Path $root 'fakecli'
     foreach ($target in @($script:InstallDirectory, $script:DataDirectory,
             $script:SelectionInstallDirectory, $script:SelectionDataDirectory,
-            $script:ClaudeInstallDirectory, $script:ClaudeDataDirectory)) {
+            $script:ClaudeInstallDirectory, $script:ClaudeDataDirectory,
+            $script:MissingClaudeInstallDirectory, $script:MissingClaudeDataDirectory,
+            $script:Paths['fakeCli'])) {
         if ([IO.Directory]::Exists($target)) {
             # A listener left over from an aborted earlier run would make every readiness
-            # check pass against the wrong build, so only a clean root may proceed.
-            throw "$target already exists: stop the listeners on ports $Port/$RuntimeSelectionPort/$ClaudeRuntimePort and remove $root before a new acceptance."
+            # check pass against the wrong build, so only a clean root may proceed. A
+            # leftover fakecli directory is treated the same way: a stub that survived a
+            # previous run must not silently answer this one.
+            throw "$target already exists: stop the listeners on ports $Port/$RuntimeSelectionPort/$ClaudeRuntimePort/$ClaudeMissingPort and remove $root before a new acceptance."
         }
     }
 }
@@ -732,6 +1018,10 @@ function Clear-InheritedClaudeRuntimeEnvironment {
     # every Manage-Loom.ps1 and Start-Loom.cmd inherits "unset" and nothing else.
     $inherited = [Environment]::GetEnvironmentVariable($script:ClaudeRuntimeEnvName, 'Process')
     Remove-Item ('Env:' + $script:ClaudeRuntimeEnvName) -ErrorAction SilentlyContinue
+    # The per-Runtime executable overrides are stripped for the same reason: only the PATH a
+    # group decides may decide which codex/claude executable that group sees
+    # (Clear-InheritedRuntimeBinOverrides).
+    [void](Clear-InheritedRuntimeBinOverrides)
     return $inherited
 }
 
@@ -1249,7 +1539,7 @@ function Get-SavedRuntimeSelection([string]$InstallDirectory) {
     ConvertTo-KindArray $saved
 }
 
-function Get-InstallationList([string]$ResultId, [int]$Attempts) {
+function Get-InstallationList([string]$ResultId, [int]$Attempts, [switch]$AllowEmpty) {
     # runtime.installations.list only holds installations the Runtime search environment has
     # already discovered (crates/rovai-core/src/application.rs:10979-10987), so immediately
     # after start it may legitimately be empty until the first discovery round publishes.
@@ -1257,6 +1547,11 @@ function Get-InstallationList([string]$ResultId, [int]$Attempts) {
     # non-empty reads agree; the LAST observation is the one judged. If the budget runs out
     # on an empty list the row still judges that empty list (a FAIL), so a stalled discovery
     # never turns into a SKIP or a silent pass.
+    # -AllowEmpty is for RUNTIME_SELECTION_CLAUDE_MISSING, where an empty / claude-less list
+    # is the EXPECTED answer rather than a stalled discovery: it then retries only a couple of
+    # times (so a slow first discovery round still gets a chance) and returns what it read
+    # instead of spending the whole budget waiting for an entry that must not appear.
+    if ($AllowEmpty -and $Attempts -gt 3) { $Attempts = 3 }
     if ($Attempts -lt 1) { $Attempts = 1 }
     $kinds = @()
     $previous = $null
@@ -1307,18 +1602,113 @@ function Assert-RuntimeSelectionObserved([string]$ResultId, [int]$ListenPort, [s
     return $false
 }
 
+function Get-RuntimeAvailabilityRow($StatusPayload, [string]$RuntimeKind) {
+    # runtime.status.get also answers runtimeAvailability[], one row per ENABLED Runtime kind
+    # (crates/rovai-core/src/application.rs:4978-5028). That row is where the product states
+    # "missing"/"path_missing"/"found_uninspected" for a selected Runtime the search
+    # environment did not find, so it is the honest place to look for an "unavailable"
+    # expression when runtime.installations.list is empty.
+    foreach ($row in @(Get-Value $StatusPayload 'runtimeAvailability')) {
+        if ($null -eq $row) { continue }
+        if ([string](Get-Value $row 'runtimeKind') -ceq $RuntimeKind) { return $row }
+    }
+    return $null
+}
+
+function Assert-RuntimeSelectionUnavailable([string]$ResultId, [int]$ListenPort, [string]$RuntimeSelection,
+    [string[]]$ObservedKinds, [string]$Label, [string]$Provenance, $Evidence) {
+    # RUNTIME_SELECTION_CLAUDE_MISSING's judge. The 06:00 decision: this group asks only that
+    # `-Runtimes claude` on a machine WITHOUT a claude CLI does not make
+    # runtime.installations.list error. The request has already succeeded by the time this
+    # runs (the caller FAILs only when it throws).
+    #
+    #   * claude-code-cli still listed  -> PASS, but the case cannot be shown on this runner
+    #     (something on PATH or a known location still provides a claude CLI). The detail says
+    #     so, and the evidence records it, so nobody reads a green row as a missing-CLI proof.
+    #   * claude-code-cli absent/empty   -> PASS with the product follow-up: the list simply
+    #     has no entry and, if runtimeAvailability does not express it either, the UI should
+    #     tell the user to install Claude Code. That gap is a follow-up, NOT a FAIL of this
+    #     order (06:00 decision); only a failing request would be a FAIL.
+    $observedList = @(ConvertTo-KindArray $ObservedKinds)
+    $claudeKind = 'claude-code-cli'
+    $claudeListed = $observedList -contains $claudeKind
+    $followUp = 'PRODUCT FOLLOW-UP recorded per the 06:00 decision (PASS, not a FAIL): the install succeeded and runtime.installations.list answered without error, but it carries no entry for claude-code-cli and no "unavailable" / "not installed" expression. Product item for a later change: the UI should tell the user to install Claude Code.'
+    $availability = $null
+    $availabilityStatus = $null
+    $availabilityDiagnostic = $null
+    $availabilityReadFailure = $null
+    try {
+        $statusPayload = Invoke-CoreRequest 'runtime.status.get' ([ordered]@{}) 120
+        $availability = Get-RuntimeAvailabilityRow $statusPayload $claudeKind
+        if ($availability) {
+            $availabilityStatus = [string](Get-Value $availability 'status')
+            $availabilityDiagnostic = [string](Get-Value $availability 'diagnosticCode')
+            if (-not $availabilityDiagnostic) {
+                $availabilityDiagnostic = [string](Get-Value (Get-Value $availability 'discovery') 'diagnosticCode')
+            }
+        }
+    } catch {
+        # The status read is extra evidence, never the gate (the gate is the list request,
+        # which already succeeded). A failure here is recorded, not turned into a FAIL.
+        $availabilityReadFailure = Hide-Secrets $_.Exception.Message
+    }
+    # Only these runtimeAvailability statuses actually say "this Runtime cannot be reached"
+    # (crates/rovai-core/src/application.rs:21152-21188): `missing`, `path_missing` and the
+    # policy `disabled`. `detecting`/`checking` are transient and `found_uninspected` means
+    # the executable WAS found, so none of those count as an expression of the gap.
+    $availabilityExpressesMissing = $availabilityStatus -and
+        @('missing', 'path_missing', 'disabled') -contains $availabilityStatus
+    if ($Evidence) {
+        $Evidence['runtimeAvailabilityRow'] = [ordered]@{
+            runtimeKind = $claudeKind
+            present = [bool]$availability
+            status = $availabilityStatus
+            diagnosticCode = $availabilityDiagnostic
+            expressesMissing = [bool]$availabilityExpressesMissing
+            readFailure = $availabilityReadFailure
+        }
+        $Evidence['claudeKindListed'] = [bool]$claudeListed
+    }
+    if ($claudeListed) {
+        Add-Result $ResultId 'PASS' ("{0} on port {1}: {2} runtime.installations.list answered {3} (request succeeded), but claude-code-cli IS still listed, so a machine with a reachable claude CLI cannot demonstrate the missing case; nothing failed and the request contract (list must not error) holds." -f `
+                $Label, $ListenPort, $Provenance, (Format-KindSet $observedList))
+        return $true
+    }
+    $reportedStatus = $availabilityStatus
+    if (-not $reportedStatus) { $reportedStatus = '<empty>' }
+    $reportedDiagnostic = $availabilityDiagnostic
+    if (-not $reportedDiagnostic) { $reportedDiagnostic = '<none>' }
+    $statusDetail = if ($availabilityReadFailure) {
+        "runtime.status.get could not be read ({0})" -f $availabilityReadFailure
+    } elseif (-not $availability) {
+        'runtime.status.get reports no runtimeAvailability row for claude-code-cli'
+    } else {
+        "runtime.status.get reports runtimeAvailability status={0} diagnosticCode={1}" -f $reportedStatus, $reportedDiagnostic
+    }
+    if ($availabilityExpressesMissing) {
+        Add-Result $ResultId 'PASS' ("{0} on port {1}: {2} runtime.installations.list answered {3} (request succeeded, no error) and {4}, i.e. the product DOES express the missing Claude CLI; the follow-up (the UI should still prompt the user to install Claude Code) stays open as a product item, not a FAIL." -f `
+                $Label, $ListenPort, $Provenance, (Format-KindSet $observedList), $statusDetail)
+        return $true
+    }
+    Add-Result $ResultId 'PASS' ("{0} on port {1}: {2} runtime.installations.list answered {3} (request succeeded, no error); {4}. {5}" -f `
+            $Label, $ListenPort, $Provenance, (Format-KindSet $observedList), $statusDetail, $followUp)
+    return $true
+}
+
 # --------------------------------------------------------------------------------------
-# The three runtime-selection groups
+# The four runtime-selection groups
 # --------------------------------------------------------------------------------------
 #
 # Group 1 (RUNTIME_SELECTION) measures the primary instance this run installed with no
-# -Runtimes, i.e. the installer's all-four default. Groups 2 and 3 are independent,
-# short-lived instances built by the ONE helper below so their install/start/login/stop and
-# their cleanup can never drift apart. Each isolated group:
+# -Runtimes, i.e. the installer's all-four default, with the fake codex/claude stubs on
+# PATH (the runner ships neither CLI). Groups 2, 3 and 4 are independent, short-lived
+# instances built by the ONE helper below so their install/start/login/stop and their
+# cleanup can never drift apart. Each isolated group:
 #   * installs with its own -Runtimes value into its own directory on its own port,
 #   * launches through its own Start-Loom.cmd with the inherited Claude opt-in stripped,
 #   * logs in with its own server-token and measures only runtime.installations.list (plus,
-#     for Claude, the admission read-back),
+#     for Claude, the admission read-back, and for the missing-Claude group the
+#     runtimeAvailability row),
 #   * is stopped through the same exact-tree taskkill and then has its directories removed,
 #     whether it passed, failed or threw.
 # A group that cannot install, start, log in or measure is a FAIL, never a SKIP.
@@ -1367,7 +1757,18 @@ function Invoke-IsolatedRuntimeSelection {
         - ExpectedKinds is the exact adapterKind set runtime.installations.list must report.
         - AdditionalCheck is an optional scriptblock invoked after the list has been judged;
           it receives the group evidence and must report its own rows with Add-Result.
-        The returned object says whether the whole group passed, so the caller's finally
+        - UseFakeCli prepends the fake codex/claude stub directory to PATH for the install,
+          the start and the measure of THIS instance, and restores the previous PATH in the
+          finally block. Only the instances that need a fake CLI ask for it.
+        - AssertListUnavailable switches the list judgement from "exactly ExpectedKinds" to
+          the RUNTIME_SELECTION_CLAUDE_MISSING contract: the request must SUCCEED, and an
+          empty / claude-less list is a PASS with the product follow-up in the detail
+          instead of a FAIL. Only a request that errors is a FAIL.
+        - SearchPath, when given, replaces PATH for this whole group (install, start and
+          measure) and is restored afterwards; that is how the missing-Claude group runs
+          with no claude/codex executable reachable. The directories it dropped are
+          recorded in the evidence.
+        The returned value says whether the whole group passed, so the caller's finally
         block can add a summary FAIL only when a failure was not already reported.
     #>
     param(
@@ -1381,7 +1782,10 @@ function Invoke-IsolatedRuntimeSelection {
         [string]$LogDirectory,
         [string]$LogPrefix,
         [string]$EvidenceKey,
-        [scriptblock]$AdditionalCheck = $null
+        [scriptblock]$AdditionalCheck = $null,
+        [switch]$UseFakeCli,
+        [switch]$AssertListUnavailable,
+        [hashtable]$SearchPath = $null
     )
     $origin = "http://127.0.0.1:$ListenPort"
     $evidence = [ordered]@{
@@ -1393,11 +1797,28 @@ function Invoke-IsolatedRuntimeSelection {
         runtimeInstallationsList = @()
         expectedAdapterKinds = @($ExpectedKinds)
         claudeRuntimeEnvironmentStripped = $true
+        fakeCliOnPath = [bool]$UseFakeCli
+        fakeCliDirectory = if ($UseFakeCli) { $script:FakeCliPath } else { $null }
+    }
+    if ($SearchPath) {
+        $evidence['searchPathDroppedDirectories'] = @($SearchPath['dropped'])
+        $evidence['fakeCliOnPath'] = $false
     }
     $script:Evidence[$EvidenceKey] = $evidence
     $launcher = $null
     $groupOk = $false
+    # PATH is saved BEFORE the scope is applied and restored in the finally block below, so
+    # a throwing group can never leave the fake CLI (or a filtered PATH) behind for the rest
+    # of the acceptance.
+    $savedPath = [Environment]::GetEnvironmentVariable('PATH', 'Process')
     try {
+        if ($UseFakeCli) {
+            [void](Push-FakeCliPath)
+            $evidence['pathPrepended'] = $script:FakeCliPath
+        } elseif ($SearchPath) {
+            [Environment]::SetEnvironmentVariable('PATH', [string]$SearchPath['path'], 'Process')
+            Assert-NoFakeCliOnPath
+        }
         try {
             $installed = Install-Package $InstallDirectory $DataDirectory $ListenPort $LogDirectory $RuntimeSelection
             $savedRuntimes = @($installed.runtimes)
@@ -1429,19 +1850,36 @@ function Invoke-IsolatedRuntimeSelection {
         # no later row can accidentally talk to the wrong instance.
         $primarySession = $script:SessionToken
         $observed = @()
+        $listed = $false
         try {
             Use-RequestOrigin $origin
             $script:SessionToken = $session
-            try {
-                $observed = @(ConvertTo-KindArray (Get-InstallationList $ResultId 15))
-            } catch {
-                Add-Result $ResultId 'FAIL' ("{0} on port {1}: {2}" -f `
-                        $Label, $ListenPort, (Hide-Secrets $_.Exception.Message))
-                return $false
+            $provenance = "installed with -Runtimes {0}, started through its own Start-Loom.cmd and logged in;" -f $RuntimeSelection
+            if ($AssertListUnavailable) {
+                # The REQUEST must succeed here. An empty or claude-less list is judged by
+                # Assert-RuntimeSelectionUnavailable, and only a failing request is a FAIL.
+                try {
+                    $observed = @(ConvertTo-KindArray (Get-InstallationList $ResultId 15 -AllowEmpty))
+                } catch {
+                    Add-Result $ResultId 'FAIL' ("{0} on port {1}: runtime.installations.list failed as a REQUEST: {2}" -f `
+                            $Label, $ListenPort, (Hide-Secrets $_.Exception.Message))
+                    return $false
+                }
+                $evidence['runtimeInstallationsList'] = $observed
+                $listed = Assert-RuntimeSelectionUnavailable $ResultId $ListenPort $RuntimeSelection `
+                    $observed $Label $provenance $evidence
+            } else {
+                try {
+                    $observed = @(ConvertTo-KindArray (Get-InstallationList $ResultId 15))
+                } catch {
+                    Add-Result $ResultId 'FAIL' ("{0} on port {1}: {2}" -f `
+                            $Label, $ListenPort, (Hide-Secrets $_.Exception.Message))
+                    return $false
+                }
+                $evidence['runtimeInstallationsList'] = $observed
+                $listed = Assert-RuntimeSelectionObserved $ResultId $ListenPort $ExpectedKinds $observed `
+                    $Label $provenance
             }
-            $evidence['runtimeInstallationsList'] = $observed
-            $listed = Assert-RuntimeSelectionObserved $ResultId $ListenPort $ExpectedKinds $observed `
-                $Label ("installed with -Runtimes {0}, started through its own Start-Loom.cmd and logged in;" -f $RuntimeSelection)
             if (-not $listed) {
                 $groupOk = $false
             } elseif ($AdditionalCheck) {
@@ -1455,9 +1893,11 @@ function Invoke-IsolatedRuntimeSelection {
         }
         return $groupOk
     } finally {
-        # Always: stop the exact tree first (the listener must be gone before the files are
+        # Always: restore PATH FIRST (so no teardown step inherits the stub or the filtered
+        # PATH), then stop the exact tree (the listener must be gone before the files are
         # touched), then remove the group's own install/data/log directories so a rerun
         # starts from a clean root and no leaked instance can answer for a later acceptance.
+        [Environment]::SetEnvironmentVariable('PATH', [string]$savedPath, 'Process')
         Use-RequestOrigin $script:Origin
         $stopId = $ResultId + '_STOP'
         try {
@@ -1542,12 +1982,18 @@ function Test-AdmissionAllowsUse($Row) {
 }
 
 function Assert-ClaudeAdmissionReleased($Evidence) {
-    # Group 3's extra judge. Two independent read-backs of the SAME isolated instance:
-    #   1. runtime.status.get must report claude-code-cli as admitted on the host platform;
-    #   2. runtime.product.check must complete with a ready outcome.
-    # Both are observations only: nothing here launches a probe on its own, writes probe
-    # state or sets LOOM_CLAUDE_RUNTIME_ENABLED. If the instance had not been opted in by
-    # the installer, the admission row is `disabled`/`runtime_disabled_by_policy` and this
+    # Group 3's extra judge. Per the 06:00 decision the Claude admission has exactly ONE
+    # gate, read back from the instance itself:
+    #   runtime.status.get must report a runtimePlatformAdmission row for claude-code-cli on
+    #   the host platform whose status allows Runtime use (`qualified`/`preview`).
+    # A probe that is not ready and a model that is not installed are NOT required: the
+    # instance runs on a fake claude CLI that only answers `--version`.
+    # The runtime.product.check answer is still collected, but it is ADVISORY only (its own
+    # row, never a FAIL and never part of this function's result): a stub CLI cannot be
+    # expected to satisfy the product's own probe.
+    # Everything here is an observation: nothing launches a probe on its own, writes probe
+    # state or sets LOOM_CLAUDE_RUNTIME_ENABLED. If the instance had not been opted in by the
+    # installer, the admission row is `disabled`/`runtime_disabled_by_policy` and this
     # FAILS, which is exactly the case a real regression would produce.
     $ok = $true
     $row = $null
@@ -1564,8 +2010,8 @@ function Assert-ClaudeAdmissionReleased($Evidence) {
                     $hostPlatform, [string](Get-Value $row 'status'), [string](Get-Value $row 'reasonCode'))
             $ok = $false
         } else {
-            Add-Result 'RUNTIME_SELECTION_CLAUDE_ADMISSION' 'PASS' ("claude-code-cli is admitted on {0}: status={1} evidenceRevision={2}" -f `
-                    $hostPlatform, [string](Get-Value $row 'status'), [string](Get-Value $row 'evidenceRevision'))
+            Add-Result 'RUNTIME_SELECTION_CLAUDE_ADMISSION' 'PASS' ("claude-code-cli is admitted on {0}: status={1} reasonCode={2} evidenceRevision={3}; no probe-ready and no model requirement is applied." -f `
+                    $hostPlatform, [string](Get-Value $row 'status'), [string](Get-Value $row 'reasonCode'), [string](Get-Value $row 'evidenceRevision'))
         }
         $Evidence['platformAdmission'] = [ordered]@{
             hostPlatform = $hostPlatform
@@ -1575,41 +2021,41 @@ function Assert-ClaudeAdmissionReleased($Evidence) {
             reasonCode = [string](Get-Value $row 'reasonCode')
             evidenceRevision = [string](Get-Value $row 'evidenceRevision')
             allowsRuntimeUse = [bool](Test-AdmissionAllowsUse $row)
+            gate = 'runtime.status.get runtimePlatformAdmission (qualified|preview)'
         }
     } catch {
         Add-Result 'RUNTIME_SELECTION_CLAUDE_ADMISSION' 'FAIL' ("runtime.status.get failed on the claude-code-cli instance: {0}" -f `
                 (Hide-Secrets $_.Exception.Message))
         $ok = $false
     }
+    # ADVISORY ONLY: recorded, never gated (see the comment at the top of this function).
     $check = $null
+    $advisory = $null
     try {
-        # The ready flag is the product check outcome for the admission the instance just
-        # published; a policy-disabled Runtime cannot answer ready.
         $check = Invoke-CoreRequest 'runtime.product.check' ([ordered]@{ runtimeKind = 'claude-code-cli' }) 300
-        $completed = [bool](Get-Value $check 'completed')
-        $ready = [bool](Get-Value $check 'ready')
-        $outcome = [string](Get-Value $check 'outcome')
+        $advisory = "runtime.product.check answered completed={0} ready={1} outcome={2}" -f `
+            [bool](Get-Value $check 'completed'), [bool](Get-Value $check 'ready'), [string](Get-Value $check 'outcome')
         $Evidence['productCheck'] = [ordered]@{
             runtimeKind = [string](Get-Value $check 'runtimeKind')
-            completed = $completed
-            ready = $ready
-            outcome = $outcome
+            completed = [bool](Get-Value $check 'completed')
+            ready = [bool](Get-Value $check 'ready')
+            outcome = [string](Get-Value $check 'outcome')
             status = [string](Get-Value $check 'status')
-        }
-        if (-not $completed) {
-            Add-Result 'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK' 'FAIL' ("runtime.product.check for claude-code-cli did not complete on the Claude-only instance (outcome={0})." -f $outcome)
-            $ok = $false
-        } elseif (-not $ready) {
-            Add-Result 'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK' 'FAIL' ("runtime.product.check for claude-code-cli completed without a ready outcome ({0}); a regulated Runtime that is only listed is not admitted." -f $outcome)
-            $ok = $false
-        } else {
-            Add-Result 'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK' 'PASS' ("runtime.product.check for claude-code-cli completed ready ({0})." -f $outcome)
+            gate = 'advisory only: the 06:00 decision judges the Claude admission on runtime.status.get and does not require a ready probe on the fake CLI'
         }
     } catch {
-        Add-Result 'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK' 'FAIL' ("runtime.product.check for claude-code-cli failed on the Claude-only instance: {0}" -f `
-                (Hide-Secrets $_.Exception.Message))
-        $ok = $false
+        $advisory = "runtime.product.check could not be observed ({0})" -f (Hide-Secrets $_.Exception.Message)
+        $Evidence['productCheck'] = [ordered]@{
+            runtimeKind = 'claude-code-cli'
+            completed = $false
+            ready = $false
+            outcome = 'not observed'
+            status = 'not observed'
+            readFailure = $advisory
+            gate = 'advisory only: the 06:00 decision judges the Claude admission on runtime.status.get and does not require a ready probe on the fake CLI'
+        }
     }
+    Add-Result 'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK' 'PASS' ("{0}; ADVISORY only, not a gate: the Claude admission is judged by runtime.status.get runtimePlatformAdmission (qualified|preview), so a probe that cannot reach ready on the fake claude CLI does not fail this order." -f $advisory)
     return $ok
 }
 
@@ -1621,6 +2067,8 @@ function Invoke-RuntimeSelectionPiDshCheck {
     # model, no member and no Mission are involved: the group only installs, starts, logs
     # in, reads runtime.installations.list and stops. The helper stops and cleans this
     # instance itself, before the primary instance is stopped.
+    # This group needs NO fake CLI (pi and deepseek-harness ship inside the package), so it
+    # deliberately runs without -UseFakeCli: the stub directory is not on its PATH.
     [void](Invoke-IsolatedRuntimeSelection -ResultId 'RUNTIME_SELECTION_PI_DSH' `
             -Label 'isolated -Runtimes pi,dsh install' -RuntimeSelection 'pi,dsh' `
             -ListenPort $RuntimeSelectionPort -ExpectedKinds @('pi', 'deepseek-harness') `
@@ -1635,7 +2083,11 @@ function Invoke-RuntimeSelectionClaudeCheck {
     # (scripts/manage-loom-personal.ps1:30). Two things are required, and both are read
     # back from the instance, never assumed:
     #   1. runtime.installations.list reports exactly claude-code-cli;
-    #   2. the Claude admission is released (Assert-ClaudeAdmissionReleased).
+    #   2. the Claude admission is released (Assert-ClaudeAdmissionReleased), i.e.
+    #      runtime.status.get reports qualified/preview for claude-code-cli. A ready probe
+    #      and an installed model are explicitly NOT required (06:00 decision).
+    # -UseFakeCli puts the fake claude.cmd on PATH for this group only, because the runner
+    # has no real Claude Code; the helper restores PATH in its own finally block.
     # The opt-in LOOM_CLAUDE_RUNTIME_ENABLED is NOT written here: the installer derives it
     # from the selection (Set-ClaudeRuntimeEnvironment), and the helper strips any value
     # inherited from the calling shell before the child starts.
@@ -1644,7 +2096,29 @@ function Invoke-RuntimeSelectionClaudeCheck {
             -ListenPort $ClaudeRuntimePort -ExpectedKinds @('claude-code-cli') `
             -InstallDirectory $script:ClaudeInstallDirectory -DataDirectory $script:ClaudeDataDirectory `
             -LogDirectory $script:Paths['selClaudeLogs'] -LogPrefix 'selclaude-server' `
-            -EvidenceKey 'runtimeSelectionClaude' -AdditionalCheck ${function:Assert-ClaudeAdmissionReleased})
+            -EvidenceKey 'runtimeSelectionClaude' -UseFakeCli `
+            -AdditionalCheck ${function:Assert-ClaudeAdmissionReleased})
+}
+
+function Invoke-RuntimeSelectionClaudeMissingCheck {
+    # D. `-Runtimes claude` on a machine WITHOUT a claude CLI, in a FOURTH isolated instance
+    # (its own port, install, data and log directories). The stub directory is NOT on PATH
+    # here and every PATH entry that holds a real claude/codex executable is dropped
+    # (New-MissingRuntimeSearchPath), so the instance really cannot find Claude Code.
+    # The 06:00 decision fixes the expectation:
+    #   * install, start, login and runtime.installations.list must all WORK - a request that
+    #     errors is the only FAIL of this group (Assert-RuntimeSelectionUnavailable);
+    #   * an empty / claude-less list is the documented product gap, recorded as PASS with
+    #     the follow-up "the UI should tell the user to install Claude Code".
+    # installation.json must still record exactly claude-code-cli: the SELECTION is what is
+    # being installed, independently of what the machine has.
+    $searchPath = New-MissingRuntimeSearchPath
+    [void](Invoke-IsolatedRuntimeSelection -ResultId 'RUNTIME_SELECTION_CLAUDE_MISSING' `
+            -Label 'isolated -Runtimes claude install without a claude CLI' -RuntimeSelection 'claude' `
+            -ListenPort $ClaudeMissingPort -ExpectedKinds @('claude-code-cli') `
+            -InstallDirectory $script:MissingClaudeInstallDirectory -DataDirectory $script:MissingClaudeDataDirectory `
+            -LogDirectory $script:Paths['selMissingLogs'] -LogPrefix 'selmissing-server' `
+            -EvidenceKey 'runtimeSelectionClaudeMissing' -AssertListUnavailable -SearchPath $searchPath)
 }
 
 function Select-MemberAndModel {
@@ -2246,7 +2720,7 @@ function Write-AcceptanceArtifacts {
     # The two isolated selection instances log into their own directories; their
     # server-tokens are the only secret-shaped values they can carry, so the same redaction
     # pass runs over every log file.
-    foreach ($selectionLogRoot in @($script:Paths['selLogs'], $script:Paths['selClaudeLogs'])) {
+    foreach ($selectionLogRoot in @($script:Paths['selLogs'], $script:Paths['selClaudeLogs'], $script:Paths['selMissingLogs'])) {
         if ($selectionLogRoot -and (Test-Path -LiteralPath $selectionLogRoot -PathType Container)) {
             foreach ($file in @(Get-ChildItem -LiteralPath $selectionLogRoot -Filter '*.txt' -File -Force -ErrorAction SilentlyContinue)) {
                 Clear-SecretFromFile $file.FullName
@@ -2273,6 +2747,12 @@ function Write-AcceptanceArtifacts {
         $claudeStatePath = Join-Path $script:ClaudeInstallDirectory 'installation.json'
         if (Test-Path -LiteralPath $claudeStatePath) {
             Copy-Item -LiteralPath $claudeStatePath -Destination (Join-Path $logRoot 'installation-claude.json') -Force
+        }
+    }
+    if ($script:MissingClaudeInstallDirectory -and (Test-Path -LiteralPath $script:MissingClaudeInstallDirectory)) {
+        $missingStatePath = Join-Path $script:MissingClaudeInstallDirectory 'installation.json'
+        if (Test-Path -LiteralPath $missingStatePath) {
+            Copy-Item -LiteralPath $missingStatePath -Destination (Join-Path $logRoot 'installation-claude-missing.json') -Force
         }
     }
     if ($script:DataDirectory -and (Test-Path -LiteralPath $script:DataDirectory)) {
@@ -2312,6 +2792,11 @@ function Write-AcceptanceArtifacts {
         claudeRuntimeInstallDirectory = $script:ClaudeInstallDirectory
         claudeRuntimeDataDirectory = $script:ClaudeDataDirectory
         claudeRuntimePort = $ClaudeRuntimePort
+        claudeMissingInstallDirectory = $script:MissingClaudeInstallDirectory
+        claudeMissingDataDirectory = $script:MissingClaudeDataDirectory
+        claudeMissingPort = $ClaudeMissingPort
+        fakeCliDirectory = $script:Paths['fakeCli']
+        fakeCliStubSha256 = @($script:FakeCliStubs | ForEach-Object { [string]$_.sha256 })
         claudeRuntimeEnvironmentVariable = $script:ClaudeRuntimeEnvName
         claudeRuntimeEnvironmentSetByHarness = $false
         packageRoot = $packageRoot
@@ -2334,11 +2819,11 @@ function Write-AcceptanceArtifacts {
         $lines.Add('mode:    real - $env:OCT_API_KEY (value never recorded), oct-chat Pi catalog, explicit member model')
     }
     $lines.Add('')
-    # The three runtime-selection groups are always printed, even when the run aborted
-    # before they were measured: a missing row must never read like a pass in the report.
+    # Every runtime-selection row is always printed, even when the run aborted before it was
+    # measured: a missing row must never read like a pass in the report.
     $runtimeSelectionIds = @('RUNTIME_SELECTION', 'RUNTIME_SELECTION_PI_DSH',
         'RUNTIME_SELECTION_CLAUDE', 'RUNTIME_SELECTION_CLAUDE_ADMISSION',
-        'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK')
+        'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK', 'RUNTIME_SELECTION_CLAUDE_MISSING')
     foreach ($id in $runtimeSelectionIds) {
         if (@($script:Results | Where-Object { $_.id -eq $id }).Count -eq 0) {
             $lines.Add(('{0,-18} {1}: not reached; the acceptance did not measure this row' -f 'NOT_MEASURED', $id))
@@ -2403,33 +2888,58 @@ try {
     $packageRoot = Expand-Package
     Add-Result 'EXTRACT' 'PASS' "package extracted under $($script:Paths['work'])"
 
-    $installation = Install-Package $script:InstallDirectory $script:DataDirectory $Port $script:Paths['logs'] $null
-    $script:Evidence['installation'] = $installation
-    Add-Result 'INSTALL' 'PASS' ("installed {0} on port {1}" -f $installation.current, $Port)
+    # The fake codex/claude CLI stubs are written once, under <workRoot>\fakecli, and removed
+    # in the finally block below. They are only put on PATH for the two instances that need
+    # them (the default all-four instance here and the Claude-only instance in group C); the
+    # pi,dsh group and the missing-Claude group deliberately run without them.
+    [void](Initialize-FakeCliStubs)
 
-    $script:Launcher = Start-LoomConsole $script:InstallDirectory $script:Paths['logs'] 'server'
-    $script:Evidence['listener'] = Wait-ServerReady $script:Launcher $Port $script:InstallDirectory
-    Add-Result 'START' 'PASS' "installed Server answers $($script:Origin)/"
+    $installation = $null
+    $primaryPathBeforeStubs = $null
+    try {
+        # The default install reports four Runtimes but the runner ships neither codex nor
+        # claude, so this instance is installed, started and measured with the stubs on PATH.
+        $primaryPathBeforeStubs = Push-FakeCliPath
+        $script:Evidence['runtimeSelectionDefaultFakeCli'] = [ordered]@{
+            directory = $script:FakeCliPath
+            appliedTo = 'default all-four instance: install, start and RUNTIME_SELECTION measure'
+        }
+        $installation = Install-Package $script:InstallDirectory $script:DataDirectory $Port $script:Paths['logs'] $null
+        $script:Evidence['installation'] = $installation
+        Add-Result 'INSTALL' 'PASS' ("installed {0} on port {1}" -f $installation.current, $Port)
 
-    $script:AdminToken = Get-AdministratorToken $script:DataDirectory
-    $script:SessionToken = Connect-Administrator $script:Origin $script:AdminToken
-    $script:Evidence['app'] = [ordered]@{ name = [string](Get-Value (Invoke-CoreRequest 'app.info' ([ordered]@{})) 'name') }
-    Add-Result 'LOGIN' 'PASS' 'administrator token accepted by /api/v1/login'
+        $script:Launcher = Start-LoomConsole $script:InstallDirectory $script:Paths['logs'] 'server'
+        $script:Evidence['listener'] = Wait-ServerReady $script:Launcher $Port $script:InstallDirectory
+        Add-Result 'START' 'PASS' "installed Server answers $($script:Origin)/"
 
-    # A. the default install this run started: exactly the four shipped Runtimes.
-    Invoke-RuntimeSelectionCheck
+        $script:AdminToken = Get-AdministratorToken $script:DataDirectory
+        $script:SessionToken = Connect-Administrator $script:Origin $script:AdminToken
+        $script:Evidence['app'] = [ordered]@{ name = [string](Get-Value (Invoke-CoreRequest 'app.info' ([ordered]@{})) 'name') }
+        Add-Result 'LOGIN' 'PASS' 'administrator token accepted by /api/v1/login'
 
-    # B. an independent `-Runtimes pi,dsh` instance: exactly pi and deepseek-harness.
+        # A. the default install this run started: exactly the four shipped Runtimes.
+        Invoke-RuntimeSelectionCheck
+    } finally {
+        # PATH is restored as soon as the default instance is measured: every later group and
+        # every later acceptance step must see the untouched PATH unless it asks for the
+        # stubs itself.
+        Pop-FakeCliPath $primaryPathBeforeStubs
+    }
+
+    # B. an independent `-Runtimes pi,dsh` instance: exactly pi and deepseek-harness (no
+    #    fake CLI needed).
     # C. an independent `-Runtimes claude` instance: exactly claude-code-cli AND an
-    #    admission that allows Runtime use.
+    #    admission that allows Runtime use, measured with the fake claude stub on PATH.
+    # D. an independent `-Runtimes claude` instance with NO claude CLI reachable: the list
+    #    request must succeed; an empty list is a PASS carrying the product follow-up.
     # Each group runs while the primary instance is still up, on its own port, install,
     # data and log directories, and each one stops and cleans its own instance in its own
-    # finally block (Invoke-IsolatedRuntimeSelection), so the three listeners never overlap
-    # after the rows are judged and a leaked extra instance is impossible. B is run before
-    # C so the Claude-only instance is the last isolated one, and a failure in either group
-    # never prevents the other from being measured.
+    # finally block (Invoke-IsolatedRuntimeSelection), so the listeners never overlap after
+    # the rows are judged and a leaked extra instance is impossible. A failure in one group
+    # never prevents the others from being measured.
     Invoke-RuntimeSelectionPiDshCheck
     Invoke-RuntimeSelectionClaudeCheck
+    Invoke-RuntimeSelectionClaudeMissingCheck
 
     $agentId = if ($script:InstallOnly) { Select-InstallOnlyMember } else { Select-MemberAndModel }
     $threadId = New-Camp $agentId "Windows real install acceptance $((Get-Date).ToString('yyyyMMdd-HHmmss'))"
@@ -2456,7 +2966,8 @@ try {
     # No selection row may silently disappear when the run aborts before reaching it:
     # a step that never ran is a FAIL, never a SKIP (the rows are only added when absent).
     foreach ($id in @('RUNTIME_SELECTION', 'RUNTIME_SELECTION_PI_DSH', 'RUNTIME_SELECTION_CLAUDE',
-            'RUNTIME_SELECTION_CLAUDE_ADMISSION', 'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK')) {
+            'RUNTIME_SELECTION_CLAUDE_ADMISSION', 'RUNTIME_SELECTION_CLAUDE_PRODUCT_CHECK',
+            'RUNTIME_SELECTION_CLAUDE_MISSING')) {
         if (@($script:Results | Where-Object { $_.id -eq $id }).Count -eq 0) {
             Add-Result $id 'FAIL' 'the acceptance aborted before this row could be measured'
         }
@@ -2464,11 +2975,19 @@ try {
 } finally {
     # The isolated instances tear themselves down inside Invoke-IsolatedRuntimeSelection,
     # including their directories, and that helper also stops a half-started instance in
-    # its own finally. This block only restores the request origin, so a later teardown or
-    # report can never talk to an isolated listener.
+    # its own finally. This block restores the request origin, so a later teardown or report
+    # can never talk to an isolated listener, and then removes the fake CLI stubs.
     Use-RequestOrigin $script:Origin
     try { if ($script:Launcher) { [void](Stop-LoomConsole $script:Launcher $Port 'STOP_CONSOLE') } } catch {
         Add-Result 'STOP_CONSOLE' 'FAIL' (Hide-Secrets $_.Exception.Message)
+    }
+    # The fake codex/claude stubs are throwaway: they are removed here whether the run passed,
+    # failed or threw, and their PATH is restored first (Remove-FakeCliStubs does both). A
+    # stub that survives is reported as a FAIL by that function itself.
+    try {
+        [void](Remove-FakeCliStubs)
+    } catch {
+        Add-Result 'RUNTIME_SELECTION_FAKE_CLI_CLEANUP' 'FAIL' (Hide-Secrets $_.Exception.Message)
     }
     try {
         $failed = Write-AcceptanceArtifacts
