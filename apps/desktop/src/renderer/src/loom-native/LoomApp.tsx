@@ -351,9 +351,10 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   }
   const shortcutKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
   return <div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
-    <BotBoard open={boardOpen} agents={data.agents} conversations={data.conversations} missions={data.missions} bundles={data.bundles} error={data.error} refresh={data.refresh} theme={theme} onClose={()=>setBoardOpen(false)} onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}} onDetails={row=>manageAssistant(row.key,false)} onOpen={row=>{
+    <BotBoard open={boardOpen} agents={data.agents} conversations={data.conversations} missions={data.missions} bundles={data.bundles} error={data.error} refresh={data.refresh} theme={theme} onClose={()=>setBoardOpen(false)} onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}} onDetails={row=>manageAssistant(row.key,false)} onOpen={card=>{
+      // 协作面板只读：跳到工作项所在的群与任务；candidateId 只喂看板本地「已看」标记，不在这里写状态。
       setBoardOpen(false)
-      if(row.threadId){setDockSelection({threadId:row.threadId,taskId:row.taskId});void data.openConversation(row.threadId).catch(report)}
+      if(card.threadId){setDockSelection({threadId:card.threadId,taskId:card.taskId});void data.openConversation(card.threadId).catch(report)}
     }}/>
     <PendingInbox open={pendingOpen} client={environment.client} threadIds={Array.from(new Set(data.conversations.flatMap(c=>c.threadId?[c.threadId]:[])))} theme={theme} onClose={()=>setPendingOpen(false)}/>
     <header className="ln-topbar" aria-label="LOOM 窗口栏">
@@ -366,7 +367,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       {/* rail 的 ＋ 只开新单聊；label 保持「开始新对话」（scripts/lib/loom-browser-live-mode.mjs 的 newConversation 选择器）。 */}
       <IconButton icon="plus" label="开始新对话" onClick={beginDirectConversation}/>
       <IconButton icon="board" label="工作空间" onClick={() => openWork()}/>
-      <IconButton icon="dashboard" label="助手看板" active={boardOpen} onClick={() => setBoardOpen(true)}/>
+      <IconButton icon="dashboard" label="协作面板" active={boardOpen} onClick={() => setBoardOpen(true)}/>
       <IconButton icon="branch" label="运行与成果" active={runSurfaceOpen} onClick={() => {
         runSurfaceOpener.current=document.activeElement instanceof HTMLElement?document.activeElement:null
         setRunSurfaceOpen(true)
