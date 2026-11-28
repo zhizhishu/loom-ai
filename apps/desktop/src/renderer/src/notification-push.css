@@ -1,0 +1,31 @@
+/* Device push section: rows reuse the reviewed settings shell, switches and
+   buttons. Only the compositions below are new. */
+.notification-push { display: grid; gap: 18px; container: notification-push / inline-size; }
+.notification-push-heading { display: grid; gap: 6px; }
+.notification-push-heading h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.notification-push-heading p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.notification-push-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-height: 44px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.notification-push-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.notification-push-copy strong { color: var(--ink); font-size: 13px; font-weight: 500; }
+.notification-push-copy small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.notification-push-bark { display: grid; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.notification-push-field { display: grid; gap: 6px; }
+.notification-push-field label { color: var(--ink); font-size: 12px; font-weight: 500; }
+.notification-push-field input { width: 100%; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--settings-field-line); border-radius: 6px; background: var(--input); color: var(--ink); font: inherit; font-size: 12px; }
+.notification-push-field input[type='password'] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
+.notification-push-field input:focus-visible { outline: 2px solid var(--resource-link); outline-offset: 1px; }
+.notification-push-field input[aria-invalid='true'] { border-color: var(--danger); }
+.notification-push-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.notification-push-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 1.6; }
+.notification-push-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.notification-push-state { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.notification-push-state.is-error { color: var(--danger); }
+.notification-push-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.notification-push-list > li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.notification-push-list > li:last-child { border-bottom: 0; }
+.notification-push-list span { color: var(--ink); }
+.notification-push-list small { color: var(--muted); font-size: 11px; }
+.notification-push-detail { overflow-wrap: anywhere; user-select: text; }
+@container notification-push (max-width: 480px) {
+  .notification-push-row { align-items: flex-start; }
+}

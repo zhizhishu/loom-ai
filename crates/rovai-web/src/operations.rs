@@ -151,6 +151,22 @@ pub enum Operation {
     NotificationAcknowledge,
     #[serde(rename = "notifications.acknowledgeVisibleSources")]
     NotificationVisible,
+    // Push egress is named individually, exactly like a read: the browser may ask for its own
+    // push state, store or forget one subscription, name the user's Bark server, ask for one test
+    // and read the bounded ledger. No arm sends an arbitrary notification, reads a key back or
+    // reaches APNs — that interface stays inside the delivery worker.
+    #[serde(rename = "push.status.get")]
+    PushStatusGet,
+    #[serde(rename = "push.subscription.upsert")]
+    PushSubscriptionUpsert,
+    #[serde(rename = "push.subscription.remove")]
+    PushSubscriptionRemove,
+    #[serde(rename = "push.config.save")]
+    PushConfigSave,
+    #[serde(rename = "push.test.send")]
+    PushTestSend,
+    #[serde(rename = "push.ledger.list")]
+    PushLedgerList,
     #[serde(rename = "diagnostics.check")]
     DiagnosticsCheck,
     #[serde(rename = "diagnostics.export")]
@@ -606,6 +622,16 @@ impl Operation {
             Self::LoomControlGet | Self::LoomControlConfigure | Self::LoomControlPause => {
                 project_loom_control(value)
             }
+            // Push answers with Host-authored state only: a subscription count, a boolean
+            // `keyConfigured`, a base64url VAPID public key and ledger rows. The Bark device key
+            // has no read path in Core, so there is nothing further to strip here and no field
+            // list to keep in step with an egress worker.
+            Self::PushStatusGet
+            | Self::PushSubscriptionUpsert
+            | Self::PushSubscriptionRemove
+            | Self::PushConfigSave
+            | Self::PushTestSend
+            | Self::PushLedgerList => value,
             // Preserve only individually admitted actions and the Core decision.
             // Unknown/future actions remain unavailable at the network boundary.
             _ => {
@@ -686,6 +712,12 @@ impl Operation {
             Self::NotificationPreferenceUpdate => "notifications.preference.update",
             Self::NotificationAcknowledge => "notifications.acknowledge",
             Self::NotificationVisible => "notifications.acknowledgeVisibleSources",
+            Self::PushStatusGet => "push.status.get",
+            Self::PushSubscriptionUpsert => "push.subscription.upsert",
+            Self::PushSubscriptionRemove => "push.subscription.remove",
+            Self::PushConfigSave => "push.config.save",
+            Self::PushTestSend => "push.test.send",
+            Self::PushLedgerList => "push.ledger.list",
             Self::DiagnosticsCheck => "diagnostics.check",
             Self::DiagnosticsExport => "diagnostics.export",
             Self::SkillReconcile => "skills.reconcile",
@@ -1287,6 +1319,47 @@ mod tests {
         let continuation =
             serde_json::from_value::<Operation>(json!("agentRuns.continue")).unwrap();
         assert_eq!(continuation.method(), "agentRuns.continue");
+    }
+
+    /// Push egress is admitted as six names, not as a `push.` family: the section may
+    /// read its own state, store or forget one subscription, name a Bark server, ask for
+    /// one test and read the ledger, and nothing else — not APNs registration, not an
+    /// arbitrary notification, not another device's ledger.
+    #[test]
+    fn push_operations_are_admitted_by_their_own_names() {
+        for method in [
+            "push.status.get",
+            "push.subscription.upsert",
+            "push.subscription.remove",
+            "push.config.save",
+            "push.test.send",
+            "push.ledger.list",
+        ] {
+            let operation = serde_json::from_value::<Operation>(json!(method))
+                .unwrap_or_else(|_| panic!("{method} is the operation the section calls"));
+            assert_eq!(operation.method(), method);
+            // A push gesture reaches the worker, not the network: the ordinary budget
+            // already covers it and no egress wait is inherited here.
+            assert_eq!(operation.timeout(), std::time::Duration::from_secs(15));
+        }
+        for unadmitted in [
+            "push.send",
+            "push.status.set",
+            "push.subscription.upsertAll",
+            "push.config.read",
+            "push.ledger.clear",
+            "push.apns.register",
+            "push.status.get ",
+        ] {
+            assert!(
+                serde_json::from_value::<Operation>(json!(unadmitted)).is_err(),
+                "{unadmitted} must stay outside the network capability"
+            );
+        }
+        // The answers are already Host-authored state, so a push operation adds no
+        // field list of its own; it must not rewrite what Core answered either.
+        let answer = json!({"bark":{"server":"https://bark.example.test","keyConfigured":true}});
+        assert_eq!(Operation::PushStatusGet.project(answer.clone()), answer);
     }
 
     /// The operation name is the whole permission: a browser may ask for the one

@@ -5,7 +5,7 @@ authority: shared-host-web-transport
 status: accepted
 version: 2
 source_version: v1.59
-last_updated: 2026-09-16
+last_updated: 2026-11-28
 ---
 
 # Host Web v2
@@ -297,7 +297,9 @@ receive `Cache-Control: public, max-age=31536000, immutable`, and only when thei
 SHA-256 inventory. The build hashes final written output after Vite's preload transforms. Unlisted files, unhashed
 names, digest mismatches, missing/error responses, page entries (including `/preview.html`), authentication, business
 responses, attachments and private files retain `no-store`. The whole `/assets/` directory is not a cache grant.
-Entry/version discovery remains online; no service worker or offline application is introduced.
+Entry/version discovery remains online. One service worker exists and is only `/push-sw.js`, served `no-store` as a plain
+root file with default scope: it receives a push and opens that notification's same-origin link, has no fetch handler and
+keeps no cache, so no offline application or navigation policy is introduced.
 
 ## Shared presentation and verification
 

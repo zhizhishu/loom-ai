@@ -4656,6 +4656,19 @@ export type CoreMethod =
   | 'notifications.clear'
   | 'notifications.preference.get'
   | 'notifications.preference.update'
+  // Push egress is six individually admitted operations, never a `push.` family: the
+  // settings section reads its own state, stores or forgets one browser subscription,
+  // names the user's Bark server, asks for one test and reads the bounded ledger. The
+  // Bark device key is write-only, so no answer carries it; APNs has no operation and
+  // stays an interface inside the delivery worker. Wire shapes are owned by
+  // `apps/desktop/src/renderer/src/push-notification-contract.ts` and the service
+  // worker that receives a delivery is `/push-sw.js` (`{title, body, url, tag}`).
+  | 'push.status.get'
+  | 'push.subscription.upsert'
+  | 'push.subscription.remove'
+  | 'push.config.save'
+  | 'push.test.send'
+  | 'push.ledger.list'
   | 'events.subscribe'
   | 'diagnostics.export'
 

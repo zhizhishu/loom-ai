@@ -35,6 +35,8 @@ export type ThreadClient = Pick<RovaiApi,
   selectSkillImportDirectory: RovaiApi['selectSkillImportDirectory']
   selectRuntimeExecutable: RovaiApi['selectRuntimeExecutable'] | null
   revealMcpConfig: RovaiApi['revealMcpConfig'] | null
+  /** Browser-only device push (Web Push + Bark); absent surfaces show no push section. */
+  pushNotifications?: import('./push-notification-contract').PushNotificationPort | null
   channels: (Pick<RovaiApi['channels'], 'get' | 'onChanged' | 'publishMemberBot' | 'retryMemberBot' | 'selectPublicationApprover'> & {
     native: Pick<RovaiApi['channels'], 'connect' | 'disconnect' | 'cancelQrAttempt' | 'refreshLoginQr'> | null
   }) | null

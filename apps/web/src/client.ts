@@ -84,6 +84,14 @@ export const WEB_OPERATIONS = [
   'notifications.acknowledge',
   'notifications.acknowledgeVisibleSources',
   'notifications.acknowledgeThreadInterruptions',
+  // Device push (Bark + Web Push). APNs stays a Host-side interface only; the
+  // browser sees these owned operations and never a provider credential.
+  'push.status.get',
+  'push.subscription.upsert',
+  'push.subscription.remove',
+  'push.test.send',
+  'push.ledger.list',
+  'push.config.save',
   'diagnostics.check',
   'diagnostics.export',
   'skills.reconcile',

@@ -5,6 +5,7 @@ import { readErrorMessage } from './error-message'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { NotificationPreference, StoredCommandResult } from '@contracts'
 import { SettingsPageHeader } from './SettingsPageHeader'
+import { NotificationPushSettings } from './NotificationPushSettings'
 import { UiText, uiAttribute, useInterfaceLanguage } from './interface-language'
 
 export type NotificationPreferenceKey =
@@ -74,6 +75,7 @@ const STATUS_OPTIONS: Record<FilterKey, readonly { value: string; label: string 
 
 export function NotificationSettings(): React.JSX.Element {
   const client = useThreadClient()
+  const push = client.pushNotifications ?? null
   const [preference, setPreference] = useState<NotificationPreference | null>(null)
   const [loading, setLoading] = useState(true)
   const [savingKey, setSavingKey] = useState<SettingKey | null>(null)
@@ -227,6 +229,7 @@ export function NotificationSettings(): React.JSX.Element {
           />
         )}
       </section>
+      {push && <NotificationPushSettings port={push} />}
     </>
   )
 }
