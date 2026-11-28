@@ -1,11 +1,11 @@
 //! Live, read-only public execution and queue projection. No scheduling happens here.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
-use rusqlite::{Transaction, functions::FunctionFlags, params};
+use rusqlite::{Connection, Transaction, functions::FunctionFlags, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -13,11 +13,12 @@ use crate::{
     camp_history::{public_read_target, visible_message_bodies},
     camp_id::ThreadId,
     db::Database,
+    runtime_failure::RuntimeFailureView,
     team_tool::{AuthenticatedTeamToolRun, TeamToolInvocationError},
 };
 
 pub const THREAD_RUNS_TOOL_NAME: &str = "thread.runs";
-pub const THREAD_RUNS_CONTRACT_VERSION: u32 = 1;
+pub const THREAD_RUNS_CONTRACT_VERSION: u32 = 2;
 const STATUSES: [&str; 6] = [
     "queued",
     "running",
@@ -26,6 +27,78 @@ const STATUSES: [&str; 6] = [
     "failed",
     "cancelled",
 ];
+
+/// Public summary cap, in Unicode code points: the same unit the output
+/// schema's `maxLength` counts.
+pub const WAIT_REASON_SUMMARY_MAX_CHARS: usize = 120;
+
+/// The only causes this projection publishes. Every other existing Wait Reason
+/// stays null so a reader never receives a guessed cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitReasonKind {
+    UserApproval,
+    Gateway,
+    RemoteNode,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitReasonRecovery {
+    Approve,
+    Inspect,
+    Retry,
+}
+
+/// Closed `{kind, summary, recovery?}` projection, built only from facts that
+/// already exist in stored columns and live Node sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WaitReason {
+    pub kind: WaitReasonKind,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<WaitReasonRecovery>,
+}
+
+impl WaitReason {
+    fn new(kind: WaitReasonKind, summary: &str, recovery: Option<WaitReasonRecovery>) -> Self {
+        Self {
+            kind,
+            summary: clipped_summary(summary, kind),
+            recovery,
+        }
+    }
+}
+
+impl WaitReasonKind {
+    /// Only reachable when every recorded fact is empty text, so the published
+    /// sentence still satisfies the schema without inventing a cause.
+    fn fallback_summary(self) -> &'static str {
+        match self {
+            Self::UserApproval => "等待你批准待确认的动作。",
+            Self::Gateway => "运行时投递未确认。",
+            Self::RemoteNode => "远程节点离线。",
+            Self::Error => "执行失败。",
+        }
+    }
+}
+
+fn wait_reason_schema() -> Value {
+    json!({
+        "oneOf": [
+            {"type": "null"},
+            {"type": "object", "additionalProperties": false,
+             "required": ["kind", "summary"],
+             "properties": {
+                "kind": {"type": "string", "enum": ["user_approval", "gateway", "remote_node", "error"]},
+                "summary": {"type": "string", "minLength": 1, "maxLength": WAIT_REASON_SUMMARY_MAX_CHARS},
+                "recovery": {"type": "string", "enum": ["approve", "inspect", "retry"]}
+             }}
+        ]
+    })
+}
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -158,7 +231,7 @@ pub fn output_schema() -> Value {
                  "required": ["messageId", "text", "truncated"],
                  "properties": {"messageId": {"type": "string"}, "text": {"type": "string", "maxLength": 201}, "truncated": {"type": "boolean"}}}
             ]},
-            "waitReason": {"type": "null"},
+            "waitReason": wait_reason_schema(),
             "cancelRequestedAt": timestamp,
             "createdAt": {"type": "string", "format": "date-time"},
             "startedAt": timestamp,
@@ -244,6 +317,13 @@ fn read_transaction(
         .filter_map(|row| row.run_id.as_deref())
         .collect();
     let inputs = frozen_inputs(transaction, &run_ids)?;
+    let mut wait_facts = load_run_wait_facts(transaction, &run_ids)?;
+    let queued_agents: Vec<_> = rows
+        .iter()
+        .filter(|row| row.run_id.is_none())
+        .map(|row| row.agent_id.as_str())
+        .collect();
+    let member_remote_nodes = load_member_remote_nodes(transaction, &queued_agents)?;
     for row in &mut rows {
         if let Some(run_id) = &row.run_id {
             if row.batch {
@@ -269,9 +349,23 @@ fn read_transaction(
             .first_message
             .as_ref()
             .and_then(|id| bodies.get(id).map(|body| message_preview(id, body)));
+        // Unclaimed queued work has no Run row: its only stored fact is the
+        // member's current remote target.
+        let facts = match &row.run_id {
+            Some(run_id) => wait_facts.remove(run_id).unwrap_or_else(|| RunWaitFacts {
+                status: row.status.clone(),
+                ..RunWaitFacts::default()
+            }),
+            None => RunWaitFacts {
+                status: "queued".into(),
+                remote_node: member_remote_nodes.get(&row.agent_id).cloned(),
+                ..RunWaitFacts::default()
+            },
+        };
+        let wait_reason = classify_wait_reason(&facts);
         items.push(json!({
             "agentRunId": row.run_id, "agentId": row.agent_id, "status": row.status,
-            "messageCount": row.count, "messagePreview": preview, "waitReason": null,
+            "messageCount": row.count, "messagePreview": preview, "waitReason": wait_reason,
             "createdAt": row.key.created_at.to_rfc3339(), "startedAt": utc_timestamp(row.started_at)?,
             "endedAt": utc_timestamp(row.ended_at)?, "cancelRequestedAt": utc_timestamp(row.cancel_requested_at)?
         }));
@@ -470,6 +564,473 @@ fn message_preview(id: &str, body: &str) -> Value {
     json!({"messageId": id, "text": text, "truncated": truncated})
 }
 
+fn clipped_summary(text: &str, kind: WaitReasonKind) -> String {
+    // One line, no trailing whitespace, bounded in code points. Nothing here
+    // adds information: it only shortens stored public text.
+    let normalized = text.replace(['\n', '\r', '\t'], " ");
+    let trimmed = normalized.trim();
+    let mut chars = trimmed.chars();
+    let mut clipped: String = chars
+        .by_ref()
+        .take(WAIT_REASON_SUMMARY_MAX_CHARS)
+        .collect();
+    if chars.next().is_some() {
+        clipped = clipped
+            .chars()
+            .take(WAIT_REASON_SUMMARY_MAX_CHARS - 1)
+            .collect();
+        clipped.push('…');
+    }
+    if clipped.is_empty() {
+        return kind.fallback_summary().to_owned();
+    }
+    clipped
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct DeliveryWaitCounts {
+    pending: i64,
+    delivering: i64,
+    failed: i64,
+}
+
+/// A frozen (or currently selected) remote target plus the Node's own session
+/// fact. `online` is only recorded when the target itself is provable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RemoteNodeWait {
+    node_id: String,
+    online: bool,
+}
+
+/// One item's stored facts. Every field is an existing column or an existing
+/// read-only projection of the approval, delivery and Node tables; this query
+/// persists nothing new.
+#[derive(Debug, Clone, Default)]
+struct RunWaitFacts {
+    status: String,
+    wait_reason: Option<String>,
+    manual_retry_allowed: bool,
+    public_runtime_failure_json: Option<String>,
+    terminal_reason_code: Option<String>,
+    /// `true` only when a pending approval row joins this Run, so the cause is
+    /// provable instead of inferred from the Wait Reason alone.
+    has_pending_approval: bool,
+    pending_approval_summary: Option<String>,
+    deliveries: DeliveryWaitCounts,
+    remote_node: Option<RemoteNodeWait>,
+}
+
+fn table_available(connection: &Connection, table: &str) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?)
+}
+
+fn column_available(connection: &Connection, table: &str, column: &str) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+        params![table, column],
+        |row| row.get(0),
+    )?)
+}
+
+/// The Node's socket pair is the only presence fact. An older contract without
+/// it cannot prove presence, so no remote cause is published.
+fn node_session_available(connection: &Connection) -> Result<bool> {
+    if !table_available(connection, "execution_node")? {
+        return Ok(false);
+    }
+    for column in [
+        "role",
+        "revoked_at",
+        "session_opened_at",
+        "session_closed_at",
+    ] {
+        if !column_available(connection, "execution_node", column)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `0` means the target points at a live remote Node; anything else (missing
+/// row, revoked, local role) is not an offline fact and must stay unclassified.
+fn node_unproven_sql() -> &'static str {
+    "COALESCE(node.node_id IS NULL OR node.revoked_at IS NOT NULL OR node.role <> 'remote', 0)"
+}
+
+/// Batched in the style of `frozen_inputs`: one query per fact source for the
+/// whole page, never one per item.
+fn load_run_wait_facts(
+    connection: &Connection,
+    run_ids: &[&str],
+) -> Result<HashMap<String, RunWaitFacts>> {
+    let mut facts = run_ids
+        .iter()
+        .map(|run_id| ((*run_id).to_owned(), RunWaitFacts::default()))
+        .collect::<HashMap<_, _>>();
+    if facts.is_empty() {
+        return Ok(facts);
+    }
+    let ids = serde_json::to_string(run_ids)?;
+    {
+        let mut statement = connection.prepare(
+            "SELECT id, status, wait_reason, manual_retry_allowed,
+                    public_runtime_failure_json, terminal_reason_code
+             FROM agent_run WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = statement.query([&ids])?;
+        while let Some(row) = rows.next()? {
+            let run_id: String = row.get(0)?;
+            if let Some(facts) = facts.get_mut(&run_id) {
+                facts.status = row.get(1)?;
+                facts.wait_reason = row.get(2)?;
+                facts.manual_retry_allowed = row.get::<_, i64>(3)? != 0;
+                facts.public_runtime_failure_json = row.get(4)?;
+                facts.terminal_reason_code = row.get(5)?;
+            }
+        }
+    }
+    // The approval summary is the same public action text the Thread read
+    // projection already publishes; no request body or secret is read here.
+    if table_available(connection, "approval")? && table_available(connection, "action_execution")? {
+        let mut statement = connection.prepare(
+            "SELECT execution.agent_run_id, approval.action_summary
+             FROM approval
+             JOIN action_execution AS execution ON execution.id = approval.action_id
+             WHERE approval.status = 'pending'
+               AND execution.agent_run_id IN (SELECT value FROM json_each(?1))
+             ORDER BY approval.requested_at, approval.id",
+        )?;
+        let mut rows = statement.query([&ids])?;
+        while let Some(row) = rows.next()? {
+            let run_id: String = row.get(0)?;
+            if let Some(facts) = facts.get_mut(&run_id) {
+                facts.has_pending_approval = true;
+                if facts.pending_approval_summary.is_none() {
+                    let summary: Option<String> = row.get(1)?;
+                    facts.pending_approval_summary =
+                        summary.filter(|summary| !summary.trim().is_empty());
+                }
+            }
+        }
+    }
+    if table_available(connection, "runtime_delivery_checkpoint")? {
+        let mut statement = connection.prepare(
+            "SELECT agent_run_id, SUM(status = 'pending'), SUM(status = 'delivering'),
+                    SUM(status = 'failed')
+             FROM runtime_delivery_checkpoint
+             WHERE agent_run_id IN (SELECT value FROM json_each(?1))
+             GROUP BY agent_run_id",
+        )?;
+        let mut rows = statement.query([&ids])?;
+        while let Some(row) = rows.next()? {
+            let run_id: String = row.get(0)?;
+            if let Some(facts) = facts.get_mut(&run_id) {
+                facts.deliveries = DeliveryWaitCounts {
+                    pending: row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                    delivering: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    failed: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                };
+            }
+        }
+    }
+    if crate::remote_execution::authority_table_available(connection, "agent_run_execution_target")?
+        && node_session_available(connection)?
+    {
+        let online = crate::device_presence::device_session_open_sql("node");
+        let unproven = node_unproven_sql();
+        let mut statement = connection.prepare(&format!(
+            "SELECT target.agent_run_id, target.node_id, {unproven} AS unproven,
+                    {online} AS online
+             FROM agent_run_execution_target AS target
+             LEFT JOIN execution_node AS node ON node.node_id = target.node_id
+             WHERE target.agent_run_id IN (SELECT value FROM json_each(?1))"
+        ))?;
+        let mut rows = statement.query([&ids])?;
+        while let Some(row) = rows.next()? {
+            if row.get::<_, i64>(2)? != 0 {
+                continue;
+            }
+            let run_id: String = row.get(0)?;
+            if let Some(facts) = facts.get_mut(&run_id) {
+                facts.remote_node = Some(RemoteNodeWait {
+                    node_id: row.get(1)?,
+                    online: row.get::<_, i64>(3)? == 1,
+                });
+            }
+        }
+    }
+    Ok(facts)
+}
+
+/// Unclaimed queued work has no frozen target, so the member's current explicit
+/// remote selection is the only stored fact about where it would run.
+fn load_member_remote_nodes(
+    connection: &Connection,
+    agent_ids: &[&str],
+) -> Result<HashMap<String, RemoteNodeWait>> {
+    let mut nodes = HashMap::new();
+    if agent_ids.is_empty() {
+        return Ok(nodes);
+    }
+    if !crate::remote_execution::authority_table_available(connection, "member_execution_target")?
+        || !node_session_available(connection)?
+    {
+        return Ok(nodes);
+    }
+    let ids = serde_json::to_string(agent_ids)?;
+    let online = crate::device_presence::device_session_open_sql("node");
+    let unproven = node_unproven_sql();
+    let mut statement = connection.prepare(&format!(
+        "SELECT target.member_id, target.node_id, {unproven} AS unproven, {online} AS online
+         FROM member_execution_target AS target
+         LEFT JOIN execution_node AS node ON node.node_id = target.node_id
+         WHERE target.node_id IS NOT NULL
+           AND target.member_id IN (SELECT value FROM json_each(?1))"
+    ))?;
+    let mut rows = statement.query([&ids])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, i64>(2)? != 0 {
+            continue;
+        }
+        nodes.insert(
+            row.get(0)?,
+            RemoteNodeWait {
+                node_id: row.get(1)?,
+                online: row.get::<_, i64>(3)? == 1,
+            },
+        );
+    }
+    Ok(nodes)
+}
+
+fn delivery_detail(counts: &DeliveryWaitCounts) -> String {
+    let mut parts = Vec::new();
+    if counts.pending + counts.delivering > 0 {
+        parts.push(format!("待投递 {} 项", counts.pending + counts.delivering));
+    }
+    if counts.failed > 0 {
+        parts.push(format!("失败 {} 项", counts.failed));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("（{}）", parts.join("，"))
+    }
+}
+
+fn terminal_reason_summary(code: &str) -> String {
+    match code {
+        "planned_shutdown_failed" => "计划关闭时执行失败。",
+        "planned_shutdown_cancelled" => "计划关闭时执行被取消。",
+        "planned_shutdown_completed" => "计划关闭前执行已结束。",
+        // The status is still a stored fact, but an unmapped code is not this
+        // projection's meaning to interpret.
+        _ => "执行失败。",
+    }
+    .to_owned()
+}
+
+fn failed_wait_reason(facts: &RunWaitFacts) -> WaitReason {
+    let summary = facts
+        .public_runtime_failure_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<RuntimeFailureView>(raw).ok())
+        .map(|failure| failure.summary)
+        .filter(|summary| !summary.trim().is_empty())
+        .or_else(|| facts.terminal_reason_code.as_deref().map(terminal_reason_summary))
+        .unwrap_or_else(|| "执行失败。".to_owned());
+    WaitReason::new(
+        WaitReasonKind::Error,
+        &summary,
+        facts
+            .manual_retry_allowed
+            .then_some(WaitReasonRecovery::Retry),
+    )
+}
+
+/// The single judgement used by `thread.runs` and the Mission projection. Any
+/// case that cannot be proven from stored facts stays `None`, never a guess.
+fn classify_wait_reason(facts: &RunWaitFacts) -> Option<WaitReason> {
+    match facts.status.as_str() {
+        "waiting" => match facts.wait_reason.as_deref() {
+            // The action approval is the only proof that a user can act now.
+            Some("approval") if facts.has_pending_approval => {
+                let summary = facts
+                    .pending_approval_summary
+                    .as_deref()
+                    .map(|action| format!("等待你批准：{action}"))
+                    .unwrap_or_else(|| "等待你批准待确认的动作。".to_owned());
+                Some(WaitReason::new(
+                    WaitReasonKind::UserApproval,
+                    &summary,
+                    Some(WaitReasonRecovery::Approve),
+                ))
+            }
+            Some("runtime_delivery") | Some("runtime_delivery_recovery") => {
+                let lead = if facts.wait_reason.as_deref() == Some("runtime_delivery") {
+                    "运行时投递待确认"
+                } else {
+                    "运行时投递恢复中"
+                };
+                let recovery =
+                    (facts.deliveries.failed > 0).then_some(WaitReasonRecovery::Inspect);
+                Some(WaitReason::new(
+                    WaitReasonKind::Gateway,
+                    &format!("{lead}{}。", delivery_detail(&facts.deliveries)),
+                    recovery,
+                ))
+            }
+            Some("delivery_unknown") => Some(WaitReason::new(
+                WaitReasonKind::Gateway,
+                "运行时投递结果未知，需要检查。",
+                Some(WaitReasonRecovery::Inspect),
+            )),
+            Some("recovery_blocked") => Some(WaitReason::new(
+                WaitReasonKind::Error,
+                "运行时恢复受阻，需要检查。",
+                Some(WaitReasonRecovery::Inspect),
+            )),
+            Some("network_recovery_blocked") => Some(WaitReason::new(
+                WaitReasonKind::Error,
+                "网络恢复受阻，需要检查。",
+                Some(WaitReasonRecovery::Inspect),
+            )),
+            // runtime_recovery, network_recovery, runtime_initializing,
+            // context_compaction, skill_projection_drain, action_execution,
+            // unknown_action_outcome, user_input, an approval without a pending
+            // row, and every unknown value stay null.
+            _ => None,
+        },
+        // Queued work has no Run to wait on. Only a provable frozen/selected
+        // remote target with an absent Node session is publishable; an online
+        // Node or an unknown target is not.
+        "queued" => facts
+            .remote_node
+            .as_ref()
+            .filter(|node| !node.online)
+            .map(|node| {
+                WaitReason::new(
+                    WaitReasonKind::RemoteNode,
+                    &format!("远程节点 {} 离线，等待上线后执行。", node.node_id),
+                    None,
+                )
+            }),
+        "failed" => Some(failed_wait_reason(facts)),
+        _ => None,
+    }
+}
+
+/// The Mission projection's shared view of the same classification. Its scope is
+/// `thread.runs` item for item, so a Mission card never publishes a wait the
+/// Thread query hides and never hides one it publishes:
+///
+/// - Runs owned by this Thread through `agent_run.camp_id`, or, for a legacy row,
+///   through `camp_turn.camp_id` (`thread.runs`' `legacy_runs` branch).
+/// - Single Chat invocations and Single Chat Conversations are excluded, exactly
+///   like `thread.runs`, so a private approval wait cannot reach the board.
+/// - Unclaimed queued work has no Run to inspect. It publishes the same
+///   `remote_node` cause `thread.runs` publishes for its queued item, from the
+///   recipient's current explicit remote target and that Node's own session fact.
+///   A queued or legacy item only publishes when the Agent has no classified
+///   active Run wait, because one Agent has one card slot.
+/// - The newest active Run wins when an Agent has more than one. Ordering uses
+///   the same instant key `thread.runs` sorts with: raw `created_at` text
+///   misorders mixed spellings and offsets.
+///
+/// Keys are the waiting item's `agent_id`: the Run's `conversation.agent_id`, or
+/// the queued delivery's `recipient_agent_id`.
+pub(crate) fn active_run_wait_reasons(
+    connection: &Connection,
+    camp_id: &str,
+) -> Result<BTreeMap<String, WaitReason>> {
+    // The two ownership branches of `thread.runs`' candidate query, so both keep
+    // their existing indexes instead of scanning `agent_run` per Mission.
+    let mut runs = {
+        let mut statement = connection.prepare(
+            "SELECT run.id, conversation.agent_id, run.created_at
+             FROM agent_run AS run
+             JOIN conversation ON conversation.id = run.conversation_id
+             WHERE run.camp_id = ?1
+               AND run.invocation_kind <> 'single_chat' AND conversation.kind <> 'single_chat'
+               AND run.status IN ('queued', 'running', 'waiting')
+             UNION ALL
+             SELECT run.id, conversation.agent_id, run.created_at
+             FROM camp_turn AS turn
+             JOIN agent_run AS run ON run.camp_turn_id = turn.id
+             JOIN conversation ON conversation.id = run.conversation_id
+             WHERE turn.camp_id = ?1 AND run.camp_id IS NULL
+               AND run.invocation_kind <> 'single_chat' AND conversation.kind <> 'single_chat'
+               AND run.status IN ('queued', 'running', 'waiting')",
+        )?;
+        statement
+            .query_map([camp_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    // Newest instant first, then Run id; an unparsable stored timestamp sorts
+    // with the oldest instead of failing the whole Mission list.
+    runs.sort_by(|left, right| {
+        instant_sort_key(&right.2)
+            .cmp(&instant_sort_key(&left.2))
+            .then_with(|| right.0.cmp(&left.0))
+    });
+    let run_ids: Vec<_> = runs.iter().map(|(run_id, _, _)| run_id.as_str()).collect();
+    let mut facts = load_run_wait_facts(connection, &run_ids)?;
+    let mut waits = BTreeMap::new();
+    for (run_id, agent_id, _) in runs {
+        if waits.contains_key(&agent_id) {
+            continue;
+        }
+        if let Some(reason) = facts
+            .remove(&run_id)
+            .as_ref()
+            .and_then(classify_wait_reason)
+        {
+            waits.insert(agent_id, reason);
+        }
+    }
+    let waiting_agents = {
+        let mut statement = connection.prepare(
+            "SELECT DISTINCT recipient_agent_id FROM camp_message_delivery
+             WHERE camp_id = ?1 AND status = 'waiting'",
+        )?;
+        statement
+            .query_map([camp_id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let queued: Vec<_> = waiting_agents
+        .iter()
+        .filter(|agent_id| !waits.contains_key(*agent_id))
+        .map(String::as_str)
+        .collect();
+    for (agent_id, node) in load_member_remote_nodes(connection, &queued)? {
+        let facts = RunWaitFacts {
+            status: "queued".into(),
+            remote_node: Some(node),
+            ..RunWaitFacts::default()
+        };
+        if let Some(reason) = classify_wait_reason(&facts) {
+            waits.insert(agent_id, reason);
+        }
+    }
+    Ok(waits)
+}
+
+/// The stored `created_at` instant in the same order-preserving form
+/// `rovai_thread_run_time_key` returns for `thread.runs` pagination.
+fn instant_sort_key(value: &str) -> Option<Vec<u8>> {
+    parse_timestamp(value).ok().map(|value| timestamp_key(&value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -591,6 +1152,354 @@ mod tests {
             timestamp_key(&cursor.last.created_at)
         );
     }
+    fn facts(status: &str, wait_reason: Option<&str>) -> RunWaitFacts {
+        RunWaitFacts {
+            status: status.into(),
+            wait_reason: wait_reason.map(str::to_owned),
+            ..RunWaitFacts::default()
+        }
+    }
+
+    fn schema_valid(reason: &WaitReason) -> bool {
+        crate::builtin_tool_cli_output::validate_schema(
+            &serde_json::to_value(reason).unwrap(),
+            &wait_reason_schema(),
+        )
+        .is_ok()
+    }
+
+    #[test]
+    fn wait_reason_publishes_only_the_four_provable_causes() {
+        // user_approval needs a pending approval row, not the Wait Reason alone.
+        let mut approved = facts("waiting", Some("approval"));
+        approved.has_pending_approval = true;
+        approved.pending_approval_summary = Some("Run git push origin main in /srv/app".into());
+        let reason = classify_wait_reason(&approved).unwrap();
+        assert_eq!(reason.kind, WaitReasonKind::UserApproval);
+        assert_eq!(reason.summary, "等待你批准：Run git push origin main in /srv/app");
+        assert_eq!(reason.recovery, Some(WaitReasonRecovery::Approve));
+        assert!(schema_valid(&reason));
+        assert!(classify_wait_reason(&facts("waiting", Some("approval"))).is_none());
+        let mut bare = facts("waiting", Some("approval"));
+        bare.has_pending_approval = true;
+        assert_eq!(
+            classify_wait_reason(&bare).unwrap().summary,
+            "等待你批准待确认的动作。"
+        );
+
+        // gateway covers the three runtime delivery reasons, with count facts.
+        let mut delivery = facts("waiting", Some("runtime_delivery"));
+        delivery.deliveries = DeliveryWaitCounts {
+            pending: 2,
+            delivering: 0,
+            failed: 0,
+        };
+        let reason = classify_wait_reason(&delivery).unwrap();
+        assert_eq!(reason.kind, WaitReasonKind::Gateway);
+        assert_eq!(reason.summary, "运行时投递待确认（待投递 2 项）。");
+        assert_eq!(reason.recovery, None);
+        delivery.deliveries.failed = 1;
+        let reason = classify_wait_reason(&delivery).unwrap();
+        assert_eq!(reason.summary, "运行时投递待确认（待投递 2 项，失败 1 项）。");
+        assert_eq!(reason.recovery, Some(WaitReasonRecovery::Inspect));
+        assert_eq!(
+            classify_wait_reason(&facts("waiting", Some("runtime_delivery_recovery")))
+                .unwrap()
+                .summary,
+            "运行时投递恢复中。"
+        );
+        let unknown = classify_wait_reason(&facts("waiting", Some("delivery_unknown"))).unwrap();
+        assert_eq!(unknown.kind, WaitReasonKind::Gateway);
+        assert_eq!(unknown.summary, "运行时投递结果未知，需要检查。");
+        assert_eq!(unknown.recovery, Some(WaitReasonRecovery::Inspect));
+
+        // remote_node: queued plus a provable offline target only.
+        let mut queued = facts("queued", None);
+        queued.remote_node = Some(RemoteNodeWait {
+            node_id: "node-7".into(),
+            online: false,
+        });
+        let reason = classify_wait_reason(&queued).unwrap();
+        assert_eq!(reason.kind, WaitReasonKind::RemoteNode);
+        assert_eq!(reason.summary, "远程节点 node-7 离线，等待上线后执行。");
+        assert_eq!(reason.recovery, None);
+        queued.remote_node = Some(RemoteNodeWait {
+            node_id: "node-7".into(),
+            online: true,
+        });
+        assert!(classify_wait_reason(&queued).is_none());
+        assert!(classify_wait_reason(&facts("queued", None)).is_none());
+        let mut waiting_remote = facts("waiting", Some("runtime_recovery"));
+        waiting_remote.remote_node = Some(RemoteNodeWait {
+            node_id: "node-7".into(),
+            online: false,
+        });
+        assert!(classify_wait_reason(&waiting_remote).is_none());
+
+        // error covers failure and the two blocked recovery reasons.
+        let mut failed = facts("failed", None);
+        failed.public_runtime_failure_json = Some(
+            json!({
+                "runtimeKind": "codex-cli", "origin": "runtime", "phase": "execution",
+                "code": "provider_error", "summary": "模型调用失败。", "detail": null,
+                "retryable": true
+            })
+            .to_string(),
+        );
+        failed.manual_retry_allowed = true;
+        let reason = classify_wait_reason(&failed).unwrap();
+        assert_eq!(reason.kind, WaitReasonKind::Error);
+        assert_eq!(reason.summary, "模型调用失败。");
+        assert_eq!(reason.recovery, Some(WaitReasonRecovery::Retry));
+        failed.manual_retry_allowed = false;
+        assert_eq!(classify_wait_reason(&failed).unwrap().recovery, None);
+        failed.public_runtime_failure_json = None;
+        failed.terminal_reason_code = Some("planned_shutdown_failed".into());
+        assert_eq!(
+            classify_wait_reason(&failed).unwrap().summary,
+            "计划关闭时执行失败。"
+        );
+        failed.terminal_reason_code = Some("camp_identity_clean_break".into());
+        assert_eq!(classify_wait_reason(&failed).unwrap().summary, "执行失败。");
+        assert_eq!(
+            classify_wait_reason(&facts("waiting", Some("recovery_blocked")))
+                .unwrap()
+                .kind,
+            WaitReasonKind::Error
+        );
+        assert_eq!(
+            classify_wait_reason(&facts("waiting", Some("network_recovery_blocked")))
+                .unwrap()
+                .recovery,
+            Some(WaitReasonRecovery::Inspect)
+        );
+
+        // Every other existing reason, and every unknown value, stays null.
+        for reason in [
+            "runtime_recovery",
+            "network_recovery",
+            "runtime_initializing",
+            "context_compaction",
+            "skill_projection_drain",
+            "action_execution",
+            "unknown_action_outcome",
+            "user_input",
+            "future_reason",
+        ] {
+            assert!(
+                classify_wait_reason(&facts("waiting", Some(reason))).is_none(),
+                "{reason}"
+            );
+        }
+        assert!(classify_wait_reason(&facts("waiting", None)).is_none());
+        for status in ["running", "succeeded", "cancelled"] {
+            assert!(
+                classify_wait_reason(&facts(status, Some("approval"))).is_none(),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn wait_reason_summaries_are_one_bounded_closed_line() {
+        let long = "很长的批准动作".repeat(40) + "\n第二行\t结束";
+        let reason = WaitReason::new(WaitReasonKind::UserApproval, &long, None);
+        assert_eq!(
+            reason.summary.chars().count(),
+            WAIT_REASON_SUMMARY_MAX_CHARS
+        );
+        assert!(reason.summary.ends_with('…'));
+        assert!(!reason.summary.contains('\n') && !reason.summary.contains('\t'));
+        assert!(schema_valid(&reason));
+        let exact = WaitReason::new(
+            WaitReasonKind::Gateway,
+            &"网".repeat(WAIT_REASON_SUMMARY_MAX_CHARS),
+            None,
+        );
+        assert_eq!(exact.summary.chars().count(), WAIT_REASON_SUMMARY_MAX_CHARS);
+        assert!(!exact.summary.ends_with('…'));
+        let empty = WaitReason::new(WaitReasonKind::Error, " \n ", None);
+        assert_eq!(empty.summary, "执行失败。");
+        for kind in [
+            WaitReasonKind::UserApproval,
+            WaitReasonKind::Gateway,
+            WaitReasonKind::RemoteNode,
+            WaitReasonKind::Error,
+        ] {
+            for recovery in [
+                None,
+                Some(WaitReasonRecovery::Approve),
+                Some(WaitReasonRecovery::Inspect),
+                Some(WaitReasonRecovery::Retry),
+            ] {
+                let reason = WaitReason::new(kind, "简短原因。", recovery);
+                assert!(schema_valid(&reason), "{reason:?}");
+            }
+        }
+        // The widened schema still accepts the historical null item field.
+        assert!(
+            crate::builtin_tool_cli_output::validate_schema(
+                &Value::Null,
+                &wait_reason_schema()
+            )
+            .is_ok()
+        );
+        for invalid in [
+            json!({"kind":"busy","summary":"x"}),
+            json!({"summary":"x"}),
+            json!({"kind":"error","summary":""}),
+            json!({"kind":"error","summary":"x","recovery":"escalate"}),
+            json!({"kind":"error","summary":"x","detail":"extra"}),
+            json!({"kind":"error","summary":"x".repeat(WAIT_REASON_SUMMARY_MAX_CHARS + 1)}),
+        ] {
+            assert!(
+                crate::builtin_tool_cli_output::validate_schema(&invalid, &wait_reason_schema())
+                    .is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+
+    /// Read-only fact sources for the Mission projection. Fixture DDL only: every
+    /// column already exists in the shipped schema.
+    fn wait_projection_fixture() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                r#"
+                CREATE TABLE conversation(id TEXT PRIMARY KEY, camp_id TEXT, agent_id TEXT, kind TEXT);
+                CREATE TABLE camp_turn(id TEXT PRIMARY KEY, camp_id TEXT);
+                CREATE TABLE agent_run(id TEXT PRIMARY KEY, camp_id TEXT, camp_turn_id TEXT,
+                    conversation_id TEXT, invocation_kind TEXT, status TEXT, wait_reason TEXT,
+                    manual_retry_allowed INTEGER NOT NULL DEFAULT 0,
+                    public_runtime_failure_json TEXT, terminal_reason_code TEXT, created_at TEXT);
+                CREATE TABLE approval(id TEXT PRIMARY KEY, action_id TEXT, action_summary TEXT,
+                    status TEXT, requested_at TEXT);
+                CREATE TABLE action_execution(id TEXT PRIMARY KEY, agent_run_id TEXT);
+                CREATE TABLE runtime_delivery_checkpoint(id TEXT PRIMARY KEY, agent_run_id TEXT, status TEXT);
+                CREATE TABLE execution_node(node_id TEXT PRIMARY KEY, role TEXT,
+                    session_opened_at TEXT, session_closed_at TEXT, revoked_at TEXT);
+                CREATE TABLE agent_run_execution_target(agent_run_id TEXT PRIMARY KEY, node_id TEXT);
+                CREATE TABLE member_execution_target(member_id TEXT PRIMARY KEY, node_id TEXT);
+                CREATE TABLE camp_message_delivery(id TEXT PRIMARY KEY, camp_id TEXT,
+                    recipient_agent_id TEXT, status TEXT, queue_sequence INTEGER,
+                    created_at TEXT, message_id TEXT);
+                "#,
+            )
+            .unwrap();
+        connection
+    }
+
+    #[test]
+    fn active_run_waits_use_the_thread_runs_scope_and_the_newest_instant() {
+        let connection = wait_projection_fixture();
+        connection
+            .execute_batch(
+                r#"
+                INSERT INTO conversation VALUES
+                    ('public', 'camp_1', 'agent_1', 'camp'),
+                    ('private', 'camp_1', 'agent_2', 'single_chat'),
+                    ('legacy-conversation', 'camp_1', 'agent_3', 'camp'),
+                    ('batch-conversation', 'camp_1', 'agent_9', 'camp'),
+                    ('other', 'camp_2', 'agent_5', 'camp');
+                INSERT INTO camp_turn VALUES ('legacy-turn', 'camp_1'), ('other-turn', 'camp_2');
+                -- A stored `direct` or `single_chat` Run owns no `camp_id`: its Thread
+                -- comes from the `camp_turn` row, exactly like `thread.runs`.
+                -- `gateway-old` is the older instant but the larger text spelling:
+                -- raw `created_at` DESC would pick it instead of `approval-new`.
+                INSERT INTO agent_run(id,camp_id,camp_turn_id,conversation_id,invocation_kind,
+                    status,wait_reason,created_at) VALUES
+                    ('gateway-old', NULL, 'legacy-turn', 'public', 'direct', 'waiting',
+                        'runtime_delivery', '2026-10-03T20:00:00+08:00'),
+                    ('approval-new', NULL, 'legacy-turn', 'public', 'direct', 'waiting',
+                        'approval', '2026-10-03T13:00:00Z'),
+                    ('private-invocation', NULL, 'legacy-turn', 'public', 'single_chat', 'waiting',
+                        'approval', '2026-10-03T14:00:00Z'),
+                    ('private-conversation', NULL, 'legacy-turn', 'private', 'direct', 'waiting',
+                        'approval', '2026-10-03T14:00:00Z'),
+                    ('legacy', NULL, 'legacy-turn', 'legacy-conversation', 'direct', 'waiting',
+                        'approval', '2026-10-03T11:00:00Z'),
+                    ('batch-run', 'camp_1', NULL, 'batch-conversation', 'batch', 'waiting',
+                        'approval', '2026-10-03T10:00:00Z'),
+                    ('elsewhere', NULL, 'other-turn', 'other', 'direct', 'waiting',
+                        'approval', '2026-10-03T14:30:00Z'),
+                    ('legacy-elsewhere', NULL, 'other-turn', 'other', 'direct', 'waiting',
+                        'approval', '2026-10-03T15:00:00Z');
+                INSERT INTO action_execution VALUES ('approval-action','approval-new'),
+                    ('private-invocation-action','private-invocation'),
+                    ('private-conversation-action','private-conversation'),
+                    ('legacy-action','legacy'),('batch-action','batch-run'),
+                    ('elsewhere-action','elsewhere'),
+                    ('legacy-elsewhere-action','legacy-elsewhere');
+                INSERT INTO approval VALUES
+                    ('a1','approval-action','Run git push origin main','pending','2026-10-03T12:00:00Z'),
+                    ('a2','private-invocation-action','Send private note','pending','2026-10-03T13:00:00Z'),
+                    ('a3','private-conversation-action','Send private note','pending','2026-10-03T13:30:00Z'),
+                    ('a4','legacy-action','Run the owned turn','pending','2026-10-03T10:00:00Z'),
+                    ('a5','batch-action','Run the batch turn','pending','2026-10-03T09:00:00Z'),
+                    ('a6','elsewhere-action','Run elsewhere','pending','2026-10-03T13:00:00Z'),
+                    ('a7','legacy-elsewhere-action','Run elsewhere','pending','2026-10-03T13:00:00Z');
+                INSERT INTO runtime_delivery_checkpoint VALUES
+                    ('c1','gateway-old','pending'),('c2','gateway-old','delivering');
+                -- Unclaimed queued work: only the member's explicit offline target proves it.
+                INSERT INTO camp_message_delivery VALUES
+                    ('d-agent-1','camp_1','agent_1','waiting',1,'2026-10-03T13:00:00Z',NULL),
+                    ('d-offline','camp_1','agent_6','waiting',2,'2026-10-03T13:00:00Z',NULL),
+                    ('d-online','camp_1','agent_7','waiting',3,'2026-10-03T13:00:00Z',NULL),
+                    ('d-claimed','camp_1','agent_8','claimed',4,'2026-10-03T13:00:00Z',NULL);
+                INSERT INTO execution_node VALUES
+                    ('node-offline','remote','2026-10-03T10:00:00Z','2026-10-03T10:00:20Z',NULL),
+                    ('node-online','remote','2026-10-03T10:00:00Z',NULL,NULL);
+                INSERT INTO member_execution_target VALUES
+                    ('agent_1','node-offline'),('agent_6','node-offline'),('agent_7','node-online');
+                "#,
+            )
+            .unwrap();
+        let waits = active_run_wait_reasons(&connection, "camp_1").unwrap();
+        assert_eq!(
+            waits.keys().cloned().collect::<Vec<_>>(),
+            ["agent_1", "agent_3", "agent_6", "agent_9"],
+            "newest Run per Agent; Single Chat, other Threads and unproven queues publish nothing"
+        );
+        // One of the four causes, end to end, from a pending approval row. The
+        // newest Run wins by instant, not by `created_at` text.
+        assert_eq!(waits["agent_1"].kind, WaitReasonKind::UserApproval);
+        assert_eq!(waits["agent_1"].summary, "等待你批准：Run git push origin main");
+        assert_eq!(waits["agent_1"].recovery, Some(WaitReasonRecovery::Approve));
+        // A Run owned through `camp_turn.camp_id` is in scope, exactly like
+        // `thread.runs`' `legacy_runs` branch.
+        assert_eq!(waits["agent_3"].kind, WaitReasonKind::UserApproval);
+        // A `batch` Run owns its `camp_id` directly: the other ownership branch.
+        assert_eq!(waits["agent_9"].kind, WaitReasonKind::UserApproval);
+        assert_eq!(waits["agent_9"].summary, "等待你批准：Run the batch turn");
+        // Unclaimed queued work publishes the same closed remote_node cause.
+        assert_eq!(waits["agent_6"].kind, WaitReasonKind::RemoteNode);
+        assert_eq!(
+            waits["agent_6"].summary,
+            "远程节点 node-offline 离线，等待上线后执行。"
+        );
+        // Single Chat invocation and Conversation, an online Node and a claimed
+        // Delivery never publish a wait.
+        for absent in ["agent_2", "agent_4", "agent_5", "agent_7", "agent_8"] {
+            assert!(!waits.contains_key(absent), "{absent}");
+        }
+        // The projection is a pure read.
+        let before = connection.total_changes();
+        assert_eq!(
+            active_run_wait_reasons(&connection, "camp_1").unwrap(),
+            waits
+        );
+        assert_eq!(connection.total_changes(), before);
+        // The camp filter is exact: another Thread sees only its own newest Run,
+        // so `camp_1`'s waiting Agents never leak into it.
+        let elsewhere = active_run_wait_reasons(&connection, "camp_2").unwrap();
+        assert_eq!(
+            elsewhere.keys().cloned().collect::<Vec<_>>(),
+            ["agent_5"]
+        );
+        assert_eq!(elsewhere["agent_5"].summary, "等待你批准：Run elsewhere");
+    }
 }
 
 #[cfg(all(test, feature = "extended-tests"))]
@@ -609,7 +1518,9 @@ mod read_tests {
             CREATE TABLE camp_turn(id TEXT PRIMARY KEY, camp_id TEXT, trigger_type TEXT, trigger_id TEXT,
                 UNIQUE(camp_id, trigger_type, trigger_id));
             CREATE TABLE agent_run(id TEXT PRIMARY KEY, camp_id TEXT, camp_turn_id TEXT, conversation_id TEXT,
-                invocation_kind TEXT, execution_epoch INTEGER DEFAULT 1, status TEXT,
+                invocation_kind TEXT, execution_epoch INTEGER DEFAULT 1, status TEXT, wait_reason TEXT,
+                last_error_code TEXT, manual_retry_allowed INTEGER NOT NULL DEFAULT 0,
+                public_runtime_failure_json TEXT, terminal_reason_code TEXT,
                 created_at TEXT DEFAULT '2026-10-03T12:00:00Z', started_at TEXT, ended_at TEXT, cancel_requested_at TEXT);
             CREATE INDEX agent_run_camp_delete_idx ON agent_run(camp_id, id) WHERE camp_id IS NOT NULL;
             CREATE INDEX agent_run_a2a_turn_idx ON agent_run(camp_turn_id, invocation_kind, created_at);
@@ -630,6 +1541,16 @@ mod read_tests {
             ALTER TABLE context_manifest ADD COLUMN created_at TEXT;
             ALTER TABLE context_manifest ADD COLUMN live_history_directory INTEGER NOT NULL DEFAULT 0;
             CREATE TABLE runtime_input_delivery(context_manifest_id TEXT, status TEXT);
+            -- Read-only fact sources for the wait reason projection. These are
+            -- fixture DDL, not a migration: every column already exists in the
+            -- shipped schema.
+            CREATE TABLE approval(id TEXT PRIMARY KEY, action_id TEXT, action_summary TEXT, status TEXT, requested_at TEXT);
+            CREATE TABLE action_execution(id TEXT PRIMARY KEY, agent_run_id TEXT);
+            CREATE TABLE runtime_delivery_checkpoint(id TEXT PRIMARY KEY, agent_run_id TEXT, status TEXT);
+            CREATE TABLE execution_node(node_id TEXT PRIMARY KEY, role TEXT, session_opened_at TEXT,
+                session_closed_at TEXT, revoked_at TEXT);
+            CREATE TABLE agent_run_execution_target(agent_run_id TEXT PRIMARY KEY, node_id TEXT);
+            CREATE TABLE member_execution_target(member_id TEXT PRIMARY KEY, node_id TEXT);
         "#).unwrap();
         connection
     }
@@ -885,6 +1806,173 @@ mod read_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn wait_reasons_are_recomputed_from_existing_rows_only() {
+        let mut connection = read_fixture();
+        connection
+            .execute("INSERT INTO camp VALUES (?1, 10, NULL)", [THREAD])
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO camp_turn(id,camp_id) VALUES ('historical', ?1)",
+                [THREAD],
+            )
+            .unwrap();
+        let insert_run = |connection: &Connection, id: &str, status: &str, wait: Option<&str>| {
+            connection
+                .execute(
+                    "INSERT INTO agent_run(id,camp_id,camp_turn_id,conversation_id,invocation_kind,status,wait_reason)
+                     VALUES(?1,?2,'historical','public','direct',?3,?4)",
+                    params![id, THREAD, status, wait],
+                )
+                .unwrap();
+        };
+        insert_run(&connection, "caller", "running", None);
+        insert_run(&connection, "approval-run", "waiting", Some("approval"));
+        insert_run(&connection, "approval-settled", "waiting", Some("approval"));
+        insert_run(&connection, "delivery-run", "waiting", Some("runtime_delivery"));
+        insert_run(
+            &connection,
+            "delivery-recovery-run",
+            "waiting",
+            Some("runtime_delivery_recovery"),
+        );
+        insert_run(
+            &connection,
+            "delivery-unknown-run",
+            "waiting",
+            Some("delivery_unknown"),
+        );
+        insert_run(&connection, "blocked-run", "waiting", Some("network_recovery_blocked"));
+        insert_run(&connection, "recovery-run", "waiting", Some("runtime_recovery"));
+        insert_run(&connection, "compaction-run", "waiting", Some("context_compaction"));
+        insert_run(&connection, "failed-run", "failed", None);
+        insert_run(&connection, "remote-queued", "queued", None);
+        insert_run(&connection, "remote-online", "queued", None);
+        insert_run(&connection, "remote-revoked", "queued", None);
+        insert_run(&connection, "local-queued", "queued", None);
+        connection
+            .execute_batch(
+                "INSERT INTO action_execution VALUES ('approval-action','approval-run'),
+                    ('settled-action','approval-settled');
+                 INSERT INTO approval VALUES ('pending-approval','approval-action',
+                    'Run git push origin main in /srv/app','pending','2026-10-03T12:00:00Z'),
+                    ('settled-approval','settled-action','Run tests in /srv/app','approved','2026-10-03T12:00:00Z');
+                 INSERT INTO runtime_delivery_checkpoint VALUES ('d1','delivery-run','pending'),
+                    ('d2','delivery-run','pending'),('d3','delivery-run','failed'),
+                    ('d4','delivery-recovery-run','delivering'),
+                    ('d5','delivery-unknown-run','failed');
+                 INSERT INTO execution_node VALUES
+                    ('node-offline','remote','2026-10-03T10:00:00Z','2026-10-03T10:00:20Z',NULL),
+                    ('node-online','remote','2026-10-03T10:00:00Z',NULL,NULL),
+                    ('node-revoked','remote','2026-10-03T10:00:00Z',NULL,'2026-10-03T11:00:00Z');
+                 INSERT INTO agent_run_execution_target VALUES
+                    ('remote-queued','node-offline'),('remote-online','node-online'),
+                    ('remote-revoked','node-revoked');",
+            )
+            .unwrap();
+        let failure = json!({
+            "runtimeKind": "codex-cli", "origin": "runtime", "phase": "execution",
+            "code": "provider_error", "summary": "模型调用失败。", "detail": null,
+            "retryable": true
+        });
+        connection
+            .execute(
+                "UPDATE agent_run SET public_runtime_failure_json = ?1, manual_retry_allowed = 1 WHERE id = 'failed-run'",
+                [failure.to_string()],
+            )
+            .unwrap();
+        // Unclaimed queued work: the member's own remote selection is the fact.
+        for (agent, sequence) in [("agent_2", 2), ("agent_3", 3), ("agent_4", 4)] {
+            connection
+                .execute(
+                    "INSERT INTO camp_message_delivery(camp_id,recipient_agent_id,status,queue_sequence,created_at,message_id,id)
+                     VALUES(?1,?2,'waiting',?3,'2026-10-03T13:00:00Z',NULL,?4)",
+                    params![THREAD, agent, sequence, format!("delivery-{agent}")],
+                )
+                .unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO member_execution_target VALUES ('agent_2','node-offline'),
+                    ('agent_3','node-online');",
+            )
+            .unwrap();
+        let run = AuthenticatedTeamToolRun {
+            camp_id: THREAD.into(),
+            agent_id: "agent_1".into(),
+            agent_run_id: "caller".into(),
+            execution_epoch: 1,
+        };
+        let tx = connection.transaction().unwrap();
+        let before = tx.total_changes();
+        let result = read_transaction(&tx, &run, &ThreadRunsInput::default()).unwrap();
+        assert_eq!(tx.total_changes(), before, "query must not mutate business data");
+        crate::builtin_tool_cli_output::validate_schema(&result, &output_schema()).unwrap();
+        tx.commit().unwrap();
+        let items = result["items"].as_array().unwrap();
+        let by_run = |id: &str| {
+            items
+                .iter()
+                .find(|item| item["agentRunId"] == id)
+                .unwrap()["waitReason"]
+                .clone()
+        };
+        let unclaimed = |agent: &str| {
+            items
+                .iter()
+                .find(|item| item["agentId"] == agent && item["agentRunId"].is_null())
+                .unwrap()["waitReason"]
+                .clone()
+        };
+        let approval = by_run("approval-run");
+        assert_eq!(approval["kind"], "user_approval");
+        assert_eq!(approval["summary"], "等待你批准：Run git push origin main in /srv/app");
+        assert_eq!(approval["recovery"], "approve");
+        assert_eq!(approval.as_object().unwrap().len(), 3);
+        // The same Wait Reason without a pending approval proves nothing.
+        assert_eq!(by_run("approval-settled"), Value::Null);
+        let delivery = by_run("delivery-run");
+        assert_eq!(delivery["kind"], "gateway");
+        assert_eq!(delivery["summary"], "运行时投递待确认（待投递 2 项，失败 1 项）。");
+        assert_eq!(delivery["recovery"], "inspect");
+        let recovery = by_run("delivery-recovery-run");
+        assert_eq!(recovery["summary"], "运行时投递恢复中（待投递 1 项）。");
+        assert!(recovery.get("recovery").is_none());
+        assert_eq!(by_run("delivery-unknown-run")["kind"], "gateway");
+        assert_eq!(by_run("delivery-unknown-run")["recovery"], "inspect");
+        assert_eq!(by_run("blocked-run")["kind"], "error");
+        assert_eq!(by_run("blocked-run")["recovery"], "inspect");
+        let failed = by_run("failed-run");
+        assert_eq!(failed["kind"], "error");
+        assert_eq!(failed["summary"], "模型调用失败。");
+        assert_eq!(failed["recovery"], "retry");
+        // Existing recovery reasons stay unclassified instead of being guessed.
+        for id in ["recovery-run", "compaction-run", "caller"] {
+            assert_eq!(by_run(id), Value::Null, "{id}");
+        }
+        let remote = by_run("remote-queued");
+        assert_eq!(remote["kind"], "remote_node");
+        assert_eq!(remote["summary"], "远程节点 node-offline 离线，等待上线后执行。");
+        assert!(remote.get("recovery").is_none());
+        // An online or revoked target, and a local Run, publish no remote cause.
+        for id in ["remote-online", "remote-revoked", "local-queued"] {
+            assert_eq!(by_run(id), Value::Null, "{id}");
+        }
+        let queued = unclaimed("agent_2");
+        assert_eq!(queued["kind"], "remote_node");
+        assert_eq!(queued["summary"], "远程节点 node-offline 离线，等待上线后执行。");
+        assert_eq!(unclaimed("agent_3"), Value::Null);
+        assert_eq!(unclaimed("agent_4"), Value::Null);
+        // The same facts, read again, produce the same projection: nothing above
+        // wrote a wait reason anywhere.
+        let tx = connection.transaction().unwrap();
+        let again = read_transaction(&tx, &run, &ThreadRunsInput::default()).unwrap();
+        crate::builtin_tool_cli_output::validate_schema(&again, &output_schema()).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(again["items"], result["items"]);
     }
 
     #[test]

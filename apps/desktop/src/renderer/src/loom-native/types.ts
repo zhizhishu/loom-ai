@@ -1,4 +1,6 @@
 import type {
+  ActiveRunWaitKind,
+  ActiveRunWaitView,
   AgentProfile,
   HiddenThreadItem,
   LoomArtifact,
@@ -13,6 +15,8 @@ import type {
   ThreadSnapshot
 } from '@contracts'
 export type {
+  ActiveRunWaitKind,
+  ActiveRunWaitView,
   AgentProfile,
   HiddenThreadItem,
   LoomArtifact,

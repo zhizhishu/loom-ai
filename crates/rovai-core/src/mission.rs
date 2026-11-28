@@ -174,6 +174,12 @@ pub struct MissionRecord {
     pub member_agent_ids: Vec<String>,
     pub default_lead_agent_id: Option<String>,
     pub running_agent_ids: Vec<String>,
+    /// Additive: the same closed wait reason `thread.runs` publishes, keyed by
+    /// Agent, and only for Agents whose active Run has one of the four provable
+    /// causes. Omitted when it would be empty.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub active_run_waits:
+        std::collections::BTreeMap<String, crate::thread_runs::WaitReason>,
     pub start_available: bool,
     pub has_unread: bool,
     pub workspace_ever_created: bool,
@@ -984,6 +990,7 @@ fn load_record(connection: &Connection, id: &str) -> Result<Option<MissionRecord
     let start_available = mission_start_available(connection, &mission_id, &camp_id)?;
     let (workspace_ever_created, workspace_resources_present, cleanup_available, workspace_cleanup) =
         crate::mission_workspace::cleanup_projection(connection, &mission_id, &camp_id)?;
+    let active_run_waits = crate::thread_runs::active_run_wait_reasons(connection, &camp_id)?;
     Ok(Some(MissionRecord {
         description_content,
         has_unread,
@@ -1001,6 +1008,7 @@ fn load_record(connection: &Connection, id: &str) -> Result<Option<MissionRecord
         running_agent_ids: strings(
             "SELECT DISTINCT c.agent_id FROM agent_run r JOIN conversation c ON c.id=r.conversation_id WHERE c.camp_id=?1 AND r.status IN ('queued','running','waiting') ORDER BY c.agent_id",
         )?,
+        active_run_waits,
         start_available,
         camp_id,
         project_path,
@@ -1476,6 +1484,139 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some("Implement, review, report.")
+        );
+    }
+
+    #[test]
+    fn mission_record_publishes_active_run_waits_keyed_by_agent_id() {
+        let mut db = crate::test_support::seeded_runtime_database_owned();
+        let directory = db.directory().join("workspace-waits");
+        std::fs::create_dir_all(&directory).unwrap();
+        let service = MissionService::default();
+        let created = service
+            .create(
+                &mut db,
+                &command(CreateMissionCommand {
+                    team: None,
+                    description_content: None,
+                    title: "等待".into(),
+                    description: "waits".into(),
+                    project_path: directory.to_str().unwrap().into(),
+                    project_binding_kind: ProjectBindingKind::Directory,
+                    member_agent_ids: vec!["agent_1".into(), "agent_2".into()],
+                    default_lead_agent_id: "agent_1".into(),
+                    tags: vec![],
+                    source_attachments: vec![],
+                }),
+            )
+            .unwrap();
+        let id = created.result.payload["missionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let record = service.get(&db, &id).unwrap().unwrap();
+        assert!(
+            record.active_run_waits.is_empty(),
+            "no active Run publishes no wait fact"
+        );
+        assert!(
+            serde_json::to_value(&record)
+                .unwrap()
+                .get("activeRunWaits")
+                .is_none(),
+            "an empty map is omitted, so an old Reader stays compatible"
+        );
+        let camp_id = record.camp_id.clone();
+        db.connection()
+            .execute(
+                "INSERT INTO conversation(id,camp_id,agent_id,created_at,updated_at)
+                 VALUES('conversation-wait',?1,'agent_1','2026-10-03T12:00:00Z','2026-10-03T12:00:00Z')",
+                [&camp_id],
+            )
+            .unwrap();
+        let conversation_id = "conversation-wait".to_string();
+        db.connection()
+            .execute(
+                "INSERT INTO camp_turn(id,camp_id,trigger_type,trigger_id,status,created_at,updated_at)
+                 VALUES('turn-wait',?1,'system_event','turn-trigger','running','2026-10-03T12:00:00Z','2026-10-03T12:00:00Z')",
+                [&camp_id],
+            )
+            .unwrap();
+        db.connection()
+            .execute(
+                // A non-batch Run carries no `camp_id`: its Thread ownership is the
+                // `camp_turn` row, which is the same path `thread.runs` reads.
+                "INSERT INTO agent_run(id,camp_id,camp_turn_id,conversation_id,
+                    initial_camp_context_through_sequence,initial_conversation_context_through_sequence,
+                    responsibility_key,start_reason,purpose,completion_role,effective_config_json,
+                    status,wait_reason,idempotency_key,runtime_adapter_kind,execution_epoch,
+                    created_at,updated_at)
+                 VALUES('run-wait',NULL,'turn-wait',?1,0,0,'wait-responsibility','initial','test',
+                    'required','{}','waiting','runtime_delivery','run-wait','codex-cli',1,
+                    '2026-10-03T12:00:00Z','2026-10-03T12:00:00Z')",
+                params![conversation_id],
+            )
+            .unwrap();
+        db.connection()
+            .execute(
+                "INSERT INTO runtime_delivery_checkpoint(id,agent_run_id,delivery_kind,
+                    payload_digest,payload_json,target_execution_epoch,status,available_at,
+                    created_at,updated_at)
+                 VALUES('wait-checkpoint','run-wait','action_result','digest','{}',1,'pending',
+                    '2026-10-03T12:00:00Z','2026-10-03T12:00:00Z','2026-10-03T12:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let record = service.get(&db, &id).unwrap().unwrap();
+        assert_eq!(
+            record.active_run_waits.keys().cloned().collect::<Vec<_>>(),
+            ["agent_1"],
+            "the projection is keyed by the waiting Run's agent id"
+        );
+        let wait = &record.active_run_waits["agent_1"];
+        assert_eq!(wait.kind, crate::thread_runs::WaitReasonKind::Gateway);
+        assert_eq!(wait.summary, "运行时投递待确认（待投递 1 项）。");
+        assert_eq!(wait.recovery, None);
+        let encoded = serde_json::to_value(&record).unwrap();
+        assert_eq!(encoded["activeRunWaits"]["agent_1"]["kind"], "gateway");
+        assert_eq!(
+            encoded["activeRunWaits"]["agent_1"]["summary"],
+            "运行时投递待确认（待投递 1 项）。"
+        );
+        assert!(
+            encoded["activeRunWaits"]["agent_1"].get("recovery").is_none(),
+            "an absent recovery stays absent instead of a guessed action"
+        );
+        // A settled delivery publishes nothing: the cause needs live facts.
+        db.connection()
+            .execute(
+                "UPDATE runtime_delivery_checkpoint SET status='acked' WHERE id='wait-checkpoint'",
+                [],
+            )
+            .unwrap();
+        db.connection()
+            .execute(
+                "UPDATE agent_run SET wait_reason='runtime_delivery_recovery' WHERE id='run-wait'",
+                [],
+            )
+            .unwrap();
+        let settled = service.get(&db, &id).unwrap().unwrap();
+        assert_eq!(settled.active_run_waits["agent_1"].kind, crate::thread_runs::WaitReasonKind::Gateway);
+        db.connection()
+            .execute(
+                "UPDATE agent_run SET status='succeeded', wait_reason=NULL,
+                    ended_at='2026-10-03T12:05:00Z' WHERE id='run-wait'",
+                [],
+            )
+            .unwrap();
+        assert!(
+            service
+                .get(&db, &id)
+                .unwrap()
+                .unwrap()
+                .active_run_waits
+                .is_empty(),
+            "a terminal Run stops publishing a wait"
         );
     }
 

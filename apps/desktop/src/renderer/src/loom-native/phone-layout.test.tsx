@@ -105,6 +105,23 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(phoneBlocks(nativeCss)).not.toContain('.ln-inspector{width:var(--ln-inspector)')
   })
 
+  it('keeps the collaboration board single-column on a 390x844 phone and wraps a Core wait reason', () => {
+    // 协作面板自带 700px 窄屏层；390 宽落在这层里，先抽出来再断言，不用「全文件出现过」冒充窄屏生效。
+    const boardCss = read('apps/desktop/src/renderer/src/loom-native/bot-board.css')
+    const boardNarrow = boardCss.slice(boardCss.indexOf('@media (max-width: 700px)'))
+    expect(boardNarrow).toContain('.ln-board-columns { grid-template-columns: minmax(0, 1fr); }')
+    expect(boardNarrow).toContain('.ln-board-wait-summary { flex-basis: 100%; }')
+    expect(boardCss).toMatch(/\.ln-bot-board \{[^}]*overflow: auto/)
+    // 等待原因的长 summary 在窄卡里换行并夹两行，不靠固定宽度撑出横向滚动。
+    expect(boardCss).toMatch(/\.ln-board-wait-summary \{[^}]*overflow-wrap: anywhere/)
+    expect(boardCss).toMatch(/\.ln-board-wait-label \{[^}]*max-width: 100%/)
+    // 触达目标保持 44px；除按钮的 44px 触达宽之外没有别的 px 最小宽能把 390 撑破。
+    expect(boardCss).toContain('min-height: 44px')
+    const fixedWidths = [...boardCss.matchAll(/min-width: (\d+)px/g)].map(match => Number(match[1]))
+    expect(fixedWidths.length).toBeGreaterThan(0)
+    expect(fixedWidths.every(width => width <= 44)).toBe(true)
+  })
+
   it('covers 看群 / 任务进度 / 发指令 / 批准 / 看附件 in the 520px layer', () => {
     // 看群：身份胶囊能把标题让出去（不撑破 340px 的群头），工作根在手机只留图标。
     expect(phone).toMatch(/\.ln-identity-pill\{flex:0 1 auto;min-width:0;padding-right:9px!important\}/)

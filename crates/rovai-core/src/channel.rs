@@ -974,6 +974,14 @@ pub struct ChannelExecutionConsoleSourceView {
     pub run_created_at: String,
     pub evidence: Vec<AgentRunExecutionEvidenceView>,
     pub public_output: Option<String>,
+    /// Additive: the sealed 16 KiB budget dropped the oldest Evidence rows.
+    /// Absent on live sources and on every row sealed before the budget existed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub evidence_truncated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public_output_truncated: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub dropped_count: u64,
     pub started_at: Option<String>,
     pub terminal_at: Option<String>,
     pub target_app_id: String,
@@ -1033,6 +1041,9 @@ pub struct ChannelExecutionWebSnapshotView {
     pub camp: ChannelExecutionWebThreadView,
     pub agent: ChannelExecutionWebAgentView,
     pub runs: Vec<ChannelExecutionWebRunView>,
+    /// Additive: only present when a budget forced preview-only Evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1049,6 +1060,20 @@ pub struct ChannelExecutionWebAgentView {
     pub display_name: String,
 }
 
+/// Hard ceiling for the persisted terminal card snapshot. Degradation markers
+/// are part of the measured bytes, so every step re-serializes and re-measures.
+const SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES: usize = 16 * 1024;
+const EXECUTION_WEB_RUN_BUDGET_BYTES: usize = 64 * 1024;
+const EXECUTION_WEB_RESPONSE_BUDGET_BYTES: usize = 512 * 1024;
+/// Floor a Run is shrunk to when the whole response cannot hold every card.
+const EXECUTION_WEB_PREVIEW_RUN_BUDGET_BYTES: usize = 4 * 1024;
+const EXECUTION_WEB_TRIGGER_PREVIEW_BYTES: usize = 400;
+const EXECUTION_WEB_PURPOSE_PREVIEW_BYTES: usize = 200;
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
 /// Content snapshot, not card/view state. Once sealed, even canonical activity
 /// updates and late public messages must not change what pagination reads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1061,6 +1086,13 @@ struct SealedExecutionConsoleSnapshot {
     run: ChannelExecutionConsoleRunView,
     evidence: Vec<AgentRunExecutionEvidenceView>,
     public_output: Option<String>,
+    /// Additive: legacy rows deserialize through serde defaults and are never rewritten.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    public_output_truncated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    evidence_truncated: bool,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    dropped_count: u64,
     started_at: Option<String>,
     terminal_at: Option<String>,
 }
@@ -1117,9 +1149,499 @@ fn capture_execution_console_snapshot(
         },
         evidence,
         public_output,
+        public_output_truncated: false,
+        evidence_truncated: false,
+        dropped_count: 0,
         started_at,
         terminal_at,
     })
+}
+
+fn utf8_prefix_floor(value: &str, max_bytes: usize) -> usize {
+    let mut end = max_bytes.min(value.len());
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+fn sealed_snapshot_len(snapshot: &SealedExecutionConsoleSnapshot) -> Result<usize> {
+    Ok(serde_json::to_string(snapshot)?.len())
+}
+
+fn sealed_snapshot_with_dropped_evidence_len(
+    snapshot: &SealedExecutionConsoleSnapshot,
+    drop: usize,
+) -> Result<usize> {
+    let mut candidate = snapshot.clone();
+    let drop = drop.min(candidate.evidence.len());
+    candidate.evidence.drain(0..drop);
+    candidate.evidence_truncated = true;
+    candidate.dropped_count = candidate.dropped_count.saturating_add(drop as u64);
+    sealed_snapshot_len(&candidate)
+}
+
+/// Keeps the largest UTF-8 safe prefix of publicOutput that fits the budget once
+/// the `publicOutputTruncated` marker is included. Returns whether it shortened.
+fn truncate_sealed_public_output_to_budget(
+    snapshot: &mut SealedExecutionConsoleSnapshot,
+) -> Result<bool> {
+    let Some(original) = snapshot.public_output.take() else {
+        return Ok(false);
+    };
+    if original.is_empty() {
+        snapshot.public_output = Some(original);
+        return Ok(false);
+    }
+    snapshot.public_output = Some(String::new());
+    let mut best = (sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES)
+        .then_some(0usize);
+    let mut low = 0usize;
+    let mut high = utf8_prefix_floor(&original, SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES);
+    while low < high {
+        let mid = low + (high - low + 1) / 2;
+        let end = utf8_prefix_floor(&original, mid);
+        snapshot.public_output = Some(original[..end].to_string());
+        if sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
+            best = Some(best.map_or(end, |current| current.max(end)));
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let end = best.unwrap_or(0);
+    snapshot.public_output = Some(original[..end].to_string());
+    Ok(end < original.len())
+}
+
+/// Drops the oldest Evidence rows (the lowest sequences) until the snapshot
+/// fits, accounting for `evidenceTruncated` and `droppedCount` bytes.
+fn drop_oldest_sealed_evidence_to_budget(
+    snapshot: &mut SealedExecutionConsoleSnapshot,
+) -> Result<()> {
+    let total = snapshot.evidence.len();
+    if total == 0 {
+        return Ok(());
+    }
+    let drop = if sealed_snapshot_with_dropped_evidence_len(snapshot, total)?
+        > SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES
+    {
+        total
+    } else {
+        // Size shrinks as more leading rows disappear: find the smallest drop
+        // that fits so the newest suffix survives.
+        let mut low = 0usize;
+        let mut high = total;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if sealed_snapshot_with_dropped_evidence_len(snapshot, mid)?
+                <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES
+            {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        low
+    };
+    if drop > 0 {
+        snapshot.evidence.drain(0..drop);
+        snapshot.dropped_count = snapshot.dropped_count.saturating_add(drop as u64);
+        snapshot.evidence_truncated = true;
+    }
+    Ok(())
+}
+
+fn truncate_sealed_agent_display_name_to_budget(
+    snapshot: &mut SealedExecutionConsoleSnapshot,
+) -> Result<()> {
+    if sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
+        return Ok(());
+    }
+    let original = std::mem::take(&mut snapshot.agent_display_name);
+    let mut best = (sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES)
+        .then_some(0usize);
+    let mut low = 0usize;
+    let mut high = utf8_prefix_floor(&original, SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES);
+    while low < high {
+        let mid = low + (high - low + 1) / 2;
+        let end = utf8_prefix_floor(&original, mid);
+        snapshot.agent_display_name = original[..end].to_string();
+        if sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
+            best = Some(best.map_or(end, |current| current.max(end)));
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let end = best.unwrap_or(0);
+    snapshot.agent_display_name = original[..end].to_string();
+    Ok(())
+}
+
+/// Last resort: keep only the run identity/status skeleton plus degradation markers.
+fn reduce_sealed_snapshot_to_skeleton(
+    snapshot: &mut SealedExecutionConsoleSnapshot,
+) -> Result<()> {
+    let dropped = snapshot
+        .dropped_count
+        .saturating_add(snapshot.evidence.len() as u64);
+    snapshot.evidence.clear();
+    if dropped > 0 {
+        snapshot.dropped_count = dropped;
+        snapshot.evidence_truncated = true;
+    }
+    if snapshot.public_output.take().is_some() {
+        snapshot.public_output_truncated = true;
+    }
+    truncate_sealed_agent_display_name_to_budget(snapshot)?;
+    if sealed_snapshot_len(snapshot)? > SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
+        snapshot.started_at = None;
+        snapshot.terminal_at = None;
+    }
+    Ok(())
+}
+
+/// Ladder: publicOutput → oldest Evidence → skeleton. Every rung re-serializes,
+/// so markers count against the same hard budget, and the result is idempotent.
+fn serialize_sealed_execution_console_snapshot(
+    mut snapshot: SealedExecutionConsoleSnapshot,
+) -> Result<String> {
+    let mut encoded = serde_json::to_string(&snapshot)?;
+    if encoded.len() > SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
+        if snapshot.public_output.is_some() {
+            snapshot.public_output_truncated = true;
+            if !truncate_sealed_public_output_to_budget(&mut snapshot)? {
+                snapshot.public_output_truncated = false;
+            }
+            encoded = serde_json::to_string(&snapshot)?;
+        }
+        if encoded.len() > SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
+            drop_oldest_sealed_evidence_to_budget(&mut snapshot)?;
+            encoded = serde_json::to_string(&snapshot)?;
+        }
+        if encoded.len() > SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
+            reduce_sealed_snapshot_to_skeleton(&mut snapshot)?;
+            encoded = serde_json::to_string(&snapshot)?;
+        }
+    }
+    anyhow::ensure!(
+        encoded.len() <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES,
+        "sealed execution console snapshot exceeds {} bytes",
+        SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES
+    );
+    Ok(encoded)
+}
+
+struct ExecutionWebRunHydrationBackup {
+    evidence: Vec<(usize, Value, bool)>,
+}
+
+fn execution_web_run_len(run: &ChannelExecutionWebRunView) -> Result<usize> {
+    Ok(serde_json::to_string(run)?.len())
+}
+
+/// Blob bytes are an upper bound for the re-serialized hydrated payload; this
+/// cheap estimate lets a 64 MiB Blob be rejected without reading it at all.
+fn execution_web_run_hydrated_len_estimate(run: &ChannelExecutionWebRunView) -> Result<usize> {
+    let mut estimate = execution_web_run_len(run)?;
+    for evidence in &run.evidence {
+        if evidence.content_blob_id.is_none() || !evidence.is_truncated {
+            continue;
+        }
+        let preview_len = serde_json::to_string(evidence)?.len();
+        let content_len = usize::try_from(evidence.content_byte_count.max(0)).unwrap_or(usize::MAX);
+        estimate = estimate
+            .saturating_sub(preview_len)
+            .saturating_add(content_len);
+    }
+    Ok(estimate)
+}
+
+/// The published envelope without its Runs, measured exactly as it would serialize
+/// with the given `truncated` marker, so the marker's own bytes are never free.
+fn execution_web_snapshot_overhead_len(
+    snapshot: &ChannelExecutionWebSnapshotView,
+    truncated: Option<bool>,
+) -> Result<usize> {
+    let mut measure = snapshot.clone();
+    measure.runs.clear();
+    measure.truncated = truncated;
+    Ok(serde_json::to_string(&measure)?.len())
+}
+
+fn execution_web_snapshot_serialized_len(snapshot: &ChannelExecutionWebSnapshotView) -> Result<usize> {
+    Ok(serde_json::to_string(snapshot)?.len())
+}
+
+fn hydrate_execution_web_run(
+    run: &mut ChannelExecutionWebRunView,
+    read_blob: &mut impl FnMut(&str) -> Result<Vec<u8>>,
+) -> Result<Option<ExecutionWebRunHydrationBackup>> {
+    let mut backup = Vec::new();
+    for (index, evidence) in run.evidence.iter_mut().enumerate() {
+        let Some(blob_id) = evidence.content_blob_id.clone() else {
+            continue;
+        };
+        // The snapshot pins the immutable content-addressed Blob, not a re-read
+        // of current Evidence: hydrate its exact bytes before re-measuring.
+        let bytes = read_blob(&blob_id)?;
+        let payload: Value =
+            serde_json::from_slice(&bytes).context("execution evidence payload invalid")?;
+        backup.push((
+            index,
+            std::mem::replace(&mut evidence.payload, payload),
+            evidence.is_truncated,
+        ));
+        evidence.is_truncated = false;
+    }
+    Ok((!backup.is_empty()).then_some(ExecutionWebRunHydrationBackup { evidence: backup }))
+}
+
+fn restore_execution_web_run(
+    run: &mut ChannelExecutionWebRunView,
+    backup: ExecutionWebRunHydrationBackup,
+) {
+    for (index, payload, is_truncated) in backup.evidence {
+        if let Some(evidence) = run.evidence.get_mut(index) {
+            evidence.payload = payload;
+            evidence.is_truncated = is_truncated;
+        }
+    }
+}
+
+fn execution_web_run_without_oldest_evidence_len(
+    run: &ChannelExecutionWebRunView,
+    drop: usize,
+) -> Result<usize> {
+    let mut candidate = run.clone();
+    let drop = drop.min(candidate.evidence.len());
+    candidate.evidence.drain(0..drop);
+    execution_web_run_len(&candidate)
+}
+
+/// Shrinks one Run's own base content until it fits `limit`, in the order users
+/// lose the least: file changes, then the oldest Evidence rows (the newest suffix
+/// survives), then the public output prefix, then the card texts. Identity,
+/// status, timestamps and the preview facts are never rewritten. Returns whether
+/// anything was removed; a Run already inside the limit is untouched.
+fn fit_execution_web_run_content(
+    run: &mut ChannelExecutionWebRunView,
+    limit: usize,
+) -> Result<bool> {
+    if execution_web_run_len(run)? <= limit {
+        return Ok(false);
+    }
+    let mut changed = run.file_changes.take().is_some();
+    if execution_web_run_len(run)? <= limit {
+        return Ok(changed);
+    }
+    let evidence_len = run.evidence.len();
+    if evidence_len > 0 {
+        let drop = if execution_web_run_without_oldest_evidence_len(run, evidence_len)? <= limit {
+            // Size shrinks as more leading rows disappear: find the smallest drop
+            // that fits so the newest Evidence survives.
+            let (mut low, mut high) = (0usize, evidence_len);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if execution_web_run_without_oldest_evidence_len(run, mid)? <= limit {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            low
+        } else {
+            evidence_len
+        };
+        if drop > 0 {
+            run.evidence.drain(0..drop);
+            changed = true;
+        }
+        if execution_web_run_len(run)? <= limit {
+            return Ok(changed);
+        }
+    }
+    if let Some(original) = run.public_output.take() {
+        if execution_web_run_len(run)? <= limit {
+            // The output itself cannot fit: keep the largest UTF-8 safe prefix
+            // that does, measured with the shortened output in place.
+            let mut best = Some(0usize);
+            let (mut low, mut high) = (0usize, utf8_prefix_floor(&original, limit));
+            while low < high {
+                let mid = low + (high - low + 1) / 2;
+                let end = utf8_prefix_floor(&original, mid);
+                run.public_output = Some(original[..end].to_string());
+                if execution_web_run_len(run)? <= limit {
+                    best = Some(best.map_or(end, |current| current.max(end)));
+                    low = mid;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            run.public_output = Some(original[..best.unwrap_or(0)].to_string());
+            if execution_web_run_len(run)? > limit {
+                // Two extra quotes over `null` are enough to break the cap.
+                run.public_output = None;
+            }
+        }
+        changed = true;
+        if execution_web_run_len(run)? <= limit {
+            return Ok(changed);
+        }
+    }
+    let end = utf8_prefix_floor(&run.trigger.summary, EXECUTION_WEB_TRIGGER_PREVIEW_BYTES);
+    if end < run.trigger.summary.len() {
+        run.trigger.summary.truncate(end);
+        changed = true;
+    }
+    if execution_web_run_len(run)? <= limit {
+        return Ok(changed);
+    }
+    let end = utf8_prefix_floor(&run.purpose, EXECUTION_WEB_PURPOSE_PREVIEW_BYTES);
+    if end < run.purpose.len() {
+        run.purpose.truncate(end);
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// Hydrates Blob payloads newest-first only while the single-Run 64 KiB and
+/// whole-response 512 KiB budgets hold. Rejected hydration keeps the existing
+/// `contentBlobId` / `isTruncated` / preview facts and only flips the additive
+/// `truncated` marker, so non-over-budget responses are byte-identical.
+///
+/// Both budgets are hard ceilings, marker included. A response whose base
+/// content alone overflows is degraded in place (oldest Runs first, the focus Run
+/// last) and finally fails closed instead of publishing an over-budget body.
+fn bound_execution_web_snapshot(
+    snapshot: &mut ChannelExecutionWebSnapshotView,
+    mut read_blob: impl FnMut(&str) -> Result<Vec<u8>>,
+) -> Result<()> {
+    let run_count = snapshot.runs.len();
+    let separators = run_count.saturating_sub(1);
+    // Every budget below reserves the marker's own serialized bytes, so a
+    // response that ends up carrying `truncated:true` still fits.
+    let plain_overhead = execution_web_snapshot_overhead_len(snapshot, None)?;
+    let marker_overhead = execution_web_snapshot_overhead_len(snapshot, Some(true))?;
+    let marker_bytes = marker_overhead.saturating_sub(plain_overhead);
+    let hydration_budget = EXECUTION_WEB_RESPONSE_BUDGET_BYTES - marker_bytes;
+
+    let mut run_lens = snapshot
+        .runs
+        .iter()
+        .map(execution_web_run_len)
+        .collect::<Result<Vec<_>>>()?;
+    let mut total = plain_overhead + run_lens.iter().sum::<usize>() + separators;
+    let mut truncated = total > EXECUTION_WEB_RESPONSE_BUDGET_BYTES;
+
+    // The per-Run cap is a real cap: a Run whose own base content exceeds 64 KiB
+    // can never be published whole, so shrink it before it can refuse hydration.
+    for index in 0..run_count {
+        if run_lens[index] <= EXECUTION_WEB_RUN_BUDGET_BYTES {
+            continue;
+        }
+        if fit_execution_web_run_content(&mut snapshot.runs[index], EXECUTION_WEB_RUN_BUDGET_BYTES)? {
+            truncated = true;
+        }
+        run_lens[index] = execution_web_run_len(&snapshot.runs[index])?;
+        anyhow::ensure!(
+            run_lens[index] <= EXECUTION_WEB_RUN_BUDGET_BYTES,
+            "execution web Run content exceeds {} bytes",
+            EXECUTION_WEB_RUN_BUDGET_BYTES
+        );
+        total = plain_overhead + run_lens.iter().sum::<usize>() + separators;
+    }
+
+    let mut backups = (0..run_count)
+        .map(|_| None)
+        .collect::<Vec<Option<ExecutionWebRunHydrationBackup>>>();
+    let mut hydrated = Vec::new();
+    // Runs are ordered oldest-first; prepare the focus/newest cards first.
+    for index in (0..run_count).rev() {
+        let base_len = run_lens[index];
+        let remaining = total.saturating_sub(base_len);
+        let estimate = execution_web_run_hydrated_len_estimate(&snapshot.runs[index])?;
+        if base_len > EXECUTION_WEB_RUN_BUDGET_BYTES
+            || remaining.saturating_add(estimate) > hydration_budget
+        {
+            truncated = true;
+            continue;
+        }
+        let Some(backup) = hydrate_execution_web_run(&mut snapshot.runs[index], &mut read_blob)?
+        else {
+            continue;
+        };
+        let hydrated_len = execution_web_run_len(&snapshot.runs[index])?;
+        let projected = remaining.saturating_add(hydrated_len);
+        if hydrated_len > EXECUTION_WEB_RUN_BUDGET_BYTES || projected > hydration_budget {
+            restore_execution_web_run(&mut snapshot.runs[index], backup);
+            truncated = true;
+        } else {
+            run_lens[index] = hydrated_len;
+            total = projected;
+            backups[index] = Some(backup);
+            hydrated.push(index);
+        }
+    }
+    if truncated {
+        snapshot.truncated = Some(true);
+        // The marker itself is budgeted: shed hydration oldest-first until the
+        // serialized response fits, or until only preview facts remain.
+        while execution_web_snapshot_serialized_len(snapshot)?
+            > EXECUTION_WEB_RESPONSE_BUDGET_BYTES
+        {
+            let Some(index) = hydrated.pop() else {
+                break;
+            };
+            if let Some(backup) = backups[index].take() {
+                restore_execution_web_run(&mut snapshot.runs[index], backup);
+            }
+        }
+        if execution_web_snapshot_serialized_len(snapshot)? > EXECUTION_WEB_RESPONSE_BUDGET_BYTES
+        {
+            // Base content still overflows: trim only the excess from the oldest
+            // Runs, then fall back to a preview-only Run. The focus Run is last.
+            let mut order = (0..run_count).collect::<Vec<_>>();
+            if let Some(focus) = snapshot
+                .runs
+                .iter()
+                .position(|run| run.id == snapshot.focus_run_id)
+            {
+                order.retain(|index| *index != focus);
+                order.push(focus);
+            }
+            for &index in &order {
+                let over = execution_web_snapshot_serialized_len(snapshot)?
+                    .saturating_sub(EXECUTION_WEB_RESPONSE_BUDGET_BYTES);
+                if over == 0 {
+                    break;
+                }
+                let current = execution_web_run_len(&snapshot.runs[index])?;
+                let target = current
+                    .saturating_sub(over)
+                    .max(EXECUTION_WEB_PREVIEW_RUN_BUDGET_BYTES);
+                fit_execution_web_run_content(&mut snapshot.runs[index], target)?;
+            }
+            for &index in &order {
+                if execution_web_snapshot_serialized_len(snapshot)?
+                    <= EXECUTION_WEB_RESPONSE_BUDGET_BYTES
+                {
+                    break;
+                }
+                fit_execution_web_run_content(
+                    &mut snapshot.runs[index],
+                    EXECUTION_WEB_PREVIEW_RUN_BUDGET_BYTES,
+                )?;
+            }
+        }
+    }
+    anyhow::ensure!(
+        execution_web_snapshot_serialized_len(snapshot)? <= EXECUTION_WEB_RESPONSE_BUDGET_BYTES,
+        "execution web snapshot exceeds {} bytes",
+        EXECUTION_WEB_RESPONSE_BUDGET_BYTES
+    );
+    Ok(())
 }
 
 /// The old schema retained only a digest. Preserve legacy card identities and
@@ -1137,7 +1659,10 @@ pub(crate) fn backfill_sealed_execution_console_snapshots(
         let snapshot = capture_execution_console_snapshot(transaction, &agent_run_id, sequence)?;
         transaction.execute(
             "UPDATE channel_execution_console SET terminal_snapshot_json = ?2 WHERE agent_run_id = ?1 AND terminal_snapshot_json IS NULL",
-            params![agent_run_id, serde_json::to_string(&snapshot)?],
+            params![
+                agent_run_id,
+                serialize_sealed_execution_console_snapshot(snapshot)?
+            ],
         )?;
     }
     Ok(())
@@ -1416,6 +1941,9 @@ impl ChannelService {
             run_created_at,
             evidence: snapshot.evidence,
             public_output: snapshot.public_output,
+            evidence_truncated: snapshot.evidence_truncated,
+            public_output_truncated: snapshot.public_output_truncated,
+            dropped_count: snapshot.dropped_count,
             started_at: snapshot.started_at,
             terminal_at: snapshot.terminal_at,
             target_app_id,
@@ -1653,16 +2181,8 @@ impl ChannelService {
         );
         for run in &mut runs {
             crate::execution_text::overlay(database, &mut run.evidence)?;
-            for evidence in &mut run.evidence {
-                if let Some(blob_id) = &evidence.content_blob_id {
-                    let bytes = blob_store.read_bytes(database, blob_id)?;
-                    evidence.payload = serde_json::from_slice(&bytes)
-                        .context("execution evidence payload invalid")?;
-                    evidence.is_truncated = false;
-                }
-            }
         }
-        Ok(Some(ChannelExecutionWebSnapshotView {
+        let mut snapshot = ChannelExecutionWebSnapshotView {
             schema_version: 1,
             focus_run_id: scope.focus_run_id.clone(),
             camp: ChannelExecutionWebThreadView {
@@ -1674,7 +2194,12 @@ impl ChannelService {
                 display_name: agent_display_name,
             },
             runs,
-        }))
+            truncated: None,
+        };
+        bound_execution_web_snapshot(&mut snapshot, |blob_id| {
+            blob_store.read_bytes(database, blob_id)
+        })?;
+        Ok(Some(snapshot))
     }
 
     /// Reconciles a Feishu Topic Camp with the latest accepted parent-group
@@ -10772,7 +11297,7 @@ fn materialize_execution_console(
                             now,
                             latest_sequence,
                             digest,
-                            serde_json::to_string(&snapshot)?
+                            serialize_sealed_execution_console_snapshot(snapshot)?
                         ],
                     )?;
                     if updated == 0 {
@@ -10853,7 +11378,10 @@ fn materialize_execution_console(
                 let snapshot = capture_execution_console_snapshot(transaction, agent_run_id, 1)?;
                 transaction.execute(
                     "UPDATE channel_execution_console SET terminal_snapshot_json = ?2 WHERE id = ?1",
-                    params![console_id, serde_json::to_string(&snapshot)?],
+                    params![
+                        console_id,
+                        serialize_sealed_execution_console_snapshot(snapshot)?
+                    ],
                 )?;
             }
             (console_id, 1, !terminal || terminal_quiet_elapsed)
@@ -24125,5 +24653,464 @@ mod tests {
         };
         *content_digest = format!("sha256:{}", "0".repeat(64));
         assert!(validate_content(&tampered).is_err());
+    }
+
+    fn budget_evidence(sequence: i64, payload: Value) -> AgentRunExecutionEvidenceView {
+        AgentRunExecutionEvidenceView {
+            id: format!("evidence_{sequence}"),
+            agent_run_id: "run_budget".to_string(),
+            execution_epoch: 1,
+            sequence,
+            operation_id: None,
+            revision: None,
+            change_sequence: None,
+            event_type: "activity.updated".to_string(),
+            kind: "narration".to_string(),
+            phase: "updated".to_string(),
+            payload,
+            content_blob_id: None,
+            content_byte_count: 0,
+            is_truncated: false,
+            output_truncated: None,
+            occurred_at: "2026-01-01T00:00:00Z".to_string(),
+            canonical: None,
+        }
+    }
+
+    fn budget_blob_evidence(
+        sequence: i64,
+        blob_id: &str,
+        content_byte_count: i64,
+        preview: Value,
+    ) -> AgentRunExecutionEvidenceView {
+        AgentRunExecutionEvidenceView {
+            content_blob_id: Some(blob_id.to_string()),
+            content_byte_count,
+            is_truncated: true,
+            ..budget_evidence(sequence, preview)
+        }
+    }
+
+    fn budget_snapshot(
+        evidence: Vec<AgentRunExecutionEvidenceView>,
+        public_output: Option<String>,
+    ) -> SealedExecutionConsoleSnapshot {
+        SealedExecutionConsoleSnapshot {
+            schema_version: 1,
+            agent_run_id: "run_budget".to_string(),
+            sequence: 7,
+            agent_display_name: "预算代理".to_string(),
+            run: ChannelExecutionConsoleRunView {
+                status: "succeeded".to_string(),
+                wait_reason: Some("approval".to_string()),
+                terminal_reason_code: None,
+            },
+            evidence,
+            public_output,
+            public_output_truncated: false,
+            evidence_truncated: false,
+            dropped_count: 0,
+            started_at: Some("2026-01-01T00:00:00Z".to_string()),
+            terminal_at: Some("2026-01-01T00:01:00Z".to_string()),
+        }
+    }
+
+    fn budget_web_run(
+        id: &str,
+        created_at: &str,
+        evidence: Vec<AgentRunExecutionEvidenceView>,
+    ) -> ChannelExecutionWebRunView {
+        ChannelExecutionWebRunView {
+            id: id.to_string(),
+            camp_turn_id: None,
+            purpose: "purpose".to_string(),
+            invocation_kind: "execute".to_string(),
+            status: "succeeded".to_string(),
+            wait_reason: None,
+            terminal_reason_code: None,
+            version: 1,
+            created_at: created_at.to_string(),
+            started_at: None,
+            ended_at: None,
+            trigger: ChannelExecutionWebTriggerView {
+                summary: "trigger".to_string(),
+                author_display_name: "Owner".to_string(),
+                channel_label: "飞书".to_string(),
+                created_at: created_at.to_string(),
+            },
+            evidence,
+            public_output: None,
+            file_changes: None,
+        }
+    }
+
+    fn budget_web_snapshot(runs: Vec<ChannelExecutionWebRunView>) -> ChannelExecutionWebSnapshotView {
+        ChannelExecutionWebSnapshotView {
+            schema_version: 1,
+            focus_run_id: runs
+                .last()
+                .map(|run| run.id.clone())
+                .unwrap_or_else(|| "run_focus".to_string()),
+            camp: ChannelExecutionWebThreadView {
+                id: "camp_budget".to_string(),
+                title: "预算会话".to_string(),
+            },
+            agent: ChannelExecutionWebAgentView {
+                id: "agent_1".to_string(),
+                display_name: "预算代理".to_string(),
+            },
+            runs,
+            truncated: None,
+        }
+    }
+
+    #[test]
+    fn sealed_execution_console_snapshot_truncates_five_megabyte_public_output() {
+        let original = "正文🙂<&>\n".repeat(400_000);
+        assert!(original.len() > 5 * 1024 * 1024);
+        let encoded = serialize_sealed_execution_console_snapshot(budget_snapshot(
+            Vec::new(),
+            Some(original.clone()),
+        ))
+        .unwrap();
+        assert!(
+            encoded.len() <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES,
+            "marker-carrying snapshot must stay inside the hard budget: {} bytes",
+            encoded.len()
+        );
+        assert!(encoded.contains("\"publicOutputTruncated\":true"));
+        let parsed: SealedExecutionConsoleSnapshot = serde_json::from_str(&encoded).unwrap();
+        assert!(parsed.public_output_truncated);
+        assert!(!parsed.evidence_truncated);
+        assert_eq!(parsed.dropped_count, 0);
+        let output = parsed
+            .public_output
+            .clone()
+            .expect("truncation keeps a public output");
+        assert!(!output.is_empty());
+        assert!(original.starts_with(&output));
+        assert!(output.len() < original.len());
+        assert!(output.chars().last().is_some());
+
+        // Re-sealing and re-reading are idempotent: the bounded bytes round-trip unchanged.
+        let reserialized = serde_json::to_string(&parsed).unwrap();
+        assert_eq!(reserialized, encoded);
+        assert_eq!(
+            serialize_sealed_execution_console_snapshot(parsed).unwrap(),
+            encoded
+        );
+    }
+
+    #[test]
+    fn sealed_execution_console_snapshot_drops_oldest_of_five_hundred_evidence() {
+        let evidence = (1..=500)
+            .map(|sequence| {
+                budget_evidence(
+                    sequence,
+                    json!({
+                        "text": format!("证据{sequence}🙂"),
+                        "details": "x".repeat(200),
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        let encoded =
+            serialize_sealed_execution_console_snapshot(budget_snapshot(evidence, None)).unwrap();
+        assert!(
+            encoded.len() <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES,
+            "evidence-only snapshot must stay inside the hard budget: {} bytes",
+            encoded.len()
+        );
+        assert!(encoded.contains("\"evidenceTruncated\":true"));
+        assert!(encoded.contains("\"droppedCount\":"));
+        let parsed: SealedExecutionConsoleSnapshot = serde_json::from_str(&encoded).unwrap();
+        assert!(parsed.evidence_truncated);
+        assert!(!parsed.public_output_truncated);
+        assert!(parsed.evidence.len() < 500);
+        assert_eq!(
+            parsed.dropped_count as usize + parsed.evidence.len(),
+            500,
+            "droppedCount must describe exactly the discarded oldest rows"
+        );
+        assert_eq!(parsed.evidence.last().unwrap().sequence, 500);
+        assert_eq!(
+            parsed.evidence.first().unwrap().sequence,
+            parsed.dropped_count as i64 + 1,
+            "the retained evidence must be the newest suffix"
+        );
+        assert_eq!(
+            serde_json::to_string(&parsed).unwrap(),
+            encoded,
+            "dropping is deterministic and re-serialization is idempotent"
+        );
+    }
+
+    #[test]
+    fn sealed_execution_console_snapshot_keeps_utf8_boundaries_on_chinese_and_emoji() {
+        let original = "汉🙂".repeat(20_000);
+        let encoded = serialize_sealed_execution_console_snapshot(budget_snapshot(
+            Vec::new(),
+            Some(original.clone()),
+        ))
+        .unwrap();
+        assert!(encoded.len() <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES);
+        let parsed: SealedExecutionConsoleSnapshot = serde_json::from_str(&encoded).unwrap();
+        let output = parsed.public_output.expect("truncated output remains present");
+        assert!(parsed.public_output_truncated);
+        assert!(original.starts_with(&output));
+        assert!(output
+            .chars()
+            .all(|character| character == '汉' || character == '🙂'));
+    }
+
+    #[test]
+    fn sealed_execution_console_snapshot_legacy_rows_stay_byte_identical() {
+        let legacy = concat!(
+            r#"{"schemaVersion":1,"agentRunId":"run_legacy","sequence":3,"#,
+            r#""agentDisplayName":"Legacy","#,
+            r#""run":{"status":"succeeded","waitReason":null,"terminalReasonCode":null},"#,
+            r#""evidence":[],"publicOutput":null,"#,
+            r#""startedAt":"2026-01-01T00:00:00Z","terminalAt":null}"#,
+        );
+        let parsed: SealedExecutionConsoleSnapshot = serde_json::from_str(legacy).unwrap();
+        assert!(!parsed.public_output_truncated);
+        assert!(!parsed.evidence_truncated);
+        assert_eq!(parsed.dropped_count, 0);
+        assert_eq!(
+            serde_json::to_string(&parsed).unwrap(),
+            legacy,
+            "additive serde defaults must not rewrite legacy snapshot bytes"
+        );
+    }
+
+    #[test]
+    fn execution_web_snapshot_never_reads_a_sixty_four_megabyte_blob() {
+        let mut snapshot = budget_web_snapshot(vec![budget_web_run(
+            "run_blob",
+            "2026-01-01T00:00:00Z",
+            vec![budget_blob_evidence(
+                1,
+                "blob_huge",
+                64 * 1024 * 1024,
+                json!({"item":{"type":"commandExecution","status":"completed","aggregatedOutput":"preview"}}),
+            )],
+        )]);
+        let mut reads = 0usize;
+        bound_execution_web_snapshot(&mut snapshot, |_blob_id| -> Result<Vec<u8>> {
+            reads += 1;
+            anyhow::bail!("an over-budget Blob must not be read")
+        })
+        .unwrap();
+        assert_eq!(reads, 0, "budget rejection must happen before payload hydration");
+        assert_eq!(snapshot.truncated, Some(true));
+        let evidence = &snapshot.runs[0].evidence[0];
+        assert_eq!(evidence.content_blob_id.as_deref(), Some("blob_huge"));
+        assert!(evidence.is_truncated);
+        assert_eq!(evidence.payload["item"]["status"], "completed");
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        assert!(encoded.len() < EXECUTION_WEB_RESPONSE_BUDGET_BYTES);
+        assert!(encoded.contains("\"truncated\":true"));
+    }
+
+    #[test]
+    fn execution_web_snapshot_within_budget_matches_the_legacy_hydrated_output() {
+        let blob =
+            br#"{"item":{"type":"commandExecution","status":"completed","aggregatedOutput":"full result"}}"#
+                .to_vec();
+        let run = budget_web_run(
+            "run_small",
+            "2026-01-01T00:00:00Z",
+            vec![budget_blob_evidence(
+                1,
+                "blob_small",
+                blob.len() as i64,
+                json!({"item":{"type":"commandExecution","status":"completed","aggregatedOutput":"preview"}}),
+            )],
+        );
+        let mut expected_run = run.clone();
+        expected_run.evidence[0].payload = serde_json::from_slice(&blob).unwrap();
+        expected_run.evidence[0].is_truncated = false;
+        let expected = budget_web_snapshot(vec![expected_run]);
+
+        let mut snapshot = budget_web_snapshot(vec![run]);
+        bound_execution_web_snapshot(&mut snapshot, |_blob_id| Ok(blob.clone())).unwrap();
+        assert_eq!(snapshot.truncated, None);
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap(),
+            serde_json::to_value(&expected).unwrap(),
+            "a response inside both budgets must keep its existing bytes and facts"
+        );
+    }
+
+    #[test]
+    fn execution_web_snapshot_respects_run_and_whole_response_budgets() {
+        let payload_text = "x".repeat(60 * 1024);
+        let payload = serde_json::to_vec(&json!({"text": payload_text})).unwrap();
+        let payload_len = payload.len() as i64;
+        let runs = (0..10)
+            .map(|index| {
+                budget_web_run(
+                    &format!("run_{index}"),
+                    &format!("2026-01-01T00:00:{index:02}Z"),
+                    vec![budget_blob_evidence(
+                        1,
+                        &format!("blob_{index}"),
+                        payload_len,
+                        json!({"text": "preview"}),
+                    )],
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut snapshot = budget_web_snapshot(runs);
+        bound_execution_web_snapshot(&mut snapshot, |_blob_id| Ok(payload.clone())).unwrap();
+        assert_eq!(snapshot.truncated, Some(true));
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        assert!(
+            encoded.len() <= EXECUTION_WEB_RESPONSE_BUDGET_BYTES,
+            "the whole response plus marker must stay inside 512 KiB: {} bytes",
+            encoded.len()
+        );
+        let hydrated = snapshot
+            .runs
+            .iter()
+            .filter(|run| !run.evidence[0].is_truncated)
+            .count();
+        assert_eq!(hydrated, 8, "only the newest Runs that fit stay hydrated");
+        assert!(
+            !snapshot.runs[9].evidence[0].is_truncated,
+            "the focus/newest Run keeps its payload"
+        );
+        assert!(
+            snapshot.runs[0].evidence[0].is_truncated,
+            "older Runs fall back to preview facts"
+        );
+        for run in &snapshot.runs {
+            assert!(serde_json::to_string(run).unwrap().len() <= EXECUTION_WEB_RUN_BUDGET_BYTES);
+            assert_eq!(
+                run.evidence[0].content_blob_id.as_deref(),
+                Some(format!("blob_{}", run.id.trim_start_matches("run_")).as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn execution_web_snapshot_base_content_budget_is_hard_without_hydration() {
+        // Ten Runs of Blob-free inline Evidence: ~74 KiB each. Nothing can be
+        // "un-hydrated", so both the 64 KiB Run cap and the 512 KiB response cap
+        // must be enforced by degrading the base content itself.
+        let runs = (0..10)
+            .map(|index| {
+                budget_web_run(
+                    &format!("run_{index}"),
+                    &format!("2026-01-01T00:00:{index:02}Z"),
+                    (1..=40)
+                        .map(|sequence| {
+                            budget_evidence(
+                                sequence,
+                                json!({"text": format!("{sequence}：{}", "基".repeat(600))}),
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut snapshot = budget_web_snapshot(runs);
+        assert!(serde_json::to_string(&snapshot).unwrap().len() > EXECUTION_WEB_RESPONSE_BUDGET_BYTES);
+        let mut reads = 0usize;
+        bound_execution_web_snapshot(&mut snapshot, |_blob_id| -> Result<Vec<u8>> {
+            reads += 1;
+            anyhow::bail!("Blob-free Evidence must never be read")
+        })
+        .unwrap();
+        assert_eq!(reads, 0);
+        assert_eq!(snapshot.truncated, Some(true));
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        assert!(
+            encoded.len() <= EXECUTION_WEB_RESPONSE_BUDGET_BYTES,
+            "the whole response is a hard cap: {} bytes",
+            encoded.len()
+        );
+        for run in &snapshot.runs {
+            assert!(
+                execution_web_run_len(run).unwrap() <= EXECUTION_WEB_RUN_BUDGET_BYTES,
+                "{} exceeds the 64 KiB Run cap",
+                run.id
+            );
+        }
+        let newest = &snapshot.runs[9];
+        let oldest = &snapshot.runs[0];
+        assert_eq!(newest.evidence.last().unwrap().sequence, 40);
+        assert_eq!(oldest.evidence.last().unwrap().sequence, 40);
+        assert!(
+            newest.evidence.first().unwrap().sequence > 1,
+            "the oldest Evidence rows go first"
+        );
+        assert!(
+            oldest.evidence.len() < newest.evidence.len(),
+            "oldest Runs give up the most content first"
+        );
+        assert!(
+            execution_web_run_len(oldest).unwrap() <= EXECUTION_WEB_PREVIEW_RUN_BUDGET_BYTES,
+            "oldest Runs fall back to a preview-only card"
+        );
+        // Identity, status and ordering survive the degradation.
+        assert_eq!(oldest.id, "run_0");
+        assert_eq!(oldest.status, "succeeded");
+        assert_eq!(snapshot.focus_run_id, "run_9");
+        assert!(serde_json::from_str::<Value>(&encoded).unwrap()["runs"].is_array());
+    }
+
+    #[test]
+    fn execution_web_snapshot_budget_counts_the_marker_at_the_edge() {
+        // Nine Runs of inline Evidence, sized below so the marker-free body is
+        // exactly 512 KiB. An unhydratable Blob Evidence pulls the `truncated`
+        // marker in, and the marker's own bytes must still fit.
+        let per_run = EXECUTION_WEB_RESPONSE_BUDGET_BYTES / 9;
+        let run = |index: usize, text: usize| {
+            budget_web_run(
+                &format!("run_{index}"),
+                &format!("2026-01-01T00:00:{index:02}Z"),
+                vec![budget_evidence(1, json!({"text": "x".repeat(text)}))],
+            )
+        };
+        let mut snapshot =
+            budget_web_snapshot((1..=9).map(|index| run(index, per_run)).collect());
+        snapshot.runs[0].evidence.push(budget_blob_evidence(
+            2,
+            "blob_unhydratable",
+            64 * 1024 * 1024,
+            json!({"text": "preview"}),
+        ));
+        let base = serde_json::to_string(&snapshot).unwrap().len();
+        let adjusted = (per_run as isize + EXECUTION_WEB_RESPONSE_BUDGET_BYTES as isize
+            - base as isize) as usize;
+        snapshot.runs[8].evidence[0].payload = json!({"text": "x".repeat(adjusted)});
+        assert_eq!(
+            serde_json::to_string(&snapshot).unwrap().len(),
+            EXECUTION_WEB_RESPONSE_BUDGET_BYTES,
+            "the fixture must sit exactly on the budget edge"
+        );
+        let mut reads = 0usize;
+        bound_execution_web_snapshot(&mut snapshot, |_blob_id| -> Result<Vec<u8>> {
+            reads += 1;
+            anyhow::bail!("an over-budget Blob must not be read")
+        })
+        .unwrap();
+        assert_eq!(reads, 0);
+        assert_eq!(snapshot.truncated, Some(true));
+        let encoded = serde_json::to_string(&snapshot).unwrap();
+        assert!(
+            encoded.len() <= EXECUTION_WEB_RESPONSE_BUDGET_BYTES,
+            "the marker's own bytes are budgeted: {} bytes",
+            encoded.len()
+        );
+        assert!(encoded.contains("\"truncated\":true"));
+        assert!(
+            encoded.len() < EXECUTION_WEB_RESPONSE_BUDGET_BYTES,
+            "the marker cannot be published on top of an exactly-full body"
+        );
+        for run in &snapshot.runs {
+            assert!(execution_web_run_len(run).unwrap() <= EXECUTION_WEB_RUN_BUDGET_BYTES);
+        }
     }
 }

@@ -45,6 +45,8 @@ export type PublicExecutionSnapshot = {
   schemaVersion: 1
   focusRunId: string
   terminal: boolean
+  /** Additive Core fact: the 512 KiB budget degraded some Run content. Absent means no degradation. */
+  truncated?: boolean
   thread: { id: string; title: string }
   agent: { id: string; displayName: string }
   runs: PublicExecutionRun[]
