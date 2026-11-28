@@ -448,7 +448,15 @@ function Initialize-FakeCliStubs {
         insideWorkRoot = [bool]([IO.Path]::GetFullPath($directory).StartsWith(
                 ([IO.Path]::GetFullPath($script:Paths['work']).TrimEnd('\') + '\'),
                 [StringComparison]::OrdinalIgnoreCase))
-        files = @($script:FakeCliStubs | ForEach-Object { $_.Clone() })
+        # OrderedDictionary has no Clone() on PS5.1 or 7, so copy the entries into a fresh
+        # ordered dictionary by hand; the values are strings/ints, so this is a faithful
+        # shallow copy of what was written to disk.
+        files = @($script:FakeCliStubs | ForEach-Object {
+                $copy = [ordered]@{}
+                $source = $_
+                foreach ($key in $source.Keys) { $copy[$key] = $source[$key] }
+                $copy
+            })
         lifetime = 'created per run under <workRoot>\fakecli, removed in the harness finally block'
     }
     Add-Result 'RUNTIME_SELECTION_FAKE_CLI' 'PASS' ("wrote {0} fake CLI stub(s) under {1}: {2}" -f `
