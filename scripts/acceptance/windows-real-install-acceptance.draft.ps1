@@ -1138,36 +1138,90 @@ function Find-RuntimeInstallation([string]$AdapterKind, [switch]$ReadyOnly) {
 # ids is compared, never the order and never a minimal subset.
 # --------------------------------------------------------------------------------------
 
+function ConvertTo-KindArray($Items) {
+    # Materializes "a collection of adapterKind strings" into a flat string[] under PS 5.1.
+    #
+    # The bug this replaces: producers returned `, $array` (the unary comma that stops
+    # PowerShell from unrolling an array on return) while every caller wrapped the result in
+    # @() again. The double wrap left a ONE-element array whose single element was the real
+    # string[] / object[], so `.Count` was 1 and `[string]$_` rendered the type name instead
+    # of the content. That is exactly how acceptance 46192282768 reported
+    # `System.Object[]` (installation.json runtimes) and `System.String[]` / `<empty>`
+    # (runtime.installations.list adapterKind) while the instance was actually correct.
+    #
+    # The normalization is idempotent and shape-agnostic: it flattens nested arrays to any
+    # depth (so it repairs either calling convention), drops nulls and empty strings, and
+    # emits real adapterKind strings. It treats a value as a nested collection only when it
+    # is IEnumerable and NOT a PSCustomObject/dictionary, so a JSON object that slipped in
+    # is stringified from its real value instead of being exploded key by key.
+    $flat = New-Object 'Collections.Generic.List[string]'
+    $pending = New-Object 'Collections.Stack'
+    if ($null -ne $Items) { $pending.Push($Items) }
+    while ($pending.Count -gt 0) {
+        $current = $pending.Pop()
+        if ($null -eq $current) { continue }
+        if ($current -is [string]) {
+            if ($current) { $flat.Add($current) }
+            continue
+        }
+        if ($current -is [Collections.IEnumerable] -and -not ($current -is [Collections.IDictionary]) -and
+            -not ($current -is [Management.Automation.PSCustomObject])) {
+            # Push in reverse so the original list order is preserved on the stack pop.
+            $children = @($current)
+            for ($index = $children.Count - 1; $index -ge 0; $index--) { $pending.Push($children[$index]) }
+            continue
+        }
+        $kind = [string]$current
+        if ($kind) { $flat.Add($kind) }
+    }
+    # Plain output, no unary comma and no -NoEnumerate: the array unrolls into the pipeline,
+    # so every caller's `@(ConvertTo-KindArray ...)` re-materializes it as a flat string[] of
+    # real adapterKind values. (`, $array` here used to be re-wrapped by `@()` into a
+    # one-element array holding the whole array, the exact System.Object[] / System.String[]
+    # shape from acceptance 46192282768.) Empty returns nothing, which `@()` turns into an
+    # empty array; a single value returns one string, which `@()` turns into a string[1].
+    $flat.ToArray()
+}
+
 function Get-AdListView($Items) {
     # One adapterKind string per installation, in list order, for report/evidence. The list
     # endpoint may answer a bare array or an envelope; both shapes are accepted so the row
     # never passes or fails on the transport shape instead of on the content.
     $raw = $Items
-    if ($null -eq $raw) { return @() }
+    if ($null -eq $raw) { return }
     $wrapped = Get-Value $raw 'installations'
     if ($null -ne $wrapped) { $raw = $wrapped }
+    # Extract adapterKind per installation object FIRST, then flatten. ConvertTo-KindArray
+    # only flattens/cleans strings: a PSCustomObject is not IEnumerable, so handing the raw
+    # objects to it would [string] them into '@{adapterKind=pi}'. `return , $array` (the old
+    # shape) was in turn re-wrapped by the caller's @() into a one-element array holding the
+    # whole array, which is why the row reported System.String[] instead of the set.
     $kinds = New-Object 'Collections.Generic.List[string]'
     foreach ($item in @($raw)) {
-        if (-not $item) { continue }
-        $kind = [string](Get-Value $item 'adapterKind')
-        if ($kind) { $kinds.Add($kind) }
+        if ($null -eq $item) { continue }
+        foreach ($kind in (ConvertTo-KindArray (Get-Value $item 'adapterKind'))) {
+            if ($kind) { $kinds.Add($kind) }
+        }
     }
-    return , $kinds.ToArray()
+    $kinds.ToArray()
 }
 
 function Format-KindSet($Kinds) {
-    $sorted = @($Kinds | Where-Object { $_ } | Sort-Object)
+    # ConvertTo-KindArray first: a plain pipeline over a nested array would stringify the
+    # inner array as `System.Object[]`/`System.String[]` instead of listing its members, so
+    # the report must be built from the same flattened view the judge compares.
+    $sorted = @((ConvertTo-KindArray $Kinds) | Sort-Object)
     if ($sorted.Count -eq 0) { return '<empty>' }
     return ($sorted -join ', ')
 }
 
 function Test-SameKindSet($Expected, $Actual) {
     # Set equality, order-insensitive and duplicate-sensitive: a repeated adapterKind is a
-    # defect the list must never report, so it is reported as a difference. Both sides are
-    # materialized into arrays first: a single-element pipeline result would otherwise come
-    # back as a scalar and .Count would be missing under StrictMode.
-    $expectedList = @($Expected | Where-Object { $_ } | ForEach-Object { [string]$_ })
-    $actualList = @($Actual | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    # defect the list must never report, so it is reported as a difference. Both sides go
+    # through ConvertTo-KindArray so a nested (double-wrapped) value is flattened to its real
+    # adapterKind members instead of being compared as one stringified array.
+    $expectedList = @(ConvertTo-KindArray $Expected)
+    $actualList = @(ConvertTo-KindArray $Actual)
     $expectedSet = @($expectedList | Sort-Object -Unique)
     $actualSet = @($actualList | Sort-Object -Unique)
     if ($expectedSet.Count -ne $actualSet.Count) { return $false }
@@ -1188,8 +1242,11 @@ function Get-SavedRuntimeSelection([string]$InstallDirectory) {
     }
     $state = [IO.File]::ReadAllText($statePath) | ConvertFrom-Json
     $saved = Get-Value $state 'runtimes'
-    if ($null -eq $saved) { return @() }
-    return , @(@($saved) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    if ($null -eq $saved) { return }
+    # ConvertTo-KindArray, not `, @(@($saved) | ...)`: the latter returned a one-element
+    # array holding the whole object[] under PS 5.1, which rendered as `System.Object[]` in
+    # the RUNTIME_SELECTION evidence of acceptance 46192282768.
+    ConvertTo-KindArray $saved
 }
 
 function Get-InstallationList([string]$ResultId, [int]$Attempts) {
@@ -1206,7 +1263,7 @@ function Get-InstallationList([string]$ResultId, [int]$Attempts) {
     $failure = $null
     for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         try {
-            $kinds = @(Get-AdListView (Invoke-CoreRequest 'runtime.installations.list' ([ordered]@{})))
+            $kinds = @(ConvertTo-KindArray (Get-AdListView (Invoke-CoreRequest 'runtime.installations.list' ([ordered]@{}))))
             $failure = $null
         } catch {
             $failure = Hide-Secrets $_.Exception.Message
@@ -1215,7 +1272,7 @@ function Get-InstallationList([string]$ResultId, [int]$Attempts) {
         if (-not $failure -and $kinds.Count -gt 0 -and $null -ne $previous -and
             (Test-SameKindSet $previous $kinds)) {
             # Two consecutive non-empty observations agree: discovery has settled.
-            return , $kinds
+            return $kinds
         }
         $previous = $kinds
         if ($attempt -lt $Attempts) { Start-Sleep -Seconds 2 }
@@ -1223,7 +1280,7 @@ function Get-InstallationList([string]$ResultId, [int]$Attempts) {
     if ($failure) {
         throw "runtime.installations.list for $ResultId failed: $failure"
     }
-    return , $kinds
+    return $kinds
 }
 
 function Assert-RuntimeSelectionObserved([string]$ResultId, [int]$ListenPort, [string[]]$ExpectedKinds,
@@ -1235,8 +1292,12 @@ function Assert-RuntimeSelectionObserved([string]$ResultId, [int]$ListenPort, [s
                 $Label, $ListenPort, $Provenance, (Format-KindSet $ObservedKinds))
         return $true
     }
-    $extra = @($ObservedKinds | Where-Object { @($ExpectedKinds) -notcontains $_ })
-    $missing = @($ExpectedKinds | Where-Object { @($ObservedKinds) -notcontains $_ })
+    # Both sides are flattened first: `-notcontains` over a nested value would compare the
+    # whole inner array against each string and report every kind as both extra and missing.
+    $observedList = @(ConvertTo-KindArray $ObservedKinds)
+    $expectedList = @(ConvertTo-KindArray $ExpectedKinds)
+    $extra = @($observedList | Where-Object { $expectedList -notcontains $_ })
+    $missing = @($expectedList | Where-Object { $observedList -notcontains $_ })
     $sides = New-Object 'Collections.Generic.List[string]'
     if ($extra.Count -gt 0) { $sides.Add(('unexpected: ' + (Format-KindSet $extra))) }
     if ($missing.Count -gt 0) { $sides.Add(('missing: ' + (Format-KindSet $missing))) }
@@ -1272,8 +1333,8 @@ function Invoke-RuntimeSelectionCheck {
     $savedRuntimes = @()
     $observed = @()
     try {
-        $savedRuntimes = @(Get-SavedRuntimeSelection $script:InstallDirectory)
-        $observed = @(Get-InstallationList 'RUNTIME_SELECTION' 15)
+        $savedRuntimes = @(ConvertTo-KindArray (Get-SavedRuntimeSelection $script:InstallDirectory))
+        $observed = @(ConvertTo-KindArray (Get-InstallationList 'RUNTIME_SELECTION' 15))
     } catch {
         Add-Result 'RUNTIME_SELECTION' 'FAIL' (Hide-Secrets ("{0} on port {1}: {2}" -f $label, $Port, $_.Exception.Message))
         return
@@ -1345,6 +1406,7 @@ function Invoke-IsolatedRuntimeSelection {
                     $Label, $ListenPort, (Hide-Secrets $_.Exception.Message))
             return $false
         }
+        $savedRuntimes = @(ConvertTo-KindArray $savedRuntimes)
         $evidence['installationJsonRuntimes'] = $savedRuntimes
         if (-not (Test-SameKindSet $ExpectedKinds $savedRuntimes)) {
             Add-Result $ResultId 'FAIL' ("{0} on port {1}: install recorded {2} in installation.json; -Runtimes {3} must record exactly {4}." -f `
@@ -1371,7 +1433,7 @@ function Invoke-IsolatedRuntimeSelection {
             Use-RequestOrigin $origin
             $script:SessionToken = $session
             try {
-                $observed = @(Get-InstallationList $ResultId 15)
+                $observed = @(ConvertTo-KindArray (Get-InstallationList $ResultId 15))
             } catch {
                 Add-Result $ResultId 'FAIL' ("{0} on port {1}: {2}" -f `
                         $Label, $ListenPort, (Hide-Secrets $_.Exception.Message))
