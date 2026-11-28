@@ -5,7 +5,7 @@ authority: shared-host-web-transport
 status: accepted
 version: 4
 source_version: v1.67
-last_updated: 2026-10-17
+last_updated: 2026-11-28
 ---
 
 # Host Web v4
@@ -41,6 +41,29 @@ Composer；拒绝、尚无成功结果或后来编辑过的草稿保持不变。
 重选的 Thread、目标、文件名、大小和摘要一致时使用原意图（含原 revision），不生成第二个上传 ID。
 已知绑定失败结算原上传；未提交的普通草稿不会被连接恢复动作发送。
 呈现与键盘边界见 [Web 连接恢复](../ui/host-web-connection-recovery.md)。
+
+### SSE 事件编号与断点续传
+
+`GET /api/v1/events` 每一帧仍是授权后的失效通知，不是 Core 私有事件的回放。事件 `id` 的完整形状是
+`<epoch>:<seq>`，也就是重连游标本身：`epoch` 是该进程启动时生成的随机 token（与 `resync` payload 的
+`epoch` 同一个值，不落盘、不迁移），`seq` 是进程内从 1 起、跨 Session 共用的单调序列。`resync` 快照帧
+仍不带 `id`，仍发 `{"epoch": …, "revision": 0}`。`invalidate` 帧的 `id:` 行是完整游标，payload 的
+`revision` 字段是同一条失效的 `seq`，仅用于观测，客户端不依赖其取值。游标和最近 2048 条失效只存在
+内存里，不落盘：重启即新 `epoch`，所有客户端重新取快照。
+
+重连带请求头 `Last-Event-ID: <最后收到的完整游标>`，客户端原样回传，不重编码、不跨 `epoch` 比较数值。
+服务端先比 `epoch` 再比 `seq`：
+
+- `epoch` 与本进程不同，或没有该头，或值无法解析（含旧客户端只发裸 `seq`）：与没有游标时一致，先发
+  `resync` 再续流。重启后新进程的 `seq` 即使已经追平甚至超过旧游标的 `seq`，跨 `epoch` 仍只能取快照；
+- 同一 `epoch` 下，`seq` 大于本进程已发出的最新值，或环里已不再包含该 `seq` 之后的全部失效：同样先发
+  `resync` 再续流；
+- 其余情况不发 `resync`，按序补发该 `seq` 之后的全部失效帧（各自带原 `id`），随后无缝接上实时流。
+
+hub 落后于 Core 或单个流的待发队列溢出时，丢失的失效不会再进入环，因此这些客户端同样只能收到
+`resync`。`seq` 只保证同一 `epoch` 内的连续性，不承诺跨 `resync` 或跨重启的连续；客户端收到 `resync`
+后必须重新取授权快照，不能把它当作可继续的流。只发裸 `seq` 或不带头的老客户端一律降级为无游标的
+全量快照路径，行为安全。
 
 ## Public Composer 上传恢复
 

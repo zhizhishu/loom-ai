@@ -163,6 +163,120 @@ describe('console transport', () => {
     expect(scoped.takeChanges()).toEqual([{ messages: [] }])
   })
 
+  it('tracks SSE ids across LF and CRLF frames and never rewinds on resync or malformed ids', () => {
+    const epoch = 'a'.repeat(64)
+    for (const separator of ['\n', '\r\n']) {
+      const numbered = `id: ${epoch}:7${separator}event: invalidate${separator}data: {"tasksChanged":true}${separator}${separator}`
+      for (let split = 0; split <= numbered.length; split++) {
+        const decoder = new InvalidationDecoder()
+        expect(decoder.cursor()).toBe(null)
+        decoder.push(numbered.slice(0, split))
+        decoder.push(numbered.slice(split))
+        expect(decoder.cursor()).toBe(`${epoch}:7`)
+        expect(decoder.takeChanges()).toEqual([{ messages: [], tasksChanged: true }])
+      }
+      const decoder = new InvalidationDecoder()
+      decoder.push(`event: resync${separator}data: {"epoch":"a","revision":0}${separator}${separator}`)
+      expect(decoder.cursor()).toBe(null)
+      expect(decoder.takeChanges()).toEqual([{ resync: true }])
+      decoder.push(numbered)
+      decoder.push(`id: ${epoch}:3${separator}event: invalidate${separator}data: {}${separator}${separator}`)
+      decoder.push(`id: ${separator}event: invalidate${separator}data: {}${separator}${separator}`)
+      expect(decoder.cursor()).toBe(`${epoch}:7`)
+    }
+  })
+
+  it('replaces the cursor across epochs instead of comparing their sequences', () => {
+    const decoder = new InvalidationDecoder()
+    decoder.push('id: old-epoch:900\nevent: invalidate\ndata: {}\n\n')
+    expect(decoder.cursor()).toBe('old-epoch:900')
+    // A restart hands out a fresh epoch whose first sequence is far lower. The
+    // retired epoch's numbers say nothing about it, so the cursor is replaced.
+    decoder.push('id: new-epoch:1\nevent: invalidate\ndata: {}\n\n')
+    expect(decoder.cursor()).toBe('new-epoch:1')
+    // Inside one epoch a replayed older frame never rewinds the cursor.
+    decoder.push('id: new-epoch:2\nevent: invalidate\ndata: {}\n\n')
+    decoder.push('id: new-epoch:2\nevent: invalidate\ndata: {}\n\n')
+    decoder.push('id: new-epoch:1\nevent: invalidate\ndata: {}\n\n')
+    expect(decoder.cursor()).toBe('new-epoch:2')
+    // Legacy bare ids are their own numbering space: entering or leaving them
+    // replaces the cursor whole, it is never ordered against an epoch cursor.
+    decoder.push('id: 1\nevent: invalidate\ndata: {}\n\n')
+    expect(decoder.cursor()).toBe('1')
+    decoder.push('id: old-epoch:2\nevent: invalidate\ndata: {}\n\n')
+    expect(decoder.cursor()).toBe('old-epoch:2')
+    // A legacy bare zero is the SSE default and never a resume point.
+    decoder.push('id: 0\nevent: invalidate\ndata: {}\n\n')
+    expect(decoder.cursor()).toBe('old-epoch:2')
+  })
+
+  it('ignores malformed ids and moves no cursor on a resync frame', () => {
+    const decoder = new InvalidationDecoder()
+    expect(decoder.cursor()).toBe(null)
+    for (const id of ['', ' ', 'abc', 'epoch:', ':7', 'epoch:1:2', 'epoch:-1', 'epoch:1.5', 'epoch:99999999999999999999', 'bad epoch:7'])
+      decoder.push(`id: ${id}\nevent: invalidate\ndata: {}\n\n`)
+    expect(decoder.cursor()).toBe(null)
+    decoder.push('id: a:1\nevent: invalidate\ndata: {}\n\n')
+    for (const id of ['', 'nope', 'a:', 'b c:2', 'a:1:2', 'a:99999999999999999999'])
+      decoder.push(`id: ${id}\nevent: invalidate\ndata: {}\n\n`)
+    expect(decoder.cursor()).toBe('a:1')
+    decoder.takeChanges()
+    // A snapshot frame delivers the new epoch in its payload, never its cursor.
+    decoder.push('id: b:4096\nevent: resync\ndata: {"epoch":"b","revision":0}\n\n')
+    expect(decoder.cursor()).toBe('a:1')
+    expect(decoder.takeChanges()).toEqual([{ resync: true }])
+  })
+
+  it('resumes the event stream with the verbatim cursor and omits the header without one', async () => {
+    const epoch = 'c'.repeat(64)
+    const headers: Array<string | null> = []
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    const changes: Array<{ tasksChanged?: boolean }> = []
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/events')) {
+        headers.push(new Headers(init?.headers).get('Last-Event-ID'))
+        return new Response(new ReadableStream({ start(controller) { streams.push(controller) } }))
+      }
+      return Response.json({ result: {} })
+    })
+    const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
+    await client.login('b'.repeat(64))
+    const unsubscribe = client.subscribe(change => changes.push({ ...(change.tasksChanged === true ? { tasksChanged: true } : {}) }), () => undefined)
+    await vi.waitFor(() => expect(streams).toHaveLength(1))
+    expect(headers).toEqual([null])
+    // A server that never sends ids keeps no cursor: the reconnect is
+    // byte-for-byte the legacy request and still receives its own resync.
+    streams[0].close()
+    await vi.waitFor(() => expect(streams).toHaveLength(2), { timeout: 4000 })
+    expect(headers).toEqual([null, null])
+    // A legacy bare id is echoed as the same bare number, never re-encoded.
+    streams[1].enqueue(new TextEncoder().encode('id: 41\nevent: invalidate\ndata: {"tasksChanged":true}\n\n'))
+    await vi.waitFor(() => expect(changes).toEqual([{ tasksChanged: true }]))
+    streams[1].close()
+    await vi.waitFor(() => expect(streams).toHaveLength(3), { timeout: 4000 })
+    expect(headers).toEqual([null, null, '41'])
+    // An epoch cursor travels unchanged, so the host can compare epochs first.
+    streams[2].enqueue(new TextEncoder().encode(`id: ${epoch}:7\nevent: invalidate\ndata: {}\n\n`))
+    await vi.waitFor(() => expect(changes).toHaveLength(2))
+    streams[2].close()
+    await vi.waitFor(() => expect(streams).toHaveLength(4), { timeout: 4000 })
+    expect(headers).toEqual([null, null, '41', `${epoch}:7`])
+    // A resync frame moves no cursor, so it never shortens the next request.
+    streams[3].enqueue(new TextEncoder().encode('id: other:1\nevent: resync\ndata: {"epoch":"other","revision":0}\n\n'))
+    await vi.waitFor(() => expect(changes).toHaveLength(3))
+    streams[3].close()
+    await vi.waitFor(() => expect(streams).toHaveLength(5), { timeout: 4000 })
+    expect(headers.at(-1)).toBe(`${epoch}:7`)
+    // Logging out forgets the cursor; the next session never resumes an old one.
+    unsubscribe(); streams[4].close(); client.clear()
+    await client.login('b'.repeat(64))
+    const second = client.subscribe(() => undefined, () => undefined)
+    await vi.waitFor(() => expect(streams).toHaveLength(6))
+    expect(headers.at(-1)).toBe(null)
+    second(); streams[5].close(); client.clear()
+  }, 20_000)
+
   it('retains an unknown command across reauthentication and only looks up its original receipt', async () => {
     let recorded = false
     const params = { commandId: newCommandId(), threadId: 'test', draftRevision: 4, execution: null }

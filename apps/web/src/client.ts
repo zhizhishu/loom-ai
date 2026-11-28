@@ -349,10 +349,37 @@ type UploadIntent = { commandId: string; threadId: string; expectedRevision: num
 type PendingUpload = { cancelled?: boolean; signal?: AbortSignal; intent: UploadIntent; data: FormData | null; resolve(draft: unknown): void; reject(error: unknown): void }
 type CommandReceipt = { state: 'unknown' | 'recorded'; result?: unknown; error?: { kind?: RovaiRequestFailureKind; code: string; message?: string } }
 
+/** One SSE cursor: the host's own `id:` text, the epoch it belongs to, and its sequence. */
+type InvalidationCursor = { raw: string; epoch: string | null; seq: number }
+
+/**
+ * Reads `id:` as the current `<epoch>:<seq>` cursor or as a legacy bare `<seq>`.
+ * Anything else is not a resume point and is ignored.
+ */
+function readCursor(value: string): InvalidationCursor | null {
+  const scoped = /^([0-9A-Za-z._-]{1,128}):(\d{1,16})$/.exec(value)
+  const seq = Number(scoped?.[2] ?? (/^\d{1,16}$/.test(value) ? value : NaN))
+  if (!Number.isSafeInteger(seq)) return null
+  // A legacy bare zero is the SSE default, never a resume point.
+  if (!scoped && seq <= 0) return null
+  return { raw: value, epoch: scoped ? scoped[1] : null, seq }
+}
+
 /** Decodes bounded SSE frames; payloads are invalidations, never private Core events. */
 export class InvalidationDecoder {
   #buffer = ''
   #changes: ThreadReadInvalidation[] = []
+  #cursor: InvalidationCursor | null = null
+  /** Cursor this connection may echo verbatim: `<epoch>:<seq>`, or a legacy bare seq. */
+  cursor(): string | null { return this.#cursor?.raw ?? null }
+  #advance(cursor: InvalidationCursor): void {
+    const current = this.#cursor
+    // A different epoch is a different numbering space: the whole cursor is
+    // replaced, never ordered against the retired one.
+    if (!current || current.epoch !== cursor.epoch) { this.#cursor = cursor; return }
+    // Same epoch: a replayed frame must never rewind the cursor.
+    if (cursor.seq > current.seq) this.#cursor = cursor
+  }
   takeChanges(): ThreadReadInvalidation[] { return this.#changes.splice(0) }
   push(text: string): boolean {
     this.#buffer += text
@@ -363,9 +390,14 @@ export class InvalidationDecoder {
       if (!match) return changed
       const frame = this.#buffer.slice(0, match.index)
       this.#buffer = this.#buffer.slice(match.index + match[0].length)
+      const id = /^id: ?(.*?)\r?$/m.exec(frame)?.[1]
+      const resync = /^event: ?resync\r?$/m.test(frame)
+      // A resync frame hands over a full snapshot and moves no cursor.
+      const cursor = id === undefined || resync ? null : readCursor(id)
+      if (cursor) this.#advance(cursor)
       if (/^event: ?(?:resync|invalidate)\r?$/m.test(frame)) {
         changed = true
-        if (/^event: ?resync\r?$/m.test(frame)) this.#changes.push({ resync: true })
+        if (resync) this.#changes.push({ resync: true })
         else {
           const data = /^data: ?(.*)\r?$/m.exec(frame)?.[1]
           const payload = data ? JSON.parse(data) as ThreadReadInvalidation : {}
@@ -461,6 +493,9 @@ export class ConsoleClient {
   #needsRecovery = false
   #connectionListeners = new Set<() => void>()
   #wakeReconnect: (() => void) | null = null
+  // The framed SSE cursor, echoed verbatim as `Last-Event-ID`. Reconnects resume
+  // after it; a server that never sends ids leaves it empty, so no header is sent.
+  #lastEventId: string | null = null
   get connectionState(): ConnectionState {
     return this.#connection === 'live' && this.#needsRecovery ? 'offline' : this.#connection
   }
@@ -724,6 +759,7 @@ export class ConsoleClient {
     this.#expiresAt = this.#localExpiry = null
     this.#retryRenewalAt = 0
     this.#renewal = null
+    this.#lastEventId = null
     this.#generation++
     this.#localUploads.clear()
     this.#lifetime.abort()
@@ -995,6 +1031,10 @@ export class ConsoleClient {
     }
     return body
   }
+
+  /** Returns the page to the network now instead of waiting out SSE backoff.
+   * iOS suspends background pages, so visibility/online wakes the loop too. */
+  wakeLive(): void { this.#wakeReconnect?.() }
 
   /** Explicit user action only. Reconcile first, then reuse exact identities and
    * payloads for requests whose receipts are still unknown. Never called by SSE,
@@ -1405,7 +1445,13 @@ export class ConsoleClient {
         try {
           // Starting another fetch neither proves availability nor invalidates
           // the successful login. Keep an existing offline gate until it opens.
-          const response = await this.#authorized('events', { signal })
+          const lastEventId = this.#lastEventId
+          const response = await this.#authorized('events', {
+            signal,
+            // The host compares the cursor's epoch before its sequence, so the
+            // cursor travels unchanged; no cursor means a full snapshot.
+            ...(lastEventId ? { headers: { 'Last-Event-ID': lastEventId } } : {})
+          })
           if (signal.aborted) { await response.body?.cancel(); return }
           if (!response.body) throw new Error('实时连接不可用。')
           reader = response.body.getReader()
@@ -1418,6 +1464,10 @@ export class ConsoleClient {
             const { value, done } = await reader.read()
             if (done) break
             if (frames.push(decoder.decode(value, { stream: true }))) {
+              // A frame that frames no cursor (resync, id-less invalidate) leaves
+              // the resume point this connection already knows untouched.
+              const cursor = frames.cursor()
+              if (cursor) this.#lastEventId = cursor
               const changes = frames.takeChanges()
               invalidate({ resync: changes.some(change => change.resync), ...(changes.some(change => change.referencesChanged) ? { referencesChanged: true } : {}), ...(changes.some(change => change.notificationsChanged) ? { notificationsChanged: true } : {}), ...(changes.some(change => change.tasksChanged) ? { tasksChanged: true } : {}), ...(changes.some(change => change.teamsChanged) ? { teamsChanged: true } : {}), messages: changes.flatMap(change => change.messages ?? []) })
               void this.reconcilePending()
