@@ -135,6 +135,12 @@ export type RuntimeProgramCard = {
   reportedVersion: string | null
   /** 版本是否受支持：只有真探测成功才算 supported，否则 unverified。 */
   versionSupport: RuntimeVersionSupport
+  /**
+   * 内部展示事实：Core 的 runtimeAvailability 里是否有这个 Runtime 的一行。
+   * 只由 cardFor 依 availability !== null 填充；不是持久化、数据库或 API 字段，
+   * 也不代表可用——`missing` 的一行同样是「已选择部署」，只是本机没找到。
+   */
+  deploymentSelected: boolean
   /** 设置面的严格状态：不因路径或 enabled 变绿。 */
   setupState: RuntimeSetupState
   check: {
@@ -430,6 +436,7 @@ function cardFor(
     },
     reportedVersion: availability?.reportedVersion ?? discovery?.reportedVersion ?? snapshot?.reportedVersion ?? null,
     versionSupport: versionSupportOf(availability, attempt),
+    deploymentSelected: availability !== null,
     setupState: setupStateOf(admission, availability),
     check: {
       progress: attempt,

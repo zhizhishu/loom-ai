@@ -176,6 +176,25 @@ describe('readRuntimeSetup', () => {
     expect(card.runEvidence).toEqual({ available: false, reason: 'not_read_by_this_service' })
   })
 
+  it('reports deploymentSelected true when Core has an availability row, even if missing', async () => {
+    const read = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [availability({ status: 'missing' })] })
+    })))
+    const card = cardOf(read, 'codex-cli') as { deploymentSelected: boolean, setupState: string }
+    expect(card.deploymentSelected).toBe(true)
+    expect(card.setupState).toBe('missing')
+  })
+
+  it('reports deploymentSelected false when Core has no availability row for the runtime', async () => {
+    const read = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [] })
+    })))
+    const card = cardOf(read, 'codex-cli') as { deploymentSelected: boolean, setupState: string }
+    expect(card.deploymentSelected).toBe(false)
+    // 没有 availability 行不能被猜成「未安装」：状态仍是 unknown。
+    expect(card.setupState).toBe('unknown')
+  })
+
   it('reports a check in flight as pending rather than a result', async () => {
     const read = await readRuntimeSetup(rpc(reader({
       status: status({ runtimeAvailability: [availability({ status: 'checking', checking: true })] })

@@ -1,10 +1,11 @@
 // 抄自 mikka-current@250d2451（Win11 loom\_artifacts\reference-repos\mikka-current，或 Bero /bundles/refs/mikka-current）：components/slots/settings-general.tsx、settings-connections.tsx、settings-devices.tsx、components/devices/devices-settings.tsx（逻辑整体搬自原 NativeSetup.tsx）
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ExecutionNodeList, ExecutionNodePairing, SkillImportInspection, WorkspaceSelection } from '@contracts'
+import type { ExecutionNodeList, ExecutionNodePairing, HostPlatformKey, SkillImportInspection, WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { SurfaceDialog, ChoiceMenu, FormMessage } from './Controls'
 import { Icon, IconButton } from './icons'
-import { createRuntimeSetupPort, type ProductRuntimeKind, type RuntimeSetupRead, type RuntimeSetupState } from './runtime-setup-service'
+import { createRuntimeSetupPort, type ProductRuntimeKind, type RuntimeProgramCard, type RuntimeSetupRead, type RuntimeSetupState } from './runtime-setup-service'
+import { runtimeInstallGuide } from '../runtime-install-guide'
 import { createCapabilityPort } from './capability-service'
 import { readMcpConnections } from './mcp-service'
 import { McpConnections } from './McpConnections'
@@ -18,7 +19,38 @@ export const RUNTIMES = [{ value: 'claude-code-cli', label: 'Claude Code', mark:
 const KIND_LABEL: Record<NativeKind, string> = { skill: 'Skills', mcp: 'MCP', rule: '规则', hook: 'Hooks' }
 const KIND_ICON: Record<NativeKind, 'bulb' | 'globe' | 'file' | 'branch'> = { skill: 'bulb', mcp: 'globe', rule: 'file', hook: 'branch' }
 const STATUS: Record<RuntimeSetupState, string> = { verified: '检查通过', check_pending: '正在检查', found_unverified: '已发现 · 待检查', missing: '尚未发现', authentication_required: '需要登录', incompatible: '版本待处理', needs_attention: '需要处理', disabled: '已停用', policy_disabled: '已禁用', platform_unsupported: '当前平台不支持', unknown: '未确认' }
+type RuntimeEntry = (typeof RUNTIMES)[number]
 type ImportReview = { item: NativeCapability; preview?: NativePreview; skill?: SkillImportInspection; configDigest?: string; id: string }
+
+/** Only a Runtime Core records as selected belongs on the settings surface.
+ * Before the read succeeds there is nothing to hide, so the four known engines
+ * stay as loading/unknown cards rather than disappearing without an explanation. */
+export function visibleRuntimeEntries(runtime: RuntimeSetupRead | null): readonly RuntimeEntry[] {
+  if (runtime?.status !== 'ready') return RUNTIMES
+  return RUNTIMES.filter(entry => runtime.cards.some(card => card.runtimeKind === entry.value && card.deploymentSelected))
+}
+
+/** A selected deployment with no local entry is two facts, not one generic
+ * "not found": it is enabled, and it is not installed on this machine. */
+export function runtimeNeedsInstall(card: Pick<RuntimeProgramCard, 'deploymentSelected' | 'setupState'> | undefined): boolean {
+  return card?.deploymentSelected === true && card.setupState === 'missing'
+}
+
+export function runtimeStateLabel(card: Pick<RuntimeProgramCard, 'deploymentSelected' | 'setupState'> | undefined, detected: boolean, loading: boolean): string {
+  if (runtimeNeedsInstall(card)) return '已启用·未安装'
+  return loading && !card ? '正在读取…' : card ? STATUS[card.setupState] : detected ? '已发现 · 待检查' : '尚未确认'
+}
+
+/** Official instructions only. LOOM never downloads or bundles an engine and
+ * never runs this command; it points at the same guide the runtime status uses. */
+export function RuntimeInstallHint({ runtimeKind, platform }: { runtimeKind: ProductRuntimeKind; platform: HostPlatformKey | null }) {
+  const guide = runtimeInstallGuide(runtimeKind, platform)
+  return <div className="ln-runtime-install-hint" data-runtime-install-hint={runtimeKind}>
+    <p>按官方指南安装。LOOM 不代为下载，也不内置该引擎；完成后点「重新发现」。</p>
+    {guide && <a className="ln-runtime-install-guide-link" href={guide.docs} target="_blank" rel="noopener noreferrer">打开官方安装指南<span aria-hidden="true">↗</span></a>}
+    {guide?.command && <div className="ln-runtime-install-command"><span aria-hidden="true">$</span><code>{guide.command}</code></div>}
+  </div>
+}
 
 export type SettingsMachineProps = {
   environment: BusinessEnvironment
@@ -89,15 +121,16 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
     {runtime?.status === 'error' && <FormMessage error>{runtime.message}</FormMessage>}
     {error && <FormMessage error>{error}</FormMessage>}
     {notice && <FormMessage>{notice}</FormMessage>}
-    <div className="ln-runtime-cards">{RUNTIMES.map(entry => {
+    <div className="ln-runtime-cards">{visibleRuntimeEntries(runtime).map(entry => {
       const card = runtime?.status === 'ready' ? runtime.cards.find(row => row.runtimeKind === entry.value) : undefined
       const program = catalog?.programs.find(row => row.kind === entry.value)
       const detected = card?.discovery.status === 'found' || program?.detected
       const ready = card?.setupState === 'verified'
       const resources = catalog?.items.filter(row => row.runtime === entry.value).length
       return <article className={`ln-runtime-card${ready ? ' is-ready' : ''}`} key={entry.value}>
-        <div className="ln-runtime-card-top"><span className={`ln-runtime-mark is-${entry.value}`}>{entry.mark}</span><div><h3>{entry.label}</h3><span className="ln-runtime-state">{loading && !card ? '正在读取…' : card ? STATUS[card.setupState] : detected ? '已发现 · 待检查' : '尚未确认'}</span></div>{ready && <Icon name="check" size={17}/>}</div>
+        <div className="ln-runtime-card-top"><span className={`ln-runtime-mark is-${entry.value}`}>{entry.mark}</span><div><h3>{entry.label}</h3><span className="ln-runtime-state">{runtimeStateLabel(card, !!detected, loading)}</span></div>{ready && <Icon name="check" size={17}/>}</div>
         <p>{entry.value === 'pi' ? '可使用内置 Pi，也保留原生 Pi 接入。' : '使用当前主机的原生客户端，不修改全局模型设置。'}</p>
+        {runtimeNeedsInstall(card) && <RuntimeInstallHint runtimeKind={entry.value} platform={runtime?.status === 'ready' ? runtime.platform : null}/>}
         <div className="ln-runtime-facts"><span>版本 <b>{card?.reportedVersion || '尚未核验'}</b></span><span>模型 <b>{card?.modelCatalog.modelCount ?? '—'}</b></span><span>能力 <b>{resources ?? '—'}</b></span></div>
         <details className="ln-native-source"><summary>安装与检查详情</summary><p>{card?.discovery.executablePath || program?.executablePath || '暂无可确认的程序路径'}</p><p>{card?.check.failure?.summary || card?.discovery.diagnosticCode || '发现到程序并不代表账号、模型和执行权限已经就绪。'}</p></details>
         <div className="ln-runtime-actions">
