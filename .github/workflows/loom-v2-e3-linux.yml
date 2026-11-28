@@ -21,6 +21,8 @@ on:
       - 'scripts/install-loom-personal.sh'
       - '.github/workflows/loom-v2-e3-linux.yml'
       - 'scripts/lib/linux-personal.test.mjs'
+      - 'scripts/lib/runtime-missing-hint.test.mjs'
+      - 'scripts/fixtures/runtime-missing-hint/**'
       - 'scripts/node/Connect-LoomNode.sh'
       - 'scripts/node/README-linux.md'
 
@@ -68,6 +70,46 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Verify Linux personal packaging contract
         run: node --test scripts/lib/linux-personal.test.mjs scripts/lib/dsh-runtime-package.test.mjs
+      - name: Verify Linux runtime missing-install hints
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome=''
+          for candidate in \
+            "${ROVAI_TEST_CHROME:-}" \
+            "${CHROME_PATH:-}" \
+            "$(command -v google-chrome || true)" \
+            "$(command -v google-chrome-stable || true)" \
+            "$(command -v chromium || true)" \
+            "$(command -v chromium-browser || true)" \
+            /usr/bin/google-chrome \
+            /usr/bin/google-chrome-stable \
+            /opt/google/chrome/chrome \
+            /usr/bin/chromium \
+            /usr/bin/chromium-browser \
+            /snap/bin/chromium; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              chrome="$candidate"
+              break
+            fi
+          done
+          if [ -z "$chrome" ]; then
+            echo "::error::Chrome/Chromium is required for the runtime missing-install hint acceptance; refusing to treat a skipped browser test as a pass." >&2
+            exit 1
+          fi
+          echo "Acceptance browser: $chrome"
+          "$chrome" --version
+          tap=/tmp/runtime-missing-hint.tap
+          ROVAI_TEST_CHROME="$chrome" NODE_OPTIONS='--test-reporter=tap' node --test scripts/lib/runtime-missing-hint.test.mjs | tee "$tap"
+          if ! grep -Eq '^# skipped 0$' "$tap"; then
+            echo "::error::The runtime missing-install hint acceptance was skipped; a skipped browser test is not a pass." >&2
+            exit 1
+          fi
+          passed=$(sed -n 's/^# pass \([0-9][0-9]*\)$/\1/p' "$tap")
+          if [ -z "$passed" ] || [ "$passed" -lt 2 ]; then
+            echo "::error::Expected at least two passing runtime missing-install hint tests, got ${passed:-none}." >&2
+            exit 1
+          fi
       - name: Install poppler tools for bundled office preview
         run: |
           sudo apt-get update
