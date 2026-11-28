@@ -185,6 +185,17 @@ jobs:
           $text = Get-Content -LiteralPath $log -Raw
           if ($text -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') { throw 'Native Codex policy regression did not execute exactly once' }
 
+      - name: Verify extended-length prepare and worktree on the Windows runner
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'loom-extended-length-tests.log'
+          cargo test --locked -p loom-protocol extended_length -- --nocapture *> $log
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath $log -Tail 30
+          if ($code -ne 0) { throw 'Extended-length prepare/worktree regression failed' }
+          $text = Get-Content -LiteralPath $log -Raw
+          if ($text -notmatch 'test result: ok\. [1-9][0-9]* passed; 0 failed;') { throw 'Extended-length prepare/worktree test did not run' }
+
       - name: Verify Core relay, file grants, and typed workflow isolation
         shell: pwsh
         run: |
