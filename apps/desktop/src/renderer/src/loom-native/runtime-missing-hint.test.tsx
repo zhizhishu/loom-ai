@@ -14,7 +14,11 @@ import type { ProductRuntimeKind, RuntimeSetupRead } from './runtime-setup-servi
 
 type CardFacts = Pick<import('./runtime-setup-service').RuntimeProgramCard, 'deploymentSelected' | 'setupState'>
 
-function ready(cards: { runtimeKind: ProductRuntimeKind; deploymentSelected: boolean }[]): RuntimeSetupRead {
+function ready(cards: {
+  runtimeKind: ProductRuntimeKind
+  deploymentSelected: boolean
+  setupState?: import('./runtime-setup-service').RuntimeSetupState
+}[]): RuntimeSetupRead {
   return { status: 'ready', cards } as unknown as RuntimeSetupRead
 }
 
@@ -45,6 +49,39 @@ describe('runtime cards after a successful read', () => {
     expect(runtimeStateLabel({ deploymentSelected: false, setupState: 'missing' } as CardFacts, true, false)).toBe('尚未发现')
     expect(runtimeStateLabel({ deploymentSelected: true, setupState: 'verified' } as CardFacts, true, false)).toBe('检查通过')
     expect(runtimeNeedsInstall({ deploymentSelected: false, setupState: 'missing' } as CardFacts)).toBe(false)
+  })
+})
+
+describe('four deployment selection states', () => {
+  it('does not show an engine that is not selected for deployment', () => {
+    expect(visibleRuntimeEntries(ready([
+      { runtimeKind: 'codex-cli', deploymentSelected: false, setupState: 'missing' }
+    ]))).toEqual([])
+  })
+
+  it('shows selected policy-disabled and platform-unsupported engines with their original status and no install hint', () => {
+    const policy = { deploymentSelected: true, setupState: 'policy_disabled' } as CardFacts
+    const platform = { deploymentSelected: true, setupState: 'platform_unsupported' } as CardFacts
+    expect(visibleRuntimeEntries(ready([
+      { runtimeKind: 'claude-code-cli', deploymentSelected: true, setupState: 'policy_disabled' },
+      { runtimeKind: 'codex-cli', deploymentSelected: true, setupState: 'platform_unsupported' }
+    ])).map(entry => entry.value)).toEqual(['claude-code-cli', 'codex-cli'])
+    expect(runtimeStateLabel(policy, false, false)).toBe('已禁用')
+    expect(runtimeStateLabel(platform, false, false)).toBe('当前平台不支持')
+    expect(runtimeNeedsInstall(policy)).toBe(false)
+    expect(runtimeNeedsInstall(platform)).toBe(false)
+  })
+
+  it('shows selected missing exactly as enabled but not installed, with the install hint', () => {
+    const missing = { deploymentSelected: true, setupState: 'missing' } as CardFacts
+    expect(runtimeStateLabel(missing, false, false)).toBe('已启用·未安装')
+    expect(runtimeNeedsInstall(missing)).toBe(true)
+  })
+
+  it('shows selected verified as a normal verified engine, without the install hint', () => {
+    const verified = { deploymentSelected: true, setupState: 'verified' } as CardFacts
+    expect(runtimeStateLabel(verified, true, false)).toBe('检查通过')
+    expect(runtimeNeedsInstall(verified)).toBe(false)
   })
 })
 

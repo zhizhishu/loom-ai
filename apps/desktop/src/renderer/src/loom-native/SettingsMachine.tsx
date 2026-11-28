@@ -22,16 +22,20 @@ const STATUS: Record<RuntimeSetupState, string> = { verified: '检查通过', ch
 type RuntimeEntry = (typeof RUNTIMES)[number]
 type ImportReview = { item: NativeCapability; preview?: NativePreview; skill?: SkillImportInspection; configDigest?: string; id: string }
 
-/** Only a Runtime Core records as selected belongs on the settings surface.
- * Before the read succeeds there is nothing to hide, so the four known engines
- * stay as loading/unknown cards rather than disappearing without an explanation. */
+/** Only a Runtime whose deployment selection is true belongs on the settings surface.
+ * The service resolves that from Core's runtimeDeploymentSelection (falling back to
+ * runtimeAvailability for old Core). Before the read succeeds there is nothing to hide,
+ * so the four known engines stay as loading/unknown cards rather than disappearing
+ * without an explanation. */
 export function visibleRuntimeEntries(runtime: RuntimeSetupRead | null): readonly RuntimeEntry[] {
   if (runtime?.status !== 'ready') return RUNTIMES
   return RUNTIMES.filter(entry => runtime.cards.some(card => card.runtimeKind === entry.value && card.deploymentSelected))
 }
 
 /** A selected deployment with no local entry is two facts, not one generic
- * "not found": it is enabled, and it is not installed on this machine. */
+ * "not found": it is enabled, and it is not installed on this machine.
+ * Policy-disabled and platform-unsupported selections keep their own status and
+ * must not be turned into an install prompt. */
 export function runtimeNeedsInstall(card: Pick<RuntimeProgramCard, 'deploymentSelected' | 'setupState'> | undefined): boolean {
   return card?.deploymentSelected === true && card.setupState === 'missing'
 }

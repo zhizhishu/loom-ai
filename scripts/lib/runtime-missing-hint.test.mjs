@@ -94,7 +94,7 @@ test('runtime cards hide unselected deployments and state missing installs', { t
   }
 })
 
-test('390x844 runtime cards show the missing-install hint only for a selected, missing engine', { timeout: 120_000 }, async t => {
+test('390x844 runtime cards cover none, missing, installed and disabled deployment states', { timeout: 120_000 }, async t => {
   const chrome = await findChrome()
   if (!chrome) {
     t.skip('Chrome is not installed; 390x844 runtime card acceptance did not run')
@@ -213,6 +213,36 @@ test('390x844 runtime cards show the missing-install hint only for a selected, m
       'an installed deployment must not claim it is missing')
     assert.equal(await browser.evaluate(`document.querySelectorAll('[data-runtime-install-hint]').length`), 0,
       'an installed deployment must not show the install hint')
+
+    await open('disabled')
+    await browser.wait(`window.runtimeHintFixture.reads >= 2 && document.querySelectorAll('.ln-runtime-card').length === 1 && document.querySelector('[data-runtime-install-hint]') === null && document.querySelector('.ln-runtime-state')?.textContent?.trim() === '已禁用'`)
+    assert.equal(await browser.evaluate(`document.querySelectorAll('.ln-runtime-card h3')[0]?.textContent`), 'Claude Code')
+    assert.equal(await browser.evaluate(text('.ln-runtime-state')), '已禁用')
+    const disabledCard = await browser.evaluate(text('.ln-runtime-card'))
+    assert.ok(!disabledCard.includes('已启用·未安装'),
+      'a selected but admission-disabled deployment must not claim it is missing')
+    assert.ok(!disabledCard.includes('按官方指南安装'),
+      'a selected but admission-disabled deployment must not show the install hint')
+    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-runtime-install-hint]').length`), 0,
+      'a selected but admission-disabled deployment must not show any install hint')
+    const disabledGeometry = await browser.evaluate(`(() => {
+      const card = document.querySelector('.ln-runtime-card')
+      const cards = document.querySelector('.ln-runtime-cards')
+      const c = card?.getBoundingClientRect()
+      return {
+        innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        card: c && { left: c.left, right: c.right, width: c.width, clientWidth: card.clientWidth, scrollWidth: card.scrollWidth },
+        columns: cards ? getComputedStyle(cards).gridTemplateColumns.split(/\\s+/).length : null
+      }
+    })()`)
+    assert.equal(disabledGeometry.innerWidth, 390)
+    assert.ok(disabledGeometry.scrollWidth <= 390, `document overflowed at 390px: ${disabledGeometry.scrollWidth}`)
+    assert.ok(disabledGeometry.card && disabledGeometry.card.left >= 0 && disabledGeometry.card.right <= 390,
+      `disabled runtime card left the phone viewport: ${JSON.stringify(disabledGeometry.card)}`)
+    assert.ok(disabledGeometry.card.scrollWidth <= disabledGeometry.card.clientWidth + 1,
+      `disabled runtime card content overflowed: ${JSON.stringify(disabledGeometry.card)}`)
+    assert.equal(disabledGeometry.columns, 1, 'runtime cards must use a single column at 390px')
   } finally {
     if (browser) await browser.close()
     if (server) await new Promise(resolve => server.close(resolve))

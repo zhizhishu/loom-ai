@@ -8,22 +8,31 @@ import '../../../apps/desktop/src/renderer/src/loom-native/product.css'
 // Production RuntimeSection with a declared in-memory transport. No Core, no
 // real runtime probe, no filesystem or network access.
 const RUNTIME_KINDS = ['claude-code-cli', 'codex-cli', 'deepseek-harness', 'pi'] as const
-type Scenario = 'none' | 'missing' | 'installed'
+type Scenario = 'none' | 'missing' | 'installed' | 'disabled'
+type RuntimeKind = (typeof RUNTIME_KINDS)[number]
 
 const scenario = (new URL(location.href).searchParams.get('scenario') ?? 'missing') as Scenario
-const selected = scenario === 'none' ? [] : ['codex-cli'] as const
-const state = scenario === 'missing' ? 'missing' : 'ready'
+const selectedRuntime: RuntimeKind | null = scenario === 'missing' || scenario === 'installed'
+  ? 'codex-cli'
+  : scenario === 'disabled' ? 'claude-code-cli' : null
+const disabledRuntime: RuntimeKind | null = scenario === 'disabled' ? 'claude-code-cli' : null
 
-const runtimeAvailability = selected.map(runtimeKind => ({
-  runtimeKind,
-  status: state,
+// Same shape as Core: every scoped runtime reports selection independently of
+// platform admission, so a selected-but-disabled engine still has a true row.
+const runtimeDeploymentSelection = Object.fromEntries(
+  RUNTIME_KINDS.map(runtimeKind => [runtimeKind, runtimeKind === selectedRuntime])
+) as Record<RuntimeKind, boolean>
+
+const runtimeAvailability = selectedRuntime === null ? [] : [{
+  runtimeKind: selectedRuntime,
+  status: scenario === 'missing' ? 'missing' : 'ready',
   checking: false,
   installationId: scenario === 'installed' ? 'fixture-installation' : null,
   reportedVersion: scenario === 'installed' ? '0.101.0' : null,
   failure: null,
   diagnosticCode: null,
   discovery: {
-    runtimeKind,
+    runtimeKind: selectedRuntime,
     discoveryStatus: scenario === 'installed' ? 'found' : 'missing',
     executablePath: scenario === 'installed' ? '/fixture/bin/codex' : null,
     source: scenario === 'installed' ? 'fixture' : null,
@@ -32,15 +41,17 @@ const runtimeAvailability = selected.map(runtimeKind => ({
     diagnosticCode: null,
     reportedVersion: scenario === 'installed' ? '0.101.0' : null
   }
-}))
+}]
 
 const status = {
   hostPlatform: 'macos-arm64',
+  runtimeDeploymentSelection,
   runtimeAvailability,
   runtimePlatformAdmission: RUNTIME_KINDS.map(runtimeKind => ({
     runtimeKind,
-    status: 'qualified',
-    reasonCode: null,
+    platform: 'macos-arm64',
+    status: runtimeKind === disabledRuntime ? 'disabled' : 'qualified',
+    reasonCode: runtimeKind === disabledRuntime ? 'runtime_platform.upstream_unsupported' : null,
     evidenceRevision: 'fixture'
   })),
   runtimeCatalog: []

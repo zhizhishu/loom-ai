@@ -87,7 +87,11 @@ function installation(over: Partial<AdapterInstallation> = {}): AdapterInstallat
   }
 }
 
-function status(over: Partial<RuntimeStatus> = {}): RuntimeStatus {
+type RuntimeStatusForTest = Partial<RuntimeStatus> & {
+  runtimeDeploymentSelection?: Partial<Record<string, boolean>>
+}
+
+function status(over: RuntimeStatusForTest = {}): RuntimeStatus {
   return {
     hostPlatform: 'windows-x64',
     runtimeCatalog: [{ runtimeKind: 'codex-cli', displayName: 'Codex', commandName: 'codex' }],
@@ -176,23 +180,78 @@ describe('readRuntimeSetup', () => {
     expect(card.runEvidence).toEqual({ available: false, reason: 'not_read_by_this_service' })
   })
 
-  it('reports deploymentSelected true when Core has an availability row, even if missing', async () => {
+  it('reads deploymentSelected from runtimeDeploymentSelection even without an availability row', async () => {
     const read = await readRuntimeSetup(rpc(reader({
-      status: status({ runtimeAvailability: [availability({ status: 'missing' })] })
+      status: status({
+        runtimeDeploymentSelection: { 'codex-cli': true },
+        runtimeAvailability: []
+      })
     })))
     const card = cardOf(read, 'codex-cli') as { deploymentSelected: boolean, setupState: string }
+    // 旧逻辑只看 availability 行，会把「已选择但当前不可见」误判成未选择。
     expect(card.deploymentSelected).toBe(true)
-    expect(card.setupState).toBe('missing')
+    expect(card.setupState).toBe('unknown')
   })
 
-  it('reports deploymentSelected false when Core has no availability row for the runtime', async () => {
+  it('keeps deploymentSelected false from the new field even when an availability row exists', async () => {
     const read = await readRuntimeSetup(rpc(reader({
-      status: status({ runtimeAvailability: [] })
+      status: status({
+        runtimeDeploymentSelection: { 'codex-cli': false },
+        runtimeAvailability: [availability({ status: 'missing' })]
+      })
     })))
     const card = cardOf(read, 'codex-cli') as { deploymentSelected: boolean, setupState: string }
     expect(card.deploymentSelected).toBe(false)
+    expect(card.setupState).toBe('missing')
+  })
+
+  it('reads all four deployment selections independently', async () => {
+    const read = await readRuntimeSetup(rpc(reader({
+      status: status({
+        runtimeDeploymentSelection: {
+          'claude-code-cli': false,
+          'codex-cli': true,
+          'deepseek-harness': false,
+          pi: true
+        },
+        runtimeAvailability: []
+      })
+    })))
+    if (read.status !== 'ready') throw new Error('expected ready')
+    expect(read.cards.map((card) => [card.runtimeKind, card.deploymentSelected])).toEqual([
+      ['pi', true],
+      ['claude-code-cli', false],
+      ['codex-cli', true],
+      ['deepseek-harness', false]
+    ])
+  })
+
+  it('falls back to the availability row only when an old Core omits runtimeDeploymentSelection', async () => {
+    const selected = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [availability({ status: 'missing' })] })
+    })))
+    const selectedCard = cardOf(selected, 'codex-cli') as { deploymentSelected: boolean, setupState: string }
+    expect(selectedCard.deploymentSelected).toBe(true)
+    expect(selectedCard.setupState).toBe('missing')
+
+    const unselected = await readRuntimeSetup(rpc(reader({
+      status: status({ runtimeAvailability: [] })
+    })))
+    const unselectedCard = cardOf(unselected, 'codex-cli') as { deploymentSelected: boolean, setupState: string }
+    expect(unselectedCard.deploymentSelected).toBe(false)
     // 没有 availability 行不能被猜成「未安装」：状态仍是 unknown。
-    expect(card.setupState).toBe('unknown')
+    expect(unselectedCard.setupState).toBe('unknown')
+  })
+
+  it('rejects a malformed deployment selection instead of falling back or guessing', async () => {
+    const read = await readRuntimeSetup(rpc(reader({
+      status: { ...status(), runtimeDeploymentSelection: 'pi' }
+    })))
+    expect(read).toEqual({
+      status: 'error',
+      code: 'local.runtime_status_schema_unsupported',
+      message: expect.any(String)
+    })
   })
 
   it('reports a check in flight as pending rather than a result', async () => {
@@ -334,6 +393,31 @@ describe('readRuntimeSetup', () => {
     const card = cardOf(read, 'claude-code-cli') as { setupState: string, platformAdmission: { status: string } }
     expect(card.platformAdmission.status).toBe('disabled')
     expect(card.setupState).toBe('policy_disabled')
+  })
+
+  it('keeps policy/platform refusal from erasing a deployment selection', async () => {
+    const read = await readRuntimeSetup(rpc(reader({
+      status: status({
+        runtimeDeploymentSelection: { 'claude-code-cli': true, 'codex-cli': true },
+        runtimeAvailability: [],
+        runtimePlatformAdmission: PRODUCT_RUNTIME_KINDS.map((runtimeKind) => ({
+          runtimeKind,
+          platform: 'windows-x64',
+          status: runtimeKind === 'claude-code-cli'
+            ? 'disabled'
+            : runtimeKind === 'codex-cli' ? 'not_qualified' : 'qualified',
+          reasonCode: null,
+          evidenceRevision: null
+        }))
+      })
+    })))
+    const claude = cardOf(read, 'claude-code-cli') as { deploymentSelected: boolean, setupState: string }
+    const codex = cardOf(read, 'codex-cli') as { deploymentSelected: boolean, setupState: string }
+    // 选择与准入是两件事：策略/平台拒绝不会把部署选择改回 false。
+    expect(claude.deploymentSelected).toBe(true)
+    expect(claude.setupState).toBe('policy_disabled')
+    expect(codex.deploymentSelected).toBe(true)
+    expect(codex.setupState).toBe('platform_unsupported')
   })
 })
 

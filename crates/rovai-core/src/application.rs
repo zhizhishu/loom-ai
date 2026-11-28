@@ -2646,6 +2646,33 @@ fn current_platform_enabled_runtime_kinds_with_enabled(
         .collect()
 }
 
+/// The read-only deployment selection surfaced by `runtime.status.get`.
+///
+/// This is exactly `LOOM_ENABLED_RUNTIMES` for the four scoped Runtimes. It is
+/// deliberately independent of platform admission and of the Claude policy
+/// opt-in: a selected Runtime is reported `true` here even when another gate
+/// would still refuse to start it.
+fn runtime_deployment_selection_with_enabled(
+    enabled: &BTreeSet<AdapterKind>,
+) -> BTreeMap<&'static str, bool> {
+    crate::runtime_selection::SELECTABLE_RUNTIMES
+        .into_iter()
+        .map(|runtime_kind| {
+            (
+                runtime_kind.as_str(),
+                crate::runtime_selection::runtime_enabled_by_selection(enabled, runtime_kind),
+            )
+        })
+        .collect()
+}
+
+/// [`runtime_deployment_selection_with_enabled`] against the process environment.
+fn runtime_deployment_selection_from_process() -> BTreeMap<&'static str, bool> {
+    runtime_deployment_selection_with_enabled(
+        &crate::runtime_selection::enabled_runtimes_from_process(),
+    )
+}
+
 /// The deployment selection refusal, checked ahead of every platform rule.
 ///
 /// Keeping it inside `current_runtime_platform_blocker` means the existing
@@ -4969,6 +4996,7 @@ impl Core {
         let host_platform = HostPlatformKey::current();
         let platform_admission = runtime_platform_admission_matrix();
         let enabled_runtime_kinds = current_platform_enabled_runtime_kinds();
+        let runtime_deployment_selection = runtime_deployment_selection_from_process();
         let observations = self.runtime_discovery.read().await.clone();
         let product_diagnostics = self.runtime_product_diagnostics.read().await.clone();
         let checking = self.runtime_check_activity.read().await.clone();
@@ -5034,6 +5062,7 @@ impl Core {
             "hostPlatform": host_platform,
             "runtimeCatalog": catalog_entries(),
             "runtimePlatformAdmission": platform_admission,
+            "runtimeDeploymentSelection": runtime_deployment_selection,
             "runtimeAvailability": availability,
             "searchEnvironment": search.summary(),
         }))
@@ -39289,6 +39318,87 @@ for line in sys.stdin:
 
         drop(core);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// With no `LOOM_ENABLED_RUNTIMES` (or a blank value), the wire summary
+    /// reports every scoped Runtime as selected.
+    #[test]
+    fn runtime_deployment_selection_defaults_to_every_scoped_runtime() {
+        let selection = runtime_deployment_selection_with_enabled(
+            &crate::runtime_selection::parse_enabled_runtimes(None),
+        );
+        assert_eq!(
+            selection,
+            BTreeMap::from([
+                ("codex-cli", true),
+                ("pi", true),
+                ("deepseek-harness", true),
+                ("claude-code-cli", true),
+            ])
+        );
+    }
+
+    #[test]
+    fn runtime_deployment_selection_reports_only_pi_for_pi_selection() {
+        let selection = runtime_deployment_selection_with_enabled(
+            &crate::runtime_selection::parse_enabled_runtimes(Some("pi")),
+        );
+        assert_eq!(
+            selection,
+            BTreeMap::from([
+                ("codex-cli", false),
+                ("pi", true),
+                ("deepseek-harness", false),
+                ("claude-code-cli", false),
+            ])
+        );
+    }
+
+    /// A selected Runtime is not an admitted Runtime. Claude stays refused by
+    /// product policy, and that refusal must not leak back into the selection
+    /// signal (nor may the Claude opt-in widen it).
+    #[test]
+    fn selected_claude_is_reported_without_overriding_platform_admission() {
+        assert!(
+            !crate::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
+            "this test pins the default policy; do not set LOOM_CLAUDE_RUNTIME_ENABLED"
+        );
+        let enabled = crate::runtime_selection::parse_enabled_runtimes(Some("claude"));
+        let selection = runtime_deployment_selection_with_enabled(&enabled);
+        assert_eq!(selection.get("claude-code-cli"), Some(&true));
+
+        assert!(
+            !current_platform_enabled_runtime_kinds_with_enabled(&enabled)
+                .contains(&AdapterKind::ClaudeCodeCli),
+            "selection must not put Claude back into the admitted Runtime set"
+        );
+        let blocker =
+            current_runtime_platform_blocker_with_enabled(&enabled, AdapterKind::ClaudeCodeCli)
+                .expect("Claude stays refused by product policy even when selected");
+        assert_eq!(blocker.code, "runtime_disabled_by_policy");
+    }
+
+    /// The `runtime.status.get` payload must carry the same four canonical ids
+    /// as the pure helper above (read-only, no database or admission fields).
+    #[tokio::test]
+    async fn runtime_health_payload_surfaces_the_deployment_selection() {
+        let (database, root) = rovai_core::test_support::seeded_runtime_database();
+        let core = test_core_for_database(&root, database).unwrap();
+        let health = core.runtime_health_payload().await.unwrap();
+        let selection = health["runtimeDeploymentSelection"]
+            .as_object()
+            .expect("runtime.status.get publishes the deployment selection");
+        let expected = runtime_deployment_selection_from_process();
+        assert_eq!(selection.len(), expected.len());
+        for (runtime_id, enabled) in expected {
+            assert_eq!(
+                selection.get(runtime_id).and_then(Value::as_bool),
+                Some(enabled),
+                "{runtime_id}"
+            );
+        }
+        drop(core);
+        std::fs::remove_dir_all(root).ok();
     }
 
     /// `LOOM_ENABLED_RUNTIMES=pi` must make the four scoped Runtimes behave as
