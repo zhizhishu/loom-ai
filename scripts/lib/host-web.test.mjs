@@ -612,20 +612,30 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
         return pending.splice(0)
       }
     }
-    const invalidationIds = frames => frames
+    // A wire id is the whole cursor `<epoch>:<seq>`: the process epoch that
+    // handed the sequence out, plus the process-wide sequence. A restart keeps
+    // the sequence shape and replaces the epoch.
+    const eventIds = frames => frames
       .filter(frame => /^event: invalidate$/m.test(frame))
-      .map(frame => Number(frame.match(/^id: (\d+)$/m)[1]))
-    const renameCamp = async title => {
-      const current = (await call(first, 'camps.open', { threadId, traceId: crypto.randomUUID() })).thread
-      const renamed = await call(first, 'camps.rename', { commandId: crypto.randomUUID(), command: { threadId, expectedVersion: current.version, title } })
+      .map(frame => {
+        const raw = frame.match(/^id: (\S+)$/m)?.[1]
+        assert.ok(raw, `an invalidation frame carries an id: ${frame}`)
+        const [, epoch, seq] = /^([^:]+):(\d+)$/.exec(raw) ?? []
+        assert.ok(epoch && seq, `an invalidation id is <epoch>:<seq>: ${raw}`)
+        return { epoch, seq: Number(seq), raw }
+      })
+    const invalidationIds = frames => eventIds(frames).map(id => id.seq)
+    const renameCamp = async (title, session = first) => {
+      const current = (await call(session, 'camps.open', { threadId, traceId: crypto.randomUUID() })).thread
+      const renamed = await call(session, 'camps.rename', { commandId: crypto.randomUUID(), command: { threadId, expectedVersion: current.version, title } })
       assert.equal(renamed.status, 'applied', JSON.stringify(renamed))
     }
     // `second` keeps one reader from the quota check above; a closed stream
     // releases its slot, possibly a moment later.
-    const openEvents = async (session, extraHeaders = {}) => {
+    const openEvents = async (session, extraHeaders = {}, base = origin) => {
       for (let attempt = 0; ; attempt++) {
         const controller = new AbortController(); controllers.push(controller)
-        const response = await fetch(`${origin}/api/v1/events`, {
+        const response = await fetch(`${base}/api/v1/events`, {
           headers: { Authorization: `Bearer ${session.token}`, ...extraHeaders }, signal: controller.signal
         })
         if (response.status === 200) return { controller, reader: response.body.getReader() }
@@ -643,27 +653,37 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.doesNotMatch(opened[0], /^id:/m, 'a snapshot marker never consumes an event id')
     await renameCamp('SSE replay first')
     const before = [...opened, ...(await readLive(frames => invalidationIds(frames).length >= 1))]
-    const cursor = Math.max(...invalidationIds(before))
-    assert.ok(Number.isSafeInteger(cursor) && cursor >= 1, 'a live invalidation carries its process-wide id')
-    assert.equal(Number(before.find(frame => /^event: invalidate$/m.test(frame)).match(/"revision":(\d+)/)[1]), cursor,
-      'the payload revision is the event id, not a per-connection counter')
+    const lastId = eventIds(before).at(-1)
+    assert.ok(Number.isSafeInteger(lastId.seq) && lastId.seq >= 1, 'a live invalidation carries its process-wide sequence')
+    const delivered = before.find(frame => /^event: invalidate$/m.test(frame))
+    assert.equal(Number(delivered.match(/"revision":(\d+)/)[1]), lastId.seq,
+      'the payload revision is the event sequence, not a per-connection counter')
+    assert.equal(JSON.parse(delivered.match(/^data: (.*)$/m)[1]).epoch, lastId.epoch,
+      'the payload epoch is the same process epoch the id names')
     live.controller.abort()
     // Two changes land while nothing is connected; the next stream replays them.
     await renameCamp('SSE replay second')
     await renameCamp('SSE replay third')
-    const continued = await openEvents(second, { 'Last-Event-ID': String(cursor) })
+    // The whole cursor returns unchanged; the host resolves its epoch first.
+    const continued = await openEvents(second, { 'Last-Event-ID': lastId.raw })
     const resumedFrames = await sseReader(continued.reader)(frames => invalidationIds(frames).length >= 2)
     assert.equal(resumedFrames.some(frame => /^event: resync$/m.test(frame)), false, 'a cursor the ring can serve never resynchronizes')
-    const resumedIds = invalidationIds(resumedFrames)
-    assert.deepEqual(resumedIds.slice(0, 2), [cursor + 1, cursor + 2], 'replay continues exactly after the last delivered id')
-    assert.ok(resumedIds.every((id, index) => index === 0 || id === resumedIds[index - 1] + 1), `ids stay consecutive: ${resumedIds}`)
+    const resumedIds = eventIds(resumedFrames)
+    assert.deepEqual(resumedIds.slice(0, 2).map(id => id.seq), [lastId.seq + 1, lastId.seq + 2], 'replay continues exactly after the last delivered sequence')
+    assert.ok(resumedIds.every((id, index) => index === 0 || id.seq === resumedIds[index - 1].seq + 1), `sequences stay consecutive: ${resumedIds.map(id => id.raw)}`)
+    assert.ok(resumedIds.every(id => id.epoch === lastId.epoch), 'a replay stays in the epoch that issued the cursor')
     continued.controller.abort()
-    // An id this process never handed out (another epoch, or a restart) is not a
-    // continuation: it takes the snapshot path like any uncursored stream.
-    const epoch = await openEvents(second, { 'Last-Event-ID': String(cursor + 100000) })
-    const epochOpened = await sseReader(epoch.reader)(frames => frames.length >= 1)
-    assert.match(epochOpened[0], /^event: resync$/m, 'an id ahead of this process is another epoch')
-    epoch.controller.abort()
+    // A bare sequence cannot name an epoch, so a legacy client is never resumed
+    // into a numbering space it cannot identify: it takes a snapshot instead.
+    const legacy = await openEvents(second, { 'Last-Event-ID': String(lastId.seq) })
+    const legacyOpened = await sseReader(legacy.reader)(frames => frames.length >= 1)
+    assert.match(legacyOpened[0], /^event: resync$/m, 'a bare sequence is not a resumable cursor')
+    legacy.controller.abort()
+    // A sequence this process never handed out is not a continuation either.
+    const ahead = await openEvents(second, { 'Last-Event-ID': `${lastId.epoch}:${lastId.seq + 100000}` })
+    const aheadOpened = await sseReader(ahead.reader)(frames => frames.length >= 1)
+    assert.match(aheadOpened[0], /^event: resync$/m, 'a sequence ahead of the log is not a continuation')
+    ahead.controller.abort()
     // Sequential closed-tab recoveries, not simultaneous logins. Two other
     // Sessions retain actual SSE readers throughout; their drafts must survive.
     let candidate = first
@@ -1091,6 +1111,16 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.equal(rotatedLogin.status, 200)
     const beforeStop = await rotatedLogin.json()
     const unusedBeforeStop = await host.request('host.web.loginTicket')
+    // Capture the whole resume cursor of the process that is about to stop. A
+    // restart regression needs the retiring epoch itself, never a made-up one.
+    const retiringStream = await openEvents(beforeStop)
+    const readRetiring = sseReader(retiringStream.reader)
+    const retiringOpening = await readRetiring(frames => frames.length >= 1)
+    assert.match(retiringOpening[0], /^event: resync$/m, 'the pre-stop stream opens from a snapshot')
+    await renameCamp('SSE epoch before restart', beforeStop)
+    const retiringId = eventIds(await readRetiring(frames => eventIds(frames).length >= 1)).at(-1)
+    assert.match(retiringId.raw, /^[0-9a-f]{64}:\d+$/, 'the wire id is the process epoch token plus its sequence')
+    retiringStream.controller.abort()
     assert.equal((await host.request('host.web.stop')).enabled, false)
     assert.equal((await host.request('host.web.token')).administratorToken, rotated.administratorToken, 'stopping the listener retains the latest local credential')
     assert.equal('administratorToken' in await host.request('host.web.status'), false)
@@ -1107,6 +1137,72 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const beforeExitReply = await fetch(`${restarted.origin}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: restarted.administratorToken }) })
     assert.equal(beforeExitReply.status, 200, 'the retained credential permits a fresh login')
     const beforeExit = await beforeExitReply.json()
+    // Restart regression: this seam is a real listener stop plus start, so the
+    // epoch changes and the sequence restarts at 1. The retiring cursor's
+    // sequence can therefore be reached exactly, and that must not resume: a
+    // bare-number cursor did resume here as soon as the numbers lined up.
+    // `call` targets the listener that stopped, so the restarted epoch drives its
+    // own writes through the restarted origin.
+    const restartedCall = async (operation, params) => {
+      const response = await fetch(`${restarted.origin}/api/v1/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${beforeExit.token}` },
+        body: JSON.stringify({ operation, params })
+      })
+      assert.equal(response.status, 200, operation)
+      const result = await response.json()
+      assert.equal(result.error, null, operation)
+      return result.result
+    }
+    const restartedRename = async title => {
+      const current = (await restartedCall('camps.open', { threadId, traceId: crypto.randomUUID() })).thread
+      const renamed = await restartedCall('camps.rename', { commandId: crypto.randomUUID(), command: { threadId, expectedVersion: current.version, title } })
+      assert.equal(renamed.status, 'applied', JSON.stringify(renamed))
+    }
+    const readRestarted = async extraHeaders => {
+      const stream = await openEvents(beforeExit, extraHeaders, restarted.origin)
+      return { stream, frames: sseReader(stream.reader) }
+    }
+    const restartedStream = await readRestarted({})
+    const restartedOpening = await restartedStream.frames(frames => frames.length >= 1)
+    assert.match(restartedOpening[0], /^event: resync$/m, 'the restarted listener opens a stream from a snapshot')
+    const newEpoch = JSON.parse(restartedOpening[0].match(/^data: (.*)$/m)[1]).epoch
+    assert.match(newEpoch, /^[0-9a-f]{64}$/, 'a restart keeps the epoch a process token')
+    assert.notEqual(newEpoch, retiringId.epoch, 'a restart cannot reuse the retiring epoch')
+    assert.ok(retiringId.seq >= 3, 'the retiring process handed out at least three sequences')
+    const catchUpTarget = Math.min(retiringId.seq, 3)
+    let newSeq = 0
+    for (let attempt = 0; newSeq < catchUpTarget; attempt++) {
+      assert.ok(attempt < 16, 'a rename must advance the restarted sequence')
+      await restartedRename(`SSE epoch catch up ${attempt}`)
+      const advanced = eventIds(await restartedStream.frames(frames => eventIds(frames).length >= 1))
+      assert.ok(advanced.every(id => id.epoch === newEpoch), 'the restarted listener keeps one epoch')
+      newSeq = advanced.at(-1).seq
+    }
+    restartedStream.stream.controller.abort()
+    // Caught up: sequence `caughtUp` now exists in the new epoch, so only the
+    // epoch can tell the two cursors apart.
+    const caughtUp = Math.min(newSeq, retiringId.seq)
+    // A bare-number cursor at this value would have resumed: it is neither ahead
+    // of the restarted log nor the never-delivered zero. Only the epoch differs.
+    assert.ok(caughtUp >= 1 && caughtUp <= newSeq, `the new epoch delivered sequence ${caughtUp} (last ${newSeq})`)
+    assert.ok(caughtUp <= retiringId.seq, `the retiring epoch delivered sequence ${caughtUp} too`)
+    const stale = await readRestarted({ 'Last-Event-ID': `${retiringId.epoch}:${caughtUp}` })
+    const staleFrames = await stale.frames(frames => frames.length >= 1)
+    assert.match(staleFrames[0], /^event: resync$/m, 'a cursor from the retiring epoch resynchronizes even when the new sequence has caught up with it')
+    assert.match(staleFrames[0], /"revision":0/)
+    assert.doesNotMatch(staleFrames[0], /^id:/m, 'a snapshot marker never consumes an event id')
+    stale.stream.controller.abort()
+    // Control: the same sequence in the current epoch resumes, so comparing
+    // epochs does not break a legitimate continuation.
+    const fresh = await readRestarted({ 'Last-Event-ID': `${newEpoch}:${caughtUp}` })
+    await restartedRename('SSE epoch control')
+    const freshFrames = await fresh.frames(frames => eventIds(frames).length >= 1)
+    assert.equal(freshFrames.some(frame => /^event: resync$/m.test(frame)), false, 'the current epoch cursor at the same sequence resumes without a snapshot')
+    const freshIds = eventIds(freshFrames)
+    assert.ok(freshIds.every(id => id.epoch === newEpoch), 'a resume stays in the epoch that issued the cursor')
+    assert.ok(freshIds[0].seq > caughtUp, `replay continues after the cursor sequence: ${freshIds.map(id => id.raw)}`)
+    fresh.stream.controller.abort()
     const reply = await host.request('core.shutdown', { protocolVersion: 3, deadlineMs: 10_000 })
     assert.equal(reply.controlledShutdownCyclePersisted, true)
     assert.equal((await within(host.closed)).code, 0)

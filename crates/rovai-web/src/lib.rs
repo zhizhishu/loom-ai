@@ -88,8 +88,12 @@ struct EventLogState {
 }
 
 /// Process-wide invalidation ids. Memory only: a restart is a new `epoch` and
-/// every client takes a fresh snapshot, so no cursor is persisted.
+/// every client takes a fresh snapshot, so no cursor is persisted. The epoch is
+/// the process token, compared before any sequence, so a restart can never be
+/// resumed even once its fresh sequence catches up with an old cursor.
 struct EventLog {
+    /// The `WebState.epoch` of the process that assigns these ids.
+    epoch: String,
     state: std::sync::Mutex<EventLogState>,
     live: broadcast::Sender<HubEvent>,
 }
@@ -104,9 +108,10 @@ struct EventReplay {
 }
 
 impl EventLog {
-    fn new() -> Arc<Self> {
+    fn new(epoch: impl Into<String>) -> Arc<Self> {
         let (live, _) = broadcast::channel(EVENT_HUB_CAPACITY);
         Arc::new(Self {
+            epoch: epoch.into(),
             state: Default::default(),
             live,
         })
@@ -152,20 +157,21 @@ impl EventLog {
         let _ = self.live.send(HubEvent::Resync);
     }
 
-    /// No usable header always resynchronizes, and so does an id this process
-    /// cannot continue from: another epoch or restart (id ahead of the log), or
-    /// a gap the ring already dropped.
-    fn replay(&self, last_event_id: Option<u64>) -> EventReplay {
+    /// No usable cursor always resynchronizes, and so does a cursor this process
+    /// cannot continue from: another epoch (a restart, even when the new
+    /// sequence has already caught up with the old cursor), an id ahead of the
+    /// log, or a gap the ring already dropped.
+    fn replay(&self, cursor: Option<&EventCursor>) -> EventReplay {
         let state = self.lock();
-        let resync = last_event_id.is_none_or(|last_event_id| {
-            last_event_id > state.last_seq || last_event_id < state.floor
+        let resync = cursor.is_none_or(|cursor| {
+            cursor.epoch != self.epoch || cursor.seq > state.last_seq || cursor.seq < state.floor
         });
-        match last_event_id {
-            Some(last_event_id) if !resync => EventReplay {
+        match cursor {
+            Some(cursor) if !resync => EventReplay {
                 frames: state
                     .ring
                     .iter()
-                    .filter(|(seq, _)| *seq > last_event_id)
+                    .filter(|(seq, _)| *seq > cursor.seq)
                     .cloned()
                     .collect(),
                 watermark: state.last_seq,
@@ -180,15 +186,53 @@ impl EventLog {
     }
 }
 
-/// The reconnect cursor. Absent, empty, non-numeric or oversized values are all
-/// "no usable id" and take the resynchronize path; ids start at 1, so a client
-/// that never received one sends no header at all.
-fn last_event_id(headers: &HeaderMap) -> Option<u64> {
-    let value = headers.get("last-event-id")?.to_str().ok()?.trim();
-    if value.is_empty() || value.len() > 20 {
+/// Accepted epoch length. The epoch is a process token (`new_token()` today, so
+/// 64 hex characters), never persisted and never migrated.
+const CURSOR_EPOCH_MAX_LEN: usize = 64;
+/// A sequence is a decimal `u64`, so 20 digits is the widest valid spelling.
+const CURSOR_SEQ_MAX_DIGITS: usize = 20;
+/// Upper bound on a whole `<epoch>:<seq>` cursor, checked before splitting.
+const CURSOR_MAX_LEN: usize = CURSOR_EPOCH_MAX_LEN + 1 + CURSOR_SEQ_MAX_DIGITS;
+
+/// A reconnect cursor: the process epoch the sequence belongs to, plus that
+/// sequence. Comparing epochs first is what makes a restart un-resumable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EventCursor {
+    epoch: String,
+    seq: u64,
+}
+
+/// The wire event id, the one place the `<epoch>:<seq>` format is written.
+fn event_id(epoch: &str, seq: u64) -> String {
+    format!("{epoch}:{seq}")
+}
+
+/// Parse a reconnect cursor. Absent, empty, bare-numeric (a legacy client, which
+/// cannot name an epoch and therefore cannot be resumed safely), malformed or
+/// oversized values are all "no usable cursor" and take the resynchronize path.
+fn parse_cursor(value: &str) -> Option<EventCursor> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > CURSOR_MAX_LEN {
         return None;
     }
-    value.parse().ok()
+    let (epoch, seq) = value.rsplit_once(':')?;
+    if epoch.is_empty() || epoch.len() > CURSOR_EPOCH_MAX_LEN {
+        return None;
+    }
+    if seq.is_empty() || seq.len() > CURSOR_SEQ_MAX_DIGITS {
+        return None;
+    }
+    if !seq.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(EventCursor {
+        epoch: epoch.to_string(),
+        seq: seq.parse().ok()?,
+    })
+}
+
+fn last_event_id(headers: &HeaderMap) -> Option<EventCursor> {
+    parse_cursor(headers.get("last-event-id")?.to_str().ok()?)
 }
 
 /// One task owns id assignment so the sequence stays global across Sessions. It
@@ -314,6 +358,9 @@ impl WebServer {
             data_dir,
             sessions.cloud_users().len(),
         )?);
+        // One process epoch, shared by the SSE wire ids and the event log that
+        // validates cursors against it; never persisted.
+        let epoch = new_token()?;
         let state = WebState {
             agents: computer_agent::AgentGrants::with_core(data_dir, address.port(), core.clone()),
             computer: Arc::new(computer::Computer::from_env()),
@@ -326,7 +373,7 @@ impl WebServer {
             network: network.clone(),
             assets,
             cached_assets,
-            epoch: new_token()?,
+            epoch: epoch.clone(),
             requests: Arc::new(Semaphore::new(64)),
             uploads: Arc::new(Semaphore::new(4)),
             upload_attempts: Arc::new(uploads::Attempts::default()),
@@ -334,7 +381,7 @@ impl WebServer {
             downloads: Arc::new(downloads::Downloads::new()?),
             nodes,
             multiuser,
-            events: EventLog::new(),
+            events: EventLog::new(epoch),
         };
         // The hub must be running before the listener admits any `/events`, so a
         // stream never starts from an id no one is assigning.
@@ -1163,7 +1210,8 @@ async fn events(
     // Subscribe before snapshotting. Everything the snapshot already accounts
     // for is dropped by the watermark; everything later arrives on `live`.
     let mut live = state.events.subscribe();
-    let replay = state.events.replay(last_event_id(&headers));
+    let cursor = last_event_id(&headers);
+    let replay = state.events.replay(cursor.as_ref());
     let mut revoked = session.revoked.subscribe();
     let mut expiry = session.expires_at.subscribe();
     let stream = async_stream::stream! {
@@ -1177,7 +1225,7 @@ async fn events(
         }
         for (seq, change) in replay.frames {
             let payload = invalidation_payload(&state, &session, &change, seq);
-            yield Ok::<_, Infallible>(Event::default().id(seq.to_string()).event("invalidate").data(payload.to_string()));
+            yield Ok::<_, Infallible>(Event::default().id(event_id(&state.epoch, seq)).event("invalidate").data(payload.to_string()));
             // Bound browser refresh work during Runtime output bursts.
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -1196,7 +1244,7 @@ async fn events(
                             if seq <= watermark { continue; }
                             watermark = seq;
                             let payload = invalidation_payload(&state, &session, &change, seq);
-                            yield Ok::<_, Infallible>(Event::default().id(seq.to_string()).event("invalidate").data(payload.to_string()));
+                            yield Ok::<_, Infallible>(Event::default().id(event_id(&state.epoch, seq)).event("invalidate").data(payload.to_string()));
                             // Bound browser refresh work during Runtime output bursts.
                             tokio::time::sleep(Duration::from_millis(100)).await;
                         }
@@ -1384,9 +1432,22 @@ async fn load_asset_cache(root: &std::path::Path) -> std::collections::HashMap<S
 #[cfg(test)]
 mod tests {
     use super::{
-        EVENT_LOG_CAPACITY, EventLog, HubEvent, Method, is_settings_deep_link, json, last_event_id,
+        CURSOR_MAX_LEN, EVENT_LOG_CAPACITY, EventCursor, EventLog, HubEvent, Method, event_id,
+        is_settings_deep_link, json, last_event_id, parse_cursor,
     };
     use axum::http::{HeaderMap, HeaderValue};
+
+    /// The epoch of the process under test. Cursors from any other value belong
+    /// to another process epoch, which is every restart.
+    const EPOCH: &str = "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0";
+    const PREVIOUS_EPOCH: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    fn cursor(epoch: &str, seq: u64) -> EventCursor {
+        EventCursor {
+            epoch: epoch.to_string(),
+            seq,
+        }
+    }
 
     fn get(query: &str) -> bool {
         is_settings_deep_link(&Method::GET, "/", query)
@@ -1396,7 +1457,7 @@ mod tests {
     /// number for the same Core change.
     #[test]
     fn event_log_assigns_one_monotonic_id_per_change() {
-        let events = EventLog::new();
+        let events = EventLog::new(EPOCH);
         let mut live = events.subscribe();
         events.record(json!({"method": "first"}));
         events.record(json!({"method": "second"}));
@@ -1421,11 +1482,11 @@ mod tests {
     /// no frame it has already seen.
     #[test]
     fn event_log_replays_only_frames_after_the_last_delivered_id() {
-        let events = EventLog::new();
+        let events = EventLog::new(EPOCH);
         for method in ["a", "b", "c"] {
             events.record(json!({"method": method}));
         }
-        let replay = events.replay(Some(1));
+        let replay = events.replay(Some(&cursor(EPOCH, 1)));
         assert!(!replay.resync);
         assert_eq!(replay.watermark, 3);
         let seqs: Vec<u64> = replay.frames.iter().map(|(seq, _)| *seq).collect();
@@ -1437,29 +1498,55 @@ mod tests {
     /// resynchronize. A cursor at 0 is the ring origin, which no client sends.
     #[test]
     fn event_log_latest_or_zero_cursor_resynchronizes_never() {
-        let events = EventLog::new();
+        let events = EventLog::new(EPOCH);
         events.record(json!({"method": "a"}));
         events.record(json!({"method": "b"}));
-        let latest = events.replay(Some(2));
+        let latest = events.replay(Some(&cursor(EPOCH, 2)));
         assert!(!latest.resync);
         assert!(latest.frames.is_empty());
         assert_eq!(latest.watermark, 2);
-        let origin = events.replay(Some(0));
+        let origin = events.replay(Some(&cursor(EPOCH, 0)));
         assert!(!origin.resync);
         assert_eq!(origin.frames.len(), 2);
     }
 
+    /// A restart assigns a new epoch, so a cursor from before it must take a
+    /// snapshot even once the new sequence has caught up with, or passed, the
+    /// old cursor's sequence. This is the regression the bare-number cursor had:
+    /// it resumed across a restart as soon as the sequences lined up.
+    #[test]
+    fn event_log_foreign_epoch_resynchronizes_even_when_the_sequence_catches_up() {
+        let events = EventLog::new(EPOCH);
+        for method in ["a", "b", "c"] {
+            events.record(json!({"method": method}));
+        }
+        for seq in [0, 1, 2, 3, 4, 1_000] {
+            let replay = events.replay(Some(&cursor(PREVIOUS_EPOCH, seq)));
+            assert!(
+                replay.resync,
+                "a cursor from another epoch must resynchronize at seq {seq}"
+            );
+            assert!(replay.frames.is_empty());
+            assert_eq!(replay.watermark, 3);
+        }
+        // Control: the same sequence in this epoch resumes from where it left off.
+        let resumed = events.replay(Some(&cursor(EPOCH, 2)));
+        assert!(!resumed.resync);
+        assert_eq!(resumed.frames.len(), 1);
+        assert_eq!(resumed.frames[0].0, 3);
+    }
+
     /// No header (a first load or an old client) still asks for a snapshot, as
-    /// does a cursor from another process epoch.
+    /// does a this-epoch cursor ahead of the log.
     #[test]
     fn event_log_without_or_ahead_of_the_log_resynchronizes() {
-        let events = EventLog::new();
+        let events = EventLog::new(EPOCH);
         events.record(json!({"method": "a"}));
         let absent = events.replay(None);
         assert!(absent.resync);
         assert!(absent.frames.is_empty());
         assert_eq!(absent.watermark, 1);
-        let ahead = events.replay(Some(1_000));
+        let ahead = events.replay(Some(&cursor(EPOCH, 1_000)));
         assert!(
             ahead.resync,
             "an id this process never handed out is another epoch"
@@ -1472,14 +1559,14 @@ mod tests {
     /// every later id, so a cursor at or below the dropped one resynchronizes.
     #[test]
     fn event_log_ring_eviction_resynchronizes_across_the_gap() {
-        let events = EventLog::new();
+        let events = EventLog::new(EPOCH);
         for index in 0..=EVENT_LOG_CAPACITY as u64 {
             events.record(json!({"index": index}));
         }
-        let dropped = events.replay(Some(0));
+        let dropped = events.replay(Some(&cursor(EPOCH, 0)));
         assert!(dropped.resync, "the first frame has been evicted");
         assert!(dropped.frames.is_empty());
-        let boundary = events.replay(Some(1));
+        let boundary = events.replay(Some(&cursor(EPOCH, 1)));
         assert!(!boundary.resync, "the dropped id itself is not needed");
         assert_eq!(boundary.frames.len(), EVENT_LOG_CAPACITY);
         assert_eq!(boundary.frames[0].0, 2);
@@ -1490,7 +1577,7 @@ mod tests {
     /// the newest id must snapshot; later frames resume normally again.
     #[test]
     fn event_log_hub_lag_resynchronizes_even_at_the_latest_id() {
-        let events = EventLog::new();
+        let events = EventLog::new(EPOCH);
         let mut live = events.subscribe();
         events.record(json!({"method": "a"}));
         assert!(matches!(
@@ -1499,36 +1586,67 @@ mod tests {
         ));
         events.lag();
         assert!(matches!(live.try_recv(), Ok(HubEvent::Resync)));
-        assert!(events.replay(Some(1)).resync);
+        assert!(events.replay(Some(&cursor(EPOCH, 1))).resync);
         events.record(json!({"method": "b"}));
-        let resumed = events.replay(Some(2));
+        let resumed = events.replay(Some(&cursor(EPOCH, 2)));
         assert!(!resumed.resync);
         assert!(resumed.frames.is_empty());
     }
 
+    /// The reconnect cursor is `<epoch>:<seq>`. A bare decimal carries no epoch,
+    /// so it cannot be resumed safely: an old client degrades to a full snapshot.
     #[test]
-    fn last_event_id_header_needs_a_bare_bounded_decimal() {
+    fn last_event_id_header_needs_an_epoch_qualified_bounded_cursor() {
         let mut headers = HeaderMap::new();
         assert_eq!(last_event_id(&headers), None);
-        for (value, expected) in [
-            ("42", Some(42)),
-            (" 7 ", Some(7)),
-            ("0", Some(0)),
-            ("18446744073709551615", Some(u64::MAX)),
-            ("", None),
-            ("-1", None),
-            ("0x10", None),
-            ("1e3", None),
-            ("1 2", None),
-            ("abc", None),
-            ("99999999999999999999999", None),
-        ] {
+        let wide_epoch = "e".repeat(CURSOR_MAX_LEN);
+        let cases: Vec<(String, Option<EventCursor>)> = vec![
+            (format!("{EPOCH}:42"), Some(cursor(EPOCH, 42))),
+            (format!("{EPOCH}:1"), Some(cursor(EPOCH, 1))),
+            ("  abc:7  ".into(), Some(cursor("abc", 7))),
+            (":7".into(), None),
+            (format!("{EPOCH}:0"), Some(cursor(EPOCH, 0))),
+            (
+                format!("{EPOCH}:{}", u64::MAX),
+                Some(cursor(EPOCH, u64::MAX)),
+            ),
+            // A legacy client sends the sequence alone: no epoch, no resume.
+            ("42".to_string(), None),
+            (" 7 ".to_string(), None),
+            ("0".to_string(), None),
+            (u64::MAX.to_string(), None),
+            (String::new(), None),
+            (" ".into(), None),
+            (format!("{EPOCH}:"), None),
+            ("-1".into(), None),
+            (format!("{EPOCH}:-1"), None),
+            (format!("{EPOCH}:0x10"), None),
+            (format!("{EPOCH}:1e3"), None),
+            (format!("{EPOCH}:1 2"), None),
+            (format!("{EPOCH}:99999999999999999999999"), None),
+            (format!("{}:1", "e".repeat(CURSOR_MAX_LEN + 1)), None),
+            (format!("{wide_epoch}:1"), None),
+        ];
+        for (value, expected) in cases {
             headers.insert(
                 "last-event-id",
-                HeaderValue::from_str(value).expect("header"),
+                HeaderValue::from_str(&value).expect("header"),
             );
             assert_eq!(last_event_id(&headers), expected, "{value:?}");
         }
+    }
+
+    /// The emitted event id and the accepted reconnect cursor are the same
+    /// `<epoch>:<seq>` format, so what a client echoes back is always usable.
+    #[test]
+    fn event_id_round_trips_through_the_cursor_parser() {
+        let id = event_id(EPOCH, 9);
+        assert_eq!(id, format!("{EPOCH}:9"));
+        assert_eq!(parse_cursor(&id), Some(cursor(EPOCH, 9)));
+        assert_eq!(
+            parse_cursor(&event_id(PREVIOUS_EPOCH, 1)),
+            Some(cursor(PREVIOUS_EPOCH, 1))
+        );
     }
 
     #[test]
