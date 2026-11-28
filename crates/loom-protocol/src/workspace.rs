@@ -214,6 +214,35 @@ pub fn safe_branch(mission_id: &str) -> Result<String, &'static str> {
     }
 }
 
+/// The spelling `git` accepts for `path`.
+///
+/// Windows canonicalization returns extended-length paths, and Git rejects the
+/// `\\?\` forms: `\\?\UNC\server\share` becomes `\\server\share` and
+/// `\\?\C:\x` becomes `C:\x`. Every other path, including device and
+/// volume-GUID namespaces, is returned unchanged, as is a spelling that is not
+/// valid Unicode. Purely lexical: this never touches the filesystem and makes
+/// no containment decision.
+pub fn git_command_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    let Some(rest) = text.strip_prefix(r"\\?\") else {
+        return path.to_path_buf();
+    };
+    if rest.len() > 4
+        && rest
+            .get(..4)
+            .is_some_and(|lead| lead.eq_ignore_ascii_case(r"UNC\"))
+    {
+        return PathBuf::from(format!(r"\\{}", &rest[4..]));
+    }
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
 pub fn prepare_git_worktree(
     source: &Path,
     worktree: &Path,
@@ -246,12 +275,15 @@ pub fn prepare_git_worktree(
     if let Some(parent) = worktree.parent() {
         fs::create_dir_all(parent).map_err(|_| "invalid_workspace")?;
     }
+    // Git rejects the extended-length spelling canonicalization returns on
+    // Windows. Translate only the command line; the returned fields stay
+    // canonical.
     let status = Command::new("git")
         .arg("-C")
-        .arg(&source)
+        .arg(git_command_path(&source))
         .args(["worktree", "add", "-b"])
         .arg(branch)
-        .arg(worktree)
+        .arg(git_command_path(worktree))
         .arg("HEAD")
         .output()
         .map_err(|_| "invalid_workspace")?;
@@ -292,7 +324,7 @@ fn prepared(
 fn git(cwd: &Path, args: &[&str]) -> String {
     Command::new("git")
         .arg("-C")
-        .arg(cwd)
+        .arg(git_command_path(cwd))
         .args(args)
         .output()
         .ok()
@@ -366,6 +398,85 @@ mod tests {
         assert!(listed.iter().all(|entry| entry.name != "leak"));
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn git_command_path_strips_only_the_verbatim_spellings_git_rejects() {
+        // The two extended-length forms canonicalization produces on Windows
+        // are reduced to plain Win32 spellings; everything else, including
+        // device and relative paths, is returned untouched.
+        assert_eq!(
+            git_command_path(Path::new(r"\\?\UNC\server\share")),
+            PathBuf::from(r"\\server\share")
+        );
+        assert_eq!(
+            git_command_path(Path::new(r"\\?\C:\x")),
+            PathBuf::from(r"C:\x")
+        );
+        assert_eq!(git_command_path(Path::new(r"C:\x")), PathBuf::from(r"C:\x"));
+        assert_eq!(
+            git_command_path(Path::new("/tmp/loom-x")),
+            PathBuf::from("/tmp/loom-x")
+        );
+        assert_eq!(
+            git_command_path(Path::new(r"\\.\device")),
+            PathBuf::from(r"\\.\device")
+        );
+        assert_eq!(
+            git_command_path(Path::new(r"\\?\Volume{0000}\x")),
+            PathBuf::from(r"\\?\Volume{0000}\x")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_extended_length_source_can_create_a_worktree() {
+        fn run_git(repo: &Path, args: &[&str]) {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(git_command_path(repo))
+                .args(args)
+                .output()
+                .expect("git must be installed");
+            assert!(output.status.success(), "git {args:?} failed: {output:?}");
+        }
+        // Canonicalization is what hands this fixture and the helper an
+        // extended-length path; git itself only accepts the translated one.
+        let source = fs::canonicalize(scratch("git-source")).unwrap();
+        assert!(
+            source.to_string_lossy().starts_with(r"\\?\"),
+            "canonical source is not extended-length: {}",
+            source.display()
+        );
+        run_git(&source, &["init"]);
+        fs::write(source.join("file.txt"), b"x").unwrap();
+        run_git(&source, &["add", "file.txt"]);
+        run_git(
+            &source,
+            &[
+                "-c",
+                "user.name=loom",
+                "-c",
+                "user.email=loom@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "base",
+            ],
+        );
+        let parent = scratch("git-worktree");
+        let worktree = parent.join("wt");
+        let prepared = prepare_git_worktree(&source, &worktree, "loom-win-409").unwrap();
+        assert_eq!(prepared.branch, "loom-win-409");
+        assert_eq!(prepared.source, source.display().to_string());
+        let canonical_worktree = fs::canonicalize(&worktree).unwrap();
+        assert_eq!(prepared.worktree, canonical_worktree.display().to_string());
+        assert!(prepared.worktree.starts_with(r"\\?\"));
+        assert!(prepared.base_sha.len() >= 7);
+        assert!(worktree.join("file.txt").is_file());
+        let _ = fs::remove_dir_all(&parent);
+        let _ = fs::remove_dir_all(&source);
     }
 
     #[test]

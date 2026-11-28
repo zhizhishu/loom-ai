@@ -15,8 +15,9 @@ pub mod workspace_rpc;
 mod workspace;
 
 pub use workspace::{
-    CLI_CATALOG, FsEntry, MAX_LIST_ENTRIES, MAX_READ_BYTES, PreparedWorktree, list_directory,
-    prepare_git_worktree, read_file, resolve_inside, safe_branch, workspace_relative,
+    CLI_CATALOG, FsEntry, MAX_LIST_ENTRIES, MAX_READ_BYTES, PreparedWorktree, git_command_path,
+    list_directory, prepare_git_worktree, read_file, resolve_inside, safe_branch,
+    workspace_relative,
 };
 
 use serde::{Deserialize, Serialize};

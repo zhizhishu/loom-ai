@@ -33,12 +33,8 @@ impl WorkspaceRpcWire {
         if let Some(git)=tools.get_mut("git.status") {
             // Override repository core.worktree and always inspect the enrolled
             // root, even if the request's contained cwd is a nested repository.
-            let raw=prepared.root().to_str().ok_or(RpcErrorCode::PathRejected)?;
-            #[cfg(windows)]
-            let root=if let Some(rest)=raw.strip_prefix("\\\\?\\UNC\\") {format!("\\\\{rest}")}
-                else {raw.strip_prefix("\\\\?\\").unwrap_or(raw).to_owned()};
-            #[cfg(not(windows))]
-            let root=raw.to_owned();
+            let root=loom_protocol::git_command_path(prepared.root());
+            let root=root.to_str().ok_or(RpcErrorCode::PathRejected)?.to_owned();
             git.fixed_prefix.splice(0..0,["-C".into(),root.clone(),format!("--work-tree={root}")]);
         }
         let policy=WorkspacePolicy::from_prepared(prepared,dispatch.scope.mission_id.clone(),
