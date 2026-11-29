@@ -77,7 +77,7 @@ tar -tzf "$staging/$asset" > "$staging/members"
 LC_ALL=C awk 'BEGIN { ok=1 } !/^rovai-server\/[A-Za-z0-9_.\/-]*$/ || /(^|\/)\.\.?($|\/)/ { ok=0 } END { exit !ok }' "$staging/members" || fail 'Unsafe archive path'
 tar -tvzf "$staging/$asset" > "$staging/types"
 LC_ALL=C awk 'substr($0,1,1)!="-" && substr($0,1,1)!="d" { bad=1 } END { exit bad }' "$staging/types" || fail 'Archive links or special files are not allowed'
-tar -xzf "$staging/$asset" -C "$staging"
+(umask 022; tar -xzf "$staging/$asset" -C "$staging")
 payload="$staging/rovai-server"
 grep -qx "version=$version" "$payload/package-info" && grep -qx "target=$target" "$payload/package-info" || fail 'Package version or target mismatch'
 [ -f "$payload/web-ui/index.html" ] && [ -f "$payload/skills/cli-operations/SKILL.md" ] && [ -x "$payload/rovai-server" ] || fail 'Incomplete package'
@@ -86,23 +86,23 @@ grep -qx "version=$version" "$payload/package-info" && grep -qx "target=$target"
 if [ -e "$prefix" ] || [ -L "$prefix" ]; then
   [ -d "$prefix" ] && [ ! -L "$prefix" ] && [ -f "$prefix/INSTALLER-V1" ] && [ ! -L "$prefix/INSTALLER-V1" ] || fail 'Program directory is not an installer-owned installation'
   [ "$(cat "$prefix/INSTALLER-V1")" = rovai-server ] || fail 'Unknown installation owner'
-else mkdir -p "$prefix"; printf '%s\n' rovai-server > "$prefix/INSTALLER-V1"; fi
+else (umask 022; mkdir -p "$prefix"); printf '%s\n' rovai-server > "$prefix/INSTALLER-V1"; fi
 mkdir "$prefix/.install-lock" 2>/dev/null || fail 'Another installation is in progress'
 locked=yes
-mkdir -p "$bin_dir"
+(umask 022; mkdir -p "$bin_dir")
 command_path="$bin_dir/rovai-server"
 if [ -e "$command_path" ] || [ -L "$command_path" ]; then
   [ -L "$command_path" ] && [ "$(readlink "$command_path")" = "$prefix/current/rovai-server" ] || fail 'Existing rovai-server command belongs to another installation'
 fi
 [ ! -L "$prefix/revisions" ] || fail 'Invalid revisions directory'
-mkdir -p "$prefix/revisions"
+(umask 022; mkdir -p "$prefix/revisions")
 revision="$prefix/revisions/$expected"
 if [ -e "$revision" ] || [ -L "$revision" ]; then
   [ -d "$revision" ] && [ ! -L "$revision" ] || fail 'Invalid installed revision'
   diff -qr "$payload" "$revision" >/dev/null || fail 'Installed revision differs from the verified package'
 else
   # Copy into the same filesystem before the atomic directory rename.
-  cp -R "$payload" "$prefix/.install-lock/payload"
+  (umask 022; cp -R "$payload" "$prefix/.install-lock/payload")
   mv "$prefix/.install-lock/payload" "$revision"
 fi
 replace_link() {

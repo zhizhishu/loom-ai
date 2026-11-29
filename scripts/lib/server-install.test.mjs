@@ -20,30 +20,88 @@ test('Native installer verifies before switching, safely repeats, retains data, 
   const version = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8')).version
   const program = windows ? 'rovai-server.exe' : 'rovai-server'
   const data = join(account, '.rovai-server')
+  // Preserve setuid/setgid/sticky bits so exact-mode assertions cannot hide them.
+  const mode = path => statSync(path).mode & 0o7777
   mkdirSync(join(payload, 'web-ui'), { recursive: true }); mkdirSync(data, { recursive: true })
   writeFileSync(join(data, 'sentinel'), 'existing business data')
   writeFileSync(join(payload, 'web-ui/index.html'), 'first matching UI')
   mkdirSync(join(payload, 'skills/cli-operations'), { recursive: true })
   writeFileSync(join(payload, 'skills/cli-operations/SKILL.md'), '---\nname: cli-operations\ndescription: Fixture.\n---\n')
   writeFileSync(join(payload, 'package-info'), `schema=1\nversion=${version}\ntarget=${target}\n`)
+  mkdirSync(join(payload, 'runtime/pi/node_modules/pi'), { recursive: true })
+  writeFileSync(join(payload, 'runtime/pi/pi'), '#!/bin/sh\n')
+  writeFileSync(join(payload, 'runtime/pi/node_modules/pi/index.js'), 'runtime\n')
+  writeFileSync(join(payload, 'runtime/pi/node_modules/pi/key.json'), '{"private":true}\n')
   // On Unix the package/installer seam uses a tiny native-shell executable;
   // actual Rust/Core/data lifecycle is independently owned by server-entry.
   if (windows) copyFileSync(process.env.ROVAI_SERVER_BIN ?? join(repository, 'target/debug', program), join(payload, program))
   else { writeFileSync(join(payload, program), `#!/bin/sh\nprintf '%s\\n' 'rovai-server ${version}'\n`); chmodSync(join(payload, program), 0o755) }
+  const publicDirectories = [
+    'web-ui',
+    'skills',
+    'skills/cli-operations',
+    'runtime',
+    'runtime/pi',
+    'runtime/pi/node_modules',
+    'runtime/pi/node_modules/pi'
+  ]
+  const publicFiles = [
+    'package-info',
+    'web-ui/index.html',
+    'skills/cli-operations/SKILL.md',
+    'runtime/pi/node_modules/pi/index.js'
+  ]
+  const executableFiles = [program, 'runtime/pi/pi']
+  const privateKey = 'runtime/pi/node_modules/pi/key.json'
+  // The package build normalizes these modes; reproduce them explicitly so an
+  // installer regression is the only reason the installed modes can differ.
+  const normalizePayloadModes = () => {
+    if (windows) return
+    chmodSync(payload, 0o755)
+    for (const relative of publicDirectories) chmodSync(join(payload, relative), 0o755)
+    for (const relative of publicFiles) chmodSync(join(payload, relative), 0o644)
+    for (const relative of executableFiles) chmodSync(join(payload, relative), 0o755)
+    chmodSync(join(payload, privateKey), 0o600)
+  }
+  const assertInstalledModes = revision => {
+    for (const path of [prefix, join(prefix, 'revisions'), revision, bin, ...publicDirectories.map(relative => join(revision, relative))]) {
+      assert.ok(statSync(path).isDirectory(), path)
+      assert.equal(mode(path), 0o755, path)
+    }
+    for (const relative of publicFiles) {
+      const path = join(revision, relative)
+      assert.ok(statSync(path).isFile(), path)
+      assert.equal(mode(path), 0o644, path)
+    }
+    for (const relative of executableFiles) {
+      const path = join(revision, relative)
+      assert.ok(statSync(path).isFile(), path)
+      assert.equal(mode(path), 0o755, path)
+    }
+    const key = join(revision, privateKey)
+    assert.ok(statSync(key).isFile(), key)
+    assert.equal(mode(key), 0o600, key)
+    // The installer's global 077 still owns its marker and the user profiles.
+    assert.equal(mode(join(prefix, 'INSTALLER-V1')), 0o600, 'INSTALLER-V1')
+    for (const name of ['.profile', '.bashrc', '.bash_profile', '.zshrc']) assert.equal(mode(join(account, name)), 0o600, name)
+  }
   const install = () => windows
     ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(repository, 'scripts/install-server.ps1'), '-Version', version, '-FromDirectory', release, '-InstallDirectory', prefix, '-NoModifyPath'], { encoding: 'utf8' })
     : spawnSync('/bin/sh', [join(repository, 'scripts/install-server.sh'), '--version', version, '--from-dir', release, '--prefix', prefix, '--bin-dir', bin], { cwd: fixture, env: { ...process.env, HOME: account, ZDOTDIR: account, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, encoding: 'utf8' })
   const success = () => { const result = install(); assert.equal(result.status, 0, result.stdout + result.stderr) }
   try {
+    normalizePayloadModes()
     const first = archiveServerPackage(payload, release, { version, target })
     success()
     const installed = join(prefix, 'current', program)
     assert.equal(execFileSync(installed, ['--version'], { encoding: 'utf8' }).trim(), `rovai-server ${version}`)
     const initialLocation = realpathSync(installed)
+    if (!windows) assertInstalledModes(join(prefix, 'revisions', first.digest))
     success()
     if (!windows) {
       assert.equal(realpathSync(installed), initialLocation)
       assert.equal(realpathSync(join(bin, program)), initialLocation)
+      assertInstalledModes(join(prefix, 'revisions', first.digest))
       for (const name of ['.profile', '.bashrc', '.bash_profile', '.zshrc']) assert.equal(readFileSync(join(account, name), 'utf8').split('# rovai-server PATH').length - 1, 1)
     }
     const valid = readFileSync(first.archive)
@@ -56,6 +114,7 @@ test('Native installer verifies before switching, safely repeats, retains data, 
     assert.equal(readFileSync(join(prefix, 'current/web-ui/index.html'), 'utf8'), 'first matching UI')
     writeFileSync(join(payload, 'skills/cli-operations/SKILL.md'), '---\nname: cli-operations\ndescription: Fixture.\n---\n')
     writeFileSync(join(payload, 'web-ui/index.html'), 'replacement matching UI')
+    normalizePayloadModes()
     archiveServerPackage(payload, release, { version, target }); success()
     assert.equal(readFileSync(join(prefix, 'current/web-ui/index.html'), 'utf8'), 'replacement matching UI')
     if (!windows) assert.equal(readFileSync(join(initialLocation, '../web-ui/index.html'), 'utf8'), 'first matching UI')
@@ -85,7 +144,7 @@ test('Native installer verifies before switching, safely repeats, retains data, 
 // POSIX modes do not exist on Windows; this is a Unix packaging property.
 test('Packaged WebUI is normalized to world-readable modes for the runtime identity', { skip: windows && 'POSIX permission bits are not observable on Windows' }, () => {
   const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'rovai-server-webui-mode-')))
-  const mode = path => statSync(path).mode & 0o777
+  const mode = path => statSync(path).mode & 0o7777
   try {
     // Reproduce the packaging input: the private Vite `mkdtempSync` build tree.
     const build = join(fixture, 'build')
@@ -116,7 +175,7 @@ test('Packaged WebUI is normalized to world-readable modes for the runtime ident
 // identity, while file executable bits must not be flattened away.
 test('Packaged runtime directories are traversable without changing file modes', { skip: windows && 'POSIX permission bits are not observable on Windows' }, () => {
   const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'rovai-runtime-mode-')))
-  const mode = path => statSync(path).mode & 0o777
+  const mode = path => statSync(path).mode & 0o7777
   try {
     const runtime = join(fixture, 'runtime/pi/node_modules/pi')
     mkdirSync(runtime, { recursive: true })
@@ -139,16 +198,14 @@ test('Packaged runtime directories are traversable without changing file modes',
 
 // The fixture above proves the helper. This proves `scripts/build-server.mjs`
 // actually calls it: run it against a staged package with `ROVAI_WEB_UI` set.
-// TODO: an installed package is copied by `install-server.sh` under `umask 077`,
-// so the installer can still narrow these modes; that seam is not covered here
-// and must not be asserted by this test.
+// The installed-package copy seam is covered by the Native installer test above.
 const stagedWebUi = process.env.ROVAI_WEB_UI
 test('Staged package WebUI stays traversable and readable for other users', { skip: windows
   ? 'POSIX permission bits are not observable on Windows'
   : !stagedWebUi && 'ROVAI_WEB_UI is not set; run after scripts/build-server.mjs to assert real package output' }, () => {
   assert.ok(existsSync(stagedWebUi), `ROVAI_WEB_UI does not exist: ${stagedWebUi}`)
   assert.ok(statSync(stagedWebUi).isDirectory(), `ROVAI_WEB_UI is not a directory: ${stagedWebUi}`)
-  const mode = path => statSync(path).mode & 0o777
+  const mode = path => statSync(path).mode & 0o7777
   const directories = [], files = []
   const walk = directory => {
     directories.push(directory)
