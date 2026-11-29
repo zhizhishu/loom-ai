@@ -572,7 +572,24 @@ export interface ProductRuntimeAvailability {
   lastSuccessfulProbeAt?: string | null
 }
 
-export type RuntimeStatus = Pick<HealthStatus, 'hostPlatform' | 'runtimeCatalog' | 'runtimePlatformAdmission' | 'runtimeAvailability' | 'searchEnvironment'>
+/**
+ * TS mirror of the Core's `SELECTABLE_RUNTIMES` (`runtime_selection.rs`): the four
+ * Runtimes whose availability the deployment selection reports.
+ */
+export type SelectableRuntimeKind = 'codex-cli' | 'pi' | 'deepseek-harness' | 'claude-code-cli'
+
+/**
+ * Read-only receipt of the Core's `runtimeDeploymentSelection` map.
+ *
+ * A missing key reads as "not selected"; Runtimes outside
+ * {@link SelectableRuntimeKind} are never reported here.
+ */
+export type RuntimeDeploymentSelection = Partial<Record<SelectableRuntimeKind, boolean>>
+
+export type RuntimeStatus = Pick<
+  HealthStatus,
+  'hostPlatform' | 'runtimeCatalog' | 'runtimePlatformAdmission' | 'runtimeDeploymentSelection' | 'runtimeAvailability' | 'searchEnvironment'
+>
 
 export interface HealthStatus {
   core: {
@@ -588,6 +605,11 @@ export interface HealthStatus {
   hostPlatform: HostPlatformKey
   runtimeCatalog: ProductRuntimeCatalogEntry[]
   runtimePlatformAdmission: RuntimePlatformAdmission[]
+  /**
+   * Carried by new Cores; absent on older Cores that predate the deployment
+   * selection. Treat a missing key inside the map as "not selected".
+   */
+  runtimeDeploymentSelection?: RuntimeDeploymentSelection
   runtimeAvailability: ProductRuntimeAvailability[]
   searchEnvironment: {
     diagnosticCodes?: string[]
