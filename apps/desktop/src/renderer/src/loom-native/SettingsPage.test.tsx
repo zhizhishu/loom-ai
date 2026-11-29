@@ -102,11 +102,11 @@ const devicesEnvironment = (devices: PairedDeviceView[] = [phoneDevice]) => ({
 }) as unknown as BusinessEnvironment
 
 describe('paired login devices', () => {
-  it('mounts the login-device block after the execution-node block', () => {
+  it('mounts the login-device block before the execution-node block', () => {
     const html = renderPage('devices', devicesEnvironment())
     expect(html).toContain('aria-label="执行节点"')
     expect(html).toContain('aria-label="登录设备"')
-    expect(html.indexOf('aria-label="登录设备"')).toBeGreaterThan(html.indexOf('aria-label="执行节点"'))
+    expect(html.indexOf('aria-label="登录设备"')).toBeLessThan(html.indexOf('aria-label="执行节点"'))
     expect(html).toContain('正在读取登录设备')
     expect(h1(html)).toBe(1)
   })

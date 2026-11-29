@@ -297,6 +297,7 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
   const pair = async () => { if (busy) return; setBusy(true); setError(''); try { setPairing(await environment.nodes.pair()) } catch (cause) { setError(hostFeatureError(cause)) } finally { setBusy(false) } }
   const revoke = async () => { if (!confirm || busy) return; setBusy(true); setError(''); try { await environment.nodes.revoke(confirm); setConfirm(null); await load() } catch (cause) { setError(hostFeatureError(cause)) } finally { setBusy(false) } }
   return <>
+    <PairedDevicesSection environment={environment} theme={theme}/>
     <section className="ln-settings-block" aria-label="执行节点">
     <div className="ln-panel-title"><div><h3>执行节点</h3><small>当前主机统一派工，节点在自己的工作区执行。</small></div><button type="button" className="ln-action" disabled={busy} onClick={() => { void pair() }}><Icon name="plus" size={14}/>连接另一台电脑</button></div>
     {error && <FormMessage error>{error}</FormMessage>}
@@ -311,6 +312,5 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
       <div className="ln-room-content">{error && <FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setConfirm(null)}>取消</button><button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void revoke() }}>撤销配对</button></footer></div>
     </SurfaceDialog>
   </section>
-    <PairedDevicesSection environment={environment} theme={theme}/>
   </>
 }

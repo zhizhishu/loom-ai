@@ -248,6 +248,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     assert.ok(layout.row && layout.row.right <= PHONE.width + 0.5, `the device row stays inside 390px: ${JSON.stringify(layout.row)}`)
     assert.ok(layout.action && layout.action.height >= 44, `the revoke action keeps a 44px touch target: ${JSON.stringify(layout.action)}`)
     assert.ok(layout.action && layout.action.right <= PHONE.width + 0.5, 'the revoke action stays reachable')
+    assert.ok(layout.action && layout.action.top < PHONE.height, `the first revoke action is visible without scrolling: ${JSON.stringify(layout.action)}`)
     await phone.capture(join(output, 'phone-390x844-paired-devices.png'))
 
     stage = 'owner revokes the phone'
