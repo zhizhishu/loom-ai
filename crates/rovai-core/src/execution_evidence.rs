@@ -1014,7 +1014,10 @@ impl ExecutionEvidenceService {
                 GC_OWNER_EXECUTION_LIFECYCLE,
             )?;
             (
-                bounded_preview_with(&payload, !ExecutionEvidenceService::is_private_thought_event(event_type)),
+                bounded_preview_with(
+                    &payload,
+                    !ExecutionEvidenceService::is_private_thought_event(event_type),
+                ),
                 Some(blob.id),
                 true,
             )
@@ -3362,10 +3365,7 @@ fn bounded_preview_with(value: &Value, full_payload_hint: bool) -> Value {
         Value::Object(values) => {
             let mut preview = Map::new();
             for (key, value) in values.iter().take(PREVIEW_ARRAY_LIMIT) {
-                preview.insert(
-                    key.clone(),
-                    bounded_preview_with(value, full_payload_hint),
-                );
+                preview.insert(key.clone(), bounded_preview_with(value, full_payload_hint));
             }
             preview.insert("_rovaiTruncated".to_string(), Value::Bool(true));
             Value::Object(preview)

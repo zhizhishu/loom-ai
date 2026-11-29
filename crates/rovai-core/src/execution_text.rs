@@ -322,7 +322,10 @@ fn thought_identity(event: &str, native: &str) -> String {
 
 /// Every identity a native completion packet may have opened for this item.
 fn thought_item_identities(item_id: &str) -> [String; 2] {
-    [item_id.to_owned(), format!("{item_id}{SUMMARY_IDENTITY_SUFFIX}")]
+    [
+        item_id.to_owned(),
+        format!("{item_id}{SUMMARY_IDENTITY_SUFFIX}"),
+    ]
 }
 
 /// Only root output is the chat's folded item; a sub-agent's reasoning is dropped whole.
@@ -410,7 +413,9 @@ fn anonymous_thought_id(
     for ordinal in first..first.saturating_add(THOUGHT_IDENTITY_SEARCH_LIMIT) {
         let item_id = format!("acp-thought-{}", ordinal);
         if !sealed_thought_exists(database, run, epoch, &item_id)? {
-            buffer.anonymous_thought.insert(slot.clone(), item_id.clone());
+            buffer
+                .anonymous_thought
+                .insert(slot.clone(), item_id.clone());
             return Ok(Some(item_id));
         }
     }
@@ -451,7 +456,12 @@ fn suppress_thought(
         .insert(k.to_owned(), (run.to_owned(), epoch));
 }
 
-fn sealed_thought_exists(database: &Database, run: &str, epoch: i64, item_id: &str) -> Result<bool> {
+fn sealed_thought_exists(
+    database: &Database,
+    run: &str,
+    epoch: i64,
+    item_id: &str,
+) -> Result<bool> {
     Ok(database.connection().query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_run_execution_evidence WHERE agent_run_id=?1 AND source_event_key=?2)",
         params![run, thought_source_key(epoch, item_id)],
@@ -510,15 +520,8 @@ fn accumulate_thought(
         );
     }
     let over_budget = {
-        let entry = buffer
-            .thoughts
-            .get_mut(&k)
-            .expect("created thought block");
-        let over = entry
-            .text
-            .len()
-            .saturating_add(text.len())
-            > THOUGHT_BLOCK_MEMORY_LIMIT_BYTES;
+        let entry = buffer.thoughts.get_mut(&k).expect("created thought block");
+        let over = entry.text.len().saturating_add(text.len()) > THOUGHT_BLOCK_MEMORY_LIMIT_BYTES;
         if !over {
             entry.text.push_str(text);
         }
@@ -718,8 +721,9 @@ fn seal_pending_thoughts(
     let mut deferred = false;
     for key in keys {
         match seal_thought_deferred(database, buffer, &key, context) {
-            ThoughtSeal::Sealed(recorded) => invalidations
-                .push(ThoughtBlockInvalidation::from_evidence(&recorded.evidence)),
+            ThoughtSeal::Sealed(recorded) => {
+                invalidations.push(ThoughtBlockInvalidation::from_evidence(&recorded.evidence))
+            }
             ThoughtSeal::Deferred => deferred = true,
             ThoughtSeal::Empty => {}
         }
@@ -802,10 +806,9 @@ pub(crate) fn observe(
             let item = thought_item_id(payload);
             let native_completion = matches!(
                 event,
-                "agent.thought.completed"
-                    | "agent.thought.block"
-                    | "agent.reasoning.summary.block"
-            ) || (event == "activity.completed" && native_type == Some("reasoning"));
+                "agent.thought.completed" | "agent.thought.block" | "agent.reasoning.summary.block"
+            ) || (event == "activity.completed"
+                && native_type == Some("reasoning"));
             if let (true, Some(item_id)) = (native_completion, item) {
                 // The durable block row replaces the private completion packet, and only a
                 // metadata-only invalidation is announced: the body never leaves the row.
@@ -1245,11 +1248,9 @@ fn attempt_flush_settled(
                 .iter()
                 .any(|(r, e)| r.as_str() == run && *e == epoch)
         });
-        buffer.suppressed_runs.retain(|run, epoch| {
-            !settled
-                .iter()
-                .any(|(r, e)| r.as_str() == run && e == epoch)
-        });
+        buffer
+            .suppressed_runs
+            .retain(|run, epoch| !settled.iter().any(|(r, e)| r.as_str() == run && e == epoch));
         for (k, run, epoch, item_id) in thought_drop {
             buffer.thoughts.remove(&k);
             release_anonymous(buffer, &run, epoch, &item_id);
@@ -1395,8 +1396,10 @@ pub(crate) fn live_payload(database: &Database, id: &str) -> Result<Option<Value
 mod thought_tests {
     use super::*;
     use crate::{
-        collaboration::{CollaborationService, CreateThreadCommand, ExecutionRequest,
-            TestThreadMessageAddress, TestThreadMessageCommand},
+        collaboration::{
+            CollaborationService, CreateThreadCommand, ExecutionRequest, TestThreadMessageAddress,
+            TestThreadMessageCommand,
+        },
         command::{ActorRef, CommandEnvelope},
         execution_evidence::ExecutionEvidenceService,
         read_model::{CAMP_OPEN_SCHEMA_VERSION, ReadModelService},
@@ -1582,7 +1585,10 @@ mod thought_tests {
     fn assert_metadata_only(invalidation: &ThoughtBlockInvalidation, body_marker: &str) {
         let params = invalidation.params();
         let serialized = serde_json::to_string(&params).unwrap();
-        assert!(!serialized.contains(body_marker), "invalidation carried a body");
+        assert!(
+            !serialized.contains(body_marker),
+            "invalidation carried a body"
+        );
         assert!(!serialized.contains("payload"));
         assert!(!serialized.contains("canonical"));
         assert!(serialized.contains(&invalidation.evidence_id));
@@ -1597,16 +1603,33 @@ mod thought_tests {
         let redactor = redactor();
         let (head, tail) = SECRET.split_at(8);
         for piece in [head, tail] {
-            let written = write(&mut database, &store, &run, epoch, "agent.thought.delta",
-                json!({"itemId":"claude-thinking:m:0","delta":piece}), Some(&redactor));
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":"claude-thinking:m:0","delta":piece}),
+                Some(&redactor),
+            );
             assert!(written.evidence.is_none());
             assert!(written.invalidations.is_empty());
         }
         // Transport fragments never become durable rows on their own.
         assert!(rows(&database, &run).is_empty());
-        let sealed = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"claude-thinking:m:0","contentIndex":1}), Some(&redactor));
-        assert!(sealed.evidence.is_none(), "a private block never emits its body");
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"claude-thinking:m:0","contentIndex":1}),
+            Some(&redactor),
+        );
+        assert!(
+            sealed.evidence.is_none(),
+            "a private block never emits its body"
+        );
         assert_eq!(sealed.invalidations.len(), 1);
         assert_eq!(sealed.invalidations[0].event_type, THOUGHT_BLOCK_EVENT);
         assert_metadata_only(&sealed.invalidations[0], &head);
@@ -1621,11 +1644,25 @@ mod thought_tests {
         assert!(!stored[0].1.contains(tail), "no delta half may be durable");
         assert!(!stored[0].1.contains(SECRET));
         // A late delta after the seal cannot reopen the same item.
-        let late = write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"claude-thinking:m:0","delta":SECRET}), Some(&redactor));
+        let late = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"claude-thinking:m:0","delta":SECRET}),
+            Some(&redactor),
+        );
         assert!(late.evidence.is_none() && late.invalidations.is_empty());
-        let late_done = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"claude-thinking:m:0"}), Some(&redactor));
+        let late_done = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"claude-thinking:m:0"}),
+            Some(&redactor),
+        );
         assert!(late_done.invalidations.is_empty());
         assert_eq!(block_rows(&database, &run).len(), 1);
     }
@@ -1635,16 +1672,31 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        let written = write(&mut database, &store, &run, epoch, "agent.reasoning.summary.delta",
+        let written = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.reasoning.summary.delta",
             json!({"itemId":"reasoning-1","delta":format!("prefix {} suffix", SECRET)}),
-            Some(&redactor));
+            Some(&redactor),
+        );
         assert!(written.evidence.is_none());
-        let sealed = write(&mut database, &store, &run, epoch, "activity.completed",
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "activity.completed",
             json!({"item":{"id":"reasoning-1","type":"reasoning","status":"completed"}}),
-            Some(&redactor));
+            Some(&redactor),
+        );
         assert!(sealed.evidence.is_none());
         assert_eq!(sealed.invalidations.len(), 1);
-        assert_eq!(sealed.invalidations[0].event_type, REASONING_SUMMARY_BLOCK_EVENT);
+        assert_eq!(
+            sealed.invalidations[0].event_type,
+            REASONING_SUMMARY_BLOCK_EVENT
+        );
         let payload = block_payloads(&database, &run).remove(0);
         assert_eq!(payload["text"], "prefix [redacted] suffix");
         assert!(!block_rows(&database, &run)[0].1.contains(SECRET));
@@ -1657,13 +1709,30 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let text = format!("UNREDACTED_PRIVATE_THOUGHT {}", SECRET);
-        let dropped = write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"pi-text-1-2","delta":text.clone()}), None);
+        let dropped = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-1-2","delta":text.clone()}),
+            None,
+        );
         assert!(dropped.evidence.is_none());
-        let dropped_done = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"pi-text-1-2"}), None);
+        let dropped_done = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-1-2"}),
+            None,
+        );
         assert!(dropped_done.invalidations.is_empty());
-        assert!(rows(&database, &run).is_empty(), "no row and no announcement");
+        assert!(
+            rows(&database, &run).is_empty(),
+            "no row and no announcement"
+        );
         let leaked: bool = database
             .connection()
             .query_row(
@@ -1675,11 +1744,25 @@ mod thought_tests {
         assert!(!leaked);
 
         let empty = CredentialRedactor::from_values(Vec::new());
-        let kept = write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"pi-text-2-2","delta":"official login body"}), Some(&empty));
+        let kept = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-2-2","delta":"official login body"}),
+            Some(&empty),
+        );
         assert!(kept.evidence.is_none());
-        let kept_done = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"pi-text-2-2"}), Some(&empty));
+        let kept_done = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-2-2"}),
+            Some(&empty),
+        );
         assert_eq!(kept_done.invalidations.len(), 1);
         let payloads = block_payloads(&database, &run);
         assert_eq!(payloads.len(), 1);
@@ -1696,11 +1779,25 @@ mod thought_tests {
         let redactor = redactor();
         let filler = "x".repeat(THOUGHT_BLOCK_TEXT_LIMIT_BYTES - 4);
         let body = format!("{}{}{}", filler, SECRET, "tail");
-        let written = write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"codex-reasoning","delta":body}), Some(&redactor));
+        let written = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"codex-reasoning","delta":body}),
+            Some(&redactor),
+        );
         assert!(written.evidence.is_none());
-        let sealed = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"codex-reasoning"}), Some(&redactor));
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"codex-reasoning"}),
+            Some(&redactor),
+        );
         assert_eq!(sealed.invalidations.len(), 1);
         let stored = block_rows(&database, &run);
         assert_eq!(stored.len(), 1);
@@ -1712,8 +1809,14 @@ mod thought_tests {
         // The cut lands inside `[redacted]`, which proves redaction ran first.
         assert!(text.ends_with("[red") || text.contains("[redac"));
         // The old truncate-then-redact order left exactly these four characters in the row.
-        assert!(!text.contains(&SECRET[..4]), "prefixed secret leaked: {text}");
-        assert!(!text.contains(&SECRET[..8]), "prefixed secret leaked: {text}");
+        assert!(
+            !text.contains(&SECRET[..4]),
+            "prefixed secret leaked: {text}"
+        );
+        assert!(
+            !text.contains(&SECRET[..8]),
+            "prefixed secret leaked: {text}"
+        );
         assert!(!text.contains(SECRET));
     }
 
@@ -1725,26 +1828,70 @@ mod thought_tests {
         let redactor = redactor();
         let chunk = "y".repeat(THOUGHT_BLOCK_TEXT_LIMIT_BYTES);
         for _ in 0..((THOUGHT_BLOCK_MEMORY_LIMIT_BYTES / THOUGHT_BLOCK_TEXT_LIMIT_BYTES) + 1) {
-            let written = write(&mut database, &store, &run, epoch, "agent.thought.delta",
-                json!({"itemId":"acp-huge","delta":chunk.clone()}), Some(&redactor));
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":"acp-huge","delta":chunk.clone()}),
+                Some(&redactor),
+            );
             assert!(written.invalidations.is_empty());
         }
-        assert!(database.execution_text.thoughts.is_empty(), "over-budget body dropped");
+        assert!(
+            database.execution_text.thoughts.is_empty(),
+            "over-budget body dropped"
+        );
         assert_eq!(database.execution_text.suppressed_thoughts.len(), 1);
         // Every later delta of the same item is ignored until the boundary clears it.
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"acp-huge","delta":"late fragment"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"acp-huge","delta":"late fragment"}),
+            Some(&redactor),
+        );
         assert!(database.execution_text.thoughts.is_empty());
-        let boundary = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"acp-huge"}), Some(&redactor));
+        let boundary = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"acp-huge"}),
+            Some(&redactor),
+        );
         assert!(boundary.invalidations.is_empty());
-        assert!(rows(&database, &run).is_empty(), "nothing was stored for the dropped block");
-        assert!(database.execution_text.suppressed_thoughts.is_empty(), "boundary clears it");
+        assert!(
+            rows(&database, &run).is_empty(),
+            "nothing was stored for the dropped block"
+        );
+        assert!(
+            database.execution_text.suppressed_thoughts.is_empty(),
+            "boundary clears it"
+        );
         // The identity is usable again after its boundary, with only the new body.
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"acp-huge","delta":"second attempt"}), Some(&redactor));
-        write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"acp-huge"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"acp-huge","delta":"second attempt"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"acp-huge"}),
+            Some(&redactor),
+        );
         let payloads = block_payloads(&database, &run);
         assert_eq!(payloads.len(), 1);
         assert_eq!(payloads[0]["text"], "second attempt");
@@ -1756,16 +1903,33 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        let thought = write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"pi-text-9-1","delta":SECRET}), Some(&redactor));
+        let thought = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-9-1","delta":SECRET}),
+            Some(&redactor),
+        );
         assert!(thought.invalidations.is_empty());
-        let live = write(&mut database, &store, &run, epoch, "agent.text.delta",
-            json!({"itemId":"pi-text-9-0","delta":"public answer"}), Some(&redactor));
+        let live = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.text.delta",
+            json!({"itemId":"pi-text-9-0","delta":"public answer"}),
+            Some(&redactor),
+        );
         let live = live.evidence.expect("a narration delta still streams live");
         assert_eq!(live.event_type, "agent.text.delta");
         let stored = rows(&database, &run);
         assert_eq!(
-            stored.iter().map(|(event, _, _)| event.as_str()).collect::<Vec<_>>(),
+            stored
+                .iter()
+                .map(|(event, _, _)| event.as_str())
+                .collect::<Vec<_>>(),
             vec![THOUGHT_BLOCK_EVENT, "agent.text.block"]
         );
         assert!(stored[0].1.contains("[redacted]"));
@@ -1779,22 +1943,50 @@ mod thought_tests {
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
         for (event, payload) in [
-            ("agent.thought.started", json!({"itemId":"pi-text-3-1","contentIndex":1})),
-            ("agent.thought.delta", json!({"itemId":"pi-text-3-1","contentIndex":1,"delta":"plan "})),
-            ("agent.thought.delta", json!({"itemId":"pi-text-3-1","contentIndex":1,"delta":"step"})),
+            (
+                "agent.thought.started",
+                json!({"itemId":"pi-text-3-1","contentIndex":1}),
+            ),
+            (
+                "agent.thought.delta",
+                json!({"itemId":"pi-text-3-1","contentIndex":1,"delta":"plan "}),
+            ),
+            (
+                "agent.thought.delta",
+                json!({"itemId":"pi-text-3-1","contentIndex":1,"delta":"step"}),
+            ),
         ] {
-            let written = write(&mut database, &store, &run, epoch, event, payload, Some(&redactor));
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                event,
+                payload,
+                Some(&redactor),
+            );
             assert!(written.evidence.is_none() && written.invalidations.is_empty());
         }
-        let sealed = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"pi-text-3-1","contentIndex":1}), Some(&redactor));
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-3-1","contentIndex":1}),
+            Some(&redactor),
+        );
         assert!(sealed.evidence.is_none());
         assert_eq!(sealed.invalidations.len(), 1);
         assert_metadata_only(&sealed.invalidations[0], "plan step");
         let payloads = block_payloads(&database, &run);
         assert_eq!(payloads.len(), 1);
         assert_eq!(payloads[0]["text"], "plan step");
-        assert_eq!(block_rows(&database, &run).len(), 1, "one row for the native block");
+        assert_eq!(
+            block_rows(&database, &run).len(),
+            1,
+            "one row for the native block"
+        );
     }
 
     #[test]
@@ -1802,9 +1994,15 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
             json!({"itemId":"codex-reasoning","delta":format!("before {}", SECRET)}),
-            Some(&redactor));
+            Some(&redactor),
+        );
         database
             .connection()
             .execute(
@@ -1840,8 +2038,15 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"thought-stale","delta":"stale epoch body"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"thought-stale","delta":"stale epoch body"}),
+            Some(&redactor),
+        );
         database
             .connection()
             .execute(
@@ -1854,7 +2059,10 @@ mod thought_tests {
         assert!(maintenance.thought_invalidations.is_empty());
         assert!(maintenance.finalized.is_empty());
         assert!(database.execution_text.thoughts.is_empty());
-        assert!(rows(&database, &run).is_empty(), "a stale epoch writes nothing");
+        assert!(
+            rows(&database, &run).is_empty(),
+            "a stale epoch writes nothing"
+        );
 
         // A vanished Run behaves identically; the pending entry is injected directly
         // because no admitted ingress can exist for a Run that is gone.
@@ -1892,18 +2100,43 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"pi-text-4-1","delta":"retry me"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-4-1","delta":"retry me"}),
+            Some(&redactor),
+        );
         database.execution_text.fail_next_thought_seals = 1;
         // The failure is confined to the private block: the boundary event still succeeds.
-        let failed = try_write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"pi-text-4-1"}), Some(&redactor))
-            .expect("a private seal failure never fails its own event");
+        let failed = try_write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-4-1"}),
+            Some(&redactor),
+        )
+        .expect("a private seal failure never fails its own event");
         assert!(failed.evidence.is_none() && failed.invalidations.is_empty());
-        assert_eq!(database.execution_text.thoughts.len(), 1, "kept for the next boundary");
+        assert_eq!(
+            database.execution_text.thoughts.len(),
+            1,
+            "kept for the next boundary"
+        );
         assert!(rows(&database, &run).is_empty());
-        let retried = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"pi-text-4-1"}), Some(&redactor));
+        let retried = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-4-1"}),
+            Some(&redactor),
+        );
         assert_eq!(retried.invalidations.len(), 1);
         assert_eq!(block_rows(&database, &run).len(), 1);
         database
@@ -1916,7 +2149,11 @@ mod thought_tests {
         request_settlement(&mut database);
         let maintenance = maintain_settled(&mut database);
         assert!(maintenance.thought_invalidations.is_empty());
-        assert_eq!(block_rows(&database, &run).len(), 1, "flush never duplicates a row");
+        assert_eq!(
+            block_rows(&database, &run).len(),
+            1,
+            "flush never duplicates a row"
+        );
     }
 
     // Two native messages both restart at contentIndex 0 and must not merge into one block;
@@ -1926,28 +2163,77 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        for (message, body) in [("pi-text-msgA-0", "first message"), ("pi-text-msgB-0", "second message")] {
-            write(&mut database, &store, &run, epoch, "agent.thought.delta",
-                json!({"itemId":message,"contentIndex":0,"delta":body}), Some(&redactor));
-            write(&mut database, &store, &run, epoch, "agent.thought.completed",
-                json!({"itemId":message,"contentIndex":0}), Some(&redactor));
+        for (message, body) in [
+            ("pi-text-msgA-0", "first message"),
+            ("pi-text-msgB-0", "second message"),
+        ] {
+            write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":message,"contentIndex":0,"delta":body}),
+                Some(&redactor),
+            );
+            write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.completed",
+                json!({"itemId":message,"contentIndex":0}),
+                Some(&redactor),
+            );
         }
         let payloads = block_payloads(&database, &run);
-        assert_eq!(payloads.len(), 2, "same contentIndex must not merge two messages");
+        assert_eq!(
+            payloads.len(),
+            2,
+            "same contentIndex must not merge two messages"
+        );
         assert_ne!(payloads[0]["itemId"], payloads[1]["itemId"]);
         assert_eq!(payloads[0]["text"], "first message");
         assert_eq!(payloads[1]["text"], "second message");
 
         // Anonymous ACP/DSH frames: a public event closes the current block, so the next
         // frame starts with a new local identity instead of appending to the old one.
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"content":{"type":"text","text":"anonymous one"}}), Some(&redactor));
-        write(&mut database, &store, &run, epoch, "runtime.plan",
-            json!({"explanation":"boundary","plan":[]}), Some(&redactor));
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"content":{"type":"text","text":"anonymous two"}}), Some(&redactor));
-        write(&mut database, &store, &run, epoch, "runtime.plan",
-            json!({"explanation":"boundary","plan":[]}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"content":{"type":"text","text":"anonymous one"}}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "runtime.plan",
+            json!({"explanation":"boundary","plan":[]}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"content":{"type":"text","text":"anonymous two"}}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "runtime.plan",
+            json!({"explanation":"boundary","plan":[]}),
+            Some(&redactor),
+        );
         let payloads = block_payloads(&database, &run);
         assert_eq!(payloads.len(), 4);
         assert_eq!(payloads[2]["text"], "anonymous one");
@@ -2047,10 +2333,24 @@ mod thought_tests {
             json!({"itemId":"wrong-kind","text":"WRONG_KIND_THOUGHT_MARKER"}),
         );
         // 4. A genuine post-redaction seal: the only row the chat may render.
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"masked-visible","delta":"masked body"}), Some(&redactor));
-        let sealed = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"masked-visible"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"masked-visible","delta":"masked body"}),
+            Some(&redactor),
+        );
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"masked-visible"}),
+            Some(&redactor),
+        );
         let evidence_id = sealed.invalidations[0].evidence_id.clone();
         let (source_key, kind, phase): (String, String, String) = database
             .connection()
@@ -2068,8 +2368,14 @@ mod thought_tests {
         assert_eq!(phase, "completed");
 
         let read_model = ReadModelService;
-        let open = read_model.camp_open_projection(&mut database, &camp_id).unwrap();
-        assert_eq!(open.execution_evidence.len(), 1, "only the masked seal is a chat item");
+        let open = read_model
+            .camp_open_projection(&mut database, &camp_id)
+            .unwrap();
+        assert_eq!(
+            open.execution_evidence.len(),
+            1,
+            "only the masked seal is a chat item"
+        );
         assert_eq!(open.execution_evidence[0].id, evidence_id);
         assert_eq!(open.execution_evidence[0].payload["text"], "masked body");
         let open_json = serde_json::to_string(&open.execution_evidence).unwrap();
@@ -2079,22 +2385,36 @@ mod thought_tests {
             "WRONG_KIND_THOUGHT_MARKER",
             SECRET,
         ] {
-            assert!(!open_json.contains(marker), "{marker} reached the chat projection");
+            assert!(
+                !open_json.contains(marker),
+                "{marker} reached the chat projection"
+            );
         }
         let snapshot = read_model.camp_snapshot(&mut database, &camp_id).unwrap();
-        assert!(snapshot.execution_evidence.is_empty(), "snapshot carries no thought body");
+        assert!(
+            snapshot.execution_evidence.is_empty(),
+            "snapshot carries no thought body"
+        );
         let page = read_model
             .agent_run_execution_evidence_page(&mut database, &camp_id, &run, 0, 100)
             .unwrap();
-        assert!(page.evidence.is_empty(), "agentRunEvidence.list carries no thought body");
-        let public = crate::read_model::public_execution_evidence_for_agent_run(
-            database.connection(),
-            &run,
-        )
-        .unwrap();
-        assert!(public.is_empty(), "the remote public surface carries no thought body");
-        let window = crate::execution_window::read_page(&mut database, &camp_id, &run, None, 24).unwrap();
-        assert!(window.evidence.is_empty(), "the Execution window carries no thought body");
+        assert!(
+            page.evidence.is_empty(),
+            "agentRunEvidence.list carries no thought body"
+        );
+        let public =
+            crate::read_model::public_execution_evidence_for_agent_run(database.connection(), &run)
+                .unwrap();
+        assert!(
+            public.is_empty(),
+            "the remote public surface carries no thought body"
+        );
+        let window =
+            crate::execution_window::read_page(&mut database, &camp_id, &run, None, 24).unwrap();
+        assert!(
+            window.evidence.is_empty(),
+            "the Execution window carries no thought body"
+        );
         // `agentRunEvidence.getContent` is not the chat's surface: a full-body read of a
         // private block is refused, for the new sealed row and the legacy one alike.
         for id in [
@@ -2107,7 +2427,10 @@ mod thought_tests {
                 ExecutionEvidenceService.read_full_payload(&database, &store, &camp_id, id);
             let error = refused.expect_err("private reasoning must not be readable in full");
             let rendered = format!("{error:#}");
-            assert!(!rendered.contains(SECRET), "the refusal must not echo the body");
+            assert!(
+                !rendered.contains(SECRET),
+                "the refusal must not echo the body"
+            );
             assert!(!rendered.contains("LEGACY_RAW_THOUGHT"));
         }
     }
@@ -2119,31 +2442,58 @@ mod thought_tests {
         let (mut database, directory, camp_id, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"thought-visible","delta":"folded body"}), Some(&redactor));
-        let sealed = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"thought-visible"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"thought-visible","delta":"folded body"}),
+            Some(&redactor),
+        );
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"thought-visible"}),
+            Some(&redactor),
+        );
         let evidence_id = sealed.invalidations[0].evidence_id.clone();
         let read_model = ReadModelService;
-        let open = read_model.camp_open_projection(&mut database, &camp_id).unwrap();
+        let open = read_model
+            .camp_open_projection(&mut database, &camp_id)
+            .unwrap();
         assert_eq!(open.schema_version, CAMP_OPEN_SCHEMA_VERSION);
         assert_eq!(open.execution_evidence.len(), 1);
         assert_eq!(open.execution_evidence[0].id, evidence_id);
         assert_eq!(open.execution_evidence[0].payload["text"], "folded body");
         let snapshot = read_model.camp_snapshot(&mut database, &camp_id).unwrap();
-        assert!(snapshot.execution_evidence.is_empty(), "snapshot stays private-free");
+        assert!(
+            snapshot.execution_evidence.is_empty(),
+            "snapshot stays private-free"
+        );
         let page = read_model
             .agent_run_execution_evidence_page(&mut database, &camp_id, &run, 0, 100)
             .unwrap();
-        assert!(page.evidence.is_empty(), "agentRunEvidence.list stays private-free");
-        let public = crate::read_model::public_execution_evidence_for_agent_run(
-            database.connection(),
-            &run,
-        )
-        .unwrap();
-        assert!(public.is_empty(), "the remote public surface never sees a block");
-        let window = crate::execution_window::read_page(&mut database, &camp_id, &run, None, 24).unwrap();
-        assert!(window.evidence.is_empty(), "the Execution window ignores a reasoning_summary kind");
+        assert!(
+            page.evidence.is_empty(),
+            "agentRunEvidence.list stays private-free"
+        );
+        let public =
+            crate::read_model::public_execution_evidence_for_agent_run(database.connection(), &run)
+                .unwrap();
+        assert!(
+            public.is_empty(),
+            "the remote public surface never sees a block"
+        );
+        let window =
+            crate::execution_window::read_page(&mut database, &camp_id, &run, None, 24).unwrap();
+        assert!(
+            window.evidence.is_empty(),
+            "the Execution window ignores a reasoning_summary kind"
+        );
     }
 
     // A private seal failure may not disturb the public event it happens to precede.
@@ -2152,13 +2502,29 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"pi-text-5-1","delta":format!("held {}", SECRET)}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-5-1","delta":format!("held {}", SECRET)}),
+            Some(&redactor),
+        );
         database.execution_text.fail_next_thought_seals = 1;
-        let public = try_write(&mut database, &store, &run, epoch, "agent.text.delta",
-            json!({"itemId":"pi-text-5-0","delta":"public answer"}), Some(&redactor))
-            .expect("the public event must not fail because a private block could not seal");
-        let live = public.evidence.expect("the public narration still streams live");
+        let public = try_write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.text.delta",
+            json!({"itemId":"pi-text-5-0","delta":"public answer"}),
+            Some(&redactor),
+        )
+        .expect("the public event must not fail because a private block could not seal");
+        let live = public
+            .evidence
+            .expect("the public narration still streams live");
         assert_eq!(live.event_type, "agent.text.delta");
         assert!(public.invalidations.is_empty());
         assert!(
@@ -2167,15 +2533,25 @@ mod thought_tests {
                 .any(|(event, _, _)| event == "agent.text.block"),
             "the public narration row is durable"
         );
-        assert!(block_rows(&database, &run).is_empty(), "no partial private row");
+        assert!(
+            block_rows(&database, &run).is_empty(),
+            "no partial private row"
+        );
         assert_eq!(
             database.execution_text.thoughts.len(),
             1,
             "the private block waits for its own boundary"
         );
         // Its own boundary retries and succeeds; nothing was ever written twice.
-        let sealed = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"pi-text-5-1"}), Some(&redactor));
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-5-1"}),
+            Some(&redactor),
+        );
         assert_eq!(sealed.invalidations.len(), 1);
         assert_eq!(block_rows(&database, &run).len(), 1);
         assert!(!block_rows(&database, &run)[0].1.contains(SECRET));
@@ -2198,18 +2574,45 @@ mod thought_tests {
                 json!({"messageId":"child","runtimeRootOutput":false}),
             ),
         ] {
-            let written = write(&mut database, &store, &run, epoch, event, payload, Some(&redactor));
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                event,
+                payload,
+                Some(&redactor),
+            );
             assert!(written.evidence.is_none() && written.invalidations.is_empty());
         }
-        assert!(database.execution_text.thoughts.is_empty(), "no shell, no accumulation");
-        assert!(rows(&database, &run).is_empty(), "a child thought never becomes a row");
+        assert!(
+            database.execution_text.thoughts.is_empty(),
+            "no shell, no accumulation"
+        );
+        assert!(
+            rows(&database, &run).is_empty(),
+            "a child thought never becomes a row"
+        );
 
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
             json!({"messageId":"root","content":{"type":"text","text":"root thought"},
                 "runtimeRootOutput":true}),
-            Some(&redactor));
-        let sealed = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"messageId":"root","runtimeRootOutput":true}), Some(&redactor));
+            Some(&redactor),
+        );
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"messageId":"root","runtimeRootOutput":true}),
+            Some(&redactor),
+        );
         assert_eq!(sealed.invalidations.len(), 1);
         let payloads = block_payloads(&database, &run);
         assert_eq!(payloads.len(), 1);
@@ -2223,16 +2626,40 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"reasoning-1","delta":"raw stream"}), Some(&redactor));
-        write(&mut database, &store, &run, epoch, "agent.reasoning.summary.delta",
-            json!({"itemId":"reasoning-1","delta":"summary stream"}), Some(&redactor));
-        let sealed = write(&mut database, &store, &run, epoch, "activity.completed",
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"reasoning-1","delta":"raw stream"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.reasoning.summary.delta",
+            json!({"itemId":"reasoning-1","delta":"summary stream"}),
+            Some(&redactor),
+        );
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "activity.completed",
             json!({"item":{"id":"reasoning-1","type":"reasoning","status":"completed"}}),
-            Some(&redactor));
+            Some(&redactor),
+        );
         assert_eq!(sealed.invalidations.len(), 2, "both identities are closed");
         let payloads = block_payloads(&database, &run);
-        assert_eq!(payloads.len(), 2, "one native item never merges two streams");
+        assert_eq!(
+            payloads.len(),
+            2,
+            "one native item never merges two streams"
+        );
         assert_eq!(payloads[0]["itemId"], "reasoning-1");
         assert_eq!(payloads[0]["text"], "raw stream");
         assert_eq!(payloads[1]["itemId"], "reasoning-1:summary");
@@ -2246,8 +2673,15 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"dup-item","delta":"mine"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"dup-item","delta":"mine"}),
+            Some(&redactor),
+        );
         let source_key = thought_source_key(epoch, "dup-item");
         inject_thought_row(
             &mut database,
@@ -2261,13 +2695,27 @@ mod thought_tests {
             Some(source_key.as_str()),
             json!({"itemId":"dup-item","text":"theirs"}),
         );
-        let conflict = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"dup-item"}), Some(&redactor));
+        let conflict = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"dup-item"}),
+            Some(&redactor),
+        );
         assert!(conflict.invalidations.is_empty(), "no second announcement");
         assert!(database.execution_text.thoughts.is_empty(), "no retry loop");
         assert_eq!(block_rows(&database, &run).len(), 1, "no duplicate row");
-        let again = write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"dup-item"}), Some(&redactor));
+        let again = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"dup-item"}),
+            Some(&redactor),
+        );
         assert!(again.invalidations.is_empty());
         assert_eq!(block_rows(&database, &run).len(), 1);
     }
@@ -2292,24 +2740,72 @@ mod thought_tests {
         }
         let chunk = "z".repeat(THOUGHT_BLOCK_TEXT_LIMIT_BYTES);
         for _ in 0..((THOUGHT_BLOCK_MEMORY_LIMIT_BYTES / THOUGHT_BLOCK_TEXT_LIMIT_BYTES) + 1) {
-            write(&mut database, &store, &run, epoch, "agent.thought.delta",
-                json!({"itemId":"acp-overflow","delta":chunk.clone()}), Some(&redactor));
+            write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":"acp-overflow","delta":chunk.clone()}),
+                Some(&redactor),
+            );
         }
-        assert_eq!(database.execution_text.suppressed_runs.get(&run), Some(&epoch));
+        assert_eq!(
+            database.execution_text.suppressed_runs.get(&run),
+            Some(&epoch)
+        );
         // The already suppressed item stays closed even though the per-item map overflowed.
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"prefilled","delta":"must not appear"}), Some(&redactor));
-        write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"prefilled"}), Some(&redactor));
-        assert!(rows(&database, &run).is_empty(), "nothing was reopened before the boundary");
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"prefilled","delta":"must not appear"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"prefilled"}),
+            Some(&redactor),
+        );
+        assert!(
+            rows(&database, &run).is_empty(),
+            "nothing was reopened before the boundary"
+        );
         // The boundary reopens the Run for the next item.
-        write(&mut database, &store, &run, epoch, "runtime.plan",
-            json!({"explanation":"boundary","plan":[]}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "runtime.plan",
+            json!({"explanation":"boundary","plan":[]}),
+            Some(&redactor),
+        );
         assert!(database.execution_text.suppressed_runs.is_empty());
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"prefilled","delta":"after boundary"}), Some(&redactor));
-        write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"prefilled"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"prefilled","delta":"after boundary"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"prefilled"}),
+            Some(&redactor),
+        );
         let payloads = block_payloads(&database, &run);
         assert_eq!(payloads.len(), 1);
         assert_eq!(payloads[0]["text"], "after boundary");
@@ -2321,8 +2817,15 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"cancel-me","delta":"cancelled body"}), Some(&redactor));
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"cancel-me","delta":"cancelled body"}),
+            Some(&redactor),
+        );
         database
             .connection()
             .execute(
@@ -2335,7 +2838,10 @@ mod thought_tests {
         assert!(maintenance.thought_invalidations.is_empty());
         assert!(maintenance.finalized.is_empty());
         assert!(database.execution_text.thoughts.is_empty());
-        assert!(rows(&database, &run).is_empty(), "a cancelled Run stores no private body");
+        assert!(
+            rows(&database, &run).is_empty(),
+            "a cancelled Run stores no private body"
+        );
     }
 
     // The open-item cap is fail closed: the extra item leaves no partial row behind.
@@ -2345,15 +2851,39 @@ mod thought_tests {
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
         for index in 0..MAX_OPEN_THOUGHTS {
-            write(&mut database, &store, &run, epoch, "agent.thought.delta",
-                json!({"itemId":format!("item-{index}"),"delta":"x"}), Some(&redactor));
+            write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":format!("item-{index}"),"delta":"x"}),
+                Some(&redactor),
+            );
         }
         assert_eq!(database.execution_text.thoughts.len(), MAX_OPEN_THOUGHTS);
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
-            json!({"itemId":"one-too-many","delta":"partial"}), Some(&redactor));
-        write(&mut database, &store, &run, epoch, "agent.thought.completed",
-            json!({"itemId":"one-too-many"}), Some(&redactor));
-        assert!(rows(&database, &run).is_empty(), "no partial row for the dropped item");
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"one-too-many","delta":"partial"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"one-too-many"}),
+            Some(&redactor),
+        );
+        assert!(
+            rows(&database, &run).is_empty(),
+            "no partial row for the dropped item"
+        );
         assert_eq!(database.execution_text.thoughts.len(), MAX_OPEN_THOUGHTS);
     }
 
@@ -2364,9 +2894,15 @@ mod thought_tests {
         let (mut database, directory, _, run, epoch) = admitted_run();
         let store = ManagedBlobStore::new(&directory);
         let redactor = redactor();
-        write(&mut database, &store, &run, epoch, "agent.thought.delta",
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
             json!({"itemId":"shutdown-item","delta":format!("shutdown {}", SECRET)}),
-            Some(&redactor));
+            Some(&redactor),
+        );
         database
             .connection()
             .execute(
@@ -2374,12 +2910,13 @@ mod thought_tests {
                 params![&run, chrono::Utc::now().to_rfc3339()],
             )
             .unwrap();
-        let outcome = settle_before_shutdown(
-            &mut database,
-            Instant::now() + Duration::from_secs(5),
-        );
+        let outcome =
+            settle_before_shutdown(&mut database, Instant::now() + Duration::from_secs(5));
         assert!(outcome.error.is_none());
-        assert!(outcome.finalized.is_empty(), "no body-bearing record leaves shutdown");
+        assert!(
+            outcome.finalized.is_empty(),
+            "no body-bearing record leaves shutdown"
+        );
         assert_eq!(outcome.thought_invalidations.len(), 1);
         let params = outcome.thought_invalidations[0].params();
         assert_eq!(params["agentRunId"], run);
@@ -2422,7 +2959,10 @@ mod thought_tests {
         assert_eq!(params["evidenceId"], "ev-1");
         let serialized = serde_json::to_string(&params).unwrap();
         for forbidden in ["payload", "canonical", "nativeMethod", "text", "itemId"] {
-            assert!(!serialized.contains(forbidden), "announcement carried {forbidden}");
+            assert!(
+                !serialized.contains(forbidden),
+                "announcement carried {forbidden}"
+            );
         }
     }
 
@@ -2453,7 +2993,15 @@ mod thought_tests {
                     if event == "agent.thought.delta" {
                         item_ids.push(payload["itemId"].as_str().unwrap_or("").to_string());
                     }
-                    write(&mut database, &store, &run, epoch, event, payload, Some(&redactor));
+                    write(
+                        &mut database,
+                        &store,
+                        &run,
+                        epoch,
+                        event,
+                        payload,
+                        Some(&redactor),
+                    );
                 }
             }
         }
@@ -2782,7 +3330,10 @@ mod slow_tests {
             [run],
             |row| row.get(0),
         ).unwrap();
-        assert_eq!(private_rows, 0, "an unredacted private item has no row at all");
+        assert_eq!(
+            private_rows, 0,
+            "an unredacted private item has no row at all"
+        );
         // ACP transports messageId rather than itemId. Preserve even concurrent
         // named messages without a native completion packet until Run settlement.
         let mut acp_ids = Vec::new();
