@@ -246,7 +246,7 @@ test('candidate PR paths re-trigger the E3 job for the node pairing TLS test and
   // Those exact entries are only meaningful while the TLS test really imports those modules.
   const tlsTest = readFileSync(new URL('./loom-v2-node-pair-tls.test.mjs', import.meta.url), 'utf8')
   assert.match(tlsTest, /^import \{ coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot \} from '\.\/runtime-camp-files-root\.mjs'$/m)
-  assert.match(tlsTest, /^import \{ startLoopbackTlsProxy \} from '\.\/loom-node-tls-proxy\.mjs'$/m)
+  assert.match(tlsTest, /^import \{ isLoopbackAddress, startLoopbackTlsProxy \} from '\.\/loom-node-tls-proxy\.mjs'$/m)
 })
 
 test('uploaded preview preserves hidden dependencies and is independently downloaded and verified', () => {

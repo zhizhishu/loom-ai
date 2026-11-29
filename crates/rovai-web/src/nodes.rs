@@ -2075,17 +2075,23 @@ fn test_pairing_ttl(raw: Option<&str>) -> Option<Duration> {
 }
 
 /// A remote node channel is admitted on loopback, or through the configured
-/// https public origin only when the request proves it arrived on that origin:
-/// `Host` must name its authority and `Origin`, when the client sends one, must
-/// be that origin itself. Browsers always send `Origin`, so a cross-site page is
-/// refused; a non-browser loom-node/CLI WebSocket usually omits it and must not
-/// be rejected for that. An `allow_insecure_lan` listener deliberately has no
-/// say here, so enabling LAN HTTP can never widen this channel.
+/// https public origin only when the plaintext request arrived from a same-host
+/// trusted TLS terminator. This Host only ever accepts plaintext HTTP, so the
+/// socket peer is the transport evidence it can actually trust: a remote client
+/// cannot make its accepted TCP peer loopback, while a reverse proxy on this
+/// machine can. `Host` must still name the public origin's authority and
+/// `Origin`, when the client sends one, must be that origin itself. Browsers
+/// always send `Origin`, so a cross-site page is refused; a non-browser
+/// loom-node/CLI WebSocket usually omits it and must not be rejected for that.
+/// Forwarded-for/proto headers are deliberately not evidence here: a direct
+/// caller can write them too. An `allow_insecure_lan` listener deliberately has
+/// no say here, so enabling LAN HTTP can never widen this channel.
 pub(crate) fn node_channel_transport(
     listen: SocketAddr,
     public_origin: Option<&str>,
     host: Option<&str>,
     origin: Option<&str>,
+    peer: IpAddr,
 ) -> Result<(), &'static str> {
     if listen.ip().is_loopback() {
         return Ok(());
@@ -2108,12 +2114,22 @@ pub(crate) fn node_channel_transport(
         && parsed.path() == "/"
         && parsed.origin().ascii_serialization() == public_origin;
     if bare_origin
+        && loopback_peer(peer)
         && host.is_some_and(|host| host_matches_origin(host, &parsed))
         && origin.is_none_or(|origin| origin.trim() == public_origin)
     {
         return Ok(());
     }
     Err("node_channel_requires_https")
+}
+
+fn loopback_peer(peer: IpAddr) -> bool {
+    match peer {
+        IpAddr::V4(ip) => ip.is_loopback(),
+        IpAddr::V6(ip) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback())
+        }
+    }
 }
 
 /// `Host` names the public origin's authority. Only the default port is
@@ -2171,6 +2187,7 @@ pub(crate) async fn connect(
         state.network.public_origin(),
         header_str(&headers, header::HOST),
         header_str(&headers, header::ORIGIN),
+        peer.ip(),
     ) {
         return error(StatusCode::FORBIDDEN, code);
     }
@@ -2188,6 +2205,7 @@ pub(crate) async fn connect(
 }
 
 pub(crate) async fn pair(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
     headers: HeaderMap,
@@ -2197,6 +2215,7 @@ pub(crate) async fn pair(
         state.network.public_origin(),
         header_str(&headers, header::HOST),
         header_str(&headers, header::ORIGIN),
+        peer.ip(),
     ) {
         return error(StatusCode::FORBIDDEN, code);
     }
@@ -4401,24 +4420,26 @@ mod tests {
     #[test]
     fn node_channel_transport_admits_loopback_and_a_matching_https_origin() {
         let loopback: SocketAddr = "127.0.0.1:8767".parse().unwrap();
-        assert_eq!(node_channel_transport(loopback, None, None, None), Ok(()));
+        assert_eq!(node_channel_transport(loopback, None, None, None, loopback.ip()), Ok(()));
         assert_eq!(
             node_channel_transport(
                 loopback,
                 Some("http://10.1.2.3:8443"),
                 Some("evil.example"),
-                None
+                None,
+                loopback.ip()
             ),
             Ok(()),
             "a loopback listener needs neither a public origin nor headers"
         );
         let lan: SocketAddr = "0.0.0.0:8767".parse().unwrap();
+        let proxy_peer: IpAddr = "127.0.0.1".parse().unwrap();
         let public_origin = Some("https://loom.trycloudflare.com");
         // The origin has no explicit port, so a client that wrote the default
         // `:443` in `Host` is the same authority.
         for host in ["loom.trycloudflare.com", "loom.trycloudflare.com:443"] {
             assert_eq!(
-                node_channel_transport(lan, public_origin, Some(host), public_origin),
+                node_channel_transport(lan, public_origin, Some(host), public_origin, proxy_peer),
                 Ok(()),
                 "{host}"
             );
@@ -4426,7 +4447,7 @@ mod tests {
         // A non-browser loom-node/CLI dial sends no `Origin` header at all, so
         // its absence must not reject a `Host` that already names the origin.
         assert_eq!(
-            node_channel_transport(lan, public_origin, Some("loom.trycloudflare.com"), None),
+            node_channel_transport(lan, public_origin, Some("loom.trycloudflare.com"), None, proxy_peer),
             Ok(()),
             "a matching Host with no Origin is the loom-node/CLI case"
         );
@@ -4441,7 +4462,8 @@ mod tests {
                 lan,
                 Some("https://loom.trycloudflare.com:8443"),
                 Some("loom.trycloudflare.com:8443"),
-                Some("https://loom.trycloudflare.com:8443")
+                Some("https://loom.trycloudflare.com:8443"),
+                proxy_peer
             ),
             Ok(())
         );
@@ -4450,6 +4472,7 @@ mod tests {
     #[test]
     fn node_channel_transport_refuses_any_off_origin_lan_request() {
         let lan: SocketAddr = "0.0.0.0:8767".parse().unwrap();
+        let proxy_peer: IpAddr = "127.0.0.1".parse().unwrap();
         let refused = Err::<(), &'static str>("node_channel_requires_https");
         let public_origin = Some("https://loom.trycloudflare.com");
         for (origin_config, host, request_origin) in [
@@ -4509,9 +4532,32 @@ mod tests {
             (public_origin, Some("loom.trycloudflare.com"), Some("null")),
         ] {
             assert_eq!(
-                node_channel_transport(lan, origin_config, host, request_origin),
+                node_channel_transport(lan, origin_config, host, request_origin, proxy_peer),
                 refused,
                 "{origin_config:?} {host:?} {request_origin:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn node_channel_transport_refuses_a_forged_public_origin_from_a_network_peer() {
+        let lan: SocketAddr = "0.0.0.0:8767".parse().unwrap();
+        let public_origin = Some("https://loom.trycloudflare.com");
+        let host = Some("loom.trycloudflare.com");
+        for peer in ["192.0.2.10", "2001:db8::10", "::ffff:192.0.2.10"] {
+            let peer: IpAddr = peer.parse().unwrap();
+            assert_eq!(
+                node_channel_transport(lan, public_origin, host, public_origin, peer),
+                Err("node_channel_requires_https"),
+                "{peer} can write the same Host/Origin bytes but cannot be the trusted local proxy"
+            );
+        }
+        for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            let peer: IpAddr = peer.parse().unwrap();
+            assert_eq!(
+                node_channel_transport(lan, public_origin, host, public_origin, peer),
+                Ok(()),
+                "{peer} is the same-host proxy boundary, including IPv4-mapped loopback"
             );
         }
     }

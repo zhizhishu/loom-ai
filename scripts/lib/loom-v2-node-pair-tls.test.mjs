@@ -28,6 +28,7 @@
 //       L0 loopback listener: eight character Base32 code, TTL 600, plaintext ws pair
 //       L1 non-loopback listener: a direct plaintext ws channel is refused with
 //          `node_channel_requires_https` on every authority this Host advertises,
+//          including a raw-port dial that forges the public `Host`/`Origin`,
 //          even though the socket is reachable
 //       L2 the same channel through the wss proxy: pair -> paired -> hello -> welcome,
 //          and `GET /nodes` reports the node online
@@ -62,7 +63,7 @@ import test from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
 import { launchHost, within } from './host-test-client.mjs'
 import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs'
-import { startLoopbackTlsProxy } from './loom-node-tls-proxy.mjs'
+import { isLoopbackAddress, startLoopbackTlsProxy } from './loom-node-tls-proxy.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
 const hostBinary = process.env.ROVAI_HOST_BIN ??
@@ -174,7 +175,7 @@ function generateCertificates ({ root, opensslBinary }) {
  * the run-time CA through `ca`; without it the client refuses instead of trusting the
  * process-wide store, which this run never installs anything into.
  */
-function connectWebSocket ({ url, headers = {}, timeoutMs = 20_000, ca }) {
+function connectWebSocket ({ url, headers = {}, hostHeader = null, timeoutMs = 20_000, ca }) {
   return new Promise((resolveConnection, rejectConnection) => {
     const target = new URL(url)
     const secure = target.protocol === 'wss:'
@@ -209,7 +210,7 @@ function connectWebSocket ({ url, headers = {}, timeoutMs = 20_000, ca }) {
     socket.once(secure ? 'secureConnect' : 'connect', () => {
       socket.write([
         `GET ${target.pathname}${target.search} HTTP/1.1`,
-        `Host: ${target.host}`,
+        `Host: ${hostHeader ?? target.host}`,
         'Upgrade: websocket',
         'Connection: Upgrade',
         `Sec-WebSocket-Key: ${key}`,
@@ -863,7 +864,7 @@ function bodyCode (body) {
   try { return JSON.parse(String(body ?? ''))?.error?.code ?? null } catch { return null }
 }
 
-test('L1: the non-loopback listener refuses a direct plaintext ws channel with node_channel_requires_https', async () => {
+test('L1: direct plaintext ws is refused, including forged public Host/Origin, with node_channel_requires_https', async () => {
   const state = requireFixture()
   // The candidates are the authorities this Host itself advertises for the plaintext
   // all-interfaces listener. Each attempt dials the candidate's own authority and sends
@@ -878,6 +879,28 @@ test('L1: the non-loopback listener refuses a direct plaintext ws channel with n
   const loopbackObservation = `http://127.0.0.1:${state.public.rawPort}`
   const candidates = [...new Set([...advertised, loopbackObservation])]
   const attempts = []
+
+  // The regression that matters: dial the plaintext port directly, but lie in
+  // both authority headers as if the request had arrived through the public
+  // https origin. The dial address is a real non-loopback interface, so the
+  // Host can see from the accepted TCP peer that no same-host TLS terminator
+  // forwarded this request. Header bytes alone must never upgrade it.
+  const directLan = advertised
+    .map(origin => new URL(origin))
+    .find(url => !isLoopbackAddress(url.hostname))
+  assert.ok(directLan, `the all-interfaces listener advertised no non-loopback plaintext address: ${JSON.stringify(advertised)}`)
+  const publicAuthority = new URL(state.public.origin).host
+  const spoofed = await connectWebSocket({
+    url: `ws://${directLan.host}${CONNECT_PATH}`,
+    hostHeader: publicAuthority,
+    headers: { origin: state.public.origin },
+    timeoutMs: 15_000
+  })
+  assert.equal(spoofed.upgraded, false, 'a direct plaintext channel with forged public-origin headers was upgraded')
+  assert.equal(spoofed.status, 403, `the forged direct plaintext channel answered ${spoofed.status}`)
+  assert.equal(bodyCode(spoofed.body), CHANNEL_HTTPS,
+    `the forged direct plaintext channel answered ${bodyCode(spoofed.body) ?? 'no code'}`)
+
   for (const origin of candidates) {
     // The dial URL carries the same host authority as the Origin it names, port included.
     const authority = new URL(origin).host
