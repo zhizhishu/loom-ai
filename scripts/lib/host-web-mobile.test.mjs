@@ -13,6 +13,19 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 const repository = resolve(import.meta.dirname, '../..')
 const executable = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
+function expandPadding(declaration) {
+  const values = declaration.replace(/\s*!important\s*$/i, '').trim().split(/\s+/)
+  assert.ok(values.length >= 1 && values.length <= 4, `padding shorthand must have one to four values: ${declaration}`)
+  const pixels = values.map(value => {
+    const match = /^(0|\d+(?:\.\d+)?)(px)?$/i.exec(value)
+    assert.ok(match, `padding shorthand must use zero or pixel lengths: ${value}`)
+    if (match[2] === undefined) assert.equal(Number.parseFloat(value), 0, `padding shorthand must include px on non-zero lengths: ${value}`)
+    return Number.parseFloat(value)
+  })
+  const [top, right = top, bottom = top, left = right] = pixels
+  return { top, right, bottom, left }
+}
+
 test('phone navigation keeps hierarchy geometry while status stays in a 12px trailing slot', async () => {
   const [desktopCss, mobileCss] = await Promise.all([
     readFile(join(repository, 'apps/desktop/src/renderer/src/styles.css'), 'utf8'),
@@ -21,7 +34,13 @@ test('phone navigation keeps hierarchy geometry while status stays in a 12px tra
   assert.match(desktopCss, /\.camp-status-slot\s*\{[^}]*width: var\(--nav-status-slot\)[^}]*height: var\(--nav-status-slot\)[^}]*place-items: center/s)
   assert.match(desktopCss, /\.camp-status-slot > \.camp-unread-dot\s*\{[^}]*width: var\(--nav-unread-size\)[^}]*height: var\(--nav-unread-size\)/s)
   assert.match(mobileCss, /\.unified-sidebar\s*\{[^}]*--nav-child-indent: 28px;[^}]*--nav-unread-size: 6px;/s)
-  assert.match(mobileCss, /\.camp-nav-open\s*\{[^}]*padding: 0 12px;/s)
+  const campNavOpen = mobileCss.match(/\.camp-nav-open\s*\{([^}]*)\}/s)
+  assert.ok(campNavOpen, 'phone conversation rows keep their mobile rule')
+  const campNavPadding = /(?:^|;)\s*padding\s*:\s*([^;]+)/.exec(campNavOpen[1])
+  assert.ok(campNavPadding, 'phone conversation rows declare padding as a shorthand')
+  const { left, right } = expandPadding(campNavPadding[1])
+  assert.equal(left, 12, 'phone conversation rows keep the 12px leading text inset')
+  assert.ok(right >= 44, `phone conversation rows reserve the 44px trailing touch target; got ${right}px`)
   assert.match(mobileCss, /\.camp-group-children\s*\{[^}]*padding-left: var\(--nav-child-indent\)/s)
   assert.match(mobileCss, /\.pinned-navigation > \.camp-nav-row > \.camp-nav-open > \.pinned-camp-icon\s*\{[^}]*flex: 0 0 20px;[^}]*width: 20px;[^}]*height: 20px;/s)
   assert.match(mobileCss, /\.pinned-camp-icon > svg\s*\{[^}]*width: 20px;[^}]*height: 20px;[^}]*flex: none;/s)
