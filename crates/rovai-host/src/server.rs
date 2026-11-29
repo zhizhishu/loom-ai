@@ -40,6 +40,8 @@ enum Command {
     UpdateHelper { plan: PathBuf },
     /// Print the stored management token. Treat stdout as a secret.
     Token,
+    /// Rewrite the Web login store from v2 to v1 before rolling back the binary.
+    WebAuthDowngrade,
     /// Show resolved data paths without starting Core or opening a database.
     Paths,
     /// Print a one-time pairing code for a node that will dial this server.
@@ -109,6 +111,17 @@ pub fn run() -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(&ServerPaths::from_data_dir(&data_dir)?)?
+        );
+        return Ok(());
+    }
+    if matches!(cli.command, Some(Command::WebAuthDowngrade)) {
+        let rewritten = rovai_web::downgrade_store_to_v1(&data_dir)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "dataDir": data_dir,
+                "webAuthStore": if rewritten { "downgraded-to-v1" } else { "absent" }
+            }))?
         );
         return Ok(());
     }

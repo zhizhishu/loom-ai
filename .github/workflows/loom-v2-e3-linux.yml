@@ -22,6 +22,8 @@ on:
       - '.github/workflows/loom-v2-e3-linux.yml'
       - 'scripts/lib/linux-personal.test.mjs'
       - 'scripts/lib/runtime-missing-hint.test.mjs'
+      - 'scripts/lib/host-web-paired-device.test.mjs'
+      - 'apps/desktop/src/renderer/src/loom-native/**'
       - 'scripts/fixtures/runtime-missing-hint/**'
       - 'scripts/node/Connect-LoomNode.sh'
       - 'scripts/node/README-linux.md'
@@ -325,3 +327,56 @@ jobs:
             sleep 0.5
           done
           if [ "$released" -ne 1 ]; then echo 'LOOM still holds its port after shutdown'; exit 1; fi
+
+      - name: Verify paired login devices on phone 390x844 (real Host + production Web)
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome_version='156.0.8078.47'
+          cache_root="${RUNNER_TEMP}/loom-chrome-for-testing-cache"
+          install_root="${cache_root}/chrome-${chrome_version}-linux64"
+          chrome="${install_root}/chrome-linux64/chrome"
+          archive="${cache_root}/chrome-linux64-${chrome_version}.zip"
+          url="https://storage.googleapis.com/chrome-for-testing-public/${chrome_version}/linux64/chrome-linux64.zip"
+          if [ ! -x "$chrome" ]; then
+            rm -rf "$install_root"
+            mkdir -p "$cache_root" "$install_root"
+            if [ ! -s "$archive" ] || ! unzip -tq "$archive" >/dev/null 2>&1; then
+              rm -f "$archive" "$archive.tmp"
+              curl --fail --show-error --location --retry 3 --retry-delay 2 --output "$archive.tmp" "$url"
+              mv "$archive.tmp" "$archive"
+            fi
+            unzip -q "$archive" -d "$install_root"
+          fi
+          test -x "$chrome"
+          actual_version="$("$chrome" --version)"
+          echo "Acceptance browser: $actual_version ($chrome)"
+          printf '%s\n' "$actual_version" | grep -Fq "$chrome_version"
+          evidence="$RUNNER_TEMP/loom-paired-device-evidence"
+          rm -rf "$evidence"
+          mkdir -p "$evidence"
+          tap="$evidence/paired-device.tap"
+          ROVAI_HOST_BIN="$PWD/target/debug/rovai-host" \
+          ROVAI_WEB_UI="$PWD/out/server/linux-x64/web-ui" \
+          ROVAI_TEST_CHROME="$chrome" \
+          ROVAI_PAIRED_OUTPUT="$evidence" \
+          NODE_OPTIONS='--test-reporter=tap' \
+          node --test scripts/lib/host-web-paired-device.test.mjs | tee "$tap"
+          if ! grep -Eq '^# skipped 0$' "$tap"; then
+            echo "::error::The paired-device acceptance was skipped; a skipped browser test is not a pass." >&2
+            exit 1
+          fi
+          passed=$(sed -n 's/^# pass \([0-9][0-9]*\)$/\1/p' "$tap")
+          if [ -z "$passed" ] || [ "$passed" -lt 2 ]; then
+            echo "::error::Expected at least two passing paired-device tests, got ${passed:-none}." >&2
+            exit 1
+          fi
+
+      - name: Upload paired login device evidence
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: loom-paired-device-linux-${{ env.LOOM_SOURCE_COMMIT }}
+          path: ${{ runner.temp }}/loom-paired-device-evidence
+          if-no-files-found: error
+          retention-days: 3

@@ -61,7 +61,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     keywords: 'mcp skill 技能 规则 hook 能力 导入 工具连接',
     // 本区由 McpConnections 自己的 `ln-panel-title` 与能力块标题分段，页面仍画分区标题。
   },
-  { id: 'devices', group: 'machine', title: '设备', icon: 'computer', keywords: '节点 配对 执行 电脑 撤销 屏控' }
+  { id: 'devices', group: 'machine', title: '设备', icon: 'computer', keywords: '节点 配对 执行 电脑 撤销 屏控 手机 登录设备' }
 ]
 
 /** 内容自带页头的分区（旧壳整页组件），页面不再画 h1。 */

@@ -25,6 +25,8 @@ export interface BusinessEnvironment {
   workbench?: import('./loom-native/host-services').HostWorkbench
   /** Web boundary simulated tenancy; the Host stays the sole authority. */
   cloudPeople?: CloudPeopleApi
+  /** Host-registered login devices; only the authenticated Web client supplies it. */
+  devices?: { list(): Promise<unknown>; revoke(deviceId: string): Promise<unknown> }
   navigationHistory?: import('./desktop-navigation').NavigationHistory
   client: ThreadClient
   files: FilePreviewApi

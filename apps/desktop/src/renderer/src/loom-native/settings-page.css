@@ -75,3 +75,18 @@
   .ln-settings-list{flex:0 0 auto;width:auto;flex-direction:column;border-right:0;border-bottom:1px solid var(--ln-line);max-height:38vh}
   .ln-settings-body{padding:18px 14px 40px}
 }
+
+/* 登录设备：390px 宽下每行只有身份/时间一列，撤销按钮落到第二行并保持 44px 触达高度。 */
+@media(max-width:700px){
+  .ln-settings .ln-paired-devices{min-width:0;overflow-wrap:anywhere}
+  .ln-settings .ln-paired-devices .ln-panel-title{align-items:flex-start}
+  .ln-settings .ln-paired-devices .ln-panel-title small{font-size:12px;line-height:1.65}
+  .ln-settings .ln-paired-device{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:start;column-gap:10px;row-gap:6px;min-width:0;padding:12px 0}
+  .ln-settings .ln-paired-device .ln-native-type{grid-column:1;grid-row:1}
+  .ln-settings .ln-paired-device .ln-native-resource-copy{grid-column:2;grid-row:1;min-width:0}
+  .ln-settings .ln-paired-device .ln-native-resource-copy>p,.ln-settings .ln-paired-device .ln-native-resource-copy>small{overflow-wrap:anywhere}
+  .ln-settings .ln-paired-device>.ln-action{grid-column:2;grid-row:2;justify-self:start;min-width:0;max-width:100%;min-height:44px;padding:10px 14px;font-size:12px;white-space:normal}
+  .ln-settings .ln-paired-device[data-device-state="revoked"]{opacity:.72}
+  .ln-settings .ln-paired-devices .ln-native-empty{padding:32px 12px}
+  .ln-settings .ln-paired-devices .ln-native-help{margin:10px 0}
+}

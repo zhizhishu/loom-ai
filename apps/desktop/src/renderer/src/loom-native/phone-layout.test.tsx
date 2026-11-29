@@ -29,6 +29,7 @@ const root = new URL('../../../../../../', import.meta.url)
 const read = (relative: string): string => readFileSync(new URL(relative, root), 'utf8')
 const nativeCss = read('apps/desktop/src/renderer/src/loom-native/native.css')
 const productCss = read('apps/desktop/src/renderer/src/loom-native/product.css')
+const mobileSettingsCss = read('apps/web/src/mobile-settings.css') + read('apps/desktop/src/renderer/src/loom-native/settings-page.css')
 
 /** 只抽 `@media(max-width:520px)` 这一层，避免用「全文件出现过」冒充「窄屏生效」。 */
 function phoneBlocks(css: string): string {
@@ -151,6 +152,21 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(phone).toMatch(/\.ln-sidebar\{backdrop-filter:blur\(14px\) saturate\(1\.06\);/)
     expect(phone).toMatch(/\.ln-surface-dialog\{background:var\(--ln-bg\);backdrop-filter:none;/)
     expect(phone).toMatch(/\.ln-composer\{backdrop-filter:blur\(12px\);/)
+  })
+
+  it('keeps the paired-device list single-column and its revoke action reachable at 390x844', () => {
+    // 登录设备块只在 Web 的移动设置壳里排版；每行由图标列 + 可收缩的文案列组成。
+    expect(mobileSettingsCss).toContain('.ln-settings .ln-paired-device')
+    expect(mobileSettingsCss).toMatch(/\.ln-paired-device\{[^}]*grid-template-columns:32px minmax\(0,1fr\)/)
+    expect(mobileSettingsCss).toMatch(/\.ln-paired-device\{[^}]*min-width:0/)
+    // 撤销按钮换到第二行仍是 44px 触达，长设备名只在文案列内换行。
+    expect(mobileSettingsCss).toMatch(/\.ln-paired-device>\.ln-action\{[^}]*min-height:44px/)
+    expect(mobileSettingsCss).toMatch(/\.ln-paired-device>\.ln-action\{[^}]*max-width:100%/)
+    expect(mobileSettingsCss).toMatch(/\.ln-paired-device[^}]*\.ln-native-resource-copy>p[^}]*overflow-wrap:anywhere/)
+    expect(mobileSettingsCss).toMatch(/\.ln-paired-device\[data-device-state="revoked"\]\{[^}]*opacity/)
+    // 没有任何超过触达尺寸的固定 min-width 能把 390px 视图撑出横向滚动。
+    const fixedWidths = [...mobileSettingsCss.matchAll(/\.ln-paired-device[^}]*min-width:(\d+)px/g)].map(match => Number(match[1]))
+    expect(fixedWidths.every(width => width <= 44)).toBe(true)
   })
 
   it('never reintroduces the retired Rovai shell selectors into the native sheets', () => {

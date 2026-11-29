@@ -439,6 +439,37 @@ jobs:
             E7 = 'NOT_RUN'
           } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'e3-manifest.json') -Encoding utf8
 
+      - name: Verify paired login devices on phone 390x844 (real Host + production Web)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:ROVAI_HOST_BIN = (Resolve-Path 'target/debug/rovai-host.exe').Path
+          $env:ROVAI_WEB_UI = (Resolve-Path 'out/web').Path
+          $evidence = Join-Path $env:RUNNER_TEMP 'loom-paired-device-evidence'
+          if (Test-Path -LiteralPath $evidence) { Remove-Item -LiteralPath $evidence -Recurse -Force }
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          $env:ROVAI_PAIRED_OUTPUT = $evidence
+          $tapFile = Join-Path $evidence 'paired-device.tap.txt'
+          node --test --test-force-exit --test-reporter=tap --test-timeout=900000 scripts/lib/host-web-paired-device.test.mjs 2>&1 | Tee-Object -FilePath $tapFile
+          $exit = $LASTEXITCODE
+          if ($exit -ne 0) { throw "Paired-device acceptance failed with exit $exit" }
+          $tap = Get-Content -LiteralPath $tapFile -Raw
+          foreach ($expected in @('(?m)^# tests 2\s*$', '(?m)^# pass 2\s*$', '(?m)^# fail 0\s*$', '(?m)^# skipped 0\s*$')) {
+            if ($tap -notmatch $expected) { throw "Missing paired-device TAP summary: $expected" }
+          }
+          if ($tap -match '(?im)(authorization:\s*bearer\s+\S+|api[_-]?key\s*[:=]\s*\S+)') {
+            throw 'Potential credential-shaped output in paired-device TAP; evidence upload refused'
+          }
+
+      - name: Upload paired login device evidence
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: loom-paired-device-windows-${{ env.LOOM_SOURCE_COMMIT }}
+          path: ${{ runner.temp }}/loom-paired-device-evidence
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Assemble isolated personal preview only after E3 passes
         if: success()
         shell: pwsh
