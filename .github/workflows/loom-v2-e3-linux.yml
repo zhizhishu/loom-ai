@@ -74,31 +74,43 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chrome=''
-          for candidate in \
-            "${ROVAI_TEST_CHROME:-}" \
-            "${CHROME_PATH:-}" \
-            "$(command -v google-chrome || true)" \
-            "$(command -v google-chrome-stable || true)" \
-            "$(command -v chromium || true)" \
-            "$(command -v chromium-browser || true)" \
-            /usr/bin/google-chrome \
-            /usr/bin/google-chrome-stable \
-            /opt/google/chrome/chrome \
-            /usr/bin/chromium \
-            /usr/bin/chromium-browser \
-            /snap/bin/chromium; do
-            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-              chrome="$candidate"
-              break
+          chrome_version='156.0.8078.47'
+          cache_root="${RUNNER_TEMP}/loom-chrome-for-testing-cache"
+          install_root="${cache_root}/chrome-${chrome_version}-linux64"
+          chrome="${install_root}/chrome-linux64/chrome"
+          archive="${cache_root}/chrome-linux64-${chrome_version}.zip"
+          url="https://storage.googleapis.com/chrome-for-testing-public/${chrome_version}/linux64/chrome-linux64.zip"
+
+          reuse=0
+          if [ -x "$chrome" ]; then
+            cached_version="$("$chrome" --version 2>/dev/null || true)"
+            if printf '%s\n' "$cached_version" | grep -Fq "$chrome_version"; then
+              reuse=1
+              echo "Reusing cached Chrome for Testing ${chrome_version}: $chrome"
             fi
-          done
-          if [ -z "$chrome" ]; then
-            echo "::error::Chrome/Chromium is required for the runtime missing-install hint acceptance; refusing to treat a skipped browser test as a pass." >&2
+          fi
+          if [ "$reuse" -ne 1 ]; then
+            rm -rf "$install_root"
+            mkdir -p "$cache_root"
+            if [ -s "$archive" ] && unzip -tq "$archive" >/dev/null 2>&1; then
+              echo "Reusing cached Chrome for Testing archive: $archive"
+            else
+              rm -f "$archive" "$archive.tmp"
+              echo "Downloading Chrome for Testing ${chrome_version}: $url"
+              curl --fail --show-error --location --retry 3 --retry-delay 2 \
+                --output "$archive.tmp" "$url"
+              mv "$archive.tmp" "$archive"
+            fi
+            mkdir -p "$install_root"
+            unzip -q "$archive" -d "$install_root"
+          fi
+          test -x "$chrome"
+          actual_version="$("$chrome" --version)"
+          echo "Acceptance browser: $actual_version ($chrome)"
+          if ! printf '%s\n' "$actual_version" | grep -Fq "$chrome_version"; then
+            echo "::error::Expected Chrome for Testing ${chrome_version}, got: $actual_version" >&2
             exit 1
           fi
-          echo "Acceptance browser: $chrome"
-          "$chrome" --version
           tap=/tmp/runtime-missing-hint.tap
           ROVAI_TEST_CHROME="$chrome" NODE_OPTIONS='--test-reporter=tap' node --test scripts/lib/runtime-missing-hint.test.mjs | tee "$tap"
           if ! grep -Eq '^# skipped 0$' "$tap"; then
