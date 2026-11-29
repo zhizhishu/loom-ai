@@ -358,3 +358,180 @@ test('the real-machine STOP path is untouched by the install-only relaxation', (
   const occurrences = script.split('Get-InstallOnlyRunReasonCodes').length - 1
   assert.equal(occurrences, 2, 'the reason reader is defined once and used once')
 })
+
+// --------------------------------------------------------------------------------------
+// runtime.installations.list discovery settle
+//
+// The RUNTIME_SELECTION_PI_DSH failure: installation.json correctly recorded
+// pi+deepseek-harness, but the isolated instance was started, logged into and read straight
+// away, so runtime.installations.list still answered with the pi-only prefix of Core's
+// asynchronous discovery round (crates/rovai-core/src/application.rs:3954-4222, published
+// after the ready frame). The default instance is measured minutes later and usually hides
+// the same race.
+//
+// The fix is a bounded, expectation-driven wait in the harness only: the read polls until
+// the group's OWN expected adapterKind set appears and is re-read unchanged. It must not
+// become "wait for a non-empty list", "wait for a stable prefix" or an unbounded loop, and a
+// spent budget must still be a FAIL carrying the last observation.
+// --------------------------------------------------------------------------------------
+
+const settle = section(script, 'function Get-InstallationList(', 'function Assert-RuntimeSelectionObserved(')
+
+// A model of the loop in Get-InstallationList, so the decision table can be executed rather
+// than only pattern-matched. `reads` is the sequence of answers the fake Core gives; the
+// model returns the settled observation (or the last observation plus a request failure).
+function settleInstallationList(reads, { attempts = 15, expected = null, allowEmpty = false } = {}) {
+  const settleReads = 2
+  if (attempts < 1) attempts = 1
+  const waitForExpected = !allowEmpty && expected !== null
+  if (allowEmpty && attempts > 3) attempts = 3
+  const same = (a, b) => {
+    const as = new Set(a)
+    const bs = new Set(b)
+    return a.length === as.size && b.length === bs.size && as.size === bs.size && [...as].every((kind) => bs.has(kind))
+  }
+  let kinds = []
+  let previous = null
+  let failure = null
+  let matchedReads = 0
+  let issued = 0
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const answer = reads[Math.min(attempt - 1, reads.length - 1)]
+    if (answer instanceof Error) {
+      failure = answer.message
+      kinds = []
+      matchedReads = 0
+      previous = null
+    } else {
+      kinds = [...answer]
+      failure = null
+      issued++
+    }
+    if (!failure) {
+      if (waitForExpected) {
+        if (same(expected, kinds)) {
+          matchedReads++
+          if (matchedReads >= settleReads) return { kinds, attemptsUsed: attempt, settled: true }
+        } else {
+          matchedReads = 0
+        }
+      } else if (allowEmpty) {
+        if (kinds.length > 0 || previous !== null) return { kinds, attemptsUsed: attempt, settled: true }
+      } else if (kinds.length > 0 && previous !== null && same(previous, kinds)) {
+        return { kinds, attemptsUsed: attempt, settled: true }
+      }
+      previous = kinds
+    }
+  }
+  if (failure) return { kinds, attemptsUsed: attempts, failure }
+  return { kinds, attemptsUsed: attempts, timedOut: true }
+}
+
+const PI_DSH = ['pi', 'deepseek-harness']
+const DEFAULT_FOUR = ['codex-cli', 'pi', 'deepseek-harness', 'claude-code-cli']
+
+test('the settle waits for the pi-only discovery prefix to complete instead of failing', () => {
+  // The exact failure shape: first read answers pi, the deepseek-harness worker publishes
+  // on a later round. The wait absorbs the prefix and settles on the full selection.
+  const settled = settleInstallationList([['pi'], ['pi'], PI_DSH, PI_DSH], { expected: PI_DSH })
+  assert.equal(settled.settled, true)
+  assert.deepEqual([...settled.kinds].sort(), [...PI_DSH].sort())
+  // Two consecutive matching reads are required, so it never settles on a single sighting:
+  // a hit followed by a regression restarts the confirmation, and a selection that never
+  // holds twice in a row spends the whole budget without settling.
+  assert.equal(settled.attemptsUsed, 4)
+  const regressing = settleInstallationList([PI_DSH, ['pi'], PI_DSH, ['pi']], { expected: PI_DSH })
+  assert.equal(regressing.settled, undefined)
+  assert.equal(regressing.timedOut, true)
+  assert.deepEqual([...regressing.kinds], ['pi'])
+})
+
+test('the settle never turns a wrong selection into a pass: it is exact, not minimal', () => {
+  // An extra runtime is not the expected set, no matter how stable it is.
+  const extra = settleInstallationList([['pi'], [...PI_DSH, 'codex-cli']], { expected: PI_DSH })
+  assert.equal(extra.settled, undefined)
+  assert.equal(extra.timedOut, true)
+  // A subset (the bug's own shape) is not the expected set either - waiting is all it does.
+  assert.equal(settleInstallationList([['pi']], { expected: PI_DSH }).settled, undefined)
+  // The last observation is returned for the judge, never a synthetic expected set.
+  assert.deepEqual([...extra.kinds], [...PI_DSH, 'codex-cli'])
+})
+
+test('the settle is bounded and a spent budget leaves the FAIL judge with the last answer', () => {
+  // The loop is a fixed `for` over the attempt budget, never `while ($true)`.
+  assert.match(settle, /for \(\$attempt = 1; \$attempt -le \$Attempts; \$attempt\+\+\)/)
+  assert.doesNotMatch(settle, /while\s*\(\s*\$true\s*\)/)
+  assert.doesNotMatch(settle, /while\s*\(\s*-not\s*\$settled/)
+  // The poll interval is a fixed script-scope constant used by the bounded loop.
+  assert.match(script, /^\$script:InstallationListPollSeconds = [1-9][0-9]*$/m)
+  assert.match(script, /^\$script:InstallationListSettleReads = [2-9][0-9]*$/m)
+  assert.match(settle, /Start-Sleep -Seconds \$script:InstallationListPollSeconds/)
+  // With every read answering the pi-only prefix the loop spends its budget and returns
+  // that observation; the caller's exact-set judge is what reports the FAIL.
+  const spent = settleInstallationList([['pi']], { expected: PI_DSH })
+  assert.equal(spent.timedOut, true)
+  assert.deepEqual([...spent.kinds], ['pi'])
+  assert.equal(spent.attemptsUsed, 15)
+})
+
+test('the settle does not swallow a failing request', () => {
+  // A read that throws is retried inside the budget, but a budget spent on failures is a
+  // request failure the caller reports, not an empty list it could mistake for "settled".
+  const failing = settleInstallationList([new Error('core is restarting')], { expected: PI_DSH })
+  assert.equal(failing.failure, 'core is restarting')
+  assert.equal(failing.timedOut, undefined)
+  assert.match(settle, /throw "runtime\.installations\.list for \$ResultId failed after \$reads read\(s\): \$failure"/)
+  // A transient failure followed by the full selection still settles (the retry is real).
+  const recovered = settleInstallationList([new Error('busy'), PI_DSH, PI_DSH], { expected: PI_DSH })
+  assert.equal(recovered.settled, true)
+})
+
+test('the settle is driven by the expected set passed by each row, not by emptiness', () => {
+  // The wait condition is Test-SameKindSet against ExpectedKinds; `Count -gt 0` is NOT the
+  // settle criterion for a row with an expectation.
+  assert.match(settle, /if \(Test-SameKindSet \$expected \$kinds\) \{/)
+  assert.match(settle, /\$matchedReads\+\+/)
+  assert.match(settle, /if \(\$matchedReads -ge \$script:InstallationListSettleReads\) \{/)
+  // A read that does not match the expectation resets the settle counter, so a prefix that
+  // reappears after a hit restarts the two-read confirmation instead of completing it.
+  assert.match(settle, /\} else \{\n\s+\$matchedReads = 0\n\s+\}/)
+  // -AllowEmpty keeps its own, deliberately different contract (missing-Claude group).
+  assert.match(settle, /if \(\$AllowEmpty -and \$Attempts -gt 3\) \{ \$Attempts = 3 \}/)
+  assert.match(settle, /elseif \(\$AllowEmpty\) \{/)
+  // An -AllowEmpty group never waits for the expected set (an entry that must not appear is
+  // not an entry to wait on).
+  assert.match(settle, /\$waitForExpected = -not \$AllowEmpty -and \$null -ne \$ExpectedKinds/)
+})
+
+test('all three exact-set runtime-selection groups pass their own expectation to the settle', () => {
+  // Default instance (RUNTIME_SELECTION): the all-four default.
+  assert.match(
+    script,
+    /Get-InstallationList 'RUNTIME_SELECTION' 15 \$defaultExpected\)/
+  )
+  // Isolated instances (PI_DSH / CLAUDE): the group's own -ExpectedKinds.
+  assert.match(
+    script,
+    /Get-InstallationList \$ResultId 15 \$ExpectedKinds\)/
+  )
+  // The missing-Claude group keeps the -AllowEmpty contract unchanged.
+  assert.match(script, /Get-InstallationList \$ResultId 15 -AllowEmpty\)/)
+  // Exactly the three reads belong to the settle: two exact-set rows plus the missing-Claude
+  // row. The helper's own definition and comments are not call sites, so the count is pinned
+  // to the calls only.
+  const callSites = [...script.matchAll(/\(Get-InstallationList [^)]*\)/g)].map((match) => match[0])
+  assert.equal(callSites.length, 3, `unexpected Get-InstallationList call sites: ${callSites.join(' | ')}`)
+  // The judged criterion is still exact set equality in one shared judge.
+  assert.match(script, /function Assert-RuntimeSelectionObserved/)
+  assert.match(script, /if \(Test-SameKindSet \$ExpectedKinds \$ObservedKinds\) \{/)
+})
+
+test('the settle is documented as a discovery race, not as a relaxed criterion', () => {
+  assert.match(script, /asynchronous discovery round/)
+  assert.match(script, /answers a PREFIX\s*\n# of the selected Runtimes/)
+  assert.match(script, /it cannot turn a genuinely wrong selection into\s*\n# a pass/)
+  assert.match(script, /never an unbounded loop/)
+  // The failure this fix answers to is named, so the next reader does not "simplify" it away.
+  assert.match(script, /RUNTIME_SELECTION_PI_DSH failure/)
+  assert.match(script, /recorded pi\+deepseek-harness while the first read answered `pi` only/)
+})

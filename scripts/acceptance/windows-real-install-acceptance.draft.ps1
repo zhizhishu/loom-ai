@@ -125,6 +125,15 @@
         AgentRun.
 
     Runtime selection acceptance (both modes, always executed):
+      * Every row that judges runtime.installations.list waits for its OWN expected set
+        first, inside a bounded budget, and only then judges it (Get-InstallationList): Core
+        publishes installations from an asynchronous discovery round, so the first read after
+        start legitimately answers a PREFIX of the selection (`pi` alone is the common case,
+        because pi ships inside the package and its entry verification finishes first). A
+        row PASSES only when the observed adapterKind set equals its expected set on two
+        consecutive reads; a budget that runs out is a FAIL that reports the last observation
+        (missing/unexpected sides spelled out). The wait never accepts an empty, partial or
+        merely "stable" set, and it never becomes an unbounded loop.
       * RUNTIME_SELECTION is measured on the default install this run already started. The
         installer writes no -Runtimes value there, so it records the all-four default; the
         row then requires runtime.installations.list to report exactly codex-cli, pi,
@@ -140,7 +149,9 @@
         credential, no model and no member, and it is torn down through the same exact-tree
         stop as the primary instance before the primary instance is stopped, so the two
         listeners never overlap. A missing runtime, an extra runtime, a failed install or a
-        failed start is a FAIL, never a SKIP.
+        failed start is a FAIL, never a SKIP. This group is the one the settle wait exists
+        for: it starts, logs in and reads immediately, so the pi-only first discovery round
+        is what it would otherwise report as a wrong selection.
       * RUNTIME_SELECTION_CLAUDE is a THIRD, equally isolated install made with
         `-Runtimes claude` (the installer's alias for claude-code-cli) under
         <workRoot>\selclaude, on its own port (default -ClaudeRuntimePort 18992) with its
@@ -1557,41 +1568,96 @@ function Get-SavedRuntimeSelection([string]$InstallDirectory) {
     ConvertTo-KindArray $saved
 }
 
-function Get-InstallationList([string]$ResultId, [int]$Attempts, [switch]$AllowEmpty) {
-    # runtime.installations.list only holds installations the Runtime search environment has
-    # already discovered (crates/rovai-core/src/application.rs:10979-10987), so immediately
-    # after start it may legitimately be empty until the first discovery round publishes.
-    # The read is therefore retried inside the readiness budget until two consecutive
-    # non-empty reads agree; the LAST observation is the one judged. If the budget runs out
-    # on an empty list the row still judges that empty list (a FAIL), so a stalled discovery
-    # never turns into a SKIP or a silent pass.
-    # -AllowEmpty is for RUNTIME_SELECTION_CLAUDE_MISSING, where an empty / claude-less list
-    # is the EXPECTED answer rather than a stalled discovery: it then retries only a couple of
-    # times (so a slow first discovery round still gets a chance) and returns what it read
-    # instead of spending the whole budget waiting for an entry that must not appear.
-    if ($AllowEmpty -and $Attempts -gt 3) { $Attempts = 3 }
+# --------------------------------------------------------------------------------------
+# runtime.installations.list discovery settle
+#
+# Core publishes an installation only after an ASYNCHRONOUS discovery round
+# (crates/rovai-core/src/application.rs:3954-4222, started at :22056/:32478 after the
+# `core_ready` frame): `runtime.installations.list` itself (:10979-10987) only reads what
+# that round has already committed, so right after start it legitimately answers a PREFIX
+# of the selected Runtimes - typically only `pi`, which ships inside the package and whose
+# entry verification finishes first - until the slower workers (deepseek-harness,
+# claude-code-cli) publish. The default instance is measured minutes later and usually
+# hides this; an isolated instance that is started, logged into and read immediately hits
+# the race every time (the RUNTIME_SELECTION_PI_DSH failure: installation.json correctly
+# recorded pi+deepseek-harness while the first read answered `pi` only).
+#
+# The wait below is bounded and expectation-driven: it only ever waits for the EXPECTED
+# adapterKind set to appear and then to be re-read unchanged. It never waits for "some",
+# "non-empty" or "a stable prefix" set, so it cannot turn a genuinely wrong selection into
+# a pass - when the budget is spent the LAST observation is returned and the ordinary exact
+# set judge reports it as a FAIL with the real missing/unexpected sides.
+# --------------------------------------------------------------------------------------
+
+$script:InstallationListPollSeconds = 2
+$script:InstallationListSettleReads = 2
+
+function Get-InstallationList([string]$ResultId, [int]$Attempts, [string[]]$ExpectedKinds,
+    [switch]$AllowEmpty) {
+    # - Attempts is the bounded budget, expressed in reads spaced
+    #   $script:InstallationListPollSeconds apart (never an unbounded loop).
+    # - ExpectedKinds is the ONLY thing that can end the wait early: the observed set must
+    #   equal it, and (settle) must still equal it on the next read. A list that equals the
+    #   expectation and then loses an entry keeps polling until the budget is spent, and the
+    #   unstable observation is judged (a FAIL).
+    # - A failed request is retried inside the budget but never swallowed: if every read
+    #   throws, the last failure is rethrown so the caller reports a REQUEST failure.
+    # - AllowEmpty is for RUNTIME_SELECTION_CLAUDE_MISSING, where an empty / claude-less
+    #   list is the EXPECTED answer rather than a stalled discovery. There the expectation
+    #   is deliberately NOT waited for (an entry that must not appear is not an entry to
+    #   wait on): the budget is shortened to a couple of reads so a slow first discovery
+    #   round still gets its chance, and what was read is returned for the soft judge.
     if ($Attempts -lt 1) { $Attempts = 1 }
+    $expected = @(ConvertTo-KindArray $ExpectedKinds)
+    $waitForExpected = -not $AllowEmpty -and $null -ne $ExpectedKinds
+    if ($AllowEmpty -and $Attempts -gt 3) { $Attempts = 3 }
     $kinds = @()
     $previous = $null
     $failure = $null
+    $matchedReads = 0
+    $reads = 0
     for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         try {
             $kinds = @(ConvertTo-KindArray (Get-AdListView (Invoke-CoreRequest 'runtime.installations.list' ([ordered]@{}))))
             $failure = $null
+            $reads++
         } catch {
+            # Keep the last observation and the failure, and retry: a discovery round that
+            # holds the database lock can fail one read without the selection being wrong.
             $failure = Hide-Secrets $_.Exception.Message
             $kinds = @()
+            $matchedReads = 0
+            $previous = $null
         }
-        if (-not $failure -and $kinds.Count -gt 0 -and $null -ne $previous -and
-            (Test-SameKindSet $previous $kinds)) {
-            # Two consecutive non-empty observations agree: discovery has settled.
-            return $kinds
+        if (-not $failure) {
+            if ($waitForExpected) {
+                if (Test-SameKindSet $expected $kinds) {
+                    $matchedReads++
+                    # The expectation appeared; confirm it survives one more read so a
+                    # mid-publish snapshot cannot be taken as the settled answer.
+                    if ($matchedReads -ge $script:InstallationListSettleReads) {
+                        return $kinds
+                    }
+                } else {
+                    $matchedReads = 0
+                }
+            } elseif ($AllowEmpty) {
+                # The missing-Claude group: any successful read is the answer, but give the
+                # first discovery round a second chance when nothing has been published yet.
+                if ($kinds.Count -gt 0 -or $null -ne $previous) { return $kinds }
+            } else {
+                # No expectation supplied (diagnostic call): settle on two consecutive
+                # non-empty reads that agree, as before.
+                if ($kinds.Count -gt 0 -and $null -ne $previous -and (Test-SameKindSet $previous $kinds)) {
+                    return $kinds
+                }
+            }
+            $previous = $kinds
         }
-        $previous = $kinds
-        if ($attempt -lt $Attempts) { Start-Sleep -Seconds 2 }
+        if ($attempt -lt $Attempts) { Start-Sleep -Seconds $script:InstallationListPollSeconds }
     }
     if ($failure) {
-        throw "runtime.installations.list for $ResultId failed: $failure"
+        throw "runtime.installations.list for $ResultId failed after $reads read(s): $failure"
     }
     return $kinds
 }
@@ -1726,7 +1792,8 @@ function Assert-RuntimeSelectionUnavailable([string]$ResultId, [int]$ListenPort,
 #   * launches through its own Start-Loom.cmd with the inherited Claude opt-in stripped,
 #   * logs in with its own server-token and measures only runtime.installations.list (plus,
 #     for Claude, the admission read-back, and for the missing-Claude group the
-#     runtimeAvailability row),
+#     runtimeAvailability row); the read waits inside a bounded budget for that group's own
+#     expected adapterKind set to appear and settle before it is judged,
 #   * is stopped through the same exact-tree taskkill and then has its directories removed,
 #     whether it passed, failed or threw.
 # A group that cannot install, start, log in or measure is a FAIL, never a SKIP.
@@ -1742,7 +1809,9 @@ function Invoke-RuntimeSelectionCheck {
     $observed = @()
     try {
         $savedRuntimes = @(ConvertTo-KindArray (Get-SavedRuntimeSelection $script:InstallDirectory))
-        $observed = @(ConvertTo-KindArray (Get-InstallationList 'RUNTIME_SELECTION' 15))
+        # The default instance was started by this run too, so it gets the same bounded
+        # wait for its own expected set (codex-cli/pi/deepseek-harness/claude-code-cli).
+        $observed = @(ConvertTo-KindArray (Get-InstallationList 'RUNTIME_SELECTION' 15 $defaultExpected))
     } catch {
         Add-Result 'RUNTIME_SELECTION' 'FAIL' (Hide-Secrets ("{0} on port {1}: {2}" -f $label, $Port, $_.Exception.Message))
         return
@@ -1775,6 +1844,11 @@ function Invoke-IsolatedRuntimeSelection {
         - ExpectedKinds is the exact adapterKind set runtime.installations.list must report.
         - AdditionalCheck is an optional scriptblock invoked after the list has been judged;
           it receives the group evidence and must report its own rows with Add-Result.
+        - The list read itself waits (bounded, inside Get-InstallationList) for ExpectedKinds
+          to appear and stabilise before it is judged, so a start-relative discovery race is
+          absorbed instead of being reported as a wrong selection. Nothing about the judged
+          criterion changes: the row still requires exact set equality, and a spent budget is
+          still a FAIL carrying the last observation.
         - UseFakeCli prepends the fake codex/claude stub directory to PATH for the install,
           the start and the measure of THIS instance, and restores the previous PATH in the
           finally block. Only the instances that need a fake CLI ask for it.
@@ -1888,7 +1962,11 @@ function Invoke-IsolatedRuntimeSelection {
                     $observed $Label $provenance $evidence
             } else {
                 try {
-                    $observed = @(ConvertTo-KindArray (Get-InstallationList $ResultId 15))
+                    # ExpectedKinds is the bounded wait target: the isolated instance only
+                    # leaves this loop once its own selection is fully published and stable
+                    # (see the Get-InstallationList header). A timeout still returns the last
+                    # observation, which the exact set judge below then FAILs.
+                    $observed = @(ConvertTo-KindArray (Get-InstallationList $ResultId 15 $ExpectedKinds))
                 } catch {
                     Add-Result $ResultId 'FAIL' ("{0} on port {1}: {2}" -f `
                             $Label, $ListenPort, (Hide-Secrets $_.Exception.Message))
