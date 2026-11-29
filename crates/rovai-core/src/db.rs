@@ -3722,7 +3722,7 @@ fn pending_fast_schema_matches(
             } else {
                 expected
             };
-            if actual.as_deref().map(&normalized) != Some(normalized(&expected)) {
+            if actual.as_deref().map(normalized) != Some(normalized(&expected)) {
                 return Ok(false);
             }
         } else if actual.is_some() {
@@ -35766,16 +35766,6 @@ fn downgrade_current_schema_to_v151_source_for_test(connection: &Connection) {
     }
 }
 
-#[cfg(all(test, feature = "extended-tests"))]
-pub(crate) fn open_v170_source_for_test(directory: &Path) -> Result<Database> {
-    STOP_BEFORE_TASK_VERSIONLESS_MIGRATION_FOR_TEST.with(|flag| {
-        flag.set(true);
-        let result = Database::open(directory);
-        flag.set(false);
-        result
-    })
-}
-
 #[cfg(test)]
 fn downgrade_runtime_session_context_for_test(connection: &Connection) {
     thread_names::downgrade_for_test(connection);
@@ -52444,6 +52434,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::trim_split_whitespace)]
     fn v91_installs_selection_and_resolution_evidence_without_a_legacy_reader() {
         let directory = std::env::temp_dir().join(format!(
             "rovai-current-input-skill-v91-test-{}",

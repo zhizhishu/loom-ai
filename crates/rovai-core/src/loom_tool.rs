@@ -77,6 +77,9 @@ pub struct LoomToolError {
 }
 
 impl LoomToolError {
+    // Deliberately yields the boxed error: call sites return it directly instead of
+    // converting `Self` into `anyhow::Error` at every use.
+    #[allow(clippy::new_ret_no_self)]
     fn new(code: impl Into<String>, message: impl Into<String>) -> anyhow::Error {
         anyhow::Error::new(Self {
             code: code.into(),

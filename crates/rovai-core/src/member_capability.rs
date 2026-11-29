@@ -19,12 +19,12 @@ pub(crate) use hook_review::{
     validate_frozen_local_scope as validate_frozen_local_hook_scope,
     validate_frozen_scope as validate_frozen_hook_scope,
 };
+#[cfg(test)]
+pub(crate) use skill_source::require_selectable as require_selectable_skill_source;
 pub(crate) use skill_source::{
     ID_PREFIX as SKILL_SOURCE_ID_PREFIX, SCHEMA_SQL as SKILL_SOURCE_SCHEMA_SQL, SelectedSource,
-    admit_library_root as admit_skill_library_root,
-    require_selectable as require_selectable_skill_source, schema_matches as skill_source_schema_matches,
-    selected_library_sources,
-    verify_selected_source as verify_selected_skill_source,
+    admit_library_root as admit_skill_library_root, schema_matches as skill_source_schema_matches,
+    selected_library_sources, verify_selected_source as verify_selected_skill_source,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,6 +116,9 @@ pub(crate) struct MemberCapabilityError {
 }
 
 impl MemberCapabilityError {
+    // Deliberately yields the boxed error: call sites return it directly instead of
+    // converting `Self` into `anyhow::Error` at every use.
+    #[allow(clippy::new_ret_no_self)]
     fn new(code: &'static str, message: impl Into<String>) -> anyhow::Error {
         Self::with_details(code, message, json!({}))
     }
@@ -1289,6 +1292,7 @@ fn require_member(database: &Database, agent_id: &str) -> Result<AgentProfileVie
         .ok_or_else(|| MemberCapabilityError::new("capability.member_not_found", "没有这位队员。"))
 }
 
+#[allow(clippy::match_like_matches_macro)]
 fn default_selected(kind: &str, scope: &str, id: &str) -> bool {
     // New members receive member-studio from the toolbox trigger. Other toolbox
     // skills start unchecked. Project snippets start on; cloud snippets start off.

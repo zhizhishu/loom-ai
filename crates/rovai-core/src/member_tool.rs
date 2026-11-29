@@ -259,6 +259,7 @@ pub fn update_member(
             avatar_input_digest,
         },
     };
+    #[allow(clippy::default_constructed_unit_structs)]
     let gateway = DomainCommandGateway::default();
     let recorded = gateway.replay_if_recorded(database, &envelope)?;
     if let Some(path) = envelope.payload.input.avatar_file.as_deref() {

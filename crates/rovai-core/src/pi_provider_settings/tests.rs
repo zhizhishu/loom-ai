@@ -236,6 +236,9 @@ fn malformed_json_is_reported_and_never_overwritten() {
     );
 }
 
+// `Mapping::get` needs a reference (the index trait is implemented for `&Value`); clippy's
+// "remove the borrow" suggestion would pass the value by move and not compile.
+#[allow(clippy::needless_borrows_for_generic_args)]
 fn yaml_field<'a>(value: &'a serde_yaml::Value, name: &str) -> Option<&'a serde_yaml::Value> {
     value.as_mapping()?.get(&yaml_key(name))
 }

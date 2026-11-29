@@ -1026,7 +1026,6 @@ impl SingleChatService {
             .context("Single Chat disappeared after its Draft attachment was removed")
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn add_pending_source_attachment(
         &self,
         database: &mut Database,
@@ -1056,7 +1055,6 @@ impl SingleChatService {
             .context("Single Chat disappeared after its pending attachment was added")
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn commit_pending_source_attachment_in_transaction(
         &self,
         transaction: &Transaction<'_>,
@@ -2322,7 +2320,6 @@ struct AdmittedSingleChatMessage {
     agent_run_id: String,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn admit_single_chat_message(
     transaction: &Transaction<'_>,
     target: &ActiveTarget,

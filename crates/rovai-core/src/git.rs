@@ -92,6 +92,7 @@ pub fn validate_workspace_directory(
 
 /// Preserves canonical-path drift detection while accepting the representation
 /// difference added by `std::fs::canonicalize` for local Windows paths.
+#[allow(clippy::needless_bool)]
 pub fn persisted_workspace_path_matches_canonical(persisted: &Path, canonical: &Path) -> bool {
     if persisted == canonical {
         return true;

@@ -258,19 +258,22 @@ pub fn native_configuration_digest(paths: &NativePaths) -> Result<String> {
     let mut entries = Vec::new();
     for path in [&paths.providers, &paths.settings, &paths.mcp, &catalog] {
         let digest = match fs::read(path) {
-            Ok(bytes) => Some(if path == &paths.providers && saved.is_some() {
-                canonical_json_digest(&provider_configuration_identity(
-                    saved.as_ref().unwrap(),
-                    provider,
-                ))?
-            } else if path == &catalog && provider.is_some() {
-                match serde_json::from_slice::<Value>(&bytes) {
-                    Ok(value) => canonical_json_digest(&value["providers"][provider.unwrap()])?,
-                    Err(_) => format!("{:x}", Sha256::digest(bytes)),
-                }
-            } else {
-                format!("{:x}", Sha256::digest(bytes))
-            }),
+            Ok(bytes) => Some(
+                if path == &paths.providers
+                    && let Some(saved) = saved.as_ref()
+                {
+                    canonical_json_digest(&provider_configuration_identity(saved, provider))?
+                } else if path == &catalog
+                    && let Some(provider) = provider
+                {
+                    match serde_json::from_slice::<Value>(&bytes) {
+                        Ok(value) => canonical_json_digest(&value["providers"][provider])?,
+                        Err(_) => format!("{:x}", Sha256::digest(bytes)),
+                    }
+                } else {
+                    format!("{:x}", Sha256::digest(bytes))
+                },
+            ),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) if path == &paths.providers => Some("unreadable".into()),
             Err(_) => bail!("cline_native_configuration_unreadable"),

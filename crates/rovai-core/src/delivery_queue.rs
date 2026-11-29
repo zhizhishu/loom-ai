@@ -629,6 +629,7 @@ pub fn run_delivery_recovery_pass(
 /// live Run spends one attempt and is re-checked when its own `nextWakeAt` comes; once the attempts
 /// are gone it leaves the due set and is only counted, never spun on.
 /// upstream: Mikka 250d2451 lib/coordinator/wake.ts:retryCoordinatorWakes
+#[allow(clippy::field_reassign_with_default)]
 pub fn reconcile_pending_delivery_wakes(
     database: &Database,
     deadline_ms: i64,
@@ -1590,7 +1591,6 @@ fn load_waiting_prefix(
         .collect())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn select_batch_prefix(
     transaction: &Transaction<'_>,
     camp_id: &str,
@@ -1725,7 +1725,6 @@ pub(crate) fn has_additional_public_messages(
     )?)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_batch_run(
     transaction: &Transaction<'_>,
     agent_run_id: &str,

@@ -695,7 +695,6 @@ pub(crate) fn native_session_adapter_kind(
     Ok(Some(kinds[0].parse()?))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_frozen_runtime_columns(
     runtime: &FrozenAgentRuntimeConfig,
     adapter_kind: Option<&str>,
@@ -5703,7 +5702,6 @@ fn terminal_publication_allowed(
         .map_err(Into::into)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn persist_recipient_free_agent_publication(
     transaction: &Transaction<'_>,
     target: &TerminalTarget,

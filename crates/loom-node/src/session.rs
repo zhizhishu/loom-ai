@@ -1536,6 +1536,7 @@ fn legacy_spawn_detail(phase: &'static str, error: Option<&std::io::Error>) -> S
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[allow(clippy::manual_inspect)]
 fn spawn_legacy(spec: &ProcessSpec) -> Result<NativeProcess> {
     // Keep the already-reported legacy script's real path/$0 and shebang
     // behavior. No /proc/self/fd script fallback is silently introduced.
@@ -1565,6 +1566,7 @@ fn spawn_legacy(spec: &ProcessSpec) -> Result<NativeProcess> {
     NativeProcess::spawn(spec)
 }
 
+#[allow(clippy::clone_on_copy)]
 async fn pump<R: AsyncRead + Unpin>(
     mut reader: R, shared: Arc<Shared>, key: LaunchKey, stream: OutputStream,
 ) -> Result<()> {
@@ -1787,7 +1789,8 @@ mod legacy_stage_tests {
     const ACCOUNT_MAIL: &str = "alice@example.com";
 
     #[test]
-    fn every_drive_process_stage_maps_to_its_own_closed_code() {
+    #[allow(clippy::explicit_auto_deref)]
+fn every_drive_process_stage_maps_to_its_own_closed_code() {
         assert_eq!(LEGACY_STAGES.len(), 9, "the drive_process error path has nine stages");
         for stage in LEGACY_STAGES {
             let failure = staged(*stage,
@@ -1858,7 +1861,8 @@ mod legacy_stage_tests {
     }
 
     #[test]
-    fn the_only_wire_code_is_outcome_unknown_and_never_no_process() {
+    #[allow(clippy::manual_contains)]
+fn the_only_wire_code_is_outcome_unknown_and_never_no_process() {
         assert_eq!(LEGACY_UNKNOWN_WIRE, "legacy_outcome_unknown");
         assert_ne!(LEGACY_UNKNOWN_WIRE, "legacy_no_process",
             "a post-spawn failure must not authorize another attempt");

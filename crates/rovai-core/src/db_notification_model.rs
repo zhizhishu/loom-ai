@@ -161,7 +161,6 @@ pub(super) fn migrate(database: &mut Database) -> Result<()> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn admit_trigger(
     name: &str,
     table: &str,

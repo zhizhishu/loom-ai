@@ -80,7 +80,11 @@ pub(crate) fn capture_member_bundle_source(
     tx.rollback()?;
     // Standalone callers still fence the gap before their later write transaction.
     stamp.verify(database.connection())?;
-    Ok(CapturedMemberBundleSource { stamp, source })
+    Ok(CapturedMemberBundleSource {
+        source,
+        #[cfg(test)]
+        stamp,
+    })
 }
 
 /// Capture under the scheduler's existing transaction, so target selection,
@@ -411,6 +415,7 @@ impl BundleSourceDatabaseStamp {
 }
 pub(crate) struct CapturedMemberBundleSource {
     pub source: FrozenBundleSource,
+    #[cfg(test)]
     pub stamp: BundleSourceDatabaseStamp,
 }
 
@@ -646,9 +651,6 @@ impl FrozenBundleSource {
     pub(crate) fn adapter_kind(&self) -> AdapterKind {
         self.adapter
     }
-    pub(crate) fn selection_revision(&self) -> &str {
-        &self.selection_revision
-    }
     pub(crate) fn digest(&self) -> Result<String> {
         let bytes = serde_json::to_vec(self)?;
         ensure!(bytes.len() <= 4 * 1024 * 1024, "bundle_source_size");
@@ -739,6 +741,7 @@ impl FrozenBundleSource {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn capability_receipt(&self) -> Result<Value> {
         self.validate_capabilities()?;
         Ok(json!({
@@ -747,6 +750,7 @@ impl FrozenBundleSource {
         }))
     }
 
+    #[allow(clippy::int_plus_one)]
     pub(crate) fn bind_real_run(
         &self,
         agent_run_id: &str,

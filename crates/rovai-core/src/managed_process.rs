@@ -593,6 +593,7 @@ impl ManagedProcess {
         Self::spawn_owned(spec).map_err(|failure| failure.error)
     }
 
+    #[allow(clippy::result_large_err)]
     pub(crate) fn spawn_owned(
         spec: ManagedProcessLaunchSpec,
     ) -> std::result::Result<Self, ManagedProcessSpawnFailure> {

@@ -85,6 +85,7 @@ struct Record {
     output_bytes:u64, omitted_bytes:u64, cancel_cause:Option<CancelCause>,
 }
 impl Record {
+    #[allow(clippy::collapsible_match)]
     fn push(&mut self,body:WorkspaceEventBody)->RpcResult<WorkspaceEvent> {
         if self.finished || self.events.len()>=MAX_EVENTS {return Err(RpcErrorCode::SequenceConflict);}
         let event=WorkspaceEvent{version:RPC_VERSION,request_id:self.dispatch.request.request_id.clone(),

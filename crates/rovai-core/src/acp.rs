@@ -1749,7 +1749,7 @@ async fn verify_codebuddy_restore_target(root: &Path, session_id: &str, cwd: &st
 }
 
 impl AcpHost {
-    #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     async fn spawn(
         cwd: &Path,
         workspace: &AgentRunWorkspace,
@@ -1782,7 +1782,6 @@ impl AcpHost {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn spawn_with_local_hooks(
         cwd: &Path,
         workspace: &AgentRunWorkspace,
@@ -1819,7 +1818,6 @@ impl AcpHost {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn spawn_in_environment(
         cwd: &Path,
         workspace: &AgentRunWorkspace,
@@ -4976,7 +4974,6 @@ impl AcpRuntime {
         self.host.credential_redactor.as_ref()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn from_host(
         owner: AcpRuntimeOwner,
         host: Arc<AcpHost>,
@@ -5006,7 +5003,6 @@ impl AcpRuntime {
     }
 
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     fn from_test_host(
         owner: AcpRuntimeOwner,
         host: Arc<AcpHost>,
@@ -5119,7 +5115,6 @@ impl AcpRuntime {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn start_or_resume_session_with_native_rules(
         &self,
         existing_session_id: Option<&str>,
@@ -6783,7 +6778,7 @@ impl AcpCliRuntimeAdapter {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub async fn ensure_agent_run_runtime<F, Fut>(
         &self,
         agent_run_id: &str,
@@ -6827,7 +6822,6 @@ impl AcpCliRuntimeAdapter {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn ensure_agent_run_runtime_with_local_hooks<F, Fut>(
         &self,
         agent_run_id: &str,
@@ -7445,7 +7439,6 @@ fn prepare_private_host_config(
     Ok(Some(prepared))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn configure_runtime_command(
     command: &mut Command,
     workspace: &AgentRunWorkspace,

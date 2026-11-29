@@ -262,6 +262,10 @@ impl BindProcessOwner {
     }
 }
 
+// Protocol frames are heap-allocated and serialized one at a time; the enum's
+// stack size has no performance meaning here. Boxing Open would churn
+// cross-crate constructors without changing the JSON wire format.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ProcessPipeCommand {

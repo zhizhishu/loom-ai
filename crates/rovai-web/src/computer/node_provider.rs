@@ -505,7 +505,6 @@ mod tests {
         let sessions = Arc::new(Sessions::new(&token).unwrap());
         let (_, session) = sessions
             .login(&token)
-            .ok()
             .expect("browser session must be issued");
         (sessions, session)
     }

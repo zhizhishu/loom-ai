@@ -452,6 +452,7 @@ fn exec_io_label(kind: std::io::ErrorKind) -> &'static str {
 /// One fixed boolean: whether the mount owning the fixture root carries
 /// `noexec`. No path, no option list and no environment detail is printed.
 #[cfg(target_os = "linux")]
+#[allow(clippy::unnecessary_map_or)]
 fn temp_mount_is_noexec(root: &Path) -> bool {
     let Ok(mounts) = fs::read_to_string("/proc/self/mounts") else {
         return false;
@@ -521,6 +522,7 @@ fn http_request(
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::while_let_loop)]
 fn decode_http_body(head: &str, raw: &str) -> String {
     if !head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
         return raw.to_owned();

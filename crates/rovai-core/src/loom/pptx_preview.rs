@@ -224,7 +224,7 @@ fn opc_target(target: &str, external: bool) -> Option<String> {
 }
 
 #[derive(Clone)]
-struct SlideInfo { name: String, part: String, hidden: bool }
+struct SlideInfo { name: String, hidden: bool }
 
 fn slide_info(bytes: &[u8]) -> Result<Vec<SlideInfo>, String> {
     let rels = read_zip_entry(bytes, "ppt/_rels/presentation.xml.rels").ok_or("missing presentation relationships")?;
@@ -259,7 +259,7 @@ fn slide_info(bytes: &[u8]) -> Result<Vec<SlideInfo>, String> {
                 let root_end = head[root_start..].find('>').map(|end| root_start + end).unwrap_or(head.len());
                 let root = &head[root_start..root_end];
                 let hidden = root.contains("show=\"0\"") || root.contains("show='0'") || root.contains("show=\"false\"") || root.contains("show='false'");
-                out.push(SlideInfo { name: part.rsplit('/').next().unwrap_or(part).to_string(), part: part.clone(), hidden });
+                out.push(SlideInfo { name: part.rsplit('/').next().unwrap_or(part).to_string(), hidden });
             }
         }
         rest = &after[end + 1..];

@@ -1877,6 +1877,7 @@ mod tests {
     // half into the same encrypted slot, keeping Bark. Only the public key and the
     // state are answered; the private key and the subject have no read path.
     #[test]
+    #[allow(clippy::single_element_loop)]
     fn generating_a_vapid_triple_seals_only_the_private_half_and_answers_the_public_one() {
         let _case = case();
         let (database, root) = database();

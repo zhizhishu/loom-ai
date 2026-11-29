@@ -1,3 +1,5 @@
+// LOOM-1130 债单：存量风格 lint 本模块定点压制，增量清理见 docs/development/testing.md。
+#![allow(clippy::items_after_test_module)]
 use crate::CliReport;
 use crate::installation_catalog::{Candidate, InstallationCatalog, resolve_native_entrypoint};
 use loom_protocol::CLI_CATALOG;

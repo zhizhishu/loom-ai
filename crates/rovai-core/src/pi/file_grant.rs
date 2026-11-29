@@ -44,7 +44,7 @@
 // the requirement (the flag is derived as an OR), so no caller can switch the gate off while
 // presenting a claim.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -190,7 +190,6 @@ impl PiFileGrant {
     /// `requires_claim` is that same read's LOOM-binding answer (`loom::loom_binding_for_run`): it is
     /// `true` before the claim exists, which is what makes a pre-claim write impossible instead of
     /// merely unlikely. A claim handed in without the flag still yields `requires_claim: true`.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_run(
         mode: PiFileAccessMode,
         run_id: &str,
@@ -279,6 +278,7 @@ impl PiFileGrant {
 
     /// The claim triple this grant presents, or `None` for a Run that holds no LOOM claim. An empty
     /// `claim_id` is the single source of truth: the fence and the lease are then `0` by construction.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub(crate) fn claim(&self) -> Option<(&str, i64, i64)> {
         (!self.claim_id.is_empty()).then(|| {
             (
@@ -290,16 +290,13 @@ impl PiFileGrant {
     }
 
     /// Bind the grant to the exact Run/bot/epoch it was issued for.
+    #[cfg(test)]
     pub(crate) fn binds(&self, run_id: &str, bot_id: &str, execution_epoch: i64) -> bool {
         self.run_id == run_id && self.bot_id == bot_id && self.execution_epoch == execution_epoch
     }
 
     pub(crate) fn to_document(&self) -> Result<Value> {
         serde_json::to_value(self).context("Pi file grant is not serializable")
-    }
-
-    pub(crate) fn workspace_real(&self) -> PathBuf {
-        PathBuf::from(&self.workspace_real)
     }
 }
 
@@ -357,6 +354,7 @@ pub(crate) fn now_epoch_ms() -> i64 {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::path::PathBuf;
 
     fn temp_workspace(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("rovai-pi-file-grant-{name}-{}", std::process::id()));

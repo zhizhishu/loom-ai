@@ -166,6 +166,7 @@ impl RuntimeThinking {
         before != (self.thinking, self.title.clone())
     }
 
+    #[allow(clippy::manual_strip)]
     fn observe_heading(&mut self, delta: &str) {
         if self.heading_closed {
             return;

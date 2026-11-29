@@ -405,7 +405,6 @@ async fn input_receipt_gates_write_and_ambiguous_write_mints_no_sequence() {
     assert_eq!(receipt.binding_seq, 0);
     fixture.expect_quiet().await;
 
-    let key = fixture.key.clone();
     let writer = Arc::clone(&pipe);
     let task = tokio::spawn(async move { writer.send_input(b"one\n".to_vec()).await });
     let (input_seq, request_id, digest) = match fixture.next_command().await {

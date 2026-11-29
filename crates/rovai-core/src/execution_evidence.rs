@@ -565,7 +565,6 @@ impl ExecutionEvidenceService {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn record_runtime_event_with_managed_output_root(
         &self,
         database: &mut Database,
@@ -593,7 +592,6 @@ impl ExecutionEvidenceService {
     /// The Runtime ingress passes the display scrubber it already used for this event.
     /// Private reasoning blocks are only materialized through it: a missing scrubber fails
     /// closed, while an initialized scrubber with no saved value is a no-op and keeps working.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_runtime_event_with_ingress_redactor(
         &self,
         database: &mut Database,
@@ -860,7 +858,6 @@ impl ExecutionEvidenceService {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn record_runtime_event_with_fence_policy(
         &self,
         database: &mut Database,
@@ -1204,7 +1201,6 @@ impl ExecutionEvidenceService {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn record_operation_lifecycle(
         &self,
         database: &mut Database,
@@ -3487,7 +3483,6 @@ pub(crate) fn hydrate_operation_diff(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn upsert_unified_activity(
     transaction: &rusqlite::Transaction<'_>,
     evidence_id: &str,

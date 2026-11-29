@@ -1723,7 +1723,6 @@ fn wait_dispatch_attempt(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn wait_dispatch_attempt_with_detail(
     transaction: &Transaction<'_>,
     delivery: &DispatchDelivery,
@@ -1785,7 +1784,6 @@ fn wait_dispatch_attempt_with_detail(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn terminal_dispatch(
     transaction: &Transaction<'_>,
     delivery: &DispatchDelivery,

@@ -185,6 +185,9 @@ fn child_object_mut<'a>(
 }
 
 /// The owned entry is addressed by its own id, so every other entry stays untouched.
+// `Mapping::get` needs a reference (the index trait is implemented for `&Value`); clippy's
+// "remove the borrow" suggestion would pass the value by move and not compile.
+#[allow(clippy::needless_borrows_for_generic_args)]
 fn owned_entry_mut<'a>(
     entries: &'a mut Vec<serde_yaml::Value>,
     id: &str,

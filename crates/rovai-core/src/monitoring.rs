@@ -1470,7 +1470,6 @@ fn load_checkpoint(
         .map_err(Into::into)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn upsert_checkpoint(
     transaction: &rusqlite::Transaction<'_>,
     collection_epoch: &str,
@@ -1543,7 +1542,6 @@ fn upsert_checkpoint(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn update_run_summary(
     transaction: &rusqlite::Transaction<'_>,
     collection_epoch: &str,

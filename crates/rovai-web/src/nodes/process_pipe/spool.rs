@@ -173,6 +173,7 @@ pub struct Durable {
     pub duplicate: bool,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpoolSnapshot {
@@ -318,12 +319,9 @@ impl Spool {
         })
     }
 
+    #[cfg(test)]
     pub fn journal_path(&self) -> &Path {
         &self.path
-    }
-
-    pub fn identity(&self) -> &JournalIdentity {
-        &self.journal.identity
     }
 
     pub fn highest_received_seq(&self) -> u64 {
@@ -334,6 +332,7 @@ impl Spool {
         self.journal.terminal.as_ref()
     }
 
+    #[cfg(test)]
     pub fn snapshot(&self) -> SpoolSnapshot {
         snapshot_of(&self.journal)
     }
@@ -533,14 +532,12 @@ impl OrphanJournal {
         self.journal.highest_received_seq
     }
 
+    #[cfg(test)]
     pub fn pending_count(&self) -> usize {
         self.journal.pending.len()
     }
 
-    pub fn pending_bytes(&self) -> usize {
-        self.journal.pending_bytes().unwrap_or(0)
-    }
-
+    #[cfg(test)]
     pub fn receipt_count(&self) -> usize {
         self.journal.receipts.len()
     }
@@ -553,13 +550,11 @@ impl OrphanJournal {
         self.journal.terminal.as_ref()
     }
 
+    #[cfg(test)]
     pub fn earliest_pending(&self) -> Option<&ProcessOutputEvent> {
         self.journal.pending.first().map(|entry| &entry.event)
     }
 
-    pub fn snapshot(&self) -> SpoolSnapshot {
-        snapshot_of(&self.journal)
-    }
 }
 
 impl fmt::Debug for OrphanJournal {
@@ -574,7 +569,11 @@ impl fmt::Debug for OrphanJournal {
 /// Inspects the retained journal this exact identity would own. Validates the
 /// stored identity, digests, bounds and coverage, and returns only a read-only
 /// snapshot; it never creates, writes or deletes anything.
-pub fn inspect_existing(root: &Path, identity: &JournalIdentity) -> Result<OrphanJournal, SpoolError> {
+#[cfg(test)]
+pub fn inspect_existing(
+    root: &Path,
+    identity: &JournalIdentity,
+) -> Result<OrphanJournal, SpoolError> {
     identity.validate()?;
     inspect_child(root, &child_name(&identity.key)?, Some(identity))
 }
@@ -609,6 +608,7 @@ fn inspect_child(
     Ok(OrphanJournal { journal })
 }
 
+#[cfg(test)]
 fn snapshot_of(journal: &Journal) -> SpoolSnapshot {
     SpoolSnapshot {
         identity: journal.identity.clone(),

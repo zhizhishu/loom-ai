@@ -153,6 +153,10 @@ pub enum ClientMessage {
     },
 }
 
+// Protocol frames are heap-allocated and serialized one at a time; the enum's
+// stack size has no performance meaning here. Boxing ProcessPipe would churn
+// every cross-crate constructor without changing the JSON wire format.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",

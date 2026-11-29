@@ -2084,7 +2084,6 @@ async fn run_acp_probe(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_acp_probe_with_scope(
     path: &Path,
     kind: AdapterKind,
@@ -3589,7 +3588,6 @@ fn command_detail(stdout: &[u8], stderr: &[u8], fallback: &str) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn probe_result(
     executable_path: Option<String>,
     reported_version: Option<String>,
@@ -3614,7 +3612,6 @@ fn probe_result(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn agent_probe_result(
     runtime_kind: &str,
     executable_path: Option<String>,

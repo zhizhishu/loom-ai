@@ -1,5 +1,7 @@
 // rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
 //! Authenticated, closed Server update operations. Desktop never supplies this capability.
+// LOOM-1130 债单：存量风格 lint 本模块定点压制，增量清理见 docs/development/testing.md。
+#![allow(clippy::items_after_test_module)]
 use crate::{WebState, error};
 use axum::{
     Json,
