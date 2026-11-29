@@ -649,6 +649,34 @@ describe('tab session recovery', () => {
     await expect(copy.loginTicket('e'.repeat(64))).rejects.toThrow('过期或已使用')
     expect(copy.authenticated).toBe(false)
   })
+  it('clears a revoked device claim and completes the same scan login as a new device', async () => {
+    const origin = 'http://localhost:4317'
+    const oldDeviceId = '1'.repeat(64)
+    const newDeviceId = '2'.repeat(64)
+    let stored: { version: 1; origin: string; deviceId: string; label: string } | null = { version: 1, origin, deviceId: oldDeviceId, label: 'iPhone 浏览器' }
+    const deviceStorage = {
+      read: async () => stored,
+      write: async (device: { version: 1; origin: string; deviceId: string; label: string }) => { stored = device },
+      clear: async (deviceId?: string) => { if (deviceId === undefined || stored?.deviceId === deviceId) stored = null }
+    }
+    const loginBodies: Array<{ ticket?: unknown; deviceId?: unknown }> = []
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      expect(String(url)).toBe(`${origin}/api/v1/login-ticket`)
+      const body = JSON.parse(String(init?.body))
+      loginBodies.push(body)
+      if (body.deviceId === oldDeviceId) return Response.json({ error: { code: 'device_revoked' } }, { status: 401 })
+      return Response.json({ ...identity, token: 'f'.repeat(64), deviceId: newDeviceId })
+    })
+    const client = new ConsoleClient(origin, fetcher, undefined, undefined, Date.now, deviceStorage)
+    await client.loginTicket('e'.repeat(64))
+    expect(loginBodies).toHaveLength(2)
+    expect(loginBodies[0]).toMatchObject({ ticket: 'e'.repeat(64), deviceId: oldDeviceId })
+    expect(loginBodies[1]).toMatchObject({ ticket: 'e'.repeat(64) })
+    expect(loginBodies[1].deviceId).toBeUndefined()
+    expect(stored?.deviceId).toBe(newDeviceId)
+    expect(client.authenticated).toBe(true)
+  })
+
   it('validates the saved Bearer and proof before restoring the same editor; logout keeps editing but removes authentication', async () => {
     const storage = memory()
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => String(url).endsWith('/logout') ? new Response(null, { status: 204 }) : Response.json(identity))

@@ -268,9 +268,31 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     assert.ok(unauthorized.some(response => response.path === '/api/v1/events'), 'the revoked SSE stream is rejected with 401')
     await phone.capture(join(output, 'phone-390x844-revoked-login.png'))
 
+    stage = 'phone signs in once with a fresh ticket'
+    const ticketAgain = await host.request('host.web.loginTicket')
+    await phone.send('Page.navigate', { url: `${service.origin}/#login-ticket=${ticketAgain.ticket}` })
+    await phone.wait(`document.querySelector('.web-login-overlay') === null && document.querySelector('.ln-app') !== null`, 25_000)
+    const phoneDeviceIdAfter = await phone.evaluate(`new Promise((resolve, reject) => {
+      const open = indexedDB.open('rovai-web-device-v1', 1)
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const get = open.result.transaction('devices', 'readonly').objectStore('devices').get(location.origin)
+        get.onerror = () => reject(get.error)
+        get.onsuccess = () => resolve(get.result?.deviceId ?? null)
+      }
+    })`)
+    assert.match(phoneDeviceIdAfter, HEX_DEVICE, 'the phone persists a fresh Host-issued device id after one relogin')
+    assert.notEqual(phoneDeviceIdAfter, phoneDeviceId, 'one relogin does not resurrect the revoked device id')
+    await phone.send('Page.navigate', { url: `${service.origin}/?section=devices` })
+    await phone.wait(`document.querySelector('.ln-settings .ln-paired-devices') !== null`)
+    await phone.capture(join(output, 'phone-390x844-relogin-devices.png'))
+    await owner.wait(`[...document.querySelectorAll('.ln-paired-device')].some(row => row.dataset.deviceId === ${JSON.stringify(phoneDeviceIdAfter)} && row.dataset.deviceState === 'active')`, 25_000)
+    await owner.capture(join(output, 'desktop-owner-after-relogin.png'))
+
     await writeFile(join(output, 'paired-device-phone.json'), JSON.stringify({
-      passed: true, phoneDeviceId, viewport: layout.viewport, overflow: layout.overflow,
-      row: layout.row, action: layout.action, ownerRow: row, unauthorized
+      passed: true, phoneDeviceId, phoneDeviceIdAfter, viewport: layout.viewport, overflow: layout.overflow,
+      row: layout.row, action: layout.action, ownerRow: row, unauthorized,
+      relogin: 'one-fresh-ticket-success'
     }, null, 2) + '\n')
     console.log(JSON.stringify({ channel: 'automatic_acceptance', scope: 'paired-device-phone', stage: 'done', phoneDeviceId, overflow: layout.overflow, action: layout.action, unauthorized: unauthorized.slice(-3), evidence: output }))
   } catch (error) {
