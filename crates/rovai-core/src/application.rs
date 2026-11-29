@@ -3985,19 +3985,21 @@ impl Core {
         Ok(None)
     }
 
-    /// Upgrade-time rebinding of the seeded 主助手 is safe only when the Run
-    /// already points at this process's verified packaged Pi launcher. Unlike
-    /// startup admission this deliberately does not require the old recorded
-    /// file identity or a currently valid path_state: those are exactly the
-    /// facts a managed package upgrade may change, and refresh re-verifies the
-    /// launcher before anything is persisted or launched. It still refuses
-    /// every non-managed installation, foreign path, disabled row, or shim.
+    /// Upgrade-time rebinding of the seeded 主助手 is safe only for the managed
+    /// default Pi Installation: runtime discovery always puts this process's
+    /// verified packaged Pi launcher ahead of the stale saved path, so the old
+    /// path is evidence of ownership rather than a candidate that can win.
+    /// Unlike startup admission this deliberately does not require the old
+    /// recorded file identity, the old path spelling, or a currently valid
+    /// path_state: those are exactly the facts a managed package upgrade may
+    /// change. It still refuses every non-managed installation, disabled row,
+    /// non-Pi command, or entrypoint shim.
     fn managed_pi_upgrade_rebind_refusal(
         database: &Database,
         installation: &AdapterInstallationView,
         embedded_root: Option<&std::ffi::OsStr>,
     ) -> Result<Option<String>> {
-        let package_launcher = match rovai_core::embedded_pi::explicit_embedded_pi(embedded_root) {
+        let _package_launcher = match rovai_core::embedded_pi::explicit_embedded_pi(embedded_root) {
             rovai_core::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => bundle.launcher,
             rovai_core::embedded_pi::ExplicitEmbeddedPi::Refused(reason) => {
                 return Ok(Some(format!("the packaged Pi was refused: {reason}")));
@@ -4021,13 +4023,10 @@ impl Core {
                 installation.id
             )));
         }
-        if canonical_runtime_path(Path::new(&installation.executable_path))
-            != canonical_runtime_path(&package_launcher)
-        {
+        if installation.command_name != "pi" {
             return Ok(Some(format!(
-                "the installed executable {} is not the verified Pi {}",
-                installation.executable_path,
-                package_launcher.display()
+                "the managed default installation {} is not the Pi command",
+                installation.id
             )));
         }
         if AgentProfileService::default()
@@ -39625,16 +39624,16 @@ for line in sys.stdin:
         ));
     }
 
-    // Upgrade acceptance seam: the old database may mark the managed Pi path
-    // missing after a package upgrade even though it is still exactly the
-    // verified packaged launcher. This helper is the A4 boundary: only that
-    // exact managed launcher may rebind, never a foreign path or another member.
+    // Upgrade acceptance seam: the old database may point at the previous
+    // managed Pi path and mark it missing after a package upgrade. This helper
+    // is the A4 boundary: only the managed Pi row may rebind to the new verified
+    // bundle, never a custom/manual installation or another member.
     #[test]
     fn seeded_pi_upgrade_rebind_admits_only_the_verified_managed_bundle() {
         let (database, root) = rovai_core::test_support::seeded_runtime_database();
         let bundle_root = root.join("embedded-pi");
         std::fs::create_dir_all(&bundle_root).unwrap();
-        let launcher = rovai_core::embedded_pi::write_verified_test_bundle(&bundle_root);
+        let _launcher = rovai_core::embedded_pi::write_verified_test_bundle(&bundle_root);
         let installation_id = "pi-managed-upgrade-installation";
         let now = chrono::Utc::now().to_rfc3339();
         database
@@ -39645,7 +39644,11 @@ for line in sys.stdin:
                     source, auth_scope, enabled, generation, path_state, version, created_at, updated_at
                  ) VALUES (?1, 'pi', ?2, 'pi', 'managed_default', 'env', 'default', 1, 1,
                            'path_missing', 2, ?3, ?3)",
-                rusqlite::params![installation_id, launcher.to_string_lossy().to_string(), now],
+                rusqlite::params![
+                    installation_id,
+                    root.join("old-runtime/pi").to_string_lossy().to_string(),
+                    now
+                ],
             )
             .unwrap();
         let agent_id = "agent_1".to_string();
@@ -39669,17 +39672,14 @@ for line in sys.stdin:
             )
             .unwrap(),
             None,
-            "the old database may rebind when the path is exactly the verified managed Pi launcher"
+            "the old managed Pi path may rebind to the new verified packaged launcher"
         );
 
         database
             .connection()
             .execute(
-                "UPDATE adapter_installation SET executable_path = ?2 WHERE id = ?1",
-                rusqlite::params![
-                    installation_id,
-                    root.join("foreign-pi").to_string_lossy().to_string()
-                ],
+                "UPDATE adapter_installation SET installation_class = 'custom' WHERE id = ?1",
+                rusqlite::params![installation_id],
             )
             .unwrap();
         assert!(
@@ -39691,8 +39691,15 @@ for line in sys.stdin:
             )
             .unwrap()
             .is_some(),
-            "a foreign path must keep the A4 hard refusal"
+            "a custom/manual Runtime must keep the A4 hard refusal"
         );
+        database
+            .connection()
+            .execute(
+                "UPDATE adapter_installation SET installation_class = 'managed_default' WHERE id = ?1",
+                [installation_id],
+            )
+            .unwrap();
         assert_eq!(
             Core::seeded_pi_upgrade_rebind_refusal(
                 &database,
