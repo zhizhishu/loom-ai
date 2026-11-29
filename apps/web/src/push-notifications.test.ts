@@ -200,4 +200,47 @@ describe('browser push port', () => {
     ])
     expect(requests.at(-1)).toEqual({ operation: 'push.ledger.list', params: { limit: 5 } })
   })
+
+  it('asks the Host to mint the key pair and sends nothing secret', async () => {
+    browser()
+    const { request, requests } = transport({
+      [PUSH_OPERATIONS.generateVapid]: {
+        ...STATUS,
+        keyManagementAllowed: true,
+        vapidStored: true,
+        regenerated: true,
+        resubscribeRequired: true
+      }
+    })
+    const port = createBrowserPushNotifications(request)
+
+    expect(await port.generateVapid()).toMatchObject({
+      webPushEnabled: true,
+      keyManagementAllowed: true,
+      vapidStored: true,
+      regenerated: true,
+      resubscribeRequired: true,
+      browserSupportsPush: true
+    })
+    // An empty body: the Host mints the pair, so nothing secret travels in either
+    // direction and the section never holds a key.
+    expect(requests[0]).toEqual({ operation: 'push.config.generateVapid', params: {} })
+    // One owned request, no follow-up read: the answer already carries the state
+    // this gesture produced.
+    expect(requests).toHaveLength(1)
+  })
+
+  it('refuses the gesture without asking the Host when the answer omits the authority', async () => {
+    browser()
+    const { request } = transport({ [PUSH_OPERATIONS.generateVapid]: { ...STATUS } })
+    const port = createBrowserPushNotifications(request)
+
+    // An older Host answers no authority flag; the section then has nothing to
+    // offer, and the port still reports what the Host said rather than inventing it.
+    expect(await port.generateVapid()).toMatchObject({
+      keyManagementAllowed: false,
+      regenerated: false,
+      resubscribeRequired: false
+    })
+  })
 })

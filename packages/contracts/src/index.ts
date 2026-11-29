@@ -4660,7 +4660,10 @@ export type CoreMethod =
   // settings section reads its own state, stores or forgets one browser subscription,
   // names the user's Bark server, asks for one test and reads the bounded ledger. The
   // Bark device key is write-only, so no answer carries it; APNs has no operation and
-  // stays an interface inside the delivery worker. Wire shapes are owned by
+  // stays an interface inside the delivery worker. `push.config.save` is also the
+  // only clear path — `{bark: {server: null}}` and `{vapid: {clear: true}}` delete the
+  // stored copy instead of leaving an empty revision, and a complete `ROVAI_PUSH_*`
+  // environment is a runtime override that no clear can remove. Wire shapes are owned by
   // `apps/desktop/src/renderer/src/push-notification-contract.ts` and the service
   // worker that receives a delivery is `/push-sw.js` (`{title, body, url, tag}`).
   | 'push.status.get'

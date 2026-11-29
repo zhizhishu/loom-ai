@@ -566,6 +566,13 @@ async fn run_with_cancellation_deadline<T>(
 struct Request {
     #[serde(skip)]
     client: rovai_core::draft_client::DraftClient,
+    /// Whether this caller is the local owner. `serde(skip)`, exactly like
+    /// `client`: the trusted transport sets it after verifying the Session, so a
+    /// network caller can never deserialize ownership onto its own request. It is
+    /// only consulted by the operations that mint or replace the Host's own
+    /// secrets (`push.config.generateVapid`).
+    #[serde(skip)]
+    is_owner: bool,
     id: Value,
     #[serde(deserialize_with = "rovai_core::thread_compat::deserialize_host_method")]
     method: String,
@@ -13213,13 +13220,29 @@ impl Core {
             // settings: the browser stores or forgets its own subscription, the user names a
             // Bark server, one test gesture is queued, and the bounded ledger is read back.
             // The device key has no read path and nothing here logs a request body; the
-            // delivery worker that owns egress drains `push::take_pending_tests`.
+            // delivery worker that owns egress drains `push::take_pending_tests`. The Host
+            // database is passed in so the encrypted `push` slot is read before an answer and
+            // written after a save; the lock never spans an await.
+            //
+            // `push.config.generateVapid` is the one arm that mints a Host secret — the VAPID
+            // key pair every browser subscription is signed with — so it is the owner's
+            // gesture alone: the caller's verified owner status is threaded through, and a
+            // member Session is refused inside `push::dispatch_as` before anything is sealed.
             "push.status.get"
             | "push.subscription.upsert"
             | "push.subscription.remove"
             | "push.config.save"
+            | "push.config.generateVapid"
             | "push.test.send"
-            | "push.ledger.list" => push::dispatch(&request.method, request.params.clone()),
+            | "push.ledger.list" => {
+                let database = self.database.lock().await;
+                push::dispatch_as(
+                    &request.method,
+                    request.params.clone(),
+                    database.connection(),
+                    request.is_owner,
+                )
+            }
             "notifications.inbox" => {
                 let params: NotificationInboxParams =
                     serde_json::from_value(request.params.clone())?;

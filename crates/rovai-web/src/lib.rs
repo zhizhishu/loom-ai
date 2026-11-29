@@ -1074,11 +1074,14 @@ async fn request(
     .flatten();
     let result = tokio::time::timeout(
         body.operation.timeout(),
-        state.core.request_for_editor(
+        state.core.request_for_editor_as_owner(
             body.operation.method(),
             body.params,
             rovai_core::draft_client::DraftClient::verified_web(&session.client_id)
                 .expect("Host-created editor identity"),
+            // The one owner判定 the Host already makes for a Web Session. Only the
+            // operations that must know it consult it (`push.config.generateVapid`).
+            session.is_cloud_owner(),
         ),
     )
     .await;

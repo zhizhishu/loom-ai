@@ -163,6 +163,12 @@ pub enum Operation {
     PushSubscriptionRemove,
     #[serde(rename = "push.config.save")]
     PushConfigSave,
+    // Minting the Host's own VAPID key pair is the owner's gesture alone. It is a
+    // named operation rather than a `push.` family so the network capability can
+    // refuse a member Session here and the owner判定 stays the one the gate
+    // already uses (`Session::is_cloud_owner`).
+    #[serde(rename = "push.config.generateVapid")]
+    PushConfigGenerateVapid,
     #[serde(rename = "push.test.send")]
     PushTestSend,
     #[serde(rename = "push.ledger.list")]
@@ -630,6 +636,7 @@ impl Operation {
             | Self::PushSubscriptionUpsert
             | Self::PushSubscriptionRemove
             | Self::PushConfigSave
+            | Self::PushConfigGenerateVapid
             | Self::PushTestSend
             | Self::PushLedgerList => value,
             // Preserve only individually admitted actions and the Core decision.
@@ -716,6 +723,7 @@ impl Operation {
             Self::PushSubscriptionUpsert => "push.subscription.upsert",
             Self::PushSubscriptionRemove => "push.subscription.remove",
             Self::PushConfigSave => "push.config.save",
+            Self::PushConfigGenerateVapid => "push.config.generateVapid",
             Self::PushTestSend => "push.test.send",
             Self::PushLedgerList => "push.ledger.list",
             Self::DiagnosticsCheck => "diagnostics.check",
@@ -1321,10 +1329,11 @@ mod tests {
         assert_eq!(continuation.method(), "agentRuns.continue");
     }
 
-    /// Push egress is admitted as six names, not as a `push.` family: the section may
-    /// read its own state, store or forget one subscription, name a Bark server, ask for
-    /// one test and read the ledger, and nothing else — not APNs registration, not an
-    /// arbitrary notification, not another device's ledger.
+    /// Push egress is admitted as named operations, not as a `push.` family: the section
+    /// may read its own state, store or forget one subscription, name a Bark server, ask
+    /// the owner to mint the Host's key pair, ask for one test and read the ledger, and
+    /// nothing else — not APNs registration, not an arbitrary notification, not another
+    /// device's ledger.
     #[test]
     fn push_operations_are_admitted_by_their_own_names() {
         for method in [
@@ -1332,6 +1341,7 @@ mod tests {
             "push.subscription.upsert",
             "push.subscription.remove",
             "push.config.save",
+            "push.config.generateVapid",
             "push.test.send",
             "push.ledger.list",
         ] {
@@ -1360,6 +1370,21 @@ mod tests {
         // field list of its own; it must not rewrite what Core answered either.
         let answer = json!({"bark":{"server":"https://bark.example.test","keyConfigured":true}});
         assert_eq!(Operation::PushStatusGet.project(answer.clone()), answer);
+        // The generation answer carries the same Host-authored state plus the two
+        // facts about the gesture, and none of it is stripped on the way out.
+        let generated = json!({
+            "webPushEnabled": true,
+            "applicationServerKey": "BApublic",
+            "regenerated": true,
+            "resubscribeRequired": true,
+            "keyManagementAllowed": true,
+            "vapidStored": true,
+            "bark": {"server": null, "keyConfigured": false}
+        });
+        assert_eq!(
+            Operation::PushConfigGenerateVapid.project(generated.clone()),
+            generated
+        );
     }
 
     /// The operation name is the whole permission: a browser may ask for the one

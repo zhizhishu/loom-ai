@@ -348,11 +348,19 @@ impl Multiuser {
             // read the owner's ledger or state, and may not replace the server a
             // banner would go to, so the read operations answer an empty projection
             // and the writes are denied before Core sees them.
+            //
+            // `push.config.generateVapid` mints the Host's own VAPID key pair — the
+            // one every browser subscription is bound to — so it is denied here too:
+            // Core refuses a non-owner independently, and this gate keeps the request
+            // from reaching it at all. `keyManagementAllowed` is part of the empty
+            // projection so a member's section never offers the gesture.
             Operation::PushStatusGet => Gate::Respond(json!({
                 "webPushEnabled": false,
                 "applicationServerKey": null,
                 "subscriptionCount": 0,
                 "thisDeviceSubscribed": false,
+                "keyManagementAllowed": false,
+                "vapidStored": false,
                 "bark": {"server": null, "keyConfigured": false}
             })),
             Operation::PushLedgerList => Gate::Respond(json!({
@@ -363,6 +371,7 @@ impl Multiuser {
             Operation::PushSubscriptionUpsert
             | Operation::PushSubscriptionRemove
             | Operation::PushConfigSave
+            | Operation::PushConfigGenerateVapid
             | Operation::PushTestSend => Gate::Deny,
             _ => Gate::Allow,
         }
@@ -879,6 +888,10 @@ mod tests {
                 assert_eq!(value["thisDeviceSubscribed"], false);
                 assert_eq!(value["bark"]["keyConfigured"], false);
                 assert_eq!(value["bark"]["server"], json!(null));
+                // A member is never offered the key-management gesture: the gate
+                // answers no authority, and the section renders no button for it.
+                assert_eq!(value["keyManagementAllowed"], false);
+                assert_eq!(value["vapidStored"], false);
             }
             _ => panic!("push.status.get must respond with an empty projection"),
         }
@@ -894,6 +907,9 @@ mod tests {
             "push.subscription.upsert",
             "push.subscription.remove",
             "push.config.save",
+            // Minting the Host's own VAPID pair is the owner's alone: a member must
+            // never reach Core with it.
+            "push.config.generateVapid",
             "push.test.send",
         ] {
             assert!(
