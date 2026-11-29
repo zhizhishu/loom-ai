@@ -18,13 +18,52 @@
 #
 # It never publishes, releases, deploys or promotes a channel. Inputs name an existing run
 # and its commit; the artifact id is resolved read-only from that run's artifact metadata.
+#
+# Two event shapes, two sources of the package, never a third:
+#   * workflow_dispatch - the operator names package_commit + source_run_id; that exact run
+#     must be completed and must carry loom-personal-preview-windows-<package_commit>.
+#   * push to loom/trial-* - there are no inputs, and the only acceptable package is the one
+#     built FROM THIS PUSH. So package_commit is github.sha (never the dispatch default) and
+#     the source run is discovered: the "LOOM V2 Windows isolated E3" run whose head_sha is
+#     this commit. The preflight then WAITS for that E3 run to reach
+#     status=completed/conclusion=success and only afterwards resolves its exact
+#     loom-personal-preview-windows-<github.sha> artifact. A missing run, a failed E3, a
+#     timeout or a missing/expired artifact fails fast; an artifact of another run or another
+#     commit is never substituted.
+#
+# Do not try to express "empty on push" as a GitHub expression. Expressions treat '' as falsy,
+# so `github.event_name == 'push' && '' || inputs.source_run_id` returns the dispatch default
+# on a push and the pushed commit would be tested against the old preview. The job env maps
+# LOOM_SOURCE_RUN_ID straight to inputs.source_run_id, and the preflight DROPS it whenever
+# GITHUB_EVENT_NAME is push before it can be used.
+#
+# Why waiting cannot loop or wedge: this workflow is push-triggered too, but it waits on the
+# E3 workflow (workflow-file path + name + head_sha filtered), never on itself, and the loop
+# is bounded by LOOM_E3_WAIT_TIMEOUT_SECONDS (default 6000 s) and fails when that budget is
+# spent. E3 has its own concurrency group with cancel-in-progress: true, so a superseded E3
+# for an older loom/trial-* push is cancelled rather than run alongside this wait; only a
+# success conclusion is ever accepted.
+#
+# The four timeouts are one arithmetic and
+# scripts/lib/loom-v2-win-acceptance-harness.test.mjs pins it in seconds:
+#   * wait budget >= the E3 job timeout it waits for. E3 is an independent 90 min job, so a
+#     smaller budget would abandon an E3 that is still legitimately running.
+#   * preflight step timeout > wait budget, so the loop can always reach its own deadline
+#     and throw its own diagnostic instead of being killed by the step timeout.
+#   * budget + acceptance step <= job timeout, so the if: always() evidence steps still run.
+#   * preflight + acceptance <= job timeout, for the same reason at step granularity.
+# Today: job 185 min, preflight 105 min, acceptance 80 min, wait budget 6000 s (100 min):
+# 100 min > 90 min E3; 105 min > 100 min; 6000 s + 80 min = 180 min <= 185 min;
+# 105 + 80 = 185 <= 185, leaving 5 min of job-level slack for the evidence steps.
 name: LOOM V2 Windows install-only acceptance
 
 on:
   # workflow_dispatch needs the workflow on the default branch, so a trial branch
   # could never be dispatched. A push to loom/trial-* runs the same install-only acceptance;
-  # push carries no inputs, so every inputs.* use below falls back to the
-  # workflow_dispatch defaults.
+  # push carries no inputs, so the push path resolves the package from the event itself
+  # (github.sha) and discovers the E3 run for that head sha in the preflight step, discarding
+  # any source_run_id input it may have been handed. Only workflow_dispatch uses the inputs
+  # declared below.
   push:
     branches:
       - 'loom/trial-*'
@@ -46,7 +85,10 @@ permissions:
   actions: read
 
 concurrency:
-  group: loom-win-acceptance-install-only-${{ inputs.package_commit || '864537843aefe88b45b677a50841e776d397ad00' }}-${{ inputs.source_run_id || '46141704596' }}
+  # A dispatch is identified by the run+commit the operator named; a push by the commit it
+  # tested. Concurrency groups cannot reference the job env, so the event split is repeated
+  # inline: on push package_commit is github.sha, so the group is per-commit.
+  group: loom-win-acceptance-install-only-${{ github.event_name == 'push' && github.sha || inputs.package_commit }}-${{ github.event_name == 'push' && github.run_id || inputs.source_run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -54,10 +96,21 @@ jobs:
     name: Windows 2022 install-only acceptance (no provider, model lane N/A)
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 185
     env:
-      LOOM_PACKAGE_COMMIT: ${{ inputs.package_commit || '864537843aefe88b45b677a50841e776d397ad00' }}
-      LOOM_SOURCE_RUN_ID: ${{ inputs.source_run_id || '46141704596' }}
+      # On push the package is this push's commit, resolved at runtime: never the
+      # workflow_dispatch default. github.sha is the pushed head sha.
+      LOOM_PACKAGE_COMMIT: ${{ github.event_name == 'push' && github.sha || inputs.package_commit }}
+      # The operator-named run only. It is NEVER gated by an expression: `a && '' || b` cannot
+      # yield an empty string, because an empty string is falsy and GitHub expressions fall
+      # through to `b`, so a push would silently inherit the workflow_dispatch default run.
+      # Ignoring this input on push is the preflight's job (GITHUB_EVENT_NAME), not an
+      # expression's job.
+      LOOM_SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+      LOOM_E3_WORKFLOW_FILE: 'loom-v2-e3-windows.yml'
+      LOOM_E3_WORKFLOW_NAME: 'LOOM V2 Windows isolated E3'
+      LOOM_E3_WAIT_TIMEOUT_SECONDS: '6000'
+      LOOM_E3_POLL_SECONDS: '60'
       LOOM_WORK_ROOT: 'C:\loomacc'
       LOOM_ACCEPTANCE_PORT: '18990'
     steps:
@@ -70,18 +123,130 @@ jobs:
       - name: Preflight the source run artifact (fail fast)
         id: preflight
         shell: pwsh
+        # Resolves package_commit and source_run_id, then the exact artifact. On push it
+        # first discovers and WAITS for the E3 run of this very commit, so a package is
+        # never taken from another commit and a missing/failed E3 fails fast. Bounded:
+        # at most ceil(LOOM_E3_WAIT_TIMEOUT_SECONDS / LOOM_E3_POLL_SECONDS) polls, and the
+        # step timeout below is the hard stop if a single gh api call hangs. The step
+        # timeout is strictly larger than the wait budget on purpose: the loop must be able
+        # to reach its own deadline and throw its own diagnostic.
+        timeout-minutes: 105
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $commit = $env:LOOM_PACKAGE_COMMIT
           if ($commit -cnotmatch '^[0-9a-f]{40}$') { throw "package_commit must be a 40-character lowercase commit: $commit" }
-          $runId = $env:LOOM_SOURCE_RUN_ID
-          if ($runId -notmatch '^[1-9][0-9]*$') { throw "source_run_id must be a numeric run id: $runId" }
           if (-not (Test-Path -LiteralPath 'scripts/acceptance/windows-real-install-acceptance.draft.ps1' -PathType Leaf)) {
-            throw 'the dispatched commit does not carry the acceptance draft script'
+            throw 'the checked out commit does not carry the acceptance draft script'
           }
           $expectedName = "loom-personal-preview-windows-$commit"
+
+          $inputRunId = $env:LOOM_SOURCE_RUN_ID
+          $runId = $null
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            # A push carries no inputs, so any source_run_id reaching this point came from the
+            # workflow_dispatch default and names an unrelated, older run. It is ignored - not
+            # merely unused - so the push path can only ever use the E3 run of this commit.
+            if (-not [string]::IsNullOrEmpty($inputRunId)) {
+              Write-Host "ignoring source_run_id '$inputRunId' on a push event; the package must come from this commit's E3 run"
+            }
+            $runId = $null
+          } else {
+            $runId = $inputRunId
+          }
+          if ([string]::IsNullOrEmpty($runId)) {
+            # push path: discover the E3 run built from THIS commit and wait for it.
+            if ($env:GITHUB_EVENT_NAME -ne 'push') { throw 'source_run_id is required for a non-push dispatch' }
+            $workflowFile = $env:LOOM_E3_WORKFLOW_FILE
+            $workflowName = $env:LOOM_E3_WORKFLOW_NAME
+            if ([string]::IsNullOrEmpty($workflowFile) -or [string]::IsNullOrEmpty($workflowName)) {
+              throw 'LOOM_E3_WORKFLOW_FILE and LOOM_E3_WORKFLOW_NAME must both be set'
+            }
+            $waitBudget = 6000
+            if ($env:LOOM_E3_WAIT_TIMEOUT_SECONDS -match '^[1-9][0-9]*$') { $waitBudget = [int]$env:LOOM_E3_WAIT_TIMEOUT_SECONDS }
+            $pollSeconds = 60
+            if ($env:LOOM_E3_POLL_SECONDS -match '^[1-9][0-9]*$') { $pollSeconds = [int]$env:LOOM_E3_POLL_SECONDS }
+            $deadline = (Get-Date).AddSeconds($waitBudget)
+            $attempt = 0
+            $picked = $null
+            while ($true) {
+              $attempt++
+              # Scoped to the E3 workflow file, the exact head sha and non-PR dispatches. This
+              # workflow's own push run lives under a different workflow file and a different
+              # name, so the wait can never observe or wait for itself.
+              $listUrl = "repos/$env:GITHUB_REPOSITORY/actions/workflows/$workflowFile/runs" +
+                "?head_sha=$commit&event=workflow_dispatch&per_page=20"
+              $raw = gh api $listUrl 2>&1
+              if ($LASTEXITCODE -ne 0) { throw ('E3 run discovery failed: ' + ($raw -join ' ')) }
+              $candidates = @((($raw -join "`n") | ConvertFrom-Json).workflow_runs |
+                Where-Object { $_ -and [string]$_.name -eq $workflowName -and [string]$_.head_sha -eq $commit })
+              # Newest first by run id. The newest run for this commit is authoritative: it
+              # either supplies the artifact (completed + success), or fences every older run
+              # of the same commit. An older success is never reused while a newer E3 for the
+              # same commit exists, because only the newest E3 verified this commit's head.
+              $candidates = @($candidates | Sort-Object { [int64]$_.id } -Descending)
+              $picked = $null
+              $pending = $false
+              $fence = $null
+              foreach ($candidate in $candidates) {
+                $status = [string]$candidate.status
+                $conclusion = [string]$candidate.conclusion
+                Write-Host ("E3 run {0} head {1} status {2} conclusion {3} (attempt {4})" -f `
+                    $candidate.id, $candidate.head_sha, $status, $conclusion, $attempt)
+                if (@('queued', 'in_progress', 'waiting', 'pending', 'requested') -contains $status) {
+                  # An unfinished E3 for this commit exists, and only that run uploads this
+                  # commit's preview artifact, so waiting is the only correct move. A newer
+                  # unfinished run also fences an older success of the same commit: that
+                  # older preview may predate the newer E3's verification, so it is not taken.
+                  $pending = $true
+                  $fence = $candidate
+                  break
+                }
+                if ($status -ne 'completed') {
+                  throw "E3 run $($candidate.id) for $commit reports an unknown status $status"
+                }
+                if ($conclusion -eq 'success') { $picked = $candidate; break }
+                # A completed non-success E3 for this commit is the fence: it is the newest
+                # word on this commit and it is a failure. Waiting cannot change a completed
+                # run, and no older run of the same commit may be substituted for it (an
+                # older preview does not prove this commit passed). Stop scanning here.
+                $fence = $candidate
+                break
+              }
+              if ($picked) { break }
+              if ($fence -and -not $pending) {
+                # Fail fast: the newest E3 for this commit is completed and not successful.
+                $seen = ($candidates | ForEach-Object { "$($_.id)/$($_.status)/$($_.conclusion)" }) -join ', '
+                throw ("the newest LOOM V2 Windows isolated E3 run {0} for head {1} completed {2}, so no preview " +
+                  'artifact may be taken for this commit and no older E3 run of the same commit may be reused. ' +
+                  'Re-run the E3 for this commit, then re-dispatch with package_commit=<sha> source_run_id=<e3 run id>. ' +
+                  '(seen newest first: {3})') -f `
+                  $fence.id, $commit, $fence.conclusion, $seen
+              }
+              if ((Get-Date) -ge $deadline) {
+                $seen = if ($candidates.Count -gt 0) {
+                  ($candidates | ForEach-Object { "$($_.id)/$($_.status)/$($_.conclusion)" }) -join ', '
+                } else { 'none' }
+                $why = if ($pending) { 'newest E3 still unfinished' } else { 'no successful E3' }
+                throw ("no successful LOOM V2 Windows isolated E3 run for head {0} within {1} s ({2}; seen: {3}). " +
+                  'A preview artifact from another commit is never used, and an older E3 success is never used ' +
+                  'while a newer E3 for the same commit is unfinished or has failed. Start or re-run the E3 for ' +
+                  'this commit, then re-dispatch with package_commit=<sha> source_run_id=<e3 run id>.') -f `
+                  $commit, $waitBudget, $why, $seen
+              }
+              Start-Sleep -Seconds $pollSeconds
+            }
+            $runId = [string]$picked.id
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "e3_run_id=$runId"
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "e3_run_url=$([string]$picked.html_url)"
+            Write-Host "discovered successful E3 run $runId for push commit $commit"
+          }
+          if ($runId -notmatch '^[1-9][0-9]*$') { throw "source_run_id must be a numeric run id: $runId" }
+          # Every later step (evidence, summary) reads the RESOLVED run id from here, never the
+          # raw input, so a push summary names the discovered E3 run instead of the default.
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "source_run_id=$runId"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "LOOM_SOURCE_RUN_ID=$runId"
 
           $runRaw = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId" 2>&1
           if ($LASTEXITCODE -ne 0) { throw ('source run lookup failed: ' + ($runRaw -join ' ')) }
@@ -208,8 +373,9 @@ jobs:
         id: acceptance
         shell: pwsh
         # The script keeps its own internal timeouts; this bound only guarantees that the
-        # evidence steps below still run (with if: always()) if the script ever wedges.
-        timeout-minutes: 100
+        # evidence steps below still run (with if: always()) if the script ever wedges, and
+        # that wait budget + this step still fit the job timeout.
+        timeout-minutes: 80
         env:
           LOOM_PACKAGE_ZIP: ${{ steps.preflight.outputs.package_zip }}
           LOOM_EVIDENCE_DIR: ${{ runner.temp }}/loom-win-acceptance-install-only
@@ -302,7 +468,7 @@ jobs:
         if: always() && steps.scan.outputs.clean == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: loom-win-acceptance-install-only-${{ inputs.package_commit || '864537843aefe88b45b677a50841e776d397ad00' }}
+          name: loom-win-acceptance-install-only-${{ github.event_name == 'push' && github.sha || inputs.package_commit }}
           path: ${{ runner.temp }}/loom-win-acceptance-install-only/
           if-no-files-found: warn
           retention-days: 3

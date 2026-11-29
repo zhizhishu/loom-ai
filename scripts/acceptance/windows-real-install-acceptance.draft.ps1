@@ -125,6 +125,15 @@
         AgentRun.
 
     Runtime selection acceptance (both modes, always executed):
+      * Every row that judges runtime.installations.list waits for its OWN expected set
+        first, inside a bounded budget, and only then judges it (Get-InstallationList): Core
+        publishes installations from an asynchronous discovery round, so the first read after
+        start legitimately answers a PREFIX of the selection (`pi` alone is the common case,
+        because pi ships inside the package and its entry verification finishes first). A
+        row PASSES only when the observed adapterKind set equals its expected set on two
+        consecutive reads; a budget that runs out is a FAIL that reports the last observation
+        (missing/unexpected sides spelled out). The wait never accepts an empty, partial or
+        merely "stable" set, and it never becomes an unbounded loop.
       * RUNTIME_SELECTION is measured on the default install this run already started. The
         installer writes no -Runtimes value there, so it records the all-four default; the
         row then requires runtime.installations.list to report exactly codex-cli, pi,
@@ -140,7 +149,9 @@
         credential, no model and no member, and it is torn down through the same exact-tree
         stop as the primary instance before the primary instance is stopped, so the two
         listeners never overlap. A missing runtime, an extra runtime, a failed install or a
-        failed start is a FAIL, never a SKIP.
+        failed start is a FAIL, never a SKIP. This group is the one the settle wait exists
+        for: it starts, logs in and reads immediately, so the pi-only first discovery round
+        is what it would otherwise report as a wrong selection.
       * RUNTIME_SELECTION_CLAUDE is a THIRD, equally isolated install made with
         `-Runtimes claude` (the installer's alias for claude-code-cli) under
         <workRoot>\selclaude, on its own port (default -ClaudeRuntimePort 18992) with its
@@ -221,6 +232,16 @@
       * -InstallOnly never claims a model result: the model lane belongs to the cloud VM
         real deepseek acceptance, so REAL_MODEL_IDENTITY, REAL_MODEL, DOCX_MARKER and
         PPTX_PREVIEW are N/A there and no model message, Mission or preview is created.
+      * the install-only STOP row is a race, not a veto. The message it sends still has to
+        be accepted and still has to create an AgentRun; but this run configures no model,
+        so Core's own admission answers block Run start explicitly with a
+        runtime/model/adapter/credential/provider configuration code
+        (crates/rovai-core/src/read_model.rs:3208-3231, agent_profile.rs:4874-4933) and
+        the Run may already be `failed` before the harness ever observes it. In that one
+        case, and only when the failure reason is read from the Run itself, STOP is N/A:
+        the cancel control path belongs to the model lane this mode does not exercise. An
+        unattributable failure, a non-install-only run, or a Run that is still live still
+        has to reach `cancelled` through agentRuns.cancel.
 #>
 [CmdletBinding()]
 param(
@@ -1547,41 +1568,96 @@ function Get-SavedRuntimeSelection([string]$InstallDirectory) {
     ConvertTo-KindArray $saved
 }
 
-function Get-InstallationList([string]$ResultId, [int]$Attempts, [switch]$AllowEmpty) {
-    # runtime.installations.list only holds installations the Runtime search environment has
-    # already discovered (crates/rovai-core/src/application.rs:10979-10987), so immediately
-    # after start it may legitimately be empty until the first discovery round publishes.
-    # The read is therefore retried inside the readiness budget until two consecutive
-    # non-empty reads agree; the LAST observation is the one judged. If the budget runs out
-    # on an empty list the row still judges that empty list (a FAIL), so a stalled discovery
-    # never turns into a SKIP or a silent pass.
-    # -AllowEmpty is for RUNTIME_SELECTION_CLAUDE_MISSING, where an empty / claude-less list
-    # is the EXPECTED answer rather than a stalled discovery: it then retries only a couple of
-    # times (so a slow first discovery round still gets a chance) and returns what it read
-    # instead of spending the whole budget waiting for an entry that must not appear.
-    if ($AllowEmpty -and $Attempts -gt 3) { $Attempts = 3 }
+# --------------------------------------------------------------------------------------
+# runtime.installations.list discovery settle
+#
+# Core publishes an installation only after an ASYNCHRONOUS discovery round
+# (crates/rovai-core/src/application.rs:3954-4222, started at :22056/:32478 after the
+# `core_ready` frame): `runtime.installations.list` itself (:10979-10987) only reads what
+# that round has already committed, so right after start it legitimately answers a PREFIX
+# of the selected Runtimes - typically only `pi`, which ships inside the package and whose
+# entry verification finishes first - until the slower workers (deepseek-harness,
+# claude-code-cli) publish. The default instance is measured minutes later and usually
+# hides this; an isolated instance that is started, logged into and read immediately hits
+# the race every time (the RUNTIME_SELECTION_PI_DSH failure: installation.json correctly
+# recorded pi+deepseek-harness while the first read answered `pi` only).
+#
+# The wait below is bounded and expectation-driven: it only ever waits for the EXPECTED
+# adapterKind set to appear and then to be re-read unchanged. It never waits for "some",
+# "non-empty" or "a stable prefix" set, so it cannot turn a genuinely wrong selection into
+# a pass - when the budget is spent the LAST observation is returned and the ordinary exact
+# set judge reports it as a FAIL with the real missing/unexpected sides.
+# --------------------------------------------------------------------------------------
+
+$script:InstallationListPollSeconds = 2
+$script:InstallationListSettleReads = 2
+
+function Get-InstallationList([string]$ResultId, [int]$Attempts, [string[]]$ExpectedKinds,
+    [switch]$AllowEmpty) {
+    # - Attempts is the bounded budget, expressed in reads spaced
+    #   $script:InstallationListPollSeconds apart (never an unbounded loop).
+    # - ExpectedKinds is the ONLY thing that can end the wait early: the observed set must
+    #   equal it, and (settle) must still equal it on the next read. A list that equals the
+    #   expectation and then loses an entry keeps polling until the budget is spent, and the
+    #   unstable observation is judged (a FAIL).
+    # - A failed request is retried inside the budget but never swallowed: if every read
+    #   throws, the last failure is rethrown so the caller reports a REQUEST failure.
+    # - AllowEmpty is for RUNTIME_SELECTION_CLAUDE_MISSING, where an empty / claude-less
+    #   list is the EXPECTED answer rather than a stalled discovery. There the expectation
+    #   is deliberately NOT waited for (an entry that must not appear is not an entry to
+    #   wait on): the budget is shortened to a couple of reads so a slow first discovery
+    #   round still gets its chance, and what was read is returned for the soft judge.
     if ($Attempts -lt 1) { $Attempts = 1 }
+    $expected = @(ConvertTo-KindArray $ExpectedKinds)
+    $waitForExpected = -not $AllowEmpty -and $null -ne $ExpectedKinds
+    if ($AllowEmpty -and $Attempts -gt 3) { $Attempts = 3 }
     $kinds = @()
     $previous = $null
     $failure = $null
+    $matchedReads = 0
+    $reads = 0
     for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         try {
             $kinds = @(ConvertTo-KindArray (Get-AdListView (Invoke-CoreRequest 'runtime.installations.list' ([ordered]@{}))))
             $failure = $null
+            $reads++
         } catch {
+            # Keep the last observation and the failure, and retry: a discovery round that
+            # holds the database lock can fail one read without the selection being wrong.
             $failure = Hide-Secrets $_.Exception.Message
             $kinds = @()
+            $matchedReads = 0
+            $previous = $null
         }
-        if (-not $failure -and $kinds.Count -gt 0 -and $null -ne $previous -and
-            (Test-SameKindSet $previous $kinds)) {
-            # Two consecutive non-empty observations agree: discovery has settled.
-            return $kinds
+        if (-not $failure) {
+            if ($waitForExpected) {
+                if (Test-SameKindSet $expected $kinds) {
+                    $matchedReads++
+                    # The expectation appeared; confirm it survives one more read so a
+                    # mid-publish snapshot cannot be taken as the settled answer.
+                    if ($matchedReads -ge $script:InstallationListSettleReads) {
+                        return $kinds
+                    }
+                } else {
+                    $matchedReads = 0
+                }
+            } elseif ($AllowEmpty) {
+                # The missing-Claude group: any successful read is the answer, but give the
+                # first discovery round a second chance when nothing has been published yet.
+                if ($kinds.Count -gt 0 -or $null -ne $previous) { return $kinds }
+            } else {
+                # No expectation supplied (diagnostic call): settle on two consecutive
+                # non-empty reads that agree, as before.
+                if ($kinds.Count -gt 0 -and $null -ne $previous -and (Test-SameKindSet $previous $kinds)) {
+                    return $kinds
+                }
+            }
+            $previous = $kinds
         }
-        $previous = $kinds
-        if ($attempt -lt $Attempts) { Start-Sleep -Seconds 2 }
+        if ($attempt -lt $Attempts) { Start-Sleep -Seconds $script:InstallationListPollSeconds }
     }
     if ($failure) {
-        throw "runtime.installations.list for $ResultId failed: $failure"
+        throw "runtime.installations.list for $ResultId failed after $reads read(s): $failure"
     }
     return $kinds
 }
@@ -1716,7 +1792,8 @@ function Assert-RuntimeSelectionUnavailable([string]$ResultId, [int]$ListenPort,
 #   * launches through its own Start-Loom.cmd with the inherited Claude opt-in stripped,
 #   * logs in with its own server-token and measures only runtime.installations.list (plus,
 #     for Claude, the admission read-back, and for the missing-Claude group the
-#     runtimeAvailability row),
+#     runtimeAvailability row); the read waits inside a bounded budget for that group's own
+#     expected adapterKind set to appear and settle before it is judged,
 #   * is stopped through the same exact-tree taskkill and then has its directories removed,
 #     whether it passed, failed or threw.
 # A group that cannot install, start, log in or measure is a FAIL, never a SKIP.
@@ -1732,7 +1809,9 @@ function Invoke-RuntimeSelectionCheck {
     $observed = @()
     try {
         $savedRuntimes = @(ConvertTo-KindArray (Get-SavedRuntimeSelection $script:InstallDirectory))
-        $observed = @(ConvertTo-KindArray (Get-InstallationList 'RUNTIME_SELECTION' 15))
+        # The default instance was started by this run too, so it gets the same bounded
+        # wait for its own expected set (codex-cli/pi/deepseek-harness/claude-code-cli).
+        $observed = @(ConvertTo-KindArray (Get-InstallationList 'RUNTIME_SELECTION' 15 $defaultExpected))
     } catch {
         Add-Result 'RUNTIME_SELECTION' 'FAIL' (Hide-Secrets ("{0} on port {1}: {2}" -f $label, $Port, $_.Exception.Message))
         return
@@ -1765,6 +1844,11 @@ function Invoke-IsolatedRuntimeSelection {
         - ExpectedKinds is the exact adapterKind set runtime.installations.list must report.
         - AdditionalCheck is an optional scriptblock invoked after the list has been judged;
           it receives the group evidence and must report its own rows with Add-Result.
+        - The list read itself waits (bounded, inside Get-InstallationList) for ExpectedKinds
+          to appear and stabilise before it is judged, so a start-relative discovery race is
+          absorbed instead of being reported as a wrong selection. Nothing about the judged
+          criterion changes: the row still requires exact set equality, and a spent budget is
+          still a FAIL carrying the last observation.
         - UseFakeCli prepends the fake codex/claude stub directory to PATH for the install,
           the start and the measure of THIS instance, and restores the previous PATH in the
           finally block. Only the instances that need a fake CLI ask for it.
@@ -1878,7 +1962,11 @@ function Invoke-IsolatedRuntimeSelection {
                     $observed $Label $provenance $evidence
             } else {
                 try {
-                    $observed = @(ConvertTo-KindArray (Get-InstallationList $ResultId 15))
+                    # ExpectedKinds is the bounded wait target: the isolated instance only
+                    # leaves this loop once its own selection is fully published and stable
+                    # (see the Get-InstallationList header). A timeout still returns the last
+                    # observation, which the exact set judge below then FAILs.
+                    $observed = @(ConvertTo-KindArray (Get-InstallationList $ResultId 15 $ExpectedKinds))
                 } catch {
                     Add-Result $ResultId 'FAIL' ("{0} on port {1}: {2}" -f `
                             $Label, $ListenPort, (Hide-Secrets $_.Exception.Message))
@@ -2608,12 +2696,110 @@ function Invoke-PptxUploadInstallOnly([string]$ThreadId) {
             $attachmentId, $sourcePath, $uploadedSlides, $uploadedSha, $expectedBytes)
 }
 
+# Install-only STOP: the failure reasons that mean "this Run never needed a cancel".
+# Core records them as the Run's terminal_reason_code / last_error_code (the exact set
+# read_model.rs:3208-3231 promotes onto the public view) and as the blocked
+# member's runtimeReadiness blockers (agent_profile.rs:5650-5700, 4874-4933): a Run in
+# install-only mode has no configured adapter, Runtime, model, credential or provider, so
+# it fails on admission instead of ever becoming cancellable. This list is the ONLY
+# accepted explanation; nothing else is pattern-matched, and a `failed` Run whose reason is
+# absent or unknown stays a FAIL.
+$script:InstallOnlyUnavailableReasonCodes = @(
+    'agent_unavailable',
+    'member_away',
+    'member_removed',
+    'runtime_not_configured',
+    'runtime_configuration_invalid',
+    'runtime_configuration_adapter_mismatch',
+    'conversation_runtime_override_unsupported',
+    'adapter_installation_missing',
+    'adapter_installation_disabled',
+    'runtime_permission_adapter_mismatch',
+    'runtime_permission_schema_mismatch',
+    'runtime_permission_values_invalid',
+    'runtime_permission_option_unknown',
+    'runtime_permission_option_unsupported',
+    'runtime_permission_value_invalid',
+    'runtime_permission_value_required',
+    'runtime_model_options_invalid',
+    'runtime_model_unavailable',
+    'runtime_model_option_unknown',
+    'runtime_model_option_invalid',
+    'runtime_adapter_not_implemented',
+    'remote_run_creation_not_connected',
+    # Core's public RuntimeFailureView codes for the same admission lane
+    # (crates/rovai-core/src/runtime_failure.rs:23-41, agent_profile.rs:5755-5765).
+    'runtime_authentication_required',
+    'runtime_path_missing',
+    'runtime_probe_transient_failure',
+    'runtime_identity_changed',
+    'runtime_capability_incompatible'
+)
+
+function Get-InstallOnlyRunReasonCodes($Run) {
+    # Read the reason from the Run's own fields only - failure.code/detail/summary, the
+    # terminal reason, the last error code and the wait reason - and return the codes that
+    # are on the allow-list above. Free text is never matched, so an unrelated `failed`
+    # Run cannot be explained away.
+    $codes = New-Object 'Collections.Generic.List[string]'
+    $add = {
+        param($Value)
+        if ($null -eq $Value) { return }
+        $text = ([string]$Value).Trim()
+        if (-not $text) { return }
+        foreach ($candidate in @($text -split '[\s,;|/]+')) {
+            $trimmed = $candidate.Trim()
+            if ($script:InstallOnlyUnavailableReasonCodes -contains $trimmed -and -not $codes.Contains($trimmed)) {
+                $codes.Add($trimmed)
+            }
+        }
+    }
+    foreach ($field in @('terminalReasonCode', 'lastErrorCode', 'waitReason', 'reasonCode')) {
+        & $add (Get-Value $Run $field)
+    }
+    $failure = Get-Value $Run 'failure'
+    foreach ($field in @('code', 'detail', 'summary')) { & $add (Get-Value $failure $field) }
+    return @($codes)
+}
+
+function Get-InstallOnlyStopNarrative($Run) {
+    # A short, secret-free quote of what the Run itself says, for the evidence and detail.
+    $failure = Get-Value $Run 'failure'
+    $parts = New-Object 'Collections.Generic.List[string]'
+    foreach ($pair in @(
+            @('status', (Get-Value $Run 'status')),
+            @('terminalReasonCode', (Get-Value $Run 'terminalReasonCode')),
+            @('lastErrorCode', (Get-Value $Run 'lastErrorCode')),
+            @('waitReason', (Get-Value $Run 'waitReason')),
+            @('failure.code', (Get-Value $failure 'code')),
+            @('failure.origin', (Get-Value $failure 'origin')),
+            @('failure.phase', (Get-Value $failure 'phase')),
+            @('failure.summary', (Get-Value $failure 'summary')),
+            @('failure.detail', (Get-Value $failure 'detail'))
+        )) {
+        $value = $pair[1]
+        if ($null -eq $value) { continue }
+        $text = Hide-Secrets (([string]$value) -replace '\r?\n', ' ').Trim()
+        if (-not $text) { continue }
+        if ($text.Length -gt 240) { $text = $text.Substring(0, 240) + '...' }
+        $parts.Add(($pair[0] + '=' + $text))
+    }
+    return ($parts -join '; ')
+}
+
 function Invoke-StopCheckInstallOnly([string]$ThreadId, [string]$AgentId) {
     # No provider credential exists in install-only mode, so the Run this message creates is
-    # expected to stay queued/waiting (it never has to reach running). thread.messages.send
-    # and agentRuns.cancel are still the real Web/API control path: a Run that is never
-    # created, a cancel that is rejected or a Run that does not end cancelled is a FAIL, and
-    # no PASS is ever recorded without observing the cancelled Run.
+    # either left queued/waiting (and cancelled through agentRuns.cancel) or, because Core
+    # admission has no Runtime/model/credential/provider to start it with, already `failed`
+    # with an explicit configuration reason before the first observation. Both outcomes are
+    # acceptable here, but they prove different things:
+    #   * a live (non-terminal) Run and every non-install-only run must reach `cancelled`
+    #     through the real agentRuns.cancel control path, otherwise FAIL;
+    #   * an install-only Run that is already `failed` for an allow-listed
+    #     runtime/model/adapter/credential/provider reason reports N/A, because the cancel
+    #     path belongs to the model lane this mode does not exercise;
+    #   * a `failed` Run with no recognizable reason, or any other terminal outcome, is a
+    #     FAIL - nothing is inferred from an unattributable failure.
     $terminal = @('succeeded', 'failed', 'cancelled')
     $before = Get-CampSnapshot $ThreadId
     $excluded = New-Object 'Collections.Generic.HashSet[string]'
@@ -2642,6 +2828,34 @@ function Invoke-StopCheckInstallOnly([string]$ThreadId, [string]$AgentId) {
     $status = [string](Get-Value $run 'status')
     $observed = New-Object 'Collections.Generic.List[string]'
     [void]$observed.Add($status)
+
+    # The message is accepted and the Run exists (checked above), so this Run is the only
+    # Run that can be judged. An already-failed Run is decided before any cancel attempt:
+    # cancelling a failed Run would prove nothing about the cancel control path.
+    if ($status -eq 'failed' -and $script:InstallOnly) {
+        $reasonCodes = @(Get-InstallOnlyRunReasonCodes $run)
+        $narrative = Get-InstallOnlyStopNarrative $run
+        if ($reasonCodes.Count -gt 0) {
+            $script:Evidence['stop'] = [ordered]@{
+                threadId = $ThreadId
+                messageId = $messageId
+                agentRunId = $runId
+                observedStatuses = @($observed)
+                finalStatus = $status
+                reasonCodes = @($reasonCodes)
+                reason = $narrative
+                cancelCommands = 0
+                mode = 'install-only (model-free: Run failed on Runtime/model admission before any cancel)'
+            }
+            Add-Result 'STOP' 'N/A' ("install-only model-free run: thread.messages.send was accepted as message {0} and created AgentRun {1}, which Core admission already failed as {2} ({3}); the agentRuns.cancel control path belongs to the model-running lane this install-only run does not exercise" -f `
+                    $messageId, $runId, $status, (@($reasonCodes) -join ','))
+            return
+        }
+        Add-Result 'STOP' 'FAIL' ("the AgentRun {0} for message {1} was already {2}, but its reason is not a recognizable no-Runtime/no-model/no-credential/no-provider admission code, so the failure cannot be attributed to install-only mode ({3})" -f `
+                $runId, $messageId, $status, $(if ($narrative) { $narrative } else { 'no failure, terminal-reason or error field recorded' }))
+        return
+    }
+
     $cancelCommands = 0
     while ($terminal -notcontains $status -and $cancelCommands -lt 5 -and (Get-Date) -lt $deadline) {
         $cancelCommands++
@@ -2685,6 +2899,7 @@ function Invoke-StopCheckInstallOnly([string]$ThreadId, [string]$AgentId) {
     if ($status -eq 'cancelled') {
         $script:Evidence['stop'] = [ordered]@{
             threadId = $ThreadId
+            messageId = $messageId
             agentRunId = $runId
             observedStatuses = @($observed)
             finalStatus = $status
@@ -2697,8 +2912,10 @@ function Invoke-StopCheckInstallOnly([string]$ThreadId, [string]$AgentId) {
         return
     }
     if ($cancelCommands -eq 0 -and $terminal -contains $status) {
-        Add-Result 'STOP' 'FAIL' ("the AgentRun {0} was already {1} when it was first observed, so agentRuns.cancel could not cancel it and the cancel control path is unproven" -f `
-                $runId, $status)
+        # Reachable only for a non-install-only Run (install-only failed Runs are decided
+        # above) or for a Run that settled on its own before the first cancel command.
+        Add-Result 'STOP' 'FAIL' ("the AgentRun {0} for message {1} was already {2} when it was first observed, so agentRuns.cancel could not cancel it and the cancel control path is unproven" -f `
+                $runId, $messageId, $status)
         return
     }
     if ($terminal -contains $status) {
