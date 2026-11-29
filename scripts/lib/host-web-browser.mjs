@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { readFile, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -9,10 +10,54 @@ export const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 // an IPv4 literal or a bracketed IPv6 literal.
 const devToolsListening = /DevTools listening on ws:\/\/(\[[^\]]+\]|[^\s/:]+):(\d+)\//g
 const devToolsActivePortName = 'DevToolsActivePort'
+const remoteDebuggingPortSwitch = '--remote-debugging-port'
 const probeIntervalMs = 100
 // A launcher wrapper can exit while the browser it started keeps serving; give
 // the endpoint channels a bounded moment before reporting the exit.
 const exitGraceMs = 750
+
+// Only this acceptance test harness allocates the probe port; closing it before
+// Chrome binds accepts the tiny hand-off race.
+async function allocateLoopbackPort() {
+  const server = createServer()
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const address = server.address()
+    const port = typeof address === 'object' && address ? address.port : 0
+    if (!Number.isSafeInteger(port) || port <= 0 || port > 65535) throw Error('could not allocate a loopback DevTools port')
+    return port
+  } finally {
+    if (server.listening) await new Promise(resolve => server.close(resolve))
+  }
+}
+
+// Chromium 158 on some CI hosts neither logs its endpoint nor writes
+// DevToolsActivePort when asked for port 0. Rewrite only that exact request to
+// an explicit loopback port owned by this harness; non-zero or malformed
+// separate-form requests keep their original launch behavior.
+async function rewriteZeroRemoteDebuggingPort(args = []) {
+  const rewritten = [...args]
+  for (let index = rewritten.length - 1; index >= 0; index--) {
+    const argument = String(rewritten[index])
+    if (argument === remoteDebuggingPortSwitch) {
+      if (index + 1 >= rewritten.length || String(rewritten[index + 1]).trim() !== '0') return { args: rewritten, port: null }
+      const port = await allocateLoopbackPort()
+      // Chromium only parses the equals form, so normalize the separated request.
+      rewritten.splice(index, 2, `${remoteDebuggingPortSwitch}=${port}`)
+      return { args: rewritten, port }
+    }
+    if (argument.startsWith(`${remoteDebuggingPortSwitch}=`)) {
+      if (argument.slice(remoteDebuggingPortSwitch.length + 1).trim() !== '0') return { args: rewritten, port: null }
+      const port = await allocateLoopbackPort()
+      rewritten[index] = `${remoteDebuggingPortSwitch}=${port}`
+      return { args: rewritten, port }
+    }
+  }
+  return { args: rewritten, port: null }
+}
 
 function userDataDirectory(args = []) {
   for (let index = 0; index < args.length; index++) {
@@ -81,7 +126,7 @@ async function probeDevToolsVersion(candidate, timeoutMs) {
   return version
 }
 
-async function devToolsCandidates({ announced, profileDirectory, previousActivePort, probes }) {
+async function devToolsCandidates({ announced, profileDirectory, previousActivePort, launchPort, probes }) {
   const candidates = []
   const nonLoopback = probes.nonLoopback ?? []
   const add = candidate => {
@@ -95,6 +140,8 @@ async function devToolsCandidates({ announced, profileDirectory, previousActiveP
   probes.stderr = announced
     ? `${announced.channel}: ws://${announced.host}:${announced.port}/devtools/browser/...`
     : 'no "DevTools listening on ws://" line'
+  probes.launchPort = launchPort ? `127.0.0.1:${launchPort}` : 'not requested (no --remote-debugging-port=0 launch argument)'
+  if (launchPort) add({ host: '127.0.0.1', port: launchPort, source: remoteDebuggingPortSwitch })
   if (announced) add({ host: announced.host, port: announced.port, source: announced.channel })
   if (profileDirectory) {
     const active = await readActivePort(profileDirectory)
@@ -120,11 +167,12 @@ async function devToolsCandidates({ announced, profileDirectory, previousActiveP
 export async function launchAcceptanceBrowser({ executable, args, env = process.env, startupBudgetMs = 15000 }) {
   assert.ok(Number.isSafeInteger(startupBudgetMs) && startupBudgetMs > 0 && startupBudgetMs <= 60000, 'browser startup budget must be bounded to at most 60 seconds')
   const startedAt = Date.now()
-  const profileDirectory = userDataDirectory(args)
+  const { args: launchArgs, port: launchPort } = await rewriteZeroRemoteDebuggingPort(args)
+  const profileDirectory = userDataDirectory(launchArgs)
   // Snapshot before spawning so a profile reused across launches cannot hand
   // this launch the previous browser's endpoint.
   const previousActivePort = await readActivePort(profileDirectory)
-  const child = spawn(executable, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(executable, launchArgs, { env, stdio: ['ignore', 'pipe', 'pipe'] })
   // Crashpad may inherit stderr beyond Chrome's lifetime. Wait for our process,
   // then close the log pipes instead of waiting indefinitely for that descendant.
   let launchError
@@ -171,7 +219,7 @@ export async function launchAcceptanceBrowser({ executable, args, env = process.
     `${summary} within ${startupBudgetMs}ms (${timing()})`,
     `executable=${executable}`,
     `exit=${reportedExit()} signal=${reportedSignal()}`,
-    `port channels: stderr ${probes.stderr}; ${devToolsActivePortName} ${probes.activePort}`,
+    `port channels: launch ${probes.launchPort}; stderr ${probes.stderr}; ${devToolsActivePortName} ${probes.activePort}`,
     `non-loopback ignored: ${probes.nonLoopback?.length ? probes.nonLoopback.join(', ') : 'none'}`,
     `last probe: ${probes.probe ?? 'none'}`,
     `log tail:\n${log.slice(-2000) || '(no output)'}`
@@ -184,7 +232,7 @@ export async function launchAcceptanceBrowser({ executable, args, env = process.
     while (Date.now() < deadline) {
       if (launchError) throw launchError
       if (exited && exitedAt === undefined) exitedAt = Date.now()
-      for (const candidate of await devToolsCandidates({ announced: announcedDevTools, profileDirectory, previousActivePort, probes })) {
+      for (const candidate of await devToolsCandidates({ announced: announcedDevTools, profileDirectory, previousActivePort, launchPort, probes })) {
         const remaining = deadline - Date.now()
         if (remaining <= 0) break
         try {
