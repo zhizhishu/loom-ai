@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { AgentProfile, MissionRecord } from './types'
 import { BotBoard, subscribeBoardRefresh } from './BotBoard'
-import { botBoardBucket, botBoardTargets, deriveTaskStatusLine, type BoardTarget } from './bot-board'
+import { BOARD_WAIT_SUMMARY_MAX, botBoardBucket, botBoardTargets, botBoardWait, boardWaitSummary, deriveTaskStatusLine, type BoardTarget } from './bot-board'
 import { markViewed, readSeen, readSeenIds } from './bot-board-seen'
 import type { CollabCard } from './collaboration-board'
 import { RailBottom } from './LoomApp'
@@ -197,4 +197,98 @@ it('projects completed total and current task onto board cards',()=>{
  ],candidates:[],artifacts:[],reviews:[],verifications:[]} as never
  const [target]=botBoardTargets([agent],[],[mission],[bundle])
  expect(target.progress).toEqual({completed:1,total:2,current:'「Mission」 · Current task'})
+})
+
+const waitingAgent={agentId:'a',displayName:'A',presence:'present',removedAt:null} as unknown as AgentProfile
+// 合并后卡片来自 collab 投影（本文件把它 mock 成 board.cards）：等待中的助手在这份 Mission
+// 上有一张工作项卡，Core 的等待原因才会落在卡上。
+const waitingBoard=(mission:MissionRecord)=>{
+ board.cards=[card({key:'task:task-1',bucket:'working',ownerAgentId:'a',ownerName:'A'})]
+ return render({agents:[waitingAgent],missions:[mission]})
+}
+const waitMission=(waits:Record<string,unknown>,extra:Record<string,unknown>={})=>({missionId:'m',threadId:'t',memberAgentIds:['a'],runningAgentIds:['a'],title:'Mission',activeRunWaits:waits,...extra}) as unknown as MissionRecord
+
+it('shows the four explicit Core wait kinds with a short label and one summary sentence',()=>{
+ const cases=[['user_approval','等你批准','等你批准：git push origin main'],
+  ['gateway','等网关','网关还有 2 条输入待投递'],
+  ['remote_node','等远程节点','远程节点 node-7 当前离线'],
+  ['error','出错','运行失败：尚未配置运行端']] as const
+ for(const [kind,label,summary] of cases){
+  const mission=waitMission({a:{kind,summary}})
+  const [target]=botBoardTargets([waitingAgent],[],[mission],[])
+  expect(target.wait).toEqual({kind,label,summary,full:summary})
+  // A wait fact never rewrites the existing bucket projection.
+  expect(target.status).toBe('进行中');expect(botBoardBucket(target!)).toBe('working')
+  const html=waitingBoard(mission)
+  expect(html).toContain(`data-wait-kind="${kind}"`)
+  expect(html).toContain(`>${label}<`)
+  expect(html).toContain(summary)
+ }
+})
+
+it('shows nothing when Core sends no wait, an unattributed wait, or an unknown kind',()=>{
+ const plain={missionId:'m',threadId:'t',memberAgentIds:['a'],runningAgentIds:['a'],title:'Mission'} as unknown as MissionRecord
+ expect(botBoardTargets([waitingAgent],[],[plain],[])[0]?.wait).toBeNull()
+ expect(waitingBoard(plain)).not.toContain('ln-board-wait')
+ expect(botBoardTargets([waitingAgent],[],[{...plain,activeRunWaits:{}} as unknown as MissionRecord],[])[0]?.wait).toBeNull()
+ // Another agent's wait is not this card's fact.
+ expect(botBoardTargets([waitingAgent],[],[waitMission({b:{kind:'gateway',summary:'别人的等待'}})],[])[0]?.wait).toBeNull()
+ expect(waitingBoard(waitMission({b:{kind:'gateway',summary:'别人的等待'}}))).not.toContain('ln-board-wait')
+ // Kinds this build does not know stay hidden instead of guessing.
+ expect(botBoardTargets([waitingAgent],[],[waitMission({a:{kind:'future_kind',summary:'x'}})],[])[0]?.wait).toBeNull()
+ expect(botBoardWait('a',[waitMission({a:{kind:'future_kind',summary:'x'}})])).toBeNull()
+ // A missing summary still shows the honest label only.
+ expect(botBoardTargets([waitingAgent],[],[waitMission({a:{kind:'gateway'}})],[])[0]?.wait).toEqual({kind:'gateway',label:'等网关',summary:'',full:''})
+})
+
+it('attributes a wait to the card mission instead of mixing missions',()=>{
+ const errorMission=waitMission({a:{kind:'error',summary:'失败一'}},{missionId:'m1',title:'One'})
+ const gatewayMission=waitMission({a:{kind:'gateway',summary:'等待二'}},{missionId:'m2',title:'Two'})
+ expect(botBoardWait('a',[errorMission])).toEqual({kind:'error',label:'出错',summary:'失败一',full:'失败一'})
+ expect(botBoardWait('a',[errorMission,gatewayMission],'m2')).toEqual({kind:'gateway',label:'等网关',summary:'等待二',full:'等待二'})
+ // No preferred match and more than one candidate is ambiguous: keep quiet.
+ expect(botBoardWait('a',[errorMission,gatewayMission],'m9')).toBeNull()
+ expect(botBoardWait('b',[errorMission,gatewayMission])).toBeNull()
+ const [target]=botBoardTargets([waitingAgent],[],[errorMission,gatewayMission],[])
+ expect(target?.wait).toEqual({kind:'error',label:'出错',summary:'失败一',full:'失败一'})
+})
+
+it('keeps a long wait summary inside a narrow card',()=>{
+ const long='等你批准：'.concat('把整份发布清单逐个环境核对一遍'.repeat(6))
+ const summary=boardWaitSummary(long)
+ expect(Array.from(summary)).toHaveLength(BOARD_WAIT_SUMMARY_MAX)
+ expect(summary.endsWith('…')).toBe(true)
+ expect(long.startsWith(summary.slice(0,-1))).toBe(true)
+ expect(boardWaitSummary('  等待   网关\n投递 ')).toBe('等待 网关 投递')
+ expect(boardWaitSummary(null)).toBe('')
+ const emoji=boardWaitSummary('🚀'.repeat(BOARD_WAIT_SUMMARY_MAX+10))
+ expect(emoji.slice(0,-1)).toBe('🚀'.repeat(BOARD_WAIT_SUMMARY_MAX-1))
+ const html=waitingBoard(waitMission({a:{kind:'user_approval',summary:long}}))
+ expect(html).toContain(summary);expect(html).not.toContain(`>${long}<`)
+ // The clipped sentence still carries its full text as the hover title.
+ expect(html).toContain(`title="${long}"`)
+ const css=readFileSync(new URL('./bot-board.css',import.meta.url),'utf8')
+ expect(css).toMatch(/\.ln-board-wait-summary\s*\{[^}]*overflow-wrap:\s*anywhere/)
+ expect(css).toMatch(/\.ln-board-wait-summary\s*\{[^}]*line-clamp:\s*2/)
+ expect(css).toMatch(/\.ln-board-wait-label\s*\{[^}]*white-space:\s*nowrap/)
+ expect(css).toMatch(/@media \(max-width: 700px\) \{[\s\S]*?\.ln-board-wait-summary \{ flex-basis: 100%; \}/)
+})
+
+it('puts a wait only on the card that can attribute it, once per mission and owner',()=>{
+ const one=waitMission({a:{kind:'user_approval',summary:'批准一'}},{missionId:'m1',title:'One'})
+ const two=waitMission({a:{kind:'gateway',summary:'等待二'}},{missionId:'m2',title:'Two'})
+ board.cards=[card({key:'mission:m1',bucket:'working',taskId:null,ownerAgentId:'a',missionTitle:'One'}),
+  card({key:'mission:m2',bucket:'working',taskId:null,ownerAgentId:'a',missionTitle:'Two'}),
+  card({key:'mission:m1',bucket:'working',taskId:null,ownerAgentId:'a',missionTitle:'One again'})]
+ const html=render({agents:[waitingAgent],missions:[one,two]})
+ const articles=html.split('<article').slice(1)
+ expect(articles).toHaveLength(3)
+ // 每张卡只认自己 Mission 的那条等待，不把别的 Mission 的等待贴过来。
+ expect(articles[0]).toContain('data-wait-kind="user_approval"');expect(articles[0]).toContain('批准一');expect(articles[0]).not.toContain('等待二')
+ expect(articles[1]).toContain('data-wait-kind="gateway"');expect(articles[1]).toContain('等待二');expect(articles[1]).not.toContain('批准一')
+ // 一条等待事实只标一处：同一 Mission 的同一助手不会在第二张卡上重复出现。
+ expect(articles[2]).not.toContain('data-wait-kind')
+ // 没有负责人的工作项无法归因，就不显示——不猜。
+ board.cards=[card({key:'task:task-1',bucket:'working',ownerAgentId:null,ownerName:null})]
+ expect(render({agents:[waitingAgent],missions:[one]})).not.toContain('ln-board-wait')
 })

@@ -63,8 +63,32 @@ export interface ExecutionConsoleSnapshot {
   run: Pick<AgentRunView, 'status' | 'waitReason' | 'terminalReasonCode'>
   evidence: AgentRunExecutionEvidenceView[]
   publicOutput: string | null
+  /** Additive Core facts: the sealed card budget dropped the oldest Evidence. */
+  evidenceTruncated?: boolean
+  /** Additive Core fact: the sealed card body keeps only its opening part. */
+  publicOutputTruncated?: boolean
+  /** Additive Core fact: how many oldest Evidence rows the budget dropped. */
+  droppedCount?: number
   startedAt: string | null
   terminalAt: string | null
+}
+
+/**
+ * One honest sentence when Core's sealed budget hid part of this Run. It is
+ * derived only from Core's own markers: a missing or unknown marker stays silent
+ * instead of guessing that something was dropped.
+ */
+export function executionConsoleDegradationNotice(
+  snapshot: ExecutionConsoleSnapshot
+): string | null {
+  const evidenceDropped = snapshot.evidenceTruncated === true
+  const outputShortened = snapshot.publicOutputTruncated === true
+  if (!evidenceDropped && !outputShortened) return null
+  const dropped = Number.isFinite(snapshot.droppedCount) ? Math.max(0, Math.trunc(snapshot.droppedCount ?? 0)) : 0
+  const parts: string[] = []
+  if (evidenceDropped) parts.push(dropped ? `省略了 ${dropped} 条较早执行记录` : '省略了较早执行记录')
+  if (outputShortened) parts.push('正文只显示开头部分')
+  return `展示上限：${parts.join('，')}。打开执行台可查看完整内容。`
 }
 
 /**
@@ -86,6 +110,8 @@ export function feishuExecutionStateCard(
         : [{ tag: 'markdown', content: '暂无公开执行记录。' }]))
       elements.push({ tag: 'hr' })
     }
+    const degradation = executionConsoleDegradationNotice(snapshot)
+    if (degradation) elements.push({ tag: 'markdown', content: degradation })
     const buttons: CardElement[] = [{
       tag: 'button',
       text: {

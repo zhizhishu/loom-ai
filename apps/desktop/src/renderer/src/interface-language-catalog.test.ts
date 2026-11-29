@@ -69,6 +69,8 @@ describe('English interface catalog', () => {
       ...[
         'delivery_unknown', 'runtime_recovery', 'network_recovery',
         'network_recovery_blocked', 'recovery_blocked', 'approval', 'user_input',
+        'runtime_delivery', 'runtime_delivery_recovery', 'action_execution',
+        'unknown_action_outcome', 'context_compaction', 'skill_projection_drain',
         'unknown_reason'
       ].map((reason) => run('waiting', reason))
     ]

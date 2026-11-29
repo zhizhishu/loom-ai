@@ -96,6 +96,30 @@ describe('Feishu execution console card', () => {
     expect(JSON.stringify(buttons(card)[2])).not.toContain('snapshotSequence')
   })
 
+  it('tells the user when the sealed budget hid part of the card', () => {
+    const degraded = feishuExecutionStateCard(snapshot('succeeded', {
+      evidenceTruncated: true, publicOutputTruncated: true, droppedCount: 12
+    }), { executionViewUrl: null, recentOutputVisible: true })
+    expect(bodyText(degraded)).toContain('展示上限：省略了 12 条较早执行记录，正文只显示开头部分。')
+    expect(buttons(degraded).map((button) => (button.text as { content: string }).content))
+      .toEqual(['收起最近输出'])
+
+    // A legacy sealed row and a live snapshot carry no markers: stay silent.
+    const legacy = feishuExecutionStateCard(snapshot('succeeded'), {
+      executionViewUrl: null, recentOutputVisible: true
+    })
+    expect(bodyText(legacy)).not.toContain('展示上限')
+    expect(bodyText(feishuExecutionStateCard(snapshot('succeeded', { evidenceTruncated: false }), {
+      executionViewUrl: null, recentOutputVisible: true
+    }))).not.toContain('展示上限')
+
+    // The count is published only when Core actually published one.
+    const droppedOnly = feishuExecutionStateCard(snapshot('succeeded', { evidenceTruncated: true }), {
+      executionViewUrl: null, recentOutputVisible: true
+    })
+    expect(bodyText(droppedOnly)).toContain('展示上限：省略了较早执行记录。')
+  })
+
   it('renders bounded latest public items as collapsed commands with Feishu-only results', () => {
     const card = feishuExecutionStateCard(snapshot('running', {
       evidence: Array.from({ length: 40 }, (_, index) => command(

@@ -22,6 +22,11 @@
 .ln-board-card-head > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ln-board-card strong { font-size: 14px; overflow-wrap: anywhere; }
 .ln-board-card p { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 等待原因是 Core 的一条事实：标签始终带文字，summary 可换行，窄卡里最多两行。 */
+.ln-board-wait { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; color: var(--ln-muted); }
+.ln-board-wait-label { flex: none; max-width: 100%; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ln-blue) 16%, transparent); color: var(--ln-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ln-board-wait[data-wait-kind=error] .ln-board-wait-label { background: color-mix(in srgb, var(--ln-danger) 16%, transparent); }
+.ln-board-wait-summary { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; word-break: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* 状态不用颜色单独承载：徽标始终带文字，边框/底色只是辅助。 */
 .ln-board-reason { align-self: flex-start; padding: 2px 10px; border: 1px solid var(--ln-line); border-radius: 999px; font-size: 12px; }
 .ln-board-reason[data-reason="待批准"], .ln-board-reason[data-reason="待确认"] { border-color: var(--ln-blue); color: var(--ln-blue); }
@@ -38,6 +43,7 @@
   .ln-bot-board { min-width: 0; padding: calc(16px + var(--top, 0px)) 16px calc(16px + var(--bottom, 0px)); }
   .ln-board-columns { grid-template-columns: minmax(0, 1fr); }
   .ln-board-column { padding: 10px; }
+  .ln-board-wait-summary { flex-basis: 100%; }
   .ln-bot-board-search { flex: 1 1 100%; width: 100%; }
   .ln-bot-board select { flex: 1 1 100%; width: 100%; }
 }

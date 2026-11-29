@@ -84,6 +84,8 @@ type CoreExecutionWebSnapshot = {
   thread: { id: string; title: string }
   agent: { id: string; displayName: string }
   runs: CoreExecutionWebRun[]
+  /** Additive: present only when Core's 512 KiB budget degraded Run content. */
+  truncated?: boolean
 }
 
 type Grant = {
@@ -606,6 +608,7 @@ function publicExecutionSnapshot(raw: CoreExecutionWebSnapshot): PublicExecution
     schemaVersion: 1,
     focusRunId: raw.focusRunId,
     terminal: Boolean(focus && isTerminal(focus.status)),
+    ...(raw.truncated === true ? { truncated: true } : {}),
     thread: { id: raw.thread.id, title: bounded(raw.thread.title, 120) },
     agent: { id: raw.agent.id, displayName: bounded(raw.agent.displayName, 80) },
     runs

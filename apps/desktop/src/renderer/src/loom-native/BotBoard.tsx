@@ -2,7 +2,7 @@
 // 的「按工作项」只读投影给出（本组件不新增任何请求或写入路径）。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentProfile, ConversationItem, MissionRecord, WorkBundle } from './types'
-import { botBoardBucket, botBoardTargets, type BoardTarget } from './bot-board'
+import { botBoardBucket, botBoardTargets, botBoardWait, type BoardTarget } from './bot-board'
 import { collaborationCards, type CollabBucket, type CollabCard } from './collaboration-board'
 import { markViewed, readSeenIds } from './bot-board-seen'
 import { SurfaceDialog } from './Controls'
@@ -82,17 +82,41 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
     }
     onOpen(card)
   }
-  const card = (item: CollabCard) => <article key={item.key} className="ln-board-card" data-bucket={item.bucket}>
-    {item.reason && <span className="ln-board-reason" data-reason={item.reason}>{item.reason}</span>}
-    <div className="ln-board-card-head"><span>
-      <strong>{item.taskTitle ?? item.missionTitle ?? '未命名工作项'}</strong>
-      {item.taskTitle && item.missionTitle && <small>{item.missionTitle}</small>}
-    </span></div>
-    <small>{item.ownerName ? `负责人 ${item.ownerName}` : '未指派负责人'} · {item.statusLabel}</small>
-    {item.progress && <span className="ln-board-progress"><small>已完成 {item.progress.completed} / {item.progress.total} 项</small>{item.progress.current && <p>{item.progress.current}</p>}</span>}
-    {item.latestArtifactTitle && <p className="ln-board-artifact">最近产物：{item.latestArtifactTitle}</p>}
-    <button type="button" className="ln-board-action" disabled={!item.threadId || !!error} onClick={() => openCard(item)}>{item.bucket === 'review' ? '查看成果' : '打开会话'}</button>
-  </article>
+  // 等待原因只来自 Core 的 activeRunWaits（`botBoardWait` 没事实就给 null，不猜）。卡片自己
+  // 属于哪个 Mission，就只在那份 Mission 里找该负责人的等待；定位不到 Mission 才退回唯一候选。
+  const missionOfCard = useMemo(() => {
+    const byTask = new Map<string, string>()
+    for (const bundle of bundles) for (const task of bundle.tasks) byTask.set(task.taskId, bundle.mission.missionId)
+    return (item: CollabCard): string | null => item.taskId !== null
+      ? byTask.get(item.taskId) ?? null
+      : item.key.startsWith('mission:') ? item.key.slice('mission:'.length) : null
+  }, [bundles])
+  // 同一 Mission 的同一助手只标一处：一条等待事实不复制贴到第二张卡上。
+  const markedWaits = new Set<string>()
+  const waitOf = (item: CollabCard) => {
+    if (item.ownerAgentId === null) return null
+    const missionId = missionOfCard(item)
+    const wait = botBoardWait(item.ownerAgentId, missionId === null ? missions : missions.filter(mission => mission.missionId === missionId))
+    const mark = `${missionId ?? ''}@${item.ownerAgentId}`
+    if (wait === null || markedWaits.has(mark)) return null
+    markedWaits.add(mark)
+    return wait
+  }
+  const card = (item: CollabCard) => {
+    const wait = waitOf(item)
+    return <article key={item.key} className="ln-board-card" data-bucket={item.bucket}>
+      {item.reason && <span className="ln-board-reason" data-reason={item.reason}>{item.reason}</span>}
+      <div className="ln-board-card-head"><span>
+        <strong>{item.taskTitle ?? item.missionTitle ?? '未命名工作项'}</strong>
+        {item.taskTitle && item.missionTitle && <small>{item.missionTitle}</small>}
+      </span></div>
+      <small>{item.ownerName ? `负责人 ${item.ownerName}` : '未指派负责人'} · {item.statusLabel}</small>
+      {wait && <p className="ln-board-wait" data-wait-kind={wait.kind}><span className="ln-board-wait-label">{wait.label}</span>{wait.summary && <span className="ln-board-wait-summary" title={wait.full === wait.summary ? undefined : wait.full}>{wait.summary}</span>}</p>}
+      {item.progress && <span className="ln-board-progress"><small>已完成 {item.progress.completed} / {item.progress.total} 项</small>{item.progress.current && <p>{item.progress.current}</p>}</span>}
+      {item.latestArtifactTitle && <p className="ln-board-artifact">最近产物：{item.latestArtifactTitle}</p>}
+      <button type="button" className="ln-board-action" disabled={!item.threadId || !!error} onClick={() => openCard(item)}>{item.bucket === 'review' ? '查看成果' : '打开会话'}</button>
+    </article>
+  }
   return <SurfaceDialog open={open} onClose={onClose} theme={theme} title="协作面板" description="按工作项只读投影 · 要你处理、工作中、待查看">
     <section className="ln-bot-board">
       <div className="ln-bot-board-header">

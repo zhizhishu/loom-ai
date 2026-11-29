@@ -447,6 +447,9 @@ function App(): React.JSX.Element {
             {error === 'expired' && <div className="web-reconnect" role="alert">
               此执行台链接已失效。请回到渠道会话，重新打开执行台。
             </div>}
+            {snapshot.truncated === true && <p className="web-degraded" role="status">
+              内容超出展示上限，较早的执行记录已收起；请在 Rovai 中查看完整执行记录。
+            </p>}
             <div className="execution-drawer-body">
               {current.length > 0 && <section aria-label="当前执行"><ol className="execution-process-timeline">
                 {current.map(renderRun)}
