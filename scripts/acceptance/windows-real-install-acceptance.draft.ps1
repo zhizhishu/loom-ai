@@ -221,6 +221,16 @@
       * -InstallOnly never claims a model result: the model lane belongs to the cloud VM
         real deepseek acceptance, so REAL_MODEL_IDENTITY, REAL_MODEL, DOCX_MARKER and
         PPTX_PREVIEW are N/A there and no model message, Mission or preview is created.
+      * the install-only STOP row is a race, not a veto. The message it sends still has to
+        be accepted and still has to create an AgentRun; but this run configures no model,
+        so Core's own admission answers block Run start explicitly with a
+        runtime/model/adapter/credential/provider configuration code
+        (crates/rovai-core/src/read_model.rs:3208-3231, agent_profile.rs:4874-4933) and
+        the Run may already be `failed` before the harness ever observes it. In that one
+        case, and only when the failure reason is read from the Run itself, STOP is N/A:
+        the cancel control path belongs to the model lane this mode does not exercise. An
+        unattributable failure, a non-install-only run, or a Run that is still live still
+        has to reach `cancelled` through agentRuns.cancel.
 #>
 [CmdletBinding()]
 param(
@@ -2608,12 +2618,110 @@ function Invoke-PptxUploadInstallOnly([string]$ThreadId) {
             $attachmentId, $sourcePath, $uploadedSlides, $uploadedSha, $expectedBytes)
 }
 
+# Install-only STOP: the failure reasons that mean "this Run never needed a cancel".
+# Core records them as the Run's terminal_reason_code / last_error_code (the exact set
+# read_model.rs:3208-3231 promotes onto the public view) and as the blocked
+# member's runtimeReadiness blockers (agent_profile.rs:5650-5700, 4874-4933): a Run in
+# install-only mode has no configured adapter, Runtime, model, credential or provider, so
+# it fails on admission instead of ever becoming cancellable. This list is the ONLY
+# accepted explanation; nothing else is pattern-matched, and a `failed` Run whose reason is
+# absent or unknown stays a FAIL.
+$script:InstallOnlyUnavailableReasonCodes = @(
+    'agent_unavailable',
+    'member_away',
+    'member_removed',
+    'runtime_not_configured',
+    'runtime_configuration_invalid',
+    'runtime_configuration_adapter_mismatch',
+    'conversation_runtime_override_unsupported',
+    'adapter_installation_missing',
+    'adapter_installation_disabled',
+    'runtime_permission_adapter_mismatch',
+    'runtime_permission_schema_mismatch',
+    'runtime_permission_values_invalid',
+    'runtime_permission_option_unknown',
+    'runtime_permission_option_unsupported',
+    'runtime_permission_value_invalid',
+    'runtime_permission_value_required',
+    'runtime_model_options_invalid',
+    'runtime_model_unavailable',
+    'runtime_model_option_unknown',
+    'runtime_model_option_invalid',
+    'runtime_adapter_not_implemented',
+    'remote_run_creation_not_connected',
+    # Core's public RuntimeFailureView codes for the same admission lane
+    # (crates/rovai-core/src/runtime_failure.rs:23-41, agent_profile.rs:5755-5765).
+    'runtime_authentication_required',
+    'runtime_path_missing',
+    'runtime_probe_transient_failure',
+    'runtime_identity_changed',
+    'runtime_capability_incompatible'
+)
+
+function Get-InstallOnlyRunReasonCodes($Run) {
+    # Read the reason from the Run's own fields only - failure.code/detail/summary, the
+    # terminal reason, the last error code and the wait reason - and return the codes that
+    # are on the allow-list above. Free text is never matched, so an unrelated `failed`
+    # Run cannot be explained away.
+    $codes = New-Object 'Collections.Generic.List[string]'
+    $add = {
+        param($Value)
+        if ($null -eq $Value) { return }
+        $text = ([string]$Value).Trim()
+        if (-not $text) { return }
+        foreach ($candidate in @($text -split '[\s,;|/]+')) {
+            $trimmed = $candidate.Trim()
+            if ($script:InstallOnlyUnavailableReasonCodes -contains $trimmed -and -not $codes.Contains($trimmed)) {
+                $codes.Add($trimmed)
+            }
+        }
+    }
+    foreach ($field in @('terminalReasonCode', 'lastErrorCode', 'waitReason', 'reasonCode')) {
+        & $add (Get-Value $Run $field)
+    }
+    $failure = Get-Value $Run 'failure'
+    foreach ($field in @('code', 'detail', 'summary')) { & $add (Get-Value $failure $field) }
+    return @($codes)
+}
+
+function Get-InstallOnlyStopNarrative($Run) {
+    # A short, secret-free quote of what the Run itself says, for the evidence and detail.
+    $failure = Get-Value $Run 'failure'
+    $parts = New-Object 'Collections.Generic.List[string]'
+    foreach ($pair in @(
+            @('status', (Get-Value $Run 'status')),
+            @('terminalReasonCode', (Get-Value $Run 'terminalReasonCode')),
+            @('lastErrorCode', (Get-Value $Run 'lastErrorCode')),
+            @('waitReason', (Get-Value $Run 'waitReason')),
+            @('failure.code', (Get-Value $failure 'code')),
+            @('failure.origin', (Get-Value $failure 'origin')),
+            @('failure.phase', (Get-Value $failure 'phase')),
+            @('failure.summary', (Get-Value $failure 'summary')),
+            @('failure.detail', (Get-Value $failure 'detail'))
+        )) {
+        $value = $pair[1]
+        if ($null -eq $value) { continue }
+        $text = Hide-Secrets (([string]$value) -replace '\r?\n', ' ').Trim()
+        if (-not $text) { continue }
+        if ($text.Length -gt 240) { $text = $text.Substring(0, 240) + '...' }
+        $parts.Add(($pair[0] + '=' + $text))
+    }
+    return ($parts -join '; ')
+}
+
 function Invoke-StopCheckInstallOnly([string]$ThreadId, [string]$AgentId) {
     # No provider credential exists in install-only mode, so the Run this message creates is
-    # expected to stay queued/waiting (it never has to reach running). thread.messages.send
-    # and agentRuns.cancel are still the real Web/API control path: a Run that is never
-    # created, a cancel that is rejected or a Run that does not end cancelled is a FAIL, and
-    # no PASS is ever recorded without observing the cancelled Run.
+    # either left queued/waiting (and cancelled through agentRuns.cancel) or, because Core
+    # admission has no Runtime/model/credential/provider to start it with, already `failed`
+    # with an explicit configuration reason before the first observation. Both outcomes are
+    # acceptable here, but they prove different things:
+    #   * a live (non-terminal) Run and every non-install-only run must reach `cancelled`
+    #     through the real agentRuns.cancel control path, otherwise FAIL;
+    #   * an install-only Run that is already `failed` for an allow-listed
+    #     runtime/model/adapter/credential/provider reason reports N/A, because the cancel
+    #     path belongs to the model lane this mode does not exercise;
+    #   * a `failed` Run with no recognizable reason, or any other terminal outcome, is a
+    #     FAIL - nothing is inferred from an unattributable failure.
     $terminal = @('succeeded', 'failed', 'cancelled')
     $before = Get-CampSnapshot $ThreadId
     $excluded = New-Object 'Collections.Generic.HashSet[string]'
@@ -2642,6 +2750,34 @@ function Invoke-StopCheckInstallOnly([string]$ThreadId, [string]$AgentId) {
     $status = [string](Get-Value $run 'status')
     $observed = New-Object 'Collections.Generic.List[string]'
     [void]$observed.Add($status)
+
+    # The message is accepted and the Run exists (checked above), so this Run is the only
+    # Run that can be judged. An already-failed Run is decided before any cancel attempt:
+    # cancelling a failed Run would prove nothing about the cancel control path.
+    if ($status -eq 'failed' -and $script:InstallOnly) {
+        $reasonCodes = @(Get-InstallOnlyRunReasonCodes $run)
+        $narrative = Get-InstallOnlyStopNarrative $run
+        if ($reasonCodes.Count -gt 0) {
+            $script:Evidence['stop'] = [ordered]@{
+                threadId = $ThreadId
+                messageId = $messageId
+                agentRunId = $runId
+                observedStatuses = @($observed)
+                finalStatus = $status
+                reasonCodes = @($reasonCodes)
+                reason = $narrative
+                cancelCommands = 0
+                mode = 'install-only (model-free: Run failed on Runtime/model admission before any cancel)'
+            }
+            Add-Result 'STOP' 'N/A' ("install-only model-free run: thread.messages.send was accepted as message {0} and created AgentRun {1}, which Core admission already failed as {2} ({3}); the agentRuns.cancel control path belongs to the model-running lane this install-only run does not exercise" -f `
+                    $messageId, $runId, $status, (@($reasonCodes) -join ','))
+            return
+        }
+        Add-Result 'STOP' 'FAIL' ("the AgentRun {0} for message {1} was already {2}, but its reason is not a recognizable no-Runtime/no-model/no-credential/no-provider admission code, so the failure cannot be attributed to install-only mode ({3})" -f `
+                $runId, $messageId, $status, $(if ($narrative) { $narrative } else { 'no failure, terminal-reason or error field recorded' }))
+        return
+    }
+
     $cancelCommands = 0
     while ($terminal -notcontains $status -and $cancelCommands -lt 5 -and (Get-Date) -lt $deadline) {
         $cancelCommands++
@@ -2685,6 +2821,7 @@ function Invoke-StopCheckInstallOnly([string]$ThreadId, [string]$AgentId) {
     if ($status -eq 'cancelled') {
         $script:Evidence['stop'] = [ordered]@{
             threadId = $ThreadId
+            messageId = $messageId
             agentRunId = $runId
             observedStatuses = @($observed)
             finalStatus = $status
@@ -2697,8 +2834,10 @@ function Invoke-StopCheckInstallOnly([string]$ThreadId, [string]$AgentId) {
         return
     }
     if ($cancelCommands -eq 0 -and $terminal -contains $status) {
-        Add-Result 'STOP' 'FAIL' ("the AgentRun {0} was already {1} when it was first observed, so agentRuns.cancel could not cancel it and the cancel control path is unproven" -f `
-                $runId, $status)
+        # Reachable only for a non-install-only Run (install-only failed Runs are decided
+        # above) or for a Run that settled on its own before the first cancel command.
+        Add-Result 'STOP' 'FAIL' ("the AgentRun {0} for message {1} was already {2} when it was first observed, so agentRuns.cancel could not cancel it and the cancel control path is unproven" -f `
+                $runId, $messageId, $status)
         return
     }
     if ($terminal -contains $status) {

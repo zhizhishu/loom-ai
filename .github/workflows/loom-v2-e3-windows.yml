@@ -107,7 +107,7 @@ jobs:
       - name: Check the V2 workflow fail-closed contract
         shell: pwsh
         run: |
-          node --test --test-force-exit scripts/lib/loom-v2-e3-workflow-contract.test.mjs scripts/lib/embedded-pi.test.mjs scripts/lib/windows-native-stack.test.mjs scripts/lib/personal-install.test.mjs
+          node --test --test-force-exit scripts/lib/loom-v2-e3-workflow-contract.test.mjs scripts/lib/loom-v2-win-acceptance-harness.test.mjs scripts/lib/embedded-pi.test.mjs scripts/lib/windows-native-stack.test.mjs scripts/lib/personal-install.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'V2 E3 CI contract test failed' }
 
       - name: Checkout pinned optional Pi Purge source
