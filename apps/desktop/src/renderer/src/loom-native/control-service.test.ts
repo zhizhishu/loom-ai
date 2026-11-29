@@ -388,3 +388,48 @@ describe('control-service boundaries', () => {
     expect(Object.keys(attempt.input).sort()).toEqual(['commandId', 'expectedRevision', 'missionId', 'paused'])
   })
 })
+
+// 独立审查者的**新候选**跟着名册投影走：从未使用的旧预置默认不进候选，开关打开后可选。
+// 历史绑定不动：已保存的 reviewer 仍回显、仍通过 controlPanelProblems 校验。
+describe('control-service reviewer candidates follow the roster projection', () => {
+  const preset = (agentId: string) => agent(agentId, { isUnusedLegacyPreset: true })
+  const roster = () => [agent('agent-1'), agent('agent-2'), preset('luoke')]
+  const scope = () => knownScope(['agent-1', 'agent-2', 'luoke'])
+
+  it('leaves a hidden preset out of the new candidates by default', () => {
+    expect(reviewerChoices(roster(), scope(), 'agent-1', { showHidden: false }).map(entry => entry.agentId))
+      .toEqual(['agent-2'])
+  })
+
+  it('offers it again once the shared switch is on', () => {
+    expect(reviewerChoices(roster(), scope(), 'agent-1', { showHidden: true }).map(entry => entry.agentId))
+      .toEqual(['agent-2', 'luoke'])
+  })
+
+  it('keeps an agent whose flag is missing selectable (fail-open)', () => {
+    expect(reviewerChoices([agent('agent-1'), agent('agent-2')], knownScope(), 'agent-1', { showHidden: false })
+      .map(entry => entry.agentId)).toEqual(['agent-2'])
+  })
+
+  it('still excludes the assignee and removed members', () => {
+    const agents = [agent('agent-1'), agent('agent-2', { presence: 'removed' }), preset('luoke')]
+    expect(reviewerChoices(agents, knownScope(['agent-1', 'agent-2', 'luoke']), 'agent-1', { showHidden: true })
+      .map(entry => entry.agentId)).toEqual(['luoke'])
+  })
+
+  it('echoes an already-bound hidden reviewer so saved choices keep their name', () => {
+    expect(reviewerChoices(roster(), scope(), 'agent-1', { showHidden: false, keepAgentId: 'luoke' })
+      .map(entry => entry.agentId)).toEqual(['agent-2', 'luoke'])
+  })
+
+  it('leaves validation of stored reviewers untouched (history is not re-projected)', () => {
+    const tasks = [task('t1', 'agent-1')]
+    const draftWithPreset = { ...draft(), reviewers: { t1: 'luoke' } }
+    expect(controlPanelProblems(draftWithPreset, tasks, roster(), scope())).toEqual([])
+    const built = beginConfigure({
+      missionId: 'm1', commandId: 'cmd-keep', expectedRevision: 0,
+      draft: draftWithPreset, tasks, agents: roster(), scope: scope()
+    })
+    expect('attempt' in built).toBe(true)
+  })
+})

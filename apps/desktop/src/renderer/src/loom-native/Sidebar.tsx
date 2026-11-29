@@ -1,10 +1,25 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { HiddenThreadItem, AgentProfile, ConversationItem } from './types'
 import { Avatar, LoomMark } from './Avatar'
 import { GroupAvatar } from './GroupAvatar'
 import { Icon, IconButton } from './icons'
 import { sortConversationItems } from './conversation-order'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
+import { unusedLegacyPresets } from './assistant-visibility'
+import { AssistantVisibilityToggle, useShowHiddenPresets } from './AssistantVisibilityToggle'
+
+/**
+ * 会话列表里的助手入口行跟着名册投影走：`service.ts:167-176` 会给每个在职成员合成一行
+ * `agent:<id>`（`threadId === null`），所以未使用的旧预置会在这里露出一个直接对话入口。
+ *
+ * 真会话（`threadId !== null`）永不因本特性隐藏：隐藏助手不等于删历史。
+ */
+export function sidebarVisibleItems(items: readonly ConversationItem[], agents: readonly AgentProfile[], showHidden: boolean): ConversationItem[] {
+  if (showHidden) return [...items]
+  const hiddenAgentIds = new Set(unusedLegacyPresets(agents).map(agent => agent.agentId))
+  if (hiddenAgentIds.size === 0) return [...items]
+  return items.filter(item => item.threadId !== null || item.agentId === null || !hiddenAgentIds.has(item.agentId))
+}
 
 export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden }: {
   agents: AgentProfile[]; items: ConversationItem[]; selectedId: string | null; loading: boolean
@@ -19,10 +34,14 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   onRestoreHidden?(threadId: string): void
 }) {
   const [showHidden, setShowHidden] = useState(false)
+  // 名册投影的状态（与上面「已隐藏的群」不是同一件事，名字不能混）。
+  const { showHidden: showHiddenPresets } = useShowHiddenPresets()
+  const liveAgents = useMemo(() => agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt), [agents])
+  const hiddenPresetCount = useMemo(() => unusedLegacyPresets(liveAgents).length, [liveAgents])
   // 隐藏 = 从我的列表拿出去（Mikka 群行的 hidden，bot-list.tsx:54-55）：群还在，
   // 只是主列表不再列它，恢复后重新出现。
   const hiddenIds = new Set(hidden.map(row => row.id))
-  const visible = items.filter(item => item.threadId === null || !hiddenIds.has(item.threadId))
+  const visible = sidebarVisibleItems(items.filter(item => item.threadId === null || !hiddenIds.has(item.threadId)), liveAgents, showHiddenPresets)
   // 置顶 → 时间 → 名字；没有置顶事实时就是「最新在上，同一时间按名字」。
   const rows = sortConversationItems(visible)
   const groupMembers = (item: ConversationItem): AgentProfile[] | null => {
@@ -54,6 +73,7 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
       })}
       {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>还没有对话</EmptyTitle><EmptyDescription>先建一个群聊，或从左侧 ＋ 开始单聊。</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>新建群聊</button></EmptyContent></Empty>}
     </div>
+    {hiddenPresetCount > 0 && <div style={{ padding: '0 12px 10px' }}><AssistantVisibilityToggle variant="compact" hiddenCount={hiddenPresetCount}/></div>}
     {hidden.length > 0 && <div className="ln-hidden">
       <button type="button" className="ln-hidden-toggle" aria-expanded={showHidden} onClick={() => setShowHidden(value => !value)}>
         <Icon name="panel" size={14}/><span>已隐藏</span><small>{hidden.length}</small>

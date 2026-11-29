@@ -170,3 +170,19 @@ Rovai AI does not claim rights in third-party product names, logos,
 trademarks, characters, or people merely because a compatibility surface,
 notice, schema, or project artwork refers to them. All such rights remain with
 their respective owners.
+
+## 11. Assistant Creation Flow Reference (no source copied)
+
+The assistant-creation flow in `apps/desktop/src/renderer/src/loom-native/` — name and
+avatar first, every other setting optional and editable later — was designed with
+reference to Mikka commit `250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d`.
+
+No Mikka source code, schema, copy, translation, or asset is included for that flow.
+Mikka's public new-bot surface is a slot that throws instead of a usable form
+(`components/slots/new-bot.tsx`), and its server-side bot creation writes Mikka's own
+table layout (`lib/bot-create.ts`), which is incompatible with LOOM's Rust
+`members.create` command. The flow was therefore implemented independently on LOOM's own
+`members.create` / `members.runtime.set` commands and the existing resumable setup
+(session draft/attempt keys, command-id replay, rejected-create handling).
+
+This notice makes no claim about Mikka's license and does not relicense any upstream code.

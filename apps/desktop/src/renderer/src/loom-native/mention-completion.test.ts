@@ -163,3 +163,46 @@ describe('mentionScope gates completion to a synced group', () => {
     expect(mentionScope(null, snapshot, true)).toBeNull()
   })
 })
+
+// 名册投影只作用在候选列表上：Core 标成「从未使用的旧预置」的成员默认不进候选，
+// 开关打开后照常进入。收件人解析、@ 名字向右扩与插入文本都不受这份投影影响。
+// 这里显式传 showHidden（第三参）而不读存储，用例之间不共享任何浏览器状态。
+describe('mention candidates follow the roster projection', () => {
+  const roster: MentionMember[] = [
+    { agentId: 'a1', displayName: 'Hanzi' },
+    { agentId: 'a2', displayName: 'Luoke', isUnusedLegacyPreset: true },
+    { agentId: 'a3', displayName: 'Muwa', isUnusedLegacyPreset: true },
+    { agentId: 'a4', displayName: 'Linxi' }
+  ]
+
+  it('hides the flagged presets by default', () => {
+    expect(filterMentionMembers(roster, '', false).map(member => member.agentId)).toEqual(['a1', 'a4'])
+    expect(mentionOptions(roster, 'lu', false)).toEqual([])
+  })
+
+  it('brings them back when the switch is on, keeping the given order', () => {
+    expect(mentionOptions(roster, '', true).map(member => member.agentId)).toEqual(['a1', 'a2', 'a3', 'a4'])
+    expect(mentionOptions(roster, 'mu', true).map(member => member.agentId)).toEqual(['a3'])
+  })
+
+  it('keeps a member whose flag is missing (fail-open)', () => {
+    const plain: MentionMember[] = [{ agentId: 'a9', displayName: 'Yezi' }]
+    expect(mentionOptions(plain, 'ye', false).map(member => member.agentId)).toEqual(['a9'])
+  })
+
+  it('does not spend the ten-slot budget on hidden members', () => {
+    const crowd: MentionMember[] = [
+      ...Array.from({ length: 10 }, (_, index) => ({ agentId: `h${index}`, displayName: `Hanzi ${index}`, isUnusedLegacyPreset: true })),
+      { agentId: 'visible', displayName: 'Hanzi visible' }
+    ]
+    expect(mentionOptions(crowd, 'hanzi', false).map(member => member.agentId)).toEqual(['visible'])
+    expect(mentionOptions(crowd, 'hanzi', true)).toHaveLength(MAX_MENTION_OPTIONS)
+  })
+
+  it('leaves @ name resolution and inserted text untouched', () => {
+    const text = '@Luoke 在吗'
+    expect(mentionQuery(text, 6, 6, roster)).toEqual({ start: 0, end: 6, query: 'Luoke' })
+    expect(completeMention(text, { start: 0, end: 6, query: 'Luoke' }, roster[1]))
+      .toEqual({ text: '@Luoke 在吗', caret: 7 })
+  })
+})

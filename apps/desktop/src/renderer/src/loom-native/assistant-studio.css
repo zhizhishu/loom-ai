@@ -1,0 +1,5 @@
+/* Tabs keep their own scroll area inside the narrow assistant editor.
+   The shared 100% cap does not include the editor's two 18px margins. */
+@media (max-width: 800px) {
+  .ln-studio .ln-studio-tabs { max-width: calc(100% - 36px); }
+}

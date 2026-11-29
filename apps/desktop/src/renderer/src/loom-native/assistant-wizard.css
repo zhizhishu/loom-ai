@@ -1,0 +1,17 @@
+/* 新建助手向导：只放「名字 + 头像」首屏和职业起点新增的样式。
+ * 向导的基础骨架（.ln-assistant-wizard / .ln-wizard-* / .ln-preset-grid / .ln-field 等）
+ * 仍由 product.css 提供，这里不复制、不覆盖它们，只补新类与必要的窄屏排版。
+ * 颜色一律走既有 CSS 变量或 color-mix(--ln-blue)，不新增固定色值；触达目标 ≥44px。 */
+.ln-wizard-avatar-row{display:flex;align-items:center;gap:16px;padding:16px;margin:0 0 18px;border:1px solid var(--ln-soft-line);border-radius:14px;background:var(--ln-soft-fill)}
+.ln-wizard-avatar-copy{display:flex;flex-direction:column;gap:9px;flex:1;min-width:0}
+.ln-avatar-choice-row{display:flex;flex-wrap:wrap;gap:8px}
+.ln-avatar-choice{display:grid;place-items:center;width:44px;height:44px;min-width:44px;padding:0;border:1px solid transparent;border-radius:12px;background:var(--ln-bg);color:var(--ln-muted);cursor:pointer}
+.ln-avatar-choice.is-selected{border-color:color-mix(in srgb,var(--ln-blue) 40%,transparent);background:color-mix(in srgb,var(--ln-blue) 8%,var(--ln-bg));color:var(--ln-blue)}
+.ln-avatar-choice:disabled{opacity:.55;cursor:not-allowed}
+.ln-wizard-avatar-note{font-size:12px;line-height:1.7;color:var(--ln-muted)}
+.ln-wizard-persona{margin-top:18px}
+/* 两列放职业起点标签：比四列人头像格更适合纯文字，且不与 .ln-preset-grid 的四列定义冲突。 */
+.ln-preset-grid.ln-starter-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:16px}
+.ln-preset-grid.ln-starter-grid>button{min-height:44px;padding:9px 10px}
+.ln-preset-grid.ln-starter-grid>button>span{gap:2px}
+@media(max-width:700px){.ln-wizard-avatar-row{flex-wrap:wrap}.ln-preset-grid.ln-starter-grid{grid-template-columns:minmax(0,1fr)}}

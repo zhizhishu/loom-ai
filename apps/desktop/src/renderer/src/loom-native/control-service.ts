@@ -9,6 +9,7 @@ import type {
   ThreadSnapshot
 } from '@contracts'
 import { readErrorMessage } from '../error-message'
+import { isHiddenLegacyPreset, showHiddenPresets } from './assistant-visibility'
 import {
   loomControlInput,
   loomControlProblems,
@@ -191,15 +192,26 @@ export function activeAgents(agents: readonly AgentProfile[]): AgentProfile[] {
 /**
  * 独立审查者的候选：当前 Thread 活跃成员 ∩ 仍存在的助手档案，再排除该任务的执行者本人
  * （自证不是独立复核）。成员范围未知时返回空列表。
+ *
+ * 名册投影只筛「还能不能新选」：被 Core 标为「从未使用的旧预置」的候选默认不进列表，
+ * 打开共享开关（`showHidden`）后照常可选。
+ *
+ * 历史一律不动：`keepAgentId` 是这条任务**已经绑定**的审查者（`draft.reviewers[taskId]`），
+ * 它即使被标记也照旧出现在候选里，菜单才回显得出已存的名字；已存数据的校验仍走
+ * `controlPanelProblems`（那里用 `activeAgents`，不看名册投影）。
  */
 export function reviewerChoices(
   agents: readonly AgentProfile[],
   scope: ReviewerScope,
-  assigneeAgentId: string | null
+  assigneeAgentId: string | null,
+  options: { showHidden?: boolean; keepAgentId?: string | null } = {}
 ): AgentProfile[] {
   if (scope.status !== 'known') return []
+  const showHidden = options.showHidden ?? showHiddenPresets()
+  const keepAgentId = options.keepAgentId ?? null
   return activeAgents(agents).filter(agent =>
-    scope.memberAgentIds.has(agent.agentId) && agent.agentId !== assigneeAgentId)
+    scope.memberAgentIds.has(agent.agentId) && agent.agentId !== assigneeAgentId &&
+    (showHidden || keepAgentId === agent.agentId || !isHiddenLegacyPreset(agent)))
 }
 
 /**

@@ -7,9 +7,13 @@
  * 这边只负责输入时的候选列表和插入的文本，**不改收件人解析**。
  */
 
+import { showHiddenPresets, visibleAssistants } from './assistant-visibility'
+
 export interface MentionMember {
   agentId: string
   displayName: string
+  /** Core 的只读标记；缺失/读取失败一律照常入候选（fail-open）。 */
+  isUnusedLegacyPreset?: boolean
 }
 
 /** 一次 @ 查询：`start` 是 `@` 的位置，`end` 是这个 token 的右边界（含已认出的完整名字）。 */
@@ -109,11 +113,15 @@ function pickerWords(value: string): string[] {
  * 候选排序（rakazo `composer-mentions.ts:170-198`）：每个查询词都得出现在名字里，
  * 命中名字词开头比命中中间更靠前，同分保持传入顺序。空查询保持原顺序。
  * 不造 `everyone`/别名这类合成目标：候选只来自当前会话的在册成员。
+ *
+ * 名册投影只作用在**候选列表**上：被 Core 标为「从未使用的旧预置」的成员默认不进候选，
+ * 开关打开后照常进入；收件人解析与 @ 名字向右扩（{@link mentionQuery}）都不受影响。
  */
-export function filterMentionMembers<T extends MentionMember>(members: readonly T[], query: string): T[] {
+export function filterMentionMembers<T extends MentionMember>(members: readonly T[], query: string, showHidden: boolean = showHiddenPresets()): T[] {
+  const visible = visibleAssistants(members, showHidden)
   const words = pickerWords(query)
-  if (words.length === 0) return [...members]
-  const scored = members.flatMap((member, index) => {
+  if (words.length === 0) return [...visible]
+  const scored = visible.flatMap((member, index) => {
     const nameWords = pickerWords(member.displayName)
     const name = nameWords.join(' ')
     let score = 0
@@ -127,9 +135,9 @@ export function filterMentionMembers<T extends MentionMember>(members: readonly 
   return scored.sort((left, right) => right.score - left.score || left.index - right.index).map(row => row.member)
 }
 
-/** 补全列表：先按查询排序，再截到 {@link MAX_MENTION_OPTIONS} 个。 */
-export function mentionOptions<T extends MentionMember>(members: readonly T[], query: string): T[] {
-  return filterMentionMembers(members, query).slice(0, MAX_MENTION_OPTIONS)
+/** 补全列表：先按查询排序，再截到 {@link MAX_MENTION_OPTIONS} 个（隐藏的预置不占名额）。 */
+export function mentionOptions<T extends MentionMember>(members: readonly T[], query: string, showHidden: boolean = showHiddenPresets()): T[] {
+  return filterMentionMembers(members, query, showHidden).slice(0, MAX_MENTION_OPTIONS)
 }
 
 /**

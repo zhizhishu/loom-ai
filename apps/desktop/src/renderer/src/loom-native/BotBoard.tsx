@@ -8,6 +8,8 @@ import { markViewed, readSeenIds } from './bot-board-seen'
 import { SurfaceDialog } from './Controls'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
+import { unusedLegacyPresets, visibleAssistants } from './assistant-visibility'
+import { AssistantVisibilityToggle, useShowHiddenPresets } from './AssistantVisibilityToggle'
 import './bot-board.css'
 
 const columns: ReadonlyArray<{ bucket: CollabBucket; label: string }> = [
@@ -24,6 +26,25 @@ export function subscribeBoardRefresh(subscribe: ((onRefresh: () => void) => () 
   return subscribe(reload)
 }
 
+/**
+ * 「空闲 / 离线」折叠段列的是名册，所以跟着展示投影走（默认不摆从未使用的旧预置）。
+ * 投影只发生在这一层：卡片里的负责人姓名仍从全量 agents 查（不复印一份名册事实）。
+ */
+export function boardRoster(agents: readonly AgentProfile[], showHidden: boolean): AgentProfile[] {
+  return visibleAssistants(agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt), showHidden)
+}
+
+/**
+ * 隐藏成员的「运行需处理」卡一并压制：已经告诉用户这些预置用不上，就不该继续催他去配运行端。
+ * 工作项 / Mission / 成果卡一律保留——那是工作事实，与名册投影无关。
+ */
+export function boardCardsFor(cards: readonly CollabCard[], agents: readonly AgentProfile[], showHidden: boolean): CollabCard[] {
+  if (showHidden) return [...cards]
+  const hiddenAgentIds = new Set(unusedLegacyPresets(agents).map(agent => agent.agentId))
+  if (hiddenAgentIds.size === 0) return [...cards]
+  return cards.filter(card => !(card.key.startsWith('runtime:') && card.ownerAgentId !== null && hiddenAgentIds.has(card.ownerAgentId)))
+}
+
 export function BotBoard({ open, agents, conversations, missions, bundles, error, refresh, subscribeRefresh, onOpen, onDetails, onClose, onCreate, theme = 'day' }: {
   open: boolean; agents: AgentProfile[]; conversations: ConversationItem[]; missions: MissionRecord[]; bundles: WorkBundle[];
   error: string | null; refresh(): Promise<void>; subscribeRefresh?: (onRefresh: () => void) => () => void;
@@ -31,6 +52,9 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | CollabBucket>('all')
+  // 名册投影：卡片列表跟着开关重算，「空闲 / 离线」只列可见成员。
+  const { showHidden: showHiddenPresets } = useShowHiddenPresets()
+  const hiddenPresetCount = useMemo(() => unusedLegacyPresets(agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt)).length, [agents])
   const [seenIds, setSeenIds] = useState<ReadonlySet<string>>(() => new Set<string>())
   const [storageError, setStorageError] = useState('')
   const [updated, setUpdated] = useState('')
@@ -62,8 +86,10 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
     if (!open) return
     return subscribeBoardRefresh(subscribeRefresh, () => { void reloadRef.current().catch(quiet) })
   }, [open, subscribeRefresh])
-  const cards = useMemo(() => collaborationCards(agents, missions, bundles, seenIds), [agents, missions, bundles, seenIds])
-  const rows = useMemo(() => botBoardTargets(agents, conversations, missions, bundles), [agents, conversations, missions, bundles])
+  const cards = useMemo(() => boardCardsFor(collaborationCards(agents, missions, bundles, seenIds), agents, showHiddenPresets),
+    [agents, missions, bundles, seenIds, showHiddenPresets])
+  const rows = useMemo(() => botBoardTargets(boardRoster(agents, showHiddenPresets), conversations, missions, bundles),
+    [agents, conversations, missions, bundles, showHiddenPresets])
   const seenOf = (row: BoardTarget) => (row.resultId !== undefined && seenIds.has(row.resultId) ? row.resultId : undefined)
   const otherRows = rows.filter(row => ['idle', 'offline'].includes(botBoardBucket(row, seenOf(row))))
   const idleCount = otherRows.filter(row => botBoardBucket(row, seenOf(row)) === 'idle').length
@@ -133,6 +159,7 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
       <details className="ln-bot-board-other"><summary>空闲 {idleCount} · 离线 {otherRows.length - idleCount}</summary>{otherRows.map(row => onDetails
         ? <button type="button" key={row.key} className="ln-board-other-row" onClick={() => onDetails(row)}><span>{row.name}</span><small>{row.status} · {row.runtimeLabel ?? '未配置'}</small></button>
         : <div key={row.key} className="ln-board-other-row"><span>{row.name}</span><small>{row.status} · {row.runtimeLabel ?? '未配置'}</small></div>)}</details>
+      <AssistantVisibilityToggle hiddenCount={hiddenPresetCount}/>
     </section>
   </SurfaceDialog>
 }

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentProfile, MemberRuntimeConfiguration } from '@contracts'
+import type { AgentProfile, MemberRuntimeConfiguration, WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import type { CapabilityCatalog, CapabilityItem } from '../member-catalog-model'
-import { finishAssistantSetup, newSetupAttempt, setupProblems, setupSignature, type AssistantSetupDraft } from './assistant-onboarding'
+import { canCreateQuickly, finishAssistantSetup, newSetupAttempt, quickCreateDraft, setupProblemList, setupProblemStep, setupProblems, setupSignature, type AssistantSetupDraft } from './assistant-onboarding'
 
 const mocks=vi.hoisted(()=>({create:vi.fn(),read:vi.fn(),readCatalog:vi.fn(),saveCatalog:vi.fn(),createRoom:vi.fn()}))
 vi.mock('./assistant-service',()=>({createAssistant:mocks.create,readAssistant:mocks.read}))
@@ -107,5 +107,53 @@ describe('assistant setup is one resumable user operation',()=>{
   expect(mocks.createRoom.mock.calls[1][3]).toBe(first[3]);expect(mocks.create).toHaveBeenCalledTimes(1)
   expect(result.status).toBe('complete');expect(env.client.request).not.toHaveBeenCalled()
   expect(first[1].workspace).toEqual(value.workspace)
+ })
+})
+describe('identity-first creation',()=>{
+ it('restores an identity-only retry without changing the replay command or touching capabilities',async()=>{
+  const quick=quickCreateDraft({...draft(),runtime,capabilityKeys:['skill:a'],openConversation:true})
+  const attempt=newSetupAttempt(quick),env=environment()
+  mocks.create.mockRejectedValueOnce(new Error('connection dropped'))
+  await expect(finishAssistantSetup(env,quick,attempt)).rejects.toThrow('connection dropped')
+  const restored=JSON.parse(JSON.stringify(quick)) as AssistantSetupDraft
+  const replay=JSON.parse(JSON.stringify(attempt)) as typeof attempt
+  await expect(finishAssistantSetup(env,restored,replay)).resolves.toMatchObject({status:'complete',threadId:null})
+  expect(mocks.create.mock.calls[1][0]).toEqual(mocks.create.mock.calls[0][0])
+  expect(mocks.readCatalog).not.toHaveBeenCalled();expect(mocks.saveCatalog).not.toHaveBeenCalled()
+  expect(env.client.request).not.toHaveBeenCalled();expect(mocks.createRoom).not.toHaveBeenCalled()
+ })
+ it('classifies every problem by the step that can fix it',()=>{
+  const unnamed=draft();unnamed.identity.name=' '
+  expect(setupProblemList(unnamed)).toEqual([{field:'identity',message:'给助手起一个名字。'}])
+  expect(setupProblemStep('identity')).toBe(0);expect(setupProblemStep('runtime')).toBe(1)
+  const hooks=draft();hooks.capabilityKeys=['hook:cleanup']
+  expect(setupProblemList(hooks).map(issue=>issue.field)).toEqual(['runtime'])
+  const clash=draft()
+  expect(setupProblemList(clash,['hanzi'])).toEqual([{field:'identity',message:'这个名字已被使用，请换一个名字。'}])
+  // 旧调用方的文案与顺序不变。
+  expect(setupProblems(unnamed)).toEqual(setupProblemList(unnamed).map(issue=>issue.message))
+ })
+ it('allows a quick create only with a usable name of its own',()=>{
+  const unnamed=draft();unnamed.identity.name='   '
+  expect(canCreateQuickly(unnamed,[])).toBe(false)
+  expect(canCreateQuickly(draft(),[])).toBe(true)
+  expect(canCreateQuickly(draft(),['Hanzi'])).toBe(false)
+  const long=draft();long.identity.name='x'.repeat(41)
+  expect(canCreateQuickly(long,[])).toBe(false)
+ })
+ it('submits identity and avatar only: no runtime, capability, workspace or room',async()=>{
+  const full={...draft(),avatarRef:'rovai://member-avatar/builtin/qilu/v1',runtime,capabilityKeys:['skill:a'],workspace:{name:'仓库',projectPath:'/owned/work'} as WorkspaceSelection,openConversation:true}
+  const quick=quickCreateDraft(full)
+  expect(quick.identity).toEqual(full.identity)
+  expect(quick.avatarRef).toBe('rovai://member-avatar/builtin/qilu/v1')
+  expect(quick.runtime).toBeNull();expect(quick.capabilityKeys).toEqual([]);expect(quick.workspace).toBeNull();expect(quick.openConversation).toBe(false)
+  const env=environment()
+  mocks.readCatalog.mockRejectedValueOnce(new Error('catalog unavailable'))
+  const result=await finishAssistantSetup(env,quick,newSetupAttempt(quick))
+  expect(mocks.readCatalog).not.toHaveBeenCalled();expect(mocks.saveCatalog).not.toHaveBeenCalled()
+  expect(result).toEqual({status:'complete',agent,threadId:null,warning:null})
+  expect(mocks.create).toHaveBeenCalledTimes(1)
+  expect(mocks.create.mock.calls[0][0].avatarRef).toBe('rovai://member-avatar/builtin/qilu/v1')
+  expect(env.client.request).not.toHaveBeenCalled();expect(mocks.createRoom).not.toHaveBeenCalled()
  })
 })

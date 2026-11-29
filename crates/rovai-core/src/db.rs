@@ -6,10 +6,6 @@ mod automation_naming;
 mod claim_context;
 #[path = "db_compact_execution.rs"]
 mod compact_execution;
-#[path = "db_member_skill_scope.rs"]
-mod member_skill_scope_migration;
-#[path = "db_skill_learning.rs"]
-mod skill_learning_migration;
 #[path = "db_delivery_wake.rs"]
 mod delivery_wake_migration;
 #[path = "db_execution_node.rs"]
@@ -36,6 +32,8 @@ mod member_environment;
 mod member_hook_review_migration;
 #[path = "db_member_routing.rs"]
 mod member_routing;
+#[path = "db_member_skill_scope.rs"]
+mod member_skill_scope_migration;
 #[path = "db_message_mentions.rs"]
 mod message_mentions;
 #[path = "db_message_senders.rs"]
@@ -66,6 +64,8 @@ mod shared_environment;
 mod simplification;
 #[path = "db_single_chat_facts.rs"]
 mod single_chat_facts;
+#[path = "db_skill_learning.rs"]
+mod skill_learning_migration;
 #[path = "db_steer.rs"]
 mod steer;
 #[path = "db_task_capability.rs"]
@@ -262,9 +262,12 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::agent_identity::{
-    FIRST_USER_AGENT_ORDINAL, LEGACY_BUILT_IN_AGENT_ID_MAPPINGS, LUOKE_AGENT_ID, MIANZHI_AGENT_ID,
-    MUWA_AGENT_ID, QILU_AGENT_ID, format_agent_id,
+    FIRST_USER_AGENT_ORDINAL, LEGACY_BUILT_IN_AGENT_ID_MAPPINGS, format_agent_id,
 };
+// Retired preset ids stay reachable for test fixtures only; production never
+// writes the four built-in presets.
+#[cfg(test)]
+use crate::agent_identity::{LUOKE_AGENT_ID, MIANZHI_AGENT_ID, MUWA_AGENT_ID, QILU_AGENT_ID};
 #[cfg(all(test, feature = "extended-tests"))]
 use crate::agent_runtime_adapter::SkillDeliveryGroupKey;
 use crate::camp_id::ThreadId;
@@ -7698,6 +7701,18 @@ fn finalize_staged_authority(
     Ok(())
 }
 
+/// Attaches the retired built-in presets for the test-only open constructors.
+///
+/// Only those constructors call it, so no production or enforcement path can
+/// seed or rewrite built-in members in any build. In a `slow-tests` build
+/// without `cfg(test)` it is a no-op, exactly as the previous test-gated call.
+#[cfg(any(test, feature = "slow-tests"))]
+fn seed_legacy_presets_for_test_open(_database: &Database) -> Result<()> {
+    #[cfg(test)]
+    crate::test_support::seed_legacy_builtin_presets(_database)?;
+    Ok(())
+}
+
 #[cfg(all(test, feature = "extended-tests"))]
 fn validate_staged_authority(
     connection: &Connection,
@@ -7899,7 +7914,7 @@ impl Database {
         }
         open.revalidate()?;
         configure_runtime_connection(&connection, &path)?;
-        let mut database = Self {
+        let database = Self {
             execution_text: Default::default(),
             execution_wake: Default::default(),
             message_changes: None,
@@ -7909,14 +7924,8 @@ impl Database {
             runtime_camp_files_root_identity_digest: runtime_camp_files_root_identity_digest
                 .to_string(),
         };
-        database.seed_agents().map_err(|error| {
-            DatabaseOpenError::operation(
-                "authority_seed_reconciliation_failed",
-                "reconcile built-in agents in",
-                &database.path,
-                error,
-            )
-        })?;
+        // Opening an existing authority is strictly read-only for members: the
+        // retired built-in presets are neither re-created nor rewritten here.
         Ok(database)
     }
 
@@ -8041,14 +8050,6 @@ impl Database {
                 DatabaseInitializeError(DatabaseOpenError::operation(
                     "authority_initialize_schema_failed",
                     "initialize authority schema in",
-                    &temporary,
-                    error,
-                ))
-            })?;
-            staged.seed_agents().map_err(|error| {
-                DatabaseInitializeError(DatabaseOpenError::operation(
-                    "authority_initialize_seed_failed",
-                    "initialize built-in agents in",
                     &temporary,
                     error,
                 ))
@@ -8284,14 +8285,6 @@ impl Database {
                 error,
             )
         })?;
-        staged.seed_agents().map_err(|error| {
-            DatabaseOpenError::operation(
-                "authority_migration_seed_failed",
-                "reconcile built-in agents in staged authority copy",
-                path,
-                error,
-            )
-        })?;
         validate_staged_authority(&staged.connection, path)?;
         finalize_staged_authority(&staged.connection, path)?;
         drop(staged);
@@ -8305,12 +8298,14 @@ impl Database {
         let root_identity = crate::camp_attachment_view::runtime_root_identity_digest_for_database(
             &runtime_camp_files_root,
         )?;
-        Self::open_with_runtime_camp_files_root_and_enforcement(
+        let database = Self::open_with_runtime_camp_files_root_and_enforcement(
             data_dir,
             &runtime_camp_files_root,
             &root_identity,
             !cfg!(test),
-        )
+        )?;
+        seed_legacy_presets_for_test_open(&database)?;
+        Ok(database)
     }
 
     #[cfg(all(test, feature = "extended-tests"))]
@@ -8322,12 +8317,14 @@ impl Database {
         let root_identity = crate::camp_attachment_view::runtime_root_identity_digest_for_database(
             &runtime_camp_files_root,
         )?;
-        Self::open_with_runtime_camp_files_root_and_enforcement(
+        let database = Self::open_with_runtime_camp_files_root_and_enforcement(
             data_dir,
             &runtime_camp_files_root,
             &root_identity,
             enforce_data_contract,
-        )
+        )?;
+        seed_legacy_presets_for_test_open(&database)?;
+        Ok(database)
     }
 
     #[cfg(any(test, feature = "slow-tests"))]
@@ -8336,14 +8333,19 @@ impl Database {
         runtime_camp_files_root: &Path,
         runtime_camp_files_root_identity_digest: &str,
     ) -> Result<Self> {
-        Self::open_with_runtime_camp_files_root_and_enforcement(
+        let database = Self::open_with_runtime_camp_files_root_and_enforcement(
             data_dir,
             runtime_camp_files_root,
             runtime_camp_files_root_identity_digest,
             !cfg!(test),
-        )
+        )?;
+        seed_legacy_presets_for_test_open(&database)?;
+        Ok(database)
     }
 
+    /// Test-build fixture members are attached by the test-only constructors
+    /// above. The open/enforcement helper itself never references fixtures, so
+    /// no production or enforcement path can seed or rewrite built-in members.
     #[cfg(any(test, feature = "slow-tests"))]
     fn open_with_runtime_camp_files_root_and_enforcement(
         data_dir: &Path,
@@ -8418,7 +8420,7 @@ impl Database {
             )?;
             eprintln!("managed local-data reset completed: {reason}");
         }
-        database.seed_agents()?;
+        // The open/enforcement helper is fixture-free in every build.
         Ok(database)
     }
 
@@ -35772,94 +35774,6 @@ impl Database {
         Ok(false)
     }
 
-    fn seed_agents(&mut self) -> Result<()> {
-        let now = chrono::Utc::now().to_rfc3339();
-        let profiles = [
-            (
-                LUOKE_AGENT_ID,
-                "luoke",
-                "Hanzi",
-                "实现工程师",
-                "负责把明确的目标实现为可运行、可验证的代码变更，并如实说明实际执行结果与阻塞。",
-                "[]",
-                "#4F7F9F",
-                "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\"]",
-                LUOKE_AVATAR_REF,
-            ),
-            (
-                MUWA_AGENT_ID,
-                "muwa",
-                "Linxi",
-                "独立审查",
-                "负责独立检查实现、边界条件与安全风险，指出可复现的问题、影响与修正建议；审查通过不代表代替用户接受成果。",
-                "[]",
-                "#B66E3C",
-                "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\",\"workspace.bind\",\"action.request\"]",
-                MUWA_AVATAR_REF,
-            ),
-            (
-                MIANZHI_AGENT_ID,
-                "mianzhi",
-                "Beichen",
-                "研究与排障",
-                "负责查阅原始资料、复现问题并验证假设，区分事实、推测与未验证部分，给出可复核的定位结论。",
-                "[]",
-                "#7A6FA8",
-                "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
-                MIANZHI_AVATAR_REF,
-            ),
-            (
-                QILU_AGENT_ID,
-                "qilu",
-                "Yezi",
-                "产品与视觉设计",
-                "负责从使用者角度组织信息与操作路径，设计清晰克制的界面，并用真实截图与交互验证效果。",
-                "[]",
-                "#4F917C",
-                "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
-                QILU_AVATAR_REF,
-            ),
-        ];
-
-        let transaction = self.connection.transaction()?;
-        for (member_order, profile) in profiles.into_iter().enumerate() {
-            transaction.execute(
-                r#"
-                INSERT OR IGNORE INTO agent_profile (
-                    uuid, id, slug, handle, display_name, avatar_ref,
-                    team_role, professional_responsibilities, personality_traits_json,
-                    working_principles, growth_topic, default_capabilities_json,
-                    accent, runtime_enabled, profile_status,
-                    member_order, created_at, updated_at
-                ) VALUES (
-                    ?12, ?1, ?2, ?2, ?3, ?9,
-                    ?4, ?5, ?6,
-                    '', '', ?8,
-                    ?7, 0, 'present', ?11, ?10, ?10
-                )
-                "#,
-                params![
-                    profile.0,
-                    profile.1,
-                    profile.2,
-                    profile.3,
-                    profile.4,
-                    profile.5,
-                    profile.6,
-                    profile.7,
-                    profile.8,
-                    now,
-                    member_order as i64,
-                    Uuid::new_v4().to_string(),
-                ],
-            )?;
-        }
-        transaction.commit()?;
-        self.connection
-            .execute("UPDATE agent_profile SET runtime_enabled = 0", [])?;
-        Ok(())
-    }
-
     /// Allocate one additional independent built-in lead member (Pi 主助手) on a
     /// staged authority database. The four built-in agents are never rewritten,
     /// no Runtime binding is created, and the caller receives the newly
@@ -40633,7 +40547,8 @@ mod tests {
             .unwrap();
         database.migrate_runtime_session_context_v178().unwrap();
         assert!(runtime_session_context_schema_matches(database.connection()).unwrap());
-        database.seed_agents().unwrap();
+        // The template fixture already carries the four legacy presets; no
+        // production seeding call is involved here.
         database.connection().execute_batch("INSERT INTO conversation(id,camp_id,agent_id,created_at,updated_at)
             VALUES('context-conversation','context-camp','agent_1','2026-01-01','2026-01-01');
             INSERT INTO runtime_session_context_latest VALUES('context-conversation','binding',1,'session','codex-cli',
@@ -44655,6 +44570,170 @@ mod tests {
                 .unwrap(),
             retained_receipts,
             "reopening must preserve exactly the retained migration receipts"
+        );
+        drop(reopened);
+        drop(lease);
+        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
+    }
+    #[test]
+    fn initialize_new_seeds_only_the_pi_lead_member() {
+        let directory = std::env::temp_dir().join(format!("rovai-pi-only-init-{}", Uuid::new_v4()));
+        // The production directory lease owns initialization and reopening.
+        let lease = crate::core_data_dir_lock::CoreDataDirLease::acquire(&directory).unwrap();
+        let crate::database_admission::AdmissionAssessment::Initializable(ticket) =
+            crate::database_admission::DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("fresh fixture directory must be initializable");
+        };
+        let database = Database::initialize_new(*ticket).unwrap();
+        let member_count: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM agent_profile", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            member_count, 1,
+            "a new authority must seed exactly one member"
+        );
+        let member = |database: &Database| -> (String, String, String) {
+            database
+                .connection()
+                .query_row(
+                    "SELECT id, slug, display_name FROM agent_profile",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            member(&database),
+            (
+                "agent_5".to_string(),
+                BUILTIN_PI_PRIMARY_SLUG.to_string(),
+                "Pi 主助手".to_string(),
+            ),
+            "a new authority must seed only the Pi lead member"
+        );
+        let member_state = |database: &Database| -> (i64, i64, String) {
+            database
+                .connection()
+                .query_row(
+                    "SELECT member_order, runtime_enabled, profile_status FROM agent_profile",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            member_state(&database),
+            (0, 0, "present".to_string()),
+            "the Pi lead member keeps the ordinary seeded state"
+        );
+        let legacy_presets: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM agent_profile
+                 WHERE id IN ('agent_1','agent_2','agent_3','agent_4')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_presets, 0, "a new authority seeds no legacy presets");
+        let next_ordinal: i64 = database
+            .connection()
+            .query_row(
+                "SELECT next_value FROM agent_id_sequence WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(next_ordinal, 6, "the Pi lead member consumes ordinal 5");
+        let camp_members: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM camp_member", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(camp_members, 0, "a new authority has no Camp membership");
+        drop(database);
+
+        let crate::database_admission::AdmissionAssessment::AdmittedExisting(ticket) =
+            crate::database_admission::DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("the initialized authority must reopen as an existing authority");
+        };
+        let reopened = Database::open_admitted(*ticket).unwrap();
+        let reopened_members: Vec<String> = {
+            let connection = reopened.connection();
+            let mut statement = connection
+                .prepare("SELECT id FROM agent_profile ORDER BY member_order, id")
+                .unwrap();
+            statement
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            reopened_members,
+            vec!["agent_5".to_string()],
+            "reopening must neither add nor repair built-in members"
+        );
+        drop(reopened);
+        drop(lease);
+        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
+    }
+    #[test]
+    fn reopening_a_legacy_database_never_rewrites_preset_rows() {
+        let directory =
+            std::env::temp_dir().join(format!("rovai-legacy-presets-{}", Uuid::new_v4()));
+        let lease = crate::core_data_dir_lock::CoreDataDirLease::acquire(&directory).unwrap();
+        let crate::database_admission::AdmissionAssessment::Initializable(ticket) =
+            crate::database_admission::DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("fresh fixture directory must be initializable");
+        };
+        let database = Database::initialize_new(*ticket).unwrap();
+        crate::test_support::seed_legacy_builtin_presets(&database).unwrap();
+        database
+            .connection()
+            .execute_batch(
+                "UPDATE agent_profile SET runtime_enabled = 1
+                   WHERE id IN ('agent_1','agent_2');
+                 UPDATE agent_profile SET display_name = '改过的名字', member_order = 9,
+                                         profile_status = 'away'
+                   WHERE id = 'agent_3';",
+            )
+            .unwrap();
+        let snapshot = |database: &Database| -> Vec<String> {
+            let connection = database.connection();
+            let mut statement = connection
+                .prepare(
+                    "SELECT uuid || '|' || id || '|' || slug || '|' ||
+                            COALESCE(handle, '<null>') || '|' || display_name || '|' ||
+                            runtime_enabled || '|' || profile_status || '|' ||
+                            member_order || '|' || version || '|' || updated_at || '|' ||
+                            COALESCE(removed_at, '<null>')
+                     FROM agent_profile ORDER BY id",
+                )
+                .unwrap();
+            statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let before = snapshot(&database);
+        assert_eq!(before.len(), 5, "four presets plus the Pi lead member");
+        drop(database);
+
+        let crate::database_admission::AdmissionAssessment::AdmittedExisting(ticket) =
+            crate::database_admission::DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("the legacy authority must reopen as an existing authority");
+        };
+        let reopened = Database::open_admitted(*ticket).unwrap();
+        assert_eq!(
+            snapshot(&reopened),
+            before,
+            "reopening a legacy authority must not add or rewrite any member row"
         );
         drop(reopened);
         drop(lease);

@@ -1,7 +1,10 @@
 use crate::{
+    agent_identity::{LUOKE_AGENT_ID, MIANZHI_AGENT_ID, MUWA_AGENT_ID, QILU_AGENT_ID},
     agent_profile::configure_test_runtime,
     db::{Database, TestDatabaseOpenMode},
+    member_avatar::{LUOKE_AVATAR_REF, MIANZHI_AVATAR_REF, MUWA_AVATAR_REF, QILU_AVATAR_REF},
 };
+use rusqlite::params;
 use std::{
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
@@ -142,10 +145,108 @@ fn unique_directory(kind: &str) -> PathBuf {
         .join(format!("rovai-{kind}-{}", Uuid::new_v4()))
 }
 
+/// Test-only legacy fixture: the four retired built-in presets
+/// (`luoke` / `muwa` / `mianzhi` / `qilu`, `agent_1..agent_4`) that databases
+/// created before the Pi-only seed decision still carry.
+///
+/// This is fixture code, not a production seam: production initialization never
+/// calls it and never rewrites built-in rows. `INSERT OR IGNORE` keeps any
+/// existing row byte-for-byte (including `runtime_enabled`) and is a no-op for a
+/// database that already carries the rows.
+pub(crate) fn seed_legacy_builtin_presets(database: &Database) -> rusqlite::Result<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let profiles = [
+        (
+            LUOKE_AGENT_ID,
+            "luoke",
+            "Hanzi",
+            "实现工程师",
+            "负责把明确的目标实现为可运行、可验证的代码变更，并如实说明实际执行结果与阻塞。",
+            "[]",
+            "#4F7F9F",
+            "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\"]",
+            LUOKE_AVATAR_REF,
+        ),
+        (
+            MUWA_AGENT_ID,
+            "muwa",
+            "Linxi",
+            "独立审查",
+            "负责独立检查实现、边界条件与安全风险，指出可复现的问题、影响与修正建议；审查通过不代表代替用户接受成果。",
+            "[]",
+            "#B66E3C",
+            "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\",\"workspace.bind\",\"action.request\"]",
+            MUWA_AVATAR_REF,
+        ),
+        (
+            MIANZHI_AGENT_ID,
+            "mianzhi",
+            "Beichen",
+            "研究与排障",
+            "负责查阅原始资料、复现问题并验证假设，区分事实、推测与未验证部分，给出可复核的定位结论。",
+            "[]",
+            "#7A6FA8",
+            "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
+            MIANZHI_AVATAR_REF,
+        ),
+        (
+            QILU_AGENT_ID,
+            "qilu",
+            "Yezi",
+            "产品与视觉设计",
+            "负责从使用者角度组织信息与操作路径，设计清晰克制的界面，并用真实截图与交互验证效果。",
+            "[]",
+            "#4F917C",
+            "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
+            QILU_AVATAR_REF,
+        ),
+    ];
+
+    let transaction = database.connection().unchecked_transaction()?;
+    for (member_order, profile) in profiles.into_iter().enumerate() {
+        transaction.execute(
+            r#"
+            INSERT OR IGNORE INTO agent_profile (
+                uuid, id, slug, handle, display_name, avatar_ref,
+                team_role, professional_responsibilities, personality_traits_json,
+                working_principles, growth_topic, default_capabilities_json,
+                accent, runtime_enabled, profile_status,
+                member_order, created_at, updated_at
+            ) VALUES (
+                ?12, ?1, ?2, ?2, ?3, ?9,
+                ?4, ?5, ?6,
+                '', '', ?8,
+                ?7, 0, 'present', ?11, ?10, ?10
+            )
+            "#,
+            params![
+                profile.0,
+                profile.1,
+                profile.2,
+                profile.3,
+                profile.4,
+                profile.5,
+                profile.6,
+                profile.7,
+                profile.8,
+                now,
+                member_order as i64,
+                Uuid::new_v4().to_string(),
+            ],
+        )?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
 fn build_template(kind: &str, seed_runtime: bool) -> TestDatabaseTemplate {
     let directory = unique_directory(kind);
     let database_path = directory.join("rovai.sqlite");
     let database = Database::open(&directory).expect("test database template should open");
+    // Every template states its fixture contract explicitly even though the
+    // test-only open path already seeds the same idempotent rows.
+    seed_legacy_builtin_presets(&database)
+        .expect("test template must carry the four legacy presets");
     if seed_runtime {
         configure_test_runtime(&database, &["agent_1", "agent_2", "agent_3"]);
     }
@@ -357,7 +458,7 @@ mod slow_tests {
     }
 
     #[test]
-    fn fast_clone_open_skips_seed_repair_and_production_reopen_runs_it() {
+    fn fast_clone_open_skips_the_fixture_and_reopen_never_rewrites_presets() {
         let mut database = fresh_schema_database_fast_owned();
         database
             .connection()
@@ -383,7 +484,7 @@ mod slow_tests {
             .unwrap();
         assert_eq!(
             fast_runtime_enabled, 1,
-            "fast open must not run seed repair"
+            "fast open must not touch built-in members"
         );
         drop(fast);
 
@@ -397,8 +498,8 @@ mod slow_tests {
             )
             .unwrap();
         assert_eq!(
-            production_runtime_enabled, 0,
-            "production reopen must retain the normal seed path"
+            production_runtime_enabled, 1,
+            "production open must not rewrite built-in members"
         );
     }
 

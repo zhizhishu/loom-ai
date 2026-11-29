@@ -382,3 +382,48 @@ describe('pending outbox transport boundary',()=>{
     expect(enqueue).not.toHaveBeenCalled()
   })
 })
+
+// 自动选中不得落在默认隐藏的助手入口行上；入口行的生成与存储仍用全量 agents，
+// 真会话（threadId 非空）与历史一律不筛。
+describe('bootstrap selection skips hidden preset entry rows', () => {
+  const preset = { agentId: 'luoke', displayName: 'Luoke', presence: 'present', removedAt: null, memberOrder: 0, teamRole: 'Review', isUnusedLegacyPreset: true } as unknown as AgentProfile
+  const visible = { agentId: 'hanzi', displayName: 'Hanzi', presence: 'present', removedAt: null, memberOrder: 1, teamRole: 'Build' } as unknown as AgentProfile
+
+  it('still builds an entry row for every live member, flag or not', () => {
+    const items = conversationItems([preset, visible], navigation, [])
+    expect(items.map(item => item.id)).toEqual(['agent:luoke', 'agent:hanzi'])
+    expect(items.every(item => item.threadId === null)).toBe(true)
+  })
+
+  it('picks the first visible entry row in the empty state (switch off)', () => {
+    const items = conversationItems([preset, visible], navigation, [])
+    // useLoomData supplies the roster from this read explicitly.
+    expect(bootstrapSelection(items, [], [preset, visible])?.agentId).toBe('hanzi')
+    expect(bootstrapSelection(items, [], [preset, visible], false)?.agentId).toBe('hanzi')
+  })
+
+  it('picks the hidden entry row again once the switch is on', () => {
+    const items = conversationItems([preset, visible], navigation, [])
+    expect(bootstrapSelection(items, [], [preset, visible], true)?.agentId).toBe('luoke')
+  })
+
+  it('does not borrow a roster from another projection and fails open without one', () => {
+    const items = conversationItems([preset, visible], navigation, [])
+    expect(bootstrapSelection(items, [])?.agentId).toBe('luoke')
+    conversationItems([visible], navigation, [])
+    expect(bootstrapSelection(items, [], [preset, visible], false)?.agentId).toBe('hanzi')
+  })
+
+  it('leaves a roster without flags exactly as before', () => {
+    const items = conversationItems([visible], navigation, [])
+    expect(bootstrapSelection(items, [])?.agentId).toBe('hanzi')
+    expect(bootstrapSelection(items, [], [visible], false)?.agentId).toBe('hanzi')
+  })
+
+  it('never filters real conversations, and reports the empty state when only hidden rows remain', () => {
+    const withMission = conversationItems([preset, visible], navigation, [mission])
+    expect(bootstrapSelection(withMission, [mission], [preset], false)?.threadId).toBe('mission-thread')
+    const onlyHidden = conversationItems([preset], navigation, [])
+    expect(bootstrapSelection(onlyHidden, [], [preset], false)).toBeNull()
+  })
+})
