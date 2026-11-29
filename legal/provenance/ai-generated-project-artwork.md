@@ -18,10 +18,6 @@ works.
 
 | Path | SHA-256 | Role | Source classification | Source | Binary |
 |---|---|---|---|---|---|
-| `apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-1.png` | `f9b75aa564233b15172a15895eab629e2fd7b3806da93400f93021ec3012b620` | built-in member avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-3.png` | `6069421b66dae674e9825ba9d1e580fe0ec9939ffeac69c59e303d4385be650e` | built-in member avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-2.png` | `7cb5c80543a5b7a14b60c99ddf542064ed0a12c4965c43da5697013032cbec00` | built-in member avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-4.png` | `5bd9870fb2c3777d0596e02710d1e86e40023598589ecb00c7b6b339378e32ed` | built-in member avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
 | `apps/desktop/src/renderer/src/assets/world-map/harbor-city-2k.webp` | `a2f8bdd324331d46a31ba1f2771defe4fda22a131a15654a30915e62b8107d94` | world map | `AI_GENERATED_FIRST_PARTY` | approved | approved |
 | `build/icon.png` | `b0427759b487324dfb6ccb2ad0ee18a9dfc0666f23a326db72e800b24a5a003b` | application icon | `AI_GENERATED_FIRST_PARTY` | approved | approved |
 | `build/icon.svg` | `58a0b8ca29b4d04bf44f7358be1485d8ea0efd4757b9db3016a566a53e983d50` | application icon | `AI_GENERATED_FIRST_PARTY` | approved | approved |

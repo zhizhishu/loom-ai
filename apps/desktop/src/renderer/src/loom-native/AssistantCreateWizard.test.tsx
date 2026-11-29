@@ -1,15 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { botMemberAvatarRef } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { AssistantCreateWizard, assistantWizardBusy, recoverAssistantDraft } from './AssistantCreateWizard'
-import { ASSISTANT_AVATAR_SHAPES } from './assistant-avatar'
-import { setupSignature, type AssistantSetupDraft } from './assistant-onboarding'
+import type { AssistantSetupDraft } from './assistant-onboarding'
 import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
 
 const DRAFT_KEY = 'loom.assistant.onboarding.v1'
 const ATTEMPT_KEY = 'loom.assistant.onboarding.attempt.v1'
-const ASSET_ID = '00000000-0000-4000-8000-000000000001'
 
 function draft(overrides: Partial<AssistantSetupDraft> = {}): AssistantSetupDraft {
   return {
@@ -67,17 +64,13 @@ describe('assistant wizard first screen', () => {
     expect(html).not.toContain('运行端读取失败')
   })
 
-  it('uses the name badge by default and offers an optional generic avatar picker', () => {
+  it('uses the name badge by default and has no preset avatar picker', () => {
     const html = firstScreen()
     expect(html).toContain('member-avatar-fallback')
-    expect(html).toContain('open-bot-avatar')
-    expect(html).toContain('ln-assistant-avatar')
-    expect(html).toContain('aria-label="新助手头像"')
-    expect(html).toContain('aria-label="头像外形"')
-    expect(html).toContain('aria-label="头像颜色"')
-    expect(html).toContain('使用这个外形')
-    expect(html).not.toContain('data-avatar-ref')
-    expect(html).not.toContain('ln-avatar-choice')
+    expect(html).not.toContain('open-bot-avatar')
+    expect(html).not.toContain('ln-assistant-avatar')
+    expect(html).not.toContain('aria-label="新助手头像"')
+    expect(html).not.toContain('使用这个外形')
   })
 
   it('keeps role starters quiet and unselected', () => {
@@ -99,31 +92,16 @@ describe('assistant wizard first screen', () => {
 })
 
 describe('assistant wizard draft recovery', () => {
-  it('keeps a legal avatar and its replay attempt instead of creating a duplicate', () => {
-    const avatarRef = botMemberAvatarRef(ASSISTANT_AVATAR_SHAPES[0].id, '#f97316', ASSET_ID)
-    const saved = draft({ avatarRef, identityOnly: true, openConversation: false })
-    storedSession(saved, {
-      signature: setupSignature(saved),
-      createCommandId: 'create-1', runtimeCommandId: 'runtime-1', roomCommandId: 'room-1'
-    })
-    const html = renderWizard()
-    // 恢复出的草稿仍带合法头像，签名与原来的重试凭据一致，因此保持锁定。
-    expect(html).toContain('member-avatar-bot')
-    expect(inputTag(html, '新助手名称')).toContain('disabled')
-    // 锁定不是禁用重试：用户仍可用原 commandId 继续完成同一次创建。
-    expect(buttonTag(html, '继续完成创建')).not.toContain('disabled')
-  })
-
   it('drops retired built-in avatar refs from older drafts', () => {
     expect(recoverAssistantDraft(draft({ avatarRef: 'rovai://member-avatar/builtin/builtin-1/v1' }))?.avatarRef).toBeNull()
+    expect(recoverAssistantDraft(draft({ avatarRef: 'rovai://member-avatar/bot/shape/%23fff/asset/v1' }))?.avatarRef).toBeNull()
   })
 })
 
 describe('assistant wizard save gate', () => {
-  it('blocks navigation and submission while an avatar save is in flight', () => {
-    expect(assistantWizardBusy({ busy: false, importBusy: false, avatarBusy: true })).toBe(true)
-    expect(assistantWizardBusy({ busy: true, importBusy: false, avatarBusy: false })).toBe(true)
-    expect(assistantWizardBusy({ busy: false, importBusy: true, avatarBusy: false })).toBe(true)
-    expect(assistantWizardBusy({ busy: false, importBusy: false, avatarBusy: false })).toBe(false)
+  it('blocks navigation and submission while writes are in flight', () => {
+    expect(assistantWizardBusy({ busy: true, importBusy: false })).toBe(true)
+    expect(assistantWizardBusy({ busy: false, importBusy: true })).toBe(true)
+    expect(assistantWizardBusy({ busy: false, importBusy: false })).toBe(false)
   })
 })
