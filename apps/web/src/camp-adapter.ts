@@ -242,7 +242,7 @@ export function createThreadAdapter(transport: ConsoleClient, selectWorkspaceDir
     campMembers: campId => transport.cloudCampMembers(campId),
     addCampMember: (campId, userId) => transport.addCloudCampMember(campId, userId)
   }
-  const environment: BusinessEnvironment = { workbench: transport.workbench, navigationHistory: createBrowserNavigationHistory(transport.editingScope), client, preferences, files, selectWorkspaceDirectory, nodes, cloudPeople,
+  const environment: BusinessEnvironment = { workbench: transport.workbench, navigationHistory: createBrowserNavigationHistory(transport.editingScope), client, preferences, files, selectWorkspaceDirectory, nodes, cloudPeople, devices: transport.devices,
     serverUpdates: transport.channels === 'desktop' ? undefined : createServerUpdates(transport) }
   return { environment, profile, invalidate: (change: ThreadReadInvalidation = { resync: true }) => { for (const listener of listeners) listener(change); void refreshUpdates() } }
 }

@@ -2,6 +2,7 @@
 import type { HostWorkbench, ComputerPort, ComputerFrame, NativeCatalog, NativePreview } from '../../desktop/src/renderer/src/loom-native/host-services'
 import type { CloudUser } from '../../desktop/src/renderer/src/business-environment'
 import { TAB_AUTH_KEY, type AuthStorage, type BrowserSession } from './auth-storage'
+import { browserDeviceLabel, browserDeviceStorage, validDeviceId, validDeviceLabel, type DeviceStorage } from './device-storage'
 import { browserEditingRecovery } from './editing-recovery'
 import { RECOVERY_KEY, type RecoveryStorage } from './tab-recovery'
 import { fileDigest } from './file-digest'
@@ -414,7 +415,7 @@ export class InvalidationDecoder {
   }
 }
 
-type SessionResponse = { protocolVersion?: unknown; token?: unknown; clientId?: unknown; editorProof?: unknown; ownerId?: unknown; channels?: unknown; fileTransfers?: { uploadMaxBytes?: unknown; nativeDownload?: unknown }; expiresAt?: unknown; serverTime?: unknown; renewalWindowSeconds?: unknown; cloudUser?: unknown }
+type SessionResponse = { protocolVersion?: unknown; token?: unknown; clientId?: unknown; editorProof?: unknown; ownerId?: unknown; channels?: unknown; fileTransfers?: { uploadMaxBytes?: unknown; nativeDownload?: unknown }; expiresAt?: unknown; serverTime?: unknown; renewalWindowSeconds?: unknown; cloudUser?: unknown; deviceId?: unknown }
 
 /** Host-declared cloud identity; an absent or malformed value stays single-user. */
 function readCloudUser(value: unknown): CloudUser | null {
@@ -422,6 +423,46 @@ function readCloudUser(value: unknown): CloudUser | null {
   const user = value as { id?: unknown; displayName?: unknown; role?: unknown }
   return typeof user.id === 'string' && typeof user.displayName === 'string' && typeof user.role === 'string'
     ? { id: user.id, displayName: user.displayName, role: user.role } : null
+}
+
+/** One Host-registered login device. The id is the durable pairing identity; the
+ * label is a display aid and never a physical-device fingerprint. */
+export interface PairedDeviceRecord {
+  deviceId: string
+  label: string
+  cloudUserId: string
+  pairedAt: number
+  lastUsedAt: number
+  revokedAt: number | null
+  online?: boolean
+  sessionCount?: number
+}
+
+export interface PairedDeviceList { devices: PairedDeviceRecord[] }
+export interface PairedDeviceRevocation { deviceId: string; revokedAt: number }
+/** Optional Web-boundary provider, mirroring the `cloudPeople` shape. */
+export interface PairedDevicesApi {
+  list(): Promise<PairedDeviceList>
+  revoke(deviceId: string): Promise<PairedDeviceRevocation>
+}
+
+function readPairedDevice(value: unknown): PairedDeviceRecord | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const deviceId = validDeviceId(row.deviceId) ? row.deviceId : validDeviceId(row.id) ? row.id : null
+  if (!deviceId) return null
+  const time = (entry: unknown): number => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0
+    ? entry : typeof entry === 'string' && Number.isSafeInteger(Date.parse(entry)) ? Date.parse(entry) : 0
+  return {
+    deviceId,
+    label: typeof row.label === 'string' ? row.label : '',
+    cloudUserId: typeof row.cloudUserId === 'string' ? row.cloudUserId : '',
+    pairedAt: time(row.pairedAt),
+    lastUsedAt: time(row.lastUsedAt),
+    revokedAt: row.revokedAt === null || row.revokedAt === undefined ? null : time(row.revokedAt),
+    ...(typeof row.online === 'boolean' ? { online: row.online } : {}),
+    ...(typeof row.sessionCount === 'number' && Number.isSafeInteger(row.sessionCount) && row.sessionCount >= 0 ? { sessionCount: row.sessionCount } : {})
+  }
 }
 
 type RemoteComputerPath = `computer/nodes/${string}`
@@ -436,6 +477,9 @@ export class ConsoleClient {
   get nativeDownload(): boolean { return this.#nativeDownload }
   #token: string | null = null
   #authStorage?: AuthStorage
+  #deviceStorage?: DeviceStorage
+  #deviceId: string | null = null
+  #deviceLabel: string | null = null
   #now: () => number
   #expiresAt: number | null = null
   #localExpiry: number | null = null
@@ -539,12 +583,13 @@ export class ConsoleClient {
     return () => { this.#authListeners.delete(listener) }
   }
 
-  constructor(origin: string, fetcher: typeof fetch = fetch, storage?: RecoveryStorage, authStorage?: AuthStorage, now: () => number = Date.now) {
+  constructor(origin: string, fetcher: typeof fetch = fetch, storage?: RecoveryStorage, authStorage?: AuthStorage, now: () => number = Date.now, deviceStorage?: DeviceStorage) {
     const parsed = new URL(origin)
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin) throw new Error('控制台地址无效。')
     this.origin = origin
     this.#storage = storage
     this.#authStorage = authStorage
+    this.#deviceStorage = deviceStorage ?? (typeof indexedDB === 'undefined' ? undefined : browserDeviceStorage(origin))
     this.#now = now
     // Native Window.fetch requires its Window receiver even when retained by a
     // transport object. Node's implementation does not expose this constraint.
@@ -555,6 +600,7 @@ export class ConsoleClient {
     this.#assertTab = assertTab
     if (this.#restored) return this.authenticated
     this.#restored = true
+    await this.#readStoredDevice()
     const raw = this.#storage?.getItem(RECOVERY_KEY)
     type Recovery = { version: number; origin: string; token?: string | null; editor: { clientId: string; proof: string }; ownerId: string; pending?: Array<{ operation: WebOperation; params: unknown }>; uploads?: unknown[]; receivedUploads?: unknown[] }
     let saved: Recovery | null = null
@@ -621,6 +667,7 @@ export class ConsoleClient {
       }
       if (response.ownerId !== source.ownerId || (!editorForked && response.clientId !== saved?.editor.clientId)) throw new Error('Host 或编辑归属已变化，无法恢复当前页面。')
       this.#acceptSession({ ...response, token: editorForked ? response.token : source.token })
+      await this.#rememberDevice(response.deviceId)
       await this.#saveAuthentication(source.token)
       if (generation !== this.#generation) throw new DOMException('Connection replaced', 'AbortError')
       this.#notifyAuthentication()
@@ -670,6 +717,7 @@ export class ConsoleClient {
 
   async #login(path: 'login' | 'login-ticket', credential: { administratorToken: string } | { ticket: string }): Promise<void> {
     if (this.#assertTab) await this.#assertTab()
+    await this.#readStoredDevice()
     await this.#forgetAuthentication()
     const generation = this.#generation
     let resumeEditor = this.#editor
@@ -677,7 +725,7 @@ export class ConsoleClient {
     for (;;) {
       response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ protocolVersion: HOST_WEB_PROTOCOL_VERSION, ...credential, ...(resumeEditor ? { editor: resumeEditor } : {}) }), credentials: 'omit', redirect: 'error', cache: 'no-store',
+        body: JSON.stringify({ protocolVersion: HOST_WEB_PROTOCOL_VERSION, ...credential, ...(this.#deviceId ? { deviceId: this.#deviceId } : {}), ...(this.#deviceLabel ? { deviceLabel: this.#deviceLabel } : {}), ...(resumeEditor ? { editor: resumeEditor } : {}) }), credentials: 'omit', redirect: 'error', cache: 'no-store',
         signal: this.#lifetime.signal
       })
       if (!response.ok) {
@@ -687,6 +735,10 @@ export class ConsoleClient {
           this.#editor = null
           continue
         }
+        if (response.status === 401 && body?.error?.code === 'device_revoked') {
+          await this.#forgetDevice()
+          throw new Error('此设备的登录权限已被撤销。请重新登录；扫码配对会登记为新设备。')
+        }
         throw new Error(sessionStorageMessage(body) || (response.status === 409 ? 'Web 与 Host 协议不兼容，请使用同一版本。' : response.status === 429 ? '登录暂受限，请稍后再试。' : response.status >= 500 ? '服务暂不可用，请稍后重试。' : path === 'login-ticket' ? '扫码登录未完成，二维码可能已过期或已使用。请在运行服务的 Desktop 重新生成，或使用登录 Token 登录。' : 'Token 无效，请检查后重试。'))
       }
       break
@@ -695,6 +747,7 @@ export class ConsoleClient {
     if (generation !== this.#generation) throw new SessionRequired()
     try {
       this.#acceptSession(session)
+      await this.#rememberDevice(session.deviceId)
       await this.#saveAuthentication()
       if (generation !== this.#generation) throw new SessionRequired()
       this.#notifyAuthentication()
@@ -710,6 +763,7 @@ export class ConsoleClient {
       || typeof session.ownerId !== 'string') throw new Error('编辑归属响应无效。')
     if (this.#ownerId !== null && this.#ownerId !== session.ownerId) throw new Error('Owner 已变化，请先保存当前编辑并切换连接。')
     if (this.#editor !== null && this.#editor.clientId !== session.clientId) throw new Error('编辑归属已变化，无法把当前编辑转交给新的草稿身份。')
+    if (session.deviceId !== undefined && session.deviceId !== null && session.deviceId !== '' && !validDeviceId(session.deviceId)) throw new Error('设备响应无效。')
     this.#acceptTiming(session)
     this.#editor = { clientId: session.clientId, proof: session.editorProof }
     this.#ownerId = session.ownerId
@@ -726,6 +780,47 @@ export class ConsoleClient {
   }
 
   #notifyAuthentication(): void { for (const listener of this.#authListeners) listener() }
+
+  /** Read the durable pairing id, never inventing one: the Host generates the
+   * id when a login arrives without a valid id and returns it in the response. */
+  async #readStoredDevice(): Promise<void> {
+    try {
+      const stored = await this.#deviceStorage?.read()
+      if (stored?.origin === this.origin && validDeviceId(stored.deviceId)) {
+        this.#deviceId = stored.deviceId
+        this.#deviceLabel = validDeviceLabel(stored.label) ? stored.label.trim() : browserDeviceLabel()
+      }
+    } catch {
+      // A failed read falls back to a new Host-generated identity; it never
+      // blocks the ordinary login or restore path.
+    }
+    // A first login has no id yet but can still name the new device row. Only
+    // browsers with durable device storage do this, so older/test transports
+    // keep their exact request shape.
+    if (this.#deviceStorage && !validDeviceLabel(this.#deviceLabel)) this.#deviceLabel = browserDeviceLabel()
+  }
+
+  /** Persist the Host-authoritative device id. Storage failure is recoverable
+   * (the next login registers a fresh device), so it cannot fail a login. */
+  async #rememberDevice(value: unknown): Promise<void> {
+    if (!validDeviceId(value)) return
+    this.#deviceId = value
+    if (!validDeviceLabel(this.#deviceLabel)) this.#deviceLabel = browserDeviceLabel()
+    try {
+      await this.#deviceStorage?.write({ version: 1, origin: this.origin, deviceId: value, label: this.#deviceLabel })
+    } catch {
+      // The in-memory id still serves this page; a later login starts over.
+    }
+  }
+
+  /** `device_revoked` is terminal for this browser identity. Clear only the id,
+   * not the ordinary login document, so the next login starts as a new device. */
+  async #forgetDevice(): Promise<void> {
+    const deviceId = this.#deviceId ?? undefined
+    this.#deviceId = null
+    this.#deviceLabel = null
+    try { await this.#deviceStorage?.clear(deviceId) } catch { /* already unusable */ }
+  }
 
   #acceptTiming(session: SessionResponse): void {
     // Older protocol-v2 Hosts have no renewable Session metadata. They may
@@ -1202,6 +1297,51 @@ export class ConsoleClient {
     return this.#node(`nodes/${encodeURIComponent(nodeId)}/revoke`, 'POST')
   }
 
+  /** Login devices registered in the Host's Web boundary. Only the Web adapter
+   * supplies this provider; Desktop does not show the block. */
+  readonly devices: PairedDevicesApi = {
+    list: () => this.listDevices(),
+    revoke: deviceId => this.revokeDevice(deviceId)
+  }
+
+  async listDevices(): Promise<PairedDeviceList> {
+    const body = await this.#pairedDevice<{ devices?: unknown }>('devices', 'GET')
+    return { devices: Array.isArray(body.devices) ? body.devices.map(readPairedDevice).filter((device): device is PairedDeviceRecord => device !== null) : [] }
+  }
+
+  async revokeDevice(deviceId: string): Promise<PairedDeviceRevocation> {
+    if (!validDeviceId(deviceId)) throw new HttpRequestError(400, 'invalid_device')
+    const body = await this.#pairedDevice<{ deviceId?: unknown; revokedAt?: unknown }>(`devices/${encodeURIComponent(deviceId)}/revoke`, 'POST')
+    const revokedAt = typeof body.revokedAt === 'number' && Number.isSafeInteger(body.revokedAt) && body.revokedAt >= 0
+      ? body.revokedAt : typeof body.revokedAt === 'string' && Number.isSafeInteger(Date.parse(body.revokedAt)) ? Date.parse(body.revokedAt) : this.#now()
+    return { deviceId: validDeviceId(body.deviceId) ? body.deviceId : deviceId, revokedAt }
+  }
+
+  async #pairedDevice<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
+    if (!path.startsWith('devices')) throw new HttpRequestError(400, 'devices_unavailable')
+    if (!this.#token) throw new SessionRequired()
+    this.#assertConnected(true)
+    if (this.#localExpiry !== null && this.#localExpiry - this.#now() <= this.#renewalWindow) await this.renewIfNeeded()
+    let response: Response
+    try {
+      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+        method, credentials: 'omit', redirect: 'error', cache: 'no-store',
+        headers: { Accept: 'application/json', ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${this.#token}` },
+        signal: this.#lifetime.signal
+      })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      throw new HttpRequestError(0, 'devices_unavailable')
+    }
+    const payload = await response.json().catch(() => ({})) as { error?: { code?: string; message?: string } }
+    if (response.status === 401) {
+      if (payload.error?.code === 'device_revoked') await this.#forgetDevice()
+      await this.#forgetAuthentication(); throw new SessionRequired()
+    }
+    if (!response.ok) throw new HttpRequestError(response.status, payload.error?.code ?? 'devices_unavailable', payload.error?.message || sessionStorageMessage(payload))
+    return payload as T
+  }
+
   async workspaceFiles(body: { threadId?: string; missionId?: string; relative?: string; op?: 'list' | 'read' }): Promise<{
     ownerName?: string
     lastHeartbeat?: string | null
@@ -1420,6 +1560,7 @@ export class ConsoleClient {
     if (response.status === 401) {
       const body = await response.clone().json().catch(() => ({}))
       if (path === 'session' && body?.error?.code === 'editor_resume_denied') throw new EditorResumeDenied()
+      if (body?.error?.code === 'device_revoked') await this.#forgetDevice()
       await this.#forgetAuthentication(); throw new SessionRequired()
     }
     if (!response.ok) {

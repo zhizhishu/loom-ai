@@ -12,6 +12,7 @@ import { McpConnections } from './McpConnections'
 import { RuntimeConnectionSettings } from './RuntimeConnectionSettings'
 import { sourceStateLabel, sourceExplanation } from './native-source-presentation'
 import { hostFeatureError, type NativeCapability, type NativeCatalog, type NativeKind, type NativePreview } from './host-services'
+import { PairedDevicesSection } from './PairedDevicesSection'
 import { WorkspaceManager } from './WorkspaceManager'
 
 /** The four engines LOOM drives, in the order the rail and the wizard list them. */
@@ -295,7 +296,8 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
   useEffect(() => { void load(); const timer = setInterval(() => { void load() }, 5000); return () => { clearInterval(timer); setPairing(null) } }, [load])
   const pair = async () => { if (busy) return; setBusy(true); setError(''); try { setPairing(await environment.nodes.pair()) } catch (cause) { setError(hostFeatureError(cause)) } finally { setBusy(false) } }
   const revoke = async () => { if (!confirm || busy) return; setBusy(true); setError(''); try { await environment.nodes.revoke(confirm); setConfirm(null); await load() } catch (cause) { setError(hostFeatureError(cause)) } finally { setBusy(false) } }
-  return <section className="ln-settings-block" aria-label="执行节点">
+  return <>
+    <section className="ln-settings-block" aria-label="执行节点">
     <div className="ln-panel-title"><div><h3>执行节点</h3><small>当前主机统一派工，节点在自己的工作区执行。</small></div><button type="button" className="ln-action" disabled={busy} onClick={() => { void pair() }}><Icon name="plus" size={14}/>连接另一台电脑</button></div>
     {error && <FormMessage error>{error}</FormMessage>}
     <div className="ln-native-current-host"><Icon name="computer" size={28}/><div><strong>当前连接主机</strong><p>本机执行与电脑画面由当前 Host 提供；云端 Host 使用相同接口。</p></div></div>
@@ -309,4 +311,6 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
       <div className="ln-room-content">{error && <FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setConfirm(null)}>取消</button><button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void revoke() }}>撤销配对</button></footer></div>
     </SurfaceDialog>
   </section>
+    <PairedDevicesSection environment={environment} theme={theme}/>
+  </>
 }

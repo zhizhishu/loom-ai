@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { SettingsSidebar } from './SettingsSidebar'
 import { SettingRow, SettingsSection } from './SettingsPrimitives'
 import { SETTINGS_SECTIONS } from './settings-sections'
+import { formatDeviceTime, PairedDeviceRow, pairedDevicesPort, type PairedDeviceView } from './PairedDevicesSection'
 
 const sidebar = (query: string) => renderToStaticMarkup(createElement(SettingsSidebar, { sections: SETTINGS_SECTIONS, current: 'devices', query, onQuery() {}, onSelect() {} }))
 
@@ -32,6 +33,7 @@ describe('settings page parts', () => {
   })
   it('narrows the list and shows the empty state', () => {
     expect(sidebar('设备').match(/class="ln-settings-item/g)).toHaveLength(1)
+    expect(sidebar('登录设备').match(/class="ln-settings-item/g)).toHaveLength(1)
     expect(sidebar('zzzz')).toContain('没有匹配的设置')
   })
   it('renders rows inside a borderless section', () => {
@@ -56,10 +58,11 @@ function stub(): unknown {
     apply: () => Promise.resolve(undefined)
   })
 }
-const page = (section: SettingsSectionId) => renderToStaticMarkup(createElement(SettingsPage, {
-  section, onSection() {}, environment: stub() as BusinessEnvironment, agents: [], theme: 'day', onTheme() {},
+const renderPage = (section: SettingsSectionId, environment: BusinessEnvironment = stub() as BusinessEnvironment) => renderToStaticMarkup(createElement(SettingsPage, {
+  section, onSection() {}, environment, agents: [], theme: 'day', onTheme() {},
   onManageAssistants() {}, onStartWorkspace() {}, onChanged() {}
 } satisfies SettingsPageProps))
+const page = (section: SettingsSectionId) => renderPage(section)
 const h1 = (html: string) => (html.match(/<h1[\s>]/g) ?? []).length
 
 describe('settings page', () => {
@@ -85,6 +88,51 @@ describe('settings page', () => {
   })
   it('is never a dialog', () => {
     for (const section of ['account', 'preferences', 'notifications', 'workspace', 'runtime', 'connections', 'devices'] as const) expect(page(section)).not.toContain('ln-dialog')
+  })
+})
+
+const phoneDevice: PairedDeviceView = {
+  deviceId: 'a'.repeat(64), label: 'iPhone 浏览器', cloudUserId: 'owner', pairedAt: 1_780_000_000_000,
+  lastUsedAt: 1_780_000_600_000, revokedAt: null, online: true
+}
+const devicesEnvironment = (devices: PairedDeviceView[] = [phoneDevice]) => ({
+  nodes: { list: async () => ({ nodes: [] }) },
+  devices: { list: async () => ({ devices }), revoke: async (deviceId: string) => ({ deviceId, revokedAt: 1_780_001_000_000 }) },
+  client: {}
+}) as unknown as BusinessEnvironment
+
+describe('paired login devices', () => {
+  it('mounts the login-device block after the execution-node block', () => {
+    const html = renderPage('devices', devicesEnvironment())
+    expect(html).toContain('aria-label="执行节点"')
+    expect(html).toContain('aria-label="登录设备"')
+    expect(html.indexOf('aria-label="登录设备"')).toBeGreaterThan(html.indexOf('aria-label="执行节点"'))
+    expect(html).toContain('正在读取登录设备')
+    expect(h1(html)).toBe(1)
+  })
+  it('hides the login-device block when the environment injects no provider', () => {
+    expect(page('devices')).not.toContain('aria-label="登录设备"')
+  })
+  it('renders a device row with its label, last use and revoke action', () => {
+    const html = renderToStaticMarkup(createElement(PairedDeviceRow, { device: phoneDevice, busy: false, onRevoke() {} }))
+    expect(html).toContain('iPhone 浏览器')
+    expect(html).toContain('在线')
+    expect(html).toContain(`data-device-id="${phoneDevice.deviceId}"`)
+    expect(html).toContain('撤销登录')
+    expect(html).toContain(formatDeviceTime(phoneDevice.lastUsedAt))
+  })
+  it('renders revoked rows as disabled and never claims they are online', () => {
+    const html = renderToStaticMarkup(createElement(PairedDeviceRow, { device: { ...phoneDevice, revokedAt: 1_780_001_000_000 }, busy: false, onRevoke() {} }))
+    expect(html).toContain('已撤销')
+    expect(html).not.toContain('在线')
+    expect(html).toContain('data-device-state="revoked"')
+    expect(html).toContain('disabled=""')
+  })
+  it('accepts only the optional BusinessEnvironment provider', () => {
+    const port = { list: async () => ({ devices: [phoneDevice] }), revoke: async (deviceId: string) => ({ deviceId, revokedAt: 1 }) }
+    expect(pairedDevicesPort({ devices: port } as unknown as BusinessEnvironment)).toBe(port)
+    expect(pairedDevicesPort({ devices: { list: async () => ({ devices: [] }) } } as unknown as BusinessEnvironment)).toBeNull()
+    expect(pairedDevicesPort({ client: {} } as unknown as BusinessEnvironment)).toBeNull()
   })
 })
 

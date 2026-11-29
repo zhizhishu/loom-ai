@@ -18,7 +18,10 @@ pub use updates::{UpdateFuture, UpdateHost, UpdateRequest};
 
 use anyhow::{Context, Result, ensure};
 pub use auth::{AuthStoreFailure, Sessions as WebSessions, new_token, stored_administrator_token};
-use auth::{LOGIN_TICKET_LIFETIME, LoginFailure, SESSION_LIFETIME, Session, Sessions, TicketGrant};
+use auth::{
+    DeviceClaim, DeviceLoginFailure, DeviceRevokeFailure, LOGIN_TICKET_LIFETIME, LoginFailure,
+    SESSION_LIFETIME, Session, Sessions, TicketGrant,
+};
 use axum::{
     Json, Router,
     body::Body,
@@ -552,6 +555,8 @@ fn routes(state: WebState) -> Router {
         .route("/nodes/workspaces/files", post(nodes::workspace_files))
         .route("/nodes/runs/{run_id}/output/{from}", get(nodes::output))
         .route("/nodes/{node_id}/revoke", post(nodes::revoke))
+        .route("/devices", get(login_devices))
+        .route("/devices/{device_id}/revoke", post(revoke_login_device))
         .route("/cloud/users", get(cloud_users))
         .route("/cloud/camp-members/{camp_id}", get(cloud_camp_members))
         .route("/cloud/camp-members", post(cloud_add_camp_member))
@@ -722,6 +727,10 @@ struct Login {
     administrator_token: String,
     #[serde(default)]
     editor: Option<EditorResume>,
+    #[serde(default)]
+    device_id: Option<String>,
+    #[serde(default)]
+    device_label: Option<String>,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -748,7 +757,16 @@ async fn login(
         Ok(grant) => grant,
         Err(failure) => return login_failure(failure),
     };
-    finish_login(state, body.editor, LoginGrant::Password(grant)).await
+    finish_login(
+        state,
+        body.editor,
+        LoginGrant::Password(grant),
+        DeviceClaim {
+            id: body.device_id,
+            label: body.device_label,
+        },
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -758,6 +776,10 @@ struct TicketLogin {
     ticket: String,
     #[serde(default)]
     editor: Option<EditorResume>,
+    #[serde(default)]
+    device_id: Option<String>,
+    #[serde(default)]
+    device_label: Option<String>,
 }
 
 enum LoginGrant {
@@ -779,13 +801,23 @@ async fn redeem_login_ticket(
         Ok(grant) => grant,
         Err(failure) => return ticket_failure(failure),
     };
-    finish_login(state, body.editor, LoginGrant::Ticket(grant)).await
+    finish_login(
+        state,
+        body.editor,
+        LoginGrant::Ticket(grant),
+        DeviceClaim {
+            id: body.device_id,
+            label: body.device_label,
+        },
+    )
+    .await
 }
 
 async fn finish_login(
     state: WebState,
     editor: Option<EditorResume>,
     grant: LoginGrant,
+    device: DeviceClaim,
 ) -> Response {
     let identity = match state
         .core
@@ -800,21 +832,27 @@ async fn finish_login(
     };
     let ticket = matches!(grant, LoginGrant::Ticket(_));
     let result = match grant {
-        LoginGrant::Password(login) => {
+        LoginGrant::Password(login) => state.sessions.issue_cloud_with_device(
+            login.generation,
+            client_id.to_owned(),
+            &login.user,
+            device,
+        ),
+        LoginGrant::Ticket(grant) => {
             state
                 .sessions
-                .issue_cloud(login.generation, client_id.to_owned(), &login.user)
+                .issue_ticket_with_device(grant, client_id.to_owned(), device)
         }
-        LoginGrant::Ticket(grant) => state.sessions.issue_ticket(grant, client_id.to_owned()),
     };
     match result {
         Ok((token, session)) => {
             let mut response = state.sessions.timing(&session);
-            response.as_object_mut().expect("session timing").extend(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"token":token,"clientId":session.client_id,"cloudUser":state.sessions.cloud_user(&session),"editorProof":identity["proof"],"ownerId":identity["ownerId"],"epoch":state.epoch,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}).as_object().expect("session response").clone());
+            response.as_object_mut().expect("session timing").extend(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"token":token,"clientId":session.client_id,"cloudUser":state.sessions.cloud_user(&session),"deviceId":session.device_id,"editorProof":identity["proof"],"ownerId":identity["ownerId"],"epoch":state.epoch,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}).as_object().expect("session response").clone());
             Json(response).into_response()
         }
-        Err(failure) if ticket => ticket_failure(failure),
-        Err(failure) => login_failure(failure),
+        Err(DeviceLoginFailure::Revoked) => error(StatusCode::UNAUTHORIZED, "device_revoked"),
+        Err(DeviceLoginFailure::Login(failure)) if ticket => ticket_failure(failure),
+        Err(DeviceLoginFailure::Login(failure)) => login_failure(failure),
     }
 }
 
@@ -877,6 +915,7 @@ async fn resume_session(
         identity
     };
     let mut timing = state.sessions.timing(&session);
+    let mut device_id = session.device_id.clone();
     if body.fork {
         let Some(client_id) = identity["clientId"].as_str() else {
             return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable");
@@ -884,6 +923,7 @@ async fn resume_session(
         match state.sessions.fork(&session, client_id.to_owned()) {
             Ok((token, child)) => {
                 timing = state.sessions.timing(&child);
+                device_id = child.device_id.clone();
                 identity["token"] = json!(token);
             }
             Err(failure) => return login_failure(failure),
@@ -899,6 +939,7 @@ async fn resume_session(
         .expect("Core identity object")
         .remove("proof");
     identity["protocolVersion"] = json!(HOST_WEB_PROTOCOL_VERSION);
+    identity["deviceId"] = json!(device_id);
     identity["fileTransfers"] = downloads::capabilities(&state);
     identity["channels"] = json!(if state.channels.is_some() {
         "desktop"
@@ -948,6 +989,45 @@ async fn renew_session(
         Ok(timing) => Json(timing).into_response(),
         Err(LoginFailure::Unauthorized) => error(StatusCode::UNAUTHORIZED, "session_required"),
         Err(failure) => login_failure(failure),
+    }
+}
+
+// Login-device endpoints. Visibility and the Owner/Member gate live in the
+// credential registry; the HTTP boundary only projects the agreed field names.
+async fn login_devices(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+) -> Response {
+    let devices = state
+        .sessions
+        .devices(&session)
+        .into_iter()
+        .map(|device| {
+            json!({
+                "deviceId": device.id,
+                "label": device.label,
+                "cloudUserId": device.cloud_user_id,
+                "pairedAt": device.paired_at,
+                "lastUsedAt": device.last_used_at,
+                "revokedAt": device.revoked_at,
+                "online": device.online,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"devices": devices})).into_response()
+}
+
+async fn revoke_login_device(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(device_id): Path<String>,
+) -> Response {
+    match state.sessions.revoke_device(&session, &device_id) {
+        Ok(revoked) => Json(revoked).into_response(),
+        // Unknown and forbidden devices are indistinguishable, as on the auth
+        // registry's own gate. No existence leak through the route.
+        Err(DeviceRevokeFailure::NotFound) => error(StatusCode::NOT_FOUND, "resource_not_found"),
+        Err(DeviceRevokeFailure::Storage(failure)) => storage_failure(failure),
     }
 }
 
