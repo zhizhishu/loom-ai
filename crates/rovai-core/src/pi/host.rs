@@ -1869,6 +1869,13 @@ impl PiRuntime {
             .map_or_else(|| value.clone(), |redactor| redactor.redacted_value(value))
     }
 
+    /// Private reasoning is only stored through the display scrubber Core already owns.
+    pub(crate) fn credential_redactor(
+        &self,
+    ) -> Option<&rovai_core::runtime_custom_api::CredentialRedactor> {
+        self.host.credential_redactor.as_ref()
+    }
+
     fn from_host(
         owner: PiRuntimeOwner,
         camp_id: String,

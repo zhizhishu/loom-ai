@@ -144,7 +144,27 @@ registers `ask_user_question` and asks sequentially with `select` and `input`.
 The upstream MIT license is retained in `crates/rovai-core/src/pi/adapted/LICENSE`.
 Existing plugins and Pi Purge are unchanged.
 
-## 10. Product Names and Trademarks
+## 10. PiBot Chat Thinking Reference (MIT)
+
+`web/src/Host.tsx` chat merging and thinking display in the loom-native
+conversation view are adapted from the pinned local PiBot reference mirror
+`../_references/pibot` at commit
+`6741737b8c0f0bfc45b92f1dcb0bb4d074f28666`, `web/src/Host.tsx:4535-4539`
+(raw history overrides the live projection per entry id) and
+`web/src/Host.tsx:6161-6165` (default-collapsed `details`/`summary` thinking
+block with a plain `pre` body). The pinned local reference mirror's `LICENSE` is MIT,
+Copyright (c) 2026 FireSpoonYZ and PiBot contributors; the mirror's
+`LICENSE-UPSTREAM-NOTE.md` records that its license files were unified to MIT
+with the upstream originals retained per directory in that mirror, and this
+entry makes no claim about any other distribution of the upstream project.
+The exact `LICENSE` copy is retained at
+`legal/licenses/pibot/LICENSE` with SHA-256
+`a448534dd3793bd7bf92d85a016d893706001b1c87e63672eae1978280e70d46`.
+Only the chat projection helper and the thinking bubble reuse this reference;
+the mirror is not a build dependency and no PiBot runtime, service or packaged
+bundle is vendored.
+
+## 11. Product Names and Trademarks
 
 Rovai AI does not claim rights in third-party product names, logos,
 trademarks, characters, or people merely because a compatibility surface,

@@ -686,7 +686,7 @@ impl CodexHost {
     async fn initialize(&self) -> Result<()> {
         self.initialized.get_or_try_init(|| async {
             self.rpc("initialize", json!({
-                "clientInfo": {"name": "rovai", "title": "Rovai-ai", "version": env!("CARGO_PKG_VERSION")},
+                "clientInfo": {"name": "rovai", "title": "LOOM", "version": env!("CARGO_PKG_VERSION")},
                 "capabilities": {"experimentalApi": true}
             })).await.context("Codex app-server initialize failed")?;
             self.notify("initialized", json!({})).await
@@ -775,7 +775,7 @@ impl CodexHost {
                                     "id": id,
                                     "error": {
                                         "code": -32601,
-                                        "message": "Rovai-ai has no active Native Thread binding for this request"
+                                        "message": "LOOM has no active Native Thread binding for this request"
                                     }
                                 }))
                                 .await;
@@ -1347,6 +1347,13 @@ impl CodexRuntime {
 
     pub(crate) fn redact_text(&self, text: &str) -> String {
         self.host.redact_text(text)
+    }
+
+    /// Private reasoning is only stored through the display scrubber this Host owns.
+    pub(crate) fn credential_redactor(
+        &self,
+    ) -> Option<&rovai_core::runtime_custom_api::CredentialRedactor> {
+        self.host.credential_redactor.as_ref()
     }
 
     fn from_host(

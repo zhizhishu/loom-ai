@@ -36,7 +36,11 @@ const THREAD_SCOPE_EVENTS = new Set([
   'agent_run.runtime_model_observed',
   'agent_run.terminal',
   'agent_run.images.updated',
-  'agent_run.file_changes_completed'
+  'agent_run.file_changes_completed',
+  // 思考块（Core 已遮蔽正文、落库即持久）：运行中「思考过程」气泡在块完成约 200ms 后自己出现，
+  // 不用等终态。这两条运行期事件只带 agentRunId（不带 threadId），归属由下面的 run 归属判定。
+  'agent.thought.block',
+  'agent.reasoning.summary.block'
 ])
 
 const EVENT_REOPEN_DEBOUNCE_MS = 200
@@ -349,8 +353,17 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
         ? event.params as Record<string, unknown>
         : {}
       const threadId = typeof params.threadId === 'string' ? params.threadId : null
-      if (threadId !== null && threadId === live.current.selectedThreadId && THREAD_SCOPE_EVENTS.has(event.method)) {
-        reopen(threadId)
+      const agentRunId = typeof params.agentRunId === 'string' ? params.agentRunId : null
+      const scopedEvent = THREAD_SCOPE_EVENTS.has(event.method)
+      // 运行期流事件（如 agent.thought.block）只带 agentRunId：只有「这个 run 已经在当前快照里」
+      // 才算本会话的事件，别的线程的 run 不会让这里多读一次。
+      const runThreadId = scopedEvent && threadId === null && agentRunId !== null
+        && live.current.snapshot?.agentRuns.some(run => run.id === agentRunId)
+        ? live.current.snapshot?.thread.id ?? null
+        : null
+      const scopeThreadId = threadId ?? runThreadId
+      if (scopeThreadId !== null && scopeThreadId === live.current.selectedThreadId && scopedEvent) {
+        reopen(scopeThreadId)
         return
       }
       if (shouldRefreshMissionsForEvent(event, new Set(live.current.missions.map(mission => mission.threadId)))) {
