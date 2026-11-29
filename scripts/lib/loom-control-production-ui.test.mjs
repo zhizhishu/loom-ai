@@ -729,7 +729,7 @@ test('real page authorizes a paired Node desktop, the Pi model drives it, and re
 
     // ---- the paired Node that owns the desktop ----------------------------------------
     const pairing = parsePairOutput(spawnSync(serverBinary, ['--data-dir', roots.server, 'node-pair'], { encoding: 'utf8' }))
-    assert.match(String(pairing.code ?? ''), /^[0-9a-f]{8,64}$/u, 'the Host issued no pairing code')
+    assert.match(String(pairing.code ?? ''), /^[A-Z2-7]{8}$/u, 'the Host issued no pairing code: the code is eight Base32 characters (nodes.rs::random_pairing_code)')
     assert.ok(String(pairing.connect ?? '').startsWith('ws://127.0.0.1:'), `the pairing URL is not the isolated loopback Host: ${pairing.connect}`)
     secrets.push(pairing.code)
     const nodeCommand = ['--data-dir', '/work/node-data', '--server', pairing.connect, '--pair-code-stdin', '--device-only', '--computer-helper', '/usr/local/bin/host_desktop.py', '--computer-python', '/usr/bin/python3']

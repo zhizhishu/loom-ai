@@ -128,7 +128,8 @@ export function listFailureDetail(code: string): string {
 }
 
 export function pairFailure(code: string): string {
-  if (code === 'node_channel_requires_loopback') return uiAttribute('节点通道只接受本机回环上的配对。')
+  if (code === 'node_channel_requires_https') return uiAttribute('远程节点通道需要回环监听或已配置的 https 公网地址。')
+  if (code === 'node_pair_owner_only') return uiAttribute('只有 Owner 能生成配对码。')
   if (code === 'nodes_unavailable') return uiAttribute('这份 Core 的节点服务还没开。请先在远程连接里开启 Web 服务，然后重新读取。')
   if (code === 'session_required') return uiAttribute('登录已失效，请重新登录后再读取节点。')
   return uiAttribute('配对码暂时无法生成，请重试。')
