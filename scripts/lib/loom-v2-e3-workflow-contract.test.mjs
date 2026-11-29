@@ -139,6 +139,116 @@ test('candidate CI validates real Host brand routes and retains the same-source 
   assert.match(assembly, /'rovai', 'loom-node'/)
 })
 
+// The node channel is the other half of E3: it must pair over a real TLS hop against the
+// Host this job built, keep its TAP inside the uploaded evidence directory, and never be
+// able to read as a pass through a skip, an ignored exit code or a tolerated step failure.
+test('candidate runs the node pairing TLS acceptance fail-closed after the real Host brand gate', () => {
+  const steps = workflow.split(/\r?\n(?= {6}- name: )/)
+  const indexOfStep = prefix => steps.findIndex(entry => entry.startsWith(`      - name: ${prefix}`))
+  // The gate belongs to the single E3 job; a second job could run it with other semantics.
+  const jobsSection = workflow.split(/^jobs:\r?\n/m)[1] ?? ''
+  assert.deepEqual((jobsSection.match(/^ {2}[a-z][\w-]*:\r?\n/gm) ?? []).map(line => line.trim()), ['e3-windows:'])
+
+  const stepName = 'Verify the node pairing channel over a real TLS termination'
+  // The gate must exist exactly once and at job-step indentation, so it cannot be shadowed
+  // by, or hidden inside, a neighbouring step.
+  const declaredSteps = (workflow.match(/^ {6}- name: .*$/gm) ?? []).map(line => line.replace(/^ {6}- name: /, '').trim())
+  assert.deepEqual(declaredSteps.filter(name => name === stepName), [stepName],
+    'the node pairing TLS gate must be declared exactly once as a job step')
+
+  const build = indexOfStep('Fresh official Host and native Pi launcher')
+  const brand = indexOfStep('Test exact public brand routes over real Host HTTP')
+  const pairing = indexOfStep(stepName)
+  const piStaging = indexOfStep('Stage exact Pi 0.85.1 into isolated repository runtime directory')
+  const acceptance = indexOfStep('Test real guarded Pi + official Host + production Web Electron (E3 only)')
+  assert.ok(build > 0 && brand > build, 'the brand gate must consume the Host built by this job')
+  assert.ok(pairing > brand, 'the node pairing TLS gate must run after the real Host brand routes')
+  assert.ok(piStaging > pairing, 'the node pairing TLS gate must run before Pi is staged')
+  assert.ok(acceptance > piStaging, 'the node pairing TLS gate must run before the E3 Electron acceptance')
+
+  const step = steps[pairing]
+  assert.match(step, /^ {6}- name: Verify the node pairing channel over a real TLS termination\r?\n {8}shell: pwsh\r?\n {8}run: \|\r?\n/m)
+  // A step-level condition would let the whole gate be skipped without a TAP.
+  assert.doesNotMatch(step, /^ {8}if:/m)
+  assert.match(step, /^ {10}\$ErrorActionPreference = 'Stop'$/m)
+  // Fail closed on missing inputs: no silent fallback path, no inherited TAP directory.
+  assert.match(step, /^ {10}if \(!\(Test-Path -LiteralPath 'target\/debug\/rovai-host\.exe' -PathType Leaf\)\) \{ throw /m)
+  assert.match(step, /^ {10}\$env:ROVAI_HOST_BIN = \(Resolve-Path 'target\/debug\/rovai-host\.exe'\)\.Path$/m)
+  assert.match(step, /^ {10}if \(\[string\]::IsNullOrWhiteSpace\(\$env:RUNNER_TEMP\)\) \{ throw /m)
+  // Exact command, reporter and budget: a different timeout is a different gate.
+  assert.match(step, /^ {10}node --test --test-force-exit --test-reporter=tap --test-timeout=420000 scripts\/lib\/loom-v2-node-pair-tls\.test\.mjs 2>&1 \| Tee-Object -FilePath \$tapFile$/m)
+  const evidenceDirectory = /Join-Path \$env:RUNNER_TEMP '([^']+)'/.exec(step)?.[1]
+  const tapName = /Join-Path \$evidence '([^']+)'/.exec(step)?.[1]
+  assert.equal(evidenceDirectory, 'loom-v2-e3')
+  assert.equal(tapName, 'node-pair-tls-tap.txt')
+  assert.match(step, /^ {10}\$tapFile = Join-Path \$evidence 'node-pair-tls-tap\.txt'$/m)
+  // The TAP reaches the console and the file, and a non-zero exit ends the step here.
+  assert.match(step, /^ {10}\$exit = \$LASTEXITCODE$/m)
+  assert.match(step, /^ {10}if \(\$exit -ne 0\) \{ throw /m)
+  assert.match(step, /^ {10}if \(!\(Test-Path -LiteralPath \$tapFile -PathType Leaf\) -or \(Get-Item -LiteralPath \$tapFile\)\.Length -eq 0\) \{ throw 'Node pairing TLS TAP evidence was not written' \}$/m)
+  // The summary is matched literally, so a skip or a substring cannot satisfy it.
+  assert.match(step, /^ {10}\$tap = Get-Content -LiteralPath \$tapFile -Raw$/m)
+  assert.match(step, /^ {10}if \(\$tap -notmatch '\(\?m\)\^# fail 0\\s\*\$'\) \{ throw 'Node pairing TLS TAP summary is missing or reports a failure' \}$/m)
+  assert.doesNotMatch(step, /continue-on-error|\$LASTEXITCODE *= *0|\$exit *= *0/)
+
+  const uploadIndex = indexOfStep('Upload only validated candidate E3 evidence (no build binaries)')
+  assert.ok(uploadIndex > pairing, 'the pairing TAP must be retained by the existing E3 evidence upload')
+  const upload = steps[uploadIndex]
+  assert.match(upload, /^ {8}if: success\(\)$/m)
+  assert.match(upload, /^ {8}uses: actions\/upload-artifact@[0-9a-f]{40} # v4$/m)
+  assert.match(upload, /^ {10}name: loom-v2-e3-win-\$\{\{ env\.LOOM_SOURCE_COMMIT \}\}$/m)
+  assert.match(upload, /^ {10}retention-days: 3$/m)
+  assert.match(upload, /^ {10}path: \|$/m)
+  // The upload path block must admit the exact TAP file this step wrote, exactly once.
+  const tapPath = '${{ runner.temp }}/' + evidenceDirectory + '/' + tapName
+  const uploadedPaths = (upload.split(/^ {10}path: \|\r?\n/m)[1] ?? '')
+    .split(/\r?\n/)
+    .filter(line => line.startsWith('            '))
+    .map(line => line.trim())
+  assert.equal(uploadedPaths.filter(entry => entry === tapPath).length, 1,
+    'the uploaded evidence paths must carry the exact TAP this step wrote exactly once')
+  assert.match(upload, /if-no-files-found: error/)
+  assert.doesNotMatch(upload, /continue-on-error|if: always\(\)/)
+})
+
+// The Windows E3 job only protects the branch when a PR actually re-runs it. The TLS gate
+// lives in `scripts/lib/loom-v2-*`, but the modules it imports directly (the loopback proxy
+// and the Camp files root helper) do not match that glob, so each dependency needs its own
+// exact entry. Widening the filter to all of `scripts/lib` would fire a 90 minute Windows
+// job for unrelated tooling.
+test('candidate PR paths re-trigger the E3 job for the node pairing TLS test and its proxy module', () => {
+  const prBlock = (workflow.split(/^  pull_request:\r?\n/m)[1] ?? '').split(/^permissions:/m)[0]
+  assert.ok(prBlock, 'the pull_request trigger block must exist')
+  const pathsBlock = prBlock.split(/^ {4}paths:\r?\n/m)[1]
+  assert.ok(pathsBlock, 'the pull_request trigger must declare an explicit paths filter')
+  const entries = pathsBlock.split(/\r?\n/).filter(line => line.startsWith('      - ')).map(line => line.slice(8).trim())
+  assert.ok(entries.length > 10, 'the trigger filter must list explicit repository paths')
+  assert.deepEqual(entries, [...new Set(entries)], 'the trigger paths must not be duplicated')
+  assert.ok(entries.includes('.github/workflows/loom-v2-e3-windows.yml'), 'editing this workflow must re-trigger it')
+  assert.ok(entries.includes('scripts/lib/loom-v2-*'), 'the TLS test itself must stay a trigger path')
+  assert.ok(entries.includes('scripts/lib/loom-node-tls-proxy.mjs'),
+    'the proxy module the TLS test imports must be an explicit trigger path')
+  assert.ok(entries.includes('scripts/lib/runtime-camp-files-root.mjs'),
+    'the Camp files root helper the TLS test imports must be an explicit trigger path')
+  const widening = new Set(['scripts', 'scripts/**', 'scripts/*', 'scripts/lib', 'scripts/lib/**', 'scripts/lib/*'])
+  for (const entry of entries) {
+    assert.ok(!entry.startsWith('/') && !entry.includes('..'), `trigger paths must stay inside the repository: ${entry}`)
+    assert.ok(!widening.has(entry), `the trigger filter must not widen to every script: ${entry}`)
+  }
+  const covered = path => entries.some(entry => {
+    const prefix = entry.replace(/\*\*?$/, '')
+    return entry.includes('*') ? path.startsWith(prefix) : path === entry
+  })
+  assert.ok(covered('scripts/lib/loom-v2-node-pair-tls.test.mjs'), 'the TLS test must re-trigger the job')
+  assert.ok(covered('scripts/lib/loom-node-tls-proxy.mjs'), 'the TLS proxy module must re-trigger the job')
+  assert.ok(covered('scripts/lib/runtime-camp-files-root.mjs'),
+    'the Camp files root helper must re-trigger the job')
+  // Those exact entries are only meaningful while the TLS test really imports those modules.
+  const tlsTest = readFileSync(new URL('./loom-v2-node-pair-tls.test.mjs', import.meta.url), 'utf8')
+  assert.match(tlsTest, /^import \{ coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot \} from '\.\/runtime-camp-files-root\.mjs'$/m)
+  assert.match(tlsTest, /^import \{ isLoopbackAddress, startLoopbackTlsProxy \} from '\.\/loom-node-tls-proxy\.mjs'$/m)
+})
+
 test('uploaded preview preserves hidden dependencies and is independently downloaded and verified', () => {
   const upload = workflow.indexOf('name: Upload complete non-release personal preview')
   const download = workflow.indexOf('name: Download the actual uploaded preview for delivery verification')
@@ -189,6 +299,39 @@ test('candidate verifies native Codex effective-policy test execution rather tha
   assert.match(workflow, /codex::native_policy_tests::effective_sandbox_readback_matches_the_requested_mode_or_fails_closed -- --exact/)
   assert.match(workflow, /Native Codex policy regression did not execute exactly once/)
   assert.match(workflow, /CARGO_PROFILE_TEST_DEBUG: '0'/)
+})
+
+// The node Hub unit tests live under `nodes::tests`, which the computer-filtered cargo
+// invocations never reach. They must actually run on Windows and stay fail-closed: a
+// swallowed exit code, a missing result summary or a tolerated failure must end the step.
+test('candidate runs the rovai-web node unit tests fail-closed in the computer safety step', () => {
+  const steps = workflow.split(/\r?\n(?= {6}- name: )/)
+  const step = steps[steps.findIndex(entry => entry.startsWith('      - name: Verify computer consent and assistant revocation'))]
+  assert.ok(step, 'the computer consent/revocation step must exist')
+  assert.match(step, /^ {8}shell: pwsh\r?$/m)
+  assert.match(step, /^ {10}\$log = Join-Path \$env:RUNNER_TEMP 'loom-computer-safety-tests\.log'\r?$/m)
+  // Exact command: a different package, filter or thread setting is a different gate.
+  const command = 'cargo test --locked -p rovai-web --lib nodes::tests:: -- --test-threads=1 *> $log'
+  assert.equal(step.split(/\r?\n/).filter(line => line.trim() === command).length, 1,
+    'the node unit tests must run exactly once with the exact package, filter and thread setting')
+  // The gate belongs to this step and must stay after both existing computer gates.
+  const manualComputer = step.indexOf('cargo test --locked -p rovai-web --lib computer::tests::')
+  const nodeTests = step.indexOf(command)
+  assert.ok(manualComputer > 0 && nodeTests > manualComputer,
+    'the node unit tests must run after the existing computer gates in the same step')
+  // Fail closed on the reused log: exit code, tail, throw and the exact result summary.
+  const block = step.slice(nodeTests)
+  assert.match(block, /^ {10}\$code = \$LASTEXITCODE\r?$/m)
+  assert.match(block, /^ {10}Get-Content -LiteralPath \$log -Tail [1-9][0-9]*\r?$/m)
+  assert.match(block, /^ {10}if \(\$code -ne 0\) \{ throw '[^']+' \}\r?$/m)
+  assert.match(block, /^ {10}\$text = Get-Content -LiteralPath \$log -Raw\r?$/m)
+  const resultLine = block.split(/\r?\n/).find(line => line.includes('$text -notmatch'))
+  assert.ok(resultLine, 'the node tests need an explicit test-result assertion')
+  assert.ok(resultLine.includes("'test result: ok\\. [1-9][0-9]* passed; 0 failed; 0 ignored;'"),
+    'the node result assertion must require a non-empty pass with zero failures and zero ignores')
+  assert.ok(/\{ throw '[^']+' \}$/.test(resultLine), 'a missing node result summary must throw')
+  assert.doesNotMatch(step, /continue-on-error/)
+  assert.doesNotMatch(block, /\$LASTEXITCODE *= *0|\$code *= *0/)
 })
 
 test('candidate builds and re-verifies the private Hook closure with one provenance digest', () => {

@@ -109,9 +109,10 @@ async function runHostPrepare (options) {
   const before = await client.listNodes()
   const baselineRemoteNodeIds = remoteNodeIds(before)
 
-  // Source-verified: the host returns the same unused, unexpired code until it
-  // is redeemed (crates/rovai-web/src/nodes.rs::issue_pairing), so a second
-  // issue cannot consume the first one and proves the code is not rotated.
+  // Source-verified: every call mints a new code and keeps each one redeemable for its
+  // own full TTL (crates/rovai-web/src/nodes.rs::issue_pairing), so a second issue can
+  // never consume the first one. Whether the Host repeats the previous code is recorded
+  // as observed, never assumed.
   const first = await client.issuePairing()
   if (typeof first?.pairingCode !== 'string' || first.pairingCode.length === 0) {
     throw new HostError('pairing_code_missing', 'the host returned no pairing code', 200)
@@ -140,7 +141,8 @@ async function runHostPrepare (options) {
     reachabilityWarning: first?.reachabilityWarning ?? null,
     notes: [
       'the code file is 0600 on POSIX; feed it to node-pair on stdin',
-      'POST /api/v1/nodes/pair answers node_channel_requires_loopback off loopback'
+      'POST /api/v1/nodes/pair answers node_channel_requires_https unless the request arrives on the loopback listener or on the configured https public origin: there Host must match that origin, and Origin, when the client sends one, must match it exactly; a missing Origin is allowed (a non-browser loom-node/CLI sends none)',
+      'POST /api/v1/nodes/pair answers node_pair_owner_only to a member session: only the Owner mints a code'
     ]
   }
   const file = writer.write(EVIDENCE_FILES['host-prepare'], document)
@@ -159,11 +161,17 @@ function readPairCode (options) {
   return parsePairCode(value, `environment ${options.pairCodeEnv}`)
 }
 
-/** The host issues 8 random bytes as hex; a longer hex value is still accepted. */
+/**
+ * The host issues five random bytes as unpadded RFC 4648 Base32
+ * (`crates/rovai-web/src/nodes.rs::random_pairing_code`), which is exactly eight
+ * characters from `A-Z2-7`. Lowercase and hex are refused instead of repaired.
+ */
 function parsePairCode (text, label) {
   const line = String(text).split(/\r?\n/u).map(value => value.trim()).find(Boolean)
   if (!line) throw new UsageError('pairing_code', `${label} was empty`)
-  if (!/^[0-9a-f]{8,64}$/u.test(line)) throw new UsageError('pairing_code', `${label} is not a hex pairing code`)
+  if (!/^[A-Z2-7]{8}$/u.test(line)) {
+    throw new UsageError('pairing_code', `${label} is not an 8-character Base32 pairing code`)
+  }
   return line
 }
 
@@ -792,4 +800,4 @@ if (invokedDirectly) {
   )
 }
 
-export { main, runStatus }
+export { main, parsePairCode, runStatus }

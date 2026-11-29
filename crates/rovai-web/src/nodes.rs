@@ -17,7 +17,7 @@ use axum::{
         ConnectInfo, Extension, Path, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderName, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -346,9 +346,10 @@ impl Hub {
         let mut inner = self.inner.lock().await;
         let now = Instant::now();
         inner.pairings.retain(|_, expiry| *expiry > now);
-        let code = random_hex(8);
-        inner.pairings.insert(keyed_digest(PAIRING_KIND, &code), now + PAIRING_TTL);
-        (code, PAIRING_TTL.as_secs())
+        let ttl = pairing_ttl();
+        let code = random_pairing_code();
+        inner.pairings.insert(keyed_digest(PAIRING_KIND, &code), now + ttl);
+        (code, ttl.as_secs())
     }
 
     async fn redeem(&self, code: &str, peer: IpAddr) -> Result<Issued, &'static str> {
@@ -2020,14 +2021,175 @@ fn random_hex(nbytes: usize) -> String {
     buf.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// RFC 4648 Base32, unpadded, so five random bytes are exactly eight characters
+/// a person can read back. The alphabet omits `0`/`1`/`8`/`9` to keep the code
+/// unambiguous when it is typed on the second machine.
+const PAIRING_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+fn random_pairing_code() -> String {
+    let mut buf = [0u8; 5];
+    getrandom::fill(&mut buf).expect("system random source");
+    base32_code(&buf)
+}
+
+fn base32_code(bytes: &[u8]) -> String {
+    let mut code = String::with_capacity(bytes.len().div_ceil(5) * 8);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in bytes {
+        buffer = (buffer << 8) | u32::from(*byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            code.push(char::from(PAIRING_ALPHABET[((buffer >> bits) & 0x1f) as usize]));
+        }
+        buffer &= (1 << bits) - 1;
+    }
+    if bits > 0 {
+        code.push(char::from(
+            PAIRING_ALPHABET[((buffer << (5 - bits)) & 0x1f) as usize],
+        ));
+    }
+    code
+}
+
+/// Release builds always use [`PAIRING_TTL`]. A debug build may shorten it for a
+/// test that must watch a code expire, through `LOOM_TEST_PAIRING_TTL_SECONDS`.
+fn pairing_ttl() -> Duration {
+    #[cfg(debug_assertions)]
+    {
+        let raw = std::env::var("LOOM_TEST_PAIRING_TTL_SECONDS").ok();
+        if let Some(ttl) = test_pairing_ttl(raw.as_deref()) {
+            return ttl;
+        }
+    }
+    PAIRING_TTL
+}
+
+/// Test-only knob: an absent or unparsable value means "no override", and a
+/// parsed one is clamped to 1..=600 seconds so no test can disable expiry or
+/// stretch it past the production TTL.
+#[cfg(debug_assertions)]
+fn test_pairing_ttl(raw: Option<&str>) -> Option<Duration> {
+    raw?.trim().parse::<u64>().ok().map(|seconds| Duration::from_secs(seconds.clamp(1, 600)))
+}
+
+/// A remote node channel is admitted on loopback, or through the configured
+/// https public origin only when the plaintext request arrived from a same-host
+/// trusted TLS terminator. This Host only ever accepts plaintext HTTP, so the
+/// socket peer is the transport evidence it can actually trust: a remote client
+/// cannot make its accepted TCP peer loopback, while a reverse proxy on this
+/// machine can. `Host` must still name the public origin's authority and
+/// `Origin`, when the client sends one, must be that origin itself. Browsers
+/// always send `Origin`, so a cross-site page is refused; a non-browser
+/// loom-node/CLI WebSocket usually omits it and must not be rejected for that.
+/// Forwarded-for/proto headers are deliberately not evidence here: a direct
+/// caller can write them too. An `allow_insecure_lan` listener deliberately has
+/// no say here, so enabling LAN HTTP can never widen this channel.
+pub(crate) fn node_channel_transport(
+    listen: SocketAddr,
+    public_origin: Option<&str>,
+    host: Option<&str>,
+    origin: Option<&str>,
+    peer: IpAddr,
+) -> Result<(), &'static str> {
+    if listen.ip().is_loopback() {
+        return Ok(());
+    }
+    let public_origin = public_origin.map(str::trim).filter(|value| !value.is_empty());
+    let Some(public_origin) = public_origin else {
+        return Err("node_channel_requires_https");
+    };
+    let Ok(parsed) = url::Url::parse(public_origin) else {
+        return Err("node_channel_requires_https");
+    };
+    // A bare https origin, as `Network::new` already normalized it: no path,
+    // userinfo, query, or fragment may widen the comparison below.
+    let bare_origin = parsed.scheme() == "https"
+        && parsed.host_str().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
+        && parsed.path() == "/"
+        && parsed.origin().ascii_serialization() == public_origin;
+    if bare_origin
+        && loopback_peer(peer)
+        && host.is_some_and(|host| host_matches_origin(host, &parsed))
+        && origin.is_none_or(|origin| origin.trim() == public_origin)
+    {
+        return Ok(());
+    }
+    Err("node_channel_requires_https")
+}
+
+fn loopback_peer(peer: IpAddr) -> bool {
+    match peer {
+        IpAddr::V4(ip) => ip.is_loopback(),
+        IpAddr::V6(ip) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|mapped| mapped.is_loopback())
+        }
+    }
+}
+
+/// `Host` names the public origin's authority. Only the default port is
+/// forgiving: an https origin without an explicit port also matches a client
+/// that wrote `:443`. Everything else about the authority has to be exact.
+fn host_matches_origin(host: &str, origin: &url::Url) -> bool {
+    let Some(expected_host) = origin.host_str() else {
+        return false;
+    };
+    let Some(expected_port) = origin.port_or_known_default() else {
+        return false;
+    };
+    let Some((name, port)) = split_authority(host) else {
+        return false;
+    };
+    // `host_str` keeps IPv6 brackets, which `split_authority` has dropped.
+    let expected_host = expected_host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(expected_host);
+    // Reached only for https, where a `Host` without a port means 443.
+    name.eq_ignore_ascii_case(expected_host) && port.unwrap_or(443) == expected_port
+}
+
+fn split_authority(value: &str) -> Option<(&str, Option<u16>)> {
+    let value = value.trim();
+    if value.is_empty() || value.contains(|ch: char| matches!(ch, '/' | '@' | '?' | '#')) {
+        return None;
+    }
+    if let Some(rest) = value.strip_prefix('[') {
+        let (name, tail) = rest.split_once(']')?;
+        return match tail {
+            "" => Some((name, None)),
+            _ => Some((name, Some(tail.strip_prefix(':')?.parse::<u16>().ok()?))),
+        };
+    }
+    match value.split_once(':') {
+        Some((name, port)) => Some((name, Some(port.parse::<u16>().ok()?))),
+        None => Some((value, None)),
+    }
+}
+
+fn header_str(headers: &HeaderMap, name: HeaderName) -> Option<&str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
 pub(crate) async fn connect(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(state): State<WebState>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    if !state.network.listen.ip().is_loopback() {
-        return error(StatusCode::FORBIDDEN, "node_channel_requires_loopback");
+    if let Err(code) = node_channel_transport(
+        state.network.listen,
+        state.network.public_origin(),
+        header_str(&headers, header::HOST),
+        header_str(&headers, header::ORIGIN),
+        peer.ip(),
+    ) {
+        return error(StatusCode::FORBIDDEN, code);
     }
     if let Some(token) = bearer(&headers)
         && (state.sessions.is_administrator(token) || state.sessions.authenticate(token).is_some())
@@ -2043,11 +2205,24 @@ pub(crate) async fn connect(
 }
 
 pub(crate) async fn pair(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(state): State<WebState>,
-    Extension(_session): Extension<Arc<Session>>,
+    Extension(session): Extension<Arc<Session>>,
+    headers: HeaderMap,
 ) -> Response {
-    if !state.network.listen.ip().is_loopback() {
-        return error(StatusCode::FORBIDDEN, "node_channel_requires_loopback");
+    if let Err(code) = node_channel_transport(
+        state.network.listen,
+        state.network.public_origin(),
+        header_str(&headers, header::HOST),
+        header_str(&headers, header::ORIGIN),
+        peer.ip(),
+    ) {
+        return error(StatusCode::FORBIDDEN, code);
+    }
+    // A code is this machine's admission ticket to remote execution, so only the
+    // Owner may mint one; every member is told the same small denial.
+    if !session.is_cloud_owner() {
+        return error(StatusCode::FORBIDDEN, "node_pair_owner_only");
     }
     // This response is the only place the plaintext code exists. The hub keeps
     // its keyed digest, so a later request mints a new code instead of
@@ -4186,8 +4361,11 @@ mod tests {
         // Only issuance hands out plaintext, so a second issue cannot repeat an
         // earlier code, and neither code loses the lifetime it was issued with.
         assert_ne!(first, second, "an issued code must not be shown again");
-        assert_eq!(first_ttl, PAIRING_TTL.as_secs());
-        assert_eq!(second_ttl, PAIRING_TTL.as_secs());
+        // The TTL a code reports is the one it was issued with: the production
+        // ten minutes, or a debug test's shortened knob.
+        let issued_ttl = pairing_ttl().as_secs();
+        assert_eq!(first_ttl, issued_ttl);
+        assert_eq!(second_ttl, issued_ttl);
         {
             let inner = hub.inner.lock().await;
             assert_eq!(inner.pairings.len(), 2, "one digest per issued code");
@@ -4235,6 +4413,189 @@ mod tests {
         hub.expire().await;
         assert!(hub.inner.lock().await.pairings.is_empty());
         assert!(matches!(hub.redeem(&code, peer).await, Err("pairing_invalid")));
+    }
+
+    // `allow_insecure_lan` is not a parameter of this gate on purpose: an http
+    // LAN listener can never widen the node channel, whatever the config says.
+    #[test]
+    fn node_channel_transport_admits_loopback_and_a_matching_https_origin() {
+        let loopback: SocketAddr = "127.0.0.1:8767".parse().unwrap();
+        assert_eq!(node_channel_transport(loopback, None, None, None, loopback.ip()), Ok(()));
+        assert_eq!(
+            node_channel_transport(
+                loopback,
+                Some("http://10.1.2.3:8443"),
+                Some("evil.example"),
+                None,
+                loopback.ip()
+            ),
+            Ok(()),
+            "a loopback listener needs neither a public origin nor headers"
+        );
+        let lan: SocketAddr = "0.0.0.0:8767".parse().unwrap();
+        let proxy_peer: IpAddr = "127.0.0.1".parse().unwrap();
+        let public_origin = Some("https://loom.trycloudflare.com");
+        // The origin has no explicit port, so a client that wrote the default
+        // `:443` in `Host` is the same authority.
+        for host in ["loom.trycloudflare.com", "loom.trycloudflare.com:443"] {
+            assert_eq!(
+                node_channel_transport(lan, public_origin, Some(host), public_origin, proxy_peer),
+                Ok(()),
+                "{host}"
+            );
+        }
+        // A non-browser loom-node/CLI dial sends no `Origin` header at all, so
+        // its absence must not reject a `Host` that already names the origin.
+        assert_eq!(
+            node_channel_transport(lan, public_origin, Some("loom.trycloudflare.com"), None, proxy_peer),
+            Ok(()),
+            "a matching Host with no Origin is the loom-node/CLI case"
+        );
+        // The paired node dials the wss target derived from that same origin.
+        assert_eq!(
+            connect_target(lan, public_origin).0,
+            "wss://loom.trycloudflare.com/api/v1/nodes/connect"
+        );
+        // An explicit non-default port stays part of the authority.
+        assert_eq!(
+            node_channel_transport(
+                lan,
+                Some("https://loom.trycloudflare.com:8443"),
+                Some("loom.trycloudflare.com:8443"),
+                Some("https://loom.trycloudflare.com:8443"),
+                proxy_peer
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn node_channel_transport_refuses_any_off_origin_lan_request() {
+        let lan: SocketAddr = "0.0.0.0:8767".parse().unwrap();
+        let proxy_peer: IpAddr = "127.0.0.1".parse().unwrap();
+        let refused = Err::<(), &'static str>("node_channel_requires_https");
+        let public_origin = Some("https://loom.trycloudflare.com");
+        for (origin_config, host, request_origin) in [
+            // No usable public origin, which is every plain LAN listener.
+            (None, Some("loom.trycloudflare.com"), public_origin),
+            (Some("   "), Some("loom.trycloudflare.com"), public_origin),
+            // An http public origin never qualifies, however well it matches.
+            (
+                Some("http://loom.trycloudflare.com"),
+                Some("loom.trycloudflare.com"),
+                Some("http://loom.trycloudflare.com"),
+            ),
+            (
+                Some("http://10.1.2.3:8443"),
+                Some("10.1.2.3:8443"),
+                Some("http://10.1.2.3:8443"),
+            ),
+            // A path, userinfo, or query in the origin is not an origin.
+            (
+                Some("https://loom.trycloudflare.com/api"),
+                Some("loom.trycloudflare.com"),
+                Some("https://loom.trycloudflare.com/api"),
+            ),
+            (
+                Some("https://user@loom.trycloudflare.com"),
+                Some("loom.trycloudflare.com"),
+                public_origin,
+            ),
+            (
+                Some("https://loom.trycloudflare.com/?next=1"),
+                Some("loom.trycloudflare.com"),
+                public_origin,
+            ),
+            // `Host` has to name that authority.
+            (public_origin, Some("evil.example"), public_origin),
+            (public_origin, Some("loom.trycloudflare.com.evil"), public_origin),
+            (public_origin, Some("evil@loom.trycloudflare.com"), public_origin),
+            (public_origin, None, public_origin),
+            // A non-default port cannot be dropped from `Host`.
+            (
+                Some("https://loom.trycloudflare.com:8443"),
+                Some("loom.trycloudflare.com"),
+                Some("https://loom.trycloudflare.com:8443"),
+            ),
+            // `Origin`, when present, must be that exact origin.
+            (
+                public_origin,
+                Some("loom.trycloudflare.com"),
+                Some("https://evil.example"),
+            ),
+            (
+                public_origin,
+                Some("loom.trycloudflare.com"),
+                Some("https://loom.trycloudflare.com:8443"),
+            ),
+            // A bare "null" or scheme-less origin is not an origin either.
+            (public_origin, Some("loom.trycloudflare.com"), Some("null")),
+        ] {
+            assert_eq!(
+                node_channel_transport(lan, origin_config, host, request_origin, proxy_peer),
+                refused,
+                "{origin_config:?} {host:?} {request_origin:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn node_channel_transport_refuses_a_forged_public_origin_from_a_network_peer() {
+        let lan: SocketAddr = "0.0.0.0:8767".parse().unwrap();
+        let public_origin = Some("https://loom.trycloudflare.com");
+        let host = Some("loom.trycloudflare.com");
+        for peer in ["192.0.2.10", "2001:db8::10", "::ffff:192.0.2.10"] {
+            let peer: IpAddr = peer.parse().unwrap();
+            assert_eq!(
+                node_channel_transport(lan, public_origin, host, public_origin, peer),
+                Err("node_channel_requires_https"),
+                "{peer} can write the same Host/Origin bytes but cannot be the trusted local proxy"
+            );
+        }
+        for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            let peer: IpAddr = peer.parse().unwrap();
+            assert_eq!(
+                node_channel_transport(lan, public_origin, host, public_origin, peer),
+                Ok(()),
+                "{peer} is the same-host proxy boundary, including IPv4-mapped loopback"
+            );
+        }
+    }
+
+    #[test]
+    fn pairing_code_is_eight_base32_characters_from_five_random_bytes() {
+        // RFC 4648 vectors pin every five bit lane of the encoder. The shape of
+        // a real code is then the same rule: `^[A-Z2-7]{8}$`.
+        assert_eq!(base32_code(b"fooba"), "MZXW6YTB");
+        assert_eq!(base32_code(&[0x00; 5]), "AAAAAAAA");
+        assert_eq!(base32_code(&[0xff; 5]), "77777777");
+        for _ in 0..64 {
+            let code = random_pairing_code();
+            assert_eq!(code.len(), 8, "{code}");
+            assert!(
+                code.bytes().all(|byte| matches!(byte, b'A'..=b'Z' | b'2'..=b'7')),
+                "{code} is not ^[A-Z2-7]{{8}}$"
+            );
+        }
+    }
+
+    #[test]
+    fn pairing_ttl_is_ten_minutes_and_its_test_knob_is_clamped() {
+        if std::env::var("LOOM_TEST_PAIRING_TTL_SECONDS").is_err() {
+            assert_eq!(pairing_ttl(), PAIRING_TTL);
+        }
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(test_pairing_ttl(None), None);
+            assert_eq!(test_pairing_ttl(Some("")), None);
+            assert_eq!(test_pairing_ttl(Some("not-a-number")), None);
+            assert_eq!(test_pairing_ttl(Some("-5")), None);
+            assert_eq!(test_pairing_ttl(Some("0")), Some(Duration::from_secs(1)));
+            assert_eq!(test_pairing_ttl(Some("45")), Some(Duration::from_secs(45)));
+            assert_eq!(test_pairing_ttl(Some(" 600 ")), Some(Duration::from_secs(600)));
+            assert_eq!(test_pairing_ttl(Some("601")), Some(Duration::from_secs(600)));
+            assert_eq!(test_pairing_ttl(Some("999999")), Some(PAIRING_TTL));
+        }
     }
 
     #[test]

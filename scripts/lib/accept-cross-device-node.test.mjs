@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { runStatus } from '../accept-cross-device-node.mjs'
+import { parsePairCode, runStatus } from '../accept-cross-device-node.mjs'
 import {
   DEFAULT_TIMEOUT_MS,
   EVIDENCE_FILES,
@@ -44,7 +44,8 @@ import {
 
 const CONNECT = '/api/v1/nodes/connect'
 const TOKEN = 'a'.repeat(64)
-const CODE = 'deadbeefdeadbeef'
+// Eight Base32 characters, the shape `nodes.rs::random_pairing_code` mints.
+const CODE = 'K7QM2XZP'
 
 const hostArgs = (extra = []) => [
   'host-prepare',
@@ -97,6 +98,21 @@ test('node-pair accepts a code from stdin xor an environment variable', () => {
   assert.throws(
     () => parseArguments([...base, '--pair-code-stdin', '--pair-code-env', 'LOOM_PAIR_CODE']),
     error => error.code === 'usage'
+  )
+})
+
+test('a pairing code is exactly eight Base32 characters and is never repaired', () => {
+  // `nodes.rs::random_pairing_code`: five random bytes as unpadded RFC 4648 Base32.
+  assert.equal(parsePairCode('K7QM2XZP', 'stdin'), 'K7QM2XZP')
+  assert.equal(parsePairCode('\n  K7QM2XZP  \r\n', 'stdin'), 'K7QM2XZP')
+  // `DEADBEEF` is itself eight characters from `A-Z`, so it is a legal code:
+  // the hex-looking counter-example carries an out-of-alphabet digit instead.
+  for (const value of ['k7qm2xzP', 'K7QM2XZ', 'K7QM2XZPQ', 'DEADBEE9', 'K7QM2XZ0', 'K7QM2XZ1', 'K7QM2XZ8', 'K7QM2XZ9', 'K7QM-XZP', '']) {
+    assert.throws(() => parsePairCode(value, 'stdin'), error => error.code === 'pairing_code', value)
+  }
+  assert.throws(
+    () => parsePairCode('deadbeef', 'stdin'),
+    error => error.code === 'pairing_code' && /8-character Base32/u.test(error.message)
   )
 })
 
@@ -319,9 +335,15 @@ test('an offline host and a pre-dispatch failure stay distinguishable', () => {
   assert.equal(offline.unknownOutcome, false)
   assert.ok(offline.remedy.includes('start the same node again'))
 
-  const loopback = classifyHostError({ code: 'node_channel_requires_loopback', status: 403 })
-  assert.equal(loopback.loopbackRequired, true)
-  assert.ok(loopback.remedy.includes('loopback'))
+  const channel = classifyHostError({ code: 'node_channel_requires_https', status: 403 })
+  assert.equal(channel.httpsRequired, true)
+  assert.equal(channel.ownerOnly, false)
+  assert.ok(channel.remedy.includes('https public origin'))
+
+  const ownerOnly = classifyHostError({ code: 'node_pair_owner_only', status: 403 })
+  assert.equal(ownerOnly.ownerOnly, true)
+  assert.equal(ownerOnly.httpsRequired, false)
+  assert.ok(ownerOnly.remedy.includes('Owner'))
 
   assert.equal(classifyHostError({ code: 'host_unreachable', status: 0 }).unknownOutcome, true)
   assert.equal(classifyHostError({ code: 'internal', status: 503 }).unknownOutcome, true)
@@ -397,7 +419,8 @@ test('the plan uses the verified command shapes and never a real code', () => {
   assert.ok(text.includes('--token-file /fixture/host-root/server-token'))
   assert.ok(text.includes('--pair-code-stdin'))
   assert.ok(text.includes(`--server ws://127.0.0.1:18767${CONNECT}`))
-  assert.ok(text.includes('node_channel_requires_loopback'))
+  assert.ok(text.includes('node_channel_requires_https'))
+  assert.ok(text.includes('node_pair_owner_only'))
   assert.ok(text.includes('never claimed by this plan'))
   assert.ok(text.includes('R2 archive receipt'))
   assert.equal(text.includes(CODE), false)

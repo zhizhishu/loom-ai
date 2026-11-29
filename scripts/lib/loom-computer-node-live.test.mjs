@@ -28,11 +28,15 @@ import {
 const live = process.env.LOOM_ALLOW_LIVE_ACCEPTANCE === '1'
 
 test('the pairing output is read as a one-time code plus the loopback connect URL', () => {
-  const parsed = parsePairOutput({ stdout: 'aba308cc12d58831\n', stderr: 'connect: ws://127.0.0.1:64701/api/v1/nodes/connect\npairing code expires in 10 minutes and works once\n' })
-  assert.deepEqual(parsed, { code: 'aba308cc12d58831', connect: 'ws://127.0.0.1:64701/api/v1/nodes/connect' })
-  // A missing or malformed answer is never repaired into a code.
+  const parsed = parsePairOutput({ stdout: 'K7QM2XZP\n', stderr: 'connect: ws://127.0.0.1:64701/api/v1/nodes/connect\npairing code expires in 10 minutes and works once\n' })
+  assert.deepEqual(parsed, { code: 'K7QM2XZP', connect: 'ws://127.0.0.1:64701/api/v1/nodes/connect' })
+  // A missing or malformed answer is never repaired into a code: the code is exactly
+  // eight Base32 characters, so an old hex answer is refused here.
   assert.deepEqual(parsePairOutput({ stdout: '', stderr: 'connect: ws://127.0.0.1:1/x\n' }), { code: null, connect: 'ws://127.0.0.1:1/x' })
   assert.equal(parsePairOutput({ stdout: 'no code here\n', stderr: '' }).code, null)
+  for (const stdout of ['aba308cc12d58831\n', 'k7qm2xzp\n', 'K7QM2XZ\n', 'K7QM2XZPQ\n', 'K7QM2XZ0\n']) {
+    assert.equal(parsePairOutput({ stdout, stderr: '' }).code, null, stdout.trim())
+  }
 })
 
 test('the click receipt is the dialog label, not any text containing it', () => {

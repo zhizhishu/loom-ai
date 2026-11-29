@@ -556,13 +556,16 @@ export function classifyHostError (error) {
     code,
     status,
     nodeOffline: code === 'node_offline',
-    loopbackRequired: code === 'node_channel_requires_loopback',
+    httpsRequired: code === 'node_channel_requires_https',
+    ownerOnly: code === 'node_pair_owner_only',
     unknownOutcome: status === 0 || status >= 500,
-    remedy: code === 'node_channel_requires_loopback'
-      ? 'the host must listen on loopback; reach it through a tunnel or a loopback listener'
-      : code === 'node_offline'
-        ? 'the node is not connected; start the same node again with its existing data root'
-        : null
+    remedy: code === 'node_channel_requires_https'
+      ? 'the channel is admitted only on the loopback listener or through the configured https public origin; reach the host that way (tunnel or TLS reverse proxy) instead of a plaintext LAN address'
+      : code === 'node_pair_owner_only'
+        ? 'only the Owner may mint a pairing code; sign in with the Host administrator token'
+        : code === 'node_offline'
+          ? 'the node is not connected; start the same node again with its existing data root'
+          : null
   }
 }
 
@@ -590,7 +593,8 @@ export function planCommands (options) {
       title: '1. issue one pairing code and record the pre-pairing node list',
       command: `node scripts/accept-cross-device-node.mjs host-prepare --endpoint ${endpoint} ${token} --evidence ${evidence} --pair-code-out ${join(evidence, 'pair-code.secret')}`,
       notes: [
-        'requires the host to listen on loopback (POST /api/v1/nodes/pair answers node_channel_requires_loopback otherwise)',
+        'the channel is admitted on the loopback listener or through the configured https public origin (POST /api/v1/nodes/pair otherwise answers node_channel_requires_https)',
+        'only the Owner mints a code: a member session is answered node_pair_owner_only',
         'the code lands in pair-code.secret (0600) and is never printed or logged',
         `same CLI equivalent: rovai-server node-pair --data-dir ${hostRoot}`
       ]

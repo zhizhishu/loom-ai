@@ -19,6 +19,8 @@ on:
       - crates/loom-node/**
       - scripts/loom-v2-*
       - scripts/lib/loom-v2-*
+      - scripts/lib/loom-node-tls-proxy.mjs
+      - scripts/lib/runtime-camp-files-root.mjs
       - scripts/lib/host-*
       - scripts/fixtures/host-web-parity/**
       - scripts/fixtures/loom-*/**
@@ -225,6 +227,12 @@ jobs:
           if ($code -ne 0) { throw 'Manual computer consent or lease regression failed' }
           $text = Get-Content -LiteralPath $log -Raw
           if ($text -notmatch 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;') { throw 'Manual computer tests did not execute' }
+          cargo test --locked -p rovai-web --lib nodes::tests:: -- --test-threads=1 *> $log
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath $log -Tail 25
+          if ($code -ne 0) { throw 'Node pairing, workspace, or shim regression failed' }
+          $text = Get-Content -LiteralPath $log -Raw
+          if ($text -notmatch 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;') { throw 'Node pairing and workspace tests did not execute' }
 
       - name: Fresh production Mikka Web bundle
         shell: pwsh
@@ -314,6 +322,23 @@ jobs:
           $env:ROVAI_WEB_UI = (Resolve-Path 'out/web').Path
           node --test --test-force-exit --test-timeout=180000 --test-name-pattern="Desktop and Web share one Core" scripts/lib/host-web.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Real Host HTTP brand/auth regression failed' }
+
+      - name: Verify the node pairing channel over a real TLS termination
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'RUNNER_TEMP is required for the node pairing TLS evidence' }
+          if (!(Test-Path -LiteralPath 'target/debug/rovai-host.exe' -PathType Leaf)) { throw 'The node pairing TLS acceptance needs the debug rovai-host.exe built by this job' }
+          $env:ROVAI_HOST_BIN = (Resolve-Path 'target/debug/rovai-host.exe').Path
+          $evidence = Join-Path $env:RUNNER_TEMP 'loom-v2-e3'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          $tapFile = Join-Path $evidence 'node-pair-tls-tap.txt'
+          node --test --test-force-exit --test-reporter=tap --test-timeout=420000 scripts/lib/loom-v2-node-pair-tls.test.mjs 2>&1 | Tee-Object -FilePath $tapFile
+          $exit = $LASTEXITCODE
+          if ($exit -ne 0) { throw "Node pairing TLS acceptance failed with exit $exit" }
+          if (!(Test-Path -LiteralPath $tapFile -PathType Leaf) -or (Get-Item -LiteralPath $tapFile).Length -eq 0) { throw 'Node pairing TLS TAP evidence was not written' }
+          $tap = Get-Content -LiteralPath $tapFile -Raw
+          if ($tap -notmatch '(?m)^# fail 0\s*$') { throw 'Node pairing TLS TAP summary is missing or reports a failure' }
 
       - name: Stage exact Pi 0.85.1 into isolated repository runtime directory
         shell: pwsh
@@ -676,6 +701,7 @@ jobs:
           name: loom-v2-e3-win-${{ env.LOOM_SOURCE_COMMIT }}
           path: |
             ${{ runner.temp }}/loom-v2-e3/e3-tap.txt
+            ${{ runner.temp }}/loom-v2-e3/node-pair-tls-tap.txt
             ${{ runner.temp }}/loom-v2-e3/e3-manifest.json
             ${{ runner.temp }}/loom-v2-e3/delivery-manifest.json
             ${{ runner.temp }}/loom-hook-executor-evidence.json

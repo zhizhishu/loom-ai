@@ -56,9 +56,13 @@ export const CHROOT_BINARY = Object.freeze([
   '/usr/sbin/chroot', '/sbin/chroot', '/usr/bin/chroot'
 ].find(candidate => existsSync(candidate)) ?? 'chroot')
 
-/** `rovai-server node-pair` prints the one-time code on stdout and the URL on stderr. */
+/**
+ * `rovai-server node-pair` prints the one-time code on stdout and the URL on stderr.
+ * The code is five random bytes as unpadded RFC 4648 Base32, so it is exactly eight
+ * characters from `A-Z2-7` (`crates/rovai-web/src/nodes.rs::random_pairing_code`).
+ */
 export function parsePairOutput ({ stdout = '', stderr = '' } = {}) {
-  const code = String(stdout).trim().split(/\r?\n/u).map(line => line.trim()).find(line => /^[0-9a-f]{8,64}$/u.test(line)) ?? null
+  const code = String(stdout).trim().split(/\r?\n/u).map(line => line.trim()).find(line => /^[A-Z2-7]{8}$/u.test(line)) ?? null
   const connect = /^connect:\s*(\S+)$/mu.exec(String(stderr))?.[1] ?? null
   return { code, connect }
 }
