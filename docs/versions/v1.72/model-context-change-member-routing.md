@@ -51,7 +51,7 @@ Pi 提问交互、对话分类和 Skills 安装不在本方案范围。R4 撤回
   "peers": [
     {
       "agentId": "agent_2",
-      "name": "小河狸",
+      "name": "队员乙",
       "teamRole": "代码审查与质量验收",
       "professionalResponsibilities": "审查实现与需求的一致性，并验证关键边界。"
     }
@@ -70,7 +70,7 @@ Pi 提问交互、对话分类和 Skills 安装不在本方案范围。R4 撤回
   "peers": [
     {
       "agentId": "agent_2",
-      "name": "小河狸",
+      "name": "队员乙",
       "teamRole": "代码审查与质量验收"
     }
   ],
@@ -121,7 +121,7 @@ resume 操作。[当前代码](../../../crates/rovai-core/src/context.rs)对最�
   "items": [
     {
       "agentId": "agent_2",
-      "displayName": "小河狸",
+      "displayName": "队员乙",
       "teamRole": "代码审查与质量验收",
       "professionalResponsibilities": "审查实现与需求的一致性，并验证关键边界。",
       "isDefaultLead": false
@@ -138,7 +138,7 @@ resume 操作。[当前代码](../../../crates/rovai-core/src/context.rs)对最�
   "items": [
     {
       "agentId": "agent_2",
-      "displayName": "小河狸",
+      "displayName": "队员乙",
       "teamRole": "代码审查与质量验收",
       "isDefaultLead": false
     }

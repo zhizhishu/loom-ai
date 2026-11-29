@@ -24,6 +24,13 @@ export function subscribeBoardRefresh(subscribe: ((onRefresh: () => void) => () 
   return subscribe(reload)
 }
 
+/**
+ * 「空闲 / 离线」折叠段列的是名册；前端只排除已移除的成员，不做第二层展示投影。
+ */
+export function boardRoster(agents: readonly AgentProfile[]): AgentProfile[] {
+  return agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt)
+}
+
 export function BotBoard({ open, agents, conversations, missions, bundles, error, refresh, subscribeRefresh, onOpen, onDetails, onClose, onCreate, theme = 'day' }: {
   open: boolean; agents: AgentProfile[]; conversations: ConversationItem[]; missions: MissionRecord[]; bundles: WorkBundle[];
   error: string | null; refresh(): Promise<void>; subscribeRefresh?: (onRefresh: () => void) => () => void;
@@ -62,8 +69,10 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
     if (!open) return
     return subscribeBoardRefresh(subscribeRefresh, () => { void reloadRef.current().catch(quiet) })
   }, [open, subscribeRefresh])
-  const cards = useMemo(() => collaborationCards(agents, missions, bundles, seenIds), [agents, missions, bundles, seenIds])
-  const rows = useMemo(() => botBoardTargets(agents, conversations, missions, bundles), [agents, conversations, missions, bundles])
+  const cards = useMemo(() => collaborationCards(agents, missions, bundles, seenIds),
+    [agents, missions, bundles, seenIds])
+  const rows = useMemo(() => botBoardTargets(boardRoster(agents), conversations, missions, bundles),
+    [agents, conversations, missions, bundles])
   const seenOf = (row: BoardTarget) => (row.resultId !== undefined && seenIds.has(row.resultId) ? row.resultId : undefined)
   const otherRows = rows.filter(row => ['idle', 'offline'].includes(botBoardBucket(row, seenOf(row))))
   const idleCount = otherRows.filter(row => botBoardBucket(row, seenOf(row)) === 'idle').length

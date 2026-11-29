@@ -1,0 +1,39 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentProfile, ConversationItem } from './types'
+import { Sidebar } from './Sidebar'
+
+// 头像走真实 MemberAvatar 会去读浏览器能力；这里只验证列表内容。
+vi.mock('../MemberAvatar', async () => {
+  const { createElement: h } = await import('react')
+  return { MemberAvatar: (props: { displayName: string }) => h('span', { className: 'member-avatar' }, props.displayName) }
+})
+
+// 入口行直接使用调用方给的当前成员名册。
+const agents = [
+  { agentId: 'a-nova', displayName: 'Nova', presence: 'present', removedAt: null },
+  { agentId: 'a-iris', displayName: 'Iris', presence: 'present', removedAt: null },
+  { agentId: 'a-retired', displayName: 'Retired', presence: 'removed', removedAt: '2026-01-01' }
+] as unknown as AgentProfile[]
+
+const items: ConversationItem[] = [
+  { id: 'thread-a', threadId: 'thread-a', agentId: 'a-nova', missionId: null, title: '网站改版', subtitle: '', unread: false, updatedAt: null },
+  { id: 'agent:a-nova', threadId: null, agentId: 'a-nova', missionId: null, title: 'Nova', subtitle: '助手', unread: false, updatedAt: null },
+  { id: 'agent:a-iris', threadId: null, agentId: 'a-iris', missionId: null, title: 'Iris', subtitle: '助手', unread: false, updatedAt: null },
+  { id: 'thread-orphan', threadId: 'thread-orphan', agentId: null, missionId: null, title: '工作对话', subtitle: '', unread: false, updatedAt: null }
+]
+
+const renderSidebar = () => renderToStaticMarkup(createElement(Sidebar, {
+  agents, items, selectedId: 'thread-a', loading: false, onSelect: () => {}, onCreate: () => {}, onCollapse: () => {}
+}))
+
+describe('会话列表直接使用传入的名册', () => {
+  it('renders the conversation rows and live assistant entry rows as given', () => {
+    const html = renderSidebar()
+    expect(html).toContain('Nova')
+    expect(html).toContain('Iris')
+    expect(html).toContain('工作对话')
+    expect(html).not.toContain('Retired')
+  })
+})

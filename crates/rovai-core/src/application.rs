@@ -1581,6 +1581,52 @@ struct ThreadCreationMember {
     execution_availability: crate::member_execution_availability::MemberExecutionAvailability,
 }
 
+/// User-visible `camps.creationPreflight` projection.
+fn camps_creation_preflight(database: &Database) -> Result<Value> {
+    let profiles = AgentProfileService::default().list_profiles(database)?;
+    let present_members = profiles
+        .into_iter()
+        .filter(|profile| profile.presence == "present")
+        .map(|profile| ThreadCreationMember {
+            agent_id: profile.agent_id,
+            display_name: profile.display_name,
+            member_order: profile.member_order,
+            runtime_configured: profile.execution_availability.configured,
+            runtime_readiness: profile.execution_availability.readiness.status.clone(),
+            execution_availability: profile.execution_availability,
+        })
+        .collect::<Vec<_>>();
+    let initial_lead_agent_id = present_members
+        .iter()
+        .find(|member| member.runtime_readiness == RuntimeReadinessStatus::Ready)
+        .or_else(|| {
+            present_members.iter().find(|member| {
+                matches!(
+                    member.runtime_readiness,
+                    RuntimeReadinessStatus::LightReady
+                        | RuntimeReadinessStatus::InstalledUnverified
+                )
+            })
+        })
+        .or_else(|| present_members.first())
+        .map(|member| member.agent_id.clone());
+    let blockers = if present_members.is_empty() {
+        vec![json!({
+            "code": "no_present_members",
+            "detail": "当前没有在队的队员。",
+        })]
+    } else {
+        Vec::new()
+    };
+    Ok(json!({
+        "admissible": blockers.is_empty(),
+        "presentMembers": present_members,
+        "initialLeadAgentId": initial_lead_agent_id,
+        "lastMemberCreationHelperAgentId": crate::member_studio::last_creation_helper(database.connection())?,
+        "blockers": blockers,
+    }))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ThreadIdParams {
@@ -11722,48 +11768,7 @@ impl Core {
             }
             "camps.creationPreflight" => {
                 let database = self.database.lock().await;
-                let profiles = AgentProfileService::default().list_profiles(&database)?;
-                let present_members = profiles
-                    .into_iter()
-                    .filter(|profile| profile.presence == "present")
-                    .map(|profile| ThreadCreationMember {
-                        agent_id: profile.agent_id,
-                        display_name: profile.display_name,
-                        member_order: profile.member_order,
-                        runtime_configured: profile.execution_availability.configured,
-                        runtime_readiness: profile.execution_availability.readiness.status.clone(),
-                        execution_availability: profile.execution_availability,
-                    })
-                    .collect::<Vec<_>>();
-                let initial_lead_agent_id = present_members
-                    .iter()
-                    .find(|member| member.runtime_readiness == RuntimeReadinessStatus::Ready)
-                    .or_else(|| {
-                        present_members.iter().find(|member| {
-                            matches!(
-                                member.runtime_readiness,
-                                RuntimeReadinessStatus::LightReady
-                                    | RuntimeReadinessStatus::InstalledUnverified
-                            )
-                        })
-                    })
-                    .or_else(|| present_members.first())
-                    .map(|member| member.agent_id.clone());
-                let blockers = if present_members.is_empty() {
-                    vec![json!({
-                        "code": "no_present_members",
-                        "detail": "当前没有在队的队员。",
-                    })]
-                } else {
-                    Vec::new()
-                };
-                Ok(json!({
-                    "admissible": blockers.is_empty(),
-                    "presentMembers": present_members,
-                    "initialLeadAgentId": initial_lead_agent_id,
-                    "lastMemberCreationHelperAgentId": crate::member_studio::last_creation_helper(database.connection())?,
-                    "blockers": blockers,
-                }))
+                camps_creation_preflight(&database)
             }
             "workspaces.inspect" => {
                 let params: WorkspaceInspectParams =
@@ -39787,5 +39792,4 @@ for line in sys.stdin:
         drop(database);
         std::fs::remove_dir_all(&root).ok();
     }
-
 }

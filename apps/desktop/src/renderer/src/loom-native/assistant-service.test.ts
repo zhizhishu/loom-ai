@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { botMemberAvatarRef } from '@contracts'
 import type {
   AdapterInstallation,
   AgentProfile,
@@ -109,8 +110,8 @@ function installation(overrides: Partial<AdapterInstallation> = {}): AdapterInst
 
 const profile: AgentProfile = {
   agentId: 'agent_1',
-  displayName: '沐瓦',
-  avatarRef: 'rovai://member-avatar/builtin/luoke/v1',
+  displayName: 'Nova',
+  avatarRef: 'rovai://member-avatar/managed/00000000-0000-0000-0000-000000000001',
   accent: null,
   teamRole: '开发者',
   professionalResponsibilities: '交付实现',
@@ -489,14 +490,14 @@ describe('Pi Purge file policy', () => {
 describe('assistant identity', () => {
   it('reads the four editable facts plus optional working principles', () => {
     expect(assistantIdentityOf(profile)).toEqual({
-      name: '沐瓦',
+      name: 'Nova',
       role: '开发者',
       purpose: '交付实现',
       style: ['严谨'],
       instructions: '先验证再交付'
     })
     expect(assistantIdentityOf({ ...profile, workingPrinciples: '' })).toEqual({
-      name: '沐瓦',
+      name: 'Nova',
       role: '开发者',
       purpose: '交付实现',
       style: ['严谨']
@@ -504,9 +505,9 @@ describe('assistant identity', () => {
   })
 
   it('keeps growth topic, working principles and the avatar when they are not patched', () => {
-    const draft = assistantIdentityDraft(profile, { name: '沐瓦二', style: ['直接'] })
+    const draft = assistantIdentityDraft(profile, { name: 'Nova2', style: ['直接'] })
     expect(draft).toEqual({
-      displayName: '沐瓦二',
+      displayName: 'Nova2',
       teamRole: '开发者',
       professionalResponsibilities: '交付实现',
       personalityTraits: ['直接'],
@@ -516,19 +517,19 @@ describe('assistant identity', () => {
   })
 
   it('writes only members.update (no avatar or runtime command) and returns the read-back profile', async () => {
-    const readBack: AgentProfile = { ...profile, displayName: '沐瓦二', version: 4 }
+    const readBack: AgentProfile = { ...profile, displayName: 'Nova2', version: 4 }
     const request = vi.fn(async (method: string) => (
       method === 'members.get' ? readBack : applied({ version: 4 })
     ))
     const saved = await saveAssistantIdentity({
-      client: client(request), agent: profile, patch: { name: '沐瓦二' }
+      client: client(request), agent: profile, patch: { name: 'Nova2' }
     })
     expect(saved).toBe(readBack)
     expect(request.mock.calls.map(([method]) => method)).toEqual(['members.update', 'members.get'])
     const params = (request.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
     expect(typeof params.commandId).toBe('string')
     expect(params.command).toEqual({
-      displayName: '沐瓦二',
+      displayName: 'Nova2',
       teamRole: '开发者',
       professionalResponsibilities: '交付实现',
       personalityTraits: ['严谨'],
@@ -552,7 +553,7 @@ describe('assistant identity', () => {
   it('sends nothing when the patch is already persisted, and validates before transport', async () => {
     const idle = vi.fn(async () => applied({ version: 4 }))
     await expect(saveAssistantIdentity({
-      client: client(idle), agent: profile, patch: { name: '沐瓦' }
+      client: client(idle), agent: profile, patch: { name: 'Nova' }
     })).resolves.toBe(profile)
     expect(idle).not.toHaveBeenCalled()
 
@@ -566,7 +567,7 @@ describe('assistant identity', () => {
   it('reports a Core conflict instead of a lost receipt', async () => {
     const request = vi.fn(async () => ({ ...applied({}), status: 'rejected', code: 'agent_profile.version_conflict' }))
     await expect(saveAssistantIdentity({
-      client: client(request), agent: profile, patch: { name: '沐瓦二' }
+      client: client(request), agent: profile, patch: { name: 'Nova2' }
     })).rejects.toThrow('请重新载入后重试')
   })
 })
@@ -603,18 +604,23 @@ describe('assistant creation', () => {
     const request = vi.fn(async (method: string) => (
       method === 'members.get' ? profile : applied({ agentId: 'agent_1', version: 1 })
     ))
+    const avatarRef = botMemberAvatarRef(
+      'witch-hat',
+      '#f97316',
+      '00000000-0000-4000-8000-000000000001'
+    )
     await createAssistant({
       client: client(request),
       identity: { name: '新人', role: '评审', purpose: '把关质量', style: [] },
-      avatarRef: 'rovai://member-avatar/custom/1'
+      avatarRef
     })
     const create = (request.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
-    expect((create.command as Record<string, unknown>).avatarRef).toBe('rovai://member-avatar/custom/1')
+    expect((create.command as Record<string, unknown>).avatarRef).toBe(avatarRef)
 
     const rejected = vi.fn(async () => ({ ...applied({}), status: 'rejected', code: 'agent_profile.display_name_conflict' }))
     await expect(createAssistant({
       client: client(rejected),
-      identity: { name: '沐瓦', role: '评审', purpose: '把关质量', style: [] }
+      identity: { name: 'Nova', role: '评审', purpose: '把关质量', style: [] }
     })).rejects.toThrow('该名称已被其他助手使用')
   })
 
@@ -622,7 +628,7 @@ describe('assistant creation', () => {
     const rejected = vi.fn(async () => ({ ...applied({}), status: 'rejected', code: 'agent_profile.display_name_conflict' }))
     const failure = await createAssistant({
       client: client(rejected),
-      identity: { name: '沐瓦', role: '评审', purpose: '把关质量', style: [] },
+      identity: { name: 'Nova', role: '评审', purpose: '把关质量', style: [] },
       commandId: 'create-attempt-typed'
     }).then(() => null, (cause: unknown) => cause)
     if (!(failure instanceof AssistantCreateRejected)) throw new Error('expected AssistantCreateRejected')
@@ -688,7 +694,7 @@ describe('assistant creation', () => {
   it('leaves members.update rejections untyped: only create is distinguishable', async () => {
     const request = vi.fn(async () => ({ ...applied({}), status: 'rejected', code: 'agent_profile.display_name_conflict' }))
     const failure = await saveAssistantIdentity({
-      client: client(request), agent: profile, patch: { name: '沐瓦二' }
+      client: client(request), agent: profile, patch: { name: 'Nova2' }
     }).then(() => null, (cause: unknown) => cause)
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(AssistantCreateRejected)

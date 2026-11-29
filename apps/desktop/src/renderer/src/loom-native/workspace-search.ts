@@ -14,7 +14,8 @@ function unique<T>(items: readonly T[], key: (item: T) => string): T[] {
   return items.filter(item => { const id = key(item); if (seen.has(id)) return false; seen.add(id); return true })
 }
 
-/** Search only the current Host's read projections; opening a result never starts work. */
+/** Search only the current Host's read projections; opening a result never starts work.
+ *  助手结果直接使用传入的名册；会话、工作与成果不受影响。 */
 export function searchWorkspace(
   query: string, conversations: readonly ConversationItem[], agents: readonly AgentProfile[],
   bundles: readonly WorkBundle[], limit = 8

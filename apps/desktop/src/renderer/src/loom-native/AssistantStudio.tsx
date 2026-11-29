@@ -1,7 +1,8 @@
 import { LearnedSkillsPanel } from './LearnedSkillsPanel'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantCreateWizard } from './AssistantCreateWizard'
-import { ASSISTANT_PRESETS } from './assistant-presets'
+import './assistant-studio.css'
+import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
 import type { MemberRuntimeConfiguration, PermissionOptionDescriptor, PiPurgeSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import type { AgentProfile } from './types'
@@ -22,7 +23,14 @@ const blankIdentity = (): AssistantIdentity => ({ name: '', role: '', purpose: '
 export function AssistantLearnedTab({ environment, agent }: { environment: BusinessEnvironment; agent: AgentProfile | null }) {
   return agent ? <LearnedSkillsPanel environment={environment} agentId={agent.agentId}/> : null
 }
-const purposeTemplates = ASSISTANT_PRESETS.map(preset => ({ value:preset.id, label:`${preset.name} · ${preset.role}`, role:preset.role, purpose:preset.purpose }))
+// 职责模板来自职业起点（`AssistantRoleStarter`）：`name` 是起点自己的显示标签，不再是人名。
+// 选中只填职责/用途/沟通方式与工作约定，名称输入保持用户已经写下的内容。
+// 当前八个起点的 name 与 role 同义，所以 role 只在它确实多说了什么时进说明，不重复一遍标签。
+const purposeTemplates = ASSISTANT_ROLE_STARTERS.map(starter => ({
+  value: starter.id, label: starter.name,
+  description: starter.role === starter.name ? undefined : starter.role,
+  role: starter.role, purpose: starter.purpose, style: [...starter.style]
+}))
 
 export function AssistantStudio({ open, environment, agents, initialAgentId, initialCreate = false, threadId, theme = 'day', onClose, onRefresh, onLibrary, catalogEpoch = 0, onCreatedConversation, onOpenConnections }: {
   open: boolean; environment: BusinessEnvironment; agents: AgentProfile[]; initialAgentId?: string; initialCreate?: boolean; threadId?: string
@@ -50,7 +58,9 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const [loadingRuntime, setLoadingRuntime] = useState(false)
   const generation = useRef(0)
   const createCommandId = useRef<string | null>(null)
-  const roster = agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt)
+  // 名单直接使用 Core 交来的 live agents；重名检查、
+  // member_order 顺序和历史仍用全量 `agents`（见 saveAssistantIdentity 与创建向导）。
+  const liveAgents = useMemo(() => agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt), [agents])
   const choose = (agent: AgentProfile | null) => {
     generation.current++; createCommandId.current = null; setSelected(agent?.agentId ?? null); setLocal(agent)
     const next = agent ? assistantIdentityOf(agent) : blankIdentity()
@@ -59,7 +69,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     setCapDirty(false); setLocationDirty(false); setError(''); setMessage(''); setDangerConfirm(false)
   }
   useEffect(() => {
-    if (open) choose(initialCreate ? null : agents.find(agent => agent.agentId === initialAgentId) ?? roster[0] ?? null)
+    // 显式指定（initialAgentId）优先；否则默认选中第一个可见成员。
+    if (open) choose(initialCreate ? null : agents.find(agent => agent.agentId === initialAgentId) ?? liveAgents[0] ?? null)
   }, [open, initialAgentId, initialCreate])
   useEffect(() => {
     if (!open) return
@@ -169,7 +180,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   </section> : null
   return <SurfaceDialog open={open} title="你的助手" description="每位助手有自己的职责、能力和运行方式。" theme={theme} onClose={() => guard(onClose)} className="ln-studio">
     <div className="ln-studio-layout"><aside className="ln-studio-roster" aria-label="助手名单">
-      {roster.map(agent => <button type="button" className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small></span></button>)}
+      {liveAgents.map(agent => <button type="button" className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small></span></button>)}
       <button type="button" className={`ln-studio-person ${!selected ? 'is-selected' : ''}`} onClick={() => guard(() => choose(null))}><Icon name="plus" size={25}/><span><strong>新建助手</strong></span></button>
     </aside><div className="ln-studio-main">{!local ? <AssistantCreateWizard environment={environment} agents={agents} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onOpenConnections={onOpenConnections}
       onCreated={async (created, threadId) => { choose(created); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }} /> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || '新助手'} size={48}/><div><h3>{local?.displayName || '新助手'}</h3><p>{local ? local.teamRole || '定义职责，配好能力，再开始协作。' : '从用途开始，不需要写很长的提示词。'}</p></div></div>
@@ -179,7 +190,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
         {tab === 'identity' && <>
           <div className="ln-field-grid"><label className="ln-field"><span>名称</span><input aria-label="助手名称" value={identity.name} maxLength={40} onChange={event => patch({ name: event.target.value })} placeholder="给它一个名字"/></label><label className="ln-field"><span>职责</span><input aria-label="助手职责" value={identity.role} maxLength={120} onChange={event => patch({ role: event.target.value })} placeholder="例如：前端工程师"/></label></div>
           <label className="ln-field"><span>它主要帮助你做什么</span><textarea aria-label="助手用途" rows={4} value={identity.purpose} onChange={event => patch({ purpose: event.target.value })} placeholder="写清目标和分工，不需要列出平台内部规则。"/></label>
-          <div className="ln-panel-title"><small>从简洁职责模板开始</small><ChoiceMenu label="使用职责模板" theme={theme} value="" onChange={value => { const template = purposeTemplates.find(row => row.value === value); if (template) patch({ role: template.role, purpose: template.purpose, style: ['简洁', '直接', '重视证据'], instructions: '依据实际结果汇报，遇到阻塞说清原因。用户决定是否接受成果。' }) }} choices={[{ value:'', label:'选择模板' }, ...purposeTemplates.map(template => ({ value: template.value, label:template.label }))]}/></div>
+          <div className="ln-panel-title"><small>从简洁职责模板开始</small><ChoiceMenu label="使用职责模板" theme={theme} value="" onChange={value => { const template = purposeTemplates.find(row => row.value === value); if (template) patch({ role: template.role, purpose: template.purpose, style: template.style, instructions: '依据实际结果汇报，遇到阻塞说清原因。用户决定是否接受成果。' }) }} choices={[{ value:'', label:'选择模板' }, ...purposeTemplates.map(template => ({ value: template.value, label:template.label, description: template.description }))]}/></div>
           <label className="ln-field"><span>沟通方式</span><input aria-label="助手沟通方式" value={identity.style.join('、')} onChange={event => patch({ style: event.target.value.split(/[、,，]/).map(value => value.trim()).filter(Boolean) })} placeholder="例如：简洁、直接、讲清依据"/><small>多个词用逗号分隔。规则、工具和自动动作在“能力”里选择。</small></label>
           <details className="ln-cap-detail" style={{ marginLeft:0 }}><summary>补充工作约定</summary><label className="ln-field" style={{ marginTop:10 }}><textarea aria-label="补充工作约定" value={identity.instructions ?? ''} onChange={event => patch({ instructions: event.target.value })}/><small>仅修改这个助手，不覆盖项目规则或系统权限。</small></label></details>
           {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}

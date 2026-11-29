@@ -392,6 +392,7 @@ mod tests {
             crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
         let database = Database::open(&directory).unwrap();
         let store = McpConfigStore::new(directory.join("mcp.json"));
+        crate::test_support::seed_test_members(&database).unwrap();
         let profiles = AgentProfileService::default()
             .list_profiles(&database)
             .unwrap();

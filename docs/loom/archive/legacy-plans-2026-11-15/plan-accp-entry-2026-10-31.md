@@ -47,7 +47,7 @@ Host stdio RPC 的 `loom.*` 方法**不动**（桌面 UI 与测试继续用）�
 
 1. bero：`cargo test -p rovai-core`（全量只剩 3 个基线失败）+ `--lib loom` + 新增身份注入测试 + CLI help/契约测试 + `pnpm test:loom-core`。
 2. GitHub Actions Linux 全绿 + Windows 打包绿。
-3. 用户 Win11 重装后：开使命 → 对叮叮说「帮我规划」→「编排」tab 出现任务图 → 队员交付后「交付」tab 出现候选 → 用户点验收，状态变「已验收」。
+3. 用户 Win11 重装后：开使命 → 对队员甲说「帮我规划」→「编排」tab 出现任务图 → 队员交付后「交付」tab 出现候选 → 用户点验收，状态变「已验收」。
 
 ## 7. 待 Astra 补全
 

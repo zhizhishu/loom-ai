@@ -18,7 +18,7 @@ import {
 
 const members: ThreadSnapshot['members'] = [{
   agentId: 'agent_author',
-  displayName: '洛可',
+  displayName: '成员甲',
   teamRole: 'Lead',
   avatarRef: null,
   accent: '#526f88',
@@ -30,7 +30,7 @@ const members: ThreadSnapshot['members'] = [{
   version: 1
 }, {
   agentId: 'agent_reviewer',
-  displayName: '沐瓦',
+  displayName: '成员乙',
   teamRole: '评审',
   avatarRef: null,
   accent: '#7897ae',
@@ -43,7 +43,7 @@ const members: ThreadSnapshot['members'] = [{
 }]
 
 const reviewerProfile: AgentProfile = {
-  agentId: 'agent_reviewer', displayName: '沐瓦', avatarRef: null, accent: null, teamRole: '评审',
+  agentId: 'agent_reviewer', displayName: '成员乙', avatarRef: null, accent: null, teamRole: '评审',
   professionalResponsibilities: '', personalityTraits: [], workingPrinciples: '', growthTopic: '',
   defaultCapabilities: [], presence: 'present', runtimeConfiguration: null,
   runtimeReadiness: { status: 'ready', blockers: [] }, memberOrder: 1, version: 1,
@@ -145,8 +145,8 @@ describe('受理先于名册投影时的 Member Mention', () => {
     const markup = renderPending([members[0]], [{ ...reviewerProfile, presence }])
     expect(markup).toContain('class="message-mention-token" data-agent-id="agent_reviewer"')
     expect(markup).toContain('title="正在同步队员名册"')
-    expect(markup).toContain('aria-label="队员 沐瓦 的名册正在同步"')
-    expect(markup).toContain('@沐瓦</span>')
+    expect(markup).toContain('aria-label="队员 成员乙 的名册正在同步"')
+    expect(markup).toContain('@成员乙</span>')
     const token = markup.match(/<span class="message-mention-token"[^>]*>/)?.[0]
     expect(token).not.toContain('role=')
     expect(token).not.toContain('tabindex=')
@@ -160,7 +160,7 @@ describe('受理先于名册投影时的 Member Mention', () => {
     }]
     const markup = renderPending(campMembers)
     expect(markup).toContain('class="message-mention-token is-unavailable" data-agent-id="agent_reviewer"')
-    expect(markup).toContain('@沐瓦</span>')
+    expect(markup).toContain('@成员乙</span>')
     expect(markup).not.toContain('title="正在同步队员名册"')
   })
 
@@ -205,8 +205,8 @@ describe('Default recipient timeline Mention rendering', () => {
     expect(defaultRecipientMentionAgentId(message)).toBe('agent_author')
     expect(markup).toContain('class="default-recipient-mention-prefix" data-quote-exclude=""')
     expect(markup).toContain('class="message-mention-token is-interactive" data-agent-id="agent_author"')
-    expect(markup).toContain('aria-label="查看洛可的基础信息"')
-    expect(markup.replace(/<[^>]*>/gu, '')).toContain('@洛可 请检查这条消息')
+    expect(markup).toContain('aria-label="查看成员甲的基础信息"')
+    expect(markup.replace(/<[^>]*>/gu, '')).toContain('@成员甲 请检查这条消息')
     expect(JSON.stringify(content)).toBe(source)
   })
 
@@ -266,7 +266,7 @@ describe('Agent Current User Mention Markdown rendering', () => {
       text: ' 与 '
     }, {
       kind: 'all_members_mention'
-    }], members)).toBe('请 @沐瓦 与 @所有队员')
+    }], members)).toBe('请 @成员乙 与 @所有队员')
 
     expect(projectLeadingCurrentUserMentionMarkdownBody([{
       kind: 'current_user_mention',
@@ -350,7 +350,7 @@ describe('Agent Current User Mention Markdown rendering', () => {
     expect(markup).toContain('<span class="resource-reference-label">迁移说明</span>')
     expect(markup).toContain('<pre><code class="language-sh">pnpm test')
     expect(markup).toContain('<table>')
-    expect(markup).toContain('请 @沐瓦 与 @所有队员 审阅。')
+    expect(markup).toContain('请 @成员乙 与 @所有队员 审阅。')
     expect(markup).not.toContain('NON_AUTHORITATIVE_BODY_CACHE')
     expect(markup).not.toContain('<script')
     expect(markup).toContain('&lt;script&gt;alert(&quot;unsafe&quot;)&lt;/script&gt;')
@@ -449,7 +449,7 @@ describe('Agent Current User Mention Markdown rendering', () => {
     }]
     const markup = renderMessage(content, 'NON_AUTHORITATIVE_BODY_CACHE', 'user')
     expect(markup).toContain('data-agent-id="agent_reviewer"')
-    expect(markup).toContain('aria-label="查看沐瓦的基础信息"')
+    expect(markup).toContain('aria-label="查看成员乙的基础信息"')
     expect(markup).toContain('<button type="button" class="message-mention-token skill-mention is-interactive"')
     expect(markup).toContain('aria-label="预览 Skill /review 文件"')
     expect(markup).toContain('title="docs/versions/v1.30/README.md"')
@@ -505,7 +505,7 @@ describe('Agent leading Member Mention Markdown rendering', () => {
     expect(token).toContain('is-interactive')
     expect(token).toContain('role="button"')
     expect(token).toContain('tabindex="0"')
-    expect(token).toContain('aria-label="查看沐瓦的基础信息"')
+    expect(token).toContain('aria-label="查看成员乙的基础信息"')
     expect(token).toContain('aria-haspopup="dialog"')
     expect(markup).toContain('member-mention-markdown-body')
     expect(markup).toContain('data-inline-body="true"')
@@ -539,9 +539,9 @@ describe('Agent leading Member Mention Markdown rendering', () => {
   })
 
   it('does not turn a literal at-name in an Agent body into an identity', () => {
-    const body = '@沐瓦 review 结论：**通过**。'
+    const body = '@成员乙 review 结论：**通过**。'
     const markup = renderMessage([{ kind: 'text', text: body }], body)
-    expect(markup).toContain('@沐瓦 review 结论：<strong>通过</strong>。')
+    expect(markup).toContain('@成员乙 review 结论：<strong>通过</strong>。')
     expect(markup).not.toContain('member-mention-markdown-body')
     expect(markup).not.toContain('class="message-mention-token')
   })
@@ -561,7 +561,7 @@ describe('Agent leading Member Mention Markdown rendering', () => {
     expect(token).not.toContain('is-interactive')
     expect(token).not.toContain('role=')
     expect(token).not.toContain('tabindex=')
-    expect(markup).toContain(state === 'missing' ? '@不可用队员' : '@沐瓦')
+    expect(markup).toContain(state === 'missing' ? '@不可用队员' : '@成员乙')
     expect(markup).toContain('<strong>历史消息</strong>')
   })
 
@@ -583,7 +583,7 @@ describe('Agent leading Member Mention Markdown rendering', () => {
   it('keeps a mention-only message visible and preserves the following paragraph boundary', () => {
     const mention: StructuredThreadMessageContent[number] = { kind: 'member_mention', agentId: 'agent_reviewer' }
     const mentionOnly = renderMessage([mention])
-    expect(mentionOnly).toContain('@沐瓦</span>')
+    expect(mentionOnly).toContain('@成员乙</span>')
     expect(mentionOnly).not.toContain('member-mention-markdown-content')
     const separated = renderMessage([mention, { kind: 'text', text: '\n\n另一段 **正文**。' }])
     expect(separated).toContain('data-inline-body="false"')

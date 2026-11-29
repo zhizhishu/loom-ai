@@ -28,7 +28,7 @@ export function renderRunLifecycle() {
     + connection('M51 116 V1665', P.resource, { width: 2.1 });
 
   const admission = phase(s, 73, 278, '1', '接收工作，进入队列', T.ding,
-    ['@咕咕 → Message Delivery'],
+    ['@队员丙 → Message Delivery'],
     '本次目标', ['验证 CSV 导出的空数据场景', '收件消息 · 来源引用 · 附件'])
     + avatar(s, 'gugu', 1402, 151, 40)
     + label(135, 202, '收件人队列 · FIFO', 20, { color: T.ding.main, weight: 600 })

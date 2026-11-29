@@ -1,0 +1,10 @@
+/* 新建助手向导：只放「名字 + 可选头像」首屏和职业起点新增的样式。
+ * 向导的基础骨架（.ln-assistant-wizard / .ln-wizard-* / .ln-starter-grid / .ln-field 等）
+ * 仍由 product.css 提供，这里不复制、不覆盖它们，只补新类与必要的窄屏排版。
+ * 颜色一律走既有 CSS 变量或 color-mix(--ln-blue)，不新增固定色值；触达目标 ≥44px。 */
+.ln-wizard-persona{margin-top:18px}
+/* 两列放职业起点标签：纯文字起点比四列卡片更适合窄屏，覆盖 product.css 的四列定义。 */
+.ln-wizard-persona .ln-starter-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:16px}
+.ln-wizard-persona .ln-starter-grid>button{min-height:44px;padding:9px 10px}
+.ln-wizard-persona .ln-starter-grid>button>span{gap:2px}
+@media(max-width:700px){.ln-wizard-persona .ln-starter-grid{grid-template-columns:minmax(0,1fr)}}

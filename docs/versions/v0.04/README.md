@@ -57,9 +57,9 @@ v0.04 将主界面收敛为固定左侧导航、项目/Camp 树与单一主工�
 
 Camp
 ├── CampMessage（公共）
-├── Conversation（洛可，私有）
-├── Conversation（沐瓦，私有）
-├── Conversation（眠枝，私有）
+├── Conversation（队员甲，私有）
+├── Conversation（队员乙，私有）
+├── Conversation（队员丙，私有）
 └── Task（可选）
 ```
 
@@ -108,10 +108,10 @@ type ProjectBinding = {
 - 点击“新对话”后只进入 Renderer 临时输入态，不存在 Camp Draft 领域对象；取消输入不产生空 Camp。首次发送使用幂等命令原子创建 Camp、初始 CampMember、每成员唯一 Conversation、Default Lead、首条 CampMessage，以及该消息明确请求执行时的 CampTurn/AgentRun。
 - 创建事务以当时 `AgentProfile.status = active` 的集合为快照，自动把全部活跃 AgentProfile 加入新 Camp；不要求用户逐个选择初始成员。
 - 该规则只发生在 Camp 创建时。之后新增或重新启用 AgentProfile 不自动侵入既有 Camp；加入既有 Camp 继续使用显式成员命令。
-- Starter Profile 中“小熊猫”是洛可，对应稳定 ID `agent-luoke`，并在默认 Member Order 中排第一。初始 Lead 不再通过角色 ID、显示名、头像或 `personaLabel` 硬编码，统一使用 NAV-07 的可调整成员顺序。
+- Starter Profile 中首个成员是队员甲，对应稳定 ID `agent_1`，并在默认 Member Order 中排第一。初始 Lead 不再通过角色 ID、显示名、头像或 `personaLabel` 硬编码，统一使用 NAV-07 的可调整成员顺序。
 - 不存在活跃成员时，常规“新对话”入口不创建 Camp，并引导用户前往成员页创建或启用成员。领域层保留无成员 Camp 的合法性，但 v0.04 不从常规入口暴露。
-- Default Lead 仍只是未定向消息的默认入口，不因“小熊猫”身份获得额外 Capability，也不与 Runtime 或 Native Session 绑定。
-- 当前兼容逻辑优先 `agent-muwa` 的行为必须迁移为上述规则；Renderer 中硬编码“给沐瓦发送”的文案也不能继续作为新 Camp 语义。
+- Default Lead 仍只是未定向消息的默认入口，不因“队员甲”身份获得额外 Capability，也不与 Runtime 或 Native Session 绑定。
+- 当前兼容逻辑优先 `agent_2` 的行为必须迁移为上述规则；Renderer 中硬编码“给队员乙发送”的文案也不能继续作为新 Camp 语义。
 
 ### NAV-05 新 Camp 至少需要一名 Runtime Ready 成员
 
@@ -137,7 +137,7 @@ type ProjectBinding = {
 ### NAV-07 Member Order 决定新 Camp 的初始 Lead
 
 - **状态**：已确认。
-- AgentProfile 具有用户可调整的全局 Member Order；成员管理页面提供排序入口。Starter 默认顺序把“小熊猫”洛可（`agent-luoke`）放在第一位，但用户排序是后续唯一选择依据。
+- AgentProfile 具有用户可调整的全局 Member Order；成员管理页面提供排序入口。Starter 默认顺序把队员甲（`agent_1`）放在第一位，但用户排序是后续唯一选择依据。
 - 新 Camp 创建时，Core 按当前 Member Order 读取全部活跃 AgentProfile，并选择其中第一个 `runtimeReadiness.status = ready` 的成员作为初始 Default Lead。未就绪成员被跳过但仍按 NAV-04 加入 Camp。
 - 如果顺序中的所有活跃成员都未就绪，则按 NAV-05 拒绝创建，不使用名称、创建时间、数组偶然顺序或其他隐藏 fallback。
 - Member Order 变化影响成员管理与 Camp 成员列表的展示顺序，以及之后创建的 Camp；不得自动改变任何既有 Camp 的 Default Lead、成员资格、Task Assignee、消息地址或运行职责。

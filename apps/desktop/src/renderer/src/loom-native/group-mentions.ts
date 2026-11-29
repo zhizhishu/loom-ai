@@ -22,7 +22,7 @@ export function mentionsIn(body: string, members: readonly MentionCandidate[]): 
  * Mikka 自己不做"只给一个人"的取舍：`mentionsIn`（`lib/group-mentions.ts:3-9`）返回全部
  * 被点名的成员，`group-chat-view.tsx:151` 把它们整份交给服务端。LOOM 的输入框只带一个
  * 收件人，所以按**正文里最先出现的那个 @ 名字**取（与 `mentionsIn` 的成员顺序无关）；
- * 同一位置命中（如 `@Han` 与 `@Hanzi`）仍按成员顺序取前者，与 `mentionsIn` 一致。
+ * 同一位置命中（如 `@No` 与 `@Nova`）仍按成员顺序取前者，与 `mentionsIn` 一致。
  */
 export function mentionRecipient(body: string, members: readonly MentionCandidate[]): string | undefined {
   const text = body.toLowerCase()

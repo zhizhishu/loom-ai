@@ -385,6 +385,7 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
           const reviewer = draft.reviewers[task.taskId] ?? ''
           const choices = [
             { value: '', label: '选择独立审查者' },
+            // 候选直接使用当前名册；已保存审查者的校验仍走 controlPanelProblems。
             ...reviewerChoices(agents, scope, task.assigneeAgentId).map(agent => ({
               value: agent.agentId,
               label: agent.displayName,

@@ -10,7 +10,7 @@ last_updated: 2026-10-04
 # Cline 开发包真实发送验收
 
 按 User 消息 `33c5ae08-46e3-40ed-92ae-533dd4353b68` 构建并保留 arm64 ad-hoc App，
-在独立 userData 中配置既有测试队员叮叮、芝士。Cline 使用完整官方 npm 3.0.65 安装、
+在独立 userData 中配置既有测试队员甲、队员乙。Cline 使用完整官方 npm 3.0.65 安装、
 自身的 OpenAI-compatible provider 配置与已授权的 sub2api/gpt-6-sol。全局 CLI 与日常 App 未改动。
 平台使用 [V1.72-D23](../../versions/v1.72/decisions.md#v1-72-d23) 的 Preview；本记录不是资格证书。
 
@@ -29,10 +29,10 @@ bundled `rovai send --public-only`，不是把 native final 当作公开消息�
 
 | 流程 | 真实结果 | toks | Context used |
 | --- | --- | ---: | ---: |
-| 芝士首次 | read、write、command、公开回帖，实际文件为一行指定内容 | 42,511 | 6,158 |
-| 芝士 warm | 同一原生 Session，读回文件并复述只出现在首轮消息中的口令 | 20,788 | 7,019 |
-| 叮叮首次 | 独立 Native Session，read、command、公开回帖 | 14,071 | 5,023 |
-| 芝士 cold | App/Core 正常退出后重启，精确恢复原 Session、Binding ID 和 generation，再次公开回帖 | 23,267 | 7,843 |
+| 队员乙首次 | read、write、command、公开回帖，实际文件为一行指定内容 | 42,511 | 6,158 |
+| 队员乙 warm | 同一原生 Session，读回文件并复述只出现在首轮消息中的口令 | 20,788 | 7,019 |
+| 队员甲首次 | 独立 Native Session，read、command、公开回帖 | 14,071 | 5,023 |
+| 队员乙 cold | App/Core 正常退出后重启，精确恢复原 Session、Binding ID 和 generation，再次公开回帖 | 23,267 | 7,843 |
 
 17 次原生模型调用由只读 Plugin 采集。四轮都在终态前观察到 live 指标；逐 Run 的
 Input、未缓存输入、Cache Read、Cache Write、Output、可选 Reasoning 已写入 Core Usage。

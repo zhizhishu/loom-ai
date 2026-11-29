@@ -1266,13 +1266,13 @@ mod tests {
     #[test]
     fn plain_text_that_looks_like_a_mention_never_becomes_an_address() {
         let content = normalize_content(vec![Segment::Text {
-            text: "让@小河狸 review".into(),
+            text: "让@TestBeta review".into(),
         }]);
 
         assert!(member_mention_ids(&content).is_empty());
         assert_eq!(
             render_plain_text(&content, |_| None).unwrap(),
-            "让@小河狸 review"
+            "让@TestBeta review"
         );
     }
 
@@ -1280,11 +1280,11 @@ mod tests {
     fn serde_and_validation_keep_the_content_model_closed() {
         assert!(
             serde_json::from_str::<Segment>(
-                r#"{"kind":"member_mention","agentId":"agent_2","name":"木瓦"}"#
+                r#"{"kind":"member_mention","agentId":"agent_2","name":"Test Beta"}"#
             )
             .is_err()
         );
-        assert!(serde_json::from_str::<Segment>(r#"{"kind":"markdown","text":"@木瓦"}"#).is_err());
+        assert!(serde_json::from_str::<Segment>(r#"{"kind":"markdown","text":"@Test Beta"}"#).is_err());
         assert!(
             serde_json::from_value::<Segment>(serde_json::json!({
                 "kind": "file_selection",
@@ -1467,10 +1467,10 @@ mod tests {
 
         assert_eq!(
             render_plain_text(&content, |id| {
-                (id == "agent_2").then(|| "沐瓦".to_string())
+                (id == "agent_2").then(|| "Test Beta".to_string())
             })
             .unwrap(),
-            "@沐瓦 请检查 @所有队员"
+            "@Test Beta 请检查 @所有队员"
         );
         assert_eq!(digest, canonical_content_digest(&content).unwrap());
     }

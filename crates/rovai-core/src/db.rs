@@ -6,10 +6,6 @@ mod automation_naming;
 mod claim_context;
 #[path = "db_compact_execution.rs"]
 mod compact_execution;
-#[path = "db_member_skill_scope.rs"]
-mod member_skill_scope_migration;
-#[path = "db_skill_learning.rs"]
-mod skill_learning_migration;
 #[path = "db_delivery_wake.rs"]
 mod delivery_wake_migration;
 #[path = "db_execution_node.rs"]
@@ -36,6 +32,8 @@ mod member_environment;
 mod member_hook_review_migration;
 #[path = "db_member_routing.rs"]
 mod member_routing;
+#[path = "db_member_skill_scope.rs"]
+mod member_skill_scope_migration;
 #[path = "db_message_mentions.rs"]
 mod message_mentions;
 #[path = "db_message_senders.rs"]
@@ -66,6 +64,8 @@ mod shared_environment;
 mod simplification;
 #[path = "db_single_chat_facts.rs"]
 mod single_chat_facts;
+#[path = "db_skill_learning.rs"]
+mod skill_learning_migration;
 #[path = "db_steer.rs"]
 mod steer;
 #[path = "db_task_capability.rs"]
@@ -261,10 +261,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::agent_identity::{
-    FIRST_USER_AGENT_ORDINAL, LEGACY_BUILT_IN_AGENT_ID_MAPPINGS, LUOKE_AGENT_ID, MIANZHI_AGENT_ID,
-    MUWA_AGENT_ID, QILU_AGENT_ID, format_agent_id,
-};
+use crate::agent_identity::{FIRST_USER_AGENT_ORDINAL, format_agent_id};
 #[cfg(all(test, feature = "extended-tests"))]
 use crate::agent_runtime_adapter::SkillDeliveryGroupKey;
 use crate::camp_id::ThreadId;
@@ -277,9 +274,6 @@ use crate::database_admission::{
 use crate::execution_budget::{
     CAMP_TURN_EXECUTION_BUDGET_SCHEMA_VERSION, LEGACY_EXECUTION_ELAPSED_SECONDS,
     PRODUCT_MAX_ACCEPTED_A2A, PRODUCT_MAX_AGENT_RUN_RESPONSIBILITIES,
-};
-use crate::member_avatar::{
-    BUILTIN_PROFILE_AVATARS, LUOKE_AVATAR_REF, MIANZHI_AVATAR_REF, MUWA_AVATAR_REF, QILU_AVATAR_REF,
 };
 
 #[cfg(all(test, feature = "extended-tests"))]
@@ -7009,70 +7003,6 @@ fn remap_camp_message_agent_ids_v52(transaction: &Transaction<'_>) -> Result<()>
     Ok(())
 }
 
-fn rename_conflicting_profiles_for_v42(
-    transaction: &Transaction<'_>,
-    canonical_profile_id: &str,
-    canonical_name: &str,
-    now: &str,
-) -> Result<()> {
-    let expected = canonical_name.trim().to_lowercase();
-    let conflicts = {
-        let mut statement = transaction.prepare(
-            r#"
-            SELECT id, COALESCE(handle, slug), display_name
-            FROM agent_profile
-            WHERE id <> ?1
-            ORDER BY id
-            "#,
-        )?;
-        statement
-            .query_map([canonical_profile_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .filter_map(|row| match row {
-                Ok((id, handle, display_name)) => {
-                    (display_name.trim().to_lowercase() == expected).then_some(Ok((id, handle)))
-                }
-                Err(error) => Some(Err(error)),
-            })
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    for (profile_id, handle) in conflicts {
-        let suffix = handle.chars().take(12).collect::<String>();
-        let base = format!("{canonical_name} · {suffix}");
-        let mut candidate = base.clone();
-        let mut serial = 2_i64;
-        loop {
-            let duplicate = transaction
-                .prepare("SELECT id, display_name FROM agent_profile WHERE id <> ?1")?
-                .query_map([&profile_id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-                .into_iter()
-                .any(|(_, name)| name.trim().to_lowercase() == candidate.to_lowercase());
-            if !duplicate {
-                break;
-            }
-            candidate = format!("{base} {serial}");
-            serial += 1;
-        }
-        transaction.execute(
-            r#"
-            UPDATE agent_profile
-            SET display_name = ?2, version = version + 1, updated_at = ?3
-            WHERE id = ?1
-            "#,
-            params![profile_id, candidate, now],
-        )?;
-    }
-    Ok(())
-}
-
 fn register_runtime_camp_files_functions(
     connection: &Connection,
     root: &Path,
@@ -7899,7 +7829,7 @@ impl Database {
         }
         open.revalidate()?;
         configure_runtime_connection(&connection, &path)?;
-        let mut database = Self {
+        let database = Self {
             execution_text: Default::default(),
             execution_wake: Default::default(),
             message_changes: None,
@@ -7909,14 +7839,7 @@ impl Database {
             runtime_camp_files_root_identity_digest: runtime_camp_files_root_identity_digest
                 .to_string(),
         };
-        database.seed_agents().map_err(|error| {
-            DatabaseOpenError::operation(
-                "authority_seed_reconciliation_failed",
-                "reconcile built-in agents in",
-                &database.path,
-                error,
-            )
-        })?;
+        // Opening an existing authority is strictly read-only for members.
         Ok(database)
     }
 
@@ -8041,14 +7964,6 @@ impl Database {
                 DatabaseInitializeError(DatabaseOpenError::operation(
                     "authority_initialize_schema_failed",
                     "initialize authority schema in",
-                    &temporary,
-                    error,
-                ))
-            })?;
-            staged.seed_agents().map_err(|error| {
-                DatabaseInitializeError(DatabaseOpenError::operation(
-                    "authority_initialize_seed_failed",
-                    "initialize built-in agents in",
                     &temporary,
                     error,
                 ))
@@ -8284,14 +8199,6 @@ impl Database {
                 error,
             )
         })?;
-        staged.seed_agents().map_err(|error| {
-            DatabaseOpenError::operation(
-                "authority_migration_seed_failed",
-                "reconcile built-in agents in staged authority copy",
-                path,
-                error,
-            )
-        })?;
         validate_staged_authority(&staged.connection, path)?;
         finalize_staged_authority(&staged.connection, path)?;
         drop(staged);
@@ -8418,7 +8325,7 @@ impl Database {
             )?;
             eprintln!("managed local-data reset completed: {reason}");
         }
-        database.seed_agents()?;
+        // The open/enforcement helper is fixture-free in every build.
         Ok(database)
     }
 
@@ -12565,97 +12472,6 @@ impl Database {
                 transaction.execute(
                     "UPDATE agent_run SET effective_config_json = ?2 WHERE id = ?1",
                     params![run_id, serde_json::to_string(&config)?],
-                )?;
-            }
-
-            let canonical = [
-                (
-                    "agent-luoke",
-                    "叮叮",
-                    "游学者",
-                    "负责理解需求、调查项目、编写文档，并将明确的方案实现为可运行、可验证的代码变更。",
-                    "[\"好奇\",\"灵活\",\"勤勉\"]",
-                    "#4F7F9F",
-                    LUOKE_AVATAR_REF,
-                ),
-                (
-                    "agent-muwa",
-                    "芝士",
-                    "鉴定士",
-                    "负责文档、方案与代码评审，核查事实准确性、结构完整性、边界条件、潜在风险，以及方案与实现是否一致，并给出明确、可执行的评审结论与修改建议。",
-                    "[\"严谨\",\"沉稳\",\"公正\"]",
-                    "#B66E3C",
-                    MUWA_AVATAR_REF,
-                ),
-                (
-                    "agent-mianzhi",
-                    "咕咕",
-                    "巡夜人",
-                    "负责设计和执行测试、复现问题、检查边界与失败路径，并通过可重复的结果确认功能是否真正可靠。",
-                    "[\"警觉\",\"耐心\",\"求真\"]",
-                    "#7A6FA8",
-                    MIANZHI_AVATAR_REF,
-                ),
-                (
-                    "agent-qilu",
-                    "小兔",
-                    "绘图师",
-                    "负责 UI、UX、视觉设计和前端实现，把复杂功能组织成清晰、顺手、有一致性的界面体验。",
-                    "[\"敏锐\",\"细腻\",\"灵动\"]",
-                    "#4F917C",
-                    QILU_AVATAR_REF,
-                ),
-            ];
-            let now = chrono::Utc::now().to_rfc3339();
-            for (profile_id, name, team_role, responsibilities, traits_json, accent, avatar_ref) in
-                canonical
-            {
-                let migrated_profile_id =
-                    LEGACY_BUILT_IN_AGENT_ID_MAPPINGS
-                        .iter()
-                        .find_map(|(legacy_id, current_id)| {
-                            (*legacy_id == profile_id).then_some(*current_id)
-                        });
-                let current_profile_id = if let Some(migrated_profile_id) = migrated_profile_id {
-                    let migrated_exists = transaction.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM agent_profile WHERE id = ?1)",
-                        [migrated_profile_id],
-                        |row| row.get::<_, bool>(0),
-                    )?;
-                    if migrated_exists {
-                        migrated_profile_id
-                    } else {
-                        profile_id
-                    }
-                } else {
-                    profile_id
-                };
-                rename_conflicting_profiles_for_v42(&transaction, current_profile_id, name, &now)?;
-                transaction.execute(
-                    r#"
-                    UPDATE agent_profile
-                    SET display_name = ?2,
-                        team_role = ?3,
-                        professional_responsibilities = ?4,
-                        personality_traits_json = ?5,
-                        working_principles = '',
-                        growth_topic = '',
-                        avatar_ref = ?6,
-                        accent = ?7,
-                        version = version + 1,
-                        updated_at = ?8
-                    WHERE id = ?1
-                    "#,
-                    params![
-                        current_profile_id,
-                        name,
-                        team_role,
-                        responsibilities,
-                        traits_json,
-                        avatar_ref,
-                        accent,
-                        now,
-                    ],
                 )?;
             }
 
@@ -31591,36 +31407,19 @@ impl Database {
                         r#"
                         SELECT id
                         FROM agent_profile
-                        ORDER BY
-                            CASE id
-                                WHEN 'agent-luoke' THEN 0
-                                WHEN 'agent-muwa' THEN 1
-                                WHEN 'agent-mianzhi' THEN 2
-                                WHEN 'agent-qilu' THEN 3
-                                ELSE 4
-                            END,
-                            member_order, created_at, id
+                        ORDER BY member_order, created_at, id
                         "#,
                     )?;
                     statement
                         .query_map([], |row| row.get::<_, String>(0))?
                         .collect::<rusqlite::Result<Vec<_>>>()?
                 };
-                let built_in_mappings = LEGACY_BUILT_IN_AGENT_ID_MAPPINGS
-                    .into_iter()
-                    .collect::<BTreeMap<_, _>>();
                 let mut next_user_ordinal = FIRST_USER_AGENT_ORDINAL;
                 for legacy_id in legacy_ids {
-                    let current_id =
-                        if let Some(current_id) = built_in_mappings.get(legacy_id.as_str()) {
-                            (*current_id).to_string()
-                        } else {
-                            let current_id = format_agent_id(next_user_ordinal)?;
-                            next_user_ordinal = next_user_ordinal
-                                .checked_add(1)
-                                .context("Agent ID sequence exhausted during v52 migration")?;
-                            current_id
-                        };
+                    let current_id = format_agent_id(next_user_ordinal)?;
+                    next_user_ordinal = next_user_ordinal
+                        .checked_add(1)
+                        .context("Agent ID sequence exhausted during v52 migration")?;
                     transaction.execute(
                         r#"
                         INSERT INTO v52_agent_id_mapping(
@@ -33155,26 +32954,10 @@ impl Database {
     }
 
     fn migrate_member_avatars_v25(&mut self) -> Result<()> {
-        let now = chrono::Utc::now().to_rfc3339();
-        let transaction = self.connection.transaction()?;
-        for (profile_id, avatar_ref) in BUILTIN_PROFILE_AVATARS {
-            transaction.execute(
-                r#"
-                UPDATE agent_profile
-                SET avatar_ref = ?2,
-                    version = version + 1,
-                    updated_at = ?3
-                WHERE id = ?1
-                  AND avatar_ref IS NULL
-                "#,
-                params![profile_id, avatar_ref, now],
-            )?;
-        }
-        transaction.execute(
+        self.connection.execute(
             "INSERT INTO schema_migration(version, applied_at) VALUES (25, datetime('now'))",
             [],
         )?;
-        transaction.commit()?;
         Ok(())
     }
 
@@ -34611,18 +34394,6 @@ impl Database {
                 camp_member.joined_at, camp_member.joined_at
             FROM camp_member;
 
-            UPDATE camp
-            SET default_lead_agent_id = 'agent-muwa'
-            WHERE status = 'active'
-              AND default_lead_agent_id IS NULL
-              AND EXISTS (
-                  SELECT 1 FROM camp_member
-                  WHERE camp_member.camp_id = camp.id
-                    AND camp_member.agent_id = 'agent-muwa'
-                    AND camp_member.status = 'active'
-                    AND camp_member.leave_requested_at IS NULL
-              );
-
             UPDATE task
             SET camp_id = COALESCE(camp_id, 'camp-' || project_id),
                 objective = COALESCE(objective, goal),
@@ -35145,16 +34916,7 @@ impl Database {
                     WHEN instructions = '' THEN role_contract
                     ELSE instructions
                 END,
-                default_capabilities_json = CASE
-                    WHEN default_capabilities_json <> '[]' THEN default_capabilities_json
-                    ELSE CASE slug
-                        WHEN 'luoke' THEN '["task.create","task.complete","task.cancel","task.dependency.manage","agent_run.create","agent_run.retry","agent_run.cancel","member.call"]'
-                        WHEN 'muwa' THEN '["task.create","task.complete","task.cancel","agent_run.create","agent_run.retry","agent_run.cancel","member.call","workspace.bind","action.request"]'
-                        WHEN 'mianzhi' THEN '["agent_run.create","member.call"]'
-                        WHEN 'qilu' THEN '["agent_run.create","member.call"]'
-                        ELSE default_capabilities_json
-                    END
-                END,
+                default_capabilities_json = default_capabilities_json,
                 default_runtime_installation_id = NULL,
                 default_model_selection_json = NULL,
                 default_permission_config_json = NULL,
@@ -35433,8 +35195,7 @@ impl Database {
                     r#"
                     SELECT id
                     FROM agent_profile
-                    ORDER BY CASE id WHEN 'agent-luoke' THEN 0 ELSE 1 END,
-                             created_at, id
+                    ORDER BY created_at, id
                     "#,
                 )?;
                 statement
@@ -35772,96 +35533,9 @@ impl Database {
         Ok(false)
     }
 
-    fn seed_agents(&mut self) -> Result<()> {
-        let now = chrono::Utc::now().to_rfc3339();
-        let profiles = [
-            (
-                LUOKE_AGENT_ID,
-                "luoke",
-                "Hanzi",
-                "实现工程师",
-                "负责把明确的目标实现为可运行、可验证的代码变更，并如实说明实际执行结果与阻塞。",
-                "[]",
-                "#4F7F9F",
-                "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\"]",
-                LUOKE_AVATAR_REF,
-            ),
-            (
-                MUWA_AGENT_ID,
-                "muwa",
-                "Linxi",
-                "独立审查",
-                "负责独立检查实现、边界条件与安全风险，指出可复现的问题、影响与修正建议；审查通过不代表代替用户接受成果。",
-                "[]",
-                "#B66E3C",
-                "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\",\"workspace.bind\",\"action.request\"]",
-                MUWA_AVATAR_REF,
-            ),
-            (
-                MIANZHI_AGENT_ID,
-                "mianzhi",
-                "Beichen",
-                "研究与排障",
-                "负责查阅原始资料、复现问题并验证假设，区分事实、推测与未验证部分，给出可复核的定位结论。",
-                "[]",
-                "#7A6FA8",
-                "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
-                MIANZHI_AVATAR_REF,
-            ),
-            (
-                QILU_AGENT_ID,
-                "qilu",
-                "Yezi",
-                "产品与视觉设计",
-                "负责从使用者角度组织信息与操作路径，设计清晰克制的界面，并用真实截图与交互验证效果。",
-                "[]",
-                "#4F917C",
-                "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
-                QILU_AVATAR_REF,
-            ),
-        ];
-
-        let transaction = self.connection.transaction()?;
-        for (member_order, profile) in profiles.into_iter().enumerate() {
-            transaction.execute(
-                r#"
-                INSERT OR IGNORE INTO agent_profile (
-                    uuid, id, slug, handle, display_name, avatar_ref,
-                    team_role, professional_responsibilities, personality_traits_json,
-                    working_principles, growth_topic, default_capabilities_json,
-                    accent, runtime_enabled, profile_status,
-                    member_order, created_at, updated_at
-                ) VALUES (
-                    ?12, ?1, ?2, ?2, ?3, ?9,
-                    ?4, ?5, ?6,
-                    '', '', ?8,
-                    ?7, 0, 'present', ?11, ?10, ?10
-                )
-                "#,
-                params![
-                    profile.0,
-                    profile.1,
-                    profile.2,
-                    profile.3,
-                    profile.4,
-                    profile.5,
-                    profile.6,
-                    profile.7,
-                    profile.8,
-                    now,
-                    member_order as i64,
-                    Uuid::new_v4().to_string(),
-                ],
-            )?;
-        }
-        transaction.commit()?;
-        self.connection
-            .execute("UPDATE agent_profile SET runtime_enabled = 0", [])?;
-        Ok(())
-    }
-
     /// Allocate one additional independent built-in lead member (Pi 主助手) on a
-    /// staged authority database. The four built-in agents are never rewritten,
+    /// staged authority database. Fresh authority only ever allocates this single
+    /// Pi lead member — no other built-in agents exist and none are rewritten,
     /// no Runtime binding is created, and the caller receives the newly
     /// allocated Agent ID directly so no display-name lookup is required.
     ///
@@ -40633,7 +40307,8 @@ mod tests {
             .unwrap();
         database.migrate_runtime_session_context_v178().unwrap();
         assert!(runtime_session_context_schema_matches(database.connection()).unwrap());
-        database.seed_agents().unwrap();
+        // The template fixture already carries the four legacy presets; no
+        // production seeding call is involved here.
         database.connection().execute_batch("INSERT INTO conversation(id,camp_id,agent_id,created_at,updated_at)
             VALUES('context-conversation','context-camp','agent_1','2026-01-01','2026-01-01');
             INSERT INTO runtime_session_context_latest VALUES('context-conversation','binding',1,'session','codex-cli',
@@ -44660,7 +44335,101 @@ mod tests {
         drop(lease);
         std::fs::remove_dir_all(directory).expect("temporary database should be removable");
     }
+    #[test]
+    fn initialize_new_seeds_only_the_pi_lead_member() {
+        let directory = std::env::temp_dir().join(format!("rovai-pi-only-init-{}", Uuid::new_v4()));
+        // The production directory lease owns initialization and reopening.
+        let lease = crate::core_data_dir_lock::CoreDataDirLease::acquire(&directory).unwrap();
+        let crate::database_admission::AdmissionAssessment::Initializable(ticket) =
+            crate::database_admission::DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("fresh fixture directory must be initializable");
+        };
+        let database = Database::initialize_new(*ticket).unwrap();
+        let member_count: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM agent_profile", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            member_count, 1,
+            "a new authority must seed exactly one member"
+        );
+        let member = |database: &Database| -> (String, String, String) {
+            database
+                .connection()
+                .query_row(
+                    "SELECT id, slug, display_name FROM agent_profile",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            member(&database),
+            (
+                "agent_5".to_string(),
+                BUILTIN_PI_PRIMARY_SLUG.to_string(),
+                "Pi 主助手".to_string(),
+            ),
+            "a new authority must seed only the Pi lead member"
+        );
+        let member_state = |database: &Database| -> (i64, i64, String) {
+            database
+                .connection()
+                .query_row(
+                    "SELECT member_order, runtime_enabled, profile_status FROM agent_profile",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            member_state(&database),
+            (0, 0, "present".to_string()),
+            "the Pi lead member keeps the ordinary seeded state"
+        );
+        let next_ordinal: i64 = database
+            .connection()
+            .query_row(
+                "SELECT next_value FROM agent_id_sequence WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(next_ordinal, 6, "the Pi lead member consumes ordinal 5");
+        let camp_members: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM camp_member", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(camp_members, 0, "a new authority has no Camp membership");
+        drop(database);
 
+        let crate::database_admission::AdmissionAssessment::AdmittedExisting(ticket) =
+            crate::database_admission::DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("the initialized authority must reopen as an existing authority");
+        };
+        let reopened = Database::open_admitted(*ticket).unwrap();
+        let reopened_members: Vec<String> = {
+            let connection = reopened.connection();
+            let mut statement = connection
+                .prepare("SELECT id FROM agent_profile ORDER BY member_order, id")
+                .unwrap();
+            statement
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(
+            reopened_members,
+            vec!["agent_5".to_string()],
+            "reopening must neither add nor repair built-in members"
+        );
+        drop(reopened);
+        drop(lease);
+        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
+    }
     #[test]
     fn dsh_catalog_migration_preserves_rows_and_rolls_back_with_its_receipt() {
         let directory =
@@ -45972,7 +45741,7 @@ mod tests {
             .connection()
             .execute(
                 "UPDATE agent_profile SET display_name = '历史队员应保留', team_role = '历史团队角色', professional_responsibilities = '历史职责', personality_traits_json = '[\"历史标签\"]' WHERE id = ?1",
-                [LUOKE_AGENT_ID],
+                ["agent_1"],
             )
             .unwrap();
         database
@@ -46038,7 +45807,7 @@ mod tests {
             .connection()
             .query_row(
                 "SELECT display_name FROM agent_profile WHERE id = ?1",
-                [LUOKE_AGENT_ID],
+                ["agent_1"],
                 |row| row.get(0),
             )
             .unwrap();
@@ -46047,7 +45816,7 @@ mod tests {
             .connection()
             .query_row(
                 "SELECT team_role, professional_responsibilities, personality_traits_json FROM agent_profile WHERE id = ?1",
-                [LUOKE_AGENT_ID],
+                ["agent_1"],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
@@ -46064,71 +45833,23 @@ mod tests {
             .connection()
             .query_row(
                 "SELECT display_name, team_role, professional_responsibilities, personality_traits_json FROM agent_profile WHERE id = ?1",
-                [MUWA_AGENT_ID],
+                ["agent_2"],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .unwrap();
         assert_eq!(
             untouched_default,
             (
-                "Linxi".to_string(),
-                "独立审查".to_string(),
-                "负责独立检查实现、边界条件与安全风险，指出可复现的问题、影响与修正建议；审查通过不代表代替用户接受成果。"
-                    .to_string(),
+                "Test Beta".to_string(),
+                "Review".to_string(),
+                "Fixture member used to exercise generic review flows.".to_string(),
                 "[]".to_string(),
             ),
-            "an untouched built-in keeps the current practical default identity"
+            "an untouched fixture member keeps its stored identity"
         );
         assert!(connection_has_v170_or_current_data_contract(reopened.connection()).unwrap());
         drop(reopened);
         std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn built_in_seed_identities_are_romanized_and_practical() {
-        let database = crate::test_support::seeded_runtime_database_owned();
-        let seed_identity = |id: &str| -> (String, String, String) {
-            database
-                .connection()
-                .query_row(
-                    "SELECT display_name, team_role, personality_traits_json FROM agent_profile WHERE id = ?1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .unwrap()
-        };
-        assert_eq!(
-            seed_identity(LUOKE_AGENT_ID),
-            (
-                "Hanzi".to_string(),
-                "实现工程师".to_string(),
-                "[]".to_string()
-            )
-        );
-        assert_eq!(
-            seed_identity(MUWA_AGENT_ID),
-            (
-                "Linxi".to_string(),
-                "独立审查".to_string(),
-                "[]".to_string()
-            )
-        );
-        assert_eq!(
-            seed_identity(MIANZHI_AGENT_ID),
-            (
-                "Beichen".to_string(),
-                "研究与排障".to_string(),
-                "[]".to_string()
-            )
-        );
-        assert_eq!(
-            seed_identity(QILU_AGENT_ID),
-            (
-                "Yezi".to_string(),
-                "产品与视觉设计".to_string(),
-                "[]".to_string()
-            )
-        );
     }
 
     #[test]
@@ -46506,7 +46227,7 @@ mod tests {
                     &camp_id,
                     &turn_id,
                     &message_id,
-                    MUWA_AGENT_ID,
+                    "agent_2",
                     &run_id,
                     &now,
                 ],
@@ -46554,7 +46275,7 @@ mod tests {
                           NULL, NULL, NULL, 0, NULL, NULL, NULL,
                           1, ?4, NULL, NULL, ?4)
                 "#,
-                params![&delivery_id, &gather_id, MUWA_AGENT_ID, &now],
+                params![&delivery_id, &gather_id, "agent_2", &now],
             )
             .unwrap();
         let message_count_before: i64 = database
@@ -50811,7 +50532,7 @@ mod tests {
                     state, version, created_at, updated_at
                 ) VALUES (
                     'intent-v123', ?1, 'account-v123', 'sha256:owner-v123',
-                    'corp-v123', '芝士', 'direct_open_platform',
+                    'corp-v123', 'Test Bot', 'direct_open_platform',
                     'created', 4, '2026-08-30T00:00:00Z', '2026-08-30T00:00:01Z'
                 )
                 "#,
@@ -50869,7 +50590,7 @@ mod tests {
                 "direct_open_platform".to_string(),
                 "created".to_string(),
                 4,
-                "芝士".to_string(),
+                "Test Bot".to_string(),
             )
         );
         assert_eq!(
@@ -51262,7 +50983,7 @@ mod tests {
                     &camp_id,
                     &camp_turn_id,
                     &message_id,
-                    MUWA_AGENT_ID,
+                    "agent_2",
                     &source_run_id,
                     &now,
                 ],
@@ -53591,6 +53312,7 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("rovai-db-test-{}", Uuid::new_v4()));
         let database = Database::open(&directory).expect("database should open");
         assert_eq!(database.path(), directory.join("rovai.sqlite"));
+        crate::test_support::seed_test_members(&database).unwrap();
         let (agent_count, runtime_enabled_count): (i64, i64) = database
             .connection()
             .query_row(
@@ -53604,20 +53326,20 @@ mod tests {
         let avatar_refs = database
             .connection()
             .prepare("SELECT id, avatar_ref FROM agent_profile ORDER BY id")
-            .expect("built-in avatar statement")
+            .expect("fixture avatar statement")
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
             })
-            .expect("built-in avatar rows")
+            .expect("fixture avatar rows")
             .collect::<rusqlite::Result<Vec<_>>>()
-            .expect("built-in avatar refs");
+            .expect("fixture avatar refs");
         assert_eq!(
             avatar_refs,
             vec![
-                ("agent_1".to_string(), LUOKE_AVATAR_REF.to_string()),
-                ("agent_2".to_string(), MUWA_AVATAR_REF.to_string()),
-                ("agent_3".to_string(), MIANZHI_AVATAR_REF.to_string()),
-                ("agent_4".to_string(), QILU_AVATAR_REF.to_string()),
+                ("agent_1".to_string(), None),
+                ("agent_2".to_string(), None),
+                ("agent_3".to_string(), None),
+                ("agent_4".to_string(), None),
             ]
         );
         let memory_v2_migration_count: i64 = database
@@ -53679,7 +53401,7 @@ mod tests {
             )
             .expect("Starter Memory Write capability count");
         assert_eq!(memory_write_capability_count, 0);
-        let built_in_identity: (String, String, String, String) = database
+        let fixture_identity: (String, String, String, String) = database
             .connection()
             .query_row(
                 r#"
@@ -53690,14 +53412,14 @@ mod tests {
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
-            .expect("built-in identity");
-        assert_eq!(built_in_identity.0, "Linxi");
-        assert_eq!(built_in_identity.1, "独立审查");
+            .expect("fixture identity");
+        assert_eq!(fixture_identity.0, "Test Beta");
+        assert_eq!(fixture_identity.1, "Review");
         assert_eq!(
-            built_in_identity.2,
-            "负责独立检查实现、边界条件与安全风险，指出可复现的问题、影响与修正建议；审查通过不代表代替用户接受成果。"
+            fixture_identity.2,
+            "Fixture member used to exercise generic review flows."
         );
-        assert_eq!(built_in_identity.3, "[]");
+        assert_eq!(fixture_identity.3, "[]");
         let removed_identity_columns = database
             .connection()
             .prepare("PRAGMA table_info(agent_profile)")
@@ -53767,7 +53489,7 @@ mod tests {
             .execute(
                 r#"
                 UPDATE agent_profile
-                SET display_name = '自定义洛可', member_order = 9,
+                SET display_name = '自定义成员', member_order = 9,
                     default_capabilities_json = '["task.cancel","custom.capability"]'
                 WHERE id = 'agent_1'
                 "#,
@@ -53868,7 +53590,7 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_eq!(profile.0, "自定义洛可");
+        assert_eq!(profile.0, "自定义成员");
         assert_eq!(profile.1, 9);
         assert!(profile.2.contains("custom.capability"));
         assert!(profile.2.contains("task.create"));
@@ -53941,7 +53663,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(preserved_name, "自定义洛可");
+        assert_eq!(preserved_name, "自定义成员");
         drop(reopened);
         std::fs::remove_dir_all(directory).expect("temporary database should be removable");
     }
@@ -54337,7 +54059,7 @@ mod tests {
                     NULL, 'legacy collaboration delivery card', 'broadcast',
                     '[]', NULL, NULL, NULL,
                     NULL, 1, '2026-07-30T00:00:01Z', '2026-07-30T00:00:01Z',
-                    '{"kind":"a2a_event","event":"request_accepted","senderNameAtEvent":"洛可","recipientNameAtEvent":"沐瓦","occurredAt":"2026-07-30T00:00:01Z"}'
+                    '{"kind":"a2a_event","event":"request_accepted","senderNameAtEvent":"Test Alpha","recipientNameAtEvent":"Test Beta","occurredAt":"2026-07-30T00:00:01Z"}'
                 );
                 INSERT INTO camp_message_reference(camp_message_id, kind, value)
                 VALUES ('v37-a2a-card', 'task', 'legacy');
@@ -54630,7 +54352,7 @@ mod tests {
                     accent, runtime_enabled, profile_status, member_order,
                     created_at, updated_at
                 ) VALUES (
-                    'agent-custom-v42', 'custom-v42', 'customv42abcd', '叮叮',
+                    'agent-custom-v42', 'custom-v42', 'customv42abcd', 'Custom V42',
                     'rovai://member-avatar/managed/123e4567-e89b-12d3-a456-426614174000',
                     '旧团队角色', '旧专业职责', '["旧标签"]', '旧准则', '旧课题',
                     '["task.create","memory.write"]', '#123456', 0, 'away', 17,
@@ -54700,7 +54422,15 @@ mod tests {
         drop(database);
 
         let reopened = Database::open(&directory).expect("v42 database should reopen");
-        let canonical: (String, String, String, String, String, String, String) = reopened
+        let preserved: (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+        ) = reopened
             .connection()
             .query_row(
                 r#"
@@ -54721,14 +54451,14 @@ mod tests {
                     ))
                 },
             )
-            .expect("canonical profile should be reset");
-        assert_eq!(canonical.0, "叮叮");
-        assert_eq!(canonical.1, "游学者");
-        assert!(canonical.2.contains("可运行、可验证的代码变更"));
-        assert_eq!(canonical.3, r#"["好奇","灵活","勤勉"]"#);
-        assert_eq!(canonical.4, "");
-        assert_eq!(canonical.5, "");
-        assert_eq!(canonical.6, LUOKE_AVATAR_REF);
+            .expect("profile should remain");
+        assert_eq!(preserved.0, "旧狐狸");
+        assert_eq!(preserved.1, "");
+        assert_eq!(preserved.2, "");
+        assert_eq!(preserved.3, "[]");
+        assert_eq!(preserved.4, "");
+        assert_eq!(preserved.5, "");
+        assert_eq!(preserved.6, None);
 
         let custom: (
             String,
@@ -54765,7 +54495,7 @@ mod tests {
                 },
             )
             .expect("custom profile should remain");
-        assert_eq!(custom.0, "叮叮 · customv42abc");
+        assert_eq!(custom.0, "Custom V42");
         assert_eq!(custom.1, "");
         assert_eq!(custom.2, "");
         assert_eq!(custom.3, "[]");
@@ -55917,233 +55647,6 @@ mod tests {
     }
 
     #[test]
-    fn v27_freezes_active_runs_on_legacy_semantics_and_keeps_terminal_history() {
-        let directory = std::env::temp_dir().join(format!("rovai-db-v27-test-{}", Uuid::new_v4()));
-        let database = Database::open(&directory).expect("database should open");
-        database
-            .connection()
-            .execute_batch(
-                r#"
-                DROP TRIGGER IF EXISTS agent_run_permission_semantics_update_guard;
-
-                INSERT INTO camp(
-                    id, title, project_binding_kind, project_path,
-                    last_message_sequence, version, created_at, updated_at
-                ) VALUES (
-                    'camp-v27', 'V27 migration fixture', 'directory',
-                    '/tmp/rovai-v27', 0, 1,
-                    '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-                );
-                INSERT INTO conversation(
-                    id, camp_id, agent_id,
-                    summary_through_message_sequence, last_message_sequence,
-                    version, created_at, updated_at
-                ) VALUES (
-                    'conversation-v27', 'camp-v27', 'agent_1',
-                    0, 0, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
-                );
-                INSERT INTO camp_turn(
-                    id, camp_id, trigger_type, trigger_id, status,
-                    version, created_at, updated_at, ended_at
-                ) VALUES
-                    (
-                        'turn-v27-active', 'camp-v27', 'system_event',
-                        'trigger-v27-active', 'running',
-                        1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL
-                    ),
-                    (
-                        'turn-v27-terminal', 'camp-v27', 'system_event',
-                        'trigger-v27-terminal', 'completed',
-                        1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
-                        '2026-01-01T00:00:01Z'
-                    );
-                INSERT INTO agent_run(
-                    id, camp_turn_id, conversation_id,
-                    initial_camp_context_through_sequence,
-                    initial_conversation_context_through_sequence,
-                    responsibility_key, responsibility_generation,
-                    start_reason, purpose, completion_role,
-                    effective_config_json, workspace_json, permission_semantics,
-                    status, idempotency_key, version,
-                    created_at, ended_at, updated_at
-                ) VALUES
-                    (
-                        'run-v27-active', 'turn-v27-active', 'conversation-v27',
-                        0, 0, 'active-v27', 0,
-                        'initial', 'active', 'required',
-                        '{}', '{"executionRoot":"/tmp/rovai-v27","access":"read_only"}',
-                        'runtime_managed_v2',
-                        'queued', 'active-v27', 1,
-                        '2026-01-01T00:00:00Z', NULL, '2026-01-01T00:00:00Z'
-                    );
-                INSERT INTO agent_run(
-                    id, camp_turn_id, conversation_id,
-                    initial_camp_context_through_sequence,
-                    initial_conversation_context_through_sequence,
-                    responsibility_key, responsibility_generation,
-                    start_reason, purpose, completion_role,
-                    effective_config_json, workspace_json, permission_semantics,
-                    status, idempotency_key, version,
-                    created_at, ended_at, updated_at
-                ) VALUES (
-                    'run-v27-terminal', 'turn-v27-terminal', 'conversation-v27',
-                    0, 0, 'terminal-v27', 0,
-                    'initial', 'terminal', 'required',
-                    '{}', '{"executionRoot":"/tmp/rovai-v27","access":"write"}',
-                    'runtime_managed_v2',
-                    'succeeded', 'terminal-v27', 1,
-                    '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z',
-                    '2026-01-01T00:00:01Z'
-                );
-
-                DELETE FROM schema_migration WHERE version = 27;
-                "#,
-            )
-            .expect("pre-v27 fixture should be restored");
-        drop(database);
-
-        let reopened = Database::open(&directory).expect("v27 database should reopen");
-        let semantics = ["run-v27-active", "run-v27-terminal"]
-            .into_iter()
-            .map(|id| {
-                reopened
-                    .connection()
-                    .query_row(
-                        "SELECT permission_semantics FROM agent_run WHERE id = ?1",
-                        [id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .expect("permission semantics should load")
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            semantics,
-            vec![
-                "core_enforced_v1".to_string(),
-                "runtime_managed_v2".to_string()
-            ]
-        );
-        let mutation = reopened.connection().execute(
-            r#"
-            UPDATE agent_run
-            SET permission_semantics = 'runtime_managed_v2'
-            WHERE id = 'run-v27-active'
-            "#,
-            [],
-        );
-        assert!(mutation.is_err(), "per-run semantics must be immutable");
-        let migration_count: i64 = reopened
-            .connection()
-            .query_row(
-                "SELECT COUNT(*) FROM schema_migration WHERE version = 27",
-                [],
-                |row| row.get(0),
-            )
-            .expect("v27 migration count");
-        assert_eq!(migration_count, 1);
-        drop(reopened);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[cfg(feature = "legacy-migration-tests")]
-    fn v25_backfills_only_empty_canonical_companion_avatars() {
-        let directory = std::env::temp_dir().join(format!("rovai-db-v25-test-{}", Uuid::new_v4()));
-        let database = Database::open(&directory).expect("database should open");
-        let managed_ref = "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338";
-        database
-            .connection()
-            .execute_batch(&format!(
-                r#"
-                DROP TRIGGER IF EXISTS agent_profile_presence_insert_guard;
-                DROP TRIGGER IF EXISTS agent_profile_presence_update_guard;
-                DELETE FROM schema_migration WHERE version IN (25, 26);
-
-                UPDATE agent_profile
-                SET avatar_ref = NULL,
-                    display_name = '用户改名洛可',
-                    profile_status = 'archived',
-                    archived_at = 'user-archived',
-                    version = 7
-                WHERE id = 'agent_1';
-
-                UPDATE agent_profile
-                SET avatar_ref = 'legacy://user-avatar',
-                    version = 9
-                WHERE id = 'agent_2';
-
-                UPDATE agent_profile
-                SET avatar_ref = '{managed_ref}',
-                    version = 11
-                WHERE id = 'agent_3';
-
-                "#
-            ))
-            .expect("test should restore pre-v25 avatar state");
-        drop(database);
-
-        let reopened = Database::open(&directory).expect("v25 database should reopen");
-        let luoke: (String, String, String, Option<String>, i64) = reopened
-            .connection()
-            .query_row(
-                r#"
-                SELECT avatar_ref, display_name, profile_status, archived_at, version
-                FROM agent_profile
-                WHERE id = 'agent_1'
-                "#,
-                [],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
-            )
-            .expect("migrated Luoke");
-        assert_eq!(
-            luoke,
-            (
-                LUOKE_AVATAR_REF.to_string(),
-                "用户改名洛可".to_string(),
-                "away".to_string(),
-                Some("user-archived".to_string()),
-                8,
-            )
-        );
-        let muwa: (String, i64) = reopened
-            .connection()
-            .query_row(
-                "SELECT avatar_ref, version FROM agent_profile WHERE id = 'agent_2'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .expect("preserved legacy Muwa avatar");
-        assert_eq!(muwa, ("legacy://user-avatar".to_string(), 9));
-        let mianzhi: (String, i64) = reopened
-            .connection()
-            .query_row(
-                "SELECT avatar_ref, version FROM agent_profile WHERE id = 'agent_3'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .expect("preserved managed Mianzhi avatar");
-        assert_eq!(mianzhi, (managed_ref.to_string(), 11));
-        let migration_count: i64 = reopened
-            .connection()
-            .query_row(
-                "SELECT COUNT(*) FROM schema_migration WHERE version = 25",
-                [],
-                |row| row.get(0),
-            )
-            .expect("v25 migration count");
-        assert_eq!(migration_count, 1);
-        drop(reopened);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
     fn v63_removes_historical_private_delivery_tables() {
         let directory = std::env::temp_dir().join(format!("rovai-db-v63-test-{}", Uuid::new_v4()));
         let database = Database::open(&directory).expect("database should open");
@@ -56470,7 +55973,7 @@ mod tests {
                     camp_id, body, created_at, updated_at, expires_at
                 ) VALUES
                     (
-                        'camp-v46-legacy', '请找@木瓦："原样"',
+                        'camp-v46-legacy', '请找@Test Beta："原样"',
                         '2026-08-03T00:00:00Z', '2026-08-03T00:00:00Z',
                         '2026-08-10T00:00:00Z'
                     ),
@@ -56489,7 +55992,7 @@ mod tests {
                     version, created_at, updated_at
                 ) VALUES (
                     'camp-message-v46-legacy', 'camp-v46-legacy', 1,
-                    'user', 'local-user', '请找@木瓦：旧消息',
+                    'user', 'local-user', '请找@Test Beta：旧消息',
                     'sha256:legacy', 'default', '[]', 1,
                     '2026-08-03T00:00:00Z', '2026-08-03T00:00:00Z'
                 );
@@ -56536,7 +56039,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&legacy_content).unwrap(),
-            json!([{ "kind": "text", "text": "请找@木瓦：\"原样\"" }])
+            json!([{ "kind": "text", "text": "请找@Test Beta：\"原样\"" }])
         );
         assert_eq!(legacy_revision, 1);
         let empty_content: String = database
@@ -56986,13 +56489,13 @@ mod tests {
                     id, slug, handle, display_name, accent, member_order,
                     created_at, updated_at
                 ) VALUES
-                    ('agent-luoke', 'luoke', 'luoke', '小狐狸', '#1', 0, '2026-01-01', '2026-01-01'),
-                    ('agent-muwa', 'muwa', 'muwa', '小河狸', '#2', 1, '2026-01-01', '2026-01-01'),
-                    ('agent-mianzhi', 'mianzhi', 'mianzhi', '咕咕', '#3', 2, '2026-01-01', '2026-01-01'),
-                    ('agent-qilu', 'qilu', 'qilu', '小兔', '#4', 3, '2026-01-01', '2026-01-01'),
+                    ('agent-legacy-alpha', 'legacy-alpha', 'legacy-alpha', 'Legacy Alpha', '#1', 0, '2026-01-01', '2026-01-01'),
+                    ('agent-legacy-beta', 'legacy-beta', 'legacy-beta', 'Legacy Beta', '#2', 1, '2026-01-01', '2026-01-01'),
+                    ('agent-legacy-gamma', 'legacy-gamma', 'legacy-gamma', 'Legacy Gamma', '#3', 2, '2026-01-01', '2026-01-01'),
+                    ('agent-legacy-delta', 'legacy-delta', 'legacy-delta', 'Legacy Delta', '#4', 3, '2026-01-01', '2026-01-01'),
                     ('agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'custom', 'custom', '自定义', '#5', 4, '2026-02-01', '2026-02-01');
                 INSERT INTO camp(id, default_lead_agent_id)
-                VALUES ('camp-v52', 'agent-muwa');
+                VALUES ('camp-v52', 'agent-legacy-beta');
                 INSERT INTO conversation(
                     id, agent_id, native_adapter_installation_id,
                     native_session_id, native_binding_compatibility_digest,
@@ -57015,8 +56518,8 @@ mod tests {
                     content_digest, version, updated_at
                 ) VALUES (
                     'message-v52',
-                    '["agent-muwa","agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"]',
-                    '[{"kind":"member_mention","agentId":"agent-muwa"}]',
+                    '["agent-legacy-beta","agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"]',
+                    '[{"kind":"member_mention","agentId":"agent-legacy-beta"}]',
                     '{"assigneeAgentId":"agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"}',
                     'sha256:legacy', 1, '2026-02-01'
                 );
@@ -57058,7 +56561,7 @@ mod tests {
                 .iter()
                 .map(|(_, id)| id.as_str())
                 .collect::<Vec<_>>(),
-            ["agent_1", "agent_2", "agent_3", "agent_4", "agent_5"]
+            ["agent_5", "agent_6", "agent_7", "agent_8", "agent_9"]
         );
         assert!(
             profiles
@@ -57066,15 +56569,15 @@ mod tests {
                 .all(|(uuid, _)| Uuid::parse_str(uuid).is_ok())
         );
         assert_eq!(
-            database.agent_id_aliases().unwrap().get("agent-muwa"),
-            Some(&"agent_2".to_string())
+            database.agent_id_aliases().unwrap().get("agent-legacy-beta"),
+            Some(&"agent_6".to_string())
         );
         assert_eq!(
             database
                 .agent_id_aliases()
                 .unwrap()
                 .get("agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"),
-            Some(&"agent_5".to_string())
+            Some(&"agent_9".to_string())
         );
         let lead: String = database
             .connection()
@@ -57084,7 +56587,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(lead, "agent_2");
+        assert_eq!(lead, "agent_6");
         let conversation: (String, Option<String>, i64) = database
             .connection()
             .query_row(
@@ -57093,7 +56596,7 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_eq!(conversation, ("agent_5".to_string(), None, 0));
+        assert_eq!(conversation, ("agent_9".to_string(), None, 0));
         let message: (String, String, String) = database
             .connection()
             .query_row(
@@ -57102,13 +56605,13 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_eq!(message.0, r#"["agent_2","agent_5"]"#);
-        assert!(message.1.contains("agent_2"));
-        assert!(message.2.contains("agent_5"));
+        assert_eq!(message.0, r#"["agent_6","agent_9"]"#);
+        assert!(message.1.contains("agent_6"));
+        assert!(message.2.contains("agent_9"));
         let transaction = database.connection_mut().transaction().unwrap();
         assert_eq!(
             crate::agent_identity::allocate_agent_id(&transaction).unwrap(),
-            "agent_6"
+            "agent_10"
         );
         transaction.commit().unwrap();
 
@@ -57135,10 +56638,10 @@ mod tests {
         assert_eq!(
             before,
             vec![
-                (LUOKE_AGENT_ID.to_string(), 0),
-                (MUWA_AGENT_ID.to_string(), 1),
-                (MIANZHI_AGENT_ID.to_string(), 2),
-                (QILU_AGENT_ID.to_string(), 3),
+                ("agent_1".to_string(), 0),
+                ("agent_2".to_string(), 1),
+                ("agent_3".to_string(), 2),
+                ("agent_4".to_string(), 3),
             ]
         );
         let next_ordinal_before: i64 = database

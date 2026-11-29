@@ -1,10 +1,18 @@
 // In-memory UI fixtures only. These values never enter the production bridge or daily data.
-import { BUILTIN_MEMBER_PRESETS } from '@renderer/member-presets';
 import { VISIBLE_PRODUCT_RUNTIMES } from '@renderer/runtime-products';
 import { DEFAULT_APPEARANCE } from '@shared/appearance';
 export const clone = x => structuredClone(x);
 export const now = '2026-09-08T11:00:00Z';
-export const agents = BUILTIN_MEMBER_PRESETS.map((p, i) => ({ ...clone(p), agentId: 'sample-' + p.role, presence: 'present', memberOrder: i, removedAt: null, accent: null, version: 1, createdAt: now, updatedAt: now, defaultCapabilities: [], runtimeReadiness: { status: 'ready', blockers: [] }, runtimeConfiguration: { adapterKind: i === 1 ? 'claude-code-cli' : 'codex-cli', model: { mode: 'runtime_default' }, permissions: { schemaVersion: 1, adapterKind: i === 1 ? 'claude-code-cli' : 'codex-cli', values: {} } } }));
+// Neutral fixture roster. A fresh library only seeds Pi, so these are explicit
+// test identities, not product presets or built-in members.
+const FIXTURE_MEMBER_ASSET = '2b945f3f-4b45-4ae5-92b2-739fce600338';
+const fixtureMembers = [
+    { role: 'member-1', displayName: '队员甲', teamRole: '实现工程师', professionalResponsibilities: '实现可验收的产品改动。', personalityTraits: ['务实'], workingPrinciples: '先确认边界，再交付。', growthTopic: '更早暴露风险。', avatarRef: 'rovai://member-avatar/bot/book/1f7cf2/' + FIXTURE_MEMBER_ASSET + '/v1', accentSample: '#526f88' },
+    { role: 'member-2', displayName: '队员乙', teamRole: '独立审查', professionalResponsibilities: '独立检查行为与回归风险。', personalityTraits: ['审慎'], workingPrinciples: '只报告可复现的问题。', growthTopic: '写清审查结论。', avatarRef: 'rovai://member-avatar/bot/cat/f97316/' + FIXTURE_MEMBER_ASSET + '/v1', accentSample: '#8a6a4f' },
+    { role: 'member-3', displayName: '队员丙', teamRole: '研究与排障', professionalResponsibilities: '定位并修复复杂问题。', personalityTraits: ['耐心'], workingPrinciples: '先复现，再修改。', growthTopic: '缩短信息收集时间。', avatarRef: null, accentSample: '#6f7f5f' },
+    { role: 'member-4', displayName: '队员丁', teamRole: '运行验证', professionalResponsibilities: '验证运行配置与交付结果。', personalityTraits: ['稳定'], workingPrinciples: '按验收条件逐项确认。', growthTopic: '更早发现跨环境差异。', avatarRef: null, accentSample: '#7b6a8a' }
+];
+export const agents = fixtureMembers.map((p, i) => ({ ...clone(p), agentId: 'sample-' + p.role, presence: 'present', memberOrder: i, removedAt: null, accent: null, version: 1, createdAt: now, updatedAt: now, defaultCapabilities: [], runtimeReadiness: { status: 'ready', blockers: [] }, runtimeConfiguration: { adapterKind: i === 1 ? 'claude-code-cli' : 'codex-cli', model: { mode: 'runtime_default' }, permissions: { schemaVersion: 1, adapterKind: i === 1 ? 'claude-code-cli' : 'codex-cli', values: {} } } }));
 const extraNames = ['阿森', '林舟', '小满', '时雨', '青禾', '白露', '星野', '可乐', '木木', '山月', '蓝桉', '南星', '月白', '知夏', '拾柒', '阿序', '图南', '云初', '若川', '青屿'];
 const extraRoles = ['工程师', '产品经理', '研究员', '设计师', '测试工程师', '数据分析师'];
 export const largeRoster = [...agents, ...extraNames.map((displayName, i) => ({ ...clone(agents[i % agents.length]), agentId: 'sample-extra-' + i, displayName, teamRole: extraRoles[i % extraRoles.length], memberOrder: agents.length + i }))];

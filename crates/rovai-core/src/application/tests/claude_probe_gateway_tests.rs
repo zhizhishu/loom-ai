@@ -8,7 +8,7 @@
 //! `Core::deep_probe_candidate` twice:
 //!
 //! 1. with no member overlay, the fake Claude reports unauthenticated;
-//! 2. after a LUOKE Claude gateway overlay is committed, the same probe becomes
+//! 2. after a member Claude gateway overlay is committed, the same probe becomes
 //!    ready and the model catalog comes from the fake gateway.
 //!
 //! Everything is local. The fake never reads a real credential or opens a
@@ -25,7 +25,6 @@ use std::{
 use serde_json::json;
 
 use crate::{
-    agent_identity::LUOKE_AGENT_ID,
     agent_profile::{AdapterKind, ModelSelection},
     member_environment::{self, EnvironmentEdit},
     runtime_discovery::RuntimeLaunchPurpose,
@@ -192,13 +191,13 @@ async fn claude_gateway_probe_child() {
         "the no-overlay phase must not see a gateway environment: {environment_after_first:?}"
     );
 
-    // 2. Commit LUOKE's Claude gateway overlay. The member scan must route the
+    // 2. Commit the member Claude gateway overlay. The member scan must route the
     // retry through this exact environment.
     let ledger = {
         let database = core.database.lock().await;
         member_environment::prepare(
             database.connection(),
-            LUOKE_AGENT_ID,
+            "agent_1",
             AdapterKind::ClaudeCodeCli,
             &ModelSelection::RuntimeDefault,
             EnvironmentEdit {
@@ -211,13 +210,13 @@ async fn claude_gateway_probe_child() {
                 inherit_common: None,
             },
         )
-        .expect("LUOKE's Claude gateway overlay should prepare")
+        .expect("the member Claude gateway overlay should prepare")
     };
     {
         let database = core.database.lock().await;
         ledger
             .commit(database.connection())
-            .expect("LUOKE's Claude gateway overlay should commit");
+            .expect("the member Claude gateway overlay should commit");
     }
 
     // 3. The same global probe now retries under the member overlay and becomes

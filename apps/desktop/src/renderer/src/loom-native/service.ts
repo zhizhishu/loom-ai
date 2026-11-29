@@ -131,6 +131,8 @@ function projectLabel(thread: NavigationThreadItem): string {
 /**
  * One row per existing Thread; then one row per member that owns no Thread at all.
  * A member row has no Thread, so selecting it stays read-only until an explicit send.
+ *
+ * 入口行永远按**全量** agents 生成（不因名册投影少行）。
  */
 export function conversationItems(
   agents: AgentProfile[],
@@ -180,7 +182,11 @@ export function conversationItems(
   return [...items, ...orphans]
 }
 
-/** Read-only bootstrap: prefer Missions that are executing, then any Mission, then any Thread. */
+/**
+ * Read-only bootstrap: prefer Missions that are executing, then any Mission, then any Thread.
+ *
+ * 入口行直接来自 Core 的 `members.list`；前端不按预置标记做二次筛选。
+ */
 export function bootstrapSelection(
   items: ConversationItem[],
   missions: MissionRecord[]

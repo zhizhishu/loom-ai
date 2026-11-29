@@ -117,7 +117,7 @@ Agent Host != Native Session
   "mcpServers": {
     "context7": {
       "enabled": true,
-      "agentProfileIds": ["agent-muwa"],
+      "agentProfileIds": ["agent_2"],
       "transport": "streamable_http",
       "url": "https://mcp.context7.com/mcp",
       "headers": {
@@ -126,7 +126,7 @@ Agent Host != Native Session
     },
     "local-docs": {
       "enabled": true,
-      "agentProfileIds": ["agent-luoke", "agent-muwa"],
+      "agentProfileIds": ["agent_1", "agent_2"],
       "transport": "stdio",
       "command": "npx",
       "args": ["-y", "@example/docs-mcp"],

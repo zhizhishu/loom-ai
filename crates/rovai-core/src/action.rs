@@ -4097,7 +4097,7 @@ mod tests {
             .add_camp_member(
                 &mut database,
                 &user_envelope(
-                    "add-muwa",
+                    "add-beta",
                     Some(&camp_id),
                     AddThreadMemberCommand {
                         camp_id: camp_id.clone(),

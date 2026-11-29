@@ -26,8 +26,8 @@
     'Bring your existing coding Agents into a workspace where a team can continue working together.',
     '让已有的编程智能体在同一个工作台中，围绕同一项工作持续协作。',[
     P('From one answer to an ongoing project','从一次回答，到一项持续的工作',
-      ['A coding Agent can read a repository, change files and run commands. When a project continues over several days, you also need to know who owns an unfinished item, which decision was made, and where to resume. Rovai gives that work a lasting place.', 'For the Orbit download page, Dingding implements a scoped change and Cheese reviews it. Their identities stay in the roster. The conversation retains requests and replies; execution records and changed files let you inspect what actually happened.'],
-      ['编程智能体能阅读仓库、修改文件、执行命令。工作跨越几天后，你还需要知道谁负责未完成事项、之前作过什么决定，以及应该从哪里继续。Rovai 为这些工作提供持续的组织方式。', '例如修改 Orbit 下载页：叮叮负责实现，芝士负责审查。两位队员的身份保留在名册里；会话留下需求和回复，执行记录与文件变化帮助你检查实际发生的操作。']),
+      ['A coding Agent can read a repository, change files and run commands. When a project continues over several days, you also need to know who owns an unfinished item, which decision was made, and where to resume. Rovai gives that work a lasting place.', 'For the Orbit download page, Member A implements a scoped change and Member B reviews it. Their identities stay in the roster. The conversation retains requests and replies; execution records and changed files let you inspect what actually happened.'],
+      ['编程智能体能阅读仓库、修改文件、执行命令。工作跨越几天后，你还需要知道谁负责未完成事项、之前作过什么决定，以及应该从哪里继续。Rovai 为这些工作提供持续的组织方式。', '例如修改 Orbit 下载页：队员甲负责实现，队员乙负责审查。两位队员的身份保留在名册里；会话留下需求和回复，执行记录与文件变化帮助你检查实际发生的操作。']),
     F('What the workspace adds','工作台具体提供什么',[
       ['Lasting teammates','长期队员','Save a name, responsibilities and working principles once, then invite that teammate into different conversations.','保存名称、职责与工作准则，随后把同一位队员邀请到不同会话。'],
       ['Shared conversation','共同会话','Keep requests, explicit recipients, reviews and handoff messages around one goal. Use a private one-on-one for a side question.','围绕目标保留请求、接收对象、审查和交接消息；旁支问题可以在单聊中追问。'],
@@ -53,8 +53,8 @@
       ['Native Agent','原生智能体','Products such as Codex CLI or Claude Code interpret the request, call the configured model and use tools under their own capabilities and permissions.','Codex CLI、Claude Code 等产品解释请求，调用配置的模型，并按自身能力和权限使用工具。'],
       ['Project and services','项目与模型服务','Files are on the execution host. Model requests follow the chosen Agent/provider configuration; a local workspace is not a guarantee that all inputs stay on the computer.','项目文件位于执行主机；模型请求遵循所选智能体与服务配置。本地工作台并不意味着所有输入都不离开电脑。']]),
     S('Follow one request','沿着一条请求看',
-      ['Select Dingding in the mention picker and send a scoped request in the Orbit conversation.', 'Rovai accepts the message and records a delivery for that teammate. When execution can start, it freezes the selected input and configuration into a Run.', 'The Agent reads or edits files and returns observable steps and output. Read the public answer, the Run and the actual files together.', 'To request review, select Cheese and send a new request. That creates new work; merely naming a reviewer in prose is not the same action.'],
-      ['在 Orbit 会话的提及选择器中选择叮叮，发送范围明确的请求。','Rovai 接收消息并记录给这位队员的投递；具备执行条件后，选中的输入和运行配置会固定在本次执行中。','智能体读取或修改文件，返回可观察的步骤和输出。结合公屏答案、执行记录与实际文件判断结果。','需要审查时，再选择芝士并发送新请求。这会产生后续工作；正文中提到某个名字并不等于执行了这个动作。']),
+      ['Select Member A in the mention picker and send a scoped request in the Orbit conversation.', 'Rovai accepts the message and records a delivery for that teammate. When execution can start, it freezes the selected input and configuration into a Run.', 'The Agent reads or edits files and returns observable steps and output. Read the public answer, the Run and the actual files together.', 'To request review, select Member B and send a new request. That creates new work; merely naming a reviewer in prose is not the same action.'],
+      ['在 Orbit 会话的提及选择器中选择队员甲，发送范围明确的请求。','Rovai 接收消息并记录给这位队员的投递；具备执行条件后，选中的输入和运行配置会固定在本次执行中。','智能体读取或修改文件，返回可观察的步骤和输出。结合公屏答案、执行记录与实际文件判断结果。','需要审查时，再选择队员乙并发送新请求。这会产生后续工作；正文中提到某个名字并不等于执行了这个动作。']),
     P('What is shared, and what is separate','哪些共享，哪些独立',
       ['Participants in a project conversation work against its selected workspace. A private one-on-one has separate messages and a separate queue, but it does not automatically create an isolated file copy.', 'A Git-backed Mission can have a shared managed worktree. Its teammates use that Mission execution location together; each teammate does not automatically get a worktree.', 'Permissions and actual model support come from the current Agent configuration. A profile description, a Skill or an @ mention does not grant filesystem or network access.'],
       ['同一项目会话中的队员使用选定的工作目录。单聊有独立消息和队列，但不会自动复制一份隔离文件。','Git 项目的使命可以拥有一个共同使用的受管工作树。参与该使命的队员共享其执行位置，并非每人自动分配一个工作树。','权限与模型支持取决于当前智能体配置。资料中的职责、Skill 或 @ 提及都不会自行增加文件和网络权限。'])
@@ -64,19 +64,19 @@
     'Implement and review one download-page change, with explicit recipients and an inspectable result.',
     '围绕一次下载页修改完成实现与审查，明确接收对象，并检查真实交付。',[
     P('The example and its scope','示例与适用场景',
-      ['Orbit is a separate tutorial project with index.html and three local text download fixtures. It contains no real installer. Dingding implements the page; Cheese reviews it with a read-only Agent configuration. Both use the same project files.', 'Use one teammate when the goal is small and you can inspect the result yourself. Split implementation and review when you want an independent check against stated acceptance criteria. For concurrent work, assign different files or a read-only review; avoid two writers changing the same file at once.'],
-      ['Orbit 是独立教程项目，包含 index.html 和三个本地文本下载文件，没有真实安装包。叮叮负责实现，芝士使用只读智能体配置负责审查，两人面对同一组项目文件。','目标较小且你能直接验收时，用一位队员即可。需要按明确条件进行独立检查时，再拆分实现与审查。并行工作要分开文件范围，或让一位只读审查，避免两人同时写同一文件。']),
+      ['Orbit is a separate tutorial project with index.html and three local text download fixtures. It contains no real installer. Member A implements the page; Member B reviews it with a read-only Agent configuration. Both use the same project files.', 'Use one teammate when the goal is small and you can inspect the result yourself. Split implementation and review when you want an independent check against stated acceptance criteria. For concurrent work, assign different files or a read-only review; avoid two writers changing the same file at once.'],
+      ['Orbit 是独立教程项目，包含 index.html 和三个本地文本下载文件，没有真实安装包。队员甲负责实现，队员乙使用只读智能体配置负责审查，两人面对同一组项目文件。','目标较小且你能直接验收时，用一位队员即可。需要按明确条件进行独立检查时，再拆分实现与审查。并行工作要分开文件范围，或让一位只读审查，避免两人同时写同一文件。']),
     D('The collaboration sequence','协作怎样连接起来','collaboration',
       'The user requests implementation, then explicitly requests review. A further edit is optional and depends on actual findings. Agent-to-agent handoff is a separate supported path, not what this example assumes.',
       '用户先请求实现，再主动请求审查；是否继续修改取决于真实意见。队员间主动交接是另一条支持的路径，本例不把用户操作说成自动编排。'),
     S('Prepare two participants','准备两位参与者',
-      ['In Teammates, give the implementer and reviewer distinct roles and save their Agent configuration.', 'Create a conversation for the independent Orbit folder, select Dingding and Cheese and choose Dingding as lead.', 'Open Team in the conversation header to verify participation. The global roster and this conversation’s participant list are separate.', 'Agree on the scope: Dingding may edit the page and checks; Cheese reviews without editing. Keep both requests in this conversation.'],
-      ['在“队员”中为实现和审查分别设置职责，并保存各自智能体配置。','为独立 Orbit 目录新建会话，选择叮叮和芝士，把叮叮设为队长。','打开会话顶部“队员”确认参与名单。长期名册与本次会话名单是两层关系。','明确范围：叮叮可以改页面与检查脚本；芝士只读审查。两次请求都留在同一会话。']),
+      ['In Teammates, give the implementer and reviewer distinct roles and save their Agent configuration.', 'Create a conversation for the independent Orbit folder, select Member A and Member B and choose Member A as lead.', 'Open Team in the conversation header to verify participation. The global roster and this conversation’s participant list are separate.', 'Agree on the scope: Member A may edit the page and checks; Member B reviews without editing. Keep both requests in this conversation.'],
+      ['在“队员”中为实现和审查分别设置职责，并保存各自智能体配置。','为独立 Orbit 目录新建会话，选择队员甲和队员乙，把队员甲设为队长。','打开会话顶部“队员”确认参与名单。长期名册与本次会话名单是两层关系。','明确范围：队员甲可以改页面与检查脚本；队员乙只读审查。两次请求都留在同一会话。']),
     Q('Request the implementation','发起实现请求',implementationEn,implementationZh),
     I('Select the actual recipient','选择真正的接收对象',
-      'Type @, choose Dingding from the picker, then enter the request. The selected mention is a structured recipient. Check it before sending.',
-      '输入 @ 后，从候选中选中叮叮，再填写请求。被选中的提及才是结构化接收对象；发送前核对它。',
-      'collaboration-request-en.jpg', 'Dingding is selected in the input as the recipient of the Orbit implementation request.', '输入区已选择 Dingding，接收 Orbit 实现请求。'),
+      'Type @, choose Member A from the picker, then enter the request. The selected mention is a structured recipient. Check it before sending.',
+      '输入 @ 后，从候选中选中队员甲，再填写请求。被选中的提及才是结构化接收对象；发送前核对它。',
+      'collaboration-request-en.jpg', 'Member A is selected in the input as the recipient of the Orbit implementation request.', '输入区已选择 Member A，接收 Orbit 实现请求。'),
     I('Follow the real execution','查看实际执行',
       'The Run panel records the actual implementation attempt. This capture shows the running teammate and observed steps; the message alone is not evidence of a completed change.',
       '执行台记录了真实的实现过程。此图展示运行中的队员及已观察到的步骤；出现请求消息并不代表修改已经完成。',
@@ -86,8 +86,8 @@
       ['这次真实执行修改了 index.html，并新增 styles.css 和 verify.mjs；通过 node verify.mjs、node --check verify.mjs 和 git diff --check。原有下载文本文件保留。','实现队员说明 Chrome 访问被拒绝，因此没有声称完成浏览器视觉检查。它还报告显式消息发送命令失败，但最终回复仍出现在会话中。这些限制保留在本次记录里。']),
     Q('Ask for an independent review','主动请另一位队员审查',reviewEn,reviewZh),
     I('The user chooses the next teammate','这次交接由用户发起',
-      'Choose Cheese in the @ picker. The screenshot keeps the implementation handoff above the new review request, so the scope and the next recipient are visible together.',
-      '在 @ 选择器中选择芝士。图中上方是实现交付，下方是用户填写的审查请求，可以同时看见工作背景和下一位接收者。',
+      'Choose Member B in the @ picker. The screenshot keeps the implementation handoff above the new review request, so the scope and the next recipient are visible together.',
+      '在 @ 选择器中选择队员乙。图中上方是实现交付，下方是用户填写的审查请求，可以同时看见工作背景和下一位接收者。',
       'collaboration-review-request-en.jpg'),
     P('Decide from the review, then inspect files','按审查意见决定，再查看文件',
       ['Read the actual review before deciding on another edit. A confirmed defect calls for a narrow follow-up addressed to the implementer; a suggestion may need a product decision. If no defect is found, inspect the delivery rather than inventing a repair round.', 'Open Files Changed below the implementation reply and inspect the changed paths and lines. Open index.html in a browser to inspect the delivered page. A successful Run or a reviewer’s answer is not a merge or a release.'],
@@ -108,14 +108,14 @@
     P('A pair you can adapt','可以照着改的两份资料',
       ['These are documentation profiles in an isolated example, not changes to Rovai’s default teammates. Start with stable responsibilities. Put “only edit index.html today” and this review’s acceptance criteria in the conversation request.', 'A personality tag describes collaboration style. A working principle describes a repeatable practice. Neither gives the Agent extra permissions. Save identity and Agent configuration separately.'],
       ['以下是隔离示例中的文档资料，并未修改 Rovai 默认队员。先写稳定的职责；“今天只改 index.html”和这次验收条件放进会话请求。','性格标签描述协作风格，工作准则描述可反复采用的做法；两者都不增加智能体权限。队员资料和智能体配置分别保存。']),
-    F('Dingding · implementation','叮叮 · 实现示例',[
+    F('Member A · implementation','队员甲 · 实现示例',[
       ['Role','团队角色','Implementation','实现'],
       ['Responsibilities','专业职责','Implement focused changes and explain the delivered files.','完成范围明确的修改，并说明交付了哪些文件。'],
       ['Personality','性格底色','Practical, curious. Ask when a missing decision affects implementation.','务实、好奇；缺少会影响实现的决定时提出问题。'],
       ['Working principles','工作准则','Read existing files first. Stay within scope. Verify the outcome and state what remains untested before handing work back.','先读现有文件，遵守修改范围，交付前验证结果，并说明尚未验证的部分。'],
       ['Growth focus','成长方向','Make implementation handoffs easier to verify.','让实现交付更容易被检查。'],
       ['Agent configuration','智能体配置','This example uses Codex CLI, the Agent’s default model, workspace-write and on-request. Use the capabilities actually offered by your Agent.','本例使用 Codex CLI、智能体默认模型、workspace-write 和 on-request。实际可选项以你使用的智能体为准。']]),
-    F('Cheese · review','芝士 · 审查示例',[
+    F('Member B · review','队员乙 · 审查示例',[
       ['Role','团队角色','Review','审查'],
       ['Responsibilities','专业职责','Inspect correctness, accessibility and edge cases; report findings with file locations.','检查正确性、可访问性及边界情况，问题附具体文件位置。'],
       ['Personality','性格底色','Precise, candid. Distinguish a confirmed defect from a suggestion.','细致、坦诚；区分确认的缺陷和建议。'],
@@ -128,8 +128,8 @@
   ]);
   prepend('agents',[
     P('Identity, Agent and model are separate choices','身份、智能体与模型分开配置',
-      ['Dingding and Cheese can both use Codex CLI while keeping different responsibilities and filesystem settings. You can also choose different available products. A model is selected within that product’s supported catalog; it is not another teammate.', 'Change a teammate’s configuration before the next request is claimed. An existing Run keeps its frozen configuration; changing the model does not retroactively switch an execution already underway. Read the model shown in the Run where the Agent can report it.'],
-      ['叮叮和芝士都可以使用 Codex CLI，同时保留不同职责和文件权限；也可以选择不同的可用产品。模型属于该智能体支持的目录，并不是另一位队员。','运行配置要在下一条请求被领取前修改。已有执行保留开始时固定的配置；更改模型不会把正在运行的过程切换到新模型。智能体能够报告时，可在执行台查看实际模型。'])
+      ['Member A and Member B can both use Codex CLI while keeping different responsibilities and filesystem settings. You can also choose different available products. A model is selected within that product’s supported catalog; it is not another teammate.', 'Change a teammate’s configuration before the next request is claimed. An existing Run keeps its frozen configuration; changing the model does not retroactively switch an execution already underway. Read the model shown in the Run where the Agent can report it.'],
+      ['队员甲和队员乙都可以使用 Codex CLI，同时保留不同职责和文件权限；也可以选择不同的可用产品。模型属于该智能体支持的目录，并不是另一位队员。','运行配置要在下一条请求被领取前修改。已有执行保留开始时固定的配置；更改模型不会把正在运行的过程切换到新模型。智能体能够报告时，可在执行台查看实际模型。'])
   ]);
 
   const missionReference=references('missions');
@@ -219,8 +219,8 @@
       ['Failed or interrupted','失败或中断','Read the last successful step and the error. Inspect files before starting a successor request; some writes may already have happened.','阅读最后成功步骤和错误，在发送后续请求前检查文件，因为此前的写入可能已发生。'],
       ['Completed','执行完成','Read the final result, changed files and stated limitations. Completion of a process does not certify the content or mark every Task and Mission complete.','阅读最终结果、变更文件与限制。过程结束不认证内容质量，也不表示所有任务和使命都完成。']]),
     S('Inspect the implementation and review','检查实现与审查',
-      ['Open Run and select Dingding’s implementation request. Expand observed steps when you need the command or result.', 'Read the final message and open its Files Changed card.', 'Select Cheese’s review request separately. Compare the concrete finding with the relevant file.', 'After a follow-up, inspect the new Run and refreshed files rather than replacing the old result in your mental model.'],
-      ['打开“执行”选择叮叮的实现请求；需要命令或结果时展开步骤。','阅读最终消息，并打开下方文件变更卡片。','另外选择芝士的审查请求，把具体发现与文件对照。','后续修复产生新执行，应检查新记录与刷新后的文件，同时保留旧过程的事实。']),
+      ['Open Run and select Member A’s implementation request. Expand observed steps when you need the command or result.', 'Read the final message and open its Files Changed card.', 'Select Member B’s review request separately. Compare the concrete finding with the relevant file.', 'After a follow-up, inspect the new Run and refreshed files rather than replacing the old result in your mental model.'],
+      ['打开“执行”选择队员甲的实现请求；需要命令或结果时展开步骤。','阅读最终消息，并打开下方文件变更卡片。','另外选择队员乙的审查请求，把具体发现与文件对照。','后续修复产生新执行，应检查新记录与刷新后的文件，同时保留旧过程的事实。']),
     I('An actual running request','真实运行中的请求','The Orbit capture shows a real running request with observed progress. No waiting or approval result was fabricated for the illustration.','Orbit 截图来自真实运行中的请求，展示已观察进度；没有为插图伪造等待或审批结果。','collaboration-running-en.jpg'),
     P('Choose the panel position','三种布局放在一起理解',
       ['Pin to right, Floating and Bottom show the same selected teammate and execution records. Choose a position that leaves room for the files you are reading. This preference changes presentation, not execution or permissions.'],
@@ -252,7 +252,7 @@
     Q('A repeatable request','可以重复使用的请求',
       'Run node verify.mjs in the Orbit project. Read index.html and report the three platform labels, the check result and any concrete error. Do not change files, commit, publish or contact teammates. Keep the final report under 150 words.',
       '在 Orbit 项目运行 node verify.mjs，读取 index.html，报告三个平台名称、检查结果以及具体错误。不要修改文件、提交、发布或联系其他队员。最后用简短摘要交付。'),
-    I('Set the execution context','设置执行上下文','This filled example chooses Dingding, the Orbit project and Manual. No external notification destination is selected.','填好的示例选择 Dingding、Orbit 项目和手动触发，没有选择外部通知目标。','automation-filled-en.jpg'),
+    I('Set the execution context','设置执行上下文','This filled example chooses Member A, the Orbit project and Manual. No external notification destination is selected.','填好的示例选择 Member A、Orbit 项目和手动触发，没有选择外部通知目标。','automation-filled-en.jpg'),
     S('Save, run and inspect','保存、运行并查看结果',
       ['Open Automations → New. Fill the name and full execution content, then choose the teammate and project. The title alone is not the work request.','Choose Manual for the first check and save. Open the task’s action menu and choose Run Once.','Read Execution history. Open the history row to enter the conversation created for that occurrence, then inspect its public reply and Run.','Once the request works as intended, choose a schedule and verify the next time in the host’s local time zone. Turn it off from the action menu when the check is no longer needed.'],
       ['打开“定时任务 → 新建”，填写名称和完整执行内容，选择队员与项目。只有名称不能代替请求正文。','首次验证选择“手动”并保存，在任务操作菜单选择“运行一次”。','查看执行历史，打开这一条记录进入本次新建的会话，再看公屏结果和执行记录。','请求符合预期后，再设定时间并核对主机本地时区下的下次运行时间。不再需要时从操作菜单关闭。']),
@@ -333,7 +333,7 @@
     Q('A bounded follow-up','根据意见发起小范围修复',
       'Verify the reported footer contrast in the actual CSS. If confirmed, darken only that text color to at least 4.5:1 and add a numeric check to verify.mjs. Re-run the existing checks. Do not redesign, commit or publish. Report the before/after ratio and changed files.',
       '核实实际 CSS 中的页脚对比度。如果确认不足，只加深该文字颜色使其达到至少 4.5:1，并在 verify.mjs 加入数值检查。重新运行已有检查，不重新设计、提交或发布。报告修改前后的比值和变更文件。'),
-    I('Inspect the repair and delivery','检查修复与交付','Dingding changed the footer to #5b6984 and added a regression check. The reported result is 5.15:1 against the solid background and at least 4.71:1 across the checked background colors.','Dingding 把页脚改为 #5b6984，并补充回归检查；实际报告是纯色背景 5.15:1，检查的背景颜色中最低 4.71:1。','collaboration-delivery-en.jpg'),
+    I('Inspect the repair and delivery','检查修复与交付','Member A changed the footer to #5b6984 and added a regression check. The reported result is 5.15:1 against the solid background and at least 4.71:1 across the checked background colors.','Member A 把页脚改为 #5b6984，并补充回归检查；实际报告是纯色背景 5.15:1，检查的背景颜色中最低 4.71:1。','collaboration-delivery-en.jpg'),
     P('Accept what was actually verified','按实际验证范围验收',
       ['The final delivery includes index.html, styles.css, verify.mjs and the three retained text fixtures. The documentation capture independently reran the Node checks successfully. The Agent’s earlier browser-access denial remains part of the record.','If your own review finds no issue, stop at the accepted result. Do not invent a defect to make the workflow look complete. For another change, send a new request with the current facts and preserve the earlier record.'],
       ['最终交付包含 index.html、styles.css、verify.mjs 以及三个原有文本文件。文档采集时独立重新运行了 Node 检查，结果通过。智能体此前浏览器访问被拒绝的事实仍保留在记录中。','如果你的审查没有发现问题，就以验收结果收尾，不需要编造缺陷凑流程。需要继续修改时，基于当前事实发送新请求，并保留之前的过程。'])
@@ -382,7 +382,7 @@
     I('Execution and board state can differ','执行与看板状态可以不同','A teammate is running while the card still appears under Not started. Starting execution did not silently change the Mission’s business status.','队员已在执行，但卡片仍位于“未开始”。启动执行没有悄悄替用户改写使命业务状态。','mission-running-en.jpg')
   ]);
   beforeFields('tasks',[
-    I('Record one owner and a bounded responsibility','填写负责人及责任范围','This actual saved task assigns Cheese a final delivery check. It remains pending; the task card explicitly says that creation does not automatically start execution.','这条实际保存的任务把最终交付检查交给 Cheese，保持待处理；任务卡明确显示“创建不会自动启动执行”。','task-saved-zh.jpg')
+    I('Record one owner and a bounded responsibility','填写负责人及责任范围','This actual saved task assigns Member B a final delivery check. It remains pending; the task card explicitly says that creation does not automatically start execution.','这条实际保存的任务把最终交付检查交给 Member B，保持待处理；任务卡明确显示“创建不会自动启动执行”。','task-saved-zh.jpg')
   ]);
   beforeFields('files',[
     I('Read the exact repair','阅读具体修复','The real diff changes the footer color from #66748f to #5b6984. Use the adjacent file list to inspect the numeric regression check in verify.mjs.','真实差异把页脚颜色从 #66748f 改为 #5b6984；通过旁边文件列表还能查看 verify.mjs 的数值回归检查。','files-contrast-zh.jpg')

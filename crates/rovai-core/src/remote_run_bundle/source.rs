@@ -1079,6 +1079,7 @@ mod tests {
             crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
         let mut database = Database::open(&directory).unwrap();
         let store = McpConfigStore::new(directory.join("mcp.json"));
+        crate::test_support::seed_test_members(&database).unwrap();
         let library =
             crate::skill::SkillLibraryService::new(directory.join("skill-library")).unwrap();
         let member = AgentProfileService::default()

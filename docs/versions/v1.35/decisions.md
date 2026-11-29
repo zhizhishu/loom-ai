@@ -385,8 +385,8 @@ canonical ExternalPrincipal；后续漂移 fail closed。
 ### 背景
 
 真实飞书个人版的 `im.message.receive_v1` 可只携带 `open_id + union_id`，不携带 tenant `user_id`。
-开放平台 Developer Session 能稳定证明当前 Rovai Owner 账号，但没有可直接跨 App 使用的 `union_id`；`open_id` 又是 App-scoped，叮叮与
-咕咕即使属于同一 Owner，也会得到不同 `open_id`。直接信任第一个发送者不构成身份证明，每条消息远程查身份
+开放平台 Developer Session 能稳定证明当前 Rovai Owner 账号，但没有可直接跨 App 使用的 `union_id`；`open_id` 又是 App-scoped，队员甲与
+队员丙即使属于同一 Owner，也会得到不同 `open_id`。直接信任第一个发送者不构成身份证明，每条消息远程查身份
 又会把稳定准入变成高延迟网络依赖。
 
 ### 决定

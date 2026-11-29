@@ -15,19 +15,21 @@ import {
 import { composerTypeaheadEnterAction } from './ComposerTypeaheadPlugin'
 import { RovaiComposerExtension } from './RovaiComposerExtension'
 import type { ComposerSkillOption } from './composer-skill-picker'
-import type { GeneralPreferencesApi, InterfaceLanguage } from '@contracts'
+import { botMemberAvatarRef, type GeneralPreferencesApi, type InterfaceLanguage } from '@contracts'
 import { changeInterfaceLanguage } from './interface-language'
 import { DEFAULT_GENERAL_PREFERENCES } from '../../shared/general-preferences-model'
 
+const AVATAR_ASSET_ID = '00000000-0000-4000-8000-000000000001'
+
 const members = [{
   agentId: 'agent_1',
-  displayName: '新洛可',
+  displayName: '成员甲',
   teamRole: '默认队长',
-  avatarRef: 'rovai://member-avatar/builtin/luoke/v1',
+  avatarRef: botMemberAvatarRef('star', '#f97316', AVATAR_ASSET_ID),
   mentionable: true
 }, {
   agentId: 'agent_2',
-  displayName: '沐瓦',
+  displayName: '成员乙',
   teamRole: '',
   mentionable: true
 }]
@@ -189,7 +191,7 @@ describe('StructuredMentionComposer V2', () => {
     expect(failed).toContain('role="alert"')
     expect(failed).toContain('Refresh failed. Showing previous results.')
     expect(failed).not.toContain('Some sources are temporarily unavailable')
-    expect(failed).toContain('aria-label="/analyze-agent-codebase, Project Skill, linked teammate: 新洛可"')
+    expect(failed).toContain('aria-label="/analyze-agent-codebase, Project Skill, linked teammate: 成员甲"')
     expect(failed).not.toContain('，')
     const partial = render(false)
     expect(partial).toContain('Some sources are temporarily unavailable')

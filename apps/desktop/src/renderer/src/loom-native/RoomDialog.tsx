@@ -14,6 +14,23 @@ import {
   roomWorkspaceChoices, applyKnownWorkspace, type RoomWorkspaceChoice, type RoomDraft
 } from './room-service'
 
+/**
+ * 「选择助手 / 邀请助手」列的是 Core 交来的名册，前端只排除已移除成员。
+ * 校验与查找（`roomSubmitProblem` / `createRoom` / 负责人姓名）继续用全量 agents。
+ */
+export function roomPickerAgents(agents: readonly AgentProfile[]): AgentProfile[] {
+  return agents.filter(agent => !agent.removedAt && agent.presence !== 'removed')
+}
+
+/**
+ * 「添加协作助手」：先取名册，再排除已经在群里的成员
+ * （已在群里 = 已在用，不是名册问题）。
+ */
+export function addMemberChoices(agents: readonly AgentProfile[], activeAgentIds: readonly string[]): AgentProfile[] {
+  const active = new Set(activeAgentIds)
+  return roomPickerAgents(agents).filter(agent => !active.has(agent.agentId))
+}
+
 export const GROUP_NAME_MAX_LENGTH = 80
 /** B5：群名到达 80 字上限时，在 aria-live 区域里给出这句准确提示。 */
 export const GROUP_NAME_LIMIT_NOTICE = '已达 80 字上限，多出的字不会保存'
@@ -62,6 +79,12 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
   const [creationUnknown, setCreationUnknown] = useState(false)
   const ticket = useRef(0)
   const command = useRef<{ id: string; signature: string } | null>(null)
+  const liveAgents = useMemo(() => agents.filter(agent => !agent.removedAt && agent.presence !== 'removed'), [agents])
+  const people = liveAgents
+  // 默认首位助手：显式 initialAgentId 优先，否则取 Core 名单里第一个可选的成员。
+  const firstSelectable = useMemo(() => roomPickerAgents(agents)[0], [agents])
+  const firstVisibleRef = useRef<AgentProfile | undefined>(undefined)
+  firstVisibleRef.current = firstSelectable
   useEffect(() => {
     if (!open) return
     const generation = ++ticket.current
@@ -69,7 +92,7 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
     // Reopening resumes the same draft/attempt, rather than silently duplicating it.
     if (creationUnknown) return () => { ticket.current++ }
     setMode(initialMode)
-    const first = agents.find(agent => agent.agentId === initialAgentId && !agent.removedAt) ?? agents.find(agent => !agent.removedAt)
+    const first = agents.find(agent => agent.agentId === initialAgentId && !agent.removedAt) ?? firstVisibleRef.current
     setDraft({ ...emptyRoomDraft(), name: initialMode === 'direct' ? first?.displayName ?? null : null, memberAgentIds: first ? [first.agentId] : [], leadAgentId: first?.agentId ?? '' })
     setDefaultRootError(false)
     const preferred=initialWorkspace??readWorkspaceDefault(localStorage)
@@ -94,7 +117,6 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
     }).catch(() => { if(generation === ticket.current){setWorkspaceReadError(true);if(preferred)setDefaultRootError(true)} })
     return () => { ticket.current++ }
   }, [open, initialAgentId, initialMode, initialWorkspace?.projectPath, port])
-  const people = agents.filter(agent => !agent.removedAt && agent.presence !== 'removed')
   const groupBlocker = mode === 'group' ? roomSubmitProblem(draft, agents, preflight, 'group') : null
   const blockerHint = groupBlocker !== null && !creationUnknown && (preflight === null || preflight.admissible)
     ? groupBlocker
@@ -268,7 +290,7 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
   }, [open, cloudOwner, cloud, snapshot?.thread.id])
   if (!snapshot) return null
   const active = snapshot.members.filter(member => member.membershipStatus === 'active')
-  const available = agents.filter(agent => !agent.removedAt && agent.presence !== 'removed' && !active.some(member => member.agentId === agent.agentId))
+  const available = addMemberChoices(agents, active.map(member => member.agentId))
   const lead = async (agentId: string) => {
     if (busy) return
     setBusy(true); setError(''); setNotice('')

@@ -227,7 +227,7 @@ describe('MCP workspace', () => {
 function agent(index = 0): AgentProfile {
   return {
     agentId: `agent_${index}`,
-    displayName: index === 0 ? '沐瓦' : `队员 ${index + 1}`,
+    displayName: index === 0 ? '成员甲' : `队员 ${index + 1}`,
     avatarRef: null,
     accent: null,
     teamRole: index === 0 ? '开发者' : '协作者',

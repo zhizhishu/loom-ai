@@ -5084,7 +5084,7 @@ mod slow_tests {
                     TestThreadMessageCommand {
                         camp_id: camp_id.clone(),
                         draft_revision: None,
-                        body: "旧消息仍是 @muwa".to_string(),
+                        body: "旧消息仍是 @agent_2".to_string(),
                         prepared_attachment_ids: Vec::new(),
                         address: TestThreadMessageAddress::Default,
                         reply_to_camp_message_id: None,
@@ -5098,7 +5098,7 @@ mod slow_tests {
             .execute(
                 r#"
                 UPDATE agent_profile
-                SET display_name = '木瓦（新名）', version = version + 1,
+                SET display_name = 'Test Beta（新名）', version = version + 1,
                     updated_at = '2026-08-03T00:01:00Z'
                 WHERE id = 'agent_2'
                 "#,
@@ -5130,13 +5130,13 @@ mod slow_tests {
                 .get("handle")
                 .is_none()
         );
-        assert_eq!(snapshot.messages[0].body, "请 @木瓦（新名） 处理");
+        assert_eq!(snapshot.messages[0].body, "请 @Test Beta（新名） 处理");
         assert_eq!(snapshot.messages[0].content, content);
-        assert_eq!(snapshot.messages[1].body, "旧消息仍是 @muwa");
+        assert_eq!(snapshot.messages[1].body, "旧消息仍是 @agent_2");
         assert_eq!(
             snapshot.messages[1].content,
             vec![Segment::Text {
-                text: "旧消息仍是 @muwa".to_string(),
+                text: "旧消息仍是 @agent_2".to_string(),
             }]
         );
 

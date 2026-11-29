@@ -30,7 +30,7 @@ Provider overflow，无原生 compaction，没有更高的成功 usage。
 | Cline | 官方 CLI **3.0.65**；[上游固定提交](https://github.com/cline/cline/tree/9131e36429314ea614491bf749678adbacb3d3cb) `9131e36429314ea614491bf749678adbacb3d3cb` |
 | Provider / Model | 沿用已有 sub2api BYOK，Cline 原生 `openai-compatible` / `gpt-6-sol` |
 | 原生模型目录窗口 | **272,000**，测试前后未修改；它不是本次实验证明的 Provider 硬上限 |
-| 入口 | 现有隔离开发包的正常 `thread.messages.send` → Rovai Run → 官方 `cline --acp`；队员叮叮 `agent_1` |
+| 入口 | 现有隔离开发包的正常 `thread.messages.send` → Rovai Run → 官方 `cline --acp`；队员甲 `agent_1` |
 | Native Session | `1791217949748_FrXN__cli` |
 | Conversation | `74e30826-f072-4773-b2f1-054ad5e70955` |
 | Binding / generation | `301e9573-3a00-4ee3-b84e-7150067f5128` / **13**，全程不变 |
@@ -47,7 +47,7 @@ Cline 可执行文件 SHA-256 为 `c23a6dc7796a4bb04f6ab0804576a353bc3360b2bac1b
 ## 方法及观测边界
 
 1. 沿用已验收的 Native Session，先植入早期标记 `ROSE66_729f813acb41`。真实模型通过
-   `rovai send --public-only` 回复 **“叮叮：ROSE66_729f813acb41”**，公开消息及 Run 归属已核对。
+   `rovai send --public-only` 回复 **“队员甲：ROSE66_729f813acb41”**，公开消息及 Run 归属已核对。
 2. 串行发送 42 批真实用户输入，每批约 32 KB 的不同合成数据，同 Session 持续积累。数据由
    `base64(sha512("rovai-cline-natural-context66:{round}:{index}"))`、每批 360 项拼接产生，
    无需文件读取或工具回填。要求模型保留数据、只发送该批 ACK，随后给出普通最终回复；没有请求总结或压缩。
@@ -124,7 +124,7 @@ run_finished(failed)`。这里的 `model_completed` **requestId 为 null、metri
   也没有换代理、修改 Provider URL 或插入新 hook 来补这个观测缺口。
 - **Bootstrap：配置与绑定保持。** 冷恢复新 Host 的生产 Rule/observer 摘要一致，目标 Session 的
   B 为 3,740 bytes，SHA-256 `7bd7d75a1896a384a7567c19f3aac05f224561469f19c61cca0c1595eb1c99a5`，
-  包含正确 `MEMBER_IDENTITY` 和叮叮身份，Binding compatibility/charter 摘要保持。
+  包含正确 `MEMBER_IDENTITY` 和队员甲身份，Binding compatibility/charter 摘要保持。
   这属于绑定及文件证据，**不是本轮逐请求 System 内容抓取**。原生持久 `system_prompt` 仅含
   Cline 基础 System，不能据其不含动态 B 判定 Rule 缺失。此前真实出站 System B 恰好一次的
   [独立验收](../runtime-monitoring/command-cline-native-system-2026-10-06.md)仍单独保留，没有冒充本轮观测。

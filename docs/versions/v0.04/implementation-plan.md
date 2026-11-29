@@ -25,7 +25,7 @@ last_updated: 2026-07-22
 - `camp.repository_scope_id` 仍为非空唯一，无法在同一 Git Project 下建立多个 Camp。
 - 一个 legacy Project 仍物化一个 compatibility Camp，Task 继续充当侧栏对话入口。
 - `CreateCamp`、成员加入和首条执行分为多个命令，不能保证新对话首次发送的原子性。
-- Camp 没有标题、成员顺序、Rename/Delete 命令和导航未读水位；Default Lead 仍存在沐瓦兼容优先路径。
+- Camp 没有标题、成员顺序、Rename/Delete 命令和导航未读水位；Default Lead 仍存在队员乙兼容优先路径。
 - `camps.list` 只返回扁平 Camp 列表，Renderer 仍自行拼接 Project、Task 与 Camp。
 - 顶栏、侧栏、项目概览、诊断和全局刷新仍是 v0.01/v0.03 布局。
 
@@ -101,7 +101,7 @@ last_updated: 2026-07-22
 
 - 只点击或取消“新对话”后 SQLite 无新增记录；首次发送成功后完整 Camp 主链同时可见。
 - 大厅入口始终无 Binding；侧栏“项目 ＋”选择的 Git Project 获得固定且正确的 Binding。
-- 初始 Lead严格遵循 Member Order 中首个 Runtime Ready 成员；不存在沐瓦/名称/头像隐藏 fallback。
+- 初始 Lead严格遵循 Member Order 中首个 Runtime Ready 成员；不存在队员乙/名称/头像隐藏 fallback。
 - 至少完成一次真实 Adapter AgentRun，并在重启后继续打开同一 Camp/Conversation。
 
 ## 检查点 4：固定侧栏、上下文栏与 Camp 操作
@@ -135,7 +135,7 @@ last_updated: 2026-07-22
 实施内容：
 
 - Renderer、Contracts 与 Core 主路径停止调用 `projects.list`、legacy Task 工作区和 compatibility Camp 物化；只保留迁移读取所需的最小旧结构。
-- 清理硬编码沐瓦、默认大厅 Project、Task-as-conversation、手动全局刷新和 Project 概览分支。
+- 清理硬编码队员乙、默认大厅 Project、Task-as-conversation、手动全局刷新和 Project 概览分支。
 - 增加创建中断、双 Camp 同 Project、多 Agent 并行、运行完成未读、删除门禁、脏数据迁移和 Snapshot 序列缺口测试。
 - 完成真实 Electron APP 测试：目录选择、首条发送、运行、蓝点、重命名、Lead 调整、停止后删除、Project 消失、设置诊断和应用重启。
 - 完成生产构建与 macOS 打包；版本文档只在实际通过后更新实施状态。

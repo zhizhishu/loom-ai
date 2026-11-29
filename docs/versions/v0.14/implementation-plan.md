@@ -39,7 +39,7 @@ last_updated: 2026-07-27
 - [x] `agents.create/update`：新值严格校验；旧未知值仅允许原样保留。
 - [x] Migration v25 只为四个固定 ID 且空头像的 Profile 补内置引用并推进 version。
 - [x] Seed 为新数据库写相同引用，不覆盖既有 Profile 用户字段。
-- [x] 预设创建不复制 `luoke/muwa/mianzhi/qilu` 保留 handle；重复外观仍需独立 handle。
+- [x] 预设创建不复制 `builtin-1/builtin-2/builtin-3/builtin-4` 保留 handle；重复外观仍需独立 handle。
 
 必须测试：
 
@@ -170,7 +170,7 @@ codesign --verify --deep --strict <packaged-app>
 | `codesign --verify --deep --strict dist/mac-arm64/Rovai-ai.app` | 通过 |
 | 人工截图检查 | Day `1440×920`、Night `1040×700` 的成员详情与创建 Dialog 无横向溢出，操作区可见 |
 
-验收脚本还验证了四位 canonical seed 引用、`luoke-2` 预设 handle、打包
+验收脚本还验证了四位 canonical seed 引用、`builtin-1-2` 预设 handle、打包
 Renderer→Preload→Main 的 managed save/read、目录 `0700`、文件 `0600`、重启后
 managed 引用、Migration v25 不覆盖修改后的名称/归档状态，以及损坏 icon 时首
 grapheme fallback。它还让重启后的 managed 自定义 Profile 使用隔离测试 Runtime

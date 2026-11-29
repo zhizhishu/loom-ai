@@ -46,8 +46,8 @@ function defs() {
   const markers = Object.values({ ...T, ...P }).filter(v => typeof v === 'object')
     .filter((v, i, a) => a.findIndex(t => t.main === v.main) === i)
     .map(t => `<marker id="overview-arrow-${t.main.slice(1)}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1 L8 5 L1 9" fill="none" stroke="${t.main}" stroke-width="1.7"/></marker>`).join('');
-  const avatars = [['ding', 'luoke'], ['cheese', 'muwa'], ['gugu', 'mianzhi']].map(([id, character]) => {
-    const image = readFileSync(new URL(`../../../../../apps/desktop/src/renderer/src/assets/characters/${character}/icon-192.png`, import.meta.url)).toString('base64');
+  const avatars = [['ding', 'builtin-icon-1.png'], ['cheese', 'builtin-icon-2.png'], ['gugu', 'builtin-icon-3.png']].map(([id, character]) => {
+    const image = readFileSync(new URL(`../../../../../apps/desktop/src/renderer/src/assets/member-avatar/${character}`, import.meta.url)).toString('base64');
     return `<clipPath id="comic-${id}-crop"><circle cx="96" cy="96" r="94"/></clipPath><symbol id="comic-${id}" viewBox="0 0 192 192"><image width="192" height="192" href="data:image/png;base64,${image}" clip-path="url(#comic-${id}-crop)"/></symbol>`;
   }).join('');
   return markers + avatars;
@@ -58,7 +58,7 @@ export function frame(height, content) {
 }
 
 export function avatar(s, id, x, y, r = 45, named = false) {
-  const names = { ding: '叮叮', cheese: '芝士', gugu: '咕咕' };
+  const names = { ding: '队员甲', cheese: '队员乙', gugu: '队员丙' };
   return s.ellipse(x + 3, y + r + 5, r * 1.5, 13, 'none', '#e2e5dc')
     + `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="#fff" stroke="${T[id].border}" stroke-width="2"/>`
     + `<use href="#comic-${id}" x="${x - r}" y="${y - r}" width="${r * 2}" height="${r * 2}"/>`
@@ -107,7 +107,7 @@ export function renderA2AComic() {
   const first =
     avatar(s, 'ding', 142, 276, 62, true)
     + bubble(s, 255, 127, 419, 137, T.ding, 211, 278)
-    + pill(280, 147, 110, '@芝士', T.cheese, 20)
+    + pill(280, 147, 110, '@队员乙', T.cheese, 20)
     + label(279, 228, '请审一下导出方案', 27, { color: P.ink, weight: 600 })
     + file(s, 331, 313, 311, '导出方案.md', T.ding, '随消息一起交付')
     + pill(60, 409, 159, 'CLI · send', T.ding, 18)
@@ -120,21 +120,21 @@ export function renderA2AComic() {
     + box(s, 799, 169, 294, 194, '#fff', T.teal.border, true, 12)
     + label(945, 207, '一条公共消息', 23, { color: T.teal.main, weight: 600, anchor: 'middle' })
     + s.path('M823 223 H1069', T.teal.border)
-    + label(822, 259, '叮叮 → @芝士', 22, { color: P.ink })
+    + label(822, 259, '队员甲 → @队员乙', 22, { color: P.ink })
     + clip(823, 284, T.teal, 0.7)
     + label(858, 307, '导出方案.md', 19, { color: P.muted })
     + avatar(s, 'ding', 848, 407, 22)
     + avatar(s, 'gugu', 913, 407, 22)
     + label(958, 416, '可见', 20, { color: T.teal.main })
-    + label(1296, 181, '芝士的 Delivery', 22, { color: T.teal.main, weight: 600, anchor: 'middle' })
+    + label(1296, 181, '队员乙的 Delivery', 22, { color: T.teal.main, weight: 600, anchor: 'middle' })
     + envelope(s, 1229, 211, 134, 73, T.teal)
     + connection('M1296 289 V313', T.teal, { width: 2.3 })
     + avatar(s, 'cheese', 1296, 365, 45)
-    + pill(1214, 431, 164, '芝士 · 新 Run', T.cheese, 18);
+    + pill(1214, 431, 164, '队员乙 · 新 Run', T.cheese, 18);
 
   const third =
     bubble(s, 254, 596, 419, 133, T.cheese, 206, 746)
-    + pill(279, 615, 112, '@咕咕', T.gugu, 20)
+    + pill(279, 615, 112, '@队员丙', T.gugu, 20)
     + label(278, 695, '帮我复现空数据导出', 26, { color: P.ink, weight: 600 })
     + connection('M210 790 C326 749 404 767 506 807', T.cheese, { width: 2.4 })
     + label(354, 754, '继续委托', 20, { color: T.cheese.main, anchor: 'middle' })
@@ -150,8 +150,8 @@ export function renderA2AComic() {
     + avatar(s, 'gugu', 879, 737, 45, true)
     + avatar(s, 'cheese', 1118, 737, 45, true)
     + avatar(s, 'ding', 1370, 737, 45, true)
-    + pill(940, 666, 114, '@芝士', T.gugu, 20)
-    + pill(1186, 666, 114, '@叮叮', T.cheese, 20)
+    + pill(940, 666, 114, '@队员乙', T.gugu, 20)
+    + pill(1186, 666, 114, '@队员甲', T.cheese, 20)
     + clip(981, 785, T.gugu, 0.72)
     + clip(1230, 785, T.cheese, 0.72)
     + label(997, 858, '复现记录.md', 18, { color: T.gugu.main, anchor: 'middle' })
@@ -221,8 +221,8 @@ export function renderOrganizationComic() {
     + label(817, 101, 'A2A · Core 路由', 16, { color: P.muted, anchor: 'end' });
 
   const tasks =
-    taskCard(s, 910, 111, 542, 'Task 01', '完成 CSV 导出功能', 'ding', '叮叮 · 验收：空数据 / 中文 / 大数据量', '进行中')
-    + taskCard(s, 910, 273, 542, 'Task 02', '建立导出回归验证', 'gugu', '咕咕 · 验收：样例集 + 验证报告', '待开始')
+    taskCard(s, 910, 111, 542, 'Task 01', '完成 CSV 导出功能', 'ding', '队员甲 · 验收：空数据 / 中文 / 大数据量', '进行中')
+    + taskCard(s, 910, 273, 542, 'Task 02', '建立导出回归验证', 'gugu', '队员丙 · 验收：样例集 + 验证报告', '待开始')
     + label(918, 449, '用户 / Lead 定义责任，负责人更新进展', 20, { color: T.cheese.main })
     + pill(914, 475, 124, 'Task 关联', T.cheese, 17)
     + connection('M1045 491 H1122', T.cheese, { dashed: true, arrow: false })
@@ -246,11 +246,11 @@ export function renderOrganizationComic() {
     + label(745, 934, 'Lead 发起', 17, { color: T.ding.main, anchor: 'middle' })
     + box(s, 880, 738, 204, 82, '#fff', T.cheese.border, false, 10)
     + avatar(s, 'cheese', 919, 779, 25)
-    + label(959, 772, '芝士', 21, { color: T.cheese.main, weight: 600 })
+    + label(959, 772, '队员乙', 21, { color: T.cheese.main, weight: 600 })
     + label(959, 802, '普通回复已到达', 16, { color: P.muted })
     + box(s, 880, 867, 204, 82, '#fff', T.gugu.border, false, 10)
     + avatar(s, 'gugu', 919, 908, 25)
-    + label(959, 901, '咕咕', 21, { color: T.gugu.main, weight: 600 })
+    + label(959, 901, '队员丙', 21, { color: T.gugu.main, weight: 600 })
     + label(959, 931, '普通回复已到达', 16, { color: P.muted })
     + connection('M1085 779 H1121 V841 H1150', T.cheese, { width: 2.1 })
     + connection('M1085 908 H1121 V841', T.gugu, { width: 2.1, arrow: false })

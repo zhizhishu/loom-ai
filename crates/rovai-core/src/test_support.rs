@@ -2,6 +2,7 @@ use crate::{
     agent_profile::configure_test_runtime,
     db::{Database, TestDatabaseOpenMode},
 };
+use rusqlite::params;
 use std::{
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
@@ -142,10 +143,106 @@ fn unique_directory(kind: &str) -> PathBuf {
         .join(format!("rovai-{kind}-{}", Uuid::new_v4()))
 }
 
+/// Test-only fixture members used by the shared database templates.
+///
+/// These are ordinary synthetic profiles, not production seeds. They give
+/// generic collaboration tests a small stable roster while every production
+/// path seeds only the single Pi lead member. `INSERT OR IGNORE` keeps any
+/// existing row byte-for-byte and is a no-op for a database that already
+/// carries the rows.
+pub(crate) fn seed_test_members(database: &Database) -> rusqlite::Result<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let profiles = [
+        (
+            "agent_1",
+            "test-alpha",
+            "Test Alpha",
+            "Implementation",
+            "Fixture member used to exercise generic implementation flows.",
+            "[]",
+            "#4F7F9F",
+            "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\"]",
+            None::<&str>,
+        ),
+        (
+            "agent_2",
+            "test-beta",
+            "Test Beta",
+            "Review",
+            "Fixture member used to exercise generic review flows.",
+            "[]",
+            "#B66E3C",
+            "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\",\"workspace.bind\",\"action.request\"]",
+            None::<&str>,
+        ),
+        (
+            "agent_3",
+            "test-gamma",
+            "Test Gamma",
+            "Research",
+            "Fixture member used to exercise generic research flows.",
+            "[]",
+            "#7A6FA8",
+            "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
+            None::<&str>,
+        ),
+        (
+            "agent_4",
+            "test-delta",
+            "Test Delta",
+            "Design",
+            "Fixture member used to exercise generic design flows.",
+            "[]",
+            "#4F917C",
+            "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
+            None::<&str>,
+        ),
+    ];
+
+    let transaction = database.connection().unchecked_transaction()?;
+    for (member_order, profile) in profiles.into_iter().enumerate() {
+        transaction.execute(
+            r#"
+            INSERT OR IGNORE INTO agent_profile (
+                uuid, id, slug, handle, display_name, avatar_ref,
+                team_role, professional_responsibilities, personality_traits_json,
+                working_principles, growth_topic, default_capabilities_json,
+                accent, runtime_enabled, profile_status,
+                member_order, created_at, updated_at
+            ) VALUES (
+                ?12, ?1, ?2, ?2, ?3, ?9,
+                ?4, ?5, ?6,
+                '', '', ?8,
+                ?7, 0, 'present', ?11, ?10, ?10
+            )
+            "#,
+            params![
+                profile.0,
+                profile.1,
+                profile.2,
+                profile.3,
+                profile.4,
+                profile.5,
+                profile.6,
+                profile.7,
+                profile.8,
+                now,
+                member_order as i64,
+                Uuid::new_v4().to_string(),
+            ],
+        )?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
 fn build_template(kind: &str, seed_runtime: bool) -> TestDatabaseTemplate {
     let directory = unique_directory(kind);
     let database_path = directory.join("rovai.sqlite");
     let database = Database::open(&directory).expect("test database template should open");
+    // Every template states its fixture contract explicitly even though the
+    // test-only open path already seeds the same idempotent rows.
+    seed_test_members(&database).expect("test template must carry the generic fixture roster");
     if seed_runtime {
         configure_test_runtime(&database, &["agent_1", "agent_2", "agent_3"]);
     }
@@ -357,7 +454,7 @@ mod slow_tests {
     }
 
     #[test]
-    fn fast_clone_open_skips_seed_repair_and_production_reopen_runs_it() {
+    fn fast_clone_open_skips_the_fixture_and_reopen_never_rewrites_presets() {
         let mut database = fresh_schema_database_fast_owned();
         database
             .connection()
@@ -383,7 +480,7 @@ mod slow_tests {
             .unwrap();
         assert_eq!(
             fast_runtime_enabled, 1,
-            "fast open must not run seed repair"
+            "fast open must not touch built-in members"
         );
         drop(fast);
 
@@ -397,8 +494,8 @@ mod slow_tests {
             )
             .unwrap();
         assert_eq!(
-            production_runtime_enabled, 0,
-            "production reopen must retain the normal seed path"
+            production_runtime_enabled, 1,
+            "production open must not rewrite built-in members"
         );
     }
 

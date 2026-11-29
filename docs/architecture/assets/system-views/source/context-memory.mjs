@@ -42,7 +42,7 @@ export function renderLayeredContext() {
     + contextLayer(s, 186, '队员身份', 'MEMBER_IDENTITY', '自身身份 · 专业职责 · 工作准则 · 成长课题', T.gugu,
       avatar(s, 'gugu', 806, 242, 33)
       + box(s, 872, 207, 180, 66, '#fff', T.gugu.border, false, 9)
-      + label(963, 235, '咕咕', 22, { color: T.gugu.main, weight: 600, anchor: 'middle' })
+      + label(963, 235, '队员丙', 22, { color: T.gugu.main, weight: 600, anchor: 'middle' })
       + label(963, 258, '边界验证与复现', 16, { color: P.muted, anchor: 'middle' }))
     + contextLayer(s, 314, '记忆入口', 'Memory Entrypoint', '按授权范围发现记忆，正文按需读取', T.ding,
       [0, 1, 2].map(i => book(s, 768 + i * 92, 340, 61, 56, [T.green, T.ding, T.gugu][i])).join(''))
@@ -182,7 +182,7 @@ export function renderMemoryStudio() {
     + s.path('M887 337 Q872 313 901 292 Q897 313 912 316 Q925 304 921 285 Q951 320 931 340 Z', '#c18d37', '#f5c66b')
     + box(s, 435, 419, 633, 169, T.ding.soft, T.ding.border, false, 9)
     + label(460, 457, 'Companion · 队员记忆', 25, { color: T.ding.main, weight: 600 })
-    + label(460, 501, ['咕咕积累的偏好、约定与经验', '跨会话 · 跨 Runtime'], 19, { color: P.ink, leading: 33 })
+    + label(460, 501, ['队员丙积累的偏好、约定与经验', '跨会话 · 跨 Runtime'], 19, { color: P.ink, leading: 33 })
     + book(s, 808, 479, 115, 72, T.ding)
     + avatar(s, 'gugu', 993, 501, 36)
     + box(s, 435, 616, 633, 176, T.gugu.soft, T.gugu.border, false, 9)

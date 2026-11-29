@@ -646,11 +646,11 @@ AgentRun 不是一次 HTTP 请求、模型 Completion、工具调用、操作系
 ```text
 CampTurn
 ├── responsibility: plan
-│   └── AgentRun → Conversation（洛可）
+│   └── AgentRun → Conversation（队员甲）
 ├── responsibility: implement
-│   └── AgentRun → Conversation（沐瓦）
+│   └── AgentRun → Conversation（队员乙）
 └── responsibility: review
-    └── AgentRun → Conversation（眠枝）
+    └── AgentRun → Conversation（队员丙）
 ```
 
 ##### 执行职责与继任链
@@ -1150,9 +1150,9 @@ Camp
 ├── Participants / 同行者
 ├── CampMessage
 ├── Shared Context / Resource / Evidence Reference
-├── Conversation（洛可）
-├── Conversation（沐瓦）
-└── Conversation（眠枝）
+├── Conversation（队员甲）
+├── Conversation（队员乙）
+└── Conversation（队员丙）
 ```
 
 最小逻辑结构：

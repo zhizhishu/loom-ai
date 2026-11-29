@@ -109,6 +109,8 @@ function pickerWords(value: string): string[] {
  * 候选排序（rakazo `composer-mentions.ts:170-198`）：每个查询词都得出现在名字里，
  * 命中名字词开头比命中中间更靠前，同分保持传入顺序。空查询保持原顺序。
  * 不造 `everyone`/别名这类合成目标：候选只来自当前会话的在册成员。
+ *
+ * 候选直接使用调用方给的名册，前端不按预置身份或隐藏标记做二次筛选。
  */
 export function filterMentionMembers<T extends MentionMember>(members: readonly T[], query: string): T[] {
   const words = pickerWords(query)

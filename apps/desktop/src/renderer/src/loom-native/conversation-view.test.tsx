@@ -18,8 +18,8 @@ const agent = (agentId: string, displayName: string): AgentProfile =>
   ({ agentId, displayName, avatarRef: null, teamRole: '助手' } as unknown as AgentProfile)
 const member = (agentId: string, displayName: string) =>
   ({ agentId, displayName, avatarRef: null, teamRole: '助手', profilePresence: 'present', membershipStatus: 'active' })
-const hanzi = agent('a1', 'Hanzi')
-const muwa = agent('a2', 'Muwa')
+const nova = agent('a1', 'Nova')
+const iris = agent('a2', 'Iris')
 
 const snapshot = (title: string, members: ReturnType<typeof member>[]): ThreadSnapshot => ({
   schemaVersion: 9,
@@ -41,7 +41,7 @@ const item = (over: Partial<ConversationItem> = {}): ConversationItem => ({
 
 const view = (thread: ThreadSnapshot, row: ConversationItem = item(), quote: import('./artifact-quote').ArtifactQuote | null = null): string =>
   renderToStaticMarkup(createElement(ConversationView, {
-    item: row, snapshot: thread, agents: [hanzi, muwa], bundles: [], loading: false, sending: false,
+    item: row, snapshot: thread, agents: [nova, iris], bundles: [], loading: false, sending: false,
     draft: '', files: [], error: null, quote, onRemoveQuote: quote ? () => {} : undefined, onDraft: () => {}, onFiles: () => {}, onSend: () => {}, onProfile: () => {},
     onArtifact: () => {}, onShowSidebar: () => {}, sidebarHidden: false, onShowWork: () => {}, inspectorHidden: false,
     onAttachment: () => {}, onResolveApproval: () => {}, approvalBusy: false, onMembers: () => {}, onWorkspaceManager: () => {}
@@ -51,32 +51,32 @@ const view = (thread: ThreadSnapshot, row: ConversationItem = item(), quote: imp
 // `messages/zh-CN.json:5715`「给 {name} 发消息」），只有单聊才写助手名。
 describe('composer address names the group, not the lead assistant', () => {
   it('addresses the group by its own title', () => {
-    const html = view(snapshot('发版群', [member('a1', 'Hanzi'), member('a2', 'Muwa')]))
+    const html = view(snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')]))
     expect(html).toContain('给 发版群 发消息')
     expect(html).toContain('aria-label="给发版群发消息"')
-    expect(html).not.toContain('给 Hanzi 发消息')
+    expect(html).not.toContain('给 Nova 发消息')
   })
 
   it('keeps the assistant name for a one-to-one conversation', () => {
-    const html = view(snapshot('与 Hanzi 的对话', [member('a1', 'Hanzi')]), item({ title: '与 Hanzi 的对话' }))
-    expect(html).toContain('给 Hanzi 发消息')
+    const html = view(snapshot('与 Nova 的对话', [member('a1', 'Nova')]), item({ title: '与 Nova 的对话' }))
+    expect(html).toContain('给 Nova 发消息')
   })
 
   it('mentions replace the recipient dropdown: @ names who answers, no @ leaves it to the server', () => {
-    const group = view(snapshot('发版群', [member('a1', 'Hanzi'), member('a2', 'Muwa')]))
+    const group = view(snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')]))
     expect(group).toContain('ln-composer-hint')
     expect(group).toContain('@名字')
-    expect(group).toContain('Hanzi、Muwa')
+    expect(group).toContain('Nova、Iris')
     // 收件人 chip（"{name} 默认" 下拉）已移除。
     expect(group).not.toContain('ln-recipient-control')
     expect(group).not.toContain('默认')
-    const direct = view(snapshot('与 Hanzi 的对话', [member('a1', 'Hanzi')]), item({ title: '与 Hanzi 的对话' }))
+    const direct = view(snapshot('与 Nova 的对话', [member('a1', 'Nova')]), item({ title: '与 Nova 的对话' }))
     expect(direct).not.toContain('ln-composer-hint')
     expect(direct).not.toContain('ln-recipient-control')
   })
 
   it('shows the group as stacked member portraits, not one assistant avatar', () => {
-    const group = view(snapshot('发版群', [member('a1', 'Hanzi'), member('a2', 'Muwa')]))
+    const group = view(snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')]))
     expect(group).toContain('ln-group-avatar')
     expect(group).toContain('data-agent="a1"')
     expect(group).toContain('data-agent="a2"')
@@ -97,26 +97,26 @@ describe('member timeline system lines', () => {
 
   it('timeline shows a system line when an existing agent is added', () => {
     const thread = {
-      ...snapshot('发版群', [member('a1', 'Hanzi'), member('a2', 'Muwa')]),
+      ...snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')]),
       timeline: [memberEvent('evt-add-1', 'a2', 'camp.member_added')]
     }
     for (const html of [view(thread), view(thread)]) {
       expect(occurrences(html, 'data-member-event-kind="added"')).toBe(1)
-      expect(occurrences(html, 'Muwa已加入群聊')).toBe(1)
+      expect(occurrences(html, 'Iris已加入群聊')).toBe(1)
       expect(html).toContain('data-event-id="evt-add-1"')
     }
   })
 
   it('timeline shows a system line when an existing agent is removed', () => {
     const thread = {
-      ...snapshot('发版群', [member('a1', 'Hanzi'), member('a2', 'Muwa')]),
+      ...snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')]),
       timeline: [memberEvent('evt-add-1', 'a2', 'camp.member_added'), memberEvent('evt-remove-1', 'a2', 'camp.member_removed')]
     }
     const html = view(thread)
     expect(html.split('data-member-event-kind="added"').length - 1).toBe(1)
-    expect(html.split('Muwa已加入群聊').length - 1).toBe(1)
+    expect(html.split('Iris已加入群聊').length - 1).toBe(1)
     expect(html.split('data-member-event-kind="removed"').length - 1).toBe(1)
-    expect(html.split('Muwa已移出群聊').length - 1).toBe(1)
+    expect(html.split('Iris已移出群聊').length - 1).toBe(1)
   })
 })
 
@@ -135,14 +135,14 @@ const bundleWith = (threadId: string | null, artifacts: LoomArtifact[]): WorkBun
 
 const viewWithBundles = (thread: ThreadSnapshot, bundles: WorkBundle[]): string =>
   renderToStaticMarkup(createElement(ConversationView, {
-    item: item(), snapshot: thread, agents: [hanzi, muwa], bundles, loading: false, sending: false,
+    item: item(), snapshot: thread, agents: [nova, iris], bundles, loading: false, sending: false,
     draft: '', files: [], error: null, onDraft: () => {}, onFiles: () => {}, onSend: () => {}, onProfile: () => {},
     onArtifact: () => {}, onShowSidebar: () => {}, sidebarHidden: false, onShowWork: () => {}, inspectorHidden: false,
     onAttachment: () => {}, onResolveApproval: () => {}, approvalBusy: false, onMembers: () => {}, onWorkspaceManager: () => {}
   }))
 
 describe('聊天 | 成果 segmented toggle', () => {
-  const thread = snapshot('发版群', [member('a1', 'Hanzi'), member('a2', 'Muwa')])
+  const thread = snapshot('发版群', [member('a1', 'Nova'), member('a2', 'Iris')])
 
   it('shows the 聊天/成果 toggle only when this thread produced artifacts', () => {
     const withResults = viewWithBundles(thread, [bundleWith('th-1', [artifact({})])])
@@ -171,7 +171,7 @@ describe('collapsible long messages', () => {
       body, withdrawn: false, attachments: [], agentRunId: null, createdAt: '2026-02-03T10:00:00.000Z'
     })
     const thread = {
-      ...snapshot('发版群', [member('a1', 'Hanzi')]),
+      ...snapshot('发版群', [member('a1', 'Nova')]),
       messages: [
         message('m-long', 'user', '很长的普通消息'),
         message('m-record', 'agent', '[LOOM_HANDOFF] {"dispatchId":"d1"}')
@@ -195,7 +195,7 @@ describe('artifact quotes in chat', () => {
 
   it('draws a stored artifact quote above the message instead of raw quote markup', () => {
     const thread = {
-      ...snapshot('发版群', [member('a1', 'Hanzi')]),
+      ...snapshot('发版群', [member('a1', 'Nova')]),
       messages: [message('m-quote', 'user', '<quote artifact="art-1" version="2" kind="text">核对首页截图</quote>\n请继续改这一处')]
     }
     const html = view(thread as unknown as ThreadSnapshot)
@@ -207,7 +207,7 @@ describe('artifact quotes in chat', () => {
   })
 
   it('shows the pending artifact quote as a removable composer chip', () => {
-    const html = view(snapshot('发版群', [member('a1', 'Hanzi')]) as unknown as ThreadSnapshot, item(), { artifactId: 'art-1', version: 2, kind: 'text', text: '核对首页截图' })
+    const html = view(snapshot('发版群', [member('a1', 'Nova')]) as unknown as ThreadSnapshot, item(), { artifactId: 'art-1', version: 2, kind: 'text', text: '核对首页截图' })
     expect(html).toContain('data-slot="artifact-quote-chip"')
     expect(html).toContain('成果 v2')
     expect(html).toContain('移除成果引用')
@@ -224,7 +224,7 @@ describe('approval cards above composer', () => {
       status: 'pending', requestedForUserId: 'local_user', resolvedByType: null, resolvedById: null,
       resolutionCode: null, version: 1, requestedAt: '2026-11-22T00:00:00.000Z', resolvedAt: null
     } as ActionApprovalView
-    const thread = { ...snapshot('发版群', [member('a1', 'Hanzi')]), approvals: [approval] }
+    const thread = { ...snapshot('发版群', [member('a1', 'Nova')]), approvals: [approval] }
     const html = view(thread)
     expect(html).toContain('ln-approval-age')
     expect(html).toContain('已等待')
@@ -259,7 +259,7 @@ describe('phone flow hooks: approval and sent attachments', () => {
       status: 'pending', requestedForUserId: 'local_user', resolvedByType: null, resolvedById: null,
       resolutionCode: null, version: 1, requestedAt: '2026-11-22T00:00:00.000Z', resolvedAt: null
     } as ActionApprovalView
-    const html = view({ ...snapshot('发版群', [member('a1', 'Hanzi')]), approvals: [approval] } as unknown as ThreadSnapshot)
+    const html = view({ ...snapshot('发版群', [member('a1', 'Nova')]), approvals: [approval] } as unknown as ThreadSnapshot)
     expect(html.match(/class="ln-approval-request"/g)).toHaveLength(1)
     expect(html).toContain('data-state="pending"')
     expect(html).toContain('>允许一次</button>')
@@ -268,7 +268,7 @@ describe('phone flow hooks: approval and sent attachments', () => {
   })
 
   it('renders a sent attachment inside its message row so the phone file card can size it', () => {
-    const html = view({ ...snapshot('发版群', [member('a1', 'Hanzi')]), messages: [sent] } as unknown as ThreadSnapshot)
+    const html = view({ ...snapshot('发版群', [member('a1', 'Nova')]), messages: [sent] } as unknown as ThreadSnapshot)
     expect(html).toContain('class="ln-message-files"')
     expect(html).toContain('class="ln-file-card is-image"')
     expect(html).toContain('release-notes.png')
@@ -307,7 +307,7 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
     messages?: unknown[]
     executionEvidence?: unknown[]
   }): ThreadSnapshot => ({
-    ...snapshot('与 Hanzi 的对话', over.members ?? [member('a1', 'Hanzi')]),
+    ...snapshot('与 Nova 的对话', over.members ?? [member('a1', 'Nova')]),
     agentRuns: over.agentRuns ?? [],
     messages: over.messages ?? [],
     executionEvidence: over.executionEvidence ?? []
@@ -360,13 +360,13 @@ describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', (
 
   it('壳按消息一致的作者行规则：群聊带该 run 助手的头像/名字，单聊不带', () => {
     const group = view(threadWith({
-      members: [member('a1', 'Hanzi'), member('a2', 'Muwa')],
+      members: [member('a1', 'Nova'), member('a2', 'Iris')],
       agentRuns: [thinkingRun()],
       executionEvidence: [thoughtRow()]
     }))
     const groupShell = shellMarkup(group)
     expect(groupShell).toContain('ln-message-author')
-    expect(groupShell).toContain('Hanzi')
+    expect(groupShell).toContain('Nova')
     expect(groupShell).toContain('data-agent="a1"')
     const direct = view(threadWith({ agentRuns: [thinkingRun()], executionEvidence: [thoughtRow()] }))
     expect(shellMarkup(direct)).not.toContain('ln-message-author')

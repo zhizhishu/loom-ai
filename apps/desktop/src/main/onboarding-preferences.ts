@@ -6,7 +6,7 @@ import type {
   AdapterPermissionConfig,
   InterfaceLanguage,
   AdapterKind,
-  BuiltinMemberAvatarRole,
+  MemberSelectionRole,
   ModelSelection,
   OnboardingProvisioningOperation,
   OnboardingRuntimeSelection,
@@ -18,7 +18,7 @@ import type {
 } from '@contracts'
 import { writePrivateJson } from './general-preferences'
 
-const MEMBER_ROLES = new Set<BuiltinMemberAvatarRole>(['luoke', 'muwa', 'mianzhi', 'qilu'])
+const MEMBER_ROLE_PATTERN = /^[a-z][a-z0-9-]{0,63}$/
 const ADAPTER_KINDS = new Set<AdapterKind>([
   'codex-cli',
   'pi',
@@ -72,6 +72,9 @@ export function parseOnboardingSnapshot(value: unknown, legacyLanguage: Interfac
       'provisioning'
     ])) return null
     if (typeof value.step !== 'string' || !STEPS.has(value.step as OnboardingStep)) return null
+    // Member selection retired: persisted 'member' checkpoints migrate forward to
+    // the Runtime page so an upgrade mid-flow never strands the Renderer.
+    const step: OnboardingStep = value.step === 'member' ? 'runtime' : value.step as OnboardingStep
     const selectedMemberRole = value.selectedMemberRole === null
       ? null
       : isMemberRole(value.selectedMemberRole) ? value.selectedMemberRole : undefined
@@ -84,16 +87,15 @@ export function parseOnboardingSnapshot(value: unknown, legacyLanguage: Interfac
       ? null
       : parseProvisioning(value.provisioning, sourceSchemaVersion as number, legacyLanguage)
     if (value.provisioning !== null && provisioning === null) return null
-    if (value.step === 'runtime' && selectedMemberRole === null) return null
     if (provisioning && (
-      value.step !== 'runtime'
+      step !== 'runtime'
       || !runtimeSelection?.model
       || provisioning.runtimePermissions.adapterKind !== runtimeSelection.adapterKind
     )) return null
     return {
       schemaVersion: 4,
       status: 'in_progress',
-      step: value.step as OnboardingStep,
+      step,
       selectedMemberRole,
       runtimeSelection,
       provisioning
@@ -116,12 +118,13 @@ export function parseOnboardingSnapshot(value: unknown, legacyLanguage: Interfac
     ) return null
     if (value.origin === 'runtime_deferred' && sourceSchemaVersion === 1) return null
     if (!isTimestamp(value.completedAt)) return null
+    // selectedMemberRole is a retired member-selection artifact: legacy
+    // checkpoints may still carry a slug, every new completion stores null.
     if (value.selectedMemberRole !== null && !isMemberRole(value.selectedMemberRole)) return null
     if (value.memberAgentId !== null && !isStableId(value.memberAgentId)) return null
     if (value.quickChatThreadId !== null && !isThreadId(value.quickChatThreadId)) return null
     if (value.origin === 'onboarding' && (
-      value.selectedMemberRole === null
-      || value.memberAgentId === null
+      value.memberAgentId === null
       || value.quickChatThreadId === null
     )) return null
     if ((value.origin === 'existing_installation' || value.origin === 'runtime_deferred') && (
@@ -237,54 +240,20 @@ export class OnboardingStore {
 
   showWelcome(): Promise<OnboardingSnapshot> {
     return this.#mutateInProgress((current) => {
-      if (current.provisioning) throw new Error('首次引导初始化已经开始，不能返回欢迎页')
-      if (current.step === 'welcome') return current
-      if (current.step !== 'member') throw new Error('请先返回队员选择页')
-      return { ...current, step: 'welcome' }
+      // Member selection retired. An upgraded provisioning checkpoint that the
+      // current Renderer can no longer drive is abandoned here, never allowed
+      // to strand onboarding on a page that no longer exists.
+      if (current.step === 'welcome') {
+        return current.provisioning ? { ...current, provisioning: null } : current
+      }
+      return { ...current, step: 'welcome', provisioning: null }
     })
   }
 
   completeWelcome(): Promise<OnboardingSnapshot> {
     return this.#mutateInProgress((current) => {
-      if (current.step === 'member') return current
       if (current.step !== 'welcome') throw new Error('欢迎页已经完成')
-      return {
-        ...current,
-        step: 'member',
-        selectedMemberRole: current.selectedMemberRole ?? 'luoke'
-      }
-    })
-  }
-
-  selectMember(role: unknown): Promise<OnboardingSnapshot> {
-    if (!isMemberRole(role)) return Promise.reject(new Error('Unsupported onboarding member role'))
-    return this.#mutateInProgress((current) => {
-      if (current.provisioning) throw new Error('首次引导初始化已经开始，不能更换队员')
-      if (current.step !== 'member') throw new Error('当前不在队员选择页')
-      const changed = current.selectedMemberRole !== role
-      return {
-        ...current,
-        selectedMemberRole: role,
-        runtimeSelection: changed ? null : current.runtimeSelection
-      }
-    })
-  }
-
-  showMemberSelection(): Promise<OnboardingSnapshot> {
-    return this.#mutateInProgress((current) => {
-      if (current.provisioning) throw new Error('首次引导初始化已经开始，不能返回队员选择')
-      if (current.step === 'member') return current
-      if (current.step !== 'runtime') throw new Error('请先完成欢迎页')
-      return { ...current, step: 'member' }
-    })
-  }
-
-  completeMemberSelection(): Promise<OnboardingSnapshot> {
-    return this.#mutateInProgress((current) => {
-      if (current.step === 'runtime') return current
-      if (current.step !== 'member') throw new Error('请先完成欢迎页')
-      if (!current.selectedMemberRole) throw new Error('请先选择一位队员')
-      return { ...current, step: 'runtime' }
+      return { ...current, step: 'runtime', selectedMemberRole: null, provisioning: null }
     })
   }
 
@@ -332,7 +301,7 @@ export class OnboardingStore {
       return Promise.reject(new Error('智能体默认权限与当前选择不匹配'))
     }
     return this.#mutateInProgress((current) => {
-      if (current.step !== 'runtime' || !current.selectedMemberRole) {
+      if (current.step !== 'runtime') {
         throw new Error('首次引导还没有准备好初始化')
       }
       if (current.provisioning) {
@@ -455,8 +424,7 @@ export class OnboardingStore {
       const current = requireInProgress(this.#snapshot)
       const operation = current.provisioning
       if (
-        !current.selectedMemberRole
-        || !operation?.memberAgentId
+        !operation?.memberAgentId
         || operation.memberVersionAfterRuntime === null
         || !operation.quickChatThreadId
         || operation.runtimeCopies === null
@@ -467,7 +435,7 @@ export class OnboardingStore {
         status: 'completed',
         origin: 'onboarding',
         completedAt: new Date().toISOString(),
-        selectedMemberRole: current.selectedMemberRole,
+        selectedMemberRole: null,
         memberAgentId: operation.memberAgentId,
         quickChatThreadId: operation.quickChatThreadId
       })
@@ -673,8 +641,10 @@ function normalizedJsonObject(value: unknown): Record<string, unknown> | null {
   }
 }
 
-function isMemberRole(value: unknown): value is BuiltinMemberAvatarRole {
-  return typeof value === 'string' && MEMBER_ROLES.has(value as BuiltinMemberAvatarRole)
+// Member selection is an opaque preset slug; retired built-in role names that
+// fit the slug shape keep loading so old checkpoints are not reset.
+function isMemberRole(value: unknown): value is MemberSelectionRole {
+  return typeof value === 'string' && MEMBER_ROLE_PATTERN.test(value)
 }
 
 function isStableId(value: unknown): value is string {

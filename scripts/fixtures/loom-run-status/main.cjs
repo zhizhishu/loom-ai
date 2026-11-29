@@ -10,7 +10,7 @@ app.whenReady().then(async()=>{
  const click=async(selector)=>{const point=await js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw new Error('missing target');e.scrollIntoView({block:'center'});const b=e.getBoundingClientRect();const x=Math.round(b.x+b.width/2),y=Math.round(b.y+b.height/2);const hit=document.elementFromPoint(x,y);if(hit!==e&&!e.contains(hit))throw new Error('target covered');return{x,y}})()`);win.webContents.sendInputEvent({type:'mouseMove',...point});win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});await sleep(100)};
  try{
  await win.loadFile(renderer);await wait('!!window.runStatusQA');await click('#open-runs');await wait("!!document.querySelector('.ln-run-panel')");
- assert(await js("document.querySelector('.ln-run-panel').innerText.includes('Hanzi')"));cases.push('actual click opens production React run dialog');
+ assert(await js("document.querySelector('.ln-run-panel').innerText.includes('成员甲')"));cases.push('actual click opens production React run dialog');
  assert(!(await js("document.body.innerText.includes('Loopback')||document.body.innerText.includes('当前真实 Provider 未核验')")));cases.push('no invented provider provenance');
  assert(await js("!document.querySelector('.ln-run-diagnostics').open"));cases.push('technical diagnosis starts collapsed');
  await click('.ln-run-file');assert.equal(await js('runStatusQA.selected()'),'A:artifact-A');cases.push('file click keeps exact mission and artifact identity');

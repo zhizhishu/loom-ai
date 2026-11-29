@@ -69,7 +69,7 @@ Work contract
 
 Single-chat 仅改显示标题为 `LOOM private conversation`，文字中的 `current Rovai message area` 改 `current LOOM message area`，`Allowed Rovai operations` 改 `Available workspace operations`，`All other Rovai operations` 改 `All other workspace operations`。白名单、CURRENT_INPUT、历史边界与无权限扩张原样保留。
 
-默认身份只修改新数据库的四个内置身份文字：叮叮负责实现，芝士负责独立审查，咕咕负责研究排障，小兔负责视觉设计；不要人格表演或成长课题。名字、ID、头像、默认 Runtime 配置和权限不变；`INSERT OR IGNORE` 不覆盖已有用户资料。精确新文字与测试由工兵在附录记录。
+默认身份只修改新数据库的四个内置身份文字：队员甲负责实现，队员乙负责独立审查，队员丙负责研究排障，队员丁负责视觉设计；不要人格表演或成长课题。名字、ID、头像、默认 Runtime 配置和权限不变；`INSERT OR IGNORE` 不覆盖已有用户资料。精确新文字与测试由工兵在附录记录。
 
 ## 版本、冻结与兼容
 
@@ -140,18 +140,18 @@ LOOM private conversation
 
 | Agent ID | 名称 | 字段 | 变更前 | 变更后 |
 | --- | --- | --- | --- | --- |
-| `agent_1` | 叮叮 | `team_role` | `游学者` | `实现` |
-| `agent_1` | 叮叮 | `professional_responsibilities` | `负责理解需求、调查项目、编写文档，并将明确的方案实现为可运行、可验证的代码变更。` | `负责把明确的方案实现为可运行、可验证的代码变更，并如实说明结果。` |
-| `agent_1` | 叮叮 | `personality_traits_json` | `["好奇","灵活","勤勉"]` | `[]` |
-| `agent_2` | 芝士 | `team_role` | `鉴定士` | `审查` |
-| `agent_2` | 芝士 | `professional_responsibilities` | `负责文档、方案与代码评审，核查事实准确性、结构完整性、边界条件、潜在风险，以及方案与实现是否一致，并给出明确、可执行的评审结论与修改建议。` | `负责独立审查方案、实现与证据，指出不一致、风险与缺失，并给出可执行的修改建议。` |
-| `agent_2` | 芝士 | `personality_traits_json` | `["严谨","沉稳","公正"]` | `[]` |
-| `agent_3` | 咕咕 | `team_role` | `巡夜人` | `研究` |
-| `agent_3` | 咕咕 | `professional_responsibilities` | `负责设计和执行测试、复现问题、检查边界与失败路径，并通过可重复的结果确认功能是否真正可靠。` | `负责调查问题、复现故障并核对事实，用可重复的结果说明原因与现状。` |
-| `agent_3` | 咕咕 | `personality_traits_json` | `["警觉","耐心","求真"]` | `[]` |
-| `agent_4` | 小兔 | `team_role` | `绘图师` | `设计` |
-| `agent_4` | 小兔 | `professional_responsibilities` | `负责 UI、UX、视觉设计和前端实现，把复杂功能组织成清晰、顺手、有一致性的界面体验。` | `负责界面与交互设计及其实现，让功能清晰、顺手并保持一致。` |
-| `agent_4` | 小兔 | `personality_traits_json` | `["敏锐","细腻","灵动"]` | `[]` |
+| `agent_1` | 队员甲 | `team_role` | `游学者` | `实现` |
+| `agent_1` | 队员甲 | `professional_responsibilities` | `负责理解需求、调查项目、编写文档，并将明确的方案实现为可运行、可验证的代码变更。` | `负责把明确的方案实现为可运行、可验证的代码变更，并如实说明结果。` |
+| `agent_1` | 队员甲 | `personality_traits_json` | `["好奇","灵活","勤勉"]` | `[]` |
+| `agent_2` | 队员乙 | `team_role` | `鉴定士` | `审查` |
+| `agent_2` | 队员乙 | `professional_responsibilities` | `负责文档、方案与代码评审，核查事实准确性、结构完整性、边界条件、潜在风险，以及方案与实现是否一致，并给出明确、可执行的评审结论与修改建议。` | `负责独立审查方案、实现与证据，指出不一致、风险与缺失，并给出可执行的修改建议。` |
+| `agent_2` | 队员乙 | `personality_traits_json` | `["严谨","沉稳","公正"]` | `[]` |
+| `agent_3` | 队员丙 | `team_role` | `巡夜人` | `研究` |
+| `agent_3` | 队员丙 | `professional_responsibilities` | `负责设计和执行测试、复现问题、检查边界与失败路径，并通过可重复的结果确认功能是否真正可靠。` | `负责调查问题、复现故障并核对事实，用可重复的结果说明原因与现状。` |
+| `agent_3` | 队员丙 | `personality_traits_json` | `["警觉","耐心","求真"]` | `[]` |
+| `agent_4` | 队员丁 | `team_role` | `绘图师` | `设计` |
+| `agent_4` | 队员丁 | `professional_responsibilities` | `负责 UI、UX、视觉设计和前端实现，把复杂功能组织成清晰、顺手、有一致性的界面体验。` | `负责界面与交互设计及其实现，让功能清晰、顺手并保持一致。` |
+| `agent_4` | 队员丁 | `personality_traits_json` | `["敏锐","细腻","灵动"]` | `[]` |
 
 `growth_topic` 与 `working_principles` 在种子中原本即为空字符串，本次仍为空。v42 迁移内的冻结 canonical 数组不改写：它只对升级来源执行 `UPDATE`，新数据库的行来自 `seed_agents` 的 `INSERT OR IGNORE`（`db.rs` 中 `migrate` 先于 `seed_agents` 运行）。
 

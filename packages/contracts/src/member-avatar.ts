@@ -1,10 +1,3 @@
-export const BUILTIN_MEMBER_AVATAR_ROLES = [
-  'luoke',
-  'muwa',
-  'mianzhi',
-  'qilu'
-] as const
-
 export const MEMBER_AVATAR_LIMITS = {
   selectedFileBytes: 10 * 1024 * 1024,
   minimumDecodedEdge: 1,
@@ -27,15 +20,7 @@ export const MEMBER_AVATAR_LIMITS = {
   displayGifCumulativePixels: 32_000_000
 } as const
 
-export type BuiltinMemberAvatarRole = (typeof BUILTIN_MEMBER_AVATAR_ROLES)[number]
-
 export type ControlledMemberAvatarRef =
-  | {
-      kind: 'builtin'
-      role: BuiltinMemberAvatarRole
-      version: 1
-      value: string
-    }
   | {
       kind: 'managed'
       assetId: string
@@ -52,8 +37,6 @@ export type ControlledMemberAvatarRef =
       value: string
     }
 
-const BUILTIN_REF_PATTERN =
-  /^rovai:\/\/member-avatar\/builtin\/(luoke|muwa|mianzhi|qilu)\/v1$/
 const CANONICAL_UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MANAGED_REF_PREFIX = 'rovai://member-avatar/managed/'
@@ -63,10 +46,6 @@ export const MEMBER_AVATAR_BOT_COLOR_PATTERN = /^#[0-9a-f]{6}$/
 const BOT_REF_PREFIX = 'rovai://member-avatar/bot/'
 const BOT_REF_PATTERN =
   /^rovai:\/\/member-avatar\/bot\/([a-z][a-z0-9-]{0,47})\/([0-9a-f]{6})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/v1$/
-
-export function builtinMemberAvatarRef(role: BuiltinMemberAvatarRole): string {
-  return `rovai://member-avatar/builtin/${role}/v1`
-}
 
 export function managedMemberAvatarRef(assetId: string): string {
   if (!CANONICAL_UUID_PATTERN.test(assetId)) {
@@ -97,14 +76,13 @@ export function botMemberAvatarRef(
   return `${BOT_REF_PREFIX}${id}/${normalized.slice(1)}/${assetId}/v1`
 }
 
+/**
+ * Only managed pictures and bot shapes are valid. Retired built-in references
+ * (`rovai://member-avatar/builtin/...`) have no contract and parse to null.
+ */
 export function parseControlledMemberAvatarRef(
   value: string
 ): ControlledMemberAvatarRef | null {
-  const builtin = BUILTIN_REF_PATTERN.exec(value)
-  if (builtin) {
-    const role = builtin[1] as BuiltinMemberAvatarRole
-    return { kind: 'builtin', role, version: 1, value }
-  }
   if (value.startsWith(BOT_REF_PREFIX)) {
     const bot = BOT_REF_PATTERN.exec(value)
     if (!bot) return null

@@ -5,8 +5,8 @@ import { MentionPopup } from './MentionPopup'
 import type { MentionMember } from './mention-completion'
 
 const members: MentionMember[] = [
-  { agentId: 'a1', displayName: 'Hanzi' },
-  { agentId: 'a2', displayName: 'Muwa' }
+  { agentId: 'a1', displayName: 'Nova' },
+  { agentId: 'a2', displayName: 'Iris' }
 ]
 
 const render = (options: readonly MentionMember[], activeIndex = 0): string =>
@@ -17,8 +17,8 @@ describe('MentionPopup lists the current thread’s candidates', () => {
     const html = render(members, 1)
     expect(html).toContain('role="listbox"')
     expect(html).toContain('aria-label="选择要 @ 的助手"')
-    expect(html).toContain('@Hanzi')
-    expect(html).toContain('@Muwa')
+    expect(html).toContain('@Nova')
+    expect(html).toContain('@Iris')
     expect(html.match(/role="option"/g)).toHaveLength(2)
     expect(html).toContain('id="ln-mention-options-option-1"')
     expect(html).toContain('aria-selected="true"')

@@ -66,13 +66,11 @@ describe('onboarding preferences', () => {
     expect(parseOnboardingSnapshot({ ...legacy, quickChatThreadId: null })).toBeNull()
   })
 
-  it('persists every required page and restores the Runtime draft', async () => {
+  it('goes straight from Welcome to the Runtime draft without a member page', async () => {
     const filePath = await temporaryFile()
     const store = await OnboardingStore.load(filePath)
     await store.initialize(false)
     await store.completeWelcome()
-    await store.selectMember('luoke')
-    await store.completeMemberSelection()
     await store.setRuntimeSelection({
       adapterKind: 'codex-cli',
       model: {
@@ -87,7 +85,7 @@ describe('onboarding preferences', () => {
     expect(restored.get()).toMatchObject({
       status: 'in_progress',
       step: 'runtime',
-      selectedMemberRole: 'luoke',
+      selectedMemberRole: null,
       runtimeSelection: {
         adapterKind: 'codex-cli',
         model: {
@@ -99,13 +97,11 @@ describe('onboarding preferences', () => {
     })
   })
 
-  it('keeps earlier choices when Back returns through the mandatory pages', async () => {
+  it('keeps the Runtime draft when back navigation returns to Welcome', async () => {
     const filePath = await temporaryFile()
     const store = await OnboardingStore.load(filePath)
     await store.initialize(false)
     await store.completeWelcome()
-    await store.selectMember('qilu')
-    await store.completeMemberSelection()
     await store.setRuntimeSelection({
       adapterKind: 'codex-cli',
       model: {
@@ -115,12 +111,11 @@ describe('onboarding preferences', () => {
       }
     })
 
-    await store.showMemberSelection()
     const welcome = await store.showWelcome()
     expect(welcome).toMatchObject({
       status: 'in_progress',
       step: 'welcome',
-      selectedMemberRole: 'qilu',
+      selectedMemberRole: null,
       runtimeSelection: {
         adapterKind: 'codex-cli',
         model: {
@@ -130,21 +125,53 @@ describe('onboarding preferences', () => {
         }
       }
     })
-    const member = await store.completeWelcome()
-    expect(member).toMatchObject({
+    const runtime = await store.completeWelcome()
+    expect(runtime).toMatchObject({
       status: 'in_progress',
-      step: 'member',
-      selectedMemberRole: 'qilu'
+      step: 'runtime',
+      selectedMemberRole: null,
+      runtimeSelection: {
+        adapterKind: 'codex-cli',
+        model: {
+          mode: 'explicit',
+          modelId: 'gpt-test',
+          options: { reasoning_effort: 'medium' }
+        }
+      }
     })
   })
 
-  it('checkpoints one idempotent provisioning operation before completion', async () => {
+  it('abandons an unresumable provisioning checkpoint when back navigation restarts the flow', async () => {
     const filePath = await temporaryFile()
     const store = await OnboardingStore.load(filePath)
     await store.initialize(false)
     await store.completeWelcome()
-    await store.selectMember('mianzhi')
-    await store.completeMemberSelection()
+    await store.setRuntimeSelection({
+      adapterKind: 'codex-cli',
+      model: { mode: 'runtime_default' }
+    })
+    const started = await store.beginProvisioning({
+      adapterKind: 'codex-cli',
+      model: { mode: 'runtime_default' }
+    }, codexPermissions())
+    if (started.status !== 'in_progress') throw new Error('beginProvisioning should stay in_progress')
+    expect(started.provisioning).not.toBeNull()
+
+    const welcome = await store.showWelcome()
+    expect(welcome).toMatchObject({
+      status: 'in_progress',
+      step: 'welcome',
+      selectedMemberRole: null,
+      provisioning: null
+    })
+  })
+
+  it('begins provisioning on the Runtime page without requiring a member role', async () => {
+    const filePath = await temporaryFile()
+    const store = await OnboardingStore.load(filePath)
+    await store.initialize(false)
+    const runtime = await store.completeWelcome()
+    expect(runtime).toMatchObject({ status: 'in_progress', step: 'runtime', selectedMemberRole: null })
     const started = await store.beginProvisioning({
       adapterKind: 'codex-cli',
       model: { mode: 'runtime_default' }
@@ -152,6 +179,7 @@ describe('onboarding preferences', () => {
     expect(started).toMatchObject({
       status: 'in_progress',
       step: 'runtime',
+      selectedMemberRole: null,
       provisioning: {
         runtimePermissions: codexPermissions(),
         memberAgentId: null,
@@ -165,6 +193,19 @@ describe('onboarding preferences', () => {
       model: { mode: 'runtime_default' }
     }, codexPermissions())
     expect(replay).toEqual(started)
+  })
+
+  it('checkpoints one idempotent provisioning operation before completion', async () => {
+    const filePath = await temporaryFile()
+    const store = await OnboardingStore.load(filePath)
+    await store.initialize(false)
+    await store.completeWelcome()
+    const started = await store.beginProvisioning({
+      adapterKind: 'codex-cli',
+      model: { mode: 'runtime_default' }
+    }, codexPermissions())
+    if (started.status !== 'in_progress') throw new Error('beginProvisioning should stay in_progress')
+    expect(started.provisioning).not.toBeNull()
 
     await store.recordProvisionedMember('agent-1', 1)
     await store.recordProvisionedRuntime(2)
@@ -177,7 +218,7 @@ describe('onboarding preferences', () => {
     expect(completed).toMatchObject({
       status: 'completed',
       origin: 'onboarding',
-      selectedMemberRole: 'mianzhi',
+      selectedMemberRole: null,
       memberAgentId: 'agent-1',
       quickChatThreadId: CAMP_ID
     })
@@ -187,13 +228,48 @@ describe('onboarding preferences', () => {
     expect(JSON.parse(await readFile(filePath, 'utf8'))).toEqual(completed)
   })
 
+  it('loads completed onboarding checkpoints from both the retired and current shape', () => {
+    const completedAt = '2026-08-23T00:00:00.000Z'
+    // Retired shape: member selection still recorded a preset slug.
+    expect(parseOnboardingSnapshot({
+      schemaVersion: 4,
+      status: 'completed',
+      origin: 'onboarding',
+      completedAt,
+      selectedMemberRole: 'member-a',
+      memberAgentId: 'agent-1',
+      quickChatThreadId: CAMP_ID
+    })).toEqual({
+      schemaVersion: 4,
+      status: 'completed',
+      origin: 'onboarding',
+      completedAt,
+      selectedMemberRole: 'member-a',
+      memberAgentId: 'agent-1',
+      quickChatThreadId: CAMP_ID
+    })
+    // Current shape: provisioning records the single existing member without a role.
+    expect(parseOnboardingSnapshot({
+      schemaVersion: 4,
+      status: 'completed',
+      origin: 'onboarding',
+      completedAt,
+      selectedMemberRole: null,
+      memberAgentId: 'agent-1',
+      quickChatThreadId: CAMP_ID
+    })).toMatchObject({
+      status: 'completed',
+      origin: 'onboarding',
+      selectedMemberRole: null,
+      memberAgentId: 'agent-1'
+    })
+  })
+
   it('durably ends onboarding without product identities when Runtime setup is deferred', async () => {
     const filePath = await temporaryFile()
     const store = await OnboardingStore.load(filePath)
     await store.initialize(false)
     await store.completeWelcome()
-    await store.selectMember('qilu')
-    await store.completeMemberSelection()
 
     const completed = await store.deferRuntimeSetup()
     expect(completed).toMatchObject({
@@ -216,7 +292,6 @@ describe('onboarding preferences', () => {
     await store.initialize(false)
     await expect(store.deferRuntimeSetup()).rejects.toThrow('智能体配置页')
     await store.completeWelcome()
-    await store.completeMemberSelection()
     await store.beginProvisioning({
       adapterKind: 'codex-cli',
       model: { mode: 'runtime_default' }
@@ -228,13 +303,7 @@ describe('onboarding preferences', () => {
     const filePath = await temporaryFile()
     const store = await OnboardingStore.load(filePath)
     await store.initialize(false)
-    await expect(store.selectMember('qilu')).rejects.toThrow('不在队员选择页')
-    await expect(store.completeMemberSelection()).rejects.toThrow('请先完成欢迎页')
     await store.completeWelcome()
-    expect((await store.completeWelcome()).status).toBe('in_progress')
-    await store.selectMember('qilu')
-    await store.completeMemberSelection()
-    expect((await store.completeMemberSelection()).status).toBe('in_progress')
     await expect(store.completeWelcome()).rejects.toThrow('已经完成')
     await store.beginProvisioning({
       adapterKind: 'codex-cli',
@@ -251,7 +320,6 @@ describe('onboarding preferences', () => {
       ...codexPermissions(),
       schemaVersion: 8
     })).rejects.toThrow('请重试当前配置')
-    await expect(store.showMemberSelection()).rejects.toThrow('不能返回')
     await expect(store.complete()).rejects.toThrow('尚未完成')
   })
 
@@ -262,19 +330,11 @@ describe('onboarding preferences', () => {
       extra: true
     })).toBeNull()
     expect(parseOnboardingSnapshot({
-      schemaVersion: 1,
-      status: 'in_progress',
-      step: 'runtime',
-      selectedMemberRole: null,
-      runtimeSelection: null,
-      provisioning: null
-    })).toBeNull()
-    expect(parseOnboardingSnapshot({
       schemaVersion: 4,
       status: 'completed',
       origin: 'onboarding',
       completedAt: 'not-a-date',
-      selectedMemberRole: 'luoke',
+      selectedMemberRole: 'member-a',
       memberAgentId: 'agent-1',
       quickChatThreadId: 'camp-1'
     })).toBeNull()
@@ -283,9 +343,18 @@ describe('onboarding preferences', () => {
       status: 'completed',
       origin: 'runtime_deferred',
       completedAt: '2026-08-23T00:00:00.000Z',
-      selectedMemberRole: 'luoke',
+      selectedMemberRole: 'member-a',
       memberAgentId: null,
       quickChatThreadId: null
+    })).toBeNull()
+    expect(parseOnboardingSnapshot({
+      schemaVersion: 4,
+      status: 'completed',
+      origin: 'onboarding',
+      completedAt: '2026-08-23T00:00:00.000Z',
+      selectedMemberRole: null,
+      memberAgentId: null,
+      quickChatThreadId: CAMP_ID
     })).toBeNull()
   })
 

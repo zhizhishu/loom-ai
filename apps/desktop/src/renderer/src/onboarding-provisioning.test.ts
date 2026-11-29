@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type {
   AdapterInstallation,
-  AdapterPermissionConfig,
   AgentProfile,
   CoreMethod,
   OnboardingProvisioningOperation,
@@ -13,39 +12,70 @@ import {
   provisionFirstRun,
   type OnboardingProvisioningApi
 } from './onboarding-provisioning'
-import { builtinMemberPresetsForLanguage, type BuiltinMemberPreset } from './member-presets'
 
 type InProgress = Extract<OnboardingSnapshot, { status: 'in_progress' }>
 
+// A fresh library seeds exactly one lead member ("Pi 主助手"). Provisioning must
+// use that existing member and never manufacture a preset roster.
+function seededLeadMember(): AgentProfile {
+  return {
+    agentId: 'agent-pi',
+    displayName: 'Pi 主助手',
+    avatarRef: null,
+    accent: '#5A6B7C',
+    teamRole: '内置主助手',
+    professionalResponsibilities: '负责把用户目标拆解为可执行的成员任务，跟踪执行结果并如实回报，不代替用户接受成果。',
+    personalityTraits: [],
+    workingPrinciples: '先确认目标与边界，再派工；只报告已核实的结果。',
+    growthTopic: '持续改进派工与验收流程。',
+    defaultCapabilities: ['task.create', 'task.update', 'agent_run.create'],
+    presence: 'present',
+    runtimeConfiguration: null,
+    runtimeReadiness: { status: 'ready', blockers: [] },
+    memberOrder: 0,
+    version: 3,
+    createdAt: '2026-08-17T00:00:00.000Z',
+    updatedAt: '2026-08-17T00:00:00.000Z',
+    removedAt: null
+  }
+}
+
+function explicitlyCreatedMember(agentId: string, displayName: string, memberOrder: number): AgentProfile {
+  return {
+    ...seededLeadMember(),
+    agentId,
+    displayName,
+    teamRole: 'Implementation',
+    memberOrder,
+    version: 5
+  }
+}
+
 describe('first-run provisioning', () => {
-  it('retains the selected built-in member, applies adapter defaults, creates a durable Thread, then completes', async () => {
+  it('attaches the selected Runtime to the single existing member, creates a durable Thread, then completes', async () => {
     const events: string[] = []
     const harness = onboardingHarness(events)
 
-    const result = await provisionFirstRun(
-      harness.api,
-      harness.snapshot,
-      [customCodexInstallation(), codexInstallation()]
-    )
+    const result = await provisionFirstRun(harness.api, harness.snapshot, [customCodexInstallation(), codexInstallation()])
 
     expect(result).toMatchObject({
-      memberAgentId: 'agent-luoke',
+      memberAgentId: 'agent-pi',
       quickChatThreadId: 'camp-first',
       snapshot: {
         status: 'completed',
         origin: 'onboarding',
-        selectedMemberRole: 'luoke'
+        selectedMemberRole: null
       }
     })
-    expect(harness.requests).toHaveLength(4)
+    expect(harness.requests).toHaveLength(3)
     expect(harness.requests[0]).toEqual({ method: 'members.list', params: undefined })
     expect(harness.requests[1]).toEqual({
       method: 'members.runtime.set',
       params: {
         commandId: 'runtime-command',
         command: {
-          agentId: 'agent-luoke',
-          expectedVersion: 4,
+          agentId: 'agent-pi',
+          expectedVersion: 3,
           adapterKind: 'codex-cli',
           model: { mode: 'runtime_default' },
           permissions: {
@@ -56,25 +86,26 @@ describe('first-run provisioning', () => {
         }
       }
     })
-    expect(harness.requests[3]).toEqual({
+    expect(harness.requests[2]).toEqual({
       method: 'threads.create',
       params: {
         commandId: 'camp-command',
         name: FIRST_RUN_CAMP_TITLE,
         workspace: null,
-        memberAgentIds: ['agent-luoke'],
-        defaultLeadAgentId: 'agent-luoke',
+        memberAgentIds: ['agent-pi'],
+        defaultLeadAgentId: 'agent-pi',
         collaborationMode: 'peer',
         activationState: 'active'
       }
     })
+    expect(harness.requests.some(({ method }) => method === 'members.create')).toBe(false)
+    expect(harness.requests.some(({ method }) => method === 'members.update')).toBe(false)
     expect(events).toEqual([
       'begin',
       'request:members.list',
       'checkpoint:member',
       'request:members.runtime.set',
       'checkpoint:runtime',
-      'request:members.list',
       'checkpoint:copies',
       'request:threads.create',
       'checkpoint:camp',
@@ -86,9 +117,9 @@ describe('first-run provisioning', () => {
   it('resumes from persisted checkpoints without replaying completed stages', async () => {
     const events: string[] = []
     const harness = onboardingHarness(events, {
-      memberAgentId: 'agent-first',
-      memberVersionBeforeRuntime: 1,
-      memberVersionAfterRuntime: 2,
+      memberAgentId: 'agent-pi',
+      memberVersionBeforeRuntime: 3,
+      memberVersionAfterRuntime: 4,
       runtimeCopies: []
     })
 
@@ -104,212 +135,171 @@ describe('first-run provisioning', () => {
     ])
   })
 
-  it('creates the selected English preset once without changing the Thread workflow', async () => {
+  it('persists the empty Runtime-copy plan exactly once', async () => {
+    const events: string[] = []
+    const harness = onboardingHarness(events, {
+      memberAgentId: 'agent-pi',
+      memberVersionBeforeRuntime: 3,
+      memberVersionAfterRuntime: 4
+    })
+    const checkpoints: Array<OnboardingProvisioningOperation | null> = []
+
+    await provisionFirstRun(harness.api, harness.snapshot, [], (snapshot) => {
+      checkpoints.push(snapshot.status === 'in_progress' ? snapshot.provisioning : null)
+    })
+
+    expect(harness.requests.map(({ method }) => method)).toEqual(['threads.create'])
+    expect(harness.requests[0].params).toMatchObject({ commandId: 'camp-command' })
+    const afterCopies = checkpoints.find((operation) => operation !== null && operation.runtimeCopies !== null)
+    expect(afterCopies?.runtimeCopies).toEqual([])
+    expect(afterCopies?.quickChatThreadId).toBeNull()
+    expect(events).toEqual([
+      'begin',
+      'checkpoint:copies',
+      'request:threads.create',
+      'checkpoint:camp',
+      'commit:camp-first',
+      'complete'
+    ])
+  })
+
+  it('uses the first present member without assuming any preset roster', async () => {
+    const members = [
+      explicitlyCreatedMember('agent-neutral-1', '中性队员一', 1),
+      { ...explicitlyCreatedMember('agent-neutral-2', '中性队员二', 2), presence: 'removed' as const, removedAt: '2026-09-30T00:00:00Z' },
+      explicitlyCreatedMember('agent-neutral-3', '中性队员三', 3)
+    ]
+    const harness = onboardingHarness([], {}, members)
+    const checkpoints: Array<OnboardingProvisioningOperation | null> = []
+
+    const result = await provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], (snapshot) => {
+      checkpoints.push(snapshot.status === 'in_progress' ? snapshot.provisioning : null)
+    })
+
+    expect(result.memberAgentId).toBe('agent-neutral-1')
+    expect(harness.requests.find(({ method }) => method === 'members.runtime.set')?.params)
+      .toMatchObject({ command: { agentId: 'agent-neutral-1', expectedVersion: 5 } })
+    expect(harness.requests.find(({ method }) => method === 'threads.create')?.params)
+      .toMatchObject({ memberAgentIds: ['agent-neutral-1'] })
+    const copies = checkpoints.filter((operation) => operation !== null && operation.runtimeCopies !== null).at(-1)?.runtimeCopies
+    expect(copies).toEqual([])
+    expect(harness.requests.filter(({ method }) => method === 'members.create')).toHaveLength(0)
+  })
+
+  it('fails clearly when the library has no member yet', async () => {
     const harness = onboardingHarness([], {}, [])
-    await provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], () => undefined, 'en')
-
-    const create = harness.requests.find(({ method }) => method === 'members.create')
-    expect(create?.params).toMatchObject({
-      command: {
-        displayName: 'Hanzi',
-        teamRole: 'Implementation Engineer',
-        personalityTraits: ['Direct', 'Practical', 'Rigorous'],
-        avatarRef: 'rovai://member-avatar/builtin/luoke/v1'
-      }
-    })
-    expect(harness.requests.filter(({ method }) => method === 'members.create')).toHaveLength(1)
-    expect(harness.requests.find(({ method }) => method === 'threads.create')?.params).toMatchObject({
-      name: '初次集结',
-      memberAgentIds: ['agent-first']
-    })
-  })
-
-  it.each(builtinMemberPresetsForLanguage('en'))('initializes the untouched $displayName seed with its English identity', async (preset) => {
-    const seed = builtinMember(preset.role)
-    const harness = onboardingHarness([], {}, [seed])
-    harness.snapshot.selectedMemberRole = preset.role
-
-    const result = await provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], () => undefined, 'en')
-
-    expect(result.memberAgentId).toBe(seed.agentId)
-    expect(harness.requests.find(({ method }) => method === 'members.update')?.params).toEqual({
-      commandId: 'member-command',
-      command: {
-        agentId: seed.agentId,
-        expectedVersion: seed.version,
-        ...identityFor(preset)
-      }
-    })
-    expect(harness.requests.some(({ method }) => method === 'members.create')).toBe(false)
-    expect(harness.requests.find(({ method }) => method === 'members.runtime.set')?.params).toMatchObject({
-      command: { agentId: seed.agentId, expectedVersion: seed.version + 1 }
-    })
-  })
-
-  it.each(builtinMemberPresetsForLanguage('en'))('initializes all four seeds when $displayName is selected', async (selected) => {
-    const members = builtinMemberPresetsForLanguage('zh-CN').map((preset) => builtinMember(preset.role))
-    const harness = onboardingHarness([], {}, members)
-    harness.snapshot.selectedMemberRole = selected.role
-
-    const result = await provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], () => undefined, 'en')
-
-    const updates = harness.requests.filter(({ method }) => method === 'members.update')
-    expect(updates).toHaveLength(4)
-    for (const preset of builtinMemberPresetsForLanguage('en')) {
-      const member = members.find((candidate) => candidate.avatarRef === preset.avatarRef)!
-      expect(updates).toContainEqual({
-        method: 'members.update',
-        params: {
-          commandId: preset.role === selected.role ? 'member-command' : `member-command:seed:${member.agentId}`,
-          command: { agentId: member.agentId, expectedVersion: member.version, ...identityFor(preset) }
-        }
-      })
-    }
-    const selectedMember = members.find((member) => member.avatarRef === selected.avatarRef)!
-    expect(result.memberAgentId).toBe(selectedMember.agentId)
-    const runtimeRequests = harness.requests.filter(({ method }) => method === 'members.runtime.set')
-    expect(runtimeRequests).toHaveLength(4)
-    expect(runtimeRequests[0]).toEqual({
-      method: 'members.runtime.set',
-      params: {
-        commandId: 'runtime-command',
-        command: {
-          agentId: selectedMember.agentId,
-          expectedVersion: selectedMember.version + 1,
-          adapterKind: 'codex-cli',
-          model: { mode: 'runtime_default' },
-          permissions: codexPermissions()
-        }
-      }
-    })
-    for (const member of members.filter((candidate) => candidate !== selectedMember)) {
-      expect(runtimeRequests).toContainEqual({ method: 'members.runtime.set', params: {
-        commandId: `copy:${member.agentId}`,
-        command: { agentId: member.agentId, expectedVersion: member.version + 1,
-          adapterKind: 'codex-cli', model: { mode: 'runtime_default' }, permissions: codexPermissions() }
-      } })
-    }
-    expect(harness.requests.find(({ method }) => method === 'threads.create')?.params).toMatchObject({
-      memberAgentIds: [selectedMember.agentId], defaultLeadAgentId: selectedMember.agentId
-    })
-  })
-
-  it('preserves edited, configured and removed unselected profiles', async () => {
-    const edited = { ...builtinMember('muwa'), displayName: 'My teammate' }
-    const configured = { ...builtinMember('mianzhi'), runtimeConfiguration: {
-      adapterKind: 'codex-cli' as const, model: { mode: 'runtime_default' as const }, permissions: codexPermissions()
-    } }
-    const removed = { ...builtinMember('qilu'), presence: 'removed' as const, removedAt: '2026-09-30T00:00:00Z' }
-    const harness = onboardingHarness([], {}, [builtinMember(), edited, configured, removed])
-
-    await provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], () => undefined, 'en')
-
-    expect(harness.requests.filter(({ method }) => method === 'members.update')).toHaveLength(1)
-    expect(harness.requests.find(({ method }) => method === 'members.update')?.params).toMatchObject({
-      command: { agentId: 'agent-luoke' }
-    })
-  })
-
-  it('recovers a partial four-seed initialization without repeating committed writes', async () => {
-    const members = builtinMemberPresetsForLanguage('zh-CN').map((preset) => builtinMember(preset.role))
-    const selectedMember = members[3]
-    const harness = onboardingHarness([], {}, members)
-    harness.snapshot.selectedMemberRole = 'qilu'
-    const request = harness.api.request.bind(harness.api)
-    let updates = 0
-    harness.api.request = async <T>(method: CoreMethod, params?: unknown): Promise<T> => {
-      const result = await request<T>(method, params)
-      if (method === 'members.update') {
-        const { command } = params as { command: { agentId: string } }
-        const member = members.find((candidate) => candidate.agentId === command.agentId)!
-        const preset = builtinMemberPresetsForLanguage('en').find((candidate) => candidate.avatarRef === member.avatarRef)!
-        Object.assign(member, identityFor(preset), { version: member.version + 1 })
-        if (++updates === 2) throw new Error('reply lost after second seed commit')
-      }
-      return result
-    }
-
-    await expect(provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], () => undefined, 'en'))
-      .rejects.toThrow('reply lost after second seed commit')
+    await expect(provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()]))
+      .rejects.toThrow('还没有可用的队员')
+    expect(harness.requests.map(({ method }) => method)).toEqual(['members.list'])
     expect((harness.current() as InProgress).provisioning?.memberAgentId).toBeNull()
-
-    await provisionFirstRun(harness.api, harness.current() as InProgress, [], () => undefined, 'en')
-
-    expect(updates).toBe(4)
-    expect(members.map((member) => member.displayName)).toEqual(['Hanzi', 'Linxi', 'Beichen', 'Yezi'])
-    expect(harness.requests.find(({ method }) => method === 'members.runtime.set')?.params).toMatchObject({
-      command: { agentId: selectedMember.agentId, expectedVersion: selectedMember.version }
-    })
   })
 
-  it.each([
-    { displayName: 'My teammate' },
-    { teamRole: 'My role' },
-    { professionalResponsibilities: 'My responsibilities' },
-    { personalityTraits: ['My trait'] },
-    { workingPrinciples: 'My principles' },
-    { growthTopic: 'My focus' },
-    { runtimeConfiguration: { adapterKind: 'codex-cli', model: { mode: 'runtime_default' }, permissions: codexPermissions() } }
-  ] satisfies Partial<AgentProfile>[])('preserves an existing profile with changes %j', async (patch) => {
-    const seed = { ...builtinMember(), ...patch }
-    const harness = onboardingHarness([], {}, [seed])
-
-    const result = await provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], () => undefined, 'en')
-
-    expect(result.memberAgentId).toBe(seed.agentId)
-    expect(harness.requests.map(({ method }) => method)).toEqual(['members.list', 'members.runtime.set', 'members.list', 'threads.create'])
-  })
-
-  it('recovers an identity commit before its checkpoint without repeating the update', async () => {
-    const seed = builtinMember()
+  it('recovers a Runtime commit before its checkpoint by replaying the same durable command', async () => {
+    const seed = seededLeadMember()
     const harness = onboardingHarness([], {}, [seed])
     const request = harness.api.request.bind(harness.api)
-    const preset = builtinMemberPresetsForLanguage('en')[0]
+    let applied: unknown = null
     harness.api.request = async <T>(method: CoreMethod, params?: unknown): Promise<T> => {
       const result = await request<T>(method, params)
-      if (method === 'members.update') {
-        Object.assign(seed, identityFor(preset), { version: seed.version + 1 })
+      if (method === 'members.runtime.set') {
+        if (applied !== null) return applied as T
+        // Core applies the durable command before the Renderer reply arrives.
+        applied = result
         throw new Error('reply lost after commit')
       }
       return result
     }
 
-    await expect(provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], () => undefined, 'en'))
+    await expect(provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()]))
       .rejects.toThrow('reply lost after commit')
-    expect((harness.current() as InProgress).provisioning?.memberAgentId).toBeNull()
-    harness.api.request = request
+    expect((harness.current() as InProgress).provisioning).toMatchObject({
+      memberAgentId: 'agent-pi',
+      memberVersionBeforeRuntime: 3,
+      memberVersionAfterRuntime: null
+    })
 
-    await provisionFirstRun(harness.api, harness.current() as InProgress, [], () => undefined, 'en')
+    await provisionFirstRun(harness.api, harness.current() as InProgress, [])
 
-    expect(harness.requests.filter(({ method }) => method === 'members.update')).toHaveLength(1)
-    expect(harness.requests.some(({ method }) => method === 'members.create')).toBe(false)
-    expect(harness.requests.find(({ method }) => method === 'members.runtime.set')?.params).toMatchObject({
-      command: { agentId: seed.agentId, expectedVersion: seed.version }
+    expect(harness.requests.filter(({ method }) => method === 'members.runtime.set')).toHaveLength(2)
+    for (const replay of harness.requests.filter(({ method }) => method === 'members.runtime.set')) {
+      expect(replay.params).toMatchObject({
+        commandId: 'runtime-command',
+        command: { agentId: 'agent-pi', expectedVersion: 3 }
+      })
+    }
+    expect(harness.current()).toMatchObject({
+      status: 'completed',
+      origin: 'onboarding',
+      memberAgentId: 'agent-pi'
     })
   })
 
-  it('stops before Runtime configuration when the seed identity update conflicts', async () => {
-    const harness = onboardingHarness([])
+  it('re-records the member checkpoint after a lost reply without touching identity', async () => {
+    const seed = seededLeadMember()
+    const harness = onboardingHarness([], {}, [seed])
     const request = harness.api.request.bind(harness.api)
+    let listed = 0
     harness.api.request = async <T>(method: CoreMethod, params?: unknown): Promise<T> => {
-      const result = await request<StoredCommandResult>(method, params)
-      return (method === 'members.update'
-        ? { ...result, status: 'rejected', code: 'agent_profile.version_conflict' }
-        : result) as T
+      if (method === 'members.list') listed++
+      const result = await request<T>(method, params)
+      if (method === 'members.list' && listed === 1) {
+        throw new Error('members.list reply lost')
+      }
+      return result
     }
 
-    await expect(provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()], () => undefined, 'en'))
-      .rejects.toThrow('agent_profile.version_conflict')
-    expect(harness.requests.map(({ method }) => method)).toEqual(['members.list', 'members.update'])
+    await expect(provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()]))
+      .rejects.toThrow('members.list reply lost')
     expect((harness.current() as InProgress).provisioning?.memberAgentId).toBeNull()
+
+    await provisionFirstRun(harness.api, harness.current() as InProgress, [])
+
+    expect(harness.requests.find(({ method }) => method === 'members.runtime.set')?.params)
+      .toMatchObject({ command: { agentId: 'agent-pi', expectedVersion: 3 } })
+    expect(harness.requests.some(({ method }) => method === 'members.update')).toBe(false)
+  })
+
+  it.each([
+    { installations: [], expected: '没有可用的默认权限配置' },
+    {
+      installations: [{ ...codexInstallation(), memberRuntimeDefaults: null }],
+      expected: '没有可用的默认权限配置'
+    },
+    {
+      installations: [{
+        ...codexInstallation(),
+        memberRuntimeDefaults: {
+          adapterKind: 'codex-cli' as const,
+          model: { mode: 'runtime_default' as const },
+          permissions: { adapterKind: 'cursor-agent' as const, schemaVersion: 1, values: {} }
+        }
+      }],
+      expected: '智能体与权限配置不匹配'
+    }
+  ])('rejects $expected before any durable command', async ({ installations, expected }) => {
+    const harness = onboardingHarness([])
+    await expect(provisionFirstRun(harness.api, harness.snapshot, installations))
+      .rejects.toThrow(expected)
+    expect(harness.events).toEqual([])
+  })
+
+  it('rejects a saved permission set that no longer matches the selection', async () => {
+    const harness = onboardingHarness([], {
+      memberAgentId: 'agent-pi',
+      memberVersionBeforeRuntime: 3,
+      runtimePermissions: { ...codexPermissions(), adapterKind: 'cursor-agent' }
+    })
+    await expect(provisionFirstRun(harness.api, harness.snapshot, [codexInstallation()]))
+      .rejects.toThrow('已保存的智能体与权限配置不匹配')
+    expect(harness.events).toEqual([])
   })
 
   it('does not mark training complete until the fourth-page location is restorable', async () => {
     const events: string[] = []
     const harness = onboardingHarness(events, {
-      memberAgentId: 'agent-first',
-      memberVersionBeforeRuntime: 1,
-      memberVersionAfterRuntime: 2,
+      memberAgentId: 'agent-pi',
+      memberVersionBeforeRuntime: 3,
+      memberVersionAfterRuntime: 4,
       quickChatThreadId: 'camp-first',
       runtimeCopies: []
     })
@@ -329,11 +319,12 @@ describe('first-run provisioning', () => {
 function onboardingHarness(
   events: string[],
   checkpoints: Partial<OnboardingProvisioningOperation> = {},
-  members: AgentProfile[] = [builtinMember()]
+  members: AgentProfile[] = [seededLeadMember()]
 ): {
   api: OnboardingProvisioningApi
   snapshot: InProgress
   requests: Array<{ method: CoreMethod; params: unknown }>
+  events: string[]
   current(): OnboardingSnapshot
 } {
   const operation: OnboardingProvisioningOperation = {
@@ -353,7 +344,7 @@ function onboardingHarness(
     schemaVersion: 4,
     status: 'in_progress',
     step: 'runtime',
-    selectedMemberRole: 'luoke',
+    selectedMemberRole: null,
     runtimeSelection: {
       adapterKind: 'codex-cli',
       model: { mode: 'runtime_default' }
@@ -362,21 +353,15 @@ function onboardingHarness(
   }
   const snapshot = current as InProgress
   const requests: Array<{ method: CoreMethod; params: unknown }> = []
-  const versions = new Map<string, number>()
   const api: OnboardingProvisioningApi = {
     async request<T>(method: CoreMethod, params?: unknown): Promise<T> {
       requests.push({ method, params })
       events.push(`request:${method}`)
-      if (method === 'members.list') return members.map((member) => ({
-        ...member, version: Math.max(member.version, versions.get(member.agentId) ?? 0)
-      })) as T
+      if (method === 'members.list') return members as T
       const command = (params as { command: { agentId: string; expectedVersion: number } })?.command
-      const result = method === 'members.create'
-        ? commandResult(method, { agentId: 'agent-first', version: 1 }, 'agent_profile', 'agent-first')
-        : method === 'members.runtime.set' || method === 'members.update'
-          ? commandResult(method, { agentId: command.agentId, version: command.expectedVersion + 1 }, 'agent_profile', command.agentId)
-          : commandResult(method, { threadId: 'camp-first' }, 'camp', 'camp-first')
-      if (method === 'members.update') versions.set(command.agentId, command.expectedVersion + 1)
+      const result = method === 'members.runtime.set'
+        ? commandResult(method, { agentId: command.agentId, version: command.expectedVersion + 1 }, 'agent_profile', command.agentId)
+        : commandResult(method, { threadId: 'camp-first' }, 'camp', 'camp-first')
       return result as T
     },
     onboarding: {
@@ -407,15 +392,14 @@ function onboardingHarness(
       },
       async prepareRuntimeCopies(targets): Promise<OnboardingSnapshot> {
         events.push('checkpoint:copies')
-        current = updateOperation(current, { runtimeCopies: targets.map((target) => ({
-          ...target, commandId: `copy:${target.agentId}`, status: 'pending'
-        })) })
+        expect(Array.isArray(targets)).toBe(true)
+        current = updateOperation(current, {
+          runtimeCopies: targets.map((target) => ({ ...target, commandId: `copy:${target.agentId}`, status: 'pending' as const }))
+        })
         return current
       },
-      async recordRuntimeCopy(agentId, _commandId, outcome): Promise<OnboardingSnapshot> {
-        if (current.status !== 'in_progress' || !current.provisioning) throw new Error('missing operation')
-        current = updateOperation(current, { runtimeCopies: current.provisioning.runtimeCopies!.map((target) =>
-          target.agentId !== agentId ? target : { ...target, status: outcome === 'retry' ? 'pending' : outcome }) })
+      async recordRuntimeCopy(): Promise<OnboardingSnapshot> {
+        events.push('checkpoint:copy')
         return current
       },
       async recordProvisionedThread(threadId): Promise<OnboardingSnapshot> {
@@ -425,55 +409,64 @@ function onboardingHarness(
       },
       async complete(): Promise<OnboardingSnapshot> {
         events.push('complete')
-        if (current.status !== 'in_progress' || !current.provisioning?.memberAgentId || !current.provisioning.quickChatThreadId) {
-          throw new Error('incomplete')
-        }
+        const operation = (current as InProgress).provisioning
         current = {
           schemaVersion: 4,
           status: 'completed',
           origin: 'onboarding',
-          completedAt: '2026-08-17T00:00:00.000Z',
-          selectedMemberRole: current.selectedMemberRole,
-          memberAgentId: current.provisioning.memberAgentId,
-          quickChatThreadId: current.provisioning.quickChatThreadId
+          completedAt: '2026-08-23T00:00:00.000Z',
+          selectedMemberRole: null,
+          memberAgentId: operation?.memberAgentId ?? null,
+          quickChatThreadId: operation?.quickChatThreadId ?? null
         }
         return current
       }
     },
     desktopSession: {
       async commitRestorableLocation(location): Promise<void> {
-        events.push(`commit:${location.kind === 'camp' ? location.threadId : location.kind}`)
+        events.push(`commit:${location.kind === 'camp' ? location.threadId : String(location.kind)}`)
       }
     }
   }
-  return { api, snapshot, requests, current: () => current }
+  return {
+    api,
+    snapshot,
+    requests,
+    events,
+    current: () => current
+  }
 }
 
 function updateOperation(
   snapshot: OnboardingSnapshot,
   patch: Partial<OnboardingProvisioningOperation>
 ): OnboardingSnapshot {
-  if (snapshot.status !== 'in_progress' || !snapshot.provisioning) throw new Error('missing operation')
-  return {
-    ...snapshot,
-    provisioning: { ...snapshot.provisioning, ...patch }
-  }
+  if (snapshot.status !== 'in_progress' || !snapshot.provisioning) throw new Error('no provisioning checkpoint')
+  return { ...snapshot, provisioning: { ...snapshot.provisioning, ...patch } }
 }
 
 function commandResult(
-  commandType: string,
+  method: CoreMethod,
   payload: Record<string, unknown>,
   entityType: string,
   entityId: string
 ): StoredCommandResult {
   return {
-    commandId: `${commandType}-id`,
-    commandType,
+    commandId: `${method}-id`,
+    commandType: method,
     status: 'applied',
-    code: `${commandType}.applied`,
+    code: `${method}.applied`,
     payload,
     resultEntity: { entityType, entityId },
     recordedAt: '2026-08-17T00:00:00.000Z'
+  }
+}
+
+function codexPermissions() {
+  return {
+    adapterKind: 'codex-cli' as const,
+    schemaVersion: 7,
+    values: { sandbox_mode: 'workspace-write', approval_policy: 'on-request' }
   }
 }
 
@@ -507,59 +500,11 @@ function codexInstallation(): AdapterInstallation {
   }
 }
 
-function codexPermissions(): AdapterPermissionConfig {
-  return {
-    adapterKind: 'codex-cli',
-    schemaVersion: 7,
-    values: { sandbox_mode: 'workspace-write', approval_policy: 'on-request' }
-  }
-}
-
 function customCodexInstallation(): AdapterInstallation {
-  const managed = codexInstallation()
   return {
-    ...managed,
+    ...codexInstallation(),
     id: 'custom-codex',
     installationClass: 'custom',
-    source: 'custom',
-    authScope: 'project',
-    memberRuntimeDefaults: {
-      ...managed.memberRuntimeDefaults!,
-      permissions: {
-        adapterKind: 'codex-cli',
-        schemaVersion: 99,
-        values: { sandbox_mode: 'read-only', approval_policy: 'always' }
-      }
-    }
-  }
-}
-
-function identityFor(preset: BuiltinMemberPreset) {
-  return {
-    displayName: preset.displayName,
-    teamRole: preset.teamRole,
-    professionalResponsibilities: preset.professionalResponsibilities,
-    personalityTraits: preset.personalityTraits,
-    workingPrinciples: preset.workingPrinciples,
-    growthTopic: preset.growthTopic
-  }
-}
-
-function builtinMember(role: BuiltinMemberPreset['role'] = 'luoke'): AgentProfile {
-  const preset = builtinMemberPresetsForLanguage('zh-CN').find((candidate) => candidate.role === role)!
-  return {
-    ...identityFor(preset),
-    agentId: `agent-${role}`,
-    avatarRef: preset.avatarRef,
-    accent: preset.accentSample,
-    defaultCapabilities: [],
-    presence: 'present',
-    runtimeConfiguration: null,
-    runtimeReadiness: { status: 'runtime_not_configured', blockers: [] },
-    memberOrder: 0,
-    version: 4,
-    createdAt: '2026-08-17T00:00:00.000Z',
-    updatedAt: '2026-08-17T00:00:00.000Z',
-    removedAt: null
+    memberRuntimeDefaults: null
   }
 }

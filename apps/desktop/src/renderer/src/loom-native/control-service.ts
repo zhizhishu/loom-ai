@@ -191,6 +191,10 @@ export function activeAgents(agents: readonly AgentProfile[]): AgentProfile[] {
 /**
  * 独立审查者的候选：当前 Thread 活跃成员 ∩ 仍存在的助手档案，再排除该任务的执行者本人
  * （自证不是独立复核）。成员范围未知时返回空列表。
+ *
+ * 旧内置预置由 Core 在 `members.list` 过滤，前端不再按展示开关做二次投影。
+ * 已保存审查者的校验不属于候选列表：那里看 Thread 的历史成员事实
+ * （见 `controlPanelProblems`），名册缺席不代表不是成员。
  */
 export function reviewerChoices(
   agents: readonly AgentProfile[],
@@ -203,9 +207,27 @@ export function reviewerChoices(
 }
 
 /**
+ * 名册里明确写着「已移除」的助手：这是档案事实，不是名册缺席的推断。
+ * Core 会把隐藏的旧预置从 `members.list` 过滤掉，那些助手只是不在名册里，
+ * 不能被当成已移除——否则历史草稿里已保存的预置审查者会被误判。
+ */
+function removedAgentIds(agents: readonly AgentProfile[]): Set<string> {
+  return new Set(
+    agents
+      .filter(agent => agent.removedAt !== null || agent.presence === 'removed')
+      .map(agent => agent.agentId)
+  )
+}
+
+/**
  * 批准前的完整缺口清单：先用 `loomControlModel` 的纯判定（真实预算/范围/到期），
  * 再补本界面必须自己守的规则——成员范围必须可读，审查者不能是执行者本人，
  * 且必须仍是当前 Thread 的活跃成员。
+ *
+ * 已保存审查者是否仍是成员，看的是 Thread 的**历史成员事实**（`scope.memberAgentIds`），
+ * 不是名册：隐藏的旧预置已不在 `members.list` 里，但它若仍是 Thread 活跃成员，
+ * 已保存的值就依然有效。范围 unknown 时只报 `reviewer_membership_unknown`，
+ * 不把「不在名册」误报成 `reviewer_not_member`。
  */
 export function controlPanelProblems(
   draft: LoomControlDraft,
@@ -215,7 +237,7 @@ export function controlPanelProblems(
 ): ControlPanelProblem[] {
   const problems: ControlPanelProblem[] = [...loomControlProblems(draft)]
   const taskById = new Map(tasks.map(task => [task.taskId, task] as const))
-  const existingAgents = new Set(activeAgents(agents).map(agent => agent.agentId))
+  const removed = removedAgentIds(agents)
   if (scope.status !== 'known' && draft.taskIds.length > 0) problems.push('reviewer_membership_unknown')
   for (const taskId of draft.taskIds) {
     const task = taskById.get(taskId)
@@ -227,7 +249,8 @@ export function controlPanelProblems(
     // 空的审查者已经由 missing_reviewer 表达，不再重复报。
     if (reviewer === '') continue
     if (reviewer === task.assigneeAgentId) problems.push('reviewer_self')
-    else if (!existingAgents.has(reviewer)) problems.push('reviewer_not_member')
+    // 档案已明确移除：无论名册是否过滤，这都不是可用的独立审查者。
+    else if (removed.has(reviewer)) problems.push('reviewer_not_member')
     else if (scope.status === 'known' && !scope.memberAgentIds.has(reviewer)) problems.push('reviewer_not_member')
   }
   return problems

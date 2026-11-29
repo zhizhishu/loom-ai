@@ -22,7 +22,6 @@ const outputDir = resolve(process.env.ROVAI_ONBOARDING_ACCEPT_OUTPUT_DIR
 const firstPort = Number(process.env.ROVAI_ONBOARDING_ACCEPT_DEBUG_PORT ?? 9489)
 const width = 1040
 const height = 700
-const selectedRole = 'qilu'
 const initialLanguage = process.env.ROVAI_ONBOARDING_ACCEPT_INTERFACE_LANGUAGE ?? 'zh-CN'
 assert(['zh-CN', 'en'].includes(initialLanguage), 'Unsupported onboarding interface language')
 const englishCopy = JSON.parse(await readFile(join(root, 'apps/desktop/src/renderer/src/locales/en.json'), 'utf8'))
@@ -43,7 +42,6 @@ const report = {
   dataDir,
   outputDir,
   viewport: { width, height },
-  selectedRole,
   initialLanguage,
   runtime: null,
   onboarding: null,
@@ -88,57 +86,12 @@ try {
     await waitForExpression(running.cdp, `document.documentElement.lang === 'en'`)
   }
 
-  await clickByText(running.cdp, '.onboarding-welcome button', initialCopy('选择队员'))
-  await waitForSelector(running.cdp, '.onboarding-member-layout', 5_000)
-  const memberPage = await evaluate(running.cdp, `(() => ({
-    rows: document.querySelectorAll('.onboarding-member-row').length,
-    portraits: document.querySelectorAll('.onboarding-selected-portrait').length,
-    hasSkip: ['跳过', 'Skip'].some((text) => document.body.textContent?.includes(text)),
-    hasStepNavigation: Boolean(document.querySelector('.onboarding-step, .onboarding-progress button, .onboarding-progress a')),
-    horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
-    viewport: [window.innerWidth, window.innerHeight]
-  }))()`)
-  assert(memberPage.rows === 4 && memberPage.portraits === 1,
-    `Member page is not one portrait plus four text rows: ${JSON.stringify(memberPage)}`)
-  assert(!memberPage.hasSkip && !memberPage.hasStepNavigation && !memberPage.horizontalOverflow,
-    `Member page exposes skip/progress or overflows: ${JSON.stringify(memberPage)}`)
-  await assertProgress(running.cdp, 2)
-  assert(memberPage.viewport[0] === width && memberPage.viewport[1] === height,
-    `Member page viewport is not ${width}x${height}: ${JSON.stringify(memberPage.viewport)}`)
-  captures.memberDay = join(outputDir, '03-member-day-1040x700.png')
-  await capture(running.cdp, captures.memberDay)
-
-  await evaluate(running.cdp, `document.querySelector('.onboarding-member-row[aria-checked="true"]').focus()`)
-  await running.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
-  await running.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
-  await waitForExpression(running.cdp, `(() => {
-    const row = document.querySelector('.onboarding-member-row[data-member-role="qilu"]')
-    return row?.getAttribute('aria-checked') === 'true' && row?.getAttribute('aria-disabled') !== 'true'
-      && document.activeElement === row
-  })()`)
-  await setTheme(running.cdp, 'night')
-  captures.memberNight = join(outputDir, '03-member-night-1040x700.png')
-  await capture(running.cdp, captures.memberNight)
-  await setTheme(running.cdp, 'day')
-
-  await clickSelector(running.cdp, `.onboarding-member-row[data-member-role="${selectedRole}"]`)
-  await waitForExpression(running.cdp,
-    `document.querySelector('.onboarding-member-row[data-member-role="${selectedRole}"]')?.getAttribute('aria-checked') === 'true'`)
-  await closeApp(running)
-  running = null
-
-  running = await launchApp(firstPort + 1)
-  await waitForSelector(running.cdp, '.onboarding-member-layout', 45_000)
-  const resumedMember = await evaluate(running.cdp, `({
-    selected: document.querySelector('.onboarding-member-row[aria-checked="true"]')?.dataset.memberRole,
-    welcomeAbsent: !document.querySelector('.onboarding-welcome')
-  })`)
-  assert(resumedMember.selected === selectedRole && resumedMember.welcomeAbsent,
-    `Restart did not resume the unfinished member page: ${JSON.stringify(resumedMember)}`)
-  await clickByText(running.cdp, '.onboarding-member-footer button', initialCopy('下一步'))
+  // Welcome is the only member-free first page: a fresh library seeds exactly
+  // one Pi lead, so the Runtime page follows immediately.
+  await clickByText(running.cdp, '.onboarding-welcome button', initialCopy('开始'))
   await waitForSelector(running.cdp, '.onboarding-runtime-track', 5_000)
-  await assertProgress(running.cdp, 3)
-  captures.runtimeScan = join(outputDir, '04-runtime-scan-day-1040x700.png')
+  await assertProgress(running.cdp, 2)
+  captures.runtimeScan = join(outputDir, '03-runtime-scan-day-1040x700.png')
   await capture(running.cdp, captures.runtimeScan)
   await waitForSelector(running.cdp, '.onboarding-runtime-list, .onboarding-runtime-empty', 120_000)
   const runtimeAvailability = await evaluate(running.cdp, `
@@ -208,7 +161,7 @@ try {
   const runtimeSnapshot = await onboardingGet(running.cdp)
   assert(runtimeSnapshot.status === 'in_progress'
     && runtimeSnapshot.step === 'runtime'
-    && runtimeSnapshot.selectedMemberRole === selectedRole
+    && runtimeSnapshot.selectedMemberRole === null
     && runtimeSnapshot.runtimeSelection,
   `Runtime choice was not durably saved: ${JSON.stringify(runtimeSnapshot)}`)
   await closeApp(running)
@@ -226,7 +179,7 @@ try {
     && resumedRuntime.step === 'runtime'
     && resumedRuntime.runtimeSelection?.adapterKind === runtimeSnapshot.runtimeSelection.adapterKind,
   `Restart did not resume the unfinished Runtime page: ${JSON.stringify(resumedRuntime)}`)
-  await clickByText(running.cdp, '.onboarding-runtime-footer button', initialCopy('开始对话'))
+  await clickByText(running.cdp, '.onboarding-runtime-footer button', initialCopy('进入工作台'))
   await waitForExpression(running.cdp,
     `Boolean(document.querySelector('.camp-timeline:not([hidden]) .first-run-camp-welcome'))`,
     60_000)
@@ -234,39 +187,30 @@ try {
   const completed = await onboardingGet(running.cdp)
   assert(completed.status === 'completed'
     && completed.origin === 'onboarding'
-    && completed.selectedMemberRole === selectedRole
+    && completed.selectedMemberRole === null
     && completed.quickChatThreadId
     && completed.memberAgentId,
-  `Page three did not complete onboarding: ${JSON.stringify(completed)}`)
+  `The Runtime page did not complete onboarding: ${JSON.stringify(completed)}`)
   report.onboarding = completed
+  // A fresh library seeds only the Pi lead. Onboarding attaches the selected
+  // Runtime to that existing member and never creates a preset roster.
   const member = await request(running.cdp, 'members.get', { agentId: completed.memberAgentId })
-  const expectedPreset = await readInitialPreset(selectedRole)
-  for (const field of ['displayName', 'teamRole', 'professionalResponsibilities', 'personalityTraits', 'workingPrinciples', 'growthTopic']) {
-    assert(JSON.stringify(member[field]) === JSON.stringify(expectedPreset[field]),
-      `Saved member ${field} does not match the ${initialLanguage} preset: ${JSON.stringify(member[field])}`)
-  }
-  report.member = { agentId: member.agentId, displayName: member.displayName, presetLanguage: initialLanguage }
+  assert(member.displayName === 'Pi 主助手'
+    && member.teamRole === '内置主助手'
+    && member.avatarRef === null
+    && member.runtimeConfiguration?.adapterKind === runtimeSnapshot.runtimeSelection.adapterKind,
+  `Provisioned Pi lead is unexpectedly shaped: ${JSON.stringify(member)}`)
+  report.member = { agentId: member.agentId, displayName: member.displayName }
   const initialMembers = await request(running.cdp, 'members.list')
-  assert(initialMembers.length === 4, `Expected four initial members, received ${initialMembers.length}`)
-  const initialPresets = await Promise.all(['luoke', 'muwa', 'mianzhi', 'qilu'].map(readInitialPreset))
-  report.initialMembers = []
-  for (const preset of initialPresets) {
-    const profile = initialMembers.find((candidate) => candidate.avatarRef === preset.avatarRef)
-    assert(profile, `Missing initial member with avatar ${preset.avatarRef}`)
-    for (const field of ['displayName', 'teamRole', 'professionalResponsibilities', 'personalityTraits', 'workingPrinciples', 'growthTopic']) {
-      assert(JSON.stringify(profile[field]) === JSON.stringify(preset[field]),
-        `Initial member ${profile.agentId} ${field} does not match the ${initialLanguage} preset: ${JSON.stringify(profile[field])}`)
-    }
-    const runtimeConfigured = profile.runtimeConfiguration !== null
-    assert(runtimeConfigured === (profile.agentId === completed.memberAgentId),
-      `Unexpected Runtime configuration on initial member ${profile.agentId}`)
-    report.initialMembers.push({
-      agentId: profile.agentId,
-      displayName: profile.displayName,
-      presetLanguage: initialLanguage,
-      runtimeConfigured
-    })
-  }
+  assert(initialMembers.length === 1
+    && initialMembers[0].agentId === completed.memberAgentId
+    && initialMembers[0].runtimeConfiguration !== null,
+  `Expected the single provisioned Pi lead, received ${JSON.stringify(initialMembers)}`)
+  report.initialMembers = initialMembers.map((profile) => ({
+    agentId: profile.agentId,
+    displayName: profile.displayName,
+    runtimeConfigured: profile.runtimeConfiguration !== null
+  }))
   const beforeProjection = await request(running.cdp, 'camps.open', {
     traceId: randomUUID(),
     threadId: completed.quickChatThreadId
@@ -527,14 +471,6 @@ async function launchApp(port) {
   }
 }
 
-async function readInitialPreset(role) {
-  const directory = join(root, 'apps/desktop/src/renderer/src/assets/characters', role)
-  const base = JSON.parse(await readFile(join(directory, 'preset.json'), 'utf8'))
-  if (initialLanguage !== 'en') return base
-  const english = JSON.parse(await readFile(join(directory, 'preset.en.json'), 'utf8'))
-  return { ...base, ...english }
-}
-
 async function closeApp(app) {
   try {
     await Promise.race([app.cdp.send('Browser.close'), wait(1_000)])
@@ -626,8 +562,8 @@ async function assertProgress(cdp, step) {
       language: document.documentElement.lang
     }
   })()`)
-  const expectedLabel = progress.language === 'en' ? `Step ${step} of 3` : `第 ${step} 步，共 3 步`
-  assert(progress.text === `${step} / 3` && progress.label === expectedLabel && progress.tag === 'SPAN',
+  const expectedLabel = initialCopy('第 {0} 步，共 2 步').replace('{0}', String(step))
+  assert(progress.text === `${step} / 2` && progress.label === expectedLabel && progress.tag === 'SPAN',
     `Onboarding progress must be read-only and describe the current step: ${JSON.stringify(progress)}`)
 }
 

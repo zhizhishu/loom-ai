@@ -54,7 +54,7 @@ describe('direct DingTalk Open Platform member Bot provisioning', () => {
       'app.robot.config': [{}],
       'app.robot.enable': [{}],
       'app.robot.get': [{
-        robotCode: 'ding-app-1', mode: 'STREAM', name: '芝士', iconMediaId: 'media-1', robotStatus: 'ONLINE'
+        robotCode: 'ding-app-1', mode: 'STREAM', name: '成员甲', iconMediaId: 'media-1', robotStatus: 'ONLINE'
       }],
       'app.permission.add': [{}],
       'app.permission.list': [{
@@ -161,7 +161,7 @@ describe('direct DingTalk Open Platform member Bot provisioning', () => {
     const gateway = resumeGateway({ initialStatus: { versionStatus: 'RELEASE' } })
     const original = gateway.execute.bind(gateway)
     gateway.execute = async (request) => request.operation === 'app.get'
-      ? { unifiedAppId: 'u-app-1', appName: '芝士' } : original(request)
+      ? { unifiedAppId: 'u-app-1', appName: '成员甲' } : original(request)
     expect(await provisioner(gateway).create(input({
       appName: '后来改名', frozen: frozen(), resumeState: 'completed'
     }))).toMatchObject({ unifiedAppId: 'u-app-1', appKey: 'ding-app-1' })
@@ -209,7 +209,7 @@ describe('direct DingTalk Open Platform member Bot provisioning', () => {
       'app.get': [{ unifiedAppId: 'u-app-1' }],
       'app.credentials.get': [{ appKey: 'ding-app-1', appSecret: 'secret-1' }],
       'app.robot.get': [{
-        robotCode: 'ding-app-1', mode: 'STREAM', name: '芝士',
+        robotCode: 'ding-app-1', mode: 'STREAM', name: '成员甲',
         robotStatus: 'ONLINE'
       }],
       'app.permission.add': [{}],
@@ -328,7 +328,7 @@ describe('direct DingTalk Open Platform member Bot provisioning', () => {
 
 function input(overrides: Partial<DingTalkProvisioningInput> = {}): DingTalkProvisioningInput {
   return {
-    appName: '芝士',
+    appName: '成员甲',
     description: 'Rovai AI Teammate · 鉴定士',
     readAvatarPng: async () => new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0]),
     expectedCorpId: 'corp-1',
@@ -360,7 +360,7 @@ function resumeGateway(options: {
     'app.get': [{ unifiedAppId: 'u-app-1' }],
     'app.credentials.get': [{ appKey: 'ding-app-1', appSecret: 'secret-1' }],
     'app.robot.get': [{
-      robotCode: 'ding-app-1', mode: 'STREAM', name: '芝士',
+      robotCode: 'ding-app-1', mode: 'STREAM', name: '成员甲',
       robotStatus: 'ONLINE'
     }],
     'app.version.status': [

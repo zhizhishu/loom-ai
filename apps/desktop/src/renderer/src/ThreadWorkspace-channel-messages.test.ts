@@ -36,7 +36,7 @@ function message(overrides: Partial<ThreadMessageView> = {}): ThreadMessageView 
 function quote(overrides: Partial<ExternalQuote> = {}): ExternalQuote {
   return {
     kind: 'external_quote',
-    senderDisplayName: '芝士',
+    senderDisplayName: '成员甲',
     body: '先检查登录模块。\n再检查退出流程。',
     attachmentSummaries: [],
     contentDigest: `sha256:${'a'.repeat(64)}`,
@@ -62,7 +62,7 @@ function renderMessages(messages: ThreadMessageView[]): string {
       updatedAt: createdAt
     },
     members: [{
-      agentId: 'agent-1', displayName: '芝士', teamRole: '鉴定士',
+      agentId: 'agent-1', displayName: '成员甲', teamRole: '审查员',
       avatarRef: null, accent: 'var(--identity-1)', membershipStatus: 'active',
       leaveRequestedAt: null, profilePresence: 'present', memberOrder: 0,
       isDefaultLead: true, version: 1
@@ -138,7 +138,7 @@ describe('channel message presentation', () => {
     expect(localPreview).not.toBeNull()
     expect(externalPreview).not.toBeNull()
     expect(externalPreview?.[1]).toBe(localPreview?.[1])
-    expect(externalPreview?.[0]).toContain('<strong>芝士</strong>')
+    expect(externalPreview?.[0]).toContain('<strong>成员甲</strong>')
     expect(externalPreview?.[0]).not.toMatch(/<(?:button|a)\b|tabindex=|role="(?:button|link)"/)
     expect(externalMarkup).not.toContain('external-quote-segment')
     expect(externalMarkup).toContain('</span></span><span>请继续检查。</span>')
@@ -160,8 +160,8 @@ describe('channel message presentation', () => {
     expect(markup).not.toContain('<span>\n\n</span>')
     expect(markup).toContain('<span> 第一行\n\n第二行</span>')
     expect(createStructuredMessageClipboardData(content, [{
-      agentId: 'agent-1', displayName: '芝士'
-    }])?.text).toContain('\n\n@芝士 第一行\n\n第二行')
+      agentId: 'agent-1', displayName: '成员甲'
+    }])?.text).toContain('\n\n@成员甲 第一行\n\n第二行')
   })
 
   it('also calls the channel Owner “你” when a local reply points to their message', () => {

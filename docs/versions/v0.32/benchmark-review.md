@@ -66,12 +66,12 @@ collaboration lift。
 
 | 成员 | Runtime / 模型 | 正式 Run 数 | 累计 Run 时间 | 平均 Run 时间 |
 |---|---|---:|---:|---:|
-| 小狐狸 | Codex `gpt-5.6-sol` medium | 36 | 1876.3s | 52.1s |
-| 小河狸 | Codex `gpt-5.6-sol` medium | 12 | 1008.8s | 84.1s |
-| 咕咕 | OpenCode `opencode/big-pickle` | 12 | 2916.6s | 243.1s |
-| 小兔 | Antigravity `gemini-3.6-flash-high` | 6 | 507.2s | 84.5s |
+| 队员甲 | Codex `gpt-5.6-sol` medium | 36 | 1876.3s | 52.1s |
+| 队员乙 | Codex `gpt-5.6-sol` medium | 12 | 1008.8s | 84.1s |
+| 队员丙 | OpenCode `opencode/big-pickle` | 12 | 2916.6s | 243.1s |
+| 队员丁 | Antigravity `gemini-3.6-flash-high` | 6 | 507.2s | 84.5s |
 
-不同成员承担的任务不同，不能把该表当作模型横向排行榜；但关键路径多次由咕咕结束，说明
+不同成员承担的任务不同，不能把该表当作模型横向排行榜；但关键路径多次由队员丙结束，说明
 OpenCode tester 是当前 wall-clock 优化的首要观察点。此前 `north-mini-code-free` 在真实 Smoke
 中漏掉 Task、测试和显式返回并错误宣称完成；`big-pickle` 在本轮 12/12 协作审计中履行了返回
 责任，可靠性更高，但速度明显较慢。后续应使用对称 micro-case 比较可用 OpenCode 模型，而不是

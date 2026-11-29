@@ -126,7 +126,7 @@ function episode(
       ? {
         messageId: 'message-1',
         authorId: 'agent-1',
-        authorDisplayName: '洛克',
+        authorDisplayName: '成员甲',
         summary: '@你 请确认方案',
         available: true
       }
@@ -382,7 +382,7 @@ describe('Notification attention controller', () => {
       mention: {
         messageId: 'message-new',
         authorId: 'agent-1',
-        authorDisplayName: '洛克',
+        authorDisplayName: '成员甲',
         summary: '第二条消息提到你',
         available: true
       },
@@ -469,7 +469,7 @@ describe('Notification attention controller', () => {
 
 it('suppresses completion only on its exact reading surface, without changing unread attention', () => {
   const privateChange = change(episode('turn_completed'), 1)
-  privateChange.headsUpSignal!.action.singleChat = { conversationId: 'private-1', agentId: 'agent-1', agentDisplayName: '洛克', agentRunId: 'run-1' }
+  privateChange.headsUpSignal!.action.singleChat = { conversationId: 'private-1', agentId: 'agent-1', agentDisplayName: '成员甲', agentRunId: 'run-1' }
   const state = applyNotificationHeadsUpChanges({ entries: [], overflowEntries: [] }, [privateChange])
   const publicSource = { threadId: 'camp-1', snapshotSequence: 1, messageIds: [], campTurnIds: [], agentRunIds: [], approvalIds: [], surfaceVisible: true }
   for (const conversationId of [undefined, 'private-2', 'successor-1']) {

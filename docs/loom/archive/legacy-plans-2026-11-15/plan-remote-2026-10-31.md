@@ -54,7 +54,7 @@
 
 | 轮 | 现象 | 根因 | 处置 |
 |---|---|---|---|
-| 1 | 叮叮第一条 `rovai mission get` 即 `builtin_tool.cli_error`，Run 秒结束 | Codex Linux 沙箱（`workspace-write`）seccomp 拒绝 Unix socket：沙箱内 `connect(/tmp/rovai-builtin-*/core.sock)` = `EPERM`，`danger-full-access` 或 `network_access=true` 才通 | bero `loom` 的 `~/.codex/config.toml` 加 `[sandbox_workspace_write] network_access = true`；写入 `server-preview.md` |
+| 1 | 队员甲第一条 `rovai mission get` 即 `builtin_tool.cli_error`，Run 秒结束 | Codex Linux 沙箱（`workspace-write`）seccomp 拒绝 Unix socket：沙箱内 `connect(/tmp/rovai-builtin-*/core.sock)` = `EPERM`，`danger-full-access` 或 `network_access=true` 才通 | bero `loom` 的 `~/.codex/config.toml` 加 `[sandbox_workspace_write] network_access = true`；写入 `server-preview.md` |
 | 2 | `rovai loom status` 成功、读到 LOOM 指引；`rovai loom plan` 反复 `builtin_tool.invalid_input`，计划未导入 | `--help` 只说三项是数组，reference 无文件样例；CLI 对字段错误只回通用 `invalid_input`（本机复现：`null` / 多字段 / 字段名错 / 大写 condition 全同一句） | 模型上下文变更 r3（加完整计划 JSON 样例 + plan 描述指向 reference），待用户二次确认 |
 
 结论：多主机路线的远端执行链在「CLI ↔ Core」这一层已打通；剩余阻塞是计划文件格式对模型不可见，属文案问题，不是架构问题。
@@ -88,7 +88,7 @@ Core 不代用户安装 Runtime。App 只展示这一行并提供复制，不执
 ```json
 {
   "agentId": "agent_1",
-  "displayName": "叮叮",
+  "displayName": "队员甲",
   "runtime": "codex-cli",
   "bootstrap": "[SESSION_CHARTER]\n…",
   "mcp": { "mcp_servers": { } }

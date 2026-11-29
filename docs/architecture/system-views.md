@@ -13,7 +13,7 @@ Rovai AI 是本地优先的多 Agent 协作工作台。队员拥有长期身份�
 | 章节 | 关注的问题 | 图 |
 | --- | --- | --- |
 | 一、协作模型与系统全景 | 长期队员、协作空间、Core 与原生 Runtime 如何组成系统？ | 01 系统全景架构 |
-| 二、队员身份与 Runtime | 长期队员与执行引擎是什么关系？ | 02 咕咕的会话、Runtime 与记忆 |
+| 二、队员身份与 Runtime | 长期队员与执行引擎是什么关系？ | 02 队员丙的会话、Runtime 与记忆 |
 | 三、Camp、Conversation 与 AgentRun | 共享讨论与独立会话如何共同承载执行？ | 03 会话与执行关系 |
 | 四、A2A 通信与成果交接 | 如何寻址、委托、返回并交付成果？ | 04 A2A 调用与返回 |
 | 五、协作组织与任务责任 | 如何选择协作方式、分配责任并交接成果？ | 05 协作组织与任务责任 |
@@ -33,11 +33,11 @@ Rovai 以长期队员为协作主体，通过 Camp 组织共同工作，并连�
 
 ## 二、队员身份与 Runtime
 
-### 图 02：咕咕的会话、Runtime 与记忆
+### 图 02：队员丙的会话、Runtime 与记忆
 
-咕咕可以参与不同会话、切换执行引擎，并在获授权的范围内沿用长期记忆。
+队员丙可以参与不同会话、切换执行引擎，并在获授权的范围内沿用长期记忆。
 
-![手绘示意：咕咕连接两个会话、Codex 与 Claude Code，以及共同记忆、队员记忆和队员间记忆](assets/system-views/02-identity-runtime.svg)
+![手绘示意：队员丙连接两个会话、Codex 与 Claude Code，以及共同记忆、队员记忆和队员间记忆](assets/system-views/02-identity-runtime.svg)
 
 ## 三、Camp、Conversation 与 AgentRun
 
@@ -51,16 +51,16 @@ Rovai 以长期队员为协作主体，通过 Camp 组织共同工作，并连�
 
 ### 图 04：A2A 委托、成果交接与返回
 
-叮叮请芝士评审方案，芝士再请咕咕复现边界问题。公共消息保留协作来路，定向 Delivery 推动接收者执行；
+队员甲请队员乙评审方案，队员乙再请队员丙复现边界问题。公共消息保留协作来路，定向 Delivery 推动接收者执行；
 返回结果时仍由发送者显式选择目标，Core 不从调用祖先或回复锚点自动推断 return 路由。
 
-![四格分镜：叮叮发出评审请求，Core 发布和投递，芝士继续委托咕咕，发送者显式选择芝士与叮叮作为返回目标](assets/system-views/04-a2a-handoff.svg)
+![四格分镜：队员甲发出评审请求，Core 发布和投递，队员乙继续委托队员丙，发送者显式选择队员乙与队员甲作为返回目标](assets/system-views/04-a2a-handoff.svg)
 
 ## 五、协作组织与任务责任
 
 ### 图 05：对等协作、长期责任与协作方法
 
-以完成 CSV 导出功能为例，叮叮担任本次 Default Lead，芝士负责评审，咕咕负责验证。三位同伴直接协作：
+以完成 CSV 导出功能为例，队员甲担任本次 Default Lead，队员乙负责评审，队员丙负责验证。三位同伴直接协作：
 跨 Run 的持续责任使用 Task，协作方法使用 Skill，同一请求需要多人参与时直接发送一条多目标公开消息。
 成员回复都是普通消息，进入发起者的 FIFO；Core 不建立 Barrier，也不保证“收齐后一次唤醒”。
 
@@ -70,7 +70,7 @@ Rovai 以长期队员为协作主体，通过 Camp 组织共同工作，并连�
 
 ### 图 06：加载、执行与会话接续
 
-以咕咕使用 Codex 处理 A2A 请求为例。请求经收件人 FIFO 队列、Dispatch Pump 与 Scheduler 进入执行；Runtime Fleet 取得兼容的 Warm Host，或冷启动 Host，并为本轮绑定新的 Lease。Run 结束后，静默且可复用的常驻 Host 回到 IdleWarm；Native Session 按自身兼容条件继续接续。
+以队员丙使用 Codex 处理 A2A 请求为例。请求经收件人 FIFO 队列、Dispatch Pump 与 Scheduler 进入执行；Runtime Fleet 取得兼容的 Warm Host，或冷启动 Host，并为本轮绑定新的 Lease。Run 结束后，静默且可复用的常驻 Host 回到 IdleWarm；Native Session 按自身兼容条件继续接续。
 
 ![单次 AgentRun 时序：队列与调度、Warm Host 取得或冷启动、Lease 绑定、会话与输入、原生执行，以及 Host 回到 IdleWarm](assets/system-views/06-run-lifecycle.svg)
 
@@ -94,7 +94,7 @@ Session Bootstrap 在顶部展开会话约定、队员身份和记忆入口三�
 
 普通成员会话在建立时获得 Bootstrap，后续 Run 持续接收新的动态上下文。对于已接入原生压缩信号的 Runtime 路径，平台在后续受控输入中补送稳定引导，接续同一个 Native Session。
 
-![四格手绘：咕咕建立会话、接收新工作、原生历史压缩，以及稳定引导的补送](assets/system-views/09-session-context.svg)
+![四格手绘：队员丙建立会话、接收新工作、原生历史压缩，以及稳定引导的补送](assets/system-views/09-session-context.svg)
 
 ## 九、记忆与队员成长
 

@@ -454,8 +454,8 @@ app.whenReady().then(async () => {
     value = await state()
     const hover = value.rects[0]
     window.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(hover.x + hover.width / 2), y: Math.round(hover.y + hover.height / 2) })
-    await waitForState(value => value.tooltip?.startsWith('洛可 · '), 'the hovered member tooltip')
-    assert.ok((await state()).tooltip?.startsWith('洛可 · '), 'Hover exposes the member name and status')
+    await waitForState(value => value.tooltip?.startsWith('成员甲 · '), 'the hovered member tooltip')
+    assert.ok((await state()).tooltip?.startsWith('成员甲 · '), 'Hover exposes the member name and status')
     window.webContents.sendInputEvent({ type: 'mouseMove', x: 800, y: 400 })
     await capture('avatar-rail-day-1440')
     await click('[data-count="20"]')
@@ -697,7 +697,7 @@ app.whenReady().then(async () => {
     assert.equal(recipientState.focused, 'execution-recipient-overflow')
     await run("document.querySelector('.execution-recipient-avatar').focus({preventScroll:true})")
     await settle()
-    assert.equal((await recipients()).tooltip, '沐瓦')
+    assert.equal((await recipients()).tooltip, '成员乙')
     await key('Escape')
     assert.ok((await recipients()).drawer && !(await recipients()).tooltip, 'Name Escape preserves execution detail')
 

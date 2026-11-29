@@ -1,4 +1,4 @@
-import { readFile, access, mkdtemp, readdir, rm, truncate, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, readdir, rm, truncate, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -414,7 +414,7 @@ describe('DingTalk channel account connection', () => {
       openSpaceId: 'dtv1.card//IM_ROBOT.owner-a',
       robotCode: 'robot-a',
       space: 'p2p',
-      cardParamMap: dingtalkMemberBotWelcomeCardParams('芝士')
+      cardParamMap: dingtalkMemberBotWelcomeCardParams('成员甲')
     })
     expect(fixture.intent()).toMatchObject({ state: 'completed' })
   })
@@ -440,8 +440,16 @@ describe('DingTalk channel account connection', () => {
   it('retries the same publication after an initially missing avatar is supplied', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'rovai-dingtalk-avatar-retry-'))
     let avatarRef: string | null = null
-    const bytes = await readFile(join(import.meta.dirname, '../renderer/src/assets/characters/luoke/icon-192.png'))
-    const avatarSource = new ControlledMemberBotAvatarSourceResolver({ read: vi.fn() }, async () => bytes, directory)
+    const png240 = minimalMemberPng(240)
+    const avatarSource = new ControlledMemberBotAvatarSourceResolver({
+      read: vi.fn(async () => ({
+        mediaType: 'image/png' as const,
+        bytes: png240,
+        width: 240,
+        height: 240,
+        crop: { centerX: 120, centerY: 120, size: 240 }
+      }))
+    }, directory)
     const fixture = completedBotFixture({ beforeApp: 'created', avatarSource, memberAvatarRef: () => avatarRef })
     try {
       await expect(fixture.service.publish('agent-a')).rejects.toThrow('dingtalk_member_bot_avatar_unavailable')
@@ -449,7 +457,7 @@ describe('DingTalk channel account connection', () => {
       expect(fixture.intent()).toMatchObject({ state: 'failed_recoverable', publicationIntentId: 'intent-a' })
       expect(await readdir(directory)).toEqual([])
 
-      avatarRef = 'rovai://member-avatar/builtin/luoke/v1'
+      avatarRef = 'rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338'
       await expect(fixture.service.publish('agent-a')).resolves.toBeUndefined()
       expect(fixture.provision).toHaveBeenCalledOnce()
       expect(fixture.intent()).toMatchObject({ state: 'completed', publicationIntentId: 'intent-a' })
@@ -1082,14 +1090,14 @@ describe('DingTalk channel account connection', () => {
           account: null,
           memberBots: [{
             agentId: 'agent-a', accountId: 'account-a', unifiedAppId: 'u-app-a',
-            appKey: 'ding-app-a', robotCode: 'robot-a', botDisplayName: '芝士',
+            appKey: 'ding-app-a', robotCode: 'robot-a', botDisplayName: '成员甲',
             credentialRef: 'dingtalk-credential-a', status: 'published', failureCode: null,
             version: 1
           }],
           publicationIntents: [{
             publicationIntentId: 'intent-a', agentId: 'agent-a', accountId: 'account-a',
             expectedUserIdDigest: `sha256:${'a'.repeat(64)}`, expectedCorpId: 'corp-a',
-            requestedAppName: '芝士', provisioningMode: 'direct_open_platform',
+            requestedAppName: '成员甲', provisioningMode: 'direct_open_platform',
             state: 'failed_recoverable', remoteUnifiedAppId: 'u-app-a', appKey: 'ding-app-a',
             robotCode: 'robot-a', credentialRef: 'dingtalk-credential-a', versionId: 'version-a',
             approvalMode: 'NO_APPROVAL', lastCompletedStep: 'stream_verified',
@@ -1182,13 +1190,13 @@ function completedBotFixture(options: {
   const bot = {
     agentId: 'agent-a', accountId: owner.accountId,
     unifiedAppId: options.emptyFrozenAppId ? '' : 'u-app-a',
-    appKey: 'ding-app-a', robotCode: 'robot-a', botDisplayName: '芝士',
+    appKey: 'ding-app-a', robotCode: 'robot-a', botDisplayName: '成员甲',
     credentialRef: 'dingtalk-credential-a', status: 'published', failureCode: null, version: 1
   }
   let intent: Record<string, unknown> = {
     publicationIntentId: 'intent-a', agentId: 'agent-a', accountId: owner.accountId,
     expectedUserIdDigest: owner.userIdDigest, expectedCorpId: owner.corpId,
-    requestedAppName: '芝士', provisioningMode: 'direct_open_platform',
+    requestedAppName: '成员甲', provisioningMode: 'direct_open_platform',
     state: 'completed', remoteUnifiedAppId: bot.unifiedAppId, appKey: bot.appKey,
     robotCode: bot.robotCode, credentialRef: bot.credentialRef, versionId: 'version-a',
     approvalMode: 'NO_APPROVAL', lastCompletedStep: 'completed', failureCode: null,
@@ -1219,7 +1227,7 @@ function completedBotFixture(options: {
         transportConversations: [], pendingAggregates: []
       }
       if (method === 'members.get') return {
-        agentId: 'agent-a', displayName: '芝士', avatarRef: options.memberAvatarRef?.() ?? null, teamRole: '鉴定士'
+        agentId: 'agent-a', displayName: '成员甲', avatarRef: options.memberAvatarRef?.() ?? null, teamRole: '鉴定士'
       }
       const command = params.command ?? {}
       commands.push(method)
@@ -1341,4 +1349,20 @@ function executionSource(
     externalMessageId: 'card-run-1',
     state: status === 'running' ? 'active' : 'terminal_sealed'
   }
+}
+
+/** Neutral managed-rendition PNG fixture: minimal square PNG of the given edge. */
+function minimalMemberPng(edge: number): Uint8Array {
+  const u32 = (value: number): number[] => [
+    (value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff
+  ]
+  return Uint8Array.from([
+    137, 80, 78, 71, 13, 10, 26, 10, // PNG signature
+    ...u32(13), 73, 72, 68, 82, // IHDR
+    ...u32(edge), ...u32(edge), // width, height
+    8, 6, 0, 0, 0, // bit depth 8, RGBA, no compression/filter/interlace
+    0, 0, 0, 0, // IHDR CRC (not verified by inspectPng)
+    ...u32(0), 73, 69, 78, 68, // IEND
+    0, 0, 0, 0 // IEND CRC (not verified by inspectPng)
+  ])
 }

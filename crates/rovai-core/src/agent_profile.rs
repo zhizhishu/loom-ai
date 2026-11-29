@@ -497,12 +497,27 @@ fn valid_pi_purge_persona_source(source: &PiPurgePersonaSource) -> bool {
             && !value.chars().any(char::is_control)
     }
     source.sha256.len() == 64
-        && source.sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        && source
+            .sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         && short_text(&source.file_name, 255)
-        && source.name.as_deref().is_none_or(|value| short_text(value, 120))
-        && source.origin.as_deref().is_none_or(|value| short_text(value, 500))
-        && source.version.as_deref().is_none_or(|value| short_text(value, 120))
-        && source.license.as_deref().is_none_or(|value| short_text(value, 120))
+        && source
+            .name
+            .as_deref()
+            .is_none_or(|value| short_text(value, 120))
+        && source
+            .origin
+            .as_deref()
+            .is_none_or(|value| short_text(value, 500))
+        && source
+            .version
+            .as_deref()
+            .is_none_or(|value| short_text(value, 120))
+        && source
+            .license
+            .as_deref()
+            .is_none_or(|value| short_text(value, 120))
         && chrono::DateTime::parse_from_rfc3339(&source.imported_at).is_ok()
 }
 
@@ -511,7 +526,8 @@ fn valid_pi_purge_persona_source(source: &PiPurgePersonaSource) -> bool {
 // future V2 storage may give Persona its own table without changing the API.
 fn saved_pi_purge(json_text: &str) -> Result<Option<PiPurgeSelection>> {
     let value: Value = serde_json::from_str(json_text)?;
-    value.get("piPurge")
+    value
+        .get("piPurge")
         .filter(|v| !v.is_null())
         .map(|v| serde_json::from_value(v.clone()).map_err(Into::into))
         .transpose()
@@ -523,7 +539,9 @@ fn permissions_with_pi_purge(
 ) -> Result<String> {
     let mut document = serde_json::to_value(permissions)?;
     if let Some(preference) = preference {
-        document.as_object_mut().context("permission document is not an object")?
+        document
+            .as_object_mut()
+            .context("permission document is not an object")?
             .insert("piPurge".to_string(), serde_json::to_value(preference)?);
     }
     Ok(serde_json::to_string(&document)?)
@@ -1436,8 +1454,10 @@ impl AgentProfileService {
                 raw_agent_profile_from_row,
             )
             .optional()?;
-        raw.map(|profile| self.materialize_profile(database, profile))
-            .transpose()
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        Ok(Some(self.materialize_profile(database, raw)?))
     }
 
     pub fn reorder_profiles(
@@ -4786,12 +4806,11 @@ fn startup_bound_pi_generation_blocker(
     // The seed allocates the real Agent ID, so the row id alone never identifies it:
     // only the reserved slug paired with that id marks the seeded member. Ordinary
     // profiles store their own Agent ID in `slug`, so they never match this marker.
-    let seeded_member = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_profile WHERE id = ?1 AND slug = ?2)",
-            params![agent_id, LOOM_BUILTIN_PI_PRIMARY_SLUG],
-            |row| row.get::<_, i64>(0),
-        )? != 0;
+    let seeded_member = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_profile WHERE id = ?1 AND slug = ?2)",
+        params![agent_id, LOOM_BUILTIN_PI_PRIMARY_SLUG],
+        |row| row.get::<_, i64>(0),
+    )? != 0;
     if !seeded_member {
         // An ordinary or pre-guard profile is never asked about the guard column.
         return Ok(None);
@@ -4860,7 +4879,9 @@ pub fn resolve_frozen_runtime(
     // transaction may invoke resolve_remote_frozen_runtime; other paths must
     // report the missing integration instead of silently choosing a local CLI.
     if crate::remote_execution::authority_table_available(transaction, "member_execution_target")?
-        && crate::remote_execution::load_member_target(transaction, agent_id)?.selection.is_some()
+        && crate::remote_execution::load_member_target(transaction, agent_id)?
+            .selection
+            .is_some()
     {
         return Ok(Err(runtime_blocker(
             "remote_run_creation_not_connected",
@@ -5227,7 +5248,10 @@ fn resolve_frozen_runtime_binding_with_snapshot(
 /// A remote mapping can only exist once the node catalog tables exist. Pre-migration
 /// fixtures have no such table and therefore no remote installation to reject.
 fn remote_installation_present(connection: &Connection, installation_id: &str) -> Result<bool> {
-    if !crate::remote_execution::authority_table_available(connection, "remote_runtime_installation")? {
+    if !crate::remote_execution::authority_table_available(
+        connection,
+        "remote_runtime_installation",
+    )? {
         return Ok(false);
     }
     crate::remote_execution::is_remote_installation(connection, installation_id)
@@ -5236,17 +5260,27 @@ fn remote_installation_present(connection: &Connection, installation_id: &str) -
 /// Pure shipped adapter validation for a remote selection; no installation,
 /// filesystem, runtime probe or inherited environment is needed.
 pub(crate) fn validate_remote_member_configuration(
-    adapter_kind: AdapterKind, model: &ModelSelection, permissions: &AdapterPermissionConfig,
+    adapter_kind: AdapterKind,
+    model: &ModelSelection,
+    permissions: &AdapterPermissionConfig,
 ) -> Result<Option<RuntimeConfigurationBlocker>> {
     let descriptors = AgentRuntimeAdapterRegistry::default().permission_options(adapter_kind);
     let binding = ResolvedRuntimeBinding {
-        adapter_kind, installation_id:"remote-selection".into(),
-        model:ModelSelection::RuntimeDefault, permissions:permissions.clone(),
+        adapter_kind,
+        installation_id: "remote-selection".into(),
+        model: ModelSelection::RuntimeDefault,
+        permissions: permissions.clone(),
     };
-    if let Some(issue) = runtime_configuration_issue(
-        "[]", 1, &serde_json::to_string(&descriptors)?, &binding,
-    )? { return Ok(Some(runtime_blocker(issue.code,issue.payload))); }
-    match resolve_model_selection(adapter_kind, &provisional_runtime_models(adapter_kind), model)? {
+    if let Some(issue) =
+        runtime_configuration_issue("[]", 1, &serde_json::to_string(&descriptors)?, &binding)?
+    {
+        return Ok(Some(runtime_blocker(issue.code, issue.payload)));
+    }
+    match resolve_model_selection(
+        adapter_kind,
+        &provisional_runtime_models(adapter_kind),
+        model,
+    )? {
         Ok(_) => Ok(None),
         Err(blocker) => Ok(Some(blocker)),
     }
@@ -5424,7 +5458,10 @@ pub(crate) fn resolve_remote_frozen_runtime(
             projection.binding_compatibility_digest,
             &remote_identity,
         )?,
-        host_config_digest: remote_compatible_digest(projection.host_config_digest, &remote_identity)?,
+        host_config_digest: remote_compatible_digest(
+            projection.host_config_digest,
+            &remote_identity,
+        )?,
         config_digest: String::new(),
     };
     frozen.refresh_config_digest()?;
@@ -6600,16 +6637,28 @@ fn pi_purge_selection_roundtrips_without_entering_runtime_permissions() {
     };
     for (values, expected) in [
         (json!({ "loom_file_access": "workspace_read_only" }), false),
-        (json!({ "loom_file_access": { "mode": "workspace_read_only" } }), false),
+        (
+            json!({ "loom_file_access": { "mode": "workspace_read_only" } }),
+            false,
+        ),
         (json!({ "loom_file_access": "workspace_read_write" }), false),
-        (json!({ "loom_file_access": { "mode": "workspace_read_write" } }), false),
+        (
+            json!({ "loom_file_access": { "mode": "workspace_read_write" } }),
+            false,
+        ),
         (json!({ "loom_file_access": "workspace_workflow" }), false),
-        (json!({ "loom_file_access": { "mode": "workspace_workflow" } }), false),
+        (
+            json!({ "loom_file_access": { "mode": "workspace_workflow" } }),
+            false,
+        ),
         (json!({}), true),
         (json!({ "loom_file_access": "native" }), true),
         (json!({ "loom_file_access": { "mode": "native" } }), true),
         (json!({ "loom_file_access": "workspace" }), true),
-        (json!({ "loom_file_access": { "mode": "workspace_read_write", "tools": ["read"] } }), true),
+        (
+            json!({ "loom_file_access": { "mode": "workspace_read_write", "tools": ["read"] } }),
+            true,
+        ),
     ] {
         let mut candidate = permissions.clone();
         candidate.values = values.clone();
@@ -8193,7 +8242,7 @@ mod slow_tests {
         let original = service
             .get_profile(&database, "agent_1")
             .unwrap()
-            .expect("Luoke should exist");
+            .expect("fixture member should exist");
         let invalid_avatar = service.set_avatar(
             &mut database,
             &user_command(
@@ -8222,7 +8271,7 @@ mod slow_tests {
         let legacy = service
             .get_profile(&database, "agent_1")
             .unwrap()
-            .expect("Luoke should exist");
+            .expect("fixture member should exist");
         let preserved = service
             .update_profile(
                 &mut database,
@@ -8237,7 +8286,7 @@ mod slow_tests {
         let updated = service
             .get_profile(&database, "agent_1")
             .unwrap()
-            .expect("updated Luoke should exist");
+            .expect("updated fixture member should exist");
         let changed_legacy = service.set_avatar(
             &mut database,
             &user_command(
@@ -9711,7 +9760,7 @@ mod slow_tests {
             .set_presence(
                 &mut database,
                 &user_command(
-                    "away-qilu",
+                    "away-delta",
                     SetMemberPresenceCommand {
                         agent_id: profile.agent_id,
                         expected_version: profile.version,
@@ -10188,11 +10237,11 @@ mod slow_tests {
             .remove_member(
                 &mut database,
                 &user_command(
-                    "remove-qilu-mismatch",
+                    "remove-delta-mismatch",
                     RemoveMemberCommand {
                         agent_id: profile.agent_id.clone(),
                         expected_version: profile.version,
-                        confirmation_name: "QILU".to_string(),
+                        confirmation_name: "TEST DELTA".to_string(),
                     },
                 ),
             )
@@ -10206,7 +10255,7 @@ mod slow_tests {
             .remove_member(
                 &mut database,
                 &user_command(
-                    "remove-qilu",
+                    "remove-delta",
                     RemoveMemberCommand {
                         agent_id: profile.agent_id.clone(),
                         expected_version: profile.version,
@@ -10253,7 +10302,7 @@ mod slow_tests {
             .create_profile(
                 &mut database,
                 &user_command(
-                    "reuse-qilu-name",
+                    "reuse-delta-name",
                     create_identity(&profile.display_name, "用于验证名称全局保留。"),
                 ),
             )
@@ -10267,8 +10316,8 @@ mod slow_tests {
             .create_profile(
                 &mut database,
                 &user_command(
-                    "create-qilu-replacement",
-                    create_identity("新绮露", "用于验证后台生成新的内部 ID。"),
+                    "create-delta-replacement",
+                    create_identity("Replacement Member", "用于验证后台生成新的内部 ID。"),
                 ),
             )
             .expect("replacement profile should be created");
@@ -10277,7 +10326,7 @@ mod slow_tests {
             .list_profiles(&database)
             .expect("profiles should load")
             .into_iter()
-            .find(|candidate| candidate.display_name == "新绮露")
+            .find(|candidate| candidate.display_name == "Replacement Member")
             .expect("replacement should be visible");
         assert_eq!(replacement.agent_id, "agent_5");
         assert!(
@@ -10369,7 +10418,7 @@ mod slow_tests {
             .update_profile(
                 &mut database,
                 &user_command(
-                    "edit-qilu",
+                    "edit-delta",
                     UpdateAgentProfileCommand {
                         working_principles: "只在未来 Run 生效。".to_string(),
                         ..update_identity(&profile, &profile.display_name)
@@ -10459,7 +10508,7 @@ mod slow_tests {
             .set_presence(
                 &mut database,
                 &user_command(
-                    "away-luoke",
+                    "away-alpha",
                     SetMemberPresenceCommand {
                         agent_id: profile.agent_id.clone(),
                         expected_version: profile.version,

@@ -132,7 +132,7 @@ try {
   const codexInstallation = await configureCodexRuntime(core.request, restoredHealth, ['agent_1'])
   const ready = await core.request('camps.creationPreflight')
   if (!ready.admissible || ready.initialLeadAgentId !== 'agent_1') {
-    throw new Error(`Ready-first Lead selection did not select Luoke: ${JSON.stringify(ready)}`)
+    throw new Error(`Ready-first Lead selection did not select the first ready member: ${JSON.stringify(ready)}`)
   }
 
   const sendCommandId = crypto.randomUUID()

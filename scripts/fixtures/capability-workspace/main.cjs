@@ -343,7 +343,7 @@ app.whenReady().then(async () => {
     assert.ok(!(await draft()).includes('fixture-header-credential'), 'A late reveal cannot reach a different selected MCP')
     await click('清空')
     assert.equal(await run("document.querySelectorAll('.capability-member-choice[aria-pressed=true]').length"), 0)
-    await click('沐瓦')
+    await click('成员甲')
     assert.equal(await run("document.querySelectorAll('.capability-member-choice[aria-pressed=true]').length"), 1)
     assert.equal(await run("window.capabilityTest.requests.at(-1).method"), 'mcp.servers.setMembers')
     const json = '{\n  "mcpServers": {"docs": {"command": "node", "args": ["draft.mjs"]}}\n}'

@@ -98,7 +98,7 @@ last_updated: 2026-08-17
   `codesign --verify --deep --strict`；
 - `pnpm accept:onboarding-ui` 报告：
   `/var/folders/49/z0f8w56s28j4pfc7t80cm3w80000gq/T/rovai-onboarding-ui-accept-5GEapH/captures/report.json`；
-  1040×700 下证明 qilu、TRAE `installed_unverified`、Active“初次集结”、单 Member/Default Lead、
+  1040×700 下证明 builtin-4、TRAE `installed_unverified`、Active“初次集结”、单 Member/Default Lead、
   starter Draft-only、focus/caret 与 restart persistence；
 - 人工复核 `01`～`09` day/night 截图，无页面级裁切或溢出，两个主题保持同一结构与状态语义；
 - `/Applications/Rovai AI.app` 与验收包的 Main、Core、CLI、`app.asar` 逐字节一致；安装版启动后恰有

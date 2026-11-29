@@ -49,10 +49,10 @@ Sandboxed Renderer
 v0.14 新写入引用只有：
 
 ```text
-rovai://member-avatar/builtin/luoke/v1
-rovai://member-avatar/builtin/muwa/v1
-rovai://member-avatar/builtin/mianzhi/v1
-rovai://member-avatar/builtin/qilu/v1
+rovai://member-avatar/builtin/builtin-1/v1
+rovai://member-avatar/builtin/builtin-2/v1
+rovai://member-avatar/builtin/builtin-3/v1
+rovai://member-avatar/builtin/builtin-4/v1
 
 rovai://member-avatar/managed/{canonical-lowercase-uuid}
 ```
@@ -79,10 +79,10 @@ Core 使用结构化解析器校验 scheme、host、段数、闭集 role、版�
 
 | Profile ID | 保留 handle | 内置外观 |
 |---|---|---|
-| `agent-luoke` | `luoke` | `builtin/luoke/v1` |
-| `agent-muwa` | `muwa` | `builtin/muwa/v1` |
-| `agent-mianzhi` | `mianzhi` | `builtin/mianzhi/v1` |
-| `agent-qilu` | `qilu` | `builtin/qilu/v1` |
+| `agent_1` | `builtin-1` | `builtin/builtin-1/v1` |
+| `agent_2` | `builtin-2` | `builtin/builtin-2/v1` |
+| `agent_3` | `builtin-3` | `builtin/builtin-3/v1` |
+| `agent_4` | `builtin-4` | `builtin/builtin-4/v1` |
 
 Migration v25 不增加列，只为固定 ID 且 `avatar_ref IS NULL` 的行补值，并推进该
 Profile 的 version。它不覆盖已有头像，不恢复归档成员，不还原被用户编辑的

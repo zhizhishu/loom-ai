@@ -1492,6 +1492,7 @@ mod tests {
         let database = Database::open(&directory).unwrap();
         let store = McpConfigStore::new(directory.join("mcp.json"));
         let library = SkillLibraryService::new(directory.join("skill-library")).unwrap();
+        crate::test_support::seed_test_members(&database).unwrap();
         let profile = AgentProfileService::default()
             .list_profiles(&database)
             .unwrap()
@@ -1558,6 +1559,7 @@ mod tests {
         let mut database = Database::open(&directory).unwrap();
         let store = McpConfigStore::new(directory.join("mcp.json"));
         let library = SkillLibraryService::new(directory.join("skill-library")).unwrap();
+        crate::test_support::seed_test_members(&database).unwrap();
         let profile = AgentProfileService::default()
             .list_profiles(&database)
             .unwrap()
@@ -2408,6 +2410,7 @@ mod tests {
         let mut database = Database::open(&directory).unwrap();
         let store = McpConfigStore::new(directory.join("mcp.json"));
         let library = SkillLibraryService::new(directory.join("skill-library")).unwrap();
+        crate::test_support::seed_test_members(&database).unwrap();
         let agent = AgentProfileService::default()
             .list_profiles(&database)
             .unwrap()[0]

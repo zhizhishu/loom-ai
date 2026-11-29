@@ -9282,7 +9282,7 @@ mod slow_tests {
                     id, camp_id, agent_id, last_message_sequence,
                     version, created_at, updated_at
                 ) VALUES (
-                    'conversation-muwa-existing', ?1, 'agent_2', 0,
+                    'conversation-beta-existing', ?1, 'agent_2', 0,
                     1, datetime('now'), datetime('now')
                 )
                 "#,
@@ -9332,7 +9332,7 @@ mod slow_tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(conversation_id, "conversation-muwa-existing");
+        assert_eq!(conversation_id, "conversation-beta-existing");
 
         let stale = service
             .add_camp_member(
@@ -11015,7 +11015,7 @@ mod slow_tests {
             create_camp_with_members(&service, &mut database, &directory, &["agent_2", "agent_1"]);
         let store = ThreadAttachmentStore::new(&directory);
         let plain_content = vec![Segment::Text {
-            text: "普通文字 @luoke；邮箱 dev@muwa.example 不属于 mention。".to_string(),
+            text: "普通文字 @agent_1；邮箱 dev@example.com 不属于 mention。".to_string(),
         }];
         let plain_draft = store
             .save_content(&mut database, &camp_id, 0, composer_document(plain_content))
@@ -11044,7 +11044,7 @@ mod slow_tests {
 
         let content = vec![
             Segment::Text {
-                text: "普通文字 @luoke；请 ".to_string(),
+                text: "普通文字 @agent_1；请 ".to_string(),
             },
             Segment::MemberMention {
                 agent_id: "agent_2".to_string(),
@@ -11125,7 +11125,7 @@ mod slow_tests {
                 },
             )
             .unwrap();
-        assert!(body.starts_with("普通文字 @luoke；请 @"));
+        assert!(body.starts_with("普通文字 @agent_1；请 @"));
         assert_ne!(body, send.payload.body);
         assert_eq!(
             serde_json::from_str::<StructuredThreadMessageContent>(
@@ -12700,10 +12700,10 @@ mod slow_tests {
             .create_task(&mut database, &create("query-unassigned", "agent_2"))
             .unwrap();
         let second = service
-            .create_task(&mut database, &create("query-muwa", "agent_2"))
+            .create_task(&mut database, &create("query-beta", "agent_2"))
             .unwrap();
         let third = service
-            .create_task(&mut database, &create("query-luoke", "agent_1"))
+            .create_task(&mut database, &create("query-alpha", "agent_1"))
             .unwrap();
         let first_id = first.result.payload["taskId"].as_str().unwrap().to_string();
         service
@@ -12753,7 +12753,7 @@ mod slow_tests {
             .update_task(
                 &mut database,
                 &user_envelope(
-                    "complete-query-muwa",
+                    "complete-query-beta",
                     Some(&camp_id),
                     UpdateTaskCommand {
                         task_id: second_id.to_string(),
@@ -12846,7 +12846,7 @@ mod slow_tests {
             .unwrap();
         assert!(completed.available_actions.is_empty());
 
-        let luoke_task = service
+        let alpha_task = service
             .get_visible_task(
                 &database,
                 &camp_id,
@@ -12856,7 +12856,7 @@ mod slow_tests {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(luoke_task.available_actions, ["update"]);
+        assert_eq!(alpha_task.available_actions, ["update"]);
         assert!(
             service
                 .query_visible_tasks(
@@ -12899,7 +12899,7 @@ mod slow_tests {
         let assigned = service
             .create_task(
                 &mut database,
-                &create_user_task("assigned-to-muwa", "agent_2"),
+                &create_user_task("assigned-to-beta", "agent_2"),
             )
             .unwrap();
         let assigned_id = assigned.result.payload["taskId"]
@@ -12909,7 +12909,7 @@ mod slow_tests {
         let owned = service
             .create_task(
                 &mut database,
-                &create_user_task("assigned-to-luoke", "agent_1"),
+                &create_user_task("assigned-to-alpha", "agent_1"),
             )
             .unwrap();
         let owned_id = owned.result.payload["taskId"].as_str().unwrap().to_string();
@@ -12918,7 +12918,7 @@ mod slow_tests {
             .send_test_camp_message(
                 &mut database,
                 &user_envelope(
-                    "start-luoke-task-run",
+                    "start-alpha-task-run",
                     Some(&camp_id),
                     TestThreadMessageCommand {
                         camp_id: camp_id.clone(),
@@ -12971,17 +12971,17 @@ mod slow_tests {
             )
             .unwrap();
         assert_eq!(user_tasks.len(), 2);
-        let luoke_actor = ActorRef::Agent {
+        let alpha_actor = ActorRef::Agent {
             agent_id: "agent_1".to_string(),
             source_agent_run_id: source_agent_run_id.clone(),
         };
         let ordinary_tasks = service
-            .list_visible_tasks(&database, &camp_id, &luoke_actor, Some(1))
+            .list_visible_tasks(&database, &camp_id, &alpha_actor, Some(1))
             .unwrap();
         assert_eq!(ordinary_tasks.len(), 2);
         assert!(
             service
-                .get_visible_task(&database, &camp_id, &assigned_id, &luoke_actor, Some(1),)
+                .get_visible_task(&database, &camp_id, &assigned_id, &alpha_actor, Some(1),)
                 .unwrap()
                 .is_some()
         );
@@ -12989,7 +12989,7 @@ mod slow_tests {
             .update_task(
                 &mut database,
                 &agent_envelope(
-                    "luoke-cannot-edit-muwa-before-lead",
+                    "alpha-cannot-edit-beta-before-lead",
                     &camp_id,
                     "agent_1",
                     &source_agent_run_id,
@@ -13010,7 +13010,7 @@ mod slow_tests {
             .update_task(
                 &mut database,
                 &agent_envelope(
-                    "luoke-blocks-owned-task",
+                    "alpha-blocks-owned-task",
                     &camp_id,
                     "agent_1",
                     &source_agent_run_id,
@@ -13030,7 +13030,7 @@ mod slow_tests {
             .create_task(
                 &mut database,
                 &agent_envelope(
-                    "luoke-cannot-create-before-lead",
+                    "alpha-cannot-create-before-lead",
                     &camp_id,
                     "agent_1",
                     &source_agent_run_id,
@@ -13049,7 +13049,7 @@ mod slow_tests {
             .create_task(
                 &mut database,
                 &agent_envelope(
-                    "luoke-cannot-probe-create-state",
+                    "alpha-cannot-probe-create-state",
                     &camp_id,
                     "agent_1",
                     &source_agent_run_id,
@@ -13077,7 +13077,7 @@ mod slow_tests {
             .unwrap();
         assert_eq!(
             service
-                .list_visible_tasks(&database, &camp_id, &luoke_actor, Some(1))
+                .list_visible_tasks(&database, &camp_id, &alpha_actor, Some(1))
                 .unwrap()
                 .len(),
             2
@@ -13086,7 +13086,7 @@ mod slow_tests {
             .update_task(
                 &mut database,
                 &agent_envelope(
-                    "luoke-lead-closes-muwa",
+                    "alpha-lead-closes-beta",
                     &camp_id,
                     "agent_1",
                     &source_agent_run_id,
@@ -13140,7 +13140,7 @@ mod slow_tests {
             .create_task(
                 &mut database,
                 &agent_envelope(
-                    "luoke-lead-creates-task",
+                    "alpha-lead-creates-task",
                     &camp_id,
                     "agent_1",
                     &source_agent_run_id,
@@ -13171,7 +13171,7 @@ mod slow_tests {
             .update_task(
                 &mut database,
                 &agent_envelope(
-                    "luoke-cannot-cancel-owned-task",
+                    "alpha-cannot-cancel-owned-task",
                     &camp_id,
                     "agent_1",
                     &source_agent_run_id,

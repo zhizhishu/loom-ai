@@ -72,7 +72,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-1',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       avatarSource: { pngBytes: memberAvatar, width: 192, height: 192 },
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' },
@@ -90,7 +90,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
       appId: 'cli_dingding',
       appSecret: 'secret-dingding',
       ownerOpenId: 'ou_owner_for_app',
-      botDisplayName: '叮叮',
+      botDisplayName: '成员甲',
       publishedVersionId: 'version_2'
     })
     expect(operations).toEqual([
@@ -186,7 +186,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-barrier',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' },
       onRemoteAppCreated: async () => barrier
@@ -212,7 +212,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-barrier-rejected',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' },
       onRemoteAppCreated: async () => { throw new Error('core_freeze_failed') }
@@ -247,7 +247,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-current',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' },
       onRemoteAppCreated: async () => undefined,
@@ -287,7 +287,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-event-timeout',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' },
       onRemoteAppCreated: async () => undefined
@@ -318,7 +318,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-owner-resolution',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' },
       onRemoteAppCreated: async () => undefined,
@@ -345,7 +345,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
       publicationIntentId: 'intent-unknown',
       agentId: 'agent-a',
       remoteAppId: 'cli_dingding',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       avatarSource: {
         pngBytes: new Uint8Array([9, 8, 7]),
@@ -360,7 +360,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
       appId: 'cli_dingding',
       appSecret: 'secret-dingding',
       ownerOpenId: 'ou_owner_for_app',
-      botDisplayName: '叮叮',
+      botDisplayName: '成员甲',
       publishedVersionId: 'version_2'
     })
     expect(operations).toEqual([
@@ -407,7 +407,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
       publicationIntentId: 'intent-unknown',
       agentId: 'agent-a',
       remoteAppId: 'cli_dingding',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       avatarSource: {
         pngBytes: new Uint8Array([9, 8, 7]),
@@ -447,7 +447,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
       publicationIntentId: 'intent-interrupted',
       agentId: 'agent-a',
       remoteAppId: 'cli_dingding',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' }
     })
@@ -493,7 +493,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
       publicationIntentId: 'intent-existing',
       agentId: 'agent-a',
       remoteAppId: 'cli_dingding',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       avatarSource: {
         pngBytes: new Uint8Array([9, 8, 7]),
@@ -539,7 +539,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-1',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' }
     })).rejects.toThrow('feishu_developer_identity_changed')
@@ -565,7 +565,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-1',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' }
     }).catch((reason: unknown): unknown => reason)
@@ -595,7 +595,7 @@ describe('Feishu Web Session member Bot provisioner', () => {
     }).create({
       publicationIntentId: 'intent-1',
       agentId: 'agent-a',
-      appName: '叮叮',
+      appName: '成员甲',
       appDescription: 'Rovai AI Teammate · 游学者',
       expectedDeveloperIdentity: { userId: 'owner-user', tenantId: 'tenant-1' },
       onRemoteAppCreated: async ({ appId }) => { remoteAppId = appId },

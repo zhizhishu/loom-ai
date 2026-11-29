@@ -287,7 +287,14 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       assert.equal(response.status, 400, operation)
     }
     // Writes use real Core services and independent, proof-bound editing scopes.
-    const profiles = await call(first, 'members.list')
+    let profiles = await call(first, 'members.list')
+    if (profiles.length < 2) {
+      // `members.list` is the user-visible roster, so a fresh library exposes a single member.
+      const added = await call(first, 'members.create', { commandId: crypto.randomUUID(), command: { displayName: 'Web Defaults Builder', teamRole: 'Builder', professionalResponsibilities: 'Builds Web defaults coverage.', personalityTraits: ['Careful'], workingPrinciples: 'Keep changes minimal.', growthTopic: '' } })
+      assert.equal(added.code, 'agent_profile.created', JSON.stringify(added))
+      profiles = await call(first, 'members.list')
+      assert.equal(profiles.length >= 2, true, 'the test roster needs two visible members')
+    }
     const defaultsMethod = 'preferences.newConversation.'
     const legacyDefaults = { newConversationDefaults: { memberAgentIds: [profiles[0].agentId], defaultLeadAgentId: profiles[0].agentId }, newConversationDefaultsRequireConfirmation: false, oneClickNewConversationEnabled: true, ownerPermissions: {}, botControlModes: {} }
     assert.equal((await call(first, defaultsMethod + 'get')).newConversationDefaults, null)
@@ -504,19 +511,11 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.match(html.headers.get('content-security-policy'), /frame-ancestors 'none'/)
     assert.match(await html.text(), /<title>LOOM<\/title>/)
     const assetDirectory = join(ownedUiDirectory, 'assets')
-    const avatars = await Promise.all((await readdir(assetDirectory))
+    const retiredAvatars = (await readdir(assetDirectory))
       .filter(name => /^icon-192-[\w-]+\.png$/.test(name))
-      .map(async name => ({ name, bytes: await readAssetFile(join(assetDirectory, name)) })))
-    assert.equal(avatars.length, 4, 'production Web package includes all four built-in teammate avatars')
-    for (const role of ['luoke', 'muwa', 'mianzhi', 'qilu']) {
-      const expected = await readAssetFile(join(repository, 'apps/desktop/src/renderer/src/assets/characters', role, 'icon-192.png'))
-      const avatar = avatars.find(candidate => candidate.bytes.equals(expected))
-      assert.ok(avatar, `production Web package includes the native avatar for ${role}`)
-      const avatarResponse = await fetch(`${origin}/assets/${avatar.name}`, { redirect: 'error' })
-      assert.equal(avatarResponse.status, 200)
-      assert.equal(avatarResponse.headers.get('content-type'), 'image/png')
-      assert.deepEqual(Buffer.from(await avatarResponse.arrayBuffer()), expected)
-    }
+    // A fresh library ships no preset roster, so the Web package must not carry
+    // retired built-in teammate avatar renditions.
+    assert.equal(retiredAvatars.length, 0, 'production Web package ships no retired built-in teammate avatars')
     const brandName = (await readdir(assetDirectory)).find(name => /^loom-brand-user-approved-256-[\w-]+\.webp$/.test(name))
     assert.ok(brandName, 'production Web package includes the user-approved LOOM brand')
     const brandResponse = await fetch(`${origin}/assets/${brandName}`, { redirect: 'error' })

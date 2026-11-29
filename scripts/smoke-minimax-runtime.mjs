@@ -496,7 +496,7 @@ else if(stage!=='EMPTY'){writeFileSync(output,token+'\\n');console.log('CONTROL_
   const active = runs().at(-1)
   await until(() => db.prepare('SELECT output_tokens FROM runtime_usage_run_summary WHERE agent_run_id=?').get(active.id)?.output_tokens >= 5, 'active journal Usage')
   report.cases.push({ name: 'journal input/output/cache observed on active exact Session', status: 'passed' })
-  const png = await readFile(join(repo, 'apps/desktop/src/renderer/src/assets/characters/muwa/icon-192.png'))
+  const png = await readFile(join(repo, 'apps/desktop/src/renderer/src/assets/runtime-logos/zcode.png'))
   await writeFile(join(project, 'steer.png'), png)
   await send('MINIMAX_STEER_TOKEN: continue this same Run; read the attached image.', 'steer', [{ id: randomUUID(), sourcePath: join(project, 'steer.png'), displayName: 'steer.png', kind: 'file', mediaType: 'image/png', observedByteSize: png.length }])
   await until(() => db.prepare("SELECT COUNT(*) AS n FROM runtime_input_delivery WHERE agent_run_id=? AND input_kind='steer' AND status='accepted'").get(active.id).n === 1, 'native steer acknowledgement')

@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    agent_identity::{LUOKE_AGENT_ID, MIANZHI_AGENT_ID, MUWA_AGENT_ID},
     agent_profile::FrozenAgentRuntimeConfig,
     db::Database,
 };
@@ -61,7 +60,7 @@ fn conversation(connection: &Connection, camp: &str, member: &str) -> String {
 #[test]
 fn private_versions_preserve_credentials_and_new_launches_read_current_configuration() {
     let (mut database, root) = database();
-    let a = LUOKE_AGENT_ID;
+    let a = "agent_1";
     let c = conversation(database.connection(), "camp-a", a);
     database
         .connection()
@@ -364,7 +363,7 @@ fn private_versions_preserve_credentials_and_new_launches_read_current_configura
                 .is_ok()
     );
     assert!(current_for_launch(database.connection(), a, AdapterKind::Pi).is_ok());
-    assert!(current_for_launch(database.connection(), MUWA_AGENT_ID, AdapterKind::Pi).is_err());
+    assert!(current_for_launch(database.connection(), "agent_2", AdapterKind::Pi).is_err());
     database.connection().execute("UPDATE runtime_common_environment SET ciphertext=?1 WHERE runtime_kind='pi' AND revision=2", [encrypted]).unwrap();
     database
         .connection()
@@ -374,7 +373,7 @@ fn private_versions_preserve_credentials_and_new_launches_read_current_configura
         )
         .unwrap();
     assert!(current_for_launch(database.connection(), a, AdapterKind::Pi).is_err());
-    assert!(current_for_launch(database.connection(), MUWA_AGENT_ID, AdapterKind::Pi).is_ok());
+    assert!(current_for_launch(database.connection(), "agent_2", AdapterKind::Pi).is_ok());
 
     // Explicit writes report actual value/inheritance changes. Whitespace and
     // key order must not retire a Command Host; this is not a launch-time scan.
@@ -433,11 +432,11 @@ async fn parallel_child_processes_inherit_their_cli_environment_without_changing
     }).unwrap().commit(database.connection()).unwrap();
     let mut plans = Vec::new();
     for (member, key) in [
-        (LUOKE_AGENT_ID, "fixture-key-a"),
-        (MUWA_AGENT_ID, "fixture-key-b"),
+        ("agent_1", "fixture-key-a"),
+        ("agent_2", "fixture-key-b"),
     ] {
         let mut values = json!({"ANTHROPIC_API_KEY":key,"LITERAL":literal,"PATH":"/member/path/that/does/not/select/the/cli", "FEATURE_ENABLED":"false", "RETRY_COUNT":"0", "EMPTY":"", "LITERAL_MARKER":"<saved>"});
-        if member == LUOKE_AGENT_ID {
+        if member == "agent_1" {
             values["MEMBER_A_ONLY"] = json!("private-a");
         }
         prepare(
@@ -462,7 +461,7 @@ async fn parallel_child_processes_inherit_their_cli_environment_without_changing
     }
     crate::runtime_discovery::with_launch_environment(Some(plans[0].clone()), async {
         let other =
-            current_for_launch(database.connection(), MUWA_AGENT_ID, AdapterKind::Pi).unwrap();
+            current_for_launch(database.connection(), "agent_2", AdapterKind::Pi).unwrap();
         assert!(
             !other.values.as_ref().unwrap().contains_key("MEMBER_A_ONLY"),
             "new launches cannot inherit another CLI's task-local environment"
@@ -517,7 +516,7 @@ async fn parallel_child_processes_inherit_their_cli_environment_without_changing
             ]
         );
     }
-    save(database.connection(), LUOKE_AGENT_ID, 1,
+    save(database.connection(), "agent_1", 1,
         json!({"ANTHROPIC_API_KEY":"fixture-key-new","LITERAL":literal,"PATH":"/member/path/that/does/not/select/the/cli"})).unwrap();
     // Managed terminal/tool processes inherit their parent CLI's launch map,
     // even after configuration changes. Only the request overlay is applied.
@@ -560,7 +559,7 @@ async fn parallel_child_processes_inherit_their_cli_environment_without_changing
     );
     drop(database);
     let database = Database::open(&root).unwrap();
-    let plan = current_for_launch(database.connection(), LUOKE_AGENT_ID, AdapterKind::Pi).unwrap();
+    let plan = current_for_launch(database.connection(), "agent_1", AdapterKind::Pi).unwrap();
     let (status, bytes) = child(plan).await;
     assert!(status.success());
     assert_eq!(
@@ -719,7 +718,7 @@ fn claude_probe_scan_is_empty_without_a_routing_overlay() {
     );
     save_claude(
         database.connection(),
-        LUOKE_AGENT_ID,
+        "agent_1",
         0,
         json!({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}),
     )
@@ -727,7 +726,7 @@ fn claude_probe_scan_is_empty_without_a_routing_overlay() {
     // Another Runtime's routing configuration is not a Claude probe overlay.
     save(
         database.connection(),
-        LUOKE_AGENT_ID,
+        "agent_1",
         0,
         json!({"ANTHROPIC_BASE_URL":"https://pi.example"}),
     )
@@ -746,21 +745,21 @@ fn claude_probe_scan_returns_routable_member_environments_deterministically() {
     let (database, root) = database();
     save_claude(
         database.connection(),
-        MUWA_AGENT_ID,
+        "agent_2",
         0,
         json!({"ANTHROPIC_BASE_URL":"https://b.example","ANTHROPIC_AUTH_TOKEN":"fixture-token-b"}),
     )
     .unwrap();
     save_claude(
         database.connection(),
-        MIANZHI_AGENT_ID,
+        "agent_3",
         0,
         json!({"ANTHROPIC_MODEL":"fixture-model"}),
     )
     .unwrap();
     save_claude(
         database.connection(),
-        LUOKE_AGENT_ID,
+        "agent_1",
         0,
         json!({"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_AUTH_TOKEN":"fixture-token-a"}),
     )
@@ -796,7 +795,7 @@ fn claude_probe_ciphertext_does_not_contain_overlay_credentials() {
     let (database, root) = database();
     save_claude(
         database.connection(),
-        LUOKE_AGENT_ID,
+        "agent_1",
         0,
         json!({"ANTHROPIC_BASE_URL":"https://gateway.example","ANTHROPIC_AUTH_TOKEN":"fixture-probe-token"}),
     )
@@ -805,7 +804,7 @@ fn claude_probe_ciphertext_does_not_contain_overlay_credentials() {
         .connection()
         .query_row(
             "SELECT ciphertext FROM member_runtime_environment WHERE member_id=?1 AND runtime_kind=?2",
-            params![LUOKE_AGENT_ID, AdapterKind::ClaudeCodeCli.as_str()],
+            params!["agent_1", AdapterKind::ClaudeCodeCli.as_str()],
             |r| r.get(0),
         )
         .unwrap();
@@ -828,7 +827,7 @@ fn claude_probe_scan_excludes_removed_members() {
     let (database, root) = database();
     save_claude(
         database.connection(),
-        LUOKE_AGENT_ID,
+        "agent_1",
         0,
         json!({"ANTHROPIC_BASE_URL":"https://removed.example","ANTHROPIC_AUTH_TOKEN":"fixture-removed-token"}),
     )
@@ -843,7 +842,7 @@ fn claude_probe_scan_excludes_removed_members() {
         .connection()
         .execute(
             "UPDATE agent_profile SET profile_status='removed', removed_at=datetime('now') WHERE id=?1",
-            [LUOKE_AGENT_ID],
+            ["agent_1"],
         )
         .unwrap();
     assert!(
@@ -860,14 +859,14 @@ fn claude_probe_scan_skips_members_with_damaged_environments() {
     let (database, root) = database();
     save_claude(
         database.connection(),
-        LUOKE_AGENT_ID,
+        "agent_1",
         0,
         json!({"ANTHROPIC_BASE_URL":"https://damaged.example","ANTHROPIC_AUTH_TOKEN":"fixture-damaged-token"}),
     )
     .unwrap();
     save_claude(
         database.connection(),
-        MUWA_AGENT_ID,
+        "agent_2",
         0,
         json!({"ANTHROPIC_BASE_URL":"https://healthy.example","ANTHROPIC_AUTH_TOKEN":"fixture-healthy-token"}),
     )
@@ -879,7 +878,7 @@ fn claude_probe_scan_skips_members_with_damaged_environments() {
             WHERE member_id=?1 AND runtime_kind=?2
               AND revision=(SELECT MAX(revision) FROM member_runtime_environment
                 WHERE member_id=?1 AND runtime_kind=?2)",
-            params![LUOKE_AGENT_ID, AdapterKind::ClaudeCodeCli.as_str()],
+            params!["agent_1", AdapterKind::ClaudeCodeCli.as_str()],
         )
         .unwrap();
     let environments = claude_probe_launch_environments(database.connection()).unwrap();

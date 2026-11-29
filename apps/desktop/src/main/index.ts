@@ -501,7 +501,7 @@ const memberBotAvatarSource = new ControlledMemberBotAvatarSourceResolver({
     } | null>('memberAvatars.read', { avatarRef, rendition: 'icon', staticPng: true, targetEdge })
     return image ? { ...image, bytes: Uint8Array.from(Buffer.from(image.base64, 'base64')) } : null
   }
-}, undefined, coreDataPath ? join(coreDataPath, 'member-bot-avatar-exports') : undefined)
+}, coreDataPath ? join(coreDataPath, 'member-bot-avatar-exports') : undefined)
 const channelCredentialStore = new SqliteChannelCredentialStore(core)
 const channelDeveloperSessionStore = new SqliteChannelDeveloperSessionStore(core)
 const executionView = new ExecutionViewService({
@@ -1758,18 +1758,6 @@ ipcMain.handle('rovai:onboarding-get', async () => {
 ipcMain.handle('rovai:onboarding-show-welcome', () => requireOnboarding().showWelcome())
 
 ipcMain.handle('rovai:onboarding-complete-welcome', () => requireOnboarding().completeWelcome())
-
-ipcMain.handle('rovai:onboarding-select-member', (_event, role: unknown) => {
-  return requireOnboarding().selectMember(role)
-})
-
-ipcMain.handle('rovai:onboarding-show-member-selection', () => {
-  return requireOnboarding().showMemberSelection()
-})
-
-ipcMain.handle('rovai:onboarding-complete-member-selection', () => {
-  return requireOnboarding().completeMemberSelection()
-})
 
 ipcMain.handle('rovai:onboarding-set-runtime-selection', (_event, selection: unknown) => {
   return requireOnboarding().setRuntimeSelection(selection)

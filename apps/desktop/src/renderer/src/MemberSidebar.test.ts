@@ -47,11 +47,11 @@ describe('v0.29 member sidebar', () => {
 
   it('filters only by member name and team role', () => {
     const agents = [
-      profile('agent_2', '沐瓦', '开发者', 'present'),
-      profile('agent_1', '洛可', '研究员', 'away')
+      profile('agent_2', '成员乙', '开发者', 'present'),
+      profile('agent_1', '成员甲', '研究员', 'away')
     ]
     expect(filterMembers(agents, '开发')).toEqual([agents[0]])
-    expect(filterMembers(agents, '洛可')).toEqual([agents[1]])
+    expect(filterMembers(agents, '成员甲')).toEqual([agents[1]])
     expect(filterMembers(agents, 'secret-match')).toEqual([])
   })
 
@@ -67,7 +67,7 @@ describe('v0.29 member sidebar', () => {
     const agents = Array.from({ length: 21 }, (_, index) => (
       index === 0
         ? {
-            ...profile('agent-ready', '沐瓦', '开发者', 'present'),
+            ...profile('agent-ready', '成员乙', '开发者', 'present'),
             runtimeConfiguration: {
               adapterKind: 'codex-cli' as const,
               model: { mode: 'runtime_default' as const },
@@ -90,7 +90,7 @@ describe('v0.29 member sidebar', () => {
     expect(markup).toContain('id="member-sidebar-filter"')
     expect(markup).not.toContain('member-context-return')
     expect(markup).toContain('placeholder="搜索队员"')
-    expect(markup).toContain('沐瓦，Codex CLI；打开运行配置')
+    expect(markup).toContain('成员乙，Codex CLI；打开运行配置')
     expect(markup).toContain('title="Codex CLI"')
     expect(markup).toContain('runtime-available')
     expect(markup).toContain('member-runtime-glyph')

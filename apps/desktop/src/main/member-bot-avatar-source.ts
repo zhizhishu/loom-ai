@@ -1,17 +1,12 @@
 import { constants } from 'node:fs'
-import { readFile, mkdir, lstat, open, link, unlink } from 'node:fs/promises'
+import { mkdir, lstat, open, link, unlink } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
   MEMBER_AVATAR_LIMITS,
   parseControlledMemberAvatarRef,
-  type MemberAvatarRendition,
-  type BuiltinMemberAvatarRole
+  type MemberAvatarRendition
 } from '@contracts'
-import luokeIconPath from '../renderer/src/assets/characters/luoke/icon-192.png?asset'
-import mianzhiIconPath from '../renderer/src/assets/characters/mianzhi/icon-192.png?asset'
-import muwaIconPath from '../renderer/src/assets/characters/muwa/icon-192.png?asset'
-import qiluIconPath from '../renderer/src/assets/characters/qilu/icon-192.png?asset'
 import type { MemberBotAvatarSource } from './feishu-member-bot-provisioner'
 import { inspectPng } from './member-avatar-assets'
 
@@ -27,27 +22,13 @@ export interface MemberBotAvatarSourceResolver {
 }
 
 type ManagedAvatarExport = { read(avatarRef: string, rendition: 'icon', targetEdge?: number): Promise<MemberAvatarRendition | null> }
-type ReadBuiltinAvatar = (role: BuiltinMemberAvatarRole) => Promise<Uint8Array>
-
-const BUILTIN_ICON_PATHS: Readonly<Record<BuiltinMemberAvatarRole, string>> = {
-  luoke: luokeIconPath,
-  muwa: muwaIconPath,
-  mianzhi: mianzhiIconPath,
-  qilu: qiluIconPath
-}
 
 export class ControlledMemberBotAvatarSourceResolver implements MemberBotAvatarSourceResolver {
   readonly #managedAvatars: ManagedAvatarExport
-  readonly #readBuiltinAvatar: ReadBuiltinAvatar
   readonly #snapshotDirectory?: string
 
-  constructor(
-    managedAvatars: ManagedAvatarExport,
-    readBuiltinAvatar: ReadBuiltinAvatar = readPackagedBuiltinAvatar,
-    snapshotDirectory?: string
-  ) {
+  constructor(managedAvatars: ManagedAvatarExport, snapshotDirectory?: string) {
     this.#managedAvatars = managedAvatars
-    this.#readBuiltinAvatar = readBuiltinAvatar
     this.#snapshotDirectory = snapshotDirectory
   }
 
@@ -94,45 +75,18 @@ export class ControlledMemberBotAvatarSourceResolver implements MemberBotAvatarS
     const parsed = parseControlledMemberAvatarRef(avatarRef)
     if (!parsed) throw new Error('feishu_member_bot_avatar_ref_invalid')
 
-    // A shape avatar (`bot`) is backed by the same managed PNG, so it reads through
-    // the managed asset path as well. Only the builtin roles use bundled images.
-    if (parsed.kind !== 'builtin') {
-      const rendition = await this.#managedAvatars.read(avatarRef, 'icon', edge)
-      if (!rendition || rendition.mediaType !== 'image/png'
-        || rendition.width !== edge || rendition.height !== edge) {
-        throw new Error('feishu_member_bot_avatar_unavailable')
-      }
-      return {
-        pngBytes: rendition.bytes,
-        width: rendition.width,
-        height: rendition.height
-      }
-    }
-
-    const bytes = await this.#readBuiltinAvatar(parsed.role)
-    let inspection: ReturnType<typeof inspectPng>
-    try {
-      inspection = inspectPng(bytes)
-    } catch {
+    // A shape avatar (`bot`) is backed by the same managed PNG, so it reads
+    // through the managed asset path as well.
+    const rendition = await this.#managedAvatars.read(avatarRef, 'icon', edge)
+    if (!rendition || rendition.mediaType !== 'image/png'
+      || rendition.width !== edge || rendition.height !== edge) {
       throw new Error('feishu_member_bot_avatar_unavailable')
     }
-    if (
-      inspection.width !== MEMBER_AVATAR_LIMITS.iconEdge
-      || inspection.height !== MEMBER_AVATAR_LIMITS.iconEdge
-    ) throw new Error('feishu_member_bot_avatar_unavailable')
     return {
-      pngBytes: bytes,
-      width: inspection.width,
-      height: inspection.height
+      pngBytes: rendition.bytes,
+      width: rendition.width,
+      height: rendition.height
     }
-  }
-}
-
-async function readPackagedBuiltinAvatar(role: BuiltinMemberAvatarRole): Promise<Uint8Array> {
-  try {
-    return new Uint8Array(await readFile(BUILTIN_ICON_PATHS[role]))
-  } catch {
-    throw new Error('feishu_member_bot_avatar_unavailable')
   }
 }
 

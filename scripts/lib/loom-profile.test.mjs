@@ -55,28 +55,28 @@ function fakeHost ({ members = [], servers = [], toolbox = [] } = {}) {
   }
 }
 
-const dingding = { agentId: 'a1', version: 3, removedAt: null, displayName: '叮叮', teamRole: '队长', professionalResponsibilities: '拆计划', personalityTraits: ['稳'], workingPrinciples: '先读再写', growthTopic: 'LOOM' }
+const dingding = { agentId: 'a1', version: 3, removedAt: null, displayName: '队员甲', teamRole: '队长', professionalResponsibilities: '拆计划', personalityTraits: ['稳'], workingPrinciples: '先读再写', growthTopic: 'LOOM' }
 
 test('a profile exported from one host applies to another by member name', async () => {
   const source = fakeHost({
-    members: [dingding, { ...dingding, agentId: 'a2', displayName: '芝士', teamRole: '队员' }],
+    members: [dingding, { ...dingding, agentId: 'a2', displayName: '队员乙', teamRole: '队员' }],
     servers: [{ serverId: 's1', name: 'docs', enabled: true, assignedAgentIds: ['a2'], definitionJson: JSON.stringify({ command: 'docs-mcp', args: [] }) }],
     toolbox: [{ name: 'member-studio', memberIds: ['a1'], version: 'v1' }]
   })
   const profile = await exportProfile(source)
-  assert.deepEqual(profile.members.map(member => member.displayName), ['叮叮', '芝士'])
-  assert.deepEqual(profile.mcpServers[0].members, ['芝士'])
-  assert.deepEqual(profile.toolbox, [{ skill: 'member-studio', members: ['叮叮'] }])
+  assert.deepEqual(profile.members.map(member => member.displayName), ['队员甲', '队员乙'])
+  assert.deepEqual(profile.mcpServers[0].members, ['队员乙'])
+  assert.deepEqual(profile.toolbox, [{ skill: 'member-studio', members: ['队员甲'] }])
   assert.equal(JSON.stringify(profile).includes('a1'), false, 'agent ids never travel between hosts')
 
   const target = fakeHost({ members: [{ ...dingding, agentId: 'x9', version: 7, teamRole: '旧角色' }], toolbox: [{ name: 'member-studio', memberIds: [], version: 'v5' }] })
   const plan = await planApply(target, profile)
   assert.deepEqual(plan.map(step => `${step.kind} ${step.name}`), [
-    'member.update 叮叮', 'member.create 芝士', 'mcp.create docs', 'mcp.members docs', 'toolbox.members member-studio'
+    'member.update 队员甲', 'member.create 队员乙', 'mcp.create docs', 'mcp.members docs', 'toolbox.members member-studio'
   ])
   await runPlan(target, plan)
-  assert.equal(target.state.members.find(member => member.displayName === '叮叮').teamRole, '队长')
-  const cheese = target.state.members.find(member => member.displayName === '芝士')
+  assert.equal(target.state.members.find(member => member.displayName === '队员甲').teamRole, '队长')
+  const cheese = target.state.members.find(member => member.displayName === '队员乙')
   assert.deepEqual(target.state.servers[0].assignedAgentIds, [cheese.agentId])
   assert.deepEqual(target.state.toolbox[0].memberIds, ['x9'])
 
@@ -106,13 +106,13 @@ test('arguments, tokens and profile validation fail closed', async () => {
   await assert.rejects(planApply(fakeHost(), { version: 2 }), { code: 'profile' })
   await assert.rejects(planApply(fakeHost(), { version: 1, members: [{ displayName: 'a' }, { displayName: 'a' }] }), { code: 'profile' })
   assert.throws(() => parseArguments(['projection', '--host', 'https://h', '--token-file', 't']), { code: 'usage' })
-  assert.equal(parseArguments(['projection', '--host', 'https://h.example/x', '--token-file', 't', '--member', '叮叮', '--runtime', 'claude-code']).member, '叮叮')
-  assert.throws(() => parseArguments(['projection', '--host', 'https://h', '--token-file', 't', '--member', '叮叮', '--runtime', 'pi']), { code: 'usage' })
+  assert.equal(parseArguments(['projection', '--host', 'https://h.example/x', '--token-file', 't', '--member', '队员甲', '--runtime', 'claude-code']).member, '队员甲')
+  assert.throws(() => parseArguments(['projection', '--host', 'https://h', '--token-file', 't', '--member', '队员甲', '--runtime', 'pi']), { code: 'usage' })
 })
 
 test('projection fetches the preview and compare ignores host paths, ids, and timestamps', async () => {
   const host = fakeHost()
-  const projection = await fetchProjection(host, '叮叮', 'codex-cli')
+  const projection = await fetchProjection(host, '队员甲', 'codex-cli')
   assert.equal(host.state.calls.at(-1), 'members.runProjection.preview')
   const otherHost = {
     ...projection,
@@ -123,7 +123,7 @@ test('projection fetches the preview and compare ignores host paths, ids, and ti
   const left = { ...projection, bootstrap: `${projection.bootstrap}\nsee https://example.com/mcp\nmem 22222222-2222-4222-8222-222222222222 at 2026-11-01T03:04:05+08:00 agent_1 sha256:ab` }
   assert.equal(compareProjections(left, otherHost).equal, true)
   assert.equal(normalizeProjection(left).agentId, undefined)
-  assert.equal(compareProjections(left, { ...otherHost, displayName: '芝士' }).equal, false)
+  assert.equal(compareProjections(left, { ...otherHost, displayName: '队员乙' }).equal, false)
   assert.equal(compareProjections(left, { ...otherHost, mcp: { mcpServers: { docs: { command: 'other' } } } }).equal, false)
   const kept = normalizeProjection(left).bootstrap
   assert.equal(kept.includes('[/MEMBER_IDENTITY]'), true)

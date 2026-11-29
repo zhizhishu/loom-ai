@@ -3,12 +3,12 @@ import { searchWorkspace } from './workspace-search'
 import type { AgentProfile, ConversationItem, WorkBundle } from './types'
 
 const agents = [
-  { agentId: 'a', displayName: 'Hanzi', presence: 'present', removedAt: null },
-  { agentId: 'retired', displayName: 'Retired Hanzi', presence: 'removed', removedAt: '2026-01-01' }
+  { agentId: 'a', displayName: 'Nova', presence: 'present', removedAt: null },
+  { agentId: 'retired', displayName: 'Retired Nova', presence: 'removed', removedAt: '2026-01-01' }
 ] as AgentProfile[]
 const conversations: ConversationItem[] = [
   { id:'thread', threadId:'thread', agentId:'a', missionId:'mission', title:'Website launch', subtitle:'Preparing the report', unread:false, updatedAt:null },
-  { id:'agent:a', threadId:null, agentId:'a', missionId:null, title:'Hanzi', subtitle:'Assistant', unread:false, updatedAt:null }
+  { id:'agent:a', threadId:null, agentId:'a', missionId:null, title:'Nova', subtitle:'Assistant', unread:false, updatedAt:null }
 ]
 const bundles = [{
   mission:{ missionId:'mission', threadId:'thread', title:'Website launch' },
@@ -30,7 +30,7 @@ describe('workspace search from Core read projections', () => {
     expect(found.artifacts[0].bundle).toBe(bundles[0])
   })
   it('excludes removed assistants and does not duplicate virtual assistant rows as chats', () => {
-    const found = searchWorkspace('hanzi', conversations, agents, bundles)
+    const found = searchWorkspace('nova', conversations, agents, bundles)
     expect(found.assistants.map(row => row.agentId)).toEqual(['a'])
     expect(found.conversations).toEqual([])
   })
@@ -45,5 +45,17 @@ describe('workspace search from Core read projections', () => {
     expect(found.total).toBe(4)
     expect(found.conversations).toHaveLength(1)
     expect(found.work).toHaveLength(1)
+  })
+})
+
+// 助手结果直接使用传入的名册；会话/工作/成果不受影响。
+describe('assistant results use the roster passed in', () => {
+  it('still finds live assistants and keeps other sections independent', () => {
+    const found = searchWorkspace('nova', conversations, agents, bundles, 8)
+    expect(found.assistants.map(row => row.agentId)).toEqual(['a'])
+    const website = searchWorkspace('website', conversations, agents, bundles, 8)
+    expect(website.conversations).toHaveLength(1)
+    expect(website.work).toHaveLength(1)
+    expect(website.artifacts).toHaveLength(1)
   })
 })

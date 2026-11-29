@@ -1,7 +1,10 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { moveConversation, movePanel, panelFor, modeFor, readPanelPreference, scopedBundles, type PanelRoute } from './workspace-panel'
-import { ASSISTANT_PRESETS, availablePresetName, presetIdentity } from './assistant-presets'
-import { parseControlledMemberAvatarRef } from '@contracts'
+import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
+import { AssistantCreateWizard } from './AssistantCreateWizard'
+import type { BusinessEnvironment } from '../business-environment'
 import type { WorkBundle } from './types'
 
 const route: PanelRoute = { panel:'flow', threadId:'a', scope:'conversation', selectedTaskId:'task-a', selectedArtifactId:'artifact-a' }
@@ -33,23 +36,34 @@ describe('one contextual workspace dock',()=>{
     expect(readPanelPreference(null)).toBe('work')
   })
 })
-describe('romanized assistant starting points',()=>{
-  it('provides eight unique useful roles with accepted animated avatar refs',()=>{
-    expect(ASSISTANT_PRESETS.map(row=>row.name)).toEqual(['Hanzi','Yezi','Linxi','Beichen','Qinghe','Muyu','Anyu','Xinghe'])
-    expect(new Set(ASSISTANT_PRESETS.map(row=>row.id)).size).toBe(8)
-    for(const preset of ASSISTANT_PRESETS){
-      expect(preset.name).toMatch(/^[A-Za-z]+$/)
-      expect(preset.purpose.length).toBeGreaterThan(20)
-      expect(parseControlledMemberAvatarRef(preset.avatarRef)).not.toBeNull()
+describe('nameless assistant starting points',()=>{
+  it('offers unique job roles',()=>{
+    expect(new Set(ASSISTANT_ROLE_STARTERS.map(row=>row.id)).size).toBe(ASSISTANT_ROLE_STARTERS.length)
+    expect(ASSISTANT_ROLE_STARTERS.length).toBeGreaterThanOrEqual(6)
+    for(const starter of ASSISTANT_ROLE_STARTERS){
+      // 起点只有这五个字段：没有头像、运行端、模型或权限。
+      expect(Object.keys(starter).sort()).toEqual(['id','name','purpose','role','style'])
+      // `name` 是职业标签（中文职业名），不是预置人名。
+      expect(starter.name).toMatch(/^[\u4e00-\u9fa5]+$/)
+      expect(starter.purpose.length).toBeGreaterThan(20)
+      expect(starter.style.length).toBeGreaterThan(0)
     }
   })
-  it('templates cannot carry a model, runtime, credentials or permissions',()=>{
-    const value=presetIdentity(ASSISTANT_PRESETS[0])
-    expect(Object.keys(value).sort()).toEqual(['instructions','name','purpose','role','style'])
-    expect(value.instructions).toContain('用户决定')
+  it('applies a starting point to role, purpose and style only, never to the name',()=>{
+    const starter=ASSISTANT_ROLE_STARTERS[0]
+    const typed={ name:'周小北', role:'', purpose:'', style:[] as string[] }
+    // 与向导的起点选择同一种写法：只把 role/purpose/style 铺上去，名称保持用户写下的内容。
+    const applied={ ...typed, role:starter.role, purpose:starter.purpose, style:[...starter.style] }
+    expect(applied.name).toBe('周小北')
+    expect(Object.keys(applied).sort()).toEqual(['name','purpose','role','style'])
+    expect(JSON.stringify(applied)).not.toMatch(/model|permission|runtime/i)
   })
-  it('keeps custom names and picks a conflict-free suggestion case-insensitively',()=>{
-    expect(availablePresetName('Hanzi',['HANZI','Hanzi 2'])).toBe('Hanzi 3')
-    expect(availablePresetName('Yezi',['My custom bot'])).toBe('Yezi')
+  it('starts a new assistant with an empty name that the user has to write',()=>{
+    const html=renderToStaticMarkup(createElement(AssistantCreateWizard,{
+      environment:{ client:{} } as BusinessEnvironment, agents:[], theme:'day',
+      onCreated:()=>{}, onDirtyChange:()=>{}, onBusyChange:()=>{}
+    }))
+    expect(html).toContain('aria-label="新助手名称"')
+    expect(html).not.toMatch(/aria-label="新助手名称"[^>]*value="[^"]/)
   })
 })

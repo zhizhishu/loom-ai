@@ -8,7 +8,7 @@ last_updated: 2026-10-05
 # Command Code / Cline：文件名、编辑与 Context 上限复核
 
 按 User 消息 `8d1f48b1-365c-4db4-ab8b-7ce829acee3a`，继续核对原生字段、真实文件副作用与
-产品投影。此前开发包中的叮叮、芝士都使用 Cline；Command Code 另以独立 Home 的真实原生 CLI
+产品投影。此前开发包中的队员甲、队员乙都使用 Cline；Command Code 另以独立 Home 的真实原生 CLI
 验证，仍没有 Product AgentRun/App 资格。本轮不改变模型上下文投递、原生配置的容量或准入等级。
 
 ## 原生证据与缺陷
@@ -63,12 +63,12 @@ bundled CLI 公开回帖。没有用 Shell 代替读取/编辑，也没有以模
 
 | 成员 / AgentRun | 实际文件与结果 | 持久化与界面 |
 | --- | --- | --- |
-| 芝士 / `b0873386-3d0f-45e7-ae60-ebe989a62881` | `文件名验收37/芝士 edit.ts`；answer 从 before 改为 after，keep 保持 37；一条 `CHEESE_FILE37_OK` 回帖 | succeeded；3 条 typed read/write/read；文件变更 1 文件/1 操作；三行准确文件名，可点击预览修改后内容 |
-| 叮叮 / `29de2abf-5373-4865-bb47-b4e115ca26d6` | `文件名验收37/叮叮 edit.ts`；同样只改 answer，keep 保持 37；一条 `DING_FILE37_OK` 回帖 | succeeded；3 条 typed read/write/read；文件变更 1 文件/1 操作；三行准确文件名，可点击预览修改后内容 |
+| 队员乙 / `b0873386-3d0f-45e7-ae60-ebe989a62881` | `文件名验收37/队员乙 edit.ts`；answer 从 before 改为 after，keep 保持 37；一条 `CHEESE_FILE37_OK` 回帖 | succeeded；3 条 typed read/write/read；文件变更 1 文件/1 操作；三行准确文件名，可点击预览修改后内容 |
+| 队员甲 / `29de2abf-5373-4865-bb47-b4e115ca26d6` | `文件名验收37/队员甲 edit.ts`；同样只改 answer，keep 保持 37；一条 `DING_FILE37_OK` 回帖 | succeeded；3 条 typed read/write/read；文件变更 1 文件/1 操作；三行准确文件名，可点击预览修改后内容 |
 
 两轮文件操作均来自持久化 `executionEvidence.runtimeFileOperation` schema 2，文件变更为
-`operation_only`，不声称存在 Diff 或增删行数。芝士本轮 input 43,886 / output 474、最新 Context used
-9,165；叮叮 input 29,856 / output 545、最新 Context used 6,355。两者 window/ratio 都为空。
+`operation_only`，不声称存在 Diff 或增删行数。队员乙本轮 input 43,886 / output 474、最新 Context used
+9,165；队员甲 input 29,856 / output 545、最新 Context used 6,355。两者 window/ratio 都为空。
 脱敏原生字段、结果、App 投影、UI 文本和构建哈希见
 [机器可读证据](command-cline-files-context-evidence-2026-10-04.json)；不包含认证配置或私有原始日志。
 
@@ -104,7 +104,7 @@ ToolCall 的不可变终态，因此也不能拿它事后重建这次修改。
 明确排除从 apply_patch input 或当前文件补造 Diff。读取/编辑的 path 修复没有修改该合同，也没有把输入 patch
 伪装成完整 before/after。要开放编辑行内 Diff，需要补齐可验证的原生结果来源及其准入规则；本轮未完成该能力。
 
-已额外使用真实模型完成只读验证：芝士 Run `76653ce9-73e4-439e-9c14-60d20ca9d1e7`、叮叮 Run
+已额外使用真实模型完成只读验证：队员乙 Run `76653ce9-73e4-439e-9c14-60d20ca9d1e7`、队员甲 Run
 `86d54c99-da3f-492e-96b3-4f8ec2257568` 都用原生 run_commands 读取 `git diff --no-index` 的实际输出，
 正确公开回帖删除 `export const answer = "before";`、新增 `export const answer = "after";`、计数 `+1/-1`。
 Command Code 在上述真实编辑的同一原生 Session 里也用 shell_command 取得相同结果并返回

@@ -564,7 +564,7 @@ describe('active Thread event invalidation', () => {
           createdAt: '2026-08-25T00:00:00Z', updatedAt: '2026-08-25T00:00:02Z'
         },
         members: [{
-          agentId: 'agent_2', displayName: '沐瓦', teamRole: '验收员', avatarRef: null,
+          agentId: 'agent_2', displayName: '成员乙', teamRole: '验收员', avatarRef: null,
           accent: '#39777a', membershipStatus: 'active', leaveRequestedAt: null,
           profilePresence: 'present', memberOrder: 0, isDefaultLead: true, version: 1
         }],
@@ -996,18 +996,18 @@ describe('task event projections', () => {
   it('shows the complete structured recipient fanout and never infers recipients from a reply', () => {
     const members: ThreadSnapshot['members'] = [
       {
-        agentId: 'agent_1', displayName: '叮叮', teamRole: 'Lead', avatarRef: null,
+        agentId: 'agent_1', displayName: '成员甲', teamRole: 'Lead', avatarRef: null,
         accent: '#D56A4A', membershipStatus: 'active', leaveRequestedAt: null,
         profilePresence: 'present', memberOrder: 0, isDefaultLead: true, version: 1
       },
       {
-        agentId: 'agent_2', displayName: '芝士', teamRole: 'Reviewer', avatarRef: null,
+        agentId: 'agent_2', displayName: '成员乙', teamRole: 'Reviewer', avatarRef: null,
         accent: '#4F7F9F', membershipStatus: 'active', leaveRequestedAt: null,
         profilePresence: 'present', memberOrder: 1, isDefaultLead: false, version: 1
       }
     ]
     expect(composerRecipientSummary({ version: 2, segments: [] }, members))
-      .toBe('默认由队长 @叮叮 接收')
+      .toBe('默认由队长 @成员甲 接收')
     expect(composerRecipientSummary({ version: 2, segments: [
       { kind: 'atom', atom: { type: 'member', agentId: 'agent_2' } },
       { kind: 'atom', atom: { type: 'member', agentId: 'agent_1' } }
@@ -1040,7 +1040,7 @@ describe('task event projections', () => {
         replyToThreadMessageId: 'message-1', targetState: 'available', excerpt: '原消息',
         recipientSelectionRequired: false,
         author: {
-          authorType: 'agent', authorId: 'agent_2', displayName: '芝士',
+          authorType: 'agent', authorId: 'agent_2', displayName: '成员乙',
           recipientAvailability: 'unavailable'
         }
       }
@@ -1211,7 +1211,7 @@ describe('task event projections', () => {
       titleAtEvent: task.title,
       fromStatus,
       toStatus,
-      assigneeNameAtEvent: '沐瓦',
+      assigneeNameAtEvent: '成员乙',
       occurredAt: '2026-08-05T02:05:00Z'
     })
     const projected = campConversationTimeline(
@@ -1985,7 +1985,7 @@ describe('task event projections', () => {
       approvalId: 'approval-1'
     }, { ...messageAction, kind: 'open_approval', messageId: null, approvalId: 'approval-1' })).toBe(true)
     const privateAction = { ...messageAction, kind: 'open_single_chat', approvalId: null,
-      singleChat: { conversationId: 'private-original', agentId: 'agent-1', agentDisplayName: '洛克', agentRunId: 'private-run' }
+      singleChat: { conversationId: 'private-original', agentId: 'agent-1', agentDisplayName: '成员甲', agentRunId: 'private-run' }
     } as NotificationActionView
     for (const [conversationId, agentRunId, expected] of [
       ['private-original', 'private-run', true], ['private-successor', 'private-run', false],
@@ -2027,7 +2027,7 @@ describe('task event projections', () => {
           author: {
             authorType: 'agent',
             authorId: 'agent_2',
-            displayName: '芝士',
+            displayName: '成员乙',
             recipientAvailability: 'available'
           },
           excerpt: '原消息',
@@ -2063,7 +2063,7 @@ describe('task event projections', () => {
     const params = campMessageSendParams('command-1', 'camp-1', {
     quotes: [],
       threadId: 'camp-1',
-      body: '请 @沐瓦 检查',
+      body: '请 @成员乙 检查',
       content: {
         version: 2,
         segments: [{ kind: 'atom', atom: { type: 'member', agentId: 'agent_2' } }]
@@ -2088,7 +2088,7 @@ describe('task event projections', () => {
       replyToThreadMessageId: null,
       execution: {
         taskId: null,
-        purpose: '请 @沐瓦 检查',
+        purpose: '请 @成员乙 检查',
         completionRole: 'required'
       }
     })
@@ -2569,7 +2569,7 @@ describe('task event projections', () => {
 
   it('requires continuation repair only after payload exists and never while reply owns routing', () => {
     const members: ThreadSnapshot['members'] = [{
-      agentId: 'agent_2', displayName: '芝士', teamRole: 'Reviewer', avatarRef: null,
+      agentId: 'agent_2', displayName: '成员乙', teamRole: 'Reviewer', avatarRef: null,
       accent: '#4F7F9F', membershipStatus: 'active', leaveRequestedAt: null,
       profilePresence: 'away', memberOrder: 1, isDefaultLead: false, version: 1
     }]
@@ -2581,7 +2581,7 @@ describe('task event projections', () => {
       continuationIntent: {
         sourceThreadMessageId: 'message-1', recipientSelectionRequired: false,
         recipient: {
-          agentId: 'agent_2', displayName: '芝士', recipientAvailability: 'available'
+          agentId: 'agent_2', displayName: '成员乙', recipientAvailability: 'available'
         }
       }
     }
@@ -2809,8 +2809,8 @@ describe('task event projections', () => {
     const preflight = {
       admissible: true,
       presentMembers: [
-        { agentId: 'agent-a', displayName: '洛可', memberOrder: 0, runtimeConfigured: true, runtimeReadiness: 'ready' as const },
-        { agentId: 'agent-b', displayName: '沐瓦', memberOrder: 1, runtimeConfigured: true, runtimeReadiness: 'ready' as const }
+        { agentId: 'agent-a', displayName: '成员甲', memberOrder: 0, runtimeConfigured: true, runtimeReadiness: 'ready' as const },
+        { agentId: 'agent-b', displayName: '成员乙', memberOrder: 1, runtimeConfigured: true, runtimeReadiness: 'ready' as const }
       ],
       initialLeadAgentId: 'agent-a',
       blockers: []
@@ -2825,7 +2825,7 @@ describe('task event projections', () => {
     const preflight = {
       admissible: true,
       presentMembers: [
-        { agentId: 'agent-a', displayName: '洛可', memberOrder: 0, runtimeConfigured: true, runtimeReadiness: 'ready' as const }
+        { agentId: 'agent-a', displayName: '成员甲', memberOrder: 0, runtimeConfigured: true, runtimeReadiness: 'ready' as const }
       ],
       initialLeadAgentId: 'agent-a',
       blockers: []
@@ -2850,7 +2850,7 @@ describe('task event projections', () => {
     const preflight = {
       admissible: true,
       presentMembers: [
-        { agentId: 'agent-a', displayName: '洛可', memberOrder: 0, runtimeConfigured: true, runtimeReadiness: 'ready' as const }
+        { agentId: 'agent-a', displayName: '成员甲', memberOrder: 0, runtimeConfigured: true, runtimeReadiness: 'ready' as const }
       ],
       initialLeadAgentId: 'agent-a',
       blockers: []
@@ -2866,7 +2866,7 @@ describe('task event projections', () => {
     const preflight = {
       admissible: true,
       presentMembers: [
-        { agentId: 'agent-a', displayName: '洛可', memberOrder: 0, runtimeConfigured: true, runtimeReadiness: 'ready' as const }
+        { agentId: 'agent-a', displayName: '成员甲', memberOrder: 0, runtimeConfigured: true, runtimeReadiness: 'ready' as const }
       ],
       initialLeadAgentId: 'agent-a',
       blockers: []
@@ -2916,7 +2916,7 @@ describe('task event projections', () => {
     const configured: AgentProfile = {
       ...agentProfile(),
       agentId: 'agent_1',
-      displayName: '洛可',
+      displayName: '成员甲',
       memberOrder: 1,
       runtimeConfiguration: {
         adapterKind: 'codex-cli',
@@ -3641,7 +3641,7 @@ describe('task event projections', () => {
     const unreadyProfile: AgentProfile = {
       ...profile,
       agentId: 'agent_1',
-      displayName: '洛可',
+      displayName: '成员甲',
       runtimeConfiguration: null,
       runtimeReadiness: { status: 'runtime_not_configured', blockers: [] }
     }
@@ -3657,7 +3657,7 @@ describe('task event projections', () => {
       },
       membershipReconciliations: [],
       members: [{
-        agentId: 'agent_1', displayName: '洛可', teamRole: 'Lead',
+        agentId: 'agent_1', displayName: '成员甲', teamRole: 'Lead',
         avatarRef: null, accent: '#D56A4A', membershipStatus: 'active', leaveRequestedAt: null, profilePresence: 'present', memberOrder: 0,
         isDefaultLead: true, version: 1
       }],
@@ -3710,10 +3710,10 @@ describe('task event projections', () => {
       { value: true, children: createElement(ThreadWorkspace, workspaceProps) }
     ))
 
-    expect(markup).toContain('给 洛可 发消息')
+    expect(markup).toContain('给 成员甲 发消息')
     expect(markup).toContain('集结队伍，写下这次冒险的目标…')
     expect(markup).not.toContain('和队伍继续前行：补充线索或调整方向…')
-    expect(markup).not.toContain('默认由队长 @洛可 接收')
+    expect(markup).not.toContain('默认由队长 @成员甲 接收')
     expect(markup).toContain('class="empty-camp-welcome camp-home-welcome"')
     expect(markup).toContain('想先做些什么？')
     expect(markup).not.toContain('class="empty-camp-mark"')
@@ -3722,9 +3722,9 @@ describe('task event projections', () => {
     expect(pendingMarkup).not.toContain('新对话草稿')
     expect(pendingMarkup).not.toContain('当前只是一份草稿。')
     expect(markup).toContain('快速对话')
-    expect(markup).toContain('队长洛可')
+    expect(markup).toContain('队长成员甲')
     expect(markup).toContain('1 位队员')
-    expect(markup).not.toContain('负责人 · 洛可')
+    expect(markup).not.toContain('负责人 · 成员甲')
     expect(markup).not.toContain('1 位队员已在队')
     expect(markup).toContain('智能体不可用')
     expect(markup).toContain('class="camp-home-runtime"')
@@ -3745,7 +3745,7 @@ describe('task event projections', () => {
     expect(markup).toContain('>队员</span><small>1</small>')
     expect(markup).not.toContain('camp-lead-picker')
     expect(markup).toContain('>队长</small>')
-    expect(markup).not.toContain('默认负责人 · 洛可')
+    expect(markup).not.toContain('默认负责人 · 成员甲')
     expect(markup).toContain('1 位在队 · 0 位暂离')
     expect(markup).not.toContain('上下文投递')
     expect(markup).not.toContain('AgentRun 上下文投递清单')
@@ -3755,7 +3755,7 @@ describe('task event projections', () => {
     expect(markup).toContain('1 位目标队员暂时不可执行')
     expect(markup).toContain('当前输入已保留')
     expect(markup).toContain('尚未配置智能体')
-    expect(markup).toContain('配置洛可的智能体')
+    expect(markup).toContain('配置成员甲的智能体')
     expect(markup.indexOf('class="runtime-recovery-dock"')).toBeLessThan(markup.indexOf('class="composer"'))
     expect(markup).toMatch(
       /<div class="composer-actions"><span class="composer-hint"><span class="sr-only">Enter 发送，Shift\+Enter 换行<\/span><span class="composer-hint-visual" aria-hidden="true"><kbd>↵<\/kbd><span>发送<\/span><span class="composer-hint-separator">·<\/span><kbd>⇧↵<\/kbd><span>换行<\/span><\/span><\/span><button class="composer-primary-action is-send"/
@@ -3809,7 +3809,7 @@ describe('task event projections', () => {
 
   it('summarizes empty Thread runtime readiness without inventing Ready state', () => {
     const member = {
-      agentId: 'agent_1', displayName: '洛可', teamRole: 'Lead',
+      agentId: 'agent_1', displayName: '成员甲', teamRole: 'Lead',
       avatarRef: null, accent: '#D56A4A', membershipStatus: 'active' as const, leaveRequestedAt: null,
       profilePresence: 'present' as const, memberOrder: 0, isDefaultLead: true,
       version: 1
@@ -3828,7 +3828,7 @@ describe('task event projections', () => {
     const secondMember = {
       ...member,
       agentId: unready.agentId,
-      displayName: '沐瓦',
+      displayName: '成员乙',
       isDefaultLead: false,
       memberOrder: 1
     }
@@ -3841,13 +3841,13 @@ describe('task event projections', () => {
 
   it('projects current Thread members and admits only present members as Default Lead', () => {
     const present: ThreadSnapshot['members'][number] = {
-      agentId: 'agent_present', displayName: '洛可', teamRole: '协调',
+      agentId: 'agent_present', displayName: '成员甲', teamRole: '协调',
       avatarRef: null, accent: '#D56A4A', membershipStatus: 'active', leaveRequestedAt: null,
       profilePresence: 'present', memberOrder: 2, isDefaultLead: true, version: 1
     }
     const away: ThreadSnapshot['members'][number] = {
       ...present,
-      agentId: 'agent_away', displayName: '沐瓦', membershipStatus: 'active',
+      agentId: 'agent_away', displayName: '成员乙', membershipStatus: 'active',
       profilePresence: 'away', memberOrder: 1, isDefaultLead: false
     }
     const leaving: ThreadSnapshot['members'][number] = {
@@ -3881,7 +3881,7 @@ describe('task event projections', () => {
     const profile: AgentProfile = {
       ...agentProfile(),
       agentId: 'agent_1',
-      displayName: '洛可',
+      displayName: '成员甲',
       presence: 'away'
     }
     const snapshot: ThreadSnapshot = {
@@ -3935,7 +3935,7 @@ describe('task event projections', () => {
     const profile = {
       ...agentProfile(),
       agentId: 'agent_2',
-      displayName: '沐瓦',
+      displayName: '成员乙',
       runtimeReadiness: { status: 'ready' as const, blockers: [] }
     }
     const snapshot: ThreadSnapshot = {
@@ -3950,7 +3950,7 @@ describe('task event projections', () => {
       },
       membershipReconciliations: [],
       members: [{
-        agentId: 'agent_2', displayName: '沐瓦', teamRole: '开发者',
+        agentId: 'agent_2', displayName: '成员乙', teamRole: '开发者',
         avatarRef: null, accent: '#39777a', membershipStatus: 'active', leaveRequestedAt: null, profilePresence: 'present',
         memberOrder: 0, isDefaultLead: true, version: 1
       }],
@@ -3961,7 +3961,7 @@ describe('task event projections', () => {
         withdrawn: false, canWithdraw: false, version: 1,
         id: 'message-user', sequence: 1, timelineGlobalSequence: 1,
         authorType: 'user', authorId: 'local_user',
-        sourceAgentRunId: null, body: '请 @沐瓦 实现复制。',
+        sourceAgentRunId: null, body: '请 @成员乙 实现复制。',
         content: [
           { kind: 'text', text: '请 ' },
           { kind: 'member_mention', agentId: 'agent_2' },
@@ -3979,7 +3979,7 @@ describe('task event projections', () => {
         updatedAt: '2026-07-28T05:01:00Z', endedAt: null
       }],
       agentRuns: [{
-        id: 'run-muwa', threadTurnId: 'turn-1', conversationId: 'conversation-muwa',
+        id: 'run-member-2', threadTurnId: 'turn-1', conversationId: 'conversation-member-2',
         inputMessageIds: ['message-user'], anchorMessageId: 'message-user',
         agentId: 'agent_2', taskId: null, responsibilityKey: 'direct:agent_2',
         responsibilityGeneration: 0, purpose: '实现复制',
@@ -3999,18 +3999,18 @@ describe('task event projections', () => {
       }],
       contextManifests: [],
       executionEvidence: [{
-        id: 'evidence-1', agentRunId: 'run-muwa', executionEpoch: 1, sequence: 1,
+        id: 'evidence-1', agentRunId: 'run-member-2', executionEpoch: 1, sequence: 1,
         eventType: 'agent.reasoning.summary.delta', kind: 'reasoning_summary', phase: 'updated',
         payload: { itemId: 'reasoning-1', delta: '先检查消息组件。' }, contentBlobId: 'blob-reasoning', contentByteCount: 42,
         isTruncated: true, occurredAt: '2026-07-28T05:00:02Z'
       }, {
-        id: 'evidence-2', agentRunId: 'run-muwa', executionEpoch: 1, sequence: 2,
+        id: 'evidence-2', agentRunId: 'run-member-2', executionEpoch: 1, sequence: 2,
         eventType: 'activity.completed', kind: 'reasoning_summary', phase: 'completed',
         payload: { item: { id: 'reasoning-1', type: 'reasoning', status: 'completed' } },
         contentBlobId: null, contentByteCount: 96, isTruncated: false,
         occurredAt: '2026-07-28T05:00:03Z'
       }, {
-        id: 'evidence-3', agentRunId: 'run-muwa', executionEpoch: 1, sequence: 3,
+        id: 'evidence-3', agentRunId: 'run-member-2', executionEpoch: 1, sequence: 3,
         eventType: 'activity.started', kind: 'command', phase: 'started',
         payload: { item: { id: 'command-1', type: 'commandExecution', command: 'pnpm test', status: 'inProgress' } },
         canonical: canonicalActivity('command-1', {
@@ -4026,7 +4026,7 @@ describe('task event projections', () => {
     }
     const historicalRun = {
       ...snapshot.agentRuns[0],
-      id: 'run-muwa-history',
+      id: 'run-member-2-history',
       threadTurnId: null,
       purpose: 'Handle the claimed Thread message batch',
       invocationKind: 'batch' as const,
@@ -4045,9 +4045,9 @@ describe('task event projections', () => {
     const processes = agentExecutionProcesses(groupedSnapshot.agentRuns)
     expect(processes).toHaveLength(1)
     expect(processes[0].agentId).toBe('agent_2')
-    expect(processes[0].runs.map((run) => run.id)).toEqual(['run-muwa-history', 'run-muwa'])
-    expect(preferredAgentProcessRun(processes[0].runs)?.id).toBe('run-muwa')
-    expect(runningAgentRunForWorkspaceEntry(groupedSnapshot.agentRuns)?.id).toBe('run-muwa')
+    expect(processes[0].runs.map((run) => run.id)).toEqual(['run-member-2-history', 'run-member-2'])
+    expect(preferredAgentProcessRun(processes[0].runs)?.id).toBe('run-member-2')
+    expect(runningAgentRunForWorkspaceEntry(groupedSnapshot.agentRuns)?.id).toBe('run-member-2')
     expect(runningAgentRunForWorkspaceEntry([
       { ...historicalRun, status: 'waiting' },
       historicalRun
@@ -4056,20 +4056,20 @@ describe('task event projections', () => {
       snapshot.agentRuns[0],
       {
         ...snapshot.agentRuns[0],
-        id: 'run-muwa-newer',
+        id: 'run-member-2-newer',
         createdAt: '2026-07-28T05:30:00Z'
       }
-    ])?.id).toBe('run-muwa-newer')
+    ])?.id).toBe('run-member-2-newer')
     expect(executionWorkspaceEntrySelection([
       snapshot.agentRuns[0],
       {
         ...snapshot.agentRuns[0],
-        id: 'run-muwa-newer',
+        id: 'run-member-2-newer',
         createdAt: '2026-07-28T05:30:00Z'
       }
     ])).toMatchObject({
       selectedAgentId: '__execution_overview__',
-      focusedRun: { id: 'run-muwa-newer' }
+      focusedRun: { id: 'run-member-2-newer' }
     })
     expect(executionWorkspaceEntrySelection([
       { ...historicalRun, status: 'waiting' },
@@ -4194,11 +4194,11 @@ describe('task event projections', () => {
       agentRunIds: [],
       addressedAgentIds: ['agent_3', 'agent_2']
     }, submittedRuns)?.id).toBe('run-submitted-first')
-    expect(isViewingNonTerminalAgentRun('agent_2', 'run-muwa', groupedSnapshot.agentRuns))
+    expect(isViewingNonTerminalAgentRun('agent_2', 'run-member-2', groupedSnapshot.agentRuns))
       .toBe(true)
-    expect(isViewingNonTerminalAgentRun('agent_2', 'run-muwa-history', groupedSnapshot.agentRuns))
+    expect(isViewingNonTerminalAgentRun('agent_2', 'run-member-2-history', groupedSnapshot.agentRuns))
       .toBe(false)
-    expect(isViewingNonTerminalAgentRun(null, 'run-muwa', groupedSnapshot.agentRuns))
+    expect(isViewingNonTerminalAgentRun(null, 'run-member-2', groupedSnapshot.agentRuns))
       .toBe(false)
     expect(isViewingNonTerminalAgentRun(
       '__execution_overview__',
@@ -4246,7 +4246,7 @@ describe('task event projections', () => {
       projectName: 'Rovai',
       agents: [profile],
       liveRuntimeEvents: [{
-        id: 'live-2', agentRunId: 'run-muwa', eventType: 'agent.text.delta',
+        id: 'live-2', agentRunId: 'run-member-2', eventType: 'agent.text.delta',
         payload: { itemId: 'message-1', delta: '正在补充复制入口。' },
         createdAt: '2026-07-28T05:00:03Z'
       }],
@@ -4370,7 +4370,7 @@ describe('task event projections', () => {
     expect(waitingQueueMarkup).toMatch(
       /<h3 class="execution-run-heading"><button class="execution-run-toggle"[\s\S]*?<\/button><\/h3><button class="execution-batch-count"/
     )
-    expect(waitingOverHistoryMarkup).toContain('aria-label="打开沐瓦的执行过程，准备中…"')
+    expect(waitingOverHistoryMarkup).toContain('aria-label="打开成员乙的执行过程，准备中…"')
     expect(batchedRunMarkup).toContain('aria-label="查看本次执行的 2 条输入"')
     expect(batchedRunMarkup).toContain('class="execution-batch-count"')
     expect(failedReceiptMarkup).not.toContain('未完成 · 1')
@@ -4381,8 +4381,8 @@ describe('task event projections', () => {
     expect(markup).toContain('data-agent-id="agent_2"')
     expect(markup).toContain('role="button"')
     expect(markup).toContain('tabindex="0"')
-    expect(markup).toContain('aria-label="查看沐瓦的基础信息"')
-    expect(markup).toContain('title="查看沐瓦的基础信息"')
+    expect(markup).toContain('aria-label="查看成员乙的基础信息"')
+    expect(markup).toContain('title="查看成员乙的基础信息"')
     expect(markup).toContain('aria-haspopup="dialog"')
     expect(markup).not.toContain('role="link"')
     expect(markup.indexOf('class="message-bubble"'))
@@ -4394,7 +4394,7 @@ describe('task event projections', () => {
     expect(markup).toContain('class="execution-bottom-collapse-button"')
     expect(markup).toContain('class="run-pulse-chip run-pulse-overview-chip is-selected"')
     expect(markup).not.toContain('class="run-pulse-chip is-selected"')
-    expect(markup).toMatch(/data-agent-run-id="run-muwa"[\s\S]*?aria-current="step"/)
+    expect(markup).toMatch(/data-agent-run-id="run-member-2"[\s\S]*?aria-current="step"/)
     expect(suppressedMissionDrawerMarkup).not.toContain('class="run-pulse-chip is-selected"')
     expect(suppressedMissionDrawerMarkup).not.toContain('run-pulse-overview-chip is-selected')
     expect(suppressedMissionDrawerMarkup).not.toContain('class="execution-drawer execution-drawer-bottom"')
@@ -4404,10 +4404,10 @@ describe('task event projections', () => {
     expect(missionDrawerSuppressesExecutionAutoOpen(true, 'inspector')).toBe(false)
     expect((markup.match(/class="run-pulse-chip(?: is-selected)?"/g) ?? [])).toHaveLength(1)
     expect(markup).not.toContain('<small>执行过程</small>')
-    expect(markup).toContain('class="run-pulse-chip-copy"><strong><span>沐瓦</span></strong>')
+    expect(markup).toContain('class="run-pulse-chip-copy"><strong><span>成员乙</span></strong>')
     expect(markup).not.toContain('Handle the claimed Thread message batch')
     expect(markup).toContain('class="run-pulse-chip-state tone-info state-running" role="img"')
-    expect(markup).toMatch(/title="沐瓦 · [^"]+"/)
+    expect(markup).toMatch(/title="成员乙 · [^"]+"/)
     expect(markup).not.toMatch(/run-pulse-chip-state[^>]*>[^<]+<\/span>/)
     expect(markup).toContain('data-agent-id="agent_2"')
     expect(markup).toContain('执行中')
@@ -4536,7 +4536,7 @@ describe('task event projections', () => {
         ...snapshot,
         agentRuns: snapshot.agentRuns.map((run) => ({ ...run, executionEvidenceCount: 5 })),
         executionEvidence: [{
-          id: 'command-started', agentRunId: 'run-muwa', executionEpoch: 1, sequence: 1,
+          id: 'command-started', agentRunId: 'run-member-2', executionEpoch: 1, sequence: 1,
           eventType: 'activity.started', kind: 'command' as const, phase: 'started' as const,
           payload: { item: { id: 'command-1', type: 'commandExecution', command: 'pnpm test', status: 'inProgress' } },
           canonical: canonicalActivity('command-1', {
@@ -4547,7 +4547,7 @@ describe('task event projections', () => {
           contentBlobId: 'blob-command-started', contentByteCount: 20_000, isTruncated: true,
           occurredAt: '2026-07-28T05:00:02Z'
         }, {
-          id: 'command-completed', agentRunId: 'run-muwa', executionEpoch: 1, sequence: 2,
+          id: 'command-completed', agentRunId: 'run-member-2', executionEpoch: 1, sequence: 2,
           eventType: 'activity.completed', kind: 'command' as const, phase: 'completed' as const,
           payload: { item: { id: 'command-1', type: 'commandExecution', command: 'pnpm test', status: 'completed' } },
           canonical: canonicalActivity('command-1', {
@@ -4558,7 +4558,7 @@ describe('task event projections', () => {
           contentBlobId: 'blob-command-completed', contentByteCount: 20_000, isTruncated: true,
           occurredAt: '2026-07-28T05:00:03Z'
         }, {
-          id: 'files-started', agentRunId: 'run-muwa', executionEpoch: 1, sequence: 3,
+          id: 'files-started', agentRunId: 'run-member-2', executionEpoch: 1, sequence: 3,
           eventType: 'activity.started', kind: 'file_change' as const, phase: 'started' as const,
           payload: { item: { id: 'files-1', type: 'fileChange', status: 'inProgress', changes: [{ path: 'app.tsx' }] } },
           canonical: canonicalActivity('files-1', {
@@ -4569,7 +4569,7 @@ describe('task event projections', () => {
           contentBlobId: 'blob-files-started', contentByteCount: 20_000, isTruncated: true,
           occurredAt: '2026-07-28T05:00:04Z'
         }, {
-          id: 'files-completed', agentRunId: 'run-muwa', executionEpoch: 1, sequence: 4,
+          id: 'files-completed', agentRunId: 'run-member-2', executionEpoch: 1, sequence: 4,
           eventType: 'activity.completed', kind: 'file_change' as const, phase: 'completed' as const,
           payload: { item: { id: 'files-1', type: 'fileChange', status: 'completed', changes: [{ path: 'app.tsx' }] } },
           canonical: canonicalActivity('files-1', {
@@ -4580,7 +4580,7 @@ describe('task event projections', () => {
           contentBlobId: 'blob-files-completed', contentByteCount: 20_000, isTruncated: true,
           occurredAt: '2026-07-28T05:00:05Z'
         }, {
-          id: 'second-command', agentRunId: 'run-muwa', executionEpoch: 1, sequence: 5,
+          id: 'second-command', agentRunId: 'run-member-2', executionEpoch: 1, sequence: 5,
           eventType: 'activity.started', kind: 'command' as const, phase: 'started' as const,
           payload: { item: { id: 'command-2', type: 'commandExecution', command: 'pnpm typecheck', status: 'inProgress' } },
           canonical: canonicalActivity('command-2', {
@@ -4620,14 +4620,14 @@ describe('task event projections', () => {
       onChangeLead: async () => undefined,
       onTasksChanged: async () => undefined,
       onResolveApproval: () => undefined,
-      cancellingRunIds: new Set(['run-muwa']),
+      cancellingRunIds: new Set(['run-member-2']),
       onCancelAgentRun: async () => undefined,
       stopping: false
     }))
     expect(cancellingMarkup).toContain('正在停止…')
     expect(cancellingMarkup).not.toContain('process-action cancelling')
     expect(cancellingMarkup).toContain('execution-disclosure run-live is-cancelling')
-    expect(cancellingMarkup).not.toContain('aria-label="终止沐瓦的本次执行"')
+    expect(cancellingMarkup).not.toContain('aria-label="终止成员乙的本次执行"')
     expect(cancellingMarkup).not.toContain('aria-label="停止当前运行"')
     expect(cancellingMarkup).not.toContain('class="composer-primary-action is-stop"')
     expect(cancellingMarkup).not.toMatch(/<textarea[^>]*disabled/)
@@ -4640,7 +4640,7 @@ describe('task event projections', () => {
           id: 'message-agent', sequence: 2, timelineGlobalSequence: 4,
           authorType: 'agent' as const, authorId: 'agent_2',
           quotes: [], withdrawn: false, canWithdraw: false, version: 1,
-          sourceAgentRunId: 'run-muwa', body: '复制入口已完成。', content: [{ kind: 'text', text: '复制入口已完成。' }], addressMode: 'broadcast' as const,
+          sourceAgentRunId: 'run-member-2', body: '复制入口已完成。', content: [{ kind: 'text', text: '复制入口已完成。' }], addressMode: 'broadcast' as const,
           attachments: [],
           addressedAgentIds: [], replyToThreadMessageId: 'message-user',
           threadTurnId: 'turn-1', presentation: null, createdAt: '2026-07-28T05:02:00Z'
@@ -4829,7 +4829,7 @@ describe('task event projections', () => {
   })
 
   it('splits execution dock member names into two six-grapheme lines and truncates after twelve', () => {
-    expect(runPulseMemberNameLines('洛可')).toEqual(['洛可'])
+    expect(runPulseMemberNameLines('成员甲')).toEqual(['成员甲'])
     expect(runPulseMemberNameLines('星野未来产品经理')).toEqual(['星野未来产品', '经理'])
     expect(runPulseMemberNameLines('一二三四五六七八九十甲乙')).toEqual([
       '一二三四五六',
@@ -4966,11 +4966,11 @@ describe('task event projections', () => {
     const profiles = [{
       ...agentProfile(),
       agentId: 'agent_1',
-      displayName: '洛可'
+      displayName: '成员甲'
     }, {
       ...agentProfile(),
       agentId: 'agent_2',
-      displayName: '沐瓦'
+      displayName: '成员乙'
     }]
     const approvals: ActionApprovalView[] = profiles.map((profile, index) => ({
       id: `approval-${index + 1}`,
@@ -5043,8 +5043,8 @@ describe('task event projections', () => {
     }))
 
     expect(markup).toContain('aria-label="2 项待审批"')
-    expect(markup).toContain('洛可 · Codex CLI')
-    expect(markup).not.toContain('洛可、沐瓦')
+    expect(markup).toContain('成员甲 · Codex CLI')
+    expect(markup).not.toContain('成员甲、成员乙')
     expect(markup).not.toContain('只允许当前请求。')
     expect(markup).toContain('data-approval-summary')
     expect(markup).toContain('运行 pnpm test')
@@ -5143,7 +5143,7 @@ describe('task event projections', () => {
       },
       membershipReconciliations: [],
       members: [{
-        agentId: 'agent_1', displayName: '洛可', teamRole: 'Lead',
+        agentId: 'agent_1', displayName: '成员甲', teamRole: 'Lead',
         avatarRef: null, accent: '#526f88', membershipStatus: 'active', leaveRequestedAt: null,
         profilePresence: 'present', memberOrder: 0, isDefaultLead: true, version: 1
       }],
@@ -5188,7 +5188,7 @@ describe('task event projections', () => {
     expect(markup).toContain('class="message-bubble"')
     expect(markup).toContain('class="default-recipient-mention-prefix" data-quote-exclude=""')
     expect(markup).toContain('data-agent-id="agent_1"')
-    expect(markup.replace(/<[^>]*>/gu, '')).toContain('@洛可')
+    expect(markup.replace(/<[^>]*>/gu, '')).toContain('@成员甲')
   })
 
   it('uses platform-native labels for revealing Timeline Attachments', () => {
@@ -5206,7 +5206,7 @@ describe('task event projections', () => {
       timelineGlobalSequence: 2,
       authorType: 'agent',
       authorId: 'agent_1',
-      sourceAgentRunId: 'run-luoke',
+      sourceAgentRunId: 'run-member-1',
       body: '请检查 Downloads 目录里的页面。',
       content: [{ kind: 'text', text: '请检查 Downloads 目录里的页面。' }],
       attachments: [],
@@ -5231,7 +5231,7 @@ describe('task event projections', () => {
       gatherDispatchDeliveryId: null,
       recipientCanonicalPosition: 0,
       edgeKind: 'forward',
-      targetParentAgentRunId: 'run-luoke',
+      targetParentAgentRunId: 'run-member-1',
       returnToAgentRunId: null,
       status: 'settled',
       dispatchPhase: 'terminal',
@@ -5239,7 +5239,7 @@ describe('task event projections', () => {
       dispatchAttemptCount: 1,
       retryGeneration: 0,
       contextManifestId: 'manifest-a2a',
-      targetAgentRunId: 'run-muwa',
+      targetAgentRunId: 'run-member-2',
       manualInterventionRequired: false,
       failureCode: null,
       version: 3,
@@ -5260,10 +5260,10 @@ describe('task event projections', () => {
     }
     const fileChanges: ThreadSnapshot['agentRunFileChanges'][number] = {
       schemaVersion: 2,
-      agentRunId: 'run-luoke',
+      agentRunId: 'run-member-1',
       executionEpoch: 1,
       files: [{
-        evidenceFileId: 'ef-luoke-message',
+        evidenceFileId: 'ef-member-1-message',
         path: 'src/message-actions.tsx',
         changeKind: 'update',
         presentationKind: 'full_net_diff',
@@ -5291,15 +5291,15 @@ describe('task event projections', () => {
       },
       membershipReconciliations: [],
       members: [{
-        agentId: 'agent_1', displayName: '洛可', teamRole: 'Lead',
+        agentId: 'agent_1', displayName: '成员甲', teamRole: 'Lead',
         avatarRef: null, accent: '#D56A4A', membershipStatus: 'active', leaveRequestedAt: null, profilePresence: 'present',
         memberOrder: 0, isDefaultLead: true, version: 1
       }, {
-        agentId: 'agent_2', displayName: '沐瓦', teamRole: '开发者',
+        agentId: 'agent_2', displayName: '成员乙', teamRole: '开发者',
         avatarRef: null, accent: '#39777a', membershipStatus: 'active', leaveRequestedAt: null, profilePresence: 'present',
         memberOrder: 1, isDefaultLead: false, version: 1
       }, {
-        agentId: 'agent_3', displayName: '小狐狸', teamRole: '评审',
+        agentId: 'agent_3', displayName: '成员丙', teamRole: '评审',
         avatarRef: null, accent: '#8a5c75', membershipStatus: 'active', leaveRequestedAt: null, profilePresence: 'present',
         memberOrder: 2, isDefaultLead: false, version: 1
       }],
@@ -5318,17 +5318,17 @@ describe('task event projections', () => {
     const agents: AgentProfile[] = [{
       ...agentProfile(),
       agentId: 'agent_1',
-      displayName: '洛可',
+      displayName: '成员甲',
       runtimeReadiness: { status: 'ready', blockers: [] }
     }, {
       ...agentProfile(),
       agentId: 'agent_2',
-      displayName: '沐瓦',
+      displayName: '成员乙',
       runtimeReadiness: { status: 'ready', blockers: [] }
     }, {
       ...agentProfile(),
       agentId: 'agent_3',
-      displayName: '小狐狸',
+      displayName: '成员丙',
       runtimeReadiness: { status: 'ready', blockers: [] }
     }]
     const renderWorkspace = (candidateSnapshot: ThreadSnapshot): string =>
@@ -5384,18 +5384,18 @@ describe('task event projections', () => {
     expect(markup).toContain('class="message-delivery-footer"')
     expect(markup).toContain('class="message-delivery-handoff-rail"')
     const handoffText = markup.replace(/<[^>]+>/g, '')
-    expect(handoffText).toContain('发送给@沐瓦、@小狐狸')
+    expect(handoffText).toContain('发送给@成员乙、@成员丙')
     expect(markup).not.toContain('发送给：')
-    expect(markup.indexOf('@沐瓦')).toBeLessThan(markup.indexOf('@小狐狸'))
+    expect(markup.indexOf('@成员乙')).toBeLessThan(markup.indexOf('@成员丙'))
     expect((markup.match(/class="message-delivery-recipient-name message-mention-token is-interactive"/g) ?? []))
       .toHaveLength(2)
-    expect(markup).toContain('aria-label="查看沐瓦的基础信息"')
-    expect(markup).toContain('aria-label="查看小狐狸的基础信息"')
+    expect(markup).toContain('aria-label="查看成员乙的基础信息"')
+    expect(markup).toContain('aria-label="查看成员丙的基础信息"')
     expect(markup).toContain('role="button"')
     expect(markup).toContain('tabindex="0"')
     expect(markup).toContain('class="message-author-trigger message-author-avatar-trigger"')
     expect(markup).toContain('class="message-author-trigger message-author-name-trigger"')
-    expect((markup.match(/aria-label="查看洛可的基础信息"/g) ?? [])).toHaveLength(2)
+    expect((markup.match(/aria-label="查看成员甲的基础信息"/g) ?? [])).toHaveLength(2)
     expect((markup.match(/data-agent-id="agent_1"/g) ?? [])).toHaveLength(2)
     expect(markup).not.toContain('message-author-link')
     expect(markup).not.toContain('class="timeline-node timeline-day"')
@@ -5420,8 +5420,8 @@ describe('task event projections', () => {
         : member)
     })
     expect(unavailableAuthorMarkup).not.toContain('message-author-trigger')
-    expect(unavailableAuthorMarkup).not.toContain('aria-label="查看洛可的基础信息"')
-    expect(unavailableAuthorMarkup).toContain('<strong>洛可</strong>')
+    expect(unavailableAuthorMarkup).not.toContain('aria-label="查看成员甲的基础信息"')
+    expect(unavailableAuthorMarkup).toContain('<strong>成员甲</strong>')
   })
 
   it('renders GFM and literal HTML while suppressing remote images', () => {
@@ -5452,7 +5452,7 @@ describe('task event projections', () => {
       },
       membershipReconciliations: [],
       members: [{
-        agentId: 'agent_2', displayName: '沐瓦', teamRole: '开发者',
+        agentId: 'agent_2', displayName: '成员乙', teamRole: '开发者',
         avatarRef: null, accent: '#39777a', membershipStatus: 'active', leaveRequestedAt: null, profilePresence: 'present', memberOrder: 0,
         isDefaultLead: true, version: 1
       }],
@@ -5485,7 +5485,7 @@ describe('task event projections', () => {
     expect(markup).toContain('实现 Task 工具')
     expect(markup).not.toContain('跨消息持续跟踪，不自动唤醒负责人。')
     expect(markup).toContain('筛选任务状态')
-    expect(markup).toContain('沐瓦')
+    expect(markup).toContain('成员乙')
     expect(markup).not.toContain('acceptanceCriteria')
     expect(markup).not.toContain('长期事项')
     expect(markup).not.toContain('创建或指派不会唤醒队员')
@@ -5676,7 +5676,7 @@ describe('task event projections', () => {
     const reasoningEvent = liveRuntimeEventFromCore({
       method: 'agent.reasoning.summary.delta',
       params: {
-        agentRunId: 'run-muwa',
+        agentRunId: 'run-member-2',
         payload: { itemId: 'reasoning-1', delta: '先检查现有实现。' }
       }
     }, 'live-1')
@@ -5687,14 +5687,14 @@ describe('task event projections', () => {
       liveRuntimeEventFromCore({
         method: 'agent.text.delta',
         params: {
-          agentRunId: 'run-muwa',
+          agentRunId: 'run-member-2',
           payload: { itemId: 'message-1', delta: '正在核对时间线。' }
         }
       }, 'live-2'),
       liveRuntimeEventFromCore({
         method: 'runtime.plan',
         params: {
-          agentRunId: 'run-muwa',
+          agentRunId: 'run-member-2',
           payload: {
             explanation: '定位后再修改。',
             plan: [
@@ -5707,7 +5707,7 @@ describe('task event projections', () => {
       liveRuntimeEventFromCore({
         method: 'activity.started',
         params: {
-          agentRunId: 'run-muwa',
+          agentRunId: 'run-member-2',
           canonical: canonicalActivity('command-1', {
             activityDomain: 'shell', semanticKind: 'shell.execute',
             presentationHint: '执行 Shell 命令', phase: 'started', outcome: 'unknown'
@@ -5724,7 +5724,7 @@ describe('task event projections', () => {
       }, 'live-4')
     ].filter((value) => value !== null)
 
-    const progress = buildLiveExecutionProgress(captured, 'run-muwa')
+    const progress = buildLiveExecutionProgress(captured, 'run-member-2')
     expect(progress.items.map((item) => item.kind)).toEqual([
       'narration', 'plan', 'tool'
     ])
@@ -5746,14 +5746,14 @@ describe('task event projections', () => {
 
     const historicalProgress = buildLiveExecutionProgress([{
       id: 'reasoning-1',
-      agentRunId: 'run-muwa',
+      agentRunId: 'run-member-2',
       eventType: 'agent.reasoning.summary.delta',
       payload: { itemId: 'reasoning-1', delta: '不会显示的思考摘要。' },
       createdAt: '2026-07-28T05:00:04Z'
     },
       {
         id: 'live-5',
-        agentRunId: 'run-muwa',
+        agentRunId: 'run-member-2',
         eventType: 'activity.completed',
         payload: {
           item: {
@@ -5764,7 +5764,7 @@ describe('task event projections', () => {
         },
         createdAt: '2026-07-28T05:00:05Z'
       }
-    ], 'run-muwa')
+    ], 'run-member-2')
     expect(historicalProgress.items).toEqual([])
   })
 
@@ -7853,12 +7853,12 @@ describe('task event projections', () => {
     expect(markup).not.toContain('class="member-runtime-entry-arrow"')
     expect(markup).toContain('class="member-detail-page"')
     expect(markup).not.toContain('Member / Long-lived identity')
-    expect(markup).toContain('<h1>沐瓦</h1>')
-    expect(markup).not.toContain('<h2>沐瓦</h2>')
+    expect(markup).toContain('<h1>成员乙</h1>')
+    expect(markup).not.toContain('<h2>成员乙</h2>')
     expect(markup).not.toContain('member-detail-avatar-button')
     expect(markup).not.toContain('memory-capability-toggle')
     expect(markup).not.toContain('member-list')
-    expect(markup).not.toContain('@muwa')
+    expect(markup).not.toContain('@member-2')
     expect(markup).not.toContain('身份强调色')
     expect(markup).toContain('保存运行配置')
   })
@@ -7966,9 +7966,9 @@ describe('task event projections', () => {
 
   it('detects duplicate member names independently from hidden handles', () => {
     const existing = agentProfile()
-    expect(hasDuplicateMemberDisplayName('  沐瓦  ', null, [existing])).toBe(true)
-    expect(hasDuplicateMemberDisplayName('沐瓦', existing.agentId, [existing])).toBe(false)
-    expect(hasDuplicateMemberDisplayName('洛可', null, [existing])).toBe(false)
+    expect(hasDuplicateMemberDisplayName('  成员乙  ', null, [existing])).toBe(true)
+    expect(hasDuplicateMemberDisplayName('成员乙', existing.agentId, [existing])).toBe(false)
+    expect(hasDuplicateMemberDisplayName('成员甲', null, [existing])).toBe(false)
   })
 
   it('offers the selectable Product Runtime catalog without exposing hidden products or paths', () => {
@@ -8336,7 +8336,7 @@ describe('task event projections', () => {
 
 function agentProfile(): AgentProfile {
   return {
-    agentId: 'agent_2', displayName: '沐瓦', avatarRef: null,
+    agentId: 'agent_2', displayName: '成员乙', avatarRef: null,
     accent: '#39777a', teamRole: '开发者',
     professionalResponsibilities: '负责实现和验证。', personalityTraits: ['严谨'],
     workingPrinciples: '遵循项目规范。', growthTopic: '',

@@ -898,7 +898,7 @@
           }
         ],
         "publicMessageCount": 1,
-        "publicReply": "叮叮：最终包发送复验通过"
+        "publicReply": "队员甲：最终包发送复验通过"
       },
       {
         "id": "f56969e3-a496-45d1-910d-610f1f6fade0",
@@ -937,7 +937,7 @@
           }
         ],
         "publicMessageCount": 1,
-        "publicReply": "芝士：最终包发送复验通过"
+        "publicReply": "队员乙：最终包发送复验通过"
       }
     ],
     "warmBindings": [

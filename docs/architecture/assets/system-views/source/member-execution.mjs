@@ -13,7 +13,7 @@ function frame(height, content, extraDefs = '') {
 }
 
 function avatarSymbol(id, character) {
-  const avatar = readFileSync(asset(`characters/${character}/icon-192.png`)).toString('base64');
+  const avatar = readFileSync(asset(`member-avatar/${character}`)).toString('base64');
   return `<clipPath id="${id}-crop"><circle cx="96" cy="96" r="94"/></clipPath><symbol id="${id}" viewBox="0 0 192 192"><image width="192" height="192" href="data:image/png;base64,${avatar}" clip-path="url(#${id}-crop)"/></symbol>`;
 }
 
@@ -104,7 +104,7 @@ function runtimeCard(s, x, y, name, id, angle) {
 
 export function renderIdentityRuntime() {
   const s = sketchTools();
-  const defs = avatarSymbol('gugu-avatar', 'mianzhi') + avatarSymbol('cheese-avatar', 'muwa')
+  const defs = avatarSymbol('gugu-avatar', 'builtin-icon-3.png') + avatarSymbol('cheese-avatar', 'builtin-icon-2.png')
     + logoSymbol('codex-logo', 'codex-color.svg') + logoSymbol('claude-code-logo', 'claudecode-color.svg');
   const connections =
     sketchArrow(s, 'M650 255 C528 241 541 170 419 171', 419, 171, 'left', P.peer)
@@ -120,7 +120,7 @@ export function renderIdentityRuntime() {
   const center =
     s.ellipse(752, 286, 224, 218, P.peer.main, P.peer.soft, { fillStyle: 'hachure', hachureGap: 12, fillWeight: 0.6 })
     + portrait('gugu-avatar', 752, 280, 88)
-    + label(752, 422, '咕咕', 36, { color: P.peer.main, weight: 600, anchor: 'middle' })
+    + label(752, 422, '队员丙', 36, { color: P.peer.main, weight: 600, anchor: 'middle' })
     + s.path('M712 435 Q753 441 790 434', P.peer.main);
 
   const top =

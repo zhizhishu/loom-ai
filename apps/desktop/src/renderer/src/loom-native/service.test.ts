@@ -382,3 +382,29 @@ describe('pending outbox transport boundary',()=>{
     expect(enqueue).not.toHaveBeenCalled()
   })
 })
+
+// bootstrap 只处理入口行与真实会话，不再拿名册做第二层筛选。
+describe('bootstrap selection uses the conversation list Core returns', () => {
+  const nova = { agentId: 'nova', displayName: 'Nova', presence: 'present', removedAt: null, memberOrder: 1, teamRole: 'Build' } as unknown as AgentProfile
+  const iris = { agentId: 'iris', displayName: 'Iris', presence: 'present', removedAt: null, memberOrder: 2, teamRole: 'Review' } as unknown as AgentProfile
+
+  it('builds an entry row for every member Core returns', () => {
+    const items = conversationItems([nova, iris], navigation, [])
+    expect(items.map(item => item.id)).toEqual(['agent:nova', 'agent:iris'])
+    expect(items.every(item => item.threadId === null)).toBe(true)
+  })
+
+  it('picks the first entry row when there is no mission or real thread', () => {
+    const items = conversationItems([nova, iris], navigation, [])
+    expect(bootstrapSelection(items, [])?.agentId).toBe('nova')
+  })
+
+  it('prefers a real mission thread and never invents a conversation', () => {
+    const withMission = conversationItems([nova], navigation, [mission])
+    expect(bootstrapSelection(withMission, [mission])?.threadId).toBe('mission-thread')
+  })
+
+  it('reports the empty state when Core returns no live members', () => {
+    expect(bootstrapSelection([], [])).toBeNull()
+  })
+})

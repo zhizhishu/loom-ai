@@ -154,6 +154,11 @@ export function attentionFactsFromWork(items: readonly WorkItemFacts[]): Attenti
     }))
 }
 
+/** 「筛选负责人」列的是名册；前端只排除已移除成员。 */
+export function ownerFilterChoices(agents: readonly AgentProfile[]): AgentProfile[] {
+  return agents.filter(person => !person.removedAt)
+}
+
 const PANELS: { id: WorkspacePanel; label: string; icon: IconName }[] = [
   { id: 'work', label: '工作', icon: 'board' }, { id: 'assets', label: '资产', icon: 'files' },
   { id: 'flow', label: '流程', icon: 'branch' }, { id: 'computer', label: '电脑', icon: 'computer' }
@@ -174,6 +179,7 @@ export function Inspector({ agents, bundles, questions = [], agent, mode, tab, o
   onArtifact, onOpenConversation, loading, client, theme = 'day', onManageAssistant, workbench,
   threadId = null, conversationTitle, onCreateWork, onConnectDevice, selectedTaskId: controlledTaskId, onTaskSelect }: Props) {
   const panel = panelFor(mode, tab)
+  const ownerChoices = useMemo(() => ownerFilterChoices(agents), [agents])
   const [scope, setScope] = useState<WorkspaceScope>('conversation')
   const [query, setQuery] = useState('')
   const [owner, setOwner] = useState('')
@@ -242,7 +248,7 @@ export function Inspector({ agents, bundles, questions = [], agent, mode, tab, o
       onClick={() => changePanel(entry.id)} onKeyDown={event => { let next = index; if (event.key === 'ArrowRight') next = (index + 1) % PANELS.length; else if (event.key === 'ArrowLeft') next = (index + PANELS.length - 1) % PANELS.length; else if (event.key === 'Home') next = 0; else if (event.key === 'End') next = PANELS.length - 1; else return; event.preventDefault(); changePanel(PANELS[next].id); document.getElementById(`workspace-tab-${PANELS[next].id}`)?.focus() }}>
       <Icon name={entry.icon} size={16}/><span>{entry.label}</span>{entry.id === 'work' && attentionCount > 0 && <i>{attentionCount}</i>}</button>)}</nav>
     {panel !== 'computer' && <div className="ln-dock-context"><ChoiceMenu label="工作空间范围" value={threadId ? scope : 'all'} onChange={value => { setScope(value as WorkspaceScope); setSelectedTaskId(null) }} theme={theme} choices={[{ value: 'conversation', label: '本次对话', disabled: !threadId }, { value: 'all', label: '所有工作' }]}/>
-      {panel === 'work' && <ChoiceMenu label="筛选负责人" value={owner} onChange={setOwner} theme={theme} choices={[{ value: '', label: '全部负责人' }, ...agents.filter(person => !person.removedAt).map(person => ({ value: person.agentId, label: person.displayName, icon: <Avatar agent={person} size={18}/> }))]}/>}
+      {panel === 'work' && <ChoiceMenu label="筛选负责人" value={owner} onChange={setOwner} theme={theme} choices={[{ value: '', label: '全部负责人' }, ...ownerChoices.map(person => ({ value: person.agentId, label: person.displayName, icon: <Avatar agent={person} size={18}/> }))]}/>}
       {panel === 'assets' && <div className="ln-dock-view-switch"><button type="button" aria-pressed={assetView === 'files'} onClick={() => setAssetView('files')}>文件</button><button type="button" aria-pressed={assetView === 'lineage'} onClick={() => setAssetView('lineage')}>版本关系</button></div>}
     </div>}
     {selectedTask && panel !== 'computer' && <div className="ln-dock-task-context"><Icon name="board" size={13}/><span title={selectedTask.task.title}>{selectedTask.task.title}</span><IconButton icon="close" label="清除关联任务" onClick={() => setSelectedTaskId(null)}/></div>}

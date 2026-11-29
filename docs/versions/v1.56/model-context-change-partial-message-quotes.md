@@ -184,7 +184,7 @@ Pending edit 必须创建完整有序 quotes 的 working copy；编辑取消恢�
         "author": {
           "type": "agent",
           "agentId": "agent_zhishi",
-          "displayName": "芝士"
+          "displayName": "队员乙"
         }
       },
       "text": "引用应该保留选取时的文字，而不是在发送时重新读取整条原消息。即使原消息已经离开最近上下文窗口，这段选文也应该完整送达。"
@@ -197,7 +197,7 @@ Pending edit 必须创建完整有序 quotes 的 working copy；编辑取消恢�
         "author": {
           "type": "agent",
           "agentId": "agent_zhishi",
-          "displayName": "芝士"
+          "displayName": "队员乙"
         }
       },
       "text": "const input = {\n  message: \"这段具体应该如何处理？\",\n  quotes: [{ text: selectedText }]\n};"
@@ -210,7 +210,7 @@ Pending edit 必须创建完整有序 quotes 的 working copy；编辑取消恢�
         "author": {
           "type": "agent",
           "agentId": "agent_xiaotu",
-          "displayName": "小兔"
+          "displayName": "队员丁"
         }
       },
       "text": "交互上沿用现在的消息与输入框样式。只在有效选区旁出现“引用”，跨消息选择时保持普通复制。"
@@ -350,7 +350,7 @@ Draft / Pending owner revision
 
 ## 8. 交互细节
 
-复用当前 Rovai 系统字体、两主题 token、270px 侧栏、50px 顶栏和真实品牌星形/地平线标识。队员头像使用仓库现有“芝士 / 小兔”素材；不是复刻用户私有会话数据。此 UI 是增量设计，不安装新组件库或字体。
+复用当前 Rovai 系统字体、两主题 token、270px 侧栏、50px 顶栏和真实品牌星形/地平线标识。队员头像使用仓库现有“队员乙 / 队员丁”素材；不是复刻用户私有会话数据。此 UI 是增量设计，不安装新组件库或字体。
 
 引用区放进既有 `.composer-box` 内，在原有回复摘要之后、问题编辑区之前；仍是结构化 Draft 元数据，不写入 textarea/EditorState 文本。常驻仅一行，总高约 36px；每条摘要约 28px 高，不按引用数量增高。revision 4 取消输入框内部横向分隔线，摘要使用无描边的圆角胶囊，以中性浅底和间距区分，与输入框内原有的回复摘要协调。
 

@@ -12,7 +12,7 @@ import {
   validateComposerDocument
 } from './composer-document'
 
-const members = [{ agentId: 'agent-a', displayName: '洛可', mentionable: true }]
+const members = [{ agentId: 'agent-a', displayName: '成员甲', mentionable: true }]
 const skills = [{
   id: 'skill-review',
   name: 'review-pr',
@@ -28,7 +28,7 @@ describe('ComposerDocument V2', () => {
         { kind: 'text' as const, text: '请 ' },
         {
           kind: 'atom' as const,
-          atom: { type: 'member' as const, agentId: 'agent-a', labelFallback: '洛可' }
+          atom: { type: 'member' as const, agentId: 'agent-a', labelFallback: '成员甲' }
         }
       ]
     }
@@ -40,7 +40,7 @@ describe('ComposerDocument V2', () => {
         canonical.segments[0],
         {
           kind: 'atom',
-          atom: { type: 'member', agentId: 'agent-a', labelFallback: '新洛可' }
+          atom: { type: 'member', agentId: 'agent-a', labelFallback: '成员丙' }
         }
       ]
     })).toBe(false)
@@ -110,7 +110,7 @@ describe('ComposerDocument V2', () => {
         },
         { kind: 'text', text: '\n下一项' }
       ]
-    }, members)).toBe('@洛可 使用 /review-pr\n下一项')
+    }, members)).toBe('@成员甲 使用 /review-pr\n下一项')
   })
 
   it('validates the V2 envelope, Atom identities and Skill snapshot names', () => {
