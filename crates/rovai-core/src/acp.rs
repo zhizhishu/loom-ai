@@ -2172,7 +2172,7 @@ impl AcpHost {
             },
             "clientInfo": {
                 "name": "rovai",
-                "title": "Rovai-ai",
+                "title": "LOOM",
                 "version": env!("CARGO_PKG_VERSION")
             }
         });
@@ -2227,7 +2227,7 @@ impl AcpHost {
                     )
                 {
                     host.shutdown().await;
-                    bail!("Rovai requires Hermes >= 0.22.4");
+                    bail!("LOOM requires Hermes >= 0.22.4");
                 }
                 if host.adapter_kind == AdapterKind::CommandCodeCli {
                     let ready = {
@@ -2476,7 +2476,7 @@ impl AcpHost {
                         if host.adapter_kind == AdapterKind::ZcodeApp
                             && method == Some("_zcode/backgroundNotificationStop")
                         {
-                            host.send_host_diagnostic(format!("ZCode requested exact stop of a native background notification Turn without a Rovai Input; original task result preserved: {}", message["params"]));
+                            host.send_host_diagnostic(format!("ZCode requested exact stop of a native background notification Turn without a LOOM Input; original task result preserved: {}", message["params"]));
                             continue;
                         }
                         if host.adapter_kind == AdapterKind::ZcodeApp
@@ -2593,7 +2593,7 @@ impl AcpHost {
                                             "id": id,
                                             "error": {
                                                 "code": -32602,
-                                                "message": "Rovai-ai quarantined an ACP History Restore request"
+                                                "message": "LOOM quarantined an ACP History Restore request"
                                             }
                                         }))
                                         .await;
@@ -2611,7 +2611,7 @@ impl AcpHost {
                                             "id": id,
                                             "error": {
                                                 "code": -32602,
-                                                "message": "Rovai-ai has no active prompt for this ACP Session"
+                                                "message": "LOOM has no active prompt for this ACP Session"
                                             }
                                         }))
                                     .await;
@@ -2641,7 +2641,7 @@ impl AcpHost {
                                         "id": id,
                                         "error": {
                                             "code": -32602,
-                                            "message": "Rovai-ai has no active logical Conversation binding for this ACP Session"
+                                            "message": "LOOM has no active logical Conversation binding for this ACP Session"
                                         }
                                     }))
                                     .await;
@@ -3181,7 +3181,7 @@ impl AcpHost {
                 "id": request_id,
                 "error": {
                     "code": -32000,
-                    "message": format!("Rovai-ai ACP Client Terminal rejected the request: {error:#}"),
+                    "message": format!("LOOM ACP Client Terminal rejected the request: {error:#}"),
                 }
             }),
         };
@@ -4967,6 +4967,13 @@ impl AcpRuntime {
 
     pub(crate) fn redact_text(&self, text: &str) -> String {
         self.host.redact_text(text)
+    }
+
+    /// Private reasoning is only stored through the display scrubber this Host owns.
+    pub(crate) fn credential_redactor(
+        &self,
+    ) -> Option<&rovai_core::runtime_custom_api::CredentialRedactor> {
+        self.host.credential_redactor.as_ref()
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -8,6 +8,7 @@ use crate::{
     },
     managed_blob::{GC_OWNER_EXECUTION_LIFECYCLE, ManagedBlobStore, attach_gc_candidate},
     read_model::AgentRunExecutionEvidenceView,
+    runtime_custom_api::CredentialRedactor,
 };
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
@@ -23,15 +24,90 @@ use uuid::Uuid;
 
 const MEMORY_BYTES: usize = 64 * 1024;
 const MAX_OPEN_BLOCKS: usize = 128;
+/// Cap on simultaneously open private items. Overflow is fail closed: the extra item is
+/// dropped whole (never a partial body, never a row) and no existing item is disturbed.
+const MAX_OPEN_THOUGHTS: usize = 128;
+/// Display budget: the sealed body is redacted first and only then cut to this size, so a
+/// secret that straddles the cut is still scrubbed before any truncation happens.
+const THOUGHT_BLOCK_TEXT_LIMIT_BYTES: usize = 16 * 1024;
+/// In-memory safety ceiling, deliberately larger than the display budget. A block that
+/// exceeds it is dropped whole (fail closed) and stays closed until its boundary event:
+/// a pre-redaction cut can never become a durable row.
+const THOUGHT_BLOCK_MEMORY_LIMIT_BYTES: usize = 64 * 1024;
+/// Upper bound on the per-item suppression map. Overflow never reopens anything: the whole
+/// Run stays suppressed until its boundary (see `suppressed_runs`).
+const MAX_SUPPRESSED_THOUGHTS: usize = 256;
+/// Codex reports summary and raw reasoning under the *same* native item id, while the chat
+/// keys a folded item by `agentRunId + executionEpoch + itemId`; the summary stream is
+/// therefore given its own identity suffix so the two can never merge into one block.
+const SUMMARY_IDENTITY_SUFFIX: &str = ":summary";
+/// How many local identity candidates one anonymous item may probe before it is dropped.
+const THOUGHT_IDENTITY_SEARCH_LIMIT: u64 = 256;
+/// Reserved durable names already known to the evidence whitelist, the public surface
+/// filter and the Renderer discard set. Only the sealed, redacted block uses them.
+pub(crate) const THOUGHT_BLOCK_EVENT: &str = "agent.thought.block";
+pub(crate) const REASONING_SUMMARY_BLOCK_EVENT: &str = "agent.reasoning.summary.block";
+/// Marks the `source_event_key` of a block this Core sealed *after* redaction. The chat
+/// projection admits only rows carrying it, so a legacy same-named block from an older
+/// build (no prefix, possibly unredacted) is never shown. It is a value of an existing
+/// column, not a new column: no schema change, no migration.
+pub(crate) const THOUGHT_BLOCK_SOURCE_PREFIX: &str = "chat-masked-thought:v1:";
 const RETRY_INITIAL_DELAY: Duration = Duration::from_millis(500);
 const RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
+
+/// Metadata-only announcement of one durable private block. It never carries the body:
+/// the opened Thread re-reads the folded `agent.thought.block` rows on this signal.
+#[derive(Debug, Clone)]
+pub(crate) struct ThoughtBlockInvalidation {
+    pub(crate) agent_run_id: String,
+    pub(crate) execution_epoch: i64,
+    pub(crate) event_type: String,
+    pub(crate) evidence_id: String,
+    pub(crate) revision: Option<i64>,
+    pub(crate) change_sequence: Option<i64>,
+}
+
+impl ThoughtBlockInvalidation {
+    /// The single constructor of this announcement's wire shape: identity plus revision,
+    /// never a body, a payload or a canonical projection. Every emit site uses it.
+    pub(crate) fn params(&self) -> Value {
+        json!({
+            "agentRunId": self.agent_run_id,
+            "executionEpoch": self.execution_epoch,
+            "evidenceId": self.evidence_id,
+            "revision": self.revision,
+            "changeSequence": self.change_sequence,
+        })
+    }
+
+    fn from_evidence(evidence: &AgentRunExecutionEvidence) -> Self {
+        Self {
+            agent_run_id: evidence.agent_run_id.clone(),
+            execution_epoch: evidence.execution_epoch,
+            event_type: evidence.event_type.clone(),
+            evidence_id: evidence.id.clone(),
+            revision: evidence.revision,
+            change_sequence: evidence.change_sequence,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ExecutionTextBuffer {
     blocks: BTreeMap<String, TextBlock>,
+    thoughts: BTreeMap<String, ThoughtBlock>,
+    /// One open anonymous private item per `(run, epoch)`; never an upstream field.
+    anonymous_thought: BTreeMap<String, String>,
+    /// Block key -> `(run, epoch)`: an over-budget item stays closed until its boundary.
+    suppressed_thoughts: BTreeMap<String, (String, i64)>,
+    /// Run -> epoch: the per-item map overflowed, so every private item of this Run stays
+    /// closed until its boundary instead of reopening an earlier suppression.
+    suppressed_runs: BTreeMap<String, i64>,
     retry: Option<FlushRetry>,
     #[cfg(test)]
     fail_next_settled_finishes: usize,
+    #[cfg(test)]
+    fail_next_thought_seals: usize,
 }
 
 struct FlushRetry {
@@ -41,12 +117,18 @@ struct FlushRetry {
 
 pub(crate) struct ExecutionTextMaintenanceOutcome {
     pub(crate) attempted: bool,
+    /// Public narration finalization only. A private block never travels with its body.
     pub(crate) finalized: Vec<AgentRunExecutionEvidence>,
+    pub(crate) thought_invalidations: Vec<ThoughtBlockInvalidation>,
     pub(crate) error: Option<anyhow::Error>,
 }
 
 struct FlushAttempt {
     finalized: Vec<AgentRunExecutionEvidence>,
+    thought_invalidations: Vec<ThoughtBlockInvalidation>,
+    /// A private block could not be sealed yet and must be retried; it is never an error,
+    /// because a private block may not fail narration finalization or the Run.
+    deferred: bool,
     error: Option<anyhow::Error>,
 }
 
@@ -62,6 +144,19 @@ struct TextBlock {
     started_at: String,
     body: Body,
     utf16_len: usize,
+}
+
+/// Private reasoning text is aggregated in this process only. Its body never reaches a
+/// log, a temp file or a durable row before it is sealed exactly once through the
+/// credential redactor; only a *missing* redactor drops the whole item.
+struct ThoughtBlock {
+    run: String,
+    epoch: i64,
+    item_id: String,
+    event: &'static str,
+    redactor: CredentialRedactor,
+    /// The whole accepted body; truncation only happens after redaction at seal time.
+    text: String,
 }
 
 #[derive(Default)]
@@ -162,6 +257,110 @@ fn admitted(database: &Database, run: &str, epoch: i64) -> Result<bool> {
     Ok(database.connection().query_row("SELECT EXISTS(SELECT 1 FROM agent_run WHERE id=?1 AND execution_epoch=?2 AND status IN ('running','waiting') AND cancel_requested_at IS NULL)", params![run, epoch], |r| r.get(0))?)
 }
 
+fn is_thought_delta(event: &str) -> bool {
+    matches!(
+        event,
+        "agent.thought.delta" | "agent.reasoning.summary.delta"
+    )
+}
+/// The events that carry (or close) a private body and therefore obey the root fence.
+fn is_thought_payload_event(event: &str) -> bool {
+    is_thought_delta(event)
+        || matches!(
+            event,
+            "agent.thought.completed" | THOUGHT_BLOCK_EVENT | REASONING_SUMMARY_BLOCK_EVENT
+        )
+}
+fn thought_block_event(event: &str) -> &'static str {
+    if event == "agent.reasoning.summary.delta" {
+        REASONING_SUMMARY_BLOCK_EVENT
+    } else {
+        THOUGHT_BLOCK_EVENT
+    }
+}
+/// A native completion packet exists per item for Pi, Claude and Codex; ACP/DSH only
+/// carry `messageId`, so an unidentifiable transport frame gets a local block ordinal.
+fn thought_item_id(payload: &Value) -> Option<&str> {
+    let direct = ["itemId", "messageId", "toolCallId"]
+        .into_iter()
+        .find_map(|field| {
+            payload
+                .get(field)
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    payload
+                        .pointer(&format!("/content/{field}"))
+                        .and_then(Value::as_str)
+                })
+                .filter(|id| !id.trim().is_empty())
+        });
+    // An `activity.completed` reasoning boundary identifies its item under `/item/id`.
+    direct.or_else(|| {
+        payload
+            .pointer("/item/id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+    })
+}
+fn thought_text<'a>(payload: &'a Value) -> &'a str {
+    payload
+        .get("delta")
+        .and_then(Value::as_str)
+        .or_else(|| payload.pointer("/content/text").and_then(Value::as_str))
+        .or_else(|| payload.get("text").and_then(Value::as_str))
+        .unwrap_or("")
+}
+/// Identity a folded item is stored and announced under. A summary stream shares the
+/// native item id with the raw reasoning stream, so only the summary gets the suffix.
+fn thought_identity(event: &str, native: &str) -> String {
+    if event == "agent.reasoning.summary.delta" {
+        format!("{native}{SUMMARY_IDENTITY_SUFFIX}")
+    } else {
+        native.to_owned()
+    }
+}
+
+/// Every identity a native completion packet may have opened for this item.
+fn thought_item_identities(item_id: &str) -> [String; 2] {
+    [
+        item_id.to_owned(),
+        format!("{item_id}{SUMMARY_IDENTITY_SUFFIX}"),
+    ]
+}
+
+/// Only root output is the chat's folded item; a sub-agent's reasoning is dropped whole.
+/// Mirrors `runtime_thinking::root` and the Pi/Codex producers that already fence it.
+fn thought_is_root(payload: &Value) -> bool {
+    payload.get("runtimeRootOutput") != Some(&Value::Bool(false))
+        && [payload, &payload["item"], &payload["data"]]
+            .into_iter()
+            .all(crate::runtime::is_root_output)
+}
+
+fn thought_slot(run: &str, epoch: i64) -> String {
+    key(run, epoch, "thought", None)
+}
+/// Durable identity of one sealed block. The `chat-masked-thought:v1:` prefix is also the
+/// read-side admission proof (`read_model::load_sealed_thought_blocks`), so every writer
+/// and every dedupe probe must go through this single constructor.
+fn thought_source_key(epoch: i64, item_id: &str) -> String {
+    format!(
+        "{}{}",
+        THOUGHT_BLOCK_SOURCE_PREFIX,
+        key("", epoch, "thought", Some(item_id))
+    )
+}
+fn truncated_prefix(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
+        return text;
+    }
+    let mut end = limit;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 impl TextBlock {
     fn payload(&self, text: String, status: &str) -> Value {
         json!({"blockId":self.id,"itemId":self.id,"nativeItemId":self.native_id,
@@ -191,6 +390,354 @@ impl TextBlock {
     }
 }
 
+/// A transport frame with no native identity gets a local block ordinal. The candidate
+/// starts at the number of already durable blocks of this Run and is also checked against
+/// the durable `source_event_key`, so a Core restart or an interleaved named item can
+/// never alias an existing identity. `None` means no free identity: the item is dropped.
+fn anonymous_thought_id(
+    database: &Database,
+    buffer: &mut ExecutionTextBuffer,
+    run: &str,
+    epoch: i64,
+) -> Result<Option<String>> {
+    let slot = thought_slot(run, epoch);
+    if let Some(item_id) = buffer.anonymous_thought.get(&slot) {
+        return Ok(Some(item_id.clone()));
+    }
+    let sealed: i64 = database.connection().query_row(
+        "SELECT COUNT(*) FROM agent_run_execution_evidence WHERE agent_run_id=?1 AND event_type IN (?2,?3)",
+        params![run, THOUGHT_BLOCK_EVENT, REASONING_SUMMARY_BLOCK_EVENT],
+        |row| row.get(0),
+    )?;
+    let first = u64::try_from(sealed).unwrap_or(0);
+    for ordinal in first..first.saturating_add(THOUGHT_IDENTITY_SEARCH_LIMIT) {
+        let item_id = format!("acp-thought-{}", ordinal);
+        if !sealed_thought_exists(database, run, epoch, &item_id)? {
+            buffer
+                .anonymous_thought
+                .insert(slot.clone(), item_id.clone());
+            return Ok(Some(item_id));
+        }
+    }
+    Ok(None)
+}
+
+/// The item identity is released so the next anonymous transport frame starts a new block.
+fn release_anonymous(buffer: &mut ExecutionTextBuffer, run: &str, epoch: i64, item_id: &str) {
+    let slot = thought_slot(run, epoch);
+    if buffer
+        .anonymous_thought
+        .get(&slot)
+        .is_some_and(|open| open.as_str() == item_id)
+    {
+        buffer.anonymous_thought.remove(&slot);
+    }
+}
+
+/// An over-budget item is dropped whole and stays closed: no pre-redaction cut may ever
+/// reach a row, a log or an invalidation.
+fn suppress_thought(
+    buffer: &mut ExecutionTextBuffer,
+    k: &str,
+    run: &str,
+    epoch: i64,
+    item_id: &str,
+) {
+    buffer.thoughts.remove(k);
+    release_anonymous(buffer, run, epoch, item_id);
+    if buffer.suppressed_thoughts.len() >= MAX_SUPPRESSED_THOUGHTS {
+        // Never clear: clearing would let an already suppressed item write a row before its
+        // boundary. Close the whole Run instead; the boundary reopens it.
+        buffer.suppressed_runs.insert(run.to_owned(), epoch);
+        return;
+    }
+    buffer
+        .suppressed_thoughts
+        .insert(k.to_owned(), (run.to_owned(), epoch));
+}
+
+fn sealed_thought_exists(
+    database: &Database,
+    run: &str,
+    epoch: i64,
+    item_id: &str,
+) -> Result<bool> {
+    Ok(database.connection().query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_run_execution_evidence WHERE agent_run_id=?1 AND source_event_key=?2)",
+        params![run, thought_source_key(epoch, item_id)],
+        |row| row.get(0),
+    )?)
+}
+
+/// Only a *missing* redactor fails closed: an initialized redactor with no saved value
+/// (official OAuth / subscription login) is a legitimate no-op scrubber and keeps working.
+fn accumulate_thought(
+    database: &mut Database,
+    buffer: &mut ExecutionTextBuffer,
+    run: &str,
+    epoch: i64,
+    event: &str,
+    payload: &Value,
+    redactor: Option<&CredentialRedactor>,
+) -> Result<()> {
+    let text = thought_text(payload);
+    if text.is_empty() {
+        return Ok(());
+    }
+    let Some(redactor) = redactor else {
+        return Ok(());
+    };
+    let item_id = match thought_item_id(payload) {
+        Some(native) => thought_identity(event, native),
+        None => match anonymous_thought_id(database, buffer, run, epoch)? {
+            Some(item_id) => item_id,
+            None => return Ok(()),
+        },
+    };
+    let k = key(run, epoch, "thought", Some(item_id.as_str()));
+    if buffer.suppressed_thoughts.contains_key(&k)
+        || buffer.suppressed_runs.get(run) == Some(&epoch)
+    {
+        return Ok(());
+    }
+    if !buffer.thoughts.contains_key(&k) {
+        if buffer.thoughts.len() >= MAX_OPEN_THOUGHTS {
+            return Ok(());
+        }
+        if sealed_thought_exists(database, run, epoch, &item_id)? {
+            return Ok(());
+        }
+        buffer.thoughts.insert(
+            k.clone(),
+            ThoughtBlock {
+                run: run.to_owned(),
+                epoch,
+                item_id: item_id.clone(),
+                event: thought_block_event(event),
+                redactor: redactor.clone(),
+                text: String::new(),
+            },
+        );
+    }
+    let over_budget = {
+        let entry = buffer.thoughts.get_mut(&k).expect("created thought block");
+        let over = entry.text.len().saturating_add(text.len()) > THOUGHT_BLOCK_MEMORY_LIMIT_BYTES;
+        if !over {
+            entry.text.push_str(text);
+        }
+        over
+    };
+    if over_budget {
+        suppress_thought(buffer, &k, run, epoch, &item_id);
+    }
+    Ok(())
+}
+
+/// Exactly one durable row for one sealed block; `text` is already redacted and budgeted.
+/// `kind='reasoning_summary'` and `phase='completed'` are written here literally because
+/// the chat projection additionally admits only that pair: an in-flight or differently
+/// classified private row never reaches the chat.
+fn insert_thought_block(
+    database: &mut Database,
+    run: &str,
+    epoch: i64,
+    item_id: &str,
+    event: &'static str,
+    text: &str,
+    truncated: bool,
+) -> Result<RecordedExecutionEvidence> {
+    let payload = json!({"itemId": item_id, "text": text});
+    let encoded = serde_json::to_string(&payload)?;
+    let byte_count = i64::try_from(encoded.len()).unwrap_or(i64::MAX);
+    let transaction = database
+        .connection_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let sequence: i64 = transaction.query_row(
+        "SELECT COALESCE(MAX(sequence),0)+1 FROM agent_run_execution_evidence WHERE agent_run_id=?1",
+        [run],
+        |row| row.get(0),
+    )?;
+    let change_sequence = allocate_change_sequence(&transaction, run)?;
+    let id = Uuid::new_v4().to_string();
+    let occurred_at = chrono::Utc::now().to_rfc3339();
+    transaction.execute(
+        "INSERT INTO agent_run_execution_evidence(id,agent_run_id,execution_epoch,sequence,event_type,kind,phase,source_event_key,payload_preview_json,content_blob_id,content_byte_count,is_truncated,occurred_at,revision,change_sequence,updated_at) VALUES(?1,?2,?3,?4,?5,'reasoning_summary','completed',?6,?7,NULL,?8,?9,?10,1,?11,?10)",
+        params![
+            id,
+            run,
+            epoch,
+            sequence,
+            event,
+            thought_source_key(epoch, item_id),
+            encoded,
+            byte_count,
+            truncated,
+            occurred_at,
+            change_sequence
+        ],
+    )?;
+    transaction.commit()?;
+    Ok(RecordedExecutionEvidence {
+        evidence: AgentRunExecutionEvidence {
+            id,
+            agent_run_id: run.to_owned(),
+            execution_epoch: epoch,
+            sequence,
+            operation_id: None,
+            revision: Some(1),
+            change_sequence: Some(change_sequence),
+            event_type: event.to_owned(),
+            kind: "reasoning_summary".into(),
+            phase: "completed".into(),
+            payload,
+            content_blob_id: None,
+            content_byte_count: byte_count,
+            is_truncated: truncated,
+            output_truncated: None,
+            occurred_at,
+            canonical: None,
+        },
+        inserted: true,
+        file_facts_changed: false,
+    })
+}
+
+/// The only boundary that turns private bytes into durable text. Order is mandatory:
+/// the *whole* aggregated body is redacted once, and only the redacted result is cut to
+/// the display budget, so a secret straddling the cut is still scrubbed.
+/// A failed INSERT keeps the block pending, exactly like the narration `finish` retry
+/// path: the next boundary retries it and the unique `source_event_key` rules out a
+/// second row.
+fn seal_thought(
+    database: &mut Database,
+    buffer: &mut ExecutionTextBuffer,
+    k: &str,
+) -> Result<Option<RecordedExecutionEvidence>> {
+    let Some(entry) = buffer.thoughts.get(k) else {
+        return Ok(None);
+    };
+    let run = entry.run.clone();
+    let epoch = entry.epoch;
+    let item_id = entry.item_id.clone();
+    let event = entry.event;
+    let blank = entry.text.trim().is_empty();
+    let redacted = if blank {
+        String::new()
+    } else {
+        entry.redactor.text(&entry.text)
+    };
+    if blank {
+        // The Renderer renders nothing for a blank block, so no shell row is written.
+        buffer.thoughts.remove(k);
+        release_anonymous(buffer, &run, epoch, &item_id);
+        return Ok(None);
+    }
+    let truncated = redacted.len() > THOUGHT_BLOCK_TEXT_LIMIT_BYTES;
+    let text = truncated_prefix(&redacted, THOUGHT_BLOCK_TEXT_LIMIT_BYTES);
+    #[cfg(test)]
+    if buffer.fail_next_thought_seals > 0 {
+        buffer.fail_next_thought_seals -= 1;
+        anyhow::bail!("injected private block finalization failure");
+    }
+    match insert_thought_block(database, &run, epoch, &item_id, event, text, truncated) {
+        Ok(recorded) => {
+            buffer.thoughts.remove(k);
+            release_anonymous(buffer, &run, epoch, &item_id);
+            Ok(Some(recorded))
+        }
+        Err(error) if is_duplicate_thought_identity(&error) => {
+            // Another writer already sealed this exact item. Our copy is redundant: drop it
+            // instead of retrying forever, and never announce a second row.
+            buffer.thoughts.remove(k);
+            release_anonymous(buffer, &run, epoch, &item_id);
+            Ok(None)
+        }
+        // Any other failure keeps the block pending for the next boundary (narration retry
+        // semantics); the unique source key rules out a duplicate row on the retry.
+        Err(error) => Err(error),
+    }
+}
+
+/// The unique `(agent_run_id, source_event_key)` index is the authoritative "already
+/// sealed" statement, so a conflicting insert is not an error worth retrying.
+fn is_duplicate_thought_identity(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<rusqlite::Error>())
+        .any(|error| match error {
+            rusqlite::Error::SqliteFailure(failure, message) => {
+                failure.code == rusqlite::ErrorCode::ConstraintViolation
+                    && message
+                        .as_deref()
+                        .is_some_and(|message| message.contains("source_event_key"))
+            }
+            _ => false,
+        })
+}
+
+/// What one seal attempt produced. A failure never escapes to the caller: a private block
+/// must not be able to fail a public event, a settlement or the Runtime ingress, and the
+/// report may only ever name the context, never any accepted text.
+enum ThoughtSeal {
+    Sealed(RecordedExecutionEvidence),
+    Deferred,
+    Empty,
+}
+
+fn seal_thought_deferred(
+    database: &mut Database,
+    buffer: &mut ExecutionTextBuffer,
+    k: &str,
+    context: &str,
+) -> ThoughtSeal {
+    match seal_thought(database, buffer, k) {
+        Ok(Some(recorded)) => ThoughtSeal::Sealed(recorded),
+        Ok(None) => ThoughtSeal::Empty,
+        Err(error) => {
+            eprintln!("private thought block seal deferred during {context}: {error:#}");
+            ThoughtSeal::Deferred
+        }
+    }
+}
+
+/// A public event, a settlement or shutdown seals what is pending; later deltas of the
+/// same item cannot reopen it because the durable `source_event_key` already exists.
+/// Every sealed block is announced by metadata only, never by its body. A failure here is
+/// confined to the private block (`ThoughtSeal::Deferred`) and never fails the public event.
+fn seal_pending_thoughts(
+    database: &mut Database,
+    buffer: &mut ExecutionTextBuffer,
+    run: &str,
+    epoch: i64,
+    context: &str,
+    invalidations: &mut Vec<ThoughtBlockInvalidation>,
+) -> bool {
+    let keys: Vec<_> = buffer
+        .thoughts
+        .iter()
+        .filter(|(_, entry)| entry.run == run && entry.epoch == epoch)
+        .map(|(key, _)| key.clone())
+        .collect();
+    let mut deferred = false;
+    for key in keys {
+        match seal_thought_deferred(database, buffer, &key, context) {
+            ThoughtSeal::Sealed(recorded) => {
+                invalidations.push(ThoughtBlockInvalidation::from_evidence(&recorded.evidence))
+            }
+            ThoughtSeal::Deferred => deferred = true,
+            ThoughtSeal::Empty => {}
+        }
+    }
+    // The boundary reopens identity for every suppressed item it closed.
+    buffer
+        .suppressed_thoughts
+        .retain(|_, (run0, epoch0)| !(run0.as_str() == run && *epoch0 == epoch));
+    if buffer.suppressed_runs.get(run) == Some(&epoch) {
+        buffer.suppressed_runs.remove(run);
+    }
+    deferred
+}
+
 // Some(None) means a handled, non-public native boundary; None means ordinary tool Evidence.
 pub(crate) fn observe(
     database: &mut Database,
@@ -199,6 +746,8 @@ pub(crate) fn observe(
     epoch: i64,
     event: &str,
     payload: &Value,
+    redactor: Option<&CredentialRedactor>,
+    thought_invalidations: &mut Vec<ThoughtBlockInvalidation>,
 ) -> Result<Option<Option<RecordedExecutionEvidence>>> {
     let native_type = payload.pointer("/item/type").and_then(Value::as_str);
     let private_reasoning = matches!(
@@ -245,8 +794,51 @@ pub(crate) fn observe(
             for key in keys {
                 finish(database, store, &mut buffer, &key, None, "completed")?;
             }
+            // Only root output is the chat's folded item: a sub-agent's reasoning never
+            // becomes a durable block (no accumulation, no row, no shell).
+            if is_thought_payload_event(event) && !thought_is_root(payload) {
+                return Ok(Some(None));
+            }
+            if is_thought_delta(event) {
+                accumulate_thought(database, &mut buffer, run, epoch, event, payload, redactor)?;
+                return Ok(Some(None));
+            }
+            let item = thought_item_id(payload);
+            let native_completion = matches!(
+                event,
+                "agent.thought.completed" | "agent.thought.block" | "agent.reasoning.summary.block"
+            ) || (event == "activity.completed"
+                && native_type == Some("reasoning"));
+            if let (true, Some(item_id)) = (native_completion, item) {
+                // The durable block row replaces the private completion packet, and only a
+                // metadata-only invalidation is announced: the body never leaves the row.
+                // The packet names the native id, so both derived identities are closed.
+                for identity in thought_item_identities(item_id) {
+                    let k = key(run, epoch, "thought", Some(identity.as_str()));
+                    match seal_thought_deferred(database, &mut buffer, &k, event) {
+                        ThoughtSeal::Sealed(recorded) => thought_invalidations
+                            .push(ThoughtBlockInvalidation::from_evidence(&recorded.evidence)),
+                        ThoughtSeal::Deferred | ThoughtSeal::Empty => {}
+                    }
+                    // This item's boundary reopens its identity even when it was blank.
+                    buffer.suppressed_thoughts.remove(&k);
+                }
+                return Ok(Some(None));
+            }
             return Ok(Some(None));
         }
+        // Any non-private event is a public boundary: pending private text is sealed before
+        // this event is handled, so its one durable row keeps transport order and is
+        // announced by metadata only. A seal failure stays inside the private block and
+        // never fails this public event.
+        let _ = seal_pending_thoughts(
+            database,
+            &mut buffer,
+            run,
+            epoch,
+            event,
+            thought_invalidations,
+        );
         if is_text_delta(event) {
             let kind = event_kind(event);
             let native = native_identity(payload, kind);
@@ -544,6 +1136,8 @@ fn attempt_flush_settled(
     deadline: Option<Instant>,
 ) -> FlushAttempt {
     let mut finalized = Vec::new();
+    let mut thought_invalidations = Vec::new();
+    let mut deferred = false;
     let result = (|| -> Result<()> {
         let store = ManagedBlobStore::new(database.path().parent().context("database directory")?);
         let mut close = Vec::new();
@@ -598,10 +1192,91 @@ fn attempt_flush_settled(
                 finalized.push(recorded.into_evidence());
             }
         }
+        // A private block never bypasses the epoch/cancel fence: a stale epoch, a
+        // vanished Run or a cancelled Run only clears memory (no row, no invalidation).
+        // A settled Run without cancellation seals once and is announced by metadata only;
+        // its record never joins `finalized`, which carries bodies.
+        let mut thought_seal = Vec::new();
+        let mut thought_drop = Vec::new();
+        for (k, entry) in &buffer.thoughts {
+            anyhow::ensure!(
+                deadline.is_none_or(|deadline| Instant::now() < deadline),
+                "Execution text shutdown persistence exceeded its deadline"
+            );
+            let state = database
+                .connection()
+                .query_row(
+                    "SELECT status,execution_epoch,cancel_requested_at FROM agent_run WHERE id=?1",
+                    [&entry.run],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            match state {
+                Some((state, epoch, cancel)) if epoch == entry.epoch && cancel.is_none() => {
+                    if matches!(state.as_str(), "succeeded" | "failed" | "cancelled") {
+                        thought_seal.push((k.clone(), entry.run.clone(), entry.epoch));
+                    }
+                }
+                _ => thought_drop.push((
+                    k.clone(),
+                    entry.run.clone(),
+                    entry.epoch,
+                    entry.item_id.clone(),
+                )),
+            }
+        }
+        // The boundary also clears suppression bookkeeping for the Runs it closed.
+        let mut settled: Vec<(String, i64)> = thought_seal
+            .iter()
+            .map(|(_, run, epoch)| (run.clone(), *epoch))
+            .collect();
+        settled.extend(
+            thought_drop
+                .iter()
+                .map(|(_, run, epoch, _)| (run.clone(), *epoch)),
+        );
+        buffer.suppressed_thoughts.retain(|_, (run, epoch)| {
+            let run = run.as_str();
+            let epoch = *epoch;
+            !settled
+                .iter()
+                .any(|(r, e)| r.as_str() == run && *e == epoch)
+        });
+        buffer
+            .suppressed_runs
+            .retain(|run, epoch| !settled.iter().any(|(r, e)| r.as_str() == run && e == epoch));
+        for (k, run, epoch, item_id) in thought_drop {
+            buffer.thoughts.remove(&k);
+            release_anonymous(buffer, &run, epoch, &item_id);
+        }
+        for (k, _, _) in thought_seal {
+            anyhow::ensure!(
+                deadline.is_none_or(|deadline| Instant::now() < deadline),
+                "Execution text shutdown persistence exceeded its deadline"
+            );
+            // A seal failure must not fail narration finalization or the settled Run: the
+            // block stays pending and the maintenance loop retries it with backoff.
+            match seal_thought_deferred(database, buffer, &k, "settlement") {
+                ThoughtSeal::Sealed(recorded) => {
+                    thought_invalidations
+                        .push(ThoughtBlockInvalidation::from_evidence(&recorded.evidence));
+                }
+                ThoughtSeal::Deferred => deferred = true,
+                ThoughtSeal::Empty => {}
+            }
+        }
         Ok(())
     })();
     FlushAttempt {
         finalized,
+        thought_invalidations,
+        deferred,
         error: result.err(),
     }
 }
@@ -610,7 +1285,7 @@ pub(crate) fn request_settlement(database: &mut Database) {
     // Commands only enqueue maintenance. The worker owns all finalization I/O
     // and retry timing, including the first attempt after a successful commit.
     let buffer = &mut database.execution_text;
-    if buffer.blocks.is_empty() || buffer.retry.is_some() {
+    if (buffer.blocks.is_empty() && buffer.thoughts.is_empty()) || buffer.retry.is_some() {
         return;
     }
     buffer.retry = Some(FlushRetry {
@@ -654,22 +1329,25 @@ fn maintain_settled_until(
         return ExecutionTextMaintenanceOutcome {
             attempted: false,
             finalized: Vec::new(),
+            thought_invalidations: Vec::new(),
             error: None,
         };
     }
 
     let mut buffer = std::mem::take(&mut database.execution_text);
-    if buffer.blocks.is_empty() {
+    if buffer.blocks.is_empty() && buffer.thoughts.is_empty() {
         buffer.retry = None;
         database.execution_text = buffer;
         return ExecutionTextMaintenanceOutcome {
             attempted: false,
             finalized: Vec::new(),
+            thought_invalidations: Vec::new(),
             error: None,
         };
     }
     let attempt = attempt_flush_settled(database, &mut buffer, deadline);
-    if attempt.error.is_some() {
+    if attempt.error.is_some() || attempt.deferred {
+        // A deferred private seal is retried with the same backoff as a narration failure.
         schedule_retry(&mut buffer);
     } else {
         buffer.retry = None;
@@ -678,6 +1356,7 @@ fn maintain_settled_until(
     ExecutionTextMaintenanceOutcome {
         attempted: true,
         finalized: attempt.finalized,
+        thought_invalidations: attempt.thought_invalidations,
         error: attempt.error,
     }
 }
@@ -711,6 +1390,1631 @@ pub(crate) fn live_payload(database: &Database, id: &str) -> Result<Option<Value
         .find(|b| b.id == id)
         .map(|b| Ok(b.payload(b.body.text()?, "streaming")))
         .transpose()
+}
+
+#[cfg(test)]
+mod thought_tests {
+    use super::*;
+    use crate::{
+        collaboration::{
+            CollaborationService, CreateThreadCommand, ExecutionRequest, TestThreadMessageAddress,
+            TestThreadMessageCommand,
+        },
+        command::{ActorRef, CommandEnvelope},
+        execution_evidence::ExecutionEvidenceService,
+        read_model::{CAMP_OPEN_SCHEMA_VERSION, ReadModelService},
+        runtime::{AgentRunWorkspace, ClaimAgentRunCommand, ExecutionRuntimeService},
+    };
+
+    const SECRET: &str = "sk-live-THOUGHT-7f3a91";
+
+    fn redactor() -> CredentialRedactor {
+        CredentialRedactor::from_values(vec![SECRET.to_string()])
+    }
+
+    /// What one ingress call produced: public Evidence plus metadata-only announcements.
+    #[derive(Debug)]
+    struct Written {
+        evidence: Option<AgentRunExecutionEvidence>,
+        invalidations: Vec<ThoughtBlockInvalidation>,
+    }
+
+    /// An admitted Run in a real Thread: `camps.snapshot` and `threads.open` both need it.
+    fn admitted_run() -> (Database, PathBuf, String, String, i64) {
+        let (mut database, directory) = crate::test_support::seeded_runtime_database_fast();
+        let workspace = directory.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let collaboration = CollaborationService::default();
+        let camp = collaboration
+            .create_camp(
+                &mut database,
+                &CommandEnvelope {
+                    command_id: Uuid::new_v4().to_string(),
+                    actor: ActorRef::User {
+                        user_id: "test-user".to_string(),
+                    },
+                    camp_id: None,
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: CreateThreadCommand::for_test(workspace.display().to_string()),
+                },
+            )
+            .unwrap();
+        let camp_id = camp.result.payload["threadId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let sent = collaboration
+            .send_test_camp_message(
+                &mut database,
+                &CommandEnvelope {
+                    command_id: Uuid::new_v4().to_string(),
+                    actor: ActorRef::User {
+                        user_id: "test-user".to_string(),
+                    },
+                    camp_id: Some(camp_id.clone()),
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: TestThreadMessageCommand {
+                        camp_id: camp_id.clone(),
+                        draft_revision: None,
+                        body: "Verify private thought aggregation".to_string(),
+                        prepared_attachment_ids: Vec::new(),
+                        address: TestThreadMessageAddress::Explicit {
+                            agent_ids: vec!["agent_1".to_string()],
+                        },
+                        reply_to_camp_message_id: None,
+                        execution: Some(ExecutionRequest {
+                            task_id: None,
+                            purpose: "Verify thought aggregation".to_string(),
+                            completion_role: "required".to_string(),
+                            budget: None,
+                        }),
+                    },
+                },
+            )
+            .unwrap();
+        let run = sent.result.payload["agentRunIds"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let runtime = ExecutionRuntimeService::default();
+        let candidate = runtime
+            .list_dispatchable_agent_runs(&database, 10)
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.agent_run_id == run)
+            .unwrap();
+        let claim = runtime
+            .claim_agent_run(
+                &mut database,
+                &CommandEnvelope {
+                    command_id: Uuid::new_v4().to_string(),
+                    actor: ActorRef::System {
+                        component_id: "agent-run-scheduler".to_string(),
+                    },
+                    camp_id: Some(camp_id.clone()),
+                    expected_versions: Vec::new(),
+                    execution_epoch: None,
+                    payload: ClaimAgentRunCommand {
+                        agent_run_id: run.clone(),
+                        expected_version: candidate.version,
+                        lease_owner: "test-scheduler".to_string(),
+                        lease_seconds: 60,
+                        workspace: Some(AgentRunWorkspace::runtime_managed_path(
+                            workspace.display().to_string(),
+                        )),
+                        starting_git_observation: None,
+                    },
+                },
+            )
+            .unwrap();
+        let epoch = claim.result.payload["executionEpoch"].as_i64().unwrap();
+        (database, directory, camp_id, run, epoch)
+    }
+
+    fn try_write(
+        database: &mut Database,
+        store: &ManagedBlobStore,
+        run: &str,
+        epoch: i64,
+        event: &str,
+        payload: Value,
+        redactor: Option<&CredentialRedactor>,
+    ) -> Result<Written> {
+        let recorded = ExecutionEvidenceService.record_runtime_event_with_ingress_redactor(
+            database, store, run, epoch, event, &payload, None, redactor,
+        )?;
+        Ok(Written {
+            evidence: recorded
+                .evidence
+                .map(RecordedExecutionEvidence::into_evidence),
+            invalidations: recorded.thought_invalidations,
+        })
+    }
+
+    fn write(
+        database: &mut Database,
+        store: &ManagedBlobStore,
+        run: &str,
+        epoch: i64,
+        event: &str,
+        payload: Value,
+        redactor: Option<&CredentialRedactor>,
+    ) -> Written {
+        try_write(database, store, run, epoch, event, payload, redactor).unwrap()
+    }
+
+    /// A transport trace frames are never durable, so only rows and announcements matter.
+    fn rows(database: &Database, run: &str) -> Vec<(String, String, bool)> {
+        let mut statement = database
+            .connection()
+            .prepare(
+                "SELECT event_type, payload_preview_json, is_truncated FROM agent_run_execution_evidence WHERE agent_run_id=?1 ORDER BY sequence",
+            )
+            .unwrap();
+        statement
+            .query_map([run], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    fn block_rows(database: &Database, run: &str) -> Vec<(String, String, bool)> {
+        rows(database, run)
+            .into_iter()
+            .filter(|(event, _, _)| {
+                event == THOUGHT_BLOCK_EVENT || event == REASONING_SUMMARY_BLOCK_EVENT
+            })
+            .collect()
+    }
+
+    fn block_payloads(database: &Database, run: &str) -> Vec<Value> {
+        block_rows(database, run)
+            .into_iter()
+            .map(|(_, payload, _)| serde_json::from_str(&payload).unwrap())
+            .collect()
+    }
+
+    fn assert_metadata_only(invalidation: &ThoughtBlockInvalidation, body_marker: &str) {
+        let params = invalidation.params();
+        let serialized = serde_json::to_string(&params).unwrap();
+        assert!(
+            !serialized.contains(body_marker),
+            "invalidation carried a body"
+        );
+        assert!(!serialized.contains("payload"));
+        assert!(!serialized.contains("canonical"));
+        assert!(serialized.contains(&invalidation.evidence_id));
+    }
+
+    // The user-visible contract: a secret split across transport deltas is still redacted,
+    // because redaction happens once on the aggregated block, not per fragment.
+    #[test]
+    fn split_secret_across_deltas_becomes_one_redacted_block() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let (head, tail) = SECRET.split_at(8);
+        for piece in [head, tail] {
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":"claude-thinking:m:0","delta":piece}),
+                Some(&redactor),
+            );
+            assert!(written.evidence.is_none());
+            assert!(written.invalidations.is_empty());
+        }
+        // Transport fragments never become durable rows on their own.
+        assert!(rows(&database, &run).is_empty());
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"claude-thinking:m:0","contentIndex":1}),
+            Some(&redactor),
+        );
+        assert!(
+            sealed.evidence.is_none(),
+            "a private block never emits its body"
+        );
+        assert_eq!(sealed.invalidations.len(), 1);
+        assert_eq!(sealed.invalidations[0].event_type, THOUGHT_BLOCK_EVENT);
+        assert_metadata_only(&sealed.invalidations[0], &head);
+        let stored = block_rows(&database, &run);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].0, THOUGHT_BLOCK_EVENT);
+        assert!(!stored[0].2);
+        let payload = block_payloads(&database, &run).remove(0);
+        assert_eq!(payload["itemId"], "claude-thinking:m:0");
+        assert_eq!(payload["text"], "[redacted]");
+        assert!(!stored[0].1.contains(head), "no delta half may be durable");
+        assert!(!stored[0].1.contains(tail), "no delta half may be durable");
+        assert!(!stored[0].1.contains(SECRET));
+        // A late delta after the seal cannot reopen the same item.
+        let late = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"claude-thinking:m:0","delta":SECRET}),
+            Some(&redactor),
+        );
+        assert!(late.evidence.is_none() && late.invalidations.is_empty());
+        let late_done = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"claude-thinking:m:0"}),
+            Some(&redactor),
+        );
+        assert!(late_done.invalidations.is_empty());
+        assert_eq!(block_rows(&database, &run).len(), 1);
+    }
+
+    #[test]
+    fn whole_secret_inside_one_delta_is_redacted() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let written = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.reasoning.summary.delta",
+            json!({"itemId":"reasoning-1","delta":format!("prefix {} suffix", SECRET)}),
+            Some(&redactor),
+        );
+        assert!(written.evidence.is_none());
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "activity.completed",
+            json!({"item":{"id":"reasoning-1","type":"reasoning","status":"completed"}}),
+            Some(&redactor),
+        );
+        assert!(sealed.evidence.is_none());
+        assert_eq!(sealed.invalidations.len(), 1);
+        assert_eq!(
+            sealed.invalidations[0].event_type,
+            REASONING_SUMMARY_BLOCK_EVENT
+        );
+        let payload = block_payloads(&database, &run).remove(0);
+        assert_eq!(payload["text"], "prefix [redacted] suffix");
+        assert!(!block_rows(&database, &run)[0].1.contains(SECRET));
+    }
+
+    // Only a *missing* redactor fails closed. An initialized redactor that has no saved
+    // value (official OAuth / subscription login) is a legitimate no-op scrubber.
+    #[test]
+    fn missing_redactor_drops_the_block_but_an_empty_redactor_still_stores_it() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let text = format!("UNREDACTED_PRIVATE_THOUGHT {}", SECRET);
+        let dropped = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-1-2","delta":text.clone()}),
+            None,
+        );
+        assert!(dropped.evidence.is_none());
+        let dropped_done = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-1-2"}),
+            None,
+        );
+        assert!(dropped_done.invalidations.is_empty());
+        assert!(
+            rows(&database, &run).is_empty(),
+            "no row and no announcement"
+        );
+        let leaked: bool = database
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_run_execution_evidence WHERE instr(payload_preview_json,'UNREDACTED_PRIVATE_THOUGHT')>0)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!leaked);
+
+        let empty = CredentialRedactor::from_values(Vec::new());
+        let kept = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-2-2","delta":"official login body"}),
+            Some(&empty),
+        );
+        assert!(kept.evidence.is_none());
+        let kept_done = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-2-2"}),
+            Some(&empty),
+        );
+        assert_eq!(kept_done.invalidations.len(), 1);
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0]["text"], "official login body");
+        assert_eq!(payloads[0]["itemId"], "pi-text-2-2");
+    }
+
+    // Redaction runs on the whole block; the display budget is applied to the redacted
+    // result. A cut placed inside the secret therefore cannot leak its prefix.
+    #[test]
+    fn secret_spanning_the_display_budget_is_redacted_before_truncation() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let filler = "x".repeat(THOUGHT_BLOCK_TEXT_LIMIT_BYTES - 4);
+        let body = format!("{}{}{}", filler, SECRET, "tail");
+        let written = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"codex-reasoning","delta":body}),
+            Some(&redactor),
+        );
+        assert!(written.evidence.is_none());
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"codex-reasoning"}),
+            Some(&redactor),
+        );
+        assert_eq!(sealed.invalidations.len(), 1);
+        let stored = block_rows(&database, &run);
+        assert_eq!(stored.len(), 1);
+        assert!(stored[0].2, "the sealed body reports its truncation");
+        let payload = block_payloads(&database, &run).remove(0);
+        let text = payload["text"].as_str().unwrap();
+        assert!(text.len() <= THOUGHT_BLOCK_TEXT_LIMIT_BYTES);
+        assert!(text.starts_with('x'));
+        // The cut lands inside `[redacted]`, which proves redaction ran first.
+        assert!(text.ends_with("[red") || text.contains("[redac"));
+        // The old truncate-then-redact order left exactly these four characters in the row.
+        assert!(
+            !text.contains(&SECRET[..4]),
+            "prefixed secret leaked: {text}"
+        );
+        assert!(
+            !text.contains(&SECRET[..8]),
+            "prefixed secret leaked: {text}"
+        );
+        assert!(!text.contains(SECRET));
+    }
+
+    // An over-budget block is dropped whole and stays closed until its boundary event.
+    #[test]
+    fn over_budget_block_is_suppressed_until_its_boundary() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let chunk = "y".repeat(THOUGHT_BLOCK_TEXT_LIMIT_BYTES);
+        for _ in 0..((THOUGHT_BLOCK_MEMORY_LIMIT_BYTES / THOUGHT_BLOCK_TEXT_LIMIT_BYTES) + 1) {
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":"acp-huge","delta":chunk.clone()}),
+                Some(&redactor),
+            );
+            assert!(written.invalidations.is_empty());
+        }
+        assert!(
+            database.execution_text.thoughts.is_empty(),
+            "over-budget body dropped"
+        );
+        assert_eq!(database.execution_text.suppressed_thoughts.len(), 1);
+        // Every later delta of the same item is ignored until the boundary clears it.
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"acp-huge","delta":"late fragment"}),
+            Some(&redactor),
+        );
+        assert!(database.execution_text.thoughts.is_empty());
+        let boundary = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"acp-huge"}),
+            Some(&redactor),
+        );
+        assert!(boundary.invalidations.is_empty());
+        assert!(
+            rows(&database, &run).is_empty(),
+            "nothing was stored for the dropped block"
+        );
+        assert!(
+            database.execution_text.suppressed_thoughts.is_empty(),
+            "boundary clears it"
+        );
+        // The identity is usable again after its boundary, with only the new body.
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"acp-huge","delta":"second attempt"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"acp-huge"}),
+            Some(&redactor),
+        );
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0]["text"], "second attempt");
+    }
+
+    // Every seal path announces the row with metadata only, and the row keeps transport order.
+    #[test]
+    fn public_event_seals_pending_thought_before_its_own_row() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let thought = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-9-1","delta":SECRET}),
+            Some(&redactor),
+        );
+        assert!(thought.invalidations.is_empty());
+        let live = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.text.delta",
+            json!({"itemId":"pi-text-9-0","delta":"public answer"}),
+            Some(&redactor),
+        );
+        let live = live.evidence.expect("a narration delta still streams live");
+        assert_eq!(live.event_type, "agent.text.delta");
+        let stored = rows(&database, &run);
+        assert_eq!(
+            stored
+                .iter()
+                .map(|(event, _, _)| event.as_str())
+                .collect::<Vec<_>>(),
+            vec![THOUGHT_BLOCK_EVENT, "agent.text.block"]
+        );
+        assert!(stored[0].1.contains("[redacted]"));
+        assert!(!stored[1].1.contains(SECRET));
+        assert_eq!(live.payload["blockId"], live.payload["itemId"]);
+    }
+
+    #[test]
+    fn completed_boundary_announces_the_sealed_block() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        for (event, payload) in [
+            (
+                "agent.thought.started",
+                json!({"itemId":"pi-text-3-1","contentIndex":1}),
+            ),
+            (
+                "agent.thought.delta",
+                json!({"itemId":"pi-text-3-1","contentIndex":1,"delta":"plan "}),
+            ),
+            (
+                "agent.thought.delta",
+                json!({"itemId":"pi-text-3-1","contentIndex":1,"delta":"step"}),
+            ),
+        ] {
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                event,
+                payload,
+                Some(&redactor),
+            );
+            assert!(written.evidence.is_none() && written.invalidations.is_empty());
+        }
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-3-1","contentIndex":1}),
+            Some(&redactor),
+        );
+        assert!(sealed.evidence.is_none());
+        assert_eq!(sealed.invalidations.len(), 1);
+        assert_metadata_only(&sealed.invalidations[0], "plan step");
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0]["text"], "plan step");
+        assert_eq!(
+            block_rows(&database, &run).len(),
+            1,
+            "one row for the native block"
+        );
+    }
+
+    #[test]
+    fn run_settlement_seals_pending_thought_block_without_a_body_record() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"codex-reasoning","delta":format!("before {}", SECRET)}),
+            Some(&redactor),
+        );
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET status='succeeded',ended_at=?2 WHERE id=?1",
+                params![run, chrono::Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        request_settlement(&mut database);
+        let maintenance = maintain_settled(&mut database);
+        assert!(maintenance.error.is_none());
+        assert!(maintenance.attempted);
+        assert!(
+            maintenance.finalized.is_empty(),
+            "a body-bearing private record never joins the terminal outcome"
+        );
+        assert_eq!(maintenance.thought_invalidations.len(), 1);
+        assert_metadata_only(&maintenance.thought_invalidations[0], "before ");
+        assert!(database.execution_text.thoughts.is_empty());
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0]["text"], "before [redacted]");
+        // A second maintenance pass must not write a duplicate row.
+        request_settlement(&mut database);
+        let again = maintain_settled(&mut database);
+        assert!(again.thought_invalidations.is_empty());
+        assert_eq!(block_rows(&database, &run).len(), 1);
+    }
+
+    // The epoch/cancel fence is never bypassed by finalization: stale or vanished Runs
+    // only clear memory, and a cancelled Run never gains new durable private text.
+    #[test]
+    fn stale_or_vanished_runs_never_seal_a_thought_block() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"thought-stale","delta":"stale epoch body"}),
+            Some(&redactor),
+        );
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET status='succeeded',execution_epoch=?2,ended_at=?3 WHERE id=?1",
+                params![run, epoch + 1, chrono::Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        request_settlement(&mut database);
+        let maintenance = maintain_settled(&mut database);
+        assert!(maintenance.thought_invalidations.is_empty());
+        assert!(maintenance.finalized.is_empty());
+        assert!(database.execution_text.thoughts.is_empty());
+        assert!(
+            rows(&database, &run).is_empty(),
+            "a stale epoch writes nothing"
+        );
+
+        // A vanished Run behaves identically; the pending entry is injected directly
+        // because no admitted ingress can exist for a Run that is gone.
+        database.execution_text.thoughts.insert(
+            key("run-that-vanished", 1, "thought", Some("ghost")),
+            ThoughtBlock {
+                run: "run-that-vanished".to_string(),
+                epoch: 1,
+                item_id: "ghost".to_string(),
+                event: THOUGHT_BLOCK_EVENT,
+                redactor: redactor.clone(),
+                text: "never stored".to_string(),
+            },
+        );
+        request_settlement(&mut database);
+        let vanished = maintain_settled(&mut database);
+        assert!(vanished.thought_invalidations.is_empty());
+        assert!(vanished.finalized.is_empty());
+        assert!(database.execution_text.thoughts.is_empty());
+        let ghost_rows: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM agent_run_execution_evidence WHERE agent_run_id='run-that-vanished'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(ghost_rows, 0);
+    }
+
+    // A failed finalization keeps the block pending (the narration retry semantics) and
+    // the unique source key rules out a duplicate row on the retry.
+    #[test]
+    fn seal_failure_keeps_the_block_pending_and_never_duplicates() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-4-1","delta":"retry me"}),
+            Some(&redactor),
+        );
+        database.execution_text.fail_next_thought_seals = 1;
+        // The failure is confined to the private block: the boundary event still succeeds.
+        let failed = try_write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-4-1"}),
+            Some(&redactor),
+        )
+        .expect("a private seal failure never fails its own event");
+        assert!(failed.evidence.is_none() && failed.invalidations.is_empty());
+        assert_eq!(
+            database.execution_text.thoughts.len(),
+            1,
+            "kept for the next boundary"
+        );
+        assert!(rows(&database, &run).is_empty());
+        let retried = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-4-1"}),
+            Some(&redactor),
+        );
+        assert_eq!(retried.invalidations.len(), 1);
+        assert_eq!(block_rows(&database, &run).len(), 1);
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET status='succeeded',ended_at=?2 WHERE id=?1",
+                params![run, chrono::Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        request_settlement(&mut database);
+        let maintenance = maintain_settled(&mut database);
+        assert!(maintenance.thought_invalidations.is_empty());
+        assert_eq!(
+            block_rows(&database, &run).len(),
+            1,
+            "flush never duplicates a row"
+        );
+    }
+
+    // Two native messages both restart at contentIndex 0 and must not merge into one block;
+    // an unidentifiable transport frame gets a fresh local identity after each seal.
+    #[test]
+    fn two_messages_with_the_same_content_index_keep_distinct_blocks() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        for (message, body) in [
+            ("pi-text-msgA-0", "first message"),
+            ("pi-text-msgB-0", "second message"),
+        ] {
+            write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":message,"contentIndex":0,"delta":body}),
+                Some(&redactor),
+            );
+            write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.completed",
+                json!({"itemId":message,"contentIndex":0}),
+                Some(&redactor),
+            );
+        }
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(
+            payloads.len(),
+            2,
+            "same contentIndex must not merge two messages"
+        );
+        assert_ne!(payloads[0]["itemId"], payloads[1]["itemId"]);
+        assert_eq!(payloads[0]["text"], "first message");
+        assert_eq!(payloads[1]["text"], "second message");
+
+        // Anonymous ACP/DSH frames: a public event closes the current block, so the next
+        // frame starts with a new local identity instead of appending to the old one.
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"content":{"type":"text","text":"anonymous one"}}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "runtime.plan",
+            json!({"explanation":"boundary","plan":[]}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"content":{"type":"text","text":"anonymous two"}}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "runtime.plan",
+            json!({"explanation":"boundary","plan":[]}),
+            Some(&redactor),
+        );
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(payloads.len(), 4);
+        assert_eq!(payloads[2]["text"], "anonymous one");
+        assert_eq!(payloads[3]["text"], "anonymous two");
+        assert_ne!(payloads[2]["itemId"], payloads[3]["itemId"]);
+    }
+
+    /// A row shaped like a pre-mask build could have written it: same event name, no
+    /// `chat-masked-thought:v1:` proof in `source_event_key`.
+    #[allow(clippy::too_many_arguments)]
+    fn inject_thought_row(
+        database: &mut Database,
+        run: &str,
+        epoch: i64,
+        id: &str,
+        sequence: i64,
+        event_type: &str,
+        kind: &str,
+        phase: &str,
+        source_event_key: Option<&str>,
+        payload: Value,
+    ) {
+        let encoded = payload.to_string();
+        database
+            .connection()
+            .execute(
+                "INSERT INTO agent_run_execution_evidence(id,agent_run_id,execution_epoch,sequence,event_type,kind,phase,source_event_key,payload_preview_json,content_blob_id,content_byte_count,is_truncated,occurred_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL,?10,0,?11)",
+                params![
+                    id,
+                    run,
+                    epoch,
+                    sequence,
+                    event_type,
+                    kind,
+                    phase,
+                    source_event_key,
+                    encoded,
+                    encoded.len() as i64,
+                    chrono::Utc::now().to_rfc3339()
+                ],
+            )
+            .unwrap();
+    }
+
+    // A row with the reserved block name but without the post-redaction proof must never
+    // become a chat item, and no list surface may hand its body to anyone.
+    #[test]
+    fn legacy_unmasked_thought_rows_never_reach_the_chat_projection() {
+        let (mut database, directory, camp_id, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        // 1. Legacy shape: nothing but the event name ties it to the chat.
+        inject_thought_row(
+            &mut database,
+            &run,
+            epoch,
+            "legacy-unmasked-thought",
+            900,
+            THOUGHT_BLOCK_EVENT,
+            "reasoning_summary",
+            "completed",
+            None,
+            json!({"itemId":"legacy","text":format!("LEGACY_RAW_THOUGHT {}", SECRET)}),
+        );
+        // 2. Prefixed but not terminal: the phase gate keeps it out of the chat.
+        let pending_key = format!(
+            "{}[\"\",{},\"thought\",\"pending\"]",
+            THOUGHT_BLOCK_SOURCE_PREFIX, epoch
+        );
+        inject_thought_row(
+            &mut database,
+            &run,
+            epoch,
+            "incomplete-masked-thought",
+            901,
+            REASONING_SUMMARY_BLOCK_EVENT,
+            "reasoning_summary",
+            "failed",
+            Some(pending_key.as_str()),
+            json!({"itemId":"pending","text":"PENDING_MASKED_THOUGHT_MARKER"}),
+        );
+        // 3. Prefixed and completed but not classified as private reasoning.
+        let wrong_kind_key = format!(
+            "{}[\"\",{},\"thought\",\"wrong-kind\"]",
+            THOUGHT_BLOCK_SOURCE_PREFIX, epoch
+        );
+        inject_thought_row(
+            &mut database,
+            &run,
+            epoch,
+            "wrong-kind-thought",
+            902,
+            THOUGHT_BLOCK_EVENT,
+            "narration",
+            "completed",
+            Some(wrong_kind_key.as_str()),
+            json!({"itemId":"wrong-kind","text":"WRONG_KIND_THOUGHT_MARKER"}),
+        );
+        // 4. A genuine post-redaction seal: the only row the chat may render.
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"masked-visible","delta":"masked body"}),
+            Some(&redactor),
+        );
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"masked-visible"}),
+            Some(&redactor),
+        );
+        let evidence_id = sealed.invalidations[0].evidence_id.clone();
+        let (source_key, kind, phase): (String, String, String) = database
+            .connection()
+            .query_row(
+                "SELECT source_event_key, kind, phase FROM agent_run_execution_evidence WHERE id=?1",
+                [&evidence_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert!(
+            source_key.starts_with(THOUGHT_BLOCK_SOURCE_PREFIX),
+            "the write path must prove masking: {source_key}"
+        );
+        assert_eq!(kind, "reasoning_summary");
+        assert_eq!(phase, "completed");
+
+        let read_model = ReadModelService;
+        let open = read_model
+            .camp_open_projection(&mut database, &camp_id)
+            .unwrap();
+        assert_eq!(
+            open.execution_evidence.len(),
+            1,
+            "only the masked seal is a chat item"
+        );
+        assert_eq!(open.execution_evidence[0].id, evidence_id);
+        assert_eq!(open.execution_evidence[0].payload["text"], "masked body");
+        let open_json = serde_json::to_string(&open.execution_evidence).unwrap();
+        for marker in [
+            "LEGACY_RAW_THOUGHT",
+            "PENDING_MASKED_THOUGHT_MARKER",
+            "WRONG_KIND_THOUGHT_MARKER",
+            SECRET,
+        ] {
+            assert!(
+                !open_json.contains(marker),
+                "{marker} reached the chat projection"
+            );
+        }
+        let snapshot = read_model.camp_snapshot(&mut database, &camp_id).unwrap();
+        assert!(
+            snapshot.execution_evidence.is_empty(),
+            "snapshot carries no thought body"
+        );
+        let page = read_model
+            .agent_run_execution_evidence_page(&mut database, &camp_id, &run, 0, 100)
+            .unwrap();
+        assert!(
+            page.evidence.is_empty(),
+            "agentRunEvidence.list carries no thought body"
+        );
+        let public =
+            crate::read_model::public_execution_evidence_for_agent_run(database.connection(), &run)
+                .unwrap();
+        assert!(
+            public.is_empty(),
+            "the remote public surface carries no thought body"
+        );
+        let window =
+            crate::execution_window::read_page(&mut database, &camp_id, &run, None, 24).unwrap();
+        assert!(
+            window.evidence.is_empty(),
+            "the Execution window carries no thought body"
+        );
+        // `agentRunEvidence.getContent` is not the chat's surface: a full-body read of a
+        // private block is refused, for the new sealed row and the legacy one alike.
+        for id in [
+            "legacy-unmasked-thought",
+            "incomplete-masked-thought",
+            "wrong-kind-thought",
+            evidence_id.as_str(),
+        ] {
+            let refused =
+                ExecutionEvidenceService.read_full_payload(&database, &store, &camp_id, id);
+            let error = refused.expect_err("private reasoning must not be readable in full");
+            let rendered = format!("{error:#}");
+            assert!(
+                !rendered.contains(SECRET),
+                "the refusal must not echo the body"
+            );
+            assert!(!rendered.contains("LEGACY_RAW_THOUGHT"));
+        }
+    }
+
+    // Only `threads.open` may carry the folded block; every list surface and the public
+    // projection stay private-reasoning free.
+    #[test]
+    fn sealed_block_is_only_visible_on_the_opened_thread_projection() {
+        let (mut database, directory, camp_id, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"thought-visible","delta":"folded body"}),
+            Some(&redactor),
+        );
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"thought-visible"}),
+            Some(&redactor),
+        );
+        let evidence_id = sealed.invalidations[0].evidence_id.clone();
+        let read_model = ReadModelService;
+        let open = read_model
+            .camp_open_projection(&mut database, &camp_id)
+            .unwrap();
+        assert_eq!(open.schema_version, CAMP_OPEN_SCHEMA_VERSION);
+        assert_eq!(open.execution_evidence.len(), 1);
+        assert_eq!(open.execution_evidence[0].id, evidence_id);
+        assert_eq!(open.execution_evidence[0].payload["text"], "folded body");
+        let snapshot = read_model.camp_snapshot(&mut database, &camp_id).unwrap();
+        assert!(
+            snapshot.execution_evidence.is_empty(),
+            "snapshot stays private-free"
+        );
+        let page = read_model
+            .agent_run_execution_evidence_page(&mut database, &camp_id, &run, 0, 100)
+            .unwrap();
+        assert!(
+            page.evidence.is_empty(),
+            "agentRunEvidence.list stays private-free"
+        );
+        let public =
+            crate::read_model::public_execution_evidence_for_agent_run(database.connection(), &run)
+                .unwrap();
+        assert!(
+            public.is_empty(),
+            "the remote public surface never sees a block"
+        );
+        let window =
+            crate::execution_window::read_page(&mut database, &camp_id, &run, None, 24).unwrap();
+        assert!(
+            window.evidence.is_empty(),
+            "the Execution window ignores a reasoning_summary kind"
+        );
+    }
+
+    // A private seal failure may not disturb the public event it happens to precede.
+    #[test]
+    fn failed_thought_seal_never_fails_the_public_event() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"pi-text-5-1","delta":format!("held {}", SECRET)}),
+            Some(&redactor),
+        );
+        database.execution_text.fail_next_thought_seals = 1;
+        let public = try_write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.text.delta",
+            json!({"itemId":"pi-text-5-0","delta":"public answer"}),
+            Some(&redactor),
+        )
+        .expect("the public event must not fail because a private block could not seal");
+        let live = public
+            .evidence
+            .expect("the public narration still streams live");
+        assert_eq!(live.event_type, "agent.text.delta");
+        assert!(public.invalidations.is_empty());
+        assert!(
+            rows(&database, &run)
+                .iter()
+                .any(|(event, _, _)| event == "agent.text.block"),
+            "the public narration row is durable"
+        );
+        assert!(
+            block_rows(&database, &run).is_empty(),
+            "no partial private row"
+        );
+        assert_eq!(
+            database.execution_text.thoughts.len(),
+            1,
+            "the private block waits for its own boundary"
+        );
+        // Its own boundary retries and succeeds; nothing was ever written twice.
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"pi-text-5-1"}),
+            Some(&redactor),
+        );
+        assert_eq!(sealed.invalidations.len(), 1);
+        assert_eq!(block_rows(&database, &run).len(), 1);
+        assert!(!block_rows(&database, &run)[0].1.contains(SECRET));
+    }
+
+    // ACP marks sub-agent chunks with `runtimeRootOutput: false`; only root thought is the
+    // chat's folded item.
+    #[test]
+    fn child_agent_thought_is_never_stored() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        for (event, payload) in [
+            (
+                "agent.thought.delta",
+                json!({"content":{"type":"text","text":"CHILD_SECRET_THOUGHT"},"runtimeRootOutput":false}),
+            ),
+            (
+                "agent.thought.completed",
+                json!({"messageId":"child","runtimeRootOutput":false}),
+            ),
+        ] {
+            let written = write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                event,
+                payload,
+                Some(&redactor),
+            );
+            assert!(written.evidence.is_none() && written.invalidations.is_empty());
+        }
+        assert!(
+            database.execution_text.thoughts.is_empty(),
+            "no shell, no accumulation"
+        );
+        assert!(
+            rows(&database, &run).is_empty(),
+            "a child thought never becomes a row"
+        );
+
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"messageId":"root","content":{"type":"text","text":"root thought"},
+                "runtimeRootOutput":true}),
+            Some(&redactor),
+        );
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"messageId":"root","runtimeRootOutput":true}),
+            Some(&redactor),
+        );
+        assert_eq!(sealed.invalidations.len(), 1);
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0]["text"], "root thought");
+    }
+
+    // Codex reports summary and raw reasoning under the same native item id; they must not
+    // merge into one folded item.
+    #[test]
+    fn summary_and_raw_reasoning_keep_distinct_identities() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"reasoning-1","delta":"raw stream"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.reasoning.summary.delta",
+            json!({"itemId":"reasoning-1","delta":"summary stream"}),
+            Some(&redactor),
+        );
+        let sealed = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "activity.completed",
+            json!({"item":{"id":"reasoning-1","type":"reasoning","status":"completed"}}),
+            Some(&redactor),
+        );
+        assert_eq!(sealed.invalidations.len(), 2, "both identities are closed");
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(
+            payloads.len(),
+            2,
+            "one native item never merges two streams"
+        );
+        assert_eq!(payloads[0]["itemId"], "reasoning-1");
+        assert_eq!(payloads[0]["text"], "raw stream");
+        assert_eq!(payloads[1]["itemId"], "reasoning-1:summary");
+        assert_eq!(payloads[1]["text"], "summary stream");
+    }
+
+    // A conflicting seal is the unique index saying "already sealed": drop the copy, never
+    // write a second row, never announce twice, never retry forever.
+    #[test]
+    fn duplicate_identity_is_treated_as_already_sealed() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"dup-item","delta":"mine"}),
+            Some(&redactor),
+        );
+        let source_key = thought_source_key(epoch, "dup-item");
+        inject_thought_row(
+            &mut database,
+            &run,
+            epoch,
+            "already-sealed-thought",
+            950,
+            THOUGHT_BLOCK_EVENT,
+            "reasoning_summary",
+            "completed",
+            Some(source_key.as_str()),
+            json!({"itemId":"dup-item","text":"theirs"}),
+        );
+        let conflict = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"dup-item"}),
+            Some(&redactor),
+        );
+        assert!(conflict.invalidations.is_empty(), "no second announcement");
+        assert!(database.execution_text.thoughts.is_empty(), "no retry loop");
+        assert_eq!(block_rows(&database, &run).len(), 1, "no duplicate row");
+        let again = write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"dup-item"}),
+            Some(&redactor),
+        );
+        assert!(again.invalidations.is_empty());
+        assert_eq!(block_rows(&database, &run).len(), 1);
+    }
+
+    // Suppression overflow must never reopen an item that is already closed.
+    #[test]
+    fn suppression_overflow_closes_the_run_instead_of_reopening_items() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let prefilled = key(&run, epoch, "thought", Some("prefilled"));
+        for index in 0..MAX_SUPPRESSED_THOUGHTS {
+            let key = if index == 0 {
+                prefilled.clone()
+            } else {
+                format!("suppressed-filler-{index}")
+            };
+            database
+                .execution_text
+                .suppressed_thoughts
+                .insert(key, (run.clone(), epoch));
+        }
+        let chunk = "z".repeat(THOUGHT_BLOCK_TEXT_LIMIT_BYTES);
+        for _ in 0..((THOUGHT_BLOCK_MEMORY_LIMIT_BYTES / THOUGHT_BLOCK_TEXT_LIMIT_BYTES) + 1) {
+            write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":"acp-overflow","delta":chunk.clone()}),
+                Some(&redactor),
+            );
+        }
+        assert_eq!(
+            database.execution_text.suppressed_runs.get(&run),
+            Some(&epoch)
+        );
+        // The already suppressed item stays closed even though the per-item map overflowed.
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"prefilled","delta":"must not appear"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"prefilled"}),
+            Some(&redactor),
+        );
+        assert!(
+            rows(&database, &run).is_empty(),
+            "nothing was reopened before the boundary"
+        );
+        // The boundary reopens the Run for the next item.
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "runtime.plan",
+            json!({"explanation":"boundary","plan":[]}),
+            Some(&redactor),
+        );
+        assert!(database.execution_text.suppressed_runs.is_empty());
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"prefilled","delta":"after boundary"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"prefilled"}),
+            Some(&redactor),
+        );
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads[0]["text"], "after boundary");
+    }
+
+    // A cancelled Run keeps no durable private text (the epoch/cancel fence wins).
+    #[test]
+    fn cancelled_run_flush_discards_pending_thought() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"cancel-me","delta":"cancelled body"}),
+            Some(&redactor),
+        );
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET cancel_requested_at=?2, cancel_reason_code='user_requested_agent_run_stop' WHERE id=?1",
+                params![run, chrono::Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        request_settlement(&mut database);
+        let maintenance = maintain_settled(&mut database);
+        assert!(maintenance.thought_invalidations.is_empty());
+        assert!(maintenance.finalized.is_empty());
+        assert!(database.execution_text.thoughts.is_empty());
+        assert!(
+            rows(&database, &run).is_empty(),
+            "a cancelled Run stores no private body"
+        );
+    }
+
+    // The open-item cap is fail closed: the extra item leaves no partial row behind.
+    #[test]
+    fn open_thought_cap_drops_the_extra_item_without_a_partial_row() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        for index in 0..MAX_OPEN_THOUGHTS {
+            write(
+                &mut database,
+                &store,
+                &run,
+                epoch,
+                "agent.thought.delta",
+                json!({"itemId":format!("item-{index}"),"delta":"x"}),
+                Some(&redactor),
+            );
+        }
+        assert_eq!(database.execution_text.thoughts.len(), MAX_OPEN_THOUGHTS);
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"one-too-many","delta":"partial"}),
+            Some(&redactor),
+        );
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.completed",
+            json!({"itemId":"one-too-many"}),
+            Some(&redactor),
+        );
+        assert!(
+            rows(&database, &run).is_empty(),
+            "no partial row for the dropped item"
+        );
+        assert_eq!(database.execution_text.thoughts.len(), MAX_OPEN_THOUGHTS);
+    }
+
+    // The shutdown settlement has no Renderer channel, so it may only carry identity-only
+    // announcements; no body can leak through a path that has no payload to print.
+    #[test]
+    fn shutdown_settlement_announces_identity_only() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        write(
+            &mut database,
+            &store,
+            &run,
+            epoch,
+            "agent.thought.delta",
+            json!({"itemId":"shutdown-item","delta":format!("shutdown {}", SECRET)}),
+            Some(&redactor),
+        );
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_run SET status='succeeded',ended_at=?2 WHERE id=?1",
+                params![&run, chrono::Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        let outcome =
+            settle_before_shutdown(&mut database, Instant::now() + Duration::from_secs(5));
+        assert!(outcome.error.is_none());
+        assert!(
+            outcome.finalized.is_empty(),
+            "no body-bearing record leaves shutdown"
+        );
+        assert_eq!(outcome.thought_invalidations.len(), 1);
+        let params = outcome.thought_invalidations[0].params();
+        assert_eq!(params["agentRunId"], run);
+        assert!(params.get("payload").is_none());
+        assert!(params.get("canonical").is_none());
+        assert!(params.get("nativeMethod").is_none());
+        let serialized = serde_json::to_string(&params).unwrap();
+        assert!(!serialized.contains(SECRET));
+        assert_eq!(block_rows(&database, &run).len(), 1);
+    }
+
+    // The announcement shape has one constructor, and it is identity-only.
+    #[test]
+    fn invalidation_params_are_identity_only() {
+        let invalidation = ThoughtBlockInvalidation {
+            agent_run_id: "run-1".to_string(),
+            execution_epoch: 3,
+            event_type: THOUGHT_BLOCK_EVENT.to_string(),
+            evidence_id: "ev-1".to_string(),
+            revision: Some(2),
+            change_sequence: Some(9),
+        };
+        let params = invalidation.params();
+        let object = params.as_object().unwrap();
+        let mut keys = object.keys().map(String::as_str).collect::<Vec<_>>();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec![
+                "agentRunId",
+                "changeSequence",
+                "evidenceId",
+                "executionEpoch",
+                "revision"
+            ],
+            "an announcement carries identity and revision only"
+        );
+        assert_eq!(params["agentRunId"], "run-1");
+        assert_eq!(params["executionEpoch"], 3);
+        assert_eq!(params["evidenceId"], "ev-1");
+        let serialized = serde_json::to_string(&params).unwrap();
+        for forbidden in ["payload", "canonical", "nativeMethod", "text", "itemId"] {
+            assert!(
+                !serialized.contains(forbidden),
+                "announcement carried {forbidden}"
+            );
+        }
+    }
+
+    // The same contentIndex restarts on every Pi message; the real normalizer must still
+    // hand out distinct item identities.
+    #[test]
+    fn pi_message_restart_keeps_distinct_thought_items() {
+        let (mut database, directory, _, run, epoch) = admitted_run();
+        let store = ManagedBlobStore::new(&directory);
+        let redactor = redactor();
+        let mut state = crate::pi::PiTextState::default();
+        let mut item_ids = Vec::new();
+        for message_id in ["msg-a", "msg-b"] {
+            for frame in [
+                json!({"type":"message_start","message":{"role":"assistant","id":message_id}}),
+                json!({"type":"message_update","assistantMessageEvent":{
+                    "type":"thinking_delta","contentIndex":0,
+                    "delta":format!("thought of {message_id}")
+                }}),
+                json!({"type":"message_update","assistantMessageEvent":{
+                    "type":"thinking_end","contentIndex":0
+                }}),
+            ] {
+                for (event, payload) in state.normalize(&frame) {
+                    if !event.starts_with("agent.thought.") {
+                        continue;
+                    }
+                    if event == "agent.thought.delta" {
+                        item_ids.push(payload["itemId"].as_str().unwrap_or("").to_string());
+                    }
+                    write(
+                        &mut database,
+                        &store,
+                        &run,
+                        epoch,
+                        event,
+                        payload,
+                        Some(&redactor),
+                    );
+                }
+            }
+        }
+        assert_eq!(item_ids.len(), 2);
+        assert_ne!(
+            item_ids[0], item_ids[1],
+            "a new message restarts contentIndex, not the item identity"
+        );
+        let payloads = block_payloads(&database, &run);
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[0]["text"], "thought of msg-a");
+        assert_eq!(payloads[1]["text"], "thought of msg-b");
+    }
 }
 
 #[cfg(all(test, feature = "slow-tests"))]
@@ -1009,12 +3313,27 @@ mod slow_tests {
             assert!(ExecutionEvidenceService.record_runtime_event(&mut database, &store, run, 2, event,
                 &json!({"itemId":"A","title":"PUBLIC_EPHEMERAL_TITLE","signature":"PRIVATE_SIGNATURE"})).unwrap().is_none());
         }
+        // Private reasoning has exactly one durable shape: the sealed, redacted block.
+        // A transport delta never becomes a row, and a *missing* credential redactor drops
+        // the whole item (fail closed) instead of storing it unredacted.
+        let private_transport_rows: i64 = database.connection().query_row(
+            "SELECT COUNT(*) FROM agent_run_execution_evidence WHERE agent_run_id=?1 AND execution_epoch=2 AND event_type IN ('agent.thought.delta','agent.thought.started','agent.thought.completed','agent.thinking.title','agent.reasoning.summary.delta')",
+            [run],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(
+            private_transport_rows, 0,
+            "private transport frames must never become durable rows"
+        );
         let private_rows: i64 = database.connection().query_row(
             "SELECT COUNT(*) FROM agent_run_execution_evidence WHERE agent_run_id=?1 AND execution_epoch=2",
             [run],
             |row| row.get(0),
         ).unwrap();
-        assert_eq!(private_rows, 0);
+        assert_eq!(
+            private_rows, 0,
+            "an unredacted private item has no row at all"
+        );
         // ACP transports messageId rather than itemId. Preserve even concurrent
         // named messages without a native completion packet until Run settlement.
         let mut acp_ids = Vec::new();

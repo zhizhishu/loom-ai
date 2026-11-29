@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { ActionApprovalView, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
 import { AgentMarkdown } from './AgentMarkdown'
@@ -15,6 +15,8 @@ import { Icon, IconButton } from './icons'
 import { MessageAttachments, PendingAttachments, addPickedAttachments, pasteAttachments, type AttachmentPreviewLoader } from './UserAttachments'
 import { USER_ATTACHMENT_ACCEPT } from './user-attachments'
 import { RunEventLine, RunningActivity } from './RunningActivity'
+import { ThinkingBubbles, ThinkingShell } from './ThinkingBubble'
+import { chatThinkingAnchors, chatThinkingByRun } from './thinking-projection'
 import { manualRetryUx } from './retry-ux'
 import { wakeRestoreLines } from './wake-restore'
 import { approvalAging, approvalAgingText } from './approval-aging'
@@ -195,6 +197,32 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
     () => memberSystemLines(snapshot?.timeline ?? [], agents, snapshot?.members ?? []),
     [snapshot?.timeline, agents, snapshot?.members]
   )
+  // 思考气泡（Core 已遮蔽正文）：投影结果按 run 取气泡；稳定 key 去重后重复快照不会多出气泡。
+  const thinkingByRun = useMemo(() => chatThinkingByRun(snapshot?.executionEvidence), [snapshot?.executionEvidence])
+  // 有思考块的 run 按 run 先后排：同一条助手消息被多个 run 锚定时，块序就是 run 序。
+  const thinkingRuns = useMemo(() => (snapshot?.agentRuns ?? [])
+    .filter(run => thinkingByRun.has(run.id))
+    .sort((left, right) => (left.startedAt ?? left.createdAt).localeCompare(right.startedAt ?? right.createdAt) || left.id.localeCompare(right.id)),
+    [snapshot?.agentRuns, thinkingByRun])
+  // 思考挂在**助手消息**里：runId → 该 run 的第一条助手回复（口径见 chatThinkingAnchors 的注释）。
+  const thinkingAnchors = useMemo(() => chatThinkingAnchors(thinkingRuns, visibleMessages), [thinkingRuns, visibleMessages])
+  const thinkingByMessage = useMemo(() => {
+    const byMessage = new Map<string, AgentRunView[]>()
+    for (const run of thinkingRuns) {
+      const messageId = thinkingAnchors.get(run.id)
+      if (!messageId) continue
+      const anchored = byMessage.get(messageId)
+      if (anchored) anchored.push(run)
+      else byMessage.set(messageId, [run])
+    }
+    return byMessage
+  }, [thinkingRuns, thinkingAnchors])
+  // 回复还没落地的 run（运行中、或回复缺失/被撤回）用同款助手气泡壳占位；已锚进消息的一律返回 null，不双份。
+  const thinkingShell = (run: AgentRunView) => thinkingAnchors.has(run.id) ? null : <ThinkingShell key={run.id}
+    runId={run.id} entries={thinkingByRun.get(run.id)}
+    agent={agents.find(agent => agent.agentId === run.agentId) ?? null}
+    authorName={agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}
+    showAuthor={Boolean(snapshot && snapshot.members.length > 1)}/>
   const flowEntries = useMemo<ChatFlowEntry[]>(() => {
     const entries: ChatFlowEntry[] = visibleMessages.map(message => ({ kind: 'message' as const, key: `message:${message.id}`, at: message.createdAt, message }))
     for (const line of memberLines) entries.push({ kind: 'member-line', key: line.key, at: line.createdAt, line })
@@ -352,29 +380,45 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         }
         if (entry.kind === 'run-event') {
           const run = entry.run
-          return <RunEventLine key={entry.key} run={run} agentName={agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}
-            onJump={run.anchorMessageId ? () => jumpToMessage(run.anchorMessageId!) : undefined}/>
+          // 思考块属于助手消息：回复落地时它在那条消息里，这里不再放一份（不双份）；只有回复缺失
+          // 的 run 才用同款助手气泡壳占位——绝不裸放成状态行。RunEventLine 本身不动。
+          return <Fragment key={entry.key}>
+            {thinkingShell(run)}
+            <RunEventLine run={run} agentName={agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}
+              onJump={run.anchorMessageId ? () => jumpToMessage(run.anchorMessageId!) : undefined}/>
+          </Fragment>
         }
         const message = entry.message
         const user = message.authorType === 'user' || message.authorType === 'external_principal'
         const author = agents.find(agent => agent.agentId === message.authorId)
         const handoff = !user && /\[LOOM_HANDOFF|"dispatchId"|"tool_call_id"/.test(message.body)
         const quoted = splitQuote(message.body)
+        const messageThinking = user ? [] : (thinkingByMessage.get(message.id) ?? []).filter(run => thinkingByRun.has(run.id))
+        const messageContent = handoff
+          ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span>执行记录</span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
+          : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>
         return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}`} key={message.id} data-message-id={message.id}>
           {!user && snapshot && snapshot.members.length > 1 && <div className="ln-message-author"><Avatar agent={author} name={message.authorDisplayName || ''} size={16}/><span>{author?.displayName || message.authorDisplayName || '助手'}</span></div>}
-          {handoff ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span>执行记录</span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
-            : <div className="ln-message-content"><CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage></div>}
+          {/* 思考与回复共用一个气泡背景；只有助手自己的封口块才能进入这个容器。 */}
+          {handoff && messageThinking.length === 0 ? messageContent
+            : <div className={`ln-message-content${messageThinking.length ? ' ln-message-with-thinking' : ''}`}>
+              {messageThinking.map(run => <ThinkingBubbles key={run.id} entries={thinkingByRun.get(run.id)}/>)}
+              {messageContent}
+            </div>}
           {message.attachments.length > 0 && snapshot && <MessageAttachments attachments={message.attachments} threadId={snapshot.thread.id} messageId={message.id} loadPreview={onPreviewAttachment} onOpen={attachmentId => onAttachment(message.id, attachmentId)}/>}
           <div className="ln-message-actions">{!user && author?.agentId === composerAgentId && fullMode === 'full' && <span className="ln-message-permission-badge">全权限</span>}<button type="button" aria-label="复制消息" title="复制消息" onClick={() => { void navigator.clipboard.writeText(quoted.text).then(() => { setCopied(message.id); window.setTimeout(() => setCopied(null), 1500) }) }}><Icon name={copied === message.id ? 'check' : 'copy'} size={13}/></button><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
         </article>
       })}
       {artifacts.length > 0 && <div className="ln-delivered-files">{artifacts.map(selection => <button type="button" className="ln-artifact-card" key={selection.artifact.artifactId} onClick={() => onArtifact(selection)}><span className="ln-document-icon"><Icon name="file" size={22}/></span><span><strong>{selection.artifact.relativePath.split(/[\\/]/).pop()}</strong><small>{resultStatusLabel(selection.candidate)}</small></span><Icon name="right" size={15}/></button>)}</div>}
       {pendingQuestions.map(question => onAnswerQuestion && <PiQuestionCard key={questionKey(question)} question={question} name={agents.find(agent => agent.agentId === question.agentId)?.displayName || '助手'} onAnswer={onAnswerQuestion}/>)}
-      {running.map(run => waitingRuns.has(run.id)
-        ? <p key={run.id} role="status">{agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'} · 等你回答</p>
-        : <RunningActivity key={run.id} label={`${agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}正在处理`}
-          stopping={stoppingRunIds.includes(run.id) || run.cancelRequestedAt !== null}
-          onStop={onStopRun ? () => onStopRun(run) : undefined}/>)}
+      {running.map(run => <Fragment key={run.id}>
+        {thinkingShell(run)}
+        {waitingRuns.has(run.id)
+          ? <p role="status">{agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'} · 等你回答</p>
+          : <RunningActivity label={`${agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}正在处理`}
+            stopping={stoppingRunIds.includes(run.id) || run.cancelRequestedAt !== null}
+            onStop={onStopRun ? () => onStopRun(run) : undefined}/>}
+      </Fragment>)}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
       {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={agents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={onRetryRun} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
       {systemMessages.length > 0 && <details className="ln-system-records"><summary>会话记录 <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}

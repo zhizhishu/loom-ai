@@ -82,7 +82,8 @@ SELECT json_object(
     'failureOrigin', json_extract(r.public_runtime_failure_json, '$.origin'),
     'failurePhase', json_extract(r.public_runtime_failure_json, '$.phase'),
     'failureCode', json_extract(r.public_runtime_failure_json, '$.code'),
-    'evidenceCount', (SELECT COUNT(*) FROM agent_run_execution_evidence e WHERE e.agent_run_id = r.id),
+    'evidenceCount', (SELECT COUNT(*) FROM agent_run_execution_evidence e WHERE e.agent_run_id = r.id
+        AND e.event_type NOT IN ('agent.thought.delta','agent.thought.started','agent.thought.completed','agent.thought.block','agent.thinking.title','agent.reasoning.summary.delta','agent.reasoning.summary.block')),
     'evidenceChangeSequence', r.execution_evidence_change_sequence
 )
 FROM agent_run r LEFT JOIN eligible_turns t ON t.id = r.camp_turn_id

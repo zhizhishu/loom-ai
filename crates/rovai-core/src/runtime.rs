@@ -6430,7 +6430,10 @@ pub fn recover_legacy_pending_cancellations(database: &mut Database) -> Result<(
 
 pub struct ExecutionTextMaintenance {
     pub attempted: bool,
+    /// Public narration finalization only: a private block body never travels here.
     pub finalized: Vec<AgentRunExecutionEvidence>,
+    /// Metadata-only announcements for sealed private blocks.
+    pub(crate) thought_invalidations: Vec<crate::execution_text::ThoughtBlockInvalidation>,
     pub error: Option<anyhow::Error>,
 }
 
@@ -6439,6 +6442,7 @@ pub fn maintain_execution_text(database: &mut Database) -> ExecutionTextMaintena
     ExecutionTextMaintenance {
         attempted: outcome.attempted,
         finalized: outcome.finalized,
+        thought_invalidations: outcome.thought_invalidations,
         error: outcome.error,
     }
 }
