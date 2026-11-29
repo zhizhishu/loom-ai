@@ -44,7 +44,6 @@ import type {
   WorkControlUnknownReason,
   WorkStageReviewFacts
 } from './types'
-import { showHiddenPresets, unusedLegacyPresets } from './assistant-visibility'
 
 /** Bounded fan-out for the right pane's all-work projection. */
 export const LOOM_BUNDLE_CONCURRENCY = 4
@@ -186,28 +185,19 @@ export function conversationItems(
 /**
  * Read-only bootstrap: prefer Missions that are executing, then any Mission, then any Thread.
  *
- * 自动选中不得落在**默认隐藏**的助手入口行上（`threadId === null` 且该成员被 Core 标为
- * 从未使用的旧预置）。真会话（带 threadId）一律不筛——隐藏助手不等于不选历史。
- *
- * 调用方显式传入同一次读取的 agents；缺少名册时 fail-open，不依赖其他投影调用的状态。
+ * 入口行来自 Core 已过滤的 `members.list`；前端不再按旧预置标记做二次筛选。
  */
 export function bootstrapSelection(
   items: ConversationItem[],
-  missions: MissionRecord[],
-  agents: readonly AgentProfile[] = [],
-  showHidden: boolean = showHiddenPresets()
+  missions: MissionRecord[]
 ): ConversationItem | null {
-  const hiddenAgentIds = new Set(unusedLegacyPresets(agents).map(agent => agent.agentId))
-  const selectable = hiddenAgentIds.size === 0 || showHidden
-    ? items
-    : items.filter(item => item.threadId !== null || item.agentId === null || !hiddenAgentIds.has(item.agentId))
   const byId = new Map(missions.map(mission => [mission.missionId, mission]))
-  const missionItems = selectable.filter(item => item.missionId !== null)
+  const missionItems = items.filter(item => item.missionId !== null)
   const running = missionItems.find(item => (byId.get(item.missionId as string)?.runningAgentIds.length ?? 0) > 0)
   return running
     ?? missionItems[0]
-    ?? selectable.find(item => item.threadId !== null)
-    ?? selectable[0]
+    ?? items.find(item => item.threadId !== null)
+    ?? items[0]
     ?? null
 }
 

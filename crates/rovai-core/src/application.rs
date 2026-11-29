@@ -1581,6 +1581,57 @@ struct ThreadCreationMember {
     execution_availability: crate::member_execution_availability::MemberExecutionAvailability,
 }
 
+/// User-visible `camps.creationPreflight` projection.
+///
+/// Camp creation is a User-facing flow, so it reads the same read-only roster as
+/// `members.list`: the four retired preset slugs can never become a
+/// `presentMember` or the `initialLeadAgentId`. `members.get`, internal services
+/// and diagnostics keep the full [`AgentProfileService::list_profiles`] roster.
+fn camps_creation_preflight(database: &Database) -> Result<Value> {
+    let profiles = AgentProfileService::default().list_user_visible_profiles(database)?;
+    let present_members = profiles
+        .into_iter()
+        .filter(|profile| profile.presence == "present")
+        .map(|profile| ThreadCreationMember {
+            agent_id: profile.agent_id,
+            display_name: profile.display_name,
+            member_order: profile.member_order,
+            runtime_configured: profile.execution_availability.configured,
+            runtime_readiness: profile.execution_availability.readiness.status.clone(),
+            execution_availability: profile.execution_availability,
+        })
+        .collect::<Vec<_>>();
+    let initial_lead_agent_id = present_members
+        .iter()
+        .find(|member| member.runtime_readiness == RuntimeReadinessStatus::Ready)
+        .or_else(|| {
+            present_members.iter().find(|member| {
+                matches!(
+                    member.runtime_readiness,
+                    RuntimeReadinessStatus::LightReady
+                        | RuntimeReadinessStatus::InstalledUnverified
+                )
+            })
+        })
+        .or_else(|| present_members.first())
+        .map(|member| member.agent_id.clone());
+    let blockers = if present_members.is_empty() {
+        vec![json!({
+            "code": "no_present_members",
+            "detail": "当前没有在队的队员。",
+        })]
+    } else {
+        Vec::new()
+    };
+    Ok(json!({
+        "admissible": blockers.is_empty(),
+        "presentMembers": present_members,
+        "initialLeadAgentId": initial_lead_agent_id,
+        "lastMemberCreationHelperAgentId": crate::member_studio::last_creation_helper(database.connection())?,
+        "blockers": blockers,
+    }))
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ThreadIdParams {
@@ -10669,8 +10720,11 @@ impl Core {
             }
             "members.list" => {
                 let database = self.database.lock().await;
+                // User-visible roster only: the four retired Rovai preset slugs
+                // are filtered out read-only. `members.get`, internal services
+                // and diagnostic exports keep the full `list_profiles` roster.
                 Ok(serde_json::to_value(
-                    AgentProfileService::default().list_profiles(&database)?,
+                    AgentProfileService::default().list_user_visible_profiles(&database)?,
                 )?)
             }
             "members.get" => {
@@ -11722,48 +11776,7 @@ impl Core {
             }
             "camps.creationPreflight" => {
                 let database = self.database.lock().await;
-                let profiles = AgentProfileService::default().list_profiles(&database)?;
-                let present_members = profiles
-                    .into_iter()
-                    .filter(|profile| profile.presence == "present")
-                    .map(|profile| ThreadCreationMember {
-                        agent_id: profile.agent_id,
-                        display_name: profile.display_name,
-                        member_order: profile.member_order,
-                        runtime_configured: profile.execution_availability.configured,
-                        runtime_readiness: profile.execution_availability.readiness.status.clone(),
-                        execution_availability: profile.execution_availability,
-                    })
-                    .collect::<Vec<_>>();
-                let initial_lead_agent_id = present_members
-                    .iter()
-                    .find(|member| member.runtime_readiness == RuntimeReadinessStatus::Ready)
-                    .or_else(|| {
-                        present_members.iter().find(|member| {
-                            matches!(
-                                member.runtime_readiness,
-                                RuntimeReadinessStatus::LightReady
-                                    | RuntimeReadinessStatus::InstalledUnverified
-                            )
-                        })
-                    })
-                    .or_else(|| present_members.first())
-                    .map(|member| member.agent_id.clone());
-                let blockers = if present_members.is_empty() {
-                    vec![json!({
-                        "code": "no_present_members",
-                        "detail": "当前没有在队的队员。",
-                    })]
-                } else {
-                    Vec::new()
-                };
-                Ok(json!({
-                    "admissible": blockers.is_empty(),
-                    "presentMembers": present_members,
-                    "initialLeadAgentId": initial_lead_agent_id,
-                    "lastMemberCreationHelperAgentId": crate::member_studio::last_creation_helper(database.connection())?,
-                    "blockers": blockers,
-                }))
+                camps_creation_preflight(&database)
             }
             "workspaces.inspect" => {
                 let params: WorkspaceInspectParams =
@@ -39787,5 +39800,159 @@ for line in sys.stdin:
         drop(database);
         std::fs::remove_dir_all(&root).ok();
     }
+}
 
+// Owner test: `camps.creationPreflight` is a user-visible projection, so it must
+// reuse the same read-only roster as `members.list`. The four retired Rovai
+// preset slugs can never become a `presentMember` or the `initialLeadAgentId`,
+// while `members.get`, internal services and diagnostics keep every row.
+#[cfg(test)]
+mod camps_creation_preflight_visibility_tests {
+    use super::*;
+    use crate::test_support::seeded_runtime_database_fast;
+
+    const RETIRED_IDS: [&str; 4] = ["agent_1", "agent_2", "agent_3", "agent_4"];
+
+    fn insert_member(database: &Database, id: &str, slug: &str, display_name: &str, order: i64) {
+        database
+            .connection()
+            .execute(
+                r#"
+                INSERT INTO agent_profile(
+                    uuid, id, slug, handle, display_name, avatar_ref,
+                    team_role, professional_responsibilities, personality_traits_json,
+                    working_principles, growth_topic, default_capabilities_json,
+                    accent, runtime_enabled, profile_status, member_order, version,
+                    created_at, updated_at)
+                VALUES (?1, ?2, ?3, NULL, ?4, NULL, '', '', '[]', '', '', '[]', '',
+                        0, 'present', ?5, 1, '2026-01-01', '2026-01-01')
+                "#,
+                rusqlite::params![
+                    uuid::Uuid::new_v4().to_string(),
+                    id,
+                    slug,
+                    display_name,
+                    order
+                ],
+            )
+            .unwrap();
+    }
+
+    fn present_member_ids(preflight: &Value) -> Vec<&str> {
+        preflight["presentMembers"]
+            .as_array()
+            .expect("camps.creationPreflight publishes presentMembers")
+            .iter()
+            .map(|member| {
+                member["agentId"]
+                    .as_str()
+                    .expect("every present member carries its Agent ID")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn preflight_hides_retired_presets_and_keeps_pi_and_ordinary_members() {
+        let (database, directory) = seeded_runtime_database_fast();
+        // Pi keeps its reserved built-in slug; the ordinary member stores its
+        // Agent ID, exactly like a user-created profile.
+        insert_member(
+            &database,
+            "agent_5",
+            LOOM_BUILTIN_PI_PRIMARY_SLUG,
+            "Pi 主助手",
+            4,
+        );
+        insert_member(&database, "agent_6", "agent_6", "普通队员", 5);
+
+        // The internal roster still carries every present row, so a full-roster
+        // preflight would list agent_1 first and elect it as the initial lead.
+        let service = AgentProfileService::default();
+        let full = service.list_profiles(&database).unwrap();
+        assert_eq!(
+            full.iter()
+                .map(|profile| profile.agent_id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "agent_1", "agent_2", "agent_3", "agent_4", "agent_5", "agent_6"
+            ],
+            "internal list_profiles keeps every row"
+        );
+        assert!(
+            full.iter()
+                .any(|profile| profile.agent_id == "agent_1" && profile.presence == "present"),
+            "agent_1 would be a present member of a full-roster preflight"
+        );
+
+        let preflight = camps_creation_preflight(&database).unwrap();
+        assert_eq!(
+            present_member_ids(&preflight),
+            ["agent_5", "agent_6"],
+            "preflight keeps Pi and the ordinary member, in member order"
+        );
+        assert_eq!(
+            preflight["initialLeadAgentId"],
+            json!("agent_5"),
+            "the initial lead comes from the user-visible roster"
+        );
+        assert_eq!(preflight["admissible"], json!(true));
+        assert_eq!(preflight["blockers"], json!([]));
+        for retired in RETIRED_IDS {
+            assert!(
+                !present_member_ids(&preflight).contains(&retired),
+                "{retired} must never be a present member"
+            );
+        }
+
+        // The user-visible `members.list` projection is exactly what the
+        // preflight offers, because both read the same filtered roster.
+        let visible = service.list_user_visible_profiles(&database).unwrap();
+        assert_eq!(
+            visible
+                .iter()
+                .map(|profile| profile.agent_id.as_str())
+                .collect::<Vec<_>>(),
+            present_member_ids(&preflight),
+            "preflight present members are exactly the user-visible roster"
+        );
+
+        // Read-only: nothing is deleted or rewritten, and `members.get` plus the
+        // internal projection keep the hidden presets for other callers.
+        let rows: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM agent_profile", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 6, "filtering must never delete or rewrite rows");
+        assert_eq!(service.list_profiles(&database).unwrap().len(), 6);
+        for retired in RETIRED_IDS {
+            assert!(
+                service.get_profile(&database, retired).unwrap().is_some(),
+                "members.get must keep {retired}"
+            );
+        }
+
+        drop(database);
+        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
+    }
+
+    #[test]
+    fn preflight_with_only_retired_presets_reports_no_present_members() {
+        let (database, directory) = seeded_runtime_database_fast();
+        let preflight = camps_creation_preflight(&database).unwrap();
+
+        assert_eq!(preflight["presentMembers"], json!([]));
+        assert_eq!(preflight["initialLeadAgentId"], Value::Null);
+        assert_eq!(preflight["admissible"], json!(false));
+        assert_eq!(
+            preflight["blockers"],
+            json!([{
+                "code": "no_present_members",
+                "detail": "当前没有在队的队员。",
+            }]),
+            "hidden presets must not satisfy camp creation"
+        );
+
+        drop(database);
+        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
+    }
 }

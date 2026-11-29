@@ -389,47 +389,72 @@ describe('control-service boundaries', () => {
   })
 })
 
-// 独立审查者的**新候选**跟着名册投影走：从未使用的旧预置默认不进候选，开关打开后可选。
-// 历史绑定不动：已保存的 reviewer 仍回显、仍通过 controlPanelProblems 校验。
-describe('control-service reviewer candidates follow the roster projection', () => {
-  const preset = (agentId: string) => agent(agentId, { isUnusedLegacyPreset: true })
-  const roster = () => [agent('agent-1'), agent('agent-2'), preset('luoke')]
-  const scope = () => knownScope(['agent-1', 'agent-2', 'luoke'])
+// 独立审查者候选直接用 Core 已过滤的名册；已保存审查者的校验只看 Thread 的历史成员事实。
+describe('control-service reviewer candidates use the Core-filtered roster', () => {
+  const roster = () => [agent('agent-1'), agent('agent-2')]
+  const scope = () => knownScope(['agent-1', 'agent-2'])
 
-  it('leaves a hidden preset out of the new candidates by default', () => {
-    expect(reviewerChoices(roster(), scope(), 'agent-1', { showHidden: false }).map(entry => entry.agentId))
+  it('offers every active scoped member except the assignee', () => {
+    expect(reviewerChoices(roster(), scope(), 'agent-1').map(entry => entry.agentId))
       .toEqual(['agent-2'])
   })
 
-  it('offers it again once the shared switch is on', () => {
-    expect(reviewerChoices(roster(), scope(), 'agent-1', { showHidden: true }).map(entry => entry.agentId))
-      .toEqual(['agent-2', 'luoke'])
+  it('still excludes removed members', () => {
+    const agents = [agent('agent-1'), agent('agent-2', { presence: 'removed' }), agent('agent-3')]
+    expect(reviewerChoices(agents, knownScope(['agent-1', 'agent-2', 'agent-3']), 'agent-1')
+      .map(entry => entry.agentId)).toEqual(['agent-3'])
   })
 
-  it('keeps an agent whose flag is missing selectable (fail-open)', () => {
-    expect(reviewerChoices([agent('agent-1'), agent('agent-2')], knownScope(), 'agent-1', { showHidden: false })
-      .map(entry => entry.agentId)).toEqual(['agent-2'])
+  it('returns no choices while the membership scope is unknown', () => {
+    expect(reviewerChoices(roster(), { status: 'unknown', reason: 'members_unreadable' }, 'agent-1')).toEqual([])
   })
 
-  it('still excludes the assignee and removed members', () => {
-    const agents = [agent('agent-1'), agent('agent-2', { presence: 'removed' }), preset('luoke')]
-    expect(reviewerChoices(agents, knownScope(['agent-1', 'agent-2', 'luoke']), 'agent-1', { showHidden: true })
-      .map(entry => entry.agentId)).toEqual(['luoke'])
-  })
-
-  it('echoes an already-bound hidden reviewer so saved choices keep their name', () => {
-    expect(reviewerChoices(roster(), scope(), 'agent-1', { showHidden: false, keepAgentId: 'luoke' })
-      .map(entry => entry.agentId)).toEqual(['agent-2', 'luoke'])
-  })
-
-  it('leaves validation of stored reviewers untouched (history is not re-projected)', () => {
+  it('leaves validation of stored reviewers untouched', () => {
     const tasks = [task('t1', 'agent-1')]
-    const draftWithPreset = { ...draft(), reviewers: { t1: 'luoke' } }
-    expect(controlPanelProblems(draftWithPreset, tasks, roster(), scope())).toEqual([])
+    const draftWithReviewer = { ...draft(), reviewers: { t1: 'agent-2' } }
+    expect(controlPanelProblems(draftWithReviewer, tasks, roster(), scope())).toEqual([])
     const built = beginConfigure({
       missionId: 'm1', commandId: 'cmd-keep', expectedRevision: 0,
-      draft: draftWithPreset, tasks, agents: roster(), scope: scope()
+      draft: draftWithReviewer, tasks, agents: roster(), scope: scope()
     })
     expect('attempt' in built).toBe(true)
+  })
+
+  it('keeps a stored hidden preset reviewer that is still an active scope member', () => {
+    // Core 把隐藏的旧预置从 members.list 过滤掉：名册里没有它，Thread 成员事实里仍有它。
+    const tasks = [task('t1', 'agent-1')]
+    const hiddenPreset = 'agent-legacy-writer'
+    const scoped = knownScope(['agent-1', 'agent-2', hiddenPreset])
+    const storedDraft = { ...draft(), reviewers: { t1: hiddenPreset } }
+    // 候选列表不显示隐藏预置……
+    expect(reviewerChoices(roster(), scoped, 'agent-1').map(entry => entry.agentId)).toEqual(['agent-2'])
+    // ……但已保存的值按历史成员事实校验，不会仅仅因为不在名册里被判成不是成员。
+    expect(controlPanelProblems(storedDraft, tasks, roster(), scoped)).toEqual([])
+    const built = beginConfigure({
+      missionId: 'm1', commandId: 'cmd-hidden', expectedRevision: 0,
+      draft: storedDraft, tasks, agents: roster(), scope: scoped
+    })
+    expect('attempt' in built).toBe(true)
+  })
+
+  it('still reports a stored reviewer that is not a scope member', () => {
+    // 名册缺席不是否定证据，但 Thread 成员事实里也没有它：这才是不再是成员。
+    const hiddenPreset = 'agent-legacy-writer'
+    const storedDraft = { ...draft(), reviewers: { t1: hiddenPreset } }
+    expect(controlPanelProblems(storedDraft, [task('t1', 'agent-1')], roster(), scope()))
+      .toContain('reviewer_not_member')
+  })
+
+  it('reports unknown membership instead of not_member while the scope is unknown', () => {
+    const hiddenPreset = 'agent-legacy-writer'
+    const storedDraft = { ...draft(), reviewers: { t1: hiddenPreset } }
+    const problems = controlPanelProblems(
+      storedDraft,
+      [task('t1', 'agent-1')],
+      roster(),
+      { status: 'unknown', reason: 'thread_missing' }
+    )
+    expect(problems).toContain('reviewer_membership_unknown')
+    expect(problems).not.toContain('reviewer_not_member')
   })
 })

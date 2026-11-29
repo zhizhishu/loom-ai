@@ -1,6 +1,5 @@
 import { loomLatestCandidate } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, WorkBundle, WorkItem } from './types'
-import { showHiddenPresets, visibleAssistants } from './assistant-visibility'
 
 export type WorkspaceSearchResults = {
   conversations: ConversationItem[]
@@ -16,10 +15,10 @@ function unique<T>(items: readonly T[], key: (item: T) => string): T[] {
 }
 
 /** Search only the current Host's read projections; opening a result never starts work.
- *  助手结果跟着名册投影走（默认不列从未使用的旧预置）；会话、工作与成果不受影响。 */
+ *  助手结果直接用 Core 已过滤的名册；会话、工作与成果不受影响。 */
 export function searchWorkspace(
   query: string, conversations: readonly ConversationItem[], agents: readonly AgentProfile[],
-  bundles: readonly WorkBundle[], limit = 8, showHidden: boolean = showHiddenPresets()
+  bundles: readonly WorkBundle[], limit = 8
 ): WorkspaceSearchResults {
   const terms = normalize(query).split(/\s+/).filter(Boolean)
   const matches = (...values: (string | null | undefined)[]): boolean => {
@@ -28,7 +27,7 @@ export function searchWorkspace(
   }
   const foundConversations = unique(conversations.filter(item =>
     item.threadId !== null && matches(item.title, item.subtitle)), item => item.id)
-  const assistants = unique(visibleAssistants(agents, showHidden).filter(agent =>
+  const assistants = unique(agents.filter(agent =>
     !agent.removedAt && agent.presence !== 'removed' && matches(agent.displayName)), agent => agent.agentId)
   const work = unique(bundles.flatMap(bundle => bundle.tasks.filter(task =>
     matches(task.title, task.description, bundle.mission.title)).map(task => ({

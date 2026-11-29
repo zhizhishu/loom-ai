@@ -383,47 +383,29 @@ describe('pending outbox transport boundary',()=>{
   })
 })
 
-// 自动选中不得落在默认隐藏的助手入口行上；入口行的生成与存储仍用全量 agents，
-// 真会话（threadId 非空）与历史一律不筛。
-describe('bootstrap selection skips hidden preset entry rows', () => {
-  const preset = { agentId: 'luoke', displayName: 'Luoke', presence: 'present', removedAt: null, memberOrder: 0, teamRole: 'Review', isUnusedLegacyPreset: true } as unknown as AgentProfile
-  const visible = { agentId: 'hanzi', displayName: 'Hanzi', presence: 'present', removedAt: null, memberOrder: 1, teamRole: 'Build' } as unknown as AgentProfile
+// Core 的 members.list 已过滤 luoke / muwa / mianzhi / qilu；bootstrap 只处理入口行与真实会话，
+// 不再拿名册做第二层筛选。
+describe('bootstrap selection uses the Core-filtered conversation list', () => {
+  const hanzi = { agentId: 'hanzi', displayName: 'Hanzi', presence: 'present', removedAt: null, memberOrder: 1, teamRole: 'Build' } as unknown as AgentProfile
+  const linxi = { agentId: 'linxi', displayName: 'Linxi', presence: 'present', removedAt: null, memberOrder: 2, teamRole: 'Review' } as unknown as AgentProfile
 
-  it('still builds an entry row for every live member, flag or not', () => {
-    const items = conversationItems([preset, visible], navigation, [])
-    expect(items.map(item => item.id)).toEqual(['agent:luoke', 'agent:hanzi'])
+  it('builds an entry row for every member Core returns', () => {
+    const items = conversationItems([hanzi, linxi], navigation, [])
+    expect(items.map(item => item.id)).toEqual(['agent:hanzi', 'agent:linxi'])
     expect(items.every(item => item.threadId === null)).toBe(true)
   })
 
-  it('picks the first visible entry row in the empty state (switch off)', () => {
-    const items = conversationItems([preset, visible], navigation, [])
-    // useLoomData supplies the roster from this read explicitly.
-    expect(bootstrapSelection(items, [], [preset, visible])?.agentId).toBe('hanzi')
-    expect(bootstrapSelection(items, [], [preset, visible], false)?.agentId).toBe('hanzi')
-  })
-
-  it('picks the hidden entry row again once the switch is on', () => {
-    const items = conversationItems([preset, visible], navigation, [])
-    expect(bootstrapSelection(items, [], [preset, visible], true)?.agentId).toBe('luoke')
-  })
-
-  it('does not borrow a roster from another projection and fails open without one', () => {
-    const items = conversationItems([preset, visible], navigation, [])
-    expect(bootstrapSelection(items, [])?.agentId).toBe('luoke')
-    conversationItems([visible], navigation, [])
-    expect(bootstrapSelection(items, [], [preset, visible], false)?.agentId).toBe('hanzi')
-  })
-
-  it('leaves a roster without flags exactly as before', () => {
-    const items = conversationItems([visible], navigation, [])
+  it('picks the first entry row when there is no mission or real thread', () => {
+    const items = conversationItems([hanzi, linxi], navigation, [])
     expect(bootstrapSelection(items, [])?.agentId).toBe('hanzi')
-    expect(bootstrapSelection(items, [], [visible], false)?.agentId).toBe('hanzi')
   })
 
-  it('never filters real conversations, and reports the empty state when only hidden rows remain', () => {
-    const withMission = conversationItems([preset, visible], navigation, [mission])
-    expect(bootstrapSelection(withMission, [mission], [preset], false)?.threadId).toBe('mission-thread')
-    const onlyHidden = conversationItems([preset], navigation, [])
-    expect(bootstrapSelection(onlyHidden, [], [preset], false)).toBeNull()
+  it('prefers a real mission thread and never invents a conversation', () => {
+    const withMission = conversationItems([hanzi], navigation, [mission])
+    expect(bootstrapSelection(withMission, [mission])?.threadId).toBe('mission-thread')
+  })
+
+  it('reports the empty state when Core returns no live members', () => {
+    expect(bootstrapSelection([], [])).toBeNull()
   })
 })

@@ -307,12 +307,6 @@ export interface AgentProfile {
   createdAt: string
   updatedAt: string
   removedAt: string | null
-  /**
-   * Read-only Core projection: true only for a retired built-in preset member
-   * (luoke / muwa / mianzhi / qilu) with no recorded history yet. Omitted when
-   * false, and absent from older Core builds; never writable.
-   */
-  isUnusedLegacyPreset?: boolean
 }
 
 export interface AgentProfileIdentityInput {

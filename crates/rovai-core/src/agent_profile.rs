@@ -991,20 +991,15 @@ pub struct AgentProfileView {
     pub created_at: String,
     pub updated_at: String,
     pub removed_at: Option<String>,
-    /// Read-only projection: true only for a retired built-in preset member
-    /// (`luoke` / `muwa` / `mianzhi` / `qilu`) that carries no recorded history
-    /// yet. Omitted on the wire when false, and absent from older Core builds.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub is_unused_legacy_preset: bool,
 }
 
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-/// Slugs of the retired built-in preset members. Only these four profiles can be
-/// reported as unused legacy presets; every other profile stays unflagged.
-const LEGACY_PRESET_SLUGS: [&str; 4] = ["luoke", "muwa", "mianzhi", "qilu"];
+/// Fixed `slug` values of the retired Rovai built-in preset members.
+///
+/// Their rows stay exactly as stored: no deletion, no migration and no storage
+/// change. Only the user-visible `members.list` enumeration hides them (see
+/// [`AgentProfileService::user_visible_profiles`]); `members.get`, internal
+/// services and diagnostic exports keep reading the full roster.
+pub const RETIRED_PRESET_SLUGS: [&str; 4] = ["luoke", "muwa", "mianzhi", "qilu"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1420,7 +1415,6 @@ impl AgentProfileService {
     }
 
     pub fn list_profiles(&self, database: &Database) -> Result<Vec<AgentProfileView>> {
-        let presets_with_history = self.legacy_preset_ids_with_history(database)?;
         let mut statement = database.connection().prepare(
             r#"
             SELECT id, display_name, avatar_ref,
@@ -1430,7 +1424,7 @@ impl AgentProfileService {
                    selected_runtime_adapter_kind,
                    default_runtime_installation_id, default_model_selection_json,
                    default_permission_config_json, version, created_at, updated_at,
-                   removed_at, member_order, slug
+                   removed_at, member_order
             FROM agent_profile
             WHERE profile_status <> 'removed'
             ORDER BY member_order, id
@@ -1439,7 +1433,7 @@ impl AgentProfileService {
         let rows = statement.query_map([], raw_agent_profile_from_row)?;
         let mut profiles = Vec::new();
         for row in rows {
-            profiles.push(self.materialize_profile(database, row?, &presets_with_history)?);
+            profiles.push(self.materialize_profile(database, row?)?);
         }
         Ok(profiles)
     }
@@ -1460,7 +1454,7 @@ impl AgentProfileService {
                        selected_runtime_adapter_kind,
                        default_runtime_installation_id, default_model_selection_json,
                        default_permission_config_json, version, created_at, updated_at,
-                       removed_at, member_order, slug
+                       removed_at, member_order
                 FROM agent_profile
                 WHERE id = ?1 AND profile_status <> 'removed'
                 "#,
@@ -1471,109 +1465,53 @@ impl AgentProfileService {
         let Some(raw) = raw else {
             return Ok(None);
         };
-        let presets_with_history = self.legacy_preset_ids_with_history(database)?;
-        Ok(Some(self.materialize_profile(
-            database,
-            raw,
-            &presets_with_history,
-        )?))
+        Ok(Some(self.materialize_profile(database, raw)?))
     }
 
-    /// Agent IDs among the retired built-in presets that already carry recorded
-    /// history. Read-only and conservative: a single row in any of the guarded
-    /// relations counts, regardless of membership status (`left` / archived /
-    /// tombstoned rows included) and ignoring `runtime_enabled`.
+    /// User-visible `members.list` projection.
     ///
-    /// An isolated membership row is not history on its own: a `camp_member` row
-    /// only counts once its Camp carries at least one Camp Message. Callers pass
-    /// the resulting set to [`Self::materialize_profile`], so `list_profiles` and
-    /// `get_profile` share one bounded query per call instead of one probe per
-    /// row.
-    fn legacy_preset_ids_with_history(&self, database: &Database) -> Result<BTreeSet<String>> {
-        let mut statement = database.connection().prepare(
-            r#"
-            SELECT profile.id
-            FROM agent_profile AS profile
-            WHERE profile.slug IN ('luoke', 'muwa', 'mianzhi', 'qilu')
-              AND (
-                EXISTS (
-                    SELECT 1
-                    FROM camp_member
-                    JOIN camp_message ON camp_message.camp_id = camp_member.camp_id
-                    WHERE camp_member.agent_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM camp_message
-                    WHERE camp_message.author_type = 'agent'
-                      AND camp_message.author_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM camp_message_mention
-                    WHERE camp_message_mention.agent_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM camp_message
-                    WHERE instr(camp_message.addressed_agent_ids_json,
-                                '"' || profile.id || '"') > 0
-                       OR instr(camp_message.effective_recipient_ids_json,
-                                '"' || profile.id || '"') > 0
-                )
-                OR EXISTS (
-                    SELECT 1 FROM camp_message_delivery
-                    WHERE camp_message_delivery.recipient_agent_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM message_delivery
-                    WHERE message_delivery.recipient_agent_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM message_delivery
-                    WHERE message_delivery.assignee_agent_id_at_admission = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM conversation_message
-                    WHERE conversation_message.author_type = 'agent'
-                      AND conversation_message.author_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1
-                    FROM conversation_message
-                    JOIN conversation
-                      ON conversation.id = conversation_message.conversation_id
-                    WHERE conversation.agent_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1
-                    FROM agent_run
-                    JOIN conversation ON conversation.id = agent_run.conversation_id
-                    WHERE conversation.agent_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM agent_run
-                    WHERE agent_run.assignee_agent_id_at_admission = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM task WHERE task.assignee_agent_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM task
-                    WHERE task.created_by_type = 'agent'
-                      AND task.created_by_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM task
-                    WHERE task.closed_by_type = 'agent'
-                      AND task.closed_by_id = profile.id
-                )
-                OR EXISTS (
-                    SELECT 1 FROM loom_task
-                    WHERE loom_task.assignee_agent_id = profile.id
-                )
-              )
-            "#,
-        )?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-        Ok(rows.collect::<rusqlite::Result<BTreeSet<_>>>()?)
+    /// Members whose fixed `slug` is one of [`RETIRED_PRESET_SLUGS`] are omitted
+    /// from the enumeration regardless of whether they carry history. This is a
+    /// read-only filter: rows, versions and storage fields are untouched, and
+    /// callers that need the full roster (internal services, diagnostics) keep
+    /// using [`Self::list_profiles`] and [`Self::get_profile`].
+    pub fn user_visible_profiles(
+        &self,
+        database: &Database,
+        profiles: Vec<AgentProfileView>,
+    ) -> Result<Vec<AgentProfileView>> {
+        let retired = self.retired_preset_profile_ids(database)?;
+        Ok(profiles
+            .into_iter()
+            .filter(|profile| !retired.contains(&profile.agent_id))
+            .collect())
+    }
+
+    /// The exact roster `members.list` returns: the full [`Self::list_profiles`]
+    /// roster minus the retired built-in preset members. Nothing else changes —
+    /// kept members appear in the same order with the same projection.
+    pub fn list_user_visible_profiles(&self, database: &Database) -> Result<Vec<AgentProfileView>> {
+        let profiles = self.list_profiles(database)?;
+        self.user_visible_profiles(database, profiles)
+    }
+
+    /// Agent IDs whose immutable `slug` is one of [`RETIRED_PRESET_SLUGS`]. One
+    /// bounded read-only query; no history probe and no write.
+    fn retired_preset_profile_ids(&self, database: &Database) -> Result<BTreeSet<String>> {
+        let mut statement = database
+            .connection()
+            .prepare("SELECT id, slug FROM agent_profile")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut ids = BTreeSet::new();
+        for row in rows {
+            let (id, slug) = row?;
+            if RETIRED_PRESET_SLUGS.contains(&slug.as_str()) {
+                ids.insert(id);
+            }
+        }
+        Ok(ids)
     }
 
     pub fn reorder_profiles(
@@ -4136,7 +4074,6 @@ impl AgentProfileService {
         &self,
         database: &Database,
         raw: RawAgentProfile,
-        presets_with_history: &BTreeSet<String>,
     ) -> Result<AgentProfileView> {
         let default_capabilities = serde_json::from_str(&raw.default_capabilities_json)
             .context("invalid AgentProfile default capabilities")?;
@@ -4180,8 +4117,6 @@ impl AgentProfileService {
             runtime_configuration.as_ref(),
             &runtime_readiness,
         )?;
-        let is_unused_legacy_preset = LEGACY_PRESET_SLUGS.contains(&raw.slug.as_str())
-            && !presets_with_history.contains(&raw.id);
         Ok(AgentProfileView {
             agent_id: raw.id,
             display_name: raw.display_name,
@@ -4202,7 +4137,6 @@ impl AgentProfileService {
             created_at: raw.created_at,
             updated_at: raw.updated_at,
             removed_at: raw.removed_at,
-            is_unused_legacy_preset,
         })
     }
 }
@@ -4210,7 +4144,6 @@ impl AgentProfileService {
 #[derive(Debug)]
 struct RawAgentProfile {
     id: String,
-    slug: String,
     display_name: String,
     avatar_ref: Option<String>,
     accent: Option<String>,
@@ -4258,7 +4191,6 @@ fn raw_agent_profile_from_row(row: &Row<'_>) -> rusqlite::Result<RawAgentProfile
         created_at: row.get(16)?,
         updated_at: row.get(17)?,
         removed_at: row.get(18)?,
-        slug: row.get(20)?,
     })
 }
 
@@ -10798,608 +10730,118 @@ mod slow_tests {
     }
 }
 
-// Owner test: the retired built-in presets keep a read-only "unused" projection
-// instead of being deleted or migrated. Every branch runs on its own fresh clone
-// so one fixture row cannot mask another branch.
+// Owner test: the user-visible `members.list` roster hides the four retired
+// Rovai preset slugs by fixed slug alone — no history probe, no deletion and no
+// migration. `members.get` and internal `list_profiles` callers keep every row.
 #[cfg(test)]
-mod legacy_preset_projection_tests {
+mod retired_preset_visibility_tests {
     use super::*;
     use crate::test_support::seeded_runtime_database_fast;
 
-    const PRESET_IDS: [&str; 4] = ["agent_1", "agent_2", "agent_3", "agent_4"];
+    const RETIRED_IDS: [&str; 4] = ["agent_1", "agent_2", "agent_3", "agent_4"];
 
-    fn fixture() -> (Database, std::path::PathBuf) {
-        let (database, directory) = seeded_runtime_database_fast();
-        // Fixtures reference synthetic run / turn identifiers; the projection
-        // under test is a read-only history probe, not referential integrity.
+    fn insert_member(database: &Database, id: &str, slug: &str, display_name: &str, order: i64) {
         database
             .connection()
-            .execute_batch("PRAGMA foreign_keys = OFF;")
+            .execute(
+                r#"
+                INSERT INTO agent_profile(
+                    uuid, id, slug, handle, display_name, avatar_ref,
+                    team_role, professional_responsibilities, personality_traits_json,
+                    working_principles, growth_topic, default_capabilities_json,
+                    accent, runtime_enabled, profile_status, member_order, version,
+                    created_at, updated_at)
+                VALUES (?1, ?2, ?3, NULL, ?4, NULL, '', '', '[]', '', '', '[]', '',
+                        0, 'present', ?5, 1, '2026-01-01', '2026-01-01')
+                "#,
+                params![Uuid::new_v4().to_string(), id, slug, display_name, order],
+            )
             .unwrap();
-        (database, directory)
     }
 
-    fn unused_flag(database: &Database, agent_id: &str) -> bool {
-        AgentProfileService::default()
-            .get_profile(database, agent_id)
-            .unwrap()
-            .expect("fixture profile should exist")
-            .is_unused_legacy_preset
+    fn ids(profiles: &[AgentProfileView]) -> Vec<&str> {
+        profiles
+            .iter()
+            .map(|profile| profile.agent_id.as_str())
+            .collect()
     }
 
-    fn assert_only_flagged(database: &Database, used: &[&str]) {
-        for agent_id in PRESET_IDS {
-            assert_eq!(
-                unused_flag(database, agent_id),
-                !used.contains(&agent_id),
-                "{agent_id} unused flag must follow the recorded history"
-            );
-        }
-    }
-
-    fn camp(database: &Database, camp_id: &str) {
+    #[test]
+    fn members_list_roster_hides_the_four_fixed_preset_slugs_only() {
+        let (database, directory) = seeded_runtime_database_fast();
+        // Pi keeps its reserved built-in slug; the ordinary member stores its
+        // Agent ID, exactly like a user-created profile.
+        insert_member(
+            &database,
+            "agent_5",
+            LOOM_BUILTIN_PI_PRIMARY_SLUG,
+            "Pi 主助手",
+            4,
+        );
+        insert_member(&database, "agent_6", "agent_6", "普通队员", 5);
+        // A preset carrying history stays hidden as well: the read-only filter
+        // reads the fixed slug and never probes usage.
         database
             .connection()
             .execute(
                 "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
-                 VALUES (?1,'Fixture Camp','quick_chat','','2026-01-01','2026-01-01')",
-                [camp_id],
+                 VALUES ('camp-used','Fixture Camp','quick_chat','','2026-01-01','2026-01-01')",
+                [],
             )
             .unwrap();
-    }
-
-    fn member(database: &Database, camp_id: &str, agent_id: &str, status: &str) {
         database
             .connection()
             .execute(
                 "INSERT INTO camp_member(
-                     camp_id, agent_id, status, capability_overrides_json,
-                     version, joined_at, left_at)
-                 VALUES (?1, ?2, ?3, '{}', 1, '2026-01-01',
-                         CASE WHEN ?3 = 'left' THEN '2026-01-02' ELSE NULL END)",
-                params![camp_id, agent_id, status],
-            )
-            .unwrap();
-    }
-
-    fn message(
-        database: &Database,
-        camp_id: &str,
-        message_id: &str,
-        sequence: i64,
-        author_type: &str,
-        author_id: &str,
-    ) {
-        database
-            .connection()
-            .execute(
-                "INSERT INTO camp_message(
-                     id, camp_id, sequence, author_type, author_id, body,
-                     structured_content_json, content_digest, address_mode,
-                     addressed_agent_ids_json, version, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'fixture body', '[]',
-                         'sha256:fixture', 'default', '[]', 1,
-                         '2026-01-01', '2026-01-01')",
-                params![message_id, camp_id, sequence, author_type, author_id],
-            )
-            .unwrap();
-    }
-
-    fn conversation(database: &Database, conversation_id: &str, camp_id: &str, agent_id: &str) {
-        database
-            .connection()
-            .execute(
-                "INSERT INTO conversation(id,camp_id,agent_id,created_at,updated_at)
-                 VALUES (?1,?2,?3,'2026-01-01','2026-01-01')",
-                params![conversation_id, camp_id, agent_id],
-            )
-            .unwrap();
-    }
-    #[test]
-    fn presets_without_history_stay_flagged_and_ordinary_members_never_are() {
-        let (database, directory) = fixture();
-        assert_only_flagged(&database, &[]);
-
-        database
-            .connection()
-            .execute(
-                "INSERT INTO agent_profile(
-                     uuid, id, slug, display_name, team_role,
-                     professional_responsibilities, personality_traits_json,
-                     working_principles, growth_topic, default_capabilities_json,
-                     accent, runtime_enabled, profile_status, member_order, version,
-                     created_at, updated_at)
-                 VALUES (?1,'agent_9','agent_9','普通队员','','','[]','','','[]','',
-                         0,'present',42,1,'2026-01-01','2026-01-01')",
-                [Uuid::new_v4().to_string()],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_9"),
-            "a non-preset slug must never be reported as a legacy preset"
-        );
-
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
-    fn an_isolated_membership_row_is_not_history() {
-        let (database, directory) = fixture();
-        camp(&database, "camp-empty");
-        member(&database, "camp-empty", "agent_1", "active");
-
-        assert!(
-            unused_flag(&database, "agent_1"),
-            "a membership row in a Camp without any message is not usage history"
-        );
-        assert_only_flagged(&database, &[]);
-
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
-    fn a_membership_row_counts_once_the_camp_carries_any_message() {
-        let (database, directory) = fixture();
-        camp(&database, "camp-used");
-        // The membership row is left behind, and the only message is the user's.
-        member(&database, "camp-used", "agent_1", "left");
-        message(
-            &database,
-            "camp-used",
-            "camp-used-message",
-            1,
-            "user",
-            "local_user",
-        );
-
-        assert!(
-            !unused_flag(&database, "agent_1"),
-            "any message in a Camp the preset belongs to counts as history"
-        );
-        assert_only_flagged(&database, &["agent_1"]);
-
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
-    fn camp_message_authorship_and_mentions_count_as_history() {
-        let (database, directory) = fixture();
-        camp(&database, "camp-mentions");
-        message(
-            &database,
-            "camp-mentions",
-            "message-author",
-            1,
-            "agent",
-            "agent_2",
-        );
-        message(
-            &database,
-            "camp-mentions",
-            "message-mentioned",
-            2,
-            "user",
-            "local_user",
-        );
-        message(
-            &database,
-            "camp-mentions",
-            "message-addressed",
-            3,
-            "user",
-            "local_user",
-        );
-        message(
-            &database,
-            "camp-mentions",
-            "message-delivered",
-            4,
-            "user",
-            "local_user",
-        );
-        database
-            .connection()
-            .execute(
-                "INSERT INTO camp_message_mention(camp_message_id, agent_id)
-                 VALUES ('message-mentioned', 'agent_3')",
-                [],
-            )
-            .unwrap();
-        database
-            .connection()
-            .execute(
-                "UPDATE camp_message SET addressed_agent_ids_json = '[\"agent_4\"]'
-                 WHERE id = 'message-addressed'",
-                [],
-            )
-            .unwrap();
-        database
-            .connection()
-            .execute(
-                "INSERT INTO camp_message_delivery(
-                     id, camp_id, message_id, recipient_agent_id,
-                     recipient_membership_version_at_admission, queue_sequence,
-                     created_at, updated_at)
-                 VALUES ('delivery-1', 'camp-mentions', 'message-delivered', 'agent_4',
-                         1, 1, '2026-01-01', '2026-01-01')",
+                     camp_id, agent_id, status, capability_overrides_json, version, joined_at)
+                 VALUES ('camp-used', 'agent_1', 'active', '{}', 1, '2026-01-01')",
                 [],
             )
             .unwrap();
 
-        assert!(!unused_flag(&database, "agent_2"), "an authored message");
-        assert!(!unused_flag(&database, "agent_3"), "a Camp Message mention");
-        assert!(
-            !unused_flag(&database, "agent_4"),
-            "an addressed / delivered recipient"
-        );
-        assert!(
-            unused_flag(&database, "agent_1"),
-            "a preset outside every branch stays unused"
-        );
-
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
-    fn deliveries_and_single_chat_history_count_as_history() {
-        let (database, directory) = fixture();
-        camp(&database, "camp-delivery");
-        message(
-            &database,
-            "camp-delivery",
-            "message-delivery",
-            1,
-            "user",
-            "local_user",
-        );
-        database
-            .connection()
-            .execute(
-                "INSERT INTO message_delivery(
-                     id, camp_id, camp_turn_id, message_id, recipient_agent_id,
-                     recipient_canonical_position, recipient_digest, message_body_digest,
-                     source_agent_run_id, edge_kind, a2a_root_agent_run_id, a2a_depth,
-                     ancestor_agent_ids_json, recipient_presentation_snapshot_json,
-                     frozen_snapshot_json, queue_sequence, status, dispatch_phase,
-                     created_at, updated_at)
-                 VALUES ('message-delivery-1', 'camp-delivery', 'turn-fixture',
-                         'message-delivery', 'agent_1', 0, 'sha256:recipient',
-                         'sha256:body', 'run-fixture', 'forward', 'run-fixture', 1,
-                         '[]', '{}', '{}', 1, 'pending', 'never_attempted',
-                         '2026-01-01', '2026-01-01')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_1"),
-            "a Delivery recipient is history"
-        );
-
-        // A task-owner snapshot taken at admission keeps the second preset used.
-        // The recipient here is a synthetic non-preset member, so only the
-        // snapshot branch decides the flag for `agent_2`.
-        database
-            .connection()
-            .execute(
-                "INSERT INTO message_delivery(
-                     id, camp_id, camp_turn_id, message_id, recipient_agent_id,
-                     recipient_canonical_position, recipient_digest, message_body_digest,
-                     source_agent_run_id, edge_kind, a2a_root_agent_run_id, a2a_depth,
-                     ancestor_agent_ids_json, recipient_presentation_snapshot_json,
-                     frozen_snapshot_json, queue_sequence, status, dispatch_phase,
-                     assignee_agent_id_at_admission, created_at, updated_at)
-                 VALUES ('message-delivery-2', 'camp-delivery', 'turn-fixture',
-                         'message-delivery', 'agent_9', 1, 'sha256:recipient-2',
-                         'sha256:body', 'run-fixture', 'forward', 'run-fixture', 1,
-                         '[]', '{}', '{}', 2, 'pending', 'never_attempted',
-                         'agent_2', '2026-01-01', '2026-01-01')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_2"),
-            "a historical task owner snapshot is history"
-        );
-
-        // Single Chat history lives in the preset's own conversation.
-        conversation(
-            &database,
-            "conversation-agent_4",
-            "camp-delivery",
-            "agent_4",
-        );
-        database
-            .connection()
-            .execute(
-                "INSERT INTO conversation_message(
-                     id, conversation_id, sequence, author_type, author_id, body, created_at)
-                 VALUES ('conversation-message-1', 'conversation-agent_4', 1,
-                         'user', 'local_user', 'fixture', '2026-01-01')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_4"),
-            "single Chat history is history"
-        );
-
-        database
-            .connection()
-            .execute(
-                "INSERT INTO conversation_message(
-                 id, conversation_id, sequence, author_type, author_id, body, created_at)
-             VALUES ('conversation-message-other-author', 'conversation-agent_4', 2,
-                     'agent', 'agent_3', 'imported history', '2026-01-01')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_3"),
-            "authorship in another member's conversation is history"
-        );
-        assert_only_flagged(&database, &["agent_1", "agent_2", "agent_3", "agent_4"]);
-
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
-    fn effective_recipient_ids_count_as_history() {
-        let (database, directory) = fixture();
-        camp(&database, "camp-recipients");
-        message(
-            &database,
-            "camp-recipients",
-            "message-recipients",
-            1,
-            "user",
-            "local_user",
-        );
-        database
-            .connection()
-            .execute(
-                "UPDATE camp_message SET effective_recipient_ids_json = '[\"agent_1\"]'
-                 WHERE id = 'message-recipients'",
-                [],
-            )
-            .unwrap();
-
-        assert!(
-            !unused_flag(&database, "agent_1"),
-            "a frozen effective recipient list is history"
-        );
-        assert_only_flagged(&database, &["agent_1"]);
-
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
-    fn agent_run_bindings_and_task_ownership_count_as_history() {
-        let (database, directory) = fixture();
-        camp(&database, "camp-runs");
-        conversation(&database, "conversation-agent_1", "camp-runs", "agent_1");
-        database
-            .connection()
-            .execute(
-                "INSERT INTO agent_run(
-                     id, conversation_id, initial_camp_context_through_sequence,
-                     initial_conversation_context_through_sequence, responsibility_key,
-                     start_reason, purpose, completion_role,
-                     effective_config_json, status, idempotency_key, created_at, updated_at)
-                 VALUES ('run-agent_1', 'conversation-agent_1', 0, 0, 'fixture-responsibility',
-                         'initial', 'fixture purpose', 'required', '{}',
-                         'queued', 'run-agent_1', '2026-01-01', '2026-01-01')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_1"),
-            "an Agent Run bound to the preset conversation is history"
-        );
-
-        // A historical owner snapshot on the run keeps the second preset used.
-        conversation(&database, "conversation-pi", "camp-runs", "agent_5");
-        database
-            .connection()
-            .execute(
-                "INSERT INTO agent_run(
-                     id, conversation_id, initial_camp_context_through_sequence,
-                     initial_conversation_context_through_sequence, responsibility_key,
-                     start_reason, purpose, completion_role,
-                     effective_config_json, status, idempotency_key,
-                     assignee_agent_id_at_admission, created_at, updated_at)
-                 VALUES ('run-snapshot', 'conversation-pi', 0, 0, 'fixture-snapshot',
-                         'initial', 'fixture purpose', 'required', '{}',
-                         'queued', 'run-snapshot', 'agent_2', '2026-01-01', '2026-01-01')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_2"),
-            "a historical Agent Run task owner is history"
-        );
-
-        // Current task ownership and task creation each count.
-        assert!(unused_flag(&database, "agent_3"));
-        database
-            .connection()
-            .execute(
-                "INSERT INTO task(
-                     id, camp_id, title, description, status, assignee_agent_id,
-                     created_by_type, created_by_id, created_at, updated_at)
-                 VALUES ('task-owned', 'camp-runs', 'fixture task', '', 'in_progress',
-                         'agent_3', 'user', 'local_user', '2026-01-01', '2026-01-01')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_3"),
-            "the current task owner is history"
-        );
-        assert!(unused_flag(&database, "agent_4"));
-        database
-            .connection()
-            .execute(
-                "INSERT INTO task(
-                     id, camp_id, title, description, status, created_by_type,
-                     created_by_id, source_agent_run_id, created_at, updated_at)
-                 VALUES ('task-created', 'camp-runs', 'fixture created task', '', 'pending',
-                         'agent', 'agent_4', 'run-agent_1', '2026-01-01', '2026-01-01')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_4"),
-            "a task created by the preset is history"
-        );
-
-        assert_only_flagged(&database, &["agent_1", "agent_2", "agent_3", "agent_4"]);
-
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
-    fn task_closed_by_a_preset_counts_as_owner_history() {
-        let (database, directory) = fixture();
-        camp(&database, "camp-closed");
-        database
-            .connection()
-            .execute(
-                "INSERT INTO task(
-                     id, camp_id, title, description, status, completion_summary,
-                     created_by_type, created_by_id, closed_by_type, closed_by_id,
-                     closed_by_agent_run_id, closed_at, created_at, updated_at)
-                 VALUES ('task-closed', 'camp-closed', 'fixture closed task', '', 'completed',
-                         'fixture completion', 'user', 'local_user', 'agent', 'agent_1',
-                         'run-fixture', '2026-01-02', '2026-01-01', '2026-01-02')",
-                [],
-            )
-            .unwrap();
-        assert!(
-            !unused_flag(&database, "agent_1"),
-            "closing a task as the preset is owner history"
-        );
-        assert_only_flagged(&database, &["agent_1"]);
-
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-
-    #[test]
-    fn the_unused_flag_serializes_only_when_true_and_list_matches_get() {
-        let (database, directory) = fixture();
-        let view = AgentProfileService::default()
-            .get_profile(&database, "agent_1")
-            .unwrap()
-            .unwrap();
-        let serialized = serde_json::to_value(&view).unwrap();
+        let service = AgentProfileService::default();
         assert_eq!(
-            serialized.get("isUnusedLegacyPreset"),
-            Some(&Value::Bool(true)),
-            "an unused preset reports the flag in camelCase"
+            ids(&service.list_profiles(&database).unwrap()),
+            [
+                "agent_1", "agent_2", "agent_3", "agent_4", "agent_5", "agent_6"
+            ],
+            "the internal roster keeps every row"
         );
-
-        let listed_preset = AgentProfileService::default()
-            .list_profiles(&database)
-            .unwrap()
-            .into_iter()
-            .find(|profile| profile.agent_id == "agent_1")
-            .expect("the preset is listed");
+        let listed = service.list_user_visible_profiles(&database).unwrap();
         assert_eq!(
-            listed_preset, view,
-            "list_profiles and get_profile must agree on the projection"
+            ids(&listed),
+            ["agent_5", "agent_6"],
+            "members.list keeps Pi and the ordinary member, in order"
         );
-
-        // Any history clears the flag, and a cleared flag disappears from JSON.
-        camp(&database, "camp-json");
-        message(
-            &database,
-            "camp-json",
-            "camp-json-message",
-            1,
-            "user",
-            "local_user",
-        );
-        member(&database, "camp-json", "agent_1", "active");
-        let used = AgentProfileService::default()
-            .get_profile(&database, "agent_1")
-            .unwrap()
-            .unwrap();
-        assert!(!used.is_unused_legacy_preset);
-        let serialized = serde_json::to_value(&used).unwrap();
         assert!(
-            serialized.get("isUnusedLegacyPreset").is_none(),
-            "a false flag must not reach the wire"
+            listed
+                .iter()
+                .all(|profile| !RETIRED_IDS.contains(&profile.agent_id.as_str())),
+            "no retired preset slug may reach members.list"
         );
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
 
-    fn loom_task(
-        database: &Database,
-        plan_id: &str,
-        task_id: &str,
-        status: &str,
-        assignee_agent_id: &str,
-    ) {
-        database
+        // Read-only: no row disappears, and `members.get` still resolves the
+        // hidden presets for internal callers and diagnostic exports.
+        let rows: i64 = database
             .connection()
-            .execute(
-                "INSERT INTO loom_plan(
-                     plan_id, mission_id, goal, acceptance_criteria_json, created_at, revision)
-                 VALUES (?1, 'mission-loom-fixture', 'fixture goal', '[]', '2026-01-01', 1)",
-                params![plan_id],
-            )
+            .query_row("SELECT COUNT(*) FROM agent_profile", [], |row| row.get(0))
             .unwrap();
-        database
-            .connection()
-            .execute(
-                "INSERT INTO loom_task(
-                     task_id, plan_id, title, description, assignee_agent_id, status,
-                     acceptance_criteria_json, created_at, updated_at, revision)
-                 VALUES (?1, ?2, 'fixture loom task', '', ?3, ?4, '[]',
-                         '2026-01-01', '2026-01-01', 1)",
-                params![task_id, plan_id, assignee_agent_id, status],
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn loom_task_assignment_alone_is_history_for_every_task_status() {
-        for status in ["DRAFT", "READY", "BLOCKED", "IN_REVIEW", "DONE", "CANCELED"] {
-            let (database, directory) = fixture();
-            // Only the LOOM plan task names a preset: this fixture carries no
-            // legacy task, Camp message, delivery, single Chat or run row.
-            loom_task(&database, "plan-loom", "task-loom", status, "agent_1");
-
-            let view = AgentProfileService::default()
-                .get_profile(&database, "agent_1")
+        assert_eq!(rows, 6, "filtering must never delete or rewrite rows");
+        for kept in RETIRED_IDS.into_iter().chain(["agent_5", "agent_6"]) {
+            let profile = service
+                .get_profile(&database, kept)
                 .unwrap()
-                .expect("fixture profile should exist");
+                .unwrap_or_else(|| panic!("members.get must keep {kept}"));
             assert!(
-                !view.is_unused_legacy_preset,
-                "a LOOM task assigned to the preset stays visible for {status}"
+                serde_json::to_value(profile)
+                    .unwrap()
+                    .get("isUnusedLegacyPreset")
+                    .is_none(),
+                "the removed wire projection field must stay gone"
             );
-            let listed = AgentProfileService::default()
-                .list_profiles(&database)
-                .unwrap()
-                .into_iter()
-                .find(|profile| profile.agent_id == "agent_1")
-                .expect("the preset is listed");
-            assert_eq!(
-                listed, view,
-                "list_profiles and get_profile must agree for {status}"
-            );
-            assert_only_flagged(&database, &["agent_1"]);
-
-            drop(database);
-            std::fs::remove_dir_all(directory).expect("temporary database should be removable");
         }
+
+        drop(database);
+        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
     }
 }

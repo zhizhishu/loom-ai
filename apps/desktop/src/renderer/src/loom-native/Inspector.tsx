@@ -14,8 +14,6 @@ import { ComputerWorkspace } from './ComputerWorkspace'
 import { modeFor, panelFor, scopedBundles, type WorkspacePanel, type WorkspaceScope } from './workspace-panel'
 import { artifactCandidateFacts, artifactReviewKind, artifactReviewLabel, type ArtifactReviewKind } from './artifact-service'
 import { summarizeAttention, type AttentionFact } from './attention'
-import { unusedLegacyPresets, visibleAssistants } from './assistant-visibility'
-import { AssistantVisibilityToggle, useShowHiddenPresets } from './AssistantVisibilityToggle'
 import { ContinueAgentRunButton } from '../ContinueAgentRunButton'
 
 export function relativeDate(value: string): string {
@@ -156,9 +154,9 @@ export function attentionFactsFromWork(items: readonly WorkItemFacts[]): Attenti
     }))
 }
 
-/** 「筛选负责人」列的是名册：默认不摆从未使用的旧预置。任务卡上的负责人姓名仍从全量 agents 查。 */
-export function ownerFilterChoices(agents: readonly AgentProfile[], showHidden: boolean): AgentProfile[] {
-  return visibleAssistants(agents.filter(person => !person.removedAt), showHidden)
+/** 「筛选负责人」列的是名册；旧内置预置已由 Core 在 `members.list` 过滤，前端只排除已移除成员。 */
+export function ownerFilterChoices(agents: readonly AgentProfile[]): AgentProfile[] {
+  return agents.filter(person => !person.removedAt)
 }
 
 const PANELS: { id: WorkspacePanel; label: string; icon: IconName }[] = [
@@ -181,9 +179,7 @@ export function Inspector({ agents, bundles, questions = [], agent, mode, tab, o
   onArtifact, onOpenConversation, loading, client, theme = 'day', onManageAssistant, workbench,
   threadId = null, conversationTitle, onCreateWork, onConnectDevice, selectedTaskId: controlledTaskId, onTaskSelect }: Props) {
   const panel = panelFor(mode, tab)
-  const { showHidden: showHiddenPresets } = useShowHiddenPresets()
-  const ownerChoices = useMemo(() => ownerFilterChoices(agents, showHiddenPresets), [agents, showHiddenPresets])
-  const hiddenPresetCount = useMemo(() => unusedLegacyPresets(agents.filter(person => !person.removedAt)).length, [agents])
+  const ownerChoices = useMemo(() => ownerFilterChoices(agents), [agents])
   const [scope, setScope] = useState<WorkspaceScope>('conversation')
   const [query, setQuery] = useState('')
   const [owner, setOwner] = useState('')
@@ -255,7 +251,6 @@ export function Inspector({ agents, bundles, questions = [], agent, mode, tab, o
       {panel === 'work' && <ChoiceMenu label="筛选负责人" value={owner} onChange={setOwner} theme={theme} choices={[{ value: '', label: '全部负责人' }, ...ownerChoices.map(person => ({ value: person.agentId, label: person.displayName, icon: <Avatar agent={person} size={18}/> }))]}/>}
       {panel === 'assets' && <div className="ln-dock-view-switch"><button type="button" aria-pressed={assetView === 'files'} onClick={() => setAssetView('files')}>文件</button><button type="button" aria-pressed={assetView === 'lineage'} onClick={() => setAssetView('lineage')}>版本关系</button></div>}
     </div>}
-    {panel === 'work' && <div style={{ margin: '0 16px 12px' }}><AssistantVisibilityToggle hiddenCount={hiddenPresetCount} variant="compact"/></div>}
     {selectedTask && panel !== 'computer' && <div className="ln-dock-task-context"><Icon name="board" size={13}/><span title={selectedTask.task.title}>{selectedTask.task.title}</span><IconButton icon="close" label="清除关联任务" onClick={() => setSelectedTaskId(null)}/></div>}
     {searchOpen && <div className="ln-inspector-search"><Icon name="search" size={15}/><input aria-label="搜索当前工作空间" placeholder={panel === 'assets' ? '查找文件…' : '查找工作…'} value={query} onChange={event => setQuery(event.target.value)} autoFocus/><IconButton icon="close" label="关闭搜索" onClick={() => { setSearchOpen(false); setQuery('') }}/></div>}
     <div className="ln-inspector-scroll" role="tabpanel" id={`workspace-panel-${panel}`} aria-labelledby={`workspace-tab-${panel}`}>

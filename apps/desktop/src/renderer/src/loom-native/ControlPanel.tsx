@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AgentProfile, LoomDispatch, LoomStageReview, LoomTask, ThreadSnapshot } from '@contracts'
 import { ChoiceMenu, FormMessage } from './Controls'
-import { useShowHiddenPresets } from './AssistantVisibilityToggle'
 import {
   EMPTY_LOOM_CONTROL_DRAFT,
   loomControlDraftFromPolicy,
@@ -169,7 +168,6 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
   const [readSnapshot, setReadSnapshot] = useState<{ missionId:string; port:ControlPort; value:ControlRead } | null>(null)
   const read = readSnapshot?.missionId === missionId && readSnapshot.port === port ? readSnapshot.value : null
   const [draft, setDraft] = useState<LoomControlDraft>(EMPTY_LOOM_CONTROL_DRAFT)
-  const { showHidden } = useShowHiddenPresets()
   const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState<'' | 'configure' | 'pause'>('')
   const [failure, setFailure] = useState('')
@@ -387,9 +385,8 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
           const reviewer = draft.reviewers[task.taskId] ?? ''
           const choices = [
             { value: '', label: '选择独立审查者' },
-            // `keepAgentId` 把这条任务已经绑定的审查者留在候选里：名册投影只决定新选择，
-            // 不动已存数据，菜单也能继续显示已保存的名字。
-            ...reviewerChoices(agents, scope, task.assigneeAgentId, { keepAgentId: reviewer, showHidden }).map(agent => ({
+            // 候选直接使用 Core 已过滤的名册；已保存审查者的校验仍走 controlPanelProblems。
+            ...reviewerChoices(agents, scope, task.assigneeAgentId).map(agent => ({
               value: agent.agentId,
               label: agent.displayName,
               description: agent.teamRole

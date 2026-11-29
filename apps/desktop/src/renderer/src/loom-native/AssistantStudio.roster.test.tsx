@@ -1,23 +1,22 @@
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentProfile } from './types'
 import type { AssistantRoleStarter } from './assistant-presets'
 import { AssistantStudio } from './AssistantStudio'
-import { SHOW_HIDDEN_PRESETS_STORAGE_KEY, setShowHiddenPresets } from './assistant-visibility'
 
 // 弹窗在 SSR 里没有 portal；只留 children，好让名单直接进静态 HTML（先例 empty-panels-more.test.tsx）。
 vi.mock('./Controls', async original => ({
   ...await original<typeof import('./Controls')>(),
   SurfaceDialog: ({ children }: { children: ReactNode }) => children
 }))
-// 头像走真实 MemberAvatar 会去读浏览器能力；这里只验证名单与开关（Avatar.test.tsx 同款替身）。
+// 头像走真实 MemberAvatar 会去读浏览器能力；这里只验证名单（Avatar.test.tsx 同款替身）。
 vi.mock('../MemberAvatar', async () => {
   const { createElement: h } = await import('react')
   return { MemberAvatar: (props: { displayName: string }) => h('span', { className: 'member-avatar' }, props.displayName) }
 })
 // 职业起点由另一条工作线落进 assistant-presets.ts；本用例用契约形状的固定夹具钉住接线，
-// 这样无论那份导出是否已合入，助手名单的投影行为都能单独验证。
+// 这样无论那份导出是否已合入，助手名单的行为都能单独验证。
 const starters = vi.hoisted((): readonly AssistantRoleStarter[] => [
   { id: 'engineer', name: '实现工程师', role: '工程实现', purpose: '把目标做成可运行的东西。', style: ['直接'] },
   { id: 'reviewer', name: '独立审查员', role: '审查', purpose: '独立检查实现与风险。', style: ['严谨'] }
@@ -27,26 +26,16 @@ vi.mock('./assistant-presets', async original => ({
   ASSISTANT_ROLE_STARTERS: starters
 }))
 
-const storage = (initial: Record<string, string> = {}) => {
-  const store = new Map<string, string>(Object.entries(initial))
-  return {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => { store.set(key, value) },
-    removeItem: (key: string) => { store.delete(key) }
-  }
-}
 const environment = { client: { request: vi.fn() } } as never
 
-const live = (agentId: string, displayName: string, legacy = false) =>
-  ({ agentId, displayName, teamRole: '助手', presence: 'present', removedAt: null, memberOrder: 0, isUnusedLegacyPreset: legacy }) as unknown as AgentProfile
+const live = (agentId: string, displayName: string) =>
+  ({ agentId, displayName, teamRole: '助手', presence: 'present', removedAt: null, memberOrder: 0 }) as unknown as AgentProfile
 
+// Core 的 members.list 已过滤 luoke / muwa / mianzhi / qilu：前端拿到的就是这份名单。
 const agents = [
   live('a-hanzi', 'Hanzi'),
-  live('a-luoke', 'Luoke', true),
-  live('a-muwa', 'Muwa', true),
-  live('a-mianzhi', 'Mianzhi', true),
-  live('a-qilu', 'Qilu', true),
-  live('a-linxi', 'Linxi')
+  live('a-linxi', 'Linxi'),
+  { ...live('a-retired', 'Retired'), presence: 'removed', removedAt: '2026-01-01' } as unknown as AgentProfile
 ]
 
 const renderStudio = () => renderToStaticMarkup(createElement(AssistantStudio, {
@@ -63,14 +52,25 @@ const rosterMarkup = (html: string): string => {
 }
 
 afterEach(() => {
-  vi.stubGlobal('localStorage', storage())
-  setShowHiddenPresets(false)
   vi.unstubAllGlobals()
 })
 
-describe('助手页默认隐藏未使用的旧预置', () => {
-  it('名单只列可见成员，并给出「显示已隐藏的预置成员」开关', () => {
-    vi.stubGlobal('localStorage', storage())
+beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: () => null,
+    setItem: () => undefined,
+    removeItem: () => undefined
+  })
+})
+
+describe('助手页直接使用 Core 过滤后的名单', () => {
+  it('不摆四位旧预置，也不提供「显示已隐藏的预置成员」开关', () => {
+    // 旧版本的持久化开关即使还留在本机，也不能让预置或开关回来。
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === 'loom.assistant.showHiddenPresets.v1' ? 'true' : null,
+      setItem: () => undefined,
+      removeItem: () => undefined
+    })
     const roster = rosterMarkup(renderStudio())
     expect(roster).toContain('Hanzi')
     expect(roster).toContain('Linxi')
@@ -79,24 +79,14 @@ describe('助手页默认隐藏未使用的旧预置', () => {
     expect(roster).not.toContain('Mianzhi')
     expect(roster).not.toContain('Qilu')
     expect(roster).toContain('新建助手')
-    expect(roster).toContain('role="switch"')
-    expect(roster).toContain('aria-checked="false"')
-    expect(roster).toContain('4 位从未使用，已隐藏')
+    expect(roster).not.toContain('role="switch"')
+    expect(roster).not.toContain('显示已隐藏的预置成员')
+    expect(roster).not.toContain('位从未使用')
   })
 
-  it('开关打开后四位预置回到名单，开关仍可关回去', () => {
-    vi.stubGlobal('localStorage', storage({ [SHOW_HIDDEN_PRESETS_STORAGE_KEY]: 'true' }))
+  it('已移除成员不进入名单，Core 给多少就显示多少', () => {
     const roster = rosterMarkup(renderStudio())
-    for (const name of ['Luoke', 'Muwa', 'Mianzhi', 'Qilu']) expect(roster).toContain(name)
-    expect(roster).toContain('aria-checked="true"')
-  })
-
-  it('没有标记的成员时名单不变，也不摆空开关', () => {
-    vi.stubGlobal('localStorage', storage())
-    const html = renderToStaticMarkup(createElement(AssistantStudio, {
-      open: true, environment, agents: [live('a-hanzi', 'Hanzi')], theme: 'day', onClose: () => {}, onRefresh: async () => {}
-    }))
-    expect(rosterMarkup(html)).toContain('Hanzi')
-    expect(rosterMarkup(html)).not.toContain('role="switch"')
+    expect(roster).not.toContain('Retired')
+    expect(roster.match(/ln-studio-person/g)).toHaveLength(3)
   })
 })

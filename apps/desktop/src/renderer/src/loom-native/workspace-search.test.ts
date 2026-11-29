@@ -48,36 +48,22 @@ describe('workspace search from Core read projections', () => {
   })
 })
 
-// 助手结果是名册投影的一部分：从未使用的旧预置默认不进搜索结果，会话/工作/成果不受影响。
-// 显式传 showHidden（第六参），用例不依赖浏览器存储。
-describe('assistant results follow the roster projection', () => {
-  const withLegacy = [
-    ...agents,
-    { agentId: 'luoke', displayName: 'Luoke', presence: 'present', removedAt: null, isUnusedLegacyPreset: true }
-  ] as unknown as AgentProfile[]
-
-  it('hides an unused legacy preset by default', () => {
-    const found = searchWorkspace('luoke', conversations, withLegacy, bundles, 8, false)
-    expect(found.assistants).toEqual([])
-    expect(found.total).toBe(0)
+// 助手结果直接使用 Core 已过滤的名册；会话/工作/成果不受影响。
+describe('assistant results use the Core-filtered roster', () => {
+  it('never surfaces the four old preset names', () => {
+    for (const query of ['luoke', 'muwa', 'mianzhi', 'qilu']) {
+      const found = searchWorkspace(query, conversations, agents, bundles, 8)
+      expect(found.assistants).toEqual([])
+      expect(found.total).toBe(0)
+    }
   })
 
-  it('finds it again once the switch is on', () => {
-    const found = searchWorkspace('luoke', conversations, withLegacy, bundles, 8, true)
-    expect(found.assistants.map(row => row.agentId)).toEqual(['luoke'])
-    expect(found.total).toBe(1)
-  })
-
-  it('keeps conversations, work and artifacts untouched by the projection', () => {
-    const hidden = searchWorkspace('website', conversations, withLegacy, bundles, 8, false)
-    const shown = searchWorkspace('website', conversations, withLegacy, bundles, 8, true)
-    expect(hidden.conversations).toEqual(shown.conversations)
-    expect(hidden.work).toEqual(shown.work)
-    expect(hidden.artifacts).toEqual(shown.artifacts)
-  })
-
-  it('a flag-less assistant is never filtered (fail-open)', () => {
-    const found = searchWorkspace('hanzi', conversations, withLegacy, bundles, 8, false)
+  it('still finds live assistants and keeps other sections independent', () => {
+    const found = searchWorkspace('hanzi', conversations, agents, bundles, 8)
     expect(found.assistants.map(row => row.agentId)).toEqual(['a'])
+    const website = searchWorkspace('website', conversations, agents, bundles, 8)
+    expect(website.conversations).toHaveLength(1)
+    expect(website.work).toHaveLength(1)
+    expect(website.artifacts).toHaveLength(1)
   })
 })

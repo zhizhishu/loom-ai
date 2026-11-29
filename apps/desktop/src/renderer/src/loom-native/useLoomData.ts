@@ -156,7 +156,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
         ? nextConversations.find(item => item.threadId === requestedThread.current) ?? null
         : null
       // Bootstrap only ever selects an existing conversation; it never creates one.
-      const nextSelection = requested ?? kept ?? (bootstrapDone.current ? null : bootstrapSelection(nextConversations, nextMissions, nextAgents))
+      const nextSelection = requested ?? kept ?? (bootstrapDone.current ? null : bootstrapSelection(nextConversations, nextMissions))
       if (nextSelection) bootstrapDone.current = true
       commit({
         agents: nextAgents,

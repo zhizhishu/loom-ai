@@ -3,8 +3,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantCreateWizard } from './AssistantCreateWizard'
 import './assistant-studio.css'
 import { ASSISTANT_ROLE_STARTERS } from './assistant-presets'
-import { splitVisibleAssistants, unusedLegacyPresets } from './assistant-visibility'
-import { AssistantVisibilityToggle, useShowHiddenPresets } from './AssistantVisibilityToggle'
 import type { MemberRuntimeConfiguration, PermissionOptionDescriptor, PiPurgeSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import type { AgentProfile } from './types'
@@ -60,17 +58,9 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const [loadingRuntime, setLoadingRuntime] = useState(false)
   const generation = useRef(0)
   const createCommandId = useRef<string | null>(null)
-  // 名单是唯一走展示投影的地方：被 Core 标为「从未使用的旧预置」默认隐藏。重名检查、
+  // 名单直接使用 Core 已过滤的 live agents；旧预置不再由前端投影。重名检查、
   // member_order 顺序和历史仍用全量 `agents`（见 saveAssistantIdentity 与创建向导）。
   const liveAgents = useMemo(() => agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt), [agents])
-  const { showHidden: showHiddenPresets } = useShowHiddenPresets()
-  // 开关的出现条件是「有没有被标记的预置」，不是「当前隐藏了几个」：否则打开开关后
-  // hidden 变空、开关自己消失，用户就关不回去了。
-  const hiddenPresetCount = useMemo(() => unusedLegacyPresets(liveAgents).length, [liveAgents])
-  // 正在编辑的助手即使被标记也留在名单里：否则显式深链进来的人看不见自己在改谁。
-  const roster = useMemo(() => splitVisibleAssistants(liveAgents, {
-    showHidden: showHiddenPresets, keepAgentIds: local ? [local.agentId] : []
-  }), [liveAgents, showHiddenPresets, local])
   const choose = (agent: AgentProfile | null) => {
     generation.current++; createCommandId.current = null; setSelected(agent?.agentId ?? null); setLocal(agent)
     const next = agent ? assistantIdentityOf(agent) : blankIdentity()
@@ -79,8 +69,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     setCapDirty(false); setLocationDirty(false); setError(''); setMessage(''); setDangerConfirm(false)
   }
   useEffect(() => {
-    // 显式指定（initialAgentId）优先；否则默认选中第一个**可见**成员。
-    if (open) choose(initialCreate ? null : agents.find(agent => agent.agentId === initialAgentId) ?? roster.visible[0] ?? null)
+    // 显式指定（initialAgentId）优先；否则默认选中第一个可见成员。
+    if (open) choose(initialCreate ? null : agents.find(agent => agent.agentId === initialAgentId) ?? liveAgents[0] ?? null)
   }, [open, initialAgentId, initialCreate])
   useEffect(() => {
     if (!open) return
@@ -190,9 +180,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   </section> : null
   return <SurfaceDialog open={open} title="你的助手" description="每位助手有自己的职责、能力和运行方式。" theme={theme} onClose={() => guard(onClose)} className="ln-studio">
     <div className="ln-studio-layout"><aside className="ln-studio-roster" aria-label="助手名单">
-      {roster.visible.map(agent => <button type="button" className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small></span></button>)}
+      {liveAgents.map(agent => <button type="button" className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small></span></button>)}
       <button type="button" className={`ln-studio-person ${!selected ? 'is-selected' : ''}`} onClick={() => guard(() => choose(null))}><Icon name="plus" size={25}/><span><strong>新建助手</strong></span></button>
-      <AssistantVisibilityToggle variant="compact" hiddenCount={hiddenPresetCount}/>
     </aside><div className="ln-studio-main">{!local ? <AssistantCreateWizard environment={environment} agents={agents} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onOpenConnections={onOpenConnections}
       onCreated={async (created, threadId) => { choose(created); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }} /> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || '新助手'} size={48}/><div><h3>{local?.displayName || '新助手'}</h3><p>{local ? local.teamRole || '定义职责，配好能力，再开始协作。' : '从用途开始，不需要写很长的提示词。'}</p></div></div>
       <nav className="ln-segment-tabs ln-studio-tabs" aria-label="助手配置分区">{(['identity','capabilities','runtime','persona','location','learned'] as const).map((value,index) => <button type="button" key={value} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{['资料','能力','运行与权限','人格','工作位置','学到'][index]}</button>)}</nav>
