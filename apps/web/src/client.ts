@@ -721,6 +721,7 @@ export class ConsoleClient {
     await this.#forgetAuthentication()
     const generation = this.#generation
     let resumeEditor = this.#editor
+    let retriedRevokedDevice = false
     let response: Response
     for (;;) {
       response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
@@ -737,6 +738,9 @@ export class ConsoleClient {
         }
         if (response.status === 401 && body?.error?.code === 'device_revoked') {
           await this.#forgetDevice()
+          // The Host refuses a revoked claim without consuming a scan ticket, so
+          // the same explicit login can immediately continue as a new device.
+          if (!retriedRevokedDevice) { retriedRevokedDevice = true; continue }
           throw new Error('此设备的登录权限已被撤销。请重新登录；扫码配对会登记为新设备。')
         }
         throw new Error(sessionStorageMessage(body) || (response.status === 409 ? 'Web 与 Host 协议不兼容，请使用同一版本。' : response.status === 429 ? '登录暂受限，请稍后再试。' : response.status >= 500 ? '服务暂不可用，请稍后重试。' : path === 'login-ticket' ? '扫码登录未完成，二维码可能已过期或已使用。请在运行服务的 Desktop 重新生成，或使用登录 Token 登录。' : 'Token 无效，请检查后重试。'))
