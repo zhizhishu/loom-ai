@@ -416,3 +416,208 @@ test('the workflow smoke-installs the downloaded archive and asserts its recorde
   // No unbounded waits and no long-lived port owner.
   assert.doesNotMatch(smoke, /while true/)
 })
+
+// --- node pairing TLS acceptance (the Linux half of the E3 node channel) ----
+// The Linux job must run the same fail-closed node pairing TLS gate the Windows E3
+// job runs, keep its TAP inside the uploaded evidence directory, and keep running it
+// when a change lands in the harness or in one of the modules it imports directly.
+// The shape is the Windows contract (.github/workflows/loom-v2-e3-windows.yml:326-341
+// for the run step, :696-709 for the evidence upload) plus the cloud redaction rule
+// (scripts/acceptance/cloud-real-acceptance.ps1:1676-1678): a credential-shaped TAP is
+// never uploaded. Quoting and `$PWD` spelling are not pinned; what is pinned is that a
+// missing prerequisite, a lost exit code, a skip, an extra credential or a dropped TAP
+// all make this gate fail instead of passing quietly.
+test('linux workflow runs the node pairing TLS acceptance fail-closed and uploads its TAP evidence', () => {
+  const workflow = read('.github/workflows/loom-v2-e3-linux.yml')
+  const steps = workflow.split(/\r?\n(?= {6}- name: )/)
+  const indexOfStep = prefix => steps.findIndex(entry => entry.startsWith(`      - name: ${prefix}`))
+  const declared = (workflow.match(/^ {6}- name: .*$/gm) ?? []).map(line => line.replace(/^ {6}- name: /, '').trim())
+
+  const stepName = 'Verify the node pairing channel over a real TLS termination'
+  // Exactly once at job-step indentation, so the gate cannot be shadowed by, or hidden
+  // inside, a neighbouring step.
+  assert.deepEqual(declared.filter(name => name === stepName), [stepName],
+    'the node pairing TLS gate must be declared exactly once as a job step')
+
+  const server = indexOfStep('Build Linux server preview')
+  const helpers = indexOfStep('Build Linux LOOM helper binaries')
+  const pairing = indexOfStep(stepName)
+  const kit = indexOfStep('Package the standalone Linux Node kit')
+  assert.ok(server > 0 && helpers > server, 'the helper build must follow the server preview build')
+  assert.ok(pairing > helpers, 'the node pairing TLS gate must consume the binaries this job built')
+  assert.ok(kit > pairing, 'the node pairing TLS gate must run before the Node kit is packaged')
+
+  const step = steps[pairing]
+  assert.match(step, /^ {6}- name: Verify the node pairing channel over a real TLS termination\r?\n {8}shell: bash\r?\n {8}run: \|\r?\n/m)
+  // A step-level condition or a tolerated failure would let the gate pass without a TAP.
+  assert.doesNotMatch(step, /^ {8}if:/m)
+  assert.doesNotMatch(step, /continue-on-error/)
+  // Fail closed on every input: no escape hatch on a missing runner temp, a missing
+  // debug Host or a missing openssl, and no inherited evidence directory.
+  assert.match(step, /^ {10}set -euo pipefail$/m)
+  assert.match(step, /^ {10}if \[ -z "\$\{RUNNER_TEMP:-\}" \]; then$/m)
+  assert.match(step, /^ {10}if \[ ! -x "?(?:\$PWD\/)?target\/debug\/rovai-host"? \]; then$/m,
+    'the gate must refuse to run without the debug rovai-host this job built')
+  assert.match(step, /^ {10}if ! command -v openssl /m, 'openssl must be a hard prerequisite')
+  assert.match(step, /^ {10}evidence="\$\{RUNNER_TEMP\}\/loom-v2-e3"$/m)
+  assert.match(step, /^ {10}tap="\$(?:\{evidence\}|evidence)\/node-pair-tls-tap\.txt"$/m)
+  assert.match(step, /^ {10}export ROVAI_HOST_BIN="\$PWD\/target\/debug\/rovai-host"$/m,
+    'the acceptance must run against the Host binary this job built')
+
+  // The exact command, reporter and budget: a different timeout is a different gate.
+  const command = 'node --test --test-force-exit --test-reporter=tap --test-timeout=420000 scripts/lib/loom-v2-node-pair-tls.test.mjs 2>&1 | tee "$tap"'
+  const pipeline = step.indexOf(command)
+  assert.ok(pipeline > 0, 'the exact node pairing TLS command must be present')
+  // `tee` hides node's status and errexit would leave before it is read, so errexit is
+  // lifted for the pipeline only and node's own PIPESTATUS decides the step.
+  assert.match(step.slice(0, pipeline), /^ {10}set \+e$/m)
+  const afterPipeline = step.slice(pipeline + command.length)
+  assert.match(afterPipeline, /^\n {10}status=\$\{?PIPESTATUS\[0\]\}?\r?\n {10}set -e$/m,
+    'the pipeline status must come from PIPESTATUS[0], never from tee')
+  assert.match(afterPipeline, /\[ "\$status" -ne 0 \]/)
+
+  // A missing or empty TAP, a reported failure, a skipped leg or fewer than nine legs
+  // are all failures: no summary line may stand in for a leg that never ran.
+  assert.match(step, /\[ ! -s "\$tap" \]/)
+  assert.match(step, /grep -Eq '\^# fail 0\$' "\$tap"/)
+  assert.match(step, /grep -Eq '\^# skipped 0\$' "\$tap"/)
+  assert.match(step, /passed=\$\(sed -n 's\/\^# pass /)
+  assert.match(step, /\[ -z "\$passed" \] \|\| \[ "\$passed" -lt 9 \]/)
+
+  // A credential-shaped TAP is refused here, so it can never reach the upload step.
+  const credentialScan = /^ {10}if grep -Eiq '([^']*)' "\$tap"; then$/m.exec(step)?.[1] ?? ''
+  assert.ok(credentialScan.length > 0, 'the TAP must be scanned for credential-shaped output')
+  assert.match(credentialScan, /bearer/i)
+  // The shipped scan is a POSIX ERE inside a single-quoted grep argument, so its
+  // `[[:space:]]` classes are translated before it is exercised here. What is pinned is
+  // what the scan refuses, not how it spells it: a bearer header with a non-empty token
+  // and every api key / api-key / api_key / apikey shape, with a colon or an equals sign
+  // and a non-empty token behind it.
+  const scan = new RegExp(credentialScan
+    .replaceAll('[^[:space:]]', '\\S')
+    .replaceAll('[[:space:]]', '\\s')
+    .replaceAll('[[:space:]', '[\\s'), 'i')
+  for (const shaped of [
+    'Authorization: Bearer eyJhbGciOi',
+    'authorization:bearer t',
+    'api key: sk-live-123',
+    'api key=sk-live-123',
+    'api-key: sk-live-123',
+    'api-key=sk-live-123',
+    'api_key: sk-live-123',
+    'api_key=sk-live-123',
+    'apikey:sk-live-123',
+    'apikey=sk-live-123',
+    'API KEY = sk-live-123'
+  ]) assert.match(shaped, scan, `${shaped} must be refused as credential-shaped`)
+  // A bare mention, or a key with nothing behind the separator, is not a credential:
+  // the scan must not turn ordinary TAP text into a false refusal.
+  for (const benign of [
+    'api key',
+    'api-key',
+    'api_key',
+    'apikey',
+    'api_key:',
+    'api key=',
+    'api_key: ',
+    'api key = ',
+    'authorization: bearer',
+    '"pairingCodeShape": "eight characters of RFC 4648 Base32 (A-Z2-7)"'
+  ]) assert.doesNotMatch(benign, scan, `${benign} must not be refused`)
+  assert.match(step, /credential-shaped output/)
+  assert.match(step, /not uploaded|stays in this log/i)
+
+  // The provenance of this contract is named on (or immediately above) the step itself.
+  const previousLines = (steps[pairing - 1] ?? '').split(/\r?\n/)
+  let cursor = previousLines.length - 1
+  while (cursor >= 0 && previousLines[cursor].trim() === '') cursor -= 1
+  const preamble = []
+  for (; cursor >= 0 && /^ {6}#/.test(previousLines[cursor]); cursor -= 1) preamble.unshift(previousLines[cursor])
+  const provenance = `${preamble.join('\n')}\n${step}`
+  for (const reference of [
+    '.github/workflows/loom-v2-e3-windows.yml:326-341',
+    '.github/workflows/loom-v2-e3-windows.yml:696-709',
+    'scripts/acceptance/cloud-real-acceptance.ps1:1676-1678'
+  ]) assert.ok(provenance.includes(reference), `the gate must cite ${reference}`)
+
+  // The harness owns the member identity and the shortened TTL and installs no trust
+  // store, so the workflow must not pre-set them, and the gate must not wait unboundedly.
+  for (const forbidden of ['NODE_EXTRA_CA_CERTS', 'LOOM_CLOUD_USERS', 'LOOM_TEST_PAIRING_TTL_SECONDS', 'while true']) {
+    assert.ok(!step.includes(forbidden), `the node pairing TLS gate must not use ${forbidden}`)
+  }
+
+  const uploadIndex = indexOfStep('Upload node pairing TLS evidence')
+  assert.equal(uploadIndex, pairing + 1, 'the TAP evidence upload must immediately follow the gate')
+  assert.deepEqual(declared.filter(name => name === 'Upload node pairing TLS evidence'), ['Upload node pairing TLS evidence'])
+  const upload = steps[uploadIndex]
+  // Only a passing gate hands its TAP on: a failed or credential-shaped run stays in logs.
+  assert.match(upload, /^ {8}if: success\(\)$/m)
+  assert.match(upload, /^ {8}uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4$/m)
+  assert.doesNotMatch(upload, /continue-on-error|if: always\(\)/)
+  assert.match(upload, /^ {10}name: loom-v2-e3-linux-node-pair-tls-\$\{\{ env\.LOOM_SOURCE_COMMIT \}\}$/m)
+  // The upload admits exactly the TAP file this gate wrote, from the same directory.
+  const evidenceDirectory = /evidence="\$\{RUNNER_TEMP\}\/([^"]+)"/.exec(step)?.[1]
+  const tapName = /tap="\$(?:\{evidence\}|evidence)\/([^"]+)"/.exec(step)?.[1]
+  assert.equal(evidenceDirectory, 'loom-v2-e3')
+  assert.equal(tapName, 'node-pair-tls-tap.txt')
+  assert.ok(upload.includes('path: ${{ runner.temp }}/' + evidenceDirectory + '/' + tapName),
+    'the upload must carry the exact TAP this gate wrote')
+  assert.match(upload, /^ {10}if-no-files-found: error$/m)
+  assert.match(upload, /^ {10}retention-days: 3$/m)
+})
+
+// The Linux job only protects the branch when a PR re-runs it. The harness lives in
+// scripts/lib, and the three modules it imports directly do not match any test-file
+// glob, so each one needs its own exact entry. Widening the filter to all of
+// scripts/lib would fire a 90 minute job for unrelated tooling.
+test('linux workflow trigger paths cover the node pairing TLS test and its modules', () => {
+  const workflow = read('.github/workflows/loom-v2-e3-linux.yml')
+  const prBlock = (workflow.split(/^ {2}pull_request:\r?\n/m)[1] ?? '').split(/^permissions:/m)[0]
+  assert.ok(prBlock, 'the pull_request trigger block must exist')
+  const pathsBlock = prBlock.split(/^ {4}paths:\r?\n/m)[1]
+  assert.ok(pathsBlock, 'the pull_request trigger must declare an explicit paths filter')
+  const entries = pathsBlock.split(/\r?\n/)
+    .filter(line => line.startsWith('      - '))
+    .map(line => line.slice(8).trim().replace(/^['"]|['"]$/g, ''))
+  assert.ok(entries.length > 10, 'the trigger filter must list explicit repository paths')
+  assert.deepEqual(entries, [...new Set(entries)], 'the trigger paths must not be duplicated')
+
+  const harness = 'scripts/lib/loom-v2-node-pair-tls.test.mjs'
+  const modules = [
+    'scripts/lib/host-test-client.mjs',
+    'scripts/lib/loom-node-tls-proxy.mjs',
+    'scripts/lib/runtime-camp-files-root.mjs'
+  ]
+  const required = [harness, ...modules]
+  // Each dependency is its own exact entry, never a shared glob.
+  for (const file of required) assert.ok(entries.includes(file), `the trigger paths must name ${file} explicitly`)
+
+  // Glob support is intentionally minimal: `**` crosses directories, `*` does not.
+  const globMatches = (pattern, file) => {
+    if (!pattern.includes('*')) return pattern === file
+    const source = pattern.split('**')
+      .map(part => part.split('*').map(piece => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*'))
+      .join('.*')
+    return new RegExp(`^${source}$`, 'u').test(file)
+  }
+  const widening = new Set(['scripts', 'scripts/**', 'scripts/*', 'scripts/lib', 'scripts/lib/**', 'scripts/lib/*', 'scripts/lib/*.mjs', '**'])
+  for (const entry of entries) {
+    assert.ok(!entry.startsWith('/') && !entry.includes('..'), `trigger paths must stay inside the repository: ${entry}`)
+    assert.ok(!widening.has(entry), `the trigger filter must not widen to every script: ${entry}`)
+    for (const file of required) {
+      // A glob that already covers one of these files is widening by another name.
+      assert.ok(entry === file || !(entry.includes('*') && globMatches(entry, file)),
+        `the trigger filter must not widen ${file} to ${entry}`)
+    }
+  }
+  const covered = file => entries.some(entry => globMatches(entry, file))
+  for (const file of required) assert.ok(covered(file), `${file} must re-trigger the Linux job`)
+
+  // Those exact entries stay meaningful only while the harness really imports those modules.
+  const harnessSource = read(harness)
+  for (const module of ['./host-test-client.mjs', './runtime-camp-files-root.mjs', './loom-node-tls-proxy.mjs']) {
+    const specifier = module.replaceAll('.', '\\.')
+    assert.match(harnessSource, new RegExp(`^import \\{[^}]*\\} from '${specifier}'$`, 'm'),
+      `the node pairing TLS harness must import ${module} directly`)
+  }
+})

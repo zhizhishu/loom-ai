@@ -21,6 +21,10 @@ on:
       - 'scripts/install-loom-personal.sh'
       - '.github/workflows/loom-v2-e3-linux.yml'
       - 'scripts/lib/linux-personal.test.mjs'
+      - 'scripts/lib/loom-v2-node-pair-tls.test.mjs'
+      - 'scripts/lib/loom-node-tls-proxy.mjs'
+      - 'scripts/lib/runtime-camp-files-root.mjs'
+      - 'scripts/lib/host-test-client.mjs'
       - 'scripts/lib/runtime-missing-hint.test.mjs'
       - 'scripts/lib/host-web-paired-device.test.mjs'
       - 'apps/desktop/src/renderer/src/loom-native/**'
@@ -149,6 +153,75 @@ jobs:
         run: node scripts/build-server.mjs --target-key linux-x64 --debug
       - name: Build Linux LOOM helper binaries
         run: cargo +1.97.1 build --locked -p rovai-core -p loom-node -p loom-pi-launcher --bins
+      # The Linux half of the same E3 node-channel proof: the production Host this job built,
+      # the real TLS hop, run natively instead of under Windows.
+      # Shape taken from (no code copied): the Windows step
+      # .github/workflows/loom-v2-e3-windows.yml:326-341 - same command line, TAP reporter and
+      # 420000 ms budget; the Windows evidence retention .github/workflows/loom-v2-e3-windows.yml:696-709 -
+      # a failed or credential-shaped TAP stays in the job log instead of being uploaded; the cloud
+      # redaction rule scripts/acceptance/cloud-real-acceptance.ps1:1676-1678 - an Owner token,
+      # a session Bearer, a pairing code or an API key is never written into evidence.
+      - name: Verify the node pairing channel over a real TLS termination
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${RUNNER_TEMP:-}" ]; then
+            echo "::error::RUNNER_TEMP is required for the node pairing TLS evidence" >&2
+            exit 1
+          fi
+          if [ ! -x target/debug/rovai-host ]; then
+            echo "::error::The node pairing TLS acceptance needs the debug target/debug/rovai-host this job built" >&2
+            exit 1
+          fi
+          if ! command -v openssl >/dev/null 2>&1; then
+            echo "::error::The node pairing TLS acceptance needs openssl on PATH" >&2
+            exit 1
+          fi
+          evidence="${RUNNER_TEMP}/loom-v2-e3"
+          mkdir -p "$evidence"
+          tap="$evidence/node-pair-tls-tap.txt"
+          rm -f "$tap"
+          export ROVAI_HOST_BIN="$PWD/target/debug/rovai-host"
+          # set +e so the pipeline's exit code is inspected instead of aborting the step.
+          set +e
+          node --test --test-force-exit --test-reporter=tap --test-timeout=420000 scripts/lib/loom-v2-node-pair-tls.test.mjs 2>&1 | tee "$tap"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error::The node pairing TLS acceptance failed with exit $status" >&2
+            exit 1
+          fi
+          if [ ! -s "$tap" ]; then
+            echo "::error::The node pairing TLS TAP evidence was not written" >&2
+            exit 1
+          fi
+          if ! grep -Eq '^# fail 0$' "$tap"; then
+            echo "::error::Node pairing TLS TAP summary is missing or reports a failure" >&2
+            exit 1
+          fi
+          if ! grep -Eq '^# skipped 0$' "$tap"; then
+            echo "::error::The node pairing TLS acceptance was skipped; a skipped leg is not a pass" >&2
+            exit 1
+          fi
+          passed=$(sed -n 's/^# pass \([0-9][0-9]*\)$/\1/p' "$tap")
+          if [ -z "$passed" ] || [ "$passed" -lt 9 ]; then
+            echo "::error::Expected at least nine passing node pairing TLS legs, got ${passed:-none}" >&2
+            exit 1
+          fi
+          if grep -Eiq '(authorization:[[:space:]]*bearer[[:space:]]+[^[:space:]]+|api[[:space:]_-]?key[[:space:]]*[:=][[:space:]]*[^[:space:]]+)' "$tap"; then
+            echo "::error::The node pairing TLS TAP carries credential-shaped output; it stays in this log and is not uploaded" >&2
+            exit 1
+          fi
+
+      - name: Upload node pairing TLS evidence
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: loom-v2-e3-linux-node-pair-tls-${{ env.LOOM_SOURCE_COMMIT }}
+          path: ${{ runner.temp }}/loom-v2-e3/node-pair-tls-tap.txt
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Package the standalone Linux Node kit
         shell: bash
         run: |
