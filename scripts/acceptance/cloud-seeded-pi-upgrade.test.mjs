@@ -116,6 +116,25 @@ try {
   assert.match(bearer, /^[0-9a-f]{64}$/i, 'login returned no bearer token')
   stage('login', { protocolVersion: login.protocolVersion ?? null })
 
+  // Runtime discovery is intentionally asynchronous after the first ready frame.
+  // Wait only for its normal automatic result; this is not a manual rescan.
+  const discoveryDeadline = Date.now() + 30000
+  let piInstallation = null
+  while (Date.now() < discoveryDeadline) {
+    const installations = await core('runtime.installations.list')
+    piInstallation = (Array.isArray(installations) ? installations : []).find(row =>
+      String(row?.adapterKind ?? row?.adapter_kind ?? '') === 'pi' || String(row?.commandName ?? row?.command_name ?? '') === 'pi'
+    )
+    if (piInstallation && String(piInstallation.pathState ?? piInstallation.path_state ?? '') === 'valid') break
+    await sleep(500)
+  }
+  assert.equal(String(piInstallation?.pathState ?? piInstallation?.path_state ?? ''), 'valid', `managed Pi discovery did not finish: ${clip(JSON.stringify(piInstallation))}`)
+  stage('runtime-discovery', {
+    executablePath: piInstallation.executablePath ?? piInstallation.executable_path ?? null,
+    generation: piInstallation.generation ?? null,
+    pathState: piInstallation.pathState ?? piInstallation.path_state ?? null
+  })
+
   const members = await core('members.list')
   const pi = (Array.isArray(members) ? members : []).find(row =>
     String(row?.slug ?? '') === 'loom-builtin-pi-primary' || String(row?.displayName ?? row?.name ?? '').includes('Pi')
