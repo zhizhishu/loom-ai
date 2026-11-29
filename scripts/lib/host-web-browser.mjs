@@ -1,55 +1,283 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+// Chromium announces its DevTools endpoint on stderr; the host can be a name,
+// an IPv4 literal or a bracketed IPv6 literal.
+const devToolsListening = /DevTools listening on ws:\/\/(\[[^\]]+\]|[^\s/:]+):(\d+)\//g
+const devToolsActivePortName = 'DevToolsActivePort'
+const probeIntervalMs = 100
+// A launcher wrapper can exit while the browser it started keeps serving; give
+// the endpoint channels a bounded moment before reporting the exit.
+const exitGraceMs = 750
+
+function userDataDirectory(args = []) {
+  for (let index = 0; index < args.length; index++) {
+    const argument = String(args[index])
+    if (argument === '--user-data-dir') return args[index + 1] ? resolve(String(args[index + 1])) : null
+    if (argument.startsWith('--user-data-dir=')) {
+      const directory = argument.slice('--user-data-dir='.length)
+      return directory ? resolve(directory) : null
+    }
+  }
+  return null
+}
+
+function isLoopbackHost(host) {
+  const normalized = String(host ?? '').trim().replace(/^\[|\]$/g, '').toLowerCase()
+  return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1'
+}
+
+// Chromium writes this file once its endpoint listens. A profile reused across
+// launches already holds the previous endpoint, so callers also compare the
+// file it finds with the snapshot taken immediately before spawning. Content
+// and the browser UUID line are part of that snapshot because a coarse mtime
+// cannot distinguish a rewrite on the same port from the previous launch.
+async function readActivePort(directory) {
+  if (!directory) return null
+  const path = join(directory, devToolsActivePortName)
+  let text, details
+  try {
+    [text, details] = await Promise.all([readFile(path, 'utf8'), stat(path)])
+  } catch {
+    return null
+  }
+  const [portLine, uuidLine = ''] = text.split(/\r?\n/)
+  const port = Number((portLine ?? '').trim())
+  if (!Number.isSafeInteger(port) || port <= 0 || port > 65535) return null
+  return { path, port, uuid: uuidLine.trim() || null, content: text, modifiedMs: details.mtimeMs }
+}
+
+async function fetchJson(endpoint, timeoutMs) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(timeoutMs, 5000)))
+  try {
+    const response = await fetch(endpoint, { signal: controller.signal })
+    if (!response.ok) throw Error(`HTTP ${response.status}`)
+    return await response.json()
+  } catch (error) {
+    const reason = error?.cause?.code ?? error?.code ?? error?.cause?.message ?? error?.message ?? String(error)
+    throw Error(`${endpoint} failed: ${reason}`)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// A listening socket is not a ready browser: Chromium binds the port before it
+// can answer DevTools. Readiness means /json/version answered with a browser
+// websocket endpoint, which is what the first targets are created against.
+async function probeDevToolsVersion(candidate, timeoutMs) {
+  if (!isLoopbackHost(candidate.host)) {
+    throw Error(`ignored non-loopback DevTools host ${candidate.host}:${candidate.port}`)
+  }
+  const endpoint = `http://${candidate.host}:${candidate.port}/json/version`
+  const version = await fetchJson(endpoint, timeoutMs)
+  if (typeof version?.webSocketDebuggerUrl !== 'string' || !version.webSocketDebuggerUrl) {
+    throw Error(`${endpoint} replied without a browser webSocketDebuggerUrl`)
+  }
+  return version
+}
+
+async function devToolsCandidates({ announced, profileDirectory, previousActivePort, probes }) {
+  const candidates = []
+  const nonLoopback = probes.nonLoopback ?? []
+  const add = candidate => {
+    if (!isLoopbackHost(candidate.host)) {
+      const ignored = `ws://${candidate.host}:${candidate.port} (ignored non-loopback host)`
+      if (!nonLoopback.includes(ignored)) nonLoopback.push(ignored)
+      return
+    }
+    if (!candidates.some(other => other.host === candidate.host && other.port === candidate.port)) candidates.push(candidate)
+  }
+  probes.stderr = announced
+    ? `${announced.channel}: ws://${announced.host}:${announced.port}/devtools/browser/...`
+    : 'no "DevTools listening on ws://" line'
+  if (announced) add({ host: announced.host, port: announced.port, source: announced.channel })
+  if (profileDirectory) {
+    const active = await readActivePort(profileDirectory)
+    const path = join(profileDirectory, devToolsActivePortName)
+    if (!active) {
+      probes.activePort = `${path} (missing)`
+    } else {
+      const fresh = !previousActivePort || active.port !== previousActivePort.port ||
+        active.modifiedMs > previousActivePort.modifiedMs ||
+        active.uuid !== previousActivePort.uuid || active.content !== previousActivePort.content
+      probes.activePort = `${path} (port ${active.port}${fresh ? '' : ', written before this launch'})`
+      if (fresh) add({ host: '127.0.0.1', port: active.port, source: path })
+    }
+  } else {
+    probes.activePort = `${devToolsActivePortName} not read (launch arguments carry no --user-data-dir)`
+  }
+  probes.nonLoopback = nonLoopback
+  return candidates
+}
 
 // Used only by the real Host acceptance commands. Each caller owns an isolated
 // profile and process; this helper never attaches to a user's existing browser.
 export async function launchAcceptanceBrowser({ executable, args, env = process.env, startupBudgetMs = 15000 }) {
   assert.ok(Number.isSafeInteger(startupBudgetMs) && startupBudgetMs > 0 && startupBudgetMs <= 60000, 'browser startup budget must be bounded to at most 60 seconds')
+  const startedAt = Date.now()
+  const profileDirectory = userDataDirectory(args)
+  // Snapshot before spawning so a profile reused across launches cannot hand
+  // this launch the previous browser's endpoint.
+  const previousActivePort = await readActivePort(profileDirectory)
   const child = spawn(executable, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
   // Crashpad may inherit stderr beyond Chrome's lifetime. Wait for our process,
   // then close the log pipes instead of waiting indefinitely for that descendant.
   let launchError
+  let exited
   const closed = new Promise(resolve => {
-    child.once('exit', resolve)
+    child.once('exit', (code, signal) => { exited = { code, signal }; resolve() })
     child.once('error', error => { launchError = error; resolve() })
   })
   let log = ''
-  const collect = chunk => { log = (log + chunk).slice(-65_000) }
-  child.stdout.on('data', collect)
-  child.stderr.on('data', collect)
+  let announcedDevTools
+  const announcementCarry = { stdout: '', stderr: '' }
+  const collect = channel => chunk => {
+    const text = String(chunk)
+    log = (log + text).slice(-65_000)
+    // Capture the announcement as it arrives, independently of the rolling log.
+    // A burst of later output must never evict the only endpoint we were given.
+    const combined = announcementCarry[channel] + text
+    const matches = [...combined.matchAll(devToolsListening)]
+    if (matches.length) {
+      const match = matches[matches.length - 1]
+      announcedDevTools = { host: match[1], port: Number(match[2]), channel }
+    }
+    announcementCarry[channel] = combined.slice(-512)
+  }
+  child.stdout?.on('data', collect('stdout'))
+  child.stderr?.on('data', collect('stderr'))
   let socket
   const close = async () => {
     socket?.close()
     child.kill('SIGTERM')
     const timer = setTimeout(() => child.kill('SIGKILL'), 15_000)
-    try { await closed } finally { clearTimeout(timer); child.stdout.destroy(); child.stderr.destroy() }
+    try { await closed } finally { clearTimeout(timer); child.stdout?.destroy(); child.stderr?.destroy() }
   }
+  const reportedExit = () => child.exitCode ?? exited?.code ?? 'none'
+  const reportedSignal = () => child.signalCode ?? exited?.signal ?? 'none'
+  const elapsed = () => Date.now() - startedAt
+  const stopReason = () => {
+    if (launchError) return `spawn failed: ${launchError.message ?? launchError}`
+    if (exited) return `process exited (exit=${reportedExit()}, signal=${reportedSignal()})`
+    return 'budget exhausted'
+  }
+  const timing = () => `elapsed=${elapsed()}ms budget=${startupBudgetMs}ms stop=${stopReason()}`
+  const startupFailure = (summary, probes) => [
+    `${summary} within ${startupBudgetMs}ms (${timing()})`,
+    `executable=${executable}`,
+    `exit=${reportedExit()} signal=${reportedSignal()}`,
+    `port channels: stderr ${probes.stderr}; ${devToolsActivePortName} ${probes.activePort}`,
+    `non-loopback ignored: ${probes.nonLoopback?.length ? probes.nonLoopback.join(', ') : 'none'}`,
+    `last probe: ${probes.probe ?? 'none'}`,
+    `log tail:\n${log.slice(-2000) || '(no output)'}`
+  ].join('\n')
   try {
-    let port
-    const startupDeadline = Date.now() + startupBudgetMs
-    while (Date.now() < startupDeadline) {
-      port = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)?.[1]
-      if (port) break
+    const deadline = Date.now() + startupBudgetMs
+    const probes = { stderr: 'none', activePort: 'none', nonLoopback: [], probe: null }
+    let ready
+    let exitedAt
+    while (Date.now() < deadline) {
       if (launchError) throw launchError
-      if (child.exitCode !== null || child.signalCode !== null) throw Error(log.slice(-2000))
-      await pause(100)
+      if (exited && exitedAt === undefined) exitedAt = Date.now()
+      for (const candidate of await devToolsCandidates({ announced: announcedDevTools, profileDirectory, previousActivePort, probes })) {
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) break
+        try {
+          ready = { ...candidate, version: await probeDevToolsVersion(candidate, Math.min(1000, remaining)) }
+          break
+        } catch (error) {
+          probes.probe = error.message
+        }
+      }
+      if (ready) break
+      if (exited && Date.now() - exitedAt >= exitGraceMs) break
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      await pause(Math.min(probeIntervalMs, remaining))
     }
-    assert.ok(port, `Acceptance browser did not advertise DevTools within ${startupBudgetMs}ms (exit=${child.exitCode}, signal=${child.signalCode}): ${log.slice(-2000)}`)
+    if (!ready) throw Error(startupFailure('Acceptance browser DevTools did not become ready', probes))
     let target
-    for (let i = 0; i < 100; i++) {
-      target = (await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json())).find(t => t.type === 'page')
-      if (target) break
-      await pause(100)
+    let targets = []
+    let targetError
+    while (!target && Date.now() < deadline) {
+      try {
+        targets = await fetchJson(`http://${ready.host}:${ready.port}/json`, Math.min(1000, deadline - Date.now()))
+        target = targets.find(item => item.type === 'page' && item.webSocketDebuggerUrl)
+      } catch (error) {
+        targetError = error
+      }
+      const remaining = deadline - Date.now()
+      if (!target && remaining > 0) await pause(Math.min(probeIntervalMs, remaining))
     }
-    assert.ok(target)
-    socket = new WebSocket(target.webSocketDebuggerUrl)
-    await new Promise((resolve, reject) => {
-      socket.addEventListener('open', resolve, { once: true })
-      socket.addEventListener('error', reject, { once: true })
-    })
+    if (!target) throw Error([
+      `Acceptance browser exposed no page DevTools target within ${startupBudgetMs}ms (${timing()})`,
+      `browser endpoint: http://${ready.host}:${ready.port} (${ready.version.webSocketDebuggerUrl})`,
+      `targets: ${targets.map(item => item.type).join(', ') || 'none'}`,
+      `last probe: ${targetError?.message ?? 'none'}`
+    ].join('\n'))
+    const targetUrl = target.webSocketDebuggerUrl
+    let targetHost
+    try {
+      targetHost = new URL(targetUrl).hostname
+    } catch {
+      targetHost = ''
+    }
+    if (!isLoopbackHost(targetHost)) {
+      throw Error([
+        `Acceptance browser page target is not loopback and was ignored: ${targetUrl}`,
+        `browser endpoint: http://${ready.host}:${ready.port}`,
+        timing()
+      ].join('\n'))
+    }
+    const openRemaining = deadline - Date.now()
+    if (openRemaining <= 0) {
+      throw Error(`Acceptance browser page target was found after the startup budget was exhausted: ${targetUrl} (${timing()})`)
+    }
+    const openTimeoutMs = Math.min(5000, Math.max(1, openRemaining))
+    socket = new WebSocket(targetUrl)
+    let openStop = 'socket error'
+    try {
+      const ws = socket
+      await new Promise((resolve, reject) => {
+        let timer
+        const finish = (callback, value) => {
+          clearTimeout(timer)
+          ws.removeEventListener('open', onOpen)
+          ws.removeEventListener('error', onError)
+          ws.removeEventListener('close', onClose)
+          callback(value)
+        }
+        const onOpen = () => finish(resolve)
+        const onError = event => {
+          openStop = 'socket error'
+          finish(reject, Error(`WebSocket open failed: ${event?.error?.message ?? event?.message ?? 'error event'}`))
+        }
+        const onClose = event => {
+          openStop = 'socket closed before open'
+          finish(reject, Error(`WebSocket closed before open (code ${event?.code ?? 'none'})`))
+        }
+        ws.addEventListener('open', onOpen)
+        ws.addEventListener('error', onError)
+        ws.addEventListener('close', onClose)
+        timer = setTimeout(() => {
+          openStop = openRemaining <= openTimeoutMs ? 'budget exhausted' : 'websocket open timeout'
+          finish(reject, Error(`WebSocket open timed out after ${openTimeoutMs}ms`))
+        }, openTimeoutMs)
+      })
+    } catch (error) {
+      const failedSocket = socket
+      socket = undefined
+      try {
+        failedSocket?.addEventListener('error', () => {}, { once: true })
+        failedSocket?.close()
+      } catch {}
+      throw Error(`${error?.message ?? error}; target=${targetUrl}; elapsed=${elapsed()}ms budget=${startupBudgetMs}ms stop=${openStop}`)
+    }
     let id = 0
     const pending = new Map()
     const errors = []
