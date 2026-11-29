@@ -32,6 +32,12 @@ Claude、Pi 及其他 Runtime 没有标题准入；有根思考信号时显示�
 仍在持久化、日志、临时文件与 Renderer 缓存之前丢弃。标题只属于有界瞬时状态，不进入 Evidence、SQLite、
 搜索、历史正文或模型上下文。结束、公开正文、计划或新的根工具开始会清除标题；新 epoch 不继承旧标题。
 
+> **勘误（2026-11-29）**：本条“完整 private thought/reasoning 仍在持久化、日志、临时文件与 Renderer 缓存之前
+> 丢弃”已被 [v57](run-process-detail-surface-v57.md) 的聊天专用 masked 例外按用户 2026-11-29 17:07／17:14
+> 决定覆盖：完整块封口时一次遮蔽后的正文可写入 Evidence，且仅在聊天气泡默认折叠“思考过程”块可见；
+> 原始未遮蔽正文仍丢弃，仍不进日志、临时文件、推送与导出。标题仍是有界瞬时状态，不进入 Evidence／SQLite／
+> 搜索／历史正文／模型上下文，这一限制不变。本文件其余正文保持冻结原样。
+
 ## 根来源与生命周期
 
 Native Session、prompt 与执行代次继续由各 Runtime 的既有 transport admission 验证。显式 child、replay、

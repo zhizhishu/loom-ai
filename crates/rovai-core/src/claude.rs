@@ -1210,7 +1210,7 @@ impl ClaudeCodeCliRuntimeAdapter {
                     "runtime_process_failed"
                 },
                 if compatibility {
-                    "当前 Claude Code 版本不支持 Rovai 所需的命令参数"
+                    "当前 Claude Code 版本不支持 LOOM 所需的命令参数"
                 } else {
                     "Claude Code 进程执行失败"
                 },

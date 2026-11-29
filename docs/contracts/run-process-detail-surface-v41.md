@@ -35,6 +35,12 @@ Canonical Activity 使用 `outcome=unsettled`；不按最后到达者伪造确�
 日志与 Renderer 缓存之前丢弃。执行台只接收不含文本的瞬时 `thinking | executing` phase；历史已持久化思考仍按
 旧数据兼容读取。
 
+> **勘误（2026-11-29）**：本段“`agent.thought.*`、`agent.reasoning.summary.*` 和原生 reasoning item 在持久化、
+> 临时文件、日志与 Renderer 缓存之前丢弃”已被 [v57](run-process-detail-surface-v57.md) 的聊天专用 masked 例外
+> 按用户 2026-11-29 17:07／17:14 决定覆盖：只有完整块封口时一次遮蔽**之后**的正文可写入 Evidence，且只在
+> 聊天气泡默认折叠“思考过程”块可见；原始未遮蔽正文、逐 delta 原文、遮蔽失败块仍丢弃，仍不进日志、临时文件、
+> 推送与导出。本文件其余正文保持冻结原样。
+
 ## 输入、结果与 Managed Blob
 
 生命周期行把输入和结果作为两个独立内容部分持有。小内容分别内联；大内容分别使用

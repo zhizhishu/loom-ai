@@ -5240,7 +5240,7 @@ impl Core {
                             "旧版 Skill 入口",
                             DiagnosticStatus::Attention,
                             "legacy_skill_entries_recorded",
-                            "Legacy Rovai Skill dispatch entries await explicit cleanup",
+                            "Legacy LOOM Skill dispatch entries await explicit cleanup",
                         )
                         .with_observed_at(&checked_at)
                         .with_fact("entryCount", entry_count.to_string()),
@@ -7300,7 +7300,7 @@ impl Core {
                         eprintln!("failed to form Built-in Tool envelope: {error:#}");
                         return BuiltinToolIpcResponse::ipc_error(
                             "builtin_tool.internal_error",
-                            "Rovai Core could not form the operation result",
+                            "LOOM Core could not form the operation result",
                         );
                     }
                 };
@@ -11306,7 +11306,7 @@ impl Core {
                 let managed =
                     rovai_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir)?;
                 if let Err(error) = managed.sync() {
-                    errors.push(format!("Rovai Skills: {error:#}"));
+                    errors.push(format!("LOOM Skills: {error:#}"));
                 }
                 for (name, member_id) in toolbox_rows {
                     let id = format!("rovai:{name}");
@@ -11878,7 +11878,7 @@ impl Core {
                 if project_binding_kind == ProjectBindingKind::QuickChat {
                     std::fs::create_dir_all(&requested_path).with_context(|| {
                         format!(
-                            "failed to create Rovai-ai Quick Chat workspace at {requested_path}"
+                            "failed to create LOOM Quick Chat workspace at {requested_path}"
                         )
                     })?;
                 }
@@ -16333,7 +16333,7 @@ impl Core {
                 Ok(if approved {
                     json!({"behavior": "allow", "updatedInput": candidate.response_context["request"]["input"]})
                 } else {
-                    claude_permission::deny_decision("Rovai 用户拒绝了这次 Claude Code 操作")
+                    claude_permission::deny_decision("LOOM 用户拒绝了这次 Claude Code 操作")
                 })
             } else if candidate.native_method == "session/request_permission" {
                 acp::legacy_approval_result(
@@ -16755,7 +16755,7 @@ impl Core {
                 &mut database,
                 delivery_id,
                 &format!(
-                    "Runtime returned a Native Input ID, but Rovai-ai could not persist its acknowledgement: {acknowledgement_error}"
+                    "Runtime returned a Native Input ID, but LOOM could not persist its acknowledgement: {acknowledgement_error}"
                 ),
             ) {
                 anyhow::bail!(
@@ -16802,7 +16802,7 @@ impl Core {
                     &mut database,
                     delivery_id,
                     &format!(
-                        "Runtime returned a Native Input ID, but Rovai-ai could not persist its acknowledgement: {acknowledgement_error}"
+                        "Runtime returned a Native Input ID, but LOOM could not persist its acknowledgement: {acknowledgement_error}"
                     ),
                 ) {
                     anyhow::bail!(
@@ -19381,7 +19381,7 @@ impl Core {
                     let _ = runtime
                         .respond(
                             event.payload["controlRequest"]["request_id"].clone(),
-                            claude_permission::deny_decision("Rovai 审批请求不可用，操作已拒绝"),
+                            claude_permission::deny_decision("LOOM 审批请求不可用，操作已拒绝"),
                         )
                         .await;
                 }
@@ -23416,7 +23416,7 @@ async fn process_agent_run_pi_message(
                         "agentRunId": agent_run_id,
                         "executionEpoch": execution_epoch,
                         "phase": "extension_ui",
-                        "text": "Pi Extension UI request was cancelled because Rovai does not map this native interaction",
+                        "text": "Pi Extension UI request was cancelled because LOOM does not map this native interaction",
                     }),
                 );
                 return Ok(());
@@ -23469,7 +23469,7 @@ async fn process_agent_run_pi_message(
     for (event_type, payload) in runtime.normalize_events(&message).await {
         let payload = runtime.redact_output(&payload);
         if event_type != "runtime.usage" {
-            let evidence = persist_runtime_evidence(
+            let recorded = persist_runtime_evidence(
                 core,
                 agent_run_id,
                 execution_epoch,
@@ -23478,8 +23478,13 @@ async fn process_agent_run_pi_message(
                     .map(BuiltinToolProcessConfig::run_tmp),
                 event_type,
                 &payload,
+                runtime.credential_redactor(),
             )
             .await?;
+            for invalidation in &recorded.thought_invalidations {
+                emit_thought_block_invalidation(output, invalidation);
+            }
+            let evidence = recorded.evidence;
             if !ExecutionEvidenceService::is_durable_runtime_evidence_event(event_type)
                 || evidence.is_some()
             {
@@ -24744,7 +24749,7 @@ async fn process_agent_run_acp_message(
                 Ok(result) => runtime.respond(id, result).await,
                 Err(error) => {
                     runtime
-                        .respond_error(id, -32000, &format!("Rovai-ai file read failed: {error:#}"))
+                        .respond_error(id, -32000, &format!("LOOM file read failed: {error:#}"))
                         .await
                 }
             },
@@ -24755,7 +24760,7 @@ async fn process_agent_run_acp_message(
                         .respond_error(
                             id,
                             -32000,
-                            &format!("Rovai-ai file write failed: {error:#}"),
+                            &format!("LOOM file write failed: {error:#}"),
                         )
                         .await
                 }
@@ -24772,7 +24777,7 @@ async fn process_agent_run_acp_message(
                         json!({
                             "outcome": {
                                 "outcome": "rejected",
-                                "reason": "Rovai-ai does not yet expose Cursor Plan Review"
+                                "reason": "LOOM does not yet expose Cursor Plan Review"
                             }
                         }),
                     )
@@ -24783,7 +24788,7 @@ async fn process_agent_run_acp_message(
                     .respond_error(
                         id,
                         -32601,
-                        "This ACP client request is not supported by Rovai-ai v0.03",
+                        "This ACP client request is not supported by LOOM v0.03",
                     )
                     .await
             }
@@ -24894,19 +24899,25 @@ async fn process_agent_run_acp_message(
     }
     if adapter_kind == AdapterKind::CopilotCli && method == "github.com/copilot/sessionEvent" {
         if let Some(intent) = crate::runtime_thinking::copilot_intent(&params) {
-            if let Err(error) = persist_runtime_evidence(
+            match persist_runtime_evidence(
                 core,
                 agent_run_id,
                 execution_epoch,
                 None,
                 "agent.thinking.title",
                 &runtime.redact_output(&intent),
+                runtime.credential_redactor(),
             )
             .await
             {
-                eprintln!(
+                Ok(recorded) => {
+                    for invalidation in &recorded.thought_invalidations {
+                        emit_thought_block_invalidation(output, invalidation);
+                    }
+                }
+                Err(error) => eprintln!(
                     "failed to update Copilot thinking status for AgentRun {agent_run_id}: {error:#}"
-                );
+                ),
             }
         }
         // Drop private events before Evidence or Renderer IPC.
@@ -24983,10 +24994,16 @@ async fn process_agent_run_acp_message(
             .map(BuiltinToolProcessConfig::run_tmp),
         event_type,
         &payload,
+        runtime.credential_redactor(),
     )
     .await
     {
-        Ok(evidence) => evidence,
+        Ok(recorded) => {
+            for invalidation in &recorded.thought_invalidations {
+                emit_thought_block_invalidation(output, invalidation);
+            }
+            recorded.evidence
+        }
         Err(error) => {
             eprintln!("failed to persist Runtime Evidence for AgentRun {agent_run_id}: {error:#}");
             if ExecutionEvidenceService::is_durable_runtime_evidence_event(event_type) {
@@ -25129,6 +25146,11 @@ fn normalize_acp_event_with_completion(
             )
         }
         Some("agent_thought_chunk") => {
+            // ACP transports private thought only as `content.text` plus an optional
+            // `messageId` (ZCode forwards its assistant message id; DSH is unverified).
+            // Core aggregates by `messageId` and falls back to a local block ordinal.
+            // TODO: no in-repo DSH native thought frame fixture exists; pin one before
+            // treating the DSH mapping as verified.
             let root =
                 crate::runtime::is_root_output(params) && crate::runtime::is_root_output(&update);
             let mut payload = update;
@@ -25600,15 +25622,22 @@ async fn process_runtime_event(
         || payload.clone(),
         |redactor| redactor.redacted_value(payload),
     );
-    let Some(evidence) = persist_runtime_evidence(
+    let recorded = persist_runtime_evidence(
         core,
         scope.agent_run_id,
         scope.execution_epoch,
         scope.managed_output_root,
         event_type,
         &public_payload,
+        output_redactor,
     )
-    .await?
+    .await?;
+    for invalidation in &recorded.thought_invalidations {
+        emit_thought_block_invalidation(output, invalidation);
+    }
+    let Some(evidence) = recorded
+        .evidence
+        .map(RecordedExecutionEvidence::into_evidence)
     else {
         return Ok(());
     };
@@ -25675,18 +25704,19 @@ async fn persist_runtime_evidence(
     managed_output_root: Option<&Path>,
     event_type: &str,
     payload: &Value,
-) -> Result<Option<AgentRunExecutionEvidence>> {
+    redactor: Option<&rovai_core::runtime_custom_api::CredentialRedactor>,
+) -> Result<rovai_core::execution_evidence::RuntimeEventRecord> {
     let observes_phase = crate::runtime_thinking::RuntimeThinking::observes(event_type, payload);
     let durable = ExecutionEvidenceService::is_durable_runtime_evidence_event(event_type);
     if !durable && !observes_phase {
-        return Ok(None);
+        return Ok(rovai_core::execution_evidence::RuntimeEventRecord::default());
     }
     let mut database = core.database.lock().await;
     let phase_admitted = observes_phase && database.connection().query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_run WHERE id = ?1 AND execution_epoch = ?2 AND status = 'running' AND cancel_requested_at IS NULL)",
         rusqlite::params![agent_run_id, execution_epoch], |row| row.get::<_, bool>(0),
     )?;
-    let recorded = ExecutionEvidenceService.record_runtime_event_with_managed_output_root(
+    let recorded = ExecutionEvidenceService.record_runtime_event_with_ingress_redactor(
         &mut database,
         &ManagedBlobStore::new(&core.data_dir),
         agent_run_id,
@@ -25694,8 +25724,10 @@ async fn persist_runtime_evidence(
         event_type,
         payload,
         managed_output_root,
+        redactor,
     )?;
     let file_facts_changed = recorded
+        .evidence
         .as_ref()
         .is_some_and(|recorded| recorded.file_facts_changed);
     let should_reproject = file_facts_changed
@@ -25704,7 +25736,10 @@ async fn persist_runtime_evidence(
             rusqlite::params![agent_run_id, execution_epoch],
             |row| row.get::<_, bool>(0),
         ).unwrap_or(false);
-    let evidence = recorded.map(RecordedExecutionEvidence::into_evidence);
+    let thought_invalidations = recorded.thought_invalidations;
+    // Keep `RecordedExecutionEvidence` here: this struct is the ingress result, not the
+    // wire value. Each emit site converts once, where it needs the owned Evidence.
+    let evidence = recorded.evidence;
     if phase_admitted {
         let mut phases = core.runtime_phases.lock().await;
         let fresh = phases
@@ -25742,7 +25777,19 @@ async fn persist_runtime_evidence(
         core.project_agent_run_file_changes_after_terminal(agent_run_id, execution_epoch)
             .await;
     }
-    Ok(evidence)
+    Ok(rovai_core::execution_evidence::RuntimeEventRecord {
+        evidence,
+        thought_invalidations,
+    })
+}
+
+/// A sealed private block is announced by metadata only: the folded body lives in the row
+/// and the opened Thread re-reads it. Never add the payload here.
+fn emit_thought_block_invalidation(
+    output: &mpsc::UnboundedSender<String>,
+    invalidation: &rovai_core::execution_text::ThoughtBlockInvalidation,
+) {
+    emit(output, &invalidation.event_type, invalidation.params());
 }
 
 fn observation_hook_compaction_display_event(
@@ -25785,15 +25832,22 @@ async fn persist_runtime_compaction_display(
 ) -> Result<()> {
     let adapter_kind = display_event.adapter_kind.clone();
     let payload = display_event.payload();
-    let Some(evidence) = persist_runtime_evidence(
+    let recorded = persist_runtime_evidence(
         core,
         agent_run_id,
         execution_epoch,
         managed_output_root,
         RUNTIME_COMPACTION_DISPLAY_EVENT,
         &payload,
+        None,
     )
-    .await?
+    .await?;
+    for invalidation in &recorded.thought_invalidations {
+        emit_thought_block_invalidation(output, invalidation);
+    }
+    let Some(evidence) = recorded
+        .evidence
+        .map(RecordedExecutionEvidence::into_evidence)
     else {
         return Ok(());
     };
@@ -27272,7 +27326,7 @@ async fn process_agent_run_codex_message(
             }
         } else {
             let detail =
-                "This app-server request is not supported by the Rovai-ai AgentRuntimeAdapter";
+                "This app-server request is not supported by the LOOM AgentRuntimeAdapter";
             let _ = runtime.respond_error(id, detail).await;
             emit(
                 output,
@@ -27370,10 +27424,16 @@ async fn process_agent_run_codex_message(
             .map(BuiltinToolProcessConfig::run_tmp),
         event_type,
         &payload,
+        runtime.credential_redactor(),
     )
     .await
     {
-        Ok(evidence) => evidence,
+        Ok(recorded) => {
+            for invalidation in &recorded.thought_invalidations {
+                emit_thought_block_invalidation(output, invalidation);
+            }
+            recorded.evidence
+        }
         Err(error) => {
             eprintln!("failed to persist Runtime Evidence for AgentRun {agent_run_id}: {error:#}");
             if ExecutionEvidenceService::is_durable_runtime_evidence_event(event_type) {
@@ -29015,7 +29075,7 @@ fn agent_run_public_failure(
         "runtime_configuration_invalid" => (
             RuntimeFailureOrigin::Rovai,
             RuntimeFailurePhase::Spawn,
-            "Rovai 无法生成有效的 Runtime 配置".to_string(),
+            "LOOM 无法生成有效的 Runtime 配置".to_string(),
             false,
         ),
         "runtime_authentication_required" => (
@@ -29038,7 +29098,7 @@ fn agent_run_public_failure(
         code if code.contains("incompatible") || code.contains("capability") => (
             RuntimeFailureOrigin::Compatibility,
             RuntimeFailurePhase::Execution,
-            format!("当前 {runtime_name} 版本与 Rovai 集成不兼容"),
+            format!("当前 {runtime_name} 版本与 LOOM 集成不兼容"),
             false,
         ),
         _ => (
@@ -29537,7 +29597,7 @@ fn classify_builtin_operation_error(error: &anyhow::Error) -> (String, String, O
     }
     (
         "team_tool.internal_error".to_string(),
-        "Rovai-ai could not commit the Built-in Tool request".to_string(),
+        "LOOM could not commit the Built-in Tool request".to_string(),
         None,
     )
 }
@@ -29572,7 +29632,7 @@ fn builtin_tool_rejection(
             eprintln!("failed to form Built-in Tool rejection envelope: {error:#}");
             BuiltinToolIpcResponse::ipc_error(
                 "builtin_tool.internal_error",
-                "Rovai Core could not form the operation error",
+                "LOOM Core could not form the operation error",
             )
         }
     }

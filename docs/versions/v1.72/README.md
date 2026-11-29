@@ -83,7 +83,7 @@ Issue #891 按 User 确认的范围统一启动／重新检测／主动检查的
 
 按 User 确认的交互稿收敛为前端展示修正：启动阶段统一文案，Delivery 简化准备／排队提示，
 停止时移除有色提示与重复停止按钮，状态图标保留时间线。无 Core 字段、状态机或调度变更。
-当前规则见 [Run Process Detail Surface v56](../../contracts/run-process-detail-surface-v56.md)，
+当前规则见 [Run Process Detail Surface v57](../../contracts/run-process-detail-surface-v57.md)，
 实施与验证见[实施记录](implementation-plan.md#run-启动与停止展示2026-10-26)。
 
 ## Hermes Runtime（2026-10-25）

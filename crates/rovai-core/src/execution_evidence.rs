@@ -68,6 +68,14 @@ pub struct RecordedExecutionEvidence {
     pub file_facts_changed: bool,
 }
 
+/// One Runtime ingress call: the public Evidence it produced plus the metadata-only
+/// announcements of private blocks it sealed. A private body never travels in this value.
+#[derive(Debug, Default)]
+pub(crate) struct RuntimeEventRecord {
+    pub(crate) evidence: Option<RecordedExecutionEvidence>,
+    pub(crate) thought_invalidations: Vec<crate::execution_text::ThoughtBlockInvalidation>,
+}
+
 #[derive(Debug, Clone)]
 pub struct PreparedRuntimeEvidence {
     event_type: String,
@@ -300,6 +308,21 @@ impl ExecutionEvidenceService {
 
     pub fn is_transient_command_output_event(event_type: &str) -> bool {
         event_type == "command.output.delta"
+    }
+
+    /// Body-bearing private reasoning. Its only readable surface is the chat projection's
+    /// masked, sealed block: no long-form read, no preview promise of one.
+    pub fn is_private_thought_event(event_type: &str) -> bool {
+        matches!(
+            event_type,
+            "agent.thought.delta"
+                | "agent.thought.block"
+                | "agent.thought.started"
+                | "agent.thought.completed"
+                | "agent.thinking.title"
+                | "agent.reasoning.summary.delta"
+                | "agent.reasoning.summary.block"
+        )
     }
 
     pub fn is_batchable_runtime_delta_event(event_type: &str) -> bool {
@@ -553,7 +576,37 @@ impl ExecutionEvidenceService {
         payload: &Value,
         managed_output_root: Option<&Path>,
     ) -> Result<Option<RecordedExecutionEvidence>> {
-        self.record_runtime_event_with_fence_policy(
+        Ok(self
+            .record_runtime_event_with_ingress_redactor(
+                database,
+                blob_store,
+                agent_run_id,
+                execution_epoch,
+                event_type,
+                payload,
+                managed_output_root,
+                None,
+            )?
+            .evidence)
+    }
+
+    /// The Runtime ingress passes the display scrubber it already used for this event.
+    /// Private reasoning blocks are only materialized through it: a missing scrubber fails
+    /// closed, while an initialized scrubber with no saved value is a no-op and keeps working.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_runtime_event_with_ingress_redactor(
+        &self,
+        database: &mut Database,
+        blob_store: &ManagedBlobStore,
+        agent_run_id: &str,
+        execution_epoch: i64,
+        event_type: &str,
+        payload: &Value,
+        managed_output_root: Option<&Path>,
+        redactor: Option<&crate::runtime_custom_api::CredentialRedactor>,
+    ) -> Result<RuntimeEventRecord> {
+        let mut thought_invalidations = Vec::new();
+        let evidence = self.record_runtime_event_with_fence_policy(
             database,
             blob_store,
             agent_run_id,
@@ -562,7 +615,13 @@ impl ExecutionEvidenceService {
             payload,
             false,
             managed_output_root,
-        )
+            redactor,
+            &mut thought_invalidations,
+        )?;
+        Ok(RuntimeEventRecord {
+            evidence,
+            thought_invalidations,
+        })
     }
 
     /// ZCode's native background observer survives its Run, but grants no
@@ -644,6 +703,8 @@ impl ExecutionEvidenceService {
             // a task already accepted by the native input before stop settled.
             true,
             None,
+            None,
+            &mut Vec::new(),
         )
     }
 
@@ -671,6 +732,8 @@ impl ExecutionEvidenceService {
             payload,
             true,
             None,
+            None,
+            &mut Vec::new(),
         )
     }
 
@@ -717,6 +780,8 @@ impl ExecutionEvidenceService {
             payload,
             true,
             None,
+            None,
+            &mut Vec::new(),
         )
     }
 
@@ -765,6 +830,8 @@ impl ExecutionEvidenceService {
             payload,
             true,
             managed_output_root,
+            None,
+            &mut Vec::new(),
         )
     }
 
@@ -788,6 +855,8 @@ impl ExecutionEvidenceService {
             payload,
             false,
             None,
+            None,
+            &mut Vec::new(),
         )
     }
 
@@ -802,6 +871,8 @@ impl ExecutionEvidenceService {
         payload: &Value,
         allow_fenced_terminal_tool_result: bool,
         managed_output_root: Option<&Path>,
+        redactor: Option<&crate::runtime_custom_api::CredentialRedactor>,
+        thought_invalidations: &mut Vec<crate::execution_text::ThoughtBlockInvalidation>,
     ) -> Result<Option<RecordedExecutionEvidence>> {
         if let Some(handled) = crate::execution_text::observe(
             database,
@@ -810,6 +881,8 @@ impl ExecutionEvidenceService {
             execution_epoch,
             event_type,
             payload,
+            redactor,
+            thought_invalidations,
         )? {
             return Ok(handled);
         }
@@ -940,7 +1013,11 @@ impl ExecutionEvidenceService {
                 privacy,
                 GC_OWNER_EXECUTION_LIFECYCLE,
             )?;
-            (bounded_preview(&payload), Some(blob.id), true)
+            (
+                bounded_preview_with(&payload, !ExecutionEvidenceService::is_private_thought_event(event_type)),
+                Some(blob.id),
+                true,
+            )
         } else {
             (payload.clone(), None, false)
         };
@@ -1755,7 +1832,7 @@ impl ExecutionEvidenceService {
                 r#"
                 SELECT evidence.agent_run_id, evidence.execution_epoch,
                        evidence.operation_id, evidence.payload_preview_json,
-                       evidence.content_blob_id
+                       evidence.content_blob_id, evidence.event_type
                 FROM agent_run_execution_evidence AS evidence
                 JOIN agent_run ON agent_run.id = evidence.agent_run_id
                 LEFT JOIN camp_turn ON camp_turn.id = agent_run.camp_turn_id
@@ -1769,11 +1846,19 @@ impl ExecutionEvidenceService {
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, String>(3)?,
                         row.get::<_, Option<String>>(4)?,
+                        row.get::<_, String>(5)?,
                     ))
                 },
             )
             .optional()?
             .context("Execution Evidence does not exist in this Thread")?;
+        // Private reasoning has exactly one readable surface: the chat projection's masked
+        // block preview. A full-body read is refused for the new sealed blocks *and* for a
+        // legacy same-named row an older build may have left unredacted.
+        anyhow::ensure!(
+            !Self::is_private_thought_event(&row.5),
+            "Private reasoning is only readable as the masked chat projection"
+        );
         if let Some(payload) = crate::execution_text::live_payload(database, evidence_id)? {
             return Ok(payload);
         }
@@ -3255,19 +3340,32 @@ fn source_event_key(event_type: &str, payload: &Value) -> Option<String> {
 }
 
 fn bounded_preview(value: &Value) -> Value {
+    bounded_preview_with(value, true)
+}
+
+/// `full_payload_hint` is false for private reasoning: its full body has no readable
+/// surface, so promising one would be a false statement in the preview itself.
+fn bounded_preview_with(value: &Value, full_payload_hint: bool) -> Value {
     match value {
-        Value::String(value) => Value::String(truncate_chars(value, PREVIEW_STRING_LIMIT_CHARS)),
+        Value::String(value) => Value::String(truncate_chars(
+            value,
+            PREVIEW_STRING_LIMIT_CHARS,
+            full_payload_hint,
+        )),
         Value::Array(values) => Value::Array(
             values
                 .iter()
                 .take(PREVIEW_ARRAY_LIMIT)
-                .map(bounded_preview)
+                .map(|value| bounded_preview_with(value, full_payload_hint))
                 .collect(),
         ),
         Value::Object(values) => {
             let mut preview = Map::new();
             for (key, value) in values.iter().take(PREVIEW_ARRAY_LIMIT) {
-                preview.insert(key.clone(), bounded_preview(value));
+                preview.insert(
+                    key.clone(),
+                    bounded_preview_with(value, full_payload_hint),
+                );
             }
             preview.insert("_rovaiTruncated".to_string(), Value::Bool(true));
             Value::Object(preview)
@@ -3276,12 +3374,14 @@ fn bounded_preview(value: &Value) -> Value {
     }
 }
 
-fn truncate_chars(value: &str, max_chars: usize) -> String {
+fn truncate_chars(value: &str, max_chars: usize, full_payload_hint: bool) -> String {
     if value.chars().count() <= max_chars {
         return value.to_string();
     }
     let mut truncated = value.chars().take(max_chars).collect::<String>();
-    truncated.push_str("\n…（内容已截断，可按需读取完整证据）");
+    if full_payload_hint {
+        truncated.push_str("\n…（内容已截断，可按需读取完整证据）");
+    }
     truncated
 }
 

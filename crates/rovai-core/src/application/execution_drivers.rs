@@ -320,6 +320,8 @@ pub(super) async fn persist_shutdown_text(
             if let Some(error) = outcome.error {
                 eprintln!("Execution text shutdown persistence failed: {error:#}");
             }
+            // The shutdown branch owns no Renderer channel: a sealed private block is
+            // durable only and the next Thread open reads it. No body leaves this scope.
         }
         Ok(Err(error)) => eprintln!("Execution text shutdown worker failed: {error}"),
         Err(_) => {
@@ -345,6 +347,15 @@ pub(super) async fn process_text_retries(core: Arc<Core>, mut shutdown: watch::R
         };
         if let Some(error) = outcome.error {
             eprintln!("Execution text finalization remains pending: {error:#}");
+        }
+        // Sealed private blocks are announced by metadata only; their body stays in the row
+        // and the opened Thread re-reads it. This loop never carries a private payload.
+        for invalidation in &outcome.thought_invalidations {
+            emit(
+                &core.output,
+                &invalidation.event_type,
+                invalidation.params(),
+            );
         }
         for evidence in outcome.finalized {
             let method = evidence.event_type.clone();

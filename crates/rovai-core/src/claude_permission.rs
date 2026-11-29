@@ -133,7 +133,7 @@ pub fn intercepted_action_request(
         },
     };
     let allow = json!({"behavior": "allow", "updatedInput": tool_input});
-    let deny = deny_decision("Rovai 用户拒绝了这次 Claude Code 操作");
+    let deny = deny_decision("LOOM 用户拒绝了这次 Claude Code 操作");
     // Claude's stdio protocol supplies decisions and permission suggestions, not UI labels.
     // These English labels/templates are from the native Claude Code 2.1.280 dialog.
     let mut options = vec![

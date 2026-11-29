@@ -275,3 +275,269 @@ describe('phone flow hooks: approval and sent attachments', () => {
     expect(html).toContain('aria-label="预览附件 release-notes.png"')
   })
 })
+
+// 思考气泡：正文是 Core 遮蔽后的原文，Renderer 一个字符都不解释；原生 details 不写 open 就是默认折叠。
+// 位置：思考属于**助手消息**——回复落地就长在那条 article 里（作者行之后、正文之前）；回复还没落地
+// （运行中 / 回复缺失或被撤回）才用同款助手气泡壳占位。任何位置都不裸放成状态行，也绝不出两份。
+// 静态契约用 renderToStaticMarkup 钉住，展开/折叠交互归浏览器原生 details，这里不写交互测试。
+const thinkingRun = (over: Record<string, unknown> = {}) => ({
+  id: 'run-1', threadId: 'th-1', agentId: 'a1', status: 'running', version: 1, executionEpoch: 1,
+  cancelRequestedAt: null, createdAt: '2026-11-27T10:00:00.000Z', startedAt: '2026-11-27T10:00:00.000Z',
+  endedAt: null, anchorMessageId: null, failure: null, ...over
+})
+
+const thoughtRow = (over: Record<string, unknown> = {}) => ({
+  id: 'ev-thought-1', agentRunId: 'run-1', executionEpoch: 1, sequence: 1, eventType: 'agent.thought.block',
+  kind: 'reasoning_summary', phase: 'completed', payload: { itemId: 'item-1', text: '这是一段已遮蔽的思考' },
+  contentBlobId: null, contentByteCount: 0, isTruncated: false, occurredAt: '2026-11-27T10:00:00.000Z', ...over
+})
+
+// 助手回复：「谁产出的」认 sourceAgentRunId（Core 的 anchorMessageId 是用户输入消息，不是这条回复）。
+const reply = (over: Record<string, unknown> = {}) => ({
+  id: 'm-agent-1', sequence: 2, authorType: 'agent', authorId: 'a1', authorDisplayName: null,
+  body: '助手回复正文', withdrawn: false, attachments: [], sourceAgentRunId: 'run-1',
+  createdAt: '2026-11-27T10:00:30.000Z', ...over
+})
+
+describe('thinking bubbles: 助手消息里的思考过程（默认折叠）', () => {
+  const occurrences = (html: string, marker: string): number => html.split(marker).length - 1
+  const threadWith = (over: {
+    members?: ReturnType<typeof member>[]
+    agentRuns?: unknown[]
+    messages?: unknown[]
+    executionEvidence?: unknown[]
+  }): ThreadSnapshot => ({
+    ...snapshot('与 Hanzi 的对话', over.members ?? [member('a1', 'Hanzi')]),
+    agentRuns: over.agentRuns ?? [],
+    messages: over.messages ?? [],
+    executionEvidence: over.executionEvidence ?? []
+  } as unknown as ThreadSnapshot)
+  // 从一个标记开始截到它所在 article 的结尾：用来断言「某条消息里有没有思考块」。
+  const articleMarkup = (html: string, marker: string): string => {
+    const at = html.indexOf(marker)
+    return at < 0 ? '' : html.slice(at, html.indexOf('</article>', at) + '</article>'.length)
+  }
+  const shellMarkup = (html: string): string => articleMarkup(html, 'data-slot="thinking-shell"')
+
+  it('回复已落地：details 没有 open、summary 是思考过程、正文原文进 pre，且在那条助手消息里、正文之前', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+      messages: [reply()],
+      executionEvidence: [thoughtRow()]
+    }))
+    expect(html).toContain('<details class="ln-thinking-bubble" data-slot="thinking-bubble"><summary>思考过程</summary><pre>这是一段已遮蔽的思考</pre></details>')
+    expect(html).toContain('class="ln-message-content ln-message-with-thinking"><details class="ln-thinking-bubble"')
+    // 任何形式的 open 属性都会让气泡默认展开，这里一个都不许有。
+    expect(html).not.toMatch(/<details[^>]*ln-thinking-bubble[^>]*\bopen\b/)
+    const article = html.indexOf('class="ln-message is-assistant')
+    const bubble = html.indexOf('ln-thinking-bubble')
+    const body = html.indexOf('助手回复正文')
+    expect(article).toBeGreaterThan(-1)
+    expect(bubble).toBeGreaterThan(article)
+    expect(body).toBeGreaterThan(bubble)
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
+    expect(html).not.toContain('thinking-shell')
+    // 终态 run 的「运行完成」行旁边没有裸放的思考块：唯一那份在消息里，位于事件行之前。
+    expect(html).toContain('ln-run-event-line')
+    expect(html.indexOf('ln-thinking-bubble')).toBeLessThan(html.indexOf('ln-run-event-line'))
+  })
+
+  it('运行中尚无回复：出同款助手气泡壳，位于「正在处理」之前，且不伪造消息操作行', () => {
+    const html = view(threadWith({ agentRuns: [thinkingRun()], executionEvidence: [thoughtRow()] }))
+    expect(html).toContain('<article class="ln-message is-assistant" data-slot="thinking-shell" data-thinking-run-id="run-1">')
+    expect(occurrences(html, 'data-slot="thinking-shell"')).toBe(1)
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
+    expect(html.indexOf('data-slot="thinking-shell"')).toBeLessThan(html.indexOf('ln-running-status'))
+    expect(shellMarkup(html)).toContain('ln-message-content')
+    // 壳不是消息：没有操作行、没有复制按钮、没有时间戳、没有消息 id。
+    expect(shellMarkup(html)).not.toContain('ln-message-actions')
+    expect(shellMarkup(html)).not.toContain('aria-label="复制消息"')
+    expect(shellMarkup(html)).not.toContain('<time')
+    expect(shellMarkup(html)).not.toContain('data-message-id')
+    expect(html).not.toContain('aria-label="复制消息"')
+    expect(html).not.toContain('<time')
+  })
+
+  it('壳按消息一致的作者行规则：群聊带该 run 助手的头像/名字，单聊不带', () => {
+    const group = view(threadWith({
+      members: [member('a1', 'Hanzi'), member('a2', 'Muwa')],
+      agentRuns: [thinkingRun()],
+      executionEvidence: [thoughtRow()]
+    }))
+    const groupShell = shellMarkup(group)
+    expect(groupShell).toContain('ln-message-author')
+    expect(groupShell).toContain('Hanzi')
+    expect(groupShell).toContain('data-agent="a1"')
+    const direct = view(threadWith({ agentRuns: [thinkingRun()], executionEvidence: [thoughtRow()] }))
+    expect(shellMarkup(direct)).not.toContain('ln-message-author')
+  })
+
+  it('终态 run 缺回复消息：run-event 位置出壳（不是裸块），RunEventLine 仍在', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun({ status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+      executionEvidence: [thoughtRow()]
+    }))
+    expect(occurrences(html, 'data-slot="thinking-shell"')).toBe(1)
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
+    expect(html.indexOf('data-slot="thinking-shell"')).toBeLessThan(html.indexOf('ln-run-event-line'))
+    expect(html).toContain('ln-run-event-line')
+    expect(html).toContain('运行完成')
+  })
+
+  it('运行中但回复已出现：壳消失，只在消息里留一份', () => {
+    const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()] }))
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
+    expect(html).not.toContain('thinking-shell')
+    expect(html.indexOf('ln-thinking-bubble')).toBeLessThan(html.indexOf('助手回复正文'))
+    expect(html).toContain('ln-running-status')
+  })
+
+  it('anchor 指向用户输入消息时绝不进用户气泡：改为出壳', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun({ anchorMessageId: 'm-user-1' })],
+      messages: [reply({ id: 'm-user-1', authorType: 'user', authorId: 'local_user', sourceAgentRunId: null, body: '用户的问题' })],
+      executionEvidence: [thoughtRow()]
+    }))
+    expect(articleMarkup(html, 'ln-message is-user')).not.toContain('ln-thinking-bubble')
+    expect(occurrences(html, 'data-slot="thinking-shell"')).toBe(1)
+    expect(html.indexOf('ln-thinking-bubble')).toBeGreaterThan(html.indexOf('用户的问题'))
+  })
+
+  it('anchor 指向别的 run 的回复时不进那条气泡：必须出壳（并入的是该 run 自己的回复）', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun({ anchorMessageId: 'm-agent-1', status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })],
+      messages: [reply({ sourceAgentRunId: 'run-9' })],
+      executionEvidence: [thoughtRow()]
+    }))
+    // 跨 run 的锚点：run-1 的回复还没落地，anchor 却指向 run-9 的消息——不能借别人的气泡。
+    expect(articleMarkup(html, 'class="ln-message is-assistant')).not.toContain('ln-thinking-bubble')
+    expect(occurrences(html, 'data-slot="thinking-shell"')).toBe(1)
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
+    expect(html.indexOf('ln-thinking-bubble')).toBeGreaterThan(html.indexOf('助手回复正文'))
+  })
+
+  it('历史助手触发消息缺少归属：各 run 单独出壳，不借该消息气泡', () => {
+    const html = view(threadWith({
+      agentRuns: [
+        thinkingRun({ id: 'run-2', anchorMessageId: 'm-agent-1', startedAt: '2026-11-27T10:00:10.000Z', status: 'succeeded', endedAt: '2026-11-27T10:02:00.000Z' }),
+        thinkingRun({ id: 'run-1', anchorMessageId: 'm-agent-1', status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })
+      ],
+      messages: [reply({ id: 'm-agent-1', sourceAgentRunId: null })],
+      executionEvidence: [
+        thoughtRow({ id: 'ev-2', agentRunId: 'run-2', payload: { itemId: 'b', text: '后一个 run 的思考' } }),
+        thoughtRow({ id: 'ev-1', agentRunId: 'run-1', payload: { itemId: 'a', text: '前一个 run 的思考' } })
+      ]
+    }))
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(2)
+    expect(occurrences(html, 'data-slot="thinking-shell"')).toBe(2)
+    const legacyArticle = articleMarkup(html, 'data-message-id="m-agent-1"')
+    expect(legacyArticle).toContain('助手回复正文')
+    expect(legacyArticle).not.toContain('ln-thinking-bubble')
+    expect(articleMarkup(html, 'data-thinking-run-id="run-1"')).toContain('前一个 run 的思考')
+    expect(articleMarkup(html, 'data-thinking-run-id="run-2"')).toContain('后一个 run 的思考')
+    expect(html.indexOf('前一个 run 的思考')).toBeLessThan(html.indexOf('后一个 run 的思考'))
+  })
+
+  it('没有思考块就既不出气泡也不出壳', () => {
+    expect(view(threadWith({}))).not.toContain('ln-thinking-bubble')
+    const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply()] }))
+    expect(html).not.toContain('ln-thinking-bubble')
+    expect(html).not.toContain('thinking-shell')
+  })
+
+  it('重复快照数据不重复渲染：同 id 同 sequence 只出一个气泡', () => {
+    const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow(), thoughtRow()] }))
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
+    expect(occurrences(html, 'data-slot="thinking-shell"')).toBe(0)
+  })
+
+  it('同一稳定 id 只留 sequence 更大的那一行（重复行的防御性去重，不是来源优先级）', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun()],
+      messages: [reply()],
+      executionEvidence: [
+        thoughtRow({ sequence: 2, payload: { itemId: 'item-1', text: '先到的一版' } }),
+        thoughtRow({ sequence: 8, payload: { itemId: 'item-1', text: '更完整的一版' } })
+      ]
+    }))
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
+    expect(html).toContain('更完整的一版')
+    expect(html).not.toContain('先到的一版')
+  })
+
+  it('payload 不是 { itemId, text }（如 PiBot 的 blockId 原生形状）就不渲染，不猜正文', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun()],
+      messages: [reply()],
+      executionEvidence: [
+        thoughtRow({ payload: { blockId: 'reasoning', text: 'HIDDEN_REASONING' } }),
+        thoughtRow({ sequence: 2, eventType: 'agent.text.delta' })
+      ]
+    }))
+    expect(html).not.toContain('ln-thinking-bubble')
+    expect(html).not.toContain('HIDDEN_REASONING')
+  })
+
+  it('跨执行轮次的同名 itemId 各自一个气泡（epoch 隔离）', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun()],
+      messages: [reply()],
+      executionEvidence: [
+        thoughtRow({ sequence: 1, executionEpoch: 1, payload: { itemId: 'item-1', text: '第一轮思考' } }),
+        thoughtRow({ sequence: 2, executionEpoch: 2, payload: { itemId: 'item-1', text: '第二轮思考' } })
+      ]
+    }))
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(2)
+    expect(html).toContain('第一轮思考')
+    expect(html).toContain('第二轮思考')
+  })
+
+  it('isTruncated 的行在折叠体内正文之后多一行只读小字，且不给「查看完整内容」出口', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun()],
+      messages: [reply()],
+      executionEvidence: [thoughtRow({ isTruncated: true })]
+    }))
+    const bubbleStart = html.indexOf('class="ln-thinking-bubble"')
+    expect(bubbleStart).toBeGreaterThan(-1)
+    const bubble = html.slice(bubbleStart, html.indexOf('</details>', bubbleStart) + '</details>'.length)
+    expect(bubble).toContain('内容已按上限截断')
+    expect(bubble.indexOf('</pre>')).toBeLessThan(bubble.indexOf('内容已按上限截断'))
+    // 只报事实：不是按钮、不是链接，全文也没有「查看完整内容」类承诺。
+    expect(bubble).not.toContain('<button')
+    expect(bubble).not.toContain('<a ')
+    expect(html).not.toContain('查看完整内容')
+  })
+
+  it('未截断就不出那行小字', () => {
+    const html = view(threadWith({ agentRuns: [thinkingRun()], messages: [reply()], executionEvidence: [thoughtRow()] }))
+    expect(html).not.toContain('内容已按上限截断')
+    expect(html).not.toContain('查看完整内容')
+  })
+
+  it('正文按纯文本转义：标签不会变成元素，也不走 markdown', () => {
+    const html = view(threadWith({
+      agentRuns: [thinkingRun()],
+      messages: [reply()],
+      executionEvidence: [thoughtRow({ payload: { itemId: 'item-1', text: '<b>*不是加粗*</b>' } })]
+    }))
+    // 正文整块只许是 pre 里的一段转义文本（页头还有正常的 <strong>，所以只看 pre 这一块）。
+    const pre = html.slice(html.indexOf('<pre>'), html.indexOf('</pre>') + '</pre>'.length)
+    expect(pre).toBe('<pre>&lt;b&gt;*不是加粗*&lt;/b&gt;</pre>')
+  })
+
+  it('每个 run 只拿到自己的思考块', () => {
+    const html = view(threadWith({
+      agentRuns: [
+        thinkingRun({ id: 'run-1' }),
+        thinkingRun({ id: 'run-2', status: 'succeeded', endedAt: '2026-11-27T10:01:00.000Z' })
+      ],
+      messages: [reply({ sourceAgentRunId: 'run-2' })],
+      executionEvidence: [thoughtRow({ agentRunId: 'run-2', payload: { itemId: 'x', text: '第二个 run 的思考' } })]
+    }))
+    expect(occurrences(html, 'ln-thinking-bubble')).toBe(1)
+    expect(html).toContain('第二个 run 的思考')
+    // run-1 没有思考块，不应出壳。
+    expect(html).not.toContain('thinking-shell')
+  })
+})

@@ -68,6 +68,14 @@ const CAMP_OPEN_DELIVERY_LIMIT: i64 = 200;
 const CAMP_OPEN_TURN_LIMIT: i64 = 64;
 const CAMP_OPEN_AGENT_RUN_LIMIT: i64 = 96;
 const CAMP_OPEN_APPROVAL_LIMIT: i64 = 32;
+/// A sealed private block is one folded chat item; the opened Thread only carries the
+/// newest bounded slice of them.
+const CAMP_OPEN_THOUGHT_BLOCK_LIMIT: i64 = 240;
+/// Private reasoning transport never belongs to a list surface. Only the sealed,
+/// redacted `agent.thought.block` rows may be filled by an explicit opened Run surface.
+const PRIVATE_THOUGHT_EVENT_TYPES: &str = "'agent.thought.delta','agent.thought.started','agent.thought.completed','agent.thought.block','agent.thinking.title','agent.reasoning.summary.delta','agent.reasoning.summary.block'";
+const SEALED_THOUGHT_BLOCK_EVENT_TYPES: &str =
+    "'agent.thought.block','agent.reasoning.summary.block'";
 
 const FIND_NAVIGATION_CAMP_SQL: &str = r#"
     SELECT camp.id, camp.title, camp.activation_state, camp.project_binding_kind, camp.project_path,
@@ -1397,8 +1405,15 @@ impl ReadModelService {
             load_message_deliveries(&transaction, camp_id, Some(CAMP_OPEN_DELIVERY_LIMIT))?;
         let turns = load_turns(&transaction, camp_id, Some(CAMP_OPEN_TURN_LIMIT))?;
         let agent_runs = load_agent_runs(&transaction, camp_id, Some(CAMP_OPEN_AGENT_RUN_LIMIT))?;
-        // Execution content is requested only by an opened, visible Run surface.
-        let execution_evidence = Vec::new();
+        // Execution content is requested only by an opened, visible Run surface. Private
+        // reasoning is the single exception: its sealed, redacted block is the folded chat
+        // item, and the transport deltas stay out of every list surface.
+        let execution_evidence = load_sealed_thought_blocks(
+            &transaction,
+            camp_id,
+            Some(CAMP_OPEN_THOUGHT_BLOCK_LIMIT),
+            &agent_runs,
+        )?;
         let agent_run_file_changes = list_completed_run_file_changes(&transaction, camp_id)?;
         let agent_run_images = list_camp_images(&transaction, camp_id)?;
         let approvals =
@@ -1656,7 +1671,7 @@ impl ReadModelService {
             anyhow::bail!("Execution Evidence sequence is ahead of this AgentRun");
         }
         let mut evidence = {
-            let mut statement = transaction.prepare(
+            let mut statement = transaction.prepare(&format!(
                 r#"
                 SELECT id, agent_run_id, execution_epoch, sequence,
                        event_type, kind, phase, rovai_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest),
@@ -1665,10 +1680,12 @@ impl ReadModelService {
                        operation_id, revision, change_sequence, output_truncated
                 FROM agent_run_execution_evidence
                 WHERE agent_run_id = ?1 AND sequence > ?2
+                  AND event_type NOT IN ({})
                 ORDER BY sequence
                 LIMIT ?3
                 "#,
-            )?;
+                PRIVATE_THOUGHT_EVENT_TYPES,
+            ))?;
             statement
                 .query_map(
                     params![agent_run_id, after_sequence, limit + 1],
@@ -3684,7 +3701,7 @@ fn load_execution_evidence(
     limit: Option<i64>,
     active_only: bool,
 ) -> Result<Vec<AgentRunExecutionEvidenceView>> {
-    let mut statement = transaction.prepare(
+    let mut statement = transaction.prepare(&format!(
         r#"
         WITH selected AS MATERIALIZED (
           SELECT evidence.id, evidence.occurred_at, evidence.agent_run_id, evidence.sequence
@@ -3693,6 +3710,7 @@ fn load_execution_evidence(
           LEFT JOIN camp_turn ON camp_turn.id = agent_run.camp_turn_id
           WHERE COALESCE(agent_run.camp_id, camp_turn.camp_id) = ?1
             AND agent_run.invocation_kind <> 'single_chat'
+            AND evidence.event_type NOT IN ({})
             AND (?3 = 0 OR agent_run.status IN ('queued', 'running', 'waiting'))
           ORDER BY evidence.occurred_at DESC,
                    evidence.agent_run_id DESC, evidence.sequence DESC
@@ -3706,7 +3724,8 @@ fn load_execution_evidence(
         FROM selected JOIN agent_run_execution_evidence AS evidence ON evidence.id=selected.id
         ORDER BY selected.occurred_at, selected.agent_run_id, selected.sequence
         "#,
-    )?;
+        PRIVATE_THOUGHT_EVENT_TYPES,
+    ))?;
     let mut evidence = statement
         .query_map(
             params![camp_id, limit.unwrap_or(-1), active_only],
@@ -3715,6 +3734,69 @@ fn load_execution_evidence(
         .map(|row| execution_evidence_view(row?))
         .collect::<Result<Vec<_>>>()?;
     attach_canonical_activity(transaction, &mut evidence)?;
+    Ok(evidence)
+}
+
+/// The only list surface that fills private reasoning: one sealed, already redacted
+/// `agent.thought.block` row per folded chat item, bounded like every other Camp Open
+/// collection. Transport deltas and the streaming body are never part of it.
+///
+/// Admission is threefold and all of it is required: the two reserved block event names,
+/// the `chat-masked-thought:v1:` `source_event_key` a post-redaction seal writes, and the
+/// `reasoning_summary`/`completed` pair. An older build could have persisted a block with
+/// the same event name but no proof of masking; those rows fail closed here instead of
+/// being rendered on a Renderer guess.
+fn load_sealed_thought_blocks(
+    transaction: &Transaction<'_>,
+    camp_id: &str,
+    limit: Option<i64>,
+    opened_runs: &[AgentRunView],
+) -> Result<Vec<AgentRunExecutionEvidenceView>> {
+    // Same source as the opened Run list: a folded block whose Run is not part of this
+    // projection can never become a chat item of it.
+    let run_ids = serde_json::to_string(
+        &opened_runs
+            .iter()
+            .map(|run| run.id.as_str())
+            .collect::<Vec<_>>(),
+    )?;
+    let mut statement = transaction.prepare(&format!(
+        r#"
+        WITH selected AS MATERIALIZED (
+          SELECT evidence.id, evidence.occurred_at, evidence.agent_run_id, evidence.sequence
+          FROM agent_run_execution_evidence AS evidence
+          JOIN agent_run ON agent_run.id = evidence.agent_run_id
+          LEFT JOIN camp_turn ON camp_turn.id = agent_run.camp_turn_id
+          WHERE COALESCE(agent_run.camp_id, camp_turn.camp_id) = ?1
+            AND agent_run.invocation_kind <> 'single_chat'
+            AND evidence.event_type IN ({})
+            AND evidence.agent_run_id IN (SELECT value FROM json_each(?3))
+            AND evidence.source_event_key LIKE '{}%'
+            AND evidence.kind = 'reasoning_summary'
+            AND evidence.phase = 'completed'
+          ORDER BY evidence.occurred_at DESC,
+                   evidence.agent_run_id DESC, evidence.sequence DESC
+          LIMIT ?2
+        )
+        SELECT evidence.id, evidence.agent_run_id, evidence.execution_epoch,
+               evidence.sequence, evidence.event_type, evidence.kind, evidence.phase,
+               rovai_execution_preview(evidence.storage_version, evidence.payload_preview_json, evidence.input_preview_json, evidence.result_preview_json, evidence.result_digest),
+               evidence.content_blob_id, evidence.content_byte_count, evidence.is_truncated, evidence.occurred_at,
+               evidence.operation_id, evidence.revision, evidence.change_sequence, evidence.output_truncated
+        FROM selected JOIN agent_run_execution_evidence AS evidence ON evidence.id=selected.id
+        ORDER BY selected.occurred_at, selected.agent_run_id, selected.sequence
+        "#,
+        SEALED_THOUGHT_BLOCK_EVENT_TYPES,
+        crate::execution_text::THOUGHT_BLOCK_SOURCE_PREFIX,
+    ))?;
+    let evidence = statement
+        .query_map(
+            params![camp_id, limit.unwrap_or(-1), run_ids],
+            execution_evidence_row,
+        )?
+        .map(|row| execution_evidence_view(row?))
+        .collect::<Result<Vec<_>>>()?;
+    // A sealed block kind is `reasoning_summary`, which never owns Canonical Activity.
     Ok(evidence)
 }
 
