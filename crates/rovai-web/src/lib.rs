@@ -17,7 +17,10 @@ mod workspaces;
 pub use updates::{UpdateFuture, UpdateHost, UpdateRequest};
 
 use anyhow::{Context, Result, ensure};
-pub use auth::{AuthStoreFailure, Sessions as WebSessions, new_token, stored_administrator_token};
+pub use auth::{
+    AuthStoreFailure, Sessions as WebSessions, downgrade_store_to_v1, new_token,
+    stored_administrator_token,
+};
 use auth::{
     DeviceClaim, DeviceLoginFailure, DeviceRevokeFailure, LOGIN_TICKET_LIFETIME, LoginFailure,
     SESSION_LIFETIME, Session, Sessions, TicketGrant,

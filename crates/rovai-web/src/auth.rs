@@ -20,8 +20,9 @@ pub const SESSION_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const RENEWAL_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const LOGIN_TICKET_LIFETIME: Duration = Duration::from_secs(120);
 const MAX_SESSIONS: usize = 32;
-/// Login-device registry bound for the private v2 document. Aging is explicit
-/// and only ever evicts rows without a live session that are not revoked.
+/// Login-device registry bound for the private v2 document. Aging is explicit:
+/// revoked rows are eviction candidates before live-capable rows, so repeated
+/// revocation cannot permanently consume every login slot.
 const MAX_DEVICES: usize = 16;
 const DEVICE_LABEL_MAX: usize = 60;
 const DEFAULT_DEVICE_LABEL: &str = "Web 设备";
@@ -540,6 +541,37 @@ pub fn stored_administrator_token(data_dir: &Path) -> Result<Option<String>> {
     Ok(read_store(&data_dir.join(STORE_FILE))?.map(|stored| stored.administrator_token))
 }
 
+/// Explicit v2→v1 store rewrite used by the Host/Server rollback commands.
+/// Device rows and per-session device ids are v2-only and are dropped; the
+/// administrator token and stored sessions survive so the old binary can reopen
+/// the document. Returns false when no store exists.
+pub fn downgrade_store_to_v1(data_dir: &Path) -> Result<bool> {
+    let path = data_dir.join(STORE_FILE);
+    let Some(stored) = read_store(&path)? else {
+        return Ok(false);
+    };
+    let downgrade = StoredAuthV1 {
+        version: 1,
+        administrator_token: stored.administrator_token,
+        sessions: stored
+            .sessions
+            .into_iter()
+            .map(|session| StoredSessionV1 {
+                digest: session.digest,
+                client_id: session.client_id,
+                expires_at: session.expires_at,
+                last_used_at: session.last_used_at,
+                cloud_user_id: session.cloud_user_id,
+            })
+            .collect(),
+    };
+    write_store_file(
+        &path,
+        &serde_json::to_vec(&downgrade).context(AuthStoreFailure::Save)?,
+    )?;
+    Ok(true)
+}
+
 impl Sessions {
     pub fn new(administrator: &str) -> Result<Self> {
         Self::new_with_cloud_users(administrator, CloudUsers::default())
@@ -983,17 +1015,36 @@ impl Sessions {
             .unwrap_or_else(|| DEFAULT_DEVICE_LABEL.to_owned());
         let mut devices = state.devices.clone();
         if devices.len() >= MAX_DEVICES {
-            let candidate = devices
+            // A revoked row has no live Session by construction. Age those rows
+            // first; only when none exists may an inactive, non-revoked row go.
+            // This preserves the visible revocation fence while repeated
+            // revoke/re-login cycles cannot exhaust every slot forever.
+            let mut candidate = devices
                 .iter()
                 .enumerate()
-                .filter(|(_, device)| {
-                    device.revoked_at.is_none()
-                        && !state.sessions.values().any(|session| {
-                            session.device_id == device.id && self.live_at(state, session, now)
-                        })
+                .filter(|(_, device)| device.revoked_at.is_some())
+                .min_by_key(|(index, device)| {
+                    (
+                        device.revoked_at.unwrap_or(0),
+                        device.last_used_at,
+                        device.paired_at,
+                        *index,
+                    )
                 })
-                .min_by_key(|(index, device)| (device.last_used_at, device.paired_at, *index))
                 .map(|(index, _)| index);
+            if candidate.is_none() {
+                candidate = devices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, device)| {
+                        device.revoked_at.is_none()
+                            && !state.sessions.values().any(|session| {
+                                session.device_id == device.id && self.live_at(state, session, now)
+                            })
+                    })
+                    .min_by_key(|(index, device)| (device.last_used_at, device.paired_at, *index))
+                    .map(|(index, _)| index);
+            }
             let Some(candidate) = candidate else {
                 return Err(DeviceLoginFailure::Login(LoginFailure::Capacity));
             };
@@ -2082,6 +2133,21 @@ mod tests {
             document["devices"].as_array().unwrap()[0]["id"],
             device.as_str()
         );
+
+        // The operational rollback helper does not need a running Sessions
+        // instance: it rewrites the same v2 file to the strict v1 shape.
+        assert!(downgrade_store_to_v1(&root).unwrap());
+        let bytes = std::fs::read(&path).unwrap();
+        let rolled_back: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(rolled_back["version"], 1);
+        assert!(rolled_back.get("devices").is_none());
+        assert!(
+            rolled_back["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry.get("deviceId").is_none())
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2342,10 +2408,11 @@ mod tests {
         );
     }
 
-    // Owns the device bound: 16 rows maximum, new devices evict only the oldest
-    // row that is neither live nor revoked; revoked rows stay for the UI.
+    // Owns the device bound: 16 rows maximum. New devices first evict the
+    // oldest revoked row, then the oldest inactive non-revoked row; a full set
+    // of live non-revoked devices remains a real capacity refusal.
     #[test]
-    fn device_registry_is_bounded_and_revoked_rows_are_never_evicted() {
+    fn device_registry_is_bounded_and_revoked_rows_age_out_first() {
         let administrator = new_token().unwrap();
         let registry = Sessions::new(&administrator).unwrap();
         let mut issued = Vec::new();
@@ -2396,14 +2463,32 @@ mod tests {
             .unwrap();
         let listed = registry.devices(&latest);
         assert_eq!(listed.len(), MAX_DEVICES);
+        // The revoked row is older than the merely logged-out row, so it is the
+        // first one aged out; the non-revoked inactive row stays visible.
+        assert!(!listed.iter().any(|device| device.id == second));
         assert!(
             listed
                 .iter()
-                .find(|device| device.id == second)
-                .is_some_and(|device| device.revoked_at.is_some())
+                .find(|device| device.id == third)
+                .is_some_and(|device| device.revoked_at.is_none())
         );
-        assert!(!listed.iter().any(|device| device.id == third));
         assert!(listed.iter().any(|device| device.id == latest.device_id));
+
+        // Even if every remaining row is revoked, a new login always has an
+        // eviction candidate and cannot be permanently locked out.
+        let remaining = registry
+            .devices(&latest)
+            .into_iter()
+            .map(|device| device.id)
+            .collect::<Vec<_>>();
+        for device in remaining {
+            let _ = registry.revoke_device(&latest, &device);
+        }
+        assert!(
+            registry
+                .issue_with_device(0, new_token().unwrap(), DeviceClaim::default())
+                .is_ok()
+        );
     }
 
     // Owns v2 content admission: bad versions, labels, revoke timestamps,

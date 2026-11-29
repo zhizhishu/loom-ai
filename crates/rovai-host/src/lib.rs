@@ -42,6 +42,11 @@ enum Command {
         #[arg(long)]
         data_dir: PathBuf,
     },
+    /// Rewrite the Web login store from v2 to v1 before rolling back the binary.
+    WebAuthDowngrade {
+        #[arg(long)]
+        data_dir: PathBuf,
+    },
 }
 
 #[derive(Args)]
@@ -99,6 +104,17 @@ pub fn run_host() -> Result<()> {
         match Cli::parse().command {
             Command::Token => {
                 println!("{}", rovai_web::new_token()?);
+                return Ok(());
+            }
+            Command::WebAuthDowngrade { data_dir } => {
+                let rewritten = rovai_web::downgrade_store_to_v1(&data_dir)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "dataDir": data_dir,
+                        "webAuthStore": if rewritten { "downgraded-to-v1" } else { "absent" }
+                    }))?
+                );
                 return Ok(());
             }
             Command::Prepare { data_dir } => {
