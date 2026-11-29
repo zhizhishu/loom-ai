@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { hostServerTargetKey, serverTarget } from './lib/sidecar-targets.mjs'
 import { archiveServerPackage } from './lib/server-archive.mjs'
 import { inspectLinuxServerAbi } from './lib/linux-server-abi.mjs'
+import { makeWebUiWorldReadable } from './lib/server-package-permissions.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const arguments_ = process.argv.slice(2)
@@ -48,7 +49,10 @@ try {
     if (target.platform !== 'win32') chmodSync(join(destination, executable), 0o755)
   }
   if (!existsSync(join(webBuildDirectory, 'index.html'))) throw new Error('Server WebUI build is missing index.html')
+  // The Vite build directory is a 0700 mkdtemp, so the staged WebUI inherits
+  // that private mode; normalize it so the package itself is world-readable.
   cpSync(webBuildDirectory, join(destination, 'web-ui'), { recursive: true })
+  if (target.platform !== 'win32') makeWebUiWorldReadable(join(destination, 'web-ui'))
   // Managed Skills are runtime resources, not compile-time embeds. Keep them
   // beside the Server executables so a release works outside this checkout.
   cpSync(join(repository, 'skills'), join(destination, 'skills'), { recursive: true })

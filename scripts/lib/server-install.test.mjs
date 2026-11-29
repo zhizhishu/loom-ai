@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { archiveServerPackage } from './server-archive.mjs'
+import { makeWebUiWorldReadable } from './server-package-permissions.mjs'
 import { hostServerTargetKey } from './sidecar-targets.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
@@ -75,4 +76,64 @@ test('Native installer verifies before switching, safely repeats, retains data, 
     assert.deepEqual(readdirSync(data), ['sentinel'])
     assert.equal(existsSync(join(account, '.rovai')), false)
   } finally { rmSync(fixture, { recursive: true, force: true }) }
+})
+
+// The packaged WebUI must be readable by an unprivileged runtime identity (the
+// container runs as uid 10001). `scripts/build-server.mjs` copies a Vite build
+// out of a `mkdtempSync` directory -- 0700/0600 -- so a package that keeps the
+// build mode boots from the checkout yet is unreadable inside the image.
+// POSIX modes do not exist on Windows; this is a Unix packaging property.
+test('Packaged WebUI is normalized to world-readable modes for the runtime identity', { skip: windows && 'POSIX permission bits are not observable on Windows' }, () => {
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'rovai-server-webui-mode-')))
+  const mode = path => statSync(path).mode & 0o777
+  try {
+    // Reproduce the packaging input: the private Vite `mkdtempSync` build tree.
+    const build = join(fixture, 'build')
+    mkdirSync(join(build, 'assets/nested'), { recursive: true })
+    writeFileSync(join(build, 'index.html'), '<!doctype html><title>Packaged UI</title>')
+    writeFileSync(join(build, 'assets/app.js'), 'console.log("packaged")\n')
+    for (const directory of [build, join(build, 'assets'), join(build, 'assets/nested')]) chmodSync(directory, 0o700)
+    for (const file of ['index.html', 'assets/app.js']) chmodSync(join(build, file), 0o600)
+    const destination = join(fixture, 'server')
+    cpSync(build, join(destination, 'web-ui'), { recursive: true })
+    assert.equal(mode(join(destination, 'web-ui')), 0o700, 'the fixture must start exactly as the Vite mkdtemp leaves it')
+    makeWebUiWorldReadable(join(destination, 'web-ui'))
+    const directories = ['web-ui', 'web-ui/assets', 'web-ui/assets/nested']
+    for (const relative of directories) assert.equal(mode(join(destination, relative)), 0o755, relative)
+    for (const relative of ['web-ui/index.html', 'web-ui/assets/app.js']) assert.equal(mode(join(destination, relative)), 0o644, relative)
+    // Stated as an ownership-independent permission predicate: any identity may
+    // traverse every directory and read every file. This is what uid 10001 needs.
+    for (const relative of directories) assert.equal(mode(join(destination, relative)) & 0o005, 0o005, `${relative} is not world-traversable`)
+    for (const relative of ['web-ui/index.html', 'web-ui/assets/app.js']) assert.equal(mode(join(destination, relative)) & 0o004, 0o004, `${relative} is not world-readable`)
+    // Normalization is idempotent, so a repeated package never widens further.
+    makeWebUiWorldReadable(join(destination, 'web-ui'))
+    for (const relative of [...directories, 'web-ui/index.html', 'web-ui/assets/app.js']) assert.ok([0o755, 0o644].includes(mode(join(destination, relative))), relative)
+  } finally { rmSync(fixture, { recursive: true, force: true }) }
+})
+
+// The fixture above proves the helper. This proves `scripts/build-server.mjs`
+// actually calls it: run it against a staged package with `ROVAI_WEB_UI` set.
+// TODO: an installed package is copied by `install-server.sh` under `umask 077`,
+// so the installer can still narrow these modes; that seam is not covered here
+// and must not be asserted by this test.
+const stagedWebUi = process.env.ROVAI_WEB_UI
+test('Staged package WebUI stays traversable and readable for other users', { skip: windows
+  ? 'POSIX permission bits are not observable on Windows'
+  : !stagedWebUi && 'ROVAI_WEB_UI is not set; run after scripts/build-server.mjs to assert real package output' }, () => {
+  assert.ok(existsSync(stagedWebUi), `ROVAI_WEB_UI does not exist: ${stagedWebUi}`)
+  assert.ok(statSync(stagedWebUi).isDirectory(), `ROVAI_WEB_UI is not a directory: ${stagedWebUi}`)
+  const mode = path => statSync(path).mode & 0o777
+  const directories = [], files = []
+  const walk = directory => {
+    directories.push(directory)
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const child = join(directory, entry.name)
+      if (entry.isDirectory()) walk(child)
+      else if (entry.isFile()) files.push(child)
+    }
+  }
+  walk(stagedWebUi)
+  assert.ok(files.length > 0, 'the staged WebUI must contain files')
+  for (const directory of directories) assert.equal(mode(directory) & 0o005, 0o005, `${directory} is not traversable by other users`)
+  for (const file of files) assert.equal(mode(file) & 0o004, 0o004, `${file} is not readable by other users`)
 })
