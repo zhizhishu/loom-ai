@@ -1382,6 +1382,7 @@ impl PiHost {
             }
         }
         let mut available_thinking_levels = None;
+        let mut effective_model_id = frozen_runtime.model.model_id.clone();
         if frozen_runtime.model.model_id != PI_RUNTIME_DEFAULT_MODEL_ID {
             let available_models = self
                 .command("get_available_models", json!({}))
@@ -1389,23 +1390,49 @@ impl PiHost {
                 .map_err(|error| {
                     activation_failure(PiActivationFailureKind::ConfigurationFailed, error)
                 })?;
-            let (provider, model_id) = parse_explicit_model_id(&frozen_runtime.model.model_id)
-                .map_err(|error| {
+            let (requested_provider, requested_model_id) =
+                parse_explicit_model_id(&frozen_runtime.model.model_id).map_err(|error| {
                     activation_failure(PiActivationFailureKind::ConfigurationFailed, error)
                 })?;
-            let selected_model = available_models
-                .pointer("/data/models")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .find(|model| {
-                    model.get("provider").and_then(Value::as_str) == Some(provider.as_str())
-                        && model.get("id").and_then(Value::as_str) == Some(model_id.as_str())
+            let catalog_models = available_models.pointer("/data/models").and_then(Value::as_array);
+            let selected_model = catalog_models.into_iter().flatten().find(|model| {
+                model.get("provider").and_then(Value::as_str) == Some(requested_provider.as_str())
+                    && model.get("id").and_then(Value::as_str) == Some(requested_model_id.as_str())
+            });
+            let (provider, model_id, selected_model) = if let Some(model) = selected_model {
+                (requested_provider, requested_model_id, model)
+            } else if requested_provider == "loom" {
+                let fallback = catalog_models.into_iter().flatten().find(|model| {
+                    model.get("provider").and_then(Value::as_str) == Some("loom")
+                        && model.get("id").and_then(Value::as_str)
+                            == Some("deepseek-v4.1-flash")
                 });
-            let Some(selected_model) = selected_model else {
+                let Some(fallback) = fallback else {
+                    return Err(activation_failure(
+                        PiActivationFailureKind::ConfigurationFailed,
+                        format!(
+                            "Pi explicit provider={requested_provider} model={requested_model_id} is unavailable"
+                        ),
+                    ));
+                };
+                // The managed `loom` provider catalog is owned by LOOM and may
+                // legitimately rotate across package upgrades. An old saved member
+                // selection falls back to the current managed model instead of
+                // bricking the seeded 主助手. Foreign providers keep the strict
+                // explicit-selection failure.
+                effective_model_id =
+                    "pi://model?provider=loom&id=deepseek-v4.1-flash".to_string();
+                (
+                    "loom".to_string(),
+                    "deepseek-v4.1-flash".to_string(),
+                    fallback,
+                )
+            } else {
                 return Err(activation_failure(
                     PiActivationFailureKind::ConfigurationFailed,
-                    format!("Pi explicit provider={provider} model={model_id} is unavailable"),
+                    format!(
+                        "Pi explicit provider={requested_provider} model={requested_model_id} is unavailable"
+                    ),
                 ));
             };
             available_thinking_levels =
@@ -1467,7 +1494,7 @@ impl PiHost {
             ));
         }
         let (provider, model_id, thinking_level, model_supports_images) =
-            validate_host_model_state(&state, &frozen_runtime.model.model_id).map_err(|error| {
+            validate_host_model_state(&state, &effective_model_id).map_err(|error| {
                 activation_failure(PiActivationFailureKind::ConfigurationFailed, error)
             })?;
         if let Some(requested) = options
@@ -3759,7 +3786,7 @@ while IFS= read -r request; do
       if [ -f "$fixture_dir/catalog-empty" ]; then
         printf '{"type":"response","id":"%s","success":true,"command":"get_available_models","data":{"models":[]}}\n' "$request_id"
       else
-        printf '{"type":"response","id":"%s","success":true,"command":"get_available_models","data":{"models":[{"provider":"minimax","id":"MiniMax-M3","name":"MiniMax M3"},{"provider":"other","id":"MiniMax-M3"},{"provider":"minimax","id":"next"}]}}\n' "$request_id"
+        printf '{"type":"response","id":"%s","success":true,"command":"get_available_models","data":{"models":[{"provider":"minimax","id":"MiniMax-M3","name":"MiniMax M3"},{"provider":"other","id":"MiniMax-M3"},{"provider":"minimax","id":"next"},{"provider":"loom","id":"deepseek-v4.1-flash","name":"DeepSeek"}]}}\n' "$request_id"
       fi
       ;;
     new_session)
@@ -4090,6 +4117,59 @@ done
             );
             assert!(!commands.iter().any(|command| command == "prompt"));
         }
+        host.shutdown_and_reap().await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Upgrade acceptance seam: an old database may carry the previous managed
+    // `loom` model while the new package catalog contains the current managed
+    // model. Activation owns the real RPC sequence needed to prove the member
+    // can still reach a model instead of stopping at the catalog boundary.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn activation_falls_back_to_current_managed_loom_model_after_catalog_rotation() {
+        let root =
+            std::env::temp_dir().join(format!("rovai-pi-catalog-rotation-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let executable = write_pi_host_fixture(&root);
+        let (host, _probe_root) = spawn_probe_host(&executable).await.unwrap();
+        let state = host.command("get_state", json!({})).await.unwrap();
+        let session_id = state["data"]["sessionId"].as_str().unwrap();
+        let session_file = PathBuf::from(state["data"]["sessionFile"].as_str().unwrap());
+        let locators = root.join("locators");
+        write_session_locator(&locators, session_id, &session_file, &host.cwd, false).unwrap();
+        let frozen: FrozenAgentRuntimeConfig = serde_json::from_value(json!({
+            "adapterKind":"pi", "installationId":"fixture", "installationGeneration":1,
+            "searchEnvironmentGeneration":0, "executablePath":executable, "authScope":"default",
+            "reportedVersion":null, "executableFingerprint":"fixture", "capabilities":[],
+            "protocolVersion":"pi-rpc",
+            "model": {"source":"explicit",
+                "modelId":"pi://model?provider=loom&id=glm-5.3", "options":{}},
+            "permissions":{"adapterKind":"pi","schemaVersion":1,"values":{}},
+            "nativeSessionCompatibilityKey":null,"bindingCompatibilityDigest":"fixture",
+            "hostConfigDigest":"fixture","configDigest":"fixture"
+        })).unwrap();
+        let seed = PiBindingSeed {
+            agent_run_id: "run".into(),
+            execution_epoch: 1,
+            native_binding_id: "binding".into(),
+            native_binding_generation: 1,
+            expected_native_session_id: Some(session_id.into()),
+            bootstrap: "fixture".into(),
+            bootstrap_payload_digest: "fixture".into(),
+        };
+        std::fs::write(root.join("requests.jsonl"), "").unwrap();
+        host.activate(&seed, &locators, &frozen).await.unwrap();
+        assert_eq!(
+            host.model_identity.read().await.as_ref().unwrap(),
+            &(
+                "loom".to_string(),
+                "deepseek-v4.1-flash".to_string(),
+                "medium".to_string()
+            )
+        );
+        let requests = std::fs::read_to_string(root.join("requests.jsonl")).unwrap();
+        assert!(requests.contains("\"modelId\":\"deepseek-v4.1-flash\""));
         host.shutdown_and_reap().await;
         std::fs::remove_dir_all(root).unwrap();
     }
