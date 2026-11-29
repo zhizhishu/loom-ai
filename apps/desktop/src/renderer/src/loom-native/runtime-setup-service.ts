@@ -71,14 +71,6 @@ function setupError(code: RuntimeSetupErrorCode, message: string): RuntimeSetupE
   return new RuntimeSetupError(code, message)
 }
 
-/**
- * `runtimeDeploymentSelection` 是 Core 新增的只读回执；契约包尚未收录时先在本地描述。
- * 旧 Core 完全没有这个键，只有 runtimeAvailability；新 Core 的四个布尔值不因准入而变。
- */
-type RuntimeStatusWithDeploymentSelection = RuntimeStatus & {
-  runtimeDeploymentSelection?: Partial<Record<ProductRuntimeKind, boolean>>
-}
-
 function asSetupError(error: unknown): RuntimeSetupError {
   if (error instanceof RuntimeSetupError) return error
   const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
@@ -245,7 +237,7 @@ function productRuntimeKind(runtimeKind: AdapterKind): ProductRuntimeKind {
  * 校验 `runtime.status.get` 的真实形状。未知状态、缺数组、非对象都当契约不符处理，
  * 让界面显示「暂时无法确认」，而不是把陌生值读成可用或未安装。
  */
-function checkedStatus(payload: unknown): RuntimeStatusWithDeploymentSelection {
+function checkedStatus(payload: unknown): RuntimeStatus {
   if (!isRecord(payload)) {
     throw setupError('local.runtime_status_unreadable', 'Runtime 状态读取结果不可用，请重试。')
   }
@@ -282,7 +274,7 @@ function checkedStatus(payload: unknown): RuntimeStatusWithDeploymentSelection {
       throw setupError('local.runtime_status_schema_unsupported', 'Core 报告了当前不认识的平台准入状态。')
     }
   }
-  return payload as unknown as RuntimeStatusWithDeploymentSelection
+  return payload as unknown as RuntimeStatus
 }
 
 function checkedInstallations(payload: unknown): AdapterInstallation[] {
@@ -301,12 +293,12 @@ function snapshotOf(installation: AdapterInstallation | null): AdapterCapability
   return installation?.snapshot ?? null
 }
 
-function availabilityOf(status: RuntimeStatusWithDeploymentSelection, runtimeKind: AdapterKind): ProductRuntimeAvailability | null {
+function availabilityOf(status: RuntimeStatus, runtimeKind: AdapterKind): ProductRuntimeAvailability | null {
   return status.runtimeAvailability?.find((row) => row.runtimeKind === runtimeKind) ?? null
 }
 
 function deploymentSelectedOf(
-  status: RuntimeStatusWithDeploymentSelection,
+  status: RuntimeStatus,
   runtimeKind: ProductRuntimeKind,
   availability: ProductRuntimeAvailability | null
 ): boolean {
@@ -316,7 +308,7 @@ function deploymentSelectedOf(
   return availability !== null
 }
 
-function admissionOf(status: RuntimeStatusWithDeploymentSelection, runtimeKind: AdapterKind): RuntimePlatformAdmission | null {
+function admissionOf(status: RuntimeStatus, runtimeKind: AdapterKind): RuntimePlatformAdmission | null {
   return runtimePlatformAdmissionFor(status.hostPlatform ?? null, status.runtimePlatformAdmission ?? [], runtimeKind)
 }
 
@@ -443,7 +435,7 @@ function setupStateOf(
 
 function cardFor(
   runtimeKind: ProductRuntimeKind,
-  status: RuntimeStatusWithDeploymentSelection,
+  status: RuntimeStatus,
   installation: AdapterInstallation | null
 ): RuntimeProgramCard {
   const availability = availabilityOf(status, runtimeKind)
