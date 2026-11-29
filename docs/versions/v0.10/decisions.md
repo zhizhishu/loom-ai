@@ -425,7 +425,7 @@ superseded_by: ADR-0035
 ### Context
 
 Relationship Memory 属于一对无序 AgentProfile，但某些协作约定天然只要求其中
-一方行动，例如“洛可向沐瓦交接前先给出验收口径”。如果所有条目都被解释成对称
+一方行动，例如“队员甲向队员乙交接前先给出验收口径”。如果所有条目都被解释成对称
 义务，另一位伙伴会收到错误指令。
 
 反过来，若 `directed` 被解释成只有一方可见的记录，Relationship Memory 就会

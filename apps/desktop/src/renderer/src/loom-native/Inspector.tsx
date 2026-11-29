@@ -154,7 +154,7 @@ export function attentionFactsFromWork(items: readonly WorkItemFacts[]): Attenti
     }))
 }
 
-/** 「筛选负责人」列的是名册；旧内置预置已由 Core 在 `members.list` 过滤，前端只排除已移除成员。 */
+/** 「筛选负责人」列的是名册；前端只排除已移除成员。 */
 export function ownerFilterChoices(agents: readonly AgentProfile[]): AgentProfile[] {
   return agents.filter(person => !person.removedAt)
 }

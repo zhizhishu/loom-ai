@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { mkdirSync, writeFileSync, readFileSync } = require('node:fs')
+const { mkdirSync, writeFileSync } = require('node:fs')
 const { isAbsolute, join, dirname } = require('node:path')
 const { app, BrowserWindow, nativeImage } = require('electron')
 const [renderer, userData] = process.argv.slice(2)
@@ -9,6 +9,12 @@ mkdirSync(join(userData, 'managed-skill-library'), { recursive: true })
 app.setPath('userData', userData)
 app.setPath('sessionData', join(userData, 'session'))
 const active = '.member-editor-page:not([hidden]) '
+// One-pixel PNG fixture; resized in-process so the fixture never reads a
+// retired built-in avatar asset from the product tree.
+const FIXTURE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const FIXTURE_PNG_BYTES = Buffer.from(FIXTURE_PNG, 'base64')
+const firstMemberAvatar = 'rovai://member-avatar/bot/book/1f7cf2/2b945f3f-4b45-4ae5-92b2-739fce600338/v1'
+const fixturePng = (width, height) => nativeImage.createFromBuffer(FIXTURE_PNG_BYTES).resize({ width, height }).toPNG().toString('base64')
 let window
 app
   .whenReady()
@@ -330,7 +336,7 @@ app
       await click('.member-sidebar-select', '队员 5产品设计与用户研究')
       assert.equal(await run(`!!document.querySelector('${active}.member-header-runtime')`), false)
       await click('.member-sidebar-filter button[aria-label="清除队员筛选"]')
-      await click('.member-sidebar-select', '芝士鉴定士')
+      await click('.member-sidebar-select', '队员乙独立审查')
       assert.equal(await run(`!!document.querySelector('${active}.member-header-runtime')`), false)
       await run('window.memberFixture.roster(2)')
       await settle()
@@ -376,14 +382,14 @@ app
       async () => {
         await fill(
           `${active}.member-editor-two-columns input:nth-of-type(1)`,
-          '叮叮新名称'
+          '队员甲新名称'
         )
         await selectPermission(0, 'read-only')
-        await click('.member-sidebar-select', '芝士鉴定士')
-        await click('.member-sidebar-select', '叮叮游学者')
+        await click('.member-sidebar-select', '队员乙独立审查')
+        await click('.member-sidebar-select', '队员甲实现工程师')
         assert.equal(
           await run(`document.querySelector('${textInput}').value`),
-          '叮叮新名称'
+          '队员甲新名称'
         )
         assert.equal(
           await run(
@@ -393,7 +399,7 @@ app
         )
         await saveIdentity()
         await wait(
-          `window.memberFixture.profiles()[0].displayName === '叮叮新名称' && document.querySelector('${active}.member-identity-form button[type=submit]').disabled`
+          `window.memberFixture.profiles()[0].displayName === '队员甲新名称' && document.querySelector('${active}.member-identity-form button[type=submit]').disabled`
         )
         assert.equal(
           await run(
@@ -451,8 +457,7 @@ app
       'an avatar failure commits text once and retains only the unsaved image',
       async () => {
         await click(`${active}.member-editor-image-button`)
-        await click('.avatar-picker-preset-toggle')
-        await click('.avatar-picker-options .member-editor-avatar-option', '芝士')
+        await click('.avatar-picker-bot-apply')
         await fill(
           `${active}.member-editor-two-columns > div:nth-child(2) input`,
           '部分保存后的职责'
@@ -465,14 +470,16 @@ app
         assert.equal(await roleValue(), '部分保存后的职责')
         assert.equal(
           await run('window.memberFixture.profiles()[0].avatarRef'),
-          'rovai://member-avatar/builtin/luoke/v1'
+          firstMemberAvatar
         )
         const updates = await run(
           'window.memberFixture.calls.filter(call => call.method === "members.update").length'
         )
         await saveIdentity()
         await wait(
-          `window.memberFixture.profiles()[0].avatarRef === 'rovai://member-avatar/builtin/muwa/v1' && document.querySelector('${active}.member-identity-form button[type=submit]').disabled`
+          `window.memberFixture.profiles()[0].avatarRef !== ${JSON.stringify(firstMemberAvatar)}
+            && window.memberFixture.profiles()[0].avatarRef.startsWith('rovai://member-avatar/bot/book/1f7cf2/')
+            && document.querySelector('${active}.member-identity-form button[type=submit]').disabled`
         )
         assert.equal(
           await run(
@@ -484,9 +491,9 @@ app
     )
     await check('uploaded avatars confirm once, preserve drafts on cancel/error and discard late reads', async () => {
       const before = await run('window.memberFixture.profiles()[0].avatarRef')
-      const png = nativeImage.createFromBuffer(readFileSync(join(__dirname, '../../../apps/desktop/src/renderer/src/assets/characters/muwa/icon-192.png'))).resize({ width: 480, height: 320 }).toPNG().toString('base64')
+      const png = fixturePng(480, 320)
       const source = `{ bytes: Uint8Array.from(atob('${png}'), c => c.charCodeAt(0)), byteLength: atob('${png}').length, inspectedWidth: 480, inspectedHeight: 320, mediaType: 'image/png', displayName: 'fixture.png' }`
-      const open = async () => { await click(`${active}.member-editor-image-button`); await wait('document.querySelector(".avatar-picker-upload")'); assert.equal(await run('document.querySelector(".avatar-picker-preset-toggle").getAttribute("aria-expanded")'), 'false') }
+      const open = async () => { await click(`${active}.member-editor-image-button`); await wait('document.querySelector(".avatar-picker-upload")'); assert.equal(await run('!!document.querySelector(".avatar-picker-preset-toggle, .member-preset-card")'), false) }
       await run(`window.memberFixture.source(${source})`)
       await open(); await click('.avatar-picker-upload'); await wait('document.querySelector(".avatar-crop-stage img")?.naturalWidth === 480')
       assert.equal(await run('document.querySelector(".avatar-crop-zoom input").getAttribute("aria-valuetext")'), '100% 放大')
@@ -519,8 +526,8 @@ app
       assert.equal(await run(`!!document.querySelector('${active}.member-identity-form .member-editor-save-status.is-dirty')`), false)
       await wait(`document.querySelector('${active}.member-avatar img')?.naturalWidth === 480`)
       await capture('member-upload-saved')
-      await open(); await click('.avatar-picker-preset-toggle'); await click('.avatar-picker-options .member-editor-avatar-option', '芝士')
-      await saveIdentity(); await wait(`window.memberFixture.profiles()[0].avatarRef === ${JSON.stringify(before)} && document.querySelector('${active}.member-identity-form button[type=submit]').disabled`)
+      await open(); await click('.avatar-picker-remove')
+      await saveIdentity(); await wait(`window.memberFixture.profiles()[0].avatarRef === null && document.querySelector('${active}.member-identity-form button[type=submit]').disabled`)
       await run('window.memberFixture.source(null)')
     })
     await check(
@@ -559,7 +566,7 @@ app
       async () => {
         await selectPermission(0, 'workspace-write')
         await run(
-          `window.memberFixture.change('prototype-luoke', { runtimeConfiguration: { ...window.memberFixture.profiles()[0].runtimeConfiguration, permissions: { ...window.memberFixture.profiles()[0].runtimeConfiguration.permissions, values: { sandbox_mode: 'danger-full-access', approval_policy: 'never' } } } })`
+          `window.memberFixture.change('prototype-member-1', { runtimeConfiguration: { ...window.memberFixture.profiles()[0].runtimeConfiguration, permissions: { ...window.memberFixture.profiles()[0].runtimeConfiguration.permissions, values: { sandbox_mode: 'danger-full-access', approval_policy: 'never' } } } })`
         )
         await wait(
           `document.querySelector('${active}.member-runtime-conflict')`
@@ -684,17 +691,16 @@ app
         )
         await fill(textInput, '只填名称的新队员')
         await click(`${active}.member-editor-image-button`)
-        await click('.avatar-picker-preset-toggle')
-        await click('.avatar-picker-options .member-editor-avatar-option', '叮叮')
+        await click('.avatar-picker-bot-apply')
         await click(`${active}.member-identity-form button`, '创建队员')
         await wait(
           'document.querySelectorAll(".member-sidebar-row").length === 5 && !document.querySelector(".member-editor-draft-row")'
         )
         const created = await run('window.memberFixture.profiles().at(-1)')
         assert.equal(created.runtimeConfiguration, null)
-        assert.equal(
+        assert.match(
           created.avatarRef,
-          'rovai://member-avatar/builtin/luoke/v1'
+          /^rovai:\/\/member-avatar\/bot\/controller\/[0-9a-f]{6}\/[0-9a-f-]{36}\/v1$/
         )
         await capture('member-create-saved')
         await click(`${active}[data-member-runtime-select]`)
@@ -716,7 +722,7 @@ app
     await check(
       'boolean Runtime permissions use the neutral action colors in both themes',
       async () => {
-        await click('.member-sidebar-select', '咕咕巡夜人')
+        await click('.member-sidebar-select', '队员丙研究与排障')
         const expected = {
           day: {
             track: 'rgb(43, 43, 44)',
@@ -746,7 +752,7 @@ app
       }
     )
     await check('day/night, minimum window, 2K and zoom geometry', async () => {
-      await click('.member-sidebar-select', '芝士鉴定士')
+      await click('.member-sidebar-select', '队员乙独立审查')
       for (const theme of ['day', 'night']) {
         await run(`window.memberFixture.theme('${theme}')`)
         for (const [width, height] of [
@@ -796,7 +802,7 @@ app
       await click('button[aria-label="重试保存个人资料"]')
       await wait('document.querySelector(".personal-roster-display").textContent === "Murray"')
       assert.equal(await run('document.querySelector(".personal-roster-name").textContent'), 'Murray')
-      const png = nativeImage.createFromBuffer(readFileSync(join(__dirname, '../../../apps/desktop/src/renderer/src/assets/characters/muwa/icon-192.png'))).resize({ width: 512, height: 512 }).toPNG().toString('base64')
+      const png = fixturePng(512, 512)
       await run(`window.memberFixture.source({ bytes: Uint8Array.from(atob('${png}'), c => c.charCodeAt(0)), byteLength: atob('${png}').length, inspectedWidth: 512, inspectedHeight: 512, mediaType: 'image/png', displayName: 'fixture.png' })`)
       await click('.profile-avatar-actions button', '更换头像')
       await wait('document.querySelector(".profile-crop-dialog .avatar-crop-stage")')

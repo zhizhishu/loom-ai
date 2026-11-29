@@ -4271,7 +4271,7 @@ mod slow_tests {
             .execute(
                 r#"
                 UPDATE agent_profile
-                SET display_name = '木瓦（已改名）', version = version + 1,
+                SET display_name = 'Test Beta（已改名）', version = version + 1,
                     updated_at = '2026-08-03T00:01:00Z'
                 WHERE id = 'agent_2'
                 "#,
@@ -4279,7 +4279,7 @@ mod slow_tests {
             )
             .unwrap();
         let renamed = store.load_draft(&database, camp_id).unwrap();
-        assert_eq!(renamed.body, "让@木瓦（已改名）");
+        assert_eq!(renamed.body, "让@Test Beta（已改名）");
         assert_eq!(renamed.revision, second.revision);
 
         assert!(

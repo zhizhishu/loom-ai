@@ -6,12 +6,14 @@ import { Avatar } from './Avatar'
 import { Icon } from './icons'
 import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
 import { AssistantCreateRejected, assistantRuntimeAvailabilityLabel, assistantRuntimeSetupDefaults, piPurgeNeedsFileGrant, readAssistant, readAssistantRuntimeOptions, withPiPurgeFileGrant, type AssistantRuntimeOption } from './assistant-service'
-import { ASSISTANT_AVATAR_CHOICES, ASSISTANT_ROLE_STARTERS, DEFAULT_ASSISTANT_AVATAR, type AssistantRoleStarter } from './assistant-presets'
+import { ASSISTANT_ROLE_STARTERS, type AssistantRoleStarter } from './assistant-starters'
 import { AssistantCapabilityPicker } from './AssistantCapabilityPicker'
+import { AssistantAvatarPicker } from './AssistantAvatarPicker'
+import { restoredAssistantAvatarRef } from './assistant-avatar'
 import { canCreateQuickly, finishAssistantSetup, newSetupAttempt, quickCreateDraft, setupProblemList, setupProblemStep, setupSignature, type AssistantSetupAttempt, type AssistantSetupDraft } from './assistant-onboarding'
 import './assistant-wizard.css'
 
-// 流程参考 Mikka@250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d：只借鉴「先起名字和头像，其余稍后」
+// 流程参考 Mikka@250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d：只借鉴「先起名字和可选头像，其余稍后」
 // 的创建顺序，没有任何上游源码。两个已核实的事实：Mikka 公开的 new-bot 只是 throw 占位
 // （components/slots/new-bot.tsx：UI_SLOT_REQUIRES_OFFICIAL_CLIENT），不能复用；其 TS server 的
 // createOwnedBot 往 Mikka 自己的 Postgres 表写 id/name/color/shape/model/repository（lib/bot-create.ts），
@@ -25,6 +27,21 @@ function readAttempt(draft: AssistantSetupDraft): AssistantSetupAttempt | null {
   try { const value = JSON.parse(sessionStorage.getItem(ATTEMPT_KEY) || 'null'); return value?.signature === setupSignature(draft) && typeof value.createCommandId === 'string' && typeof value.runtimeCommandId === 'string' && typeof value.roomCommandId === 'string' ? value as AssistantSetupAttempt : null } catch { return null }
 }
 function clearRecovery(): void { try { sessionStorage.removeItem(DRAFT_KEY); sessionStorage.removeItem(ATTEMPT_KEY) } catch { /* storage can be refused */ } }
+/**
+ * Recover the draft without inventing a new identity: current controlled avatar
+ * refs stay untouched, while retired built-in or malformed refs are dropped.
+ * The stored retry signature is checked against this exact recovered draft.
+ */
+export function recoverAssistantDraft(saved: unknown): AssistantSetupDraft | null {
+  if (!saved || typeof saved !== 'object') return null
+  const value = saved as Partial<AssistantSetupDraft>
+  if (!value.identity || typeof value.identity.name !== 'string' || !Array.isArray(value.capabilityKeys)) return null
+  return { ...(value as AssistantSetupDraft), avatarRef:restoredAssistantAvatarRef(value.avatarRef) }
+}
+/** One gate for step navigation and submission while any save is still in flight. */
+export function assistantWizardBusy(activity: { busy:boolean; importBusy:boolean; avatarBusy:boolean }): boolean {
+  return activity.busy||activity.importBusy||activity.avatarBusy
+}
 
 export function AssistantCreateWizard({ environment, agents, theme, onCreated, onDirtyChange, onBusyChange, onOpenConnections }: {
   environment: BusinessEnvironment; agents: AgentProfile[]; theme: 'day' | 'night'
@@ -34,14 +51,16 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
   const [step,setStep] = useState(0)
   const [starter,setStarter] = useState<string | null>(null)
   const [draft,setDraft] = useState<AssistantSetupDraft>(()=>{
-    try{const saved=JSON.parse(sessionStorage.getItem(DRAFT_KEY)||'null');if(saved?.identity&&typeof saved.identity.name==='string'&&Array.isArray(saved.capabilityKeys))return saved as AssistantSetupDraft}catch{/* no recovery available */}
-    // 首屏只有名字和头像：名字默认为空由用户自己写，运行端/能力/工作区默认空白待补。
-    return {identity:{name:'',role:'',purpose:'',style:[]},avatarRef:DEFAULT_ASSISTANT_AVATAR,runtime:null,capabilityKeys:[],workspace:null,openConversation:true}
+    try{const saved=recoverAssistantDraft(JSON.parse(sessionStorage.getItem(DRAFT_KEY)||'null'));if(saved)return saved}catch{/* no recovery available */}
+    // 首屏只有名字和可选头像：运行端/能力/工作区默认空白待补。
+    return {identity:{name:'',role:'',purpose:'',style:[]},avatarRef:null,runtime:null,capabilityKeys:[],workspace:null,openConversation:true}
   })
   const [options,setOptions] = useState<AssistantRuntimeOption[]>([])
   const [loading,setLoading] = useState(true)
   const [busy,setBusy] = useState(false)
   const [importBusy,setImportBusy] = useState(false)
+  const [avatarBusy,setAvatarBusy] = useState(false)
+  const pending = assistantWizardBusy({busy,importBusy,avatarBusy})
   const [touched,setTouched] = useState(false)
   const [error,setError] = useState('')
   // 运行端读取失败不当成首屏错误：只在用户真的进了运行方式步骤时呈现。
@@ -69,7 +88,7 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
   const markImportBusy=useCallback((value:boolean)=>setImportBusy(value),[])
   const patch=(value:Partial<AssistantSetupDraft>)=>{if(locked)return;setDraft(current=>({...current,...value}));setTouched(true);setError('');setMessage('');setAcknowledged(false)}
   useEffect(()=>{onDirtyChange(touched||locked);return()=>onDirtyChange(false)},[touched,locked,onDirtyChange])
-  useEffect(()=>{onBusyChange(busy||importBusy);return()=>onBusyChange(false)},[busy,importBusy,onBusyChange])
+  useEffect(()=>{onBusyChange(pending);return()=>onBusyChange(false)},[pending,onBusyChange])
   useEffect(()=>{if(touched&&!locked){try{sessionStorage.setItem(DRAFT_KEY,JSON.stringify(draft))}catch{/* keep in-memory draft */}}},[draft,touched,locked])
   const readOptions=useCallback(async()=>{const generation=++ticket.current;setLoading(true);setRuntimeError('');try{const value=await readAssistantRuntimeOptions(environment.client);if(generation===ticket.current)setOptions(value)}catch(cause){if(generation===ticket.current)setRuntimeError(cause instanceof Error?cause.message:'运行端读取失败。')}finally{if(generation===ticket.current)setLoading(false)}},[environment.client])
   useEffect(()=>{void readOptions();return()=>{ticket.current++}},[readOptions])
@@ -102,14 +121,14 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
     try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(source)); sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify(value)) } catch { /* in-memory replay ids are retained */ }
   }
   const keepPartial = async () => {
-    if (!attempt.current?.agentId || busy) return
+    if (!attempt.current?.agentId || pending) return
     setBusy(true); setError('')
     try { const agent = await readAssistant(environment.client,attempt.current.agentId); clearRecovery(); setTouched(false); setLocked(false); await onCreated(agent,null) } catch(cause) { setError(cause instanceof Error ? cause.message : '助手暂时无法读回。') } finally { setBusy(false) }
   }
   // 提交的总是“本次真正要写的那份草稿”：快建传进来的只含身份+头像，
   // 跳步时也拿同一份去算签名，保证 commandId 重放与 sessionStorage 里的 draft 一致。
   const submit=async(approved?:HookReviewSnapshot, input?:AssistantSetupDraft)=>{
-    if(busy||importBusy)return
+    if(pending)return
     const target=input??draft
     const targetProblems=setupProblemList(target,existingNames)
     if(targetProblems.length){setError(targetProblems.map(issue=>issue.message).join(' '));setStep(setupProblemStep(targetProblems[0].field));return}
@@ -137,22 +156,22 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
     }
     finally{setBusy(false)}
   }
-  // 快速创建：只写 identity+avatar（members.create 带 avatarRef），不写运行端、能力、工作区，
-  // 不建房间也不开对话，所以 onCreated 拿到的是 threadId=null。
+  // 快速创建：只写身份与已选头像；不写运行端、能力、工作区，不建房间也不开对话，
+  // 所以 onCreated 拿到的是 threadId=null。
   const quickCreate=()=>{void submit(undefined,quickCreateDraft(draft))}
   const avatarAgent=useMemo(()=>({agentId:'assistant-draft',displayName:draft.identity.name.trim()||'新',avatarRef:draft.avatarRef}) as AgentProfile,[draft.identity.name,draft.avatarRef])
   const count=(kind:string)=>draft.capabilityKeys.filter(key=>key.startsWith(kind+':')).length
   return <div className="ln-assistant-wizard">
     <header className="ln-wizard-heading"><Avatar agent={avatarAgent} name={draft.identity.name} size={44}/><div><h3>创建你的助手</h3><p>先起个名字，其余稍后。</p></div><span>{step+1} / {STEPS.length}</span></header>
-    <nav className="ln-wizard-steps" aria-label="创建助手步骤">{STEPS.map((label,index)=><button key={label} type="button" className={step===index?'is-current':index<step?'is-done':''} disabled={busy||importBusy||locked} onClick={()=>{setStep(index);setError('')}} aria-current={step===index?'step':undefined}><i>{index<step?<Icon name="check" size={12}/>:index+1}</i><span>{label}</span></button>)}</nav>
+    <nav className="ln-wizard-steps" aria-label="创建助手步骤">{STEPS.map((label,index)=><button key={label} type="button" className={step===index?'is-current':index<step?'is-done':''} disabled={pending||locked} onClick={()=>{setStep(index);setError('')}} aria-current={step===index?'step':undefined}><i>{index<step?<Icon name="check" size={12}/>:index+1}</i><span>{label}</span></button>)}</nav>
     <div className="ln-wizard-body">
       {step===0&&<><div className="ln-onboarding-section-head"><div><h3>给它一个名字和头像</h3><p>运行端、能力、工作区都能稍后配置；起点不会替你授予权限。</p></div></div>
-        <div className="ln-wizard-avatar-row"><Avatar agent={avatarAgent} name={draft.identity.name} size={72}/><div className="ln-wizard-avatar-copy"><div className="ln-avatar-choice-row" role="group" aria-label="新助手头像">{ASSISTANT_AVATAR_CHOICES.map(choice=><button type="button" key={choice.id} className={`ln-avatar-choice${draft.avatarRef===choice.avatarRef?' is-selected':''}`} data-avatar-ref={choice.avatarRef??'none'} aria-pressed={draft.avatarRef===choice.avatarRef} aria-label={choice.label} title={choice.label} disabled={locked} onClick={()=>patch({avatarRef:choice.avatarRef})}>{choice.avatarRef?<Avatar agent={{agentId:`avatar:${choice.id}`,displayName:choice.label,avatarRef:choice.avatarRef} as AgentProfile} size={34}/>:<Icon name="user" size={18}/>}</button>)}</div><small className="ln-wizard-avatar-note">选一个喜欢的头像，也可以先用名字。</small></div></div>
-        <label className="ln-field"><span>名字</span><input aria-label="新助手名称" value={draft.identity.name} maxLength={40} placeholder="给这个助手起个名字" disabled={locked} onChange={event=>patch({identity:{...draft.identity,name:event.target.value}})}/><small>填好名字就能创建；其余都是可选项。</small></label>{identityProblems.length>0&&<FormMessage error>{identityProblems.map(issue=>issue.message).join(' ')}</FormMessage>}
-        <details className="ln-wizard-permissions ln-wizard-persona"><summary>角色与人格 <small>可选，之后也能改</small></summary><div className="ln-preset-grid ln-starter-grid" role="group" aria-label="辅助职业起点">{ASSISTANT_ROLE_STARTERS.map(item=><button type="button" className={starter===item.id?'is-selected':''} key={item.id} disabled={locked} onClick={()=>chooseStarter(item)}><span><strong>{item.name}</strong><small>{item.style.join(' · ')}</small></span>{starter===item.id&&<Icon name="check" size={14}/>}</button>)}</div>
+        <label className="ln-field"><span>名字</span><input aria-label="新助手名称" value={draft.identity.name} maxLength={40} placeholder="给这个助手起个名字" disabled={locked} onChange={event=>patch({identity:{...draft.identity,name:event.target.value}})}/><small>填好名字就能创建；头像和其余配置都是可选项。</small></label>{identityProblems.length>0&&<FormMessage error>{identityProblems.map(issue=>issue.message).join(' ')}</FormMessage>}
+        <details className="ln-wizard-permissions ln-wizard-avatar"><summary>头像 <small>可选，不选就用名字徽标</small></summary><AssistantAvatarPicker client={environment.client} value={draft.avatarRef} disabled={locked} onBusyChange={setAvatarBusy} onChange={avatarRef=>patch({avatarRef})}/></details>
+        <details className="ln-wizard-permissions ln-wizard-persona"><summary>角色与人格 <small>可选，之后也能改</small></summary><div className="ln-starter-grid" role="group" aria-label="辅助职业起点">{ASSISTANT_ROLE_STARTERS.map(item=><button type="button" className={starter===item.id?'is-selected':''} key={item.id} disabled={locked} onClick={()=>chooseStarter(item)}><span><strong>{item.name}</strong><small>{item.style.join(' · ')}</small></span>{starter===item.id&&<Icon name="check" size={14}/>}</button>)}</div>
           <div className="ln-field-grid"><label className="ln-field"><span>职责</span><input aria-label="新助手职责" value={draft.identity.role} disabled={locked} onChange={event=>patch({identity:{...draft.identity,role:event.target.value}})}/></label><label className="ln-field"><span>沟通方式</span><input aria-label="新助手沟通方式" value={draft.identity.style.join('、')} disabled={locked} onChange={event=>patch({identity:{...draft.identity,style:event.target.value.split(/[、,，]/).map(value=>value.trim()).filter(Boolean)}})}/></label></div><label className="ln-field"><span>它主要帮你做什么</span><textarea aria-label="新助手用途" rows={3} value={draft.identity.purpose} disabled={locked} onChange={event=>patch({identity:{...draft.identity,purpose:event.target.value}})}/></label></details></>}
       {step===1&&<><div className="ln-onboarding-section-head"><div><h3>选择执行引擎</h3><p>助手身份保持不变，运行方式可以以后更换。</p></div><button type="button" className="ln-action" disabled={loading} onClick={()=>{void readOptions()}}><Icon name="refresh" size={14}/>重新读取</button></div>
-        <div className="ln-wizard-runtimes">{options.map(option=><button type="button" className={draft.runtime?.adapterKind===option.kind?'is-selected':''} key={option.kind} disabled={!option.usable||busy||locked} onClick={()=>chooseRuntime(option)}><span className={`ln-runtime-mark is-${option.kind}`}>{RUNTIME_MARKS[option.kind]}</span><span><strong>{option.label}</strong><small>{assistantRuntimeAvailabilityLabel(option)}</small></span>{draft.runtime?.adapterKind===option.kind&&<Icon name="check" size={15}/>}</button>)}</div>
+        <div className="ln-wizard-runtimes">{options.map(option=><button type="button" className={draft.runtime?.adapterKind===option.kind?'is-selected':''} key={option.kind} disabled={!option.usable||pending||locked} onClick={()=>chooseRuntime(option)}><span className={`ln-runtime-mark is-${option.kind}`}>{RUNTIME_MARKS[option.kind]}</span><span><strong>{option.label}</strong><small>{assistantRuntimeAvailabilityLabel(option)}</small></span>{draft.runtime?.adapterKind===option.kind&&<Icon name="check" size={15}/>}</button>)}</div>
         {piMissing&&<p className="ln-native-help" role="status">内置主助手需要连接本机 Pi 运行环境。<button type="button" className="ln-text-action" onClick={onOpenConnections}>到「设置 › 运行端」检查 Pi</button></p>}
         {loading&&<p className="ln-picker-empty">正在读取主机的实际安装信息…</p>}
         {runtimeError&&<FormMessage error>{runtimeError}</FormMessage>}
@@ -165,17 +184,17 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
           </details>}
         </>}
         <button type="button" className="ln-text-action" onClick={onOpenConnections}>找不到客户端？检查连接与安装</button>
-        <button type="button" className="ln-text-action" disabled={locked} onClick={()=>{patch({runtime:null});setStep(2)}}>先创建身份，稍后配置运行端</button>
+        <button type="button" className="ln-text-action" disabled={pending||locked} onClick={()=>{patch({runtime:null});setStep(2)}}>先创建身份，稍后配置运行端</button>
       </>}
       {step===2&&<AssistantCapabilityPicker draftAssistant environment={environment} catalogAgentId={catalogAgentId} runtime={draft.runtime?.adapterKind??null} selectedKeys={draft.capabilityKeys} onSelection={keys=>patch({capabilityKeys:keys})} theme={theme} disabled={locked} onBusyChange={markImportBusy}/>}
-      {step===3&&<><div className="ln-onboarding-section-head"><div><h3>从哪个工作区域开始</h3><p>目录由当前连接主机提供，不是浏览器设备的目录。</p></div></div><div className="ln-wizard-location"><Icon name="computer" size={28}/><div><strong>当前连接主机</strong><p>新对话使用这个工作区。每项工作仍有独立的授权和执行边界。</p></div><span>本机</span></div><div className="ln-workspace-choice"><Icon name="files" size={23}/><span><strong>{draft.workspace?.name||'快速对话工作区'}</strong><small>{draft.workspace?.projectPath||'由主机创建独立工作目录'}</small></span><button type="button" className="ln-action" disabled={busy||locked} onClick={()=>{void chooseWorkspace()}}>选择文件夹</button></div>{draft.workspace&&<button type="button" className="ln-text-action" disabled={locked} onClick={()=>patch({workspace:null})}>改用快速对话目录</button>}
+      {step===3&&<><div className="ln-onboarding-section-head"><div><h3>从哪个工作区域开始</h3><p>目录由当前连接主机提供，不是浏览器设备的目录。</p></div></div><div className="ln-wizard-location"><Icon name="computer" size={28}/><div><strong>当前连接主机</strong><p>新对话使用这个工作区。每项工作仍有独立的授权和执行边界。</p></div><span>本机</span></div><div className="ln-workspace-choice"><Icon name="files" size={23}/><span><strong>{draft.workspace?.name||'快速对话工作区'}</strong><small>{draft.workspace?.projectPath||'由主机创建独立工作目录'}</small></span><button type="button" className="ln-action" disabled={pending||locked} onClick={()=>{void chooseWorkspace()}}>选择文件夹</button></div>{draft.workspace&&<button type="button" className="ln-text-action" disabled={locked} onClick={()=>patch({workspace:null})}>改用快速对话目录</button>}
         <div className="ln-wizard-location-note"><Icon name="globe" size={19}/><span><strong>在另一台电脑执行</strong><p>已配对的设备和准备好的远端工作区可在助手的“工作位置”中选择。尚未就绪的节点不会被标成可用。</p><button type="button" className="ln-text-action" onClick={onOpenConnections}>管理执行设备</button></span></div><label className="ln-wizard-check"><input type="checkbox" checked={draft.openConversation} disabled={locked} onChange={event=>patch({openConversation:event.target.checked})}/><span>创建后打开一段对话<small>不会自动发送消息或消耗模型额度。</small></span></label></>}
       {step===4&&<><div className="ln-wizard-review"><Avatar agent={avatarAgent} name={draft.identity.name} size={58}/><h3>{draft.identity.name}</h3><p>{draft.identity.role}</p><div><span>执行引擎</span><strong>{selectedOption?.label||'稍后配置'}</strong></div><div><span>模型</span><strong>{draft.runtime?.model.mode==='explicit'?draft.runtime.model.modelId:draft.runtime?'运行端默认':'未配置'}</strong></div><div><span>能力</span><strong>{count('skill')} Skills · {count('mcp')} MCP · {count('rule')} 规则 · {count('hook')} Hooks</strong></div><div><span>初始工作区</span><strong title={draft.workspace?.projectPath}>{draft.workspace?.name||'快速对话'}</strong></div></div><p className="ln-wizard-reassurance">创建只保存你的选择。模型运行、电脑接管和高风险工具依然单独授权。</p>{dangerous.length>0&&<label className="ln-wizard-check"><input type="checkbox" checked={acknowledged} onChange={event=>setAcknowledged(event.target.checked)}/><span>我已核对所选运行端的权限设置<small>{dangerous.map(item=>item.label).join('、')}。不会替其他助手或当前等待中的操作授权。</small></span></label>}
         {problems.length>0&&<FormMessage>{problems.map(issue=>issue.message).join(' ')}</FormMessage>}{!draft.runtime&&<FormMessage>助手可以加入群聊，但配置运行端前不能执行模型任务。</FormMessage>}{locked&&<FormMessage>创建请求已经提交。重试会继续同一个助手，不会重复创建；完成后再修改配置。</FormMessage>}
       </>}
-      {error&&<FormMessage error>{error}</FormMessage>}{locked&&attempt.current?.agentId&&<button type="button" className="ln-text-action" disabled={busy} onClick={()=>{void keepPartial()}}>保留已创建的助手，打开配置继续完善</button>}{message&&<FormMessage>{message}</FormMessage>}
+      {error&&<FormMessage error>{error}</FormMessage>}{locked&&attempt.current?.agentId&&<button type="button" className="ln-text-action" disabled={pending} onClick={()=>{void keepPartial()}}>保留已创建的助手，打开配置继续完善</button>}{message&&<FormMessage>{message}</FormMessage>}
     </div>
-    <footer className="ln-wizard-footer"><span>{draft.capabilityKeys.length} 项能力已选</span>{step>0&&<button type="button" className="ln-action" disabled={busy||importBusy||locked} onClick={()=>{setStep(value=>value-1);setError('')}}>上一步</button>}{step===0&&<button type="button" className="ln-action" disabled={busy||importBusy||locked} onClick={()=>{setStep(1);setError('')}}>继续配置</button>}{step===0&&<button type="button" className="ln-action is-primary" disabled={busy||importBusy||!canQuickCreate} onClick={quickCreate}>{busy?'正在保存…':locked?'继续完成创建':'创建助手'}</button>}{step>0&&step<STEPS.length-1&&<button type="button" className="ln-action is-primary" disabled={busy||importBusy||nextBlocked||locked} onClick={()=>{setStep(value=>value+1);setError('')}}>下一步</button>}{step===STEPS.length-1&&<button type="button" className="ln-action is-primary" disabled={busy||importBusy||problems.length>0||reviewBlocked} onClick={()=>{void submit()}}>{busy?'正在保存…':locked?'继续完成创建':'创建助手'}</button>}</footer>
-    <SurfaceDialog open={review!==null} title="最后确认能力范围" description="助手身份已创建，下面的能力尚未授予。请核对真实正文和运行范围。" theme={theme} onClose={()=>{if(!busy)setReview(null)}} className="ln-room-dialog"><div className="ln-room-content">{review&&<>{review.names.map(name=><p key={name}>{name} · 高风险能力</p>)}{review.snapshot.entries.map(entry=><div className="ln-review-card" key={entry.id}><h3>{entry.name}</h3><p>{entry.scope.adapterKind} · {entry.scope.workspaceRoot}</p><pre>{entry.body}</pre></div>)}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={()=>{setReview(null);void keepPartial()}}>暂不授权，保留助手</button><button type="button" className="ln-action is-primary" disabled={busy} onClick={()=>{void submit(review.snapshot,review.draft)}}>确认范围并完成</button></footer></>}</div></SurfaceDialog>
+    <footer className="ln-wizard-footer"><span>{draft.capabilityKeys.length} 项能力已选</span>{step>0&&<button type="button" className="ln-action" disabled={pending||locked} onClick={()=>{setStep(value=>value-1);setError('')}}>上一步</button>}{step===0&&<button type="button" className="ln-action" disabled={pending||locked} onClick={()=>{setStep(1);setError('')}}>继续配置</button>}{step===0&&<button type="button" className="ln-action is-primary" disabled={pending||!canQuickCreate} onClick={quickCreate}>{pending?'正在保存…':locked?'继续完成创建':'创建助手'}</button>}{step>0&&step<STEPS.length-1&&<button type="button" className="ln-action is-primary" disabled={pending||nextBlocked||locked} onClick={()=>{setStep(value=>value+1);setError('')}}>下一步</button>}{step===STEPS.length-1&&<button type="button" className="ln-action is-primary" disabled={pending||problems.length>0||reviewBlocked} onClick={()=>{void submit()}}>{pending?'正在保存…':locked?'继续完成创建':'创建助手'}</button>}</footer>
+    <SurfaceDialog open={review!==null} title="最后确认能力范围" description="助手身份已创建，下面的能力尚未授予。请核对真实正文和运行范围。" theme={theme} onClose={()=>{if(!pending)setReview(null)}} className="ln-room-dialog"><div className="ln-room-content">{review&&<>{review.names.map(name=><p key={name}>{name} · 高风险能力</p>)}{review.snapshot.entries.map(entry=><div className="ln-review-card" key={entry.id}><h3>{entry.name}</h3><p>{entry.scope.adapterKind} · {entry.scope.workspaceRoot}</p><pre>{entry.body}</pre></div>)}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={pending} onClick={()=>{setReview(null);void keepPartial()}}>暂不授权，保留助手</button><button type="button" className="ln-action is-primary" disabled={pending} onClick={()=>{void submit(review.snapshot,review.draft)}}>确认范围并完成</button></footer></>}</div></SurfaceDialog>
   </div>
 }

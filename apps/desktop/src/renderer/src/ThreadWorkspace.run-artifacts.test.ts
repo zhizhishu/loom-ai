@@ -1,9 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { AgentProfile, AgentRunView, MemberCreationView, ThreadMessageView, ThreadSnapshot } from '@contracts'
+import { botMemberAvatarRef, type AgentProfile, type AgentRunView, type MemberCreationView, type ThreadMessageView, type ThreadSnapshot } from '@contracts'
 import { ThreadWorkspace, RunExecutionDisclosure, campConversationTimeline } from './ThreadWorkspace'
 
+const AVATAR_ASSET_ID = '00000000-0000-4000-8000-000000000001'
 const createdAt = '2026-09-06T06:00:00Z'
 const endedAt = '2026-09-06T06:01:00Z'
 
@@ -49,7 +50,7 @@ function snapshot(runs: AgentRunView[] = [run()], images = true, files = true): 
       membershipGeneration: 1, version: 1, createdAt, updatedAt: endedAt },
     members: [...new Set(runs.map(item => item.agentId))].map((agentId, index) => ({
       agentId, displayName: index === 0 ? '奥黛丽' : '爱丽丝', teamRole: '',
-      avatarRef: 'rovai://member-avatar/builtin/luoke/v1', accent: 'var(--identity-1)',
+      avatarRef: botMemberAvatarRef('star', '#f97316', AVATAR_ASSET_ID), accent: 'var(--identity-1)',
       membershipStatus: 'active', leaveRequestedAt: null, profilePresence: 'present',
       memberOrder: index, isDefaultLead: index === 0, version: 1
     })),

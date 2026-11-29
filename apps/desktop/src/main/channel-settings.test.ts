@@ -30,6 +30,9 @@ import type {
 import type { FeishuMemberBotProvisioner } from './feishu-member-bot-provisioner'
 import type { PendingFeishuAttachments } from './feishu-inbound-attachments'
 
+// Neutral member avatar fixture: a managed ref, not a retired built-in role.
+const MANAGED_MEMBER_AVATAR_REF = 'rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338'
+
 function channelCore(
   handler: (method: string, params: unknown) => unknown | Promise<unknown>
 ): ChannelHostDependencies['core'] {
@@ -1030,7 +1033,7 @@ describe('channel settings service', () => {
           return coreSnapshot({ account: connectedAccount(owner) })
         }
         if (method === 'members.get') return presentAgent('agent-a', {
-          avatarRef: 'rovai://member-avatar/builtin/luoke/v1'
+          avatarRef: MANAGED_MEMBER_AVATAR_REF
         })
         if (method === 'channels.feishu.publicationIntent.create') {
           publicationIntentId = String(
@@ -1058,7 +1061,7 @@ describe('channel settings service', () => {
       expectedDeveloperIdentity: { userId: owner.userId, tenantId: owner.tenantId },
       avatarSource
     }))
-    expect(resolveAvatar).toHaveBeenCalledWith('rovai://member-avatar/builtin/luoke/v1', { publicationIntentId })
+    expect(resolveAvatar).toHaveBeenCalledWith(MANAGED_MEMBER_AVATAR_REF, { publicationIntentId })
     expect(normal.activeQrAttempt).toBeNull()
     expect(normal.activeProvisioning).toMatchObject({
       agentId: 'agent-a',
@@ -1334,7 +1337,7 @@ describe('channel settings service', () => {
           return coreSnapshot({ account: connectedAccount(owner) })
         }
         if (method === 'members.get') return presentAgent('agent-a', {
-          avatarRef: 'rovai://member-avatar/builtin/luoke/v1'
+          avatarRef: MANAGED_MEMBER_AVATAR_REF
         })
         return { status: 'applied' }
       })
@@ -2178,7 +2181,7 @@ describe('channel settings service', () => {
           })
         }
         if (method === 'members.get') return presentAgent('agent-a', {
-          avatarRef: 'rovai://member-avatar/builtin/luoke/v1'
+          avatarRef: MANAGED_MEMBER_AVATAR_REF
         })
         const params = rawParams as { command?: Record<string, unknown> }
         if (method === 'channels.feishu.publicationIntent.create') intentCreates += 1
@@ -3856,7 +3859,7 @@ describe('channel settings service', () => {
     { label: 'sealed send', runStatus: 'succeeded', updateMessageId: null },
     { label: 'sealed update', runStatus: 'succeeded', updateMessageId: 'om_console' }
   ])('keeps $label console disclosure separate from permanent Agent output cards', async ({ runStatus, updateMessageId }) => {
-    const harness = controlledChannels({ cli_a: { openId: 'ou_bot_a', name: '芝士' } })
+    const harness = controlledChannels({ cli_a: { openId: 'ou_bot_a', name: '成员甲' } })
     const settlements: Array<Record<string, unknown>> = []
     const createExecutionViewUrl = vi.fn(async () => 'http://192.168.1.23:8765/execution/run-1#t=fixed-token')
     const revokeExecutionViewUrl = vi.fn()
@@ -3874,7 +3877,7 @@ describe('channel settings service', () => {
           return coreSnapshot({
             memberBots: [{
               agentId: 'agent-a', accountId: 'account-1', brand: 'feishu', appId: 'cli_a',
-              botDisplayName: '芝士', credentialRef: 'feishu-member-a', status: 'published',
+              botDisplayName: '成员甲', credentialRef: 'feishu-member-a', status: 'published',
               failureCode: null, version: 1, ownerIdentityStatus: 'verified'
             }]
           })
@@ -3914,7 +3917,7 @@ describe('channel settings service', () => {
             channelConversationId: 'channel-1',
             agentId: 'agent-a',
             runCreatedAt: '2026-08-28T00:00:00Z',
-            agentDisplayName: '芝士',
+            agentDisplayName: '成员甲',
             run: { status: runStatus, waitReason: null, terminalReasonCode: null },
             evidence: consoleCommandEvidence('run-1'),
             publicOutput: runStatus === 'succeeded' ? '执行台最终回复。' : null,
@@ -3938,7 +3941,7 @@ describe('channel settings service', () => {
 
     const expectedCard = expect.objectContaining({
       header: expect.objectContaining({ title: {
-        tag: 'plain_text', content: runStatus === 'succeeded' ? '芝士 · 已完成' : '芝士 · 执行中'
+        tag: 'plain_text', content: runStatus === 'succeeded' ? '成员甲 · 已完成' : '成员甲 · 执行中'
       } })
     })
     if (updateMessageId) {
@@ -3984,7 +3987,7 @@ describe('channel settings service', () => {
   })
 
   it('returns an 已取消 execution card immediately after the Owner stops the exact Run', async () => {
-    const harness = controlledChannels({ cli_a: { openId: 'ou_bot_a', name: '芝士' } })
+    const harness = controlledChannels({ cli_a: { openId: 'ou_bot_a', name: '成员甲' } })
     const settlements: Array<Record<string, unknown>> = []
     const commands: Array<{ method: string; command: Record<string, unknown> }> = []
     let delivered = false
@@ -4001,7 +4004,7 @@ describe('channel settings service', () => {
         if (method === 'channels.feishu.snapshot') {
           return coreSnapshot({ memberBots: [{
             agentId: 'agent-a', accountId: 'account-1', brand: 'feishu', appId: 'cli_a',
-            botDisplayName: '芝士', credentialRef: 'feishu-member-a', status: 'published',
+            botDisplayName: '成员甲', credentialRef: 'feishu-member-a', status: 'published',
             failureCode: null, version: 1, ownerIdentityStatus: 'verified'
           }] })
         }
@@ -4029,7 +4032,7 @@ describe('channel settings service', () => {
             channelConversationId: 'channel-1',
             agentId: 'agent-a',
             runCreatedAt: '2026-08-28T00:00:00Z',
-            agentDisplayName: '芝士',
+            agentDisplayName: '成员甲',
             run: { status: runStatus, waitReason: null, terminalReasonCode: null },
             evidence: consoleCommandEvidence('run-1'),
             publicOutput: null,
@@ -4098,7 +4101,7 @@ describe('channel settings service', () => {
         type: 'raw',
         data: expect.objectContaining({
           header: expect.objectContaining({
-            title: { tag: 'plain_text', content: '芝士 · 已取消' }
+            title: { tag: 'plain_text', content: '成员甲 · 已取消' }
           }),
           body: expect.objectContaining({
             elements: [expect.objectContaining({ tag: 'column_set' })]
@@ -4112,7 +4115,7 @@ describe('channel settings service', () => {
   })
 
   it('treats an already-revoked execution console as a successful recall', async () => {
-    const harness = controlledChannels({ cli_a: { openId: 'ou_bot_a', name: '芝士' } })
+    const harness = controlledChannels({ cli_a: { openId: 'ou_bot_a', name: '成员甲' } })
     harness.recallMessage.mockRejectedValueOnce({ response: { status: 404, data: { code: 230020 } } })
     const settlements: Array<Record<string, unknown>> = []
     let delivered = false
@@ -4127,7 +4130,7 @@ describe('channel settings service', () => {
         if (method === 'channels.feishu.snapshot') {
           return coreSnapshot({ memberBots: [{
             agentId: 'agent-a', accountId: 'account-1', brand: 'feishu', appId: 'cli_a',
-            botDisplayName: '芝士', credentialRef: 'feishu-member-a', status: 'published',
+            botDisplayName: '成员甲', credentialRef: 'feishu-member-a', status: 'published',
             failureCode: null, version: 1, ownerIdentityStatus: 'verified'
           }] })
         }
@@ -4167,7 +4170,7 @@ describe('channel settings service', () => {
     const bytes = Buffer.from('verified image bytes')
     await writeFile(path, bytes)
     const contentDigest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
-    const harness = controlledChannels({ cli_a: { openId: 'ou_bot_a', name: '芝士' } })
+    const harness = controlledChannels({ cli_a: { openId: 'ou_bot_a', name: '成员甲' } })
     harness.send.mockImplementation(async (_to, input) => {
       if ('image' in input) throw new LarkChannelError('upload_failed', 'upload failed')
       return { messageId: 'om_body' }
@@ -4191,7 +4194,7 @@ describe('channel settings service', () => {
         if (method === 'channels.feishu.snapshot') {
           return coreSnapshot({ memberBots: [{
             agentId: 'agent-a', accountId: 'account-1', brand: 'feishu', appId: 'cli_a',
-            botDisplayName: '芝士', credentialRef: 'feishu-member-a', status: 'published',
+            botDisplayName: '成员甲', credentialRef: 'feishu-member-a', status: 'published',
             failureCode: null, version: 1, ownerIdentityStatus: 'verified'
           }] })
         }

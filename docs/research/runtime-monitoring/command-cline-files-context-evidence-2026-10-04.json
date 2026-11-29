@@ -137,9 +137,9 @@
   "appRuns": [
     {
       "agentRunId": "b0873386-3d0f-45e7-ae60-ebe989a62881",
-      "member": "芝士",
+      "member": "队员乙",
       "status": "succeeded",
-      "file": "文件名验收37/芝士 edit.ts",
+      "file": "文件名验收37/队员乙 edit.ts",
       "fileContentVerified": true,
       "unchangedKeep": 37,
       "publicReplyCount": 1,
@@ -147,7 +147,7 @@
       "fileOperations": [
         {
           "operationKind": "read",
-          "path": "文件名验收37/芝士 edit.ts",
+          "path": "文件名验收37/队员乙 edit.ts",
           "schemaVersion": 2,
           "source": "runtime_reported",
           "sourceMetadata": {
@@ -159,7 +159,7 @@
         },
         {
           "operationKind": "write",
-          "path": "文件名验收37/芝士 edit.ts",
+          "path": "文件名验收37/队员乙 edit.ts",
           "schemaVersion": 2,
           "source": "runtime_reported",
           "sourceMetadata": {
@@ -171,7 +171,7 @@
         },
         {
           "operationKind": "read",
-          "path": "文件名验收37/芝士 edit.ts",
+          "path": "文件名验收37/队员乙 edit.ts",
           "schemaVersion": 2,
           "source": "runtime_reported",
           "sourceMetadata": {
@@ -192,7 +192,7 @@
             "changeKind": "update",
             "evidenceFileId": "ef_01a107994fc579d28ea6752249807dad",
             "operationCount": 1,
-            "path": "文件名验收37/芝士 edit.ts",
+            "path": "文件名验收37/队员乙 edit.ts",
             "presentationKind": "operation_only"
           }
         ],
@@ -228,35 +228,35 @@
       },
       "uiFileRows": [
         {
-          "text": "阅读\n芝士 edit.ts",
-          "aria": "阅读 文件名验收37/芝士 edit.ts，成功",
+          "text": "阅读\n队员乙 edit.ts",
+          "aria": "阅读 文件名验收37/队员乙 edit.ts，成功",
           "links": [
             {
-              "text": "芝士 edit.ts",
-              "title": "文件名验收37/芝士 edit.ts · 打开文件预览",
-              "aria": "打开文件预览：文件名验收37/芝士 edit.ts"
+              "text": "队员乙 edit.ts",
+              "title": "文件名验收37/队员乙 edit.ts · 打开文件预览",
+              "aria": "打开文件预览：文件名验收37/队员乙 edit.ts"
             }
           ]
         },
         {
-          "text": "编辑\n芝士 edit.ts",
-          "aria": "编辑 文件名验收37/芝士 edit.ts，成功",
+          "text": "编辑\n队员乙 edit.ts",
+          "aria": "编辑 文件名验收37/队员乙 edit.ts，成功",
           "links": [
             {
-              "text": "芝士 edit.ts",
-              "title": "文件名验收37/芝士 edit.ts · 打开文件预览",
-              "aria": "打开文件预览：文件名验收37/芝士 edit.ts"
+              "text": "队员乙 edit.ts",
+              "title": "文件名验收37/队员乙 edit.ts · 打开文件预览",
+              "aria": "打开文件预览：文件名验收37/队员乙 edit.ts"
             }
           ]
         },
         {
-          "text": "阅读\n芝士 edit.ts",
-          "aria": "阅读 文件名验收37/芝士 edit.ts，成功",
+          "text": "阅读\n队员乙 edit.ts",
+          "aria": "阅读 文件名验收37/队员乙 edit.ts，成功",
           "links": [
             {
-              "text": "芝士 edit.ts",
-              "title": "文件名验收37/芝士 edit.ts · 打开文件预览",
-              "aria": "打开文件预览：文件名验收37/芝士 edit.ts"
+              "text": "队员乙 edit.ts",
+              "title": "文件名验收37/队员乙 edit.ts · 打开文件预览",
+              "aria": "打开文件预览：文件名验收37/队员乙 edit.ts"
             }
           ]
         }
@@ -266,9 +266,9 @@
     },
     {
       "agentRunId": "29de2abf-5373-4865-bb47-b4e115ca26d6",
-      "member": "叮叮",
+      "member": "队员甲",
       "status": "succeeded",
-      "file": "文件名验收37/叮叮 edit.ts",
+      "file": "文件名验收37/队员甲 edit.ts",
       "fileContentVerified": true,
       "unchangedKeep": 37,
       "publicReplyCount": 1,
@@ -276,7 +276,7 @@
       "fileOperations": [
         {
           "operationKind": "read",
-          "path": "文件名验收37/叮叮 edit.ts",
+          "path": "文件名验收37/队员甲 edit.ts",
           "schemaVersion": 2,
           "source": "runtime_reported",
           "sourceMetadata": {
@@ -288,7 +288,7 @@
         },
         {
           "operationKind": "write",
-          "path": "文件名验收37/叮叮 edit.ts",
+          "path": "文件名验收37/队员甲 edit.ts",
           "schemaVersion": 2,
           "source": "runtime_reported",
           "sourceMetadata": {
@@ -300,7 +300,7 @@
         },
         {
           "operationKind": "read",
-          "path": "文件名验收37/叮叮 edit.ts",
+          "path": "文件名验收37/队员甲 edit.ts",
           "schemaVersion": 2,
           "source": "runtime_reported",
           "sourceMetadata": {
@@ -321,7 +321,7 @@
             "changeKind": "update",
             "evidenceFileId": "ef_01a1079ad2e47e508b2ac89aae3f92ad",
             "operationCount": 1,
-            "path": "文件名验收37/叮叮 edit.ts",
+            "path": "文件名验收37/队员甲 edit.ts",
             "presentationKind": "operation_only"
           }
         ],
@@ -357,35 +357,35 @@
       },
       "uiFileRows": [
         {
-          "text": "阅读\n叮叮 edit.ts",
-          "aria": "阅读 文件名验收37/叮叮 edit.ts，成功",
+          "text": "阅读\n队员甲 edit.ts",
+          "aria": "阅读 文件名验收37/队员甲 edit.ts，成功",
           "links": [
             {
-              "text": "叮叮 edit.ts",
-              "title": "文件名验收37/叮叮 edit.ts · 打开文件预览",
-              "aria": "打开文件预览：文件名验收37/叮叮 edit.ts"
+              "text": "队员甲 edit.ts",
+              "title": "文件名验收37/队员甲 edit.ts · 打开文件预览",
+              "aria": "打开文件预览：文件名验收37/队员甲 edit.ts"
             }
           ]
         },
         {
-          "text": "编辑\n叮叮 edit.ts",
-          "aria": "编辑 文件名验收37/叮叮 edit.ts，成功",
+          "text": "编辑\n队员甲 edit.ts",
+          "aria": "编辑 文件名验收37/队员甲 edit.ts，成功",
           "links": [
             {
-              "text": "叮叮 edit.ts",
-              "title": "文件名验收37/叮叮 edit.ts · 打开文件预览",
-              "aria": "打开文件预览：文件名验收37/叮叮 edit.ts"
+              "text": "队员甲 edit.ts",
+              "title": "文件名验收37/队员甲 edit.ts · 打开文件预览",
+              "aria": "打开文件预览：文件名验收37/队员甲 edit.ts"
             }
           ]
         },
         {
-          "text": "阅读\n叮叮 edit.ts",
-          "aria": "阅读 文件名验收37/叮叮 edit.ts，成功",
+          "text": "阅读\n队员甲 edit.ts",
+          "aria": "阅读 文件名验收37/队员甲 edit.ts，成功",
           "links": [
             {
-              "text": "叮叮 edit.ts",
-              "title": "文件名验收37/叮叮 edit.ts · 打开文件预览",
-              "aria": "打开文件预览：文件名验收37/叮叮 edit.ts"
+              "text": "队员甲 edit.ts",
+              "title": "文件名验收37/队员甲 edit.ts · 打开文件预览",
+              "aria": "打开文件预览：文件名验收37/队员甲 edit.ts"
             }
           ]
         }
@@ -411,9 +411,9 @@
     "clineAppRuns": [
       {
         "agentRunId": "76653ce9-73e4-439e-9c14-60d20ca9d1e7",
-        "member": "芝士",
+        "member": "队员乙",
         "status": "succeeded",
-        "command": "git diff --no-index -- '文件名验收37/芝士 before.ts' '文件名验收37/芝士 edit.ts'; rc=$?; if [ \"$rc\" -eq 0 ] || [ \"$rc\" -eq 1 ]; then exit 0; else exit \"$rc\"; fi",
+        "command": "git diff --no-index -- '文件名验收37/队员乙 before.ts' '文件名验收37/队员乙 edit.ts'; rc=$?; if [ \"$rc\" -eq 0 ] || [ \"$rc\" -eq 1 ]; then exit 0; else exit \"$rc\"; fi",
         "actualOutput": "diff --git \"a/\\346\\226\\207\\344\\273\\266\\345\\220\\215\\351\\252\\214\\346\\224\\26637/\\350\\212\\235\\345\\243\\253 before.ts\" \"b/\\346\\226\\207\\344\\273\\266\\345\\220\\215\\351\\252\\214\\346\\224\\26637/\\350\\212\\235\\345\\243\\253 edit.ts\"\nindex 974b33a..2c4834d 100644\n--- \"a/\\346\\226\\207\\344\\273\\266\\345\\220\\215\\351\\252\\214\\346\\224\\26637/\\350\\212\\235\\345\\243\\253 before.ts\"\t\n+++ \"b/\\346\\226\\207\\344\\273\\266\\345\\220\\215\\351\\252\\214\\346\\224\\26637/\\350\\212\\235\\345\\243\\253 edit.ts\"\t\n@@ -1,2 +1,2 @@\n-export const answer = \"before\";\n+export const answer = \"after\";\n export const keep = 37;\n",
         "publicReply": "CHEESE_DIFF38_OK；实际 diff（不计 ---/+++ 文件头）：删除行原文 -export const answer = \"before\";；新增行原文 +export const answer = \"after\";；计数 +1/-1。",
         "reportedAdditions": 1,
@@ -422,9 +422,9 @@
       },
       {
         "agentRunId": "86d54c99-da3f-492e-96b3-4f8ec2257568",
-        "member": "叮叮",
+        "member": "队员甲",
         "status": "succeeded",
-        "command": "git diff --no-index -- '<isolated-app-root>/project/文件名验收37/叮叮 before.ts' '<isolated-app-root>/project/文件名验收37/叮叮 edit.ts'; code=$?; if [ \"$code\" -le 1 ]; then exit 0; else exit \"$code\"; fi",
+        "command": "git diff --no-index -- '<isolated-app-root>/project/文件名验收37/队员甲 before.ts' '<isolated-app-root>/project/文件名验收37/队员甲 edit.ts'; code=$?; if [ \"$code\" -le 1 ]; then exit 0; else exit \"$code\"; fi",
         "actualOutput": "diff --git \"a<isolated-app-root>/project/\\346\\226\\207\\344\\273\\266\\345\\220\\215\\351\\252\\214\\346\\224\\26637/\\345\\217\\256\\345\\217\\256 before.ts\" \"b<isolated-app-root>/project/\\346\\226\\207\\344\\273\\266\\345\\220\\215\\351\\252\\214\\346\\224\\26637/\\345\\217\\256\\345\\217\\256 edit.ts\"\nindex 974b33a..2c4834d 100644\n--- \"a<isolated-app-root>/project/\\346\\226\\207\\344\\273\\266\\345\\220\\215\\351\\252\\214\\346\\224\\26637/\\345\\217\\256\\345\\217\\256 before.ts\"\t\n+++ \"b<isolated-app-root>/project/\\346\\226\\207\\344\\273\\266\\345\\220\\215\\351\\252\\214\\346\\224\\26637/\\345\\217\\256\\345\\217\\256 edit.ts\"\t\n@@ -1,2 +1,2 @@\n-export const answer = \"before\";\n+export const answer = \"after\";\n export const keep = 37;\n",
         "publicReply": "DING_DIFF38_OK；实际删除行：-export const answer = \"before\";；实际新增行：+export const answer = \"after\";；统计：+1/-1（不计 ---/+++ 文件头）。",
         "reportedAdditions": 1,

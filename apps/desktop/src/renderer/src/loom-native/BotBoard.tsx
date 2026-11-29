@@ -25,8 +25,7 @@ export function subscribeBoardRefresh(subscribe: ((onRefresh: () => void) => () 
 }
 
 /**
- * 「空闲 / 离线」折叠段列的是名册。旧内置预置已由 Core 在 `members.list` 过滤，
- * 前端只排除已移除的成员，不再做第二层展示投影。
+ * 「空闲 / 离线」折叠段列的是名册；前端只排除已移除的成员，不做第二层展示投影。
  */
 export function boardRoster(agents: readonly AgentProfile[]): AgentProfile[] {
   return agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt)

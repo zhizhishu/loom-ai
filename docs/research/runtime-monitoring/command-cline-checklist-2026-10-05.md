@@ -18,7 +18,7 @@ Bootstrap、warm 和此前遗漏，并尽可能接入、验证全部能力。本
 
 本轮把 **Command Code 1.74.1 官方 ACP 接入 Product、共享 Fleet 与受管 System Bootstrap**；原生默认
 sub2api/gpt-6-sol 已完成真实生成、A→B→A、exact cold、手动和自动压缩后的身份/记忆恢复。隔离开发包中
-芝士为 Command Code、叮叮为 Cline，Command 首次/warm/App 重启、文件增删、内置 CLI 和数值主路径已过。
+队员乙为 Command Code、队员甲为 Cline，Command 首次/warm/App 重启、文件增删、内置 CLI 和数值主路径已过。
 Cline 仍用官方 ACP；已补齐 compaction policy/observer 展示，但当前上游 ACP 没有启用原生 compaction，
 可选 Plugin 缺失后仍会调用模型，尚不能将 Bootstrap 从 first_payload 安全移走。
 

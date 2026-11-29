@@ -438,7 +438,7 @@ function coreSnapshot(): unknown {
     schemaVersion: 1,
     focusRunId: 'run-a',
     thread: { id: 'camp-a', title: '产品讨论' },
-    agent: { id: 'agent-a', displayName: '叮叮' },
+    agent: { id: 'agent-a', displayName: '成员甲' },
     runs: [{
       id: 'run-a',
       threadTurnId: 'turn-a',

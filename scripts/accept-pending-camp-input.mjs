@@ -76,7 +76,7 @@ try {
     assert.deepEqual(item.content.filter((segment) => segment.kind === 'member_mention'), [{ kind: 'member_mention', agentId: 'agent_2' }])
   }
   assert.equal((await snapshot(threadId)).messages.filter((message) => message.authorType === 'user').length, 1)
-  check('继续发给芝士的 B、C、D 依次私有入队，目标没有变成默认队长叮叮')
+  check('继续发给队员乙的 B、C、D 依次私有入队，目标没有变成默认队长队员甲')
 
   const heldHead = initialQueue.items[0]
   const headEdit = await edit(heldHead, { type: 'begin' })
@@ -137,7 +137,7 @@ try {
   }
   assert.equal((await queue(threadId)).items.length, 0)
   report.fifo = runs.map(({ id, status, startedAt, endedAt, runtimeModel }) => ({ id, status, startedAt, endedAt, runtimeModel }))
-  check('取消队首编辑后，芝士按 B → C → D → 附件消息各执行一次；后条等待前条结束')
+  check('取消队首编辑后，队员乙按 B → C → D → 附件消息各执行一次；后条等待前条结束')
 
   const publishedAttachment = publicInputs[4]
   assert.equal(publishedAttachment.attachments.length, 1)
@@ -149,7 +149,7 @@ try {
     && message.threadTurnId === publishedAttachment.threadTurnId && message.body.includes(attachmentToken)))
   assert.equal((await core.request('camp.composerDraft.get', { threadId })).attachments.length, 0)
   report.attachment = { threadMessageId: publishedAttachment.id, threadTurnId: publishedAttachment.threadTurnId, receivedBy: 'agent_2', contentVerified: true }
-  check('Pending 附件发布为 Message source ref；Runtime resolver 让芝士实际读到文件内的随机校验值')
+  check('Pending 附件发布为 Message source ref；Runtime resolver 让队员乙实际读到文件内的随机校验值')
 
   // One Stop lets Core advance after cancellation settles; there is no queue mode to resume.
   const stopFirst = await createConfiguredCampAndSend(core.request, {

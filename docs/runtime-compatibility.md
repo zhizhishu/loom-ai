@@ -320,7 +320,7 @@ Command Code 1.64.0 已在 macOS arm64 隔离 Home 与本机模型 fixture 下�
 2026-10-05 官方 1.74.1 ACP 接入共享 Core Host/Fleet 和 Product identity `command-code-cli`，Migration 185
 升级 schema 135，macOS arm64 为 Preview，其他平台 NotQualified。Bootstrap 改为带加载/绑定门禁的官方
 System Mod；真实 Core 门禁、同 PID A→B→A、五种 mode、原生 BYOK 模型生成、warm/exact cold、手动及自动
-压缩后身份/记忆保留已通过。隔离 App 中芝士已切换 Command Code，真实读写中文/空格路径、可点击 +1/−1、
+压缩后身份/记忆保留已通过。隔离 App 中队员乙已切换 Command Code，真实读写中文/空格路径、可点击 +1/−1、
 内置 CLI 公开发送、warm 与 App/Core 重启恢复通过。ACP 的 `session/set_model` 拒绝自定义 ID，但原生
 config.json.model 默认值可使用同一 BYOK；目录缺省补 runtime-default 哨兵，不伪造可选模型。
 prompt 四桶按输入已含缓存归约，标准 usage_update 提供本次实测 272000 窗口；Session 累计用量/费用

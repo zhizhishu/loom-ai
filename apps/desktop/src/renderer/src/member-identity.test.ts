@@ -3,7 +3,7 @@ import { firstGrapheme } from './member-identity'
 
 describe('firstGrapheme', () => {
   it('keeps composed user-perceived characters intact', () => {
-    expect(firstGrapheme('沐瓦')).toBe('沐')
+    expect(firstGrapheme('成员乙')).toBe('成')
     expect(firstGrapheme('  e\u0301clair')).toBe('e\u0301')
     expect(firstGrapheme('👩🏽‍💻 developer')).toBe('👩🏽‍💻')
   })

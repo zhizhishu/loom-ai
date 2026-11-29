@@ -17,7 +17,7 @@ vi.mock('../MemberAvatar', async () => {
 })
 
 const mockedMemberAvatar = vi.mocked(MemberAvatar)
-const agent = { agentId: 'a-1', displayName: 'Muwa', avatarRef: 'builtin:muwa' } as unknown as AgentProfile
+const agent = { agentId: 'a-1', displayName: 'Nova', avatarRef: 'managed:demo' } as unknown as AgentProfile
 
 describe('LoomMark brand identity', () => {
   it('renders the approved bundled image as a 30px non-draggable LOOM mark', () => {
@@ -48,7 +48,7 @@ describe('Avatar personal identity', () => {
     const html = renderToStaticMarkup(createElement(Avatar, { agent, size: 34 }))
     expect(mockedMemberAvatar).toHaveBeenCalledTimes(1)
     expect(mockedMemberAvatar.mock.calls[0][0]).toMatchObject({
-      agentId: 'a-1', avatarRef: 'builtin:muwa', displayName: 'Muwa', size: 'workspace', decorative: true
+      agentId: 'a-1', avatarRef: 'managed:demo', displayName: 'Nova', size: 'workspace', decorative: true
     })
     expect(html).not.toContain('loom-brand-user-approved')
     expect(html).toContain('--ln-avatar-size:34px')
@@ -56,10 +56,10 @@ describe('Avatar personal identity', () => {
 
   it('keeps the initials fallback when no member is selected', () => {
     mockedMemberAvatar.mockClear()
-    const named = renderToStaticMarkup(createElement(Avatar, { agent: null, name: 'Muwa' }))
+    const named = renderToStaticMarkup(createElement(Avatar, { agent: null, name: 'Nova' }))
     expect(named).toContain('class="ln-avatar-fallback"')
     expect(named).toContain('aria-hidden="true"')
-    expect(named).toContain('>M<')
+    expect(named).toContain('>N<')
     expect(renderToStaticMarkup(createElement(Avatar, {}))).toContain('>L<')
     expect(mockedMemberAvatar).not.toHaveBeenCalled()
   })

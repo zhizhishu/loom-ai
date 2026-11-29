@@ -105,9 +105,9 @@ DeviceReceipt { invocationId, nodeId, generation, state, outputDigest?, evidence
 ## 四、跨层执行示例：你发一句话，群 Bot 与工兵真的工作
 
 ```text
-群聊: “Hanzi 负责 Octopus，Linxi 改 UI，让测试 Bot 验收”
-  -> ChatRouter 只唤醒 Hanzi，记录来源
-  -> Goal + Step DAG + Assignment (Lead=Hanzi，不自动高权限)
+群聊: “队员甲 负责 Octopus，队员乙 改 UI，让测试 Bot 验收”
+  -> ChatRouter 只唤醒 队员甲，记录来源
+  -> Goal + Step DAG + Assignment (Lead=队员甲，不自动高权限)
   -> ACCP 式 context snapshot + claim + lease/fence
   -> Agent Worker (RuntimePort Pi 或 DSH，在 Cloud 或某台本地机器)
   -> 需要电脑B文件/PTY -> DeviceInvocation (Device-only Node，无 Pi/DSH)

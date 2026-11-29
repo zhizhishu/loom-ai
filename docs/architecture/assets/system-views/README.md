@@ -5,7 +5,7 @@
 ## 文件与配图
 
 - `source/system-overview.mjs`：系统全景及共享配色、文字和连线工具。
-- `source/member-execution.mjs`：咕咕的身份关系、三条 Conversation 中的执行交接。
+- `source/member-execution.mjs`：队员丙的身份关系、三条 Conversation 中的执行交接。
 - `source/collaboration-comics.mjs`：A2A 四格漫画、协作组织场景及共享手绘组件。图 05 覆盖轻量 Lead、直接协作、Task、Skill、多目标消息与普通回复接续。
 - `source/toolkit-stack.mjs`：CLI + Skill Toolkit 和技术栈架构。
 - `source/context-memory.mjs`：三层 Bootstrap 与六层动态上下文、长会话漫画，以及记忆的主动提报与持续演进。书架区分共同记忆、队员记忆和队员间记忆；演进面板表达晋升、修订、替代与遗忘，回环连线将读取后的实践反馈带回提报。
@@ -27,7 +27,7 @@
 | 10 记忆提报与持续演进 | [手绘图源](source/context-memory.mjs) | [矢量图](10-memory-governance.svg) | [位图](10-memory-governance.png) |
 | 11 技术栈架构 | [架构图源](source/toolkit-stack.mjs) | [矢量图](11-technology-stack.svg) | [位图](11-technology-stack.png) |
 
-角色插图嵌入仓库内置的[叮叮](../../../../apps/desktop/src/renderer/src/assets/characters/luoke/icon-192.png)、[芝士](../../../../apps/desktop/src/renderer/src/assets/characters/muwa/icon-192.png)与[咕咕](../../../../apps/desktop/src/renderer/src/assets/characters/mianzhi/icon-192.png)头像，遵循[角色资产说明](../../../../apps/desktop/src/renderer/src/assets/characters/ASSET-NOTICE.md)。角色分工沿用各自资料，图中的协作请求是说明用场景。
+角色插图嵌入仓库内置的[队员甲](../../../../apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-1.png)、[队员乙](../../../../apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-2.png)与[队员丙](../../../../apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-3.png)头像，遵循[项目素材来源与授权](../../../../legal/provenance/ai-generated-project-artwork.md)。角色分工沿用各自资料，图中的协作请求是说明用场景。
 
 [Codex 图标](../../../../apps/desktop/src/renderer/src/assets/runtime-logos/codex-color.svg)与 [Claude Code 图标](../../../../apps/desktop/src/renderer/src/assets/runtime-logos/claudecode-color.svg)来自仓库内置资源，来源及许可见 [Runtime 图标资产说明](../../../../apps/desktop/src/renderer/src/assets/runtime-logos/ASSET-NOTICE.md)。
 

@@ -1296,8 +1296,8 @@ Object.assign(window, { startupTest: {
     if (root) flushSync(() => root!.unmount())
     root = createRoot(document.getElementById('root')!)
     const preflight: ThreadCreationPreflight = {
-      admissible: true, blockers: [], initialLeadAgentId: '洛可',
-      presentMembers: ['洛可', '沐瓦', '阿澈', '泽安'].map((displayName, index) => ({
+      admissible: true, blockers: [], initialLeadAgentId: '成员甲',
+      presentMembers: ['成员甲', '成员乙', '阿澈', '泽安'].map((displayName, index) => ({
         agentId: displayName, displayName, memberOrder: index, runtimeConfigured: state !== 'empty' && index < 2,
         runtimeReadiness: index === 0 ? 'light_ready' : index === 1 ? 'ready' : 'runtime_not_configured'
       }))

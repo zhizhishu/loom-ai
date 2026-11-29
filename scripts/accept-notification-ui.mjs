@@ -421,7 +421,7 @@ async function insertMessageMention(messageId, body, threadTurnId = null, modifi
       created_at, updated_at, structured_content_json, content_digest
     ) SELECT
       ${sqlLiteral(messageId)}, id, last_message_sequence, 'agent',
-      COALESCE(default_lead_agent_id, 'agent-muwa'), NULL,
+      COALESCE(default_lead_agent_id, 'agent-member-2'), NULL,
       ${sqlLiteral(`@你 ${body}`)}, 'default', '[]', NULL,
       ${threadTurnId ? sqlLiteral(threadTurnId) : 'NULL'}, NULL, NULL, 1,
       ${timestamp}, ${timestamp}, ${sqlLiteral(structuredContent)},

@@ -25,7 +25,7 @@ const run = (over: Partial<AgentRunView> = {}): AgentRunView => ({
   endedAt: '2026-11-22T00:39:17.000Z', updatedAt: '2026-11-22T00:39:17.000Z', ...over })
 
 const profile = (over: Partial<AgentProfile> = {}): AgentProfile => ({
-  agentId: 'a', displayName: 'Hanzi', avatarRef: null, accent: null, teamRole: '开发',
+  agentId: 'a', displayName: 'Nova', avatarRef: null, accent: null, teamRole: '开发',
   professionalResponsibilities: '', personalityTraits: [], workingPrinciples: '', growthTopic: '',
   defaultCapabilities: [], presence: 'present', runtimeConfiguration: null,
   runtimeReadiness: { status: 'runtime_not_configured', blockers: [] },
@@ -40,7 +40,7 @@ const snapshot = (over: Partial<ThreadSnapshot> = {}): ThreadSnapshot => ({
     id: 'm1', sequence: 1, authorType: 'user', authorId: 'local_user', authorDisplayName: null,
     body: '你好', withdrawn: false, attachments: [], agentRunId: null, createdAt: '2026-11-22T00:00:00.000Z'
   }],
-  members: [{ agentId: 'a', displayName: 'Hanzi', avatarRef: null, teamRole: '开发', accent: '#000',
+  members: [{ agentId: 'a', displayName: 'Nova', avatarRef: null, teamRole: '开发', accent: '#000',
     membershipStatus: 'active', leaveRequestedAt: null, profilePresence: 'present', memberOrder: 0,
     isDefaultLead: true, version: 1 }],
   membershipReconciliations: [], tasksEnabled: false, approvals: [], agentRuns: [],
@@ -93,14 +93,14 @@ describe('run activity line (Mikka activityLine)', () => {
 
 describe('running row (Mikka agent-activity working row)', () => {
   it('shows a live loader row with the assistant name while a run is active', () => {
-    const html = renderToStaticMarkup(createElement(RunningActivity, { label: 'Hanzi正在处理' }))
+    const html = renderToStaticMarkup(createElement(RunningActivity, { label: 'Nova正在处理' }))
     expect(html).toContain('ln-running-status')
     expect(html).toContain('data-state="working"')
     expect(html).toContain('aria-busy="true"')
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-live="polite"')
     expect(html).toContain('data-size="sm"')
-    expect(html).toContain('Hanzi正在处理')
+    expect(html).toContain('Nova正在处理')
   })
   it('offers stop for a running row, then leaves the stopped conclusion line', () => {
     const active = conversation({
@@ -117,7 +117,7 @@ describe('running row (Mikka agent-activity working row)', () => {
     expect(stopping).toContain('正在停止…')
     const stopped = conversation({ snapshot: { agentRuns: [run({ status: 'cancelled' })] } })
     expect(stopped).not.toContain('aria-label="停止本次运行"')
-    expect(stopped).toContain('>Hanzi</span><span>已停止</span>')
+    expect(stopped).toContain('>Nova</span><span>已停止</span>')
   })
   it('inserts terminal run events into the timed flow as clickable grey lines', () => {
     const first = snapshot().messages[0]
@@ -133,20 +133,20 @@ describe('running row (Mikka agent-activity working row)', () => {
     expect(html.match(/data-event-line="runFinished"/gu)).toHaveLength(3)
     expect(html).toContain('ln-run-event-line')
     expect(html).toContain('ln-run-event-chip')
-    expect(html).toContain('>Hanzi</button><span>已停止</span>')
-    expect(html).toContain('>Hanzi</button><span>运行失败</span>')
-    expect(html).toContain('>Hanzi</button><span>运行完成</span>')
-    expect(html).toContain('aria-label="Hanzi · 已停止，跳到触发消息"')
+    expect(html).toContain('>Nova</button><span>已停止</span>')
+    expect(html).toContain('>Nova</button><span>运行失败</span>')
+    expect(html).toContain('>Nova</button><span>运行完成</span>')
+    expect(html).toContain('aria-label="Nova · 已停止，跳到触发消息"')
     const eventAt = html.indexOf('data-event-line="runFinished"')
     expect(html.indexOf('你好')).toBeLessThan(eventAt)
     expect(eventAt).toBeLessThan(html.indexOf('后来'))
   })
   it('keeps the working row in the transcript and drops it once the run failed', () => {
     expect(conversation({ snapshot: { agentRuns: [run({ status: 'running', endedAt: null })] } }))
-      .toContain('Hanzi正在处理')
+      .toContain('Nova正在处理')
     const failed = conversation({ snapshot: { agentRuns: [run()] } })
-    expect(failed).not.toContain('Hanzi正在处理')
-    expect(failed).toContain('>Hanzi</span><span>运行失败</span>')
+    expect(failed).not.toContain('Nova正在处理')
+    expect(failed).toContain('>Nova</span><span>运行失败</span>')
     const questions: import('./pi-questions').PiQuestion[] = [{
       threadId: 'th', agentRunId: 'r1', executionEpoch: 1, hostInstanceId: 'host', agentId: 'a',
       status: 'waiting_for_user', request: { id: 'question', method: 'select', title: '选哪一个？', options: ['A', 'B'] }
@@ -154,7 +154,7 @@ describe('running row (Mikka agent-activity working row)', () => {
     const waiting = conversation({ snapshot: { agentRuns: [run({ status: 'running', endedAt: null })] }, questions })
     expect(waiting).toContain('等你回答')
     expect(waiting).toContain('选哪一个？')
-    expect(waiting).not.toContain('Hanzi正在处理')
+    expect(waiting).not.toContain('Nova正在处理')
     const otherThread = conversation({ questions: [{ ...questions[0], threadId: 'other' }] })
     expect(otherThread).not.toContain('选哪一个？')
   })
@@ -183,7 +183,7 @@ describe('run failure block (Mikka thread-failure)', () => {
   it('says the runtime is not configured where the user got stuck', () => {
     expect(runRuntimeGuidance(profile())).toEqual({ available: false, status: '未配置智能体' })
     expect(conversation({ snapshot: { agentRuns: [run({ failure: failure() })] } }))
-      .toContain('Hanzi · 未配置智能体。先配置好运行端，再重试这次请求。')
+      .toContain('Nova · 未配置智能体。先配置好运行端，再重试这次请求。')
   })
   it('keeps the failed lane visible as automatic while its watchdog retry is running', () => {
     const original = run({ automaticRetryEligible: true, failure: failure() })
@@ -287,7 +287,7 @@ describe('activity dialog rows (Mikka activityLine)', () => {
   it('prints how long each run worked, why it failed and how to retry', () => {
     const html = renderToStaticMarkup(createElement(RunActivityHistory, {
       runs: [run({ failure: failure() }), run({ id: 'r2', status: 'running', endedAt: null })],
-      agents: [{ agentId: 'a', displayName: 'Hanzi' }], sending: false, onRetry: () => {}
+      agents: [{ agentId: 'a', displayName: 'Nova' }], sending: false, onRetry: () => {}
     }))
     expect(html).toContain('ln-activity-row')
     expect(html).toContain('工作了 39 分 17 秒 · 失败')

@@ -185,7 +185,7 @@ export function conversationItems(
 /**
  * Read-only bootstrap: prefer Missions that are executing, then any Mission, then any Thread.
  *
- * 入口行来自 Core 已过滤的 `members.list`；前端不再按旧预置标记做二次筛选。
+ * 入口行直接来自 Core 的 `members.list`；前端不按预置标记做二次筛选。
  */
 export function bootstrapSelection(
   items: ConversationItem[],

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { botMemberAvatarRef } from '@contracts'
 import { createRoot } from 'react-dom/client'
 import type { AgentProfile, AutomationRunSummary, AutomationView, CoreEvent, ProjectNavigationGroup, RovaiApi, ThemeId } from '@contracts'
 import { AutomationWorkspace } from '../../../apps/desktop/src/renderer/src/AutomationWorkspace'
@@ -15,10 +16,17 @@ const params = new URLSearchParams(location.search)
 const theme = params.get('theme') === 'night' ? 'night' : 'day'
 applyAppearanceSnapshot(document.documentElement, { ...DEFAULT_APPEARANCE, preference: theme, resolvedTheme: theme })
 const now = '2026-09-07T01:00:00Z'
+// Fixture-only managed asset behind the bot refs; it never leaves this page.
+const FIXTURE_AVATAR_ASSET = '2b945f3f-4b45-4ae5-92b2-739fce600338'
+const FIXTURE_AVATAR_SHAPES = ['book', 'cat', null] as const
 const agents: AgentProfile[] = [
-  ['luoke', '洛克', '工程实现'], ['mianzhi', '棉枝', '技术写作'], ['qilu', '祈露', '产品设计']
-].map(([id, displayName, teamRole], memberOrder) => ({
-  agentId: id, displayName, teamRole, avatarRef: `rovai://member-avatar/builtin/${id}/v1`, accent: null,
+  ['成员甲', '工程实现'], ['成员乙', '技术写作'], ['成员丙', '产品设计']
+].map(([displayName, teamRole], memberOrder) => ({
+  agentId: `agent_${memberOrder + 1}`, displayName, teamRole,
+  avatarRef: FIXTURE_AVATAR_SHAPES[memberOrder]
+    ? botMemberAvatarRef(FIXTURE_AVATAR_SHAPES[memberOrder]!, memberOrder === 0 ? '#1f7cf2' : '#f97316', FIXTURE_AVATAR_ASSET)
+    : null,
+  accent: null,
   professionalResponsibilities: '', personalityTraits: [], workingPrinciples: '', growthTopic: '', defaultCapabilities: [],
   presence: 'present', runtimeConfiguration: { adapterKind: 'codex-cli', model: { mode: 'explicit', modelId: 'gpt-5.4', options: {} }, permissions: { adapterKind: 'codex-cli', schemaVersion: 1, values: {} } },
   runtimeReadiness: { status: 'ready', blockers: [] }, memberOrder, version: 1, createdAt: now, updatedAt: now, removedAt: null

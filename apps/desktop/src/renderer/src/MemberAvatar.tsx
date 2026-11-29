@@ -1,7 +1,6 @@
 import { uiAttribute } from './interface-language'
 import { useState, type CSSProperties } from 'react'
 import { parseControlledMemberAvatarRef } from '@contracts'
-import { builtinMemberAvatarAssets, builtinMemberBotAvatar } from './member-avatar-registry'
 import { firstGrapheme } from './member-identity'
 import { identityColorToken } from './theme'
 import { avatarDisplayStyle } from './member-avatar-crop'
@@ -40,21 +39,17 @@ export function MemberAvatar({
   className
 }: MemberAvatarProps): React.JSX.Element {
   const parsed = avatarRef ? parseControlledMemberAvatarRef(avatarRef) : null
-  const builtin = builtinMemberAvatarAssets(avatarRef)
-  const builtinBot = builtinMemberBotAvatar(avatarRef)
   const managed = useManagedAvatarUrl(avatarRef, 'icon')
-  const renditionKey = parsed?.kind === 'builtin'
-    ? `${avatarRef}:glyph`
-    : parsed?.kind === 'bot'
-      ? `${avatarRef}:bot`
-      : parsed?.kind === 'managed'
-        ? `${avatarRef}:icon`
-        : 'fallback'
+  // Retired built-in references render the neutral name-badge fallback.
+  const renditionKey = parsed?.kind === 'bot'
+    ? `${avatarRef}:bot`
+    : parsed?.kind === 'managed'
+      ? `${avatarRef}:icon`
+      : 'fallback'
   const [failedRenditionKey, setFailedRenditionKey] = useState<string | null>(null)
   const failed = failedRenditionKey === renditionKey
   const hasManagedImage = parsed?.kind === 'managed' && managed.url && !failed
   const botShape = parsed?.kind === 'bot' ? openBotAvatarShape(parsed.id) : null
-  const hasBuiltinImage = parsed?.kind === 'builtin' && builtin && !failed && !builtinBot
   const hasBotAvatar = Boolean(parsed?.kind === 'bot' && parsed.color && botShape)
   const style = {
     '--member-avatar-accent': identityColorToken(agentId),
@@ -75,23 +70,6 @@ export function MemberAvatar({
       aria-busy={!decorative && managed.loading ? true : undefined}
       {...semanticProps}
     >
-      {hasBuiltinImage && (
-        <img
-          className="member-avatar-image"
-          src={builtin.icon}
-          alt=""
-          draggable={false}
-          onError={() => setFailedRenditionKey(renditionKey)}
-        />
-      )}
-      {builtinBot && (
-        <OpenBotAvatar
-          definition={builtinBot.definition}
-          color={builtinBot.color}
-          label=""
-          className="member-avatar-bot"
-        />
-      )}
       {hasBotAvatar && parsed?.kind === 'bot' && botShape && (
         <OpenBotAvatar
           definition={botShape.definition}
@@ -111,7 +89,7 @@ export function MemberAvatar({
           onError={() => setFailedRenditionKey(renditionKey)}
         />
       )}
-      {!hasBuiltinImage && !hasManagedImage && !hasBotAvatar && !builtinBot && (
+      {!hasManagedImage && !hasBotAvatar && (
         <span className="member-avatar-fallback" aria-hidden="true">
           {firstGrapheme(displayName)}
         </span>

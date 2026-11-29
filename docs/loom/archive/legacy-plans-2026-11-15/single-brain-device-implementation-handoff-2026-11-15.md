@@ -14,7 +14,7 @@ A＝**Rust Core + 一个 Agent Harness**：规划、记忆、分工、审查、�
 - **H2 A 模型→B/C 设备：尚未实现双节点 E2E**。现有 Core/R2 的 `loom.workspace.list/read/run/poll/cancel` 与 Node Workspacerpc 支持真实 AgentRun lease 和固定 `git.status`；R2 **不等于任意 Shell、任意文件路径或 GUI**。目前证据仍只到源码和旧单节点测试，真实双 Node fixture/断线负例和云 A 单 Harness 真实多设备执行未完成。Pi 只读报告 `h2-workspace-rpc-scout.txt`；两节点 fixture 的只读工兵计划进行中，不能提前当 PASS。
 - **H4 右侧 UI：源码、单测、构建、隔离预览静态资源完成**。Pi 工兵同 session `679d9931d8ee4e9096d2c97efc63fed6` 只改 `loom-native/Inspector.tsx` 和 `product.css`；主管纠正标题与四 Tab **必须整体在 Hero 下**，选中助手真实 Avatar / 会话名在可缩短约上1/3，Existing OpenBotAvatar 引擎随鼠标动、遵守 reduced-motion。专项 Vitest **30/30**、`pnpm typecheck` **exit 0**、`pnpm build:web` **exit 0**，本轮 build 生成 `out/web`。
 - **H4 已激活到用户的隔离预览（仅前端静态文件）**：`http://127.0.0.1:64851/`，Host PID `12944` 身份验证为 `kit/bin/loom-host.exe`，`kit` 和 `data` 均位于 `_artifacts/loom-ultimate-20261113/resume-01/preview/`。新 `index.html` SHA-256 `46f3f01923bf039179d2fe4d9a448c99c7d5745a8498fae04d8de24a6bf4376a`（与部署证据 JSON 一致）；真实的静态切换见下路径。第一次校验误把 Host 的 `__ROVAI_HOST_KIND__` 运行时插值与原 HTML 字节直接比较，已自动回滚；第二次按实际 `server` 插值校验，HTTP 首页/新 JS 和 CSS 均 200，新旧资源共存，Host PID、端口、Core 数据根未变，原 web 可回滚备份 `kit/web-backup-20261115-hero`。
-- **H4 尚未完成**：用户聊天图三“粉发绿眼黑猫耳”透明抠图、左上 LOGO、favicon、眼睛分层、真实浏览器窗口细节视觉验收；现有源图未移入 Windows 项目。不要以静态构建成功谎称品牌素材已完成，也不要让用户普通 Hanzi/Linxi 头像全被品牌替换。
+- **H4 尚未完成**：用户聊天图三“粉发绿眼黑猫耳”透明抠图、左上 LOGO、favicon、眼睛分层、真实浏览器窗口细节视觉验收；现有源图未移入 Windows 项目。不要以静态构建成功谎称品牌素材已完成，也不要让用户普通 队员甲/队员乙 头像全被品牌替换。
 - **H5 生产云端/设备安装**：未做。没有真实云 A 和独立 B/C 物理主机的授权状态/节点凭据/后台常驻安装验收，不能声称“已部署双设备”或“已发布”。
 
 ## 可恢复证据与当前运行状态

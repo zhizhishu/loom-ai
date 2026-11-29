@@ -324,15 +324,6 @@ const api: RovaiApi = {
     completeWelcome() {
       return ipcRenderer.invoke('rovai:onboarding-complete-welcome')
     },
-    selectMember(role) {
-      return ipcRenderer.invoke('rovai:onboarding-select-member', role)
-    },
-    showMemberSelection() {
-      return ipcRenderer.invoke('rovai:onboarding-show-member-selection')
-    },
-    completeMemberSelection() {
-      return ipcRenderer.invoke('rovai:onboarding-complete-member-selection')
-    },
     setRuntimeSelection(selection) {
       return ipcRenderer.invoke('rovai:onboarding-set-runtime-selection', selection)
     },

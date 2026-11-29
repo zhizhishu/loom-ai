@@ -9,11 +9,11 @@ vi.mock('./assistant-service',()=>({createAssistant:mocks.create,readAssistant:m
 vi.mock('./capability-service',()=>({createCapabilityPort:()=>({read:mocks.readCatalog,save:mocks.saveCatalog})}))
 vi.mock('./room-service',()=>({roomPort:()=>({}),emptyRoomDraft:()=>({name:null,memberAgentIds:[],leadAgentId:'',workspace:null,collaborationMode:'peer'}),createRoom:mocks.createRoom}))
 
-const agent={agentId:'new-1',displayName:'Hanzi',version:3,presence:'present',removedAt:null} as AgentProfile
+const agent={agentId:'new-1',displayName:'Nova',version:3,presence:'present',removedAt:null} as AgentProfile
 const runtime={adapterKind:'pi',model:{mode:'runtime_default'},permissions:{adapterKind:'pi',schemaVersion:1,values:{}}} as MemberRuntimeConfiguration
-function draft():AssistantSetupDraft{return {identity:{name:'Hanzi',role:'实现',purpose:'做成可验证的结果',style:[]},avatarRef:null,runtime:null,capabilityKeys:[],workspace:null,openConversation:false}}
+function draft():AssistantSetupDraft{return {identity:{name:'Nova',role:'实现',purpose:'做成可验证的结果',style:[]},avatarRef:null,runtime:null,capabilityKeys:[],workspace:null,openConversation:false}}
 function item(id:string,selected=false,source='能力库'):CapabilityItem{return {id,kind:'skill',name:id,note:'',source,scope:'cloud',selected,origin:'explicit',toolNames:[],risk:null}}
-function catalog(items:CapabilityItem[]=[]):CapabilityCatalog{return {agentId:'new-1',displayName:'Hanzi',teamRole:'实现',runtime:'pi',revision:'revision-5',identity:{displayName:'Hanzi',teamRole:'实现',professionalResponsibilities:'做成可验证的结果',personalityTraits:[],workingPrinciples:'真实验证',growthTopic:''},items}}
+function catalog(items:CapabilityItem[]=[]):CapabilityCatalog{return {agentId:'new-1',displayName:'Nova',teamRole:'实现',runtime:'pi',revision:'revision-5',identity:{displayName:'Nova',teamRole:'实现',professionalResponsibilities:'做成可验证的结果',personalityTraits:[],workingPrinciples:'真实验证',growthTopic:''},items}}
 function environment(){return {client:{request:vi.fn().mockResolvedValue({status:'applied',payload:{version:4}})}} as unknown as BusinessEnvironment}
 
 beforeEach(()=>{
@@ -23,7 +23,7 @@ beforeEach(()=>{
 describe('assistant setup is one resumable user operation',()=>{
  it('normalizes selection ordering for replay but preserves content changes',()=>{
   const a=draft();a.capabilityKeys=['skill:b','skill:a'];const b={...a,capabilityKeys:['skill:a','skill:b']}
-  expect(setupSignature(a)).toBe(setupSignature(b));expect(setupSignature({...a,identity:{...a.identity,name:'Yezi'}})).not.toBe(setupSignature(a))
+  expect(setupSignature(a)).toBe(setupSignature(b));expect(setupSignature({...a,identity:{...a.identity,name:'Iris'}})).not.toBe(setupSignature(a))
  })
  it('validates before any Core write',async()=>{
   const value=draft();value.identity.name=' '
@@ -129,7 +129,7 @@ describe('identity-first creation',()=>{
   const hooks=draft();hooks.capabilityKeys=['hook:cleanup']
   expect(setupProblemList(hooks).map(issue=>issue.field)).toEqual(['runtime'])
   const clash=draft()
-  expect(setupProblemList(clash,['hanzi'])).toEqual([{field:'identity',message:'这个名字已被使用，请换一个名字。'}])
+  expect(setupProblemList(clash,['Nova'])).toEqual([{field:'identity',message:'这个名字已被使用，请换一个名字。'}])
   // 旧调用方的文案与顺序不变。
   expect(setupProblems(unnamed)).toEqual(setupProblemList(unnamed).map(issue=>issue.message))
  })
@@ -137,15 +137,16 @@ describe('identity-first creation',()=>{
   const unnamed=draft();unnamed.identity.name='   '
   expect(canCreateQuickly(unnamed,[])).toBe(false)
   expect(canCreateQuickly(draft(),[])).toBe(true)
-  expect(canCreateQuickly(draft(),['Hanzi'])).toBe(false)
+  expect(canCreateQuickly(draft(),['Nova'])).toBe(false)
   const long=draft();long.identity.name='x'.repeat(41)
   expect(canCreateQuickly(long,[])).toBe(false)
  })
  it('submits identity and avatar only: no runtime, capability, workspace or room',async()=>{
-  const full={...draft(),avatarRef:'rovai://member-avatar/builtin/qilu/v1',runtime,capabilityKeys:['skill:a'],workspace:{name:'仓库',projectPath:'/owned/work'} as WorkspaceSelection,openConversation:true}
+  const customAvatar='rovai://member-avatar/managed/00000000-0000-0000-0000-000000000001'
+  const full={...draft(),avatarRef:customAvatar,runtime,capabilityKeys:['skill:a'],workspace:{name:'仓库',projectPath:'/owned/work'} as WorkspaceSelection,openConversation:true}
   const quick=quickCreateDraft(full)
   expect(quick.identity).toEqual(full.identity)
-  expect(quick.avatarRef).toBe('rovai://member-avatar/builtin/qilu/v1')
+  expect(quick.avatarRef).toBe(customAvatar)
   expect(quick.runtime).toBeNull();expect(quick.capabilityKeys).toEqual([]);expect(quick.workspace).toBeNull();expect(quick.openConversation).toBe(false)
   const env=environment()
   mocks.readCatalog.mockRejectedValueOnce(new Error('catalog unavailable'))
@@ -153,7 +154,7 @@ describe('identity-first creation',()=>{
   expect(mocks.readCatalog).not.toHaveBeenCalled();expect(mocks.saveCatalog).not.toHaveBeenCalled()
   expect(result).toEqual({status:'complete',agent,threadId:null,warning:null})
   expect(mocks.create).toHaveBeenCalledTimes(1)
-  expect(mocks.create.mock.calls[0][0].avatarRef).toBe('rovai://member-avatar/builtin/qilu/v1')
+  expect(mocks.create.mock.calls[0][0].avatarRef).toBe(customAvatar)
   expect(env.client.request).not.toHaveBeenCalled();expect(mocks.createRoom).not.toHaveBeenCalled()
  })
 })

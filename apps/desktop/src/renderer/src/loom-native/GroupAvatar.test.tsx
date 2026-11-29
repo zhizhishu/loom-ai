@@ -15,7 +15,7 @@ vi.mock('../MemberAvatar', async () => {
 
 const mockedMemberAvatar = vi.mocked(MemberAvatar)
 const member = (agentId: string): AgentProfile => ({
-  agentId, displayName: agentId, avatarRef: `builtin:${agentId}`
+  agentId, displayName: agentId, avatarRef: null
 } as unknown as AgentProfile)
 
 // 群头像照抄 Mikka `components/nav/group-avatar.tsx:22,29-35`：成员头像横向重叠、

@@ -293,7 +293,7 @@ Follow `error.recovery` on failure; see [Recovery](recovery.md).
 
 ## r3 修订（2026-11-01，已二次确认，已实施）
 
-起因：bero 远端真实冒烟（Mission `rvm_01a193ed…`，Lead 用 Codex + Octopus）中，叮叮已能执行 `rovai loom status` 并读到 LOOM 指引，但 `rovai loom plan` 连续返回 `builtin_tool.invalid_input`：`--help` 只列出 `criteria` / `tasks` / `dependencies` 是数组，没有每一项的字段；reference 也没有计划文件样例。本机用已装 `rovai.exe` 复现：正确样例通过校验；带 `assigneeAgentId: null`、多一个字段、字段名写错、`condition` 写大写，全部只得到同一句通用 `invalid_input`。
+起因：bero 远端真实冒烟（Mission `rvm_01a193ed…`，Lead 用 Codex + Octopus）中，队员甲已能执行 `rovai loom status` 并读到 LOOM 指引，但 `rovai loom plan` 连续返回 `builtin_tool.invalid_input`：`--help` 只列出 `criteria` / `tasks` / `dependencies` 是数组，没有每一项的字段；reference 也没有计划文件样例。本机用已装 `rovai.exe` 复现：正确样例通过校验；带 `assigneeAgentId: null`、多一个字段、字段名写错、`condition` 写大写，全部只得到同一句通用 `invalid_input`。
 
 只改模型可见文本，不改 schema、权限、身份注入或领域行为。
 
@@ -392,7 +392,7 @@ Pi managed workflow tool 的说明同步为同一规则。inputSchema/outputSche
 
 ### r4 二次确认
 
-用户/Hark 于 2026-11-26 10:45 明确指示“按现有代码路径补上默认策略（照 Mikka factory 默认，不新增表），让主助手真的派 WorkerA/Hanzi 各自独立 run，Review 能落库”。该指令即本 revision 的实施确认。
+用户/Hark 于 2026-11-26 10:45 明确指示“按现有代码路径补上默认策略（照 Mikka factory 默认，不新增表），让主助手真的派 WorkerA/队员甲 各自独立 run，Review 能落库”。该指令即本 revision 的实施确认。
 
 ### r4 验证
 

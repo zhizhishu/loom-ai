@@ -82,7 +82,6 @@ import type {
   AgentRunExecutionEvidenceView,
   AgentRunView,
   RuntimeExecutionMetricsSnapshot,
-  BuiltinMemberAvatarRole,
   ThreadComposerDraftView,
   ComposerDocument,
   ThreadComposerReplyRecipient,
@@ -345,7 +344,6 @@ export type ThreadInspectorTab = 'tasks' | 'members'
 export type ThreadConversationView = 'conversation' | 'world'
 export interface FirstRunThreadContext {
   memberAgentId: string
-  memberRole: BuiltinMemberAvatarRole
 }
 export interface ThreadMemberAddOutcome {
   addedAgentIds: string[]

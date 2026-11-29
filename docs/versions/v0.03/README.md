@@ -167,7 +167,7 @@ type ModelOptionDescriptor = {
 ### TM-05 通用成员身份与角色外观
 
 - **状态**：已确认
-- `AgentProfile` 是可由用户创建的通用成员身份，不再假定成员只能是洛可、沐瓦、眠枝和绮露四个内置角色。
+- `AgentProfile` 是可由用户创建的通用成员身份，不再假定成员只能是队员甲、队员乙、队员丙和队员丁四个内置角色。
 - `handle` 与 `displayName` 是身份字段；头像、角色标签、身份强调色和短角色标题是可选展示字段。
 - 现有动物角色信息保留，但从必填 `species` 迁移为可空 `personaLabel`，新成员不必具有动物设定。
 - `roleDescription` 表达长期角色定位，`instructions` 保存实际注入 Runtime 的详细行为指令，两者不能继续混用一个 `roleContract` 字段。
@@ -271,7 +271,7 @@ type AdapterPermissionConfig = {
 ### TM-12 Starter 成员
 
 - **状态**：已确认
-- 全新安装继续预置洛可、沐瓦、眠枝和绮露四个 Starter `AgentProfile`，保留 Lumen 的角色身份、长期职责与默认协作体验。
+- 全新安装继续预置队员甲、队员乙、队员丙和队员丁四个 Starter `AgentProfile`，保留 Lumen 的角色身份、长期职责与默认协作体验。
 - Starter Profile 与用户创建的 AgentProfile 使用同一领域模型，不引入内置成员类型、不可变系统角色或特殊运行分支。
 - 四个 Starter Profile 初始都不绑定 Adapter Installation，不预选模型，也不保存权限配置；用户必须在成员页显式完成各自的 Runtime 配置。
 - 未配置 Runtime 不影响 Profile 被查看、编辑或加入 Camp，但该成员不能启动 `AgentRun`，并明确显示 `runtime_not_configured`。

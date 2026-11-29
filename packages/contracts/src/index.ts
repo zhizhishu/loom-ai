@@ -1,9 +1,10 @@
 // rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
 import type { CurrentUserProfileApi } from './current-user-profile'
 
-import type { BuiltinMemberAvatarRole } from './member-avatar'
-
 export * from './member-avatar'
+
+/** A member-selection value; it carries no avatar or preset identity. */
+export type MemberSelectionRole = string
 export * from './current-user-profile'
 export * from './loom'
 
@@ -3611,7 +3612,7 @@ export type OnboardingSnapshot =
       schemaVersion: 4
       status: 'in_progress'
       step: OnboardingStep
-      selectedMemberRole: BuiltinMemberAvatarRole | null
+      selectedMemberRole: MemberSelectionRole | null
       runtimeSelection: OnboardingRuntimeSelection | null
       provisioning: OnboardingProvisioningOperation | null
     }
@@ -3620,7 +3621,7 @@ export type OnboardingSnapshot =
       status: 'completed'
       origin: 'onboarding' | 'runtime_deferred' | 'existing_installation'
       completedAt: string
-      selectedMemberRole: BuiltinMemberAvatarRole | null
+      selectedMemberRole: MemberSelectionRole | null
       memberAgentId: string | null
       quickChatThreadId: string | null
     }
@@ -3629,9 +3630,6 @@ export interface OnboardingApi {
   get(): Promise<OnboardingSnapshot>
   showWelcome(): Promise<OnboardingSnapshot>
   completeWelcome(): Promise<OnboardingSnapshot>
-  selectMember(role: BuiltinMemberAvatarRole): Promise<OnboardingSnapshot>
-  showMemberSelection(): Promise<OnboardingSnapshot>
-  completeMemberSelection(): Promise<OnboardingSnapshot>
   setRuntimeSelection(selection: OnboardingRuntimeSelection | null): Promise<OnboardingSnapshot>
   deferRuntimeSetup(): Promise<OnboardingSnapshot>
   beginProvisioning(

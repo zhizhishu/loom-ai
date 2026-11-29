@@ -16,7 +16,7 @@
       "status": "succeeded",
       "publicReplyCount": 1,
       "publicReplies": [
-        "CHEESE_EDIT40_OK；读回核验：差异验收40/芝士 a.ts 为 answer=\"after\"、keep=40、note=\"中文 unchanged\"；差异验收40/芝士 b.ts 为 answer=\"before\"、keep=41、note=\"中文 unchanged\"。测试命令一退出码 7，stdout=PARITY_STDOUT，stderr=PARITY_STDERR；测试命令二退出码 0，输出为空。"
+        "CHEESE_EDIT40_OK；读回核验：差异验收40/队员乙 a.ts 为 answer=\"after\"、keep=40、note=\"中文 unchanged\"；差异验收40/队员乙 b.ts 为 answer=\"before\"、keep=41、note=\"中文 unchanged\"。测试命令一退出码 7，stdout=PARITY_STDOUT，stderr=PARITY_STDERR；测试命令二退出码 0，输出为空。"
       ],
       "usageRows": [
         {
@@ -45,7 +45,7 @@
       "status": "succeeded",
       "publicReplyCount": 1,
       "publicReplies": [
-        "DING_EDIT40_OK；差异验收40/叮叮 loop.ts 已经两次独立编辑：answer 从 \"before\" 改为 \"middle\"，再改回原文 \"before\"。读回确认 keep = 40，note = \"中文 unchanged\" 未变。"
+        "DING_EDIT40_OK；差异验收40/队员甲 loop.ts 已经两次独立编辑：answer 从 \"before\" 改为 \"middle\"，再改回原文 \"before\"。读回确认 keep = 40，note = \"中文 unchanged\" 未变。"
       ],
       "usageRows": [
         {
@@ -228,7 +228,7 @@
           "deletions": 1,
           "evidenceFileId": "ef_01a107c859c77493a253c5200e4792f4",
           "operationCount": 1,
-          "path": "差异验收40/芝士 a.ts",
+          "path": "差异验收40/队员乙 a.ts",
           "presentationKind": "reported_mutations"
         },
         {
@@ -237,7 +237,7 @@
           "deletions": 1,
           "evidenceFileId": "ef_01a107c859c77493a253c530e2079709",
           "operationCount": 1,
-          "path": "差异验收40/芝士 b.ts",
+          "path": "差异验收40/队员乙 b.ts",
           "presentationKind": "reported_mutations"
         }
       ],
@@ -264,7 +264,7 @@
         "deletions": 1,
         "evidenceFileId": "ef_01a107c859c77493a253c5200e4792f4",
         "operationCount": 1,
-        "path": "差异验收40/芝士 a.ts",
+        "path": "差异验收40/队员乙 a.ts",
         "presentationKind": "reported_mutations"
       },
       {
@@ -283,7 +283,7 @@
         "deletions": 1,
         "evidenceFileId": "ef_01a107c859c77493a253c530e2079709",
         "operationCount": 1,
-        "path": "差异验收40/芝士 b.ts",
+        "path": "差异验收40/队员乙 b.ts",
         "presentationKind": "reported_mutations"
       }
     ],
@@ -304,7 +304,7 @@
           "deletions": 2,
           "evidenceFileId": "ef_01a107c944927751856ec4205743e99f",
           "operationCount": 2,
-          "path": "差异验收40/叮叮 loop.ts",
+          "path": "差异验收40/队员甲 loop.ts",
           "presentationKind": "reported_mutations"
         }
       ],
@@ -339,7 +339,7 @@
         "deletions": 2,
         "evidenceFileId": "ef_01a107c944927751856ec4205743e99f",
         "operationCount": 2,
-        "path": "差异验收40/叮叮 loop.ts",
+        "path": "差异验收40/队员甲 loop.ts",
         "presentationKind": "reported_mutations"
       }
     ],
@@ -466,7 +466,7 @@
     ],
     "review": {
       "review": [
-        "File Change\n1 个文件 · +2 −2\n差异验收40/叮叮 loop.ts\n补丁片段\n+2\n−2\n打开当前文件\n修改 1\n补丁片段\n−\nexport const answer = \"before\";\n+\nexport const answer = \"middle\";\n修改 2\n补丁片段\n−\nexport const answer = \"middle\";\n+\nexport const answer = \"before\";"
+        "File Change\n1 个文件 · +2 −2\n差异验收40/队员甲 loop.ts\n补丁片段\n+2\n−2\n打开当前文件\n修改 1\n补丁片段\n−\nexport const answer = \"before\";\n+\nexport const answer = \"middle\";\n修改 2\n补丁片段\n−\nexport const answer = \"middle\";\n+\nexport const answer = \"before\";"
       ],
       "blocks": [
         "修改 1\n补丁片段\n−\nexport const answer = \"before\";\n+\nexport const answer = \"middle\";",

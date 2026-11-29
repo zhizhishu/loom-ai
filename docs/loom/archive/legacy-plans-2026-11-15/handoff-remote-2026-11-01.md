@@ -41,14 +41,14 @@
 ## 5. 已验证的关键证据
 
 - **M1**：隧道页面 200（标题 `Rovai AI`）；无 Token `session_required` 401；错 Token `invalid_administrator_token` 401；正确 Token 200；本机直连同样 200/401。`loom-server` 连续重启 3 次全 `active`，`IdentityChanged` 0 次，Token 摘要不变。
-- **M5**：本机 profile 对 bero 预演 **0 处改动**（两边本来就一致）→ 人为把叮叮一条规则改成 `DRIFT-TEST` → 用本机 profile apply 恢复 → 再预演 **0 处改动**。
+- **M5**：本机 profile 对 bero 预演 **0 处改动**（两边本来就一致）→ 人为把队员甲一条规则改成 `DRIFT-TEST` → 用本机 profile apply 恢复 → 再预演 **0 处改动**。
 - **CI / 出包**：`41239625384`（CI）、`41239732256`（Windows，sha256 `26ce8601…`）；`41241972813`（CI）、`41242405053`（Windows，sha256 `89d35cee…`）全绿，打包自检 `Result: passed`。
 - **本地测试**：`pnpm typecheck` 0；`docs:check` 0；`vitest` 189/189（含 `remote-host.test.ts` 5 条、`OpenOnRemoteHostButton` 3 条）；`node --test scripts/lib/loom-profile.test.mjs` 3/3；`provision-remote-runtimes` 3/3。
 - **已知环境红**：`scripts/lib/settings-workspace.test.mjs` 在本机 Windows 报 `actual: null, expected: 0`，**改动前基线同样红**（已 stash 复跑确认），bero `xvfb-run` 下 1/0 通过。`scripts/lib/server-install.test.mjs` 本机红是因为缺 `target/debug/rovai-server.exe`（未做本地 Rust 构建），与改动无关。
 
 ## 6. 远端 ACCP 冒烟（`plan-remote-2026-10-31.md` §6）
 
-两轮，Lead = 叮叮（Codex + Octopus），Mission `rvm_01a193df…` / `rvm_01a193ed…`：
+两轮，Lead = 队员甲（Codex + Octopus），Mission `rvm_01a193df…` / `rvm_01a193ed…`：
 
 1. **第 1 轮**：所有 `rovai …` 返回 `builtin_tool.cli_error`，Run 30 秒结束。根因 = Codex Linux 沙箱 seccomp 拒 Unix socket（沙箱内 `connect` 得 `EPERM`，`danger-full-access` 或 `network_access=true` 才通）。已配 `network_access = true` 并写进 `server-preview.md`。
 2. **第 2 轮**：`rovai loom status` 成功、读到 LOOM 指引；`rovai loom plan` 反复 `builtin_tool.invalid_input`，计划未导入。根因 = 计划文件格式对模型不可见（`--help` 只说三项是数组；本机复现：`null` / 多字段 / 字段名错 / 大写 `condition` 全回同一句通用报错）。→ **r3 已确认，未实施**。
@@ -71,7 +71,7 @@
    - 测试：`--help` / reference 逐字一致；样例原样过 `loom.plan` 封闭 schema（新增测试）。
 2. **再跑一次远端冒烟**，目标推进到「放行 → 认领 → 登记证据 → 提交交付」（脚本 `_artifacts/tmp/remote_accp_smoke.py`，Mission 描述已写好）。
 3. **出 Windows 包 + 装到本机**（要用户点头关 App）。
-4. **等用户**：Tailscale 授权链接；实机 Gate（设置 → 能力 → 远端主机 → 打开 → 用 Token 登录 → 建使命 → 叮叮规划 → 编排图 → 交付验收）。
+4. **等用户**：Tailscale 授权链接；实机 Gate（设置 → 能力 → 远端主机 → 打开 → 用 Token 登录 → 建使命 → 队员甲规划 → 编排图 → 交付验收）。
 
 ## 9. 待用户决定 / 待用户动手
 

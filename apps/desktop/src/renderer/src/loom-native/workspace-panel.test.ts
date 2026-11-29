@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { moveConversation, movePanel, panelFor, modeFor, readPanelPreference, scopedBundles, type PanelRoute } from './workspace-panel'
-import { ASSISTANT_ROLE_STARTERS } from './assistant-presets'
+import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
 import { AssistantCreateWizard } from './AssistantCreateWizard'
 import type { BusinessEnvironment } from '../business-environment'
 import type { WorkBundle } from './types'
@@ -37,8 +37,7 @@ describe('one contextual workspace dock',()=>{
   })
 })
 describe('nameless assistant starting points',()=>{
-  const legacyNames=['Hanzi','Yezi','Linxi','Beichen','Qinghe','Muyu','Anyu','Xinghe']
-  it('offers unique job roles instead of preset person names',()=>{
+  it('offers unique job roles',()=>{
     expect(new Set(ASSISTANT_ROLE_STARTERS.map(row=>row.id)).size).toBe(ASSISTANT_ROLE_STARTERS.length)
     expect(ASSISTANT_ROLE_STARTERS.length).toBeGreaterThanOrEqual(6)
     for(const starter of ASSISTANT_ROLE_STARTERS){
@@ -49,7 +48,6 @@ describe('nameless assistant starting points',()=>{
       expect(starter.purpose.length).toBeGreaterThan(20)
       expect(starter.style.length).toBeGreaterThan(0)
     }
-    for(const legacy of legacyNames)expect(JSON.stringify(ASSISTANT_ROLE_STARTERS)).not.toContain(legacy)
   })
   it('applies a starting point to role, purpose and style only, never to the name',()=>{
     const starter=ASSISTANT_ROLE_STARTERS[0]
@@ -58,7 +56,7 @@ describe('nameless assistant starting points',()=>{
     const applied={ ...typed, role:starter.role, purpose:starter.purpose, style:[...starter.style] }
     expect(applied.name).toBe('周小北')
     expect(Object.keys(applied).sort()).toEqual(['name','purpose','role','style'])
-    expect(JSON.stringify(applied)).not.toMatch(/model|permission|runtime|avatarRef/i)
+    expect(JSON.stringify(applied)).not.toMatch(/model|permission|runtime/i)
   })
   it('starts a new assistant with an empty name that the user has to write',()=>{
     const html=renderToStaticMarkup(createElement(AssistantCreateWizard,{
@@ -67,6 +65,5 @@ describe('nameless assistant starting points',()=>{
     }))
     expect(html).toContain('aria-label="新助手名称"')
     expect(html).not.toMatch(/aria-label="新助手名称"[^>]*value="[^"]/)
-    for(const legacy of legacyNames)expect(html).not.toContain(legacy)
   })
 })

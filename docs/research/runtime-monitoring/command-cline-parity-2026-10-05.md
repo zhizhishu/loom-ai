@@ -56,8 +56,8 @@ Command Code 的 edit_file 原生输入同样可能模糊匹配，内部 normali
 
 | 真实 App 用例 | AgentRun | 观察 |
 | --- | --- | --- |
-| 芝士单补丁改两文件 | `91ba0a8c-1e04-49c3-a5a6-ad9f352dc703` | 两条 Command 行各 +1/−1；Files Changed 两文件 +2/−2；stdout/stderr、非零命令保留 failed |
-| 叮叮两次编辑后改回 | `7a709205-3121-423a-afa4-5d8948b737f1` | 两次 Command 分开；Review 两块按序 +2/−2；磁盘回原文，不伪造净差异 |
+| 队员乙单补丁改两文件 | `91ba0a8c-1e04-49c3-a5a6-ad9f352dc703` | 两条 Command 行各 +1/−1；Files Changed 两文件 +2/−2；stdout/stderr、非零命令保留 failed |
+| 队员甲两次编辑后改回 | `7a709205-3121-423a-afa4-5d8948b737f1` | 两次 Command 分开；Review 两块按序 +2/−2；磁盘回原文，不伪造净差异 |
 | 无工具原生 final | `96e7441d-baff-410c-b1a6-e27ade475c7a` | Tool Evidence 为零；Missing-Send 补一条、且只有一条公开回复 |
 | MCP 首次分配 | `9ae076bf-bc37-4128-b500-4b38f5cfa380` | 目标成员真实调用一次；同时证明旧 Library 导入没有进入新 Run，Skill 部分为阴性试验 |
 | 未分配队员＋失败编辑＋空输出 | `5648dc50-dedf-4dc3-9bca-2156edde65e0` | 无 MCP 调用；apply_patch 因不存在的行失败且无 Diff；独立 exit 0 为 succeeded，输出未知/空保留 null；无 send 仍恢复唯一回复 |

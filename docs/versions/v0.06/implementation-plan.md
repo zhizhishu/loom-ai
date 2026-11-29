@@ -191,7 +191,7 @@ last_updated: 2026-07-23
 
 实施结果：
 
-- 真实 GitHub Copilot CLI `1.0.73` 的双 Agent 闭环通过：洛可创建并分配 Task 后没有产生接收者 Run；显式 `team.post_message` 只创建一个沐瓦 Run；沐瓦通过查询取得最新版本并将 Task 从 `pending` 更新为 `in_progress`、再更新为 `completed`，最终版本为 3。
+- 真实 GitHub Copilot CLI `1.0.73` 的双 Agent 闭环通过：队员甲创建并分配 Task 后没有产生接收者 Run；显式 `team.post_message` 只创建一个队员乙 Run；队员乙通过查询取得最新版本并将 Task 从 `pending` 更新为 `in_progress`、再更新为 `completed`，最终版本为 3。
 - Team MCP 结果增加由 Lumen Bridge 写入的 `lumenTeamTool` 与绑定凭据校验值。Copilot ACP 即使省略工具名、把业务字段误作标题，Core 也只会在校验值与当前私有 Native Binding 匹配时跳过二次 Action 审计；普通或伪造的 Shell/Edit 工具仍走 Action 安全协议。
 - OpenCode `1.18.0` 的 Core 硬中断恢复通过：Runtime 已确认接收输入后，重启保留同一 AgentRun、Execution Epoch、ContextManifest 和输入投递记录，并停留在 `waiting(runtime_recovery)` 等待对账；Core 不盲目重发可能已经执行的输入。
 - 同一 Task 命令 ID 在重启后返回原结果；第二次重启仍保持零重复 AgentRun、Task 和 InboxMessage。恢复扫描只使用权威对象状态，不以事件重放触发副作用。

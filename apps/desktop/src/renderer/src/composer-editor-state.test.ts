@@ -100,7 +100,7 @@ describe('Composer Lexical state boundary', () => {
       version: 2,
       segments: [{
         kind: 'atom',
-        atom: { type: 'member', agentId: 'agent-a', labelFallback: '洛可' }
+        atom: { type: 'member', agentId: 'agent-a', labelFallback: '成员甲' }
       }]
     })
 
@@ -120,7 +120,7 @@ describe('Composer Lexical state boundary', () => {
     expect(atomJson).toMatchObject({
       type: 'composer-atom',
       referenceId: 'agent-a',
-      fallbackLabel: '洛可'
+      fallbackLabel: '成员甲'
     })
     expect(atomJson).not.toHaveProperty('text')
     expect(atomJson).not.toHaveProperty('mode')

@@ -421,7 +421,7 @@ try {
     }
   })()`)
   if (groupMenu.groupCount !== 10
-      || !groupMenu.codexMemberName?.includes('叮叮')
+      || !groupMenu.codexMemberName?.includes('队员甲')
       || !groupMenu.realAvatarRendered
       || groupMenu.legacyLetterAvatarVisible
       || groupMenu.verifiedCount !== 10

@@ -169,7 +169,7 @@ export class MemberAvatarAssetService {
     const parsed = parseControlledMemberAvatarRef(avatarRef)
     // Shape (`bot`) refs resolve to their managed still asset, so channel/Agent
     // reads, crop and export keep working on the same PNG.
-    if (!parsed || parsed.kind === 'builtin') return null
+    if (!parsed) return null
     try {
       await assertPrivateDirectory(this.root)
       const assetDirectory = join(this.root, parsed.assetId)

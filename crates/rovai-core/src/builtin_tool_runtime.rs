@@ -1315,10 +1315,31 @@ mod tests {
         );
         drop(other_config);
 
+        let avatar_png = {
+            let pixels = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
+            let mut bytes = Vec::new();
+            image::DynamicImage::ImageRgba8(pixels)
+                .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+                .unwrap();
+            bytes
+        };
+        let avatar_ref = rovai_core::member_avatar::save_member_avatar_image(
+            &root,
+            &avatar_png,
+            2,
+            2,
+            rovai_core::member_avatar::MemberAvatarCrop {
+                center_x: 0.5,
+                center_y: 0.5,
+                size: 1.0,
+            },
+        )
+        .unwrap()
+        .avatar_ref;
         let member_image = rovai_core::member_avatar::materialize_member_avatar(
             &root,
             config.run_tmp(),
-            rovai_core::member_avatar::LUOKE_AVATAR_REF,
+            &avatar_ref,
         )
         .unwrap();
         assert!(Path::new(&member_image.path).is_file());
@@ -1360,7 +1381,7 @@ mod tests {
         let reacquired = rovai_core::member_avatar::materialize_member_avatar(
             &root,
             config.run_tmp(),
-            rovai_core::member_avatar::LUOKE_AVATAR_REF,
+            &avatar_ref,
         )
         .unwrap();
         assert!(Path::new(&reacquired.path).is_file());

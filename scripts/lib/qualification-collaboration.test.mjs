@@ -45,7 +45,7 @@ test('polling fails the audit while repeated routes remain objective evidence', 
     senderAgentId: 'agent_1',
     recipientAgentId: 'agent_2',
     sourceAgentRunId: 'run-lead-resume-1',
-    targetAgentRunId: 'run-muwa',
+    targetAgentRunId: 'run-beta',
     deliveredAt: '2026-08-02T00:05:00Z',
     failedAt: null
   })
@@ -222,16 +222,16 @@ function passingSnapshot() {
   return {
     agentRuns: [
       run('run-lead', 'agent_1', 'direct', 0),
-      run('run-muwa', 'agent_2', 'a2a', 1),
-      run('run-mianzhi', 'agent_3', 'a2a', 1),
+      run('run-beta', 'agent_2', 'a2a', 1),
+      run('run-gamma', 'agent_3', 'a2a', 1),
       run('run-lead-next-1', 'agent_1', 'a2a', 2),
       run('run-lead-next-2', 'agent_1', 'a2a', 2)
     ],
     inboxMessages: [
-      message('message-1', 'agent_1', 'agent_2', 'run-lead', 'run-muwa'),
-      message('message-2', 'agent_1', 'agent_3', 'run-lead', 'run-mianzhi'),
-      message('message-3', 'agent_2', 'agent_1', 'run-muwa', 'run-lead-next-1'),
-      message('message-4', 'agent_3', 'agent_1', 'run-mianzhi', 'run-lead-next-2')
+      message('message-1', 'agent_1', 'agent_2', 'run-lead', 'run-beta'),
+      message('message-2', 'agent_1', 'agent_3', 'run-lead', 'run-gamma'),
+      message('message-3', 'agent_2', 'agent_1', 'run-beta', 'run-lead-next-1'),
+      message('message-4', 'agent_3', 'agent_1', 'run-gamma', 'run-lead-next-2')
     ],
     conversationInputs: [
       input('input-1', 'message-1'),

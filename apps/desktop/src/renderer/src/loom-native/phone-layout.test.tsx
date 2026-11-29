@@ -179,7 +179,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
 })
 
 describe('the phone CSS lands on real ConversationView hooks', () => {
-  const member = { agentId: 'a1', displayName: 'Hanzi', avatarRef: null, teamRole: '助手', profilePresence: 'present', membershipStatus: 'active' }
+  const member = { agentId: 'a1', displayName: 'Nova', avatarRef: null, teamRole: '助手', profilePresence: 'present', membershipStatus: 'active' }
   const approval = {
     id: 'ap1', actionId: 'ac1', actionKind: 'shell.command', actionSummary: '运行 npm test', canonicalInput: {},
     reason: '这条命令会写入工作目录', agentRunId: 'r1', agentId: 'a1', adapterKind: 'pi',
@@ -210,7 +210,7 @@ describe('the phone CSS lands on real ConversationView hooks', () => {
     id: 'th-1', title: '发版群', subtitle: '', agentId: 'a1', threadId: 'th-1', missionId: null, unread: false, updatedAt: null
   }
   const html = renderToStaticMarkup(createElement(ConversationView, {
-    item: row, snapshot: thread, agents: [{ agentId: 'a1', displayName: 'Hanzi', avatarRef: null, teamRole: '助手' } as unknown as AgentProfile],
+    item: row, snapshot: thread, agents: [{ agentId: 'a1', displayName: 'Nova', avatarRef: null, teamRole: '助手' } as unknown as AgentProfile],
     bundles: [], loading: false, sending: false, draft: '', files: [], error: null,
     onDraft: () => {}, onFiles: () => {}, onSend: () => {}, onProfile: () => {}, onArtifact: () => {},
     onShowSidebar: () => {}, sidebarHidden: false, onShowWork: () => {}, inspectorHidden: false,

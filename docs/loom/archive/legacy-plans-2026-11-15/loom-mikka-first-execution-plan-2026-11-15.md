@@ -94,7 +94,7 @@ status = queued|accepted|executing|completed|rejected|cancelled|expired|unknown_
 ## 3. 真实用户旅程——先“可用”再“完善”
 
 ```text
-用户对 Hanzi 说：检查 Windows B 项目日志，修复一个安全的测试问题。
+用户对 队员甲 说：检查 Windows B 项目日志，修复一个安全的测试问题。
   ↓ Bot 持久化 Goal + plan
   ↓ Coordinator 派出 Cloud Pi 的 RunAttempt
   ↓ RuntimePort 把“读文件/跑受限测试”包装为工具请求

@@ -3,7 +3,6 @@ import type {
   AdapterInstallation,
   AdapterPermissionConfig,
   AgentProfile,
-  AgentProfileIdentityInput,
   CoreMethod,
   InterfaceLanguage,
   OnboardingApi,
@@ -15,7 +14,6 @@ import {
   runtimeEditorInstallation,
   runtimeModelSelectionAvailable
 } from './MemberRuntimeParameters'
-import { builtinMemberPresetsForLanguage, type BuiltinMemberPreset } from './member-presets'
 import { FIRST_RUN_CAMP_TITLE } from './camp-title'
 
 export { FIRST_RUN_CAMP_TITLE } from './camp-title'
@@ -52,7 +50,7 @@ export async function provisionFirstRun(
   onCheckpoint: (snapshot: OnboardingSnapshot) => void = () => undefined,
   language: InterfaceLanguage = 'zh-CN'
 ): Promise<OnboardingProvisioningResult> {
-  if (initialSnapshot.step !== 'runtime' || !initialSnapshot.selectedMemberRole) {
+  if (initialSnapshot.step !== 'runtime') {
     throw new Error(uiAttribute('首次引导还没有准备好初始化。'))
   }
   if (!initialSnapshot.runtimeSelection?.model) {
@@ -91,61 +89,18 @@ export async function provisionFirstRun(
   )
   onCheckpoint(current)
   language = current.provisioning.interfaceLanguage
-  const presets = builtinMemberPresetsForLanguage(language)
-  const preset = presets.find(
-    (candidate) => candidate.role === initialSnapshot.selectedMemberRole
-  )
-  if (!preset) throw new Error(uiAttribute('所选队员预设已不可用。'))
-  const identity = presetIdentity(preset)
 
-
+  // No preset roster exists: a fresh library seeds exactly one lead member and
+  // provisioning attaches the selected Runtime to that existing member only.
+  // It never creates members and never copies configuration to other profiles.
   if (!current.provisioning.memberAgentId) {
     const existingMembers = await api.request<AgentProfile[]>('members.list')
-    const retained = existingMembers.find((member) =>
-      member.avatarRef === preset.avatarRef
-      && member.presence !== 'removed'
-      && member.removedAt === null
-    ) ?? null
-    let memberAgentId = retained?.agentId ?? null
-    let version = retained?.version ?? null
-    const seedPresets = language === 'en' ? builtinMemberPresetsForLanguage('zh-CN') : []
-    // Core seeds Chinese profiles before onboarding. Initialize only untouched,
-    // unconfigured seed text; customized or configured identities remain user data.
-    for (const seedPreset of seedPresets) {
-      const member = existingMembers.find((candidate) => candidate.avatarRef === seedPreset.avatarRef
-        && candidate.presence !== 'removed' && candidate.removedAt === null)
-      if (!member || member.runtimeConfiguration !== null || !hasPresetIdentity(member, seedPreset)) continue
-      const englishPreset = presets.find((candidate) => candidate.role === seedPreset.role)!
-      const result = await api.request<StoredCommandResult>('members.update', {
-        commandId: member.agentId === memberAgentId
-          ? current.provisioning.memberCommandId
-          : `${current.provisioning.memberCommandId}:seed:${member.agentId}`,
-        command: { ...presetIdentity(englishPreset), agentId: member.agentId, expectedVersion: member.version }
-      })
-      assertApplied(result, uiAttribute('保存队员信息'))
-      const updatedVersion = positiveVersion(result.payload.version)
-      if (updatedVersion === null) {
-        throw new Error(uiAttribute('已收到保存回执，但无法确认最新版本，请重新载入。'))
-      }
-      if (member.agentId === memberAgentId) version = updatedVersion
-    }
-    if (!memberAgentId || version === null) {
-      const result = await api.request<StoredCommandResult>('members.create', {
-        commandId: current.provisioning.memberCommandId,
-        command: {
-          ...identity,
-          avatarRef: preset.avatarRef
-        }
-      })
-      assertApplied(result, uiAttribute('创建首位队员'))
-      memberAgentId = result.resultEntity?.entityId ?? stringField(result.payload, 'agentId')
-      version = positiveVersion(result.payload.version)
-      if (!memberAgentId || version === null) {
-        throw new Error(uiAttribute('队员已创建，但返回的检查点不完整。'))
-      }
+    const member = firstPresentMember(existingMembers)
+    if (!member) {
+      throw new Error(uiAttribute('还没有可用的队员，请重启应用后重试。'))
     }
     current = requireProvisioningSnapshot(
-      await api.onboarding.recordProvisionedMember(memberAgentId, version)
+      await api.onboarding.recordProvisionedMember(member.agentId, member.version)
     )
     onCheckpoint(current)
   }
@@ -153,7 +108,7 @@ export async function provisionFirstRun(
   const memberAgentId = current.provisioning.memberAgentId
   const memberVersionBeforeRuntime = current.provisioning.memberVersionBeforeRuntime
   if (!memberAgentId || memberVersionBeforeRuntime === null) {
-    throw new Error(uiAttribute('队员创建检查点不完整。'))
+    throw new Error(uiAttribute('队员检查点不完整。'))
   }
 
   if (current.provisioning.memberVersionAfterRuntime === null) {
@@ -181,16 +136,10 @@ export async function provisionFirstRun(
   }
 
   if (current.provisioning.runtimeCopies === null) {
-    // Read after identity initialization so English seeds use their current versions.
-    const members = await api.request<AgentProfile[]>('members.list')
-    const targets = presets.flatMap((seed) => {
-      const member = members.find((candidate) => candidate.avatarRef === seed.avatarRef
-        && candidate.presence !== 'removed' && candidate.removedAt === null)
-      return member && member.agentId !== memberAgentId && member.runtimeConfiguration === null
-        ? [{ agentId: member.agentId, expectedVersion: member.version }]
-        : []
-    })
-    current = requireProvisioningSnapshot(await api.onboarding.prepareRuntimeCopies(targets))
+    // The durable plan is always empty: presets are gone, so no member ever
+    // receives a copied Runtime configuration. An empty plan is still persisted
+    // first so a restart never replays an unknown stage.
+    current = requireProvisioningSnapshot(await api.onboarding.prepareRuntimeCopies([]))
     onCheckpoint(current)
   }
 
@@ -262,25 +211,11 @@ export async function provisionFirstRun(
   return { snapshot: completed, memberAgentId, quickChatThreadId }
 }
 
-function presetIdentity(preset: BuiltinMemberPreset): AgentProfileIdentityInput {
-  return {
-    displayName: preset.displayName,
-    teamRole: preset.teamRole,
-    professionalResponsibilities: preset.professionalResponsibilities,
-    personalityTraits: preset.personalityTraits,
-    workingPrinciples: preset.workingPrinciples,
-    growthTopic: preset.growthTopic
-  }
-}
-
-function hasPresetIdentity(member: AgentProfile, preset: BuiltinMemberPreset): boolean {
-  return member.displayName === preset.displayName
-    && member.teamRole === preset.teamRole
-    && member.professionalResponsibilities === preset.professionalResponsibilities
-    && member.workingPrinciples === preset.workingPrinciples
-    && member.growthTopic === preset.growthTopic
-    && member.personalityTraits.length === preset.personalityTraits.length
-    && member.personalityTraits.every((trait, index) => trait === preset.personalityTraits[index])
+function firstPresentMember(members: AgentProfile[]): AgentProfile | null {
+  return members.find((member) =>
+    member.presence !== 'removed'
+    && member.removedAt === null
+  ) ?? null
 }
 
 function requireProvisioningSnapshot(snapshot: OnboardingSnapshot): InProgressOnboarding & {

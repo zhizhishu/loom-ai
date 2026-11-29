@@ -24,7 +24,7 @@ last_updated: 2026-07-27
 
 v0.14 为长期 `AgentProfile` 增加清晰、可恢复且不改变权限语义的视觉身份：
 
-- 洛可、沐瓦、眠枝、绮露获得随应用发布的昼夜伙伴资产；
+- 队员甲、队员乙、队员丙、队员丁获得随应用发布的昼夜伙伴资产；
 - 用户只选择一张本地图片，即可得到详情主图与紧凑头像；
 - 成员列表、成员详情、创建/编辑、`@` 提及和 Camp Lead 使用同一头像解析契约；
 - 无效引用、文件丢失、解码失败和旧版本值始终安全回退，不阻断成员管理；
@@ -77,7 +77,7 @@ Meridian 规范重新收敛。设计包版本号不是产品版本号，设计�
 | 无头像 | `null` | 首字/中性 fallback |
 | 旧版或未知值 | 原值只读兼容，不再新写入 | fallback，直到用户替换或移除 |
 
-内置 `role` 闭集为 `luoke | muwa | mianzhi | qilu`。`assetId` 是 Main 生成的规范
+内置 `role` 闭集为 `builtin-1 | builtin-2 | builtin-3 | builtin-4`。`assetId` 是 Main 生成的规范
 小写 UUID；引用不能直接拼接为路径。
 
 ## 升级策略
@@ -85,10 +85,10 @@ Meridian 规范重新收敛。设计包版本号不是产品版本号，设计�
 v0.14 不增加 `agent_profile` 列，但需要一次数据 Migration：
 
 ```text
-agent-luoke   + avatar_ref IS NULL → builtin/luoke/v1
-agent-muwa    + avatar_ref IS NULL → builtin/muwa/v1
-agent-mianzhi + avatar_ref IS NULL → builtin/mianzhi/v1
-agent-qilu    + avatar_ref IS NULL → builtin/qilu/v1
+agent_1 + avatar_ref IS NULL → builtin/builtin-1/v1
+agent_2 + avatar_ref IS NULL → builtin/builtin-2/v1
+agent_3 + avatar_ref IS NULL → builtin/builtin-3/v1
+agent_4 + avatar_ref IS NULL → builtin/builtin-4/v1
 ```
 
 该 Migration：

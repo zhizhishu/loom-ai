@@ -14,7 +14,8 @@ import {
   OnboardingFlow,
   onboardingHasUsableRuntime,
   onboardingRuntimeCanContinue,
-  onboardingRuntimeSelectionFor
+  onboardingRuntimeSelectionFor,
+  onboardingRuntimeSelectionReady
 } from './OnboardingFlow'
 
 type InProgress = Extract<OnboardingSnapshot, { status: 'in_progress' }>
@@ -23,29 +24,29 @@ describe('first-run onboarding flow', () => {
   it('renders a mandatory welcome with read-only progress and no skip', () => {
     const markup = renderOnboarding(snapshot('welcome'))
     expect(markup).toContain('欢迎来到 Rovai')
-    expect(markup).toContain('选择队员')
+    expect(markup).toContain('选择语言与外观偏好')
+    expect(markup).not.toContain('选择队员')
     expect(markup).not.toContain('跳过')
     expect(markup).not.toContain('onboarding-step')
-    expect(markup).toContain('aria-label="第 1 步，共 3 步"')
+    expect(markup).toContain('aria-label="第 1 步，共 2 步"')
   })
 
-  it('uses one selected avatar and a four-row text roster', () => {
-    const markup = renderOnboarding({
-      ...snapshot('member'),
-      selectedMemberRole: 'muwa'
-    })
-    expect(markup.match(/onboarding-selected-avatar/g)).toHaveLength(1)
-    expect(markup).not.toContain('onboarding-selected-portrait')
-    expect(markup.match(/class="onboarding-member-row"/g)).toHaveLength(4)
-    expect(markup).not.toContain('onboarding-member-row-portrait')
-    expect(markup).toContain('下一步')
+  it('hides back navigation once provisioning has started', () => {
+    const idle = renderOnboarding({
+      ...snapshot('runtime'),
+      runtimeSelection: { adapterKind: 'codex-cli', model: { mode: 'runtime_default' } }
+    }, 'ready', healthWithRuntime(readyAvailability(), qualifiedAdmission()), [codexInstallation()])
+    expect(idle).toContain('onboarding-back')
+    const provisioning = renderOnboarding({
+      ...snapshot('runtime'),
+      runtimeSelection: { adapterKind: 'codex-cli', model: { mode: 'runtime_default' } },
+      provisioning: provisioningOperation()
+    }, 'ready', healthWithRuntime(readyAvailability(), qualifiedAdmission()), [codexInstallation()])
+    expect(provisioning).not.toContain('onboarding-back')
   })
 
   it('describes discovery without promising login or model validation', () => {
-    const markup = renderOnboarding({
-      ...snapshot('runtime'),
-      selectedMemberRole: 'luoke'
-    }, 'checking')
+    const markup = renderOnboarding(snapshot('runtime'), 'checking')
     expect(markup).toContain('查找安装入口')
     expect(markup).toContain('确认智能体身份')
     expect(markup).toContain('读取运行配置')
@@ -55,10 +56,7 @@ describe('first-run onboarding flow', () => {
   })
 
   it('shows the deferred Runtime page when a completed scan has no usable Runtime', () => {
-    const markup = renderOnboarding({
-      ...snapshot('runtime'),
-      selectedMemberRole: 'luoke'
-    }, 'ready', emptyHealth())
+    const markup = renderOnboarding(snapshot('runtime'), 'ready', emptyHealth())
     expect(markup).toContain('暂未找到可用的智能体')
     expect(markup).toContain('查看安装引导')
     expect(markup).toContain('重新扫描')
@@ -76,10 +74,7 @@ describe('first-run onboarding flow', () => {
   it('keeps the normal Runtime selection when at least one Runtime can continue', () => {
     const installation = codexInstallation()
     const health = healthWithRuntime(readyAvailability(), qualifiedAdmission())
-    const markup = renderOnboarding({
-      ...snapshot('runtime'),
-      selectedMemberRole: 'luoke'
-    }, 'ready', health, [installation])
+    const markup = renderOnboarding(snapshot('runtime'), 'ready', health, [installation])
     expect(markup).toContain('onboarding-runtime-list')
     expect(markup).toContain('onboarding-model-panel')
     expect(markup).not.toContain('暂未找到可用的智能体')
@@ -172,6 +167,23 @@ describe('first-run onboarding flow', () => {
       status: 'installed_unverified'
     }, installation)).toBe(true)
   })
+
+  it('reports a complete selection only for the chosen usable Runtime', () => {
+    const installation = codexInstallation()
+    const health = healthWithRuntime(readyAvailability(), qualifiedAdmission())
+    const selection = onboardingRuntimeSelectionFor('codex-cli', [installation])
+    expect(onboardingRuntimeSelectionReady('ready', selection, health, [installation])).toBe(true)
+    expect(onboardingRuntimeSelectionReady('ready', null, health, [installation])).toBe(false)
+    expect(onboardingRuntimeSelectionReady('ready', { ...selection, model: null }, health, [installation])).toBe(false)
+    expect(onboardingRuntimeSelectionReady('checking', selection, health, [installation])).toBe(false)
+    expect(onboardingRuntimeSelectionReady('ready', selection, emptyHealth(), [installation])).toBe(false)
+    expect(onboardingRuntimeSelectionReady(
+      'ready',
+      { adapterKind: 'cursor-agent', model: { mode: 'runtime_default' } },
+      health,
+      [installation]
+    )).toBe(false)
+  })
 })
 
 function windowsNotQualifiedAdmission(): RuntimePlatformAdmission {
@@ -191,6 +203,21 @@ function previewAdmission(): RuntimePlatformAdmission {
     status: 'preview',
     reasonCode: 'runtime_platform.qualification_evidence_missing',
     evidenceRevision: null
+  }
+}
+
+function provisioningOperation(): NonNullable<InProgress['provisioning']> {
+  return {
+    interfaceLanguage: 'zh-CN',
+    memberCommandId: '018f1c00-0000-7000-8000-000000000001',
+    runtimeCommandId: '018f1c00-0000-7000-8000-000000000002',
+    campCommandId: '018f1c00-0000-7000-8000-000000000003',
+    runtimePermissions: { adapterKind: 'codex-cli', schemaVersion: 1, values: {} },
+    memberAgentId: 'agent_1',
+    memberVersionBeforeRuntime: 1,
+    memberVersionAfterRuntime: null,
+    runtimeCopies: null,
+    quickChatThreadId: null
   }
 }
 
@@ -216,9 +243,6 @@ function renderOnboarding(
     onThemeChange: () => undefined,
     onShowWelcome: () => undefined,
     onCompleteWelcome: () => undefined,
-    onSelectMember: () => undefined,
-    onShowMemberSelection: () => undefined,
-    onCompleteMemberSelection: () => undefined,
     onRefreshRuntime: () => undefined,
     onOpenModelCatalog: async (): Promise<RuntimeModelCatalogView> => ({
       runtimeKind: 'codex-cli',
@@ -233,7 +257,6 @@ function renderOnboarding(
       diagnosticCode: null
     }),
     onRuntimeSelectionChange: () => undefined,
-    onDeferRuntime: () => undefined,
     onComplete: () => undefined
   }))
 }
@@ -243,7 +266,7 @@ function snapshot(step: InProgress['step']): InProgress {
     schemaVersion: 4,
     status: 'in_progress',
     step,
-    selectedMemberRole: step === 'welcome' ? null : 'luoke',
+    selectedMemberRole: null,
     runtimeSelection: null,
     provisioning: null
   }

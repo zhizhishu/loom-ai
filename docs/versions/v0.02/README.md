@@ -27,7 +27,7 @@ last_updated: 2026-07-21
 
 ## 版本目标
 
-v0.02 要把 Lumen 从“沐瓦驱动的一条可信执行链”演进为“同一长期协作空间内，多名 Agent 可以独立运行、可靠通信并共同完成工作”的本地控制平面。
+v0.02 要把 Lumen 从“队员乙驱动的一条可信执行链”演进为“同一长期协作空间内，多名 Agent 可以独立运行、可靠通信并共同完成工作”的本地控制平面。
 
 本版本重点证明：
 
@@ -46,7 +46,7 @@ v0.01 已经验证 Electron / Rust Core 分界、SQLite/WAL、Codex App Server�
 
 | v0.01 当前实现 | v0.02 目标 |
 |---|---|
-| 四个 AgentProfile 中只有沐瓦拥有真实 Runtime，Instructions 和 Owner 仍有硬编码 | AgentProfile 表达长期身份，CampMember 表达 Camp 内资格与权限，AgentRun 冻结实际配置 |
+| 四个 AgentProfile 中只有队员乙拥有真实 Runtime，Instructions 和 Owner 仍有硬编码 | AgentProfile 表达长期身份，CampMember 表达 Camp 内资格与权限，AgentRun 冻结实际配置 |
 | Project 与 Task 承担主要上下文，Runtime 归属 Task | Camp 承担长期公共上下文，Conversation 绑定当前 Native Session，AgentRun 承担执行生命周期 |
 | Runtime 是按 Task 管理的单槽 `task_id/thread_id/turn_id` | 按 `RuntimeHostKey` 共享 Host，并对多个 Native Thread 做独立分流和 fencing |
 | 崩溃恢复依赖 Session Generation 与 Resume Frame | Conversation 只保存当前 Session；换绑留事件，不建立 Session Chain 或 Generation 实体 |

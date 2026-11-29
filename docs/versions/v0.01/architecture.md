@@ -69,7 +69,7 @@ Electron Main 是桌面父进程。Rust Core 是随 App 打包并由 Main 启动
 
 ### 4.1 主要对象
 
-- `AgentProfile`：持久伙伴身份；v0.01 只有沐瓦启用 Runtime。
+- `AgentProfile`：持久伙伴身份；v0.01 只有队员乙启用 Runtime。
 - `Project`：执行上下文，`kind` 为 `lobby` 或 `git`。
 - `Task`：用户目标及产品状态，保存 `execution_root`、`start_branch` 和 `base_revision`。
 - `RuntimeSession`：Provider Session，保存 Native Thread ID 和 `session_generation`。

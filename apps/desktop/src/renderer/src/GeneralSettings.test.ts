@@ -60,7 +60,7 @@ describe('General settings', () => {
   })
 
   it('shows the active one-click configuration without treating runtime readiness as invalid', () => {
-    const agents = [profile('agent-a', '洛可'), profile('agent-b', '沐瓦')]
+    const agents = [profile('agent-a', '成员甲'), profile('agent-b', '成员乙')]
     agents[1].runtimeReadiness.status = 'needs_attention'
     const preferences: GeneralPreferencesSnapshot = {
       schemaVersion: 7,
@@ -82,14 +82,14 @@ describe('General settings', () => {
       agents,
       initialPreferences: preferences
     }))
-    expect(markup).toContain('2 位默认队员 · 队长 洛可')
+    expect(markup).toContain('2 位默认队员 · 队长 成员甲')
     expect(markup).toContain('aria-label="一键创建新对话" checked=""')
     expect(markup).toMatch(/aria-label="启用世界地图"[^>]*checked=""/)
     expect(markup).not.toContain('默认队员配置需要重新确认')
   })
 
   it('requires an explicit valid member and Lead selection before defaults can be saved', () => {
-    const agents = [profile('agent-a', '洛可'), profile('agent-b', '沐瓦', 'away')]
+    const agents = [profile('agent-a', '成员甲'), profile('agent-b', '成员乙', 'away')]
     expect(newConversationDefaultsDraftError({
       memberAgentIds: [],
       defaultLeadAgentId: ''

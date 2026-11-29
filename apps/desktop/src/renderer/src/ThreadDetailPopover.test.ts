@@ -35,7 +35,7 @@ describe('Thread detail popover dismissal', () => {
 })
 
 describe('Thread execution entry', () => {
-  const members: RunningThreadMember[] = ['叮叮', '咕咕', '小兔', '小鹿', '小熊'].map((displayName, index) => ({
+  const members: RunningThreadMember[] = ['成员一', '成员二', '成员三', '成员四', '成员五'].map((displayName, index) => ({
     agentId: `agent-${index}`, displayName, avatarRef: null
   }))
   const render = (count: number, visible = false): string => renderToStaticMarkup(createElement(ThreadDetailEntries, {

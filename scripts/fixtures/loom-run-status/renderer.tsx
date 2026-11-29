@@ -13,7 +13,7 @@ import '../../../apps/desktop/src/renderer/src/loom-native/product.css'
 // opens a real Core, SQLite, Runtime, account, or daily application profile.
 const now = '2026-11-15T01:00:00Z'
 const claimReceipt = (id: string) => ({ evaluatedAt: now, claims: [{
-  claimId:'claim-'+id, taskId:'task-'+id, agentRunId:'run-'+id, claimantAgentId:'hanzi',
+  claimId:'claim-'+id, taskId:'task-'+id, agentRunId:'run-'+id, claimantAgentId:'lead-a',
   fenceGeneration:1, claimedAt:now, leaseExpiresAt:'2026-11-15T02:00:00Z', releasedAt:null, expired:false
 }] })
 let mode = 'success'
@@ -59,26 +59,26 @@ const request = async<T,>(method:CoreMethod, params?:Record<string,unknown>):Pro
 const client = { request, platform:'win32' } as unknown as ThreadClient
 // 真实成员档案的合成替身：独立审查者只能从当前 Thread 的活跃成员里选。
 const controlAgents = [
-  {agentId:'hanzi',displayName:'Hanzi',teamRole:'实现',presence:'present',removedAt:null,avatarRef:null,accent:null},
-  {agentId:'linxi',displayName:'Linxi',teamRole:'审查',presence:'present',removedAt:null,avatarRef:null,accent:null}
+  {agentId:'lead-a',displayName:'成员甲',teamRole:'实现',presence:'present',removedAt:null,avatarRef:null,accent:null},
+  {agentId:'reviewer-b',displayName:'成员乙',teamRole:'审查',presence:'present',removedAt:null,avatarRef:null,accent:null}
 ] as unknown as AgentProfile[]
 const criteria = { version:'criteria-1', criteria:[{criterionId:'responsive',text:'桌面与手机布局均已检查'}] }
 const bundle=(id:string):WorkBundle=>{
   const review = [...reviewReceipts.values()].find(value=>value.missionId===id)
   return {
-    mission:{missionId:id,threadId:'thread-'+id,title:id==='A'?'为新产品准备发布页面':'复核接口的异常与恢复',description:'实现页面并独立检查；成果需要你最后确认。',status:'in_progress',defaultLeadAgentId:'hanzi',memberAgentIds:['hanzi','linxi']} as MissionRecord,
+    mission:{missionId:id,threadId:'thread-'+id,title:id==='A'?'为新产品准备发布页面':'复核接口的异常与恢复',description:'实现页面并独立检查；成果需要你最后确认。',status:'in_progress',defaultLeadAgentId:'lead-a',memberAgentIds:['lead-a','reviewer-b']} as MissionRecord,
     plan:null,
-    tasks:[{taskId:'task-'+id,planId:'plan-'+id,title:'实现首屏与手机布局',description:'',assigneeAgentId:'hanzi',status:review?.taskStatus??'in_review',blockedReason:null,createdAt:now,updatedAt:now,revision:1,acceptanceCriteria:criteria}],
+    tasks:[{taskId:'task-'+id,planId:'plan-'+id,title:'实现首屏与手机布局',description:'',assigneeAgentId:'lead-a',status:review?.taskStatus??'in_review',blockedReason:null,createdAt:now,updatedAt:now,revision:1,acceptanceCriteria:criteria}],
     candidates:[{candidateId:'candidate-'+id,taskId:'task-'+id,agentRunId:'run-'+id,contentHash:'hash-'+id,evidenceIds:['artifact-'+id],acceptanceCriteria:criteria,previousCandidateId:null,verificationStatus:'unverified',acceptanceStatus:review?.candidateAcceptanceStatus??'pending',createdAt:now}],
-    artifacts:[{artifactId:'artifact-'+id,planId:'plan-'+id,taskId:'task-'+id,agentRunId:'run-'+id,relativePath:'output/发布页面检查说明.md',sha256:'a'.repeat(64),sizeBytes:1024,contentType:'text/markdown',creatorId:'hanzi',createdAt:now}],
+    artifacts:[{artifactId:'artifact-'+id,planId:'plan-'+id,taskId:'task-'+id,agentRunId:'run-'+id,relativePath:'output/发布页面检查说明.md',sha256:'a'.repeat(64),sizeBytes:1024,contentType:'text/markdown',creatorId:'lead-a',createdAt:now}],
     reviews:review?[review.review]:[],verifications:[]
   }
 }
 const thread=(id:string):ThreadSnapshot=>({
-  thread:{id:'thread-'+id,defaultLeadAgentId:'hanzi'},
-  members:[{agentId:'hanzi',displayName:'Hanzi',teamRole:'实现',isDefaultLead:true,membershipStatus:'active',profilePresence:'present'},
-    {agentId:'linxi',displayName:'Linxi',teamRole:'审查',isDefaultLead:false,membershipStatus:'active',profilePresence:'present'}],
-  agentRuns:[{id:'run-'+id,agentId:'hanzi',taskId:'task-'+id,status:'succeeded',startedAt:now,endedAt:now}]
+  thread:{id:'thread-'+id,defaultLeadAgentId:'lead-a'},
+  members:[{agentId:'lead-a',displayName:'成员甲',teamRole:'实现',isDefaultLead:true,membershipStatus:'active',profilePresence:'present'},
+    {agentId:'reviewer-b',displayName:'成员乙',teamRole:'审查',isDefaultLead:false,membershipStatus:'active',profilePresence:'present'}],
+  agentRuns:[{id:'run-'+id,agentId:'lead-a',taskId:'task-'+id,status:'succeeded',startedAt:now,endedAt:now}]
 } as unknown as ThreadSnapshot)
 
 function Fixture() {

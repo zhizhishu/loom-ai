@@ -71,7 +71,7 @@ app.whenReady().then(async () => {
         assert.equal(snapshot.title, await run('window.anchorsTest.longTitle'))
         assert.equal(snapshot.reply, await run('window.anchorsTest.firstReply'))
         assert.equal(snapshot.author, '雾切响子') // Reply author, not the default lead.
-        assert.deepEqual(snapshot.avatar, { width: 16, fallback: null, image: true, decorative: 'true' })
+        assert.deepEqual(snapshot.avatar, { width: 16, fallback: null, image: false, bot: true, decorative: 'true' })
         assert.equal(snapshot.titleStyle.whiteSpace, 'nowrap')
         assert.equal(snapshot.titleStyle.overflow, 'ellipsis')
         assert.equal(snapshot.replyStyle.lines, '3')
@@ -90,7 +90,7 @@ app.whenReady().then(async () => {
       assert.equal(changed.requests.filter(method => method === 'thread.messages.anchors').length, indexesBefore)
       assert.equal(changed.requests.filter(method => method === 'thread.messages.anchorPreview').length, previewsBefore)
       const fallback = await move(await run('window.anchorsTest.firstMarker()'))
-      assert.deepEqual(fallback.avatar, { width: 16, fallback: '雾', image: false, decorative: 'true' })
+      assert.deepEqual(fallback.avatar, { width: 16, fallback: '雾', image: false, bot: false, decorative: 'true' })
       assert.equal(fallback.requests.filter(method => method === 'thread.messages.anchorPreview').length, previewsBefore + 1)
       await move({ x: 600, y: 40 })
       const longName = '姓名很长的实际回复队员'.repeat(6)
@@ -102,7 +102,7 @@ app.whenReady().then(async () => {
       assert.equal(renamed.replyStyle.lines, '3')
       await capture('02-preview-long-author')
       await move({ x: 600, y: 40 })
-      await run('window.anchorsTest.authorIdentity({ displayName: "雾切响子", avatarRef: "rovai://member-avatar/builtin/qilu/v1" })')
+      await run('window.anchorsTest.authorIdentity({ displayName: "成员丁", avatarRef: "rovai://member-avatar/bot/star/8b5cf6/2b945f3f-4b45-4ae5-92b2-739fce600338/v1" })')
     })
     await check('older Hosts and missing author profiles preserve the reply without an identity row', async () => {
       for (const mode of ['legacy', 'missing']) {

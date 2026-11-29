@@ -23,8 +23,6 @@ import {
   runtimeEditorInstallation,
   runtimeModelSelectionAvailable
 } from './MemberRuntimeParameters'
-import { MemberAvatar } from './MemberAvatar'
-import { builtinMemberPresetsForLanguage, type BuiltinMemberPreset } from './member-presets'
 import { useInterfaceLanguage, useUiText , uiAttribute } from './interface-language'
 import { VISIBLE_PRODUCT_RUNTIMES } from './runtime-products'
 import {
@@ -108,13 +106,6 @@ const RUNTIME_LABELS: Record<AdapterKind, string> = {
   'antigravity-app': 'Antigravity'
 }
 
-const MEMBER_SUMMARIES: Record<BuiltinMemberPreset['role'], string> = {
-  luoke: '需求理解、项目调查与代码实现。',
-  muwa: '方案与代码评审，核查风险和边界。',
-  mianzhi: '测试与问题复现，验证功能可靠性。',
-  qilu: '交互、视觉设计与前端实现。'
-}
-
 function moveRadioSelection(event: KeyboardEvent<HTMLDivElement>): void {
   if (!['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
   const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled):not([aria-disabled="true"])'))
@@ -141,13 +132,9 @@ export function OnboardingFlow({
   onThemeChange,
   onShowWelcome,
   onCompleteWelcome,
-  onSelectMember,
-  onShowMemberSelection,
-  onCompleteMemberSelection,
   onRefreshRuntime,
   onOpenModelCatalog,
   onRuntimeSelectionChange,
-  onDeferRuntime,
   onComplete
 }: {
   snapshot: InProgressOnboarding
@@ -161,27 +148,16 @@ export function OnboardingFlow({
   onThemeChange(preference: ThemePreference): void
   onShowWelcome(): void
   onCompleteWelcome(): void
-  onSelectMember(role: BuiltinMemberPreset['role']): void
-  onShowMemberSelection(): void
-  onCompleteMemberSelection(): void
   onRefreshRuntime(): void
   onOpenModelCatalog(runtimeKind: AdapterKind, target?: RuntimeModelCatalogTarget): Promise<RuntimeModelCatalogView>
   onRuntimeSelectionChange(selection: OnboardingRuntimeSelection | null): void
-  onDeferRuntime(): void
   onComplete(): void
 }): React.JSX.Element {
-  const language = useInterfaceLanguage()
   const t = useUiText()
-  const presets = builtinMemberPresetsForLanguage(snapshot.provisioning?.interfaceLanguage ?? language)
-  const selectedMember = presets.find(
-    (preset) => preset.role === snapshot.selectedMemberRole
-  ) ?? presets[0]
-  const backAction = snapshot.step === 'member'
-    ? onShowWelcome
-    : snapshot.step === 'runtime' && !snapshot.provisioning
-      ? onShowMemberSelection
-      : null
-  const stepNumber = snapshot.step === 'welcome' ? 1 : snapshot.step === 'member' ? 2 : 3
+  // Provisioning is a durable operation: back navigation must never abandon a
+  // started checkpoint (showWelcome clears it), so the escape hatch is hidden.
+  const backAction = snapshot.step === 'runtime' && !snapshot.provisioning ? onShowWelcome : null
+  const stepNumber = snapshot.step === 'welcome' ? 1 : 2
 
   return (
     <div className="onboarding-shell">
@@ -199,10 +175,10 @@ export function OnboardingFlow({
           )}
           {snapshot.step === 'welcome' && (
             <LanguagePreferenceOptions name="onboarding-language" className="onboarding-language"
-              disabled={busy || snapshot.provisioning !== null} onChange={onLanguageChange} />
+              disabled={busy} onChange={onLanguageChange} />
           )}
-          <span className="onboarding-progress" aria-label={t('第 {0} 步，共 3 步', stepNumber)}>
-            {stepNumber} / 3
+          <span className="onboarding-progress" aria-label={t('第 {0} 步，共 2 步', stepNumber)}>
+            {stepNumber} / 2
           </span>
           <button
             className="onboarding-theme-toggle"
@@ -220,29 +196,17 @@ export function OnboardingFlow({
         {snapshot.step === 'welcome' && (
           <WelcomeStep busy={busy} error={error} onContinue={onCompleteWelcome} />
         )}
-        {snapshot.step === 'member' && (
-          <MemberStep
-            selected={selectedMember}
-            presets={presets}
-            busy={busy}
-            onSelect={onSelectMember}
-            onContinue={onCompleteMemberSelection}
-          />
-        )}
         {snapshot.step === 'runtime' && (
           <RuntimeStep
-            member={selectedMember}
             selection={snapshot.runtimeSelection}
             health={health}
             installations={installations}
             phase={runtimePhase}
-            provisioning={snapshot.provisioning !== null}
             busy={busy}
             error={error}
             onRefresh={onRefreshRuntime}
             onOpenModelCatalog={onOpenModelCatalog}
             onSelectionChange={onRuntimeSelectionChange}
-            onDefer={onDeferRuntime}
             onComplete={onComplete}
           />
         )}
@@ -265,9 +229,9 @@ function WelcomeStep({
     <section className="onboarding-welcome" aria-labelledby="onboarding-welcome-title">
       <div className="onboarding-welcome-mark"><OnboardingBrandMark /></div>
       <h1 id="onboarding-welcome-title">{t('欢迎来到 Rovai')}</h1>
-      <p>{t('选一位队员，开始你的第一次协作。')}</p>
+      <p>{t('选择语言与外观偏好，然后查看这台电脑上的智能体。')}</p>
       <button className="primary-button conversation-primary-button onboarding-primary" type="button" disabled={busy} onClick={onContinue}>
-        {t('选择队员')}
+        {t('开始')}
         <ForwardIcon />
       </button>
       {error && <p className="onboarding-language-error" role="alert">{t(error)}</p>}
@@ -275,115 +239,27 @@ function WelcomeStep({
   )
 }
 
-function MemberStep({
-  selected,
-  presets,
-  busy,
-  onSelect,
-  onContinue
-}: {
-  selected: BuiltinMemberPreset
-  presets: ReadonlyArray<BuiltinMemberPreset>
-  busy: boolean
-  onSelect(role: BuiltinMemberPreset['role']): void
-  onContinue(): void
-}): React.JSX.Element {
-  const t = useUiText()
-  return (
-    <section className="onboarding-track" aria-labelledby="onboarding-member-title">
-      <header className="onboarding-page-heading">
-        <h1 id="onboarding-member-title">{t('选择第一位队员')}</h1>
-        <p>{t('之后可以继续邀请其他队员。')}</p>
-      </header>
-      <div className="onboarding-member-layout">
-        <aside className="onboarding-selected-member" data-member-role={selected.role}>
-          <MemberAvatar size="profile"
-            agentId={`onboarding-${selected.role}`}
-            avatarRef={selected.avatarRef}
-            displayName={selected.displayName}
-            decorative
-            className="onboarding-selected-avatar"
-          />
-          <div className="onboarding-selected-copy">
-            <h2>{selected.displayName}</h2>
-            <strong>{selected.teamRole}</strong>
-            <div className="onboarding-member-traits">
-              {selected.personalityTraits.map((trait) => <span key={trait}>{trait}</span>)}
-            </div>
-            <details key={selected.role} className="onboarding-member-details">
-              <summary>{t('了解工作方式')}</summary>
-              <p>{selected.professionalResponsibilities}</p>
-            </details>
-          </div>
-        </aside>
-        <div className="onboarding-member-chooser">
-          <div className="onboarding-member-list" role="radiogroup" aria-label={t('选择第一位队员')} onKeyDown={moveRadioSelection}>
-            {presets.map((preset) => {
-              const checked = selected.role === preset.role
-              return (
-                <button
-                  className="onboarding-member-row"
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  tabIndex={checked ? 0 : -1}
-                  data-member-role={preset.role}
-                  aria-disabled={busy}
-                  key={preset.role}
-                  onClick={() => { if (!busy) onSelect(preset.role) }}
-                >
-                  <span className="onboarding-member-row-name">
-                    <strong>{preset.displayName}</strong>
-                    <small>{preset.teamRole}</small>
-                  </span>
-                  <span className="onboarding-member-row-copy">
-                    <small>{t(MEMBER_SUMMARIES[preset.role])}</small>
-                  </span>
-                  <span className="onboarding-radio-check" aria-hidden="true" />
-                </button>
-              )
-            })}
-          </div>
-          <footer className="onboarding-member-footer">
-            <span>{t('接下来：选择智能体')}</span>
-            <button className="primary-button conversation-primary-button onboarding-primary" type="button" disabled={busy} onClick={onContinue}>
-              {t('下一步')}
-              <ForwardIcon />
-            </button>
-          </footer>
-        </div>
-      </div>
-    </section>
-  )
-}
-
 function RuntimeStep({
-  member,
   selection,
   health,
   installations,
   phase,
-  provisioning,
   busy,
   error,
   onRefresh,
   onOpenModelCatalog,
   onSelectionChange,
-  onDefer,
   onComplete
 }: {
-  member: BuiltinMemberPreset
   selection: OnboardingRuntimeSelection | null
   health: RuntimeStatus | null
   installations: AdapterInstallation[]
   phase: OnboardingRuntimePhase
-  provisioning: boolean
   busy: boolean
   error: string | null
   onRefresh(): void
   onOpenModelCatalog(runtimeKind: AdapterKind, target?: RuntimeModelCatalogTarget): Promise<RuntimeModelCatalogView>
   onSelectionChange(selection: OnboardingRuntimeSelection | null): void
-  onDefer(): void
   onComplete(): void
 }): React.JSX.Element {
   const t = useUiText()
@@ -406,16 +282,10 @@ function RuntimeStep({
     selectedAvailability,
     phase !== 'ready' && phase !== 'error'
   )
-  const canContinue = onboardingRuntimeCanContinue(
-    phase,
-    selection,
-    selectedAvailability,
-    selectedInstallation,
-    selectedAdmission
-  )
+  const canContinue = phase === 'ready' || phase === 'error'
   const scanning = phase !== 'ready' && phase !== 'error'
   const hasUsableRuntime = onboardingHasUsableRuntime(phase, health, installations)
-  const showingEmpty = !provisioning && !scanning && !hasUsableRuntime
+  const showingEmpty = !scanning && !hasUsableRuntime
   const hasEnabledRuntime = health?.runtimePlatformAdmission.some((row) => (
     row.platform === health.hostPlatform && runtimePlatformAdmissionAllowsUse(row)
   )) ?? false
@@ -442,7 +312,7 @@ function RuntimeStep({
       experimental={experimental}
       checked={selection?.adapterKind === kind}
       tabIndex={focusRuntime === kind ? 0 : -1}
-      disabled={provisioning || !selectable}
+      disabled={!selectable}
       busy={busy}
       onSelect={() => onSelectionChange(onboardingRuntimeSelectionFor(kind, installations))}
     />
@@ -452,24 +322,11 @@ function RuntimeStep({
     <section className="onboarding-track onboarding-runtime-track" aria-labelledby="onboarding-runtime-title">
       <header className="onboarding-page-heading onboarding-runtime-heading">
         <div>
-          <h1 id="onboarding-runtime-title">{t('选择智能体')}</h1>
-          <p>{t('使用这台电脑上已安装的智能体，为{0}提供模型与工具。', member.displayName)}</p>
+          <h1 id="onboarding-runtime-title">{t('查看本机智能体')}</h1>
+          <p>{t('检查这台电脑上已安装的智能体；创建助手时可以再选择并配置模型。')}</p>
         </div>
       </header>
       <div className="onboarding-runtime-layout">
-        <aside className="onboarding-runtime-member" data-member-role={member.role}>
-          <MemberAvatar size="profile"
-            agentId={`onboarding-runtime-${member.role}`}
-            avatarRef={member.avatarRef}
-            displayName={member.displayName}
-            decorative
-            className="onboarding-runtime-member-avatar"
-          />
-          <div>
-            <h2>{member.displayName}</h2>
-            <strong>{member.teamRole}</strong>
-          </div>
-        </aside>
         <div className="onboarding-runtime-workspace">
           {showingEmpty
             ? (
@@ -479,7 +336,7 @@ function RuntimeStep({
                   error={error}
                   platform={health?.hostPlatform ?? null}
                   onRefresh={onRefresh}
-                  onDefer={onDefer}
+                  onComplete={onComplete}
                 />
               )
             : (
@@ -525,7 +382,7 @@ function RuntimeStep({
                         adapterKind={selection.adapterKind}
                         installation={selectedInstallation}
                         model={selection.model}
-                        disabled={busy || provisioning || selectedStatus.status !== 'available'}
+                        disabled={busy || selectedStatus.status !== 'available'}
                         onOpenModelCatalog={(target) => onOpenModelCatalog(selection.adapterKind, target)}
                         onChange={(model) => onSelectionChange({ ...selection, model })}
                       />
@@ -545,7 +402,7 @@ function RuntimeStep({
           <p className="onboarding-runtime-footnote">{t('登录与模型能力将在首次执行时确认。')}</p>
           <footer className="onboarding-runtime-footer">
             <span>
-              {t(busy ? uiAttribute("正在准备“初次集结”…") : provisioning ? uiAttribute("可以从已保存的进度继续。") : uiAttribute("准备好后，进入「初次集结」。"))}
+              {t(busy ? uiAttribute("正在进入工作台…") : uiAttribute("准备好后进入工作台；智能体与模型可以在创建助手时再配置。"))}
             </span>
             <button
               className="primary-button conversation-primary-button onboarding-primary"
@@ -553,7 +410,7 @@ function RuntimeStep({
               disabled={!canContinue || busy}
               onClick={onComplete}
             >
-              {t(busy ? uiAttribute("正在准备…") : provisioning ? uiAttribute("继续准备") : uiAttribute("开始对话"))}
+              {t(busy ? uiAttribute("正在进入…") : uiAttribute("进入工作台"))}
               {!busy && <ForwardIcon />}
             </button>
           </footer>
@@ -571,14 +428,14 @@ function RuntimeEmptyState({
   error,
   platform,
   onRefresh,
-  onDefer
+  onComplete
 }: {
   busy: boolean
   scanFailed: boolean
   error: string | null
   platform: HostPlatformKey | null
   onRefresh(): void
-  onDefer(): void
+  onComplete(): void
 }): React.JSX.Element {
   const [guideOpen, setGuideOpen] = useState(false)
   const t = useUiText()
@@ -628,7 +485,7 @@ function RuntimeEmptyState({
       </section>
       <footer className="onboarding-runtime-footer onboarding-runtime-empty-footer">
         <span>{t('稍后可在设置中继续配置。')}</span>
-        <button className="quiet-button onboarding-defer" type="button" disabled={busy} onClick={onDefer}>
+        <button className="quiet-button onboarding-defer" type="button" disabled={busy} onClick={onComplete}>
           {t(busy ? uiAttribute("正在进入…") : uiAttribute("稍后配置"))}
         </button>
       </footer>
@@ -771,6 +628,31 @@ export function onboardingHasUsableRuntime(
       admission
     )
   })
+}
+
+/**
+ * True when the current Runtime page selection is complete enough to provision
+ * (usable agent, a model, and matching adapter defaults). BusinessApp uses this
+ * to decide between provisionFirstRun and the explicit deferred path; a resumed
+ * provisioning checkpoint is handled separately and always continues.
+ */
+export function onboardingRuntimeSelectionReady(
+  phase: OnboardingRuntimePhase,
+  selection: OnboardingRuntimeSelection | null,
+  health: RuntimeStatus | null,
+  installations: AdapterInstallation[]
+): boolean {
+  if (!selection || !health) return false
+  const admission = runtimePlatformAdmissionFor(
+    health.hostPlatform,
+    health.runtimePlatformAdmission,
+    selection.adapterKind
+  )
+  const availability = health.runtimeAvailability.find(
+    (candidate) => candidate.runtimeKind === selection.adapterKind
+  ) ?? null
+  const installation = runtimeEditorInstallation(installations, selection.adapterKind)
+  return onboardingRuntimeCanContinue(phase, selection, availability, installation, admission)
 }
 
 function runtimeRowDetail(presentation: RuntimeStatusPresentation): string {

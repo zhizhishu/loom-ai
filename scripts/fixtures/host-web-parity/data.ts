@@ -14,7 +14,7 @@ export const now = '2026-09-12T02:30:00Z'
 export const threadId = 'rvcamp_01m0wzxbb8e1ht984tsbjmysfe'
 export const workspacePath = '/review/rovai-workspace'
 export const agents: AgentProfile[] = initialMembers().slice(0, 2).map((agent: AgentProfile, i: number) => ({
-  ...agent, agentId: `review-member-${i}`, displayName: i === 0 ? '洛可' : '木瓦',
+  ...agent, agentId: `review-member-${i}`, displayName: i === 0 ? '成员甲' : '成员乙',
   professionalResponsibilities: i === 0 ? '梳理当前页面与交互，落实已确认的修改。' : '复核实现与验证证据。',
   avatarRef: null, version: 1, memberOrder: i
 }))

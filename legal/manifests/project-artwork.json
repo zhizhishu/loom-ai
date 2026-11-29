@@ -9,72 +9,36 @@
   },
   "assets": [
     {
-      "path": "apps/desktop/src/renderer/src/assets/characters/luoke/icon-192.png",
-      "sha256": "2680338ed6d3557b6ab543b97460c4620ecffe0d3a801bd34c3c3c06a6eefe9a",
-      "role": "character-avatar",
+      "path": "apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-1.png",
+      "sha256": "f9b75aa564233b15172a15895eab629e2fd7b3806da93400f93021ec3012b620",
+      "role": "built-in-member-avatar",
       "source_classification": "AI_GENERATED_FIRST_PARTY",
       "source_distribution": "APPROVED",
       "binary_distribution": "APPROVED",
       "status": "APPROVED_FOR_SOURCE_AND_BINARY"
     },
     {
-      "path": "apps/desktop/src/renderer/src/assets/characters/luoke/source.avif",
-      "sha256": "76da2efcd588b17589955391962024e47d2667e8e84e4744acef11f89d5f0626",
-      "role": "character-portrait",
+      "path": "apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-3.png",
+      "sha256": "6069421b66dae674e9825ba9d1e580fe0ec9939ffeac69c59e303d4385be650e",
+      "role": "built-in-member-avatar",
       "source_classification": "AI_GENERATED_FIRST_PARTY",
       "source_distribution": "APPROVED",
       "binary_distribution": "APPROVED",
       "status": "APPROVED_FOR_SOURCE_AND_BINARY"
     },
     {
-      "path": "apps/desktop/src/renderer/src/assets/characters/mianzhi/icon-192.png",
-      "sha256": "9fbd4eb0e7356b4c6ddf2d86a676178476b93747a4687a6e89d06684014ed142",
-      "role": "character-avatar",
+      "path": "apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-2.png",
+      "sha256": "7cb5c80543a5b7a14b60c99ddf542064ed0a12c4965c43da5697013032cbec00",
+      "role": "built-in-member-avatar",
       "source_classification": "AI_GENERATED_FIRST_PARTY",
       "source_distribution": "APPROVED",
       "binary_distribution": "APPROVED",
       "status": "APPROVED_FOR_SOURCE_AND_BINARY"
     },
     {
-      "path": "apps/desktop/src/renderer/src/assets/characters/mianzhi/source.avif",
-      "sha256": "dda274619f2efe5882dbf24566837bea0b87067b1bfcc147bf3e0ed63c121649",
-      "role": "character-portrait",
-      "source_classification": "AI_GENERATED_FIRST_PARTY",
-      "source_distribution": "APPROVED",
-      "binary_distribution": "APPROVED",
-      "status": "APPROVED_FOR_SOURCE_AND_BINARY"
-    },
-    {
-      "path": "apps/desktop/src/renderer/src/assets/characters/muwa/icon-192.png",
-      "sha256": "2f40a6ee8f0a0d1cfc11d8010fc9d990d9dd2dfbb14ea27bbdf97e2c50619a4d",
-      "role": "character-avatar",
-      "source_classification": "AI_GENERATED_FIRST_PARTY",
-      "source_distribution": "APPROVED",
-      "binary_distribution": "APPROVED",
-      "status": "APPROVED_FOR_SOURCE_AND_BINARY"
-    },
-    {
-      "path": "apps/desktop/src/renderer/src/assets/characters/muwa/source.avif",
-      "sha256": "217b1a6e6333d55ddb5b884da74d77cb794416553a3225637e321ed8594b1cc5",
-      "role": "character-portrait",
-      "source_classification": "AI_GENERATED_FIRST_PARTY",
-      "source_distribution": "APPROVED",
-      "binary_distribution": "APPROVED",
-      "status": "APPROVED_FOR_SOURCE_AND_BINARY"
-    },
-    {
-      "path": "apps/desktop/src/renderer/src/assets/characters/qilu/icon-192.png",
-      "sha256": "9abc0b6b53cef994b32e8c14c02fa8cad3be5325168d1f6907c47b327a024438",
-      "role": "character-avatar",
-      "source_classification": "AI_GENERATED_FIRST_PARTY",
-      "source_distribution": "APPROVED",
-      "binary_distribution": "APPROVED",
-      "status": "APPROVED_FOR_SOURCE_AND_BINARY"
-    },
-    {
-      "path": "apps/desktop/src/renderer/src/assets/characters/qilu/source.avif",
-      "sha256": "73b5cabd1b68af9fef692c6c80a3e9773afd62dc7de2af853bbb3fb7dab9c369",
-      "role": "character-portrait",
+      "path": "apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-4.png",
+      "sha256": "5bd9870fb2c3777d0596e02710d1e86e40023598589ecb00c7b6b339378e32ed",
+      "role": "built-in-member-avatar",
       "source_classification": "AI_GENERATED_FIRST_PARTY",
       "source_distribution": "APPROVED",
       "binary_distribution": "APPROVED",

@@ -4,10 +4,8 @@ import { useThreadClient } from './camp-client'
 import { normalizeMemberAvatarSource, normalizedMemberAvatarBlob, rasterizeMemberAvatarSvg, type NormalizedMemberAvatarSource } from './member-avatar-image'
 import { readErrorMessage } from './error-message'
 import * as Dialog from '@radix-ui/react-dialog'
-import { MemberAvatar } from './MemberAvatar'
 import { MemberAvatarCropper } from './MemberAvatarCropper'
-import { AppDialogContent, AppDialogHeader, AppDialogBody, AppDialogFooter, AppDialogGlyph, DialogControlIcon } from './AppDialog'
-import { BUILTIN_MEMBER_PRESETS } from './member-presets'
+import { AppDialogContent, AppDialogHeader, AppDialogBody, AppDialogFooter, AppDialogGlyph } from './AppDialog'
 import { uiAttribute } from './interface-language'
 import { renderAvatarSvg } from 'open-bot-avatar'
 import { botMemberAvatarRef, parseControlledMemberAvatarRef } from '@contracts'
@@ -31,19 +29,17 @@ export function MemberAvatarEditor({ value, open, disabled, returnFocusRef, onCh
   const [error, setError] = useState<string | null>(null)
   const [source, setSource] = useState<{ asset: NormalizedMemberAvatarSource; url: string } | null>(null)
   const [crop, setCrop] = useState<MemberAvatarCrop | null>(null)
-  const [presetsOpen, setPresetsOpen] = useState(false)
   const [shapeId, setShapeId] = useState<string>(OPEN_BOT_AVATAR_SHAPES[0]?.id ?? '')
   const [botColor, setBotColor] = useState<string>(OPEN_BOT_AVATAR_SHAPES[0]?.defaultColor ?? '#f97316')
   const shape = openBotAvatarShape(shapeId) ?? OPEN_BOT_AVATAR_SHAPES[0] ?? null
   const motionEnabled = useAvatarMotionEnabled()
-  const presetsId = useId()
   const uploadButton = useRef<HTMLButtonElement>(null)
   const dialogId = useId()
   const attempt = useRef(0)
   useEffect(() => { onPendingChange(busy || Boolean(source)) }, [busy, source, onPendingChange])
   useEffect(() => () => { attempt.current++ }, [])
   useEffect(() => {
-    if (!open) { attempt.current++; setSource(null); setCrop(null); setBusy(false); setError(null); setPresetsOpen(false) }
+    if (!open) { attempt.current++; setSource(null); setCrop(null); setBusy(false); setError(null) }
   }, [open])
   useEffect(() => () => { if (source) URL.revokeObjectURL(source.url) }, [source])
   useEffect(() => {
@@ -180,20 +176,6 @@ export function MemberAvatarEditor({ value, open, disabled, returnFocusRef, onCh
               <span className="avatar-picker-upload-glyph"><AppDialogGlyph name="image" /></span>
               <button ref={uploadButton} className="member-editor-primary avatar-picker-upload" type="button" title={uiAttribute('支持 PNG、JPEG 和 GIF')}
                 disabled={disabled || busy} onClick={() => void upload()} aria-live="polite">{uiAttribute(busy ? '正在处理头像…' : '上传头像')}</button>
-            </div>
-            <div className="avatar-picker-presets">
-              <button className="avatar-picker-preset-toggle" type="button" disabled={disabled || busy} aria-expanded={presetsOpen}
-                aria-controls={presetsId} onClick={() => setPresetsOpen(current => !current)}>
-                <span>{uiAttribute('使用预设头像')}</span><DialogControlIcon name="chevron" />
-              </button>
-              <div id={presetsId} className="avatar-picker-options" hidden={!presetsOpen} aria-label={uiAttribute('预设头像')}>
-                {BUILTIN_MEMBER_PRESETS.map(preset => <button key={preset.role} className="member-editor-avatar-option" type="button" disabled={disabled || busy}
-                  aria-pressed={value === preset.avatarRef} aria-label={preset.displayName} onClick={() => choose(preset.avatarRef)}>
-                  <MemberAvatar agentId={preset.role} avatarRef={preset.avatarRef} displayName={preset.displayName} size="picker" decorative />
-                  <span>{preset.displayName}</span>
-                  {value === preset.avatarRef && <span className="avatar-picker-check"><DialogControlIcon name="check" /></span>}
-                </button>)}
-              </div>
             </div>
           </>}
           {error && <p className="member-editor-field-error" role="alert">{error}</p>}

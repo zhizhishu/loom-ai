@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AgentProfile, ConversationItem } from './types'
 import { Sidebar } from './Sidebar'
 
@@ -10,17 +10,17 @@ vi.mock('../MemberAvatar', async () => {
   return { MemberAvatar: (props: { displayName: string }) => h('span', { className: 'member-avatar' }, props.displayName) }
 })
 
-// Core 的 members.list 已过滤 luoke / muwa / mianzhi / qilu：入口行只由这份在职名册合成。
+// 入口行直接使用调用方给的当前成员名册。
 const agents = [
-  { agentId: 'hanzi', displayName: 'Hanzi', presence: 'present', removedAt: null },
-  { agentId: 'linxi', displayName: 'Linxi', presence: 'present', removedAt: null },
-  { agentId: 'retired', displayName: 'Retired', presence: 'removed', removedAt: '2026-01-01' }
+  { agentId: 'a-nova', displayName: 'Nova', presence: 'present', removedAt: null },
+  { agentId: 'a-iris', displayName: 'Iris', presence: 'present', removedAt: null },
+  { agentId: 'a-retired', displayName: 'Retired', presence: 'removed', removedAt: '2026-01-01' }
 ] as unknown as AgentProfile[]
 
 const items: ConversationItem[] = [
-  { id: 'thread-a', threadId: 'thread-a', agentId: 'hanzi', missionId: null, title: '网站改版', subtitle: '', unread: false, updatedAt: null },
-  { id: 'agent:hanzi', threadId: null, agentId: 'hanzi', missionId: null, title: 'Hanzi', subtitle: '助手', unread: false, updatedAt: null },
-  { id: 'agent:linxi', threadId: null, agentId: 'linxi', missionId: null, title: 'Linxi', subtitle: '助手', unread: false, updatedAt: null },
+  { id: 'thread-a', threadId: 'thread-a', agentId: 'a-nova', missionId: null, title: '网站改版', subtitle: '', unread: false, updatedAt: null },
+  { id: 'agent:a-nova', threadId: null, agentId: 'a-nova', missionId: null, title: 'Nova', subtitle: '助手', unread: false, updatedAt: null },
+  { id: 'agent:a-iris', threadId: null, agentId: 'a-iris', missionId: null, title: 'Iris', subtitle: '助手', unread: false, updatedAt: null },
   { id: 'thread-orphan', threadId: 'thread-orphan', agentId: null, missionId: null, title: '工作对话', subtitle: '', unread: false, updatedAt: null }
 ]
 
@@ -28,28 +28,12 @@ const renderSidebar = () => renderToStaticMarkup(createElement(Sidebar, {
   agents, items, selectedId: 'thread-a', loading: false, onSelect: () => {}, onCreate: () => {}, onCollapse: () => {}
 }))
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
-describe('会话列表直接使用 Core 过滤后的名册', () => {
-  it('不摆四位旧预置，也不提供「显示已隐藏的预置成员」开关', () => {
-    // 旧版本的持久化开关即使还留在本机，也不能让预置或开关回来。
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => key === 'loom.assistant.showHiddenPresets.v1' ? 'true' : null,
-      setItem: () => undefined,
-      removeItem: () => undefined
-    })
+describe('会话列表直接使用传入的名册', () => {
+  it('renders the conversation rows and live assistant entry rows as given', () => {
     const html = renderSidebar()
-    expect(html).toContain('Hanzi')
-    expect(html).toContain('Linxi')
+    expect(html).toContain('Nova')
+    expect(html).toContain('Iris')
     expect(html).toContain('工作对话')
-    expect(html).not.toContain('Luoke')
-    expect(html).not.toContain('Muwa')
-    expect(html).not.toContain('Mianzhi')
-    expect(html).not.toContain('Qilu')
-    expect(html).not.toContain('role="switch"')
-    expect(html).not.toContain('显示已隐藏的预置成员')
-    expect(html).not.toContain('位从未使用')
+    expect(html).not.toContain('Retired')
   })
 })

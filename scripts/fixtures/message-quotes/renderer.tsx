@@ -30,7 +30,7 @@ const longUserText = [
   ].join('\n')),
   '**最后一段也应该能够引用。**'
 ].join('\n')
-const longUserBody = `@芝士*${longUserText}`
+const longUserBody = `@成员甲*${longUserText}`
 messages.push({ id: `source-${longUserSourceIndex}`, authorType: 'user', body: longUserBody })
 const errors: string[] = []
 window.addEventListener('error', event => errors.push(String(event.error ?? event.message)))
@@ -75,16 +75,16 @@ function messageBody(index: number): ReactNode {
   if (index === longUserSourceIndex) return <TruncatedStructuredMessageBody
     body={longUserBody}
     content={[{ kind: 'member_mention', agentId: 'agent_a' }, { kind: 'text', text: longUserText }]}
-    members={[{ agentId: 'agent_a', displayName: '芝士*' }] as ThreadSnapshot['members']}
+    members={[{ agentId: 'agent_a', displayName: '成员甲*' }] as ThreadSnapshot['members']}
     truncate forceExpanded={false}
   />
   const entry = cases[index]
   if (entry?.authorType === 'user') return entry.content
     ? <StructuredMessageBody body={entry.source} content={entry.content as StructuredThreadMessageContent}
-      members={[{ agentId: 'agent_a', displayName: '芝士*' }] as ThreadSnapshot['members']} /> : entry.source
+      members={[{ agentId: 'agent_a', displayName: '成员甲*' }] as ThreadSnapshot['members']} /> : entry.source
   if (!entry?.content) return <SafeMarkdown>{messages[index].body}</SafeMarkdown>
   const content = entry.content as StructuredThreadMessageContent
-  const members = [{ agentId: 'agent_a', displayName: '芝士*' }] as ThreadSnapshot['members']
+  const members = [{ agentId: 'agent_a', displayName: '成员甲*' }] as ThreadSnapshot['members']
   const body = content.some(part => part.kind === 'current_user_mention')
     ? <StructuredMessageBody body={entry.source} content={content} members={members} renderLeadingCurrentUserMarkdown />
     : <AgentMessageMarkdownBody body={entry.source} content={content} members={members} onActivateMemberMention={() => undefined} />
@@ -99,7 +99,7 @@ function Fixture() {
     if (fail) throw { kind: 'infrastructure_failure', code: 'CORE_REQUEST_FAILED', message: 'quote.limit_exceeded', retryable: false, generation: 1, details: {} }
     const locator = { projectionVersion: 3 as const, startScalar: selection.startScalar, endScalar: selection.endScalar, projectionDigest: await quoteProjectionDigest(project(Number(selection.messageId.split('-')[1])).text) }
     setQuotes(current => [...current, { locator, version: 1, quoteId: crypto.randomUUID(),
-      source: { scope: 'camp', threadId: 'fixture', messageId: selection.messageId }, authorAtCapture: { type: 'agent', agentId: 'agent_1', displayName: '叮叮' },
+      source: { scope: 'camp', threadId: 'fixture', messageId: selection.messageId }, authorAtCapture: { type: 'agent', agentId: 'agent_1', displayName: '成员乙' },
       text: selection.text, format: 'plain_text', capturedAt: '2026-09-09T00:00:00Z', sourceContentDigest: 'fixture', snapshotDigest: 'fixture' }])
   }
   return <main style={{ maxWidth: 780, margin: '24px auto', padding: 20 }}>
@@ -116,7 +116,7 @@ function Fixture() {
     <MessageQuoteSelectionToolbar ownerKey="thread:fixture" messages={messages} onAdd={add} disabled={false} />
     <div style={{ marginTop: 12 }}><MessageQuotes history quotes={quotes} onReveal={quote => revealMessageQuote(quote, root(Number(quote.source.messageId.split('-')[1])))} /></div>
     <div className="composer-box" style={{ marginTop: 18 }}>
-      <div style={{ padding: '8px 12px' }}>回复 叮叮</div>
+      <div style={{ padding: '8px 12px' }}>回复 成员乙</div>
       <MessageQuotes quotes={quotes} onEmptyFocus={() => composer.current?.focus()} onReveal={quote => revealMessageQuote(quote, root(Number(quote.source.messageId.split('-')[1])))} onMutate={async action => {
         if (failRemoval) throw new Error('quote.draft_changed')
         if (action.type === 'remove') setQuotes(latest.filter(quote => quote.quoteId !== action.quoteId))
@@ -250,7 +250,7 @@ Object.assign(window, { quoteTest: {
     }
     check(latest.length === 3 && document.querySelectorAll('.message-quotes-trigger').length === 2, 'one collapsed label per surface')
     for (const label of document.querySelectorAll('.message-quotes-trigger')) {
-      check(label.textContent === '引用 3 段叮叮', 'count and author only')
+      check(label.textContent === '引用 3 段成员乙', 'count and author only')
       check(!label.textContent.includes(latest[0].text), 'no excerpt in composer or history')
     }
     check(document.querySelector('textarea')!.value === '这几处如何一起调整？', 'question preserved')
@@ -279,7 +279,7 @@ Object.assign(window, { quoteTest: {
     const remainingIds = latest.slice(1).map(quote => quote.quoteId)
     click('.message-quote-remove', 'successful individual removal'); await pause(30); await frames()
     check(latest.length === 2 && latest.every((quote, index) => quote.quoteId === remainingIds[index]), 'individual removal preserves remaining order')
-    check(document.activeElement?.classList.contains('message-quote-jump') && trigger.textContent === '引用 2 段叮叮', 'keyboard removal focuses the remaining row and updates the count')
+    check(document.activeElement?.classList.contains('message-quote-jump') && trigger.textContent === '引用 2 段成员乙', 'keyboard removal focuses the remaining row and updates the count')
     check(!document.querySelector('.message-quotes-undo') && !document.body.textContent?.includes('撤销移除'), 'no undo control in the bubble or composer')
     click('.message-quote-jump', 'reveal quote source'); await pause(35); await frames()
     check(!document.querySelector('.message-quotes-popover') && root(0).dataset.quoteLocated === 'true', 'whole row jumps to source')

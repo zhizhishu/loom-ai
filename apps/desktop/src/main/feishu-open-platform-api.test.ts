@@ -9,7 +9,7 @@ import {
 import { ProvisioningTimingRecorder } from './feishu-provisioning-timing'
 
 const configuration: FeishuMemberBotConsoleConfiguration = {
-  appName: '叮叮',
+  appName: '成员甲',
   appDescription: 'Rovai AI Teammate · 游学者',
   avatarUrl: 'https://sf3-cn.feishucdn.com/obj/avatar.png',
   tenantScopes: [

@@ -171,6 +171,7 @@ import {
 import { restoredMemberId, startupTargetFromSnapshot } from './startup-location'
 import {
   OnboardingFlow,
+  onboardingRuntimeSelectionReady,
   type OnboardingRuntimePhase
 } from './OnboardingFlow'
 import { provisionFirstRun } from './onboarding-provisioning'
@@ -4045,6 +4046,10 @@ export function BusinessApp({
     }
   }
 
+  // Provisioning attaches the selected Runtime to the library's single seeded
+  // member and creates the durable first-run Thread. A resume always continues;
+  // only the explicit "configure later" escape without a complete selection
+  // defers Runtime setup.
   const completeOnboarding = async (): Promise<void> => {
     if (!desktop || onboardingSnapshot?.status !== 'in_progress') return
     setOnboardingBusy(true)
@@ -4195,11 +4200,7 @@ export function BusinessApp({
     && onboardingSnapshot.origin === 'onboarding'
     && onboardingSnapshot.quickChatThreadId === activeThreadId
     && onboardingSnapshot.memberAgentId
-    && onboardingSnapshot.selectedMemberRole
-    ? {
-        memberAgentId: onboardingSnapshot.memberAgentId,
-        memberRole: onboardingSnapshot.selectedMemberRole
-      }
+    ? { memberAgentId: onboardingSnapshot.memberAgentId }
     : null
   const pageContentClassName: Record<View, string> = {
     compose: 'task-content compose-content',
@@ -4314,15 +4315,6 @@ export function BusinessApp({
           onCompleteWelcome={() => void runOnboardingMutation(
             () => desktop.onboarding.completeWelcome()
           )}
-          onSelectMember={(role) => void runOnboardingMutation(
-            () => desktop.onboarding.selectMember(role)
-          )}
-          onShowMemberSelection={() => void runOnboardingMutation(
-            () => desktop.onboarding.showMemberSelection()
-          )}
-          onCompleteMemberSelection={() => void runOnboardingMutation(
-            () => desktop.onboarding.completeMemberSelection()
-          )}
           onRefreshRuntime={() => void refreshOnboardingRuntime()}
           onOpenModelCatalog={async (runtimeKind, target) => {
             const catalog = await openRuntimeModelCatalog(runtimeKind, client.request, false, target)
@@ -4334,10 +4326,25 @@ export function BusinessApp({
               () => desktop.onboarding.setRuntimeSelection(selection)
             )
           }}
-          onDeferRuntime={() => void runOnboardingMutation(
-            () => desktop.onboarding.deferRuntimeSetup()
-          )}
-          onComplete={() => void completeOnboarding()}
+          onComplete={() => {
+            if (!desktop || onboardingSnapshot?.status !== 'in_progress') return
+            // A durable provisioning checkpoint always resumes. Otherwise a
+            // complete Runtime selection provisions; anything less takes the
+            // explicit deferred path instead of silently bypassing configuration.
+            if (
+              onboardingSnapshot.provisioning
+              || onboardingRuntimeSelectionReady(
+                onboardingRuntimePhase,
+                onboardingSnapshot.runtimeSelection,
+                health,
+                installations
+              )
+            ) {
+              void completeOnboarding()
+            } else {
+              void runOnboardingMutation(() => desktop.onboarding.deferRuntimeSetup())
+            }
+          }}
         />
       </div>
     )

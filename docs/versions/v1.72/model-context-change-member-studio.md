@@ -410,8 +410,8 @@ index ae90160fe..33c7170c8 100644
 -const DISPLAY_GIF_CUMULATIVE_PIXELS: u64 = 32_000_000;
 +pub const DISPLAY_GIF_CUMULATIVE_PIXELS: u64 = 32_000_000;
  
- pub const LUOKE_AVATAR_REF: &str = "rovai://member-avatar/builtin/luoke/v1";
- pub const MUWA_AVATAR_REF: &str = "rovai://member-avatar/builtin/muwa/v1";
+ pub const BUILTIN_1_AVATAR_REF: &str = "rovai://member-avatar/builtin/builtin-1/v1";
+ pub const BUILTIN_2_AVATAR_REF: &str = "rovai://member-avatar/builtin/builtin-2/v1";
 diff --git a/crates/rovai-core/src/member_studio.rs b/crates/rovai-core/src/member_studio.rs
 index 0c8592449..fc75050d9 100644
 --- a/crates/rovai-core/src/member_studio.rs

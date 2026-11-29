@@ -46,40 +46,8 @@ pub const DISPLAY_GIF_MAXIMUM_EDGE: u32 = 1024;
 const DISPLAY_GIF_MAXIMUM_PIXELS: u64 = 1_048_576;
 pub const DISPLAY_GIF_CUMULATIVE_PIXELS: u64 = 32_000_000;
 
-pub const LUOKE_AVATAR_REF: &str = "rovai://member-avatar/builtin/luoke/v1";
-pub const MUWA_AVATAR_REF: &str = "rovai://member-avatar/builtin/muwa/v1";
-pub const MIANZHI_AVATAR_REF: &str = "rovai://member-avatar/builtin/mianzhi/v1";
-pub const QILU_AVATAR_REF: &str = "rovai://member-avatar/builtin/qilu/v1";
-
-pub const BUILTIN_PROFILE_AVATARS: [(&str, &str); 4] = [
-    ("agent_1", LUOKE_AVATAR_REF),
-    ("agent_2", MUWA_AVATAR_REF),
-    ("agent_3", MIANZHI_AVATAR_REF),
-    ("agent_4", QILU_AVATAR_REF),
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BuiltinMemberAvatar {
-    Luoke,
-    Muwa,
-    Mianzhi,
-    Qilu,
-}
-
-impl BuiltinMemberAvatar {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Luoke => "luoke",
-            Self::Muwa => "muwa",
-            Self::Mianzhi => "mianzhi",
-            Self::Qilu => "qilu",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemberAvatarReference {
-    Builtin(BuiltinMemberAvatar),
     Managed(Uuid),
     /// A generated bot avatar. The slug and colour are renderer inputs; the
     /// pixels always come from an existing managed asset, never a path or URL.
@@ -123,20 +91,6 @@ pub fn parse_member_avatar_ref(value: &str) -> Result<MemberAvatarReference> {
         .ok_or_else(invalid_avatar_ref)?
         .collect::<Vec<_>>();
     match segments.as_slice() {
-        ["builtin", role, "v1"] => {
-            let builtin = match *role {
-                "luoke" => BuiltinMemberAvatar::Luoke,
-                "muwa" => BuiltinMemberAvatar::Muwa,
-                "mianzhi" => BuiltinMemberAvatar::Mianzhi,
-                "qilu" => BuiltinMemberAvatar::Qilu,
-                _ => return Err(invalid_avatar_ref()),
-            };
-            let canonical = format!("rovai://member-avatar/builtin/{}/v1", builtin.as_str());
-            if value != canonical {
-                return Err(invalid_avatar_ref());
-            }
-            Ok(MemberAvatarReference::Builtin(builtin))
-        }
         ["managed", asset_id] => {
             let asset_id = Uuid::parse_str(asset_id).map_err(|_| invalid_avatar_ref())?;
             let canonical = format!("rovai://member-avatar/managed/{}", asset_id.hyphenated());
@@ -484,13 +438,7 @@ pub fn recrop_member_avatar(
             return save_member_avatar_image(data_dir, &bytes, image.width, image.height, crop);
         }
     }
-    // Match materialize_member_avatar: managed coordinates refer to the saved
-    // source; built-in coordinates refer to the packaged icon the Agent sees.
-    let managed = matches!(
-        parse_member_avatar_ref(avatar_ref)?,
-        MemberAvatarReference::Managed(_) | MemberAvatarReference::Bot { .. }
-    );
-    let source_bytes = member_avatar_bytes(data_dir, avatar_ref, managed)?;
+    let source_bytes = member_avatar_bytes(data_dir, avatar_ref, true)?;
     if parse_gif_info(&source_bytes).is_ok() {
         let info = parse_gif_info(&source_bytes)?;
         return Ok(save_normalized_member_avatar_gif(
@@ -681,34 +629,10 @@ pub(crate) fn member_avatar_content_matches(
     Ok(left_icon.base64 == right_icon.base64)
 }
 
-/// Core-packaged renditions of the same built-in artwork as the renderer.
-/// PNG sources avoid adding a runtime AVIF decoder to the controlled importer.
-fn builtin_avatar_bytes(role: BuiltinMemberAvatar, portrait: bool) -> &'static [u8] {
-    macro_rules! artwork {
-        ($role:literal) => {
-            if portrait {
-                include_bytes!(concat!("../resources/member-avatars/", $role, ".png"))
-            } else {
-                include_bytes!(concat!(
-                    "../../../apps/desktop/src/renderer/src/assets/characters/",
-                    $role,
-                    "/icon-192.png"
-                ))
-            }
-        };
-    }
-    match role {
-        BuiltinMemberAvatar::Luoke => artwork!("luoke"),
-        BuiltinMemberAvatar::Muwa => artwork!("muwa"),
-        BuiltinMemberAvatar::Mianzhi => artwork!("mianzhi"),
-        BuiltinMemberAvatar::Qilu => artwork!("qilu"),
-    }
-}
-
 /// The caller supplies the authenticated lease's existing Run tmp directory.
 /// Files are new/private and share that lease's existing cleanup lifecycle.
 /// Managed avatars expose the source and its saved framing so reads and crop-only
-/// updates share coordinates. Built-ins keep their packaged display icon.
+/// updates share coordinates.
 #[derive(Debug)]
 pub struct MaterializedMemberAvatar {
     pub path: String,
@@ -726,11 +650,7 @@ pub fn materialize_member_avatar(
         metadata.is_dir() && !metadata.file_type().is_symlink(),
         "Run tmp is unavailable"
     );
-    let managed = matches!(
-        parse_member_avatar_ref(avatar_ref)?,
-        MemberAvatarReference::Managed(_) | MemberAvatarReference::Bot { .. }
-    );
-    let rendition = managed_member_avatar_rendition(data_dir, avatar_ref, managed)?;
+    let rendition = managed_member_avatar_rendition(data_dir, avatar_ref, true)?;
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(&rendition.base64)?;
     let extension = if rendition.media_type == "image/gif" {
@@ -748,7 +668,7 @@ pub fn materialize_member_avatar(
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("Run tmp path is not UTF-8"))?
             .to_string(),
-        display_crop: managed.then_some(rendition.crop),
+        display_crop: Some(rendition.crop),
     })
 }
 
@@ -757,35 +677,9 @@ fn managed_member_avatar_rendition(
     avatar_ref: &str,
     portrait: bool,
 ) -> Result<ManagedMemberAvatarRendition> {
-    use base64::Engine;
     match parse_member_avatar_ref(avatar_ref)? {
-        MemberAvatarReference::Builtin(role) => {
-            let bytes = builtin_avatar_bytes(role, portrait);
-            // PNG IHDR carries big-endian u32 dimensions after the 8-byte
-            // signature and the 8-byte IHDR length/type fields.
-            let (width, height) = if bytes.len() >= 24 {
-                (
-                    u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
-                    u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
-                )
-            } else {
-                (0, 0)
-            };
-            Ok(ManagedMemberAvatarRendition {
-                base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-                media_type: "image/png",
-                width,
-                height,
-                display_crop: None,
-                crop: MemberAvatarCrop {
-                    center_x: 0.5,
-                    center_y: 0.5,
-                    size: 1.0,
-                },
-            })
-        }
         // A bot avatar is rendered by the client; Core only serves the managed
-        // asset it points at, so an absent asset is an error, not a built-in.
+        // asset it points at, so an absent asset is an error.
         MemberAvatarReference::Managed(_) | MemberAvatarReference::Bot { .. } => {
             read_managed_member_avatar(data_dir, avatar_ref, portrait)?
                 .ok_or_else(|| anyhow::anyhow!("Avatar rendition is unavailable"))
@@ -1006,7 +900,6 @@ pub fn read_managed_member_avatar(
         MemberAvatarReference::Managed(asset_id) | MemberAvatarReference::Bot { asset_id, .. } => {
             asset_id
         }
-        MemberAvatarReference::Builtin(_) => return Ok(None),
     };
     let root = data_dir.join("member-avatars");
     let directory = root.join(asset_id.hyphenated().to_string());
@@ -2315,11 +2208,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_builtin_and_managed_references() {
-        assert_eq!(
-            parse_member_avatar_ref(LUOKE_AVATAR_REF).unwrap(),
-            MemberAvatarReference::Builtin(BuiltinMemberAvatar::Luoke)
-        );
+    fn parses_managed_and_bot_references() {
         let asset_id = Uuid::new_v4();
         let value = format!("rovai://member-avatar/managed/{asset_id}");
         assert_eq!(
@@ -2354,20 +2243,13 @@ mod tests {
     fn rejects_non_canonical_or_unsafe_references() {
         for value in [
             "",
-            "builtin://camp-companions/luoke/v1",
             "managed://member-avatars/2b945f3f-4b45-4ae5-92b2-739fce600338",
             "file:///tmp/avatar.png",
             "https://example.com/avatar.png",
             "data:image/png;base64,AAAA",
             "/tmp/avatar.png",
-            "rovai://member-avatar/builtin/unknown/v1",
-            "rovai://member-avatar/builtin/luoke/v2",
-            "rovai://member-avatar/builtin/luoke/v1/",
-            "rovai://member-avatar/builtin/luoke/v1?size=32",
-            "rovai://member-avatar/builtin/luoke/v1#preview",
             "rovai://member-avatar/managed/------------------------------------",
             "rovai://member-avatar/managed/2B945F3F-4B45-4AE5-92B2-739FCE600338",
-            "ROVAI://MEMBER-AVATAR/builtin/luoke/v1",
             "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338/extra",
             "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338%2Fextra",
             "rovai://member-avatar/bot/Harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
@@ -2412,11 +2294,15 @@ mod tests {
         assert!(validate_member_avatar_update(legacy, legacy).is_ok());
         assert!(validate_member_avatar_update(None, legacy).is_err());
         assert!(validate_member_avatar_update(legacy, None).is_ok());
-        assert!(validate_member_avatar_update(legacy, Some(MUWA_AVATAR_REF)).is_ok());
+        let managed = format!(
+            "rovai://member-avatar/managed/{}",
+            Uuid::new_v4()
+        );
+        assert!(validate_member_avatar_update(legacy, Some(&managed)).is_ok());
     }
 
     #[test]
-    fn bot_reference_reads_the_same_managed_asset_and_never_a_builtin() {
+    fn bot_reference_reads_the_same_managed_asset() {
         let directory = temporary_directory();
         let pattern = RgbaImage::from_fn(400, 500, |x, y| {
             if x < 200 && y < 200 {
@@ -2472,11 +2358,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((bot_portrait.width, bot_portrait.height), (400, 500));
-        assert_ne!(
-            bot_portrait.base64,
-            base64::engine::general_purpose::STANDARD
-                .encode(builtin_avatar_bytes(BuiltinMemberAvatar::Luoke, true))
-        );
         // Re-cropping a bot yields a plain managed reference for the new asset.
         let recropped =
             recrop_member_avatar(&directory, &bot_ref, default_member_avatar_crop()).unwrap();
@@ -2686,14 +2567,7 @@ mod tests {
             )
             .is_err()
         );
-        for avatar_ref in [
-            LUOKE_AVATAR_REF,
-            MUWA_AVATAR_REF,
-            MIANZHI_AVATAR_REF,
-            QILU_AVATAR_REF,
-            &saved.avatar_ref,
-            &framed.avatar_ref,
-        ] {
+        for avatar_ref in [&saved.avatar_ref, &framed.avatar_ref] {
             let avatar = materialize_member_avatar(&directory, &directory, avatar_ref).unwrap();
             assert!(Path::new(&avatar.path).is_file());
             assert!(Path::new(&avatar.path).starts_with(&directory));
@@ -2701,21 +2575,13 @@ mod tests {
             let image = image::load_from_memory(&bytes).unwrap();
             assert_eq!(
                 bytes,
-                member_avatar_bytes(
-                    &directory,
-                    avatar_ref,
-                    avatar_ref == saved.avatar_ref || avatar_ref == framed.avatar_ref,
-                )
-                .unwrap()
+                member_avatar_bytes(&directory, avatar_ref, true).unwrap()
             );
-            if avatar_ref == framed.avatar_ref {
+            if avatar_ref == &framed.avatar_ref {
                 assert_eq!(avatar.display_crop, Some(framed.crop.clone()));
-            } else if avatar_ref == saved.avatar_ref {
+            } else {
                 assert_eq!(image.dimensions(), (400, 500));
                 assert_eq!(avatar.display_crop, Some(saved.crop.clone()));
-            } else {
-                assert_eq!(image.dimensions(), (192, 192));
-                assert_eq!(avatar.display_crop, None);
             }
         }
         // An offset legacy crop must be editable in the returned source's
@@ -2770,72 +2636,6 @@ mod tests {
             .unwrap();
         assert_eq!(legacy_export.base64, legacy_icon.base64);
         assert!(legacy_export.display_crop.is_none());
-        for builtin in [
-            LUOKE_AVATAR_REF,
-            MUWA_AVATAR_REF,
-            MIANZHI_AVATAR_REF,
-            QILU_AVATAR_REF,
-        ] {
-            let avatar = materialize_member_avatar(&directory, &directory, builtin).unwrap();
-            let original_bytes = fs::read(avatar.path).unwrap();
-            let original = image::load_from_memory(&original_bytes).unwrap();
-            let mut avatar_ref = builtin.to_owned();
-            // Select an offset 96px square in the image returned to the Agent,
-            // then reset the managed result to its full original framing. A
-            // second edit must not accumulate crops or switch to the portrait.
-            for (crop, x, y, edge) in [
-                (
-                    MemberAvatarCrop {
-                        center_x: 0.375,
-                        center_y: 0.625,
-                        size: 0.5,
-                    },
-                    24,
-                    72,
-                    96,
-                ),
-                (default_member_avatar_crop(), 0, 0, 192),
-            ] {
-                let adjusted = recrop_member_avatar(&directory, &avatar_ref, crop.clone()).unwrap();
-                let readback =
-                    materialize_member_avatar(&directory, &directory, &adjusted.avatar_ref)
-                        .unwrap();
-                assert_eq!(readback.display_crop, Some(crop));
-                let source = image::load_from_memory(&fs::read(readback.path).unwrap()).unwrap();
-                assert_eq!(source.dimensions(), original.dimensions());
-                assert!(
-                    source.to_rgba8() == original.to_rgba8(),
-                    "{builtin}: reads and edits must share the packaged avatar"
-                );
-                let exported =
-                    read_managed_member_avatar_static_png(&directory, &adjusted.avatar_ref, edge)
-                        .unwrap()
-                        .unwrap();
-                let pixels = image::load_from_memory(
-                    &base64::engine::general_purpose::STANDARD
-                        .decode(exported.base64)
-                        .unwrap(),
-                )
-                .unwrap()
-                .to_rgba8();
-                assert!(
-                    pixels == original.crop_imm(x, y, edge, edge).to_rgba8(),
-                    "{builtin}: exported region must match the returned image"
-                );
-                let asset = directory
-                    .join("member-avatars")
-                    .join(adjusted.avatar_ref.rsplit('/').next().unwrap());
-                assert_eq!(
-                    fs::read_dir(asset).unwrap().count(),
-                    2,
-                    "one source and manifest, no derived icon"
-                );
-                avatar_ref = adjusted.avatar_ref;
-            }
-            let unchanged = materialize_member_avatar(&directory, &directory, builtin).unwrap();
-            assert_eq!(fs::read(unchanged.path).unwrap(), original_bytes);
-            assert_eq!(unchanged.display_crop, None);
-        }
         assert!(
             materialize_member_avatar(
                 &directory,

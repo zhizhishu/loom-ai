@@ -1,4 +1,3 @@
-import { BUILTIN_MEMBER_PRESETS } from '../../../apps/desktop/src/renderer/src/member-presets'
 import {
   VISIBLE_PRODUCT_RUNTIMES,
   adapterLabel
@@ -14,6 +13,55 @@ export const runtimeLabels = Object.fromEntries(
   kinds.map((kind) => [kind, adapterLabel(kind)])
 )
 const time = '2026-09-07T08:00:00Z'
+// Neutral fixture identities. A fresh library only seeds Pi, so every other
+// member here is an explicit test fixture rather than a product preset.
+const FIXTURE_MEMBER_ASSET = '2b945f3f-4b45-4ae5-92b2-739fce600338'
+const FIXTURE_MEMBERS = [
+  {
+    role: 'member-1',
+    displayName: '队员甲',
+    teamRole: '实现工程师',
+    professionalResponsibilities: '把确认过的需求实现为可验收的改动。',
+    personalityTraits: ['务实', '直接'],
+    workingPrinciples: '先确认边界，再提交可复核的结果。',
+    growthTopic: '更早暴露实现风险。',
+    avatarRef: `rovai://member-avatar/bot/book/1f7cf2/${FIXTURE_MEMBER_ASSET}/v1`,
+    accentSample: '#526f88'
+  },
+  {
+    role: 'member-2',
+    displayName: '队员乙',
+    teamRole: '独立审查',
+    professionalResponsibilities: '独立检查行为、边界与回归风险。',
+    personalityTraits: ['审慎'],
+    workingPrinciples: '只报告可复现的问题。',
+    growthTopic: '把审查结论写得更可执行。',
+    avatarRef: `rovai://member-avatar/bot/cat/f97316/${FIXTURE_MEMBER_ASSET}/v1`,
+    accentSample: '#8a6a4f'
+  },
+  {
+    role: 'member-3',
+    displayName: '队员丙',
+    teamRole: '研究与排障',
+    professionalResponsibilities: '定位复杂问题并给出可验证的修复路径。',
+    personalityTraits: ['耐心'],
+    workingPrinciples: '先复现，再修改。',
+    growthTopic: '缩短排障前的信息收集时间。',
+    avatarRef: null,
+    accentSample: '#6f7f5f'
+  },
+  {
+    role: 'member-4',
+    displayName: '队员丁',
+    teamRole: '运行验证',
+    professionalResponsibilities: '验证运行配置与交付结果。',
+    personalityTraits: ['稳定'],
+    workingPrinciples: '按验收条件逐项确认。',
+    growthTopic: '更早发现跨环境差异。',
+    avatarRef: null,
+    accentSample: '#7b6a8a'
+  }
+]
 const modelNames = {
   'codex-cli': ['gpt-5.4', 'gpt-5.4-mini'],
   'claude-code-cli': ['claude-sonnet-4-6', 'claude-opus-4-6'],
@@ -126,7 +174,7 @@ export const emptyIdentity = () => ({
   avatarRef: null
 })
 export function initialMembers() {
-  return BUILTIN_MEMBER_PRESETS.map((preset, index) => ({
+  return FIXTURE_MEMBERS.map((preset, index) => ({
     ...clone(preset),
     agentId: `prototype-${preset.role}`,
     accent: null,

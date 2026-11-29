@@ -1,18 +1,8 @@
 use anyhow::{Context, Result, bail};
 use rusqlite::{Transaction, params};
 
-pub const LUOKE_AGENT_ID: &str = "agent_1";
-pub const MUWA_AGENT_ID: &str = "agent_2";
-pub const MIANZHI_AGENT_ID: &str = "agent_3";
-pub const QILU_AGENT_ID: &str = "agent_4";
-
-pub const LEGACY_BUILT_IN_AGENT_ID_MAPPINGS: [(&str, &str); 4] = [
-    ("agent-luoke", LUOKE_AGENT_ID),
-    ("agent-muwa", MUWA_AGENT_ID),
-    ("agent-mianzhi", MIANZHI_AGENT_ID),
-    ("agent-qilu", QILU_AGENT_ID),
-];
-
+/// First ordinal available to the single built-in Pi lead member and to
+/// user-created members after it.
 pub const FIRST_USER_AGENT_ORDINAL: i64 = 5;
 
 pub fn format_agent_id(ordinal: i64) -> Result<String> {
@@ -75,6 +65,6 @@ mod tests {
         assert_eq!(parse_agent_id("agent_1 "), None);
         assert_eq!(parse_agent_id(" agent_1"), None);
         assert_eq!(parse_agent_id("agent_1_suffix"), None);
-        assert_eq!(parse_agent_id("agent-luoke"), None);
+        assert_eq!(parse_agent_id("agent-alias"), None);
     }
 }

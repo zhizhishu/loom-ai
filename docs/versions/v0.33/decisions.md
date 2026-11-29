@@ -40,7 +40,7 @@ superseded_by: ADR-0128
 
 现有 Camp Composer 使用纯文本 `<textarea>`。Renderer 在候选选择时只插入
 `@名称` 文本，发送前再扫描正文并另行提交 `agentProfileIds`。候选触发和最终扫描使用
-不同边界规则，因此 `让@小河狸` 可以显示并选择候选，却可能在发送时丢失目标。手工输入、
+不同边界规则，因此 `让@队员乙` 可以显示并选择候选，却可能在发送时丢失目标。手工输入、
 Paste、改名和真正选择的 Mention 也无法被可靠区分。
 
 正文、视觉身份和收件人列表成为三份可分叉事实后，系统既不能保证蓝色 Mention 与实际
@@ -154,7 +154,7 @@ ContextManifest 中冻结该 Run 实际收到的纯文本投影及 payload diges
 <a id="adr-0096-5-clipboard-and-legacy-compatibility"></a>
 #### 5. Clipboard and legacy compatibility
 
-复制结构化内容时，标准 `text/plain` 只包含当前可见文字，例如 `@小河狸`，不暴露内部 ID。
+复制结构化内容时，标准 `text/plain` 只包含当前可见文字，例如 `@队员乙`，不暴露内部 ID。
 Rovai-ai 可以同时写入应用私有结构化 Clipboard 格式，但只为完整选中的 Token 保留身份；
 部分 Token 或只有纯文本的 Clipboard 永远按 Text Paste。私有 payload 不是受信任命令，Paste
 到另一 Camp 时必须按目标 Camp 当前成员重新校验；无效 MemberMention 降级为 Text，

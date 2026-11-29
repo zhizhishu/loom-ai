@@ -140,8 +140,8 @@
         ['单聊属于当前会话，沿用它的项目和工作目录；公共消息流仍是全队讨论的地方。', '每位队员各有独立的私聊记录、草稿、先进先出队列和智能体执行。单聊正文与附件不会出现在公屏；某位队员的私聊排队只阻塞该单聊，不阻塞其他单聊或公共工作。', '系统可能按范围把部分公共上下文提供给私聊智能体。图示区分的是可见记录与工作队列，不表示知识绝对隔离。']),
       shot('The one-on-one panel', '单聊面板', 'Choose the target teammate at the top, write in the private composer and check the “visible only to you” indicator before sending.', '顶部选择目标队员，在私聊输入区写消息；发送前核对“仅你可见”的提示。', 'singlechat-en.png'),
       points('Ending or sharing a conclusion', '结束单聊与分享结论',
-        ['Switching the target opens that teammate’s own private thread. A message queued for Dingding does not become a message for Cheese.', 'Ending a one-on-one removes its visible transcript; a later chat with the same teammate starts blank. Read the confirmation before using End.', 'If a conclusion should affect the whole team, copy its substance into the public conversation yourself.'],
-        ['切换目标时进入该队员自己的私聊；给叮叮排队的消息不会变成给另一位队员的消息。', '结束单聊会移除可见记录；以后再找同一队员会从空白开始。点击“结束”前请读确认提示。', '需要全队采用某项结论时，请自行把要点带回公共会话。'])
+        ['Switching the target opens that teammate’s own private thread. A message queued for Member A does not become a message for Member B.', 'Ending a one-on-one removes its visible transcript; a later chat with the same teammate starts blank. Read the confirmation before using End.', 'If a conclusion should affect the whole team, copy its substance into the public conversation yourself.'],
+        ['切换目标时进入该队员自己的私聊；给队员甲排队的消息不会变成给另一位队员的消息。', '结束单聊会移除可见记录；以后再找同一队员会从空白开始。点击“结束”前请读确认提示。', '需要全队采用某项结论时，请自行把要点带回公共会话。'])
     ],
     approvals: [
       fields('Read before deciding', '逐项看清再决定', [

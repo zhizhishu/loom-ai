@@ -146,7 +146,7 @@ describe('Channel settings', () => {
       memberBots: [{
         agentId: 'agent-a',
         publicationStatus: 'published',
-        botDisplayName: '芝士',
+        botDisplayName: '成员甲',
         appId: 'u-app-1',
         managementUrl: 'https://open-dev.dingtalk.com/fe/app#/corp/app?appId=u-app-1',
         failureCode: null
@@ -171,7 +171,7 @@ describe('Channel settings', () => {
     expect(markup).toContain('钉钉连接')
     expect(markup).not.toContain('飞书连接')
     expect(markup).toContain('星海科技')
-    expect(markup).toContain('芝士')
+    expect(markup).toContain('成员甲')
     expect(markup).toContain('href="https://open-dev.dingtalk.com/fe/app#/corp/app?appId=u-app-1"')
     expect(markup).toContain('>钉钉管理</a>')
     expect(snapshot.channels).toHaveLength(2)
@@ -244,7 +244,7 @@ describe('Channel settings', () => {
         memberBots: [{
           agentId: 'agent-a',
           publicationStatus: 'published',
-          botDisplayName: '审阅员芝士',
+          botDisplayName: '审阅员甲',
           appId: 'cli_agent_a',
           managementUrl: 'https://open.feishu.cn/app/cli_agent_a/baseinfo',
           failureCode: null
@@ -272,7 +272,7 @@ describe('Channel settings', () => {
 
     expect(markup).toContain('Murray')
     expect(markup).toContain('星海科技')
-    expect(markup).toContain('审阅员芝士')
+    expect(markup).toContain('审阅员甲')
     expect(markup).toContain('已发布')
     expect(markup).toContain('murray@example.com')
     expect(markup).toContain('aria-label="管理连接（飞书）"')

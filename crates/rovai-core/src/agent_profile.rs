@@ -993,14 +993,6 @@ pub struct AgentProfileView {
     pub removed_at: Option<String>,
 }
 
-/// Fixed `slug` values of the retired Rovai built-in preset members.
-///
-/// Their rows stay exactly as stored: no deletion, no migration and no storage
-/// change. Only the user-visible `members.list` enumeration hides them (see
-/// [`AgentProfileService::user_visible_profiles`]); `members.get`, internal
-/// services and diagnostic exports keep reading the full roster.
-pub const RETIRED_PRESET_SLUGS: [&str; 4] = ["luoke", "muwa", "mianzhi", "qilu"];
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
@@ -1466,52 +1458,6 @@ impl AgentProfileService {
             return Ok(None);
         };
         Ok(Some(self.materialize_profile(database, raw)?))
-    }
-
-    /// User-visible `members.list` projection.
-    ///
-    /// Members whose fixed `slug` is one of [`RETIRED_PRESET_SLUGS`] are omitted
-    /// from the enumeration regardless of whether they carry history. This is a
-    /// read-only filter: rows, versions and storage fields are untouched, and
-    /// callers that need the full roster (internal services, diagnostics) keep
-    /// using [`Self::list_profiles`] and [`Self::get_profile`].
-    pub fn user_visible_profiles(
-        &self,
-        database: &Database,
-        profiles: Vec<AgentProfileView>,
-    ) -> Result<Vec<AgentProfileView>> {
-        let retired = self.retired_preset_profile_ids(database)?;
-        Ok(profiles
-            .into_iter()
-            .filter(|profile| !retired.contains(&profile.agent_id))
-            .collect())
-    }
-
-    /// The exact roster `members.list` returns: the full [`Self::list_profiles`]
-    /// roster minus the retired built-in preset members. Nothing else changes —
-    /// kept members appear in the same order with the same projection.
-    pub fn list_user_visible_profiles(&self, database: &Database) -> Result<Vec<AgentProfileView>> {
-        let profiles = self.list_profiles(database)?;
-        self.user_visible_profiles(database, profiles)
-    }
-
-    /// Agent IDs whose immutable `slug` is one of [`RETIRED_PRESET_SLUGS`]. One
-    /// bounded read-only query; no history probe and no write.
-    fn retired_preset_profile_ids(&self, database: &Database) -> Result<BTreeSet<String>> {
-        let mut statement = database
-            .connection()
-            .prepare("SELECT id, slug FROM agent_profile")?;
-        let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut ids = BTreeSet::new();
-        for row in rows {
-            let (id, slug) = row?;
-            if RETIRED_PRESET_SLUGS.contains(&slug.as_str()) {
-                ids.insert(id);
-            }
-        }
-        Ok(ids)
     }
 
     pub fn reorder_profiles(
@@ -8296,7 +8242,7 @@ mod slow_tests {
         let original = service
             .get_profile(&database, "agent_1")
             .unwrap()
-            .expect("Luoke should exist");
+            .expect("fixture member should exist");
         let invalid_avatar = service.set_avatar(
             &mut database,
             &user_command(
@@ -8325,7 +8271,7 @@ mod slow_tests {
         let legacy = service
             .get_profile(&database, "agent_1")
             .unwrap()
-            .expect("Luoke should exist");
+            .expect("fixture member should exist");
         let preserved = service
             .update_profile(
                 &mut database,
@@ -8340,7 +8286,7 @@ mod slow_tests {
         let updated = service
             .get_profile(&database, "agent_1")
             .unwrap()
-            .expect("updated Luoke should exist");
+            .expect("updated fixture member should exist");
         let changed_legacy = service.set_avatar(
             &mut database,
             &user_command(
@@ -9814,7 +9760,7 @@ mod slow_tests {
             .set_presence(
                 &mut database,
                 &user_command(
-                    "away-qilu",
+                    "away-delta",
                     SetMemberPresenceCommand {
                         agent_id: profile.agent_id,
                         expected_version: profile.version,
@@ -10291,11 +10237,11 @@ mod slow_tests {
             .remove_member(
                 &mut database,
                 &user_command(
-                    "remove-qilu-mismatch",
+                    "remove-delta-mismatch",
                     RemoveMemberCommand {
                         agent_id: profile.agent_id.clone(),
                         expected_version: profile.version,
-                        confirmation_name: "QILU".to_string(),
+                        confirmation_name: "TEST DELTA".to_string(),
                     },
                 ),
             )
@@ -10309,7 +10255,7 @@ mod slow_tests {
             .remove_member(
                 &mut database,
                 &user_command(
-                    "remove-qilu",
+                    "remove-delta",
                     RemoveMemberCommand {
                         agent_id: profile.agent_id.clone(),
                         expected_version: profile.version,
@@ -10356,7 +10302,7 @@ mod slow_tests {
             .create_profile(
                 &mut database,
                 &user_command(
-                    "reuse-qilu-name",
+                    "reuse-delta-name",
                     create_identity(&profile.display_name, "用于验证名称全局保留。"),
                 ),
             )
@@ -10370,8 +10316,8 @@ mod slow_tests {
             .create_profile(
                 &mut database,
                 &user_command(
-                    "create-qilu-replacement",
-                    create_identity("新绮露", "用于验证后台生成新的内部 ID。"),
+                    "create-delta-replacement",
+                    create_identity("Replacement Member", "用于验证后台生成新的内部 ID。"),
                 ),
             )
             .expect("replacement profile should be created");
@@ -10380,7 +10326,7 @@ mod slow_tests {
             .list_profiles(&database)
             .expect("profiles should load")
             .into_iter()
-            .find(|candidate| candidate.display_name == "新绮露")
+            .find(|candidate| candidate.display_name == "Replacement Member")
             .expect("replacement should be visible");
         assert_eq!(replacement.agent_id, "agent_5");
         assert!(
@@ -10472,7 +10418,7 @@ mod slow_tests {
             .update_profile(
                 &mut database,
                 &user_command(
-                    "edit-qilu",
+                    "edit-delta",
                     UpdateAgentProfileCommand {
                         working_principles: "只在未来 Run 生效。".to_string(),
                         ..update_identity(&profile, &profile.display_name)
@@ -10562,7 +10508,7 @@ mod slow_tests {
             .set_presence(
                 &mut database,
                 &user_command(
-                    "away-luoke",
+                    "away-alpha",
                     SetMemberPresenceCommand {
                         agent_id: profile.agent_id.clone(),
                         expected_version: profile.version,
@@ -10725,122 +10671,6 @@ mod slow_tests {
                 .unwrap(),
             Some(second_locator)
         );
-        drop(database);
-        std::fs::remove_dir_all(directory).expect("temporary database should be removable");
-    }
-}
-
-// Owner test: the user-visible `members.list` roster hides the four retired
-// Rovai preset slugs by fixed slug alone — no history probe, no deletion and no
-// migration. `members.get` and internal `list_profiles` callers keep every row.
-#[cfg(test)]
-mod retired_preset_visibility_tests {
-    use super::*;
-    use crate::test_support::seeded_runtime_database_fast;
-
-    const RETIRED_IDS: [&str; 4] = ["agent_1", "agent_2", "agent_3", "agent_4"];
-
-    fn insert_member(database: &Database, id: &str, slug: &str, display_name: &str, order: i64) {
-        database
-            .connection()
-            .execute(
-                r#"
-                INSERT INTO agent_profile(
-                    uuid, id, slug, handle, display_name, avatar_ref,
-                    team_role, professional_responsibilities, personality_traits_json,
-                    working_principles, growth_topic, default_capabilities_json,
-                    accent, runtime_enabled, profile_status, member_order, version,
-                    created_at, updated_at)
-                VALUES (?1, ?2, ?3, NULL, ?4, NULL, '', '', '[]', '', '', '[]', '',
-                        0, 'present', ?5, 1, '2026-01-01', '2026-01-01')
-                "#,
-                params![Uuid::new_v4().to_string(), id, slug, display_name, order],
-            )
-            .unwrap();
-    }
-
-    fn ids(profiles: &[AgentProfileView]) -> Vec<&str> {
-        profiles
-            .iter()
-            .map(|profile| profile.agent_id.as_str())
-            .collect()
-    }
-
-    #[test]
-    fn members_list_roster_hides_the_four_fixed_preset_slugs_only() {
-        let (database, directory) = seeded_runtime_database_fast();
-        // Pi keeps its reserved built-in slug; the ordinary member stores its
-        // Agent ID, exactly like a user-created profile.
-        insert_member(
-            &database,
-            "agent_5",
-            LOOM_BUILTIN_PI_PRIMARY_SLUG,
-            "Pi 主助手",
-            4,
-        );
-        insert_member(&database, "agent_6", "agent_6", "普通队员", 5);
-        // A preset carrying history stays hidden as well: the read-only filter
-        // reads the fixed slug and never probes usage.
-        database
-            .connection()
-            .execute(
-                "INSERT INTO camp(id,title,project_binding_kind,project_path,created_at,updated_at)
-                 VALUES ('camp-used','Fixture Camp','quick_chat','','2026-01-01','2026-01-01')",
-                [],
-            )
-            .unwrap();
-        database
-            .connection()
-            .execute(
-                "INSERT INTO camp_member(
-                     camp_id, agent_id, status, capability_overrides_json, version, joined_at)
-                 VALUES ('camp-used', 'agent_1', 'active', '{}', 1, '2026-01-01')",
-                [],
-            )
-            .unwrap();
-
-        let service = AgentProfileService::default();
-        assert_eq!(
-            ids(&service.list_profiles(&database).unwrap()),
-            [
-                "agent_1", "agent_2", "agent_3", "agent_4", "agent_5", "agent_6"
-            ],
-            "the internal roster keeps every row"
-        );
-        let listed = service.list_user_visible_profiles(&database).unwrap();
-        assert_eq!(
-            ids(&listed),
-            ["agent_5", "agent_6"],
-            "members.list keeps Pi and the ordinary member, in order"
-        );
-        assert!(
-            listed
-                .iter()
-                .all(|profile| !RETIRED_IDS.contains(&profile.agent_id.as_str())),
-            "no retired preset slug may reach members.list"
-        );
-
-        // Read-only: no row disappears, and `members.get` still resolves the
-        // hidden presets for internal callers and diagnostic exports.
-        let rows: i64 = database
-            .connection()
-            .query_row("SELECT COUNT(*) FROM agent_profile", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(rows, 6, "filtering must never delete or rewrite rows");
-        for kept in RETIRED_IDS.into_iter().chain(["agent_5", "agent_6"]) {
-            let profile = service
-                .get_profile(&database, kept)
-                .unwrap()
-                .unwrap_or_else(|| panic!("members.get must keep {kept}"));
-            assert!(
-                serde_json::to_value(profile)
-                    .unwrap()
-                    .get("isUnusedLegacyPreset")
-                    .is_none(),
-                "the removed wire projection field must stay gone"
-            );
-        }
-
         drop(database);
         std::fs::remove_dir_all(directory).expect("temporary database should be removable");
     }

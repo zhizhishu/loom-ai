@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 export async function acceptCreateFromDetail(tab) {
   await tab.reload()
   await tab.playwright.getByRole('heading', { name: '定时任务', exact: true }).waitFor({ state: 'visible', timeoutMs: 5000 })
-  await tab.playwright.getByRole('button', { name: '已开启 Issue / PR 巡检 每天 09:00 洛克的头像', exact: true }).click()
+  await tab.playwright.getByRole('button', { name: '已开启 Issue / PR 巡检 每天 09:00 成员甲的头像', exact: true }).click()
   await tab.playwright.getByRole('region', { name: '定时任务详情', exact: true }).waitFor({ state: 'visible', timeoutMs: 1500 })
   const createEntry = tab.playwright.getByRole('button', { name: '新建', exact: true })
   const hit = await tab.playwright.evaluate(() => {
@@ -33,7 +33,7 @@ export async function acceptCreateFromDetail(tab) {
   await tab.playwright.getByRole('searchbox', { name: '搜索定时任务', exact: true }).click()
   await chooser.waitFor({ state: 'hidden', timeoutMs: 1500 })
   await createEntry.click()
-  await tab.playwright.getByRole('button', { name: '已开启 每周周报总结 每周五 17:30 棉枝的头像', exact: true }).click()
+  await tab.playwright.getByRole('button', { name: '已开启 每周周报总结 每周五 17:30 成员乙的头像', exact: true }).click()
   await chooser.waitFor({ state: 'hidden', timeoutMs: 1500 })
   assert.equal(await tab.playwright.getByRole('textbox', { name: '定时任务名称', exact: true }).evaluate(input => input.value), '每周周报总结', 'Outside dismissal must not move the clicked task before its click completes')
   await createEntry.click()

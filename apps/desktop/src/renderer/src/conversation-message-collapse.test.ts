@@ -25,11 +25,11 @@ describe('conversation message collapse', () => {
       { kind: 'member_mention', agentId: 'agent_1' },
       { kind: 'text', text: ` ${remainingLines}` }
     ]
-    const body = `${firstTenLines}\n@洛可 ${remainingLines}`
+    const body = `${firstTenLines}\n@成员甲 ${remainingLines}`
     const projection = collapsedMessageProjection(body, content)
 
     expect(projection?.lineCount).toBe(22)
-    expect(projection?.body).toBe(`${firstTenLines}\n@洛可 ${
+    expect(projection?.body).toBe(`${firstTenLines}\n@成员甲 ${
       Array.from({ length: 9 }, (_, index) => `第 ${index + 11} 行`).join('\r\n')
     }`)
     expect(projection?.content).toEqual([

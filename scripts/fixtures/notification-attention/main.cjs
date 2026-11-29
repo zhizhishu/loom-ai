@@ -39,7 +39,7 @@ app.whenReady().then(async () => {
     current = await state()
     assert.equal(current.cards.length, 1)
     assert.equal(current.cards[0].message, '本轮已完成')
-    assert.match(current.cards[0].source, /与洛克单聊$/)
+    assert.match(current.cards[0].source, /与成员甲单聊$/)
     assert.equal(current.cards[0].width, 340)
     assert.equal(current.focused, 'draft', 'Admission cannot steal focus')
     assert.equal(current.overflow, false)

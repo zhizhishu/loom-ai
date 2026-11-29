@@ -260,7 +260,7 @@ type Task = {
 
 - **状态**：已确认。
 - 所有新建的活跃 AgentProfile 默认包含 `task.create` 与 `task.update`，使普通 CampMember 开箱即可创建 Task、认领未分配 Task并更新自己负责的 Task。
-- v0.06 Migration 为现有活跃 AgentProfile 补齐这两项默认 Capability；不得继续依赖洛可、沐瓦等角色专属种子权限决定谁能使用 Task 工具。
+- v0.06 Migration 为现有活跃 AgentProfile 补齐这两项默认 Capability；不得继续依赖队员甲、队员乙等角色专属种子权限决定谁能使用 Task 工具。
 - CampMember 的 Capability Override 可以在单个 Camp 中撤销任一默认权限：撤销 `task.create` 后不能创建 Task；撤销 `task.update` 后不能认领、修改、转交、完成或取消 Task。
 - `team.list_tasks` 是有效 CampMember 的基础读取能力，不因上述写 Capability 被撤销而不可用；Core 仍按 TASK-05 过滤可见数据。
 - User Actor 不依赖 Agent Capability，可以管理 Camp 内全部 Task；Default Lead 不因角色获得额外写权限。

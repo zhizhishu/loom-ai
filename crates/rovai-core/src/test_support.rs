@@ -1,8 +1,6 @@
 use crate::{
-    agent_identity::{LUOKE_AGENT_ID, MIANZHI_AGENT_ID, MUWA_AGENT_ID, QILU_AGENT_ID},
     agent_profile::configure_test_runtime,
     db::{Database, TestDatabaseOpenMode},
-    member_avatar::{LUOKE_AVATAR_REF, MIANZHI_AVATAR_REF, MUWA_AVATAR_REF, QILU_AVATAR_REF},
 };
 use rusqlite::params;
 use std::{
@@ -145,60 +143,59 @@ fn unique_directory(kind: &str) -> PathBuf {
         .join(format!("rovai-{kind}-{}", Uuid::new_v4()))
 }
 
-/// Test-only legacy fixture: the four retired built-in presets
-/// (`luoke` / `muwa` / `mianzhi` / `qilu`, `agent_1..agent_4`) that databases
-/// created before the Pi-only seed decision still carry.
+/// Test-only fixture members used by the shared database templates.
 ///
-/// This is fixture code, not a production seam: production initialization never
-/// calls it and never rewrites built-in rows. `INSERT OR IGNORE` keeps any
-/// existing row byte-for-byte (including `runtime_enabled`) and is a no-op for a
-/// database that already carries the rows.
-pub(crate) fn seed_legacy_builtin_presets(database: &Database) -> rusqlite::Result<()> {
+/// These are ordinary synthetic profiles, not production seeds. They give
+/// generic collaboration tests a small stable roster while every production
+/// path seeds only the single Pi lead member. `INSERT OR IGNORE` keeps any
+/// existing row byte-for-byte and is a no-op for a database that already
+/// carries the rows.
+pub(crate) fn seed_test_members(database: &Database) -> rusqlite::Result<()> {
     let now = chrono::Utc::now().to_rfc3339();
     let profiles = [
         (
-            LUOKE_AGENT_ID,
-            "luoke",
-            "Hanzi",
-            "实现工程师",
-            "负责把明确的目标实现为可运行、可验证的代码变更，并如实说明实际执行结果与阻塞。",
+            "agent_1",
+            "test-alpha",
+            "Test Alpha",
+            "Implementation",
+            "Fixture member used to exercise generic implementation flows.",
             "[]",
             "#4F7F9F",
             "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\"]",
-            LUOKE_AVATAR_REF,
+            None::<&str>,
         ),
         (
-            MUWA_AGENT_ID,
-            "muwa",
-            "Linxi",
-            "独立审查",
-            "负责独立检查实现、边界条件与安全风险，指出可复现的问题、影响与修正建议；审查通过不代表代替用户接受成果。",
+            "agent_2",
+            "test-beta",
+            "Test Beta",
+            "Review",
+            "Fixture member used to exercise generic review flows.",
             "[]",
             "#B66E3C",
             "[\"task.create\",\"task.update\",\"agent_run.create\",\"agent_run.retry\",\"agent_run.cancel\",\"member.call\",\"workspace.bind\",\"action.request\"]",
-            MUWA_AVATAR_REF,
+            None::<&str>,
         ),
         (
-            MIANZHI_AGENT_ID,
-            "mianzhi",
-            "Beichen",
-            "研究与排障",
-            "负责查阅原始资料、复现问题并验证假设，区分事实、推测与未验证部分，给出可复核的定位结论。",
+            "agent_3",
+            "test-gamma",
+            "Test Gamma",
+            "Research",
+            "Fixture member used to exercise generic research flows.",
             "[]",
             "#7A6FA8",
             "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
-            MIANZHI_AVATAR_REF,
+            None::<&str>,
         ),
         (
-            QILU_AGENT_ID,
-            "qilu",
-            "Yezi",
-            "产品与视觉设计",
-            "负责从使用者角度组织信息与操作路径，设计清晰克制的界面，并用真实截图与交互验证效果。",
+            "agent_4",
+            "test-delta",
+            "Test Delta",
+            "Design",
+            "Fixture member used to exercise generic design flows.",
             "[]",
             "#4F917C",
             "[\"task.create\",\"task.update\",\"agent_run.create\",\"member.call\"]",
-            QILU_AVATAR_REF,
+            None::<&str>,
         ),
     ];
 
@@ -245,8 +242,7 @@ fn build_template(kind: &str, seed_runtime: bool) -> TestDatabaseTemplate {
     let database = Database::open(&directory).expect("test database template should open");
     // Every template states its fixture contract explicitly even though the
     // test-only open path already seeds the same idempotent rows.
-    seed_legacy_builtin_presets(&database)
-        .expect("test template must carry the four legacy presets");
+    seed_test_members(&database).expect("test template must carry the generic fixture roster");
     if seed_runtime {
         configure_test_runtime(&database, &["agent_1", "agent_2", "agent_3"]);
     }

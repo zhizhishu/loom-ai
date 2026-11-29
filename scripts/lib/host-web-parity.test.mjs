@@ -112,7 +112,7 @@ async function exerciseScenario(driver, scenario, surface, downloads, theme) {
     assert.equal(await driver.evaluate(`document.querySelector('.new-camp-workspace-warning') !== null`), false)
     await driver.click(`document.querySelector('.member-trigger')`)
     await driver.wait(`document.querySelector('[role="menuitemcheckbox"]') !== null`)
-    await driver.click(`Array.from(document.querySelectorAll('[role="menuitemcheckbox"]')).find(e=>e.textContent.includes('木瓦'))`)
+    await driver.click(`Array.from(document.querySelectorAll('[role="menuitemcheckbox"]')).find(e=>e.textContent.includes('成员乙'))`)
     await driver.key('Escape')
     await driver.wait(`document.querySelector('#new-camp-members-value')?.textContent === '1 位队员'`)
     await driver.click(`document.querySelector('[aria-controls="new-camp-optional-panel"]')`)

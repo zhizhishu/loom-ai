@@ -1,17 +1,26 @@
-/* 新建助手向导：只放「名字 + 头像」首屏和职业起点新增的样式。
- * 向导的基础骨架（.ln-assistant-wizard / .ln-wizard-* / .ln-preset-grid / .ln-field 等）
+/* 新建助手向导：只放「名字 + 可选头像」首屏和职业起点新增的样式。
+ * 向导的基础骨架（.ln-assistant-wizard / .ln-wizard-* / .ln-starter-grid / .ln-field 等）
  * 仍由 product.css 提供，这里不复制、不覆盖它们，只补新类与必要的窄屏排版。
  * 颜色一律走既有 CSS 变量或 color-mix(--ln-blue)，不新增固定色值；触达目标 ≥44px。 */
-.ln-wizard-avatar-row{display:flex;align-items:center;gap:16px;padding:16px;margin:0 0 18px;border:1px solid var(--ln-soft-line);border-radius:14px;background:var(--ln-soft-fill)}
-.ln-wizard-avatar-copy{display:flex;flex-direction:column;gap:9px;flex:1;min-width:0}
-.ln-avatar-choice-row{display:flex;flex-wrap:wrap;gap:8px}
-.ln-avatar-choice{display:grid;place-items:center;width:44px;height:44px;min-width:44px;padding:0;border:1px solid transparent;border-radius:12px;background:var(--ln-bg);color:var(--ln-muted);cursor:pointer}
-.ln-avatar-choice.is-selected{border-color:color-mix(in srgb,var(--ln-blue) 40%,transparent);background:color-mix(in srgb,var(--ln-blue) 8%,var(--ln-bg));color:var(--ln-blue)}
-.ln-avatar-choice:disabled{opacity:.55;cursor:not-allowed}
-.ln-wizard-avatar-note{font-size:12px;line-height:1.7;color:var(--ln-muted)}
 .ln-wizard-persona{margin-top:18px}
-/* 两列放职业起点标签：比四列人头像格更适合纯文字，且不与 .ln-preset-grid 的四列定义冲突。 */
-.ln-preset-grid.ln-starter-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:16px}
-.ln-preset-grid.ln-starter-grid>button{min-height:44px;padding:9px 10px}
-.ln-preset-grid.ln-starter-grid>button>span{gap:2px}
-@media(max-width:700px){.ln-wizard-avatar-row{flex-wrap:wrap}.ln-preset-grid.ln-starter-grid{grid-template-columns:minmax(0,1fr)}}
+/* 两列放职业起点标签：纯文字起点比四列卡片更适合窄屏，覆盖 product.css 的四列定义。 */
+.ln-wizard-persona .ln-starter-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:16px}
+.ln-wizard-persona .ln-starter-grid>button{min-height:44px;padding:9px 10px}
+.ln-wizard-persona .ln-starter-grid>button>span{gap:2px}
+@media(max-width:700px){.ln-wizard-persona .ln-starter-grid{grid-template-columns:minmax(0,1fr)}}
+.ln-assistant-avatar{display:flex;align-items:flex-start;gap:16px;padding:14px;margin:10px 0 0;border:1px solid var(--ln-soft-line);border-radius:14px;background:var(--ln-soft-fill)}
+.ln-assistant-avatar-preview{flex:0 0 76px;width:76px;height:76px;display:grid;place-items:center;border-radius:18px;background:var(--ln-bg)}
+.ln-assistant-avatar-stage,.ln-assistant-avatar-stage canvas,.ln-assistant-avatar-stage svg{display:block;width:100%;height:100%}
+.ln-assistant-avatar-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
+.ln-assistant-avatar-shapes{display:flex;flex-wrap:wrap;gap:7px}
+.ln-assistant-avatar-shape{display:grid;place-items:center;width:44px;height:44px;min-width:44px;padding:4px;border:1px solid transparent;border-radius:11px;background:var(--ln-bg);cursor:pointer}
+.ln-assistant-avatar-shape[aria-pressed="true"]{border-color:color-mix(in srgb,var(--ln-blue) 40%,transparent);background:color-mix(in srgb,var(--ln-blue) 8%,var(--ln-bg))}
+.ln-assistant-avatar-shape:disabled{opacity:.55;cursor:not-allowed}
+.ln-assistant-avatar-shape .open-bot-avatar,.ln-assistant-avatar-shape .open-bot-avatar canvas,.ln-assistant-avatar-shape .open-bot-avatar svg{display:block;width:100%;height:100%}
+.ln-assistant-avatar-colors{display:flex;flex-wrap:wrap;gap:7px}
+.ln-assistant-avatar-color{width:32px;height:32px;min-width:32px;padding:0;border:2px solid transparent;border-radius:50%;background:var(--ln-assistant-avatar-color);cursor:pointer}
+.ln-assistant-avatar-color[aria-pressed="true"]{border-color:var(--ln-text);box-shadow:0 0 0 2px var(--ln-bg) inset}
+.ln-assistant-avatar-color:disabled{opacity:.55;cursor:not-allowed}
+.ln-assistant-avatar-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ln-assistant-avatar-actions .ln-action{min-height:36px}
+@media(max-width:700px){.ln-assistant-avatar{flex-wrap:wrap}}

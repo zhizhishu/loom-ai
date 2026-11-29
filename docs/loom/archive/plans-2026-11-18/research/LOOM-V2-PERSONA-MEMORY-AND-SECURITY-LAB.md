@@ -7,7 +7,7 @@
 ## 一、先讲清五种不同东西，不再把“人格”误当 Rules、Skills、记忆或权限
 
 1. **PersonaProfile / 人格**：回答风格、语气、角色职责、分析偏好、语言和项目工作习惯；有版本和来源，可从 Markdown/frontmatter 导入。Persona 不是一个 Bot 的不可变身份。
-2. **BotIdentity**：Hanzi、Linxi 这种长期存在的助手实体，拥有固定 BotId、独立长期记忆引用和 Goal；切人格、换 Pi/DSH、换电脑不改变 BotId。
+2. **BotIdentity**：队员甲、队员乙 这种长期存在的助手实体，拥有固定 BotId、独立长期记忆引用和 Goal；切人格、换 Pi/DSH、换电脑不改变 BotId。
 3. **Capability**：Skill/MCP/Rule/Hook 仍由已有统一 Capability Registry 选择、物化和验收。Persona 可推荐某个 Skill 或 Rule，但**不能直接打开它、安装 Hook、授予 Secret/Device/Terminal 权限**。
 4. **Memory**：跨会话/跨设备的 Bot、Project、Team 知识与事实来源；不塞进 Persona Markdown，不随着 Prompt Strict/Replace 自动清空或泄露到其他 Bot。
 5. **Authorization & Safety**：模型 Provider/宿主规则、Core ResourceGrant、Device OS/Sandbox、审批和审计互相独立。**调整 Persona 不等于解除审批/沙箱，也不保证突破模型提供方的上下文或安全限制。**
@@ -93,7 +93,7 @@ Prompt 的**分层**：Core 的授权规则/工具拒绝是强制侧通道（不
 原 UI 的 Bot 编辑页增加“运行配置”中的实验开关，仅让用户进入 **Security Lab（隔离试验）**，不放一个叫“突破安全限制/取消审核”的全局开关。
 
 ~~~text
-Hanzi · 运行配置
+队员甲 · 运行配置
   Runtime       [Pi ▼] [DSH] [Codex] [Claude Code]
   Persona       [代码架构师 ▼]  [导入 .md / GitHub 固定 SHA] [预览应用差异]
   应用方式      [追加（默认）▼] [替换宿主人格（仅受支持）] [关闭]

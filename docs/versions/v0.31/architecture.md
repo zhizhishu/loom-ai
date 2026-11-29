@@ -205,16 +205,16 @@ Formal Runner 不复制日常数据库，而是在每个新 data directory 中�
 
 ```text
 Camp Collaboration Mode = peer
-Default Lead             = agent-luoke / 小狐狸
-Members                  = 小狐狸、小河狸、咕咕、小兔
+Default Lead             = agent_1 / 队员甲
+Members                  = 队员甲、队员乙、队员丙、队员丁
 ```
 
 | Member | Adapter/model | Model options | Native permissions |
 |---|---|---|---|
-| 小狐狸 | `codex-cli / gpt-5.6-sol` | `reasoning_effort=medium` | `sandbox_mode=danger-full-access`, `approval_policy=never` |
-| 小河狸 | `codex-cli / gpt-5.6-sol` | `reasoning_effort=medium` | `sandbox_mode=danger-full-access`, `approval_policy=never` |
-| 咕咕 | `opencode-cli / opencode/north-mini-code-free` | none | `permission=allow` |
-| 小兔 | `antigravity-app / gemini-3.6-flash-high` | none | `mode=accept-edits`, `sandbox=on`, `dangerously_skip_permissions=on` |
+| 队员甲 | `codex-cli / gpt-5.6-sol` | `reasoning_effort=medium` | `sandbox_mode=danger-full-access`, `approval_policy=never` |
+| 队员乙 | `codex-cli / gpt-5.6-sol` | `reasoning_effort=medium` | `sandbox_mode=danger-full-access`, `approval_policy=never` |
+| 队员丙 | `opencode-cli / opencode/north-mini-code-free` | none | `permission=allow` |
+| 队员丁 | `antigravity-app / gemini-3.6-flash-high` | none | `mode=accept-edits`, `sandbox=on`, `dangerously_skip_permissions=on` |
 
 Runner 还要冻结四人的六字段 identity、default business Capabilities、adapter capability snapshot
 与完整 AGY permission bundle evidence。它不添加 Working Principles、Growth Topic、评测 Skill 或
@@ -318,7 +318,7 @@ Runner 的顺序职责为：
 1. 创建私有 Evidence Root、临时 Core data directory 和 Trial workspace；
 2. 采集 Environment Manifest 并校验 case/team/runtime/tool contract 无漂移；
 3. 通过 `agents.runtime.set` 等公开命令保存四成员冻结配置；
-4. 创建四成员 `peer` Camp，指定小狐狸为 Default Lead；
+4. 创建四成员 `peer` Camp，指定队员甲为 Default Lead；
 5. 发送一个普通用户消息并记录 accepted dispatch boundary；
 6. 轮询权威 Camp/Run snapshot 和 Execution Evidence，维护 Run tree 与预算计数；
 7. 到达任一预算时调用现有 CampTurn Stop，等待 fencing 和 Runtime 终止；

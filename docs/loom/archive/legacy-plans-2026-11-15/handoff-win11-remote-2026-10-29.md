@@ -189,7 +189,7 @@ rovai-core 0.5.1 ready
 - 三方核对：`User Automation is unavailable; Desktop will continue` 是既有的降级路径，不是崩溃
 
 **Onboarding 三步全部正常**（1/3 欢迎 → 2/3 选队员 → 3/3 选智能体）
-- 队员列表：叮叮·游学者 / 芝士·鉴定士 / 咕咕·巡夜人 / 小兔·绘图师
+- 队员列表：队员甲·游学者 / 队员乙·鉴定士 / 队员丙·巡夜人 / 队员丁·绘图师
 - **本机智能体探测在 Win11 上工作**：
   `Claude Code 可用`、`Codex CLI 可用`、`DeepSeek Harness 可用`、`Pi Coding Agent 可用`；
   `GitHub Copilot 未检测到`、`Command Code 未检测到`；另有「其他智能体 · 12」

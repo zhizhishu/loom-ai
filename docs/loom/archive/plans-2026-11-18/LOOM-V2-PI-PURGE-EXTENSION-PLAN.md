@@ -67,7 +67,7 @@ Pi 原版本来就不要求每次 Tool Call 人工确认（官方 security.md）
 在原来的“编辑助手”折叠区，Pi 内核时增加：
 
 ~~~text
-Hanzi · Runtime: Pi (受管)
+队员甲 · Runtime: Pi (受管)
   人格     [架构师 ▾] [预览差异]
   Pi Purge [☐ 启用，默认关闭]
   模式     [Append ▾] / Replace / Fallback / Strict (仅隔离实验)

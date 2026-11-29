@@ -161,7 +161,7 @@ App 证据；ADR `accepted` 不表示代码已经实现。
 - [x] Runtime 公开的 reasoning summary/visible thought 可进入实时界面；未公开的隐藏
   reasoning 不进入产品界面，Runtime 不报告时不合成执行内容。
 - [x] Camp 用户消息支持文本选择及显式复制，复制成员名称展示结果。
-- [x] 已用当前用户数据库确认眠枝 direct Antigravity Run 正常；A2A 接收不再要求
+- [x] 已用当前用户数据库确认队员丙 direct Antigravity Run 正常；A2A 接收不再要求
   接收 Runtime 具备 `team_tool.post_message`，Antigravity 可作为叶子目标。
 - [x] 已核对官方文档并本机启动 Antigravity 2.0 Desktop App：App 支持标准 MCP；
   Core 移除 Adapter 名称级发送限制，当前 `agy --print` companion 仍因未声明冻结
@@ -269,7 +269,7 @@ Codex/OpenCode/Copilot Runtime 验收。
   11.8 毫秒返回；四个长请求当时均仍在运行。
 - `pnpm smoke:core`、`pnpm smoke:member-config` 通过；
 - `pnpm smoke:runtime-permissions` 通过 Codex 0.145.0 的项目外命令 exact option
-  审批及洛可→沐瓦双 Agent A2A；
+  审批及队员甲→队员乙双 Agent A2A；
 - `pnpm smoke:acp-runtime` 通过 OpenCode 1.18.0 与 Copilot CLI 1.0.75 的原生允许、
   拒绝、文件未越权创建和同 Native Session 续接；
 - `pnpm accept:v0.16` 已通过，将上述 Migration、A2A、重启恢复、Renderer 与真实

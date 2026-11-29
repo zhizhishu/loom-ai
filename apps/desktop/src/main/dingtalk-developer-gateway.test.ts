@@ -62,9 +62,9 @@ describe('DingTalk Web Session developer gateway', () => {
     const f = fixture()
     f.request.mockResolvedValueOnce({ unifiedAppId: 'u-app' })
     await f.gateway.execute({ operation: 'app.create', expectedIdentity: owner,
-      values: { appName: '芝士 🧀', description: 'Rovai AI Teammate · 鉴定士；开发测试。' } })
+      values: { appName: '成员甲 🧀', description: 'Rovai AI Teammate · 审查员；开发测试。' } })
     expect(f.request.mock.calls[0]![1]?.body).toEqual({
-      appType: 2, appName: '芝士', appDesc: 'Rovai AI Teammate 鉴定士 开发测试。'
+      appType: 2, appName: '成员甲', appDesc: 'Rovai AI Teammate 审查员 开发测试。'
     })
     expect(dingTalkApplicationPresentation('惠', 'x')).toEqual({ name: '惠Bot', description: 'Rovai AI Member' })
     expect(dingTalkApplicationPresentation('a'.repeat(25), 'b'.repeat(205)))
@@ -76,7 +76,7 @@ describe('DingTalk Web Session developer gateway', () => {
     const f = fixture()
     f.request.mockResolvedValueOnce({ unifiedAppId: '../other' })
     const error = await f.gateway.execute({ operation: 'app.create', expectedIdentity: owner,
-      values: { appName: '芝士', description: '测试说明' } }).catch(error => error)
+      values: { appName: '成员甲', description: '测试说明' } }).catch(error => error)
     expect(error).toMatchObject({ message: 'dingtalk_app_create_response_invalid', definitelyRejected: false })
     expect(f.request).toHaveBeenCalledOnce()
   })
@@ -104,7 +104,7 @@ describe('DingTalk Web Session developer gateway', () => {
       .mockResolvedValueOnce(app({ appIcon: 'new-media', iconUrl }))
     await run(f, 'app.update', { iconMediaId: 'new-media', iconUrl })
     expect(f.request.mock.calls[3]![1]?.body).toEqual({
-      unifiedAppId: 'u-app', appName: '芝士', appDesc: 'Rovai AI 鉴定士', appIcon: 'new-media', iconUrl
+      unifiedAppId: 'u-app', appName: '成员甲', appDesc: 'Rovai AI 审查员', appIcon: 'new-media', iconUrl
     })
     expect(posts(f).map(([path]) => path)).toEqual([
       '/microapp/uploadPic/logo.json', '/openapp/unifiedapp/u-app/update'
@@ -155,7 +155,7 @@ describe('DingTalk Web Session developer gateway', () => {
       .mockResolvedValueOnce(app()).mockResolvedValueOnce(inner()).mockResolvedValueOnce(robot())
     await run(f, 'app.robot.config', { iconMediaId: 'media-1', mode: 'STREAM' })
     expect(posts(f)).toEqual([['/openapp/inner/robot/create', expect.objectContaining({ body: {
-      appId: '12345', appKey: 'ding-key', name: '芝士', brief: '芝士', description: 'Rovai AI 鉴定士',
+      appId: '12345', appKey: 'ding-key', name: '成员甲', brief: '成员甲', description: 'Rovai AI 审查员',
       iconMediaId: 'media-1', previewMediaId: 'media-1', mode: 1, requestType: 'json',
       i18nName: {}, i18nBrief: {}, i18nDescription: {}
     } })]])
@@ -192,7 +192,7 @@ describe('DingTalk Web Session developer gateway', () => {
     const f = fixture()
     f.request.mockResolvedValueOnce(app()).mockResolvedValueOnce(inner()).mockResolvedValueOnce(robot())
     expect(await run(f, 'app.robot.get')).toEqual({
-      robotCode: 'ding-key', name: '芝士', iconMediaId: 'media-1', mode: 'STREAM', status: 'ONLINE'
+      robotCode: 'ding-key', name: '成员甲', iconMediaId: 'media-1', mode: 'STREAM', status: 'ONLINE'
     })
   })
 
@@ -378,7 +378,7 @@ describe('DingTalk Web Session developer gateway', () => {
 
 const iconUrl = 'https://i01.lw.aliimg.com/media/member.png'
 function app(change: Record<string, unknown> = {}) {
-  return { unifiedAppId: 'u-app', appType: 2, appName: '芝士', appDesc: 'Rovai AI 鉴定士',
+  return { unifiedAppId: 'u-app', appType: 2, appName: '成员甲', appDesc: 'Rovai AI 审查员',
     providerAppId: '12345', clientId: 'ding-key', appIcon: 'media-1', iconUrl, versionId: 'version-1', ...change }
 }
 function credentials() {
@@ -389,7 +389,7 @@ function inner(change: Record<string, unknown> = {}) {
 }
 function robot(change: Record<string, unknown> = {}) {
   return { appId: 12345, appKey: 'ding-key', robotCode: 'ding-key', mode: 1, status: 2,
-    name: '芝士', iconMediaId: 'media-1', ...change }
+    name: '成员甲', iconMediaId: 'media-1', ...change }
 }
 function draft(change: Record<string, unknown> = {}) {
   return { unifiedAppId: 'u-app', versionId: 'version-1', version: '', status: 'INIT',

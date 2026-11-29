@@ -6,8 +6,8 @@
   },
   {
     "id": "02-identity-runtime",
-    "title": "咕咕：会话、Runtime 与记忆",
-    "description": "咕咕参与不同会话，可切换 Codex 或 Claude Code；共同记忆、队员记忆与队员间记忆分别用围炉、专属手册和双人经验交换表示。"
+    "title": "队员丙：会话、Runtime 与记忆",
+    "description": "队员丙参与不同会话，可切换 Codex 或 Claude Code；共同记忆、队员记忆与队员间记忆分别用围炉、专属手册和双人经验交换表示。"
   },
   {
     "id": "03-conversation-runs",
@@ -17,17 +17,17 @@
   {
     "id": "04-a2a-handoff",
     "title": "A2A：把工作交给同伴，把成果交回",
-    "description": "叮叮向芝士发送方案评审请求；Core 保存公共消息并定向投递。芝士继续委托咕咕复现，咕咕将记录返回芝士，芝士再将评审结论返回叮叮。所有 A2A 均经 Core 路由。"
+    "description": "队员甲向队员乙发送方案评审请求；Core 保存公共消息并定向投递。队员乙继续委托队员丙复现，队员丙将记录返回队员乙，队员乙再将评审结论返回队员甲。所有 A2A 均经 Core 路由。"
   },
   {
     "id": "05-gather",
     "title": "协作组织与任务责任：同伴协作，分工有据",
-    "description": "叮叮担任本次轻量 Lead，与芝士、咕咕直接协作并共享成果。Task 保存跨 Run 的责任；Skill 提供讨论、评审与追问方法；同一问题通过多目标公开消息发送，成员回复按到达顺序进入发起者的普通 FIFO。"
+    "description": "队员甲担任本次轻量 Lead，与队员乙、队员丙直接协作并共享成果。Task 保存跨 Run 的责任；Skill 提供讨论、评审与追问方法；同一问题通过多目标公开消息发送，成员回复按到达顺序进入发起者的普通 FIFO。"
   },
   {
     "id": "06-run-lifecycle",
     "title": "一次 AgentRun 的加载与执行",
-    "description": "咕咕的 A2A 请求经收件人 FIFO 队列、Dispatch Pump 与 Scheduler 进入执行。Runtime Fleet 取得兼容的 Warm Host 或冷启动 Host，绑定本轮 Lease，再准备会话和动态输入。执行结束后，静默且可复用的常驻 Host 回到 IdleWarm，后续 Run 重新 acquire；Native Session 按自身兼容条件接续。"
+    "description": "队员丙的 A2A 请求经收件人 FIFO 队列、Dispatch Pump 与 Scheduler 进入执行。Runtime Fleet 取得兼容的 Warm Host 或冷启动 Host，绑定本轮 Lease，再准备会话和动态输入。执行结束后，静默且可复用的常驻 Host 回到 IdleWarm，后续 Run 重新 acquire；Native Session 按自身兼容条件接续。"
   },
   {
     "id": "07-toolkit",

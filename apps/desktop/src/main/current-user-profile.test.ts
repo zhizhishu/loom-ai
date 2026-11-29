@@ -19,8 +19,17 @@ describe('Desktop current user presentation storage', () => {
     const store = await CurrentUserProfileStore.load(path)
     expect(store.get()).toEqual(DEFAULT_CURRENT_USER_PROFILE)
     expect(await readdir(join(path, '..'))).toEqual([])
-    const png = await readFile(new URL('../renderer/src/assets/characters/muwa/icon-192.png', import.meta.url))
-    const draft = { displayName: '  新名字 🐻  ', avatarDataUrl: `data:image/png;base64,${png.toString('base64')}` }
+    // Neutral 192×192 PNG fixture; no retired built-in asset is read.
+    const png = Uint8Array.from([
+      137, 80, 78, 71, 13, 10, 26, 10, // PNG signature
+      0, 0, 0, 13, 73, 72, 68, 82, // IHDR
+      0, 0, 0, 192, 0, 0, 0, 192, // width 192, height 192
+      8, 6, 0, 0, 0, // bit depth 8, RGBA
+      0, 0, 0, 0, // IHDR CRC (not verified by inspectPng)
+      0, 0, 0, 0, 73, 69, 78, 68, // IEND
+      0, 0, 0, 0 // IEND CRC
+    ])
+    const draft = { displayName: '  新名字 🐻  ', avatarDataUrl: `data:image/png;base64,${Buffer.from(png).toString('base64')}` }
     const saved = await store.save(draft)
     expect(saved.displayName).toBe('新名字 🐻')
     expect((await CurrentUserProfileStore.load(path)).get()).toEqual(saved)

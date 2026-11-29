@@ -69,16 +69,16 @@ Agent 自称完成、Reviewer 同意或 Task 标为 `completed` 都不是验证�
 
 ## Qualification Team Configuration
 
-四位成员都加入 `peer` Camp，小狐狸是 Default Lead。自主案例只发送普通目标与约束，不写
+四位成员都加入 `peer` Camp，队员甲是 Default Lead。自主案例只发送普通目标与约束，不写
 角色名或协作步骤；是否委派、委派给谁以及何时停止委派属于被测能力。未运行的 CampMember
 仍属于团队配置，但不算该案例的实际参与者。
 
 | 成员 | 固定 Runtime 与模型 | 固定原生权限 | 长期职责 |
 |---|---|---|---|
-| 小狐狸｜游学者 | Codex `gpt-5.6-sol`，`reasoning_effort=medium` | `danger-full-access`、`never` | 调查、规划、主实现与最终集成 |
-| 小河狸｜鉴定士 | Codex `gpt-5.6-sol`，`reasoning_effort=medium` | `danger-full-access`、`never` | 方案/代码审查、边界与风险 |
-| 咕咕｜巡夜人 | OpenCode `opencode/north-mini-code-free` | `permission=allow` | 复现、测试、失败路径与回归 |
-| 小兔｜绘图师 | Antigravity `gemini-3.6-flash-high` | `accept-edits`、sandbox on、skip-permissions on，加完整十三工具精确权限 bundle | UI/UX、前端实现与交互一致性 |
+| 队员甲｜游学者 | Codex `gpt-5.6-sol`，`reasoning_effort=medium` | `danger-full-access`、`never` | 调查、规划、主实现与最终集成 |
+| 队员乙｜鉴定士 | Codex `gpt-5.6-sol`，`reasoning_effort=medium` | `danger-full-access`、`never` | 方案/代码审查、边界与风险 |
+| 队员丙｜巡夜人 | OpenCode `opencode/north-mini-code-free` | `permission=allow` | 复现、测试、失败路径与回归 |
+| 队员丁｜绘图师 | Antigravity `gemini-3.6-flash-high` | `accept-edits`、sandbox on、skip-permissions on，加完整十三工具精确权限 bundle | UI/UX、前端实现与交互一致性 |
 
 首轮不修改四位成员的预设身份职责、Working Principles 或 Growth Topic，不安装评测专用
 Skill，也不在 Session Charter 中增加 benchmark 编排提示。看过正式结果后的任何角色、模型、

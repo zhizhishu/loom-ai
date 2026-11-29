@@ -97,10 +97,10 @@ const MAX_SCAN_TOTAL_BYTES = 256 * 1024 * 1024
 // while accepting the current built-in Agent IDs at the compatibility boundary. These aliases are
 // never returned to Core or exposed as current model/tool routing identities.
 const LEGACY_DIAGNOSTIC_AGENT_IDS = new Map([
-  ['agent_1', 'agent-luoke'],
-  ['agent_2', 'agent-muwa'],
-  ['agent_3', 'agent-mianzhi'],
-  ['agent_4', 'agent-qilu']
+  ['agent_1', 'agent-legacy-1'],
+  ['agent_2', 'agent-legacy-2'],
+  ['agent_3', 'agent-legacy-3'],
+  ['agent_4', 'agent-legacy-4']
 ])
 
 export function createDiagnosticPortfolioDefinition({

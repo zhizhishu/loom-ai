@@ -99,12 +99,26 @@ const captures = {}
 try {
   running = await launchApp(freshDataDir, firstPort, 1440, 920)
   await setTheme(running.cdp, 'day')
-  const freshProfiles = await request(running.cdp, 'members.list')
+  let freshProfiles = await request(running.cdp, 'members.list')
+  assert(
+    freshProfiles.length === 1
+      && freshProfiles[0].displayName === 'Pi 主助手'
+      && freshProfiles[0].presence === 'present'
+      && freshProfiles[0].avatarRef === null
+      && !Object.hasOwn(freshProfiles[0], 'handle')
+      && freshProfiles[0].runtimeConfiguration === null
+      && freshProfiles[0].runtimeReadiness.status === 'runtime_not_configured',
+    `Fresh library did not seed exactly the Pi lead: ${JSON.stringify(freshProfiles)}`
+  )
+  // The acceptance roster needs neutral members beyond the single seeded lead.
+  // Create them explicitly; no built-in preset roster is restored.
+  freshIds = await ensureNeutralRoster(running.cdp)
+  const [leadId, secondId, thirdId, fourthId] = freshIds.map((profile) => profile.agentId)
+  freshProfiles = await request(running.cdp, 'members.list')
   assert(
     freshProfiles.length === 4
       && freshProfiles.every((profile) =>
         profile.presence === 'present'
-        && profile.runtimeConfiguration === null
         && profile.runtimeConfiguration === null
         && profile.runtimeReadiness.status === 'runtime_not_configured'),
     `Fresh Profile state is not present/no-Runtime: ${JSON.stringify(freshProfiles)}`
@@ -125,7 +139,7 @@ try {
   )
   assert(
     freshPreflight.admissible
-      && freshPreflight.initialLeadAgentId === 'agent_1'
+      && freshPreflight.initialLeadAgentId === leadId
       && freshLead
       && freshPreflight.presentMembers.length === 4
       && freshPreflight.presentMembers.every((member) => !member.runtimeConfigured),
@@ -232,7 +246,7 @@ try {
       && memberWorkbenchStructure.sidebarActionClickable
       && memberWorkbenchStructure.detailActionClickable
       && JSON.stringify(memberWorkbenchStructure.tabs) === JSON.stringify(['身份', '运行配置'])
-      && memberWorkbenchStructure.initialMember === '叮叮'
+      && memberWorkbenchStructure.initialMember === '队员甲'
       && memberWorkbenchStructure.headerControls.presenceHeight < 20
       && memberWorkbenchStructure.headerControls.runtimeHeight < 20
       && memberWorkbenchStructure.headerControls.presenceBackground === 'rgba(0, 0, 0, 0)'
@@ -262,7 +276,7 @@ try {
   assert(
     memberPortraitGeometry.headerAvatarIsStatic
       && memberPortraitGeometry.hasPortraitButton
-      && memberPortraitGeometry.portraitLabel === '更换叮叮的角色图片'
+      && memberPortraitGeometry.portraitLabel === '更换队员甲的角色图片'
       && memberPortraitGeometry.portraitTitle === '更换角色图片'
       && memberPortraitGeometry.width === 220
       && memberPortraitGeometry.height === 275
@@ -351,12 +365,12 @@ try {
   const initialMemberOrder = (await request(running.cdp, 'members.list'))
     .map((profile) => profile.agentId)
   await mouseClick(running.cdp, '.member-sidebar-actions button[aria-label="调整队员顺序"]')
-  await waitForSelector(running.cdp, '[data-member-order-handle="agent_1"]')
+  await waitForSelector(running.cdp, `[data-member-order-handle="${leadId}"]`)
   assert(
     !await evaluate(running.cdp, `Boolean(document.querySelector('.member-runtime-shortcut'))`),
     'Runtime shortcuts remained visible in Member Order mode'
   )
-  await focusElement(running.cdp, '[data-member-order-handle="agent_1"]')
+  await focusElement(running.cdp, `[data-member-order-handle="${leadId}"]`)
   await pressKey(running.cdp, 'ArrowDown')
   await waitForAgentOrder(running.cdp, [
     initialMemberOrder[1],
@@ -364,12 +378,12 @@ try {
     ...initialMemberOrder.slice(2)
   ])
   await waitForExpression(running.cdp,
-    `document.querySelector('[data-member-order-handle="agent_1"]')?.disabled === false`)
-  await focusElement(running.cdp, '[data-member-order-handle="agent_1"]')
+    `document.querySelector('[data-member-order-handle="${leadId}"]')?.disabled === false`)
+  await focusElement(running.cdp, `[data-member-order-handle="${leadId}"]`)
   await pressKey(running.cdp, 'ArrowUp')
   await waitForAgentOrder(running.cdp, initialMemberOrder)
   await waitForExpression(running.cdp,
-    `document.querySelector('[data-member-order-handle="agent_1"]')?.disabled === false`)
+    `document.querySelector('[data-member-order-handle="${leadId}"]')?.disabled === false`)
   await mouseClick(running.cdp, '.member-sidebar-actions button[aria-label="完成调整队员顺序"]')
   await waitForSelector(running.cdp, '.member-runtime-shortcut')
   const runtimeShortcutState = await evaluate(running.cdp, `({
@@ -422,7 +436,7 @@ try {
   await mouseClick(running.cdp, '.member-sidebar-actions button[aria-label="展开队员名册"]')
   await waitForExpression(running.cdp,
     `document.querySelector('.member-sidebar')?.getBoundingClientRect().width === 236`)
-  await selectMember(running.cdp, '叮叮')
+  await selectMember(running.cdp, '队员甲')
   await openMemberRuntimeTab(running.cdp)
   const removedSummarySettings = await evaluate(running.cdp, `({
     advancedSettings: Boolean(document.querySelector('.member-advanced-settings')),
@@ -439,10 +453,10 @@ try {
   await assertExecutionEngineProductCopy(running.cdp)
   await setTheme(running.cdp, 'day')
   await openMemberMenuAction(running.cdp, '暂时离队')
-  await waitForProfile(running.cdp, 'agent_1', (profile) => profile.presence === 'away')
+  await waitForProfile(running.cdp, leadId, (profile) => profile.presence === 'away')
   await waitForText(running.cdp, '.app-toast', '已暂离')
   await openMemberMenuAction(running.cdp, '归队')
-  await waitForProfile(running.cdp, 'agent_1', (profile) => profile.presence === 'present')
+  await waitForProfile(running.cdp, leadId, (profile) => profile.presence === 'present')
   await waitForText(running.cdp, '.app-toast', '已归队')
 
   await focusElement(running.cdp, '.member-detail-actions > .quiet-button', '编辑身份')
@@ -459,7 +473,7 @@ try {
       && hiddenHandleState.rosterExposesHandle === false,
     `Member configuration still exposes an internal handle: ${JSON.stringify(hiddenHandleState)}`
   )
-  await replaceInputValue(running.cdp, '.member-dialog input', '芝士')
+  await replaceInputValue(running.cdp, '.member-dialog input', '队员乙')
   await mouseClick(running.cdp, '.member-dialog button', '保存身份')
   await waitForText(running.cdp, '.member-dialog .inline-error', '该名称已被其他队员使用')
   await waitForSelector(running.cdp, '.member-dialog')
@@ -479,7 +493,7 @@ try {
   await waitForExpression(running.cdp,
     `document.activeElement?.textContent?.trim() === '编辑身份'`)
   assert(
-    (await request(running.cdp, 'members.get', { agentId: 'agent_1' })).displayName === '叮叮',
+    (await request(running.cdp, 'members.get', { agentId: leadId })).displayName === '队员甲',
     'Escaping the identity dialog persisted an unsaved theme-switch draft'
   )
   await waitForExpression(running.cdp, `!document.querySelector('.app-toast')`, 5_000)
@@ -487,7 +501,7 @@ try {
   Object.assign(captures, await captureThemeMatrix(
     running.cdp,
     'fresh-members',
-    '叮叮',
+    '队员甲',
     outputDir
   ))
   await mouseClick(running.cdp, '.unified-sidebar button[aria-label^="设置"]')
@@ -590,8 +604,8 @@ try {
     commandId: randomUUID(),
     name: membershipCampTitle,
     workspace: null,
-    memberAgentIds: ['agent_1'],
-    defaultLeadAgentId: 'agent_1',
+    memberAgentIds: [leadId],
+    defaultLeadAgentId: leadId,
     collaborationMode: 'peer',
     activationState: 'active'
   })
@@ -605,22 +619,22 @@ try {
 
   await installAcceptanceRuntime(
     join(freshDataDir, 'rovai.sqlite'),
-    ['agent_1', 'agent_3', 'agent_4'],
+    [leadId, thirdId, fourthId],
     acceptanceRuntime
   )
-  await seedCampFixtureContent(join(freshDataDir, 'rovai.sqlite'), threadId)
-  await seedCampFixtureContent(join(freshDataDir, 'rovai.sqlite'), projectCampId)
+  await seedCampFixtureContent(join(freshDataDir, 'rovai.sqlite'), threadId, freshIds)
+  await seedCampFixtureContent(join(freshDataDir, 'rovai.sqlite'), projectCampId, freshIds)
   running = await launchApp(freshDataDir, firstPort + 1, 1040, 700)
   const configuredPreflight = await request(running.cdp, 'camps.creationPreflight')
   assert(
     configuredPreflight.admissible
-      && configuredPreflight.initialLeadAgentId === 'agent_1'
+      && configuredPreflight.initialLeadAgentId === leadId
       && configuredPreflight.presentMembers.length === 4,
     `Configured Runtime did not select the first present Profile for a new Camp: ${JSON.stringify(configuredPreflight)}`
   )
 
-  const membershipCandidate = freshProfiles.find((profile) => profile.agentId === 'agent_2')
-  const membershipLead = freshProfiles.find((profile) => profile.agentId === 'agent_1')
+  const membershipCandidate = freshProfiles.find((profile) => profile.agentId === secondId)
+  const membershipLead = freshProfiles.find((profile) => profile.agentId === leadId)
   assert(membershipCandidate && membershipLead,
     `Dynamic membership fixture profiles are missing: ${JSON.stringify(freshProfiles)}`)
   await openCamp(running.cdp, membershipCampTitle)
@@ -813,16 +827,16 @@ try {
   assert(
     membershipSnapshot.membershipReconciliations.length === 0
       && membershipSnapshot.thread.membershipGeneration === 4
-      && membershipSnapshot.members.find((member) => member.agentId === 'agent_2')?.version === 3,
+      && membershipSnapshot.members.find((member) => member.agentId === secondId)?.version === 3,
     `Dynamic membership revisions did not remain monotonic: ${JSON.stringify(membershipSnapshot.thread)}`
   )
   await setTheme(running.cdp, 'day')
 
   await openMembers(running.cdp)
-  await selectMember(running.cdp, '咕咕')
+  await selectMember(running.cdp, '队员丙')
   await openMemberRuntimeTab(running.cdp)
   const runtimeBeforeDraft = await request(running.cdp, 'members.get', {
-    agentId: 'agent_3'
+    agentId: thirdId
   })
   const runtimeParametersState = await evaluate(running.cdp, `(() => {
     const parameters = document.querySelector('.member-runtime-parameters')
@@ -949,7 +963,7 @@ try {
   await pressKey(running.cdp, 'Enter')
   await waitForExpression(running.cdp,
     `!document.querySelector('.member-leave-dialog')
-      && document.querySelector('.member-detail-heading h1')?.textContent === '咕咕'`)
+      && document.querySelector('.member-detail-heading h1')?.textContent === '队员丙'`)
   assert(
     (await runtimeParameterValues(running.cdp)).modelMode === 'explicit',
     'Continuing a dirty Runtime edit lost the current member draft'
@@ -963,7 +977,7 @@ try {
   await waitForText(running.cdp, '.app-toast', 'Codex CLI 已保存。')
   const configuredRuntime = await waitForProfile(
     running.cdp,
-    'agent_3',
+    thirdId,
     (profile) => profile.version > runtimeBeforeDraft.version
       && profile.runtimeReadiness.status === 'ready'
   )
@@ -993,14 +1007,14 @@ try {
     '审批策略',
     'on-request'
   )
-  await mouseClick(running.cdp, '.member-sidebar-select', '叮叮', true)
+  await mouseClick(running.cdp, '.member-sidebar-select', '队员甲', true)
   await waitForSelector(running.cdp, '.member-leave-dialog')
   await focusElement(running.cdp, '.member-leave-dialog button', '放弃更改')
   await pressKey(running.cdp, 'Enter')
   await waitForExpression(running.cdp,
     `!document.querySelector('.member-leave-dialog')
-      && document.querySelector('.member-detail-heading h1')?.textContent === '叮叮'`)
-  await selectMember(running.cdp, '咕咕')
+      && document.querySelector('.member-detail-heading h1')?.textContent === '队员甲'`)
+  await selectMember(running.cdp, '队员丙')
   await openMemberRuntimeTab(running.cdp)
   await waitForText(running.cdp, '.member-runtime-parameters', '审批策略')
   assert(
@@ -1015,7 +1029,7 @@ try {
   )
   await mouseClick(running.cdp, '.member-form-actions button', '保存运行配置')
   await waitForText(running.cdp, '.app-toast', 'Agent 运行时已清除。')
-  await waitForProfile(running.cdp, 'agent_3',
+  await waitForProfile(running.cdp, thirdId,
     (profile) => profile.presence === 'present'
       && profile.runtimeConfiguration === null
       && profile.runtimeConfiguration === null)
@@ -1114,9 +1128,9 @@ try {
   await mouseClick(running.cdp, '.conversation-bubble.user .message-copy-button')
   let snapshot = await request(running.cdp, 'camps.snapshot', { threadId })
   assert(
-    snapshot.thread.defaultLeadAgentId === 'agent_1'
+    snapshot.thread.defaultLeadAgentId === leadId
       && snapshot.members.length === 4,
-    `Fresh Camp did not include every present member with 叮叮 as Lead: ${JSON.stringify(snapshot.thread)}`
+    `Fresh Camp did not include every present member with 队员甲 as Lead: ${JSON.stringify(snapshot.thread)}`
   )
   await focusContenteditableAndInsertText(running.cdp, '#camp-message', '@')
   await waitForSelector(running.cdp, '.structured-mention-menu')
@@ -1140,26 +1154,26 @@ try {
       && mentionMenuState.menuHeight > 0
       && mentionMenuState.hitVisibleMenu
       && mentionMenuState.options.length === 5
-      && mentionMenuState.options.some((option) => option?.includes('叮叮')),
+      && mentionMenuState.options.some((option) => option?.includes('队员甲')),
     `Camp @ mention menu is clipped or incomplete: ${JSON.stringify(mentionMenuState)}`
   )
   captures.campMentionMenu = join(outputDir, 'camp-mention-menu-day-1440x920.png')
   await capture(running.cdp, captures.campMentionMenu)
   const selectedMention = await evaluate(running.cdp, `(() => {
     const option = [...document.querySelectorAll('.structured-mention-menu [role="option"]')]
-      .find((candidate) => candidate.querySelector('strong')?.textContent?.trim() === '叮叮')
+      .find((candidate) => candidate.querySelector('strong')?.textContent?.trim() === '队员甲')
     option?.click()
     return Boolean(option)
   })()`)
-  assert(selectedMention, 'Could not select 叮叮 from the Camp mention menu')
+  assert(selectedMention, 'Could not select 队员甲 from the Camp mention menu')
   await waitForExpression(running.cdp,
     `(() => {
       const editor = document.querySelector('#camp-message')
       const token = editor?.querySelector(
-        '.structured-mention-token.member-mention[data-agent-id="agent_1"]'
+        '.structured-mention-token.member-mention[data-agent-id="${leadId}"]'
       )
-      return editor?.textContent?.includes('@叮叮')
-        && token?.textContent?.includes('叮叮')
+      return editor?.textContent?.includes('@队员甲')
+        && token?.textContent?.includes('队员甲')
         && token?.getAttribute('contenteditable') === 'false'
         && !document.querySelector('.structured-mention-menu')
     })()`
@@ -1192,54 +1206,54 @@ try {
   await capture(running.cdp, captures.memberContentRoster)
   await openCamp(running.cdp, threadTitle)
   await openMembers(running.cdp)
-  await selectMember(running.cdp, '小兔')
-  const qiluBeforeRemoval = await request(running.cdp, 'members.get', {
-    agentId: 'agent_4'
+  await selectMember(running.cdp, '队员丁')
+  const seedDBeforeRemoval = await request(running.cdp, 'members.get', {
+    agentId: fourthId
   })
   assert(
-    qiluBeforeRemoval.runtimeConfiguration?.adapterKind === 'codex-cli'
-      && qiluBeforeRemoval.runtimeConfiguration !== null,
-    'Removal retention fixture did not configure a Runtime for 小兔'
+    seedDBeforeRemoval.runtimeConfiguration?.adapterKind === 'codex-cli'
+      && seedDBeforeRemoval.runtimeConfiguration !== null,
+    'Removal retention fixture did not configure a Runtime for 队员丁'
   )
   await openMemberMenuAction(running.cdp, '永久移除队员')
   await waitForSelector(running.cdp, '.dialog-content')
   await waitForExpression(running.cdp,
     `document.activeElement === document.querySelector('.dialog-content input')`)
-  await running.cdp.send('Input.insertText', { text: '小兔' })
+  await running.cdp.send('Input.insertText', { text: '队员丁' })
   await waitForExpression(running.cdp,
     `Boolean([...document.querySelectorAll('.dialog-content button')]
       .find((button) => button.textContent?.trim() === '永久移除队员' && !button.disabled))`)
   await mouseClick(running.cdp, '.dialog-content button', '永久移除队员')
   await waitForExpression(running.cdp, `!document.querySelector('.dialog-content')`, 30_000)
   await waitForExpression(running.cdp, `![...document.querySelectorAll('.member-sidebar-copy strong')]
-    .some((node) => node.textContent === '小兔')`)
-  const qiluAfterRemoval = await historicalProfile(
+    .some((node) => node.textContent === '队员丁')`)
+  const seedDAfterRemoval = await historicalProfile(
     join(freshDataDir, 'rovai.sqlite'),
-    'agent_4'
+    fourthId
   )
   const activeAfterRemoval = await request(running.cdp, 'members.list')
   assert(
-    qiluAfterRemoval.presence === 'removed'
-      && qiluAfterRemoval.removedAt
-      && qiluAfterRemoval.displayName === qiluBeforeRemoval.displayName
-      && qiluAfterRemoval.teamRole === qiluBeforeRemoval.teamRole
-      && qiluAfterRemoval.avatarRef === qiluBeforeRemoval.avatarRef
-      && qiluAfterRemoval.runtimeInstallationId
-      && qiluAfterRemoval.selectedRuntimeAdapterKind
-        === qiluBeforeRemoval.runtimeConfiguration.adapterKind
-      && !activeAfterRemoval.some((profile) => profile.agentId === 'agent_4'),
-    `Permanent removal did not retain identity/Runtime or hide the active Profile: ${JSON.stringify(qiluAfterRemoval)}`
+    seedDAfterRemoval.presence === 'removed'
+      && seedDAfterRemoval.removedAt
+      && seedDAfterRemoval.displayName === seedDBeforeRemoval.displayName
+      && seedDAfterRemoval.teamRole === seedDBeforeRemoval.teamRole
+      && seedDAfterRemoval.avatarRef === seedDBeforeRemoval.avatarRef
+      && seedDAfterRemoval.runtimeInstallationId
+      && seedDAfterRemoval.selectedRuntimeAdapterKind
+        === seedDBeforeRemoval.runtimeConfiguration.adapterKind
+      && !activeAfterRemoval.some((profile) => profile.agentId === fourthId),
+    `Permanent removal did not retain identity/Runtime or hide the active Profile: ${JSON.stringify(seedDAfterRemoval)}`
   )
   snapshot = await request(running.cdp, 'camps.snapshot', { threadId })
-  const historicQilu = snapshot.members.find((member) => member.agentId === 'agent_4')
+  const historicSeedD = snapshot.members.find((member) => member.agentId === fourthId)
   assert(
-    historicQilu?.profilePresence === 'removed'
-      && historicQilu.displayName === qiluBeforeRemoval.displayName
-      && historicQilu.avatarRef === qiluBeforeRemoval.avatarRef,
-    `Historical Camp identity did not retain the removed member: ${JSON.stringify(historicQilu)}`
+    historicSeedD?.profilePresence === 'removed'
+      && historicSeedD.displayName === seedDBeforeRemoval.displayName
+      && historicSeedD.avatarRef === seedDBeforeRemoval.avatarRef,
+    `Historical Camp identity did not retain the removed member: ${JSON.stringify(historicSeedD)}`
   )
 
-  for (const agentId of ['agent_1', 'agent_2', 'agent_3']) {
+  for (const agentId of [leadId, secondId, thirdId]) {
     await setPresence(running.cdp, agentId, 'away')
   }
   await reloadRenderer(running.cdp)
@@ -1266,16 +1280,16 @@ try {
   )
   await capture(running.cdp, captures.freshCampNoSuccessor)
 
-  await setPresence(running.cdp, 'agent_2', 'present')
+  await setPresence(running.cdp, secondId, 'present')
   await reloadRenderer(running.cdp)
   await openCamp(running.cdp, threadTitle)
   snapshot = await request(running.cdp, 'camps.snapshot', { threadId })
   assert(
-    snapshot.thread.defaultLeadAgentId === 'agent_2',
+    snapshot.thread.defaultLeadAgentId === secondId,
     `Camp did not inherit the first present member by Member Order: ${JSON.stringify(snapshot.thread)}`
   )
   assert(
-    snapshot.members.find((member) => member.agentId === 'agent_2')
+    snapshot.members.find((member) => member.agentId === secondId)
       ?.profilePresence === 'present',
     'Inherited Lead is not present in the Camp snapshot'
   )
@@ -1341,12 +1355,12 @@ try {
   await openCamp(running.cdp, threadTitle)
   snapshot = await request(running.cdp, 'camps.snapshot', { threadId })
   assert(
-    snapshot.thread.defaultLeadAgentId === 'agent_2'
+    snapshot.thread.defaultLeadAgentId === secondId
       && !((await request(running.cdp, 'members.list'))
-        .some((profile) => profile.agentId === 'agent_4'))
+        .some((profile) => profile.agentId === fourthId))
       && (await historicalProfile(
         join(freshDataDir, 'rovai.sqlite'),
-        'agent_4'
+        fourthId
       )).presence === 'removed',
     'Fresh restart did not preserve inherited Lead and terminal removal'
   )
@@ -1354,23 +1368,23 @@ try {
   running = null
 
   running = await launchApp(upgradeDataDir, firstPort + 3, 1040, 700)
+  upgradeIds = await ensureNeutralRoster(running.cdp)
+  const [upgradeLeadId, upgradeSecondId, upgradeThirdId, upgradeFourthId] = upgradeIds.map((profile) => profile.agentId)
   await closeApp(running)
   running = null
-  await simulateV14Database(join(upgradeDataDir, 'rovai.sqlite'))
+  await simulateV14Database(join(upgradeDataDir, 'rovai.sqlite'), upgradeIds)
 
   running = await launchApp(upgradeDataDir, firstPort + 4, 1440, 920)
   const upgradedProfiles = await request(running.cdp, 'members.list')
   const upgradedById = new Map(upgradedProfiles.map((profile) => [profile.agentId, profile]))
   assert(
-    upgradedById.get('agent_1')?.presence === 'present'
-      && upgradedById.get('agent_2')?.presence === 'away'
-      && upgradedById.get('agent_3')?.presence === 'present'
-      && upgradedById.get('agent_4')?.presence === 'away'
-      && upgradedById.get('agent_1')?.displayName === '升级小狐狸'
-      && upgradedById.get('agent_1')?.runtimeConfiguration === null
-      && upgradedById.get('agent_4')?.runtimeConfiguration === null
-      && upgradedById.get('agent_1')?.runtimeConfiguration === null
-      && upgradedById.get('agent_4')?.runtimeConfiguration === null,
+    upgradedById.get(upgradeLeadId)?.presence === 'present'
+      && upgradedById.get(upgradeSecondId)?.presence === 'away'
+      && upgradedById.get(upgradeThirdId)?.presence === 'present'
+      && upgradedById.get(upgradeFourthId)?.presence === 'away'
+      && upgradedById.get(upgradeLeadId)?.displayName === '升级队员甲'
+      && upgradedById.get(upgradeLeadId)?.runtimeConfiguration === null
+      && upgradedById.get(upgradeFourthId)?.runtimeConfiguration === null,
     `v41 did not delete every legacy member Runtime configuration: ${JSON.stringify(upgradedProfiles)}`
   )
   assert(
@@ -1378,14 +1392,14 @@ try {
     'v0.14 fixture did not apply the member Runtime reset Migration v41'
   )
   await openMembers(running.cdp)
-  await selectMember(running.cdp, '升级小狐狸')
+  await selectMember(running.cdp, '升级队员甲')
   Object.assign(captures, await captureThemeMatrix(
     running.cdp,
     'upgrade-v014-members',
-    '升级小狐狸',
+    '升级队员甲',
     outputDir
   ))
-  await selectMember(running.cdp, '小兔')
+  await selectMember(running.cdp, '队员丁')
   await waitForText(running.cdp, '.member-detail-statuses', '暂离')
   await closeApp(running)
   running = null
@@ -1393,10 +1407,10 @@ try {
   running = await launchApp(upgradeDataDir, firstPort + 5, 1040, 700)
   const restartedUpgrade = await request(running.cdp, 'members.list')
   assert(
-    restartedUpgrade.find((profile) => profile.agentId === 'agent_1')?.presence === 'present'
-      && restartedUpgrade.find((profile) => profile.agentId === 'agent_2')?.presence === 'away'
-      && restartedUpgrade.find((profile) => profile.agentId === 'agent_4')?.presence === 'away'
-      && restartedUpgrade.find((profile) => profile.agentId === 'agent_1')?.displayName === '升级小狐狸',
+    restartedUpgrade.find((profile) => profile.agentId === upgradeLeadId)?.presence === 'present'
+      && restartedUpgrade.find((profile) => profile.agentId === upgradeSecondId)?.presence === 'away'
+      && restartedUpgrade.find((profile) => profile.agentId === upgradeFourthId)?.presence === 'away'
+      && restartedUpgrade.find((profile) => profile.agentId === upgradeLeadId)?.displayName === '升级队员甲',
     `v0.14 migration state did not survive restart: ${JSON.stringify(restartedUpgrade)}`
   )
 
@@ -1442,7 +1456,7 @@ try {
       removalRetainsIdentityAvatarRuntimeAndHistory: true,
       removedHiddenFromActiveRoster: true,
       noSuccessorLeadNullComposerToastAndDraft: true,
-      memberOrderLeadInheritance: 'agent_2',
+      memberOrderLeadInheritance: secondId,
       restartPersistence: true,
       dayAndNightWideCompactMatrix: true,
       runtimeSettingsTwelveProductsAndPendingPreviewBoundary: true,
@@ -1575,9 +1589,63 @@ function canonicalizeJson(value) {
   )
 }
 
-async function seedCampFixtureContent(databasePath, id) {
+async function ensureNeutralRoster(cdp) {
+  const names = [
+    ['队员甲', '工程实现'],
+    ['队员乙', '独立审查'],
+    ['队员丙', '研究与排障'],
+    ['队员丁', '运行验证']
+  ]
+  let profiles = await request(cdp, 'members.list')
+  const seeded = profiles.length === 1 ? profiles[0] : null
+  if (seeded && !names.some(([displayName]) => displayName === seeded.displayName)) {
+    const updated = await request(cdp, 'members.update', {
+      commandId: randomUUID(),
+      command: {
+        agentId: seeded.agentId,
+        expectedVersion: seeded.version,
+        displayName: names[0][0],
+        teamRole: names[0][1],
+        professionalResponsibilities: '负责把确认过的需求实现为可验收的改动。',
+        personalityTraits: ['务实'],
+        workingPrinciples: '先确认边界，再提交可复核的结果。',
+        growthTopic: '更早暴露实现风险。'
+      }
+    })
+    assert(updated.status === 'applied',
+      `Could not give the seeded Pi lead a neutral identity: ${JSON.stringify(updated)}`)
+  }
+  for (const [displayName, teamRole] of names.slice(1)) {
+    profiles = await request(cdp, 'members.list')
+    if (profiles.some((profile) => profile.displayName === displayName)) continue
+    const created = await request(cdp, 'members.create', {
+      commandId: randomUUID(),
+      command: {
+        displayName,
+        teamRole,
+        professionalResponsibilities: `为验收覆盖负责${teamRole}。`,
+        personalityTraits: [],
+        workingPrinciples: '按验收步骤如实记录结果。',
+        growthTopic: ''
+      }
+    })
+    assert(created.status === 'applied',
+      `Could not create neutral acceptance member ${displayName}: ${JSON.stringify(created)}`)
+  }
+  profiles = await request(cdp, 'members.list')
+  const byName = new Map(profiles.map((profile) => [profile.displayName, profile]))
+  const roster = names.map(([displayName]) => {
+    const profile = byName.get(displayName)
+    assert(profile, `Neutral acceptance member ${displayName} is missing`)
+    return profile
+  })
+  return roster
+}
+
+async function seedCampFixtureContent(databasePath, id, roster) {
   const conversationPrefix = `${id}-conversation-`
   const messageId = `${id}-message-user`
+  const ids = roster.map((profile) => profile.agentId)
   await runSql(databasePath, `
     UPDATE camp
     SET last_message_sequence = 1, updated_at = datetime('now')
@@ -1585,26 +1653,27 @@ async function seedCampFixtureContent(databasePath, id) {
     INSERT INTO conversation(
       id, camp_id, agent_id, version, created_at, updated_at
     )
-    SELECT ${sqlLiteral(conversationPrefix)} || handle, ${sqlLiteral(id)}, id,
+    SELECT ${sqlLiteral(conversationPrefix)} || id, ${sqlLiteral(id)}, id,
            1, datetime('now'), datetime('now')
     FROM agent_profile
-    WHERE id IN ('agent_1', 'agent_2', 'agent_3', 'agent_4');
+    WHERE id IN (${ids.map(sqlLiteral).join(', ')});
     INSERT INTO camp_message(
       id, camp_id, sequence, author_type, author_id, body,
       structured_content_json, address_mode,
       addressed_agent_ids_json, version, created_at, updated_at
     ) VALUES (
       ${sqlLiteral(messageId)}, ${sqlLiteral(id)}, 1, 'user', 'local_user',
-      '@luoke 验证用户消息复制',
-      '[{"kind":"text","text":"@luoke 验证用户消息复制"}]',
-      'explicit', '["agent_1"]',
+      '@队员甲 验证用户消息复制',
+      '[{"kind":"text","text":"@队员甲 验证用户消息复制"}]',
+      'explicit', ${sqlLiteral(JSON.stringify([ids[0]]))},
       1, datetime('now'), datetime('now')
     );
   `)
 }
 
-async function simulateV14Database(databasePath) {
-  await installAcceptanceRuntime(databasePath, ['agent_1', 'agent_4'])
+async function simulateV14Database(databasePath, roster) {
+  const [lead, second, third, fourth] = roster.map((profile) => profile.agentId)
+  await installAcceptanceRuntime(databasePath, [lead, fourth])
   await runSql(databasePath, `
     DROP TRIGGER IF EXISTS agent_profile_presence_insert_guard;
     DROP TRIGGER IF EXISTS agent_profile_presence_update_guard;
@@ -1612,17 +1681,17 @@ async function simulateV14Database(databasePath) {
     DELETE FROM schema_migration WHERE version = 41;
     UPDATE agent_profile
     SET profile_status = 'active', removed_at = NULL,
-        display_name = '升级小狐狸', team_role = '升级 Lead'
-    WHERE id = 'agent_1';
+        display_name = '升级队员甲', team_role = '升级 Lead'
+    WHERE id = ${sqlLiteral(lead)};
     UPDATE agent_profile
     SET profile_status = 'disabled', removed_at = NULL
-    WHERE id = 'agent_2';
+    WHERE id = ${sqlLiteral(second)};
     UPDATE agent_profile
     SET profile_status = 'active', removed_at = NULL
-    WHERE id = 'agent_3';
+    WHERE id = ${sqlLiteral(third)};
     UPDATE agent_profile
     SET profile_status = 'archived', archived_at = 'v0.14-archived', removed_at = NULL
-    WHERE id = 'agent_4';
+    WHERE id = ${sqlLiteral(fourth)};
   `)
 }
 

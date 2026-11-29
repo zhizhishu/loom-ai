@@ -34,10 +34,10 @@ v0.31 的生产实现、打包态十三工具 Gate、Qualification Runner、公�
 
 2026-08-02 已通过打包 Core 的公开 `agents.runtime.set` 命令保存并在桌面 App 重启后复核：
 
-- [x] 小狐狸：Codex `gpt-5.6-sol`、medium、`danger-full-access / never`；原配置已精确匹配。
-- [x] 小河狸：Codex `gpt-5.6-sol`、medium、`danger-full-access / never`。
-- [x] 咕咕：OpenCode `opencode/north-mini-code-free`、`permission=allow`。
-- [x] 小兔：Antigravity `gemini-3.6-flash-high`、`accept-edits`、sandbox on、skip-permissions off。
+- [x] 队员甲：Codex `gpt-5.6-sol`、medium、`danger-full-access / never`；原配置已精确匹配。
+- [x] 队员乙：Codex `gpt-5.6-sol`、medium、`danger-full-access / never`。
+- [x] 队员丙：OpenCode `opencode/north-mini-code-free`、`permission=allow`。
+- [x] 队员丁：Antigravity `gemini-3.6-flash-high`、`accept-edits`、sandbox on、skip-permissions off。
 
 四个成员的 Runtime Readiness 在保存后均为 `ready`。本次没有安装或授权 v0.30 的单工具
 Antigravity Team Plugin；当时的公开状态仍为 `managedConfig=not_installed`、
@@ -207,7 +207,7 @@ Post-Dispatch Human Intervention false
 Observed AgentRuns             4
 Observed accepted A2A          3
 Budget event                   delivery_unknown at 84.5s
-Affected Runtime               Antigravity / agent-qilu
+Affected Runtime               Antigravity / agent_4
 Runtime descendants terminated 10/10, no lingerers
 Verifier                       public pass; regression pass; requirements fail
 ```

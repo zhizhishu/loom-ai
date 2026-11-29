@@ -49,9 +49,9 @@ const acceptanceExecutablePath = skillContextSmoke
   ? join(runtimeTempDir, 'codex-acceptance-runtime.mjs')
   : '/usr/bin/true'
 const targetMembers = [
-  { agentId: 'agent_1', displayName: memberSearchOnly ? '爱丽丝' : '叮叮', teamRole: memberSearchOnly ? 'UI 设计师' : '游学者' },
-  { agentId: 'agent_2', displayName: '芝士', teamRole: '鉴定士' },
-  { agentId: 'agent_3', displayName: '咕咕', teamRole: '巡夜人' }
+  { agentId: 'agent_1', displayName: memberSearchOnly ? '爱丽丝' : '队员甲', teamRole: memberSearchOnly ? 'UI 设计师' : '研究员' },
+  { agentId: 'agent_2', displayName: '队员乙', teamRole: '审查员' },
+  { agentId: 'agent_3', displayName: '队员丙', teamRole: '排障员' }
 ]
 const targetMemberIds = targetMembers.map((member) => member.agentId)
 const expectedContent = [
@@ -65,7 +65,7 @@ const expectedContent = [
 ]
 const expectedComposerDocument = composerDocumentFromStructured(expectedContent)
 const emptyComposerDocument = { version: 2, segments: [] }
-const expectedBody = '请同时检查这条消息：@叮叮 @芝士 @咕咕 ，请给出结论。'
+const expectedBody = '请同时检查这条消息：@队员甲 @队员乙 @队员丙 ，请给出结论。'
 const currentUserMentionMessageId = 'message-current-user-mention-accept'
 const currentUserMentionText = '请选择 v0.65 的方案，并逐项说明交互状态、接收者变化、异常分支、键盘焦点、发送前校验以及消息引用在窄窗口下的表现，最后给出可以直接进入开发的结论和风险清单。'
 const currentUserMentionBody = `@你 ${currentUserMentionText}`
@@ -91,12 +91,12 @@ const agentMemberMentionText = [
   '| --- | --- |',
   '| Markdown | PASS |'
 ].join('\n')
-const agentMemberMentionBody = `@叮叮${agentMemberMentionText}`
+const agentMemberMentionBody = `@队员甲${agentMemberMentionText}`
 const agentMemberMentionContent = [
   { kind: 'member_mention', agentId: 'agent_1' },
   { kind: 'text', text: agentMemberMentionText }
 ]
-const agentLiteralMentionBody = '@叮叮 是普通文字，不应打开人物信息卡。'
+const agentLiteralMentionBody = '@队员甲 是普通文字，不应打开人物信息卡。'
 const acceptanceModelCatalog = JSON.stringify([{
   id: 'gpt-structured-mentions-accept',
   displayName: 'Structured Mentions Acceptance Runtime',
@@ -1028,7 +1028,7 @@ try {
   await mouseClickUntilExpression(
     running.cdp,
     `.structured-mention-token.member-mention.is-interactive[data-agent-id=${JSON.stringify(targetMemberIds[0])}]`,
-    `document.querySelector('.mention-profile-popover[aria-label="叮叮的基础信息"]')?.classList.contains('is-positioned')`
+    `document.querySelector('.mention-profile-popover[aria-label="队员甲的基础信息"]')?.classList.contains('is-positioned')`
   )
   await wait(180)
   const composerPopoverInspection = await inspectMentionPopover(running.cdp)
@@ -1144,7 +1144,7 @@ try {
       && sentMentionInspection.backgroundColor === 'rgba(0, 0, 0, 0)'
       && sentMentionInspection.color === 'rgb(47, 97, 200)'
       && sentMentionInspection.role === 'button'
-      && sentMentionInspection.label === '查看叮叮的基础信息'
+      && sentMentionInspection.label === '查看队员甲的基础信息'
       && sentMentionInspection.hasPopup === 'dialog',
     `Sent mention does not use the selected Feishu-style inline interaction: ${JSON.stringify(sentMentionInspection)}`
   )
@@ -1153,7 +1153,7 @@ try {
   await mouseClickUntilExpression(
     running.cdp,
     `.conversation-bubble.user .message-mention-token.is-interactive[data-agent-id=${JSON.stringify(targetMemberIds[0])}]`,
-    `document.querySelector('.mention-profile-popover[aria-label="叮叮的基础信息"]')?.classList.contains('is-positioned')`
+    `document.querySelector('.mention-profile-popover[aria-label="队员甲的基础信息"]')?.classList.contains('is-positioned')`
   )
   await wait(180)
   const historyPopoverInspection = await inspectMentionPopover(running.cdp)
@@ -1175,7 +1175,7 @@ try {
   ]) {
     await activateLastInteractiveMentionWithKey(running.cdp, activation)
     await waitForExpression(running.cdp,
-      `document.querySelector('.mention-profile-popover[aria-label="叮叮的基础信息"]')?.classList.contains('is-positioned')`)
+      `document.querySelector('.mention-profile-popover[aria-label="队员甲的基础信息"]')?.classList.contains('is-positioned')`)
     await wait(180)
     assertSelectedMemberPopover(await inspectMentionPopover(running.cdp), activation.code)
     assert(await mentionInteractionStayedInCamp(running.cdp),
@@ -1411,7 +1411,7 @@ try {
   await waitForExpression(running.cdp, `(() => (
     document.activeElement?.id === 'camp-message'
       && getComputedStyle(document.querySelector('#camp-message')).outlineWidth === '0px'
-      && document.querySelector('.composer:has(#camp-message) .composer-reply-line strong')?.textContent === '回复 叮叮'
+      && document.querySelector('.composer:has(#camp-message) .composer-reply-line strong')?.textContent === '回复 队员甲'
       && !document.querySelector('.mention-target-summary')
   ))()`)
   // Use a constrained viewport to exercise real overflow. The bounded excerpt
@@ -1509,10 +1509,10 @@ try {
     const repair = document.querySelector('.reply-recipient-repair')
     const options = [...document.querySelectorAll('.reply-recipient-options button')]
     return repair?.textContent?.includes('原作者当前不可接收，请选择其他成员')
-      && options.some((option) => option.textContent?.trim() === '@芝士')
-      && options.some((option) => option.textContent?.trim() === '@咕咕')
+      && options.some((option) => option.textContent?.trim() === '@队员乙')
+      && options.some((option) => option.textContent?.trim() === '@队员丙')
       && options.some((option) => option.textContent?.trim() === '@所有队员')
-      && !options.some((option) => option.textContent?.trim() === '@叮叮')
+      && !options.some((option) => option.textContent?.trim() === '@队员甲')
       && document.activeElement === options[0]
   })()`)
   await focusEditorAtEnd(running.cdp)
@@ -1549,7 +1549,7 @@ try {
       && !composerHasMember(draft.content, targetMemberIds[0]), 10_000)
   await waitForExpression(running.cdp, `(() => (
     !document.querySelector('.reply-recipient-repair')
-      && document.querySelector('.composer:has(#camp-message) .composer-reply-line strong')?.textContent === '回复 叮叮'
+      && document.querySelector('.composer:has(#camp-message) .composer-reply-line strong')?.textContent === '回复 队员甲'
       && !document.querySelector('.mention-target-summary')
       && document.querySelector('.composer:has(#camp-message) .composer-primary-action.is-send')?.disabled === false
   ))()`)
@@ -1557,8 +1557,8 @@ try {
   await mouseClick(running.cdp, '.composer:has(#camp-message) .composer-primary-action.is-send')
   await waitForExpression(running.cdp, `(() => {
     const continuation = document.querySelector('.composer:has(#camp-message) .composer-continuation')
-    return continuation?.getAttribute('aria-label') === '继续发给 咕咕'
-      && continuation.textContent?.includes('继续发给 @咕咕')
+    return continuation?.getAttribute('aria-label') === '继续发给 队员丙'
+      && continuation.textContent?.includes('继续发给 @队员丙')
       && document.querySelector('#camp-message')?.textContent === ''
   })()`, 5_000)
   const continuationVisibleAfterAcceptedSendMs = Date.now() - continuationStartedAt
@@ -1609,7 +1609,7 @@ try {
   })()`)
   assert(
     sentParentQuoteInspection
-      && sentParentQuoteInspection.text.includes('叮叮')
+      && sentParentQuoteInspection.text.includes('队员甲')
       && sentParentQuoteInspection.borderTopWidth === '0px'
       && sentParentQuoteInspection.backgroundColor === 'rgba(0, 0, 0, 0)'
       && sentParentQuoteInspection.whiteSpace === 'nowrap'
@@ -2064,9 +2064,9 @@ async function acceptAgentMemberMention(cdp) {
           && timeline.scrollWidth <= timeline.clientWidth + 1
       }
     })()`)
-    assert(inspection && inspection.tokenText === '@叮叮'
+    assert(inspection && inspection.tokenText === '@队员甲'
       && inspection.role === 'button' && inspection.tabIndex === '0'
-      && inspection.label === '查看叮叮的基础信息' && inspection.popup === 'dialog'
+      && inspection.label === '查看队员甲的基础信息' && inspection.popup === 'dialog'
       && inspection.color === inspection.expectedColor && inspection.background === 'rgba(0, 0, 0, 0)'
       && inspection.display === 'inline' && inspection.cursor === 'pointer'
       && inspection.sameLine && inspection.paragraphDisplay === 'block' && inspection.proseWidthPreserved
@@ -2120,7 +2120,7 @@ async function acceptAgentMemberMention(cdp) {
   })()`)
   await dispatchMouseDrag(cdp, drag.start, drag.end)
   const selectedText = await evaluate(cdp, `window.getSelection()?.toString() ?? ''`)
-  assert(selectedText.includes('@叮叮') && selectedText.includes('review')
+  assert(selectedText.includes('@队员甲') && selectedText.includes('review')
     && !(await evaluate(cdp, `Boolean(document.querySelector('.mention-profile-popover'))`)),
   `Agent Mention drag selection failed: ${JSON.stringify(selectedText)}`)
   await evaluate(cdp, `window.getSelection()?.removeAllRanges()`)
@@ -2763,7 +2763,7 @@ function assertSelectedMemberPopover(inspection, context) {
     inspection
       && inspection.role === 'dialog'
       && inspection.ariaModal === 'false'
-      && inspection.ariaLabel === '叮叮的基础信息'
+      && inspection.ariaLabel === '队员甲的基础信息'
       && inspection.contentKind === 'member'
       && inspection.positioned
       && inspection.position === 'fixed'
@@ -2772,7 +2772,7 @@ function assertSelectedMemberPopover(inspection, context) {
       && inspection.sideMinHeight >= 302
       && inspection.portraitWidth >= 126 && inspection.portraitWidth <= 129
       && inspection.portraitExists
-      && inspection.displayName === '叮叮'
+      && inspection.displayName === '队员甲'
       && inspection.teamRole === '游学者'
       && inspection.statuses.length === 2
       && inspection.statuses[0].includes('在队')

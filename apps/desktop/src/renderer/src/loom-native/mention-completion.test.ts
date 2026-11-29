@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { MAX_MENTION_OPTIONS, completeMention, filterMentionMembers, liveMentionQuery, mentionOptions, mentionQuery, mentionScope, type MentionMember } from './mention-completion'
 
 const members: MentionMember[] = [
-  { agentId: 'a1', displayName: 'Hanzi' },
-  { agentId: 'a2', displayName: 'Muwa' },
+  { agentId: 'a1', displayName: 'Nova' },
+  { agentId: 'a2', displayName: 'Iris' },
   { agentId: 'a3', displayName: 'Review Bot' }
 ]
 
@@ -11,11 +11,11 @@ const members: MentionMember[] = [
 // 光标处认 token、按名字排候选、补全只替换 token 本身。
 describe('mentionQuery reads the @ token under the caret', () => {
   it('finds the token and its typed query', () => {
-    expect(mentionQuery('你好 @Mu', 6, 6, members)).toEqual({ start: 3, end: 6, query: 'Mu' })
+    expect(mentionQuery('你好 @Ir', 6, 6, members)).toEqual({ start: 3, end: 6, query: 'Ir' })
   })
 
   it('accepts Chinese prose without a space before the @', () => {
-    expect(mentionQuery('请@Ha', 4, 4, members)).toEqual({ start: 1, end: 4, query: 'Ha' })
+    expect(mentionQuery('请@No', 4, 4, members)).toEqual({ start: 1, end: 4, query: 'No' })
   })
 
   it('ignores an @ glued to a word', () => {
@@ -24,16 +24,16 @@ describe('mentionQuery reads the @ token under the caret', () => {
   })
 
   it('has no query while the user has a selection or the caret is out of range', () => {
-    expect(mentionQuery('@Mu', 1, 3, members)).toBeNull()
-    expect(mentionQuery('@Mu', 9, 9, members)).toBeNull()
+    expect(mentionQuery('@Ir', 1, 3, members)).toBeNull()
+    expect(mentionQuery('@Ir', 9, 9, members)).toBeNull()
   })
 
   it('covers the whole known name when the caret sits inside it', () => {
-    expect(mentionQuery('@Hanzi 你好', 4, 4, members)).toEqual({ start: 0, end: 6, query: 'Han' })
+    expect(mentionQuery('@Nova 你好', 4, 4, members)).toEqual({ start: 0, end: 5, query: 'Nov' })
   })
 
   it('stops at the first non-name character for an unknown name', () => {
-    expect(mentionQuery('@Muw 在吗', 4, 4, members)).toEqual({ start: 0, end: 4, query: 'Muw' })
+    expect(mentionQuery('@Iri 在吗', 4, 4, members)).toEqual({ start: 0, end: 4, query: 'Iri' })
   })
 
   // 已知全名里可以有空格（`Review Bot`）：光标停在第一个词里时右边界要盖住整个全名，
@@ -61,13 +61,13 @@ describe('filterMentionMembers orders candidates the way the picker does', () =>
   })
 
   it('matches a word prefix before a word inside the name', () => {
-    expect(filterMentionMembers(members, 'mu').map(member => member.agentId)).toEqual(['a2'])
+    expect(filterMentionMembers(members, 'ir').map(member => member.agentId)).toEqual(['a2'])
     expect(filterMentionMembers(members, 'bot').map(member => member.agentId)).toEqual(['a3'])
     expect(filterMentionMembers(members, 'view').map(member => member.agentId)).toEqual(['a3'])
   })
 
   it('requires every query word to match', () => {
-    expect(filterMentionMembers(members, 'review mu')).toEqual([])
+    expect(filterMentionMembers(members, 'review ir')).toEqual([])
     expect(filterMentionMembers(members, 'review bot').map(member => member.agentId)).toEqual(['a3'])
   })
 
@@ -98,46 +98,46 @@ describe('mentionOptions caps the list at ten', () => {
 
 describe('completeMention replaces only the token', () => {
   it('keeps the text before and after and puts the caret after the name', () => {
-    expect(completeMention('你好 @Mu 在吗', { start: 3, end: 6, query: 'Mu' }, members[1]))
-      .toEqual({ text: '你好 @Muwa 在吗', caret: 9 })
+    expect(completeMention('你好 @Ir 在吗', { start: 3, end: 6, query: 'Ir' }, members[1]))
+      .toEqual({ text: '你好 @Iris 在吗', caret: 9 })
   })
 
   it('adds the trailing space when the mention ends the draft', () => {
-    expect(completeMention('@Mu', { start: 0, end: 3, query: 'Mu' }, members[1]))
-      .toEqual({ text: '@Muwa ', caret: 6 })
+    expect(completeMention('@Ir', { start: 0, end: 3, query: 'Ir' }, members[1]))
+      .toEqual({ text: '@Iris ', caret: 6 })
   })
 
   it('replaces a full name that the caret was inside', () => {
-    expect(completeMention('@Hanzi 你好', { start: 0, end: 6, query: 'Han' }, members[1]))
-      .toEqual({ text: '@Muwa 你好', caret: 6 })
+    expect(completeMention('@Nova 你好', { start: 0, end: 5, query: 'Nov' }, members[1]))
+      .toEqual({ text: '@Iris 你好', caret: 6 })
   })
 })
 
 // 弹层是上一帧的状态：Ctrl/Cmd+A 全选、光标离开 token、草稿被改写之后都不能再拦 Tab/Enter，
 // 也不能拿旧区间去替换正文。
 describe('liveMentionQuery only trusts a query the caret is still inside', () => {
-  const query = { start: 3, end: 6, query: 'Mu' }
+  const query = { start: 3, end: 6, query: 'Ir' }
 
   it('keeps the displayed query while the collapsed caret is inside it', () => {
-    expect(liveMentionQuery(query, '你好 @Mu', 4, 4)).toEqual(query)
-    expect(liveMentionQuery(query, '你好 @Mu', 6, 6)).toEqual(query)
+    expect(liveMentionQuery(query, '你好 @Ir', 4, 4)).toEqual(query)
+    expect(liveMentionQuery(query, '你好 @Ir', 6, 6)).toEqual(query)
   })
 
   it('drops the query once the selection is not collapsed (Ctrl/Cmd+A)', () => {
-    expect(liveMentionQuery(query, '你好 @Mu', 0, 6)).toBeNull()
-    expect(liveMentionQuery(query, '你好 @Mu', 4, 6)).toBeNull()
+    expect(liveMentionQuery(query, '你好 @Ir', 0, 6)).toBeNull()
+    expect(liveMentionQuery(query, '你好 @Ir', 4, 6)).toBeNull()
   })
 
   it('drops the query when the caret left the token or the text changed', () => {
-    expect(liveMentionQuery(query, '你好 @Mu', 1, 1)).toBeNull()
-    expect(liveMentionQuery(query, '你好 @Mu', 8, 8)).toBeNull()
+    expect(liveMentionQuery(query, '你好 @Ir', 1, 1)).toBeNull()
+    expect(liveMentionQuery(query, '你好 @Ir', 8, 8)).toBeNull()
     expect(liveMentionQuery(query, '你好 @Xy', 6, 6)).toBeNull()
-    expect(liveMentionQuery(query, '你好 Mu', 6, 6)).toBeNull()
-    expect(liveMentionQuery(query, '你好 @Mu', -1, -1)).toBeNull()
+    expect(liveMentionQuery(query, '你好 Ir', 6, 6)).toBeNull()
+    expect(liveMentionQuery(query, '你好 @Ir', -1, -1)).toBeNull()
   })
 
   it('has nothing to trust without a displayed query', () => {
-    expect(liveMentionQuery(null, '你好 @Mu', 6, 6)).toBeNull()
+    expect(liveMentionQuery(null, '你好 @Ir', 6, 6)).toBeNull()
   })
 })
 
@@ -164,29 +164,22 @@ describe('mentionScope gates completion to a synced group', () => {
   })
 })
 
-// 候选直接使用调用方给的名册（Core 已在 members.list 过滤旧内置预置），前端不再二次筛选。
-describe('mention candidates use the roster Core returns', () => {
+// 候选原样使用调用方给的名册，不按任何身份标记二次筛选。
+describe('mention candidates use the roster passed in', () => {
   const roster: MentionMember[] = [
-    { agentId: 'a1', displayName: 'Hanzi' },
-    { agentId: 'a4', displayName: 'Linxi' }
+    { agentId: 'a1', displayName: 'Nova' },
+    { agentId: 'a4', displayName: 'Lumen' }
   ]
 
   it('offers exactly the members passed in, keeping the given order', () => {
     expect(mentionOptions(roster, '').map(member => member.agentId)).toEqual(['a1', 'a4'])
-    expect(mentionOptions(roster, 'lin').map(member => member.agentId)).toEqual(['a4'])
-  })
-
-  it('does not invent the four old preset names', () => {
-    expect(mentionOptions(roster, 'lu')).toEqual([])
-    expect(mentionOptions(roster, 'mu')).toEqual([])
-    expect(mentionOptions(roster, 'mianzhi')).toEqual([])
-    expect(mentionOptions(roster, 'qilu')).toEqual([])
+    expect(mentionOptions(roster, 'lum').map(member => member.agentId)).toEqual(['a4'])
   })
 
   it('leaves @ name resolution and inserted text untouched', () => {
-    const text = '@Hanzi 在吗'
-    expect(mentionQuery(text, 6, 6, roster)).toEqual({ start: 0, end: 6, query: 'Hanzi' })
-    expect(completeMention(text, { start: 0, end: 6, query: 'Hanzi' }, roster[0]))
-      .toEqual({ text: '@Hanzi 在吗', caret: 7 })
+    const text = '@Nova 在吗'
+    expect(mentionQuery(text, 5, 5, roster)).toEqual({ start: 0, end: 5, query: 'Nova' })
+    expect(completeMention(text, { start: 0, end: 5, query: 'Nova' }, roster[0]))
+      .toEqual({ text: '@Nova 在吗', caret: 6 })
   })
 })

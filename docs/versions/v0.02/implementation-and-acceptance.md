@@ -247,13 +247,13 @@ APP-01 的 Probe 负责解释 Runtime 为什么不可用；APP-02 只定义何�
 已完成：
 
 - Scheduler 从 SQLite 权威状态扫描可执行 Run，按 Conversation 排队，并通过强类型命令 claim；Task 只在实际 claim 后从 `pending` 进入 `in_progress`。
-- AgentProfile 冻结配置生成本轮 Developer Instructions、模型和 Sandbox；新链路不使用固定沐瓦 Prompt。
+- AgentProfile 冻结配置生成本轮 Developer Instructions、模型和 Sandbox；新链路不使用固定队员乙 Prompt。
 - `AgentRun + executionEpoch` 是 Runtime 路由和终态 fencing 身份；当前默认复用一个匹配配置的 Codex App Server Host，并以 `hostInstanceId + nativeThreadId + nativeTurnId + agentRunId + executionEpoch` 中央分流。共享 Host 是托管策略，不是领域不变量。
 - Conversation 当前 Native Session 可以 resume；resume 失败时创建替代 Native Thread，并通过版本与 epoch 校验换绑。
 - Codex 的 `item/completed` AgentMessage 是最终文本权威来源，stream delta 只作回退；`turn/completed` 负责终态信号，不能假设其中总有最终文本。
 - 成功 Run 只写一次公共 CampMessage，并物化到自己的 Conversation；所有当前必需职责终态后，CampTurn 才确定性聚合。
 - Agent 最终回复不会自动完成 Task。真实 smoke 已验证 `AgentRun=succeeded`、`CampTurn=completed` 时 Task 仍为 `in_progress`。
-- 一个 CampTurn 的两个必需 AgentRun 已通过真实并发 smoke：分别绑定洛可/沐瓦的 Conversation、Native Thread 与 Native Turn，并各自只写入一条公共输出。
+- 一个 CampTurn 的两个必需 AgentRun 已通过真实并发 smoke：分别绑定队员甲/队员乙的 Conversation、Native Thread 与 Native Turn，并各自只写入一条公共输出。
 - 双 Agent smoke 同时证明两个 Run 共用同一个 `hostInstanceId`，且 Native Thread、Native Turn 和公共输出均互不串线；旧 Turn 迟到事件由 Host 路由与 Epoch 双重拒绝。
 - `camp.messages.send` 已暴露给 Renderer；Core 在执行请求受理前重新执行目标与 Runtime Preflight，命令结果仍由 `commandId + requestDigest` 幂等保护。
 - Camp Composer 明确区分“仅发送消息”和“请求执行”：普通消息不创建 CampTurn/AgentRun；执行请求要求用户显式确认目标 Agent，并为每个目标创建独立 AgentRun。
@@ -285,7 +285,7 @@ pnpm package:mac
 codesign --verify --deep --strict "dist/mac-arm64/Lumen AI.app"
 ```
 
-`smoke:multi-agent` 已在用户本机 `codex-cli 0.144.6` 上通过，验证一个 CampTurn 内洛可与沐瓦共用同一个 Host、分别使用不同 Conversation 和不同 Native Thread，两个 AgentRun 均进入 `succeeded`，CampTurn 确定性进入 `completed`，且每个 Run 只发布一条公共最终输出。`smoke:action-approval` 已验证受限 Shell 动作的 Approval、Runtime Delivery 和唯一副作用结果；`smoke:recovery` 已验证 Core 重启后恢复原 Native Thread 并完成。
+`smoke:multi-agent` 已在用户本机 `codex-cli 0.144.6` 上通过，验证一个 CampTurn 内队员甲与队员乙共用同一个 Host、分别使用不同 Conversation 和不同 Native Thread，两个 AgentRun 均进入 `succeeded`，CampTurn 确定性进入 `completed`，且每个 Run 只发布一条公共最终输出。`smoke:action-approval` 已验证受限 Shell 动作的 Approval、Runtime Delivery 和唯一副作用结果；`smoke:recovery` 已验证 Core 重启后恢复原 Native Thread 并完成。
 
 #### 权威产品链路
 
@@ -374,7 +374,7 @@ Renderer 的主工作区迁移为 Camp 产品入口：
 - waiting(user_input)、Approval、取消、重试、放弃重试和 Inbox 定向请求都有明确操作入口，并调用强类型 Core API。
 - 首次读取使用 Camp Snapshot；增量事件从 `throughGlobalSequence` 继续，用于失效通知和时间线更新。序列缺口或缓存不确定时重新拉取 Snapshot，不能由 Renderer 重放事件构造业务真源。
 
-切换期间不得对同一请求同时写 legacy 和 v0.02 两条执行链。legacy Task API 可以暂时用于读取历史 v0.01 数据或保留开发兼容入口，但新 Camp UI 一旦切换，只能通过上述 v0.02 命令创建工作；产品路径中不得再出现 `tasks.create → tasks.start` 或固定 `agent-muwa`。
+切换期间不得对同一请求同时写 legacy 和 v0.02 两条执行链。legacy Task API 可以暂时用于读取历史 v0.01 数据或保留开发兼容入口，但新 Camp UI 一旦切换，只能通过上述 v0.02 命令创建工作；产品路径中不得再出现 `tasks.create → tasks.start` 或固定 `agent_2`。
 
 #### 实施切片
 
@@ -394,7 +394,7 @@ Renderer 的主工作区迁移为 Camp 产品入口：
   - 取消、人工重试和放弃重试在应用重启后仍保留，并推动 Run/Turn 确定性收敛。
   - 杀死 Codex Host、Rust Core 或 Electron 后，两个 AgentRun 分别恢复、换绑、保持明确 waiting 或收敛为失败；不得静默丢失或重复副作用。
   - UI 能解释每个 Run 的 Agent、职责、状态、等待原因、动作和最终结果；仅展示四个“idle”成员不算通过。
-  - 新 Camp UI 和自动化测试不再调用 legacy `tasks.start`，也不存在固定沐瓦的 Developer Instructions 或运行时路由。
+  - 新 Camp UI 和自动化测试不再调用 legacy `tasks.start`，也不存在固定队员乙的 Developer Instructions 或运行时路由。
 
 ## 实施顺序
 

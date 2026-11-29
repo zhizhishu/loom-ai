@@ -2,7 +2,7 @@ import { LearnedSkillsPanel } from './LearnedSkillsPanel'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantCreateWizard } from './AssistantCreateWizard'
 import './assistant-studio.css'
-import { ASSISTANT_ROLE_STARTERS } from './assistant-presets'
+import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
 import type { MemberRuntimeConfiguration, PermissionOptionDescriptor, PiPurgeSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import type { AgentProfile } from './types'
@@ -58,7 +58,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const [loadingRuntime, setLoadingRuntime] = useState(false)
   const generation = useRef(0)
   const createCommandId = useRef<string | null>(null)
-  // 名单直接使用 Core 已过滤的 live agents；旧预置不再由前端投影。重名检查、
+  // 名单直接使用 Core 交来的 live agents；重名检查、
   // member_order 顺序和历史仍用全量 `agents`（见 saveAssistantIdentity 与创建向导）。
   const liveAgents = useMemo(() => agents.filter(agent => agent.presence !== 'removed' && !agent.removedAt), [agents])
   const choose = (agent: AgentProfile | null) => {

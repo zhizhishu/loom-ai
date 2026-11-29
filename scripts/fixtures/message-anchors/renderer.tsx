@@ -14,7 +14,7 @@ const agent: AgentProfile = { agentId: 'agent-fixture', displayName: '爱丽丝'
   runtimeReadiness: { status: 'ready', blockers: [] }, memberOrder: 0, version: 1,
   createdAt: now, updatedAt: now, removedAt: null }
 const replier: AgentProfile = { ...agent, agentId: 'agent-replier', displayName: '雾切响子',
-  avatarRef: 'rovai://member-avatar/builtin/qilu/v1', memberOrder: 1 }
+  avatarRef: 'rovai://member-avatar/bot/cat/f97316/2b945f3f-4b45-4ae5-92b2-739fce600338/v1', memberOrder: 1 }
 let authorMode: 'present' | 'missing' | 'legacy' = 'present'
 function message(id: string, sequence: number, authorType: ThreadMessageView['authorType'], body: string,
   replyToThreadMessageId: string | null = null): ThreadMessageView {
@@ -228,6 +228,7 @@ Object.assign(window, { anchorsTest: {
       width: document.querySelector('.conversation-anchor-preview-author .member-avatar')!.getBoundingClientRect().width,
       fallback: document.querySelector('.conversation-anchor-preview-author .member-avatar-fallback')?.textContent ?? null,
       image: Boolean(document.querySelector<HTMLImageElement>('.conversation-anchor-preview-author img')?.naturalWidth),
+      bot: Boolean(document.querySelector('.conversation-anchor-preview-author .member-avatar-bot')),
       decorative: document.querySelector('.conversation-anchor-preview-author .member-avatar')!.getAttribute('aria-hidden')
     } : null,
     titleStyle: document.querySelector('.conversation-anchor-preview-title') ? {

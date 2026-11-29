@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { botMemberAvatarRef } from '@contracts'
 import { createRoot } from 'react-dom/client'
 import type { AgentProfile, AgentRunView, ThreadComposerDraftView, ThreadSnapshot, ExecutionConsolePlacement, MessageDeliveryView } from '@contracts'
 import { AppHeader } from '../../../apps/desktop/src/renderer/src/App'
@@ -15,10 +16,16 @@ const fixtureMessage = '本页挂载真实的执行浮层、执行详情和三�
 const longPath = `/fixture/workspace/${'execution_popover_width_regression_'.repeat(7)}report.md`
 const longCommand = `git show HEAD -- ${longPath}`
 const longNarration = `这是隔离验收数据。长正文、路径和行内代码应在浮层内完整换行，命令标题保持单行省略。\n\n检查文件：\`${longPath}\`。\n\n\`\`\`text\n${longPath}\n\`\`\`\n\n正文结束标记：完整可读。`
-const names = ['洛可', '沐瓦', '绵栀', '奇鹿', '言川', '予墨', '知夏', '负责跨项目执行审查与回归验收的长名称队员', '时屿', '星澜', '安禾', '云舒']
+const names = ['成员甲', '成员乙', '成员丙', '成员丁', '言川', '予墨', '知夏', '负责跨项目执行审查与回归验收的长名称队员', '时屿', '星澜', '安禾', '云舒']
+// Fixture-only managed asset behind the bot refs; it never leaves this page.
+const FIXTURE_AVATAR_ASSET = '2b945f3f-4b45-4ae5-92b2-739fce600338'
+const FIXTURE_AVATAR_SHAPES = ['book', 'cat', 'star', 'rocket'] as const
+const FIXTURE_AVATAR_COLORS = ['#1f7cf2', '#f97316', '#8b5cf6', '#1fbf68'] as const
 const agents: AgentProfile[] = Array.from({ length: 49 }, (_, index) => ({
   agentId: `agent-${index + 1}`, displayName: names[index] ?? `队员 ${index + 1}`,
-  avatarRef: index < 4 ? `rovai://member-avatar/builtin/${['luoke', 'muwa', 'mianzhi', 'qilu'][index]}/v1` : null,
+  avatarRef: index < FIXTURE_AVATAR_SHAPES.length
+    ? botMemberAvatarRef(FIXTURE_AVATAR_SHAPES[index], FIXTURE_AVATAR_COLORS[index], FIXTURE_AVATAR_ASSET)
+    : null,
   accent: null, teamRole: '项目协作', professionalResponsibilities: '', personalityTraits: [],
   workingPrinciples: '', growthTopic: '', defaultCapabilities: [], presence: 'present',
   runtimeConfiguration: { adapterKind: 'claude-code-cli', model: { mode: 'explicit', modelId: 'claude-opus-4-6', options: {} },

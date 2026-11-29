@@ -14766,7 +14766,7 @@ mod slow_tests {
         assert!(prepared.runtime_payload.starts_with("[SESSION_CHARTER]\n"));
         assert!(prepared.runtime_payload.contains("[MEMORY_ENTRYPOINT]"));
         assert!(prepared.runtime_payload.contains("[MEMBER_IDENTITY]"));
-        assert!(prepared.runtime_payload.contains("\"name\": \"Hanzi\""));
+        assert!(prepared.runtime_payload.contains("\"name\": \"Test Alpha\""));
         assert!(
             prepared
                 .runtime_payload
@@ -14775,7 +14775,7 @@ mod slow_tests {
         assert!(
             prepared
                 .runtime_payload
-                .contains("\"teamRole\": \"实现工程师\"")
+                .contains("\"teamRole\": \"Implementation\"")
         );
         assert!(
             prepared
@@ -14808,11 +14808,11 @@ mod slow_tests {
                 .rendered_payload
                 .contains("\"selfIsDefaultLead\":true")
         );
-        assert!(!prepared.rendered_payload.contains("\"name\": \"Hanzi\""));
+        assert!(!prepared.rendered_payload.contains("\"name\": \"Test Alpha\""));
         assert!(
             !prepared
                 .rendered_payload
-                .contains("\"teamRole\": \"实现工程师\"")
+                .contains("\"teamRole\": \"Implementation\"")
         );
         assert!(
             !prepared
@@ -14844,7 +14844,7 @@ mod slow_tests {
                 CharterDeliveryMode::FirstPayload,
             )
             .unwrap();
-        assert!(initial_bootstrap.payload.contains("\"name\": \"Hanzi\""));
+        assert!(initial_bootstrap.payload.contains("\"name\": \"Test Alpha\""));
         let evidence: (String, i64, String, String, String) = fixture
             .database
             .connection()
@@ -14887,7 +14887,7 @@ mod slow_tests {
         for blob_id in [&evidence.2, &evidence.3] {
             let component = store.read_text(&fixture.database, blob_id).unwrap();
             assert!(!component.contains("[MEMBER_IDENTITY]"));
-            assert!(!component.contains("\"name\": \"Hanzi\""));
+            assert!(!component.contains("\"name\": \"Test Alpha\""));
         }
         let blob_count_before_identity_update: i64 = fixture
             .database
@@ -14994,7 +14994,7 @@ mod slow_tests {
             refreshed_bootstrap.payload, initial_bootstrap.payload,
             "identity edits after claim belong to the next Run"
         );
-        assert!(initial_bootstrap.payload.contains("\"name\": \"Hanzi\""));
+        assert!(initial_bootstrap.payload.contains("\"name\": \"Test Alpha\""));
         assert!(!initial_bootstrap.payload.contains("之后的狐狸"));
         let blob_count_after_identity_update: i64 = fixture
             .database
@@ -15616,7 +15616,7 @@ mod slow_tests {
                 .rendered_payload
                 .contains("\"selfIsDefaultLead\":true")
         );
-        assert!(!initial.rendered_payload.contains("\"name\": \"Hanzi\""));
+        assert!(!initial.rendered_payload.contains("\"name\": \"Test Alpha\""));
         assert!(
             !initial
                 .rendered_payload
@@ -17580,7 +17580,7 @@ mod slow_tests {
         assert!(
             replacement_context
                 .runtime_payload
-                .contains("\"name\": \"Hanzi\"")
+                .contains("\"name\": \"Test Alpha\"")
         );
         assert!(
             !replacement_context

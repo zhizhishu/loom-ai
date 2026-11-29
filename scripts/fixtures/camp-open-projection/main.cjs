@@ -666,8 +666,9 @@ app.whenReady().then(async () => {
         }
       }
       await click(mention)
-      const avatarDataUrl = 'data:image/png;base64,' + readFileSync(join(__dirname,
-        '../../../apps/desktop/src/renderer/src/assets/characters/muwa/icon-192.png')).toString('base64')
+      // One-pixel PNG fixture: the card only needs a loadable profile image,
+      // never a retired built-in member asset.
+      const avatarDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
       await run('window.campOpenTest.updateCurrentUserProfile(' + JSON.stringify({ displayName: 'Murray', avatarDataUrl }) + ')')
       const imageDeadline = Date.now() + 3000
       do {

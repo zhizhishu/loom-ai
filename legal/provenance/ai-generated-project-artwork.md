@@ -18,14 +18,10 @@ works.
 
 | Path | SHA-256 | Role | Source classification | Source | Binary |
 |---|---|---|---|---|---|
-| `apps/desktop/src/renderer/src/assets/characters/luoke/icon-192.png` | `2680338ed6d3557b6ab543b97460c4620ecffe0d3a801bd34c3c3c06a6eefe9a` | character avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/characters/luoke/source.avif` | `76da2efcd588b17589955391962024e47d2667e8e84e4744acef11f89d5f0626` | character portrait | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/characters/mianzhi/icon-192.png` | `9fbd4eb0e7356b4c6ddf2d86a676178476b93747a4687a6e89d06684014ed142` | character avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/characters/mianzhi/source.avif` | `dda274619f2efe5882dbf24566837bea0b87067b1bfcc147bf3e0ed63c121649` | character portrait | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/characters/muwa/icon-192.png` | `2f40a6ee8f0a0d1cfc11d8010fc9d990d9dd2dfbb14ea27bbdf97e2c50619a4d` | character avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/characters/muwa/source.avif` | `217b1a6e6333d55ddb5b884da74d77cb794416553a3225637e321ed8594b1cc5` | character portrait | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/characters/qilu/icon-192.png` | `9abc0b6b53cef994b32e8c14c02fa8cad3be5325168d1f6907c47b327a024438` | character avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
-| `apps/desktop/src/renderer/src/assets/characters/qilu/source.avif` | `73b5cabd1b68af9fef692c6c80a3e9773afd62dc7de2af853bbb3fb7dab9c369` | character portrait | `AI_GENERATED_FIRST_PARTY` | approved | approved |
+| `apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-1.png` | `f9b75aa564233b15172a15895eab629e2fd7b3806da93400f93021ec3012b620` | built-in member avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
+| `apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-3.png` | `6069421b66dae674e9825ba9d1e580fe0ec9939ffeac69c59e303d4385be650e` | built-in member avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
+| `apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-2.png` | `7cb5c80543a5b7a14b60c99ddf542064ed0a12c4965c43da5697013032cbec00` | built-in member avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
+| `apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-4.png` | `5bd9870fb2c3777d0596e02710d1e86e40023598589ecb00c7b6b339378e32ed` | built-in member avatar | `AI_GENERATED_FIRST_PARTY` | approved | approved |
 | `apps/desktop/src/renderer/src/assets/world-map/harbor-city-2k.webp` | `a2f8bdd324331d46a31ba1f2771defe4fda22a131a15654a30915e62b8107d94` | world map | `AI_GENERATED_FIRST_PARTY` | approved | approved |
 | `build/icon.png` | `b0427759b487324dfb6ccb2ad0ee18a9dfc0666f23a326db72e800b24a5a003b` | application icon | `AI_GENERATED_FIRST_PARTY` | approved | approved |
 | `build/icon.svg` | `58a0b8ca29b4d04bf44f7358be1485d8ea0efd4757b9db3016a566a53e983d50` | application icon | `AI_GENERATED_FIRST_PARTY` | approved | approved |
@@ -44,7 +40,7 @@ works.
 | `docs/prototypes/mention-popover/assets/role-card-fox-4x5.png` | `9bf86dcef1bf9a9c743d390b783c38a024f925e3faa98e745df8ba1a4338d1dc` | duplicate prototype character illustration | `AI_GENERATED_FIRST_PARTY` | approved | not included |
 
 The fox prototype asset preserves the full-resolution source used to derive
-the optimized Luoke packaged portrait. The manifest records both tracked
+the optimized built-in member portrait. The manifest records both tracked
 artifacts independently.
 
 ## Embedded prototype artwork

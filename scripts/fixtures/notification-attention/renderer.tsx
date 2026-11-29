@@ -72,7 +72,7 @@ Object.assign(window, { rovai: {
   },
   onEvent: (callback: (event: { method: string }) => void) => { listeners.add(callback); return () => listeners.delete(callback) }
 }})
-function admit(semantic: NotificationSemantic, privateId: string | null = null, episodeId = `episode-${sequence + 1}`, agentDisplayName = '洛克', notify = true) {
+function admit(semantic: NotificationSemantic, privateId: string | null = null, episodeId = `episode-${sequence + 1}`, agentDisplayName = '成员甲', notify = true) {
   const n = ++sequence
   const action: NotificationActionView = { actionId: `action-${n}`, kind: privateId ? 'open_single_chat' : semantic === 'task_status_changed' ? 'open_task' : semantic === 'approval_pending' ? 'open_approval' : 'open_camp_turn',
     available: true, threadId: 'camp-target', threadTurnId: 'turn-target', agentRunId: null, messageId: null,

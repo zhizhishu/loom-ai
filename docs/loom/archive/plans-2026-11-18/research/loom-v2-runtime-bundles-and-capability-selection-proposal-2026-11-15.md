@@ -50,7 +50,7 @@ LOOM Desktop / Cloud
 ### 2.1 用户可理解的展示
 
 ~~~
-Hanzi  | Runtime: [Pi v0.xx] [DSH v...（已安装但当前未选）]
+队员甲  | Runtime: [Pi v0.xx] [DSH v...（已安装但当前未选）]
 [✓] Skill 代码审查   来源：项目    已装载，未调用
 [✓] MCP   GitHub     凭据：已绑定  已连接，最近工具调用 2 次
 [✓] Rule  项目约定   已注入到本轮（不代表 OS 强制执行）

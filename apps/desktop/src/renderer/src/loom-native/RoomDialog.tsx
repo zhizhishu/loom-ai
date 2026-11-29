@@ -15,7 +15,7 @@ import {
 } from './room-service'
 
 /**
- * 「选择助手 / 邀请助手」列的是 Core 已过滤的名册，前端只排除已移除成员。
+ * 「选择助手 / 邀请助手」列的是 Core 交来的名册，前端只排除已移除成员。
  * 校验与查找（`roomSubmitProblem` / `createRoom` / 负责人姓名）继续用全量 agents。
  */
 export function roomPickerAgents(agents: readonly AgentProfile[]): AgentProfile[] {
