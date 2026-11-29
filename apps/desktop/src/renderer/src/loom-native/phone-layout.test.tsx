@@ -136,9 +136,11 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // 发指令：输入区贴着 home bar 之上（安全区由 .ln-app 让出），本身只留呼吸。
     expect(phone).toMatch(/\.ln-composer-area\{padding-bottom:8px\}/)
     expect(nativeCss).toMatch(/@media\(max-width:520px\)\{[^@]*\.ln-composer\{padding:10px;min-height:90px;border-radius:17px\}/)
-    // 批准：授权卡自己滚动，聊天记录不会被一张长卡挤成 0 高。
+    // 批准：授权卡自己滚动，聊天记录不会被一张长卡挤成 0 高；选项色必须压过基础按钮底色，不能白字落白底。
     expect(phone).toMatch(/\.ln-approval-request\{max-height:min\(46dvh,340px\);overflow:auto\}/)
     expect(nativeCss).toMatch(/\.ln-approval-request>div\{display:flex;gap:8px;flex-wrap:wrap/)
+    expect(productCss).toMatch(/\.ln-approval-request button\.is-once\{background:var\(--ln-blue\)!important;color:#fff\}/)
+    expect(productCss).toMatch(/\.ln-approval-request button\.is-persistent\{background:var\(--ln-soft-fill\)!important;color:var\(--ln-text\)\}/)
     // 看附件：附件卡占满消息列，长文件名省略而不是撑出横向滚动。
     expect(phone).toMatch(/\.ln-message-files\{width:100%;max-width:100%\}/)
     expect(phone).toMatch(/\.ln-file-card,\.ln-attachment-thumb\{max-width:100%\}/)
