@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { archiveServerPackage } from './server-archive.mjs'
-import { makeWebUiWorldReadable } from './server-package-permissions.mjs'
+import { makeRuntimeDirectoriesTraversable, makeWebUiWorldReadable } from './server-package-permissions.mjs'
 import { hostServerTargetKey } from './sidecar-targets.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
@@ -108,6 +108,32 @@ test('Packaged WebUI is normalized to world-readable modes for the runtime ident
     // Normalization is idempotent, so a repeated package never widens further.
     makeWebUiWorldReadable(join(destination, 'web-ui'))
     for (const relative of [...directories, 'web-ui/index.html', 'web-ui/assets/app.js']) assert.ok([0o755, 0o644].includes(mode(join(destination, relative))), relative)
+  } finally { rmSync(fixture, { recursive: true, force: true }) }
+})
+
+// Embedded runtime trees mix executables and data files. Their directories are
+// package structure and must stay traversable by the unprivileged container
+// identity, while file executable bits must not be flattened away.
+test('Packaged runtime directories are traversable without changing file modes', { skip: windows && 'POSIX permission bits are not observable on Windows' }, () => {
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'rovai-runtime-mode-')))
+  const mode = path => statSync(path).mode & 0o777
+  try {
+    const runtime = join(fixture, 'runtime/pi/node_modules/pi')
+    mkdirSync(runtime, { recursive: true })
+    writeFileSync(join(fixture, 'runtime/pi/pi'), '#!/bin/sh\n')
+    writeFileSync(join(runtime, 'index.js'), 'runtime\n')
+    chmodSync(join(fixture, 'runtime'), 0o700)
+    chmodSync(join(fixture, 'runtime/pi'), 0o700)
+    chmodSync(join(fixture, 'runtime/pi/node_modules'), 0o700)
+    chmodSync(runtime, 0o700)
+    chmodSync(join(fixture, 'runtime/pi/pi'), 0o755)
+    chmodSync(join(runtime, 'index.js'), 0o600)
+    makeRuntimeDirectoriesTraversable(join(fixture, 'runtime'))
+    for (const path of [fixture + '/runtime', fixture + '/runtime/pi', fixture + '/runtime/pi/node_modules', runtime]) {
+      assert.equal(mode(path), 0o755, path)
+    }
+    assert.equal(mode(join(fixture, 'runtime/pi/pi')), 0o755)
+    assert.equal(mode(join(runtime, 'index.js')), 0o600)
   } finally { rmSync(fixture, { recursive: true, force: true }) }
 })
 

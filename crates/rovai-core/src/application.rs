@@ -3985,6 +3985,86 @@ impl Core {
         Ok(None)
     }
 
+    /// Upgrade-time rebinding of the seeded 主助手 is safe only for the managed
+    /// default Pi Installation: runtime discovery always puts this process's
+    /// verified packaged Pi launcher ahead of the stale saved path, so the old
+    /// path is evidence of ownership rather than a candidate that can win.
+    /// Unlike startup admission this deliberately does not require the old
+    /// recorded file identity, the old path spelling, or a currently valid
+    /// path_state: those are exactly the facts a managed package upgrade may
+    /// change. It still refuses every non-managed installation, disabled row,
+    /// non-Pi command, or entrypoint shim.
+    fn managed_pi_upgrade_rebind_refusal(
+        database: &Database,
+        installation: &AdapterInstallationView,
+        embedded_root: Option<&std::ffi::OsStr>,
+    ) -> Result<Option<String>> {
+        let _package_launcher = match rovai_core::embedded_pi::explicit_embedded_pi(embedded_root) {
+            rovai_core::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => bundle.launcher,
+            rovai_core::embedded_pi::ExplicitEmbeddedPi::Refused(reason) => {
+                return Ok(Some(format!("the packaged Pi was refused: {reason}")));
+            }
+            rovai_core::embedded_pi::ExplicitEmbeddedPi::Unset => {
+                return Ok(Some("no packaged Pi bundle was verified for this Core".to_string()));
+            }
+        };
+        if installation.adapter_kind != AdapterKind::Pi
+            || installation.installation_class != InstallationClass::ManagedDefault
+            || installation.auth_scope != "default"
+        {
+            return Ok(Some(format!(
+                "the installation {} is not the managed default Pi",
+                installation.id
+            )));
+        }
+        if !installation.enabled {
+            return Ok(Some(format!(
+                "the managed default Pi installation {} is disabled",
+                installation.id
+            )));
+        }
+        if installation.command_name != "pi" {
+            return Ok(Some(format!(
+                "the managed default installation {} is not the Pi command",
+                installation.id
+            )));
+        }
+        if AgentProfileService::default()
+            .runtime_entrypoint_locator_identity(database, &installation.id)?
+            .is_some()
+        {
+            return Ok(Some(format!(
+                "the installation {} was resolved through an entrypoint locator",
+                installation.id
+            )));
+        }
+        Ok(None)
+    }
+
+    fn seeded_pi_upgrade_rebind_refusal(
+        database: &Database,
+        agent_id: &str,
+        installation_id: &str,
+        embedded_root: Option<&std::ffi::OsStr>,
+    ) -> Result<Option<String>> {
+        let seeded_pi_member = database.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_profile WHERE id = ?1 AND slug = ?2)",
+            rusqlite::params![agent_id, LOOM_BUILTIN_PI_PRIMARY_SLUG],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !seeded_pi_member {
+            return Ok(None);
+        }
+        let installation = AgentProfileService::default()
+            .list_installations(database)?
+            .into_iter()
+            .find(|installation| installation.id == installation_id);
+        let Some(installation) = installation else {
+            return Ok(Some("the bound Pi installation does not exist".to_string()));
+        };
+        Self::managed_pi_upgrade_rebind_refusal(database, &installation, embedded_root)
+    }
+
     async fn discover_runtime_installations(&self, read_versions: bool) {
         let started = Instant::now();
         let update = self.runtime_search_update.lock().await;
@@ -17427,31 +17507,31 @@ impl Core {
         workspace: &AgentRunWorkspace,
         drift_reason: &str,
     ) -> std::result::Result<(FrozenAgentRuntimeConfig, i64), RuntimeDispatchFailure> {
-        // A4 fail-closed: the seeded 主助手 member is bound to the verified Pi package at
-        // startup, so a drifted Installation must fail this dispatch instead of being
-        // re-resolved from the search environment, which could launch another Pi.
+        // A4 fail-closed: the seeded 主助手 member may rebind across a managed
+        // package upgrade only when the bound Installation is the managed default
+        // Pi row. Runtime discovery puts the verified packaged launcher first, so
+        // a stale managed path is ownership evidence rather than a way to choose a
+        // foreign Pi; manual installations and shims keep the old hard refusal.
         if frozen_runtime.adapter_kind == AdapterKind::Pi {
-            let seeded_pi_member = {
+            let refusal = {
                 let database = self.database.lock().await;
-                database
-                    .connection()
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM agent_profile WHERE id = ?1 AND slug = ?2)",
-                        rusqlite::params![candidate.agent_id, LOOM_BUILTIN_PI_PRIMARY_SLUG],
-                        |row| row.get::<_, bool>(0),
-                    )
-                    .map_err(|error| RuntimeDispatchFailure {
-                        code: "runtime_integrity_failed".to_string(),
-                        error: anyhow::Error::from(error)
-                            .context("failed to read the seeded Pi member identity"),
-                        effective_version: None,
-                    })?
-            };
-            if seeded_pi_member {
+                Self::seeded_pi_upgrade_rebind_refusal(
+                    &database,
+                    &candidate.agent_id,
+                    &frozen_runtime.installation_id,
+                    std::env::var_os(rovai_core::embedded_pi::EMBEDDED_PI_ROOT_ENV).as_deref(),
+                )
+            }
+            .map_err(|error| RuntimeDispatchFailure {
+                code: "runtime_integrity_failed".to_string(),
+                error: error.context("failed to validate the seeded Pi upgrade rebind"),
+                effective_version: None,
+            })?;
+            if let Some(reason) = refusal {
                 return Err(RuntimeDispatchFailure {
                     code: "runtime_startup_binding_drift".to_string(),
                     error: anyhow::anyhow!(
-                        "the seeded Pi member refuses a Runtime drift rebind ({drift_reason})"
+                        "the seeded Pi member refuses a Runtime drift rebind ({drift_reason}): {reason}"
                     ),
                     effective_version: None,
                 });
@@ -22080,6 +22160,19 @@ async fn run_core(
         core.clone(),
         runtime_usage_shutdown_rx,
     ));
+
+    // Rotate the retired managed Pi catalog before the first public ready frame:
+    // an upgraded authority must not race its first 主助手 Run against this
+    // file repair. The key itself stays in encrypted shared environment.
+    {
+        let mut database = core.database.lock().await;
+        if let Err(error) = rovai_core::pi_provider_settings::rotate_retired_managed_model(
+            &mut database,
+            &core.data_dir,
+        ) {
+            eprintln!("[startup] stage=pi_provider_model_rotation skipped: {error:#}");
+        }
+    }
 
     output_tx
         .send(serde_json::to_string(&json!({
@@ -39543,4 +39636,96 @@ for line in sys.stdin:
             RuntimeLaunchPurpose::AgentExecution,
         ));
     }
+
+    // Upgrade acceptance seam: the old database may point at the previous
+    // managed Pi path and mark it missing after a package upgrade. This helper
+    // is the A4 boundary: only the managed Pi row may rebind to the new verified
+    // bundle, never a custom/manual installation or another member.
+    #[test]
+    fn seeded_pi_upgrade_rebind_admits_only_the_verified_managed_bundle() {
+        let (database, root) = rovai_core::test_support::seeded_runtime_database();
+        let bundle_root = root.join("embedded-pi");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        let _launcher = rovai_core::embedded_pi::write_verified_test_bundle(&bundle_root);
+        let installation_id = "pi-managed-upgrade-installation";
+        let now = chrono::Utc::now().to_rfc3339();
+        database
+            .connection()
+            .execute(
+                "INSERT INTO adapter_installation(
+                    id, adapter_kind, executable_path, command_name, installation_class,
+                    source, auth_scope, enabled, generation, path_state, version, created_at, updated_at
+                 ) VALUES (?1, 'pi', ?2, 'pi', 'managed_default', 'env', 'default', 1, 1,
+                           'path_missing', 2, ?3, ?3)",
+                rusqlite::params![
+                    installation_id,
+                    root.join("old-runtime/pi").to_string_lossy().to_string(),
+                    now
+                ],
+            )
+            .unwrap();
+        let agent_id = "agent_1".to_string();
+        database
+            .connection()
+            .execute(
+                "UPDATE agent_profile SET slug = ?2, selected_runtime_adapter_kind = 'pi',
+                        default_runtime_installation_id = ?3,
+                        default_model_selection_json = '{\"mode\":\"explicit\",\"modelId\":\"pi://model?provider=loom&id=glm-5.3\",\"options\":{}}'
+                 WHERE id = ?1",
+                rusqlite::params![agent_id, LOOM_BUILTIN_PI_PRIMARY_SLUG, installation_id],
+            )
+            .unwrap();
+
+        assert_eq!(
+            Core::seeded_pi_upgrade_rebind_refusal(
+                &database,
+                &agent_id,
+                installation_id,
+                Some(bundle_root.as_os_str()),
+            )
+            .unwrap(),
+            None,
+            "the old managed Pi path may rebind to the new verified packaged launcher"
+        );
+
+        database
+            .connection()
+            .execute(
+                "UPDATE adapter_installation SET installation_class = 'custom' WHERE id = ?1",
+                rusqlite::params![installation_id],
+            )
+            .unwrap();
+        assert!(
+            Core::seeded_pi_upgrade_rebind_refusal(
+                &database,
+                &agent_id,
+                installation_id,
+                Some(bundle_root.as_os_str()),
+            )
+            .unwrap()
+            .is_some(),
+            "a custom/manual Runtime must keep the A4 hard refusal"
+        );
+        database
+            .connection()
+            .execute(
+                "UPDATE adapter_installation SET installation_class = 'managed_default' WHERE id = ?1",
+                [installation_id],
+            )
+            .unwrap();
+        assert_eq!(
+            Core::seeded_pi_upgrade_rebind_refusal(
+                &database,
+                "agent_2",
+                installation_id,
+                Some(bundle_root.as_os_str()),
+            )
+            .unwrap(),
+            None,
+            "the seeded-member exception never applies to another member"
+        );
+        drop(database);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
 }

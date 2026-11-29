@@ -5,6 +5,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, re
 import { dirname, join, resolve } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { verifyBundle as verifyDshRuntime } from '../resources/dsh-runtime/verify.mjs'
+import { makeRuntimeDirectoriesTraversable } from './lib/server-package-permissions.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const REQUIRED = [
@@ -99,6 +100,7 @@ function stage(options) {
   copyFileSync(join(repository, 'scripts/start-loom-personal.sh'), join(options.output, 'Start-Loom.sh'))
   copyFileSync(join(repository, 'scripts/install-loom-personal.sh'), join(options.output, 'Install-Loom.sh'))
   copyFileSync(join(repository, 'docs/loom/LOOM-PERSONAL-LINUX.md'), join(options.output, 'README.md'))
+  if (process.platform !== 'win32') makeRuntimeDirectoriesTraversable(join(options.output, 'runtime'))
   for (const file of EXECUTABLES) if (existsSync(join(options.output, file))) chmodSync(join(options.output, file), 0o755)
   const version = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8')).version
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim()

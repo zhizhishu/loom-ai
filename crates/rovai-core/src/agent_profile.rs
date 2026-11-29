@@ -4766,12 +4766,15 @@ pub const LOOM_BUILTIN_PI_PRIMARY_SLUG: &str = crate::db::BUILTIN_PI_PRIMARY_SLU
 
 /// A4 fail-closed guard for the seeded LOOM 主助手 member.
 ///
-/// A managed default Installation keeps its row id while later discovery advances its
-/// `generation` in place, so the saved installation id alone never proves that a Run
-/// would launch the executable the member was bound to. Compare the saved
-/// `default_runtime_generation` with the Installation's current generation and refuse
-/// the Run instead of launching whatever the row now points at. A manual reselect
-/// stores the new generation through the ordinary `set_runtime` path.
+/// A custom/manual Installation keeps its row id while later discovery may advance
+/// its `generation` in place, so the saved installation id alone never proves that a
+/// Run would launch the executable the member was bound to. Compare the saved
+/// `default_runtime_generation` with that Installation's current generation and
+/// refuse the Run instead of launching whatever the row now points at. The managed
+/// default Pi row is the one package-owned exception: Runtime discovery itself owns
+/// that row, so a managed upgrade may advance it and the seeded member is resolved
+/// again from the current verified installation evidence. A manual reselect stores
+/// the new generation through the ordinary `set_runtime` path.
 fn startup_bound_pi_generation_blocker(
     connection: &Connection,
     agent_id: &str,
@@ -4800,17 +4803,39 @@ fn startup_bound_pi_generation_blocker(
         [agent_id],
         |row| row.get::<_, Option<i64>>(0),
     )?;
-    let current_generation = connection
+    let installation = connection
         .query_row(
-            "SELECT generation FROM adapter_installation WHERE id = ?1",
+            "SELECT generation, installation_class, auth_scope, enabled, command_name
+             FROM adapter_installation WHERE id = ?1",
             [&binding.installation_id],
-            |row| row.get::<_, i64>(0),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
         )
         .optional()?;
-    let Some(current_generation) = current_generation else {
+    let Some((current_generation, installation_class, auth_scope, enabled, command_name)) =
+        installation
+    else {
         // A missing Installation keeps its existing blocker.
         return Ok(None);
     };
+    // The managed default Pi row is owned by package Runtime discovery. Its
+    // generation legitimately advances when an upgrade replaces the verified
+    // embedded launcher or repairs a missing path, so the seeded member may be
+    // re-resolved from that row. Custom/manual rows keep the hard refusal.
+    if installation_class == "managed_default"
+        && auth_scope == "default"
+        && enabled
+        && command_name == "pi"
+    {
+        return Ok(None);
+    }
     if saved_generation == Some(current_generation) {
         return Ok(None);
     }
@@ -6618,7 +6643,11 @@ mod startup_bound_pi_generation_guard_tests {
                  );
                  CREATE TABLE adapter_installation(
                      id TEXT PRIMARY KEY,
-                     generation INTEGER NOT NULL
+                     generation INTEGER NOT NULL,
+                     installation_class TEXT NOT NULL DEFAULT 'custom',
+                     auth_scope TEXT NOT NULL DEFAULT 'default',
+                     enabled INTEGER NOT NULL DEFAULT 1,
+                     command_name TEXT NOT NULL DEFAULT 'pi'
                  );",
             )
             .unwrap();
@@ -6653,7 +6682,7 @@ mod startup_bound_pi_generation_guard_tests {
         let connection = connection();
         connection
             .execute(
-                "INSERT INTO adapter_installation(id, generation) VALUES ('pi-install', 3)",
+                "INSERT INTO adapter_installation(id, generation, installation_class) VALUES ('pi-install', 3, 'custom')",
                 [],
             )
             .unwrap();
@@ -6709,6 +6738,25 @@ mod startup_bound_pi_generation_guard_tests {
             startup_bound_pi_generation_blocker(&connection, "agent_seeded", &binding)
                 .unwrap()
                 .is_none()
+        );
+
+        // The managed default row is owned by package discovery and may advance
+        // across an upgrade without blocking the seeded member.
+        connection
+            .execute(
+                "INSERT INTO adapter_installation(id, generation, installation_class)
+                 VALUES ('pi-managed', 4, 'managed_default')",
+                [],
+            )
+            .unwrap();
+        assert!(
+            startup_bound_pi_generation_blocker(
+                &connection,
+                "agent_seeded",
+                &pi_binding("pi-managed")
+            )
+            .unwrap()
+            .is_none()
         );
 
         // Ordinary members keep their original behavior with a stale generation.

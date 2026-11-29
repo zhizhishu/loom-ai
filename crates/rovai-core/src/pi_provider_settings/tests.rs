@@ -158,6 +158,32 @@ fn a_valid_reference_roundtrip_redacts_the_key_and_preserves_other_configuration
     );
 }
 
+
+#[test]
+fn retired_managed_glm_catalog_rotates_to_deepseek_without_touching_the_key() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    save(
+        &mut database,
+        &data,
+        SaveParams {
+            base_url: "https://oct.agent-ai.vip/v1".into(),
+            model_id: "glm-5.3".into(),
+            api_key: Some("sk-live-secret-1234".into()),
+            key_revision: 0,
+        },
+    )
+    .unwrap();
+
+    assert!(rotate_retired_managed_model(&mut database, &data).unwrap());
+    let rotated = get(database.connection(), &data).unwrap();
+    assert_eq!(rotated["modelId"], "deepseek-v4.1-flash");
+    assert_eq!(rotated["modelIds"], json!(["deepseek-v4.1-flash"]));
+    assert_eq!(rotated["keyLast4"], "1234");
+    assert!(!rotated.to_string().contains("sk-live-secret-1234"));
+    assert!(!rotate_retired_managed_model(&mut database, &data).unwrap());
+}
+
 #[test]
 fn a_plaintext_api_key_is_rejected_and_never_rewritten() {
     let data = data_dir();

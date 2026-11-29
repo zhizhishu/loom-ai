@@ -480,6 +480,43 @@ fn save_keys(
     Ok(())
 }
 
+/// Rotate only the retired managed `glm-5.3` catalog left by older packages.
+/// The provider section is product-owned and the key stays in encrypted shared
+/// environment; a custom model or an unconfigured key is left untouched.
+pub fn rotate_retired_managed_model(database: &mut Database, data_dir: &Path) -> Result<bool> {
+    let current = get(database.connection(), data_dir)?;
+    let retired = current.get("modelId").and_then(Value::as_str) == Some("glm-5.3")
+        && current
+            .get("modelIds")
+            .and_then(Value::as_array)
+            .map(|models| models.iter().all(|model| model.as_str() == Some("glm-5.3")))
+            .unwrap_or(false);
+    if !retired || current.get("keyConfigured").and_then(Value::as_bool) != Some(true) {
+        return Ok(false);
+    }
+    let base_url = current
+        .get("baseUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("https://oct.agent-ai.vip/v1")
+        .to_owned();
+    let key_revision = current
+        .get("keyRevision")
+        .and_then(Value::as_i64)
+        .unwrap_or_default();
+    save(
+        database,
+        data_dir,
+        SaveParams {
+            base_url,
+            model_id: DSH_MODEL_ID.to_owned(),
+            api_key: None,
+            key_revision,
+        },
+    )?;
+    Ok(true)
+}
+
 pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Result<Value> {
     let home = runtime_home(data_dir);
     let models_path = confined_file(&home, MODELS_FILE)?;
