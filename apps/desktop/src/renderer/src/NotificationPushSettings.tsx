@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { readErrorMessage } from './error-message'
 import {
   barkServerFromInput,
+  vapidFromEnvironment,
+  vapidGeneratable,
+  vapidGenerateLabel,
+  vapidRevocable,
   type PushDeliveryEntry,
   type PushNotificationPort,
   type PushStatusSnapshot,
@@ -10,7 +14,7 @@ import {
 import { UiText, uiAttribute } from './interface-language'
 import './notification-push.css'
 
-type PushBusy = 'subscribe' | 'unsubscribe' | 'bark' | 'test' | 'ledger'
+type PushBusy = 'subscribe' | 'unsubscribe' | 'bark' | 'generate' | 'revoke' | 'test' | 'ledger'
 type PushNotice = { kind: 'status' | 'error'; text: string }
 
 const LEDGER_LIMIT = 5
@@ -57,10 +61,106 @@ function subscriptionLabel(status: PushStatusSnapshot): string {
   return status.thisDeviceSubscribed ? uiAttribute('已订阅此设备') : uiAttribute('尚未订阅此设备')
 }
 
+/** Who owns the VAPID triple right now, and therefore whether clearing it can work. */
+function vapidKeyLabel(status: PushStatusSnapshot): string {
+  if (vapidFromEnvironment(status)) return uiAttribute('服务端已由环境变量配置推送密钥')
+  if (status.webPushEnabled) return uiAttribute('服务端已保存推送密钥（非环境变量）')
+  return uiAttribute('服务端尚未配置推送密钥')
+}
+
+/**
+ * The VAPID generation row: the owner's one gesture for the Host's own key pair.
+ *
+ * Hook-free and exported like [`VapidRevokeRow`], so every Host state renders to
+ * static markup. A caller the Host did not call the owner is offered no button at
+ * all — the Host would refuse the gesture, so showing it would be a promise the
+ * section cannot keep.
+ */
+export function VapidGenerateRow({ status, busy, onGenerate }: {
+  status: PushStatusSnapshot
+  busy: boolean
+  onGenerate: () => void
+}): React.JSX.Element | null {
+  if (!vapidGeneratable(status)) return null
+  const replacing = status.vapidStored
+  return (
+    <div className="notification-push-vapid">
+      <div className="notification-push-copy">
+        <strong><UiText zh={"生成推送密钥"} /></strong>
+        <small>
+          {replacing
+            ? <UiText zh={"已生成过服务端推送密钥，可重新生成。"} />
+            : <UiText zh={"由这台机器生成 Web Push 所需的 VAPID 密钥对。"} />}
+        </small>
+      </div>
+      <div className="notification-push-actions">
+        <button type="button" className="quiet-button compact notification-push-generate"
+          disabled={busy}
+          aria-busy={busy || undefined}
+          onClick={onGenerate}>
+          {vapidGenerateLabel(status)}
+        </button>
+      </div>
+      <p className="notification-push-note">
+        {vapidFromEnvironment(status)
+          ? <UiText zh={"当前推送密钥来自环境变量，环境变量完整时仍然优先；这里生成的是服务端自己保存的副本，环境变量移除后才会生效。"} />
+          : replacing
+            ? <UiText zh={"重新生成会换掉这对密钥：已经订阅的设备必须重新订阅，否则浏览器推送会失败。"} />
+            : <UiText zh={"私钥只在服务端生成并以密文保存，不会显示、返回或写入日志；这里只显示公钥。"} />}
+      </p>
+    </div>
+  )
+}
+
+/**
+ * The VAPID revoke row: the one gesture the section can offer for a Host secret.
+ *
+ * Deliberately hook-free and exported, so its markup for every Host state is
+testable with `renderToStaticMarkup` — no DOM, no injected hook state. The
+section decides `busy`/`onRevoke`; this row only says what the user sees.
+ */
+export function VapidRevokeRow({ status, busy, onRevoke }: {
+  status: PushStatusSnapshot
+  busy: boolean
+  onRevoke: () => void
+}): React.JSX.Element {
+  const revocable = vapidRevocable(status)
+  return (
+    <div className="notification-push-vapid">
+      <div className="notification-push-copy">
+        <strong><UiText zh={"服务端推送密钥"} /></strong>
+        <small>{vapidKeyLabel(status)}</small>
+      </div>
+      <div className="notification-push-actions">
+        <button type="button" className="quiet-button compact notification-push-revoke"
+          disabled={busy || !revocable}
+          aria-busy={busy || undefined}
+          onClick={onRevoke}>
+          <UiText zh={"清除服务端推送密钥"} />
+        </button>
+      </div>
+      <p className="notification-push-note">
+        {revocable
+          ? <UiText zh={"撤销服务端保存的 VAPID 密钥：之后重启若没有环境变量，浏览器推送将不可用，重新配置后需要再次订阅。这里看不到也填不了私钥，只能请求服务端删除它保存的副本。"} />
+          : vapidFromEnvironment(status)
+            ? <UiText zh={"当前推送密钥来自环境变量，服务端无法从设置页删除：清空只能移除服务端自己保存的副本，环境变量完整时仍会优先使用，浏览器推送仍然可用。"} />
+            : <UiText zh={"服务端尚未保存推送密钥，无需清除；如需启用，请由管理员在环境变量中配置完整的 VAPID 三元组。"} />}
+      </p>
+    </div>
+  )
+}
+
 /**
  * Device push settings: browser subscription (Web Push) and the Bark channel.
- * The Bark key is a write-only field — it lives in this component's state for the
- * save gesture, is never stored locally and is never echoed back by the Host.
+ * The Bark key is a write-only field — it lives in this component's state only
+ * for the save gesture, is never stored in the Renderer and is never echoed back
+ * by the Host. The Host seals it into its encrypted slot, so it survives a
+ * restart, while an operator environment still wins over the stored copy.
+ *
+ * The VAPID triple is a Host secret with no read path at all: the section has no
+ * field for it and can only ask the Host to forget the copy it stored. A complete
+ * operator environment keeps answering after that, so the copy says so instead of
+ * pretending Web Push is gone.
  */
 export function NotificationPushSettings({ port }: { port: PushNotificationPort }): React.JSX.Element {
   const [status, setStatus] = useState<PushStatusSnapshot | null>(null)
@@ -138,6 +238,34 @@ export function NotificationPushSettings({ port }: { port: PushNotificationPort 
       .finally(() => setBusy(null))
   }
 
+  const generateVapid = (): void => {
+    if (busy || !status) return
+    // The Host answers whether this replaced a triple, so the notice states what
+    // actually happened instead of a generic "done".
+    setBusy('generate')
+    setNotice(null)
+    void port.generateVapid()
+      .then((next) => {
+        applyStatus(next)
+        setTestOutcome(null)
+        setNotice({
+          kind: 'status',
+          text: next.resubscribeRequired
+            ? uiAttribute('已重新生成服务端推送密钥，已经订阅的设备需要重新订阅。')
+            : uiAttribute('已生成服务端推送密钥。')
+        })
+      })
+      .catch((error: unknown) => setNotice({ kind: 'error', text: readErrorMessage(error) }))
+      .finally(() => setBusy(null))
+  }
+
+  const revokeVapid = (): void => {
+    if (busy || !status) return
+    // One gesture, no dialog: the revoke only drops what the Host stored for the
+    // section, and the refreshed status is what tells the user the outcome.
+    void run('revoke', () => port.revokeVapid(), '已清除服务端保存的推送密钥（VAPID）。')
+  }
+
   const sendTest = async (): Promise<void> => {
     if (busy) return
     setBusy('test')
@@ -213,6 +341,14 @@ export function NotificationPushSettings({ port }: { port: PushNotificationPort 
             </p>
           )}
 
+          <VapidGenerateRow
+            status={status}
+            busy={busy === 'generate'}
+            onGenerate={generateVapid}
+          />
+
+          <VapidRevokeRow status={status} busy={busy !== null} onRevoke={revokeVapid} />
+
           <div className="notification-push-bark">
             <div className="notification-push-copy">
               <strong><UiText zh={"Bark"} /></strong>
@@ -238,7 +374,7 @@ export function NotificationPushSettings({ port }: { port: PushNotificationPort 
             </div>
             {serverError && <p className="notification-push-error" role="alert">{serverError}</p>}
             <p className="notification-push-note">
-              <UiText zh={"key 只在这次保存时提交给服务端，存放在服务端进程内存中（不落盘、不写日志、保存后也不会读回）；服务端重启后需要重新填写。"} />
+              <UiText zh={"key 由服务端加密保存（落盘即密文，不存明文、不写日志、保存后也不会读回），重启后仍然可用；环境变量配置的 key 依然优先。撤销或清除后，旧密文会一并删除。"} />
             </p>
             <div className="notification-push-actions">
               <button type="button" className="quiet-button compact" disabled={busy !== null}

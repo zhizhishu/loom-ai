@@ -144,6 +144,38 @@ impl CoreService {
         params: Value,
         client: rovai_core::draft_client::DraftClient,
     ) -> Result<CoreReply> {
+        // `request_for_editor` is the Desktop/embedded path, and the Desktop is
+        // the local owner. A network caller goes through
+        // [`Self::request_for_editor_as_owner`] and states the Session's real
+        // status, so a member Web Session is never mistaken for the owner here.
+        let is_owner = client.is_desktop();
+        self.submit(method, params, client, is_owner).await
+    }
+
+    /// The same admission, with the caller's owner status stated by the trusted
+    /// transport.
+    ///
+    /// The Host verifies the Owner before constructing the editor identity, so
+    /// only the boundary that holds `Session::is_cloud_owner()` can set this. It is
+    /// deliberately a separate entry point rather than a deserializable request
+    /// field: a network caller cannot choose to be the owner.
+    pub async fn request_for_editor_as_owner(
+        &self,
+        method: &str,
+        params: Value,
+        client: rovai_core::draft_client::DraftClient,
+        is_owner: bool,
+    ) -> Result<CoreReply> {
+        self.submit(method, params, client, is_owner).await
+    }
+
+    async fn submit(
+        &self,
+        method: &str,
+        params: Value,
+        client: rovai_core::draft_client::DraftClient,
+        is_owner: bool,
+    ) -> Result<CoreReply> {
         let (ingress, capacity) = if is_control_request(method) {
             (&self.control, &self.control_capacity)
         } else {
@@ -185,6 +217,7 @@ impl CoreService {
         ingress
             .send(Request {
                 client,
+                is_owner,
                 id: Value::String(id),
                 method: rovai_core::thread_compat::stored_host_method(method),
                 params,

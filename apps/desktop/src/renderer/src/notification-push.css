@@ -9,6 +9,9 @@
 .notification-push-copy strong { color: var(--ink); font-size: 13px; font-weight: 500; }
 .notification-push-copy small { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .notification-push-bark { display: grid; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.notification-push-vapid { display: grid; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.notification-push-revoke:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+.notification-push-revoke:not(:disabled):hover { background: var(--danger-soft); color: var(--danger); }
 .notification-push-field { display: grid; gap: 6px; }
 .notification-push-field label { color: var(--ink); font-size: 12px; font-weight: 500; }
 .notification-push-field input { width: 100%; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--settings-field-line); border-radius: 6px; background: var(--input); color: var(--ink); font: inherit; font-size: 12px; }

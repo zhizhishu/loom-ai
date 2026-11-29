@@ -1,9 +1,11 @@
 import { uiAttribute } from '../../desktop/src/renderer/src/interface-language'
 import {
   pushDeliveryEntriesFromUnknown,
+  pushGenerateOutcomeFromUnknown,
   pushStatusFromUnknown,
   pushTestOutcomeFromUnknown,
   type BrowserPushSubscriptionRecord,
+  type PushGenerateVapidOutcome,
   type PushNotificationPort,
   type PushStatusSnapshot,
   type PushTestOutcome
@@ -17,7 +19,10 @@ export const PUSH_OPERATIONS = {
   remove: 'push.subscription.remove',
   test: 'push.test.send',
   ledger: 'push.ledger.list',
-  config: 'push.config.save'
+  config: 'push.config.save',
+  // The owner's one gesture for the Host's own VAPID triple. A member Session is
+  // refused at the network boundary before this reaches Core.
+  generateVapid: 'push.config.generateVapid'
 } as const
 
 /** Served from `apps/web/public`, registered lazily on the first push gesture. */
@@ -120,6 +125,19 @@ export function createBrowserPushNotifications(request: PushRequest): PushNotifi
     },
     async saveBark({ server, key }): Promise<PushStatusSnapshot> {
       await request<unknown>(PUSH_OPERATIONS.config, { bark: key === null ? { server } : { server, key } })
+      return readStatus()
+    },
+    async generateVapid(): Promise<PushGenerateVapidOutcome> {
+      // Nothing secret travels either way: the Host mints the pair, seals the
+      // private half and answers only the public key plus the two gesture facts.
+      const wire = await request<unknown>(PUSH_OPERATIONS.generateVapid, {})
+      const registration = await serviceWorkerRegistration()
+      return pushGenerateOutcomeFromUnknown(wire, registration !== null)
+    },
+    async revokeVapid(): Promise<PushStatusSnapshot> {
+      // Nothing secret travels here: the section asks the Host to forget the
+      // triple it stored and can neither read nor replace it.
+      await request<unknown>(PUSH_OPERATIONS.config, { vapid: { clear: true } })
       return readStatus()
     },
     async sendTest(): Promise<PushTestOutcome> {

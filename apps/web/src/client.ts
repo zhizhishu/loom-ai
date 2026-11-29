@@ -92,6 +92,9 @@ export const WEB_OPERATIONS = [
   'push.test.send',
   'push.ledger.list',
   'push.config.save',
+  // The owner's one gesture for the Host's own VAPID triple; a member Session is
+  // denied at the gate before Core sees it.
+  'push.config.generateVapid',
   'diagnostics.check',
   'diagnostics.export',
   'skills.reconcile',
