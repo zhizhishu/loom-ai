@@ -17508,10 +17508,10 @@ impl Core {
         drift_reason: &str,
     ) -> std::result::Result<(FrozenAgentRuntimeConfig, i64), RuntimeDispatchFailure> {
         // A4 fail-closed: the seeded 主助手 member may rebind across a managed
-        // package upgrade only when the bound Installation is still exactly the
-        // verified packaged Pi launcher. Every foreign path, manual Runtime, or
-        // shim keeps the old hard refusal because re-resolving it could launch
-        // another Pi.
+        // package upgrade only when the bound Installation is the managed default
+        // Pi row. Runtime discovery puts the verified packaged launcher first, so
+        // a stale managed path is ownership evidence rather than a way to choose a
+        // foreign Pi; manual installations and shims keep the old hard refusal.
         if frozen_runtime.adapter_kind == AdapterKind::Pi {
             let refusal = {
                 let database = self.database.lock().await;
@@ -22160,6 +22160,19 @@ async fn run_core(
         core.clone(),
         runtime_usage_shutdown_rx,
     ));
+
+    // Rotate the retired managed Pi catalog before the first public ready frame:
+    // an upgraded authority must not race its first 主助手 Run against this
+    // file repair. The key itself stays in encrypted shared environment.
+    {
+        let mut database = core.database.lock().await;
+        if let Err(error) = rovai_core::pi_provider_settings::rotate_retired_managed_model(
+            &mut database,
+            &core.data_dir,
+        ) {
+            eprintln!("[startup] stage=pi_provider_model_rotation skipped: {error:#}");
+        }
+    }
 
     output_tx
         .send(serde_json::to_string(&json!({
