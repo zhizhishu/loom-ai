@@ -954,7 +954,7 @@
   "清除选择": "Clear selection",
   "选择全部": "Select all",
   "刷新失败": "Refresh failed",
-  "版本": "Revision",
+  "版本": "Version",
   "当前安装": "Currently installed",
   "软件更新": "Software update",
   "检查、下载与安装": "Check, download, and install",
@@ -1662,7 +1662,7 @@
   "接受": "Accept",
   "处理记录": "Process record",
   "候选内容已从审核区清除，不在历史记录中保留或重建。": "Candidate content has been removed from the review zone and will not be retained or reconstructed in historical records.",
-  "正式记忆": "Memory",
+  "正式记忆": "Official memory",
   "· 版本": "· Version",
   "范围": "Scope",
   "共同记忆": "Shared memory",
@@ -6081,5 +6081,7 @@
   "请填写这项工作要达成的目标。": "Please enter the objective this work should achieve.",
   "这项工作尚未创建成功，不能开始。": "This work has not been created successfully and cannot be started.",
   "接受前已编辑": "Edited before acceptance",
-  "非当前授权": "outside current approval"
+  "非当前授权": "outside current approval",
+  "正式记忆 {0} · 版本 {1}": "Official memory {0} · Revision {1}",
+  "正式记忆 {0} · 版本 {1} · 接受前已编辑": "Official memory {0} · Revision {1} · Edited before acceptance"
 }
