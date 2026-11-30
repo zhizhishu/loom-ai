@@ -1,4 +1,4 @@
-import type { AdapterKind, RuntimeModelCatalogTarget, RuntimeModelCatalogView, RovaiApi } from '@contracts'
+import type { AdapterKind, LoomApi, RuntimeModelCatalogTarget, RuntimeModelCatalogView } from '@contracts'
 import { desktopThreadClient } from './desktop-camp-client'
 
 export type ProductRuntimeCheckResult = {
@@ -10,12 +10,12 @@ export type ProductRuntimeCheckResult = {
   runtimeKind: AdapterKind
 }
 
-export async function requestProductRuntimeCheck(runtimeKind: AdapterKind, request: RovaiApi['request'] = desktopThreadClient.request): Promise<ProductRuntimeCheckResult> {
+export async function requestProductRuntimeCheck(runtimeKind: AdapterKind, request: LoomApi['request'] = desktopThreadClient.request): Promise<ProductRuntimeCheckResult> {
   // Checks reuse valid discovery inputs; Core refreshes them when the entry is missing.
   return request<ProductRuntimeCheckResult>('runtime.product.check', { runtimeKind })
 }
 
-export function openRuntimeModelCatalog(runtimeKind: AdapterKind, request: RovaiApi['request'] = desktopThreadClient.request, waitForRefresh = false, target?: RuntimeModelCatalogTarget): Promise<RuntimeModelCatalogView> {
+export function openRuntimeModelCatalog(runtimeKind: AdapterKind, request: LoomApi['request'] = desktopThreadClient.request, waitForRefresh = false, target?: RuntimeModelCatalogTarget): Promise<RuntimeModelCatalogView> {
   return request<RuntimeModelCatalogView>('runtime.modelCatalog.open', {
     runtimeKind,
     ...(waitForRefresh ? { waitForRefresh: true } : {}),
