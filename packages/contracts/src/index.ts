@@ -3104,11 +3104,14 @@ export type LoomRequestTransport<T> =
   | { kind: 'value'; value: T }
   | { kind: 'failure'; failure: LoomRequestFailure }
 
-// temporary until SWE-2 overlap lands
+// Compatibility alias removal gate: phase2 2A (SWE-2) removes this after
+// apps/desktop/src/main/core-client.ts is migrated; 1 file still references it.
 export type RovaiRequestFailureKind = LoomRequestFailureKind
-// temporary until SWE-2 overlap lands
+// Compatibility alias removal gate: phase2 2A (SWE-2) removes this after
+// apps/desktop/src/main/core-client.ts is migrated; 1 file still references it.
 export type RovaiRequestFailure = LoomRequestFailure
-// temporary until SWE-2 overlap lands
+// Compatibility alias removal gate: phase2 2A (SWE-2) removes it;
+// 0 files still reference it outside this declaration.
 export type RovaiRequestTransport<T> = LoomRequestTransport<T>
 
 export type RuntimeMode = 'bootstrap_only' | 'full_core'
@@ -4932,7 +4935,8 @@ export interface LoomApi {
   platform: NodeJS.Platform
 }
 
-// temporary until SWE-2 overlap lands
+// Compatibility alias removal gate: phase2 2A (SWE-2) removes it;
+// 0 files still reference it outside this declaration.
 export type RovaiApi = LoomApi
 
 export type MissionDescriptionContent = Array<
