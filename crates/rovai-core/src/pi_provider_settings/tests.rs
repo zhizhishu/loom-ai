@@ -17,7 +17,17 @@ fn saved_params_with_api(api: &str, api_key: Option<&str>, key_revision: i64) ->
     SaveParams {
         base_url: "https://gateway.example/v1".into(),
         model_id: "oct-model".into(),
-        api: api.to_owned(),
+        api: Some(api.to_owned()),
+        api_key: api_key.map(str::to_owned),
+        key_revision,
+    }
+}
+
+fn saved_params_without_api(api_key: Option<&str>, key_revision: i64) -> SaveParams {
+    SaveParams {
+        base_url: "https://gateway.example/v1".into(),
+        model_id: "oct-model".into(),
+        api: None,
         api_key: api_key.map(str::to_owned),
         key_revision,
     }
@@ -537,7 +547,7 @@ fn an_omitted_protocol_defaults_to_openai_completions() {
         "keyRevision": 0,
     }))
     .unwrap();
-    assert_eq!(params.api, DEFAULT_API);
+    assert_eq!(params.api, None);
     let saved = save(&mut database, &data, params).unwrap();
     assert_eq!(saved["api"], DEFAULT_API);
     let models: Value = serde_json::from_str(
@@ -545,6 +555,145 @@ fn an_omitted_protocol_defaults_to_openai_completions() {
     )
     .unwrap();
     assert_eq!(models["providers"][PROVIDER_ID]["api"], DEFAULT_API);
+}
+
+#[test]
+fn an_omitted_protocol_keeps_a_stored_anthropic_protocol() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let home = runtime_home(&data);
+    write(
+        &home.join(MODELS_FILE),
+        r#"{"providers":{"loom":{"name":"MINE","baseUrl":"https://old.example/v1","apiKey":"$OCT_API_KEY","api":"anthropic-messages","models":[{"id":"oct-model","contextWindow":200000}]}}}"#,
+    );
+    // A save that does not carry an `api` keeps the protocol already in force.
+    let saved = save(
+        &mut database,
+        &data,
+        saved_params_without_api(Some("sk-live-secret-1234"), 0),
+    )
+    .unwrap();
+    assert_eq!(saved["api"], "anthropic-messages");
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    let section = &models["providers"][PROVIDER_ID];
+    assert_eq!(section["api"], "anthropic-messages");
+    assert_eq!(section["name"], "MINE");
+    assert_eq!(section["models"][0]["contextWindow"], 200000);
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["api"],
+        "anthropic-messages"
+    );
+    // Anthropic is not the protocol DSH's fixed relay speaks, so its patch is never created.
+    assert!(!dsh_patch_file(&data).unwrap().exists());
+}
+
+#[test]
+fn an_omitted_protocol_keeps_the_protocol_the_selected_model_uses() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let home = runtime_home(&data);
+    // Pi prefers the model-level `api`, so that is the protocol the model is on right now.
+    write(
+        &home.join(MODELS_FILE),
+        r#"{"providers":{"loom":{"baseUrl":"https://old.example/v1","apiKey":"$OCT_API_KEY","api":"openai-completions","models":[{"id":"oct-model","api":"anthropic-messages"}]}}}"#,
+    );
+    let saved = save(
+        &mut database,
+        &data,
+        saved_params_without_api(Some("sk-live-secret-1234"), 0),
+    )
+    .unwrap();
+    assert_eq!(saved["api"], "anthropic-messages");
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    let section = &models["providers"][PROVIDER_ID];
+    assert_eq!(section["api"], "anthropic-messages");
+    assert!(section["models"][0].get("api").is_none());
+    assert!(!dsh_patch_file(&data).unwrap().exists());
+}
+
+#[test]
+fn an_omitted_protocol_keeps_an_unknown_stored_protocol() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let home = runtime_home(&data);
+    write(
+        &home.join(MODELS_FILE),
+        r#"{"providers":{"loom":{"baseUrl":"https://old.example/v1","apiKey":"$OCT_API_KEY","api":"google-vertex","models":[{"id":"oct-model"}]}}}"#,
+    );
+    let saved = save(
+        &mut database,
+        &data,
+        saved_params_without_api(Some("sk-live-secret-1234"), 0),
+    )
+    .unwrap();
+    assert_eq!(saved["api"], "google-vertex");
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(models["providers"][PROVIDER_ID]["api"], "google-vertex");
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["api"],
+        "google-vertex"
+    );
+    // It is not a chat protocol, so DSH's own relay and credential stay untouched.
+    assert!(!dsh_patch_file(&data).unwrap().exists());
+    assert!(
+        common::current(database.connection(), AdapterKind::DeepseekHarness)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_explicit_unknown_protocol_is_refused_unless_it_is_the_effective_one() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let home = runtime_home(&data);
+    // The section is on `google-vertex`; an older model entry still carries a stray unknown `api`.
+    write(
+        &home.join(MODELS_FILE),
+        r#"{"providers":{"loom":{"baseUrl":"https://old.example/v1","apiKey":"$OCT_API_KEY","api":"google-vertex","models":[{"id":"oct-model"},{"id":"old-model","api":"openai-chat"}]}}}"#,
+    );
+    // A stray value stored on another model does not make a new unknown protocol acceptable.
+    let error = save(
+        &mut database,
+        &data,
+        saved_params_with_api("openai-chat", Some("sk-live-secret-1234"), 0),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("接口协议"), "{error}");
+    // Nothing moved: no key, no written protocol and no DSH patch.
+    assert!(
+        common::current(database.connection(), AdapterKind::Pi)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!dsh_patch_file(&data).unwrap().exists());
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(models["providers"][PROVIDER_ID]["api"], "google-vertex");
+    // The value in force is still admitted unchanged when it is passed explicitly.
+    let kept = save(
+        &mut database,
+        &data,
+        saved_params_with_api("google-vertex", Some("sk-live-secret-1234"), 0),
+    )
+    .unwrap();
+    assert_eq!(kept["api"], "google-vertex");
+    assert_eq!(
+        common::current(database.connection(), AdapterKind::Pi).unwrap()[API_KEY_ENV],
+        "sk-live-secret-1234"
+    );
 }
 
 #[test]
@@ -600,7 +749,7 @@ fn retired_managed_glm_catalog_rotates_to_deepseek_without_touching_the_key() {
         SaveParams {
             base_url: "https://oct.agent-ai.vip/v1".into(),
             model_id: "glm-5.3".into(),
-            api: DEFAULT_API.into(),
+            api: Some(DEFAULT_API.into()),
             api_key: Some("sk-live-secret-1234".into()),
             key_revision: 0,
         },

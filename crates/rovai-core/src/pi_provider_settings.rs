@@ -38,7 +38,7 @@ const DSH_CONTEXT_WINDOW: u64 = 1_000_000;
 const DSH_MAX_TOKENS: u64 = 384_000;
 const DSH_MODEL_PLUGIN_ID: &str = "llm-pi-ai";
 const DSH_ACP_ENTRY_ID: &str = "acp";
-/// The protocol that historical callers already wrote and that the form starts from.
+/// The protocol a section with nothing stored is on, and the only one DSH's fixed relay uses.
 pub const DEFAULT_API: &str = "openai-completions";
 /// Exact Pi `api` values the settings form can write. They are the five wire protocols named by
 /// `KnownApi` in `@earendil-works/pi-ai` 0.85.1 (`dist/types.d.ts:15`), the version pinned by
@@ -51,9 +51,6 @@ pub const SUPPORTED_APIS: [&str; 5] = [
     "google-generative-ai",
 ];
 
-fn default_api() -> String {
-    DEFAULT_API.to_owned()
-}
 /// Numbers a model created through the settings form carries; a profile written by
 /// scripts/loom-v2-runtime-execution.mjs:333-376 always keeps the Run's own values instead.
 const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
@@ -70,9 +67,10 @@ const DSH_PATCH_LABEL: &str = "DSH 的 profiles/acp/cordis.patch.yml";
 pub struct SaveParams {
     pub base_url: String,
     pub model_id: String,
-    /// Pi protocol; a caller that omits it falls back to the historical Chat Completions value.
-    #[serde(default = "default_api")]
-    pub api: String,
+    /// Pi protocol. Omitted, the save keeps the protocol currently in force for the selected
+    /// model; an explicit value must be selectable or exactly that current protocol.
+    #[serde(default)]
+    pub api: Option<String>,
     /// Omitted when the user keeps the stored key.
     #[serde(default)]
     pub api_key: Option<String>,
@@ -375,28 +373,26 @@ fn text<'a>(section: Option<&'a Map<String, Value>>, field: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-/// Every protocol already stored in the owned section: its own `api` plus any model-level
-/// override, because a model-level `api` wins in Pi (provider-composer.js:49) and is what the
-/// settings form reads back and echoes.
-fn stored_apis(section: Option<&Map<String, Value>>) -> Vec<&str> {
-    let Some(section) = section else {
-        return Vec::new();
-    };
-    let mut apis: Vec<&str> = section
-        .get("api")
+/// The protocol the given model is on right now. A model-level `api` wins over the section's own
+/// value in Pi (provider-composer.js:49), and a section with neither is on the historical default.
+/// Only this one value is in force: a stray `api` left on another old model is not.
+fn effective_api<'a>(section: Option<&'a Map<String, Value>>, model_id: &str) -> &'a str {
+    let stored_api = section
+        .and_then(|section| section.get("models"))
+        .and_then(Value::as_array)
+        .and_then(|models| {
+            models
+                .iter()
+                .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
+        })
+        .and_then(|model| model.get("api"))
         .and_then(Value::as_str)
-        .into_iter()
-        .collect();
-    apis.extend(
-        section
-            .get("models")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|model| model.get("api").and_then(Value::as_str)),
-    );
-    apis.retain(|api| !api.is_empty());
-    apis
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            let provider_api = text(section, "api");
+            (!provider_api.is_empty()).then_some(provider_api)
+        });
+    stored_api.unwrap_or(DEFAULT_API)
 }
 
 fn last4(value: &str) -> String {
@@ -480,23 +476,8 @@ fn snapshot(
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
         .or_else(|| process_environment_key(key_name));
-    // A model-level `api` wins over the section's own value in Pi (provider-composer.js:49), so
-    // the reported protocol is the one the reported model would actually use.
-    let model_api = section
-        .and_then(|section| section.get("models"))
-        .and_then(Value::as_array)
-        .and_then(|models| {
-            models
-                .iter()
-                .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
-        })
-        .and_then(|model| model.get("api"))
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty());
-    let api = model_api.unwrap_or_else(|| {
-        let api = text(section, "api");
-        if api.is_empty() { DEFAULT_API } else { api }
-    });
+    // The reported protocol is the one the reported model would actually use.
+    let api = effective_api(section, &model_id);
     Ok(json!({
         "status": "ready",
         "providerId": PROVIDER_ID,
@@ -619,7 +600,7 @@ pub fn rotate_retired_managed_model(database: &mut Database, data_dir: &Path) ->
         SaveParams {
             base_url,
             model_id: DSH_MODEL_ID.to_owned(),
-            api,
+            api: Some(api),
             api_key: None,
             key_revision,
         },
@@ -644,9 +625,11 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
     );
     let model_id = params.model_id.trim();
     ensure!(!model_id.is_empty(), "请填写模型 ID。");
-    let api = params.api.trim();
+    // An explicit protocol is validated once the currently effective one is known; an explicitly
+    // blank one can never be answered, so it is refused here, before anything is created.
+    let requested_api = params.api.as_deref().map(str::trim);
     ensure!(
-        !api.is_empty(),
+        requested_api.is_none_or(|api| !api.is_empty()),
         "接口协议必须是以下之一：{}；未写入任何修改。",
         SUPPORTED_APIS.join("、")
     );
@@ -670,13 +653,22 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
     let mut models = read_json(&models_path, MODELS_LABEL)?;
     let mut settings = read_json(&settings_path, SETTINGS_LABEL)?;
     let existing = section(&models)?.cloned();
-    // The selector shows a stored protocol it does not know exactly as it is and a Key-only save
-    // echoes it back unchanged; anything else must be one of the selectable protocols.
-    ensure!(
-        SUPPORTED_APIS.contains(&api) || stored_apis(existing.as_ref()).contains(&api),
-        "接口协议必须是以下之一：{}；未写入任何修改。",
-        SUPPORTED_APIS.join("、")
-    );
+    // Omitting the protocol keeps the one in force for the selected model, so a Key-only save of
+    // an anthropic or unknown stored protocol never falls back to Chat Completions. An explicit
+    // value must be selectable, or exactly the unknown value already in force: a stray `api`
+    // left on some other old model does not make a new unknown protocol acceptable.
+    let current_api = effective_api(existing.as_ref(), model_id);
+    let api = match requested_api {
+        Some(requested) => {
+            ensure!(
+                SUPPORTED_APIS.contains(&requested) || requested == current_api,
+                "接口协议必须是以下之一：{}；未写入任何修改。",
+                SUPPORTED_APIS.join("、")
+            );
+            requested
+        }
+        None => current_api,
+    };
     // DSH's own relay is fixed to openai-completions (see `update_patch`); another protocol must
     // neither rewrite that patch nor overwrite DSH's credential with a key it cannot use.
     let owns_dsh = api == DEFAULT_API;
