@@ -75,6 +75,9 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
           <span className="ln-primary-copy"><strong>{primaryAgent.displayName}<em>主助手</em></strong><span>{primaryItem.subtitle || assistantStatus(primaryAgent) || '点击进入对话'}</span></span>
           {primaryItem.unread && <i className="ln-unread-dot" aria-label="有未读消息"/>}
         </button>
+        {onEditAssistant && <button type="button" className="ln-conversation-edit ln-primary-edit" aria-label={`编辑助手：${primaryAgent.displayName}`}
+          title="编辑这个助手的资料、能力和运行配置" onClick={() => onEditAssistant(primaryAgent.agentId)}>
+          <Icon name="settings" size={14}/></button>}
       </div>}
       {listRows.map(item => {
         const members = groupMembers(item)
