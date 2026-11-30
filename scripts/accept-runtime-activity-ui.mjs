@@ -152,7 +152,7 @@ const runtimes = [
       toolName: 'Bash', title: 'Bash', input: "printf '%s\\n' 'ROVAI_CLAUDE_EMPTY_OUTPUT_OK'", output: null
     }
   }),
-  runtime('antigravity', 'antigravity-app', 'Antigravity', 'rovai send', {
+  runtime('antigravity', 'antigravity-app', 'Antigravity', 'loom send', {
     protocol: 'antigravity-log', domain: 'tool', semantic: 'tool.call',
     evidenceKind: 'runtime.action', eventType: 'runtime.action', sourceAuthority: 'core',
     credibility: 'core_verified', payload: {
@@ -1031,7 +1031,7 @@ try {
       completeToolOutput,
       webSearchPresentation,
       claudeCommandDisclosure,
-      antigravityCoreToolCatalogName: observed.find((row) => row.agentId === runtimes.find(entry => entry.key === 'antigravity').agentId)?.toolTitles[0] === 'rovai send',
+      antigravityCoreToolCatalogName: observed.find((row) => row.agentId === runtimes.find(entry => entry.key === 'antigravity').agentId)?.toolTitles[0] === 'loom send',
       conversationPresentation,
       timelineFollowLatest,
       messageAuthorProfileTriggers,

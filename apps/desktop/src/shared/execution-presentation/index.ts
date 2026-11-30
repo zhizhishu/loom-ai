@@ -1593,6 +1593,9 @@ function unwrapShellCommand(command: string): string {
         : token.value === '-c' || token.value === '-lc')
     )
     if (commandIndex < 0 || commandIndex + 2 !== tokens.length) break
+    // The wrapper argument keeps its own quoting context: live substitution inside it is
+    // expanded before any carrier runs, so discarding the outer quotes is unsound.
+    if (activeShellSyntax(tokens[commandIndex + 1].raw)) break
     current = tokens[commandIndex + 1].value.trim()
   }
   return current
@@ -1606,7 +1609,7 @@ function loomCommandCursor(tokens: ShellPreviewToken[]): number | null {
     cursor += 1
     if (['--yes', '-y'].includes(tokens[cursor]?.value)) cursor += 1
   }
-  return shellExecutable(tokens[cursor]?.value ?? '') === 'loom' ? cursor : null
+  return loomCarrier(tokens[cursor]) ? cursor : null
 }
 
 /** Omit Loom stdin before the one-line tokenizer can expose its JSON as commands.
@@ -2139,6 +2142,14 @@ function splitShellSegments(tokens: ShellToken[]): string[][] {
 function shellExecutable(token: string): string | null {
   const basename = token.replaceAll('\\', '/').split('/').at(-1)?.toLocaleLowerCase() ?? ''
   return shellLabelPart(basename)
+}
+
+/** The exact carrier name. The tokenizer consumes quoted Windows separators, so the raw token
+ * decides the basename; `loomx`, `myloom` or a trailing space name a different file. */
+function loomCarrier(token: ShellPreviewToken | undefined): boolean {
+  const raw = (token?.raw ?? '').replace(/^(['"])(.*)\1$/u, '$2')
+  const basename = raw.replaceAll('\\', '/').split('/').at(-1)?.toLocaleLowerCase() ?? ''
+  return basename === 'loom' || basename === 'loom.exe'
 }
 
 function shellLabelPart(token: string): string | null {

@@ -4,6 +4,22 @@
     "operation": "thread.message.send"
   },
   {
+    "command": "loom.exe send --body hello",
+    "operation": "thread.message.send"
+  },
+  {
+    "command": "/usr/local/bin/loom send --body hello",
+    "operation": "thread.message.send"
+  },
+  {
+    "command": "./tools/loom send --body hello",
+    "operation": "thread.message.send"
+  },
+  {
+    "command": "\"C:\\tools\\loom.exe\" send --body hello",
+    "operation": "thread.message.send"
+  },
+  {
     "command": "/bin/zsh -lc 'loom send --body hello'",
     "operation": "thread.message.send"
   },
@@ -49,6 +65,26 @@
   },
   {
     "command": "loom send --body hello && git status",
+    "operation": null
+  },
+  {
+    "command": "loomx send --body hello",
+    "operation": null
+  },
+  {
+    "command": "myloom send --body hello",
+    "operation": null
+  },
+  {
+    "command": "rovai send --body hello",
+    "operation": null
+  },
+  {
+    "command": "\"loom \" send --body hello",
+    "operation": null
+  },
+  {
+    "command": "sh -c \"loom send --body '$(pwd)'\"",
     "operation": null
   },
   {

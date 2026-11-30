@@ -4,7 +4,7 @@ import { buildLiveExecutionProgress, selectCompleteExecutionEvidence } from '../
 import type { AgentRunExecutionEvidenceView, CanonicalRuntimeActivityView } from '@contracts'
 import '../../../apps/desktop/src/renderer/src/styles.css'
 
-const command = `rovai memory write --body '正文首行\n  ${'正文与空格 '.repeat(700)}END_OF_BODY'`
+const command = `loom memory write --body '正文首行\n  ${'正文与空格 '.repeat(700)}END_OF_BODY'`
 const output = JSON.stringify({ password: 'TEST_PASSWORD', result: Array.from({ length: 8_100 }, (_, i) => `line-${i}`) }, null, 2)
 const expected = `$ ${command}\n${output}`
 const canonical = (id: string, shell: boolean): CanonicalRuntimeActivityView => ({

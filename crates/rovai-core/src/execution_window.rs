@@ -462,9 +462,11 @@ fn supporting_builtin_invocation(
     .filter_map(|path| item.payload.pointer(path).and_then(Value::as_str))
     .find(|command| !command.trim().is_empty())
     .unwrap_or_default();
-    if !command.contains("loom") {
+    // The renderer folds only a pure CLI carrier; a substring match would claim Shell rows that
+    // never ran this CLI, so the shared parser decides which operation this command proves.
+    let Some(carrier_operation) = carrier::pure_builtin_operation(command) else {
         return Ok(None);
-    }
+    };
     let payload_json: Option<String> = connection
         .query_row(
             "SELECT rovai_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest) FROM agent_run_execution_evidence WHERE id = ?1",
@@ -532,6 +534,9 @@ fn supporting_builtin_invocation(
         };
         let envelope = &payload["coreEnvelope"];
         if envelope["ok"] != true || envelope["operation"] != operation {
+            continue;
+        }
+        if crate::thread_compat::canonical_operation(operation) != carrier_operation.as_str() {
             continue;
         }
         let exact_result = if let Some(result_digest) = result_digest {
