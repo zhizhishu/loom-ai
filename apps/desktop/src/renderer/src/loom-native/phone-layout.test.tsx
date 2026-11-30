@@ -54,6 +54,30 @@ function mediaBlocks(css: string, query: string): string {
 const phone = phoneBlocks(nativeCss) + '\n' + phoneBlocks(productCss)
 const settingsPhone = mediaBlocks(settingsCss, '@media(max-width:760px)')
 
+/** Every @media span, so a phone test can include only layers that still apply at 390px. */
+function mediaSpans(css: string): Array<{ start: number; open: number; end: number; query: string }> {
+  const spans: Array<{ start: number; open: number; end: number; query: string }> = []
+  for (const match of css.matchAll(/@media([^{]+)\{/g)) {
+    const start = match.index ?? 0, open = start + match[0].length - 1
+    let depth = 0
+    for (let index = open; index < css.length; index++) {
+      if (css[index] === '{') depth++
+      else if (css[index] === '}' && --depth === 0) { spans.push({ start, open, end: index + 1, query: match[1] }); break }
+    }
+  }
+  return spans
+}
+
+/** Base rules plus media layers whose max-width still includes 390px; desktop-only media stays out. */
+function phoneApplicableCss(css: string): string {
+  const spans = mediaSpans(css)
+  let base = css
+  for (const span of [...spans].sort((left, right) => right.start - left.start)) base = base.slice(0, span.start) + base.slice(span.end)
+  const narrow = spans.filter(span => [...span.query.matchAll(/max-width\s*:\s*(\d+)px/g)].some(match => Number(match[1]) >= 390))
+    .map(span => css.slice(span.open + 1, span.end - 1))
+  return [base, ...narrow].join('\n')
+}
+
 describe('PWA entry in the production Web shell', () => {
   const html = read('apps/web/index.html')
 
@@ -142,6 +166,19 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(webEntry).not.toMatch(/^\s*import\b[^\n]*\bBusinessApp\b/mu)
     expect(webEntry).not.toMatch(/<BusinessApp(?:\s|\/?>)/u)
     expect(webEntry).not.toMatch(/^\s*import\b[^\n]*mobile-settings\.css/mu)
+  })
+
+  it('rejects a 500px fixed minimum in any rule that applies to a 390px phone', () => {
+    const fixedMinWidths = (css: string): number[] => [...css.matchAll(/min-width\s*:\s*(\d+)px/gi)].map(match => Number(match[1]))
+    // Synthetic proof: an unconditional rule and a spaced narrow-media declaration are both caught.
+    expect(fixedMinWidths(phoneApplicableCss('.ln-phone{min-width: 500px}'))).toEqual([500])
+    expect(fixedMinWidths(phoneApplicableCss('@media(max-width:700px){.ln-phone{min-width: 500px}}'))).toEqual([500])
+    // A desktop-only layer must not create a false positive.
+    expect(fixedMinWidths(phoneApplicableCss('@media(min-width:801px){.ln-phone{min-width: 500px}}'))).toEqual([])
+    const sheets = [nativeCss, productCss, settingsCss, mobileSettingsCss, read('apps/desktop/src/renderer/src/loom-native/bot-board.css')]
+    for (const sheet of sheets) {
+      for (const width of fixedMinWidths(phoneApplicableCss(sheet))) expect(width).toBeLessThanOrEqual(390)
+    }
   })
 
   it('keeps the collaboration board single-column on a 390x844 phone and wraps a Core wait reason', () => {

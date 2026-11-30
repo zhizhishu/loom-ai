@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentProfile, LoomControlSnapshot, LoomStageReview, MissionRecord, NavigationSnapshot, ThreadComposerDraftView, ThreadOpenProjection } from '@contracts'
+import type { ActionApprovalView, AgentProfile, LoomControlSnapshot, LoomStageReview, MessageQuoteSnapshot, MissionRecord, NavigationSnapshot, ThreadComposerDraftView, ThreadOpenProjection } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import { emptyLocalThreadComposerDraft, loadLocalThreadComposerDraft, saveLocalThreadComposerDraft } from '../camp-composer-local-store'
-import { bootstrapSelection, conversationItems, createThreadForAgent, latestStageReview, LOOM_BUNDLE_CONCURRENCY, prepareSendDraft, readThreadSnapshot, readWorkBundle, readWorkBundles, readWorkBundlesFast, sendThreadMessage, stageDraftAttachments, stageReviewFacts, threadMessageSendParams, workControl } from './service'
+import { bootstrapSelection, conversationItems, createThreadForAgent, latestStageReview, LOOM_BUNDLE_CONCURRENCY, LoomCommandRejected, prepareSendDraft, readThreadSnapshot, readWorkBundle, readWorkBundles, readWorkBundlesFast, sendThreadMessage, stageDraftAttachments, stageReviewFacts, threadMessageSendParams, workControl } from './service'
+import type { RoomPort } from './room-service'
+import { resolveRoomPermission } from './room-service'
 import type { WorkBundle } from './types'
 import { ConsoleClient, type WebOperation } from '../../../../../web/src/client'
 import { notifyUnconfirmedThreadSend } from '../camp-client'
@@ -330,11 +332,13 @@ describe('native sender preservation and replay',()=>{
     expect(prepared.body).toBe('different')
     expect(prepared.content.segments).toEqual([{kind:'text',text:'different'}])
   })
-  it('carries quotes, reply target and source attachments into the Core send params unchanged',()=>{
-    const draft:ThreadComposerDraftView={...emptyLocalThreadComposerDraft('t'),body:'带引用和附件',
-      quotes:[{version:1,quoteId:'quote-1',source:{scope:'camp',campId:'t',messageId:'message-source'},
-        authorAtCapture:{type:'agent',agentId:'agent',displayName:'Helper'},text:'引用原文',format:'plain_text',
-        capturedAt:'2026-11-13T00:00:00Z',sourceContentDigest:'sha256:source',snapshotDigest:'sha256:snapshot'}],
+  it('freezes the captured quote snapshot into the Core send params instead of aliasing the draft',()=>{
+    const quote:MessageQuoteSnapshot={version:1,quoteId:'quote-1',source:{scope:'camp',campId:'t',messageId:'message-source'},
+      authorAtCapture:{type:'agent',agentId:'agent',displayName:'Helper'},text:'引用原文',format:'plain_text',
+      capturedAt:'2026-11-13T00:00:00Z',sourceContentDigest:'sha256:source',
+      locator:{projectionVersion:3,startScalar:2,endScalar:6,projectionDigest:'sha256:projection'},
+      snapshotDigest:'sha256:snapshot'}
+    const draft:ThreadComposerDraftView={...emptyLocalThreadComposerDraft('t'),body:'带引用和附件',quotes:[quote],
       replyIntent:{replyToThreadMessageId:'message-parent',targetState:'available',
         author:{authorType:'agent',authorId:'agent',displayName:'Helper',recipientAvailability:'available'},
         excerpt:'引用原文',recipientSelectionRequired:false},
@@ -342,11 +346,42 @@ describe('native sender preservation and replay',()=>{
         kind:'file',fileCount:1,mediaType:'text/plain',byteSize:12,previewKind:'none',availability:'available',
         pastedTextPreview:'粘贴开头',extractedText:'展开后的正文'}]}
     const params=threadMessageSendParams('cmd',draft)
-    expect(params.quotes).toBe(draft.quotes)
+    expect(params.quotes).toEqual([quote])
+    expect(params.quotes).not.toBe(draft.quotes)
+    expect(params.quotes[0]).not.toBe(quote)
+    expect(params.quotes[0]?.source).not.toBe(quote.source)
+    expect(params.quotes[0]?.authorAtCapture).not.toBe(quote.authorAtCapture)
+    expect(params.quotes[0]?.locator).not.toBe(quote.locator)
     expect(params.replyToThreadMessageId).toBe('message-parent')
     expect(params.sourceAttachments).toEqual([{id:'11111111-1111-4111-8111-111111111111',sourcePath:'/tmp/quoted.txt',
       displayName:'quoted.txt',kind:'file',mediaType:'text/plain',observedByteSize:12,
       pastedTextPreview:'粘贴开头',extractedText:'展开后的正文'}])
+    // The draft can keep changing after the request body was built; Core must still receive the capture.
+    quote.text='被原地改写'
+    quote.source.messageId='other-message'
+    if(quote.authorAtCapture.type==='agent') quote.authorAtCapture.displayName='Other'
+    quote.locator!.startScalar=999
+    draft.quotes.push({...quote,quoteId:'quote-2'})
+    expect(params.quotes).toEqual([{
+      version:1,quoteId:'quote-1',source:{scope:'camp',campId:'t',messageId:'message-source'},
+      authorAtCapture:{type:'agent',agentId:'agent',displayName:'Helper'},text:'引用原文',format:'plain_text',
+      capturedAt:'2026-11-13T00:00:00Z',sourceContentDigest:'sha256:source',
+      locator:{projectionVersion:3,startScalar:2,endScalar:6,projectionDigest:'sha256:projection'},
+      snapshotDigest:'sha256:snapshot'}])
+  })
+  it('keeps the captured quote snapshot across local draft persistence and a body-only edit',()=>{
+    const quote:MessageQuoteSnapshot={version:1,quoteId:'quote-persisted',source:{scope:'camp',campId:'quoted-draft',messageId:'message-source'},
+      authorAtCapture:{type:'user',displayName:'Murray'},text:'捕获时的原文',format:'plain_text',
+      capturedAt:'2026-11-13T00:00:00Z',sourceContentDigest:'sha256:source',snapshotDigest:'sha256:snapshot'}
+    saveLocalThreadComposerDraft({...emptyLocalThreadComposerDraft('quoted-draft'),body:'原草稿',quotes:[quote],
+      content:{version:2,segments:[{kind:'text',text:'原草稿'}]}})
+    const loaded=loadLocalThreadComposerDraft('quoted-draft')
+    expect(loaded?.quotes).toEqual([quote])
+    expect(loaded?.quotes[0]).not.toBe(quote)
+    const prepared=prepareSendDraft('quoted-draft','只改正文')
+    expect(prepared.body).toBe('只改正文')
+    expect(prepared.quotes).toEqual([quote])
+    expect(prepared.quotes).not.toBe(loaded?.quotes)
   })
   it('keeps text after a rejected command and never declares success',async()=>{
     const request=vi.fn().mockResolvedValue({commandResult:{...applied,status:'rejected',code:'denied'}})
@@ -398,6 +433,76 @@ describe('pending outbox transport boundary',()=>{
     await expect(sendThreadMessage(client,{threadId:'outbox-reject',text:'rejected',files:[]},enqueue)).rejects.toThrow()
     await expect(sendThreadMessage(client,{threadId:'outbox-empty',text:'',files:[]},enqueue)).rejects.toThrow()
     expect(enqueue).not.toHaveBeenCalled()
+  })
+})
+
+describe('pending approval resolution', () => {
+  const pendingApproval: ActionApprovalView = {
+    id: 'approval-1', actionId: 'action-1', actionKind: 'shell.command', actionSummary: '运行 npm test',
+    canonicalInput: {}, reason: '这条命令会写入工作目录', agentRunId: 'run-1', agentId: 'agent',
+    adapterKind: 'claude-code-cli', nativeMethod: null, requestDigest: null, permissionSemantics: 'core_enforced_v1',
+    options: [
+      { optionId: 'once', kind: 'allow_once', label: '允许一次', consequence: '只运行这一条命令', nativeResponseDigest: 'd1' },
+      { optionId: 'session', kind: 'allow_session', label: '本次会话允许', consequence: '本会话不再询问', nativeResponseDigest: 'd2' }
+    ],
+    status: 'pending', requestedForUserId: 'local_user', resolvedByType: null, resolvedById: null,
+    resolutionCode: null, version: 7, requestedAt: '2026-11-22T00:00:00.000Z', resolvedAt: null
+  }
+  const port = (request: ReturnType<typeof vi.fn>): RoomPort => ({
+    request: mockClient(request).request,
+    selectWorkspaceDirectory: async () => null,
+    registerProject: async () => undefined,
+    nativeDirectoryPicker: false
+  })
+
+  it('sends the exact pending version and selected option, and only an applied receipt is success', async () => {
+    const request = vi.fn().mockResolvedValue({ ...applied, commandType: 'action.approvals.resolve' })
+    const result = await resolveRoomPermission(port(request), {
+      threadId: 'thread-1', approval: pendingApproval, optionId: 'session'
+    })
+    expect(result).toMatchObject({ status: 'applied' })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith('action.approvals.resolve', {
+      commandId: expect.any(String),
+      threadId: 'thread-1',
+      approvalId: 'approval-1',
+      expectedVersion: 7,
+      optionId: 'session',
+      reason: '用户选择原生选项：session。'
+    })
+  })
+
+  it('never turns a rejected, missing or unrecognized receipt into success', async () => {
+    const rejected = vi.fn().mockResolvedValue({ ...applied, status: 'rejected', code: 'approval.version_changed' })
+    await expect(resolveRoomPermission(port(rejected), {
+      threadId: 'thread-1', approval: pendingApproval, optionId: 'once'
+    })).rejects.toBeInstanceOf(LoomCommandRejected)
+    expect(rejected).toHaveBeenCalledTimes(1)
+
+    const missing = vi.fn().mockResolvedValue(null)
+    await expect(resolveRoomPermission(port(missing), {
+      threadId: 'thread-1', approval: pendingApproval, optionId: 'once'
+    })).rejects.toThrow('回执缺失')
+    expect(missing).toHaveBeenCalledTimes(1)
+
+    const unrecognized = vi.fn().mockResolvedValue({ ...applied, status: 'pending' })
+    await expect(resolveRoomPermission(port(unrecognized), {
+      threadId: 'thread-1', approval: pendingApproval, optionId: 'once'
+    })).rejects.toThrow('回执缺失')
+    expect(unrecognized).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses an option the pending card never offered and sends no command', async () => {
+    const request = vi.fn()
+    await expect(resolveRoomPermission(port(request), {
+      threadId: 'thread-1', approval: pendingApproval, optionId: 'not-offered'
+    })).rejects.toThrow('不属于当前请求')
+    expect(request).not.toHaveBeenCalled()
+
+    await expect(resolveRoomPermission(port(request), {
+      threadId: 'thread-1', approval: { ...pendingApproval, status: 'approved' }, optionId: 'once'
+    })).rejects.toThrow('已处理')
+    expect(request).not.toHaveBeenCalled()
   })
 })
 

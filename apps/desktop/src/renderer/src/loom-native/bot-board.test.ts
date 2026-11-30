@@ -2,20 +2,31 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { AgentProfile, MissionRecord } from './types'
+import type {
+  ActiveRunWaitView,
+  AgentProfile,
+  LoomArtifact,
+  LoomCandidate,
+  LoomTask,
+  MissionRecord,
+  WorkBundle,
+  WorkControlFacts
+} from './types'
 import { BotBoard, subscribeBoardRefresh } from './BotBoard'
 import { BOARD_WAIT_SUMMARY_MAX, botBoardBucket, botBoardTargets, botBoardWait, boardWaitSummary, deriveTaskStatusLine, type BoardTarget } from './bot-board'
 import { markViewed, readSeen, readSeenIds } from './bot-board-seen'
 import type { CollabCard } from './collaboration-board'
 import { RailBottom } from './LoomApp'
 
-// 协作投影是 W1 的冻结契约（collaboration-board.test.ts 覆盖它）；面板测试只按契约夹具渲染 UI。
+// 协作投影是 W1 的冻结契约（collaboration-board.test.ts 覆盖它）；多数面板用例按契约夹具渲染 UI，
+// 三列另有一例直接调用真实 collaborationCards，避免只证明 mock 的夹具形状。
 const board = vi.hoisted(() => ({ cards: [] as unknown[], seen: null as ReadonlySet<string> | null }))
 vi.mock('./collaboration-board', () => ({
   collaborationCards: (...args: unknown[]) => { board.seen = args[3] as ReadonlySet<string>; return board.cards }
 }))
 vi.mock('./Controls', async original => ({ ...await original<typeof import('./Controls')>(), SurfaceDialog: ({ children }: { children: ReactNode }) => children }))
 
+const at = '2026-11-26T00:00:00Z'
 const card = (overrides: Partial<CollabCard> & Pick<CollabCard, 'key' | 'bucket'>): CollabCard => ({
   missionTitle: 'Mission', taskTitle: 'Task', ownerAgentId: 'a', ownerName: 'A',
   threadId: 'thread-1', taskId: 'task-1', candidateId: null, progress: null,
@@ -30,6 +41,65 @@ const render = (overrides: Partial<Parameters<typeof BotBoard>[0]> = {}) => rend
   open: true, agents: [], conversations: [], missions: [], bundles: [], error: null,
   refresh: async () => {}, onOpen: () => {}, onClose: () => {}, onCreate: () => {}, ...overrides
 }))
+
+function profile(overrides: Partial<AgentProfile> = {}): AgentProfile {
+  return {
+    agentId: 'a', displayName: 'A', avatarRef: null, accent: null, teamRole: '助手',
+    professionalResponsibilities: '', personalityTraits: [], workingPrinciples: '', growthTopic: '',
+    defaultCapabilities: [], presence: 'present', runtimeConfiguration: null,
+    runtimeReadiness: { status: 'ready', blockers: [] }, memberOrder: 0, version: 1,
+    createdAt: at, updatedAt: at, removedAt: null, ...overrides
+  }
+}
+function mission(overrides: Partial<MissionRecord> & Pick<MissionRecord, 'missionId'>): MissionRecord {
+  const { missionId, ...rest } = overrides
+  return {
+    missionId, title: 'Mission', description: '', status: 'in_progress', sourceMessageId: null,
+    number: 1, hasUnread: false, threadId: `thread-${missionId}`, projectPath: '/workspace',
+    projectBindingKind: 'quick_chat', detailsVersion: 1, tags: [], attachments: [], createdAt: at,
+    updatedAt: at, memberAgentIds: ['a'], defaultLeadAgentId: 'a', runningAgentIds: [],
+    startAvailable: false, workspaceEverCreated: false, workspaceResourcesPresent: false,
+    cleanupAvailable: false, ...rest
+  }
+}
+function task(overrides: Partial<LoomTask> & Pick<LoomTask, 'taskId'>): LoomTask {
+  const { taskId, ...rest } = overrides
+  return {
+    taskId, planId: 'plan-1', title: `${taskId} task`, description: '',
+    assigneeAgentId: 'a', status: 'ready', acceptanceCriteria: { version: 'v1', criteria: [] },
+    blockedReason: null, createdAt: at, updatedAt: at, revision: 1, ...rest
+  }
+}
+function candidate(overrides: Partial<LoomCandidate> & Pick<LoomCandidate, 'candidateId' | 'taskId'>): LoomCandidate {
+  const { candidateId, taskId, ...rest } = overrides
+  return {
+    candidateId, taskId, agentRunId: 'run-1',
+    contentHash: 'sha256:candidate', evidenceIds: [], acceptanceCriteria: { version: 'v1', criteria: [] },
+    previousCandidateId: null, verificationStatus: 'verified', acceptanceStatus: 'pending',
+    createdAt: at, ...rest
+  }
+}
+function artifact(overrides: Partial<LoomArtifact> & Pick<LoomArtifact, 'artifactId' | 'taskId' | 'relativePath'>): LoomArtifact {
+  const { artifactId, taskId, relativePath, ...rest } = overrides
+  return {
+    artifactId, planId: 'plan-1', taskId, agentRunId: 'run-1',
+    relativePath, sha256: 'sha256:artifact', sizeBytes: 1,
+    contentType: 'text/markdown', creatorId: 'a', createdAt: at, ...rest
+  }
+}
+function bundle(record: MissionRecord, overrides: Partial<Omit<WorkBundle, 'mission'>> = {}): WorkBundle {
+  return {
+    mission: record, plan: null, tasks: [], candidates: [], artifacts: [], reviews: [], verifications: [],
+    ...overrides
+  }
+}
+function observedControl(missionId: string): WorkControlFacts {
+  return {
+    status: 'observed',
+    snapshot: { missionId, policy: null, stageReviews: [], dispatches: [], evaluatedAt: at }
+  }
+}
+
 beforeEach(() => { board.cards = []; board.seen = null })
 
 it('renders inbox, badge and profile in one bottom rail',()=>{
@@ -114,12 +184,13 @@ it('drops the old five-second polling loop and keeps the mobile single column ho
 })
 
 it('derives running agents from mission facts instead of inventing per-bot runtime activity',()=>{
- const agent={agentId:'a',displayName:'A'} as AgentProfile
- const mission={missionId:'m',threadId:'t',memberAgentIds:['a'],runningAgentIds:['a'],title:'Real work'} as MissionRecord
- const [target]=botBoardTargets([agent],[],[mission],[])
+ const agent=profile()
+ const realWork=mission({missionId:'m',title:'Real work',runningAgentIds:['a']})
+ const [target]=botBoardTargets([agent],[],[realWork],[])
  expect(target?.working).toBe(true);expect(botBoardBucket(target!)).toBe('working')
  expect(target?.runtimeLabel).toBe('未配置')
- const [piTarget]=botBoardTargets([{...agent,runtimeConfiguration:{adapterKind:'pi'}} as AgentProfile],[],[mission],[])
+ const piAgent=profile({runtimeConfiguration:{adapterKind:'pi',model:{mode:'runtime_default'},permissions:{adapterKind:'pi',schemaVersion:1,values:{}}}})
+ const [piTarget]=botBoardTargets([piAgent],[],[realWork],[])
  expect(piTarget?.runtimeLabel).toBe('Pi')
 })
 const base:BoardTarget={key:'bot',name:'Helper',threadId:'t',taskId:null,attention:false,working:false,title:'',status:'',online:true}
@@ -161,46 +232,96 @@ it('keeps control transitions ahead of attention and maps upstream task lines',(
  expect(deriveTaskStatusLine({status:'waiting'})).toBe('等待前置结果')
 })
 
-it('keeps ready, running, blocked and review task facts in the board projection',()=>{
- const agent={agentId:'a',displayName:'A',presence:'present',removedAt:null,runtimeReadiness:{status:'ready',blockers:[]}} as unknown as AgentProfile
- const mission=(runningAgentIds:readonly string[])=>({missionId:'m',threadId:'t',title:'Mission',status:'in_progress',memberAgentIds:['a'],defaultLeadAgentId:'a',runningAgentIds}) as unknown as MissionRecord
- const task=(status:string)=>({taskId:`task-${status}`,title:`${status} task`,assigneeAgentId:'a',status,blockedReason:null})
- const bundle=(status:string,runningAgentIds:readonly string[]=[],extra:Record<string,unknown>={})=>({mission:mission(runningAgentIds),plan:null,tasks:[task(status)],candidates:[],artifacts:[],reviews:[],verifications:[],...extra}) as never
- const target=(status:string,runningAgentIds:readonly string[]=[],extra:Record<string,unknown>={})=>botBoardTargets([agent],[],[mission(runningAgentIds)],[bundle(status,runningAgentIds,extra)])[0]!
- const ready=target('ready')
- expect(ready).toMatchObject({status:'待开始'})
+it('keeps ready, running, blocked and review task facts in the assistant projection',()=>{
+ const readyMission=mission({missionId:'m-ready',title:'Ready mission'})
+ const runningMission=mission({missionId:'m-running',title:'Running mission',runningAgentIds:['a']})
+ const blockedMission=mission({missionId:'m-blocked',title:'Blocked mission'})
+ const reviewMission=mission({missionId:'m-review',title:'Review mission'})
+ const readyTask=task({taskId:'task-ready',title:'ready task',status:'ready'})
+ const blockedTask=task({taskId:'task-blocked',title:'blocked task',status:'blocked',blockedReason:'loom.dependency_wait'})
+ const targetOf=(record:MissionRecord,tasks:LoomTask[],extra:Partial<Omit<WorkBundle,'mission'>>={})=>
+   botBoardTargets([profile()],[],[record],[bundle(record,{tasks,...extra})])[0]!
+ const ready=targetOf(readyMission,[readyTask])
+ expect(ready).toMatchObject({status:'待开始',taskId:'task-ready'})
  expect(botBoardBucket(ready)).toBe('idle')
  // 「进行中」来自 Mission 的 runningAgentIds，不是伪造一个不存在的 task.status；
  // ready 任务被该 Mission 领跑时，投影才应变成进行中。
- const running=target('ready',['a'])
+ const running=targetOf(runningMission,[readyTask])
  expect(running).toMatchObject({status:'进行中',working:true,taskId:'task-ready'})
  expect(botBoardBucket(running)).toBe('working')
- const blocked=target('blocked')
+ const blocked=targetOf(blockedMission,[blockedTask])
  expect(blocked).toMatchObject({status:'受阻'})
  // 受阻仍是任务自己的事实，不冒充进行中或待处理；桶的既有优先级不变。
  expect(botBoardBucket(blocked)).toBe('idle')
- const reviewed=target('done',[],{
-  candidates:[{candidateId:'candidate-done',taskId:'task-done',acceptanceStatus:'accepted',evidenceIds:['file-done'],createdAt:'2026-11-26T00:00:00Z'}],
-  artifacts:[{artifactId:'file-done',relativePath:'out/result.md',createdAt:'2026-11-26T00:00:00Z'}]
- })
- expect(reviewed).toMatchObject({status:'已接受',resultId:'candidate-done'})
+ const reviewTask=task({taskId:'task-review',title:'review task',status:'done'})
+ const reviewCandidate=candidate({candidateId:'candidate-review',taskId:'task-review',acceptanceStatus:'accepted',evidenceIds:['artifact-review']})
+ const reviewArtifact=artifact({artifactId:'artifact-review',taskId:'task-review',relativePath:'out/result.md'})
+ const reviewed=targetOf(reviewMission,[reviewTask],{candidates:[reviewCandidate],artifacts:[reviewArtifact]})
+ expect(reviewed).toMatchObject({status:'已接受',resultId:'candidate-review'})
  expect(botBoardBucket(reviewed)).toBe('review')
 })
 
+it('renders the real collaborationCards three columns without promoting ready or blocked work',async()=>{
+ const actual=await vi.importActual<typeof import('./collaboration-board')>('./collaboration-board')
+ const readyMission=mission({missionId:'m-ready',title:'Ready mission'})
+ const runningMission=mission({missionId:'m-running',title:'Running mission',runningAgentIds:['a']})
+ const blockedMission=mission({missionId:'m-blocked',title:'Blocked mission'})
+ const approveMission=mission({missionId:'m-approve',title:'Approve mission'})
+ const reviewMission=mission({missionId:'m-review',title:'Review mission'})
+ const readyTask=task({taskId:'task-ready',title:'Ready task',status:'ready'})
+ const runningTask=task({taskId:'task-running',title:'Running task',status:'ready'})
+ const blockedTask=task({taskId:'task-blocked',title:'Blocked task',status:'blocked',blockedReason:'loom.dependency_wait'})
+ const approveTask=task({taskId:'task-approve',title:'Approve task',status:'done'})
+ const reviewTask=task({taskId:'task-review',title:'Review task',status:'done'})
+ const approveArtifact=artifact({artifactId:'artifact-approve',taskId:'task-approve',relativePath:'out/approve.md'})
+ const reviewArtifact=artifact({artifactId:'artifact-review',taskId:'task-review',relativePath:'out/review.md'})
+ const approveCandidate=candidate({candidateId:'candidate-approve',taskId:'task-approve',acceptanceStatus:'pending',evidenceIds:[approveArtifact.artifactId]})
+ const reviewCandidate=candidate({candidateId:'candidate-review',taskId:'task-review',acceptanceStatus:'accepted',evidenceIds:[reviewArtifact.artifactId]})
+ const missions=[readyMission,runningMission,blockedMission,approveMission,reviewMission]
+ const bundles=[
+  bundle(readyMission,{tasks:[readyTask]}),
+  bundle(runningMission,{tasks:[runningTask]}),
+  bundle(blockedMission,{tasks:[blockedTask]}),
+  bundle(approveMission,{tasks:[approveTask],candidates:[approveCandidate],artifacts:[approveArtifact],control:observedControl(approveMission.missionId)}),
+  bundle(reviewMission,{tasks:[reviewTask],candidates:[reviewCandidate],artifacts:[reviewArtifact]})
+ ]
+ const agent=profile()
+ const projected=actual.collaborationCards([agent],missions,bundles,new Set())
+ expect(projected.map(item=>[item.key,item.bucket])).toEqual([
+  ['task:task-approve','needsYou'],
+  ['task:task-running','working'],
+  ['task:task-review','review']
+ ])
+ expect(projected.some(item=>item.key==='task:task-ready')).toBe(false)
+ expect(projected.some(item=>item.key==='task:task-blocked')).toBe(false)
+ board.cards=projected
+ const html=render({agents:[agent],missions,bundles})
+ const columns=html.split('<section class="ln-board-column">').slice(1)
+ expect(columns).toHaveLength(3)
+ expect(columns[0]).toContain('Approve task')
+ expect(columns[0]).toContain('待批准')
+ expect(columns[0]).not.toContain('Ready task')
+ expect(columns[1]).toContain('Running task')
+ expect(columns[1]).not.toContain('Blocked task')
+ expect(columns[2]).toContain('Review task')
+ expect(columns[2]).toContain('查看成果')
+ expect(html).toContain('要你处理 1 · 工作中 1 · 待查看 1')
+})
+
 it('shows assigned task ownership even before control facts are observed',()=>{
- const agent={agentId:'a',displayName:'A'} as AgentProfile
- const mission={missionId:'m',threadId:'t',memberAgentIds:['a'],runningAgentIds:[],title:'Mission'} as unknown as MissionRecord
- const bundle={mission,plan:null,tasks:[{taskId:'task-a',title:'Owned task',assigneeAgentId:'a',status:'draft'}],candidates:[],artifacts:[],reviews:[],verifications:[]} as never
- const [target]=botBoardTargets([agent],[],[mission],[bundle])
+ const agent=profile()
+ const ownedMission=mission({missionId:'m'})
+ const ownedTask=task({taskId:'task-a',title:'Owned task',status:'draft'})
+ const [target]=botBoardTargets([agent],[],[ownedMission],[bundle(ownedMission,{tasks:[ownedTask]})])
  expect(target?.title).toBe('Owned task')
  expect(target?.taskId).toBe('task-a')
 })
 
 it('uses existing presence and runtime-readiness facts for each bot live state',()=>{
- const present={agentId:'a',displayName:'A',presence:'present',removedAt:null,runtimeReadiness:{status:'ready',blockers:[]}} as unknown as AgentProfile
- const away={...present,agentId:'away',presence:'away'} as AgentProfile
- const removed={...present,agentId:'removed',removedAt:'2026-11-26T00:00:00Z'} as AgentProfile
- const broken={...present,agentId:'broken',runtimeReadiness:{status:'needs_attention',blockers:[{code:'runtime_configuration_invalid',detail:null}]}} as AgentProfile
+ const present=profile()
+ const away=profile({agentId:'away',presence:'away'})
+ const removed=profile({agentId:'removed',removedAt:'2026-11-26T00:00:00Z'})
+ const broken=profile({agentId:'broken',runtimeReadiness:{status:'needs_attention',blockers:[{code:'runtime_configuration_invalid',detail:null}]}})
  const rows=botBoardTargets([present,away,removed,broken],[],[],[])
  expect(rows.find(row=>row.key==='a')?.online).toBe(true)
  expect(rows.find(row=>row.key==='away')?.online).toBe(false)
@@ -214,25 +335,24 @@ it('uses existing presence and runtime-readiness facts for each bot live state',
 })
 
 it('projects completed total and current task onto board cards',()=>{
- const agent={agentId:'a',displayName:'A',presence:'present',removedAt:null} as unknown as AgentProfile
- const mission={missionId:'m',threadId:'t',memberAgentIds:['a'],runningAgentIds:['a'],title:'Mission'} as unknown as MissionRecord
- const bundle={mission,plan:null,tasks:[
-  {taskId:'done',title:'Done task',assigneeAgentId:'a',status:'done'},
-  {taskId:'current',title:'Current task',assigneeAgentId:'a',status:'open'},
-  {taskId:'cancelled',title:'Cancelled task',assigneeAgentId:'a',status:'canceled'}
- ],candidates:[],artifacts:[],reviews:[],verifications:[]} as never
- const [target]=botBoardTargets([agent],[],[mission],[bundle])
+ const agent=profile()
+ const progressMission=mission({missionId:'m',runningAgentIds:['a']})
+ const doneTask=task({taskId:'done',title:'Done task',status:'done'})
+ const currentTask=task({taskId:'current',title:'Current task',status:'ready'})
+ const cancelledTask=task({taskId:'cancelled',title:'Cancelled task',status:'canceled'})
+ const [target]=botBoardTargets([agent],[],[progressMission],[bundle(progressMission,{tasks:[doneTask,currentTask,cancelledTask]})])
  expect(target.progress).toEqual({completed:1,total:2,current:'「Mission」 · Current task'})
 })
 
-const waitingAgent={agentId:'a',displayName:'A',presence:'present',removedAt:null} as unknown as AgentProfile
+const waitingAgent=profile()
 // 合并后卡片来自 collab 投影（本文件把它 mock 成 board.cards）：等待中的助手在这份 Mission
 // 上有一张工作项卡，Core 的等待原因才会落在卡上。
-const waitingBoard=(mission:MissionRecord)=>{
+const waitingBoard=(record:MissionRecord)=>{
  board.cards=[card({key:'task:task-1',bucket:'working',ownerAgentId:'a',ownerName:'A'})]
- return render({agents:[waitingAgent],missions:[mission]})
+ return render({agents:[waitingAgent],missions:[record]})
 }
-const waitMission=(waits:Record<string,unknown>,extra:Record<string,unknown>={})=>({missionId:'m',threadId:'t',memberAgentIds:['a'],runningAgentIds:['a'],title:'Mission',activeRunWaits:waits,...extra}) as unknown as MissionRecord
+const waitMission=(waits:Record<string,ActiveRunWaitView>,extra:Partial<MissionRecord>={})=>
+ mission({missionId:'m',runningAgentIds:['a'],title:'Mission',activeRunWaits:waits,...extra})
 
 it('shows the four explicit Core wait kinds with a short label and one summary sentence',()=>{
  const cases=[['user_approval','等你批准','等你批准：git push origin main'],
@@ -240,12 +360,12 @@ it('shows the four explicit Core wait kinds with a short label and one summary s
   ['remote_node','等远程节点','远程节点 node-7 当前离线'],
   ['error','出错','运行失败：尚未配置运行端']] as const
  for(const [kind,label,summary] of cases){
-  const mission=waitMission({a:{kind,summary}})
-  const [target]=botBoardTargets([waitingAgent],[],[mission],[])
+  const waiting=waitMission({a:{kind,summary}})
+  const [target]=botBoardTargets([waitingAgent],[],[waiting],[])
   expect(target.wait).toEqual({kind,label,summary,full:summary})
   // A wait fact never rewrites the existing bucket projection.
   expect(target.status).toBe('进行中');expect(botBoardBucket(target!)).toBe('working')
-  const html=waitingBoard(mission)
+  const html=waitingBoard(waiting)
   expect(html).toContain(`data-wait-kind="${kind}"`)
   expect(html).toContain(`>${label}<`)
   expect(html).toContain(summary)
@@ -253,18 +373,20 @@ it('shows the four explicit Core wait kinds with a short label and one summary s
 })
 
 it('shows nothing when Core sends no wait, an unattributed wait, or an unknown kind',()=>{
- const plain={missionId:'m',threadId:'t',memberAgentIds:['a'],runningAgentIds:['a'],title:'Mission'} as unknown as MissionRecord
+ const plain=mission({missionId:'m',runningAgentIds:['a'],title:'Mission'})
  expect(botBoardTargets([waitingAgent],[],[plain],[])[0]?.wait).toBeNull()
  expect(waitingBoard(plain)).not.toContain('ln-board-wait')
- expect(botBoardTargets([waitingAgent],[],[{...plain,activeRunWaits:{}} as unknown as MissionRecord],[])[0]?.wait).toBeNull()
+ expect(botBoardTargets([waitingAgent],[],[mission({missionId:'m',runningAgentIds:['a'],activeRunWaits:{}})],[])[0]?.wait).toBeNull()
  // Another agent's wait is not this card's fact.
  expect(botBoardTargets([waitingAgent],[],[waitMission({b:{kind:'gateway',summary:'别人的等待'}})],[])[0]?.wait).toBeNull()
  expect(waitingBoard(waitMission({b:{kind:'gateway',summary:'别人的等待'}}))).not.toContain('ln-board-wait')
  // Kinds this build does not know stay hidden instead of guessing.
- expect(botBoardTargets([waitingAgent],[],[waitMission({a:{kind:'future_kind',summary:'x'}})],[])[0]?.wait).toBeNull()
- expect(botBoardWait('a',[waitMission({a:{kind:'future_kind',summary:'x'}})])).toBeNull()
+ const futureWait={kind:'future_kind',summary:'x'} as unknown as ActiveRunWaitView
+ expect(botBoardTargets([waitingAgent],[],[waitMission({a:futureWait})],[])[0]?.wait).toBeNull()
+ expect(botBoardWait('a',[waitMission({a:futureWait})])).toBeNull()
  // A missing summary still shows the honest label only.
- expect(botBoardTargets([waitingAgent],[],[waitMission({a:{kind:'gateway'}})],[])[0]?.wait).toEqual({kind:'gateway',label:'等网关',summary:'',full:''})
+ const missingSummary={kind:'gateway'} as unknown as ActiveRunWaitView
+ expect(botBoardTargets([waitingAgent],[],[waitMission({a:missingSummary})],[])[0]?.wait).toEqual({kind:'gateway',label:'等网关',summary:'',full:''})
 })
 
 it('attributes a wait to the card mission instead of mixing missions',()=>{

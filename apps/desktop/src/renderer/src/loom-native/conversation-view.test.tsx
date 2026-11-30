@@ -1,9 +1,10 @@
-import { createElement } from 'react'
+import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentProfile, ConversationItem, ThreadSnapshot } from './types'
 import type { ActionApprovalView, DomainEventView, LoomArtifact, LoomCandidate, MissionRecord } from '@contracts'
-import { ConversationView } from './ConversationView'
+import { ApprovalRequestCard, ConversationView } from './ConversationView'
+import { ArtifactQuoteChip } from './ArtifactQuote'
 import type { WorkBundle } from './types'
 
 vi.mock('../MemberAvatar', async () => {
@@ -13,6 +14,18 @@ vi.mock('../MemberAvatar', async () => {
       h('span', { className: 'member-avatar', 'data-agent': props.agentId }))
   }
 })
+
+type TestButton = ReactElement<{ onClick?(): void; disabled?: boolean; children?: ReactNode; 'aria-label'?: string }>
+
+function elements(node: ReactNode): ReactElement[] {
+  if (!isValidElement(node)) return []
+  const children = (node.props as { children?: ReactNode }).children
+  return [node, ...Children.toArray(children).flatMap(elements)]
+}
+
+function buttons(node: ReactNode): TestButton[] {
+  return elements(node).filter((element): element is TestButton => element.type === 'button')
+}
 
 const agent = (agentId: string, displayName: string): AgentProfile =>
   ({ agentId, displayName, avatarRef: null, teamRole: '助手' } as unknown as AgentProfile)
@@ -206,6 +219,16 @@ describe('artifact quotes in chat', () => {
     expect(html).not.toContain('artifact=&quot;art-1')
   })
 
+  it('removes the pending artifact quote through the chip action', () => {
+    const onRemove = vi.fn()
+    const [remove] = buttons(ArtifactQuoteChip({
+      quote: { artifactId: 'art-1', version: 2, kind: 'text', text: '核对首页截图' }, onRemove
+    }))
+    expect(remove?.props['aria-label']).toBe('移除成果引用')
+    remove?.props.onClick?.()
+    expect(onRemove).toHaveBeenCalledOnce()
+  })
+
   it('shows the pending artifact quote as a removable composer chip', () => {
     const html = view(snapshot('发版群', [member('a1', 'Nova')]) as unknown as ThreadSnapshot, item(), { artifactId: 'art-1', version: 2, kind: 'text', text: '核对首页截图' })
     expect(html).toContain('data-slot="artifact-quote-chip"')
@@ -231,6 +254,42 @@ describe('approval cards above composer', () => {
     expect(html).toContain('等待较久')
     expect(html).not.toContain('已过期')
     expect(html.indexOf('ln-approval-request')).toBeLessThan(html.indexOf('class="ln-composer"'))
+  })
+})
+
+describe('pending approval option actions', () => {
+  const pending: ActionApprovalView = {
+    id: 'ap1', actionId: 'ac1', actionKind: 'shell.command', actionSummary: '运行 npm test', canonicalInput: {},
+    reason: '这条命令会写入工作目录', agentRunId: 'r1', agentId: 'a1', adapterKind: 'pi',
+    nativeMethod: null, requestDigest: null, permissionSemantics: 'core_enforced_v1',
+    options: [
+      { optionId: 'o1', kind: 'allow_once', label: '允许一次', consequence: '只运行这一条命令', nativeResponseDigest: 'd1' },
+      { optionId: 'o2', kind: 'allow_session', label: '本次会话允许', consequence: '本会话不再询问', nativeResponseDigest: 'd2' }
+    ],
+    status: 'pending', requestedForUserId: 'local_user', resolvedByType: null, resolvedById: null,
+    resolutionCode: null, version: 1, requestedAt: '2026-11-22T00:00:00.000Z', resolvedAt: null
+  }
+
+  it('carries the exact approval id and Core option from the clicked card button', () => {
+    const onResolve = vi.fn()
+    const [once, session] = buttons(ApprovalRequestCard({
+      approval: pending, agentName: 'Nova', busy: false, onResolve
+    }))
+    expect(once?.props.children).toBe('允许一次')
+    expect(session?.props.children).toBe('本次会话允许')
+    session?.props.onClick?.()
+    expect(onResolve).toHaveBeenCalledTimes(1)
+    expect(onResolve).toHaveBeenCalledWith('ap1', 'o2')
+  })
+
+  it('disables every choice while the same request is being submitted', () => {
+    const onResolve = vi.fn()
+    const choices = buttons(ApprovalRequestCard({
+      approval: pending, agentName: 'Nova', busy: true, onResolve
+    }))
+    expect(choices).toHaveLength(2)
+    expect(choices.every(choice => choice.props.disabled === true)).toBe(true)
+    expect(onResolve).not.toHaveBeenCalled()
   })
 })
 

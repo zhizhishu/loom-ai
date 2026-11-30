@@ -33,6 +33,7 @@ import { storedPanelWidth, fittedPanelWidths, type PanelSide, type PanelWidths }
 import { SetupChecklist } from './SetupChecklist'
 import { readWorkspaceDefault } from './workspace-defaults'
 import { readMcpConnections } from './mcp-service'
+import { resolveRoomPermission, roomPort } from './room-service'
 
 // Load optional editors only when opened; keep them mounted after first use so
 // transport-unknown drafts cannot be discarded by closing a modal.
@@ -310,8 +311,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (!snapshot || !approval || approvalBusy || !approval.options.some(option => option.optionId === optionId)) return
     setApprovalBusy(true)
     try {
-      const result = await environment.client.request<StoredCommandResult>('action.approvals.resolve', { commandId: crypto.randomUUID(), threadId: snapshot.thread.id, approvalId, expectedVersion: approval.version, optionId, reason: `用户选择原生选项：${optionId}。` })
-      if (result.status === 'rejected') throw new Error(result.code || '授权未被接受，请刷新后重试。')
+      // The shared resolver validates the pending option and Core version, and treats a
+      // missing/unknown receipt as uncertainty: only applied/accepted refreshes the room.
+      await resolveRoomPermission(roomPort(environment), { threadId: snapshot.thread.id, approval, optionId })
       await data.refresh()
     } catch (error) { report(error) } finally { setApprovalBusy(false) }
   }
