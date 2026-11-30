@@ -2279,7 +2279,7 @@
   "取消": "Cancel",
   "创建": "Create",
   "关闭": "Close",
-  "工作目录": "Workspace folders",
+  "工作目录": "Workspace",
   "不绑定工作目录": "No workspace",
   "选择项目": "Choose a project",
   "选择工作目录…": "Choose a workspace…",
@@ -2296,7 +2296,7 @@
   "已选 {0}": "{0} selected",
   "选择工作目录后，对话会在这里成组显示。": "Choose a workspace to group its chats here.",
   "还没有对话": "No chats yet",
-  "对话": "Threads",
+  "对话": "Chat",
   "设置与应用更新": "Settings and app updates",
   "设置，打开上次保留的设置页面": "Settings, return to the last settings page",
   "本机显示位置": "Window position",
@@ -5213,5 +5213,7 @@
   "全局搜索": "Global search",
   "归属": "Ownership",
   "对象": "Subject",
-  "维护": "Maintenance"
+  "维护": "Maintenance",
+  "打开工作目录": "Workspace folders",
+  "打开对话": "Threads"
 }
