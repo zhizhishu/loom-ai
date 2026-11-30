@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { uiAttribute } from '../interface-language'
 
 /** Mikka `components/chat/collapsible-message.tsx`：超过 320px 才折叠，折叠后露出约 240px。 */
 export const MESSAGE_FOLD_AFTER = 320
@@ -33,6 +34,6 @@ export function CollapsibleMessage({ children }: { children: ReactNode }) {
       onClick={() => {
         setOpen(value => !value)
         if (open) requestAnimationFrame(() => frame.current?.scrollIntoView({ block: 'nearest' }))
-      }}>{open ? '收起' : '显示更多'}</button>}
+      }}>{open ? uiAttribute('收起') : uiAttribute('显示更多')}</button>}
   </div>
 }

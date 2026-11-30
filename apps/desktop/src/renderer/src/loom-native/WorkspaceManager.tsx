@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
+import { uiAttribute } from '../interface-language'
 import type {BusinessEnvironment} from '../business-environment'
 import type {NavigationSnapshot,NavigationPreferencesSnapshot,WorkspaceSelection} from '@contracts'
 import {SurfaceDialog,FormMessage} from './Controls'
@@ -92,7 +93,7 @@ export function WorkspaceManager({open=true,embedded=false,environment,theme,onC
       <div className="ln-workspace-choice"><Icon name="files" size={23}/><span><strong>{defaultRoot?.name||'主机默认快速对话'}</strong><small>{defaultRoot?.projectPath||'未固定到项目目录'}</small></span>{defaultRoot&&<button className="ln-text-action" type="button" disabled={busy} onClick={clearDefault}>取消默认</button>}</div>
       {error&&<FormMessage error>{error}</FormMessage>}
       {message&&<FormMessage>{message}</FormMessage>}
-      <div className="ln-panel-title"><h3>已登记项目</h3><small>{entries.length} 个目录</small></div>
+      <div className="ln-panel-title"><h3>已登记项目</h3><small>{uiAttribute("{0} 个目录", entries.length)}</small></div>
       <div className="ln-workspace-registered" aria-label="已登记的工作目录">
         {entries.map(entry=><div className="ln-workspace-registered-row" key={entry.projectPath}>
           <Icon name="files" size={18}/>

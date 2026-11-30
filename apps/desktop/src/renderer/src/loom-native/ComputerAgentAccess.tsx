@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { uiAttribute } from '../interface-language'
 import type { ThreadClient } from '../camp-client'
 import type { AgentProfile } from './types'
 import type { ComputerAgentApproval, ComputerAgentGrant, ComputerAgentGrants, ComputerAgentMode, ComputerAgentPort, ComputerDevice } from './host-services'
@@ -155,7 +156,7 @@ export function ComputerAgentAccess({ port, client, agent, device, theme }: {
     {error && <FormMessage error>{error}</FormMessage>}
     {notice && <FormMessage>{notice}</FormMessage>}
     {!port || catalog?.limits.configured === false ? <p className="ln-muted">这台电脑尚未启用助手操作。</p> : <>
-      {owned.map(item => <div key={item.grantId} className="ln-computer-grant-row"><span><strong>{item.scope === 'control' ? '查看与点击、输入' : '仅查看屏幕'}</strong><small>{item.state === 'active' && item.expiresAt > now ? `剩余约 ${Math.ceil((item.expiresAt - now) / 1000)} 秒` : '已失效，可清理'}</small></span><button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void revoke(item) }}>撤销</button></div>)}
+      {owned.map(item => <div key={item.grantId} className="ln-computer-grant-row"><span><strong>{item.scope === 'control' ? '查看与点击、输入' : '仅查看屏幕'}</strong><small>{item.state === 'active' && item.expiresAt > now ? uiAttribute("剩余约 {0} 秒", Math.ceil((item.expiresAt - now) / 1000)) : '已失效，可清理'}</small></span><button type="button" className="ln-action is-danger" disabled={busy} onClick={() => { void revoke(item) }}>撤销</button></div>)}
       {port.modeStatus && <ComputerAgentModeControls mode={mode} modeReady={modeReady} busy={busy} onChoose={next => { void chooseMode(next) }}/>}
       <ComputerAgentApprovalCards approvals={approvals} busy={busy} onDecide={(item, decision, scope) => { void decide(item, decision, scope) }}/>
       {!runtime && <p className="ln-muted">先为助手选择运行方式。</p>}

@@ -189,7 +189,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   // 口径照上游 pi-purge.ts:263（`已开启（${mode}），每轮注入 ${body.length} 字符`）。
   const purgeStatus = !savedPurge || savedPurge.mode === 'off'
     ? '已保存：关闭（Off）— 不注入人格，只使用 Pi 原始系统提示词。'
-    : `已保存：追加（Append）— 每轮注入 ${savedPurge.persona.length} 字符，并保留 Pi 原始系统提示词。`
+    : uiAttribute("已保存：追加（Append）— 每轮注入 {0} 字符，并保留 Pi 原始系统提示词。", savedPurge.persona.length)
   // Both 「运行与权限」and 「人格」save through one path, so a permission change
   // (including the one-click Pi file grant) still gets its own confirmation.
   const requestSave = () => { if (changedDangerous.length) setDangerConfirm(true); else void saveRuntime() }

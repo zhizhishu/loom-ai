@@ -6083,5 +6083,15 @@
   "接受前已编辑": "Edited before acceptance",
   "非当前授权": "outside current approval",
   "正式记忆 {0} · 版本 {1}": "Official memory {0} · Revision {1}",
-  "正式记忆 {0} · 版本 {1} · 接受前已编辑": "Official memory {0} · Revision {1} · Edited before acceptance"
+  "正式记忆 {0} · 版本 {1} · 接受前已编辑": "Official memory {0} · Revision {1} · Edited before acceptance",
+  "欢迎": "Welcome",
+  "连接模型": "Connect model",
+  "显示更多": "Show more",
+  "{0} 位已选": "{0} selected",
+  "{0} 个目录": "{0} folders",
+  "{0} 项已选": "{0} items selected",
+  "已保存：追加（Append）— 每轮注入 {0} 字符，并保留 Pi 原始系统提示词。": "Saved: Append — injects {0} characters into every turn while preserving the original Pi system prompt.",
+  "发现 {0} 项": "{0} items found",
+  "剩余约 {0} 秒": "About {0} seconds remaining",
+  "管理群聊成员": "Manage group members"
 }

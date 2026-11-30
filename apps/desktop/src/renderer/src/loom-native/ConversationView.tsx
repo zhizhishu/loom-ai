@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { uiAttribute } from '../interface-language'
 import type { ActionApprovalView, AgentRunView, DomainEventView, HostPlatformKey, ThreadMessageView } from '@contracts'
 import type { AgentProfile, ArtifactSelection, ConversationItem, ThreadSnapshot, WorkBundle } from './types'
 import { AgentMarkdown } from './AgentMarkdown'
@@ -391,7 +392,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         <span>{snapshot.thread.projectBindingKind==='directory'
           ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||'当前项目')
           : '主机默认根'}</span></button>}
-      {onMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label="管理群聊成员" onClick={onMembers}><Icon name="people" size={15}/><span>{snapshot.members.filter(member => member.membershipStatus === 'active').length} 位助手</span></button>}
+      {onMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={onMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
       {inspectorHidden && <IconButton icon="board" label="打开工作面板" onClick={onShowWork} className="ln-chat-work-toggle"/>}
     </header>
     {/* 聊天 | 成果（Mikka ThreadSegments）：线程产出过什么才出现，否则顶栏保持原样。 */}
