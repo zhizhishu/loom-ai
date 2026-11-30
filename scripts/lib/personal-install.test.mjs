@@ -568,7 +568,7 @@ test('rollback fully verifies both installed versions and install stays strict',
     /\$current = Verify-Package \(Join-Path \$InstallDirectory "versions\\\$\(\$state\.current\)"\) -Installed\n/,
     'the current installed version must be verified as installed')
   assert.match(rollback,
-    /\$previous = Verify-Package \(Join-Path \$InstallDirectory "versions\\\$previousCommit"\) -Installed\n/,
+    /\$previous = Verify-Package \(Join-Path \$InstallDirectory "versions\\\$\(\$state\.previous\)"\) -Installed\n/,
     'the previous installed version must be verified as installed')
 
   // Every Rollback call is a full closure verification: the entry-check switch
@@ -856,73 +856,23 @@ test('an unstarted upgrade can be rolled back without opening personal data', { 
   assert.equal(existsSync(f.data), false)
 })
 
-// Version compatibility: a version installed before the LOOM rename ships
-// rovai*-named programs, a current one ships loom*-named programs. Switching
-// between them must work on the strength of each version's own manifest file
-// list. installation.json keeps its existing schema and keys, so the check is
-// about which manifest key is read, not about a new state field.
-test('a pre-rename version and a current version roll back onto each other', { skip: !windows }, t => {
+// There is no released personal installation to migrate. If an old or damaged
+// installation.json cannot be read as the current format, Install ignores it
+// and starts with a fresh state instead of maintaining legacy-format branches.
+test('an unreadable legacy installation state is treated as a fresh install', { skip: !windows }, t => {
   const f = fixture(t)
   const legacy = makePackage(f.root, 'a', { version: 'v1.72', projectionSchema: 184 }, { generation: 'rovai' })
   const current = makePackage(f.root, 'b', { version: 'v1.72', projectionSchema: 184 })
-  // The legacy package really does carry only the rovai program names.
   const legacyManifest = JSON.parse(readFileSync(join(legacy, 'candidate-manifest.json'), 'utf8'))
-  assert.equal(hasOwn(legacyManifest.files, 'rovai-server.exe'), true)
-  assert.equal(hasOwn(legacyManifest.files, 'loom-server.exe'), false)
   seedInstalledVersion(f, legacy)
   writeInstallationState(f, { current: legacyManifest.commit })
-  assert.equal(state(f.install).schema, 1)
-  installPackage(current, f)
-  assert.equal(state(f.install).previous, 'a'.repeat(40))
-  // Untouched upgrade: both directions are safe before any version has opened
-  // the personal data root.
-  assert.equal(run('Rollback', f.install).status, 0)
-  assert.equal(state(f.install).current, 'a'.repeat(40))
-  assert.equal(state(f.install).previous, 'b'.repeat(40))
-  assert.equal(state(f.install).schema, 1, 'a version switch never rewrites the schema')
-  // The state file still carries exactly the existing keys.
-  assert.deepEqual(Object.keys(state(f.install)).sort(),
-    ['current', 'dataDirectory', 'lastStarted', 'port', 'previous', 'runtimes', 'schema'])
   installPackage(current, f)
   assert.equal(state(f.install).current, 'b'.repeat(40))
-})
-
-// lastStarted records the current commit, but the guard must read the Server
-// digest through the key that the *last-started* version's manifest declares.
-// A legacy key would be unknown to a current manager, so the check is only
-// meaningful if the recorded version is still verified by its own file list.
-test('a current version may start after a pre-rename version started the same data', { skip: !windows }, t => {
-  const f = fixture(t)
-  const legacyManifest = seedInstalledVersion(f,
-    makePackage(f.root, 'a', { version: 'v1.72', projectionSchema: 184 }, { generation: 'rovai' }))
-  writeInstallationState(f, { current: legacyManifest.commit })
-  markStarted(f.install)
-  installPackage(makePackage(f.root, 'b', { version: 'v1.72', projectionSchema: 184 }), f)
-  // The synthetic Server does not run, so the start fails at launch, never at
-  // the data-format guard: a legacy manifest key must not be read as a change.
-  const started = run('Start', f.install)
-  assert.doesNotMatch(started.stderr, /cannot safely open data from the last-started version/,
-    started.stderr || started.stdout)
-  assert.doesNotMatch(started.stderr, /The property '[\w.-]+' cannot be found|SetValueInvocationException/,
-    'the per-version manifest key lookup must not fail on a legacy key')
-  assert.equal(state(f.install).lastStarted, 'b'.repeat(40))
-  assert.equal(state(f.install).schema, 1)
-})
-
-test('a newer version still cannot start on data written by a pre-rename version', { skip: !windows }, t => {
-  const f = fixture(t)
-  // The legacy version declared a newer projection schema, so opening it with
-  // the older current package is the downgrade the guard must refuse.
-  const legacyManifest = seedInstalledVersion(f,
-    makePackage(f.root, 'a', { version: 'v2', projectionSchema: 200 }, { generation: 'rovai' }))
-  writeInstallationState(f, { current: legacyManifest.commit })
-  markStarted(f.install)
-  installPackage(makePackage(f.root, 'b', { version: 'v1.72', projectionSchema: 184 }), f)
-  const denied = run('Start', f.install)
-  assert.notEqual(denied.status, 0)
-  assert.match(denied.stderr, /cannot safely open data/)
-  assert.equal(state(f.install).lastStarted, 'a'.repeat(40))
-  assert.equal(existsSync(f.data), false)
+  assert.equal(state(f.install).previous, null)
+  assert.equal(state(f.install).lastStarted, null)
+  const rollback = run('Rollback', f.install)
+  assert.notEqual(rollback.status, 0)
+  assert.match(rollback.stderr, /no previous version/)
 })
 
 test('package traversal, missing files and junctions fail before installation', { skip: !windows }, t => {

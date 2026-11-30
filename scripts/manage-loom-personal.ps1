@@ -153,6 +153,12 @@ function Test-StateKey($State, [string]$Name) {
     return $false
 }
 
+function Test-SavedKey($State, [string]$Name) {
+    if (-not $State) { return $false }
+    if ($State -is [Collections.IDictionary]) { return Test-StateKey $State $Name }
+    return $null -ne $State.PSObject.Properties[$Name]
+}
+
 function Get-SavedValue($State, [string]$Name) {
     # StrictMode-safe read of installation.json properties that older versions
     # may not have written yet.
@@ -499,6 +505,9 @@ function Write-AtomicJson([string]$Path, $Value) {
 
 function Read-State([string]$Root) {
     $state = Read-Json (Join-Path $Root 'installation.json')
+    foreach ($required in @('schema', 'current', 'previous', 'lastStarted', 'dataDirectory', 'port')) {
+        if (-not (Test-SavedKey $state $required)) { throw 'LOOM installation information is invalid.' }
+    }
     $previous = Get-SavedValue $state 'previous'
     $lastStarted = Get-SavedValue $state 'lastStarted'
     if ((Get-SavedValue $state 'schema') -ne 1 -or (Get-SavedValue $state 'current') -cnotmatch '^[0-9a-f]{40}$' -or
@@ -604,7 +613,12 @@ try {
     try { $lease = [IO.File]::Open((Join-Path $InstallDirectory '.install-lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
     catch { throw 'LOOM is running or another installation is in progress. Close its console and try again.' }
     $statePath = Join-Path $InstallDirectory 'installation.json'
-    $state = if (Test-Path -LiteralPath $statePath) { Read-State $InstallDirectory } else { $null }
+    # LOOM has not shipped a persistent personal installation yet. A state file
+    # that cannot be read as the current format is ignored as a fresh install;
+    # there is no legacy-format compatibility branch to maintain.
+    $state = if (Test-Path -LiteralPath $statePath) {
+        try { Read-State $InstallDirectory } catch { $null }
+    } else { $null }
 
     if ($Action -eq 'Install') {
         Assert-Stopped $InstallDirectory
@@ -657,8 +671,8 @@ try {
         $rollback = $launcher.Replace('-Action Start ', '-Action Rollback ')
         [IO.File]::WriteAllText((Join-Path $InstallDirectory 'Rollback-Loom.cmd'), $rollback, $utf8)
         [IO.File]::WriteAllText((Join-Path $InstallDirectory 'Open-Loom.url'), "[InternetShortcut]`r`nURL=http://127.0.0.1:$Port/`r`n", $utf8)
-        $previous = if ($state -and $state.current -ne $manifest.commit) { $state.current } elseif ($state) { Get-SavedValue $state 'previous' } else { $null }
-        $lastStarted = if ($state) { Get-SavedValue $state 'lastStarted' } else { $null }
+        $previous = if ($state -and $state.current -ne $manifest.commit) { $state.current } elseif ($state) { $state.previous } else { $null }
+        $lastStarted = if ($state) { $state.lastStarted } else { $null }
         # schema stays 1: this is an added JSON property, not a data-contract
         # change, and older managers simply ignore it.
         $state = [ordered]@{ schema = 1; current = $manifest.commit; previous = $previous; dataDirectory = $DataDirectory
@@ -675,7 +689,7 @@ try {
         Set-SavedRuntimes $state (Get-SavedRuntimes $state)
         $state | ConvertTo-Json -Depth 4
     } elseif ($Action -eq 'Rollback') {
-        if (-not $state -or -not (Get-SavedValue $state 'previous')) { throw 'There is no previous version to switch to.' }
+        if (-not $state -or -not $state.previous) { throw 'There is no previous version to switch to.' }
         Assert-Stopped $InstallDirectory
         # Both operands are already-installed versions, never a package being
         # installed. A rollback target installed before the LOOM rename ships
@@ -690,11 +704,10 @@ try {
         # here. Rollback therefore never uses -EntryCheckOnly, and a launch-speed
         # shortcut cannot downgrade it.
         $current = Verify-Package (Join-Path $InstallDirectory "versions\$($state.current)") -Installed
-        $previousCommit = Get-SavedValue $state 'previous'
-        $previous = Verify-Package (Join-Path $InstallDirectory "versions\$previousCommit") -Installed
+        $previous = Verify-Package (Join-Path $InstallDirectory "versions\$($state.previous)") -Installed
         # Before a newer build ever starts, switching back cannot downgrade
         # data. Afterwards require the Core's declared data contract to match.
-        if ((Get-SavedValue $state 'lastStarted') -eq $state.current) {
+        if ($state.lastStarted -eq $state.current) {
             $currentContract = Data-Contract $current
             $previousContract = Data-Contract $previous
             if (-not $currentContract -or $currentContract -cne $previousContract) {
@@ -704,7 +717,7 @@ try {
         $from = $state.current
         # Rebuild instead of assigning: a legacy state may lack these properties
         # and PowerShell 5.1 dictionary state rejects writes to absent keys.
-        $state = Set-SavedValue $state 'current' $previousCommit
+        $state = Set-SavedValue $state 'current' $state.previous
         $state = Set-SavedValue $state 'previous' $from
         Write-AtomicJson $statePath $state
         Write-Host 'Previous program version selected. Personal data was kept. Open Start-Loom.cmd to continue.'
@@ -714,9 +727,8 @@ try {
         # Start is the hot path: it rechecks entry points only, and the full
         # closure was verified when this version was installed or rolled back to.
         $selected = Verify-Package $release -Installed -EntryCheckOnly
-        $startedCommit = Get-SavedValue $state 'lastStarted'
-        if ($startedCommit -and $startedCommit -ne $state.current) {
-            $last = Verify-Package (Join-Path $InstallDirectory "versions\$startedCommit") -Installed -EntryCheckOnly
+        if ($state.lastStarted -and $state.lastStarted -ne $state.current) {
+            $last = Verify-Package (Join-Path $InstallDirectory "versions\$($state.lastStarted)") -Installed -EntryCheckOnly
             # Compare the Server bytes of both versions by the key each version's
             # own manifest declares: an older rovai-named version and a current
             # loom-named one are the same program under a different name.
