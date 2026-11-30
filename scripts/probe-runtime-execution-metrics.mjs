@@ -7,7 +7,8 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { startQualificationCore } from './lib/qualification-core.mjs'
-import { stagedCorePath } from './lib/core-binary-paths.mjs'
+import { CURRENT_PACKAGE_GENERATION, stagedCorePath } from './lib/core-binary-paths.mjs'
+import { PACKAGE_GENERATIONS } from './lib/package-generation.mjs'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend, composerDocumentForAddress } from './lib/create-configured-camp.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
@@ -43,12 +44,23 @@ if (kind === 'kimi-code-cli' && !process.env.ROVAI_METRICS_NATIVE_HOME) {
 const fixture = await realpath(process.env.ROVAI_METRICS_FIXTURE_ROOT ?? await mkdtemp(join(tmpdir(), `rovai-runtime-metrics-${kind}-`)))
 const data = join(fixture, 'user-data'), workspacePath = join(fixture, 'workspace')
 const rawPath = join(fixture, 'native-shapes.jsonl')
-const coreSource = stagedCorePath({ repositoryRoot: repository, targetKey: 'macos-arm64', override: process.env.ROVAI_METRICS_CORE })
+// An explicit Core still wins over the staged default, so an operator can drive
+// any build; the CLI copied beside it is then that Core's own generation.
+const coreSource = process.env.ROVAI_METRICS_CORE
+  ?? stagedCorePath({ repositoryRoot: repository, targetKey: 'macos-arm64' })
 // The fixture copy keeps the source program name, so this probe never spells one.
 const fixtureCore = join(fixture, basename(coreSource))
+// Core resolves its bundled Agent CLI beside its own executable, so the fixture
+// needs the same generation's CLI. The name table is the only place that
+// spelling lives: the chosen Core's generation picks it, and a Core that is
+// neither shipped spelling keeps the current generation.
+const coreFile = basename(coreSource)
+const cliGeneration = Object.keys(PACKAGE_GENERATIONS).find(name => coreFile === PACKAGE_GENERATIONS[name].core
+  || coreFile === `${PACKAGE_GENERATIONS[name].core}.exe`) ?? CURRENT_PACKAGE_GENERATION
+const cliFile = `${PACKAGE_GENERATIONS[cliGeneration].cli}${coreFile.endsWith('.exe') ? '.exe' : ''}`
 await copyFile(coreSource, fixtureCore); await chmod(fixtureCore, 0o700)
-await copyFile(join(dirname(coreSource), 'rovai'), join(fixture, 'rovai'))
-await chmod(join(fixture, 'rovai'), 0o700)
+await copyFile(join(dirname(coreSource), cliFile), join(fixture, cliFile))
+await chmod(join(fixture, cliFile), 0o700)
 // Release Core resolves bundled Skills beside its owned executable. Copy the
 // source bundle; the installed library remains isolated under this fixture.
 await cp(join(repository, 'skills'), join(fixture, 'skills'), { recursive: true })

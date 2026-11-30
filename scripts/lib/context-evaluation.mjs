@@ -35,18 +35,17 @@ export async function buildProduct(repository, directory, { timeoutMs = 30 * 60_
   repository = resolve(repository); directory = resolve(directory)
   await mkdir(directory, { mode: 0o700 })
   const before = await sourceFingerprint(repository)
-  const command = ['cargo', 'build', '--locked', '-p', 'rovai-core', '--bin', 'loom-core', '--bin', 'rovai', '--target-dir', join(repository, 'target')]
+  const command = ['cargo', 'build', '--locked', '-p', 'rovai-core', '--bin', 'loom-core', '--bin', 'loom', '--target-dir', join(repository, 'target')]
   const execution = await runCaptured(command[0], command.slice(1), { cwd: repository, timeoutMs, maxOutputBytes: 16 * 1024 * 1024 })
   await writePrivateJsonExclusive(join(directory, 'build-execution.json'), execution)
   if (execution.code !== 0 || execution.timedOut || execution.outputOverflow) throw new Error('Product build did not complete; build evidence retained')
   const after = await sourceFingerprint(repository)
   if (digestJson(before) !== digestJson(after)) throw new Error('Source changed while building')
-  const extension = process.platform === 'win32' ? '.exe' : ''
-  // The built Core is the generation table's program, not this module's spelling.
+  // Both built programs are the generation table's, not this module's spelling.
   const programs = debugProgramPaths({ repositoryRoot: repository })
-  const core = join(directory, basename(programs.core)), cli = join(directory, `rovai${extension}`)
+  const core = join(directory, basename(programs.core)), cli = join(directory, basename(programs.cli))
   await copyFile(programs.core, core)
-  await copyFile(join(repository, 'target', 'debug', `rovai${extension}`), cli)
+  await copyFile(programs.cli, cli)
   const manifest = { schemaVersion: 1, repository, core, cli, source: after, coreDigest: await digestFile(core), cliDigest: await digestFile(cli), builtAt: new Date().toISOString(), command, profile: 'debug' }
   await writePrivateJsonExclusive(join(directory, 'product.json'), manifest)
   return manifest

@@ -27,6 +27,10 @@ import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 
+// Frozen pre-rename artifact: this build predates the program rename, so the
+// Core file stays `rovai-core.exe` (pre-rename `rovai` generation) together with
+// its frozen digest. Neither the file name nor DEFAULT_CORE_SHA256 may change:
+// the evidence is a record of that exact binary, not a current-generation build.
 export const DEFAULT_CORE_BINARY = join(
   repository, '_artifacts', 'loom-v2-user-authorized-20261115', 'build-current', 'rovai-core.exe'
 )
