@@ -1403,9 +1403,10 @@ impl PiHost {
                 (requested_provider, requested_model_id, model)
             } else if requested_provider == "loom" {
                 let fallback = catalog_models.into_iter().flatten().find(|model| {
-                    model.get("provider").and_then(Value::as_str) == Some("loom")
+                    model.get("provider").and_then(Value::as_str)
+                        == Some(rovai_core::pi_provider_settings::PROVIDER_ID)
                         && model.get("id").and_then(Value::as_str)
-                            == Some("deepseek-v4.1-flash")
+                            == Some(rovai_core::pi_provider_settings::DEFAULT_MODEL_ID)
                 });
                 let Some(fallback) = fallback else {
                     return Err(activation_failure(
@@ -1420,11 +1421,10 @@ impl PiHost {
                 // selection falls back to the current managed model instead of
                 // bricking the seeded 主助手. Foreign providers keep the strict
                 // explicit-selection failure.
-                effective_model_id =
-                    "pi://model?provider=loom&id=deepseek-v4.1-flash".to_string();
+                effective_model_id = rovai_core::pi_provider_settings::default_model_identity();
                 (
-                    "loom".to_string(),
-                    "deepseek-v4.1-flash".to_string(),
+                    rovai_core::pi_provider_settings::PROVIDER_ID.to_string(),
+                    rovai_core::pi_provider_settings::DEFAULT_MODEL_ID.to_string(),
                     fallback,
                 )
             } else {
