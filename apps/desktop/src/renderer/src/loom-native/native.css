@@ -189,7 +189,7 @@
 .ln-conversation-main{display:flex;align-items:center;gap:10px;min-width:0;min-height:100%;flex:1;text-align:left;padding:6px 30px 6px 9px!important}
 .ln-conversation-row:has(.ln-unread-dot) .ln-conversation-main{padding-right:31px!important}
 .ln-conversation-edit{position:absolute;right:11px;top:50%;transform:translateY(-50%);height:25px;width:25px;border-radius:7px!important;display:flex;align-items:center;justify-content:center;opacity:0;color:var(--ln-muted)!important;background:var(--ln-card)!important}
-.ln-conversation-row:hover .ln-conversation-edit,.ln-conversation-row:focus-within .ln-conversation-edit{opacity:1}
+.ln-conversation-row:hover .ln-conversation-edit,.ln-conversation-row:focus-within .ln-conversation-edit,.ln-primary-hero:hover .ln-conversation-edit,.ln-primary-hero:focus-within .ln-conversation-edit{opacity:1}
 .ln-conversation-row .ln-unread-dot{right:3px;top:23px;width:5px;height:5px}
 .ln-conversation-edit:hover{color:var(--ln-blue)!important;background:var(--ln-bg)!important}
 @media (pointer:coarse){.ln-conversation-edit{opacity:1}}
