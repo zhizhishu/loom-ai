@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -6,13 +7,14 @@ import { createInterface as createLineInterface } from 'node:readline'
 import { createInterface as createPromptInterface } from 'node:readline/promises'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath, debugProgramPaths } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
 } from './lib/runtime-camp-files-root.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
 
-const usage = `Usage: pnpm accept:network-recovery
+const usage = `Usage: pnpm accept:network-recovery [--help | --check-paths]
 
 Runs the two interactive macOS qualification chains required by v1.53:
   1. Claude Code keeps ownership while its native API retry recovers.
@@ -22,6 +24,12 @@ Runs the two interactive macOS qualification chains required by v1.53:
 The script never changes network settings. It pauses twice for the operator to
 disconnect Wi-Fi, and twice to reconnect it. If the script aborts while the
 machine is offline, reconnect Wi-Fi manually.
+
+Options:
+  --help         print this usage and exit
+  --check-paths  print the resolved Core/CLI programs this run would drive and
+                 exit, without starting a Runtime, prompting, or writing a
+                 fixture. Use it to verify a build tree before an interactive run.
 
 Optional environment variables:
   ROVAI_NETWORK_RECOVERY_ACCEPT_FIXTURE_ROOT  isolated data/workspace root
@@ -34,6 +42,26 @@ if (process.argv.includes('--help')) {
   process.exit(0)
 }
 
+const root = resolve(import.meta.dirname, '..')
+// The Core program name belongs to the generation table, not to this script: the
+// package still builds as `rovai-core`, but it produces `loom-core`/`loom`. The
+// helper is the only place that spelling is decided.
+const coreExecutable = debugCorePath({ repositoryRoot: root })
+
+if (process.argv.includes('--check-paths')) {
+  const programs = debugProgramPaths({ repositoryRoot: root })
+  process.stdout.write(`${JSON.stringify({
+    ok: true,
+    platform: process.platform,
+    generation: programs.generation,
+    coreExecutable,
+    cliExecutable: programs.cli,
+    coreExecutableExists: existsSync(coreExecutable),
+    cliExecutableExists: existsSync(programs.cli)
+  }, null, 2)}\n`)
+  process.exit(0)
+}
+
 if (process.platform !== 'darwin') {
   throw new Error('Network interruption recovery acceptance currently requires macOS')
 }
@@ -41,7 +69,6 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
   throw new Error('Network interruption recovery acceptance requires an interactive terminal')
 }
 
-const root = resolve(import.meta.dirname, '..')
 const fixtureRoot = await realpath(
   process.env.ROVAI_NETWORK_RECOVERY_ACCEPT_FIXTURE_ROOT
     ?? await mkdtemp(join(tmpdir(), 'rovai-network-recovery-accept-'))
@@ -356,7 +383,7 @@ try {
 }
 
 function startCore(dataDirectory) {
-  const child = spawn(join(root, 'target', 'debug', 'rovai-core'), [
+  const child = spawn(coreExecutable, [
     ...coreDataDirectoryArguments(dataDirectory),
     '--skill-library-root', join(dataDirectory, 'managed-skill-library'),
     '--mcp-config-path', join(dataDirectory, 'mcp.json')
@@ -385,7 +412,7 @@ function startCore(dataDirectory) {
   }
   child.once('error', rejectPending)
   child.once('close', (code, signal) => {
-    if (!stopping) rejectPending(new Error(`rovai-core exited early (code=${code}, signal=${signal})`))
+    if (!stopping) rejectPending(new Error(`Core (${coreExecutable}) exited early (code=${code}, signal=${signal})`))
   })
   createLineInterface({ input: child.stdout }).on('line', (line) => {
     const message = JSON.parse(line)
@@ -440,20 +467,22 @@ async function createThread(request, { name, workspace, agentId }) {
   return threadId
 }
 
+// `camp.messages.send` now takes the composed document directly; the old
+// `camp.composerDraft.get`/`save` round trip and its `draftRevision` guard are
+// gone from the Core, so this call would fail against the current build. The
+// addressing behaviour is preserved: an explicit `agentId` still becomes a
+// leading member atom, and a null agent uses the plain body.
 async function sendThreadMessage(request, { threadId, agentId = null, body, purpose }) {
-  const draft = await request('camp.composerDraft.get', { threadId })
   const address = agentId
     ? { mode: 'explicit', agentIds: [agentId] }
     : { mode: 'default' }
-  const saved = await request('camp.composerDraft.save', {
-    threadId,
-    expectedRevision: draft.revision,
-    content: composerDocumentForAddress(address, body)
-  })
   return request('camp.messages.send', {
     commandId: crypto.randomUUID(),
     threadId,
-    draftRevision: saved.revision,
+    content: composerDocumentForAddress(address, body),
+    sourceAttachments: [],
+    quotes: [],
+    replyToThreadMessageId: null,
     execution: {
       taskId: null,
       purpose,

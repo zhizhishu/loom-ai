@@ -82,7 +82,10 @@ app.whenReady().then(async () => {
   await click('[data-reopen]')
   await waitFor("Boolean(document.querySelector('.avatar-picker-upload'))")
   assert.equal(await run("!!document.querySelector('.avatar-crop-stage')"), false, 'Changing an avatar starts with selection, not old-source recropping')
-  assert.equal(await run("document.querySelector('.avatar-picker-preset-toggle').getAttribute('aria-expanded')"), 'false')
+  // Legacy human preset assistants are gone; the picker now offers generated bot
+  // shapes beside upload. The upload flow must still reopen in selection mode.
+  assert.equal(await run("Boolean(document.querySelector('.avatar-picker-bot-shape-option'))"), true)
+  assert.equal(await run("Boolean(document.querySelector('.avatar-picker-preset-toggle'))"), false)
   window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
   window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
   await waitFor("!document.querySelector('.avatar-picker-dialog')")

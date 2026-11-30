@@ -9,13 +9,18 @@ import react from '@vitejs/plugin-react'
 import electron from 'electron'
 import { build } from 'vite'
 import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'
+import { debugCorePath } from './core-binary-paths.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const source = join(root, 'scripts/fixtures/member-avatar-flow')
 test('GIF avatar survives upload, crop, reopen and reload through the real Core', { timeout: 180_000 }, async t => {
   if (!admitElectronIntegrationTest(t)) return
-  const binary = resolve(process.env.ROVAI_CORE_BINARY ?? join(root, 'target/debug', process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core'))
+  const binary = debugCorePath({
+    repositoryRoot: root,
+    generation: process.env.ROVAI_PACKAGE_GENERATION,
+    override: process.env.ROVAI_CORE_BINARY
+  })
   await access(binary)
   const suppliedFixture = process.env.ROVAI_MEMBER_AVATAR_FIXTURE_ROOT
   const fixture = await realpath(suppliedFixture ?? await mkdtemp(join(tmpdir(), 'rovai-member-avatar-flow-')))

@@ -6,11 +6,48 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createServer } from 'node:net'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
-import { stagedSidecarPath } from './lib/sidecar-targets.mjs'
+import { packagedCorePath, stagedCorePath } from './lib/core-binary-paths.mjs'
+import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
+import { hostSidecarTargetKey } from './lib/sidecar-targets.mjs'
 import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'Rovai AI.app'))
+// The default is the current packaged App. The program names of the App that is
+// actually driven come from its generation (see packagedProgramPaths), so a
+// pre-rename baseline App still starts when the caller passes it explicitly.
+const appPath = resolve(appPathArgument() ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
+const checkPaths = process.argv.includes('--check-paths')
+// `--check-paths` is static: it only answers path questions, so a non-desktop host
+// may name the staged target to inspect instead of the missing host target.
+const stagedTargetKey = checkPaths
+  ? readArgument('--target-key') ?? hostTargetOrDesktopDefault()
+  : hostSidecarTargetKey()
+// The staged Core's program name follows this host generation and the target
+// decides the suffix. An explicit `--generation` names the staged Core too, so a
+// baseline driver never mixes a Rovai App with a LOOM fixture Core by accident.
+const programGeneration = resolvePackageGeneration({
+  requested: process.env.ROVAI_PACKAGE_GENERATION ?? readArgument('--generation'),
+  inferredFrom: basename(appPath)
+}).generation
+const stagedCoreExecutable = stagedCorePath({
+  repositoryRoot: root,
+  targetKey: stagedTargetKey,
+  generation: programGeneration
+})
+if (process.argv.includes('--check-paths')) {
+  // Static check: print the same paths a real launch would use and stop before
+  // any fixture, App or Core process exists.
+  const packaged = packagedProgramPaths()
+  console.log(JSON.stringify({
+    app: appPath,
+    appExecutable: packaged.executable,
+    core: packaged.core,
+    stagedCore: stagedCoreExecutable,
+    stagedTarget: stagedTargetKey,
+    generation: packaged.generation
+  }, null, 2))
+  process.exit(0)
+}
 const fixtureRoot = process.env.ROVAI_CONVERSATION_FIND_ACCEPT_FIXTURE_ROOT
   ?? await mkdtemp(join(tmpdir(), 'rovai-conversation-find-ui-accept-'))
 const dataDir = join(fixtureRoot, 'user-data')
@@ -629,8 +666,49 @@ async function setTheme(cdp, preference) {
     `document.documentElement.dataset.theme === ${JSON.stringify(expected)}`)
 }
 
+// The App image and the bundled Core are named by the generation of the App that
+// was handed in; an App that is neither shipped spelling is refused instead of
+// being read as the current package.
+function packagedProgramPaths(generation = process.env.ROVAI_PACKAGE_GENERATION ?? readArgument('--generation')) {
+  const resolved = resolvePackageGeneration({ requested: generation, inferredFrom: basename(appPath) })
+  return {
+    generation: resolved.generation,
+    executable: appExecutablePath(appPath, { generation: resolved.generation }),
+    core: packagedCorePath({ appPath, generation: resolved.generation })
+  }
+}
+
+function readArgument(name) {
+  const index = process.argv.indexOf(name)
+  if (index === -1) return undefined
+  return process.argv[index + 1]
+}
+
+// The positional App path is the first argument that is neither a flag nor a
+// flag's value, so `--check-paths` and `--target-key <key>` may appear anywhere.
+function appPathArgument() {
+  const valued = new Set(['--target-key', '--generation'])
+  for (let index = 2; index < process.argv.length; index += 1) {
+    const argument = process.argv[index]
+    if (valued.has(argument)) { index += 1; continue }
+    if (argument.startsWith('--')) continue
+    return argument
+  }
+  return undefined
+}
+
+// The staged tree of a desktop acceptance is a desktop target; a host without a
+// sidecar target (Linux) inspects the same desktop default the App path names.
+function hostTargetOrDesktopDefault() {
+  try {
+    return hostSidecarTargetKey()
+  } catch {
+    return process.platform === 'win32' ? 'windows-x64' : 'macos-arm64'
+  }
+}
+
 async function launchApp(port, width, height, reducedMotion) {
-  const executable = join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  const executable = packagedProgramPaths().executable
   const stderr = []
   const child = spawn(executable, [
     `--remote-debugging-port=${port}`,
@@ -817,7 +895,7 @@ async function connectCdp(url) {
 }
 
 function startCore(dataDirectory) {
-  const child = spawn(stagedSidecarPath(root, 'rovai-core'), [
+  const child = spawn(stagedCoreExecutable, [
     ...coreDataDirectoryArguments(dataDirectory),
     '--skill-library-root', join(dataDirectory, 'managed-skill-library'),
     '--mcp-config-path', join(dataDirectory, 'mcp.json')

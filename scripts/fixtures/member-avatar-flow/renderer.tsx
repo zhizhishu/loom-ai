@@ -44,5 +44,9 @@ function Fixture(): React.JSX.Element {
   </ThreadClientProvider>
 }
 
-initializeInterfaceLanguage({ interfaceLanguage: 'zh-CN' })
+// The fixture restores one language snapshot before any Core read, exactly like
+// the packaged entry does; the resolved language and read status are never
+// persisted, so the whole snapshot is spelled out here.
+initializeInterfaceLanguage({ interfaceLanguage: 'zh-CN', interfaceLanguagePreference: 'zh-CN',
+  systemLanguage: 'zh-CN', languageRevision: 0, readError: null })
 createRoot(document.getElementById('root')!).render(<Fixture />)

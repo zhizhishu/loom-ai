@@ -5,14 +5,33 @@ import { basename, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assertUserDataIsIsolated, seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { startQualificationCore } from './lib/qualification-core.mjs'
+import { packagedCorePath } from './lib/core-binary-paths.mjs'
+import { appExecutablePath, bundledMacHostPath, resolvePackageGeneration } from './lib/package-generation.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
-if (process.platform !== 'darwin') {
+if (process.platform !== 'darwin' && !process.argv.includes('--check-paths')) {
   throw new Error('Bootstrap Shell packaged UI acceptance currently requires macOS')
 }
 
 const root = resolve(import.meta.dirname, '..')
-const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'Rovai AI.app'))
+// The default is the current packaged App. The App image, the bundled Core and
+// the bundled Host are named by the generation of the App that is actually
+// driven, so a pre-rename baseline App still runs when it is passed explicitly
+// (or its generation is named through ROVAI_PACKAGE_GENERATION).
+const appPath = resolve(appPathArgument() ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
+const packagedPrograms = packagedProgramPaths()
+if (process.argv.includes('--check-paths')) {
+  // Static check: print the same paths a real launch would use and stop before
+  // any fixture, App, Core or Host process exists.
+  console.log(JSON.stringify({
+    app: appPath,
+    appExecutable: packagedPrograms.executable,
+    core: packagedPrograms.core,
+    host: packagedPrograms.host,
+    generation: packagedPrograms.generation
+  }, null, 2))
+  process.exit(0)
+}
 const requestedFixtureRoot = resolve(process.env.ROVAI_BOOTSTRAP_ACCEPT_FIXTURE_ROOT
   ?? await mkdtemp(join(tmpdir(), 'rovai-bootstrap-shell-ui-accept-')))
 await mkdir(requestedFixtureRoot, { recursive: true })
@@ -177,8 +196,8 @@ try {
 async function verifyCoreCrashRecovery() {
   const recoveryDataDir = assertUserDataIsIsolated(join(fixtureRoot, 'crash-recovery-user-data'))
   await mkdir(recoveryDataDir, { recursive: false })
-  const coreExecutable = await realpath(join(appPath, 'Contents', 'Resources', 'bin', 'rovai-core'))
-  const hostExecutable = await realpath(join(appPath, 'Contents', 'Resources', 'bin', 'rovai-host'))
+  const coreExecutable = await realpath(packagedPrograms.core)
+  const hostExecutable = await realpath(packagedPrograms.host)
   const core = startQualificationCore({
     coreExecutable,
     dataDirectory: recoveryDataDir,
@@ -329,7 +348,7 @@ async function verifyOptionalSubsystemRecovery() {
   const optionalDataDir = assertUserDataIsIsolated(join(fixtureRoot, 'optional-subsystem-user-data'))
   await mkdir(optionalDataDir)
   const seed = startQualificationCore({
-    coreExecutable: await realpath(join(appPath, 'Contents', 'Resources', 'bin', 'rovai-core')),
+    coreExecutable: await realpath(packagedPrograms.core),
     dataDirectory: optionalDataDir,
     workingDirectory: root,
     runtimeCacheDirectory: join(fixtureRoot, 'runtime-cache'),
@@ -497,8 +516,40 @@ async function setTheme(cdp, preference) {
     `document.documentElement.dataset.theme === ${JSON.stringify(preference)}`)
 }
 
+// The App image, the bundled Core and the bundled Host of the generation the
+// driven App belongs to. An explicit generation wins; otherwise the App basename
+// decides, and an App that is neither shipped spelling is refused.
+function packagedProgramPaths(generation = process.env.ROVAI_PACKAGE_GENERATION ?? readArgument('--generation')) {
+  const resolved = resolvePackageGeneration({ requested: generation, inferredFrom: basename(appPath) })
+  return {
+    generation: resolved.generation,
+    executable: appExecutablePath(appPath, { generation: resolved.generation }),
+    core: packagedCorePath({ appPath, generation: resolved.generation }),
+    host: bundledMacHostPath(appPath, { generation: resolved.generation })
+  }
+}
+
+function readArgument(name) {
+  const index = process.argv.indexOf(name)
+  if (index === -1) return undefined
+  return process.argv[index + 1]
+}
+
+// The positional App path is the first argument that is neither a flag nor a
+// flag's value, so `--check-paths` may appear anywhere.
+function appPathArgument() {
+  const valued = new Set(['--generation'])
+  for (let index = 2; index < process.argv.length; index += 1) {
+    const argument = process.argv[index]
+    if (valued.has(argument)) { index += 1; continue }
+    if (argument.startsWith('--')) continue
+    return argument
+  }
+  return undefined
+}
+
 async function launchApp(userData = dataDir) {
-  const executable = join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  const executable = packagedPrograms.executable
   const stderr = []
   const child = spawn(executable, [
     '--no-sandbox',

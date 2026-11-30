@@ -1,0 +1,166 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { isAbsolute, sep } from 'node:path'
+import {
+  CURRENT_PACKAGE_GENERATION,
+  debugCorePath,
+  debugProgramPaths,
+  packagedCorePath,
+  stagedCorePath
+} from './core-binary-paths.mjs'
+import { PACKAGE_GENERATIONS } from './package-generation.mjs'
+import { stagedSidecarPath } from './sidecar-targets.mjs'
+
+// Static contract only: no Core build, no App bundle, no filesystem probe.
+// Every assertion below is pure path arithmetic, because the helper must answer
+// "where does this generation's Core belong" without claiming that it exists.
+
+const repo = '/repo'
+
+const normalized = value => String(value).replace(/[\\/]+/gu, '/')
+
+test('an unnamed debug Core is the current generation core', () => {
+  assert.equal(CURRENT_PACKAGE_GENERATION, 'loom')
+  assert.equal(debugCorePath({ repositoryRoot: repo, platform: 'darwin' }), `/repo/target/debug/${PACKAGE_GENERATIONS.loom.core}`)
+  assert.equal(debugCorePath({ repositoryRoot: repo, platform: 'linux' }), `/repo/target/debug/loom-core`)
+  assert.equal(debugCorePath({ repositoryRoot: repo, platform: 'win32' }), `/repo/target/debug/loom-core.exe`)
+  // Absolute, so a caller never resolves it against its own cwd.
+  assert.ok(isAbsolute(debugCorePath({ repositoryRoot: 'relative/build', platform: 'linux' })))
+})
+
+test('an explicit pre-rename generation keeps the Rovai core spelling', () => {
+  assert.equal(debugCorePath({ repositoryRoot: repo, platform: 'darwin', generation: 'rovai' }), `/repo/target/debug/rovai-core`)
+  assert.equal(debugCorePath({ repositoryRoot: repo, platform: 'win32', generation: 'rovai' }), `/repo/target/debug/rovai-core.exe`)
+  // A current-generation build is never implied by a pre-rename name and the
+  // other way round: the two programs are distinct paths.
+  assert.notEqual(
+    debugCorePath({ repositoryRoot: repo, platform: 'linux', generation: 'loom' }),
+    debugCorePath({ repositoryRoot: repo, platform: 'linux', generation: 'rovai' })
+  )
+})
+
+test('a caller override wins over every generation default as an absolute path', () => {
+  const custom = '/elsewhere/custom-core'
+  assert.equal(debugCorePath({ repositoryRoot: repo, override: custom }), custom)
+  assert.equal(debugCorePath({ repositoryRoot: repo, platform: 'win32', generation: 'rovai', override: custom }), custom)
+  // A relative override is resolved, so the answer is always absolute.
+  assert.ok(isAbsolute(debugCorePath({ repositoryRoot: repo, override: 'relative/override-core' })))
+  assert.ok(debugCorePath({ repositoryRoot: repo, override: 'relative/override-core' }).endsWith(`${sep}relative${sep}override-core`))
+})
+
+test('the debug lookup refuses an unknown generation instead of defaulting', () => {
+  assert.throws(() => debugCorePath({ repositoryRoot: repo, generation: 'rupay' }), /unknown package generation/)
+  assert.throws(() => debugCorePath({}), /repositoryRoot/)
+  // Linux has no sidecar target, but it does have a plain debug Core.
+  assert.equal(debugCorePath({ repositoryRoot: repo, platform: 'linux', arch: 'arm64' }), '/repo/target/debug/loom-core')
+})
+
+test('the staged Core lives under resources/bin and takes its suffix from the target', () => {
+  assert.equal(
+    stagedCorePath({ repositoryRoot: repo, targetKey: 'macos-arm64' }),
+    `/repo/resources/bin/macos-arm64/${PACKAGE_GENERATIONS.loom.core}`
+  )
+  // The suffix follows the target, not the host running this test.
+  assert.equal(
+    stagedCorePath({ repositoryRoot: repo, targetKey: 'windows-x64' }),
+    `/repo/resources/bin/windows-x64/loom-core.exe`
+  )
+  assert.equal(
+    stagedCorePath({ repositoryRoot: repo, targetKey: 'windows-x64', generation: 'rovai' }),
+    `/repo/resources/bin/windows-x64/rovai-core.exe`
+  )
+  assert.equal(
+    stagedCorePath({ repositoryRoot: repo, targetKey: 'macos-x64', generation: 'rovai' }),
+    `/repo/resources/bin/macos-x64/rovai-core`
+  )
+  // One owner for the layout: the staged answer is the shared sidecar helper's.
+  for (const generation of ['loom', 'rovai']) {
+    for (const targetKey of ['macos-arm64', 'macos-x64', 'windows-x64']) {
+      assert.equal(
+        stagedCorePath({ repositoryRoot: repo, targetKey, generation }),
+        stagedSidecarPath(repo, PACKAGE_GENERATIONS[generation].core, targetKey)
+      )
+    }
+  }
+})
+
+test('the staged Core defaults to the host sidecar target and refuses a Linux sidecar', () => {
+  const host = stagedCorePath({ repositoryRoot: repo, platform: 'darwin', arch: 'arm64' })
+  assert.ok(host.includes(`${sep}macos-arm64${sep}`))
+  assert.ok(host.endsWith(`${sep}loom-core`))
+  assert.ok(stagedCorePath({ repositoryRoot: repo, platform: 'win32', arch: 'x64' }).endsWith(`windows-x64${sep}loom-core.exe`))
+  assert.throws(() => stagedCorePath({ repositoryRoot: repo, targetKey: 'linux-x64' }), /Unsupported Rovai sidecar target/)
+  assert.throws(() => stagedCorePath({ repositoryRoot: repo, platform: 'linux', arch: 'x64' }), /Unsupported Rovai sidecar host/)
+  assert.throws(() => stagedCorePath({ repositoryRoot: repo, generation: 'rupay' }), /unknown package generation/)
+})
+
+test('a packaged macOS Core is read from the App that is actually driven', () => {
+  assert.equal(
+    packagedCorePath({ appPath: '/dist/mac-arm64/LOOM.app' }),
+    `/dist/mac-arm64/LOOM.app/Contents/Resources/bin/${PACKAGE_GENERATIONS.loom.core}`
+  )
+  assert.equal(
+    packagedCorePath({ appPath: '/dist/mac-arm64/Rovai AI.app' }),
+    `/dist/mac-arm64/Rovai AI.app/Contents/Resources/bin/${PACKAGE_GENERATIONS.rovai.core}`
+  )
+  // A baseline App can still be driven after the rename, but only by its own name.
+  assert.equal(
+    packagedCorePath({ appPath: '/dist/legacy/Rovai AI.app', generation: 'rovai' }),
+    `/dist/legacy/Rovai AI.app/Contents/Resources/bin/rovai-core`
+  )
+})
+
+test('a packaged Windows Core sits beside the App image and keeps the .exe suffix', () => {
+  assert.equal(
+    normalized(packagedCorePath({ appPath: 'C:/dist/win-unpacked/Loom.exe' })),
+    `C:/dist/win-unpacked/resources/bin/${PACKAGE_GENERATIONS.loom.core}.exe`
+  )
+  assert.equal(
+    normalized(packagedCorePath({ appPath: 'C:/dist/legacy/Rovai-ai.exe', platform: 'win32' })),
+    'C:/dist/legacy/resources/bin/rovai-core.exe'
+  )
+  assert.equal(
+    normalized(packagedCorePath({ appPath: 'C:/dist/legacy/Rovai-ai.exe', generation: 'rovai', platform: 'win32' })),
+    'C:/dist/legacy/resources/bin/rovai-core.exe'
+  )
+  // A loose image is the only Windows input: a stray legacy Core override is not
+  // an API and cannot pull the answer into another generation's tree.
+  assert.equal(
+    normalized(packagedCorePath({
+      appPath: 'C:/dist/win-unpacked/Loom.exe',
+      windowsCorePath: 'C:/dist/legacy/Rovai-ai.exe'
+    })),
+    `C:/dist/win-unpacked/resources/bin/${PACKAGE_GENERATIONS.loom.core}.exe`
+  )
+})
+
+test('a packaged lookup refuses an unknown App and a contradictory generation', () => {
+  // An App that is neither shipped spelling must never be silently read as the
+  // current generation.
+  assert.throws(() => packagedCorePath({ appPath: '/dist/mac-arm64/Some App.app' }), /cannot infer the package generation/)
+  assert.throws(() => packagedCorePath({ appPath: 'C:/dist/win-unpacked/Some.exe', platform: 'win32' }), /cannot infer the package generation/)
+  assert.throws(
+    () => packagedCorePath({ appPath: '/dist/mac-arm64/Rovai AI.app', generation: 'loom' }),
+    /contradicts/
+  )
+  assert.throws(
+    () => packagedCorePath({ appPath: 'C:/dist/win-unpacked/Loom.exe', generation: 'rovai' }),
+    /contradicts/
+  )
+  assert.throws(() => packagedCorePath({ appPath: 'C:/dist/win-unpacked/Loom.exe', platform: 'linux' }), /darwin or win32/)
+  assert.throws(() => packagedCorePath({}), /packagedCorePath requires the App bundle or App image path/)
+})
+
+test('the builtin CLI debug companion comes from the same name table', () => {
+  const current = debugProgramPaths({ repositoryRoot: repo, platform: 'linux' })
+  assert.equal(current.generation, 'loom')
+  assert.equal(current.core, '/repo/target/debug/loom-core')
+  assert.equal(current.cli, `/repo/target/debug/${PACKAGE_GENERATIONS.loom.cli}`)
+  const baseline = debugProgramPaths({ repositoryRoot: repo, platform: 'win32', generation: 'rovai' })
+  assert.equal(baseline.core, '/repo/target/debug/rovai-core.exe')
+  assert.equal(baseline.cli, '/repo/target/debug/rovai.exe')
+  // The Core spelling of both surfaces stays in the single name table.
+  for (const generation of ['loom', 'rovai']) {
+    assert.ok(debugProgramPaths({ repositoryRoot: repo, generation }).core.includes(PACKAGE_GENERATIONS[generation].core))
+  }
+})
