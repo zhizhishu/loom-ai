@@ -48,6 +48,7 @@
     "test:electron-sandbox-capability": "node --test scripts/lib/electron-sandbox-capability.test.mjs",
     "test:desktop-bridge": "node --test scripts/lib/rovai-request-context-bridge.test.mjs",
     "test:window-close": "node --test scripts/lib/window-close-guard.test.mjs",
+    "test:desktop:integration": "pnpm test:desktop-bridge && pnpm test:window-close && pnpm test:html-preview && pnpm test:release-notes-ui",
     "test:command-view": "node --test scripts/lib/command-view.test.mjs",
     "review:attachments": "node scripts/review-attachment-presentation.mjs",
     "test:release-notes-ui": "node --test scripts/lib/release-notes-localization-ui.test.mjs",
