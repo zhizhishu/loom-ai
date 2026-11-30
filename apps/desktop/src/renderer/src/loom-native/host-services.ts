@@ -125,7 +125,7 @@ export function hostFeatureError(error: unknown): string {
     discovery_home_invalid: '主机的原生客户端目录不可用。',
     session_required: '连接已失效，请重新登录。'
   }
-  return messages[code] ?? (error instanceof Error ? error.message : '主机请求未完成，请检查连接。')
+  return Object.hasOwn(messages, code) ? messages[code] : (error instanceof Error ? error.message : '主机请求未完成，请检查连接。')
 }
 
 /** Map inside the actual painted image, not a letterboxed parent rectangle. */

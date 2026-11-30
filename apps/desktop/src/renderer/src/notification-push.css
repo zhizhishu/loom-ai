@@ -1,34 +1,43 @@
-/* Device push section: rows reuse the reviewed settings shell, switches and
-   buttons. Only the compositions below are new. */
-.notification-push { display: grid; gap: 18px; container: notification-push / inline-size; }
-.notification-push-heading { display: grid; gap: 6px; }
-.notification-push-heading h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
-.notification-push-heading p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.notification-push-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-height: 44px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.notification-push-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
-.notification-push-copy strong { color: var(--ink); font-size: 13px; font-weight: 500; }
-.notification-push-copy small { color: var(--muted); font-size: 12px; line-height: 1.6; }
-.notification-push-bark { display: grid; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
-.notification-push-vapid { display: grid; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
-.notification-push-revoke:not(:disabled) { border-color: var(--danger); color: var(--danger); }
-.notification-push-revoke:not(:disabled):hover { background: var(--danger-soft); color: var(--danger); }
-.notification-push-field { display: grid; gap: 6px; }
-.notification-push-field label { color: var(--ink); font-size: 12px; font-weight: 500; }
-.notification-push-field input { width: 100%; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--settings-field-line); border-radius: 6px; background: var(--input); color: var(--ink); font: inherit; font-size: 12px; }
+/* 设备推送分区：沿用 loom-native 的分区/行（SettingsSection/SettingRow），这里只补本页私有的
+   行内说明、VAPID 两行、Bark 字段与投递列表。全部取 --ln-* token，不引旧壳 .quiet-button /
+   .section-block / --settings-* 变量。行为（行间距、发丝线、字号）与 settings-page.css 的
+   .ln-settings-row 一致：14px 2px / 1px 发丝线 / 13px 标题 / 12px 说明。 */
+.notification-push { display: flex; flex-direction: column; gap: 4px; min-width: 0; container: notification-push / inline-size; }
+.notification-push .ln-settings-rows > .ln-settings-row:has(+ .notification-push-note) { border-bottom: 0; }
+
+/* 行：名称在左、一个动作在右，说明另起一行占满整行；与 .ln-settings-row 同度量。 */
+.notification-push-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; min-width: 0; padding: 14px 2px; border-bottom: 1px solid var(--ln-line); }
+.notification-push-row:last-child { border-bottom: 0; }
+.notification-push-copy { display: flex; flex: 1 1 240px; min-width: 0; flex-direction: column; gap: 3px; }
+.notification-push-copy strong { color: var(--ln-text); font-size: 13px; font-weight: 500; line-height: 1.5; }
+.notification-push-copy small { color: var(--ln-muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.notification-push-note { flex: 1 0 100%; margin: 0; padding: 0 2px 4px; color: var(--ln-muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.notification-push .ln-settings-rows > .notification-push-note { padding: 0 2px 14px; }
+
+/* Bark：字段在自己的行下面，一列排开。 */
+.notification-push-bark { display: grid; gap: 12px; padding: 2px 2px 16px; border-bottom: 1px solid var(--ln-line); }
+.notification-push-field { display: grid; gap: 6px; min-width: 0; }
+.notification-push-field label { color: var(--ln-muted); font-size: 12px; }
+.notification-push-field input { width: 100%; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--ln-line); border-radius: 9px; background: var(--ln-soft-fill); color: var(--ln-text); font: inherit; font-size: 12px; }
 .notification-push-field input[type='password'] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
-.notification-push-field input:focus-visible { outline: 2px solid var(--resource-link); outline-offset: 1px; }
-.notification-push-field input[aria-invalid='true'] { border-color: var(--danger); }
-.notification-push-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
-.notification-push-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 1.6; }
-.notification-push-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.notification-push-state { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.notification-push-state.is-error { color: var(--danger); }
-.notification-push-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.notification-push-list > li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.notification-push-field input:focus-visible { outline: 2px solid var(--ln-blue); outline-offset: 1px; }
+.notification-push-field input[aria-invalid='true'] { border-color: var(--ln-danger); }
+
+.notification-push-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 8px; }
+.notification-push-actions-row { justify-content: flex-start; }
+.notification-push-revoke:not(:disabled) { color: var(--ln-danger) !important; }
+.notification-push-revoke:not(:disabled):hover { background: color-mix(in srgb, var(--ln-danger) 10%, transparent) !important; }
+
+/* 投递列表：与行同宽的历史记录，不加卡片。 */
+.notification-push-list { display: grid; flex: 1 0 100%; gap: 0; margin: 0; padding: 0; list-style: none; }
+.notification-push-list > li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 7px 2px; border-bottom: 1px solid var(--ln-line); font-size: 12px; }
 .notification-push-list > li:last-child { border-bottom: 0; }
-.notification-push-list span { color: var(--ink); }
-.notification-push-list small { color: var(--muted); font-size: 11px; }
+.notification-push-list span { color: var(--ln-text); }
+.notification-push-list small { color: var(--ln-muted); font-size: 11px; }
 .notification-push-detail { overflow-wrap: anywhere; user-select: text; }
+
 @container notification-push (max-width: 480px) {
   .notification-push-row { align-items: flex-start; }
+  .notification-push-actions { flex: 1 0 100%; }
+  .notification-push-field input { min-height: 40px; }
 }

@@ -30,15 +30,27 @@ function check(overrides: Partial<DiagnosticCheck>): DiagnosticCheck {
 }
 
 describe('DiagnosticsCenter projections', () => {
-  it('keeps the production actions while using the shared centered settings composition', () => {
+  it('keeps the production actions inside the native settings composition', () => {
     const markup = renderToStaticMarkup(createElement(DiagnosticsCenter, { onNavigate: () => undefined }))
-    expect(markup).toContain('设置 / 诊断')
+    // 分区标题由设置页画；本区的层级/动作/加载态全部由 loom-native 原语给出。
+    expect(markup).not.toContain('settings-page-heading')
+    expect(markup).not.toContain('<h1')
+    expect(markup).toContain('class="ln-settings-section" aria-labelledby="diagnostics-summary"')
+    expect(markup).toContain('class="ln-settings-section-title"')
+    expect(markup).toContain('自检摘要')
     expect(markup).toContain('检查运行环境并处理可安全修复的问题。')
-    expect(markup).toContain('重新检查')
-    expect(markup).toContain('导出诊断')
-    expect(markup).toContain('class="diagnostics-body"')
-    expect(markup).toContain('诊断会包含哪些内容')
+    // 重新检查 / 导出诊断 在分区的 action 槽里，且主操作保留 primary 语义。
+    expect(markup).toContain('class="ln-settings-section-action"')
+    expect(markup).toMatch(/class="ln-action is-primary" type="button"[^>]*>重新检查</)
+    expect(markup).toMatch(/class="ln-action" type="button"[^>]*>导出诊断</)
+    // 加载态用 SettingsLoading（原语骨架 + 角色），不再自造 diagnostics-state。
+    expect(markup).toContain('data-loading-placeholder="" role="status" aria-label="正在读取诊断事实"')
     expect(markup).toContain('正在读取诊断事实')
+    expect(markup).toContain('ln-native-source diagnostics-policy')
+    expect(markup).toContain('诊断会包含哪些内容')
+    // 旧的裸列表容器与自造页头都已退场。
+    expect(markup).not.toContain('diagnostics-body')
+    expect(markup).not.toContain('diagnostics-state')
   })
 
   it('offers only explicitly supported next steps', () => {
@@ -48,7 +60,7 @@ describe('DiagnosticsCenter projections', () => {
       status: 'attention',
       code: 'legacy_skill_entries_recorded',
       facts: [{ key: 'entryCount', value: '24' }]
-    }))).toEqual({ kind: 'cleanup_legacy_skill', label: '清理旧入口' })
+    }))).toEqual({ kind: 'cleanup_legacy_skill', label: '清理旧版受管入口' })
 
     expect(diagnosticIssueCopy(check({
       id: 'legacy-skill-entries',
@@ -57,9 +69,9 @@ describe('DiagnosticsCenter projections', () => {
       code: 'legacy_skill_entries_recorded',
       facts: [{ key: 'entryCount', value: '24' }]
     }))).toEqual({
-      title: '旧版 Skill 入口待清理',
-      reason: '项目目录中留有旧版 Rovai 派发的 Skill 入口，可以统一清理。',
-      impact: '仅清理确认由 Rovai 派发的旧入口；运行中或无法确认的入口会自动跳过。'
+      title: '旧版受管入口待清理',
+      reason: '项目目录中留有旧版受管入口，可以统一清理。',
+      impact: '仅清理确认归属的旧版受管入口；运行中或无法确认的入口会自动跳过。'
     })
 
     expect(diagnosticActionForCheck(check({

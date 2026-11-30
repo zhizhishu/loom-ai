@@ -444,6 +444,9 @@ export interface PairedDeviceRevocation { deviceId: string; revokedAt: number }
 export interface PairedDevicesApi {
   list(): Promise<PairedDeviceList>
   revoke(deviceId: string): Promise<PairedDeviceRevocation>
+  /** The device id this browser is signed in as, exactly as the Host returned it at
+   * login; null while signed out, so a stored id is never presented as current. */
+  currentDeviceId(): string | null
 }
 
 function readPairedDevice(value: unknown): PairedDeviceRecord | null {
@@ -479,6 +482,10 @@ export class ConsoleClient {
   #authStorage?: AuthStorage
   #deviceStorage?: DeviceStorage
   #deviceId: string | null = null
+  /** Only the id the Host itself returned for the current Session. The durable
+   * id above may be read from storage before login; it must never mark a row as
+   * 本机 unless this login also confirmed it. */
+  #confirmedDeviceId: string | null = null
   #deviceLabel: string | null = null
   #now: () => number
   #expiresAt: number | null = null
@@ -650,6 +657,9 @@ export class ConsoleClient {
       this.#persistRecovery()
     }
     if (!authenticate || !authentication) return false
+    // A stored pairing is only a claim to present at login; it is never proof
+    // that the Host returned this id for the Session being restored.
+    this.#confirmedDeviceId = null
     const source = authentication
     const generation = this.#generation
     const newEditor = fork || !saved
@@ -717,6 +727,9 @@ export class ConsoleClient {
 
   async #login(path: 'login' | 'login-ticket', credential: { administratorToken: string } | { ticket: string }): Promise<void> {
     if (this.#assertTab) await this.#assertTab()
+    // The Host must confirm the device id on this login reply; a stored id is
+    // only the pairing claim sent in the request.
+    this.#confirmedDeviceId = null
     await this.#readStoredDevice()
     await this.#forgetAuthentication()
     const generation = this.#generation
@@ -809,6 +822,7 @@ export class ConsoleClient {
   async #rememberDevice(value: unknown): Promise<void> {
     if (!validDeviceId(value)) return
     this.#deviceId = value
+    this.#confirmedDeviceId = value
     if (!validDeviceLabel(this.#deviceLabel)) this.#deviceLabel = browserDeviceLabel()
     try {
       await this.#deviceStorage?.write({ version: 1, origin: this.origin, deviceId: value, label: this.#deviceLabel })
@@ -822,6 +836,7 @@ export class ConsoleClient {
   async #forgetDevice(): Promise<void> {
     const deviceId = this.#deviceId ?? undefined
     this.#deviceId = null
+    this.#confirmedDeviceId = null
     this.#deviceLabel = null
     try { await this.#deviceStorage?.clear(deviceId) } catch { /* already unusable */ }
   }
@@ -1305,8 +1320,13 @@ export class ConsoleClient {
    * supplies this provider; Desktop does not show the block. */
   readonly devices: PairedDevicesApi = {
     list: () => this.listDevices(),
-    revoke: deviceId => this.revokeDevice(deviceId)
+    revoke: deviceId => this.revokeDevice(deviceId),
+    currentDeviceId: () => this.currentDeviceId()
   }
+
+  /** The login device the Host assigned to this session (`#confirmedDeviceId`, set
+   * only by a Session reply); a stored id alone is never presented as current. */
+  currentDeviceId(): string | null { return this.#token ? this.#confirmedDeviceId : null }
 
   async listDevices(): Promise<PairedDeviceList> {
     const body = await this.#pairedDevice<{ devices?: unknown }>('devices', 'GET')
@@ -1324,7 +1344,8 @@ export class ConsoleClient {
   async #pairedDevice<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
     if (!path.startsWith('devices')) throw new HttpRequestError(400, 'devices_unavailable')
     if (!this.#token) throw new SessionRequired()
-    this.#assertConnected(true)
+    // Device management is session metadata, not realtime collaboration input;
+    // a reconnecting invalidation stream must not hold the settings list hostage.
     if (this.#localExpiry !== null && this.#localExpiry - this.#now() <= this.#renewalWindow) await this.renewIfNeeded()
     let response: Response
     try {

@@ -1,10 +1,21 @@
-// rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
+// 关于页重建出处（2026 设置页原生化，工兵 C；只能引用实测过的 SHA 与行号）：
+// - PiBot@6741737b8c0f0bfc45b92f1dcb0bb4d074f28666 web/src/ClientUpdateSection.tsx:70-77（已读）：
+//   当前版本 / 状态 / 新版本是三条独立事实行，任何一行读不到都不抹掉其它真实值；本文件沿用
+//   该「只报事实、不造假」的排法。
+// - PiBot@6741737b8c0f0bfc45b92f1dcb0bb4d074f28666 web/src/ClientUpdateProvider.tsx:139-162（已读）：
+//   自动检查是默认关、由用户开关控制的定期 check，不是后台静默下载/安装。
+// - mikka-current@250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d components/settings/primitives.tsx:55-73,
+//   75-106（已读）与 components/ui/switch.tsx:6-33（已读）：分区不自带页头，开关只画控件，
+//   标题/说明留在设置行。
+// 标签「自动检查更新」以及「版本信息读取失败」这一事实行：Mikka/PiBot 快照无上游对应，本仓自定。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppUpdateRelease, AppUpdateSnapshot } from '@contracts'
 import { currentReleaseFromBundledSources } from '../../shared/app-current-release'
 import { displayReleaseNotes } from './release-notes-display'
 import { SafeMarkdown } from './SafeMarkdown'
-import { SettingsPageHeader } from './SettingsPageHeader'
+import { SettingRow, SettingsSection, SettingSwitch } from './loom-native/SettingsPrimitives'
+import { LoomMark } from './loom-native/Avatar'
+import { FormMessage } from './loom-native/Controls'
 import type { AppUpdateActionError, AppUpdatesController } from './useAppUpdates'
 import { UiText, uiAttribute, useInterfaceLanguage } from './interface-language'
 
@@ -40,6 +51,8 @@ export function AboutUpdatesSettingsView({
   onInstall,
   onDismissPrompt,
   onSetAutoCheck,
+  onRetryRead,
+  versionReadFailed = false,
   product = 'desktop',
   readOnly = false
 }: {
@@ -53,6 +66,10 @@ export function AboutUpdatesSettingsView({
   onInstall(): void
   onDismissPrompt?(promptId: string): Promise<boolean>
   onSetAutoCheck?(enabled: boolean): Promise<boolean>
+  /** 真正重读版本的入口：读 `app.info`，不是 `updates.check()`（读失败时唯一诚实的重试）。 */
+  onRetryRead?(): void
+  /** `app.info` 读失败：与「更新状态读取失败」（loadError）是两件事，不影响后者是否上报。 */
+  versionReadFailed?: boolean
   product?: 'desktop' | 'server'
   readOnly?: boolean
 }): React.JSX.Element {
@@ -146,34 +163,26 @@ export function AboutUpdatesSettingsView({
 
   return (
     <div className="about-updates-settings" data-update-read-only={readOnly}>
-      <SettingsPageHeader
-        eyebrow={uiAttribute("设置 / 关于与更新")}
-        title="关于"
-        description={readOnly ? uiAttribute("版本信息与更新日志。") : uiAttribute("自动检查新版本，下载与安装由你决定。")}
-      />
-
       <div className="about-updates-body">
         <section className="about-updates-overview" aria-label={uiAttribute("版本与更新")}>
+          {/* 标识行只写产品名和真实版本：页头（分区标题）由设置页负责，这里不再画自己的 h1。 */}
           <div className="about-updates-topline">
             <div className="about-identity">
-              <svg className="about-mark" width="34" height="34" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L13.16 7.3 L17.76 8.84 L13.16 10.38 L12 15.68 L10.84 10.38 L6.24 8.84 L10.84 7.3 Z" fill="currentColor"/><path d="M3 20.96 Q12 15.96 21 20.96" fill="none" stroke="currentColor" strokeWidth="2.08" strokeLinecap="round"/><circle className="brand-rendezvous-point" data-brand-point="rendezvous" cx="12" cy="18.46" r="1.05" fill="currentColor"/></svg>
+              {/* 品牌标识与 Sidebar 同源：loom-native Avatar.tsx:14 LoomMark（用户选定资产 loom-brand-user-approved-256.webp）。 */}
+              <LoomMark />
               <div>
                 <strong>LOOM{product === 'server' ? ' Server' : ''}</strong>
-                <p><UiText zh={"当前版本 "} /><span data-installed-version>{snapshot ? displayVersion(snapshot.currentVersion) : loading ? uiAttribute("读取中…") : uiAttribute("暂不可用")}</span></p>
+                <p><UiText zh={"当前版本 "} /><span data-installed-version>{snapshot?.currentVersion.trim() ? displayVersion(snapshot.currentVersion) : loading ? uiAttribute("读取中…") : uiAttribute("版本未知")}</span></p>
               </div>
             </div>
             {!readOnly && <div className="about-update-actions">
-              <UpdateCheckControls autoCheck={snapshot?.autoCheck}
-                disabled={saving || typeof snapshot?.autoCheck !== 'boolean' || !onSetAutoCheck}
-                checkDisabled={!canUpdate || busy} onSetAutoCheck={changeAutoCheck} onCheck={onCheck}/>
-              {(saveError || actionError === 'save') && <p role="alert"><UiText zh="自动检查更新设置保存失败，请重试。" /></p>}
               {showManualCheck && (
-                <button className="quiet-button" type="button" disabled={!canUpdate || busy} onClick={onCheck}>
+                <button className="ln-action" type="button" disabled={!canUpdate || busy} onClick={onCheck}>
                   <UiText zh={"重新检查"} />
                 </button>
               )}
               <button
-                className="primary-button"
+                className="ln-action is-primary"
                 type="button"
                 disabled={primaryAction.disabled}
                 aria-busy={busy || undefined}
@@ -185,6 +194,11 @@ export function AboutUpdatesSettingsView({
               </button>
             </div>}
           </div>
+
+          {/* 只读宿主（没有更新桥接）也必须能看见「版本读不到」：错误块不因 readOnly 消失，
+              但只给重读入口，绝不给下载/安装/自动检查等更新动作。读取中先收起来，成功/失败各归各位。 */}
+          {/* 版本读取失败与只读无关：三种宿主形态都如实显示 + 真实重试；只读仍不出现更新动作。 */}
+          {versionReadFailed && !loading && <AboutReadError onRetry={onRetryRead}/>}
 
           {!readOnly && <>
             <div
@@ -217,13 +231,23 @@ export function AboutUpdatesSettingsView({
           </>}
         </section>
 
+        {!readOnly && <SettingsSection id="about-automatic-check" title={uiAttribute("自动检查")}>
+          <SettingRow title={uiAttribute("自动检查更新")} description={uiAttribute("自动检查新版本，下载与安装由你决定。")}>
+            <UpdateCheckControls autoCheck={snapshot?.autoCheck}
+              disabled={typeof snapshot?.autoCheck !== 'boolean' || !onSetAutoCheck}
+              busy={saving}
+              checkDisabled={!canUpdate || busy} onSetAutoCheck={changeAutoCheck} onCheck={onCheck}/>
+          </SettingRow>
+          {(saveError || actionError === 'save') && <FormMessage error><UiText zh="自动检查更新设置保存失败，请重试。" /></FormMessage>}
+        </SettingsSection>}
+
         {release && (
           <section
             className="about-release-section"
             aria-labelledby="about-release-notes-heading"
             data-app-update-release-version={release.version}
           >
-            <div className="section-heading about-release-heading">
+            <div className="ln-panel-title about-release-heading">
               <h2 id="about-release-notes-heading" tabIndex={-1}><UiText zh={"更新日志"} /></h2>
               {availableRelease ? <div className="about-release-tabs" role="tablist" aria-label={uiAttribute("日志版本")}>
                 <button ref={availableTabRef} type="button" role="tab" id="about-release-tab-available"
@@ -231,7 +255,7 @@ export function AboutUpdatesSettingsView({
                   data-app-update-release-tab="available"
                   onClick={() => selectRelease('available')}
                   onKeyDown={(event) => onReleaseTabKeyDown(event, 'available')}>
-                  <UiText zh={"新版本"} /> <span>{displayVersion(availableRelease.version)}</span>
+                  <UiText zh={"新版本"} /> <span>{displayVersion(availableRelease.version, 'release')}</span>
                 </button>
                 <button ref={currentTabRef} type="button" role="tab" id="about-release-tab-current"
                   aria-controls="about-release-panel-current" aria-selected={showCurrent} tabIndex={showCurrent ? 0 : -1}
@@ -240,7 +264,7 @@ export function AboutUpdatesSettingsView({
                   onKeyDown={(event) => onReleaseTabKeyDown(event, 'current')}>
                   <UiText zh={"当前版本"} /> <span>{displayVersion(currentRelease?.version ?? snapshot?.currentVersion ?? '')}</span>
                 </button>
-              </div> : <span className="about-release-version">{displayVersion(release.version)}</span>}
+              </div> : <span className="about-release-version">{displayVersion(release.version, showCurrent ? 'current' : 'release')}</span>}
             </div>
             {availableRelease && currentRelease ? <>
               <div id="about-release-panel-available" role="tabpanel" aria-labelledby="about-release-tab-available"
@@ -256,7 +280,7 @@ export function AboutUpdatesSettingsView({
         )}
 
         {!readOnly && snapshot && (snapshot.checkedAt || snapshot.lastSuccessfulCheckAt) && (
-          <details className="settings-disclosure about-history">
+          <details className="ln-native-source about-history">
             <summary><span><UiText zh={"检查记录"} /></span><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></summary>
             <dl className="about-facts" aria-label={uiAttribute("更新检查记录")}>
               <div><dt><UiText zh={"本次检查"} /></dt><dd>{formatCheckAttempt(snapshot)}</dd></div>
@@ -268,6 +292,21 @@ export function AboutUpdatesSettingsView({
       </div>
     </div>
   )
+}
+
+/**
+ * 版本读取失败是一条独立事实行，和「更新状态读取失败」互不吞并：
+ * PiBot@6741737b8c0f0bfc45b92f1dcb0bb4d074f28666 `web/src/ClientUpdateSection.tsx:70-77`（已读）
+ * 把当前版本与状态拆成两条事实行，读不到的那条只如实报读不到。这里只给「重读」入口，
+ * 绝不给下载/安装/自动检查；desktopHosted / Server 有桥接 / Server 无桥接 三种形态共用。
+ * （Mikka 快照无对应的「版本读取失败」实现，此行的措辞为本仓自定。）
+ */
+export function AboutReadError({ onRetry }: { onRetry?: () => void }): React.JSX.Element {
+  return <div role="alert" data-update-read-error="true">
+    <SettingRow title={uiAttribute("版本信息读取失败")} description={uiAttribute("这台主机没有返回版本信息；可以重试读取。")}>
+      {onRetry && <button className="ln-action" type="button" onClick={onRetry}><UiText zh={"重试"} /></button>}
+    </SettingRow>
+  </div>
 }
 
 function ReleaseNotesBody({ release, installed }: {
@@ -293,17 +332,19 @@ function ReleaseNotesBody({ release, installed }: {
   </div>
 }
 
-export function UpdateCheckControls({ autoCheck, disabled, checkDisabled, onSetAutoCheck, onCheck }: {
+export function UpdateCheckControls({ autoCheck, disabled, checkDisabled, busy = false, onSetAutoCheck, onCheck }: {
   autoCheck: boolean | undefined
   disabled: boolean
   checkDisabled: boolean
+  /** 这次开关正在保存：控件仍可聚焦，但不再接受第二次点击（SettingSwitch 的 busy）。 */
+  busy?: boolean
   onSetAutoCheck(enabled: boolean): Promise<void>
   onCheck(): void
 }): React.JSX.Element {
   return <>
-    <button type="button" role="switch" aria-label="自动检查更新" aria-checked={autoCheck === true}
-      disabled={disabled} onClick={() => { void onSetAutoCheck(!autoCheck) }}><UiText zh="自动检查更新" /></button>
-    <button type="button" disabled={checkDisabled} onClick={onCheck}><UiText zh="立即检查" /></button>
+    <SettingSwitch checked={autoCheck === true} disabled={disabled} busy={busy}
+      label={uiAttribute("自动检查更新")} onChange={(enabled) => { void onSetAutoCheck(enabled) }}/>
+    <button type="button" className="ln-action" disabled={checkDisabled} onClick={onCheck}><UiText zh="立即检查" /></button>
   </>
 }
 
@@ -473,12 +514,19 @@ function UpdateStatusIcon({ tone, busy }: { tone: string; busy: boolean }): Reac
 }
 
 function displayRelease(snapshot: AppUpdateSnapshot): string {
-  return displayVersion(snapshot.availableRelease?.version ?? '')
+  return displayVersion(snapshot.availableRelease?.version ?? '', 'release')
 }
 
-function displayVersion(value: string): string {
+/**
+ * A version is only ever a real version. When the value is empty, say what is actually
+ * missing instead of inventing a name: the installed version is unknown, while an empty
+ * *release* version is just "the new version" (PiBot `ClientUpdateSection.tsx:62-70`
+ * keeps 当前版本/新版本 as separate fact lines and never fills one in from the other).
+ */
+function displayVersion(value: string, empty: 'current' | 'release' = 'current'): string {
   const trimmed = value.trim().replace(/^v/i, '')
-  return trimmed ? `v${trimmed}` : uiAttribute('新版本')
+  if (trimmed) return `v${trimmed}`
+  return empty === 'release' ? uiAttribute('新版本') : uiAttribute('版本未知')
 }
 
 function formatPercent(value: number): string {

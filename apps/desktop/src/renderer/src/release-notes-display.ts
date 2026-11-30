@@ -18,6 +18,9 @@ function removeReleaseTitle(source: string, release: AppUpdateRelease): string {
   const version = release.version.replace(/^v/iu, '')
   const equivalentTitles = [
     release.releaseName,
+    `LOOM v${version}`,
+    `LOOM ${version}`,
+    // 历史安装包里的旧品牌标题仍可剥除；只用于识别，不写回任何日志内容。
     `Rovai AI v${version}`,
     `Rovai AI ${version}`,
     `v${version}`,

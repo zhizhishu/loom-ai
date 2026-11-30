@@ -9,6 +9,7 @@ import type {
 import { AppHeader } from './AppHeader'
 import { readErrorMessage } from './error-message'
 import { UiText, uiAttribute } from './interface-language'
+import { LoomMark } from './loom-native/Avatar'
 import { NavigationShell } from './NavigationShell'
 import { localizeExecutionEngineTerms } from './product-copy'
 import { StartupLoadingCanvas } from './StartupLoadingCanvas'
@@ -93,7 +94,7 @@ export function ControlledShutdownOverlay({
           </span>
           <div className="shutdown-card-content">
             <h2 id="controlled-shutdown-title"><UiText zh={"正在安全退出"} /></h2>
-            <p id="controlled-shutdown-description"><UiText zh={"Rovai 正在保存本地状态并关闭后台服务。"} /></p>
+            <p id="controlled-shutdown-description"><UiText zh={"LOOM 正在保存本地状态并关闭后台服务。"} /></p>
             <span className="shutdown-progress-track" role="progressbar" aria-label={uiAttribute("正在完成安全退出")}>
               <i />
             </span>
@@ -256,9 +257,9 @@ export function BootstrapShell({
   return (
     <div className="bootstrap-shell" data-runtime-mode={snapshot?.runtimeMode ?? 'bootstrap_only'}>
       <WindowDragStrip page="settings" />
-      <header className="bootstrap-shell-brand" aria-label="Rovai AI">
-        <span className="bootstrap-shell-mark" aria-hidden="true">R</span>
-        <span>Rovai AI</span>
+      <header className="bootstrap-shell-brand" aria-label="LOOM">
+        <span aria-hidden="true"><LoomMark /></span>
+        <span>LOOM</span>
       </header>
       <main className="bootstrap-shell-main">
         <section className="bootstrap-authority-card" aria-live="polite">

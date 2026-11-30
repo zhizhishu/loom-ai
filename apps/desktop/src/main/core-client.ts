@@ -528,7 +528,7 @@ export class CoreClient {
       throw new RovaiRequestError(structuredFailure(
         'full_core_unavailable',
         'full_core_unavailable',
-        'The authoritative workspace is unavailable while Rovai is in bootstrap mode.',
+        'The authoritative workspace is unavailable while LOOM is in bootstrap mode.',
         true,
         this.#snapshot.generation,
         { authorityState: this.#snapshot.authorityState }
@@ -1067,7 +1067,7 @@ export function sidecarTargetKey(
   if (platform === 'darwin' && arch === 'arm64') return 'macos-arm64'
   if (platform === 'darwin' && arch === 'x64') return 'macos-x64'
   if (platform === 'win32' && arch === 'x64') return 'windows-x64'
-  throw new Error(`Unsupported Rovai sidecar host: ${platform}-${arch}`)
+  throw new Error(`Unsupported LOOM sidecar host: ${platform}-${arch}`)
 }
 
 export function sidecarExecutableName(
@@ -1092,21 +1092,15 @@ export function resolveDesktopBootstrapBinary(): string {
 
 function resolveBundledSidecar(binary: 'loom-host' | 'loom', overrides: Array<string | undefined> = []): string {
   const executable = sidecarExecutableName(binary)
-  const legacyExecutable = sidecarExecutableName(binary === 'loom-host' ? 'rovai-host' : 'rovai')
   const stagedTarget = sidecarTargetKey()
-  // Packaged 0.5.x builds still ship the pre-rename executable names. Keeping
-  // that fallback admits an in-place App update without a data or protocol change.
   const candidates = app.isPackaged
     ? [
-        join(process.resourcesPath, 'bin', executable),
-        join(process.resourcesPath, 'bin', legacyExecutable)
+        join(process.resourcesPath, 'bin', executable)
       ]
     : [
         ...overrides,
         join(app.getAppPath(), 'resources', 'bin', stagedTarget, executable),
-        join(process.cwd(), 'resources', 'bin', stagedTarget, executable),
-        join(app.getAppPath(), 'resources', 'bin', stagedTarget, legacyExecutable),
-        join(process.cwd(), 'resources', 'bin', stagedTarget, legacyExecutable)
+        join(process.cwd(), 'resources', 'bin', stagedTarget, executable)
       ]
 
   for (const candidate of candidates) {

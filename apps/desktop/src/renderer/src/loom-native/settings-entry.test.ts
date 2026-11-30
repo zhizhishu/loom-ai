@@ -10,11 +10,11 @@ describe('settings entry points', () => {
     expect(app).toContain('<ProfileMenu')
     expect(app).toContain("event.key === ','")
     expect(app).toMatch(/<section[^>]*className="ln-frame"[\s\S]*<SettingsPage/)
-    expect(app).toContain("label=\"工作目录\" active={settingsSection === 'workspace'} onClick={() => openSettings('workspace')}")
+    expect(app).toContain("label=\"工作目录\" active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}")
     expect(app).toMatch(/const openSettings = [^\n]*safeInspectorAction\(/)
     expect(app).toContain('onCreated={openCreatedConversation}')
     expect(app).toContain('onCreatedConversation={openCreatedConversation}')
-    expect(app).toMatch(/const openCreatedConversation[^\n]*setSettingsSection\(null\)/)
+    expect(app).toMatch(/const openCreatedConversation[^\n]*guardedSettingsTask\(leaveSettings,[^\n]*setSettingsSection\(null\)/)
     expect(existsSync(new URL('./NativeSetup.tsx', import.meta.url))).toBe(false)
   })
   it('asks before the rail 对话 button leaves settings with unsaved changes', () => {
@@ -26,7 +26,7 @@ describe('settings entry points', () => {
   })
   it('asks before opening the work panel leaves settings with unsaved changes', () => {
     expect(app).toMatch(/const openWork = [^\n]*=> leaveSettings\(\(\) => safeInspectorAction\(\(\) => \{ setSettingsSection\(null\)/)
-    expect(app).toMatch(/const leaveSettings = [^\n]*settingsLeaveGuard\.current/)
+    expect(app).toMatch(/const leaveSettings(?:: SettingsLeaveGuard)? = [^\n]*settingsLeaveGuard\.current/)
     expect(app).toContain('onLeaveGuard={registerSettingsLeave}')
   })
   it('keeps address-bar state in the Web entry, not in the app frame', () => {

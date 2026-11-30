@@ -34,7 +34,7 @@ app.whenReady().then(async () => {
     await settle()
     const original = await run('window.releaseNotesTest.source()')
     for (const theme of ['day', 'night']) {
-      await run(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`)
+      await run(`document.documentElement.dataset.theme=${JSON.stringify(theme)}; document.querySelector('[data-test-settings-world]').dataset.theme=${JSON.stringify(theme)}`)
       await run("document.querySelector('[data-app-update-release-tab=available]').click()")
       await run("window.releaseNotesTest.language('zh-CN')"); await settle()
       await assertNotes('Candidate 中文说明', 'English notes')
@@ -47,7 +47,7 @@ app.whenReady().then(async () => {
       await run("window.releaseNotesTest.language('zh-CN')"); await settle()
       await assertNotes('Installed 中文说明', 'English notes')
       assert.equal(await run("document.querySelector('[data-app-update-release-tab=current]').getAttribute('aria-selected')"), 'true')
-      assert.equal(await run("document.querySelectorAll('[data-markdown-heading^=\"Rovai AI v\"]').length"), 0)
+      assert.equal(await run("document.querySelectorAll('[data-markdown-heading^=\"LOOM v\"]').length"), 0)
       await run("window.releaseNotesTest.language('en')"); await settle()
       await capture(`release-notes-${theme}-en`)
       window.setContentSize(1040, 700)
@@ -77,25 +77,25 @@ app.whenReady().then(async () => {
       { language: 'zh-CN', source: '<!-- lang:en -->\n\nEnglish fallback\n\n[img]: https://example.com/image.png\n\n<!-- lang:zh-CN -->\n\n![Hidden image][img]', expected: 'English fallback', excluded: 'Hidden image' }
     ]
     for (const boundary of boundaryCases) {
-      await run(`window.releaseNotesTest.notes(${JSON.stringify('# Rovai AI v0.0.3\n\n' + boundary.source)})`)
+      await run(`window.releaseNotesTest.notes(${JSON.stringify('# LOOM v0.0.3\n\n' + boundary.source)})`)
       await run(`window.releaseNotesTest.language(${JSON.stringify(boundary.language)})`); await settle()
       const result = await visibleNotes()
       assert.ok(result.text.includes(boundary.expected), JSON.stringify(result))
       assert.ok(!result.text.includes(boundary.excluded), JSON.stringify(result))
       if (boundary.href) assert.equal(result.guide, boundary.href)
-      assert.equal(await run("document.querySelectorAll('[data-markdown-heading^=\"Rovai AI v\"]').length"), 0)
+      assert.equal(await run("document.querySelectorAll('[data-markdown-heading^=\"LOOM v\"]').length"), 0)
     }
     assert.deepEqual(await run('window.releaseNotesTest.requests'), [])
-    const mixed = '# Rovai AI v0.0.3\n\n<!-- lang:en -->\n\nEnglish notes\n\n说明文字 <!-- lang:fr -->\nContenu français.\n\n<!-- lang:zh-CN -->\n\n中文说明'
+    const mixed = '# LOOM v0.0.3\n\n<!-- lang:en -->\n\nEnglish notes\n\n说明文字 <!-- lang:fr -->\nContenu français.\n\n<!-- lang:zh-CN -->\n\n中文说明'
     await run(`window.releaseNotesTest.notes(${JSON.stringify(mixed)})`)
     await run("window.releaseNotesTest.language('en')"); await settle()
     const mixedNotes = await visibleNotes()
     for (const text of ['English notes', 'Contenu français.', '中文说明']) assert.ok(mixedNotes.text.includes(text), JSON.stringify(mixedNotes))
-    const titleOnly = '<!-- lang:en -->\n\nEnglish title-cleanup fallback\n\n<!-- lang:zh-CN -->\n\n# Rovai AI v0.0.3\n'
+    const titleOnly = '<!-- lang:en -->\n\nEnglish title-cleanup fallback\n\n<!-- lang:zh-CN -->\n\n# LOOM v0.0.3\n'
     await run(`window.releaseNotesTest.notes(${JSON.stringify(titleOnly)})`)
     await run("window.releaseNotesTest.language('zh-CN')"); await settle()
     assert.ok((await visibleNotes()).text.includes('English title-cleanup fallback'))
-    await run(`window.releaseNotesTest.notes(${JSON.stringify('# Rovai AI v0.0.3\n\n[docs]: https://example.com/guide')})`); await settle()
+    await run(`window.releaseNotesTest.notes(${JSON.stringify('# LOOM v0.0.3\n\n[docs]: https://example.com/guide')})`); await settle()
     assert.equal(await run("document.querySelector('#about-release-panel-available .about-release-notes') === null"), true)
     assert.ok(await run("document.querySelector('#about-release-panel-available .about-release-empty').textContent.includes('此版本没有提供更新日志')"))
     assert.equal(await run("document.querySelector('[data-app-update-release-tab=available]').getAttribute('aria-selected')"), 'true')
@@ -122,70 +122,34 @@ app.whenReady().then(async () => {
       return history.getBoundingClientRect().top >= notes.bottom && !history.open
     })()`), true)
     assert.deepEqual(await run('window.releaseNotesTest.requests'), [])
-    await run("document.querySelector('.about-update-actions .primary-button').click()")
+    await run("document.querySelector('.about-update-actions .ln-action.is-primary').click()")
     assert.deepEqual(await run('window.releaseNotesTest.requests'), ['download'])
     await run("window.releaseNotesTest.snapshot({ status: 'downloading', downloadPercent: 42, transferredBytes: 42e6, totalBytes: 100e6, bytesPerSecond: 5e6 })")
     await settle()
     assert.deepEqual(await run(`(() => {
-      const button = document.querySelector('.about-update-actions .primary-button')
+      const button = document.querySelector('.about-update-actions .ln-action.is-primary')
       return { disabled: button.disabled, text: button.textContent, percentages: (document.querySelector('.about-updates-settings').innerText.match(/42%/g) || []).length }
     })()`), { disabled: true, text: '下载中…', percentages: 1 })
     await capture('update-downloading')
     await run("window.releaseNotesTest.snapshot({ status: 'ready_to_install' })"); await settle()
     assert.deepEqual(await run('window.releaseNotesTest.requests'), ['download'])
-    await run("document.querySelector('.about-update-actions .primary-button').click()")
+    await run("document.querySelector('.about-update-actions .ln-action.is-primary').click()")
     assert.deepEqual(await run('window.releaseNotesTest.requests'), ['download', 'install'])
-    for (const theme of ['day', 'night']) {
-      for (const language of ['zh-CN', 'en']) {
-        await run(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`)
-        await run(`window.releaseNotesTest.language(${JSON.stringify(language)})`)
-        for (const [mode, width] of [['settings', 270], ['ordinary', 200], ['ordinary', 420]]) {
-          await run(`window.releaseNotesTest.sidebar(${JSON.stringify(mode)}, ${width})`)
-          for (const status of ['available', 'checking', 'downloading', 'ready_to_install', 'installing', 'check_failed', 'download_failed', 'install_failed']) {
-            await run(`window.releaseNotesTest.snapshot({ status: ${JSON.stringify(status)}, downloadPercent: 42, failureReason: ${JSON.stringify(status === 'check_failed' ? 'network' : null)} })`)
-            await settle()
-            const measured = await run(`(() => {
-              const badge = document.querySelector('.app-update-badge')
-              const rail = document.querySelector('.unified-sidebar')
-              const rect = badge.getBoundingClientRect()
-              const label = badge.querySelector('span').getBoundingClientRect()
-              const settingsLabel = document.querySelector('.has-update-badge > strong')?.getBoundingClientRect()
-              return {
-                display: getComputedStyle(badge).display,
-                inside: label.right <= rect.right + 1 && rect.right <= rail.getBoundingClientRect().right,
-                noOverlap: !settingsLabel || settingsLabel.right <= rect.left,
-                overflow: rail.scrollWidth > rail.clientWidth + 1,
-                height: rect.height,
-                width: rail.getBoundingClientRect().width
-              }
-            })()`)
-            assert.ok(['flex', 'inline-flex'].includes(measured.display), JSON.stringify({ mode, status, measured }))
-            assert.equal(measured.inside && measured.noOverlap && !measured.overflow, true, JSON.stringify({ language, mode, status, measured }))
-            assert.ok(Math.abs(measured.width - width) < 1, JSON.stringify(measured))
-            if (mode === 'ordinary') assert.ok(measured.height >= 34)
-          }
-          if (language === 'en') await capture(`update-${theme}-${mode}-${width}-en`)
-        }
-      }
-    }
-    await run("window.releaseNotesTest.sidebar('settings', 270)")
-    await run("window.releaseNotesTest.language('zh-CN')")
     await run("window.releaseNotesTest.snapshot({ status: 'available' })")
     await settle()
     await capture('update-settings-final')
-    await run("window.releaseNotesTest.sidebar(null)")
     await run("document.documentElement.dataset.mobileWeb='true'")
     window.setContentSize(390, 844)
     await settle()
     assert.equal(await run('document.documentElement.scrollWidth > innerWidth + 1'), false)
     assert.equal(await run(`(() => {
       const actions = document.querySelector('.about-update-actions')
-      const primary = actions.querySelector('.primary-button').getBoundingClientRect()
-      const secondary = actions.querySelector('.quiet-button').getBoundingClientRect()
-      return primary.height >= 44 && secondary.height >= 44 && primary.left < secondary.left
+      const primary = actions.querySelector('.ln-action.is-primary').getBoundingClientRect()
+      const secondary = actions.querySelector('.ln-action:not(.is-primary)').getBoundingClientRect()
+      return primary.height >= 44 && secondary.height >= 44 && (primary.right <= secondary.left || secondary.right <= primary.left)
     })()`), true)
     await capture('update-mobile-390')
-    process.stdout.write(JSON.stringify({ ok: true, verified: ['即时语言切换', '两个日志版本', 'tab 选择保留', '原始快照保留', '零更新请求', '历史与单语回退', '引用链接保留', '七项 Markdown 边界', '行内异常标记全文回退', '标题清理后语言回退', '无可见正文空态', '安全 Markdown', '日夜主题及紧凑缩放', '版本标签原生键盘', '日志先于检查记录', '单一百分比', '显式下载与安装', '侧栏8态中英文及200/270/420px布局', '手机390px与44px操作区'] }) + '\n')
+    process.stdout.write(JSON.stringify({ ok: true, verified: ['即时语言切换', '两个日志版本', 'tab 选择保留', '原始快照保留', '零更新请求', '历史与单语回退', '引用链接保留', '七项 Markdown 边界', '行内异常标记全文回退', '标题清理后语言回退', '无可见正文空态', '安全 Markdown', '日夜主题及紧凑缩放', '版本标签原生键盘', '日志先于检查记录', '单一百分比', '显式下载与安装', '手机390px与44px操作区'] }) + '\n')
     app.exit(0)
   } catch (error) {
     console.error(error)

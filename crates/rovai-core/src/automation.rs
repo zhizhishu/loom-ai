@@ -1989,7 +1989,7 @@ fn finalize_run_in_tx(
             |row| row.get::<_, String>(0),
         )?;
         if body.trim().is_empty() {
-            "Rovai 定时任务已完成，结果文件已发布到运行对话。".to_string()
+            "LOOM 定时任务已完成，结果文件已发布到运行对话。".to_string()
         } else {
             body
         }
@@ -2028,7 +2028,7 @@ fn failure_notification_body(reason: &str) -> String {
         "runtime_not_ready" => "所选队员的 Runtime 当前不可用",
         _ => "运行失败",
     };
-    format!("Rovai 定时任务失败：{detail}。")
+    format!("LOOM 定时任务失败：{detail}。")
 }
 
 pub(crate) fn claim_notification_deliveries(

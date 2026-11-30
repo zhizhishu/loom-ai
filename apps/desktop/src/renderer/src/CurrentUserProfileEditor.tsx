@@ -19,7 +19,10 @@ export type CurrentUserProfileEditorHandle = { discard(): void }
 
 export const CurrentUserProfileEditor = forwardRef<CurrentUserProfileEditorHandle, {
   onStateChange(dirty: boolean, busy: boolean): void
-}>(function CurrentUserProfileEditor({ onStateChange }, ref) {
+  /** 可选 React 视图参数，不是协议字段：嵌进设置页「账户」分区时不再画整页 header/h1
+   * （全页唯一的 h1 由设置页画）。整页调用（成员管理）不传，页头与头像标题保持原样。 */
+  embedded?: boolean
+}>(function CurrentUserProfileEditor({ onStateChange, embedded = false }, ref) {
   const client = useThreadClient()
   const { profile: saved, ready, error: loadError, reload, save: saveProfile } = useCurrentUserProfile()
   const [draft, setDraft] = useState<CurrentUserProfile>(saved)
@@ -122,7 +125,7 @@ export const CurrentUserProfileEditor = forwardRef<CurrentUserProfileEditorHandl
     finally { setCropBusy(false) }
   }
   return <div className="member-detail-scroll personal-detail-scroll"><div className="member-detail-page">
-    <header className="member-detail-header member-editor-member-header personal-detail-header"><div className="member-detail-heading"><CurrentUserAvatar profile={saved} size={50}/><div><h1><UiText zh={"个人资料"} /></h1><p><UiText zh={"设置你在对话中的头像和名称。"} /></p></div></div></header>
+    {!embedded && <header className="member-detail-header member-editor-member-header personal-detail-header"><div className="member-detail-heading"><CurrentUserAvatar profile={saved} size={50}/><div><h1><UiText zh={"个人资料"} /></h1><p><UiText zh={"设置你在对话中的头像和名称。"} /></p></div></div></header>}
     <section className="member-editor-section profile-section" aria-labelledby="profile-title">
     {!ready && <p className="profile-load-state" role={loadError ? 'alert' : 'status'}>
       {loadError ? uiAttribute("个人资料无法加载：{0}", String(loadError)) : uiAttribute("正在读取个人资料…")}

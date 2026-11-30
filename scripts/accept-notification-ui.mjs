@@ -1,3 +1,21 @@
+/**
+ * 通知设置验收（loom-native 设置页）。
+ *
+ * 本脚本只跑现状里仍然存在的 native 入口：从左下角个人菜单进入「设置 → 通知」，检查一个主开关
+ * 加三个业务分区的 9 个原生开关（「任务」组在 Task capability 默认关闭时整组不画，所以先按现行
+ * `preferences.tasks.set` 打开它，再按「任务状态开关自身默认关」核对）；在日夜两套原生主题下
+ * 读取设置、截图并检查横向溢出；在窄屏（等效 520 CSS px）下制造一次真实的版本冲突保存，检查
+ * 失败回滚、焦点/滚动保持和同一次重试；最后从 native rail 离开设置，确认回到会话列表。
+ *
+ * 未覆盖的旧 attention 场景（旧壳已被主线退役，native 应用没有这些 DOM，不能算作通过）：
+ *  - 旧 Notification Center 的 `.notification-trigger` / `.notification-drawer` /
+ *    `.notification-center-link` 已不存在，本脚本不再断言“中心隐藏”来冒充 native 覆盖；
+ *  - heads-up：启动/重启不重放、关闭主开关后不弹、窗口失焦时延后、同一回合提到你在原地更新且
+ *    不抢焦点、紧凑/减弱动画布局与截图；`.notification-heads-up*` 只剩在 legacy CSS 里；
+ *  - Camp 完成标记、普通打开会话已读、Memory 往返、队员页/新对话焦点基线；`.camp-*`、
+ *    `.unified-sidebar`、`.members-view`、`.timeline-scroll` 都属于旧壳。
+ * 这些场景若仍要验收，需要针对 native LoomApp 的会话/提醒入口另写脚本，不能复用旧 fixture。
+ */
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -53,264 +71,95 @@ const outputDir = process.env.ROVAI_NOTIFICATION_ACCEPT_OUTPUT_DIR
   ?? await mkdtemp(join(tmpdir(), 'rovai-notification-ui-captures-'))
 const databasePath = join(dataDir, 'rovai.sqlite')
 const firstPort = Number(process.env.ROVAI_NOTIFICATION_ACCEPT_DEBUG_PORT ?? 9471)
+// 原生窗口的日夜只认 `.ln-app[data-theme]`（native.css/product.css 的
+// `.ln-app[data-theme=night]`）；它的唯一真实入口是偏好设置「外观 → 主题」的 ChoiceMenu。
+const NATIVE_THEME_TRIGGER = '[aria-labelledby="settings-appearance"] .ln-choice'
 
 await mkdir(dataDir, { recursive: true })
 await mkdir(workspaceDir, { recursive: true })
 await mkdir(outputDir, { recursive: true })
-await writeFile(join(workspaceDir, 'README.md'), '# Notification Episode UI acceptance\n')
-
-const threadId = await createFixtureCamp()
-await insertApprovalEpisode('episode-approval-initial', '-3 minutes')
-await insertTerminalTurn('turn-completed-initial', 'completed', '-2 minutes')
-await insertTerminalTurn('turn-incomplete-initial', 'cancelled', '-1 minute')
-await insertMessageMention(
-  'message-mention-initial',
-  '请确认 v0.71 的精确消息定位。',
-  null,
-  '-30 seconds'
-)
+const UNCOVERED = [
+  'old Notification Center trigger/drawer/center-link (retired legacy shell)',
+  'heads-up replay suppression after launch or restart (legacy .notification-heads-up*)',
+  'heads-up disabled by the primary switch (legacy .notification-heads-up*)',
+  'heads-up deferred while the App is not attentive (legacy .notification-heads-up*)',
+  'live same-turn mention updating one heads-up in place without stealing focus (legacy .notification-heads-up*)',
+  'compact reduced-motion heads-up layout and capture (legacy .notification-heads-up*)',
+  'Camp completion marker and ordinary Camp visibility acknowledgement (legacy .camp-*)',
+  'Memory round trip and members/new-conversation focus baseline (legacy .unified-sidebar/.members-view)'
+]
 
 let dayApp = null
 let compactApp = null
 try {
   dayApp = await launchApp(firstPort, 1440, 920, false)
+  await assertNoHorizontalOverflow(dayApp.cdp, 'Day launch')
+  await enableTaskCapability(dayApp.cdp)
   await setTheme(dayApp.cdp, 'day')
-  await assertNotificationCenterHidden(dayApp.cdp)
-  assert(!(await evaluate(dayApp.cdp, `Boolean(document.querySelector('.notification-heads-up:not([hidden])'))`)),
-    'Existing Episode history was replayed as a heads-up after launch')
-  const initialInbox = await request(dayApp.cdp, 'notifications.inbox', {
-    filter: 'all',
-    limit: 50
-  })
-  assert(initialInbox.unreadCount === 4,
-    `Historical Episode fixture was incomplete: ${JSON.stringify(initialInbox)}`)
-  await markAllNotificationsRead(dayApp.cdp)
-
   await openNotificationSettings(dayApp.cdp)
   await assertNotificationPreferences(dayApp.cdp)
-  await assertNotificationCenterHidden(dayApp.cdp)
   const settingsCapture = join(outputDir, 'notification-settings-day.png')
   await capture(dayApp.cdp, settingsCapture)
+  await assertNoHorizontalOverflow(dayApp.cdp, 'Day notification settings')
   await setPrimaryHeadsUpPreference(dayApp.cdp, false)
-  await insertTerminalTurn('turn-completed-muted', 'completed')
-  await wakeReminderController(dayApp.cdp)
-  await waitForUnreadCount(dayApp.cdp, 1)
-  await wait(600)
-  assert(!(await evaluate(dayApp.cdp, `Boolean(document.querySelector('.notification-heads-up:not([hidden])'))`)),
-    'An Episode admitted while heads-up was disabled still opened a heads-up')
-  await markAllNotificationsRead(dayApp.cdp)
   await setPrimaryHeadsUpPreference(dayApp.cdp, true)
-
-  await insertMessageMention(
-    'message-mention-ordinary-open',
-    '直接进入会话后，这条可见消息应自动已读。'
-  )
-  await wakeReminderController(dayApp.cdp)
-  await waitForUnreadCount(dayApp.cdp, 1)
-  await waitForSelector(dayApp.cdp, '.notification-heads-up:not([hidden])', 15_000)
-  const openedCampWithoutNotificationAction = await evaluate(dayApp.cdp, `(() => {
-    const button = document.querySelector('.settings-sidebar-back')
-    button?.click()
-    return Boolean(button)
-  })()`)
-  assert(openedCampWithoutNotificationAction,
-    'Could not return to the fixture Camp without using a notification action')
-  await waitForSelector(dayApp.cdp, '.camp-nav-open')
-  const openedCampThroughSidebar = await evaluate(dayApp.cdp, `(() => {
-    const button = [...document.querySelectorAll('.camp-nav-open')]
-      .find((candidate) => candidate.textContent?.includes('v0.71 通知 Episode 验收 Camp'))
-    button?.click()
-    return Boolean(button)
-  })()`)
-  assert(openedCampThroughSidebar,
-    'Could not open the fixture Camp through ordinary sidebar navigation')
-  await waitForSelector(dayApp.cdp, '.camp-workspace')
-  await evaluate(dayApp.cdp, `(() => {
-    const button = [...document.querySelectorAll('.camp-conversation-view-controls button')]
-      .find((candidate) => candidate.textContent?.trim() === '会话')
-    if (button?.getAttribute('aria-pressed') !== 'true') button?.click()
-  })()`)
-  await waitForExpression(dayApp.cdp, `(() => {
-    const message = document.querySelector(
-      '[data-message-id="message-mention-ordinary-open"]'
-    )
-    const viewport = document.querySelector('.timeline-scroll')
-    if (!message || !viewport || viewport.hidden) return false
-    const messageRect = message.getBoundingClientRect()
-    const viewportRect = viewport.getBoundingClientRect()
-    return messageRect.bottom > viewportRect.top && messageRect.top < viewportRect.bottom
-  })()`)
-  await waitForUnreadCount(dayApp.cdp, 0)
-  const ordinaryOpenInbox = await request(dayApp.cdp, 'notifications.inbox', {
-    filter: 'all',
-    limit: 50
-  })
-  const ordinaryOpenEpisode = ordinaryOpenInbox.items.find(
-    (item) => item.mention?.messageId === 'message-mention-ordinary-open'
-  )
-  assert(ordinaryOpenEpisode?.unread === false
-      && ordinaryOpenEpisode.unacknowledgedMentionCount === 0,
-  `Ordinary Camp visibility did not acknowledge the exact Mention: ${JSON.stringify(ordinaryOpenInbox)}`)
-
-  const memoryOpened = await evaluate(dayApp.cdp, `(() => {
-    const button = document.querySelector('.unified-sidebar button[aria-label^="记忆"]')
-    button?.click()
-    return Boolean(button)
-  })()`)
-  assert(memoryOpened, 'Could not leave the Camp before testing its completion marker')
-  await waitForSelector(dayApp.cdp, '.memory-library')
-  await insertTerminalTurn('turn-completed-marker', 'completed')
-  await wakeReminderController(dayApp.cdp)
-  await waitForExpression(dayApp.cdp,
-    `Boolean(document.querySelector('.camp-marker-unread_completed'))`, 15_000)
-  const markerState = await evaluate(dayApp.cdp, `(() => {
-    const marker = document.querySelector('.camp-marker-unread_completed')
-    const button = marker?.closest('.camp-nav-open')
-    return {
-      label: button?.getAttribute('aria-label') ?? '',
-      title: button?.getAttribute('title') ?? ''
-    }
-  })()`)
-  assert(markerState.label.includes('有新回复') && markerState.title.includes('有新回复'),
-    `The Camp completion marker was not exposed accessibly: ${JSON.stringify(markerState)}`)
-  const openedMarkerCamp = await evaluate(dayApp.cdp, `(() => {
-    const marker = document.querySelector('.camp-marker-unread_completed')
-    const button = marker?.closest('.camp-nav-open')
-    button?.click()
-    return Boolean(button)
-  })()`)
-  assert(openedMarkerCamp, 'Could not open the Camp carrying the completion marker')
-  await waitForSelector(dayApp.cdp, '.camp-workspace')
-  await waitForExpression(dayApp.cdp,
-    `!document.querySelector('.camp-marker-unread_completed')`, 15_000)
-  await markAllNotificationsRead(dayApp.cdp)
+  await assertStatusFilterCheckbox(dayApp.cdp)
+  await assertNoHorizontalOverflow(dayApp.cdp, 'Day notification settings after toggles')
 
   await closeApp(dayApp)
   dayApp = null
   await wait(500)
 
   compactApp = await launchApp(firstPort + 1, 1040, 700, true)
+  await enableTaskCapability(compactApp.cdp)
   await setTheme(compactApp.cdp, 'night')
-  await assertNotificationCenterHidden(compactApp.cdp)
-  assert(!(await evaluate(compactApp.cdp, `Boolean(document.querySelector('.notification-heads-up:not([hidden])'))`)),
-    'Unread Episode history was replayed as a heads-up after restart')
   await openNotificationSettings(compactApp.cdp)
   await assertNotificationPreferences(compactApp.cdp)
   const compactSettingsCapture = join(outputDir, 'notification-settings-night-compact.png')
   await capture(compactApp.cdp, compactSettingsCapture)
+  await assertNoHorizontalOverflow(compactApp.cdp, 'Night compact notification settings')
   await emulateDesktopZoom(compactApp.cdp, 1040, 700, 2)
   await assertNotificationPreferenceRecovery(compactApp.cdp)
+  await assertNoHorizontalOverflow(compactApp.cdp, 'Night compact notification settings at 520px before zoom restore')
   await emulateDesktopZoom(compactApp.cdp, 1040, 700, 1)
-  await evaluate(compactApp.cdp,
-    `document.querySelector('.settings-sidebar-back')?.click()`)
-  await waitForSelector(compactApp.cdp, '.unified-sidebar')
-  await evaluate(compactApp.cdp,
-    `document.querySelector('.unified-sidebar button[aria-label="队员"]')?.click()`)
-  await waitForSelector(compactApp.cdp, '.members-view')
-  await focusNewConversation(compactApp.cdp)
 
-  await insertRunningTurn('turn-mention-live')
-  await simulateWindowAttention(compactApp.cdp, false)
-  await insertMessageMention(
-    'message-mention-live-1',
-    '第一条实时消息提到你。',
-    'turn-mention-live'
-  )
-  await wakeReminderController(compactApp.cdp)
-  await waitForUnreadCount(compactApp.cdp, 1)
-  await wait(800)
-  assert(!(await evaluate(compactApp.cdp, `Boolean(document.querySelector('.notification-heads-up:not([hidden])'))`)),
-    'A reminder became visible while Rovai AI was not attentive')
-  await simulateWindowAttention(compactApp.cdp, true)
-  await waitForSelector(compactApp.cdp, '.notification-heads-up:not([hidden])', 15_000)
-  assert(await evaluate(compactApp.cdp, `(() => {
-    window.__notificationAcceptHeadsUp = document.querySelector('.notification-heads-up:not([hidden])')
-    return Boolean(window.__notificationAcceptHeadsUp)
-  })()`), 'Could not retain the live Episode heads-up identity')
-  await wait(75)
-  await insertMessageMention(
-    'message-mention-live-2',
-    '第二条实时消息提到你。',
-    'turn-mention-live'
-  )
-  await wakeReminderController(compactApp.cdp)
-  await waitForExpression(compactApp.cdp, `
-    document.querySelector('.notification-heads-up:not([hidden])')?.textContent
-      ?.includes('第二条实时消息提到你。') === true
-  `, 15_000)
-  assert(await evaluate(compactApp.cdp,
-    `window.__notificationAcceptHeadsUp === document.querySelector('.notification-heads-up:not([hidden])')`),
-  'A new exact Occurrence signal remounted the existing Episode heads-up instead of updating it in place')
-  assert(await evaluate(compactApp.cdp,
-    `document.activeElement?.getAttribute('aria-label') === '新对话'`),
-  'The updated Episode heads-up stole keyboard focus')
-  const aggregateInbox = await request(compactApp.cdp, 'notifications.inbox', {
-    filter: 'unread',
-    limit: 50
-  })
-  const liveMentionEpisodes = aggregateInbox.items.filter(
-    (item) => item.threadTurnId === 'turn-mention-live'
-  )
-  assert(liveMentionEpisodes.length === 1
-      && liveMentionEpisodes[0].mentionCount === 2
-      && liveMentionEpisodes[0].unacknowledgedMentionCount === 2,
-  `Same-turn Mentions did not materialize as one partially readable Episode: ${JSON.stringify(aggregateInbox)}`)
-  await clickFirstButton(compactApp.cdp, '.notification-heads-up-close')
-  if (await evaluate(compactApp.cdp, `Boolean(document.querySelector('.notification-heads-up-summary:not([hidden])'))`)) {
-    await clickFirstButton(compactApp.cdp, '.notification-heads-up-close')
-  }
-  await waitForExpression(compactApp.cdp, `!document.querySelector('.notification-heads-up:not([hidden])')`)
-  const headsUpCapture = join(outputDir, 'notification-heads-up-compact-reduced-motion.png')
-  await simulateWindowAttention(compactApp.cdp, false)
-  await insertTerminalTurn('turn-completed-background', 'completed')
-  await wakeReminderController(compactApp.cdp)
-  await wait(800)
-  assert(!(await evaluate(compactApp.cdp, `Boolean(document.querySelector('.notification-heads-up:not([hidden])'))`)),
-    'A background completion reminder started its timer before the App regained attention')
-  await simulateWindowAttention(compactApp.cdp, true)
-  await waitForSelector(compactApp.cdp, '.notification-heads-up:not([hidden])', 15_000)
-  const headsUpText = await evaluate(compactApp.cdp,
-    `document.querySelector('.notification-heads-up:not([hidden])')?.textContent ?? ''`)
-  assert(headsUpText.includes('本轮已完成')
-      && !headsUpText.includes('等待你的下一步')
-      && !headsUpText.includes('README.md'),
-  `The deferred heads-up did not use fixed data-minimized copy: ${JSON.stringify(headsUpText)}`)
-  await capture(compactApp.cdp, headsUpCapture)
-  await clickFirstButton(compactApp.cdp, '.notification-heads-up-close')
-  if (await evaluate(compactApp.cdp, `Boolean(document.querySelector('.notification-heads-up-summary:not([hidden])'))`)) {
-    await clickFirstButton(compactApp.cdp, '.notification-heads-up-close')
-  }
-  await waitForExpression(compactApp.cdp, `!document.querySelector('.notification-heads-up:not([hidden])')`)
-  await assertNotificationCenterHidden(compactApp.cdp)
-  await markAllNotificationsRead(compactApp.cdp)
+  const leftSettings = await evaluate(compactApp.cdp, `(() => {
+    // 原生设置页没有“返回”按钮：离开设置走左侧 rail 的「对话」（LoomApp 的 leaveSettings）。
+    const button = document.querySelector('.ln-rail button[aria-label="对话"]')
+    button?.click()
+    return Boolean(button)
+  })()`)
+  assert(leftSettings, 'Could not leave the native settings page through the rail')
+  await waitForExpression(compactApp.cdp, `(() => {
+    return !document.querySelector('h2.ln-settings-section-title[id="settings-notifications-master"]')
+      && Boolean(document.querySelector('.ln-app'))
+  })()`)
+  await waitForSelector(compactApp.cdp, '.ln-sidebar')
 
   console.log(JSON.stringify({
+    // 退出码 0 只代表这些 native 设置断言通过；旧 attention 场景列在 uncovered 里，不能算整脚本通过。
     ok: true,
+    complete: false,
+    coverage: 'native-settings-only',
     app: basename(appPath),
     fixtureRoot,
     outputDir,
     verified: {
       packagedRendererToCoreIpc: true,
-      sourceFactsMaterializeEpisodes: true,
-      existingEpisodesDoNotReplayHeadsUp: true,
-      notificationCenterHidden: true,
-      lightweightReminderSettings: true,
-      ordinaryCampVisibilityAcknowledgement: true,
-      campCompletionMarkerVisibleUntilCampIsOpened: true,
-      fiveNotificationPreferences: true,
-      preferenceFailurePreservesFocusAndScroll: true,
-      headsUpPreferenceTakesEffectWithoutReplay: true,
-      restartPersistence: true,
-      backgroundSignalsWaitForAppAttention: true,
-      liveHeadsUpWithoutFocusTheft: true,
-      sameTurnMentionsUpdateOneHeadsUpInPlace: true,
-      dayDesktopAndNightCompactReducedMotionLayouts: true,
+      nativeSettingsEntry: true,
+      taskCapabilityEnabledThroughPreferences: true,
+      nineNativeNotificationSwitches: true,
+      nativePreferenceFailurePreservesFocusAndScroll: true,
+      nativeStatusFilterCheckbox: true,
+      headsUpPreferenceTogglesAndPersists: true,
+      dayAndNightCompactNativeSettingsLayouts: true,
+      nativeSettingsLeaveReturnsToConversationList: true,
       horizontalOverflow: false
     },
+    uncovered: UNCOVERED,
     captures: {
       settings: settingsCapture,
-      compactSettings: compactSettingsCapture,
-      compactHeadsUp: headsUpCapture
+      compactSettings: compactSettingsCapture
     }
   }, null, 2))
 } finally {
@@ -318,295 +167,175 @@ try {
   if (compactApp) await closeApp(compactApp)
 }
 
-async function createFixtureCamp() {
-  const core = startCore(dataDir)
-  try {
-    await core.request('health.check')
-    const preflight = await core.request('camps.creationPreflight')
-    const workspace = await core.request('workspaces.inspect', { path: workspaceDir })
-    const created = await core.request('camps.create', {
-      commandId: crypto.randomUUID(),
-      name: 'v0.71 通知 Episode 验收 Camp',
-      workspace: { projectPath: workspace.projectPath },
-      memberAgentIds: preflight.presentMembers.map((member) => member.agentId),
-      defaultLeadAgentId: preflight.initialLeadAgentId,
-      collaborationMode: 'peer'
-    })
-    assert(created.status === 'applied' && created.payload?.threadId,
-      `Could not create the Notification Episode fixture Camp: ${JSON.stringify(created)}`)
-    return created.payload.threadId
-  } finally {
-    await core.stop()
-  }
-}
-
-async function insertApprovalEpisode(episodeId, modifier = 'now') {
-  const timestamp = sqliteTimestamp(modifier)
-  await runProcess('/usr/bin/sqlite3', [databasePath, `
-    PRAGMA foreign_keys = ON;
-    BEGIN IMMEDIATE;
-    UPDATE notification_change_clock
-    SET current_sequence = current_sequence + 1
-    WHERE singleton = 1;
-    INSERT INTO notification_episode(
-      id, aggregation_key, recipient_user_id, kind, camp_id,
-      camp_turn_id, source_message_id, approval_generation,
-      version, attention_revision, created_change_sequence,
-      last_change_sequence, sort_at, created_at, updated_at
-    ) VALUES (
-      ${sqlLiteral(episodeId)},
-      ${sqlLiteral(`approval:local_user:${threadId}:1`)},
-      'local_user', 'approval', ${sqlLiteral(threadId)},
-      NULL, NULL, 1, 0, 0,
-      (SELECT current_sequence FROM notification_change_clock WHERE singleton = 1),
-      (SELECT current_sequence FROM notification_change_clock WHERE singleton = 1),
-      ${timestamp}, ${timestamp}, ${timestamp}
-    );
-    INSERT INTO notification_occurrence(
-      id, episode_id, recipient_user_id, semantic, source_type,
-      source_id, source_revision, camp_id, camp_turn_id,
-      source_message_id, approval_id, admitted_episode_version,
-      admitted_attention_revision, admitted_change_sequence, occurred_at
-    ) VALUES (
-      'occurrence-approval-initial', ${sqlLiteral(episodeId)}, 'local_user',
-      'approval_pending', 'approval', 'approval-fixture', 1,
-      ${sqlLiteral(threadId)}, NULL, NULL, 'approval-fixture', 1, 1,
-      (SELECT current_sequence FROM notification_change_clock WHERE singleton = 1),
-      ${timestamp}
-    );
-    COMMIT;
-  `])
-}
-
-async function insertTerminalTurn(turnId, status, modifier = 'now') {
-  assert(['completed', 'failed', 'cancelled'].includes(status),
-    `Unsupported terminal fixture status: ${status}`)
-  const timestamp = sqliteTimestamp(modifier)
-  const markerEventType = status === 'completed'
-    ? 'agent_run.succeeded'
-    : status === 'failed'
-      ? 'agent_run.failed'
-      : 'camp_turn.status_changed'
-  await runProcess('/usr/bin/sqlite3', [databasePath, `
-    PRAGMA foreign_keys = ON;
-    INSERT INTO camp_turn(
-      id, camp_id, trigger_type, trigger_id, status,
-      execution_budget_schema_version, execution_budget_accepted_at,
-      execution_budget_deadline_at, execution_budget_elapsed_seconds,
-      execution_budget_max_agent_run_responsibilities,
-      execution_budget_max_accepted_a2a,
-      execution_budget_root_agent_run_responsibilities,
-      version, created_at, updated_at, ended_at
-    ) VALUES (
-      ${sqlLiteral(turnId)}, ${sqlLiteral(threadId)}, 'system_event',
-      ${sqlLiteral(`notification-accept:${turnId}`)}, ${sqlLiteral(status)},
-      1, ${timestamp}, datetime(${timestamp}, '+1 day'), 86400, 32, 16, 1,
-      1, ${timestamp}, ${timestamp}, ${timestamp}
-    );
-    INSERT INTO event_log(
-      event_id, event_type, payload_json, camp_id,
-      entity_type, entity_id, created_at
-    ) VALUES (
-      ${sqlLiteral(`notification-marker:${turnId}`)},
-      ${sqlLiteral(markerEventType)},
-      ${sqlLiteral(JSON.stringify({ status }))},
-      ${sqlLiteral(threadId)}, 'camp_turn', ${sqlLiteral(turnId)}, ${timestamp}
-    );
-  `])
-}
-
-async function insertRunningTurn(turnId) {
-  await runProcess('/usr/bin/sqlite3', [databasePath, `
-    PRAGMA foreign_keys = ON;
-    INSERT INTO camp_turn(
-      id, camp_id, trigger_type, trigger_id, status,
-      execution_budget_schema_version, execution_budget_accepted_at,
-      execution_budget_deadline_at, execution_budget_elapsed_seconds,
-      execution_budget_max_agent_run_responsibilities,
-      execution_budget_max_accepted_a2a,
-      execution_budget_root_agent_run_responsibilities,
-      version, created_at, updated_at, ended_at
-    ) VALUES (
-      ${sqlLiteral(turnId)}, ${sqlLiteral(threadId)}, 'system_event',
-      ${sqlLiteral(`notification-accept:${turnId}`)}, 'running',
-      1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-      datetime('now', '+1 day'), 86400, 32, 16, 1,
-      1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-      strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL
-    );
-  `])
-}
-
-async function insertMessageMention(messageId, body, threadTurnId = null, modifier = 'now') {
-  const timestamp = sqliteTimestamp(modifier)
-  const structuredContent = JSON.stringify([
-    { kind: 'current_user_mention', userId: 'local_user' },
-    { kind: 'text', text: body }
-  ])
-  await runProcess('/usr/bin/sqlite3', [databasePath, `
-    PRAGMA foreign_keys = ON;
-    BEGIN IMMEDIATE;
-    UPDATE camp
-    SET last_message_sequence = last_message_sequence + 1,
-        version = version + 1,
-        updated_at = ${timestamp}
-    WHERE id = ${sqlLiteral(threadId)};
-    INSERT INTO camp_message(
-      id, camp_id, sequence, author_type, author_id, source_agent_run_id,
-      body, address_mode, addressed_agent_ids_json, reply_to_camp_message_id,
-      camp_turn_id, agent_run_id, tombstoned_at, version,
-      created_at, updated_at, structured_content_json, content_digest
-    ) SELECT
-      ${sqlLiteral(messageId)}, id, last_message_sequence, 'agent',
-      COALESCE(default_lead_agent_id, 'agent-member-2'), NULL,
-      ${sqlLiteral(`@你 ${body}`)}, 'default', '[]', NULL,
-      ${threadTurnId ? sqlLiteral(threadTurnId) : 'NULL'}, NULL, NULL, 1,
-      ${timestamp}, ${timestamp}, ${sqlLiteral(structuredContent)},
-      ${sqlLiteral(`sha256:notification-accept:${messageId}`)}
-    FROM camp WHERE id = ${sqlLiteral(threadId)};
-    COMMIT;
-  `])
-}
-
-async function assertNotificationCenterHidden(cdp) {
+async function assertNoHorizontalOverflow(cdp, label) {
   const state = await evaluate(cdp, `({
-    trigger: Boolean(document.querySelector('.notification-trigger')),
-    drawer: Boolean(document.querySelector('.notification-drawer')),
-    centerLink: Boolean(document.querySelector('.notification-center-link')),
-    documentOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth
   })`)
-  assert(!state.trigger && !state.drawer && !state.centerLink && !state.documentOverflow,
-    `Notification Center remained visible or caused overflow: ${JSON.stringify(state)}`)
+  assert(state.scrollWidth <= state.innerWidth + 1,
+    `${label} caused horizontal overflow: ${JSON.stringify(state)}`)
 }
 
-async function markAllNotificationsRead(cdp) {
-  const inbox = await request(cdp, 'notifications.inbox', { filter: 'all', limit: 1 })
-  if (inbox.unreadCount > 0) {
-    const result = await request(cdp, 'notifications.markAllRead', {
-      commandId: crypto.randomUUID(),
-      command: { throughChangeSequence: inbox.throughChangeSequence }
-    })
-    assert(result.status === 'applied',
-      `Could not normalize reminder attention: ${JSON.stringify(result)}`)
+async function enableTaskCapability(cdp) {
+  // NotificationSettings.tsx 的 `groups` 在 `tasks.enabled === false` 时整组隐藏「任务」；
+  // 现行默认就是关闭（`preferences.tasks.get` 的 `enabled: false`）。先用真实的 preference
+  // 写入打开，TaskCapabilityProvider 会通过 preferences.tasks_changed 重读；补一次 focus
+  // 事件只走它已注册的 window 监听，不刷新页面、不写 sessionStorage。
+  const current = await request(cdp, 'preferences.tasks.get')
+  if (!current.enabled) {
+    const enabled = await request(cdp, 'preferences.tasks.set', { enabled: true })
+    assert(enabled.enabled === true,
+      `Could not enable the Task capability for the notification settings: ${JSON.stringify(enabled)}`)
   }
-  await wakeReminderController(cdp)
-  await waitForUnreadCount(cdp, 0)
-}
-
-async function waitForUnreadCount(cdp, expected, timeout = 15_000) {
-  await waitForExpression(cdp, `
-    window.rovai.request('notifications.inbox', { filter: 'all', limit: 1 })
-      .then((inbox) => inbox.unreadCount === ${JSON.stringify(expected)})
-  `, timeout, true)
-}
-
-async function wakeReminderController(cdp) {
   await evaluate(cdp, `window.dispatchEvent(new Event('focus'))`)
-  await wait(160)
-}
-
-async function simulateWindowAttention(cdp, attentive) {
-  const state = await evaluate(cdp, `(() => {
-    if (${JSON.stringify(attentive)}) {
-      if (window.__notificationAcceptOriginalHasFocus) {
-        Document.prototype.hasFocus = window.__notificationAcceptOriginalHasFocus
-        delete window.__notificationAcceptOriginalHasFocus
-      }
-      window.dispatchEvent(new Event('focus'))
-    } else {
-      if (!window.__notificationAcceptOriginalHasFocus) {
-        window.__notificationAcceptOriginalHasFocus = Document.prototype.hasFocus
-      }
-      Document.prototype.hasFocus = () => false
-      window.dispatchEvent(new Event('blur'))
-    }
-    return document.hasFocus()
-  })()`)
-  assert(state === attentive,
-    `Could not simulate App attention=${attentive}: document.hasFocus()=${state}`)
-  await wait(160)
+  await waitForExpression(cdp,
+    `window.rovai.request('preferences.tasks.get').then((value) => value.enabled === true)`,
+    15_000, true)
 }
 
 async function openNotificationSettings(cdp) {
-  const opened = await evaluate(cdp, `(() => {
-    const settings = document.querySelector('.unified-sidebar-footer button[aria-label="设置"]')
-    settings?.click()
-    return Boolean(settings)
+  // `.ln-user-button` 是 Radix DropdownMenu.Trigger，只在 pointerdown/键盘事件里开合，
+  // `element.click()` 打不开；账户菜单与「设置」项都走 accept-memory-ui.mjs:545-558 的真实指针。
+  const settingsOpen = await evaluate(cdp, `Boolean(document.querySelector('.ln-settings-list'))`)
+  if (!settingsOpen) {
+    await waitForExpression(cdp, `!document.querySelector('.startup-loading-canvas')`)
+    await clickWithPointer(cdp, `document.querySelector('.ln-user-button')`, 'the profile menu trigger')
+    await waitForSelector(cdp, '.ln-profile-menu')
+    await clickWithPointer(cdp, `[...document.querySelectorAll('.ln-profile-menu [role="menuitem"]')]
+      .find((item) => item.querySelector('span')?.textContent === '设置')`, 'the Settings menu item')
+    await waitForSelector(cdp, '.ln-settings-list')
+  }
+  // 分区条目是普通 button，onClick 足够。
+  const section = await evaluate(cdp, `(() => {
+    const item = [...document.querySelectorAll('.ln-settings-list .ln-settings-item')]
+      .find((candidate) => candidate.textContent?.trim() === '通知')
+    item?.click()
+    return Boolean(item)
   })()`)
-  assert(opened, 'Could not open Settings')
-  await waitForSelector(cdp, '.settings-sidebar-menu')
-  const selected = await evaluate(cdp, `(() => {
-    const button = [...document.querySelectorAll('.settings-sidebar-menu button')]
-      .find((candidate) => candidate.textContent?.includes('提醒'))
-    button?.click()
-    return Boolean(button)
-  })()`)
-  assert(selected, 'Reminder Settings entry was unavailable')
-  await waitForSelector(cdp, '.notification-settings')
+  assert(section, 'Notification Settings entry was unavailable')
+  // SettingsSection 把 `id` 挂在 h2（section 只有 aria-labelledby），不能等 section[id=…]。
+  await waitForSelector(cdp, 'h2.ln-settings-section-title[id="settings-notifications-master"]')
 }
 
 async function assertNotificationPreferences(cdp) {
+  // 9 个开关 = 1 个主开关 + 会话 5 + 使命 2 + 任务 1（旧壳只有 5 个 input[role=switch]）。
+  // 「任务」组只在 Task capability 打开后出现；enableTaskCapability 已写入真实偏好，
+  // 这里再等它的分区标题出现，九开关断言才有完整前提。
+  await waitForSelector(cdp, 'h2.ln-settings-section-title[id="notification-scenario-task"]')
   await waitForExpression(cdp,
-    `document.querySelectorAll('.notification-switch input[role="switch"]').length === 5`)
-  const state = await evaluate(cdp, `(() => ({
-    values: [...document.querySelectorAll('.notification-switch input[role="switch"]')]
-      .map((input) => input.checked),
-    names: [...document.querySelectorAll('.notification-switch input[role="switch"]')]
-      .map((input) => input.getAttribute('aria-label')),
-    scenarios: [...document.querySelectorAll('.notification-scenario-heading h3')]
-      .map((heading) => heading.textContent?.trim()),
-    scenarioCounts: [...document.querySelectorAll('.notification-scenario-heading span')]
-      .map((count) => count.textContent?.trim()),
-    hasMasterPanel: Boolean(document.querySelector('.notification-master-panel')),
-    hasBoundarySection: Boolean(document.querySelector('.notification-boundary')),
-    documentOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
-  }))()`)
-  assert(state.values.every(Boolean),
-    `Notification preferences did not default on: ${JSON.stringify(state.values)}`)
+    `document.querySelectorAll('.ln-settings-body .ln-toggle[role="switch"]').length === 9`)
+  const state = await evaluate(cdp, `(() => {
+    const switches = [...document.querySelectorAll('.ln-settings-body .ln-toggle[role="switch"]')]
+    // 原语把分区 ID 挂在 h2（SettingsPrimitives 的 SettingsSection），section 只带
+    // aria-labelledby；从组标题回去拿它的 section，而不是把标题 ID 当 section ID。
+    const scenarios = [...document.querySelectorAll('h2.ln-settings-section-title[id^="notification-scenario-"]')]
+      .map((heading) => heading.closest('section.ln-settings-section'))
+      .filter(Boolean)
+    const master = document.querySelector('h2.ln-settings-section-title[id="settings-notifications-master"]')
+    const text = (element) => (element?.textContent ?? '').replace(/\\s+/g, ' ').trim()
+    return {
+      values: switches.map((control) => control.getAttribute('aria-checked')),
+      names: switches.map((control) => control.getAttribute('aria-label')),
+      scenarios: scenarios.map((section) => text(section.querySelector('.ln-settings-section-title'))),
+      scenarioCounts: scenarios.map((section) => text(section.querySelector('.ln-settings-section-description'))),
+      hasMasterSection: Boolean(master
+        && master.closest('section.ln-settings-section')?.getAttribute('aria-labelledby') === 'settings-notifications-master'),
+      hasSectionIdsOnSections: Boolean(document.querySelector(
+        'section[id="settings-notifications-master"], section[id^="notification-scenario-"]')),
+      hasLegacyMasterPanel: Boolean(document.querySelector('.notification-master-panel')),
+      hasBoundarySection: Boolean(document.querySelector('.notification-boundary')),
+      documentOverflow: document.documentElement.scrollWidth > window.innerWidth + 1
+    }
+  })()`)
+  // 安装默认：主开关与会话/使命全开；任务状态默认关（`task_status_heads_up_enabled DEFAULT 0`）。
+  assert(JSON.stringify(state.values) === JSON.stringify(
+    ['true', 'true', 'true', 'true', 'true', 'true', 'true', 'true', 'false']),
+  `Notification preferences did not keep their installed defaults: ${JSON.stringify(state.values)}`)
   assert(JSON.stringify(state.names) === JSON.stringify([
-    '应用内提醒', '待审批', '提到你', '本轮完成', '执行未完成'
+    '应用内提醒', '待审批', '提到你', '本轮完成', '单聊回复', '执行未完成', '使命需要你', '使命状态变更', '任务状态变更'
   ]), `Notification preference order or accessible names drifted: ${JSON.stringify(state.names)}`)
-  assert(JSON.stringify(state.scenarios) === JSON.stringify(['需要响应', '本轮结果'])
-      && state.scenarioCounts.every((count) => count === '2 / 2 项已开启')
-      && state.hasMasterPanel && !state.hasBoundarySection && !state.documentOverflow,
+  assert(JSON.stringify(state.scenarios) === JSON.stringify(['会话', '使命', '任务'])
+      && JSON.stringify(state.scenarioCounts) === JSON.stringify(['5 / 5 项已开启', '2 / 2 项已开启', '0 / 1 项已开启'])
+      && state.hasMasterSection && !state.hasSectionIdsOnSections
+      && !state.hasLegacyMasterPanel && !state.hasBoundarySection && !state.documentOverflow,
   `Notification preference hierarchy was incomplete: ${JSON.stringify(state)}`)
 }
 
 async function setPrimaryHeadsUpPreference(cdp, enabled) {
   const current = await evaluate(cdp,
-    `document.querySelector('.notification-switch input[role="switch"]')?.checked`)
+    `document.querySelector('[data-notification-preference="headsUpEnabled"] button[role="switch"]')
+      ?.getAttribute('aria-checked') === 'true'`)
   if (current !== enabled) {
     await evaluate(cdp,
-      `document.querySelector('.notification-switch input[role="switch"]')?.click()`)
+      `document.querySelector('[data-notification-preference="headsUpEnabled"] button[role="switch"]')?.click()`)
   }
   await waitForExpression(cdp,
     `window.rovai.request('notifications.preference.get')
       .then((value) => value.headsUpEnabled === ${JSON.stringify(enabled)})`,
   15_000, true)
   await waitForExpression(cdp,
-    `document.querySelector('.notification-switch input[role="switch"]')?.checked
-      === ${JSON.stringify(enabled)}`)
+    `document.querySelector('[data-notification-preference="headsUpEnabled"] button[role="switch"]')
+      ?.getAttribute('aria-checked') === ${JSON.stringify(String(enabled))}`)
+  // 主开关自己的保存落地前，busy 只带 aria-disabled；不等它清掉，下一次反向点击会被
+  // SettingSwitch 当作“同一次改动还在飞”丢掉，后面的状态筛选也仍被 savingKey 禁用。
+  await waitForExpression(cdp,
+    `document.querySelector('[data-notification-preference="headsUpEnabled"] button[role="switch"]')
+      ?.getAttribute('aria-disabled') === null`)
   await waitForExpression(cdp, `(() => {
-    const children = [...document.querySelectorAll(
-      '.notification-scenario .notification-switch input[role="switch"]'
-    )]
-    const counts = [...document.querySelectorAll('.notification-scenario-heading span')]
-      .map((count) => count.textContent ?? '')
-    return children.length === 4
-      && children.every((input) => input.disabled === ${JSON.stringify(!enabled)})
+    const scenarios = [...document.querySelectorAll('h2.ln-settings-section-title[id^="notification-scenario-"]')]
+      .map((heading) => heading.closest('section.ln-settings-section'))
+      .filter(Boolean)
+    const children = scenarios.flatMap((section) =>
+      [...section.querySelectorAll('.ln-toggle[role="switch"]')])
+    const counts = scenarios.map((section) =>
+      section.querySelector('.ln-settings-section-description')?.textContent ?? '')
+    return children.length === 8
+      && children.every((control) => control.disabled === ${JSON.stringify(!enabled)})
       && counts.every((count) => count.includes(${JSON.stringify(enabled ? '已开启' : '已保留')}))
   })()`)
+}
+
+async function assertStatusFilterCheckbox(cdp) {
+  // 状态清单是原生 checkbox：展开行内表，勾选一个默认未选中的状态，写入 Host 后再取消。
+  const toggle = '[data-notification-preference="missionStatuses"]'
+  const box = '[data-notification-preference="missionStatuses:in_progress"]'
+  const opened = await evaluate(cdp, `(() => {
+    const button = document.querySelector('${toggle}')
+    if (!button || button.disabled) return false
+    button.click()
+    return true
+  })()`)
+  assert(opened, 'Could not open the mission status filter')
+  await waitForSelector(cdp, box)
+  assert(await evaluate(cdp, `document.querySelector('${box}')?.checked === false`),
+    'Mission status fixture was not in its installed default state')
+  await evaluate(cdp, `document.querySelector('${box}')?.click()`)
+  await waitForExpression(cdp,
+    `window.rovai.request('notifications.preference.get')
+      .then((value) => value.missionStatuses.includes('in_progress'))`,
+  15_000, true)
+  await waitForExpression(cdp, `document.querySelector('${box}')?.getAttribute('aria-disabled') === null`)
+  await evaluate(cdp, `document.querySelector('${box}')?.click()`)
+  await waitForExpression(cdp,
+    `window.rovai.request('notifications.preference.get')
+      .then((value) => !value.missionStatuses.includes('in_progress'))`,
+  15_000, true)
+  await waitForExpression(cdp, `document.querySelector('${box}')?.getAttribute('aria-disabled') === null`)
+  await evaluate(cdp, `document.querySelector('${toggle}')?.click()`)
+  await waitForExpression(cdp, `!document.querySelector('${box}')`)
 }
 
 async function assertNotificationPreferenceRecovery(cdp) {
   const current = await request(cdp, 'notifications.preference.get')
   assert(current.approvalHeadsUpEnabled === true,
     `Approval heads-up preference was not available for recovery: ${JSON.stringify(current)}`)
+  // 原生开关是 `button.ln-toggle[role=switch]`；`[data-notification-preference]` 钩子包着它，
+  // 焦点/点击都落在里面的真实控件上（与 `notificationPreferenceControl()` 一致）。
+  const control = '[data-notification-preference="approvalHeadsUpEnabled"] button[role="switch"]'
+  const errorSelector = '.ln-settings-body .ln-settings-save-error'
   const baseline = await evaluate(cdp, `(() => {
-    const panel = document.querySelector('.settings-panel-notifications')
-    const input = document.querySelector(
-      '[data-notification-preference="approvalHeadsUpEnabled"]'
-    )
+    const panel = document.querySelector('.ln-settings-body')
+    const input = document.querySelector('${control}')
     if (!panel || !input) return null
     panel.scrollTop = Math.min(48, Math.max(0, panel.scrollHeight - panel.clientHeight))
     input.focus({ preventScroll: true })
@@ -619,6 +348,8 @@ async function assertNotificationPreferenceRecovery(cdp) {
   assert(baseline?.focused && baseline.maxScroll > 0,
     `Could not establish preference focus and scroll baseline: ${JSON.stringify(baseline)}`)
 
+  // Core 的 UpdateNotificationPreferenceCommand 是 12 个必填字段 + deny_unknown_fields：
+  // 只带六个开关会被反序列化拒绝，构造不出真实的 CAS 冲突。整份照读到的快照提交。
   const externalUpdate = await request(cdp, 'notifications.preference.update', {
     commandId: crypto.randomUUID(),
     command: {
@@ -627,27 +358,42 @@ async function assertNotificationPreferenceRecovery(cdp) {
       approvalHeadsUpEnabled: false,
       userMentionHeadsUpEnabled: current.userMentionHeadsUpEnabled,
       turnCompletedHeadsUpEnabled: current.turnCompletedHeadsUpEnabled,
-      turnIncompleteHeadsUpEnabled: current.turnIncompleteHeadsUpEnabled
+      turnIncompleteHeadsUpEnabled: current.turnIncompleteHeadsUpEnabled,
+      singleChatHeadsUpEnabled: current.singleChatHeadsUpEnabled,
+      missionNeedsYouHeadsUpEnabled: current.missionNeedsYouHeadsUpEnabled,
+      missionStatusHeadsUpEnabled: current.missionStatusHeadsUpEnabled,
+      taskStatusHeadsUpEnabled: current.taskStatusHeadsUpEnabled,
+      missionStatuses: current.missionStatuses,
+      taskStatuses: current.taskStatuses
     }
   })
   assert(externalUpdate.status === 'applied',
     `Could not create a real preference version conflict: ${JSON.stringify(externalUpdate)}`)
-  await evaluate(cdp, `document.querySelector(
-    '[data-notification-preference="approvalHeadsUpEnabled"]'
-  )?.click()`)
-  await waitForSelector(cdp, '.notification-settings-error')
+  const conflictVersion = externalUpdate.payload?.version
+  assert(Number.isSafeInteger(conflictVersion) && conflictVersion > current.version,
+    `Conflict fixture did not produce a new CAS version: ${JSON.stringify(externalUpdate)}`)
+  await evaluate(cdp, `document.querySelector('${control}')?.click()`)
+  // 保存失败是 `SettingsSaveError` 的 `.ln-settings-save-error`（不是读错误的 FormMessage）；
+  // 忙碌开关只带 `aria-disabled`，仍留在焦点环里。
+  await waitForSelector(cdp, errorSelector)
   await waitForExpression(cdp,
-    `document.querySelector('.notification-switches')?.getAttribute('aria-busy') === 'false'`)
+    `document.querySelector('${control}')?.getAttribute('aria-disabled') === null`)
+  // 焦点与滚动由 restoreControl 在 requestAnimationFrame 里恢复；等它真的落回原控件，
+  // 再做快照，避免和下一帧赛跑。
+  await waitForExpression(cdp, `(() => {
+    const panel = document.querySelector('.ln-settings-body')
+    const input = document.querySelector('${control}')
+    return document.activeElement === input && Boolean(panel)
+      && Math.abs(panel.scrollTop - ${baseline.scrollTop}) <= 1
+  })()`)
   const failed = await evaluate(cdp, `(() => {
-    const panel = document.querySelector('.settings-panel-notifications')
-    const input = document.querySelector(
-      '[data-notification-preference="approvalHeadsUpEnabled"]'
-    )
+    const panel = document.querySelector('.ln-settings-body')
+    const input = document.querySelector('${control}')
     return {
-      checked: input?.checked,
+      checked: input?.getAttribute('aria-checked') === 'true',
       focused: document.activeElement === input,
       scrollTop: panel?.scrollTop,
-      error: document.querySelector('.notification-settings-error')?.textContent ?? ''
+      error: document.querySelector('${errorSelector}')?.textContent ?? ''
     }
   })()`)
   assert(failed.checked === false
@@ -656,51 +402,67 @@ async function assertNotificationPreferenceRecovery(cdp) {
       && failed.error.includes('其他窗口更新'),
   `Preference conflict lost focus, scroll, or authoritative state: ${JSON.stringify({ baseline, failed })}`)
 
-  await clickFirstButton(cdp, '.notification-settings-error button')
-  await waitForExpression(cdp, `!document.querySelector('.notification-settings-error')`)
-  await waitForExpression(cdp,
-    `window.rovai.request('notifications.preference.get')
-      .then((value) => value.approvalHeadsUpEnabled === false)`,
-  15_000, true)
   const retried = await evaluate(cdp, `(() => {
-    const panel = document.querySelector('.settings-panel-notifications')
-    const input = document.querySelector(
-      '[data-notification-preference="approvalHeadsUpEnabled"]'
-    )
+    const message = document.querySelector('${errorSelector}')
+    const button = message?.querySelector('button.ln-action')
+    if (!button || button.disabled) return false
+    button.click()
+    return true
+  })()`)
+  assert(retried, 'Could not retry the failed preference save')
+  // 点重试后 `write` 立刻进入 saving，error 随之消失；而 approvalHeadsUpEnabled === false
+  // 在外部写入成功时就已经成立。这两个条件在重试落地前都是真的，不能当成功证据。等这一次
+  // 重试自己的 applied 回执：先看到「已保存」，再确认 Core 的 CAS 版本超过冲突时的版本。
+  await waitForExpression(cdp,
+    `document.querySelector('.ln-settings-value[role="status"]')?.textContent?.trim() === '已保存'`,
+    15_000)
+  const applied = await request(cdp, 'notifications.preference.get')
+  assert(Number.isSafeInteger(applied.version) && applied.version > conflictVersion
+      && applied.approvalHeadsUpEnabled === false,
+  `Preference retry did not produce a new applied CAS version: ${JSON.stringify({ conflictVersion, applied })}`)
+  assert(await evaluate(cdp, `!document.querySelector('${errorSelector}')`),
+    'Preference retry left the save error visible')
+  // 同一次失败保存的焦点/滚动恢复也在 rAF 里；先等恢复完成再取证据。
+  await waitForExpression(cdp, `(() => {
+    const panel = document.querySelector('.ln-settings-body')
+    const input = document.querySelector('${control}')
+    return document.activeElement === input && Boolean(panel)
+      && Math.abs(panel.scrollTop - ${baseline.scrollTop}) <= 1
+  })()`)
+  const recovered = await evaluate(cdp, `(() => {
+    const panel = document.querySelector('.ln-settings-body')
+    const input = document.querySelector('${control}')
     return {
+      checked: input?.getAttribute('aria-checked') === 'false',
       focused: document.activeElement === input,
       scrollTop: panel?.scrollTop
     }
   })()`)
-  assert(retried.focused && Math.abs(retried.scrollTop - baseline.scrollTop) <= 1,
-    `Preference retry lost focus or scroll: ${JSON.stringify({ baseline, retried })}`)
+  assert(recovered.checked
+      && recovered.focused
+      && Math.abs(recovered.scrollTop - baseline.scrollTop) <= 1,
+  `Preference retry lost focus, scroll, or authoritative state: ${JSON.stringify({ baseline, recovered })}`)
 
-  await evaluate(cdp, `document.querySelector(
-    '[data-notification-preference="approvalHeadsUpEnabled"]'
-  )?.click()`)
+  await evaluate(cdp, `document.querySelector('${control}')?.click()`)
   await waitForExpression(cdp,
     `window.rovai.request('notifications.preference.get')
       .then((value) => value.approvalHeadsUpEnabled === true)`,
   15_000, true)
 }
 
-async function focusNewConversation(cdp) {
-  const focused = await evaluate(cdp, `(() => {
-    const target = document.querySelector('.unified-sidebar button[aria-label="新对话"]')
-    target?.focus()
-    return target?.getAttribute('aria-label') ?? null
+/** 真实指针点击：先移入再按下/抬起，Radix 菜单这类靠 pointerdown 开合的原生控件才会响应。 */
+async function clickWithPointer(cdp, expression, description) {
+  const point = await evaluate(cdp, `(() => {
+    const node = ${expression}
+    if (!node || node.disabled) return null
+    const box = node.getBoundingClientRect()
+    if (box.width <= 0 || box.height <= 0) return null
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   })()`)
-  assert(focused === '新对话', 'Could not establish the heads-up focus baseline')
-}
-
-async function clickFirstButton(cdp, selector) {
-  const clicked = await evaluate(cdp, `(() => {
-    const button = document.querySelector(${JSON.stringify(selector)})
-    if (!button || button.disabled) return false
-    button.click()
-    return true
-  })()`)
-  assert(clicked, `Could not click an enabled button within ${selector}`)
+  assert(point, `Could not find ${description}`)
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 })
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 })
 }
 
 async function request(cdp, method, params = {}) {
@@ -708,11 +470,57 @@ async function request(cdp, method, params = {}) {
     `window.rovai.request(${JSON.stringify(method)}, ${JSON.stringify(params)})`, true)
 }
 
+/** 日夜证据必须落在原生窗口自己身上：
+ * 1) legacy appearance port 只负责旧全局 `<html data-theme>` token，改不到 `.ln-app`；
+ * 2) 原生窗口的 `.ln-app[data-theme]`（native.css/product.css 的 night 规则）只由设置页
+ *    「偏好设置 → 外观 → 主题」的真实可见控件切换。Radix 菜单靠 pointerdown 开合，所以
+ *    账户菜单、主题触发器、主题选项都走真实指针；等不到目标主题就直接失败，不拿日间证据
+ *    冒充夜间。 */
 async function setTheme(cdp, preference) {
   await evaluate(cdp, `window.rovai.appearance.setPreference(${JSON.stringify(preference)})`, true)
   const expectedTheme = preference === 'night' ? 'night' : 'day'
   await waitForExpression(cdp,
     `document.documentElement.dataset.theme === ${JSON.stringify(expectedTheme)}`)
+  await switchNativeThemeThroughPreferences(cdp, expectedTheme)
+  await waitForExpression(cdp,
+    `document.querySelector('.ln-app')?.getAttribute('data-theme') === ${JSON.stringify(expectedTheme)}`,
+    15_000)
+}
+
+/** 原生主题的真实 UI 切换：账户菜单 → 设置 → 偏好设置 → 外观 → 主题（ChoiceMenu）。 */
+async function switchNativeThemeThroughPreferences(cdp, theme) {
+  const optionLabel = theme === 'night' ? '深色' : '浅色'
+  const settingsOpen = await evaluate(cdp, `Boolean(document.querySelector('.ln-settings-list'))`)
+  if (!settingsOpen) {
+    await waitForExpression(cdp, `!document.querySelector('.startup-loading-canvas')`)
+    await clickWithPointer(cdp, `document.querySelector('.ln-user-button')`, 'the account menu trigger')
+    await waitForSelector(cdp, '.ln-profile-menu')
+    await clickWithPointer(cdp, `[...document.querySelectorAll('.ln-profile-menu [role="menuitem"]')]
+      .find((item) => item.querySelector('span')?.textContent === '设置')`, 'the Settings menu item')
+    await waitForSelector(cdp, '.ln-settings-list')
+  }
+  const navigated = await evaluate(cdp, `(() => {
+    const item = [...document.querySelectorAll('.ln-settings-item')]
+      .find((candidate) => candidate.textContent?.trim() === '偏好设置')
+    if (!item || item.disabled) return false
+    item.click()
+    return true
+  })()`)
+  assert(navigated, 'Could not open the Preferences section for the native theme control')
+  await waitForSelector(cdp, NATIVE_THEME_TRIGGER)
+  await clickWithPointer(cdp, `document.querySelector(${JSON.stringify(NATIVE_THEME_TRIGGER)})`,
+    'the appearance theme menu trigger')
+  await waitForSelector(cdp, '.ln-choice-menu')
+  await clickWithPointer(cdp, `[...document.querySelectorAll('.ln-choice-menu .ln-choice-item')]
+    .find((item) => item.querySelector('strong')?.textContent?.trim() === ${JSON.stringify(optionLabel)})`,
+    `the ${optionLabel} theme option`)
+  try {
+    await waitForExpression(cdp,
+      `document.querySelector('.ln-app')?.getAttribute('data-theme') === ${JSON.stringify(theme)}`,
+      15_000)
+  } catch (error) {
+    throw new Error(`The native theme control did not switch .ln-app[data-theme] to ${theme}: ${error.message}`)
+  }
 }
 
 async function emulateDesktopZoom(cdp, physicalWidth, physicalHeight, zoomFactor) {
@@ -774,6 +582,16 @@ function hostTargetOrDesktopDefault() {
   }
 }
 
+
+async function enforceChineseInterface(cdp) {
+  const snapshot = await evaluate(cdp,
+    `window.rovai.generalPreferences.setInterfaceLanguagePreference('zh-CN')
+      .then(() => window.rovai.generalPreferences.getInterfaceLanguage())`, true)
+  assert(snapshot?.interfaceLanguagePreference === 'zh-CN' && snapshot.interfaceLanguage === 'zh-CN',
+    `Could not pin the isolated interface language to zh-CN: ${JSON.stringify(snapshot)}`)
+  await waitForExpression(cdp, `document.documentElement.lang === 'zh-CN'`, 15_000)
+}
+
 async function launchApp(port, width, height, reducedMotion) {
   const executable = packagedProgramPaths().executable
   const stderr = []
@@ -806,9 +624,9 @@ async function launchApp(port, width, height, reducedMotion) {
       }]
     })
     await waitForExpression(cdp,
-      `Boolean(window.rovai && document.querySelector('.app-shell'))`, 45_000)
-    await waitForExpression(cdp,
-      `Boolean(document.querySelector('.unified-sidebar'))`, 45_000)
+      `Boolean(window.rovai && document.querySelector('.ln-app'))`, 45_000)
+    await enforceChineseInterface(cdp)
+    await waitForSelector(cdp, '.ln-rail', 45_000)
     const health = await request(cdp, 'health.check')
     assert(await realpath(health.database.path) === await realpath(databasePath),
       `Isolated App opened the wrong database: ${JSON.stringify(health.database.path)}`)

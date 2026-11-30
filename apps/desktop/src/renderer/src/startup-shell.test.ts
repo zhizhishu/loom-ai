@@ -128,7 +128,8 @@ describe('controlled shutdown surface', () => {
     expect(markup).toContain('tabindex="-1"')
     expect(markup).toContain('shutdown-safe-mark')
     expect(markup).toContain('正在安全退出')
-    expect(markup).toContain('保存本地状态并关闭后台服务')
+    expect(markup).toContain('LOOM 正在保存本地状态并关闭后台服务')
+    expect(markup).not.toContain('Rovai 正在保存本地状态')
     expect(markup).toContain('未完成的任务会取消')
     expect(markup).toContain('未确认的改动')
     expect(markup).toContain('待核对记录')
@@ -223,6 +224,12 @@ describe('startup recovery surfaces', () => {
     expect(loading).not.toContain('role="alertdialog"')
     expect(loading).toContain('startup-loading-canvas')
     expect(loading).toContain('data-startup-route="camp"')
+    // 启动标识使用用户批准的 WebP 资产；图是装饰性的（空 alt + aria-hidden），
+    // 进度由外层 role=status 的读屏文本承担，不重复播报。
+    expect(loading).toContain('<img')
+    expect(loading).toContain('data-brand-mark="loom-mark"')
+    expect(loading).toMatch(/src="[^"]*(?:loom-brand-user-approved-256\.webp|data:image\/webp;base64,)/)
+    expect(loading).toMatch(/<img[^>]*class="startup-loading-mark"[^>]*alt=""[^>]*aria-hidden="true"/)
   })
 
   it('mounts the matching route recovery inside the disabled startup workspace', () => {
@@ -292,6 +299,12 @@ describe('startup recovery surfaces', () => {
       }))
 
       expect(markup).toContain('bootstrap-shell')
+      // 启动品牌与 Sidebar 同源（loom-native LoomMark / 用户批准的 WebP）；
+      // 标识本身对读屏隐藏，品牌只由 header 的 LOOM 文本播报一次。
+      expect(markup).toMatch(/<header class="bootstrap-shell-brand" aria-label="LOOM"><span aria-hidden="true"><img class="ln-brand-mark"[^>]*alt="LOOM"/)
+      expect(markup).toMatch(/src="[^"]*(?:loom-brand-user-approved-256\.webp|data:image\/webp;base64,)/)
+      expect(markup).toContain('alt="LOOM"')
+      expect(markup).not.toContain('Rovai AI')
       expect(markup).toContain('跟随系统')
       expect(markup).toContain('日间')
       expect(markup).toContain('夜间')

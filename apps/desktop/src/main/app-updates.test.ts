@@ -10,6 +10,7 @@ import {
   CHECK_INTERVAL_MS,
   createAppUpdatesServiceFailOpen,
   FIRST_CHECK_DELAY_MS,
+  isLegacyProductLineVersion,
   type DesktopAutoUpdater
 } from './app-updates'
 import { currentReleaseFromBundledSources, type BundledReleaseMetadata } from '../shared/app-current-release'
@@ -40,7 +41,7 @@ function service(
 ): AppUpdatesService {
   return new AppUpdatesService({
     currentVersion: () => '0.0.2',
-    bundledReleaseNotes: options.bundledReleaseNotes ?? '# Rovai AI v0.0.2\n\n- Installed release',
+    bundledReleaseNotes: options.bundledReleaseNotes ?? '# LOOM v0.0.2\n\n- Installed release',
     bundledReleaseMetadata: options.bundledReleaseMetadata,
     isPackaged: () => options.isPackaged ?? true,
     updater: updater as unknown as DesktopAutoUpdater | null,
@@ -136,9 +137,9 @@ describe('AppUpdatesService', () => {
       currentVersion: '0.0.2',
       currentRelease: {
         version: '0.0.2',
-        releaseName: 'Rovai AI v0.0.2',
+        releaseName: 'LOOM v0.0.2',
         releaseDate: null,
-        releaseNotes: '# Rovai AI v0.0.2\n\n- Installed release'
+        releaseNotes: '# LOOM v0.0.2\n\n- Installed release'
       },
       status: 'idle',
       availableRelease: null,
@@ -176,7 +177,7 @@ describe('AppUpdatesService', () => {
   })
 
   it('does not attach a stale or malformed bundled date to another version', () => {
-    const notes = '# Rovai AI v0.0.2\n\n- Installed release'
+    const notes = '# LOOM v0.0.2\n\n- Installed release'
     expect(currentReleaseFromBundledSources('0.0.2', notes, {
       version: '0.0.1', releaseDate: '2026-08-24T08:00:00.000Z'
     }).releaseDate).toBeNull()
@@ -445,14 +446,50 @@ describe('AppUpdatesService', () => {
     await expect(updates.check()).resolves.toMatchObject({
       status: 'up_to_date',
       availableRelease: null,
-      currentRelease: { version: '0.0.2', releaseNotes: '# Rovai AI v0.0.2\n\n- Installed release' },
+      currentRelease: { version: '0.0.2', releaseNotes: '# LOOM v0.0.2\n\n- Installed release' },
       pendingPrompt: null,
       lastSuccessfulCheckAt: NOW.toISOString()
     })
   })
 
+  it('rejects only the legacy rovai 0.5.x product line', () => {
+    for (const version of ['0.5.0', '0.5.1', '0.5.99']) {
+      expect(isLegacyProductLineVersion(version)).toBe(true)
+    }
+    // The minor part is matched exactly: 0.10.x is LOOM's own numbering, not the legacy line.
+    for (const version of ['0.1.0', '0.4.9', '0.6.0', '1.0.0', '0.10.5', 'not-a-version']) {
+      expect(isLegacyProductLineVersion(version)).toBe(false)
+    }
+  })
+
+  it('reads a legacy 0.5.x update-available as no update and still accepts the LOOM line', async () => {
+    const updater = new FakeUpdater()
+    const updates = service(updater, { nextPromptId: () => 'prompt-line' })
+    updater.checkForUpdates.mockImplementationOnce(async () => {
+      emitAvailable(updater, { version: '0.5.1' })
+      return {}
+    })
+
+    await expect(updates.check('startup')).resolves.toMatchObject({
+      status: 'up_to_date',
+      availableRelease: null,
+      pendingPrompt: null,
+      failureReason: null
+    })
+
+    updater.checkForUpdates.mockImplementationOnce(async () => {
+      emitAvailable(updater, { version: '0.2.0' })
+      return {}
+    })
+    await expect(updates.check('startup')).resolves.toMatchObject({
+      status: 'available',
+      availableRelease: { version: '0.2.0' },
+      pendingPrompt: { id: 'prompt-line', version: '0.2.0' }
+    })
+  })
+
   it('does not present bundled notes from a different installed version', () => {
-    const updates = service(null, { bundledReleaseNotes: '# Rovai AI v0.0.1\n\n- Older release' })
+    const updates = service(null, { bundledReleaseNotes: '# LOOM v0.0.1\n\n- Older release' })
     expect(updates.get()).toMatchObject({
       currentVersion: '0.0.2',
       currentRelease: { version: '0.0.2', releaseNotes: null },

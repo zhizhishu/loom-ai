@@ -1,5 +1,13 @@
+// 记忆页重建出处：
+// - mikka-current@250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d components/slots/settings-memory.tsx:14-74（已读：
+//   槽位不自带页头，30 行起是分区，53 行的空态就是一行 muted 文本）与 components/settings/primitives.tsx:55-73、
+//   75-106（已读：分区 header + 细线行）：本文件把这套节奏套在 LOOM 自己的目录/详情工作台上。
+// - 目录/详情二分、检索词芯片、修订记录等 LOOM 自有交互：上游无对应实现，本仓自定。
+// - 行为、props 与导出（memory.list / memory.hearthReviewItems.list / 草稿 / forget / 复核排期 /
+//   修订历史 / 事实 / 检索键 / pending 计数）全部保持原样，仅换表现层。
 import { useThreadClient } from './camp-client'
 import { MobileBack, useMobileLayout } from './MobileLayout'
+import './loom-native/memory-native.css'
 import { newCommandId } from '../../shared/command-id'
 import { readErrorMessage } from './error-message'
 import type { MemoryNavigationTarget } from './desktop-navigation'
@@ -44,7 +52,9 @@ import {
   type ReviewScheduleMode
 } from './memory-review-schedule'
 import { localizeExecutionEngineTerms } from './product-copy'
-import { UiText, uiAttribute } from './interface-language'
+import { UiText, uiAttribute, useInterfaceLanguage } from './interface-language'
+import { SettingRow, SettingsLoading, SettingsSection } from './loom-native/SettingsPrimitives'
+import { FormMessage } from './loom-native/Controls'
 
 type LibraryScope = MemoryScopeKind | 'all'
 type Editor =
@@ -127,6 +137,8 @@ export function MemoryLibrary({
   startupFeedbackVisible?: boolean
 }): React.JSX.Element {
   const client = useThreadClient()
+  // 分区标题/说明走 uiAttribute，订阅语言变化才会跟着重渲染（UiText 自己订阅，行属性不会）。
+  useInterfaceLanguage()
   const libraryGeneration = useRef(0)
   const reviewGeneration = useRef(0)
   useEffect(() => () => { libraryGeneration.current++; reviewGeneration.current++ }, [client])
@@ -649,76 +661,83 @@ export function MemoryLibrary({
 
   return (
     <section
-      className={`memory-library memory-workspace${startupContentVisible ? '' : ' startup-feedback-suppressed'}`}
+      className={`memory-library memory-workspace ln-memory-library${startupContentVisible ? '' : ' startup-feedback-suppressed'}`}
+      data-mobile={mobile || undefined}
       data-mobile-detail={mobile && selectedMemory !== null || undefined}
-      aria-labelledby="memory-library-title"
+      aria-label={uiAttribute("记忆")}
       aria-busy={loading}
       aria-hidden={startupContentVisible ? undefined : true}
       data-startup-route="memory"
       data-startup-status={loading ? 'loading' : error && !library ? 'waiting' : 'ready'}
     >
       {mobile && selectedMemory && <div className="mobile-memory-back"><MobileBack label={uiAttribute("返回记忆列表")} onClick={() => setSelectedMemoryId(null)} /><span><UiText zh={"记忆"} /></span></div>}
-      <header className="memory-library-header">
-        <div>
-          <h2 id="memory-library-title">记忆</h2>
-          <p><UiText zh={"查看、搜索和管理长期记忆。"} /></p>
-        </div>
-        <div className="memory-header-actions">
-          <button className="memory-review-entry" data-pending={pending.length > 0} type="button" onClick={(event) => { reviewTrigger.current = event.currentTarget; setReviewDialogOpen(true) }} disabled={!library}>
+
+      {/* 分区标题由页面画；概览/复查入口/新增 都在原生分区的槽位里，事实行用 SettingRow。 */}
+      <SettingsSection id="memory-overview" title={uiAttribute("概览")}
+        description={uiAttribute("查看、搜索和管理长期记忆。")}
+        action={<>
+          <button className="ln-action" data-memory-review-entry="" data-pending={pending.length > 0} type="button" onClick={(event) => { reviewTrigger.current = event.currentTarget; setReviewDialogOpen(true) }} disabled={!library}>
             {pending.length > 0 ? <><UiText zh="待审核" /><span>{pending.length}</span></> : <UiText zh="审核记录" />}
             <DialogControlIcon name="chevron" />
           </button>
-          <button className="primary-button" type="button" onClick={openCreate} disabled={!library}><DialogControlIcon name="plus" /><UiText zh="新增" /></button>
-        </div>
-      </header>
+          <button className="ln-action is-primary" type="button" onClick={openCreate} disabled={!library}><DialogControlIcon name="plus" /><UiText zh="新增" /></button>
+        </>}>
+        <SettingRow title={uiAttribute("记忆概览")} description={<>
+          {library ? activeCount : '—'} <UiText zh="正在沿用" /> · {library ? agentCount : '—'} <UiText zh="队员形成" /> · {library ? reviewCount : '—'} <UiText zh="待复核" />
+        </>} />
+        {topNotices && <div className="memory-page-notices">{topNotices}</div>}
+        {error && <FormMessage error>
+          {error}{!library && <> <button className="ln-action" type="button" onClick={() => { setError(null); void load().catch((nextError) => setError(errorMessage(nextError))) }}><UiText zh="重试" /></button></>}
+        </FormMessage>}
+        {feedback && <FormMessage>{feedback}</FormMessage>}
+      </SettingsSection>
 
-      <div className="memory-summary-strip" aria-label={uiAttribute("记忆概览")}>
-        <div><span><UiText zh="正在沿用" /></span><strong>{library ? activeCount : '—'}</strong></div>
-        <div><span><UiText zh="队员形成" /></span><strong>{library ? agentCount : '—'}</strong></div>
-        <div><span><UiText zh="待复核" /></span><strong>{library ? reviewCount : '—'}</strong></div>
-      </div>
-      {topNotices && <div className="memory-page-notices">{topNotices}</div>}
-      {error && <div className="memory-error" role="alert"><strong><UiText zh="操作未完成" /></strong><span>{error}</span>{!library && <button className="quiet-button compact" type="button" onClick={() => { setError(null); void load().catch((nextError) => setError(errorMessage(nextError))) }}><UiText zh="重试" /></button>}</div>}
-      {feedback && <div className="memory-feedback" role="status">{feedback}</div>}
-      <div className="memory-library-tools">
-        <nav className="memory-scope-tabs" aria-label={uiAttribute("记忆范围")}>
-          {scopeTabs.map(([value, label]) => <button key={value} type="button" data-memory-scope={value} className={scope === value ? 'active' : ''} aria-pressed={scope === value} disabled={loading} onClick={() => setScope(value)}>{uiAttribute(label)}</button>)}
-        </nav>
-        <label className="memory-search">
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-          <span className="sr-only"><UiText zh="搜索记忆" /></span>
+      {/* 范围页签 + 搜索：原生筛选行与原生搜索框。 */}
+      <div className="ln-native-filter">
+        <div className="ln-segment-tabs" role="group" aria-label={uiAttribute("记忆范围")}>
+          {scopeTabs.map(([value, label]) => <button key={value} type="button" data-memory-scope={value} className={scope === value ? 'is-selected' : ''} aria-pressed={scope === value} disabled={loading} onClick={() => setScope(value)}>{uiAttribute(label)}</button>)}
+        </div>
+        <label className="ln-cap-search">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+          <span className="ln-sr-only"><UiText zh="搜索记忆" /></span>
           <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={uiAttribute("搜索记忆")} disabled={loading} />
         </label>
       </div>
 
-      <div className="memory-workbench">
-        <div className="memory-catalog">
-          <div className="memory-catalog-list">
-            {loading && <EmptyMemory text={uiAttribute("正在读取记忆…")} />}
-            {!library && !loading && <EmptyMemory text={uiAttribute("暂时无法读取记忆。")} />}
-            {library && visibleMemories.length === 0 && <EmptyMemory text={search ? uiAttribute("没有找到匹配的记忆。") : uiAttribute("还没有记忆，可以新增一条。")} />}
-            {visibleMemories.map((memory) => (
-              <button key={memory.id} type="button" className={`memory-catalog-item ${selectedMemoryId === memory.id ? 'selected' : ''}`} aria-pressed={selectedMemoryId === memory.id} onClick={() => setSelectedMemoryId(memory.id)}>
-                <MemoryAvatar memory={memory} agents={agents} />
-                <span className="memory-catalog-copy"><strong>{memory.currentBody ?? uiAttribute('正文已清除')}</strong>
-                <span className="memory-catalog-context"><span>{memoryPeopleLabel(memory, agents)} · {kindLabel(memory.kind)}</span>{memory.lifecycle === 'retired' ? <span className="memory-stopped"><UiText zh="已停止" /></span> : memory.reviewDue ? <span className="memory-review-due"><UiText zh="待复核" /></span> : null}</span></span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <MemoryDetail
-          memory={selectedMemory}
-          loading={loading}
-          agents={agents}
-          busy={busy}
-          onRevise={openRevise}
-          onReview={openReviewSchedule}
-          onRetire={(memory) => lifecycle('memory.retire', memory)}
-          onReactivate={(memory) => lifecycle('memory.reactivate', memory)}
-          onForget={setForgetTarget}
-        />
-      </div>
-
+      {loading
+        ? <SettingsLoading label={uiAttribute("正在读取记忆…")} rows={4} />
+        : <div className="ln-native-layout">
+            <div className="ln-native-nav" role="group" aria-label={uiAttribute("记忆列表")}>
+              {!library && <p className="ln-native-help"><UiText zh={"暂时无法读取记忆。"} /></p>}
+              {library && visibleMemories.length === 0 && <p className="ln-native-help">{search ? uiAttribute("没有找到匹配的记忆。") : uiAttribute("还没有记忆，可以新增一条。")}</p>}
+              {visibleMemories.map((memory) => (
+                <button key={memory.id} type="button" className={selectedMemoryId === memory.id ? 'is-active' : ''} aria-pressed={selectedMemoryId === memory.id} onClick={() => setSelectedMemoryId(memory.id)}>
+                  <MemoryAvatar memory={memory} agents={agents} />
+                  <span className="ln-row-copy">
+                    <strong>{memory.currentBody ?? uiAttribute('正文已清除')}</strong>
+                    <span>{memoryPeopleLabel(memory, agents)} · {kindLabel(memory.kind)}{memory.lifecycle === 'retired' ? <> · <UiText zh="已停止" /></> : memory.reviewDue ? <> · <UiText zh="待复核" /></> : null}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="ln-native-body">
+              {selectedMemory
+                ? <MemoryDetail
+                    memory={selectedMemory}
+                    agents={agents}
+                    busy={busy}
+                    onRevise={openRevise}
+                    onReview={openReviewSchedule}
+                    onRetire={(memory) => lifecycle('memory.retire', memory)}
+                    onReactivate={(memory) => lifecycle('memory.reactivate', memory)}
+                    onForget={setForgetTarget}
+                  />
+                : <div className="ln-native-help" data-empty="true">
+                    <strong>{uiAttribute("暂无记忆条目")}</strong>
+                    <p>{uiAttribute("选择左侧条目查看详情，或新增一条记忆。")}</p>
+                  </div>}
+            </div>
+          </div>}
       <MemoryReviewDialog
         open={reviewDialogOpen}
         reviewItems={reviewItems}
@@ -731,7 +750,7 @@ export function MemoryLibrary({
         onResolve={resolveReview}
         onRefresh={refreshReview}
         onRestoreFocus={() => {
-          const trigger = reviewTrigger.current?.isConnected ? reviewTrigger.current : document.querySelector<HTMLElement>('.memory-review-entry')
+          const trigger = reviewTrigger.current?.isConnected ? reviewTrigger.current : document.querySelector<HTMLElement>('[data-memory-review-entry]')
           trigger?.focus()
         }}
       />
@@ -762,8 +781,8 @@ export function MemoryLibrary({
               closeDisabled={busy !== null}
             />
             <AppDialogFooter>
-              <Dialog.Close asChild><button className="quiet-button" type="button" autoFocus data-dialog-autofocus disabled={busy !== null}><UiText zh={"取消"} /></button></Dialog.Close>
-              <button className="danger-button" type="button" onClick={() => forgetTarget && void forget(forgetTarget)} disabled={busy !== null}>{busy?.startsWith('forget-') ? uiAttribute("正在遗忘…") : uiAttribute("永久遗忘")}</button>
+              <Dialog.Close asChild><button className="ln-action" type="button" autoFocus data-dialog-autofocus disabled={busy !== null}><UiText zh={"取消"} /></button></Dialog.Close>
+              <button className="ln-action is-danger" type="button" onClick={() => forgetTarget && void forget(forgetTarget)} disabled={busy !== null}>{busy?.startsWith('forget-') ? uiAttribute("正在遗忘…") : uiAttribute("永久遗忘")}</button>
             </AppDialogFooter>
           </AppDialogContent>
         </Dialog.Portal>
@@ -774,7 +793,6 @@ export function MemoryLibrary({
 
 function MemoryDetail({
   memory,
-  loading,
   agents,
   busy,
   onRevise,
@@ -783,8 +801,7 @@ function MemoryDetail({
   onReactivate,
   onForget
 }: {
-  memory: MemoryRecord | null
-  loading: boolean
+  memory: MemoryRecord
   agents: AgentProfile[]
   busy: string | null
   onRevise(memory: MemoryRecord): void
@@ -794,60 +811,52 @@ function MemoryDetail({
   onForget(memory: MemoryRecord): void
 }): React.JSX.Element {
   const openingDialog = useRef(false)
-  if (!memory) {
-    return <aside className="memory-detail empty"><AppDialogGlyph name="brain" /><strong>{loading ? uiAttribute("正在读取记忆") : uiAttribute("选择一条记忆查看详情")}</strong></aside>
-  }
-  return (
-    <aside className="memory-detail" aria-labelledby={`memory-detail-${memory.id}`}>
-      <h3 className="sr-only" id={`memory-detail-${memory.id}`}><UiText zh="记忆详情" /></h3>
-      <header className="memory-detail-top">
-        <div className="memory-detail-context">
-          <MemoryAvatar memory={memory} agents={agents} />
-          <div className="memory-detail-owner"><strong>{memoryPeopleLabel(memory, agents)}</strong>
-            <span>{scopeLabel(memory.scope)} · {kindLabel(memory.kind)}
-              {memory.direction === 'mutual' && <> · {directionLabel(memory, agents)}</>}
-              {memory.lifecycle === 'retired' ? <span className="memory-stopped"> · <UiText zh="已停止" /></span> : memory.reviewDue ? <span className="memory-review-due"> · <UiText zh="待复核" /></span> : null}
-            </span>
-          </div>
-        </div>
-        <div className="memory-detail-actions">
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild><button type="button" className="memory-more-button" aria-label={uiAttribute("更多记忆操作")} disabled={busy !== null}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><circle cx="4" cy="10" r="1.4" /><circle cx="10" cy="10" r="1.4" /><circle cx="16" cy="10" r="1.4" /></svg></button></DropdownMenu.Trigger>
-            <DropdownMenu.Portal><DropdownMenu.Content className="memory-actions-menu" align="end" sideOffset={5} onCloseAutoFocus={(event) => { if (openingDialog.current) { event.preventDefault(); openingDialog.current = false } }}>
-              {memory.lifecycle === 'active' && <>
-                <DropdownMenu.Item onSelect={() => { openingDialog.current = true; onReview(memory) }}><UiText zh="设置下次复核" /></DropdownMenu.Item>
-                <DropdownMenu.Item onSelect={() => void onRetire(memory)}><UiText zh="停止沿用" /></DropdownMenu.Item>
-              </>}
-              <DropdownMenu.Item className="memory-danger-action" onSelect={() => { openingDialog.current = true; onForget(memory) }}><UiText zh="永久遗忘" /></DropdownMenu.Item>
-            </DropdownMenu.Content></DropdownMenu.Portal>
-          </DropdownMenu.Root>
-          {memory.lifecycle === 'active' && <button className="primary-button" data-memory-revise type="button" onClick={() => onRevise(memory)} disabled={busy !== null}><AppDialogGlyph name="pencil" /><UiText zh="修订" /></button>}
-          {memory.lifecycle === 'retired' && memory.outgoingSuccessorIds.length === 0 && <button className="primary-button" type="button" onClick={() => void onReactivate(memory)} disabled={busy !== null}><UiText zh="重新沿用" /></button>}
-        </div>
-      </header>
-      <div className="memory-detail-scroll" key={memory.id}><div className="memory-reading-sheet">
-      <div className="memory-detail-body" aria-label={uiAttribute("记忆正文")}>{memory.currentBody ?? uiAttribute("正文已遗忘")}</div>
-      <div className="memory-retrieval-keys" role="group" aria-label={uiAttribute("检索词")}>{memory.currentRetrievalKeys.map((key) => <span key={key}>{key}</span>)}</div>
-      </div>
-      <details className="memory-detail-disclosure" key={memory.id}>
-        <summary><UiText zh="详情与版本" /><DialogControlIcon name="chevron" /></summary>
-        <dl className="memory-detail-facts">
-          <div><dt><UiText zh="形成来源" /></dt><dd>{originLabel(memory.creationOrigin)}</dd></div>
-          <div><dt><UiText zh="最近更新" /></dt><dd>{formatTime(memory.updatedAt)}</dd></div>
-          <div><dt><UiText zh="下次复核" /></dt><dd><button type="button" className={memory.reviewDue ? 'memory-review-due' : ''} disabled={memory.lifecycle !== 'active' || busy !== null} onClick={() => onReview(memory)}>{memory.reviewAfter ? formatTime(memory.reviewAfter) : uiAttribute("未设置")}<DialogControlIcon name="chevron" /></button></dd></div>
-          <div><dt><UiText zh="当前版本" /></dt><dd>v{memory.version}</dd></div>
-        </dl>
-        <details className="memory-revisions">
-          <summary><span><UiText zh="版本记录" /> <span>{memory.revisions.length}</span></span><DialogControlIcon name="chevron" /></summary>
-          {memory.revisions.map((revision) => <details key={revision.id} className="memory-revision">
-            <summary><span>{revision.actorKind === 'agent' ? uiAttribute("队员修订") : revision.actorKind === 'user' ? uiAttribute("用户修订") : uiAttribute("已清除")}{revision.id === memory.currentRevisionId && <small><UiText zh="当前版本" /></small>}</span><time>{formatTime(revision.createdAt)}</time><DialogControlIcon name="chevron" /></summary>
-            <p>{revision.body ?? uiAttribute('正文已清除')}</p>
-            {revision.retrievalKeys.length > 0 && <small>{revision.retrievalKeys.join(' · ')}</small>}
-          </details>)}
-        </details>
-      </details></div>
-    </aside>
-  )
+  return <>
+    {/* 详情也是原生分区：元信息/动作在分区的 title/action 槽，事实各占一行。 */}
+    <SettingsSection id={`memory-detail-${memory.id}`} title={uiAttribute("记忆详情")}
+      description={[
+        memoryPeopleLabel(memory, agents),
+        scopeLabel(memory.scope),
+        kindLabel(memory.kind),
+        memory.direction === 'mutual' ? directionLabel(memory, agents) : null,
+        memory.lifecycle === 'retired' ? uiAttribute("已停止") : memory.reviewDue ? uiAttribute("待复核") : null
+      ].filter(Boolean).join(' · ')}
+      action={<>
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild><button type="button" className="ln-icon-button memory-more-button" aria-label={uiAttribute("更多记忆操作")} disabled={busy !== null}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><circle cx="4" cy="10" r="1.4" /><circle cx="10" cy="10" r="1.4" /><circle cx="16" cy="10" r="1.4" /></svg></button></DropdownMenu.Trigger>
+          <DropdownMenu.Portal><DropdownMenu.Content className="memory-actions-menu" align="end" sideOffset={5} onCloseAutoFocus={(event) => { if (openingDialog.current) { event.preventDefault(); openingDialog.current = false } }}>
+            {memory.lifecycle === 'active' && <>
+              <DropdownMenu.Item onSelect={() => { openingDialog.current = true; onReview(memory) }}><UiText zh="设置下次复核" /></DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => void onRetire(memory)}><UiText zh="停止沿用" /></DropdownMenu.Item>
+            </>}
+            <DropdownMenu.Item className="memory-danger-action" onSelect={() => { openingDialog.current = true; onForget(memory) }}><UiText zh="永久遗忘" /></DropdownMenu.Item>
+          </DropdownMenu.Content></DropdownMenu.Portal>
+        </DropdownMenu.Root>
+        {memory.lifecycle === 'active' && <button className="ln-action is-primary" data-memory-revise type="button" onClick={() => onRevise(memory)} disabled={busy !== null}><AppDialogGlyph name="pencil" /><UiText zh="修订" /></button>}
+        {memory.lifecycle === 'retired' && memory.outgoingSuccessorIds.length === 0 && <button className="ln-action is-primary" type="button" onClick={() => void onReactivate(memory)} disabled={busy !== null}><UiText zh="重新沿用" /></button>}
+      </>}>
+      <SettingRow title={uiAttribute("形成来源")}><span className="ln-settings-value">{originLabel(memory.creationOrigin)}</span></SettingRow>
+      <SettingRow title={uiAttribute("最近更新")}><span className="ln-settings-value">{formatTime(memory.updatedAt)}</span></SettingRow>
+      <SettingRow title={uiAttribute("下次复核")}>
+        <button type="button" className="ln-action" disabled={memory.lifecycle !== 'active' || busy !== null} onClick={() => onReview(memory)}>{memory.reviewAfter ? formatTime(memory.reviewAfter) : uiAttribute("未设置")}</button>
+      </SettingRow>
+      <SettingRow title={uiAttribute("当前版本")}><span className="ln-settings-value">v{memory.version}</span></SettingRow>
+    </SettingsSection>
+
+    <SettingsSection id={`memory-body-${memory.id}`} title={uiAttribute("正文")}>
+      <p className="ln-picker-preview" aria-label={uiAttribute("记忆正文")}>{memory.currentBody ?? uiAttribute("正文已遗忘")}</p>
+      {memory.currentRetrievalKeys.length > 0 && <p role="group" aria-label={uiAttribute("检索词")}>{memory.currentRetrievalKeys.map((key) => <span key={key} className="ln-artifact-badge">{key}</span>)}</p>}
+    </SettingsSection>
+
+    <SettingsSection id={`memory-revisions-${memory.id}`} title={uiAttribute("版本记录")} description={uiAttribute("{0} 个版本", String(memory.revisions.length))}>
+      {memory.revisions.map((revision) => <SettingRow key={revision.id}
+        title={revision.actorKind === 'agent' ? uiAttribute("队员修订") : revision.actorKind === 'user' ? uiAttribute("用户修订") : uiAttribute("已清除")}
+        description={<>{revision.body ?? uiAttribute('正文已清除')}{revision.retrievalKeys.length > 0 && <> · {revision.retrievalKeys.join(' · ')}</>}</>}>
+        {revision.id === memory.currentRevisionId && <span className="ln-settings-value"><UiText zh="当前版本" /></span>}
+        <time className="ln-settings-value">{formatTime(revision.createdAt)}</time>
+      </SettingRow>)}
+    </SettingsSection>
+  </>
 }
 
 function ReviewScheduleDialog({
@@ -1071,7 +1080,7 @@ function ReviewScheduleDialog({
                     <p>{lifecycleMessage ?? renderedEditor.notice?.message}</p>
                     {renderedEditor.phase !== 'ready' && (
                       <button
-                        className="quiet-button compact"
+                        className="ln-action"
                         type="button"
                         disabled={busy}
                         onClick={() => void onRetryRefresh()}
@@ -1100,7 +1109,7 @@ function ReviewScheduleDialog({
                 <div className="memory-review-schedule-footer-leading">
                   {hasReminder && (
                     <button
-                      className="quiet-button compact"
+                      className="ln-action"
                       type="button"
                       disabled={controlsDisabled}
                       onClick={() => void onSubmit('clear')}
@@ -1113,11 +1122,11 @@ function ReviewScheduleDialog({
               )}
             >
               <Dialog.Close asChild>
-                <button className="quiet-button" type="button" disabled={busy}>
+                <button className="ln-action" type="button" disabled={busy}>
                   {renderedEditor.phase === 'applied-refresh-failed' ? uiAttribute("关闭") : uiAttribute("取消")}
                 </button>
               </Dialog.Close>
-              <button className="primary-button" type="submit" disabled={saveDisabled}>
+              <button className="ln-action is-primary" type="submit" disabled={saveDisabled}>
                 {busyAction === 'save' ? uiAttribute("正在保存…") : uiAttribute("保存设置")}
               </button>
             </AppDialogFooter>
@@ -1181,8 +1190,8 @@ function MemoryEditorDialog({
               {error && <div className="memory-editor-error" role="alert">{error}</div>}
             </AppDialogBody>
             <AppDialogFooter>
-              <Dialog.Close asChild><button className="quiet-button" type="button" disabled={busy}><UiText zh={"取消"} /></button></Dialog.Close>
-              <button className="primary-button" type="submit" disabled={!contentValid || !identityValid || busy}>{busy ? uiAttribute("正在保存…") : editor?.kind === 'revise' ? uiAttribute("保存修订") : uiAttribute("保存记忆")}</button>
+              <Dialog.Close asChild><button className="ln-action" type="button" disabled={busy}><UiText zh={"取消"} /></button></Dialog.Close>
+              <button className="ln-action is-primary" type="submit" disabled={!contentValid || !identityValid || busy}>{busy ? uiAttribute("正在保存…") : editor?.kind === 'revise' ? uiAttribute("保存修订") : uiAttribute("保存记忆")}</button>
             </AppDialogFooter>
           </form>
         </AppDialogContent>
@@ -1233,10 +1242,6 @@ function MemoryChoiceField<Value extends string>({ label, value, options, disabl
       </DropdownMenu.Root>
     </div>
   )
-}
-
-function EmptyMemory({ text }: { text: string }): React.JSX.Element {
-  return <div className="empty-inline">{text}</div>
 }
 
 function reviewScheduleConflictNotice(

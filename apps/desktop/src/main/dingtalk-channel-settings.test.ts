@@ -370,7 +370,7 @@ describe('DingTalk channel account connection', () => {
     await expect(fixture.service.publish('agent-a')).resolves.toBeUndefined()
 
     expect(fixture.provision).toHaveBeenCalledWith(expect.objectContaining({
-      description: 'Rovai AI Teammate · 鉴定士',
+      description: 'LOOM Teammate · 鉴定士',
       frozen: {
         unifiedAppId: 'u-app-a', appKey: 'ding-app-a',
         robotCode: 'robot-a', versionId: 'version-a'
@@ -587,7 +587,7 @@ describe('DingTalk channel account connection', () => {
       expect(fixture.welcomeCard).toHaveBeenCalledWith(expect.objectContaining({
         outTrackId: dingtalkOutTrackId('status', 'failure-attention'),
         cardParamMap: expect.objectContaining({
-          msgTitle: 'Rovai 未能处理',
+          msgTitle: 'LOOM 未能处理',
           staticMsgContent: '附件下载失败，本条消息未交给队员。',
           flowStatus: '5'
         })

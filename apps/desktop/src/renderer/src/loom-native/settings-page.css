@@ -1,92 +1,1110 @@
-/* 抄自 mikka-current@250d2451（Win11 loom\_artifacts\reference-repos\mikka-current，或 Bero /bundles/refs/mikka-current）：components/settings/settings-shell.tsx、components/settings/primitives.tsx、components/workspace-menu.tsx（Mikka 用 Tailwind，这里按同样尺寸写成 .ln-* 样式） */
-/* Settings page: the frame's first column is the section list, the second scrolls the
- * section (Mikka `components/settings/settings-shell.tsx:26-30`,
- * `components/ui/settings-layout.tsx:5`). Tokens come from `--ln-*` in native.css. */
-.ln-settings{display:flex;flex:1;min-width:0;min-height:0;background:var(--ln-bg)}
-.ln-settings-list{flex:0 0 240px;width:240px;min-width:0;display:flex;flex-direction:column;gap:2px;padding:14px 9px;border-right:1px solid var(--ln-line);overflow:auto}
-.ln-settings-list-title{font-size:14px;font-weight:600;padding:4px 8px 6px}
-.ln-settings-search{display:flex;align-items:center;gap:7px;padding:6px 9px;margin:0 2px 8px;border-radius:9px;background:var(--ln-card);color:var(--ln-muted)}
-.ln-settings-search input{flex:1;min-width:0;font-size:12px;padding:2px 0;color:var(--ln-text)}
-.ln-settings-group{display:flex;flex-direction:column;gap:1px;margin-top:8px}
-.ln-settings-group-title{font-size:11px;font-weight:500;color:var(--ln-muted);padding:5px 8px 3px;letter-spacing:.02em}
-.ln-settings-item{display:flex;align-items:center;gap:9px;width:100%;padding:8px 9px;border-radius:9px;font-size:13px;text-align:left;color:var(--ln-text)}
-.ln-settings-item:hover{background:var(--ln-hover)}
-.ln-settings-item.is-active{background:var(--ln-selected)}
-.ln-settings-item>svg{color:var(--ln-muted)}
-.ln-settings-item.is-active>svg{color:var(--ln-text)}
-.ln-settings-item>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-settings-empty{margin:6px 9px;font-size:12px;color:var(--ln-muted)}
+/* LOOM 设置工作台的样式（loom-native 自有实现，本文件是设置页唯一的页级样式表）。
+ *
+ * 作用域：除 .ln-sr-only 工具类与头像菜单（Portal 里的 .ln-profile-menu*——它是设置的唯一
+ * 入口菜单，只此一处被样式化）之外，所有规则都挂在 .ln-settings（设置页根）、设置内嵌
+ * 业务面板的既有类名，或 .ln-memory-library / .ln-paired-device 这些设置自有组件根之下。
+ * 不新增全局 native/product/theme 规则，不影响其它工作区。
+ *
+ * 视觉基准：native.css 的 --ln-* token 与 product.css 的控件家族（.ln-action、.ln-toggle、
+ * .ln-choice-menu、.ln-form-message、.ln-cap-search 等）；字号与间距按根 DESIGN.md 的体系
+ * 推导（正文 14px、控件圆角 9px、表面 14px，间距 4/8/12/16/24）。
+ *
+ * 行为接线（与 TSX 的约定，改动任何一条都要同步 SettingsSidebar/SettingsPage）：
+ * - 手机（≤760px，与 SettingsSidebar 的 PHONE_QUERY 同值）分区面板默认收起：TSX 挂
+ *   `hidden`，下面的 `[data-open="false"]` 兜住首帧；两者一起把面板移出 Tab 顺序与无障碍树。
+ * - `.ln-settings-panel[hidden]` 保证 `[hidden]` 压过本文件的 display。
+ * - 记忆库的手机 list/detail 切换由 memory-native.css 按 data-mobile / data-mobile-detail
+ *   处理，本文件不重复。
+ * - 设置内仍按旧类名挂载的既有业务面板（关于与更新、通知状态过滤、个人资料编辑器、
+ *   记忆库、窗口关闭）只做本页内的局部桥接：让它们在设置里沿用 --ln-* 的可读布局，
+ *   不重建它们的交互，也不改它们在别处的样式。
+ * - 桌面第一栏 240px 是本页布局与窄屏契约（phone-layout.test）共用的固定值；行与行
+ *   之间只用发丝线分区，不套嵌套卡片。
+ * - 格式说明：本文件不是整体紧凑格式。仍保持紧凑单行的只有被静态契约测试逐字匹配的
+ *   4 条——`.ln-settings-current{display:none}`、`.ln-settings-panel[hidden]{display:none}`、
+ *   `.ln-settings-panel[data-open="false"]{display:none}`、`.ln-settings-group{display:contents}`
+ *   （phone-layout.test）；settings-entry.test 另要求 `.ln-settings-list{` 与
+ *   `.ln-settings-body{` 保持“选择器后紧跟左花括号”的写法。其余规则都按可读格式展开；
+ *   动这些选择器前先读两个测试。
+ */
 
-.ln-settings-body{flex:1;min-width:0;overflow:auto;padding:30px 40px 56px}
-.ln-settings-content{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
-.ln-settings-title{font-size:20px;font-weight:600;line-height:1.35}
-
-/* 区：无卡片、无描边，只用发丝线分行（Mikka primitives.tsx:36-40）。 */
-.ln-settings-section{display:flex;flex-direction:column;gap:4px}
-.ln-settings-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:0 2px}
-.ln-settings-section-copy{display:flex;min-width:0;flex-direction:column;gap:2px}
-.ln-settings-section-title{font-size:13px;font-weight:600}
-.ln-settings-section-description{font-size:11.5px;color:var(--ln-muted);line-height:1.6}
-.ln-settings-section-action{display:flex;flex:0 0 auto;align-items:center;gap:8px}
-.ln-settings-rows{display:flex;flex-direction:column}
-.ln-settings-row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:14px 2px;border-bottom:1px solid var(--ln-line)}
-.ln-settings-rows>.ln-settings-row:last-child{border-bottom:0}
-.ln-settings-row-copy{display:flex;align-items:center;gap:10px;min-width:0}
-.ln-settings-row-copy>svg{color:var(--ln-muted)}
-.ln-settings-row-copy>div{display:flex;min-width:0;flex-direction:column;gap:3px}
-.ln-settings-row-title{font-size:13px;font-weight:500;line-height:1.5}
-.ln-settings-row-description{font-size:12px;color:var(--ln-muted);line-height:1.65;overflow-wrap:anywhere}
-.ln-settings-row-control{flex:0 0 auto;display:flex;align-items:center;gap:8px;font-size:12px}
-.ln-settings-row.is-loading{opacity:.6}
-.ln-settings-skeleton{display:block;width:150px;height:12px;border-radius:6px;background:var(--ln-card)}
-.ln-settings-skeleton.is-short{width:52px}
-.ln-settings-save-error{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--ln-blue) 8%,transparent);font-size:12px;color:var(--ln-text)}
-.ln-settings-value{font-size:12px;color:var(--ln-muted)}
-.ln-settings-surface{display:flex;flex-direction:column;padding:2px 0 6px}
-.ln-settings-block{display:flex;flex-direction:column;min-width:0}
-.ln-settings-error{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:18px;border-radius:12px;background:var(--ln-card);font-size:12.5px;color:var(--ln-muted)}
-.ln-settings-error strong{font-size:13px;color:var(--ln-text)}
-.ln-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-
-/* 界面语言：旧组件的 radio 组，在设置行里排成三格。 */
-.ln-settings-language{display:inline-flex;gap:4px}
-.ln-settings-language label{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:8px;background:var(--ln-card);font-size:12px;cursor:pointer}
-.ln-settings-language label.selected{background:var(--ln-selected)}
-.ln-settings-language input{margin:0;accent-color:var(--ln-blue)}
-
-/* 整段挂的旧整页（通知/快捷键/记忆/诊断/关于）自带页头，这里只把字号对齐设置页。 */
-.ln-settings-body .settings-page-heading{margin:0 0 4px}
-.ln-settings-body .settings-page-heading h1{font-size:20px;line-height:1.35;font-weight:600}
-.ln-settings-body .settings-page-eyebrow{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ln-muted)}
-.ln-settings-body .settings-page-heading-copy>p:last-child{font-size:12px;color:var(--ln-muted);line-height:1.7}
-
-/* 头像菜单：向上弹，不遮头像（Mikka components/workspace-menu.tsx:79-80）。 */
-.ln-portal .ln-profile-menu{min-width:196px;max-width:min(280px,calc(100vw - 24px));padding:5px;border-radius:12px;background:var(--ln-bg);box-shadow:0 18px 44px #0000002b,0 0 0 1px var(--ln-line);z-index:120}
-.ln-profile-menu-label{padding:7px 9px 5px;font-size:11px;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-profile-menu-item{display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:8px;font-size:13px;color:var(--ln-text);cursor:pointer;outline:none}
-.ln-profile-menu-item[data-highlighted]{background:var(--ln-hover)}
-.ln-profile-menu-item>span{flex:1;min-width:0}
-.ln-profile-menu-item>kbd{font-size:11px;color:var(--ln-muted)}
-.ln-profile-menu-item.is-danger{color:#c23b32}
-.ln-profile-menu-separator{height:1px;margin:5px 4px;background:var(--ln-line)}
-
-@media(max-width:760px){
-  .ln-settings{flex-direction:column}
-  .ln-settings-list{flex:0 0 auto;width:auto;flex-direction:column;border-right:0;border-bottom:1px solid var(--ln-line);max-height:38vh}
-  .ln-settings-body{padding:18px 14px 40px}
+/* ───────────────────────── 双栏骨架 ─────────────────────────
+ * 桌面（≥761px）：左侧固定分区列 + 右侧内部滚动的正文；全页只有正文顶部一个 h1。 */
+.ln-settings{
+  display:flex;
+  flex:1;
+  min-width:0;
+  min-height:0;
+  background:var(--ln-bg);
 }
 
-/* 登录设备：390px 宽下每行只有身份/时间一列，撤销按钮落到第二行并保持 44px 触达高度。 */
+.ln-settings-body{
+  flex:1;
+  min-width:0;
+  overflow:auto;
+  padding:32px 40px 60px;
+}
+
+/* 正文阅读列：760px 居中轨道；28px 的分区节奏与 shortcut-settings.css 共用。 */
+.ln-settings-content{
+  width:100%;
+  max-width:760px;
+  margin:0 auto;
+  display:flex;
+  flex-direction:column;
+  gap:28px;
+}
+
+/* 全页唯一的 h1：当前分区名。 */
+.ln-settings-title{
+  font-size:20px;
+  font-weight:600;
+  line-height:1.4;
+  color:var(--ln-text);
+}
+
+/* ───────────────────────── 分区导航（第一栏） ───────────────────────── */
+.ln-settings-list{
+  flex:0 0 240px;
+  width:240px;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding:14px 10px 16px;
+  border-right:1px solid var(--ln-line);
+  overflow:auto;
+}
+
+.ln-settings-list-title{
+  padding:2px 10px 8px;
+  font-size:14px;
+  font-weight:600;
+  color:var(--ln-text);
+}
+
+/* 手机收起栏（当前分区 + 展开/收起按钮）：桌面不显示。 */
+.ln-settings-current{display:none}
+
+/* 分区面板：桌面恒显示；`[hidden]` 要能压过这里的 display（手机收起时 TSX 挂 hidden）。 */
+.ln-settings-panel{
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+}
+.ln-settings-panel[hidden]{display:none}
+
+/* 搜索框：安静填色（--ln-soft-fill），与 .ln-cap-search / .ln-choice 同一族。 */
+.ln-settings-search{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin:0 0 10px;
+  padding:7px 10px;
+  border-radius:9px;
+  background:var(--ln-soft-fill);
+  color:var(--ln-muted);
+}
+.ln-settings-search svg{
+  flex:0 0 auto;
+}
+.ln-settings-search input{
+  flex:1;
+  min-width:0;
+  font-size:13px;
+  color:var(--ln-text);
+}
+
+/* 没有命中的分区：一行实话，不画成空名单。 */
+.ln-settings-empty{
+  margin:2px 10px 6px;
+  font-size:12px;
+  color:var(--ln-muted);
+}
+
+/* 分组与条目：竖列、发丝级间距；当前项用 --ln-selected 的安静填色，不另加边条。 */
+.ln-settings-nav{
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  min-width:0;
+}
+.ln-settings-group{
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  margin-top:10px;
+}
+.ln-settings-group-title{
+  padding:6px 10px 4px;
+  font-size:11px;
+  font-weight:500;
+  color:var(--ln-muted);
+}
+.ln-settings-item{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  width:100%;
+  padding:9px 10px;
+  border-radius:10px;
+  font-size:13px;
+  text-align:left;
+  color:var(--ln-text);
+}
+.ln-settings-item:hover{
+  background:var(--ln-hover);
+}
+.ln-settings-item.is-active{
+  background:var(--ln-selected);
+}
+.ln-settings-item>svg{
+  flex:0 0 auto;
+  color:var(--ln-muted);
+}
+.ln-settings-item.is-active>svg{
+  color:var(--ln-text);
+}
+.ln-settings-item>span{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+
+/* ───────────────────────── 分区与设置行 ─────────────────────────
+ * 区：无卡片、无描边，行与行之间只有发丝线（brief：open content rows + fine separators）。 */
+.ln-settings-section{
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  min-width:0;
+}
+.ln-settings-section-head{
+  display:flex;
+  align-items:flex-end;
+  justify-content:space-between;
+  gap:12px;
+  padding:0 2px;
+}
+.ln-settings-section-copy{
+  display:flex;
+  min-width:0;
+  flex-direction:column;
+  gap:2px;
+}
+.ln-settings-section-title{
+  font-size:13px;
+  font-weight:600;
+  color:var(--ln-text);
+}
+.ln-settings-section-description{
+  font-size:12px;
+  line-height:1.6;
+  color:var(--ln-muted);
+}
+.ln-settings-section-action{
+  display:flex;
+  flex:0 0 auto;
+  align-items:center;
+  gap:8px;
+}
+
+/* 行：左标题/说明、右值或控件；行本身没有底色与圆角，需要差异改内容不改行。 */
+.ln-settings-rows{
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+}
+.ln-settings-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:18px;
+  padding:14px 2px;
+  border-bottom:1px solid var(--ln-line);
+}
+.ln-settings-rows>.ln-settings-row:last-child{
+  border-bottom:0;
+}
+.ln-settings-row-copy{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-width:0;
+}
+.ln-settings-row-copy>svg{
+  flex:0 0 auto;
+  color:var(--ln-muted);
+}
+.ln-settings-row-copy>div{
+  display:flex;
+  min-width:0;
+  flex-direction:column;
+  gap:3px;
+}
+.ln-settings-row-title{
+  font-size:13px;
+  font-weight:500;
+  line-height:1.5;
+  color:var(--ln-text);
+}
+/* 长节点 ID / 错误 / URL 一律在说明列内换行，不撑出横向滚动。 */
+.ln-settings-row-description{
+  font-size:12px;
+  line-height:1.65;
+  color:var(--ln-muted);
+  overflow-wrap:anywhere;
+}
+.ln-settings-row-control{
+  flex:0 0 auto;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  font-size:12px;
+}
+.ln-settings-row.is-loading{
+  opacity:.6;
+}
+
+/* 读取骨架：安静填色的一条，不承载任何真实值。 */
+.ln-settings-skeleton{
+  display:block;
+  width:150px;
+  height:12px;
+  border-radius:6px;
+  background:var(--ln-soft-fill);
+}
+.ln-settings-skeleton.is-short{
+  width:52px;
+}
+
+/* 只读值（“正在读取…”、“保存中…”、“此连接没有提供刷新入口。”）。 */
+.ln-settings-value{
+  font-size:12px;
+  color:var(--ln-muted);
+}
+
+/* 保存失败：一句实话 + 同一次重试；沿用 product.css 里 .ln-form-message.is-error 的
+ * 失败配色（--ln-danger），状态语义由 TSX 的 role="alert" 承载，不靠颜色单独表达。 */
+.ln-settings-save-error{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:10px 13px;
+  border-radius:10px;
+  background:color-mix(in srgb,var(--ln-danger) 7%,transparent);
+  font-size:12px;
+  color:var(--ln-danger);
+}
+
+/* 开关的“这次保存还在飞”（SettingSwitch 的 busy）：aria-disabled 不移出 Tab 顺序，
+ * 视觉上用降透明 + progress 光标说明“仍可聚焦、不再收第二次点击”，不只是变灰。 */
+.ln-settings .ln-toggle[aria-disabled="true"]{
+  opacity:.6;
+  cursor:progress;
+}
+
+/* 整块挂进分区的既有面板（如窗口关闭）需要的安静容器。 */
+.ln-settings-surface{
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  padding:2px 0 6px;
+}
+.ln-settings-block{
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+}
+
+/* 分区级错误边界：一个分区抛错只影响这一区；“重试”按钮是 .ln-action。 */
+.ln-settings-error{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:8px;
+  padding:18px;
+  border-radius:14px;
+  background:var(--ln-card);
+  font-size:12.5px;
+  color:var(--ln-muted);
+}
+.ln-settings-error strong{
+  font-size:13px;
+  font-weight:600;
+  color:var(--ln-text);
+}
+
+/* 读屏专用文本（视觉隐藏，保留在无障碍树里）。 */
+.ln-sr-only{
+  position:absolute;
+  width:1px;
+  height:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip:rect(0 0 0 0);
+  white-space:nowrap;
+  border:0;
+}
+
+/* ───────────────────────── 界面语言单选 ─────────────────────────
+ * 旧组件 LanguagePreferenceOptions 的 radio 组：安静填色的胶囊，选中用 --ln-selected。 */
+.ln-settings-language{
+  display:inline-flex;
+  flex-wrap:wrap;
+  gap:4px;
+}
+.ln-settings-language label{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:6px 10px;
+  border-radius:9px;
+  background:var(--ln-soft-fill);
+  font-size:12px;
+  color:var(--ln-text);
+  cursor:pointer;
+}
+.ln-settings-language label.selected{
+  background:var(--ln-selected);
+  font-weight:500;
+}
+.ln-settings-language input{
+  margin:0;
+  accent-color:var(--ln-blue);
+}
+
+/* ───────────────────────── 头像菜单（设置的唯一入口） ─────────────────────────
+ * 轨道头像向上弹的菜单。Portal 挂在 .ln-portal 下，视觉沿用 product.css 的菜单家族
+ * （.ln-choice-menu 的玻璃材料、13px 圆角、35px 行高）。 */
+.ln-portal .ln-profile-menu{
+  z-index:210;
+  min-width:196px;
+  max-width:min(280px,calc(100vw - 24px));
+  padding:5px;
+  border:1px solid var(--ln-glass-line);
+  border-radius:13px;
+  background:var(--ln-glass-raised);
+  backdrop-filter:blur(26px);
+  -webkit-backdrop-filter:blur(26px);
+  box-shadow:var(--ln-elevation);
+}
+.ln-profile-menu-label{
+  padding:7px 9px 5px;
+  font-size:11px;
+  color:var(--ln-muted);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.ln-profile-menu-item{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-height:35px;
+  padding:7px 10px;
+  border-radius:8px;
+  font-size:13px;
+  color:var(--ln-text);
+  cursor:pointer;
+  outline:none;
+}
+.ln-profile-menu-item[data-highlighted]{
+  background:var(--ln-soft-fill);
+}
+.ln-profile-menu-item>span{
+  flex:1;
+  min-width:0;
+}
+.ln-profile-menu-item>kbd{
+  font-size:11px;
+  color:var(--ln-muted);
+}
+.ln-profile-menu-item.is-danger{
+  color:var(--ln-danger);
+}
+.ln-profile-menu-separator{
+  height:1px;
+  margin:5px 4px;
+  background:var(--ln-soft-line);
+}
+
+/* ───────────────────────── 登录设备行 ─────────────────────────
+ * 行结构来自 PairedDevicesSection（.ln-native-resource 之外补的设备事实）：
+ * 标签重复或为默认标签时用设备 id 短尾区分；“本机”徽标只在 Host 回传的 deviceId
+ * 命中这一行时出现（data-device-current 由 TSX 写）。 */
+.ln-paired-device .ln-paired-device-name{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  min-width:0;
+  flex-wrap:wrap;
+}
+.ln-paired-device .ln-paired-device-name>strong{
+  display:block;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-size:13px;
+  font-weight:550;
+}
+.ln-paired-device .ln-paired-device-tail{
+  margin-left:6px;
+  font-size:11.5px;
+  font-weight:500;
+  color:var(--ln-muted);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.ln-paired-device .ln-paired-device-current{
+  display:inline-flex;
+  align-items:center;
+  padding:1px 7px;
+  border-radius:999px;
+  background:var(--ln-soft-fill);
+  color:var(--ln-muted);
+  font-size:10.5px;
+  font-weight:500;
+  white-space:nowrap;
+}
+.ln-paired-device[data-device-current="true"] .ln-paired-device-current{
+  background:var(--ln-selected);
+  color:var(--ln-text);
+}
+
+/* ───────────────────────── 手机 ≤760px：导航收成一条 ─────────────────────────
+ * 默认只显示一行“当前分区 + 展开按钮”；展开后搜索与全部 11 个分区都在同一块面板里，
+ * 分区排成单行横向 chip 条。点分区仍走 SettingsPage.go() → guardSettingsLeave：
+ * 有未保存改动先弹既有对话框，取消就留在展开状态。 */
+@media(max-width:760px){
+  .ln-settings{
+    flex-direction:column;
+  }
+  .ln-settings-list{
+    flex:0 0 auto;
+    width:auto;
+    gap:0;
+    padding:0;
+    border-right:0;
+    border-bottom:1px solid var(--ln-line);
+    overflow:visible;
+  }
+  /* 正文 h1 已经是当前分区名，手机上不再重复一行“设置”标题。 */
+  .ln-settings-list-title{
+    display:none;
+  }
+  .ln-settings-current{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    min-height:44px;
+    padding:0 6px 0 14px;
+  }
+  .ln-settings-current-item{
+    display:flex;
+    flex:1;
+    min-width:0;
+    align-items:center;
+    gap:8px;
+    font-size:13px;
+    font-weight:600;
+    color:var(--ln-text);
+  }
+  .ln-settings-current-item>svg{
+    flex:0 0 auto;
+    color:var(--ln-muted);
+  }
+  .ln-settings-current-item>span{
+    min-width:0;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  .ln-settings-toggle{
+    display:inline-flex;
+    flex:0 0 auto;
+    align-items:center;
+    justify-content:center;
+    min-width:44px;
+    min-height:44px;
+    border-radius:10px;
+    color:var(--ln-muted);
+  }
+  .ln-settings-toggle:hover{
+    background:var(--ln-hover);
+  }
+  .ln-settings-toggle>svg{
+    transition:transform .15s;
+  }
+  .ln-settings-toggle[aria-expanded="true"]>svg{
+    transform:rotate(180deg);
+  }
+  /* 收起后面板整块 display:none：不在 Tab 顺序里，也不进无障碍树。 */
+  .ln-settings-panel{
+    padding:0 0 8px;
+  }
+  .ln-settings-panel[data-open="false"]{display:none}
+  .ln-settings-search{
+    min-height:36px;
+    margin:0 14px 6px;
+    padding:8px 10px;
+    border-radius:10px;
+  }
+  .ln-settings-search input{
+    font-size:13px;
+  }
+  .ln-settings-empty{
+    margin:0 14px 6px;
+  }
+  /* 单行横向 chip 条：组标题留给读屏（视觉隐藏），条目按表顺序连成一条。
+   * 只在条内横滚，不把 390px 视口撑出页面级横向滚动。 */
+  .ln-settings-nav{
+    flex-direction:row;
+    flex-wrap:nowrap;
+    align-items:center;
+    gap:6px;
+    width:100%;
+    min-width:0;
+    max-width:100%;
+    padding:0 14px 2px;
+    overflow-x:auto;
+    overflow-y:hidden;
+    overscroll-behavior-x:contain;
+    -webkit-overflow-scrolling:touch;
+    scrollbar-width:none;
+  }
+  .ln-settings-nav::-webkit-scrollbar{
+    display:none;
+  }
+  .ln-settings-group{display:contents}
+  .ln-settings-group-title{
+    position:absolute;
+    width:1px;
+    height:1px;
+    overflow:hidden;
+    clip-path:inset(50%);
+    white-space:nowrap;
+  }
+  .ln-settings-item{
+    flex:0 0 auto;
+    width:auto;
+    gap:6px;
+    min-height:40px;
+    padding:8px 13px;
+    border-radius:999px;
+    background:var(--ln-card);
+    font-size:12.5px;
+  }
+  .ln-settings-item>svg{
+    flex:0 0 auto;
+  }
+  .ln-settings-item>span{
+    overflow:visible;
+    text-overflow:clip;
+    white-space:nowrap;
+  }
+  .ln-settings-item.is-active{
+    background:var(--ln-selected);
+    font-weight:600;
+  }
+  .ln-settings-item.is-active>svg{
+    color:var(--ln-text);
+  }
+  .ln-settings-body{
+    padding:18px 14px 40px;
+    min-height:0;
+  }
+  /* 窄屏的行：控件允许换行收口，标题与说明不被挤出。 */
+  .ln-settings-section-head{
+    flex-wrap:wrap;
+    align-items:flex-start;
+  }
+  .ln-settings-row{
+    gap:12px;
+  }
+  .ln-settings-row-control{
+    flex-wrap:wrap;
+    justify-content:flex-end;
+    max-width:100%;
+  }
+}
+
+/* ───────────────────────── 登录设备：≤700px 单列行 ─────────────────────────
+ * 390px 宽下每行只有身份/时间一列，撤销按钮落到第二行并保持 44px 触达高度；
+ * 长设备名只在文案列内换行。 */
 @media(max-width:700px){
-  .ln-settings .ln-paired-devices{min-width:0;overflow-wrap:anywhere}
-  .ln-settings .ln-paired-devices .ln-panel-title{align-items:flex-start}
-  .ln-settings .ln-paired-devices .ln-panel-title small{font-size:12px;line-height:1.65}
-  .ln-settings .ln-paired-device{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:start;column-gap:10px;row-gap:6px;min-width:0;padding:12px 0}
-  .ln-settings .ln-paired-device .ln-native-type{grid-column:1;grid-row:1}
-  .ln-settings .ln-paired-device .ln-native-resource-copy{grid-column:2;grid-row:1;min-width:0}
-  .ln-settings .ln-paired-device .ln-native-resource-copy>p,.ln-settings .ln-paired-device .ln-native-resource-copy>small{overflow-wrap:anywhere}
-  .ln-settings .ln-paired-device>.ln-action{grid-column:2;grid-row:2;justify-self:start;min-width:0;max-width:100%;min-height:44px;padding:10px 14px;font-size:12px;white-space:normal}
-  .ln-settings .ln-paired-device[data-device-state="revoked"]{opacity:.72}
-  .ln-settings .ln-paired-devices .ln-native-empty{padding:32px 12px}
-  .ln-settings .ln-paired-devices .ln-native-help{margin:10px 0}
+  .ln-settings .ln-paired-devices{
+    min-width:0;
+    overflow-wrap:anywhere;
+  }
+  .ln-settings .ln-paired-devices .ln-panel-title{
+    align-items:flex-start;
+  }
+  .ln-settings .ln-paired-devices .ln-panel-title small{
+    font-size:12px;
+    line-height:1.65;
+  }
+  .ln-settings .ln-paired-device{
+    display:grid;
+    grid-template-columns:32px minmax(0,1fr);
+    align-items:start;
+    column-gap:10px;
+    row-gap:6px;
+    min-width:0;
+    padding:12px 0;
+  }
+  .ln-settings .ln-paired-device .ln-native-type{
+    grid-column:1;
+    grid-row:1;
+  }
+  .ln-settings .ln-paired-device .ln-native-resource-copy{
+    grid-column:2;
+    grid-row:1;
+    min-width:0;
+  }
+  .ln-settings .ln-paired-device .ln-native-resource-copy>p,
+  .ln-settings .ln-paired-device .ln-native-resource-copy>small{
+    overflow-wrap:anywhere;
+  }
+  .ln-settings .ln-paired-device>.ln-action{
+    grid-column:2;
+    grid-row:2;
+    justify-self:start;
+    min-width:0;
+    max-width:100%;
+    min-height:44px;
+    padding:10px 14px;
+    font-size:12px;
+    white-space:normal;
+  }
+  .ln-settings .ln-paired-device[data-device-state="revoked"]{
+    opacity:.72;
+  }
+  .ln-settings .ln-paired-devices .ln-native-empty{
+    padding:32px 12px;
+  }
+  .ln-settings .ln-paired-devices .ln-native-help{
+    margin:10px 0;
+  }
+}
+
+/* ═══════════════════ 设置内嵌既有业务面板的局部桥接 ═══════════════════
+ * 下面这些面板不是本页重建的对象：它们带着自己的类名挂进分区，全局样式表
+ * （styles.css 等）也认识这些类名。这里的规则只把它们在 .ln-settings 里
+ * 收敛到 --ln-* 的安静布局；不改它们的交互，也不作用于设置页之外。 */
+
+/* 共用按钮（旧类名）：静按钮/主按钮对齐 .ln-action 的几何（9px 圆角、34px 高）。 */
+.ln-settings :is(.primary-button,.quiet-button){
+  min-height:34px;
+  padding:7px 12px;
+  border:1px solid var(--ln-line);
+  border-radius:9px;
+  background:var(--ln-bg);
+  color:var(--ln-text);
+  font-size:12px;
+  font-weight:500;
+  line-height:1.35;
+  cursor:pointer;
+}
+.ln-settings :is(.primary-button,.quiet-button):hover:not(:disabled){
+  background:var(--ln-hover);
+}
+.ln-settings .primary-button{
+  border-color:var(--ln-blue);
+  background:var(--ln-blue);
+  color:#fff;
+}
+.ln-settings .primary-button:hover:not(:disabled){
+  background:var(--ln-blue);
+}
+.ln-settings :is(.primary-button,.quiet-button):disabled{
+  opacity:.55;
+  cursor:default;
+}
+.ln-settings .compact{
+  min-height:28px;
+  padding:4px 9px;
+  font-size:11.5px;
+}
+
+/* 夜间主操作底色：product.css 的 `.ln-action.is-primary` 直接拿 --ln-blue 当底、写死白字，
+ * 夜间 token（#3274ff）上白字只有约 4.14:1，够不到 AA 4.5。这里只在设置页的夜间把底色朝
+ * --ln-bg 压 10%（静态推算白字约 4.75:1，日间约 5.2:1 不变），不新建 token、不动全局色板、
+ * 不改布局。原声明带 !important，本规则同样要 !important；还多出一层主题属性与两层类，
+ * 特异性才压得过 .ln-action.is-primary。
+ * 范围只到 .ln-settings：Portal 里的 .ln-portal 与其它工作区一概不受影响。 */
+.ln-app[data-theme="night"] .ln-settings :is(.ln-action.is-primary,.primary-button,.member-editor-save){
+  background:color-mix(in srgb,var(--ln-blue) 90%,var(--ln-bg))!important;
+}
+
+/* 折叠块与勾选框：细节沿用本页 token。 */
+.ln-settings details>summary{
+  cursor:pointer;
+  color:var(--ln-text);
+}
+.ln-settings details>summary::marker{
+  font-size:.8em;
+  color:var(--ln-muted);
+}
+.ln-settings input[type="checkbox"]{
+  accent-color:var(--ln-blue);
+}
+/* 旧组件自己的读屏专用类：压过全局同名类的边缘情况。 */
+.ln-settings .sr-only{
+  position:absolute!important;
+  width:1px;
+  height:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip:rect(0 0 0 0);
+  white-space:nowrap;
+  border:0;
+}
+
+/* 通知：分区/行/开关已由本页原语接管，这里只补“选择状态”过滤行的安静形态。 */
+.ln-settings .notification-status-filter{
+  display:grid;
+  justify-items:end;
+  gap:5px;
+}
+.ln-settings .notification-filter-toggle{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  width:100%;
+  min-height:28px;
+  padding:2px 0;
+  border:0;
+  background:transparent;
+  color:var(--ln-muted);
+  font-size:11px;
+  cursor:pointer;
+}
+.ln-settings .notification-filter-toggle:hover:not(:disabled){
+  background:var(--ln-hover);
+}
+.ln-settings .notification-filter-toggle:disabled{
+  opacity:.55;
+  cursor:default;
+}
+.ln-settings .notification-filter-options{
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  gap:4px 10px;
+  padding:6px 0;
+  font-size:11px;
+  color:var(--ln-muted);
+}
+.ln-settings .notification-filter-options label{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  white-space:nowrap;
+}
+.ln-settings .notification-filter-options input{
+  width:12px;
+  height:12px;
+  margin:0;
+}
+
+/* 关于与更新：版本事实行 + 更新日志。更新日志保持有界滚动（brief：long notes scroll
+ * within a bounded region）。 */
+.ln-settings .about-updates-settings{
+  display:grid;
+  width:min(760px,100%);
+  max-width:760px;
+  min-width:0;
+  padding-bottom:20px;
+  color:var(--ln-text);
+}
+.ln-settings .about-updates-body{
+  display:grid;
+  min-width:0;
+}
+.ln-settings .about-updates-overview{
+  padding:6px 0 22px;
+  border-bottom:1px solid var(--ln-line);
+}
+.ln-settings .about-updates-topline{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:18px;
+}
+.ln-settings .about-identity{
+  display:flex;
+  min-width:0;
+  align-items:center;
+  gap:12px;
+}
+.ln-settings .about-identity strong{
+  display:block;
+  font-size:17px;
+  line-height:1.35;
+  font-weight:600;
+  letter-spacing:-.01em;
+}
+.ln-settings .about-identity p{
+  margin:2px 0 0;
+  font-size:12px;
+  color:var(--ln-muted);
+}
+.ln-settings .about-update-actions{
+  display:flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+}
+.ln-settings .about-update-status{
+  display:flex;
+  align-items:flex-start;
+  gap:9px;
+  margin-top:14px;
+  padding:10px 12px;
+  border-radius:10px;
+  background:var(--ln-card);
+  font-size:12px;
+  line-height:1.55;
+  color:var(--ln-muted);
+}
+.ln-settings .about-update-status strong{
+  display:block;
+  color:var(--ln-text);
+  font-size:12px;
+}
+.ln-settings .about-update-status svg{
+  flex:0 0 auto;
+  width:16px;
+  height:16px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.7;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.ln-settings .about-release-section{
+  margin-top:20px;
+}
+.ln-settings .about-release-heading{
+  margin-bottom:10px;
+}
+.ln-settings .about-release-heading h2{
+  margin:0;
+  font-size:15px;
+  font-weight:600;
+}
+.ln-settings .about-release-version,
+.ln-settings .about-release-tabs button{
+  font-size:11px;
+  color:var(--ln-muted);
+}
+.ln-settings .about-release-tabs{
+  display:flex;
+  gap:5px;
+}
+.ln-settings .about-release-tabs button{
+  padding:4px 9px;
+  border-radius:8px;
+  background:var(--ln-card);
+}
+.ln-settings .about-release-tabs button[aria-selected="true"]{
+  background:var(--ln-selected);
+  color:var(--ln-text);
+}
+.ln-settings .about-release-body{
+  min-width:0;
+  font-size:12.5px;
+  line-height:1.75;
+  color:var(--ln-text);
+}
+.ln-settings .about-release-header{
+  display:flex;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:8px;
+  font-size:11px;
+  color:var(--ln-muted);
+}
+.ln-settings .about-release-notes{
+  max-height:52vh;
+  overflow:auto;
+  font-size:12.5px;
+  line-height:1.75;
+  scrollbar-gutter:stable;
+}
+.ln-settings .about-release-notes :is(h1,h2,h3,h4){
+  margin:16px 0 6px;
+  font-size:14px;
+  line-height:1.45;
+}
+.ln-settings .about-release-notes :is(p,ul,ol){
+  margin:8px 0;
+}
+.ln-settings .about-release-notes :is(ul,ol){
+  padding-left:22px;
+}
+.ln-settings .about-release-empty{
+  margin:12px 0;
+  color:var(--ln-muted);
+  font-size:12px;
+}
+.ln-settings .about-facts{
+  display:grid;
+  gap:8px;
+  margin:10px 0 0;
+  font-size:12px;
+}
+.ln-settings .about-facts>div{
+  display:flex;
+  justify-content:space-between;
+  gap:18px;
+}
+.ln-settings .about-facts dt{
+  color:var(--ln-muted);
+}
+.ln-settings .about-facts dd{
+  margin:0;
+  text-align:right;
+}
+
+/* 记忆库：根布局保持“概览区 + 筛选行 + 双栏列表/详情”的纵向节奏；列表/详情的
+ * 原生结构与手机 list/detail 切换由 memory-native.css 与 product.css 负责。 */
+.ln-settings .ln-memory-library{
+  display:grid;
+  width:100%;
+  min-width:0;
+  gap:16px;
+  color:var(--ln-text);
+}
+/* 记忆根不自带内边距：memory-workspace.css 给 `.memory-library.memory-workspace` 的
+ * 34px 28px 24px（≥1536px 档还升到 40px 起）是它独立整页时的留白；在设置里正文区已有
+ * `.ln-settings-body` 的 32px 40px，再叠一层就是双份。两个类与后加载的 legacy 规则同
+ * 特异性打不过源顺序，所以这里用三个类在设置范围内归零根 padding；旧壳与 Web 的
+ * 记忆页不在 .ln-settings 里，不受影响。 */
+.ln-settings .ln-memory-library.memory-library{
+  padding:0;
+}
+/* 记忆列表轨的底色：product.css 的 `.ln-native-nav` 引用了未定义的 `--ln-sidebar`
+ * （侧栏 token 实际叫 `--ln-side`，native.css 定义、夜间自动换深色），整条 background
+ * 声明失效后轨道一直透明。只在设置范围把背景补回同一配方，不动 product.css 与全局 token。 */
+.ln-settings .ln-native-nav{
+  background:color-mix(in srgb,var(--ln-side) 78%,transparent);
+}
+/* 记忆搜索框里的手绘图标：补描边基线（无属性的内联 svg 默认会按实心黑块渲染）。 */
+.ln-settings .ln-memory-library .ln-cap-search svg{
+  flex:0 0 auto;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.7;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+/* 分区动作槽里的裸 svg（AppDialogGlyph 的修订铅笔：无 class、无 width/height 属性，也没有
+ * fill/stroke 属性）没有固有尺寸，会按替换元素默认尺寸把「修订」这类主按钮撑高。只给这类
+ * 无尺寸图标补 16px 方寸、flex 基线，以及 native.css/icons.tsx 同族的描边基线：没有属性的
+ * <svg> 默认按 fill:black 实心渲染，落在夜间蓝底上读不出来；改成描边后跟随按钮的
+ * currentColor（主按钮是白字，日间蓝底/夜间加深蓝底都读得清）。自带 width/height 属性或
+ * class 的图标（Icon、dialog-glyph、更多按钮的点阵）都被 :not 排除，全局 svg 组件与其它
+ * 分区一概不动。 */
+.ln-settings .ln-memory-library .ln-settings-section-action .ln-action>svg:not([class]):not([width]){
+  flex:0 0 auto;
+  width:16px;
+  height:16px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.65;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+
+/* 个人资料编辑器（旧类名挂进账户分区）：只对齐布局与输入的外观。 */
+.ln-settings .personal-detail-scroll{
+  width:100%;
+  min-width:0;
+  color:var(--ln-text);
+}
+.ln-settings .member-detail-page{
+  display:grid;
+  gap:18px;
+}
+.ln-settings .member-detail-header{
+  display:flex;
+  align-items:center;
+  gap:12px;
+}
+.ln-settings .profile-form{
+  display:grid;
+  gap:16px;
+}
+.ln-settings .profile-avatar-row{
+  display:flex;
+  align-items:center;
+  gap:14px;
+}
+.ln-settings .profile-avatar-button{
+  width:58px;
+  height:58px;
+  border-radius:50%;
+  overflow:hidden;
+  background:var(--ln-card);
+}
+.ln-settings .profile-field-label{
+  display:block;
+  margin-bottom:5px;
+  font-size:11px;
+  color:var(--ln-muted);
+}
+.ln-settings .profile-name-control input{
+  width:100%;
+  padding:8px 10px;
+  border:1px solid var(--ln-line);
+  border-radius:9px;
+  background:var(--ln-bg);
+  font-size:13px;
+  color:var(--ln-text);
+}
+.ln-settings .profile-error{
+  font-size:11px;
+  color:var(--ln-danger);
+}
+.ln-settings .profile-save-row{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:9px;
+}
+.ln-settings .member-editor-save{
+  min-height:34px;
+  padding:7px 14px;
+  border-radius:9px;
+  background:var(--ln-blue);
+  color:#fff;
+}
+
+/* ───────────────────────── 窄屏桥接（≤760px） ─────────────────────────
+ * 既有业务面板在 390px 宽下收口：版本行与更新动作竖排；长 URL 在面板内换行。
+ * 更新日志保持自己的有界滚动，不改为整页滚动。 */
+@media(max-width:760px){
+  .ln-settings .about-updates-topline{
+    align-items:flex-start;
+    flex-direction:column;
+    gap:10px;
+  }
+  .ln-settings .about-update-actions{
+    align-self:stretch;
+    justify-content:flex-start;
+    flex-wrap:wrap;
+  }
+  .ln-settings .about-update-actions>.ln-action{
+    min-width:44px;
+    min-height:44px;
+  }
 }

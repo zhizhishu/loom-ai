@@ -25,6 +25,7 @@ import { searchWorkspace } from './workspace-search'
 import { WorkspaceSearch } from './WorkspaceSearch'
 import { PanelResizeHandle } from './PanelResizeHandle'
 import { SettingsPage, type SettingsLeaveGuard } from './SettingsPage'
+import { guardedSettingsTask } from './settings-navigation'
 import { ProfileMenu } from './ProfileMenu'
 import { readStoredSettingsSection, type SettingsSectionId } from './settings-sections'
 import { RunStatusDialog } from './RunStatusDialog'
@@ -163,7 +164,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const [capabilityDirty, setCapabilityDirty] = useState(false)
   const [pendingInspectorAction, setPendingInspectorAction] = useState<(() => void) | null>(null)
   const safeInspectorAction = (action: () => void) => { if (capabilityDirty) setPendingInspectorAction(() => action); else action() }
-  const openCreatedConversation: typeof data.openConversation = (...args) => { setSettingsSection(null); return data.openConversation(...args) }
+  const openCreatedConversation: typeof data.openConversation = (...args) => guardedSettingsTask(leaveSettings, () => { setSettingsSection(null); return data.openConversation(...args) })
   const manageAssistant = (agentId?: string, create = false) => { setStudioAgent(agentId); setStudioCreate(create); setStudioOpen(true) }
   const [query, setQuery] = useState('')
   const [artifact, setArtifact] = useState<ArtifactSelection | null>(null)
@@ -212,7 +213,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   // Leaving the settings page goes through its unsaved-changes guard (SettingsPage `guardSettingsLeave`).
   const settingsLeaveGuard = useRef<SettingsLeaveGuard | null>(null)
   const registerSettingsLeave = useRef((guard: SettingsLeaveGuard | null) => { settingsLeaveGuard.current = guard }).current
-  const leaveSettings = (action: () => void) => { const guard = settingsSection ? settingsLeaveGuard.current : null; if (guard) guard(action); else action() }
+  const leaveSettings: SettingsLeaveGuard = (action, keep) => { const guard = settingsSection ? settingsLeaveGuard.current : null; if (guard) guard(action, keep); else action() }
   const select = (item: ConversationItem, remember = true, taskId: string | null = null) => leaveSettings(() => { void selectNow(item, remember, taskId) })
   const selectNow = async (item: ConversationItem, remember: boolean, taskId: string | null) => {
     setSettingsSection(null)
@@ -396,7 +397,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         // run-facts projection cached before the plan existed.
         void data.refresh().catch(report)
       }}/>
-      <IconButton icon="files" label="工作目录" active={settingsSection === 'workspace'} onClick={() => openSettings('workspace')}/>
+      <IconButton icon="files" label="工作目录" active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
       <IconButton icon="people" label="管理助手" active={studioOpen} onClick={() => manageAssistant(activeAgent?.agentId)}/>
       <RailBottom><IconButton icon="inbox" label="待发送" active={pendingOpen} onClick={() => setPendingOpen(true)}/>{pendingCount>0&&<small aria-label={`待发送 ${pendingCount} 条`}>{pendingCount}</small>}<IconButton icon="clock" label="会话活动" onClick={() => setModal('history')}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
     </nav>

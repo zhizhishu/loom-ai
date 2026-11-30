@@ -29,7 +29,6 @@ const root = new URL('../../../../../../', import.meta.url)
 const read = (relative: string): string => readFileSync(new URL(relative, root), 'utf8')
 const nativeCss = read('apps/desktop/src/renderer/src/loom-native/native.css')
 const productCss = read('apps/desktop/src/renderer/src/loom-native/product.css')
-const mobileSettingsCss = read('apps/web/src/mobile-settings.css') + read('apps/desktop/src/renderer/src/loom-native/settings-page.css')
 const settingsCss = read('apps/desktop/src/renderer/src/loom-native/settings-page.css')
 
 /** 只抽 `@media(max-width:520px)` 这一层，避免用「全文件出现过」冒充「窄屏生效」。 */
@@ -154,11 +153,16 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
 
     // 设置：760px 以下改上下两段，正文自己滚动；行 copy 可收缩，不把 390 撑宽。
     expect(settingsCss).toMatch(/\.ln-settings\{[^}]*min-width:0/)
-    expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*min-width:0;overflow:auto/)
+    expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*min-width:0;[^}]*overflow:auto/)
     expect(settingsCss).toMatch(/\.ln-settings-row-copy\{[^}]*min-width:0/)
-    expect(settingsPhone).toMatch(/\.ln-settings\{flex-direction:column\}/)
-    expect(settingsPhone).toMatch(/\.ln-settings-list\{[^}]*width:auto[^}]*max-height:38vh/)
-    expect(settingsPhone).toMatch(/\.ln-settings-body\{padding:18px 14px 40px\}/)
+    expect(settingsPhone).toMatch(/\.ln-settings\{[^}]*flex-direction:column/)
+    // 旧的 38vh 竖列表封顶已退役：手机收起态只占一行，设置根能在窗口里收缩，
+    // 正文仍是唯一的独立滚动区，不是整页跟着内容滚。
+    expect(settingsPhone).not.toContain('max-height:38vh')
+    expect(settingsCss).toMatch(/\.ln-settings\{[^}]*flex:1;[^}]*min-height:0/)
+    expect(settingsPhone).toMatch(/\.ln-settings-list\{[^}]*width:auto;[^}]*overflow:visible/)
+    expect(settingsPhone).toMatch(/\.ln-settings-body\{[^}]*min-height:0/)
+    expect(settingsPhone).toMatch(/\.ln-settings-body\{[^}]*padding:18px 14px 40px/)
 
     // 两个当前电话层里没有超过 390 的固定 min-width；94px 的 inspector select 也在内。
     for (const layer of [phone, settingsPhone]) {
@@ -186,7 +190,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     // A desktop-only layer must not create a false positive.
     expect(fixedMinWidths(phoneApplicableCss('@media(min-width:801px){.ln-phone{min-width: 500px}}'))).toEqual([])
     expect(fixedMinWidths(phoneApplicableCss('@media(min-width:500.5px){.ln-phone{min-width: 500.5px}}'))).toEqual([])
-    const sheets = [nativeCss, productCss, settingsCss, mobileSettingsCss, read('apps/desktop/src/renderer/src/loom-native/bot-board.css')]
+    const sheets = [nativeCss, productCss, settingsCss, read('apps/desktop/src/renderer/src/loom-native/memory-native.css'), read('apps/desktop/src/renderer/src/loom-native/bot-board.css')]
     for (const sheet of sheets) {
       for (const width of fixedMinWidths(phoneApplicableCss(sheet))) expect(width).toBeLessThanOrEqual(390)
     }
@@ -240,18 +244,48 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(phone).toMatch(/\.ln-composer\{backdrop-filter:blur\(12px\);/)
   })
 
-  it('keeps the paired-device list single-column and its revoke action reachable at 390x844', () => {
-    // 登录设备块只在 Web 的移动设置壳里排版；每行由图标列 + 可收缩的文案列组成。
-    expect(mobileSettingsCss).toContain('.ln-settings .ln-paired-device')
-    expect(mobileSettingsCss).toMatch(/\.ln-paired-device\{[^}]*grid-template-columns:32px minmax\(0,1fr\)/)
-    expect(mobileSettingsCss).toMatch(/\.ln-paired-device\{[^}]*min-width:0/)
-    // 撤销按钮换到第二行仍是 44px 触达，长设备名只在文案列内换行。
-    expect(mobileSettingsCss).toMatch(/\.ln-paired-device>\.ln-action\{[^}]*min-height:44px/)
-    expect(mobileSettingsCss).toMatch(/\.ln-paired-device>\.ln-action\{[^}]*max-width:100%/)
-    expect(mobileSettingsCss).toMatch(/\.ln-paired-device[^}]*\.ln-native-resource-copy>p[^}]*overflow-wrap:anywhere/)
-    expect(mobileSettingsCss).toMatch(/\.ln-paired-device\[data-device-state="revoked"\]\{[^}]*opacity/)
+  it('collapses the settings navigation to one bar at 760px and expands it on demand', () => {
+    // 竖列表的 38vh 封顶已去掉：收起态只占一行，正文拿到整屏。
+    expect(settingsPhone).not.toContain('max-height:38vh')
+    // 收起态：一行当前分区 + 44px 切换按钮。
+    expect(settingsPhone).toMatch(/\.ln-settings-current\{[^}]*display:flex/)
+    expect(settingsPhone).toMatch(/\.ln-settings-current\{[^}]*min-height:44px/)
+    expect(settingsPhone).toMatch(/\.ln-settings-toggle\{[^}]*min-width:44px/)
+    expect(settingsPhone).toMatch(/\.ln-settings-toggle\{[^}]*min-height:44px/)
+    // 展开面板：搜索 + 11 个分区共用一条单行横滚 chip 条。
+    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*flex-direction:row/)
+    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*flex-wrap:nowrap/)
+    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*overflow-x:auto/)
+    expect(settingsPhone).toMatch(/\.ln-settings-nav\{[^}]*min-width:0/)
+    expect(settingsPhone).toMatch(/\.ln-settings-group\{display:contents\}/)
+    expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*flex:0 0 auto/)
+    expect(settingsPhone).toMatch(/\.ln-settings-item\{[^}]*min-height:40px/)
+    expect(settingsPhone).toMatch(/\.ln-settings-search\{[^}]*min-height:36px/)
+    // 收起后面板整块 display:none：不在 Tab 顺序里，也不进无障碍树。
+    expect(settingsPhone).toMatch(/\.ln-settings-panel\[data-open="false"\]\{display:none\}/)
+    // 同一个面板在桌面上仍要显示，所以 `hidden` 只在手机上生效；base 里的 [hidden] 规则负责让它压过 display。
+    expect(settingsCss).toMatch(/\.ln-settings-panel\[hidden\]\{display:none\}/)
     // 没有任何超过触达尺寸的固定 min-width 能把 390px 视图撑出横向滚动。
-    const fixedWidths = [...mobileSettingsCss.matchAll(/\.ln-paired-device[^}]*min-width:(\d+)px/g)].map(match => Number(match[1]))
+    const fixedWidths = [...settingsPhone.matchAll(/min-width:(\d+)px/g)].map(match => Number(match[1]))
+    expect(fixedWidths.every(width => width <= 44)).toBe(true)
+    // 桌面两栏保持现状：收起栏不出现，分区列仍是固定 240px 的第一栏。
+    expect(settingsCss).toMatch(/\.ln-settings-current\{display:none\}/)
+    expect(settingsCss).toMatch(/\.ln-settings-list\{[^}]*flex:0 0 240px/)
+    expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*overflow:auto/)
+  })
+
+  it('keeps the paired-device list single-column and its revoke action reachable at 390x844', () => {
+    // 登录设备块在设置页自己的 ≤700px 层排版；每行由图标列 + 可收缩的文案列组成。
+    expect(settingsCss).toContain('.ln-settings .ln-paired-device')
+    expect(settingsCss).toMatch(/\.ln-paired-device\{[^}]*grid-template-columns:32px minmax\(0,1fr\)/)
+    expect(settingsCss).toMatch(/\.ln-paired-device\{[^}]*min-width:0/)
+    // 撤销按钮换到第二行仍是 44px 触达，长设备名只在文案列内换行。
+    expect(settingsCss).toMatch(/\.ln-paired-device>\.ln-action\{[^}]*min-height:44px/)
+    expect(settingsCss).toMatch(/\.ln-paired-device>\.ln-action\{[^}]*max-width:100%/)
+    expect(settingsCss).toMatch(/\.ln-paired-device[^}]*\.ln-native-resource-copy>p[^}]*overflow-wrap:anywhere/)
+    expect(settingsCss).toMatch(/\.ln-paired-device\[data-device-state="revoked"\]\{[^}]*opacity/)
+    // 没有任何超过触达尺寸的固定 min-width 能把 390px 视图撑出横向滚动。
+    const fixedWidths = [...settingsCss.matchAll(/\.ln-paired-device[^}]*min-width:(\d+)px/g)].map(match => Number(match[1]))
     expect(fixedWidths.every(width => width <= 44)).toBe(true)
   })
 

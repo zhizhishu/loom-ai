@@ -25,8 +25,10 @@ export interface BusinessEnvironment {
   workbench?: import('./loom-native/host-services').HostWorkbench
   /** Web boundary simulated tenancy; the Host stays the sole authority. */
   cloudPeople?: CloudPeopleApi
-  /** Host-registered login devices; only the authenticated Web client supplies it. */
-  devices?: { list(): Promise<unknown>; revoke(deviceId: string): Promise<unknown> }
+  /** Host-registered login devices; only the authenticated Web client supplies it.
+   * `currentDeviceId` is the device id the Host returned for this login (null when
+   * signed out); without it no row can claim to be 本机. */
+  devices?: { list(): Promise<unknown>; revoke(deviceId: string): Promise<unknown>; currentDeviceId?: () => string | null }
   navigationHistory?: import('./desktop-navigation').NavigationHistory
   client: ThreadClient
   files: FilePreviewApi

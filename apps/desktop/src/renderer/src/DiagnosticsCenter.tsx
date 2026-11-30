@@ -1,8 +1,14 @@
+// 诊断页重建出处：
+// - mikka-current@250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d components/settings/primitives.tsx:55-73、
+//   75-106（已读：分区 = 标题/说明/动作槽 + 细线行；行 = 左标题描述、右控件）：本文件据此把原来的
+//   「页头 + 裸列表」重排成 摘要事实行 → 问题 → 结果分组；诊断/修复的领域规则仍由 diagnostic* 助手推导
+//   （上游无对应实现，本仓自定）。
+// - 行内按钮改用 product.css 的 .ln-action（主操作 .is-primary），不再用旧壳 primary/quiet-button。
 import { LegacyEnvironmentIssue } from './LegacyEnvironmentIssue'
 import { useThreadClient, type ThreadClient } from './camp-client'
 import { newCommandId } from '../../shared/command-id'
 import { readErrorMessage } from './error-message'
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import type {
   AdapterKind,
   DiagnosticCheck,
@@ -11,10 +17,11 @@ import type {
   DiagnosticStatus,
   StoredCommandResult
 } from '@contracts'
-import { SettingsPageHeader } from './SettingsPageHeader'
 import { revealInFileManagerLabel } from './renderer-platform'
 import { requestProductRuntimeCheck } from './runtime-check'
 import { UiText, getInterfaceLanguage, uiAttribute } from './interface-language'
+import { SettingRow, SettingsLoading, SettingsSection } from './loom-native/SettingsPrimitives'
+import { FormMessage } from './loom-native/Controls'
 
 export type DiagnosticFilter = 'all' | DiagnosticStatus
 type Notice = {
@@ -59,7 +66,7 @@ function legacyCleanupMessage(result: LegacyCleanupResult): string {
     result.retainedInaccessible ? uiAttribute("不可访问 {0} 个", String(result.retainedInaccessible)) : null,
     result.retainedUnverified ? uiAttribute("归属无法确认 {0} 个", String(result.retainedUnverified)) : null
   ].filter(Boolean)
-  return uiAttribute("已清理 {0} 个旧入口{1}。{2}", String(result.removed), result.alreadyMissing ? uiAttribute('，移除 {0} 条失效记录', result.alreadyMissing) : '', retained.length ? uiAttribute('已保留：{0}。', retained.join(uiAttribute('、'))) : '')
+  return uiAttribute("已清理 {0} 个旧版受管入口{1}。{2}", String(result.removed), result.alreadyMissing ? uiAttribute('，移除 {0} 条失效记录', result.alreadyMissing) : '', retained.length ? uiAttribute('已保留：{0}。', retained.join(uiAttribute('、'))) : '')
 }
 
 export function DiagnosticsCenter({
@@ -193,7 +200,7 @@ export function DiagnosticsCenter({
       if (rechecked?.status === 'ok') {
         setNotice({
           tone: 'success',
-          title: action.kind === 'cleanup_legacy_skill' ?uiAttribute("旧版 Skill 入口已清理") : action.kind === 'repair_mcp' ?uiAttribute("MCP 权限已修复") :uiAttribute("智能体重新检测完成"),
+          title: action.kind === 'cleanup_legacy_skill' ?uiAttribute("旧版受管入口已清理") : action.kind === 'repair_mcp' ?uiAttribute("MCP 权限已修复") :uiAttribute("智能体重新检测完成"),
           detail: action.kind === 'cleanup_legacy_skill' && cleanupResult
             ? legacyCleanupMessage(cleanupResult)
             :uiAttribute("复检已确认该项目恢复正常；摘要和完整结果已同步更新。")
@@ -209,7 +216,7 @@ export function DiagnosticsCenter({
           tone: 'attention',
           title:uiAttribute("操作完成，但问题仍然存在"),
           detail: action.kind === 'cleanup_legacy_skill'
-            ?uiAttribute("未确认的旧入口已保留；处理状态显示在同一问题中。")
+            ?uiAttribute("未确认的旧版受管入口已保留；处理状态显示在同一问题中。")
             :uiAttribute("复检没有确认恢复正常。诊断详情已更新，请按新的原因继续处理。")
         })
       }
@@ -228,134 +235,105 @@ export function DiagnosticsCenter({
     }
   }
 
-  return (
-    <div className="diagnostics-center">
-      <SettingsPageHeader
-        eyebrow={uiAttribute("设置 / 诊断")}
-        title="数据与诊断"
-        description={uiAttribute("检查运行环境并处理可安全修复的问题。")}
-        aside={(
-          <>
-            <button className="primary-button" type="button" onClick={() => void runFullCheck()} disabled={disabled}>
-              {running ? <><span className="diagnostics-spinner" aria-hidden="true" /><UiText zh={"正在检查…"} /></> : uiAttribute("重新检查")}
-            </button>
-            <button className="quiet-button" type="button" onClick={() => void exportDiagnostics()} disabled={disabled}>
-              {exporting ? uiAttribute("正在导出…") : uiAttribute("导出诊断")}
-            </button>
-          </>
-        )}
-      />
+  return <>
+    {/* 分区标题/说明/动作都走 SettingsSection 的槽位，摘要事实各占一行：层级、动作、加载、
+        失败态由原生原语给出，不再靠旧 .diagnostics-* 桥接选择器撑版式。 */}
+    <SettingsSection id="diagnostics-summary" title={uiAttribute("自检摘要")}
+      description={uiAttribute("检查运行环境并处理可安全修复的问题。检查只读，修复需逐项点击确认。")}
+      action={<>
+        <button className="ln-action is-primary" type="button" onClick={() => void runFullCheck()} disabled={disabled}>
+          {running ? <><span className="ln-spinner" aria-hidden="true" /><UiText zh={"正在检查…"} /></> : uiAttribute("重新检查")}
+        </button>
+        <button className="ln-action" type="button" onClick={() => void exportDiagnostics()} disabled={disabled}>
+          {exporting ? uiAttribute("正在导出…") : uiAttribute("导出诊断")}
+        </button>
+      </>}>
+      {loading && <SettingsLoading label={uiAttribute("正在读取诊断事实")} rows={4} />}
+      {!loading && initialError && !report && <FormMessage error>
+        <UiText zh={"无法读取诊断结果"} />：{initialError}{' '}
+        <button className="ln-action" type="button" onClick={() => void runFullCheck()} disabled={running}><UiText zh={"重试"} /></button>
+      </FormMessage>}
+      {report && <>
+        <SettingRow title={uiAttribute("最近一次完整自检")} description={diagnosticsSummaryTitle(report, recoveryError !== null)}>
+          <span className="ln-settings-value">{formatTimestamp(report.checkedAt)}</span>
+        </SettingRow>
+        <SettingRow title={uiAttribute("正常")}><strong>{report.summary.ok}</strong></SettingRow>
+        <SettingRow title={uiAttribute("需要处理")}><strong>{report.summary.attention}</strong></SettingRow>
+        <SettingRow title={uiAttribute("暂时无法确认")}><strong>{report.summary.unknown}</strong></SettingRow>
+        <SettingRow title={uiAttribute("修复边界")} description={uiAttribute("LOOM 只在你明确点击单项操作后修复可安全重建的受管状态；不会自动修改 SQLite、覆盖损坏的 MCP 配置、登录或替换智能体。")} />
+      </>}
+      {running && report && <FormMessage>
+        <span className="ln-spinner" aria-hidden="true" /> <strong><UiText zh={"正在运行严格只读的完整自检"} /></strong>
+        <UiText zh={"读取当前 Core、SQLite、Skill、MCP 与智能体缓存事实；不会触发同步、修复或智能体重检。"} />
+      </FormMessage>}
+      {recoveryError && <FormMessage error>
+        <strong><UiText zh={"本次检查未完成"} /></strong>：<UiText zh={"已保留 "} />{report ? formatTimestamp(report.checkedAt) : ''}<UiText zh={" 的最近成功结果。失败原因："} />{recoveryError}{' '}
+        <button className="ln-action" type="button" onClick={() => void runFullCheck()} disabled={disabled}><UiText zh={"重新检查"} /></button>
+      </FormMessage>}
+      {notice && <FormMessage error={notice.tone === 'attention'}>
+        <strong>{notice.title}</strong>
+        {notice.detail && <span>：{notice.detail}</span>}
+        {notice.exportPath && client.revealDiagnosticsExport && <>
+          {' '}<button className="ln-action" type="button" onClick={() => void client.revealDiagnosticsExport?.(notice.exportPath!)}>{revealInFileManagerLabel(platform)}</button>
+        </>}
+        {' '}<button className="ln-icon-button" type="button" aria-label={uiAttribute("关闭提示")} onClick={() => setNotice(null)}><DiagnosticGlyph name="close" /></button>
+      </FormMessage>}
+      <details className="ln-native-source diagnostics-policy">
+        <summary><DiagnosticGlyph name="shield" /> <UiText zh={"诊断会包含哪些内容？"} /></summary>
+        <p><UiText zh={"只包含检查状态与必要的诊断信息，敏感内容已排除。"} /></p>
+        <p><UiText zh={"不包含 Token、Cookie、登录信息、消息与记忆正文、附件内容、工具输出或本机绝对路径。"} /></p>
+        <p><UiText zh={"检查只读；修复需逐项点击，不会自动登录或替换智能体。"} /></p>
+      </details>
+    </SettingsSection>
 
-      <div className="diagnostics-body">
-      <details className="settings-disclosure diagnostics-policy"><summary><DiagnosticGlyph name="shield" /><span><UiText zh={"诊断会包含哪些内容？"} /></span><DiagnosticGlyph name="chevron" /></summary><div><p><UiText zh={"只包含检查状态与必要的诊断信息，敏感内容已排除。"} /></p><p><UiText zh={"不包含 Token、Cookie、登录信息、消息与记忆正文、附件内容、工具输出或本机绝对路径。"} /></p><p><UiText zh={"检查只读；修复需逐项点击，不会自动登录或替换智能体。"} /></p></div></details>
+    {report && <SettingsSection id="diagnostics-issues" title={uiAttribute("需要处理的问题")}
+      description={uiAttribute("逐项处理，修复后会重新检查。")}
+      action={<span className="ln-settings-value">{issues.length === 0 ? uiAttribute("无需修复") : uiAttribute("{0} 项", String(issues.length))}</span>}>
+      {issues.length === 0
+        ? <SettingRow title={uiAttribute("当前没有需要处理的问题")} description={uiAttribute("暂时无法确认的项目仍保留在摘要和完整检查结果中。")}>
+            <DiagnosticStatusIcon status="ok" />
+          </SettingRow>
+        : issues.map((check) => (
+            check.subjectKind === 'legacy_runtime_environment'
+              ? <LegacyEnvironmentIssue key={check.id} check={check} disabled={disabled} onHandled={async () => setReport(await readReport(client))} />
+              : <DiagnosticIssue
+                  key={check.id}
+                  check={check}
+                  action={diagnosticActionForCheck(check)}
+                  busy={repairingId === check.id}
+                  disabled={disabled}
+                  onAction={() => void executeAction(check)}
+                  legacyCleanupResult={check.id === 'legacy-skill-entries' ? legacyCleanupResult : null}
+                />
+          ))}
+      {report.checks.some((check) => check.subjectKind === 'legacy_runtime_environment' && check.status === 'ok') && <details className="ln-native-source">
+        <summary><UiText zh={"已处理的旧环境配置"} /></summary>
+        <div>{report.checks.filter((check) => check.subjectKind === 'legacy_runtime_environment' && check.status === 'ok').map((check) => <LegacyEnvironmentIssue key={check.id} check={check} disabled={disabled} onHandled={async () => {}} />)}</div>
+      </details>}
+    </SettingsSection>}
 
-      {loading && <DiagnosticsLoading />}
-      {!loading && initialError && !report && (
-        <section className="diagnostics-state diagnostics-state-error" role="alert">
-          <span aria-hidden="true"><DiagnosticStatusIcon status="attention" /></span>
-          <div><h2><UiText zh={"无法读取诊断结果"} /></h2><p>{initialError}</p></div>
-          <button className="quiet-button" type="button" onClick={() => void runFullCheck()} disabled={running}><UiText zh={"重试"} /></button>
-        </section>
-      )}
-
-      {report && (
-        <>
-          {running && (
-            <div className="diagnostics-running" role="status" aria-live="polite">
-              <span className="diagnostics-spinner" aria-hidden="true" />
-              <div><strong><UiText zh={"正在运行严格只读的完整自检"} /></strong><span><UiText zh={"读取当前 Core、SQLite、Skill、MCP 与智能体缓存事实；不会触发同步、修复或智能体重检。"} /></span></div>
-            </div>
-          )}
-          {recoveryError && (
-            <div className="diagnostics-recovery" role="alert">
-              <div><strong><UiText zh={"本次检查未完成"} /></strong><span><UiText zh={"已保留 "} />{formatTimestamp(report.checkedAt)}<UiText zh={" 的最近成功结果。失败原因："} />{recoveryError}</span></div>
-              <button className="quiet-button compact" type="button" onClick={() => void runFullCheck()} disabled={disabled}><UiText zh={"重新检查"} /></button>
-            </div>
-          )}
-          {notice && (
-            <div className={`diagnostics-notice is-${notice.tone}`} role="status" aria-live="polite">
-              <span aria-hidden="true"><DiagnosticStatusIcon status={notice.tone === 'success' ? 'ok' : notice.tone === 'attention' ? 'attention' : 'unknown'} /></span>
-              <div><strong>{notice.title}</strong><small>{notice.detail}</small></div>
-              {notice.exportPath && client.revealDiagnosticsExport && (
-                <button className="quiet-button compact" type="button" onClick={() => void client.revealDiagnosticsExport?.(notice.exportPath!)}>{revealInFileManagerLabel(platform)}</button>
-              )}
-              <button className="icon-button" type="button" aria-label={uiAttribute("关闭提示")} onClick={() => setNotice(null)}><DiagnosticGlyph name="close" /></button>
-            </div>
-          )}
-
-          <DiagnosticsSummary report={report} recovery={recoveryError !== null} />
-
-          <section className="diagnostics-section" aria-labelledby="diagnostics-issues-heading">
-            <div className="section-heading">
-              <div><h2 id="diagnostics-issues-heading"><UiText zh={"需要处理的问题"} /></h2><p><UiText zh={"逐项处理，修复后会重新检查。"} /></p></div>
-              <span className={`health-score ${issues.length === 0 ? 'is-ok' : ''}`}>{issues.length === 0 ? uiAttribute("无需修复") : uiAttribute("{0} 项", String(issues.length))}</span>
-            </div>
-            {issues.length === 0
-              ? <div className="diagnostics-issues-empty"><span aria-hidden="true"><DiagnosticStatusIcon status="ok" /></span><div><strong><UiText zh={"当前没有需要处理的问题"} /></strong><p><UiText zh={"暂时无法确认的项目仍保留在摘要和完整检查结果中。"} /></p></div></div>
-              : <div className="diagnostics-issue-list">{issues.map((check) => (
-                  check.subjectKind === 'legacy_runtime_environment'
-                    ? <LegacyEnvironmentIssue key={check.id} check={check} disabled={disabled} onHandled={async () => setReport(await readReport(client))}/>
-                    : <DiagnosticIssue
-                    key={check.id}
-                    check={check}
-                    action={diagnosticActionForCheck(check)}
-                    busy={repairingId === check.id}
-                    disabled={disabled}
-                    onAction={() => void executeAction(check)}
-                    legacyCleanupResult={check.id === 'legacy-skill-entries' ? legacyCleanupResult : null}
-                  />
-                ))}</div>}
-            {report.checks.some(check => check.subjectKind === 'legacy_runtime_environment' && check.status === 'ok') && <details className="handled-environment-archives"><summary><UiText zh={"已处理的旧环境配置"}/></summary><div>{report.checks.filter(check => check.subjectKind === 'legacy_runtime_environment' && check.status === 'ok').map(check => <LegacyEnvironmentIssue key={check.id} check={check} disabled={disabled} onHandled={async () => {}}/>)}</div></details>}
-          </section>
-
-          <DiagnosticsResults
-            report={report}
-            filter={filter}
-            disabled={disabled}
-            repairingId={repairingId}
-            onFilter={setFilter}
-            onAction={(check) => void executeAction(check)}
-          />
-        </>
-      )}
-      </div>
-    </div>
-  )
+    {report && <DiagnosticsResults
+      report={report}
+      filter={filter}
+      disabled={disabled}
+      repairingId={repairingId}
+      onFilter={setFilter}
+      onAction={(check) => void executeAction(check)}
+    />}
+  </>
 }
 
-function DiagnosticsLoading(): React.JSX.Element {
-  return (
-    <section className="diagnostics-state" aria-live="polite">
-      <span className="diagnostics-spinner" aria-hidden="true" />
-      <div><h2><UiText zh={"正在读取诊断事实"} /></h2><p><UiText zh={"Rovai AI 正在读取当前 Core 快照；不会在加载时运行修复。"} /></p></div>
-    </section>
-  )
-}
-
-function DiagnosticsSummary({ report, recovery }: { report: DiagnosticsReport; recovery: boolean }): React.JSX.Element {
+/** 摘要标题只说事实：健康 / 恢复 / 计数，绝不把未知说成成功。 */
+function diagnosticsSummaryTitle(report: DiagnosticsReport, recovery: boolean): string {
   const summary = report.summary
   const healthy = summary.attention === 0 && summary.unknown === 0
-  const title = recovery
-    ?uiAttribute("保留最近一次成功检查结果")
+  return recovery
+    ? uiAttribute("保留最近一次成功检查结果")
     : healthy
-      ?uiAttribute("当前没有发现需要处理的问题")
-      : summary.attention === 0 ? uiAttribute("{0} 项暂时无法确认", String(summary.unknown)) : uiAttribute("发现 {0} 项需要处理{1}", String(summary.attention), summary.unknown ? uiAttribute('，{0} 项暂时无法确认', summary.unknown) : '')
-  return (
-    <section className="diagnostics-summary" aria-labelledby="diagnostics-summary-title">
-      <div className="diagnostics-summary-primary">
-        <span className={`diagnostics-summary-mark ${healthy ? 'is-ok' : recovery ? 'is-recovery' : ''}`} aria-hidden="true">
-          {recovery ? <DiagnosticGlyph name="refresh" /> : <DiagnosticStatusIcon status={healthy ? 'ok' : 'attention'} />}
-        </span>
-        <div><span><UiText zh={"最近一次完整自检"} /></span><h2 id="diagnostics-summary-title">{title}</h2><p><UiText zh={"检查时间："} />{formatTimestamp(report.checkedAt)}</p></div>
-      </div>
-      <dl className="diagnostics-summary-counts">
-        <div className="is-ok"><dt><UiText zh={"正常"} /></dt><dd>{summary.ok}</dd></div>
-        <div className="is-attention"><dt><UiText zh={"需要处理"} /></dt><dd>{summary.attention}</dd></div>
-        <div className="is-unknown"><dt><UiText zh={"暂时无法确认"} /></dt><dd>{summary.unknown}</dd></div>
-      </dl>
-      <p className="diagnostics-summary-boundary"><UiText zh={"Rovai 只在你明确点击单项操作后修复可安全重建的受管状态；不会自动修改 SQLite、覆盖损坏的 MCP 配置、登录或替换智能体。"} /></p>
-    </section>
-  )
+      ? uiAttribute("当前没有发现需要处理的问题")
+      : summary.attention === 0
+        ? uiAttribute("{0} 项暂时无法确认", String(summary.unknown))
+        : uiAttribute("发现 {0} 项需要处理{1}", String(summary.attention), summary.unknown ? uiAttribute('，{0} 项暂时无法确认', summary.unknown) : '')
 }
 
 function DiagnosticIssue({
@@ -374,21 +352,16 @@ function DiagnosticIssue({
   legacyCleanupResult: LegacyCleanupResult | null
 }): React.JSX.Element {
   const copy = diagnosticIssueCopy(check)
-  return (
-    <article className="diagnostics-issue">
-      <span className="diagnostics-issue-mark" aria-label={uiAttribute("需要处理")}><DiagnosticStatusIcon status="attention" /></span>
-      <div className="diagnostics-issue-copy">
-        <div><h3>{copy.title}</h3><span>{action?.kind.startsWith('repair_') || action?.kind === 'cleanup_legacy_skill' ? uiAttribute("安全修复") : uiAttribute("用户操作")}</span></div>
-        <p>{copy.reason}</p>
-        <small>{check.id === 'legacy-skill-entries' ? copy.impact : <><strong><UiText zh={"影响："} /></strong>{copy.impact}</>}</small>
-        {legacyCleanupResult && <p className="diagnostics-cleanup-status" role="status">{legacyCleanupMessage(legacyCleanupResult)}</p>}
-      </div>
-      <div className="diagnostics-issue-action">
-        {action && <button className={action.kind.startsWith('repair_') || action.kind === 'cleanup_legacy_skill' ? 'primary-button compact' : 'quiet-button compact'} type="button" onClick={onAction} disabled={disabled}>{busy ? uiAttribute("正在处理…") : action.label}</button>}
-      </div>
-      {check.id !== 'legacy-skill-entries' && <DiagnosticDetails check={check} />}
-    </article>
-  )
+  const repair = action?.kind.startsWith('repair_') || action?.kind === 'cleanup_legacy_skill'
+  return <SettingRow title={copy.title} description={<>
+    {repair ? uiAttribute("安全修复") : uiAttribute("用户操作")} · {copy.reason}{' '}
+    {check.id === 'legacy-skill-entries' ? copy.impact : uiAttribute("影响：{0}", String(copy.impact))}
+    {legacyCleanupResult && <> · {legacyCleanupMessage(legacyCleanupResult)}</>}
+  </>}>
+    <DiagnosticStatusIcon status="attention" />
+    {action && <button className={repair ? 'ln-action is-primary' : 'ln-action'} type="button" onClick={onAction} disabled={disabled}>{busy ? uiAttribute("正在处理…") : action.label}</button>}
+    {check.id !== 'legacy-skill-entries' && <DiagnosticDetails check={check} compact />}
+  </SettingRow>
 }
 
 function DiagnosticsResults({
@@ -407,48 +380,37 @@ function DiagnosticsResults({
   onAction(check: DiagnosticCheck): void
 }): React.JSX.Element {
   const visible = diagnosticChecksForFilter(report.checks, filter)
-  return (
-    <section className="diagnostics-section" aria-labelledby="diagnostics-results-heading">
-      <div className="section-heading"><div><h2 id="diagnostics-results-heading"><UiText zh={"完整检查结果"} /></h2><p><UiText zh={"展开单项查看诊断详情。"} /></p></div></div>
-      <div className="diagnostics-results-toolbar">
-        <div className="diagnostics-filters" role="group" aria-label={uiAttribute("筛选检查结果")}>
-          {([['all', '全部'], ['attention', '需要处理'], ['ok', '正常'], ['unknown', '暂时无法确认']] as const).map(([value, label]) => (
-            <button key={value} className={filter === value ? 'is-active' : ''} type="button" aria-pressed={filter === value} onClick={() => onFilter(value)}>{uiAttribute(label)}</button>
-          ))}
-        </div>
-        <span><UiText zh={"更新于 "} />{formatTimestamp(report.checkedAt)}</span>
+  return <SettingsSection id="diagnostics-results" title={uiAttribute("完整检查结果")} description={uiAttribute("展开单项查看诊断详情。")}>
+    <div className="ln-native-filter">
+      <div className="ln-segment-tabs" role="group" aria-label={uiAttribute("筛选检查结果")}>
+        {([['all', '全部'], ['attention', '需要处理'], ['ok', '正常'], ['unknown', '暂时无法确认']] as const).map(([value, label]) => (
+          <button key={value} className={filter === value ? 'is-selected' : ''} type="button" aria-pressed={filter === value} onClick={() => onFilter(value)}>{uiAttribute(label)}</button>
+        ))}
       </div>
-      <div className="diagnostics-results">
-        {GROUP_ORDER.map((group) => {
-          const checks = visible.filter((check) => check.group === group)
-          if (checks.length === 0) return null
-          return (
-            <details className="diagnostics-result-group" key={group} open>
-              <summary className="diagnostics-result-group-heading"><span><DiagnosticGlyph name="chevron" /><strong>{groupLabel(group)}</strong></span><span>{checks.length}<UiText zh={" 项"} /></span></summary>
-              {checks.map((check) => {
-                const action = resultActionForCheck(check)
-                return (
-                  <div className="diagnostics-result-row" key={check.id}>
-                    <span className={`diagnostics-result-status is-${check.status}`} aria-label={uiAttribute(STATUS_META[check.status].label)}><DiagnosticStatusIcon status={check.status} /></span>
-                    <div className="diagnostics-result-name"><strong>{check.label}</strong><span>{uiAttribute(STATUS_META[check.status].label)}</span></div>
-                    <div className="diagnostics-result-detail">{diagnosticCheckDetail(check)}</div>
-                    {action && <button className="quiet-button compact" type="button" disabled={disabled} onClick={() => onAction(check)}>{repairingId === check.id ? uiAttribute("正在处理…") : action.label}</button>}
-                    <DiagnosticDetails check={check} compact />
-                  </div>
-                )
-              })}
-            </details>
-          )
+      <small className="ln-settings-value"><UiText zh={"更新于 "} />{formatTimestamp(report.checkedAt)}</small>
+    </div>
+    {GROUP_ORDER.map((group) => {
+      const checks = visible.filter((check) => check.group === group)
+      if (checks.length === 0) return null
+      return <Fragment key={group}>
+        <div className="ln-panel-title"><div><h3>{groupLabel(group)}</h3><small>{checks.length}<UiText zh={" 项"} /></small></div></div>
+        {checks.map((check) => {
+          const action = resultActionForCheck(check)
+          return <SettingRow key={check.id} title={uiAttribute(check.label)} description={<>{uiAttribute(STATUS_META[check.status].label)} · {diagnosticCheckDetail(check)}</>}>
+            <DiagnosticStatusIcon status={check.status} />
+            {action && <button className="ln-action" type="button" disabled={disabled} onClick={() => onAction(check)}>{repairingId === check.id ? uiAttribute("正在处理…") : action.label}</button>}
+            <DiagnosticDetails check={check} compact />
+          </SettingRow>
         })}
-        {visible.length === 0 && <div className="diagnostics-results-empty"><UiText zh={"当前筛选条件下没有检查结果。"} /></div>}
-      </div>
-    </section>
-  )
+      </Fragment>
+    })}
+    {visible.length === 0 && <p className="ln-native-help"><UiText zh={"当前筛选条件下没有检查结果。"} /></p>}
+  </SettingsSection>
 }
 
 function DiagnosticDetails({ check, compact = false }: { check: DiagnosticCheck; compact?: boolean }): React.JSX.Element {
   return (
-    <details className={`diagnostics-details ${compact ? 'is-compact' : ''}`}>
+    <details className="ln-native-source diagnostics-details">
       <summary><span>{compact ? uiAttribute("详情") : uiAttribute("诊断详情")}</span><DiagnosticGlyph name="chevron" /></summary>
       <dl>
         <div><dt><UiText zh={"状态代码"} /></dt><dd><code>{check.code}</code></dd></div>
@@ -484,7 +446,7 @@ function DiagnosticGlyph({ name }: { name: 'shield' | 'close' | 'refresh' | 'che
 }
 
 export function diagnosticActionForCheck(check: DiagnosticCheck): DiagnosticAction | null {
-  if (check.id === 'legacy-skill-entries' && check.status === 'attention') return { kind: 'cleanup_legacy_skill', label:uiAttribute("清理旧入口") }
+  if (check.id === 'legacy-skill-entries' && check.status === 'attention') return { kind: 'cleanup_legacy_skill', label:uiAttribute("清理旧版受管入口") }
   if (check.id === 'mcp-config' && check.code === 'mcp_config_permissions_too_broad') return { kind: 'repair_mcp', label:uiAttribute("修复权限") }
   if (check.id === 'mcp-config' && check.status === 'attention') return { kind: 'open_mcp', label:uiAttribute("前往 MCP 设置") }
   if (check.subjectKind === 'runtime' && check.subjectId && check.status === 'attention') return { kind: 'open_runtime', label:uiAttribute("前往智能体"), runtimeKind: check.subjectId as AdapterKind }
@@ -508,9 +470,9 @@ export function diagnosticChecksForFilter(
 
 export function diagnosticIssueCopy(check: DiagnosticCheck): { title: string; reason: string; impact: string } {
   if (check.id === 'legacy-skill-entries') return {
-    title:uiAttribute("旧版 Skill 入口待清理"),
-    reason:uiAttribute("项目目录中留有旧版 Rovai 派发的 Skill 入口，可以统一清理。"),
-    impact:uiAttribute("仅清理确认由 Rovai 派发的旧入口；运行中或无法确认的入口会自动跳过。")
+    title:uiAttribute("旧版受管入口待清理"),
+    reason:uiAttribute("项目目录中留有旧版受管入口，可以统一清理。"),
+    impact:uiAttribute("仅清理确认归属的旧版受管入口；运行中或无法确认的入口会自动跳过。")
   }
   if (check.id === 'mcp-config' && check.code === 'mcp_config_permissions_too_broad') return {
     title:uiAttribute("MCP 配置权限不安全"),
@@ -525,7 +487,7 @@ export function diagnosticIssueCopy(check: DiagnosticCheck): { title: string; re
   if (check.id === 'database') return {
     title:uiAttribute("SQLite 数据需要人工检查"),
     reason: check.code === 'database_integrity_issue' ?uiAttribute("只读 quick_check 报告了完整性问题。") :uiAttribute("本次无法完成 SQLite 完整性确认。"),
-    impact:uiAttribute("Rovai 不会自动修改或重建权威数据；请先导出诊断信息再进行人工处置。")
+    impact:uiAttribute("LOOM 不会自动修改或重建权威数据；请先导出诊断信息再进行人工处置。")
   }
   if (check.subjectKind === 'runtime') return {
     title: uiAttribute("{0} 当前不可用", String(check.label)),
@@ -535,7 +497,7 @@ export function diagnosticIssueCopy(check: DiagnosticCheck): { title: string; re
   return {
     title: uiAttribute("{0} 需要处理", String(check.label)),
     reason: diagnosticCheckDetail(check),
-    impact:uiAttribute("相关本机能力可能无法用于后续执行；Rovai 不会自动修改外部状态。")
+    impact:uiAttribute("相关本机能力可能无法用于后续执行；LOOM 不会自动修改外部状态。")
   }
 }
 
@@ -550,7 +512,7 @@ export function diagnosticCheckDetail(check: DiagnosticCheck): string {
     const version = factValue(check, 'reportedVersion')
     return `${uiAttribute(STATUS_META[check.status].label)}${version ? ` · ${version}` : ''}${check.stale ?uiAttribute(" · 保留最近成功证据") : ''}`
   }
-  if (check.id === 'legacy-skill-entries') return check.status === 'ok' ?uiAttribute("旧版 Rovai 派发入口已清理") : uiAttribute("发现 {0} 个旧版派发入口或记录", String(factValue(check, 'entryCount') ?? '—'))
+  if (check.id === 'legacy-skill-entries') return check.status === 'ok' ?uiAttribute("旧版受管入口已清理") : uiAttribute("发现 {0} 个旧版受管入口或记录", String(factValue(check, 'entryCount') ?? '—'))
   if (check.id === 'mcp-config') return check.code === 'mcp_config_not_initialized' ?uiAttribute("尚未初始化 · 无外部 MCP") : check.status === 'ok' ? uiAttribute("配置有效 · {0} 个 Server", String(factValue(check, 'serverCount') ?? '0')) : uiAttribute(STATUS_META[check.status].label)
   if (check.id === 'database') return check.status === 'ok' ?uiAttribute("WAL · quick_check 通过") : uiAttribute(STATUS_META[check.status].label)
   if (check.id === 'git') return check.status === 'ok' ? factValue(check, 'version') ?? uiAttribute('可用') :uiAttribute("当前 PATH 中不可用")
@@ -582,7 +544,7 @@ function factLabel(key: string): string {
     quickCheck: 'quick_check',
     quickCheckResultCount: '异常结果数',
     issueCount: '问题数',
-    entryCount: '旧入口数',
+    entryCount: '旧版受管入口数',
     serverCount: 'Server 数',
     expectedMode: '期望权限',
     usedByMemberCount: '使用队员数',

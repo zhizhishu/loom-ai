@@ -88,7 +88,7 @@ pnpm dist:mac
 ## 主动检查更新发布集合
 
 正式打包 App 在首个主窗口加载完成 5 秒后主动检查，之后在每轮完成 6 小时后再检查。Main 通过打包进
-App 的 `app-update.yml` 读取官方 `murray17/rovai-ai` GitHub Release 通道；检查只形成共享版本事实和
+App 的 `app-update.yml` 读取官方 `zhizhishu/loom-ai` GitHub Releases 通道；检查只形成共享版本事实和
 可关闭的全局提醒，不自动下载。下载、安装和重启分别由用户显式确认，下载进度由 Renderer 投影；
 “安装并重启”先让 updater stage 安装器，再进入既有受控关闭。
 
@@ -98,7 +98,7 @@ App 的 `app-update.yml` 读取官方 `murray17/rovai-ai` GitHub Release 通道�
 
 [`build/release-notes.md`](../../build/release-notes.md) 是 macOS 与 Windows 共用的唯一发布说明源；
 `package.json#build.releaseInfo.releaseNotesFile` 必须显式指向它。首个非空行必须是
-`# Rovai AI v<package.json version>`，正文必须非空且不超过 100,000 字符。electron-builder 把其原始
+`# LOOM v<package.json version>`，正文必须非空且不超过 100,000 字符。electron-builder 把其原始
 Markdown 写入 `latest-mac.yml` / `latest.yml` 的 `releaseNotes`，使 updater 不再把 GitHub Atom HTML
 fallback 当作页面日志内容。发布者不得手工维护另一份 manifest 日志，也不得为日志展示增加 Renderer
 GitHub 请求；版本提升必须在同一个 Release PR 中更新该文件。
@@ -109,7 +109,7 @@ Markdown 语法树的顶层独立单行 HTML 注释，段正文从标记后开�
 [App Update v7](../contracts/app-update-v7.md#language-boundaries)拥有：
 
 ```markdown
-# Rovai AI v<package.json version>
+# LOOM v<package.json version>
 
 <!-- lang:en -->
 

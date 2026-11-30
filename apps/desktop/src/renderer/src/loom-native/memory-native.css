@@ -1,0 +1,13 @@
+.ln-memory-library .ln-native-nav{min-width:0;min-height:0;overflow-y:auto}
+.ln-memory-library .ln-native-nav>button{flex-shrink:0;min-width:0}
+.ln-memory-library .ln-native-body{min-height:0}
+.ln-memory-library .ln-row-copy{display:grid;min-width:0;gap:4px}
+.ln-memory-library .ln-row-copy>strong,.ln-memory-library .ln-row-copy>small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-memory-library[data-mobile="true"] .ln-native-layout{grid-template-columns:minmax(0,1fr);max-height:none}
+/* 旧 Web 详情规则只认识 memory-workbench，会误隐藏原生轨道；只恢复此处的真实详情布局。 */
+.ln-memory-library[data-mobile="true"][data-mobile-detail="true"]>.ln-native-layout{display:grid!important}
+.ln-memory-library[data-mobile="true"] .ln-native-nav{flex-direction:column;overflow:visible;border:0}
+.ln-memory-library[data-mobile="true"][data-mobile-detail="true"] .ln-native-nav{display:none}
+.ln-memory-library[data-mobile="true"]:not([data-mobile-detail="true"]) .ln-native-body{display:none}
+.ln-memory-library .ln-settings-section-description{color:#686868}
+.ln-app[data-theme="night"] .ln-memory-library .ln-settings-section-description{color:#adadad}

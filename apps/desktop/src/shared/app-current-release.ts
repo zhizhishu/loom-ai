@@ -17,7 +17,7 @@ export function currentReleaseFromBundledSources(
   const lines = typeof bundledNotes === 'string' ? bundledNotes.split('\n') : []
   const headingIndex = lines.findIndex((line) => line.trim().length > 0)
   const hasMatchingHeading = headingIndex >= 0
-    && lines[headingIndex] === `# Rovai AI v${version}`
+    && lines[headingIndex] === `# LOOM v${version}`
   const hasBody = lines.slice(headingIndex + 1).join('\n').trim().length > 0
   const releaseNotes = bundledNotes
     && bundledNotes.length <= MAX_RELEASE_NOTES_LENGTH
@@ -33,7 +33,7 @@ export function currentReleaseFromBundledSources(
 
   return {
     version,
-    releaseName: `Rovai AI v${version}`,
+    releaseName: `LOOM v${version}`,
     releaseDate,
     releaseNotes
   }

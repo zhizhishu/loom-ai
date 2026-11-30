@@ -277,6 +277,82 @@ describe('console transport', () => {
     second(); streams[5].close(); client.clear()
   }, 20_000)
 
+  it('reports the login device the Host assigned, so the list can mark this device', async () => {
+    const deviceId = 'c'.repeat(64)
+    const fetcher = vi.fn<typeof fetch>(async url => {
+      const text = String(url)
+      if (text.endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', deviceId })
+      if (text.endsWith('/devices')) return Response.json({ devices: [{ deviceId, label: 'Web 设备', pairedAt: 1, lastUsedAt: 2, revokedAt: null }] })
+      throw new Error(`unexpected request: ${text}`)
+    })
+    const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
+    // 未登录不冒充“本机”。
+    expect(client.devices.currentDeviceId()).toBeNull()
+    await client.login('b'.repeat(64))
+    expect(client.devices.currentDeviceId()).toBe(deviceId)
+    // 设备端口在列表读前读后都可用，而且不以读取列表为前提。
+    expect(client.devices.currentDeviceId()).toBe(deviceId)
+    await expect(client.listDevices()).resolves.toMatchObject({ devices: [{ deviceId }] })
+    expect(client.devices.currentDeviceId()).toBe(deviceId)
+    client.clear()
+    expect(client.devices.currentDeviceId()).toBeNull()
+  })
+
+  it('never presents a stored device id as this session when the Host did not return one', async () => {
+    const origin = 'http://localhost:4317'
+    const storedDeviceId = '1'.repeat(64)
+    const loginBodies: Array<{ deviceId?: unknown }> = []
+    const deviceStorage = {
+      read: async () => ({ version: 1 as const, origin, deviceId: storedDeviceId, label: '旧设备' }),
+      write: async () => undefined,
+      clear: async () => undefined
+    }
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const text = String(url)
+      if (text.endsWith('/login')) {
+        loginBodies.push(JSON.parse(String(init?.body)))
+        return Response.json({ protocolVersion: 5, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      }
+      if (text.endsWith('/devices')) return Response.json({ devices: [{ deviceId: storedDeviceId, label: '旧设备', pairedAt: 1, lastUsedAt: 2, revokedAt: null, current: true }] })
+      throw new Error(`unexpected request: ${text}`)
+    })
+    const client = new ConsoleClient(origin, fetcher, undefined, undefined, Date.now, deviceStorage)
+    await client.login('b'.repeat(64))
+    // 持久存储里的旧 id 仍会作为配对声明随登录发出，但这不是 Host 对本会话的确认。
+    expect(loginBodies).toHaveLength(1)
+    expect(loginBodies[0]).toMatchObject({ deviceId: storedDeviceId })
+    expect(client.authenticated).toBe(true)
+    // 本次 Host 未回 deviceId：即使列表里有一行同 id 且带 current:true，也不能冒充“本机”。
+    expect(client.devices.currentDeviceId()).toBeNull()
+    await expect(client.listDevices()).resolves.toMatchObject({ devices: [{ deviceId: storedDeviceId }] })
+    expect(client.devices.currentDeviceId()).toBeNull()
+    client.clear()
+  })
+
+  it('still reads and revokes login devices while the invalidation stream reconnects', async () => {
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+    const deviceId = 'a'.repeat(64)
+    const seen: string[] = []
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const text = String(url)
+      if (text.endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (text.endsWith('/events')) return new Response(new ReadableStream({ start(controller) { streams.push(controller) } }))
+      seen.push(`${init?.method ?? 'GET'} ${new URL(text).pathname}`)
+      if (text.endsWith('/devices')) return Response.json({ devices: [{ deviceId, label: '手机', platform: 'ios', userAgent: 'iphone', pairedAt: 1, lastSeenAt: 2, revokedAt: null, current: true }] })
+      return Response.json({ deviceId, revokedAt: 3 })
+    })
+    const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
+    await client.login('b'.repeat(64))
+    const unsubscribe = client.subscribe(() => undefined, () => undefined)
+    await vi.waitFor(() => expect(streams).toHaveLength(1))
+    streams[0].close()
+    await vi.waitFor(() => expect(client.connectionState).toBe('offline'))
+    await expect(client.listDevices()).resolves.toMatchObject({ devices: [{ deviceId }] })
+    await expect(client.revokeDevice(deviceId)).resolves.toEqual({ deviceId, revokedAt: 3 })
+    expect(seen).toEqual([`GET /api/v1/devices`, `POST /api/v1/devices/${deviceId}/revoke`])
+    unsubscribe(); client.clear()
+  })
+
   it('retains an unknown command across reauthentication and only looks up its original receipt', async () => {
     let recorded = false
     const params = { commandId: newCommandId(), threadId: 'test', draftRevision: 4, execution: null }
