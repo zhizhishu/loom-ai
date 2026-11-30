@@ -2115,14 +2115,14 @@ mod slow_tests {
             .clone();
         config.rovai.assignments = vec![McpAssignment {
             server_id: server_id.clone(),
-            agent_id: "agent_2".to_string(),
+            agent_id: "agent-muwa".to_string(),
         }];
         store.write_new(&config).unwrap();
 
         assert!(
             store
                 .migrate_agent_ids(&BTreeMap::from([(
-                    "agent_2".to_string(),
+                    "agent-muwa".to_string(),
                     "agent_2".to_string(),
                 )]))
                 .unwrap()
@@ -2140,7 +2140,7 @@ mod slow_tests {
         assert!(
             !store
                 .migrate_agent_ids(&BTreeMap::from([(
-                    "agent_2".to_string(),
+                    "agent-muwa".to_string(),
                     "agent_2".to_string(),
                 )]))
                 .unwrap()
