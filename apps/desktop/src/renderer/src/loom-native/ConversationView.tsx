@@ -359,6 +359,22 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
     mentionToken.current = null
     setMention(null); setMentionIndex(0)
   }
+  const insertMention = (): void => {
+    const element = input.current
+    const start = element?.selectionStart ?? draft.length
+    const end = element?.selectionEnd ?? start
+    const insertion = start > 0 && !/\s/.test(draft[start - 1]) ? ' @' : '@'
+    const next = `${draft.slice(0, start)}${insertion}${draft.slice(end)}`
+    onDraft(next)
+    window.setTimeout(() => {
+      const target = input.current
+      if (!target) return
+      const caret = start + insertion.length
+      target.focus()
+      target.setSelectionRange(caret, caret)
+      syncMention(target)
+    }, 0)
+  }
   return <AgentOpenUiProvider value={openUiHost}>
   <AgentCitationContext.Provider value={citationContext}>
   <main className="ln-conversation" aria-label={`与${title}的对话`}>
@@ -392,8 +408,13 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       }
     }}>
       {loading && !snapshot && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
-      {!loading && !flowEntries.length && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={52}/> : <Avatar agent={activeAgent} name={title} size={52}/>}</EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{item?.threadId ? '从一条消息开始。' : '聊聊想法，或交给我一件事。'}</EmptyDescription></EmptyHeader><EmptyContent>直接在下方输入，助手会接着这个线程处理。</EmptyContent></Empty>}
-      {flowEntries.map(entry => {
+      {!loading && !flowEntries.length && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{item?.threadId ? '从一条消息开始。' : '聊聊想法，或交给我一件事。'}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label="试试从这些事情开始">{[
+        { icon:'board' as const, title:'拆解项目计划', detail:'把想法拆成清晰的阶段和可执行任务', prompt:'帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。' },
+        { icon:'files' as const, title:'整理任务清单', detail:'梳理待办事项，明确下一步优先级', prompt:'帮我整理接下来要做的事，按优先级生成一份任务清单。' },
+        { icon:'file' as const, title:'起草项目周报', detail:'整理进展、风险和下周计划', prompt:'帮我起草一份项目周报，包含本周进展、风险和下周计划。' },
+        { icon:'branch' as const, title:'比较实施方案', detail:'从成本、复杂度和可维护性比较', prompt:'帮我从成本、复杂度和可维护性三个方面比较实施方案。' }
+      ].map(starter => <button type="button" className="ln-empty-starter" key={starter.title} onClick={() => { onDraft(starter.prompt); input.current?.focus() }}><Icon name={starter.icon} size={16}/><span><strong>{starter.title}</strong><small>{starter.detail}</small></span></button>)}</div></EmptyContent></Empty>}
+      {flowEntries.map((entry, entryIndex) => {
         if (entry.kind === 'member-line') {
           return <p key={entry.key} className="ln-member-system-line" data-member-event-kind={entry.line.kind} data-event-id={entry.line.eventId ?? undefined} data-agent-id={entry.line.agentId ?? undefined}>{entry.line.text}</p>
         }
@@ -414,18 +435,36 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         const quoted = splitQuote(message.body)
         const messageThinking = user ? [] : (thinkingByMessage.get(message.id) ?? []).filter(run => thinkingByRun.has(run.id))
         const messageContent = handoff
-          ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span>执行记录</span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
+          ? <details className="ln-execution-record"><summary><Icon name="branch" size={14}/><span><strong>执行记录</strong><small>查看派发与工具过程</small></span><Icon name="right" size={12}/></summary><AgentMarkdown text={message.body}/></details>
           : <CollapsibleMessage>{quoted.quote && <ArtifactQuoteLine quote={quoted.quote}/>}<AgentMarkdown text={quoted.text}/></CollapsibleMessage>
-        return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}`} key={message.id} data-message-id={message.id}>
-          {!user && snapshot && snapshot.members.length > 1 && <div className="ln-message-author"><Avatar agent={author} name={message.authorDisplayName || ''} size={16}/><span>{author?.displayName || message.authorDisplayName || '助手'}</span></div>}
-          {/* 思考与回复共用一个气泡背景；只有助手自己的封口块才能进入这个容器。 */}
-          {handoff && messageThinking.length === 0 ? messageContent
-            : <div className={`ln-message-content${messageThinking.length ? ' ln-message-with-thinking' : ''}`}>
-              {messageThinking.map(run => <ThinkingBubbles key={run.id} entries={thinkingByRun.get(run.id)}/>)}
-              {messageContent}
-            </div>}
-          {message.attachments.length > 0 && snapshot && <MessageAttachments attachments={message.attachments} threadId={snapshot.thread.id} messageId={message.id} loadPreview={onPreviewAttachment} onOpen={attachmentId => onAttachment(message.id, attachmentId)}/>}
-          <div className="ln-message-actions">{!user && author?.agentId === composerAgentId && fullMode === 'full' && <span className="ln-message-permission-badge">全权限</span>}<button type="button" aria-label="复制消息" title="复制消息" onClick={() => { void navigator.clipboard.writeText(quoted.text).then(() => { setCopied(message.id); window.setTimeout(() => setCopied(null), 1500) }) }}><Icon name={copied === message.id ? 'check' : 'copy'} size={13}/></button><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time></div>
+        const neighborMessage = (offset: number): ThreadMessageView | null => {
+          const neighbor = flowEntries[entryIndex + offset]
+          return neighbor?.kind === 'message' ? neighbor.message : null
+        }
+        const sameMessageGroup = (other: ThreadMessageView | null): boolean => Boolean(other
+          && other.authorId === message.authorId
+          && other.authorType === message.authorType
+          && Math.abs(Date.parse(other.createdAt) - Date.parse(message.createdAt)) < 5 * 60 * 1000)
+        const groupedWithPrevious = sameMessageGroup(neighborMessage(-1))
+        const groupedWithNext = sameMessageGroup(neighborMessage(1))
+        const groupClass = groupedWithPrevious ? groupedWithNext ? ' is-group-middle' : ' is-group-end' : groupedWithNext ? ' is-group-start' : ''
+        const senderName = user ? '你' : author?.displayName || message.authorDisplayName || '助手'
+        const timeText = new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+        return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}${groupClass}`} key={message.id} data-message-id={message.id} aria-label={`${senderName}，${timeText}`}>
+          <span className={`ln-message-avatar${groupedWithNext ? ' is-placeholder' : ''}`} aria-hidden="true">{user
+            ? <span className="ln-message-user-avatar">你</span>
+            : <Avatar agent={author} name={senderName} size={28}/>}</span>
+          <div className="ln-message-body">
+            {!groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
+            {/* 思考与回复共用一个气泡背景；只有助手自己的封口块才能进入这个容器。 */}
+            {handoff && messageThinking.length === 0 ? messageContent
+              : <div className={`ln-message-content${messageThinking.length ? ' ln-message-with-thinking' : ''}`}>
+                {messageThinking.map(run => <ThinkingBubbles key={run.id} entries={thinkingByRun.get(run.id)}/>)}
+                {messageContent}
+              </div>}
+            {message.attachments.length > 0 && snapshot && <MessageAttachments attachments={message.attachments} threadId={snapshot.thread.id} messageId={message.id} loadPreview={onPreviewAttachment} onOpen={attachmentId => onAttachment(message.id, attachmentId)}/>}
+            <div className="ln-message-actions">{!user && author?.agentId === composerAgentId && fullMode === 'full' && <span className="ln-message-permission-badge">全权限</span>}<button type="button" aria-label="复制消息" title="复制消息" onClick={() => { void navigator.clipboard.writeText(quoted.text).then(() => { setCopied(message.id); window.setTimeout(() => setCopied(null), 1500) }) }}><Icon name={copied === message.id ? 'check' : 'copy'} size={13}/></button>{groupedWithPrevious && <time dateTime={message.createdAt}>{timeText}</time>}</div>
+          </div>
         </article>
       })}
       {artifacts.length > 0 && <div className="ln-delivered-files">{artifacts.map(selection => <button type="button" className="ln-artifact-card" key={selection.artifact.artifactId} onClick={() => onArtifact(selection)}><span className="ln-document-icon"><Icon name="file" size={22}/></span><span><strong>{selection.artifact.relativePath.split(/[\\/]/).pop()}</strong><small>{resultStatusLabel(selection.candidate)}</small></span><Icon name="right" size={15}/></button>)}</div>}
@@ -493,7 +532,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
             }
           }}/>
         {isGroup && activeMembers.length > 0 && <p className="ln-composer-hint">写 <strong>@名字</strong> 指定谁回复，不 @ 时由服务端挑选。可 @ {activeMembers.map(agent => agent.displayName).join('、')}</p>}
-        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && composerAgent && <button type="button" className={fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullMode === 'full'} disabled={!fullModeReady || fullModeBusy} title={`${composerAgent.displayName} 的全权限运行只影响这个助手`} onClick={() => chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label="添加图片或附件（也可直接粘贴图片）" onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
+        <footer className="ln-composer-footer"><div className="ln-composer-left">{computerAgents?.setMode && composerAgent && <button type="button" className={fullMode === 'full' ? 'ln-action is-primary ln-full-mode-toggle' : 'ln-action ln-full-mode-toggle'} aria-pressed={fullMode === 'full'} disabled={!fullModeReady || fullModeBusy} title={`${composerAgent.displayName} 的全权限运行只影响这个助手`} onClick={() => chooseFullMode(fullMode === 'full' ? 'ask' : 'full')}>{fullMode === 'full' ? '全权限运行中' : '全权限运行'}</button>}{isGroup && activeMembers.length > 0 && <IconButton icon="at" label="提及助手" onClick={insertMention}/>}<input ref={fileInput} type="file" multiple accept={USER_ATTACHMENT_ACCEPT} hidden onChange={event => { addPickedAttachments(event.target.files, files, onFiles); event.target.value = '' }}/><IconButton icon="plus" label="添加图片或附件（也可直接粘贴图片）" onClick={() => fileInput.current?.click()}/></div><button className="ln-send-button" type="submit" aria-label={sending ? '正在发送' : '发送消息'} disabled={sending || (!draft.trim() && !files.length)}>{sending ? <span className="ln-spinner"/> : <Icon name="up" size={17}/>}</button></footer>
       </form>}
     </div>
   </main>
