@@ -333,6 +333,7 @@ const allowedMethods = new Set<CoreMethod>([
   'threads.exists',
   'threads.enter',
   'threads.open',
+  'camps.memberTimeline',
   'threads.delete',
   'threads.deletionIssues',
   'threads.retryDeletion',
