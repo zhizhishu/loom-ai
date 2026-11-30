@@ -2,7 +2,7 @@
 document_type: architecture
 authority: desktop-first-run-component-boundary
 status: accepted
-last_updated: 2026-10-05
+last_updated: 2026-11-30
 ---
 
 # First-run Onboarding
@@ -11,104 +11,80 @@ last_updated: 2026-10-05
 
 | Component | Responsibility |
 | --- | --- |
-| Electron Main | Owns the private state machine, validates closed snapshots and serializes atomic writes; it initializes only from an admitted Full Core authority origin. |
-| Preload bridge | Exposes typed reads and transitions; it does not expose initialization or direct file access. |
-| Renderer onboarding gate | Replaces the normal App shell while a page is unfinished, performs real Runtime discovery/health checks, projects either configured selection or the zero-usable empty page, and persists user choices through Main. |
-| Provisioning saga | Converts the saved selection into idempotent existing Core commands, freezes and copies the configuration to other unconfigured built-in members, records per-target checkpoints and commits the Camp restore target before completion. |
-| Core member/runtime services | Retain or create the selected profile and apply the selected model plus Adapter-owned default permissions with normal command/version rules. |
-| Core Camp service | Creates the durable Active Quick Chat Camp and remains the sole authority for membership, Default Lead and messages. |
-| Desktop-local Composer | Owns the Active Camp starter snapshot after page 3; starter selection only replaces that local input and never bypasses the user-send boundary. |
-| Restorable location store | Makes the real fourth-page Camp reopenable; it does not own onboarding completion. |
+| Electron Main | Owns the private onboarding state file, validates closed snapshots, serializes atomic writes and initializes only from an admitted Full Core authority origin. |
+| Preload bridge | Exposes typed onboarding reads/transitions and restorable-location commit; it does not expose direct file access. |
+| Renderer onboarding gate | Replaces the normal App shell while the snapshot is incomplete, renders the four-page flow, saves Pi connection choices and sends the user's explicit first message. |
+| Pi model-provider service | Owns the managed `loom` provider settings, five protocol values, encrypted Key reference and `/v1`/model defaults used by first-run and Settings. |
+| Provisioning saga | Converts the durable runtime selection into existing Core commands, records every checkpoint and completes only after the real Camp restore target exists. |
+| Core member/thread services | Retain the seeded built-in Pi primary member, apply versioned runtime configuration and create the Active Quick Chat. |
 
 ## Startup and state flow
 
 ```text
 Electron ready
-  -> show Bootstrap Shell + load onboarding.json into memory
-  -> start Full Core
-     -> authority initialized: initialize in_progress(welcome)
-     -> authority existing/migrated: initialize completed(existing_installation)
-     -> authority blocked: keep Bootstrap Shell; do not initialize onboarding
-  -> Full Core ready -> mount authoritative Renderer
-     -> welcome -> member -> runtime
-        -> usable Runtime exists:
-           -> persist provisioning command IDs + normalized Runtime permissions
-           -> retain/create member
-           -> configure selected member Runtime/model/default permissions
-           -> freeze eligible built-in targets and copy the same configuration
-           -> create Active Quick Chat Camp "初次集结"
-           -> commit Camp restorable location
-           -> completed(onboarding)
-           -> render the real Camp with local-input starter rows
-        -> usable Runtime count = 0 or scan produced no reliable result:
-           -> rescan, or completed(runtime_deferred)
-           -> render the normal App shell without onboarding product mutations
+  -> show startup shell while Core authority and local onboarding state load
+  -> authority initialized: initialize in_progress(welcome)
+  -> authority existing/migrated: initialize completed(existing_installation)
+  -> authority blocked: keep startup shell; do not initialize onboarding
+  -> Renderer gate
+     -> welcome
+     -> connect model (Pi gateway/model/API protocol/API Key)
+     -> confirm built-in Pi primary assistant
+     -> first message
+        -> persist runtime selection and normalized permissions
+        -> bind the existing built-in member through members.runtime.set
+        -> create Active Quick Chat "初次集结"
+        -> commit Camp restorable location
+        -> send the user's first message through the normal send path
+        -> completed(onboarding)
 ```
 
-The state file intentionally stays outside Core. It is Desktop admission and progress metadata, while every product
-object produced by the configured path is created through existing Core authority and remains after onboarding
-finishes. The deferred path creates no onboarding-owned product object and therefore has no partial Core state to
-reconcile.
+The state file intentionally stays outside Core. It is Desktop admission, progress and replay metadata; every product object is produced through Core authority. `completed(existing_installation)` and completed onboarding never reopen for configuration backfill.
 
-Core initially seeds four Chinese built-in profiles. Before recording the selected member checkpoint, configured
-English onboarding initializes every present factory profile with its English preset only when it has no Runtime
-configuration and all six identity fields still exactly match the Chinese factory preset. It uses existing versioned
-`members.update` commands: the selected member retains the provisioning member command ID; other seeds use IDs
-derived from that command ID and their member ID. The selected member receives Runtime configuration using its
-returned version. Afterward, the saga reads the latest profiles and copies the same frozen Runtime/model/options/permissions to the other present, unconfigured
-built-in members. Only the selected member joins the first Camp. Customized, configured or removed profiles retain
-their saved identity;
-a language switch after onboarding never translates saved member data. If initialization stops partway before the
-member checkpoint, recovery recognizes already initialized English profiles and writes only the remaining seeds.
+## Current provisioning boundary
+
+A fresh library seeds exactly one built-in Pi primary member. The saga attaches the selected Pi runtime and explicit model to that existing member only. It does not create replacement members, does not copy a preset team and persists an empty runtime-copy plan before completion. The empty plan is still durable so a restart never replays an unknown copy stage.
+
+The default facts shared by first-run provisioning, seeded Pi binding and activation fallback live in Core `pi_provider_settings`: managed provider `loom`, base URL `https://oct.agent-ai.vip/v1`, model `deepseek-v4.1-flash` and explicit identity `pi://model?provider=loom&id=deepseek-v4.1-flash`. UI placeholders may present the same user-facing defaults, but Core fallback behavior must not carry a second hard-coded model identity.
+
+`members.runtime.set` uses the member version captured before the first effect. Recovery replays the same command ID and payload after an unknown outcome; it must not refresh the expected version and overwrite a later user edit. A known version conflict or missing/removed member is a settled skip, not a reason to write another member.
+
+## Pi connection boundary
+
+The managed Pi endpoint editor owns exactly one provider section. The five supported protocol strings are:
+
+- `openai-completions`
+- `openai-responses`
+- `openai-codex-responses`
+- `anthropic-messages`
+- `google-generative-ai`
+
+First-run currently exposes only the OpenAI-compatible and Anthropic choices needed for its guided path; Settings exposes the complete five-protocol editor. Saving without an explicit `api` preserves the currently effective protocol. Unknown saved protocols are not rewritten, but new explicit values are limited to the five supported strings. A model-level `api` override takes precedence when present; saving a different provider-level protocol clears stale model-level overrides.
+
+Only `openai-completions` owns the DSH compatibility patch and its credential. Non-chat protocols leave DSH configuration and credentials untouched. API Key material is referenced through `OCT_API_KEY` and encrypted local storage; it is never written inline in `models.json`, repository files, logs or documentation.
 
 ## Recovery boundary
 
-The saga has one durable checkpoint after each effect. The additional Runtime copies freeze target versions and
-command IDs before the first copy; each member settles independently. Unknown outcomes replay the exact command.
-Known version conflicts/removal settle as skipped; other known rejections allocate a new command ID before retry.
-The copy plan must be settled before completion, and later user edits are never overwritten.
+The saga has one durable checkpoint after each effect. Runtime selection, normalized permissions, member versions, command IDs, Thread ID and restorable location are frozen before use. A crash between a Core commit and the following Desktop checkpoint is resolved by the existing command replay contract without payload drift. A crash after a checkpoint skips that stage.
 
-Command IDs and the exact normalized Runtime permission payload
-are frozen together before effects, so a crash between a Core commit and the following Desktop checkpoint is resolved
-by the existing command replay contract without payload drift. Recovery uses the frozen operation and does not depend
-on the selected Installation still being discoverable. A crash after a checkpoint skips that stage. The restorable
-location is ordered before `complete`, preventing a completed state that has no durable fourth-page destination.
-
-The fourth page is optional in lifecycle terms but durable in product terms. It uses the normal Active Camp and normal
-Navigation. Its Composer input is Desktop-local and restorable by Camp; the only onboarding-specific projection is the empty-Camp greeting
-and starter row presentation. After the user sends a message, the Camp behaves like any other Quick Chat.
-
-`runtime_deferred` is a second completed lifecycle outcome, not a fourth page and not a paused onboarding state. It is
-available only before provisioning begins. Its three product identities are null, it commits no Camp restore target,
-and normal startup never routes it back into training. A later Runtime install or login is handled by normal Settings
-and member configuration surfaces.
+The first message is sent only through the normal user-send path after the real Camp exists. Completion is recorded after the restore target is committed; therefore a completed onboarding state cannot lack a durable destination. An incomplete send leaves the ordinary conversation/send error surface to the user and must not fabricate a second assistant or Camp.
 
 ## Invariants
 
 - First-run admission uses Full Core's ticketed `authorityState.current.origin`; Desktop never infers it from a filename.
-- A corrupt or unreadable onboarding file uses an in-memory default and warning while preserving the original; Core readiness is independent.
+- A corrupt or unreadable onboarding file is preserved while the user sees a recoverable local state.
 - An unfinished mandatory page is never represented only in React or browser storage.
-- Valid schema 1/2 state is normalized to schema 3 without losing an unfinished page or provisioning checkpoint. Completed installations never reopen for configuration backfill.
-- Permissions are copied once from the selected Adapter Installation, frozen with the command IDs and never invented
-  or subsequently reinterpreted by onboarding UI.
-- The empty Runtime page is shown only after scanning settles without a directly continuable Runtime; a scan error is
-  an honest no-result input to that page, not a fabricated Runtime failure category.
-- Deferring Runtime setup is terminal, requires `provisioning = null`, and cannot issue member, Runtime, Camp or
-  restorable-location mutations.
-- `初次集结` contains exactly the selected member and makes that member Default Lead.
-- Completion happens after the real Camp and its restore target exist, not after starter interaction.
-- A starter choice updates only the Desktop-local Active Camp Composer snapshot; it cannot create Core Draft, public-message or execution side effects.
-- Upgrades never receive a synthetic onboarding Camp.
+- Completed installations never receive a synthetic onboarding Camp or identity backfill.
+- First-run provisioning uses `firstPresentMember`: the first present member whose presence is not `removed` and whose `removedAt` is null; it does not re-resolve the built-in Pi primary by slug or runtime kind at this stage.
+- Onboarding never creates additional preset members and never overwrites customized, configured or removed profiles.
+- The first Camp contains exactly that first present member and makes that member Default Lead.
+- API Key ciphertext/storage ownership stays in the existing encrypted local channel; plaintext keys never enter Core documents or git-tracked fixtures.
+- User-entered text, saved names, messages, Runtime output and persisted Camp titles are user data and are not rewritten by interface-language changes.
 
 ## References
 
-- [Camp 资源不变量](foundational-invariants.md#camp-resources)
 - [First-run Onboarding v7](../contracts/first-run-onboarding-v7.md)
-- [Availability-first Runtime](availability-first-runtime.md)
-- [Camp Activation Lifecycle](camp-activation-lifecycle.md)
-- [Camp Composer Draft](camp-composer-draft.md)
+- [First-run UI](../ui/components/first-run-onboarding.md)
+- [Interface Language v2](../contracts/interface-language-v2.md)
 - [Runtime Catalog Boundaries](runtime-catalog-boundaries.md)
-
-## 跟随系统语言
-
-新配置默认跟随本机语言；旧配置保留原语言。偏好和显示结果分离，首次呈现文本前完成本地解析。欢迎页提供“跟随系统 / 简体中文 / English”，继续使用现有位置和三步流程。创建开始时将具体资料语言写入 schema 4 检查点；系统变化只更新应用文案，不改变本次创建资料或已保存的队员身份。字段、迁移和恢复规则见 [Interface Language v2](../contracts/interface-language-v2.md)。
+- [Camp 资源不变量](foundational-invariants.md#camp-resources)

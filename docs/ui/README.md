@@ -4,7 +4,7 @@ authority: renderer-ui-routing
 status: accepted
 design_direction: loom-native-material
 target_version: cross-version
-last_updated: 2026-10-25
+last_updated: 2026-11-30
 ---
 
 # LOOM UI 规范与历史组件导航
@@ -12,6 +12,14 @@ last_updated: 2026-10-25
 **当前默认界面**是 `apps/desktop/src/renderer/src/loom-native/` 独立组件树。Mikka/PiBot 方向已由用户选择；`native.css` + `product.css` 拥有新界面样式，根 `DESIGN.md` 拥有视觉原则。不得把以下历史 Rovai 页面/样式重新包进新工作台。
 
 当前用户级资料与能力、群聊、工作位置、权限及事实图接口见 [产品接口](../loom/archive/plans-2026-11-18/productization-interfaces-2026-11-13.md)，阶段验收见 [实施与交接](../../LOOM-IMPLEMENTATION.md)。底层数据、审批、冻结与原生运行语义仍遵循 Core 合同；旧 UI 文档保留其数据/交互参考，不代表新界面已覆盖所有旧页面。
+
+## 界面双语与 E3 选择器规则
+
+- App 自有的导航、按钮、说明、状态、错误和可访问名称都必须走 `UiText` / `useUiText` / `uiAttribute` 翻译路径；用户数据、已保存身份、消息、路径、命令、模型名和 Runtime 输出保留原字节，不进翻译表。
+- 中文源字符串同时是翻译 key。新增英文只向 `locales/en.json` 追加新 key；不得修改或删除既有全局 key，尤其不要为了区分入口而改写 `工作目录`、`对话` 等已在多处使用的键。需要不同英文时用调用侧显式映射，不能伪造新的中文文案。
+- 动态文案继续用 `{0}` 占位符格式化；`translateUi` 会对 key 做 trim 查找但保留原字符串首尾空白，测试和补 key 时按这个语义核对。
+- E3 / 页面级验收选择器优先使用稳定的 `data-testid`；图标按钮可补 `data-icon`。这些属性只作测试定位，不得参与业务分支、样式状态或用户可见行为。
+- 合并前检查 `en.json` 是否重复新增主线已有 key；同键必须复用主线译文，不能在不同候选分支各写一份。
 
 ## 历史 Rovai 组件规范
 
