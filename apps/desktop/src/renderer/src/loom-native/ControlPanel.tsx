@@ -32,6 +32,7 @@ import {
   type ControlWrite
 } from './control-service'
 import './control-panel.css'
+import { uiAttribute } from '../interface-language'
 
 /**
  * 自动接力范围：用户在这里显式批准「哪些任务可以自动派发、谁做独立审查、用多少预算」，
@@ -44,25 +45,25 @@ import './control-panel.css'
  */
 
 const STATE_LABEL: Record<LoomControlState, string> = {
-  reading: '正在读取接力范围…',
-  unreadable: '接力范围读取失败',
-  unapproved: '尚未批准自动接力',
-  disabled: '自动接力已停用',
-  expired: '授权已过期',
-  paused: '接力已暂停',
-  approved: '接力已批准'
+  reading: "正在读取接力范围…",
+  unreadable: "接力范围读取失败",
+  unapproved: "尚未批准自动接力",
+  disabled: "自动接力已停用",
+  expired: "授权已过期",
+  paused: "接力已暂停",
+  approved: "接力已批准"
 }
 
 const PROBLEM_LABEL: Record<ControlPanelProblem, string> = {
-  no_tasks: '请选择要纳入自动接力的任务',
-  missing_reviewer: '每个任务都需要一名独立审查者',
-  max_dispatches: '请填写派发总上限（正整数）',
-  max_reworks: '请填写每任务返工上限（非负整数）',
-  expires_at: '到期时间无法解析',
-  reviewer_self: '独立审查者不能是该任务的执行者本人',
-  reviewer_not_member: '所选独立审查者已不是当前成员，请重新选择',
-  reviewer_membership_unknown: '当前对话的成员尚未读到，不能选择独立审查者',
-  task_unknown: '所选任务不在当前工作的计划里'
+  no_tasks: "请选择要纳入自动接力的任务",
+  missing_reviewer: "每个任务都需要一名独立审查者",
+  max_dispatches: "请填写派发总上限（正整数）",
+  max_reworks: "请填写每任务返工上限（非负整数）",
+  expires_at: "到期时间无法解析",
+  reviewer_self: "独立审查者不能是该任务的执行者本人",
+  reviewer_not_member: "所选独立审查者已不是当前成员，请重新选择",
+  reviewer_membership_unknown: "当前对话的成员尚未读到，不能选择独立审查者",
+  task_unknown: "所选任务不在当前工作的计划里"
 }
 
 function agentName(agents: readonly AgentProfile[], agentId: string): string {
@@ -95,26 +96,26 @@ export function ControlSummary({ state, policy, dispatches, stageReviews, tasks,
   tasks: readonly LoomTask[]
   agents: readonly AgentProfile[]
 }) {
-  if (state === 'reading') return <p className="ln-control-note">正在读取接力范围…</p>
+  if (state === 'reading') return <p className="ln-control-note">{uiAttribute("正在读取接力范围…")}</p>
   if (state === 'unreadable') {
-    return <p className="ln-control-note is-warning" role="alert">自动协作状态读取失败，请重试。</p>
+    return <p className="ln-control-note is-warning" role="alert">{uiAttribute("自动协作状态读取失败，请重试。")}</p>
   }
   if (policy === null) {
-    return <p className="ln-control-note">设置任务和审核人后，即可自动执行、审核和返工。</p>
+    return <p className="ln-control-note">{uiAttribute("设置任务和审核人后，即可自动执行、审核和返工。")}</p>
   }
   const tally = loomDispatchTally(dispatches)
   return <>
     <div className="ln-control-facts">
-      <div className="ln-control-fact"><span>纳入任务</span><strong>{policy.taskIds.length}</strong></div>
-      <div className="ln-control-fact"><span>独立审查者</span><strong>{policy.reviewers.length}</strong></div>
-      <div className="ln-control-fact"><span>派发已用</span><strong>{`${tally.used} / ${policy.maxDispatches}`}</strong></div>
-      <div className="ln-control-fact"><span>每任务返工上限</span><strong>{policy.maxReworksPerTask}</strong></div>
-      <div className="ln-control-fact"><span>授权版本</span><strong>{loomPolicyAuthorizationRevision(policy) ?? '—'}</strong></div>
-      <div className="ln-control-fact"><span>到期</span><strong>{policy.expiresAt === null ? '不设到期' : policy.expiresAt}</strong></div>
-      <div className="ln-control-fact"><span>批准人</span><strong>{agentName(agents, policy.approvedBy)}</strong></div>
+      <div className="ln-control-fact"><span>{uiAttribute("纳入任务")}</span><strong>{policy.taskIds.length}</strong></div>
+      <div className="ln-control-fact"><span>{uiAttribute("独立审查者")}</span><strong>{policy.reviewers.length}</strong></div>
+      <div className="ln-control-fact"><span>{uiAttribute("派发已用")}</span><strong>{`${tally.used} / ${policy.maxDispatches}`}</strong></div>
+      <div className="ln-control-fact"><span>{uiAttribute("每任务返工上限")}</span><strong>{policy.maxReworksPerTask}</strong></div>
+      <div className="ln-control-fact"><span>{uiAttribute("授权版本")}</span><strong>{loomPolicyAuthorizationRevision(policy) ?? '—'}</strong></div>
+      <div className="ln-control-fact"><span>{uiAttribute("到期")}</span><strong>{policy.expiresAt === null ? uiAttribute("不设到期") : policy.expiresAt}</strong></div>
+      <div className="ln-control-fact"><span>{uiAttribute("批准人")}</span><strong>{agentName(agents, policy.approvedBy)}</strong></div>
     </div>
     {policy.taskIds.length > 0 && <details className="ln-control-details">
-      <summary>范围与独立审查</summary>
+      <summary>{uiAttribute("范围与独立审查")}</summary>
       <div className="ln-control-dispatches">
         {policy.taskIds.map(taskId => {
           const reviewer = policy.reviewers.find(entry => entry.taskId === taskId)?.reviewerAgentId ?? ''
@@ -123,16 +124,16 @@ export function ControlSummary({ state, policy, dispatches, stageReviews, tasks,
           return <div key={taskId} className="ln-control-dispatch" data-kind="review"
             data-freshness={freshness ?? 'none'}>
             <span>{taskTitle(tasks, taskId)}</span>
-            <span>{reviewer === '' ? '未指定审查者' : agentName(agents, reviewer)}</span>
+            <span>{reviewer === '' ? uiAttribute("未指定审查者") : agentName(agents, reviewer)}</span>
             <span>{latest === null
-              ? '尚无助手审查'
-              : `${loomStageVerdictLabel(latest.verdict)}${freshness === 'current' ? '' : ' · 非当前授权'}`}</span>
+              ? uiAttribute("尚无助手审查")
+              : `${loomStageVerdictLabel(latest.verdict)}${freshness === 'current' ? '' : uiAttribute(" · 非当前授权")}`}</span>
           </div>
         })}
       </div>
     </details>}
     {dispatches.length > 0 && <details className="ln-control-details">
-      <summary>最近派发记录</summary>
+      <summary>{uiAttribute("最近派发记录")}</summary>
       <div className="ln-control-dispatches">
         {dispatches.slice(-4).reverse().map(dispatch => <div key={dispatch.dispatchId} className="ln-control-dispatch"
           data-kind={dispatch.kind} data-status={dispatch.status}>
@@ -277,7 +278,7 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
       return
     }
     // 结果未知：保留同一个 commandId 与同一份 payload，只允许原样重发核对。
-    setFailure(outcome.message === '' ? '提交结果未确认；请用同一请求核对。' : outcome.message)
+    setFailure(outcome.message === '' ? uiAttribute("提交结果未确认；请用同一请求核对。") : outcome.message)
   }
 
   const approve = async (): Promise<void> => {
@@ -293,7 +294,7 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
     })
     if (!('attempt' in built)) {
       if ('invalid' in built) setFailure(built.invalid)
-      else setFailure(built.problems.map(problem => PROBLEM_LABEL[problem]).join('；'))
+      else setFailure(built.problems.map(problem => uiAttribute(PROBLEM_LABEL[problem])).join('；'))
       return
     }
     onAttempt(built.attempt)
@@ -334,22 +335,22 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
     setDraft(current => ({ ...current, ...patch }))
   }
 
-  return <section className="ln-control" data-control-state={state} aria-label="自动接力范围">
+  return <section className="ln-control" data-control-state={state} aria-label={uiAttribute("自动接力范围")}>
     <div className="ln-control-head">
       <div>
-        <h3>自动接力</h3>
-        <small>按选定的任务自动执行、审核和返工。</small>
+        <h3>{uiAttribute("自动接力")}</h3>
+        <small>{uiAttribute("按选定的任务自动执行、审核和返工。")}</small>
       </div>
-      <span className="ln-control-state" data-state={state}>{STATE_LABEL[state]}</span>
+      <span className="ln-control-state" data-state={state}>{uiAttribute(STATE_LABEL[state])}</span>
       <div className="ln-control-actions">
-        {state === 'unreadable' && <button type="button" className="ln-action" disabled={pending !== ''} onClick={reload}>重新读取</button>}
+        {state === 'unreadable' && <button type="button" className="ln-action" disabled={pending !== ''} onClick={reload}>{uiAttribute("重新读取")}</button>}
         {!editing && pauseVisible && <button type="button" className="ln-action"
-          disabled={!pausePressable} title="暂停后，正在运行的任务仍会继续。" onClick={() => { void flipPause() }}>
-          {pending === 'pause' ? '正在提交…' : policy!.paused ? '继续接力' : '暂停接力'}
+          disabled={!pausePressable} title={uiAttribute("暂停后，正在运行的任务仍会继续。")} onClick={() => { void flipPause() }}>
+          {pending === 'pause' ? uiAttribute("正在提交…") : policy!.paused ? uiAttribute("继续接力") : uiAttribute("暂停接力")}
         </button>}
         {!editing && !locked && factsVisible && <button type="button" className="ln-action is-primary"
           disabled={!writable || pending !== ''} onClick={openSettings}>
-          {policy === null ? '批准接力范围' : state === 'expired' ? '重新批准范围' : '修改接力范围'}
+          {policy === null ? uiAttribute("批准接力范围") : state === 'expired' ? uiAttribute("重新批准范围") : uiAttribute("修改接力范围")}
         </button>}
       </div>
     </div>
@@ -358,33 +359,29 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
       tasks={tasks} agents={agents}/>
 
     {state === 'expired' && <p className="ln-control-note is-warning" role="status">
-      授权已过期。重新确认任务范围后才能继续。
-    </p>}
+      {uiAttribute("授权已过期。重新确认任务范围后才能继续。")}</p>}
 
     {pending !== '' && <p className="ln-control-note" role="status">
-      {pending === 'configure' ? '正在提交接力范围…' : '正在提交暂停状态…'}
+      {pending === 'configure' ? uiAttribute("正在提交接力范围…") : uiAttribute("正在提交暂停状态…")}
     </p>}
 
     {locked && attempt !== null && pending === '' && <div className="ln-control-note is-warning" role="alert">
-      上次提交是否成功还未确认。请先核对，再修改设置。
-      <div className="ln-control-actions">
+      {uiAttribute("上次提交是否成功还未确认。请先核对，再修改设置。")}<div className="ln-control-actions">
         <button type="button" className="ln-action" disabled={pending !== ''} onClick={() => { void verify() }}>
-          核对上次提交
-        </button>
+          {uiAttribute("核对上次提交")}</button>
       </div>
     </div>}
 
     {editing && !locked && <div>
       {scope.status !== 'known' && <p className="ln-control-note is-warning" role="status">
-        成员列表正在加载，暂时无法选择审核人或保存。
-      </p>}
+        {uiAttribute("成员列表正在加载，暂时无法选择审核人或保存。")}</p>}
       <div className="ln-control-tasks">
-        {tasks.length === 0 && <p className="ln-control-empty">这项工作的计划里还没有可接力的任务。</p>}
+        {tasks.length === 0 && <p className="ln-control-empty">{uiAttribute("这项工作的计划里还没有可接力的任务。")}</p>}
         {tasks.map(task => {
           const selected = draft.taskIds.includes(task.taskId)
           const reviewer = draft.reviewers[task.taskId] ?? ''
           const choices = [
-            { value: '', label: '选择独立审查者' },
+            { value: '', label: uiAttribute("选择独立审查者") },
             // 候选直接使用当前名册；已保存审查者的校验仍走 controlPanelProblems。
             ...reviewerChoices(agents, scope, task.assigneeAgentId).map(agent => ({
               value: agent.agentId,
@@ -394,13 +391,13 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
           ]
           return <div key={task.taskId} className={`ln-control-task${selected ? ' is-selected' : ''}`}>
             <input type="checkbox" checked={selected} disabled={pending !== '' || locked}
-              data-task-title={task.title} aria-label={`纳入自动接力：${task.title}`} onChange={() => toggleTask(task.taskId)}/>
+              data-task-title={task.title} aria-label={uiAttribute("纳入自动接力：{0}", task.title)} onChange={() => toggleTask(task.taskId)}/>
             <span className="ln-control-task-title">{task.title}</span>
             <span className="ln-control-task-meta">
-              {task.assigneeAgentId === null ? '未指定执行者' : `执行者 ${agentName(agents, task.assigneeAgentId)}`}
+              {task.assigneeAgentId === null ? uiAttribute("未指定执行者") : uiAttribute("执行者 {0}", agentName(agents, task.assigneeAgentId))}
             </span>
             <div className="ln-control-task-reviewer">
-              <ChoiceMenu theme={theme} label={`独立审查者：${task.title}`} value={reviewer}
+              <ChoiceMenu theme={theme} label={uiAttribute("独立审查者：{0}", task.title)} value={reviewer}
                 disabled={!selected || pending !== '' || locked} choices={choices}
                 onChange={value => setReviewer(task.taskId, value)}/>
             </div>
@@ -408,34 +405,33 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
         })}
       </div>
       <div className="ln-control-budgets">
-        <label className="ln-field"><span>派发总上限</span>
-          <input inputMode="numeric" value={draft.maxDispatches} placeholder="必填" disabled={pending !== '' || locked}
+        <label className="ln-field"><span>{uiAttribute("派发总上限")}</span>
+          <input inputMode="numeric" value={draft.maxDispatches} placeholder={uiAttribute("必填")} disabled={pending !== '' || locked}
             onChange={event => patchDraft({ maxDispatches: event.target.value })}/>
         </label>
-        <label className="ln-field"><span>每任务返工上限</span>
-          <input inputMode="numeric" value={draft.maxReworksPerTask} placeholder="必填" disabled={pending !== '' || locked}
+        <label className="ln-field"><span>{uiAttribute("每任务返工上限")}</span>
+          <input inputMode="numeric" value={draft.maxReworksPerTask} placeholder={uiAttribute("必填")} disabled={pending !== '' || locked}
             onChange={event => patchDraft({ maxReworksPerTask: event.target.value })}/>
         </label>
-        <label className="ln-field"><span>到期时间</span>
+        <label className="ln-field"><span>{uiAttribute("到期时间")}</span>
           <input type="datetime-local" value={draft.expiresAt} disabled={pending !== '' || locked}
             onChange={event => patchDraft({ expiresAt: event.target.value })}/>
         </label>
       </div>
       {problems.length > 0 && <ul className="ln-control-problems">
-        {problems.map(problem => <li key={problem}>{PROBLEM_LABEL[problem]}</li>)}
+        {problems.map(problem => <li key={problem}>{uiAttribute(PROBLEM_LABEL[problem])}</li>)}
       </ul>}
       <div className="ln-form-actions">
-        <small>成果完成后，由你决定接受或退回。</small>
-        <button type="button" className="ln-action" disabled={pending !== ''} onClick={closeSettings}>取消</button>
+        <small>{uiAttribute("成果完成后，由你决定接受或退回。")}</small>
+        <button type="button" className="ln-action" disabled={pending !== ''} onClick={closeSettings}>{uiAttribute("取消")}</button>
         <button type="button" className="ln-action is-primary" disabled={!canApprove}
-          onClick={() => { void approve() }}>{pending === 'configure' ? '正在批准…' : '批准此范围'}</button>
+          onClick={() => { void approve() }}>{pending === 'configure' ? uiAttribute("正在批准…") : uiAttribute("批准此范围")}</button>
       </div>
     </div>}
 
     {conflict && <div className="ln-control-note is-warning" role="alert">
-      设置已在别处更新，请刷新后再修改。
-      <div className="ln-control-actions">
-        <button type="button" className="ln-action" onClick={() => { setConflict(false); setFailure(''); reload() }}>重新读取</button>
+      {uiAttribute("设置已在别处更新，请刷新后再修改。")}<div className="ln-control-actions">
+        <button type="button" className="ln-action" onClick={() => { setConflict(false); setFailure(''); reload() }}>{uiAttribute("重新读取")}</button>
       </div>
     </div>}
     {failure !== '' && !conflict && <FormMessage error>{failure}</FormMessage>}

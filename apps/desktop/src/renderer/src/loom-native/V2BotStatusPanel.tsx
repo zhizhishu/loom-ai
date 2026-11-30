@@ -13,15 +13,15 @@ import './run-status.css'
  * no development fixture, model provenance or acceptance is inferred here. */
 function reasonText(reason: V2UnavailableReason): string {
   const labels: Record<string, string> = {
-    not_declared: '当前连接没有提供认领信息',
-    method_unsupported: '当前主机版本不支持读取认领信息',
-    interface_not_available: '该扩展记录暂不可用',
-    no_candidate: '尚未关联候选成果',
-    thread_mismatch: '对话已变化，请刷新',
-    mission_mismatch: '工作已变化，请刷新',
-    mission_required: '请先选择一项工作'
+    not_declared: uiAttribute("当前连接没有提供认领信息"),
+    method_unsupported: uiAttribute("当前主机版本不支持读取认领信息"),
+    interface_not_available: uiAttribute("该扩展记录暂不可用"),
+    no_candidate: uiAttribute("尚未关联候选成果"),
+    thread_mismatch: uiAttribute("对话已变化，请刷新"),
+    mission_mismatch: uiAttribute("工作已变化，请刷新"),
+    mission_required: uiAttribute("请先选择一项工作")
   }
-  return uiAttribute(labels[reason] ?? '这项记录暂不可用')
+  return uiAttribute(labels[reason] ?? uiAttribute("这项记录暂不可用"))
 }
 function readNote(state: V2ReadState<unknown>): string | null {
   if (state.status === 'observed') return null
@@ -30,9 +30,9 @@ function readNote(state: V2ReadState<unknown>): string | null {
   return reasonText(state.reason)
 }
 const label = (status: string, labels: Record<string, string>): string => uiAttribute(labels[status] ?? status)
-const taskLabel = (s: string) => label(s, { draft:'草稿',ready:'待开始',blocked:'受阻',in_review:'审核中',done:'已完成',canceled:'已取消' })
-const runLabel = (s: string) => label(s, { queued:'排队中',running:'执行中',waiting:'等待中',succeeded:'执行已结束',failed:'执行失败',cancelled:'已取消' })
-const goalLabel = (s: string) => label(s, { needs_you:'需要你处理',not_started:'未开始',in_progress:'进行中',completed:'已完成' })
+const taskLabel = (s: string) => label(s, { draft:uiAttribute("草稿"),ready:uiAttribute("待开始"),blocked:uiAttribute("受阻"),in_review:uiAttribute("审核中"),done:uiAttribute("已完成"),canceled:uiAttribute("已取消") })
+const runLabel = (s: string) => label(s, { queued:uiAttribute("排队中"),running:uiAttribute("执行中"),waiting:uiAttribute("等待中"),succeeded:uiAttribute("执行已结束"),failed:uiAttribute("执行失败"),cancelled:uiAttribute("已取消") })
+const goalLabel = (s: string) => label(s, { needs_you:uiAttribute("需要你处理"),not_started:uiAttribute("未开始"),in_progress:uiAttribute("进行中"),completed:uiAttribute("已完成") })
 function statusText<T>(state: V2StatusFact<T>, render: (value:T)=>string, missing:string): string {
   return state.state === 'recorded' ? render(state.value) : state.state === 'not_recorded' ? uiAttribute(missing) : reasonText(state.reason)
 }
@@ -44,7 +44,7 @@ function ReadNote({ state }: { state:V2ReadState<unknown> }) {
   return text === null ? null : <p className="ln-run-note" role={state.status === 'failed' || state.status === 'unknown' ? 'alert' : undefined}>{text}</p>
 }
 function leaseLabel(claim:LoomClaim): string {
-  return label(claimLeaseState(claim), { held:'认领有效',expired:'认领已过期',released:'认领已释放' })
+  return label(claimLeaseState(claim), { held:uiAttribute("认领有效"),expired:uiAttribute("认领已过期"),released:uiAttribute("认领已释放") })
 }
 function fileName(path:string): string { return path.split(/[\\/]/u).filter(Boolean).pop() ?? path }
 function latestByTime<T>(rows: readonly T[], time: (row:T)=>string): T | null {
@@ -53,10 +53,10 @@ function latestByTime<T>(rows: readonly T[], time: (row:T)=>string): T | null {
 
 function blockedText(reason:string): string {
   return uiAttribute(({
-    'loom.rework_budget_exhausted':'已达到返工次数上限，仍未通过审核。可在下方调整上限后继续。',
-    'loom.dispatch_budget_exhausted':'已达到执行次数上限。可在下方调整上限后继续。',
-    'loom.dispatch_previous_outcome_unknown':'上次执行结果尚未确认，暂时无法继续。请先查看执行记录。',
-    'loom.dispatch_recipient_unavailable':'负责的助手暂时无法运行，请检查它的运行设置。'
+    'loom.rework_budget_exhausted':uiAttribute("已达到返工次数上限，仍未通过审核。可在下方调整上限后继续。"),
+    'loom.dispatch_budget_exhausted':uiAttribute("已达到执行次数上限。可在下方调整上限后继续。"),
+    'loom.dispatch_previous_outcome_unknown':uiAttribute("上次执行结果尚未确认，暂时无法继续。请先查看执行记录。"),
+    'loom.dispatch_recipient_unavailable':uiAttribute("负责的助手暂时无法运行，请检查它的运行设置。")
   } as Record<string,string>)[reason] ?? reason)
 }
 
@@ -97,8 +97,8 @@ export function V2BotStatusPanel({ facts, bundle, onArtifact }: {
 
     {completionCards.length > 0 && <Group title={uiAttribute('完工摘要')}>
       <ul className="ln-run-list">{completionCards.map(({ task, candidate, review, verification, report, changes, commandExits }) => <li key={candidate.candidateId} className="ln-run-completion" data-completion-card={candidate.candidateId}>
-        <div className="ln-run-line"><strong>{task.title}</strong><span className="ln-run-badge">{label(candidate.acceptanceStatus,{accepted:'已接受',rejected:'已退回',pending:'待验收'})}</span></div>
-        <p className="ln-run-meta">{uiAttribute('核验：')}{verification ? `${label(verification.result,{passed:'通过',failed:'未通过'})} · ${verification.method}` : uiAttribute('未核验')}</p>
+        <div className="ln-run-line"><strong>{task.title}</strong><span className="ln-run-badge">{label(candidate.acceptanceStatus,{accepted:uiAttribute("已接受"),rejected:uiAttribute("已退回"),pending:uiAttribute("待验收")})}</span></div>
+        <p className="ln-run-meta">{uiAttribute('核验：')}{verification ? `${label(verification.result,{passed:uiAttribute("通过"),failed:uiAttribute("未通过")})} · ${verification.method}` : uiAttribute('未核验')}</p>
         {changes && <p className="ln-run-meta">{uiAttribute('改动：')}{runCompletionChangeText(changes)}</p>}
         {commandExits.length > 0 && <ul className="ln-run-commands">{commandExits.map((entry, index) => <li key={`${entry.command}-${index}`}>
           <code>{entry.command}</code><span>{uiAttribute('退出码 ')}{entry.exitCode ?? uiAttribute('未记录')}</span>
@@ -130,9 +130,9 @@ export function V2BotStatusPanel({ facts, bundle, onArtifact }: {
             <Icon name="file" size={21}/><span><strong>{fileName(entry.artifact.relativePath)}</strong><small>{artifactVersionLabel(context) ?? uiAttribute('已登记')} · {resolveName(entry.artifact.creatorId)}</small></span><Icon name="right" size={15}/>
           </button>
           <dl className="ln-run-facts">
-            <div data-fact="verification"><dt>{uiAttribute('技术核验')}</dt><dd>{statusText(entry.verification,v=>uiAttribute(v.result==='passed'?'已通过':'未通过'),'未核验')}</dd></div>
-            <div data-fact="review"><dt>{uiAttribute('评审记录')}</dt><dd>{statusText(entry.review,v=>uiAttribute(v.verdict==='accepted'?'已通过':'已退回'),'尚无评审')}</dd></div>
-            <div data-fact="acceptance"><dt>{uiAttribute('用户接受')}</dt><dd>{statusText(entry.acceptance,v=>label(v,{accepted:'已接受',rejected:'已拒绝',pending:'待决定'}),'尚无结论')}</dd></div>
+            <div data-fact="verification"><dt>{uiAttribute('技术核验')}</dt><dd>{statusText(entry.verification,v=>uiAttribute(v.result==='passed'?uiAttribute("已通过"):uiAttribute("未通过")),uiAttribute("未核验"))}</dd></div>
+            <div data-fact="review"><dt>{uiAttribute('评审记录')}</dt><dd>{statusText(entry.review,v=>uiAttribute(v.verdict==='accepted'?uiAttribute("已通过"):uiAttribute("已退回")),uiAttribute("尚无评审"))}</dd></div>
+            <div data-fact="acceptance"><dt>{uiAttribute('用户接受')}</dt><dd>{statusText(entry.acceptance,v=>label(v,{accepted:uiAttribute("已接受"),rejected:uiAttribute("已拒绝"),pending:uiAttribute("待决定")}),uiAttribute("尚无结论"))}</dd></div>
           </dl>
         </li>)}</ul>}
     </Group>
@@ -159,7 +159,7 @@ export function V2BotStatusPanel({ facts, bundle, onArtifact }: {
         : <ul className="ln-run-list">{runs.map(run=><li key={run.agentRunId} className="ln-run-task">
           <div className="ln-run-line"><strong>{resolveName(run.agentId)}</strong><span className="ln-run-badge">{runLabel(run.status)}</span></div>
           {run.taskId && <p className="ln-run-meta">{titles.get(run.taskId) ?? uiAttribute('关联任务不在当前列表中')}</p>}
-          {run.status === 'waiting' && typeof run.waitReason === 'string' && run.waitReason.trim() !== '' && <p className="ln-run-note">{uiAttribute('等待原因：')}{uiAttribute((agentRunWaitDetail(run.waitReason) ?? (/\p{Script=Han}/u.test(run.waitReason) ? run.waitReason : '等待进一步处理，具体原因见来源与诊断。')).replaceAll('Rovai AI', 'LOOM'))}</p>}
+          {run.status === 'waiting' && typeof run.waitReason === 'string' && run.waitReason.trim() !== '' && <p className="ln-run-note">{uiAttribute('等待原因：')}{uiAttribute((agentRunWaitDetail(run.waitReason) ?? (/\p{Script=Han}/u.test(run.waitReason) ? run.waitReason : uiAttribute("等待进一步处理，具体原因见来源与诊断。"))).replaceAll('Rovai AI', 'LOOM'))}</p>}
         </li>)}</ul>)}
     </Group>
 

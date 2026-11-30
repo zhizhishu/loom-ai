@@ -15,7 +15,7 @@ app.whenReady().then(async()=>{
  assert(await js("!document.querySelector('.ln-run-diagnostics').open"));cases.push('technical diagnosis starts collapsed');
  await click('.ln-run-file');assert.equal(await js('runStatusQA.selected()'),'A:artifact-A');cases.push('file click keeps exact mission and artifact identity');
  await js("runStatusQA.setMode('failure');runStatusQA.refresh()");await wait("document.body.innerText.includes('Fixture connection unavailable')");cases.push('read failure visible with local refresh action');
- await js("runStatusQA.setMode('success')");await click('[aria-label="刷新运行与成果"]');await wait("!document.body.innerText.includes('Fixture connection unavailable')");cases.push('same-view retry recovers');
+ await js("runStatusQA.setMode('success')");await click('[data-testid="run-status-refresh"]');await wait("!document.body.innerText.includes('Fixture connection unavailable')");cases.push('same-view retry recovers');
  const controlBefore=await js('runStatusQA.controlReads.length');
  await click('.ln-control-head button.is-primary');await wait("!!document.querySelector('.ln-control-task input')");await click('.ln-control-task input');
  await js('runStatusQA.refresh()');await wait(`runStatusQA.controlReads.length>${controlBefore}`);
@@ -56,7 +56,7 @@ app.whenReady().then(async()=>{
   cases.push('completed file snapshots stay visible during continuous same-work updates');
   await js("runStatusQA.setReadTimeoutMs(500);runStatusQA.setMode('deferred');runStatusQA.refresh()");await wait("document.body.innerText.includes('读取超时')");
   assert(await js("!!document.querySelector('[data-mission-id=\"P\"]')&&!document.querySelector('[aria-label=\"刷新运行与成果\"]').disabled"));
-  await js("runStatusQA.setMode('success')");await click('[aria-label="刷新运行与成果"]');await wait("!document.body.innerText.includes('读取超时')&&document.querySelector('.ln-run-diagnostics').textContent.includes('认领有效')");
+  await js("runStatusQA.setMode('success')");await click('[data-testid="run-status-refresh"]');await wait("!document.body.innerText.includes('读取超时')&&document.querySelector('.ln-run-diagnostics').textContent.includes('认领有效')");
   await js("runStatusQA.releaseExpired('P')");await sleep(120);assert(!(await js("document.querySelector('.ln-run-diagnostics').textContent.includes('认领已过期')")));
   await js('runStatusQA.setReadTimeoutMs(15000)');cases.push('hung read times out, supports explicit retry, and rejects its late reply');
 
@@ -64,14 +64,14 @@ app.whenReady().then(async()=>{
   // Initial failure has no retained snapshot, unlike the refresh failure above.
   stage='initial empty read failure';await js("runStatusQA.setEmpty(false);runStatusQA.setMode('failure');runStatusQA.switchWork('C')");await click('#open-runs');
   await wait("document.body.innerText.includes('Fixture connection unavailable')");assert(await js("!!document.querySelector('[data-mission-id=\"C\"]')&&!document.querySelector('[data-mission-id=\"P\"]')"));assert(!(await js("document.querySelector('[aria-label=\"刷新运行与成果\"]').disabled")));cases.push('initial claims-read failure preserves only current work and an explicit retry');
-  await js("runStatusQA.setMode('success')");await click('[aria-label="刷新运行与成果"]');await wait("!!document.querySelector('[data-mission-id=\"C\"]')");cases.push('initial failure can retry without reopening');
+  await js("runStatusQA.setMode('success')");await click('[data-testid="run-status-refresh"]');await wait("!!document.querySelector('[data-mission-id=\"C\"]')");cases.push('initial failure can retry without reopening');
   // Real pointer navigation through production ArtifactView; synthetic write receipts only.
   win.setContentSize(1440,920);await js("runStatusQA.setTheme('day');runStatusQA.setOpenArtifacts(true);runStatusQA.setReviewMode('lose-once')");
   await click('.ln-run-file');await wait("!!document.querySelector('.ln-artifact-dialog')&&!!document.querySelector('.ln-markdown')");
   assert.equal(await js('runStatusQA.writes.length'),0);assert(await js("document.querySelector('.ln-artifact-dialog').contains(document.activeElement)"));cases.push('opening actual artifact text never submits a review and owns keyboard focus');
   await click('.ln-artifact-review-composer .ln-artifact-accept');await click('.ln-artifact-review-criteria input[type=checkbox]');await click('#ln-artifact-reason');
   await win.webContents.insertText('Verified responsive fixture evidence.');
-  await click('[aria-label="关闭成果正文"]');await wait("!document.querySelector('.ln-artifact-dialog')");await click('#open-runs');await wait("!!document.querySelector('.ln-run-file')");await click('.ln-run-file');await wait("!!document.querySelector('#ln-artifact-reason')");
+  await click('[data-testid="artifact-close"]');await wait("!document.querySelector('.ln-artifact-dialog')");await click('#open-runs');await wait("!!document.querySelector('.ln-run-file')");await click('.ln-run-file');await wait("!!document.querySelector('#ln-artifact-reason')");
   assert.equal(await js("document.querySelector('#ln-artifact-reason').value"),'Verified responsive fixture evidence.');assert(await js("document.querySelector('.ln-artifact-review-criteria input').checked"));assert.equal(await js('runStatusQA.writes.length'),0);cases.push('closing an unsent review preserves text and checks without submitting');
   await click('.ln-artifact-review-form button[type=submit]');
   await wait("document.body.innerText.includes('Fixture receipt lost after commit')");
@@ -88,16 +88,16 @@ app.whenReady().then(async()=>{
   }
   cases.push('unknown review remains readable at desktop and mobile sizes');
   win.setContentSize(1440,920);
-  await click('[aria-label="关闭成果正文"]');await wait("!document.querySelector('.ln-artifact-dialog')&&document.activeElement?.id==='open-runs'");cases.push('artifact close restores focus even when originating run dialog is gone');
+  await click('[data-testid="artifact-close"]');await wait("!document.querySelector('.ln-artifact-dialog')&&document.activeElement?.id==='open-runs'");cases.push('artifact close restores focus even when originating run dialog is gone');
   await click('#open-runs');await wait("!!document.querySelector('.ln-run-file')");await click('.ln-run-file');await wait("document.body.innerText.includes('上次验收结果尚未确认')");
   assert.equal(await js('runStatusQA.writes.length'),1);assert.equal(await js("document.querySelector('#ln-artifact-reason').value"),'Verified responsive fixture evidence.');cases.push('reopening restores the same unknown review without automatic writes');
   await click('.ln-artifact-review-form button[type=submit]');await wait("document.body.innerText.includes('验收已记录：')");
   const sent=await js('runStatusQA.writes');assert.equal(sent.length,2);assert.deepEqual(sent[0],sent[1]);assert(!('reviewerId' in sent[0]));cases.push('explicit retry replays exact commandId and payload without claiming Owner identity');
   assert(!(await js("!!document.querySelector('.ln-artifact-review-composer')")));cases.push('confirmed receipt locks further review actions');
-  await click('[aria-label="关闭成果正文"]');await js("runStatusQA.switchWork('D')");await click('#open-runs');await wait("!!document.querySelector('[data-mission-id=\"D\"]')");await click('.ln-run-file');await wait("!!document.querySelector('.ln-artifact-dialog')");
+  await click('[data-testid="artifact-close"]');await js("runStatusQA.switchWork('D')");await click('#open-runs');await wait("!!document.querySelector('[data-mission-id=\"D\"]')");await click('.ln-run-file');await wait("!!document.querySelector('.ln-artifact-dialog')");
   await js('runStatusQA.invalidateArtifact()');await wait("document.body.innerText.includes('工作记录已更新，请刷新后再验收')");
   assert(!(await js("!!document.querySelector('.ln-artifact-review-composer')")));assert.equal(await js('runStatusQA.writes.length'),2);cases.push('changed artifact identity keeps text read-only and blocks review');
-  await click('[aria-label="关闭成果正文"]');
+  await click('[data-testid="artifact-close"]');
   const report={ok:true,scope:'production-react-with-fixture-transport',realCore:false,realModel:false,cases,shots};fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));win.destroy();app.exit(0);
  }catch(error){const report={ok:false,stage,error:String(error),stack:error.stack,cases,shots};fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(report,null,2));console.error(JSON.stringify(report));win.destroy();app.exit(1)}
 });

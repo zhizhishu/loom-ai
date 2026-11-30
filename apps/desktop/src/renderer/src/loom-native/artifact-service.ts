@@ -28,6 +28,7 @@ import type {
   WorkBundle,
   WorkControlFacts
 } from './types'
+import { uiAttribute } from '../interface-language'
 
 /**
  * 成果浮层的数据层：纯函数 + 两个真实 Core 调用，不含 React、不含样式、不 import 任何旧界面组件。
@@ -243,14 +244,15 @@ const ARTIFACT_REVIEW_LABEL: Record<ArtifactReviewKind, string> = {
  */
 export function artifactReviewRejectionMessage(code: string, message: string): string {
   if (code === 'LOOM_TASK_NOT_IN_REVIEW') {
-    return '任务已不在待验收状态，当前不能验收。请刷新记录，按受阻或返工状态处理。'
+    return uiAttribute('任务已不在待验收状态，当前不能验收。请刷新记录，按受阻或返工状态处理。')
   }
-  return `无法保存：${message}`
+  return uiAttribute('无法保存：{0}', message)
 }
 
 /** 界面文案；`none` 没有话可说，调用方据此不渲染状态位。 */
 export function artifactReviewLabel(kind: ArtifactReviewKind): string {
-  return ARTIFACT_REVIEW_LABEL[kind]
+  const label = ARTIFACT_REVIEW_LABEL[kind]
+  return label === '' ? '' : uiAttribute(label)
 }
 
 /** 状态色调（上游 artifactReviewDot）：amber 等你、grey 在办、purple 已接受、red 受阻。 */
@@ -442,7 +444,7 @@ export function artifactCandidateFacts(
 /** 版本标签：「v2 · 最新」；没有候选时为 null，界面不显示空标签。 */
 export function artifactVersionLabel(facts: ArtifactCandidateFacts): string | null {
   if (facts.candidate === null) return null
-  return `${loomVersionLabel(facts.version ?? 1)} · ${facts.latest ? '最新' : '历史版本'}`
+  return `${loomVersionLabel(facts.version ?? 1)} · ${uiAttribute(facts.latest ? '最新' : '历史版本')}`
 }
 
 /** 一次人工验收的在途表单：勾选集合按 criterionId 记，不依赖数组下标。 */

@@ -17,6 +17,7 @@ import type {
 } from '@contracts'
 import { loomLatestCandidate } from '@contracts'
 import { readErrorMessage } from './error-message'
+import { uiAttribute } from './interface-language'
 
 export type {
   LoomControlPauseInput,
@@ -193,31 +194,31 @@ export function loomStageReviewPassesCurrently(review: LoomStageReview, policy: 
 }
 
 export function loomStageVerdictLabel(verdict: LoomStageReview['verdict']): string {
-  return verdict === 'pass' ? '通过' : verdict === 'request_changes' ? '要求返工' : '阻塞'
+  return verdict === 'pass' ? uiAttribute('通过') : verdict === 'request_changes' ? uiAttribute('要求返工') : uiAttribute('阻塞')
 }
 
 export function loomDispatchKindLabel(kind: LoomDispatch['kind']): string {
-  return kind === 'execute' ? '执行' : kind === 'review' ? '审查' : kind === 'rework' ? '返工' : '交接'
+  return kind === 'execute' ? uiAttribute('执行') : kind === 'review' ? uiAttribute('审查') : kind === 'rework' ? uiAttribute('返工') : uiAttribute('交接')
 }
 
 export function loomDispatchStatusLabel(status: LoomDispatch['status']): string {
-  return status === 'waiting' ? '等待派发'
-    : status === 'dispatched' ? '已派发'
-      : status === 'settled' ? '已结算'
-        : status === 'blocked' ? '阻塞' : '已取消'
+  return status === 'waiting' ? uiAttribute('等待派发')
+    : status === 'dispatched' ? uiAttribute('已派发')
+      : status === 'settled' ? uiAttribute('已结算')
+        : status === 'blocked' ? uiAttribute('阻塞') : uiAttribute('已取消')
 }
 
 /** 依赖未释放原因：控制层枚举值不直接展示给用户。 */
 export function loomDependencyReasonLabel(reason: LoomDependencyBlockReason | null): string {
   switch (reason) {
-    case 'upstream_task_missing': return '上游任务不存在'
-    case 'upstream_task_not_done': return '上游任务未完成'
-    case 'candidate_missing': return '上游还没有候选'
-    case 'candidate_not_verified': return '上游候选未通过技术核验'
-    case 'candidate_not_accepted': return '上游候选未通过用户验收'
-    case 'accepted_review_missing': return '缺少同版本的人工验收记录'
-    case 'review_criteria_mismatch': return '验收标准版本不一致'
-    case 'review_criteria_incomplete': return '逐条验收结论不全'
+    case 'upstream_task_missing': return uiAttribute('上游任务不存在')
+    case 'upstream_task_not_done': return uiAttribute('上游任务未完成')
+    case 'candidate_missing': return uiAttribute('上游还没有候选')
+    case 'candidate_not_verified': return uiAttribute('上游候选未通过技术核验')
+    case 'candidate_not_accepted': return uiAttribute('上游候选未通过用户验收')
+    case 'accepted_review_missing': return uiAttribute('缺少同版本的人工验收记录')
+    case 'review_criteria_mismatch': return uiAttribute('验收标准版本不一致')
+    case 'review_criteria_incomplete': return uiAttribute('逐条验收结论不全')
     default: return ''
   }
 }

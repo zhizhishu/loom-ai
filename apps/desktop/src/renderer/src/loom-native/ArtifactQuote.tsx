@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ArtifactQuote } from './artifact-quote'
 import { Icon } from './icons'
+import { uiAttribute } from '../interface-language'
 
 const words = (quote: ArtifactQuote) => quote.kind === 'element' ? quote.label ?? quote.text : quote.text
 
@@ -10,8 +11,8 @@ export function ArtifactQuoteChip({ quote, onRemove }: { quote: ArtifactQuote; o
   return <div className="ln-artifact-quote-chip" data-slot="artifact-quote-chip">
     <Icon name="quote" size={13}/>
     <span title={text}>{text}</span>
-    <small>成果 v{quote.version}</small>
-    <button type="button" aria-label="移除成果引用" title="移除成果引用" onClick={onRemove}><Icon name="close" size={12}/></button>
+    <small>{uiAttribute('成果 v{0}', quote.version)}</small>
+    <button type="button" aria-label={uiAttribute('移除成果引用')} title={uiAttribute('移除成果引用')} onClick={onRemove}><Icon name="close" size={12}/></button>
   </div>
 }
 
