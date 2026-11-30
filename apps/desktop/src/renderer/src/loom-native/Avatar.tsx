@@ -8,7 +8,7 @@ export function Avatar({ agent, size = 34, name }: { agent?: AgentProfile | null
     {agent ? <MemberAvatar agentId={agent.agentId} avatarRef={agent.avatarRef} displayName={agent.displayName} size="workspace" decorative
       // The built-in Pi primary keeps the cat; every other assistant resolves its
       // animated default from its own agentId.
-      runtimeKind={agent.runtimeConfiguration?.adapterKind ?? null}/>
+      builtinPiPrimary={agent.isBuiltinPiPrimary === true}/>
       : <span className="ln-avatar-fallback" aria-hidden="true">{name?.slice(0, 1) || 'L'}</span>}
   </span>
 }

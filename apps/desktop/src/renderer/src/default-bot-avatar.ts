@@ -6,12 +6,6 @@ import {
 } from './open-bot-avatar-catalog'
 
 /**
- * The assistant a caller already knows to be LOOM's built-in primary: Core seeds
- * it on the Pi runtime and binds Pi to it at startup (assistant-service.ts:40).
- */
-const BUILTIN_PRIMARY_RUNTIME_KIND = 'pi'
-
-/**
  * The built-in primary assistant keeps one recognizable face: the catalog cat in
  * a bright body color. Nothing is stored — the display layer only decides what an
  * assistant without a saved avatar looks like.
@@ -36,8 +30,8 @@ export function stableAvatarHash(value: string): number {
   return hash >>> 0
 }
 
-export function isBuiltinPrimaryAssistant(runtimeKind: string | null | undefined): boolean {
-  return runtimeKind === BUILTIN_PRIMARY_RUNTIME_KIND
+export function isBuiltinPrimaryAssistant(isBuiltinPiPrimary: boolean | null | undefined): boolean {
+  return isBuiltinPiPrimary === true
 }
 
 /**
@@ -48,9 +42,9 @@ export function isBuiltinPrimaryAssistant(runtimeKind: string | null | undefined
  */
 export function defaultBotAvatar(
   agentId: string,
-  runtimeKind?: string | null
+  isBuiltinPiPrimary?: boolean | null
 ): DefaultBotAvatar | null {
-  if (isBuiltinPrimaryAssistant(runtimeKind)) {
+  if (isBuiltinPrimaryAssistant(isBuiltinPiPrimary)) {
     const primary = openBotAvatarShape(BUILTIN_PRIMARY_BOT_AVATAR.shapeId)
     if (primary) return { shape: primary, color: BUILTIN_PRIMARY_BOT_AVATAR.color }
   }

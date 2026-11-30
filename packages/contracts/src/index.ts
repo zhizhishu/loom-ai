@@ -297,6 +297,8 @@ export interface AgentProfile {
   defaultCapabilities: string[]
   presence: MemberPresence
   runtimeConfiguration: MemberRuntimeConfiguration | null
+  /** True only for Core's seeded built-in Pi primary member, never for every Pi runtime user. */
+  isBuiltinPiPrimary?: boolean
   runtimeReadiness: {
     status: RuntimeReadinessStatus
     blockers: Array<{ code: string; detail: string | null }>

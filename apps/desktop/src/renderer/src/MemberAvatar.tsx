@@ -29,11 +29,8 @@ export interface MemberAvatarProps {
   size?: MemberAvatarSize
   decorative?: boolean
   className?: string
-  /**
-   * The member's runtime, when the caller already read it. Only used to keep the
-   * built-in Pi primary on its fixed shape; the avatar itself is never written.
-   */
-  runtimeKind?: string | null
+  /** Core's seeded built-in Pi primary marker; never inferred from the runtime. */
+  builtinPiPrimary?: boolean
 }
 
 export function MemberAvatar({
@@ -43,7 +40,7 @@ export function MemberAvatar({
   size = 'list',
   decorative = false,
   className,
-  runtimeKind = null
+  builtinPiPrimary = false
 }: MemberAvatarProps): React.JSX.Element {
   const parsed = avatarRef ? parseControlledMemberAvatarRef(avatarRef) : null
   const managed = useManagedAvatarUrl(avatarRef, 'icon')
@@ -66,7 +63,7 @@ export function MemberAvatar({
       ? { shape: savedBotShape, color: parsed.color }
       : null
     : parsed === null
-      ? defaultBotAvatar(agentId, runtimeKind)
+      ? defaultBotAvatar(agentId, builtinPiPrimary)
       : null
   const fallbackColor = defaultBotAvatarColor(agentId)
   const style = {

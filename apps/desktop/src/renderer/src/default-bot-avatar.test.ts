@@ -31,7 +31,7 @@ describe('default bot avatar', () => {
 
   it('keeps the built-in Pi primary on the bright cat', () => {
     for (const agentId of ['agent-pi', 'agent-other']) {
-      const avatar = defaultBotAvatar(agentId, 'pi')
+      const avatar = defaultBotAvatar(agentId, true)
       expect(avatar?.shape.id).toBe('cat')
       expect(avatar?.shape.id).toBe(BUILTIN_PRIMARY_BOT_AVATAR.shapeId)
       expect(avatar?.color).toBe(BUILTIN_PRIMARY_BOT_AVATAR.color)
@@ -39,8 +39,8 @@ describe('default bot avatar', () => {
     }
     // The same agentId without a Pi runtime still resolves through its own hash,
     // so a saved or non-Pi assistant never silently becomes the primary.
-    expect(isBuiltinPrimaryAssistant('pi')).toBe(true)
-    expect(isBuiltinPrimaryAssistant('codex-cli')).toBe(false)
+    expect(isBuiltinPrimaryAssistant(true)).toBe(true)
+    expect(isBuiltinPrimaryAssistant(false)).toBe(false)
     expect(isBuiltinPrimaryAssistant(null)).toBe(false)
     expect(isBuiltinPrimaryAssistant(undefined)).toBe(false)
   })

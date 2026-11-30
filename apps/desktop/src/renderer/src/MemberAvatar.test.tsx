@@ -60,18 +60,18 @@ describe('member avatar default bot shape', () => {
   })
 
   it('gives the built-in Pi primary the fixed cat instead of a hash', () => {
-    const markup = render({ agentId: 'agent-pi', runtimeKind: 'pi' })
+    const markup = render({ agentId: 'agent-pi', builtinPiPrimary: true })
     expect(attribute(markup, 'data-shape')).toBe('cat')
     expect(attribute(markup, 'data-color')).toBe(BUILTIN_PRIMARY_BOT_AVATAR.color)
     // Another runtime keeps its own hashed shape, not the primary's cat.
-    expect(attribute(render({ agentId: 'agent-pi', runtimeKind: 'codex-cli' }), 'data-shape'))
+    expect(attribute(render({ agentId: 'agent-pi', builtinPiPrimary: false }), 'data-shape'))
       .toBe(defaultBotAvatar('agent-pi')?.shape.id)
   })
 
   it('renders a saved bot ref exactly as stored', () => {
     const markup = render({
       avatarRef: botMemberAvatarRef('star', '#f97316', ASSET_ID),
-      runtimeKind: 'pi'
+      builtinPiPrimary: true
     })
     expect(attribute(markup, 'data-shape')).toBe('star')
     expect(attribute(markup, 'data-color')).toBe('#f97316')

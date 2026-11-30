@@ -5,7 +5,7 @@ import { uiAttribute } from './interface-language'
 export function MemoryAvatar({ memory, agents }: { memory: MemoryRecord; agents: AgentProfile[] }): React.JSX.Element {
   const people = memoryPeople(memory, agents)
   if (memory.scope === 'hearth' || people.length === 0) return <span className="memory-shared-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="8" r="3" /><path d="M3 19v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 4v1" /></svg></span>
-  return <span className={`memory-avatar-group${people.length > 1 ? ' is-pair' : ''}`} aria-hidden="true">{people.slice(0, 2).map(agent => <MemberAvatar key={agent.agentId} agentId={agent.agentId} avatarRef={agent.avatarRef} displayName={agent.displayName} runtimeKind={agent.runtimeConfiguration?.adapterKind ?? null} size="mention" decorative />)}</span>
+  return <span className={`memory-avatar-group${people.length > 1 ? ' is-pair' : ''}`} aria-hidden="true">{people.slice(0, 2).map(agent => <MemberAvatar key={agent.agentId} agentId={agent.agentId} avatarRef={agent.avatarRef} displayName={agent.displayName} builtinPiPrimary={agent.isBuiltinPiPrimary === true} size="mention" decorative />)}</span>
 }
 
 export function scopeLabel(scope: MemoryScopeKind | null): string {

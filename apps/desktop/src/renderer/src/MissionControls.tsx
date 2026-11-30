@@ -29,7 +29,7 @@ export function TagMark({ tag }: { tag: string }) { return <span className="miss
 export function TagColorDot({ tag }: { tag: string }) { return <span className="mission-tag-color-dot" style={tagStyle(tag)} aria-hidden="true"/> }
 export function FilterStateIcon() { return <span className="mission-filter-state-icon" aria-hidden="true"/> }
 export function Avatar({ id, size = 'execution' }: { id: string; size?: 'execution' | 'mention' | 'list' }) {
-  const person=usePeople(); const p = person(id); return <MemberAvatar agentId={id} avatarRef={p.avatarRef} displayName={p.displayName} runtimeKind={p.runtimeConfiguration?.adapterKind ?? null} size={size} decorative />
+  const person=usePeople(); const p = person(id); return <MemberAvatar agentId={id} avatarRef={p.avatarRef} displayName={p.displayName} builtinPiPrimary={('isBuiltinPiPrimary' in p && p.isBuiltinPiPrimary) === true} size={size} decorative />
 }
 export function StatusIcon({ status }: { status: Status }) {
   return <span className={`mission-state-glyph is-${status}`} aria-hidden="true">{status === 'needs_you' ? '!' : status === 'completed' ? <Icon name="check"/> : ''}</span>

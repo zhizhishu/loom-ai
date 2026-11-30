@@ -183,7 +183,7 @@ export function ThreadNavigation({
   onError
 }: {
   /** 左栏顶部的队员列表：照 PiBot 的助手列表（头像 + 名字），点进「队员」页。 */
-  agents?: ReadonlyArray<{ agentId: string; displayName: string; avatarRef: string | null; teamRole?: string }>
+  agents?: ReadonlyArray<{ agentId: string; displayName: string; avatarRef: string | null; teamRole?: string; isBuiltinPiPrimary?: boolean }>
   /** 左栏使命列表：中间列表隐去后，使命切换走这里（照 Mikka 把可切换项放进左栏）。 */
   missions?: ReadonlyArray<{ missionId: string; number: number; title: string; hasUnread: boolean }>
   activeMissionId?: string | null
@@ -502,7 +502,8 @@ export function ThreadNavigation({
                 <span className="camp-nav-open">
                   <MemberAvatar
                     agentId={agent.agentId} avatarRef={agent.avatarRef}
-                    displayName={agent.displayName} size="workspace" decorative/>
+                    displayName={agent.displayName} size="workspace" decorative
+                    builtinPiPrimary={agent.isBuiltinPiPrimary === true}/>
                   <span className="mm-row-main">
                     <span className="mm-row-primary truncate">{agent.displayName}</span>
                     {(agent.teamRole ?? '').trim() !== '' && <span className="mm-row-sub truncate" title={agent.teamRole}>{agent.teamRole}</span>}

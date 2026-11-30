@@ -984,6 +984,7 @@ pub struct AgentProfileView {
     pub default_capabilities: Vec<String>,
     pub presence: String,
     pub runtime_configuration: Option<MemberRuntimeConfiguration>,
+    pub is_builtin_pi_primary: bool,
     pub runtime_readiness: RuntimeReadiness,
     pub execution_availability: crate::member_execution_availability::MemberExecutionAvailability,
     pub member_order: i64,
@@ -1416,7 +1417,7 @@ impl AgentProfileService {
                    selected_runtime_adapter_kind,
                    default_runtime_installation_id, default_model_selection_json,
                    default_permission_config_json, version, created_at, updated_at,
-                   removed_at, member_order
+                   removed_at, member_order, slug
             FROM agent_profile
             WHERE profile_status <> 'removed'
             ORDER BY member_order, id
@@ -1446,7 +1447,7 @@ impl AgentProfileService {
                        selected_runtime_adapter_kind,
                        default_runtime_installation_id, default_model_selection_json,
                        default_permission_config_json, version, created_at, updated_at,
-                       removed_at, member_order
+                       removed_at, member_order, slug
                 FROM agent_profile
                 WHERE id = ?1 AND profile_status <> 'removed'
                 "#,
@@ -4076,6 +4077,7 @@ impl AgentProfileService {
             default_capabilities,
             presence: raw.presence,
             runtime_configuration,
+            is_builtin_pi_primary: raw.slug == LOOM_BUILTIN_PI_PRIMARY_SLUG,
             runtime_readiness,
             execution_availability,
             member_order: raw.member_order,
@@ -4109,6 +4111,7 @@ struct RawAgentProfile {
     created_at: String,
     updated_at: String,
     removed_at: Option<String>,
+    slug: String,
 }
 
 fn raw_agent_profile_from_row(row: &Row<'_>) -> rusqlite::Result<RawAgentProfile> {
@@ -4137,6 +4140,7 @@ fn raw_agent_profile_from_row(row: &Row<'_>) -> rusqlite::Result<RawAgentProfile
         created_at: row.get(16)?,
         updated_at: row.get(17)?,
         removed_at: row.get(18)?,
+        slug: row.get(20)?,
     })
 }
 
