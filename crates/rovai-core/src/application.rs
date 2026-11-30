@@ -3922,7 +3922,11 @@ impl Core {
                         agent_id: agent_id.clone(),
                         expected_version: 1,
                         adapter_kind: AdapterKind::Pi,
-                        model: rovai_core::agent_profile::ModelSelection::RuntimeDefault,
+                        model: rovai_core::agent_profile::ModelSelection::Explicit {
+                            model_id: rovai_core::pi_provider_settings::default_model_identity(),
+                            options: json!({}),
+                            dsh_source: None,
+                        },
                         permissions: rovai_core::agent_profile::AdapterPermissionConfig {
                             adapter_kind: AdapterKind::Pi,
                             schema_version: 1,
