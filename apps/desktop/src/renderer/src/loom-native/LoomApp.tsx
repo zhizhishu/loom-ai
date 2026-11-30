@@ -35,7 +35,7 @@ import { SetupChecklist } from './SetupChecklist'
 import { readWorkspaceDefault } from './workspace-defaults'
 import { readMcpConnections } from './mcp-service'
 import { resolveRoomPermission, roomPort, type RoomPort } from './room-service'
-import { useUiText } from '../interface-language'
+import { useInterfaceLanguage, useUiText } from '../interface-language'
 
 // Load optional editors only when opened; keep them mounted after first use so
 // transport-unknown drafts cannot be discarded by closing a modal.
@@ -76,6 +76,8 @@ export async function resolveApprovalAndRefresh(input: {
 
 export function LoomApp({ environment, onLogout, initialSettingsSection = null, onSettingsSectionChange }: Props) {
   const t = useUiText()
+  const interfaceLanguage = useInterfaceLanguage()
+  const railLabel = (chinese: string, english: string) => interfaceLanguage === 'en' ? english : chinese
   const data = useLoomData(environment)
   const piQuestions = usePiQuestions(environment.client)
   const [hasMcpConnection, setHasMcpConnection] = useState(false)
@@ -404,7 +406,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       <div className="ln-window-actions"><button className="ln-top-work" type="button" title={t('等待你处理的工作')} aria-label={t('等待你处理的工作')} onClick={() => openWork()}><Icon name="chat" size={15}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button></div>
     </header>
     <div className="ln-window-body"><nav className="ln-rail" aria-label="主要页面">
-      <IconButton icon="home" label={t('打开对话')} active={!studioOpen && !settingsSection} onClick={() => leaveSettings(() => { setSettingsSection(null); setExpanded(false); setSidebarOpen(true); if (!active) beginConversation() })}/>
+      <IconButton icon="home" label={railLabel('对话','Threads')} active={!studioOpen && !settingsSection} onClick={() => leaveSettings(() => { setSettingsSection(null); setExpanded(false); setSidebarOpen(true); if (!active) beginConversation() })}/>
       {/* rail 的 ＋ 只开新单聊；label 保持「开始新对话」（scripts/lib/loom-browser-live-mode.mjs 的 newConversation 选择器）。 */}
       <IconButton icon="plus" label={t('开始新对话')} onClick={beginDirectConversation}/>
       <IconButton icon="board" label={t('工作空间')} onClick={() => openWork()}/>
@@ -417,7 +419,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         // run-facts projection cached before the plan existed.
         void data.refresh().catch(report)
       }}/>
-      <IconButton icon="files" label={t('打开工作目录')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
+      <IconButton icon="files" label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
       <IconButton icon="people" label={t('管理助手')} active={studioOpen} onClick={() => manageAssistant(activeAgent?.agentId)}/>
       <RailBottom><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/>{pendingCount>0&&<small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small>}<IconButton icon="clock" label={t('会话活动')} onClick={() => setModal('history')}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
     </nav>
