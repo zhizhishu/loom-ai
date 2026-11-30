@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import * as ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import english from './locales/en.json'
-import { CAMP_WORLD_MAP_AMBIENT_BEATS } from './camp-world-map-ambient-copy'
 import { agentRunPresentation, agentRunWaitDetail } from '../../shared/execution-presentation'
 import { translateUi } from './interface-language'
 
@@ -35,7 +34,6 @@ function catalogKeysUsedByRenderer(): Set<string> {
     }
     visit(source)
   }
-  for (const beat of CAMP_WORLD_MAP_AMBIENT_BEATS) keys.add(beat.text)
   return keys
 }
 

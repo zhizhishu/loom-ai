@@ -66,8 +66,22 @@ app.whenReady().then(async () => {
     await pause(90)
   }
   const key = async keyCode => { window.webContents.sendInputEvent({type:'keyDown',keyCode}); window.webContents.sendInputEvent({type:'keyUp',keyCode}); await pause(100) }
+  const persisted = async value => {
+    for (let n = 0; n < 80; n++) {
+      if (owner.get().behavior === value && new WindowClosePreferences(file).get() === value) return
+      await pause(40)
+    }
+    throw Error('Close behavior did not persist: ' + JSON.stringify({ wanted: value, owner: owner.get(), disk: new WindowClosePreferences(file).get() }))
+  }
   const change = async value => {
-    await run(`(() => {const e=document.querySelector('#window-close-behavior');e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+    await run(`(() => {
+      const e=document.querySelector('#window-close-behavior')
+      // Use the native setter so React's value tracker sees a real edit and runs onChange;
+      // the assertions below then wait for owner and disk, not this DOM write.
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,${JSON.stringify(value)})
+      e.dispatchEvent(new Event('change',{bubbles:true}))
+    })()`)
+    await persisted(value)
     await wait(`document.querySelector('#window-close-behavior').value===${JSON.stringify(value)} && !document.querySelector('#window-close-behavior').disabled`)
   }
   const prompt = async () => { window.close(); await wait(`document.querySelector('.window-close-dialog[data-state="open"]')`); await pause(220) }
@@ -109,7 +123,10 @@ app.whenReady().then(async () => {
   assert.equal(await run(`document.querySelector('#window-close-behavior').value`), 'tray')
   window.close(); assert.equal(window.isVisible(), false); assert.equal(owner.get().promptId, null)
   await owner.setBehavior('ask'); assert.equal(window.isVisible(), true)
+  // exit→ask must round-trip through the production select, owner state and the preference file.
   await change('exit'); await change('ask')
+  assert.equal(owner.get().behavior, 'ask')
+  assert.equal(new WindowClosePreferences(file).get(), 'ask')
   failSave = true
   await prompt(); await click('.window-close-remember input'); await click('.window-close-dialog .primary-button')
   await wait(`document.querySelector('.window-close-dialog [role="alert"]')`)

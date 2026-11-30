@@ -13,6 +13,7 @@ import type {
   LoomStageReview,
   LoomTask,
   LoomVerification,
+  MessageQuoteSnapshot,
   MissionRecord,
   NavigationSnapshot,
   NavigationThreadItem,
@@ -456,7 +457,8 @@ export function prepareSendDraft(
   const stored = loadLocalThreadComposerDraft(threadId)
   if (stored && stored.body === text) return stored
   const base = stored ?? emptyLocalThreadComposerDraft(threadId)
-  return { ...base, body: text, content: composerDocument(text, recipientAgentId) }
+  return { ...base, body: text, content: composerDocument(text, recipientAgentId),
+    quotes: base.quotes.map(copyQuoteSnapshot) }
 }
 
 // File identity is retained by the composer across a failed send. Name/size alone
@@ -502,6 +504,17 @@ function settleSendAttempt(client: ThreadClient, threadId: string): void {
   client.editingRecovery?.set(`loom-native-send:${threadId}`, null)
 }
 
+/** A quote is a frozen capture: copy every nested snapshot field so a later draft edit
+ * cannot rewrite the request body that was already built for Core. */
+function copyQuoteSnapshot(quote: MessageQuoteSnapshot): MessageQuoteSnapshot {
+  return {
+    ...quote,
+    source: { ...quote.source },
+    authorAtCapture: { ...quote.authorAtCapture },
+    ...(quote.locator ? { locator: { ...quote.locator } } : {})
+  }
+}
+
 /** Exact production request body for `thread.messages.send`. */
 export function threadMessageSendParams(commandId: string, draft: ThreadComposerDraftView) {
   const sourceAttachments = draft.attachments.map(attachment => {
@@ -524,7 +537,7 @@ export function threadMessageSendParams(commandId: string, draft: ThreadComposer
     threadId: draft.threadId,
     content: draft.content,
     sourceAttachments,
-    quotes: draft.quotes,
+    quotes: draft.quotes.map(copyQuoteSnapshot),
     replyToThreadMessageId: draft.replyIntent?.replyToThreadMessageId ?? null,
     execution: {
       taskId: null,

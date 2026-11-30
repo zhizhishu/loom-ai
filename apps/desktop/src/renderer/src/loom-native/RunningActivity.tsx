@@ -273,16 +273,18 @@ export function runEventStatusLabel(status: AgentRunView['status']): string {
 }
 
 export function RunEventLine({ run, agentName, onJump }: {
-  run: Pick<AgentRunView, 'id' | 'status'>
+  run: Pick<AgentRunView, 'id' | 'status' | 'anchorMessageId'>
   agentName: string
-  onJump?(): void
+  onJump?(anchorMessageId: string): void
 }) {
   const label = runEventStatusLabel(run.status)
   const text = `${agentName} · ${label}`
+  const anchorMessageId = run.anchorMessageId
+  const jump = onJump && anchorMessageId ? () => onJump(anchorMessageId) : undefined
   return (
     <p className="ln-run-event-line" data-event-line="runFinished" data-state={run.status} data-run-id={run.id}>
-      {onJump
-        ? <button type="button" className="ln-run-event-chip" aria-label={`${text}，跳到触发消息`} title="跳到触发消息" onClick={onJump}>{agentName}</button>
+      {jump
+        ? <button type="button" className="ln-run-event-chip" aria-label={`${text}，跳到触发消息`} title="跳到触发消息" onClick={jump}>{agentName}</button>
         : <span className="ln-run-event-chip">{agentName}</span>}
       <span>{label}</span>
     </p>

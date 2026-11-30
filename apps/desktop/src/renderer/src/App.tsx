@@ -12,11 +12,10 @@ import { desktopBusinessEnvironment } from './desktop-business-environment'
 import { observeInterfaceLanguage, useInterfaceLanguage } from './interface-language'
 import { applyAppearanceSnapshot } from './theme'
 import {
-  BusinessApp, BootstrapShell, StartupWorkspace, ControlledShutdownOverlay,
+  BootstrapShell, StartupWorkspace, ControlledShutdownOverlay,
   authoritativeWorkspaceIsAvailable, SHUTDOWN_FEEDBACK_DELAY_MS,
   errorMessage, asRecord, stringField
-} from './BusinessApp'
-export * from './BusinessApp'
+} from './startup-shell'
 
 export function App(): React.JSX.Element {
   useInterfaceLanguage()

@@ -40,6 +40,8 @@ describe('assistant setup is one resumable user operation',()=>{
   const result=await finishAssistantSetup(env,value,attempt)
   expect(result).toEqual({status:'complete',agent,threadId:null,warning:null})
   expect(mocks.create).toHaveBeenCalledTimes(1);expect(mocks.createRoom).not.toHaveBeenCalled();expect(env.client.request).not.toHaveBeenCalled()
+  // 当前向导没有头像选择入口；没有选择时创建必须提交 null，不得自行编一个头像。
+  expect(mocks.create.mock.calls[0][0].avatarRef).toBeNull()
  })
  it('reuses the exact runtime command and expected version after an unknown response',async()=>{
   const value={...draft(),runtime},env=environment(),attempt=newSetupAttempt(value)
@@ -141,20 +143,22 @@ describe('identity-first creation',()=>{
   const long=draft();long.identity.name='x'.repeat(41)
   expect(canCreateQuickly(long,[])).toBe(false)
  })
- it('submits identity and avatar only: no runtime, capability, workspace or room',async()=>{
+ it('submits identity and an explicitly supplied avatar only: no runtime, capability, workspace or room',async()=>{
+  // 当前 UI 没有头像选择器；这里验证的是调用方已持有的受控引用被原样转发，而不是伪造一个选择结果。
   const customAvatar='rovai://member-avatar/managed/00000000-0000-0000-0000-000000000001'
   const full={...draft(),avatarRef:customAvatar,runtime,capabilityKeys:['skill:a'],workspace:{name:'仓库',projectPath:'/owned/work'} as WorkspaceSelection,openConversation:true}
   const quick=quickCreateDraft(full)
   expect(quick.identity).toEqual(full.identity)
   expect(quick.avatarRef).toBe(customAvatar)
   expect(quick.runtime).toBeNull();expect(quick.capabilityKeys).toEqual([]);expect(quick.workspace).toBeNull();expect(quick.openConversation).toBe(false)
-  const env=environment()
+  const env=environment(),attempt=newSetupAttempt(quick)
   mocks.readCatalog.mockRejectedValueOnce(new Error('catalog unavailable'))
-  const result=await finishAssistantSetup(env,quick,newSetupAttempt(quick))
+  const result=await finishAssistantSetup(env,quick,attempt)
   expect(mocks.readCatalog).not.toHaveBeenCalled();expect(mocks.saveCatalog).not.toHaveBeenCalled()
   expect(result).toEqual({status:'complete',agent,threadId:null,warning:null})
   expect(mocks.create).toHaveBeenCalledTimes(1)
   expect(mocks.create.mock.calls[0][0].avatarRef).toBe(customAvatar)
+  expect(mocks.create.mock.calls[0][0].commandId).toBe(attempt.createCommandId)
   expect(env.client.request).not.toHaveBeenCalled();expect(mocks.createRoom).not.toHaveBeenCalled()
  })
 })

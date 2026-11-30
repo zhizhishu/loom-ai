@@ -24,6 +24,32 @@ export function useComposerSendShortcut(): { label: string; aria: string } | nul
   return context.platform === 'darwin' ? { label: '⌘ + Enter', aria: 'Meta+Enter' } : { label: 'Ctrl + Enter', aria: 'Control+Enter' }
 }
 const defaults = shortcutDefaults()
+
+export type ShortcutSaveOutcome =
+  | { kind: 'saved'; snapshot: ShortcutPreferencesSnapshot }
+  | { kind: 'failed'; error: Error; refreshed: ShortcutPreferencesSnapshot | null }
+
+/** Save one full preference map at the revision the editor loaded. A stale write
+ * reads the winning snapshot back so the settings screen can show the real values. */
+export async function saveShortcutPreferences(
+  api: ShortcutPreferencesApi | undefined,
+  current: ShortcutPreferencesSnapshot | null,
+  preferences: ShortcutPreferences
+): Promise<ShortcutSaveOutcome> {
+  if (!api || !current) throw new Error(uiAttribute('快捷键设置尚未加载。'))
+  try {
+    return { kind: 'saved', snapshot: await api.save({ expectedRevision: current.revision, preferences }) }
+  } catch (error) {
+    let refreshed: ShortcutPreferencesSnapshot | null = null
+    try { refreshed = await api.get() } catch { /* Keep the current working bindings. */ }
+    return {
+      kind: 'failed',
+      refreshed,
+      error: new Error(uiAttribute(error instanceof Error && error.message.includes('快捷键设置已在其他窗口更新')
+        ? '快捷键设置已在其他窗口更新，请确认后重试保存。' : '无法保存快捷键设置，请重试。'))
+    }
+  }
+}
 export function useShortcutLabel(id: ShortcutActionId, fallbackPlatform: NodeJS.Platform = 'darwin'): string {
   const context = useShortcuts()
   return shortcutKeyParts((context?.snapshot?.preferences ?? defaults).bindings[id], context?.platform ?? fallbackPlatform).join((context?.platform ?? fallbackPlatform) === 'darwin' ? '' : '+')
@@ -63,13 +89,10 @@ export function ShortcutProvider({ api, platform, children }: { api?: ShortcutPr
     return () => { mounted = false; unsubscribe() }
   }, [api, accept])
   const save = useCallback(async (preferences: ShortcutPreferences) => {
-    if (!api || !current.current) throw new Error(uiAttribute('快捷键设置尚未加载。'))
-    try { accept(await api.save({ expectedRevision: current.current.revision, preferences })) }
-    catch (error) {
-      try { accept(await api.get()) } catch { /* Keep the current working bindings. */ }
-      throw new Error(uiAttribute(error instanceof Error && error.message.includes('快捷键设置已在其他窗口更新')
-        ? '快捷键设置已在其他窗口更新，请确认后重试保存。' : '无法保存快捷键设置，请重试。'))
-    }
+    const outcome = await saveShortcutPreferences(api, current.current, preferences)
+    if (outcome.kind === 'saved') { accept(outcome.snapshot); return }
+    if (outcome.refreshed) accept(outcome.refreshed)
+    throw outcome.error
   }, [api, accept, reload])
   const record = useCallback(async (listener: ((side: ShortcutMouseSide) => void) | null) => {
     recording.current = listener

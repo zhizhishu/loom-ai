@@ -32,6 +32,21 @@ const purposeTemplates = ASSISTANT_ROLE_STARTERS.map(starter => ({
   role: starter.role, purpose: starter.purpose, style: [...starter.style]
 }))
 
+/** The Studio's one Runtime save path; tests enter here instead of calling the service directly. */
+export type AssistantRuntimeSaveResult =
+  | { status: 'saved'; version: number }
+  | { status: 'failed'; message: string }
+export async function saveAssistantRuntimeFromStudio({ client, agent, choice }: {
+  client: BusinessEnvironment['client']; agent: AgentProfile; choice: MemberRuntimeConfiguration
+}): Promise<AssistantRuntimeSaveResult> {
+  try {
+    const result = await saveAssistantRuntime({ client, agent, choice })
+    return { status: 'saved', version: result.version }
+  } catch (cause) {
+    return { status: 'failed', message: cause instanceof Error ? cause.message : '配置未保存，请核对后重试。' }
+  }
+}
+
 export function AssistantStudio({ open, environment, agents, initialAgentId, initialCreate = false, threadId, theme = 'day', onClose, onRefresh, onLibrary, catalogEpoch = 0, onCreatedConversation, onOpenConnections }: {
   open: boolean; environment: BusinessEnvironment; agents: AgentProfile[]; initialAgentId?: string; initialCreate?: boolean; threadId?: string
   theme?: 'day' | 'night'; onClose(): void; onRefresh(): Promise<void>; onLibrary?(): void; catalogEpoch?: number; onCreatedConversation?(threadId: string): Promise<void> | void; onOpenConnections?(): void
@@ -135,8 +150,9 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     const ticket = generation.current
     setBusy(true); setError(''); setMessage('')
     try {
-      const result = await saveAssistantRuntime({ client: environment.client, agent: local, choice: runtime })
+      const result = await saveAssistantRuntimeFromStudio({ client: environment.client, agent: local, choice: runtime })
       if (ticket !== generation.current) return
+      if (result.status === 'failed') { setError(result.message); return }
       setLocal({ ...local, version: result.version, runtimeConfiguration: runtime }); setRuntimeBase(JSON.stringify(runtime))
       setDangerConfirm(false); setMessage('已保存，下次运行生效。')
       await onRefresh()

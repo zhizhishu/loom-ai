@@ -109,6 +109,24 @@ function ApprovalAge({ requestedAt }: { requestedAt: string | null }) {
   return <small className="ln-approval-age" data-aged={aging.aged || undefined}>{text}</small>
 }
 
+/** The pending card is the only place a user chooses a Core approval option. Its buttons carry
+ * the exact `approval.id`/`option.optionId` pair to the caller; nothing is marked resolved here. */
+export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
+  approval: ActionApprovalView
+  agentName: string
+  busy: boolean
+  onResolve(approvalId: string, optionId: string): void
+}) {
+  return <section className="ln-approval-request" aria-label="等待你的授权" data-state={approval.status} aria-busy={busy}>
+    <strong><Icon name="hand" size={16}/>需要你确认<span className="ln-approval-state" data-state={approval.status}>{approvalStatusLabel(approval.status)}</span></strong>
+    <p>{approval.actionSummary}</p>
+    {approval.reason && <small>{approval.reason}</small>}
+    <ApprovalAge requestedAt={approval.requestedAt}/>
+    <p className="ln-approval-scope">{agentName} · {approval.options.some(option => option.kind === 'allow_session') ? '持续授权仅限此原生会话，具体范围见选项。' : '本次请求按运行端提供的范围授权。'}</p>
+    <div>{approval.options.map(option => <button type="button" disabled={busy} key={option.optionId} title={option.consequence} className={option.kind === 'allow_once' ? 'is-once' : option.kind === 'allow_session' ? 'is-persistent' : ''} onClick={() => onResolve(approval.id, option.optionId)}>{option.label}</button>)}</div>
+  </section>
+}
+
 export function ConversationView({ item, snapshot, agents, bundles, loading, sending, draft, files, error, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null
@@ -385,7 +403,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
           return <Fragment key={entry.key}>
             {thinkingShell(run)}
             <RunEventLine run={run} agentName={agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}
-              onJump={run.anchorMessageId ? () => jumpToMessage(run.anchorMessageId!) : undefined}/>
+              onJump={jumpToMessage}/>
           </Fragment>
         }
         const message = entry.message
@@ -428,7 +446,13 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title="回到最新消息" aria-label="回到最新消息" onClick={jump}><Icon name="down" size={18}/></button>)}
       {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(isGroup ? mentionRecipient(draft, activeMembers) : undefined)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
-      {snapshot?.approvals.filter(approval => approval.status === 'pending').map(approval => <section className="ln-approval-request" key={approval.id} aria-label="等待你的授权" data-state={approval.status} aria-busy={approvalBusy}><strong><Icon name="hand" size={16}/>需要你确认<span className="ln-approval-state" data-state={approval.status}>{approvalStatusLabel(approval.status)}</span></strong><p>{approval.actionSummary}</p>{approval.reason && <small>{approval.reason}</small>}<ApprovalAge requestedAt={approval.requestedAt}/><p className="ln-approval-scope">{agents.find(agent => agent.agentId === approval.agentId)?.displayName || '当前助手'} · {approval.options.some(option => option.kind === 'allow_session') ? '持续授权仅限此原生会话，具体范围见选项。' : '本次请求按运行端提供的范围授权。'}</p><div>{approval.options.map(option => <button type="button" disabled={approvalBusy} key={option.optionId} title={option.consequence} className={option.kind === 'allow_once' ? 'is-once' : option.kind === 'allow_session' ? 'is-persistent' : ''} onClick={() => onResolveApproval(approval.id, option.optionId)}>{option.label}</button>)}</div></section>)}
+      {snapshot?.approvals.filter(approval => approval.status === 'pending').map(approval => <ApprovalRequestCard
+        key={approval.id}
+        approval={approval}
+        agentName={agents.find(agent => agent.agentId === approval.agentId)?.displayName || '当前助手'}
+        busy={approvalBusy}
+        onResolve={onResolveApproval}
+      />)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
       {segment === 'chat' && <form className="ln-composer" onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) onSend(isGroup ? mentionRecipient(draft, activeMembers) : undefined) }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
