@@ -3,3 +3,20 @@
 @media (max-width: 800px) {
   .ln-studio .ln-studio-tabs { max-width: calc(100% - 36px); }
 }
+
+/* Assistant Studio polish: PiBot bot-settings section/card/row grammar. */
+.ln-settings-card-stack{display:flex;flex-direction:column;gap:16px}
+.ln-settings-card{padding:16px;border:1px solid var(--ln-soft-line);border-radius:16px;background:var(--ln-card);box-shadow:0 1px 2px #00000004}
+.ln-settings-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
+.ln-settings-card-head h3,.ln-settings-card-head h4{margin:0;font-size:14px;font-weight:650}
+.ln-settings-card-head p{margin:4px 0 0;color:var(--ln-muted);font-size:12px;line-height:1.6}
+.ln-status-pill{flex:0 0 auto;padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--ln-blue) 10%,transparent);color:var(--ln-blue);font-size:11px;font-weight:600}
+.ln-runtime-select-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ln-runtime-select-grid>button{position:relative;display:flex;align-items:center;gap:12px;min-height:62px;padding:12px;text-align:left;border:1px solid var(--ln-soft-line);border-radius:13px;background:var(--ln-soft-fill)}
+.ln-runtime-select-grid>button>span:nth-child(2){display:flex;flex:1;flex-direction:column;gap:3px;min-width:0}
+.ln-runtime-select-grid strong{font-size:13px;font-weight:650}.ln-runtime-select-grid small{font-size:11.5px;line-height:1.45;color:var(--ln-muted)}
+.ln-runtime-select-grid>button.is-selected{border-color:color-mix(in srgb,var(--ln-blue) 42%,transparent);background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-soft-fill));box-shadow:0 0 0 1px color-mix(in srgb,var(--ln-blue) 18%,transparent)}
+.ln-runtime-select-grid>button:disabled{opacity:.52;cursor:not-allowed}
+.ln-runtime-select-grid .ln-runtime-mark{display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;border-radius:10px;background:var(--ln-bg);font-weight:700;color:var(--ln-blue)}
+.ln-studio-content .ln-settings-card .ln-field input,.ln-studio-content .ln-settings-card .ln-field textarea,.ln-assistant-wizard .ln-settings-card .ln-field input,.ln-assistant-wizard .ln-settings-card .ln-field textarea{background:var(--ln-soft-fill)}
+@media(max-width:700px){.ln-runtime-select-grid{grid-template-columns:1fr}}

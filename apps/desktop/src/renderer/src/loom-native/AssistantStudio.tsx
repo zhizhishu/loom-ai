@@ -14,7 +14,7 @@ import { AssistantAvatarPicker } from './AssistantAvatarPicker'
 import { importPersonaMarkdownFile } from './persona-markdown'
 import { ExecutionPanel } from './ExecutionPanel'
 import {
-  ASSISTANT_RUNTIME_REGISTRY, assistantIdentityOf, assistantRuntimeChoice,
+  ASSISTANT_RUNTIME_REGISTRY, assistantIdentityOf, assistantRuntimeAvailabilityLabel, assistantRuntimeChoice,
   createAssistant, piPurgeNeedsFileGrant, readAssistantRuntimeOptions, saveAssistantAvatar, saveAssistantIdentity,
   saveAssistantRuntime, withPiPurgeFileGrant,
   type AssistantIdentity, type AssistantRuntimeKind, type AssistantRuntimeOption
@@ -222,7 +222,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
       <div className="ln-studio-content">
         {tab === 'learned' && <AssistantLearnedTab environment={environment} agent={local}/>}
         {tab === 'identity' && <>
-          {local && <details className="ln-cap-detail ln-wizard-avatar" style={{ marginLeft:0 }}><summary>头像 <small>{local.avatarRef ? '已设为自定义头像' : '正在使用自动头像'}</small></summary><AssistantAvatarPicker client={environment.client} value={local.avatarRef} disabled={busy || avatarBusy} onChange={avatarRef => { void saveAvatar(avatarRef) }}/></details>}
+          <section className="ln-settings-card-stack">
+          {local && <details open className="ln-cap-detail ln-wizard-avatar ln-settings-card" style={{ marginLeft:0 }}><summary>头像 <small>{local.avatarRef ? '已设为自定义头像' : '正在使用自动头像'}</small></summary><AssistantAvatarPicker client={environment.client} value={local.avatarRef} disabled={busy || avatarBusy} onChange={avatarRef => { void saveAvatar(avatarRef) }}/></details>}
           <div className="ln-field-grid"><label className="ln-field"><span>名称</span><input aria-label="助手名称" value={identity.name} maxLength={40} onChange={event => patch({ name: event.target.value })} placeholder="给它一个名字"/></label><label className="ln-field"><span>职责</span><input aria-label="助手职责" value={identity.role} maxLength={120} onChange={event => patch({ role: event.target.value })} placeholder="例如：前端工程师"/></label></div>
           <label className="ln-field"><span>它主要帮助你做什么</span><textarea aria-label="助手用途" rows={4} value={identity.purpose} onChange={event => patch({ purpose: event.target.value })} placeholder="写清目标和分工，不需要列出平台内部规则。"/></label>
           <div className="ln-panel-title"><small>从简洁职责模板开始</small><ChoiceMenu label="使用职责模板" theme={theme} value="" onChange={value => { const template = purposeTemplates.find(row => row.value === value); if (template) patch({ role: template.role, purpose: template.purpose, style: template.style, instructions: '依据实际结果汇报，遇到阻塞说清原因。用户决定是否接受成果。' }) }} choices={[{ value:'', label:'选择模板' }, ...purposeTemplates.map(template => ({ value: template.value, label:template.label, description: template.description }))]}/></div>
@@ -230,14 +231,23 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
           <details className="ln-cap-detail" style={{ marginLeft:0 }}><summary>补充工作约定</summary><label className="ln-field" style={{ marginTop:10 }}><textarea aria-label="补充工作约定" value={identity.instructions ?? ''} onChange={event => patch({ instructions: event.target.value })}/><small>仅修改这个助手，不覆盖项目规则或系统权限。</small></label></details>
           {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
           <footer className="ln-form-actions"><small>头像和既有运行配置不会被资料保存覆盖。</small><button type="button" className="ln-action is-primary" disabled={busy || !identityDirty || !identity.name.trim()} onClick={() => { void saveIdentity() }}>{busy ? '保存中…' : local ? '保存资料' : '创建助手'}</button></footer>
+          </section>
         </>}
         {tab === 'capabilities' && local && <AssistantCapabilityEditor key={`${local.agentId}:${catalogEpoch}`} environment={environment} agent={local} threadId={threadId} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onSaved={() => { void onRefresh() }}/>}
         {tab === 'location' && local && <ExecutionPanel environment={environment} agentId={local.agentId} threadId={threadId} theme={theme} onDirtyChange={setLocationDirty} onSaved={() => { void onRefresh() }}/>}
         {tab === 'runtime' && local && <>
-          <label className="ln-field"><span>运行端</span><ChoiceMenu label="助手运行端" theme={theme} value={runtime?.adapterKind ?? ''} onChange={switchRuntime} disabled={busy || loadingRuntime} choices={[
-            { value:'', label: loadingRuntime ? '正在读取运行端…' : '选择运行端', disabled:true },
-            ...options.map(row => ({ value: row.kind, label: row.label, description: row.usable ? '已检测到主机安装' : row.installation ? '当前安装尚未准备好' : '当前主机尚未检测到', disabled: !row.usable }))
-          ]}/><small>仅支持 Claude、Codex、DSH 和 Pi。配置跟随当前助手，不改全局默认。</small></label>
+          <section className="ln-settings-card-stack">
+          <section className="ln-settings-card" aria-label="运行端">
+            <div className="ln-settings-card-head"><div><h3>运行端</h3><p>仅支持 Claude、Codex、DSH 和 Pi。配置跟随当前助手，不改全局默认。</p></div>{loadingRuntime && <span className="ln-status-pill">读取中</span>}</div>
+            <div className="ln-runtime-select-grid" role="radiogroup" aria-label="助手运行端">
+              {options.map(row => <button type="button" role="radio" aria-checked={runtime?.adapterKind === row.kind} key={row.kind}
+                className={runtime?.adapterKind === row.kind ? 'is-selected' : ''} disabled={busy || loadingRuntime || !row.usable} onClick={() => switchRuntime(row.kind)}>
+                <span className={`ln-runtime-mark is-${row.kind}`}>{row.kind === 'pi' ? 'π' : row.kind === 'claude-code-cli' ? 'C' : row.kind === 'codex-cli' ? '◧' : 'D'}</span>
+                <span><strong>{row.label}</strong><small>{assistantRuntimeAvailabilityLabel(row)}</small></span>
+                {runtime?.adapterKind === row.kind && <Icon name="check" size={15}/>}
+              </button>)}
+            </div>
+          </section>
           {runtime && !Object.hasOwn(ASSISTANT_RUNTIME_REGISTRY,runtime.adapterKind) && <FormMessage>此助手使用的既有运行端不在本期四种选项中，原配置已保留。</FormMessage>}
           {runtime && option && <>
             <label className="ln-field"><span>模型</span><ChoiceMenu label="助手模型" theme={theme} disabled={busy} value={runtime.model.mode === 'explicit' ? runtime.model.modelId : '__default'} onChange={id => setRuntime(current => { if (!current) return current; if (id === '__default') return { ...current, model: { mode:'runtime_default' } }; const model = option.models.find(row => row.id === id); const source = model?.runtimeMetadata?.dshSource; return { ...current, model: { mode:'explicit', modelId:id, options:Object.fromEntries((model?.options ?? []).filter(item => item.defaultValue !== null).map(item => [item.key,item.defaultValue])), ...(source === 'native' || source === 'web' ? { dshSource:source } : {}) } } })} choices={[
@@ -252,6 +262,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
           </>}
           {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
           <footer className="ln-form-actions"><small>新配置从下次运行开始生效。{runtime?.adapterKind === 'pi' ? '人格设定在「人格」里。' : ''}</small><button type="button" className="ln-action is-primary" disabled={saveDisabled} onClick={requestSave}>{busy ? '保存中…' : '保存运行配置'}</button></footer>
+          </section>
         </>}
         {tab === 'persona' && local && (runtime?.adapterKind === 'pi' ? <>
           <div className="ln-panel-title"><h3>人格 · Pi Purge</h3><small>只作用于这个 Pi 助手</small></div>

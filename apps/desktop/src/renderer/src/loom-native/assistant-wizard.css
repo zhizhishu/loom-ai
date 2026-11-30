@@ -27,3 +27,16 @@
 .ln-assistant-avatar-actions .ln-action{min-height:36px}
 .ln-assistant-avatar-help{color:var(--ln-muted);font-size:12px;line-height:1.6}
 @media(max-width:700px){.ln-assistant-avatar{flex-wrap:wrap}.ln-assistant-avatar-actions .ln-action{min-height:44px}}
+
+/* PiBot bot-settings rows/switches inside the assistant creation flow. */
+.ln-wizard-avatar-open,.ln-wizard-persona-open,.ln-wizard-capability-card{margin:14px 0 18px}
+.ln-wizard-capability-card{padding:10px 12px}
+.ln-assistant-wizard .ln-picker-row{align-items:center;min-height:56px;padding:12px 13px;border:1px solid transparent;background:var(--ln-card)}
+.ln-assistant-wizard .ln-picker-row.is-selected{border-color:color-mix(in srgb,var(--ln-blue) 28%,transparent);background:color-mix(in srgb,var(--ln-blue) 6%,var(--ln-card))}
+.ln-assistant-wizard .ln-picker-row>input[type="checkbox"]{position:relative;appearance:none;-webkit-appearance:none;width:42px;height:25px;min-width:42px;margin:0;border:0;border-radius:999px;background:color-mix(in srgb,var(--ln-text) 18%,transparent);cursor:pointer;transition:background .16s ease}
+.ln-assistant-wizard .ln-picker-row>input[type="checkbox"]::after{content:"";position:absolute;top:2px;left:2px;width:21px;height:21px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0003;transition:transform .18s ease}
+.ln-assistant-wizard .ln-picker-row>input[type="checkbox"]:checked{background:var(--ln-blue)}
+.ln-assistant-wizard .ln-picker-row>input[type="checkbox"]:checked::after{transform:translateX(17px)}
+.ln-assistant-wizard .ln-picker-row>input[type="checkbox"]:disabled{opacity:.4;cursor:not-allowed}
+.ln-assistant-wizard .ln-wizard-runtimes>button{min-height:68px;border-radius:15px;background:var(--ln-card)}
+.ln-assistant-wizard .ln-wizard-runtimes .ln-runtime-mark{display:grid;place-items:center;width:36px;height:36px;flex:0 0 36px;border-radius:11px;background:var(--ln-soft-fill);font-weight:700;color:var(--ln-blue)}

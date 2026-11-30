@@ -69,8 +69,8 @@ describe('assistant wizard first screen', () => {
     // 没保存过头像的助手不再落到黑底首字母：默认就是会动的头像。
     expect(html).toContain('open-bot-avatar member-avatar-bot')
     expect(html).not.toContain('class="member-avatar-fallback"')
-    // 头像选择收在闭合的 details 里，首屏仍然只要一个名字。
-    expect(html).toContain('<details class="ln-wizard-permissions ln-wizard-avatar">')
+    // 头像选择是可见分组卡片；首屏仍然只要一个名字。
+    expect(html).toContain('ln-settings-card ln-wizard-avatar-open')
     expect(html).toContain('aria-label="助手头像"')
     expect(html).toContain('aria-label="头像外形"')
     expect(html).toContain('aria-label="头像颜色"')
@@ -82,8 +82,8 @@ describe('assistant wizard first screen', () => {
 
   it('keeps role starters quiet and unselected', () => {
     const html = firstScreen()
-    // 起点收在闭合的 details 里，默认一个都不选。
-    expect(html).toContain('<details class="ln-wizard-permissions ln-wizard-persona">')
+    // 起点在可见分组卡片里，默认一个都不选。
+    expect(html).toContain('ln-settings-card ln-wizard-persona-open')
     expect(html).toContain('角色与人格')
     expect(html).toContain('ln-starter-grid')
     for (const starter of ASSISTANT_ROLE_STARTERS) expect(html).toContain(starter.name)
