@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import * as ts from 'typescript'
@@ -10,10 +10,18 @@ import { translateUi } from './interface-language'
 const rendererDirectory = fileURLToPath(new URL('.', import.meta.url))
 const han = /[\u3400-\u9fff]/u
 
+function sourceFilesUnder(directory: string): string[] {
+  return readdirSync(directory).flatMap((name) => {
+    const path = join(directory, name)
+    if (statSync(path).isDirectory()) return sourceFilesUnder(path)
+    return /\.tsx?$/u.test(name) && !/\.test\.tsx?$/u.test(name) ? [path] : []
+  })
+}
+
 function catalogKeysUsedByRenderer(): Set<string> {
   const keys = new Set<string>()
-  for (const file of readdirSync(rendererDirectory).filter((name) => /\.tsx?$/u.test(name) && !/\.test\.tsx?$/u.test(name))) {
-    const path = join(rendererDirectory, file)
+  for (const path of readdirSync(rendererDirectory).filter((name) => /\.tsx?$/u.test(name) && !/\.test\.tsx?$/u.test(name)).map((name) => join(rendererDirectory, name))) {
+    const file = path.split(/[\\/]/u).pop() ?? path
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node)
@@ -45,6 +53,25 @@ describe('English interface catalog', () => {
       const placeholders = (value: string): string[] => [...value.matchAll(/\{\d+\}/g)].map(([match]) => match).sort()
       return han.test(target) || placeholders(source).join('|') !== placeholders(target).join('|')
     }).map(([source]) => source)
+    const recursiveMissingByFile = new Map<string, Set<string>>()
+    for (const path of sourceFilesUnder(rendererDirectory)) {
+      const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+          const direct = ['t', 'uiAttribute', 'translateUi', 'localizedChannelCopy'].includes(node.expression.text) ? node.arguments[0] : undefined
+          const indirect = ['localError', 'setupError'].includes(node.expression.text) ? node.arguments[1] : undefined
+          const phrase = direct ?? indirect
+          if (phrase && ts.isStringLiteralLike(phrase) && han.test(phrase.text) && !Object.hasOwn(entries, phrase.text.trim())) {
+            const list = recursiveMissingByFile.get(path) ?? new Set<string>()
+            list.add(phrase.text.trim()); recursiveMissingByFile.set(path, list)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
+    const recursiveMissingCount = [...recursiveMissingByFile.values()].reduce((sum, list) => sum + list.size, 0)
+    console.info(`loom-native recursive catalog scan: ${recursiveMissingCount} missing keys in ${recursiveMissingByFile.size} files (report-only during batch 5)`)
     expect(missing).toEqual([])
     expect(malformed).toEqual([])
   })

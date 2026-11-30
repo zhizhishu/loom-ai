@@ -10,6 +10,7 @@ import type {
 // 只借类型：ThreadClient 是已认证的 Core 通道，这里不发任何自制 RPC。
 import type { ThreadClient } from '../camp-client'
 import { readErrorMessage } from '../error-message'
+import { uiAttribute } from '../interface-language'
 
 /**
  * MCP 连接的数据层：只包住既有 Core 的 mcp.* 方法，不含 React、不含样式。
@@ -47,7 +48,7 @@ export class McpRequestError extends Error {
 }
 
 function localError(code: McpErrorCode, message: string): McpRequestError {
-  return new McpRequestError(code, message)
+  return new McpRequestError(code, uiAttribute(message))
 }
 
 /** 任何失败都收敛成带 code 的实例；未知码保留为空串，界面自己决定措辞。 */
@@ -56,7 +57,7 @@ function asMcpError(error: unknown): McpRequestError {
   const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
     ? error.code
     : ''
-  return new McpRequestError(code, readErrorMessage(error, code || 'MCP 请求失败'))
+  return new McpRequestError(code, readErrorMessage(error, code || uiAttribute('MCP 请求失败')))
 }
 
 /** Core 侧的只读掩码与保留标记；出现在新值里说明调用方把掩码当凭据了。 */
@@ -204,7 +205,7 @@ export async function readMcpConnections(rpc: McpRpc): Promise<McpConnectionsRea
     const view = await rpc.request<McpConfigView>('mcp.config.get')
     // 响应不是一份真实配置就报错：空数组会被界面读成「用户没有 MCP」。
     if (!view || !Array.isArray(view.servers) || typeof view.configDigest !== 'string') {
-      return { status: 'error', code: 'local.mcp_invalid_form', message: 'MCP 配置读取结果不完整，请重新读取。' }
+      return { status: 'error', code: 'local.mcp_invalid_form', message: uiAttribute('MCP 配置读取结果不完整，请重新读取。') }
     }
     return {
       status: 'ready',
@@ -332,7 +333,7 @@ function writeOutcome(result: McpMutationResult): McpWriteOutcome {
       return { status: 'risk_acknowledgement_required', serverId: result.serverId }
     default:
       // 形状不认识就报未知，不冒充任何一种结果。
-      throw new McpRequestError('', 'MCP 配置返回了无法识别的结果，请重新读取后再试。')
+      throw new McpRequestError('', uiAttribute('MCP 配置返回了无法识别的结果，请重新读取后再试。'))
   }
 }
 
@@ -393,7 +394,7 @@ export async function scanMcpImports(rpc: McpRpc): Promise<McpScanRead> {
   try {
     const inspection = await rpc.request<McpImportInspection>('mcp.import.scan')
     if (!inspection || !Array.isArray(inspection.candidates) || typeof inspection.configDigest !== 'string') {
-      return { status: 'error', code: 'local.mcp_invalid_form', message: '扫描结果不完整，请重新扫描。' }
+      return { status: 'error', code: 'local.mcp_invalid_form', message: uiAttribute('扫描结果不完整，请重新扫描。') }
     }
     return { status: 'ready', inspection }
   } catch (error: unknown) {
