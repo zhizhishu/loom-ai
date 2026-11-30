@@ -302,3 +302,5 @@ a.ln-openui-chip{color:var(--ln-blue);text-decoration:underline;text-underline-o
 }
 
 @keyframes ln-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}
+@media (prefers-reduced-motion:reduce){.ln-chat-loading i{animation:none}}
+@media (forced-colors:active){.ln-chat-loading i{forced-color-adjust:none;animation:none;background:Canvas;border:1px solid ButtonText}}
