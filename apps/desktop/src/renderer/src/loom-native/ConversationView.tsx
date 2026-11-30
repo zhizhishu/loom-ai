@@ -25,6 +25,7 @@ import { CollapsibleMessage } from './CollapsibleMessage'
 import { ArtifactQuoteChip, ArtifactQuoteLine } from './ArtifactQuote'
 import { splitQuote, type ArtifactQuote } from './artifact-quote'
 import { bottomUnreadCount, UnreadPill } from './UnreadPill'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { runtimeFailureMessage } from '../RuntimeFailureNotice'
 import { RuntimeInstallationGuide } from '../RuntimeInstallationGuide'
 import { runtimeInstallGuide } from '../runtime-install-guide'
@@ -390,8 +391,8 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         setLeftBottomKey(current => current ?? lastId ?? null)
       }
     }}>
-      {loading && !snapshot && <div className="ln-loading" role="status">正在读取对话…</div>}
-      {!loading && !flowEntries.length && <div className="ln-chat-empty">{isGroup ? <GroupAvatar title={title} members={activeMembers} size={52}/> : <Avatar agent={activeAgent} name={title} size={52}/>}<h1>{title}</h1><p>{item?.threadId ? '从一条消息开始。' : '聊聊想法，或交给我一件事。'}</p></div>}
+      {loading && !snapshot && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
+      {!loading && !flowEntries.length && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={52}/> : <Avatar agent={activeAgent} name={title} size={52}/>}</EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{item?.threadId ? '从一条消息开始。' : '聊聊想法，或交给我一件事。'}</EmptyDescription></EmptyHeader><EmptyContent>直接在下方输入，助手会接着这个线程处理。</EmptyContent></Empty>}
       {flowEntries.map(entry => {
         if (entry.kind === 'member-line') {
           return <p key={entry.key} className="ln-member-system-line" data-member-event-kind={entry.line.kind} data-event-id={entry.line.eventId ?? undefined} data-agent-id={entry.line.agentId ?? undefined}>{entry.line.text}</p>
