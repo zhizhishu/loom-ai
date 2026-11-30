@@ -17,7 +17,7 @@ export function useMissionStatuses(): { id: Status; label: string }[] {
 const People = createContext<AgentProfile[]>([])
 export function MissionPeopleProvider({agents,children}:{agents:AgentProfile[];children:ReactNode}) {return <People.Provider value={agents}>{children}</People.Provider>}
 export function useMissionPeople() { return useContext(People) }
-function usePeople() {const agents=useContext(People);return (id:string)=>agents.find(agent=>agent.agentId===id) ?? {avatarRef:null,displayName:id,teamRole:''}}
+function usePeople() {const agents=useContext(People);return (id:string)=>agents.find(agent=>agent.agentId===id) ?? {avatarRef:null,displayName:id,teamRole:'',runtimeConfiguration:null}}
 
 
 export function Icon({ name }: { name: 'board' | 'list' | 'plus' | 'chevron' | 'chevron-right' | 'play' | 'branch' | 'history' | 'more' | 'check' | 'expand' | 'collapse' | 'tag' | 'refresh' }) {
@@ -29,7 +29,7 @@ export function TagMark({ tag }: { tag: string }) { return <span className="miss
 export function TagColorDot({ tag }: { tag: string }) { return <span className="mission-tag-color-dot" style={tagStyle(tag)} aria-hidden="true"/> }
 export function FilterStateIcon() { return <span className="mission-filter-state-icon" aria-hidden="true"/> }
 export function Avatar({ id, size = 'execution' }: { id: string; size?: 'execution' | 'mention' | 'list' }) {
-  const person=usePeople(); const p = person(id); return <MemberAvatar agentId={id} avatarRef={p.avatarRef} displayName={p.displayName} size={size} decorative />
+  const person=usePeople(); const p = person(id); return <MemberAvatar agentId={id} avatarRef={p.avatarRef} displayName={p.displayName} builtinPiPrimary={('isBuiltinPiPrimary' in p && p.isBuiltinPiPrimary) === true} size={size} decorative />
 }
 export function StatusIcon({ status }: { status: Status }) {
   return <span className={`mission-state-glyph is-${status}`} aria-hidden="true">{status === 'needs_you' ? '!' : status === 'completed' ? <Icon name="check"/> : ''}</span>

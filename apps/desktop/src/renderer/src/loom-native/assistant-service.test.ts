@@ -20,6 +20,7 @@ import {
   createAssistant,
   piPurgeNeedsFileGrant,
   readAssistantRuntimeOptions,
+  saveAssistantAvatar,
   saveAssistantIdentity,
   saveAssistantRuntime,
   withPiPurgeFileGrant,
@@ -570,6 +571,57 @@ describe('assistant identity', () => {
     const request = vi.fn(async () => ({ ...applied({}), status: 'rejected', code: 'agent_profile.version_conflict' }))
     await expect(saveAssistantIdentity({
       client: client(request), agent: profile, patch: { name: 'Nova2' }
+    })).rejects.toThrow('请重新载入后重试')
+  })
+})
+
+describe('assistant avatar', () => {
+  const botRef = botMemberAvatarRef('cat', '#f4c026', '00000000-0000-4000-8000-000000000001')
+
+  it('writes only members.avatar.set and returns the read-back profile', async () => {
+    const readBack: AgentProfile = { ...profile, avatarRef: botRef, version: 4 }
+    const request = vi.fn(async (method: string) => (
+      method === 'members.get' ? readBack : applied({ agentId: 'agent_1', version: 4 })
+    ))
+    const saved = await saveAssistantAvatar({ client: client(request), agent: profile, avatarRef: botRef })
+    expect(saved).toBe(readBack)
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['members.avatar.set', 'members.get'])
+    const params = (request.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
+    expect(typeof params.commandId).toBe('string')
+    expect(params.command).toEqual({ agentId: 'agent_1', expectedVersion: 3, avatarRef: botRef })
+  })
+
+  it('clears a stored avatar to restore the automatic one', async () => {
+    const readBack: AgentProfile = { ...profile, avatarRef: null, version: 4 }
+    const request = vi.fn(async (method: string) => (
+      method === 'members.get' ? readBack : applied({ agentId: 'agent_1', version: 4 })
+    ))
+    const saved = await saveAssistantAvatar({ client: client(request), agent: profile, avatarRef: null })
+    expect(saved.avatarRef).toBeNull()
+    const params = (request.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
+    expect((params.command as Record<string, unknown>).avatarRef).toBeNull()
+  })
+
+  it('sends nothing when the stored ref is already the chosen one', async () => {
+    const idle = vi.fn(async () => applied({ version: 4 }))
+    await expect(saveAssistantAvatar({
+      client: client(idle), agent: profile, avatarRef: profile.avatarRef
+    })).resolves.toBe(profile)
+    expect(idle).not.toHaveBeenCalled()
+  })
+
+  it('refuses a removed assistant and reports a Core version conflict', async () => {
+    const removed = vi.fn(async () => applied({ version: 4 }))
+    await expect(saveAssistantAvatar({
+      client: client(removed), agent: { ...profile, presence: 'removed', removedAt: '2026-11-21T00:00:00.000Z' }, avatarRef: null
+    })).rejects.toThrow('无法保存')
+    expect(removed).not.toHaveBeenCalled()
+
+    const conflict = vi.fn(async () => ({
+      ...applied({}), status: 'rejected', code: 'agent_profile.version_conflict'
+    }))
+    await expect(saveAssistantAvatar({
+      client: client(conflict), agent: profile, avatarRef: botRef
     })).rejects.toThrow('请重新载入后重试')
   })
 })

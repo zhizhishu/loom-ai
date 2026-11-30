@@ -10,11 +10,12 @@ import { Avatar } from './Avatar'
 import { Icon } from './icons'
 import { ChoiceMenu, FormMessage, SurfaceDialog, UnsavedNotice } from './Controls'
 import { AssistantCapabilityEditor } from './AssistantCapabilityEditor'
+import { AssistantAvatarPicker } from './AssistantAvatarPicker'
 import { importPersonaMarkdownFile } from './persona-markdown'
 import { ExecutionPanel } from './ExecutionPanel'
 import {
   ASSISTANT_RUNTIME_REGISTRY, assistantIdentityOf, assistantRuntimeChoice,
-  createAssistant, piPurgeNeedsFileGrant, readAssistantRuntimeOptions, saveAssistantIdentity,
+  createAssistant, piPurgeNeedsFileGrant, readAssistantRuntimeOptions, saveAssistantAvatar, saveAssistantIdentity,
   saveAssistantRuntime, withPiPurgeFileGrant,
   type AssistantIdentity, type AssistantRuntimeKind, type AssistantRuntimeOption
 } from './assistant-service'
@@ -68,6 +69,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const [dangerConfirm, setDangerConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [wizardBusy, setWizardBusy] = useState(false)
+  const [avatarBusy, setAvatarBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [loadingRuntime, setLoadingRuntime] = useState(false)
@@ -117,6 +119,22 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     finally { if (ticket === generation.current) setBusy(false) }
   }
   const option = options.find(value => value.kind === runtime?.adapterKind) ?? null
+  // The avatar has its own Core command and version, so choosing one never
+  // touches the identity draft or the Runtime document the user is editing.
+  const saveAvatar = async (avatarRef: string | null) => {
+    if (!local || busy || avatarBusy) return
+    const ticket = generation.current
+    const stored = local
+    setAvatarBusy(true); setError(''); setMessage('')
+    try {
+      const next = await saveAssistantAvatar({ client: environment.client, agent: stored, avatarRef })
+      if (ticket !== generation.current) return
+      setLocal(next); setSelected(next.agentId)
+      setMessage(avatarRef ? '头像已保存。' : '已恢复自动头像。')
+      await onRefresh()
+    } catch (cause) { if (ticket === generation.current) setError(cause instanceof Error ? cause.message : '头像未保存，请重试。') }
+    finally { if (ticket === generation.current) setAvatarBusy(false) }
+  }
   const explicitModel = runtime?.model.mode === 'explicit' ? runtime.model : null
   const selectedModel = option?.models.find(model => model.id === explicitModel?.modelId && (!explicitModel?.dshSource || model.runtimeMetadata?.dshSource === explicitModel.dshSource)) ?? null
   const switchRuntime = (kind: string) => {
@@ -204,6 +222,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
       <div className="ln-studio-content">
         {tab === 'learned' && <AssistantLearnedTab environment={environment} agent={local}/>}
         {tab === 'identity' && <>
+          {local && <details className="ln-cap-detail ln-wizard-avatar" style={{ marginLeft:0 }}><summary>头像 <small>{local.avatarRef ? '已设为自定义头像' : '正在使用自动头像'}</small></summary><AssistantAvatarPicker client={environment.client} value={local.avatarRef} disabled={busy || avatarBusy} onChange={avatarRef => { void saveAvatar(avatarRef) }}/></details>}
           <div className="ln-field-grid"><label className="ln-field"><span>名称</span><input aria-label="助手名称" value={identity.name} maxLength={40} onChange={event => patch({ name: event.target.value })} placeholder="给它一个名字"/></label><label className="ln-field"><span>职责</span><input aria-label="助手职责" value={identity.role} maxLength={120} onChange={event => patch({ role: event.target.value })} placeholder="例如：前端工程师"/></label></div>
           <label className="ln-field"><span>它主要帮助你做什么</span><textarea aria-label="助手用途" rows={4} value={identity.purpose} onChange={event => patch({ purpose: event.target.value })} placeholder="写清目标和分工，不需要列出平台内部规则。"/></label>
           <div className="ln-panel-title"><small>从简洁职责模板开始</small><ChoiceMenu label="使用职责模板" theme={theme} value="" onChange={value => { const template = purposeTemplates.find(row => row.value === value); if (template) patch({ role: template.role, purpose: template.purpose, style: template.style, instructions: '依据实际结果汇报，遇到阻塞说清原因。用户决定是否接受成果。' }) }} choices={[{ value:'', label:'选择模板' }, ...purposeTemplates.map(template => ({ value: template.value, label:template.label, description: template.description }))]}/></div>

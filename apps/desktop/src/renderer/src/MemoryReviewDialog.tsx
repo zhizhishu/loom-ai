@@ -78,7 +78,7 @@ export function MemoryReviewDialog({
   }
   const avatar = (item: HearthReviewItem): React.JSX.Element => {
     const agent = agents.find((candidate) => candidate.agentId === item.sourceAgentId)
-    return <MemberAvatar agentId={item.sourceAgentId} avatarRef={agent?.avatarRef ?? null} displayName={agentName(item.sourceAgentId, agents)} size="mention" decorative />
+    return <MemberAvatar agentId={item.sourceAgentId} avatarRef={agent?.avatarRef ?? null} displayName={agentName(item.sourceAgentId, agents)} builtinPiPrimary={agent?.isBuiltinPiPrimary === true} size="mention" decorative />
   }
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>

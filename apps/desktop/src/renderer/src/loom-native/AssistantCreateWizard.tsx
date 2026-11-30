@@ -8,6 +8,8 @@ import { ChoiceMenu, FormMessage, SurfaceDialog } from './Controls'
 import { AssistantCreateRejected, assistantRuntimeAvailabilityLabel, assistantRuntimeSetupDefaults, piPurgeNeedsFileGrant, readAssistant, readAssistantRuntimeOptions, withPiPurgeFileGrant, type AssistantRuntimeOption } from './assistant-service'
 import { ASSISTANT_ROLE_STARTERS, type AssistantRoleStarter } from './assistant-starters'
 import { AssistantCapabilityPicker } from './AssistantCapabilityPicker'
+import { AssistantAvatarPicker } from './AssistantAvatarPicker'
+import { restoredAssistantAvatarRef } from './assistant-avatar'
 import { canCreateQuickly, finishAssistantSetup, newSetupAttempt, quickCreateDraft, setupProblemList, setupProblemStep, setupSignature, type AssistantSetupAttempt, type AssistantSetupDraft } from './assistant-onboarding'
 import './assistant-wizard.css'
 
@@ -34,11 +36,11 @@ export function recoverAssistantDraft(saved: unknown): AssistantSetupDraft | nul
   if (!saved || typeof saved !== 'object') return null
   const value = saved as Partial<AssistantSetupDraft>
   if (!value.identity || typeof value.identity.name !== 'string' || !Array.isArray(value.capabilityKeys)) return null
-  return { ...(value as AssistantSetupDraft), avatarRef:null }
+  return { ...(value as AssistantSetupDraft), avatarRef:restoredAssistantAvatarRef(value.avatarRef) }
 }
 /** One gate for step navigation and submission while any save is still in flight. */
-export function assistantWizardBusy(activity: { busy:boolean; importBusy:boolean }): boolean {
-  return activity.busy||activity.importBusy
+export function assistantWizardBusy(activity: { busy:boolean; importBusy:boolean; avatarBusy?:boolean }): boolean {
+  return activity.busy||activity.importBusy||activity.avatarBusy===true
 }
 
 export function AssistantCreateWizard({ environment, agents, theme, onCreated, onDirtyChange, onBusyChange, onOpenConnections }: {
@@ -57,7 +59,8 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
   const [loading,setLoading] = useState(true)
   const [busy,setBusy] = useState(false)
   const [importBusy,setImportBusy] = useState(false)
-  const pending = assistantWizardBusy({busy,importBusy})
+  const [avatarBusy,setAvatarBusy] = useState(false)
+  const pending = assistantWizardBusy({busy,importBusy,avatarBusy})
   const [touched,setTouched] = useState(false)
   const [error,setError] = useState('')
   // 运行端读取失败不当成首屏错误：只在用户真的进了运行方式步骤时呈现。
@@ -153,17 +156,18 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
     }
     finally{setBusy(false)}
   }
-  // 快速创建：只写身份；不写头像、运行端、能力、工作区，不建房间也不开对话，
+  // 快速创建：只写身份与已选头像；不写运行端、能力、工作区，不建房间也不开对话，
   // 所以 onCreated 拿到的是 threadId=null。
   const quickCreate=()=>{void submit(undefined,quickCreateDraft(draft))}
-  const avatarAgent=useMemo(()=>({agentId:'assistant-draft',displayName:draft.identity.name.trim()||'新',avatarRef:draft.avatarRef}) as AgentProfile,[draft.identity.name,draft.avatarRef])
+  const avatarAgent=useMemo(()=>({agentId:'assistant-draft',displayName:draft.identity.name.trim()||'新',avatarRef:draft.avatarRef,runtimeConfiguration:draft.runtime}) as AgentProfile,[draft.identity.name,draft.avatarRef,draft.runtime])
   const count=(kind:string)=>draft.capabilityKeys.filter(key=>key.startsWith(kind+':')).length
   return <div className="ln-assistant-wizard">
     <header className="ln-wizard-heading"><Avatar agent={avatarAgent} name={draft.identity.name} size={44}/><div><h3>创建你的助手</h3><p>先起个名字，其余稍后。</p></div><span>{step+1} / {STEPS.length}</span></header>
     <nav className="ln-wizard-steps" aria-label="创建助手步骤">{STEPS.map((label,index)=><button key={label} type="button" className={step===index?'is-current':index<step?'is-done':''} disabled={pending||locked} onClick={()=>{setStep(index);setError('')}} aria-current={step===index?'step':undefined}><i>{index<step?<Icon name="check" size={12}/>:index+1}</i><span>{label}</span></button>)}</nav>
     <div className="ln-wizard-body">
       {step===0&&<><div className="ln-onboarding-section-head"><div><h3>给它一个名字</h3><p>运行端、能力、工作区都能稍后配置；起点不会替你授予权限。</p></div></div>
-        <label className="ln-field"><span>名字</span><input aria-label="新助手名称" value={draft.identity.name} maxLength={40} placeholder="给这个助手起个名字" disabled={locked} onChange={event=>patch({identity:{...draft.identity,name:event.target.value}})}/><small>填好名字就能创建；其余配置都是可选项。</small></label>{identityProblems.length>0&&<FormMessage error>{identityProblems.map(issue=>issue.message).join(' ')}</FormMessage>}
+        <label className="ln-field"><span>名字</span><input aria-label="新助手名称" value={draft.identity.name} maxLength={40} placeholder="给这个助手起个名字" disabled={locked} onChange={event=>patch({identity:{...draft.identity,name:event.target.value}})}/><small>填好名字就能创建；头像和其余配置都是可选项。</small></label>{identityProblems.length>0&&<FormMessage error>{identityProblems.map(issue=>issue.message).join(' ')}</FormMessage>}
+        <details className="ln-wizard-permissions ln-wizard-avatar"><summary>头像 <small>可选；不选就按助手 ID 自动配一个会动的头像</small></summary><AssistantAvatarPicker client={environment.client} value={draft.avatarRef} disabled={locked} onBusyChange={setAvatarBusy} onChange={avatarRef=>patch({avatarRef})}/></details>
         <details className="ln-wizard-permissions ln-wizard-persona"><summary>角色与人格 <small>可选，之后也能改</small></summary><div className="ln-starter-grid" role="group" aria-label="辅助职业起点">{ASSISTANT_ROLE_STARTERS.map(item=><button type="button" className={starter===item.id?'is-selected':''} key={item.id} disabled={locked} onClick={()=>chooseStarter(item)}><span><strong>{item.name}</strong><small>{item.style.join(' · ')}</small></span>{starter===item.id&&<Icon name="check" size={14}/>}</button>)}</div>
           <div className="ln-field-grid"><label className="ln-field"><span>职责</span><input aria-label="新助手职责" value={draft.identity.role} disabled={locked} onChange={event=>patch({identity:{...draft.identity,role:event.target.value}})}/></label><label className="ln-field"><span>沟通方式</span><input aria-label="新助手沟通方式" value={draft.identity.style.join('、')} disabled={locked} onChange={event=>patch({identity:{...draft.identity,style:event.target.value.split(/[、,，]/).map(value=>value.trim()).filter(Boolean)}})}/></label></div><label className="ln-field"><span>它主要帮你做什么</span><textarea aria-label="新助手用途" rows={3} value={draft.identity.purpose} disabled={locked} onChange={event=>patch({identity:{...draft.identity,purpose:event.target.value}})}/></label></details></>}
       {step===1&&<><div className="ln-onboarding-section-head"><div><h3>选择执行引擎</h3><p>助手身份保持不变，运行方式可以以后更换。</p></div><button type="button" className="ln-action" disabled={loading} onClick={()=>{void readOptions()}}><Icon name="refresh" size={14}/>重新读取</button></div>
