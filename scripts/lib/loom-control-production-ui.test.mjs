@@ -172,8 +172,8 @@ test('real page creates and starts the work, then approves the relay scope for t
     }
     assert.deepEqual((await evalValue(rosterJs())).filter(row => row.checked).map(row => row.name).sort(), [...wantedNames].sort())
     report.steps.membersSelected = ROLE_ORDER.length
-    // The lead is chosen by ITS OWN name through the production ChoiceMenu (a RadioItem, not a menuitem).
-    const leadSelected = `document.querySelector(${JSON.stringify(UI.leadTrigger)})?.querySelector(':scope > span:not(.ln-avatar)')?.textContent.trim() === ${JSON.stringify(roles.lead.displayName)}`
+    // The first checked member is the production lead; read that row instead of localized copy.
+    const leadSelected = `document.querySelector(${JSON.stringify(UI.leadTrigger)} + ' .ln-member-copy strong')?.textContent.trim() === ${JSON.stringify(roles.lead.displayName)}`
     if (await evalValue(leadSelected) !== true) {
       assert.equal(ab.abTrustedClick(tabId, UI.leadTrigger, { env: process.env }).verdict, 'OK')
       await waitFor(`document.querySelectorAll(${JSON.stringify(UI.choiceItem)}).length > 0`, 20)
@@ -806,7 +806,7 @@ test('real page authorizes a paired Node desktop, the Pi model drives it, and re
     report.steps.pageSignedIn = true
     await browser.click('document.querySelector("#workspace-tab-computer")')
     await pause(1_500)
-    await browser.click('document.querySelector(\'button[aria-label="选择要查看的电脑"]\')')
+    await browser.click('document.querySelector(\'[data-testid="computer-target"]\')')
     await pause(900)
     await browser.click(`[...document.querySelectorAll(".ln-choice-item")].find(item => item.textContent.includes(${JSON.stringify(paired.displayName)}))`)
     await pause(3_000)
@@ -970,7 +970,7 @@ test('real page authorizes a paired Node desktop, the Pi model drives it, and re
       await browser.click('document.querySelector("#workspace-tab-computer")')
       await pause(1_500)
       if (!(await browser.evaluate(`!!${revokeButton}`))) {
-        await browser.click('document.querySelector(\'button[aria-label="选择要查看的电脑"]\')')
+        await browser.click('document.querySelector(\'[data-testid="computer-target"]\')')
         await pause(900)
         await browser.click(`[...document.querySelectorAll(".ln-choice-item")].find(item => item.textContent.includes(${JSON.stringify(paired.displayName)}))`)
         await pause(2_500)

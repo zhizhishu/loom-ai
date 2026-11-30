@@ -35,6 +35,7 @@ import { SetupChecklist } from './SetupChecklist'
 import { readWorkspaceDefault } from './workspace-defaults'
 import { readMcpConnections } from './mcp-service'
 import { resolveRoomPermission, roomPort, type RoomPort } from './room-service'
+import { useInterfaceLanguage, useUiText } from '../interface-language'
 
 // Load optional editors only when opened; keep them mounted after first use so
 // transport-unknown drafts cannot be discarded by closing a modal.
@@ -74,6 +75,9 @@ export async function resolveApprovalAndRefresh(input: {
 }
 
 export function LoomApp({ environment, onLogout, initialSettingsSection = null, onSettingsSectionChange }: Props) {
+  const t = useUiText()
+  const interfaceLanguage = useInterfaceLanguage()
+  const railLabel = (chinese: string, english: string) => interfaceLanguage === 'en' ? english : chinese
   const data = useLoomData(environment)
   const piQuestions = usePiQuestions(environment.client)
   const [hasMcpConnection, setHasMcpConnection] = useState(false)
@@ -397,17 +401,17 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     }}/>
     <PendingInbox open={pendingOpen} client={environment.client} threadIds={Array.from(new Set(data.conversations.flatMap(c=>c.threadId?[c.threadId]:[])))} theme={theme} onClose={()=>setPendingOpen(false)}/>
     <header className="ln-topbar" aria-label="LOOM 窗口栏">
-      <div className="ln-window-left"><div className="ln-traffic-lights" aria-hidden="true"><i/><i/><i/></div><IconButton icon="left" label="后退" disabled={historyIndex.current <= 0} onClick={() => navigate(-1)}/><IconButton icon="right" label="前进" disabled={historyIndex.current >= selectionHistory.current.length - 1} onClick={() => navigate(1)}/></div>
-      <button type="button" className="ln-search-trigger" onClick={() => { setQuery(''); setModal('search') }}><Icon name="search" size={14}/><span>搜索对话、助手、工作和成果</span><kbd>{shortcutKey} K</kbd></button>
-      <div className="ln-window-actions"><button className="ln-top-work" type="button" title="等待你处理的工作" aria-label="等待你处理的工作" onClick={() => openWork()}><Icon name="chat" size={15}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button></div>
+      <div className="ln-window-left"><div className="ln-traffic-lights" aria-hidden="true"><i/><i/><i/></div><IconButton icon="left" label={t('后退')} disabled={historyIndex.current <= 0} onClick={() => navigate(-1)}/><IconButton icon="right" label={t('前进')} disabled={historyIndex.current >= selectionHistory.current.length - 1} onClick={() => navigate(1)}/></div>
+      <button type="button" className="ln-search-trigger" onClick={() => { setQuery(''); setModal('search') }}><Icon name="search" size={14}/><span>{t('搜索对话、助手、工作和成果')}</span><kbd>{shortcutKey} K</kbd></button>
+      <div className="ln-window-actions"><button className="ln-top-work" type="button" title={t('等待你处理的工作')} aria-label={t('等待你处理的工作')} onClick={() => openWork()}><Icon name="chat" size={15}/>{attentionCount > 0 && <span>{attentionCount}</span>}</button></div>
     </header>
     <div className="ln-window-body"><nav className="ln-rail" aria-label="主要页面">
-      <IconButton icon="home" label="对话" active={!studioOpen && !settingsSection} onClick={() => leaveSettings(() => { setSettingsSection(null); setExpanded(false); setSidebarOpen(true); if (!active) beginConversation() })}/>
+      <IconButton icon="home" label={railLabel('对话','Threads')} active={!studioOpen && !settingsSection} onClick={() => leaveSettings(() => { setSettingsSection(null); setExpanded(false); setSidebarOpen(true); if (!active) beginConversation() })}/>
       {/* rail 的 ＋ 只开新单聊；label 保持「开始新对话」（scripts/lib/loom-browser-live-mode.mjs 的 newConversation 选择器）。 */}
-      <IconButton icon="plus" label="开始新对话" onClick={beginDirectConversation}/>
-      <IconButton icon="board" label="工作空间" onClick={() => openWork()}/>
-      <IconButton icon="dashboard" label="协作面板" active={boardOpen} onClick={() => setBoardOpen(true)}/>
-      <IconButton icon="branch" label="运行与成果" active={runSurfaceOpen} onClick={() => {
+      <IconButton icon="plus" label={t('开始新对话')} onClick={beginDirectConversation}/>
+      <IconButton icon="board" label={t('工作空间')} onClick={() => openWork()}/>
+      <IconButton icon="dashboard" label={t('协作面板')} active={boardOpen} onClick={() => setBoardOpen(true)}/>
+      <IconButton icon="branch" label={t('运行与成果')} active={runSurfaceOpen} onClick={() => {
         runSurfaceOpener.current=document.activeElement instanceof HTMLElement?document.activeElement:null
         setRunSurfaceOpen(true)
         // The Mission shell can be unchanged while the Lead has just written a
@@ -415,11 +419,11 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
         // run-facts projection cached before the plan existed.
         void data.refresh().catch(report)
       }}/>
-      <IconButton icon="files" label="工作目录" active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
-      <IconButton icon="people" label="管理助手" active={studioOpen} onClick={() => manageAssistant(activeAgent?.agentId)}/>
-      <RailBottom><IconButton icon="inbox" label="待发送" active={pendingOpen} onClick={() => setPendingOpen(true)}/>{pendingCount>0&&<small aria-label={`待发送 ${pendingCount} 条`}>{pendingCount}</small>}<IconButton icon="clock" label="会话活动" onClick={() => setModal('history')}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
+      <IconButton icon="files" label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
+      <IconButton icon="people" label={t('管理助手')} active={studioOpen} onClick={() => manageAssistant(activeAgent?.agentId)}/>
+      <RailBottom><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/>{pendingCount>0&&<small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small>}<IconButton icon="clock" label={t('会话活动')} onClick={() => setModal('history')}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
     </nav>
-      <section ref={frameRef} className="ln-frame" aria-label="LOOM 工作空间" style={{ '--ln-sidebar-width': `${panelWidths.sidebar}px`, '--ln-inspector-width': `${panelWidths.inspector}px` } as React.CSSProperties}>
+      <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')} style={{ '--ln-sidebar-width': `${panelWidths.sidebar}px`, '--ln-inspector-width': `${panelWidths.inspector}px` } as React.CSSProperties}>
         {settingsSection ? <SettingsPage section={settingsSection} onLeaveGuard={registerSettingsLeave} onSection={setSettingsSection} environment={environment} agents={data.agents} theme={theme} onTheme={setTheme} threadId={active?.threadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }} onManageAssistants={() => manageAssistant(activeAgent?.agentId)} onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={() => { setCapabilityEpoch(value => value + 1); void data.refresh().catch(report) }}/>
         : <>{sidebarOpen && <Sidebar agents={data.agents} items={data.conversations} selectedId={data.selectedId} loading={data.loading} groupRosters={groupRosters} hidden={data.hidden} onRestoreHidden={threadId => { void data.setHidden(threadId, false) }} onSelect={item => safeInspectorAction(() => { setCapabilityDirty(false); void select(item) })} onCreate={beginConversation} onCollapse={() => setSidebarOpen(false)} onEditAssistant={agentId => manageAssistant(agentId)}/>}{sidebarOpen && <PanelResizeHandle side="sidebar" frame={frameRef} widths={panelWidths} sidebarOpen={sidebarOpen} inspectorOpen={inspectorOpen} onResize={resizePanel}/> }
         {!settingsSection && <SetupChecklist agents={data.agents} hasWorkspaceDefault={typeof localStorage !== 'undefined' && readWorkspaceDefault(localStorage) !== null} hasMcpConnection={hasMcpConnection} onOpenSettings={openSettings} onCreateAssistant={() => manageAssistant(undefined, true)}/>}
@@ -445,8 +449,8 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       if (target) void select(target)
       else void data.openConversation(threadId).catch(report)
     }} onClose={() => setArtifact(null)} onRefresh={data.refresh}/>}
-    <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open) setModal(null) }}><Dialog.Portal><div className="ln-portal" data-theme={theme}><Dialog.Overlay className="ln-modal-backdrop"/><Dialog.Content className={`ln-dialog${modal === 'search' ? ' ln-search-dialog' : ''}`} aria-describedby={undefined}><header><Dialog.Title>{modal === 'search' ? '搜索' : '会话活动'}</Dialog.Title><Dialog.Close asChild><button type="button" className="ln-icon-button" aria-label="关闭"><Icon name="close"/></button></Dialog.Close></header>
-      {modal === 'search' && <><div className="ln-search-field"><Icon name="search"/><input placeholder="搜索对话、助手、工作或文件名…" aria-label="全局搜索" value={query} onChange={event => setQuery(event.target.value)} autoFocus/></div><WorkspaceSearch results={searchResults} query={query} onConversation={item => safeInspectorAction(() => { void select(item); setModal(null) })} onAssistant={agentId => { setModal(null); manageAssistant(agentId) }} onWork={searchWork} onArtifact={searchArtifact}/></>}
+    <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open) setModal(null) }}><Dialog.Portal><div className="ln-portal" data-theme={theme}><Dialog.Overlay className="ln-modal-backdrop"/><Dialog.Content className={`ln-dialog${modal === 'search' ? ' ln-search-dialog' : ''}`} aria-describedby={undefined}><header><Dialog.Title>{modal === 'search' ? t('搜索') : t('会话活动')}</Dialog.Title><Dialog.Close asChild><button type="button" className="ln-icon-button" aria-label={t('关闭')}><Icon name="close"/></button></Dialog.Close></header>
+      {modal === 'search' && <><div className="ln-search-field"><Icon name="search"/><input placeholder={t('搜索对话、助手、工作或文件名…')} aria-label={t('全局搜索')} value={query} onChange={event => setQuery(event.target.value)} autoFocus/></div><WorkspaceSearch results={searchResults} query={query} onConversation={item => safeInspectorAction(() => { void select(item); setModal(null) })} onAssistant={agentId => { setModal(null); manageAssistant(agentId) }} onWork={searchWork} onArtifact={searchArtifact}/></>}
       {modal === 'history' && <div className="ln-dialog-results"><RunActivityHistory runs={data.snapshot?.agentRuns ?? []} agents={data.agents} sending={sending} onRetry={retryLastRun}/></div>}
     </Dialog.Content></div></Dialog.Portal></Dialog.Root>
   </div>

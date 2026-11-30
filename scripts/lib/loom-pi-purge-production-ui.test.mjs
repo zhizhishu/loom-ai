@@ -22,7 +22,7 @@ const hash = data => createHash('sha256').update(data).digest('hex')
 
 // The rendered value of the Lead choice trigger; the controlled read for both the
 // re-pick decision and its read-back.
-const LEAD_TEXT_JS = 'document.querySelector(' + JSON.stringify(UI.leadTrigger) + ')?.querySelector(":scope > span:not(.ln-avatar)")?.textContent.trim()'
+const LEAD_TEXT_JS = 'document.querySelector(' + JSON.stringify(UI.leadTrigger + ' .ln-member-copy strong') + ')?.textContent.trim()'
 
 // The Lead is re-picked only when the rendered controlled value is not the target
 // member. One pick, then the rendered value is read back. Kept as one extractable
@@ -54,9 +54,9 @@ const ARTIFACT_BODY_TEXT_JS = '(() => { const doc = document.querySelector(".ln-
 const ARTIFACT_PREVIEW_SETTLED_JS = '(() => { const doc = document.querySelector(".ln-artifact-dialog .ln-artifact-document"); if (!doc) return false; if (doc.querySelector(".ln-artifact-state[data-state=reading]")) return false; return !!(doc.querySelector(".ln-markdown, .ln-artifact-text") || doc.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]")) })()'
 const ARTIFACT_DIALOG_READ_JS = '(() => { const dialog = document.querySelector(".ln-artifact-dialog"); if (!dialog) return null; const doc = dialog.querySelector(".ln-artifact-document"); const failed = doc ? doc.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]") : null; const body = doc ? doc.querySelector(".ln-markdown, .ln-artifact-text") : null; return { titleText: dialog.querySelector(".ln-artifact-title")?.textContent.trim() ?? null, settled: { state: failed ? failed.dataset.state : (body ? "ready" : "unknown"), reason: failed ? failed.dataset.reason ?? null : null }, bodyText: body ? body.innerText : null } })()'
 const STUDIO = '.ln-surface-dialog.ln-studio'
-const PERSONA_INPUT = STUDIO + ' textarea[aria-label="Pi Purge 人格提示词"]'
-const PURGE_TRIGGER = STUDIO + ' button[aria-label="Pi Purge 模式"]'
-const FILE_TRIGGER = STUDIO + ' button[aria-label="文件与任务权限"]'
+const PERSONA_INPUT = STUDIO + ' [data-testid="pi-purge-persona"]'
+const PURGE_TRIGGER = STUDIO + ' [data-testid="pi-purge-mode"]'
+const FILE_TRIGGER = STUDIO + ' [data-testid="permission-loom_file_access"]'
 const WAIT_NAMES = new Set([
   'login_form', 'app_ready', 'studio_open', 'assistant_selected', 'runtime_controls_ready',
   'purge_trigger_ready', 'purge_selection_applied', 'file_trigger_ready', 'file_selection_applied',
@@ -421,7 +421,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     click(UI.loginSubmit)
     await waitPage('app_ready', '!document.querySelector(' + JSON.stringify(UI.loginOverlay) + ') && !!document.querySelector(' + JSON.stringify(UI.appRoot) + ')', 90)
     await stage('save_append_from_ui')
-    click('.ln-rail button[aria-label="管理助手"]')
+    click('.ln-rail button[data-icon="people"]')
     await waitPage('studio_open', '!!document.querySelector(' + JSON.stringify(STUDIO) + ')')
     await clickText(STUDIO + ' .ln-studio-roster button', target.displayName, 'purge-assistant')
     await waitPage('assistant_selected', 'document.querySelector(' + JSON.stringify(STUDIO + ' .ln-studio-identity h3') + ')?.textContent.trim() === ' + JSON.stringify(target.displayName))
@@ -447,7 +447,7 @@ test('production UI saves Pi Append and starts one real file delivery with the f
     }
     report.steps.otherAssistantsUnchanged = true
     await screenshot('append-saved')
-    click(STUDIO + ' > header button[aria-label="关闭窗口"]')
+    click(STUDIO + ' > header [data-testid="surface-dialog-close"]')
     await waitPage('studio_closed', '!document.querySelector(' + JSON.stringify(STUDIO) + ')')
 
     // The tool writes this text verbatim into the Mission description. Four earlier

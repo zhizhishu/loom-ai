@@ -6,12 +6,12 @@ import { Icon } from './icons'
 export type Choice = { value: string; label: string; description?: string; icon?: ReactNode; disabled?: boolean }
 
 /** One keyboard-accessible, theme-scoped menu instead of browser-native select chrome. */
-export function ChoiceMenu({ value, choices, onChange, label, theme = 'day', disabled, className = '' }: {
+export function ChoiceMenu({ value, choices, onChange, label, theme = 'day', disabled, className = '', testId }: {
   value: string; choices: readonly Choice[]; onChange(value: string): void; label: string
-  theme?: 'day' | 'night'; disabled?: boolean; className?: string
+  theme?: 'day' | 'night'; disabled?: boolean; className?: string; testId?: string
 }) {
   const selected = choices.find(item => item.value === value)
-  return <Menu.Root><Menu.Trigger asChild><button type="button" className={`ln-choice ${className}`} aria-label={label} disabled={disabled}>
+  return <Menu.Root><Menu.Trigger asChild><button type="button" className={`ln-choice ${className}`} data-testid={testId} aria-label={label} disabled={disabled}>
     {selected?.icon}<span>{selected?.label ?? '请选择'}</span><Icon name="down" size={13}/>
   </button></Menu.Trigger><Menu.Portal><div className="ln-portal" data-theme={theme}>
     <Menu.Content className="ln-choice-menu" align="end" sideOffset={7} collisionPadding={12}>
@@ -41,10 +41,10 @@ export function SurfaceDialog({ open, title, description, theme = 'day', onClose
     <div className="ln-portal" data-theme={theme}>{!page && <Dialog.Overlay className="ln-modal-backdrop"/>}
       <Dialog.Content className={`ln-surface-dialog ${page ? 'ln-page-dialog' : ''} ${className}`} onOpenAutoFocus={openFocus} onCloseAutoFocus={onCloseAutoFocus} {...(!description ? { 'aria-describedby': undefined } : {})}>
         <header className={`ln-surface-title ${page ? 'is-page' : ''}`}><div className={page ? 'ln-page-titlebar' : ''}>
-          {page && <button type="button" className="ln-page-back" aria-label={closeLabel} onClick={onClose}><Icon name="left" size={16}/><span>{closeLabel}</span></button>}
+          {page && <button type="button" className="ln-page-back" data-testid="surface-dialog-back" aria-label={closeLabel} onClick={onClose}><Icon name="left" size={16}/><span>{closeLabel}</span></button>}
           <div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>
         </div>
-          {!page && <button type="button" className="ln-icon-button" aria-label={closeLabel} onClick={onClose}><Icon name="close"/></button>}</header>
+          {!page && <button type="button" className="ln-icon-button" data-testid="surface-dialog-close" aria-label={closeLabel} onClick={onClose}><Icon name="close"/></button>}</header>
         {children}
       </Dialog.Content>
     </div>

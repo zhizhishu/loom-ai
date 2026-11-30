@@ -12,6 +12,7 @@ import { FormMessage, SurfaceDialog } from './Controls'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon, type IconName } from './icons'
 import { HookScopeSummary } from './HookScopeSummary'
+import { UiText, uiAttribute } from '../interface-language'
 
 const categories: { kind: CapabilityKind; label: string; icon: IconName; help: string }[] = [
   { kind: 'skill', label: 'Skills', icon: 'bulb', help: '选择这个助手可以按需使用的工作方法。' },
@@ -51,9 +52,9 @@ export function CapabilityRow({ item, icon, saving, refusal, onToggle }: {
       <button type="button" className="ln-toggle" role="switch" aria-checked={item.selected} aria-label={`${item.selected ? '关闭' : '启用'} ${item.name}`}
         disabled={saving || blocked} title={blocked ? refusalMessage(refusal) : undefined} onClick={onToggle}><i/></button>
     </div>
-    {item.sourceError && <div className="ln-cap-detail">来源不可用，仍可关闭已有选择。</div>}
+    {item.sourceError && <div className="ln-cap-detail">{<UiText zh={"来源不可用，仍可关闭已有选择。"} />}</div>}
     {hint && <div className="ln-cap-detail">{hint}</div>}
-    {item.hookDefinition && <details className="ln-cap-detail"><summary>查看 Hook 正文和范围</summary><HookScopeSummary scope={item.hookDefinition.reviewScope}/><pre>{item.hookDefinition.body}</pre></details>}
+    {item.hookDefinition && <details className="ln-cap-detail"><summary>{<UiText zh={"查看 Hook 正文和范围"} />}</summary><HookScopeSummary scope={item.hookDefinition.reviewScope}/><pre>{item.hookDefinition.body}</pre></details>}
   </article>
 }
 
@@ -141,13 +142,13 @@ export function CapabilityPanel({ client, agent, threadId, theme = 'day', compac
   const rows = userItems.filter(item => item.kind === kind && matchesQuery(item, query))
   const total = counts.skill + counts.mcp + counts.rule + counts.hook
   return <section className={`ln-capability-panel ${compact ? 'is-compact' : ''}`} aria-label={`${agent.displayName}的能力`}>
-    <nav className="ln-segment-tabs" aria-label="能力分类">{categories.map(entry => <button type="button" key={entry.kind}
+    <nav className="ln-segment-tabs" aria-label={uiAttribute("能力分类")}>{categories.map(entry => <button type="button" key={entry.kind}
       className={kind === entry.kind ? 'is-selected' : ''} aria-pressed={kind === entry.kind} onClick={() => setKind(entry.kind)}>
-      {entry.label}<span className="ln-cap-count">{catalog ? counts[entry.kind] : '—'}</span>
+      {entry.kind==='rule'?uiAttribute('规则'):entry.label}<span className="ln-cap-count">{catalog ? counts[entry.kind] : '—'}</span>
     </button>)}</nav>
-    <div className="ln-panel-title"><small>{category.help}</small>{onLibrary && <button type="button" className="ln-icon-button" aria-label="添加能力" onClick={onLibrary}><Icon name="plus" size={17}/></button>}</div>
-    <label className="ln-cap-search"><Icon name="search" size={14}/><input placeholder="搜索名称或来源…" aria-label="搜索能力" value={query} onChange={event => setQuery(event.target.value)}/></label>
-    {loading ? <p className="ln-inspector-empty" role="status">正在读取能力…</p> : !catalog ? <><FormMessage error>{error || '能力读取失败。'}</FormMessage><button type="button" className="ln-action" onClick={() => { void load() }}>重新读取</button></> : <>
+    <div className="ln-panel-title"><small>{uiAttribute(category.help)}</small>{onLibrary && <button type="button" className="ln-icon-button" aria-label={uiAttribute("添加能力")} onClick={onLibrary}><Icon name="plus" size={17}/></button>}</div>
+    <label className="ln-cap-search"><Icon name="search" size={14}/><input placeholder={uiAttribute("搜索名称或来源…")} aria-label={uiAttribute("搜索能力")} value={query} onChange={event => setQuery(event.target.value)}/></label>
+    {loading ? <p className="ln-inspector-empty" role="status">{<UiText zh={"正在读取能力…"} />}</p> : !catalog ? <><FormMessage error>{error || '能力读取失败。'}</FormMessage><button type="button" className="ln-action" onClick={() => { void load() }}>{<UiText zh={"重新读取"} />}</button></> : <>
       {error && <FormMessage error>{error}</FormMessage>}
       <div className="ln-cap-list">{rows.map(item => {
         // 同一道门禁：新启用时才拦，已勾上的仍可取消。
@@ -155,20 +156,20 @@ export function CapabilityPanel({ client, agent, threadId, theme = 'day', compac
         return <CapabilityRow key={itemKey(item)} item={item} icon={category.icon} saving={saving}
           refusal={refusal} onToggle={() => toggle(item)}/>
       })}</div>
-      {!rows.length && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name={category.icon} size={18}/></EmptyMedia><EmptyTitle>{query ? '没有匹配的能力' : kind === 'skill' ? '尚未添加 Skills' : kind === 'mcp' ? '尚未配置工具连接' : kind === 'rule' ? '尚未添加规则' : '尚未添加 Hooks'}</EmptyTitle><EmptyDescription>{query ? '换一个关键词，或清除搜索查看全部能力。' : category.help}</EmptyDescription></EmptyHeader><EmptyContent>{query ? <button type="button" className="ln-action" onClick={() => setQuery('')}>清除搜索</button> : onLibrary ? <button type="button" className="ln-action" onClick={onLibrary}>打开能力库</button> : null}</EmptyContent></Empty>}
+      {!rows.length && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name={category.icon} size={18}/></EmptyMedia><EmptyTitle>{query ? '没有匹配的能力' : kind === 'skill' ? '尚未添加 Skills' : kind === 'mcp' ? '尚未配置工具连接' : kind === 'rule' ? '尚未添加规则' : '尚未添加 Hooks'}</EmptyTitle><EmptyDescription>{query ? '换一个关键词，或清除搜索查看全部能力。' : category.help}</EmptyDescription></EmptyHeader><EmptyContent>{query ? <button type="button" className="ln-action" onClick={() => setQuery('')}>{<UiText zh={"清除搜索"} />}</button> : onLibrary ? <button type="button" className="ln-action" onClick={onLibrary}>{<UiText zh={"打开能力库"} />}</button> : null}</EmptyContent></Empty>}
       <div className={`ln-cap-state ${saved && !dirty ? 'is-saved' : ''}`}><Icon name={dirty ? 'clock' : 'check'} size={13}/><span>{dirty ? '修改尚未保存' : saved ? '已保存，下次运行采用新选择' : `已选 ${total} 项`}</span></div>
-      {preview === 'ready' && <FormMessage>已生成下次运行的配置。</FormMessage>}
-      {preview === 'unsupported' && <FormMessage>当前运行端不支持配置预览，已保存的选择会保留。</FormMessage>}
-      {preview === 'error' && <FormMessage error>运行配置预览失败，已保存的选择不受影响。</FormMessage>}
+      {preview === 'ready' && <FormMessage>{<UiText zh={"已生成下次运行的配置。"} />}</FormMessage>}
+      {preview === 'unsupported' && <FormMessage>{<UiText zh={"当前运行端不支持配置预览，已保存的选择会保留。"} />}</FormMessage>}
+      {preview === 'error' && <FormMessage error>{<UiText zh={"运行配置预览失败，已保存的选择不受影响。"} />}</FormMessage>}
       <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={saving || dirty || preview === 'reading'} onClick={() => { void inspectNextRun() }}>{preview === 'reading' ? '检查中…' : '检查下次配置'}</button>
         <button type="button" className="ln-action is-primary" disabled={!dirty || saving} onClick={requestSave}>{saving ? '保存中…' : '保存选择'}</button></footer>
     </>}
-    <SurfaceDialog open={review !== null} title="确认这次能力授权" description="只适用于列出的内容和运行范围，不授予整机或其他助手的权限。" theme={theme} onClose={() => { if (!saving) setReview(null) }} className="ln-room-dialog">
+    <SurfaceDialog open={review !== null} title={uiAttribute("确认这次能力授权")} description={uiAttribute("只适用于列出的内容和运行范围，不授予整机或其他助手的权限。")} theme={theme} onClose={() => { if (!saving) setReview(null) }} className="ln-room-dialog">
       <div className="ln-room-content">{review && <>
         {highRiskToConfirm(items, catalog?.items ?? []).map(item => <div className="ln-review-card" key={itemKey(item)}><h3>{item.name}</h3><p>{item.note || '此能力可能执行命令或修改外部资源。'}</p></div>)}
         {review.entries.map(entry => <div className="ln-review-card" key={entry.id}><h3>{entry.name}</h3><HookScopeSummary scope={entry.scope}/><pre>{entry.body}</pre></div>)}
         {error && <FormMessage error>{error}</FormMessage>}
-        <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={saving} onClick={() => setReview(null)}>取消</button><button type="button" className="ln-action is-primary" disabled={saving} onClick={() => { void submit(review) }}>{saving ? '保存中…' : '确认范围并保存'}</button></footer>
+        <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={saving} onClick={() => setReview(null)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" disabled={saving} onClick={() => { void submit(review) }}>{saving ? '保存中…' : '确认范围并保存'}</button></footer>
       </>}</div>
     </SurfaceDialog>
   </section>

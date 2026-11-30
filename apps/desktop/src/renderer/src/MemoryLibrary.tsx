@@ -671,7 +671,7 @@ export function MemoryLibrary({
       data-startup-route="memory"
       data-startup-status={loading ? 'loading' : error && !library ? 'waiting' : 'ready'}
     >
-      {mobile && selectedMemory && <div className="mobile-memory-back"><MobileBack label={uiAttribute("返回记忆列表")} onClick={() => setSelectedMemoryId(null)} /><span><UiText zh={"记忆"} /></span></div>}
+      {mobile && selectedMemory && <div className="mobile-memory-back"><div data-testid="memory-back-list"><MobileBack label={uiAttribute("返回记忆列表")} onClick={() => setSelectedMemoryId(null)} /></div><span><UiText zh={"记忆"} /></span></div>}
 
       {/* 分区标题由页面画；概览/复查入口/新增 都在原生分区的槽位里，事实行用 SettingRow。 */}
       <SettingsSection id="memory-overview" title={uiAttribute("概览")}

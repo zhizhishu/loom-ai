@@ -31,7 +31,7 @@ export async function exerciseBrowserManagement({ web, read, fixture, capture, o
   assert.equal((await read('memory.list')).memories.find(item=>item.id===memory.id).lifecycle, 'retired')
   await capture('web-memory-management.png')
 
-  await web.click(`document.querySelector('.rail-button[aria-label="队员"]')`)
+  await web.click(`document.querySelector('[data-testid="nav-members"]')`)
   const member = (await read('members.list')).find(item=>item.presence==='present')
   const memberButton = `[...document.querySelectorAll('.member-sidebar-select')].find(e=>e.getAttribute('aria-label')?.startsWith(${JSON.stringify(member.displayName + '，')}))`
   await web.wait(`Boolean(${memberButton})`)
@@ -62,7 +62,7 @@ export async function exerciseBrowserManagement({ web, read, fixture, capture, o
   await web.wait(`Boolean(document.querySelector('.member-portrait img')?.naturalWidth) || [...document.querySelectorAll('.member-avatar img')].some(e=>e.src.startsWith('blob:') && e.naturalWidth>0)`)
   await capture('web-member-avatar.png')
 
-  await web.click(`document.querySelector('.rail-button[aria-label="定时任务"]')`)
+  await web.click(`document.querySelector('[data-testid="nav-automations"]')`)
   await click('新建')
   await fill('.automation-name-input', 'Browser management fixture')
   await fill('.automation-prompt-input', 'Isolated future schedule; do not run during acceptance.')

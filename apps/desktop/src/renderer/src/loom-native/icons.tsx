@@ -56,5 +56,5 @@ export function Icon({ name, size = 18, className = '', style }: { name: IconNam
   return <svg className={`ln-icon ${className}`} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={style}>{paths[name]}</svg>
 }
 export function IconButton({ icon, label, onClick, active, disabled, className = '' }: { icon: IconName; label: string; onClick?(): void; active?: boolean; disabled?: boolean; className?: string }) {
-  return <button type="button" className={`ln-icon-button ${active ? 'is-active' : ''} ${className}`} aria-label={label} title={label} onClick={onClick} disabled={disabled}><Icon name={icon}/></button>
+  return <button type="button" className={`ln-icon-button ${active ? 'is-active' : ''} ${className}`} data-icon={icon} aria-label={label} title={label} onClick={onClick} disabled={disabled}><Icon name={icon}/></button>
 }

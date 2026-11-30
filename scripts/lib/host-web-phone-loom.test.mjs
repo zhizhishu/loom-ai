@@ -94,12 +94,12 @@ test('iPhone 390x844 keeps the phone flows in one column with the home bar respe
 
     stage = 'open group from the phone rail'
     // 准备清单是真实 onboarding 覆盖层：先关掉它，截图才拍得到会话本身（不是 fixture 注入）。
-    if (await browser.evaluate(`document.querySelector('.ln-setup-checklist [aria-label="关闭引导"]') !== null`)) {
-      await browser.click(`document.querySelector('.ln-setup-checklist [aria-label="关闭引导"]')`)
+    if (await browser.evaluate(`document.querySelector('.ln-setup-checklist button[data-icon="close"]') !== null`)) {
+      await browser.click(`document.querySelector('.ln-setup-checklist button[data-icon="close"]')`)
       await browser.wait(`document.querySelector('.ln-setup-checklist') === null`)
     }
-    await browser.wait(`document.querySelector('.ln-rail [aria-label="对话"]') !== null`)
-    await browser.click(`document.querySelector('.ln-rail [aria-label="对话"]')`)
+    await browser.wait(`document.querySelector('.ln-rail button[data-icon="home"]') !== null`)
+    await browser.click(`document.querySelector('.ln-rail button[data-icon="home"]')`)
     await browser.wait(`[...document.querySelectorAll('.ln-sidebar .ln-conversation-row')].some(row => row.textContent.includes(${JSON.stringify(groupName)}))`)
     const sidebar = await browser.evaluate(`(() => { const r = document.querySelector('.ln-sidebar').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width } })()`)
     assert.ok(sidebar.left >= 0 && sidebar.right <= PHONE.width + 0.5, `sidebar overlay stays inside 390px: ${JSON.stringify(sidebar)}`)

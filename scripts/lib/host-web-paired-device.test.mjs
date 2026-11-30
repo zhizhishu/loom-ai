@@ -319,7 +319,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
       await phone.click(`(() => { const row = ${memoryRow}; row.scrollIntoView({ block: 'center' }); return row })()`)
       await phone.wait(`(() => { const library = document.querySelector('.ln-memory-library'); const detail = library?.querySelector('.ln-native-body'); return library?.dataset.mobileDetail === 'true' && detail?.textContent.includes(${JSON.stringify(body)}) && getComputedStyle(detail).display !== 'none' })()`)
       await phone.capture(join(output, 'phone-390x844-native-memory-detail.png'))
-      await phone.click(`document.querySelector('.ln-memory-library button[aria-label="返回记忆列表"]')`)
+      await phone.click(`document.querySelector('.ln-memory-library [data-testid="memory-back-list"] button')`)
       await phone.wait(`(() => { const library = document.querySelector('.ln-memory-library'); const list = library?.querySelector('.ln-native-nav'); return !library?.dataset.mobileDetail && getComputedStyle(list).display !== 'none' })()`)
       assert.equal(await phone.evaluate(`document.querySelector(${JSON.stringify(search)}).value`), body, 'Back preserves the search')
       assert.equal(await phone.evaluate(`!!(${memoryRow})`), true, 'the real record remains in the list after Back')
