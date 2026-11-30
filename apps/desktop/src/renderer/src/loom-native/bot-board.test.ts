@@ -7,6 +7,7 @@ import type {
   AgentProfile,
   LoomArtifact,
   LoomCandidate,
+  LoomPlan,
   LoomTask,
   MissionRecord,
   WorkBundle,
@@ -74,10 +75,35 @@ function artifact(overrides: Partial<LoomArtifact> & Pick<LoomArtifact, 'artifac
     contentType: 'text/markdown', creatorId: 'a', createdAt: at, ...rest
   }
 }
-function bundle(record: MissionRecord, overrides: Partial<Omit<WorkBundle, 'mission'>> = {}): WorkBundle {
+// Core 只通过 `loom_task JOIN loom_plan` 按 Mission 读取任务
+// （crates/rovai-core/src/loom.rs:269-280），所以有任务的 Bundle 必然带着
+// 该 Mission 的 plan，且每个 task/artifact 的 planId 指向同一份 plan。
+function plan(record: MissionRecord): LoomPlan {
   return {
-    mission: record, plan: null, tasks: [], candidates: [], artifacts: [], reviews: [], verifications: [],
-    ...overrides
+    planId: `plan-${record.missionId}`,
+    missionId: record.missionId,
+    goal: record.title,
+    acceptanceCriteria: { version: 'v1', criteria: [] },
+    createdAt: at,
+    revision: 1
+  }
+}
+function bundle(record: MissionRecord, overrides: Partial<Omit<WorkBundle, 'mission'>> = {}): WorkBundle {
+  const recordPlan = overrides.plan ?? plan(record)
+  const tasks = (overrides.tasks ?? []).map(item => ({ ...item, planId: recordPlan.planId }))
+  const artifacts = (overrides.artifacts ?? []).map(item => ({ ...item, planId: recordPlan.planId }))
+  return {
+    mission: record,
+    plan: recordPlan,
+    tasks,
+    candidates: [],
+    artifacts,
+    reviews: [],
+    verifications: [],
+    ...overrides,
+    plan: recordPlan,
+    tasks,
+    artifacts
   }
 }
 function observedControl(missionId: string): WorkControlFacts {

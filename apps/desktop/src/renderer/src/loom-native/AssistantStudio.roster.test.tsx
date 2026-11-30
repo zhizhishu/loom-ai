@@ -60,9 +60,31 @@ const agents: AgentProfile[] = [
 
 // 一个真实的 Claude 安装：权限描述符与 Core 的 claude_code_permission_options 一致，
 // 只声明 permission_mode，没有 Codex 的 sandbox_mode；schema 也是 Core 当前下发的 1。
-const claudeModel = {
-  id: 'claude-sonnet-4-6',
+// Native 模型行保留 SDK 原始条目（runtimeMetadata.value 必须等于 id），
+// 与 claude_code_models / ready 校验在 agent_runtime_adapter.rs:1918-2048（尤其 2001-2048）的约束一致。
+const claudeNativeModelRow = {
+  value: 'claude-sonnet-4-6',
   displayName: 'Claude Sonnet 4.6',
+  description: 'Claude Sonnet 4.6 native selection',
+  resolvedModel: 'claude-sonnet-4-6-20260219',
+  aliases: ['sonnet'],
+  supportsEffort: true,
+  supportedEffortLevels: ['low', 'high'],
+  supportsAdaptiveThinking: true
+}
+const claudeRuntimeDefaultModel = {
+  id: 'claude-code://runtime-default',
+  displayName: 'Claude Code runtime default',
+  isDefault: true,
+  hidden: false,
+  deprecated: false,
+  options: []
+} satisfies ModelDescriptor
+const claudeModel = {
+  id: claudeNativeModelRow.value,
+  displayName: claudeNativeModelRow.displayName,
+  description: claudeNativeModelRow.description,
+  runtimeMetadata: claudeNativeModelRow,
   isDefault: false,
   hidden: false,
   deprecated: false,
@@ -70,11 +92,32 @@ const claudeModel = {
     key: 'effort',
     label: 'effort',
     valueType: 'enum',
-    values: [{ value: 'low', label: 'low' }, { value: 'high', label: 'high' }],
+    values: claudeNativeModelRow.supportedEffortLevels.map(value => ({ value, label: value })),
     defaultValue: null,
     scope: 'run'
   }]
 } satisfies ModelDescriptor
+// Claude ready 探针会补齐 machine-ready 能力，并带 model.catalog.initialize；
+// 这些能力在写入快照前已经 sort/dedup（agent_runtime_adapter.rs:2022-2048）。
+const claudeReadyCapabilities = [
+  'builtin_cli.transport.v46',
+  'cli.print',
+  'context.charter.native_append',
+  'conversation.create',
+  'conversation.resume',
+  'input.stream_json',
+  'mcp.external_projection.additive_per_run',
+  'mcp.same_name_policy.rovai_wins',
+  'model.catalog.initialize',
+  'model.select',
+  'output.json',
+  'permission.mode',
+  'process.interrupt',
+  'session.no_persistence',
+  'team_tool.allow',
+  'team_tool.mcp_config',
+  'workspace.additional_roots'
+]
 const claudePermission = {
   key: 'permission_mode',
   label: 'permission-mode',
@@ -121,18 +164,23 @@ const claudeInstallation = {
     probeStatus: 'ready',
     permissionSchemaVersion: 1,
     permissionSchemaDigest: 'sha256:permissions',
-    capabilities: [],
-    protocols: [],
-    models: [claudeModel],
+    capabilities: claudeReadyCapabilities,
+    protocols: ['claude-code-print-v1'],
+    models: [claudeRuntimeDefaultModel, claudeModel],
     permissionOptions: [claudePermission],
     observedAt: at,
     lastAttemptedAt: at,
     lastSuccessfulProbeAt: at,
     staleAt: null,
     lastError: null,
-    nativeSessionCompatibilityKey: null
+    nativeSessionCompatibilityKey: 'claude-code-cli:print-v1'
   },
-  modelCatalog: { status: 'fresh', observedAt: null, revalidateAfter: null, expiresAt: null },
+  modelCatalog: {
+    status: 'fresh',
+    observedAt: at,
+    revalidateAfter: '2026-11-20T00:01:00.000Z',
+    expiresAt: '2026-11-21T00:00:00.000Z'
+  },
   memberRuntimeDefaults: claudeDefaults,
   lastProbeAttempt: null,
   relocationHistory: [],

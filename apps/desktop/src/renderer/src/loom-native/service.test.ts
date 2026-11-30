@@ -455,27 +455,30 @@ describe('pending approval resolution', () => {
     registerProject: async () => undefined,
     nativeDirectoryPicker: false
   })
-  /** A real approval receipt, never the thread.messages.send fixture above. */
-  const approvalReceipt = (status: 'applied' | 'accepted' | 'rejected'): StoredCommandResult => ({
+  /** Core's real action.approval.resolve receipt. */
+  const approvalReceipt = (status: 'applied' | 'rejected'): StoredCommandResult => ({
     commandId: 'approval-command',
-    commandType: 'action.approvals.resolve',
+    commandType: 'action.approval.resolve',
     status,
-    code: status === 'rejected' ? 'approval.version_conflict' : 'ok',
-    payload: status === 'rejected' ? {} : {
-      approvalId: 'approval-1', actionId: 'action-1',
-      decision: status === 'accepted' ? 'accepted' : 'approved', optionId: 'session'
+    code: status === 'rejected' ? 'approval.version_conflict' : 'approval.resolved',
+    payload: status === 'rejected' ? { message: 'Approval version is stale' } : {
+      approvalId: 'approval-1', actionId: 'action-1', decision: 'approved', optionId: 'session'
     },
     resultEntity: status === 'rejected' ? null : { entityType: 'approval', entityId: 'approval-1' },
     recordedAt: '2026-11-22T00:00:01.000Z'
   })
+  /** Synthetic resolver branch only: Core's action.approval.resolve never emits accepted. */
+  const syntheticAcceptedReceipt: StoredCommandResult = {
+    ...approvalReceipt('applied'), status: 'accepted', code: 'synthetic.accepted'
+  }
   const approvalSnapshot = { thread: { id: 'thread-1' }, approvals: [pendingApproval] }
 
-  it.each(['applied', 'accepted'] as const)('sends the exact pending version and selected option, and only an %s receipt is success', async status => {
-    const request = vi.fn().mockResolvedValue(approvalReceipt(status))
+  it('sends the exact pending version and selected option, and treats Core\'s applied approval.resolved receipt as success', async () => {
+    const request = vi.fn().mockResolvedValue(approvalReceipt('applied'))
     const result = await resolveRoomPermission(port(request), {
       threadId: 'thread-1', approval: pendingApproval, optionId: 'session'
     })
-    expect(result).toMatchObject({ status, commandType: 'action.approvals.resolve' })
+    expect(result).toMatchObject({ status: 'applied', commandType: 'action.approval.resolve', code: 'approval.resolved' })
     expect(request).toHaveBeenCalledTimes(1)
     expect(request).toHaveBeenCalledWith('action.approvals.resolve', {
       commandId: expect.any(String),
@@ -485,6 +488,15 @@ describe('pending approval resolution', () => {
       optionId: 'session',
       reason: '用户选择原生选项：session。'
     })
+  })
+
+  it('accepts the synthetic accepted status as a resolver branch, not as a Core approval receipt', async () => {
+    const request = vi.fn().mockResolvedValue(syntheticAcceptedReceipt)
+    const result = await resolveRoomPermission(port(request), {
+      threadId: 'thread-1', approval: pendingApproval, optionId: 'session'
+    })
+    expect(result).toMatchObject({ status: 'accepted', commandType: 'action.approval.resolve' })
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it('never turns a rejected, missing or unrecognized receipt into success', async () => {
@@ -507,14 +519,26 @@ describe('pending approval resolution', () => {
     expect(unrecognized).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['applied', 'accepted'] as const)('refreshes the room after an %s approval receipt', async status => {
-    const request = vi.fn().mockResolvedValue(approvalReceipt(status))
+  it('refreshes the room after Core\'s applied approval.resolved receipt', async () => {
+    const request = vi.fn().mockResolvedValue(approvalReceipt('applied'))
     const refresh = vi.fn().mockResolvedValue(undefined)
     const result = await resolveApprovalAndRefresh({
       snapshot: approvalSnapshot, approvalId: 'approval-1', optionId: 'session',
       port: port(request), refresh
     })
-    expect(result).toMatchObject({ status, commandType: 'action.approvals.resolve' })
+    expect(result).toMatchObject({ status: 'applied', commandType: 'action.approval.resolve', code: 'approval.resolved' })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes the room for the synthetic accepted branch without presenting it as Core wire', async () => {
+    const request = vi.fn().mockResolvedValue(syntheticAcceptedReceipt)
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    const result = await resolveApprovalAndRefresh({
+      snapshot: approvalSnapshot, approvalId: 'approval-1', optionId: 'session',
+      port: port(request), refresh
+    })
+    expect(result).toMatchObject({ status: 'accepted', commandType: 'action.approval.resolve' })
     expect(request).toHaveBeenCalledTimes(1)
     expect(refresh).toHaveBeenCalledTimes(1)
   })
