@@ -14,6 +14,24 @@ const nestedSandboxProbe = {
   stderr: 'sandbox-exec: sandbox_apply: Operation not permitted\n'
 }
 
+const electronFixtureImport = /from ['"]electron['"]/
+const admissionImport = /from ['"]\.\/electron-sandbox-capability\.mjs['"]/
+// The guard is a semantic shape rather than a layout: any whitespace and any fixture
+// identifier are admissible, as long as the shared admission is negated and short-circuits.
+const admissionGuard = /if\s*\(\s*!admitElectronIntegrationTest\(\s*\w+\s*\)\s*\)\s*return/
+
+function sandboxAdmissionViolation(source, file) {
+  if (!electronFixtureImport.test(source)) return null
+  if (!admissionImport.test(source)) return `${file} must import the shared admission`
+  if (!admissionGuard.test(source)) return `${file} must run the shared admission`
+  const admissionOffset = source.search(admissionGuard)
+  const fixtureOffset = source.indexOf('mkdtemp(')
+  if (fixtureOffset !== -1 && !(admissionOffset < fixtureOffset)) {
+    return `${file} must run the shared admission before fixture setup`
+  }
+  return null
+}
+
 test('every real Electron fixture uses the shared sandbox capability admission', async () => {
   const files = (await readdir(import.meta.dirname))
     .filter((file) => file.endsWith('.test.mjs'))
@@ -22,27 +40,64 @@ test('every real Electron fixture uses the shared sandbox capability admission',
     file,
     source: await readFile(join(import.meta.dirname, file), 'utf8')
   })))
-  const electronFixtures = sources.filter(({ source }) => /from ['"]electron['"]/.test(source))
+  const electronFixtures = sources.filter(({ source }) => electronFixtureImport.test(source))
 
   assert.ok(electronFixtures.length > 0, 'expected at least one real Electron fixture')
   for (const { file, source } of electronFixtures) {
-    assert.match(
-      source,
-      /from ['"]\.\/electron-sandbox-capability\.mjs['"]/,
-      `${file} must import the shared admission`
-    )
-    assert.match(
-      source,
-      /if \(!admitElectronIntegrationTest\(t\)\) return/,
-      `${file} must run the shared admission`
-    )
-    const admissionOffset = source.indexOf('if (!admitElectronIntegrationTest(t)) return')
-    const fixtureOffset = source.indexOf('mkdtemp(')
-    assert.ok(
-      fixtureOffset === -1 || admissionOffset < fixtureOffset,
-      `${file} must run the shared admission before fixture setup`
-    )
+    const violation = sandboxAdmissionViolation(source, file)
+    assert.equal(violation, null, violation)
   }
+})
+
+test('the admission guard is recognized regardless of whitespace and fixture identifier', () => {
+  for (const guard of [
+    'if(!admitElectronIntegrationTest(t))return',
+    'if (!admitElectronIntegrationTest(context)) return',
+    'if (!admitElectronIntegrationTest( context ))\n  return'
+  ]) {
+    assert.match(guard, admissionGuard)
+  }
+})
+
+// Counter-example for the relaxed shape: importing both modules is not enough.
+// Without the negated admission the fixture would run in the sandbox, so the scan must reject it.
+test('an Electron fixture without the admission guard is still rejected', () => {
+  const electronModule = 'electron'
+  const unguarded = [
+    `import electron from '${electronModule}'`,
+    "import { mkdtemp } from 'node:fs/promises'",
+    "import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'",
+    '',
+    "test('unguarded Electron fixture', async () => {",
+    "  const root = await mkdtemp('/tmp/unguarded-electron-')",
+    '  assert.ok(electron)',
+    '})'
+  ].join('\n')
+
+  assert.equal(
+    sandboxAdmissionViolation(unguarded, 'unguarded.test.mjs'),
+    'unguarded.test.mjs must run the shared admission'
+  )
+})
+
+test('an Electron fixture that admits only after fixture setup is still rejected', () => {
+  const electronModule = 'electron'
+  const lateAdmission = [
+    `import electron from '${electronModule}'`,
+    "import { mkdtemp } from 'node:fs/promises'",
+    "import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'",
+    '',
+    "test('late admission', async (context) => {",
+    "  const root = await mkdtemp('/tmp/late-admission-')",
+    '  if(!admitElectronIntegrationTest(context))return',
+    '  assert.ok(electron)',
+    '})'
+  ].join('\n')
+
+  assert.equal(
+    sandboxAdmissionViolation(lateAdmission, 'late-admission.test.mjs'),
+    'late-admission.test.mjs must run the shared admission before fixture setup'
+  )
 })
 
 test('the macOS sandbox probe recognizes only the known nested-sandbox denial', () => {
