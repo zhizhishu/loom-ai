@@ -28,8 +28,9 @@ describe('Pi provider settings form', () => {
     expect(markup).toContain('Pi 连接')
     expect(markup).toContain('aria-label="接口协议"')
     expect(markup).toContain('aria-label="网关地址"')
-    expect(markup).toContain('placeholder="https://api.openai.com/v1"')
+    expect(markup).toContain('placeholder="https://oct.agent-ai.vip/v1"')
     expect(markup).toContain('aria-label="模型 ID"')
+    expect(markup).toContain('placeholder="deepseek-v4.1-flash"')
     expect(markup).toContain('aria-label="Key"')
     expect(markup).toContain('type="password"')
     expect(markup).toContain('保存连接')
@@ -54,7 +55,7 @@ describe('Pi provider settings form', () => {
     expect(markup).toMatch(/<input class="pi-api-input"[^>]*value="openai-completions"[^>]*checked=""|<input class="pi-api-input"[^>]*checked=""[^>]*value="openai-completions"/)
     // Each protocol has its own common Base URL hint; changing the protocol never fills the field.
     expect(PI_PROVIDER_API_OPTIONS.map((option) => piProviderBaseUrlPlaceholder(option.value))).toEqual([
-      'https://api.openai.com/v1',
+      'https://oct.agent-ai.vip/v1',
       'https://api.openai.com/v1',
       'https://api.openai.com/v1',
       'https://api.anthropic.com',

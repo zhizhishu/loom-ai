@@ -19,7 +19,7 @@ export type PiModelProviderDraft = {
 export const PI_PROVIDER_API_OPTIONS = [
   {
     value: 'openai-completions', label: 'OpenAI 兼容（Chat Completions）', shortLabel: 'Chat', detail: 'OpenAI 兼容 · Chat Completions', icon: 'chat',
-    baseUrlPlaceholder: 'https://api.openai.com/v1', modelPlaceholder: 'gpt-5.2'
+    baseUrlPlaceholder: 'https://oct.agent-ai.vip/v1', modelPlaceholder: 'deepseek-v4.1-flash'
   },
   {
     value: 'openai-responses', label: 'OpenAI Responses', shortLabel: 'Responses', detail: 'OpenAI Responses API', icon: 'sparkle',
