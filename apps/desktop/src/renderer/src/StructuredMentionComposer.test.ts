@@ -13,7 +13,7 @@ import {
   structuredSkillOptions
 } from './StructuredMentionComposer'
 import { composerTypeaheadEnterAction } from './ComposerTypeaheadPlugin'
-import { RovaiComposerExtension } from './RovaiComposerExtension'
+import { LoomComposerExtension } from './LoomComposerExtension'
 import type { ComposerSkillOption } from './composer-skill-picker'
 import { botMemberAvatarRef, type GeneralPreferencesApi, type InterfaceLanguage } from '@contracts'
 import { changeInterfaceLanguage } from './interface-language'
@@ -72,7 +72,7 @@ describe('StructuredMentionComposer V2', () => {
   })
 
   it('keeps the module-level Extension configuration stable', () => {
-    expect(RovaiComposerExtension).toBe(RovaiComposerExtension)
+    expect(LoomComposerExtension).toBe(LoomComposerExtension)
   })
 
   it('offers one all-members choice and filters only mentionable members', () => {

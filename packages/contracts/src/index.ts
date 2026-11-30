@@ -3089,20 +3089,27 @@ export interface StructuredError {
   details: unknown
 }
 
-export type RovaiRequestFailureKind =
+export type LoomRequestFailureKind =
   | 'domain_rejection'
   | 'infrastructure_failure'
   | 'full_core_unavailable'
   | 'shutdown'
 
-export interface RovaiRequestFailure extends StructuredError {
-  kind: RovaiRequestFailureKind
+export interface LoomRequestFailure extends StructuredError {
+  kind: LoomRequestFailureKind
   generation: number
 }
 
-export type RovaiRequestTransport<T> =
+export type LoomRequestTransport<T> =
   | { kind: 'value'; value: T }
-  | { kind: 'failure'; failure: RovaiRequestFailure }
+  | { kind: 'failure'; failure: LoomRequestFailure }
+
+// temporary until SWE-2 overlap lands
+export type RovaiRequestFailureKind = LoomRequestFailureKind
+// temporary until SWE-2 overlap lands
+export type RovaiRequestFailure = LoomRequestFailure
+// temporary until SWE-2 overlap lands
+export type RovaiRequestTransport<T> = LoomRequestTransport<T>
 
 export type RuntimeMode = 'bootstrap_only' | 'full_core'
 export type FullCoreState =
@@ -4842,7 +4849,7 @@ export interface RemoteHostApi {
   open(input: { id: string }): Promise<RemoteHostResult<null>>
 }
 
-export interface RovaiApi {
+export interface LoomApi {
   shortcuts?: import('./shortcuts').ShortcutPreferencesApi
   /** Local Desktop owner only; absent on the public Web capability. */
   hostWeb?: HostWebApi
@@ -4924,6 +4931,9 @@ export interface RovaiApi {
   revealMonitoringExport(path: string): Promise<void>
   platform: NodeJS.Platform
 }
+
+// temporary until SWE-2 overlap lands
+export type RovaiApi = LoomApi
 
 export type MissionDescriptionContent = Array<
   | { kind: 'text'; text: string }

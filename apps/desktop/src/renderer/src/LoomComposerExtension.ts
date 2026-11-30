@@ -291,7 +291,7 @@ export const ComposerDraftSyncExtension = defineExtension({
   }
 })
 
-export const RovaiComposerExtension = defineExtension({
+export const LoomComposerExtension = defineExtension({
   name: 'rovai:composer',
   namespace: 'RovaiComposerV2',
   theme: {
