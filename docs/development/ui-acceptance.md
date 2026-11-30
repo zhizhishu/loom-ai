@@ -1,7 +1,7 @@
 ---
 document_type: development-guide
 authority: desktop-ui-acceptance-infrastructure
-last_updated: 2026-10-12
+last_updated: 2026-11-30
 ---
 
 # 桌面 UI 验收与隔离数据
@@ -104,6 +104,12 @@ network/removable/non-NTFS 目标。验收覆盖 unpacked App 与 installed App�
 固定 Windows Server runner 只提供 compile/package/automated evidence，不证明上述客户端 UI。完整边界见
 [Windows Interaction Delta](../ui/windows-interaction-delta.md)和
 [Windows x64 构建、打包与发布设计](packaging-windows.md)。
+
+## E3 与页面级验收定位符
+
+页面级验收和 E3 不依赖易随文案、语言或样式变化的可见文本定位控件。需要稳定定位时在控件上加 `data-testid`；图标按钮可补 `data-icon`。这些属性只服务选择器，不能触发额外请求、状态切换或业务分支。
+
+新增断言同时覆盖中文与英文时，应通过 fixture 明确设置界面语言，再核对可访问名称或用户可见文本；不要把为了英文区分而伪造的中文 key 当成产品文案变化。验收报告保留实际运行 ID（例如 L/W lane）、命令、隔离目录和失败首错。
 
 ## 独立 UI 验收
 

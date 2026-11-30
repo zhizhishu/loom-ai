@@ -27,6 +27,17 @@
 10. **在 DE-BERO 沙箱开发和验收**（见 §3.1）；Windows 包走 GitHub 镜像 Actions；终态上云，Core 不依赖 Windows 本机路径。
 11. 阶段结果只更新根 `TASK.md` / `LOG.md` / `LOOM-IMPLEMENTATION.md`，**不再新建计划书或交接书**；需要改计划就改本页三件套。
 
+## 2.1 本轮候选分支合并闸
+
+本轮 `cand/*` 工单按“作者—独立审者—合并闸”交接，不用工兵自报代替验收：
+
+1. 作者交付时给出精确 base、40 位 head、diff sha（口径固定为 `git diff --full-index <base> <head> | sha256sum`）、实际跑过的命令和通过数；UI/E3 工单同时给出对应 lane run id（如 `L … / W …`）。
+2. 独立审者先 fetch 并亲核 head 与 diff sha，再检查 diff 范围和合同边界； verdict 只写“可合”或“要改”，要改必须给文件:行。运行时结果区分“亲跑”和“作者自报”。
+3. 合并前对当前主线做 `git merge-tree --write-tree` 或等价干净性核对。共享文件（尤其 `locales/en.json`）出现重叠 key 时复用主线已有键与译文，不让两个候选分支各自新增同键。
+4. 同一错误连续两轮未过时停止返工并上报；已明确搁置的工单（如未拍板项目）不得被合并闸顺手带上。
+5. 文档-only 工单至少跑 `pnpm docs:check`；基线已有的坏链或历史门禁失败要原样标注，不能为了造绿改旧历史文件。
+6. Hark/用户拍板后才合入主线并推送；审者“可合”不等于已合并，E3 绿灯、无未解梗阻和无 merge-tree 冲突缺一不可。
+
 ## 3. 当前状态（2026-11-18 晚，细节以 LOOM-IMPLEMENTATION 为准）
 
 **有原始回执的**（路径相对 `_artifacts/delivery-20261118/`）
