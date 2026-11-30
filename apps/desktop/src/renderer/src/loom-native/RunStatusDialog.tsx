@@ -8,6 +8,7 @@ import type { ControlAttempt } from './control-service'
 import { V2BotStatusPanel } from './V2BotStatusPanel'
 import { readV2RunFacts, type V2RunFacts, type V2RunPort } from './v2-run-service'
 import type { ArtifactSelection, WorkBundle } from './types'
+import { uiAttribute } from '../interface-language'
 
 type Snapshot = { scope:string; port:V2RunPort; facts:V2RunFacts; bundle:WorkBundle; readToken:number }
 type ReadInput = {
@@ -91,7 +92,7 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
       preferredFor:artifact=>readBundle.candidates.find(candidate=>candidate.taskId===artifact.taskId && candidate.evidenceIds.includes(artifact.artifactId))??null
     })
     let timer:ReturnType<typeof setTimeout>|undefined
-    const deadline=new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('读取超时，请重试。')),input.timeoutMs)})
+    const deadline=new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error(uiAttribute("读取超时，请重试。"))),input.timeoutMs)})
     void Promise.race([request,deadline]).then(facts=>{
       // Publish the completed facts with the exact bundle they were read from.
       // A queued update follows below; requiring a quiet parent here would
@@ -102,7 +103,7 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
     }).catch(cause=>{
       if (relevant()) {
         failedRead.current={scope:readScope,port:readPort,retry:latest.current.retry}
-        setFailure({scope:readScope,port:readPort,message:cause instanceof Error?cause.message:'暂时无法读取工作记录'})
+        setFailure({scope:readScope,port:readPort,message:cause instanceof Error?cause.message:uiAttribute("暂时无法读取工作记录")})
       }
     }).finally(()=>{
       if(timer!==undefined)clearTimeout(timer)
@@ -137,24 +138,24 @@ export function RunStatusDialog({ open, port, bundle, thread, agents = [], theme
       }
     } catch(cause) {
       if(latest.current.open && latest.current.scope===requestedScope && latest.current.port===requestedPort) {
-        setFailure({scope:requestedScope??'',port:requestedPort,message:cause instanceof Error?cause.message:'工作资料刷新失败'})
+        setFailure({scope:requestedScope??'',port:requestedPort,message:cause instanceof Error?cause.message:uiAttribute("工作资料刷新失败")})
       }
     } finally {
       if(mounted.current) setRefreshingWork(false)
     }
   }
 
-  return <SurfaceDialog open={open} title="运行与成果" theme={theme} onClose={onClose} className="ln-run-dialog"
+  return <SurfaceDialog open={open} title={uiAttribute("运行与成果")} theme={theme} onClose={onClose} className="ln-run-dialog"
     onOpenAutoFocus={()=>{opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null}}
     onCloseAutoFocus={event=>{if(opener.current?.isConnected){event.preventDefault();opener.current.focus({preventScroll:true})}}}>
-    {!bundle ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>还没有选择工作</EmptyTitle><EmptyDescription>选择一项工作，查看助手分工、执行记录和成果。</EmptyDescription></EmptyHeader>{onCreateWork && <EmptyContent><button type="button" onClick={onCreateWork}>创建一项工作</button></EmptyContent>}</Empty>
-      : !threadMatches ? <div className="ln-run-state" role="status">正在加载工作记录…</div>
+    {!bundle ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有选择工作")}</EmptyTitle><EmptyDescription>{uiAttribute("选择一项工作，查看助手分工、执行记录和成果。")}</EmptyDescription></EmptyHeader>{onCreateWork && <EmptyContent><button type="button" onClick={onCreateWork}>{uiAttribute("创建一项工作")}</button></EmptyContent>}</Empty>
+      : !threadMatches ? <div className="ln-run-state" role="status">{uiAttribute("正在加载工作记录…")}</div>
       : <>
-        <div className="ln-run-toolbar"><span role="status">{busy || refreshingWork ? current?'正在更新…':'正在读取工作记录…' : error?'更新失败':'工作记录'}</span>
-          <button type="button" disabled={busy || refreshingWork} onClick={()=>{void refreshVisibleWork()}} aria-label="刷新运行与成果">{error?'重试读取':'刷新'}</button></div>
-        {error && <div className="ln-run-state" role="alert">读取失败：{error}{current && <p>当前显示上次的记录。</p>}</div>}
+        <div className="ln-run-toolbar"><span role="status">{busy || refreshingWork ? current?uiAttribute("正在更新…"):uiAttribute("正在读取工作记录…") : error?uiAttribute("更新失败"):uiAttribute("工作记录")}</span>
+          <button type="button" disabled={busy || refreshingWork} onClick={()=>{void refreshVisibleWork()}} data-testid="run-status-refresh" aria-label={uiAttribute("刷新运行与成果")}>{error?uiAttribute("重试读取"):uiAttribute("刷新")}</button></div>
+        {error && <div className="ln-run-state" role="alert">{uiAttribute("读取失败：")}{error}{current && <p>{uiAttribute("当前显示上次的记录。")}</p>}</div>}
         {current ? <V2BotStatusPanel facts={current.facts} bundle={current.bundle} onArtifact={onArtifact}/>
-          : !busy && !error ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="progress" size={18}/></EmptyMedia><EmptyTitle>还没有运行记录</EmptyTitle><EmptyDescription>这项工作还没有可显示的执行记录；助手开始执行后会出现在这里。</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={()=>{void refreshVisibleWork()}}>刷新</button></EmptyContent></Empty> : null}
+          : !busy && !error ? <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="progress" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute("还没有运行记录")}</EmptyTitle><EmptyDescription>{uiAttribute("这项工作还没有可显示的执行记录；助手开始执行后会出现在这里。")}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={()=>{void refreshVisibleWork()}}>{uiAttribute("刷新")}</button></EmptyContent></Empty> : null}
       </>}
     {controlScope && <div hidden={!threadMatches} aria-hidden={!threadMatches}>
       {/* This is only a local editor while the Thread is aligned. The Core

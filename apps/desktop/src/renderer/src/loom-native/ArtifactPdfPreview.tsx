@@ -8,6 +8,7 @@ import {
   pdfRenderErrorMessage,
   type ArtifactPdfDocument
 } from './artifact-pdf'
+import { uiAttribute } from '../interface-language'
 
 /**
  * 成果浮层里的 PDF 预览：连续滚动分页，最少要有加载、失败、页数和缩放。
@@ -246,39 +247,39 @@ export function ArtifactPdfPreview({ bytes, fileName }: {
 
   if (status === 'error') {
     return <div className="ln-artifact-state" data-state="error" role="alert">
-      <span>{error ?? 'PDF 渲染失败。'}</span>
-      <button type="button" className="ln-artifact-retry" onClick={retry}>重试</button>
+      <span>{error ?? uiAttribute("PDF 渲染失败。")}</span>
+      <button type="button" className="ln-artifact-retry" onClick={retry}>{uiAttribute("重试")}</button>
     </div>
   }
 
   return <div className="ln-artifact-pdf" data-state={status}>
-    <div className="ln-artifact-pdf-bar" role="toolbar" aria-label="PDF 预览控制">
+    <div className="ln-artifact-pdf-bar" role="toolbar" aria-label={uiAttribute("PDF 预览控制")}>
       <span className="ln-artifact-pdf-pages" role="status">
-        {status === 'loading' ? '正在打开 PDF…' : `共 ${pageCount} 页`}
+        {status === 'loading' ? uiAttribute("正在打开 PDF…") : uiAttribute("共 {0} 页", pageCount)}
       </span>
       <span className="ln-artifact-pdf-actions">
         <button
-          type="button" title="缩小" aria-label="缩小"
+          type="button" title={uiAttribute("缩小")} aria-label={uiAttribute("缩小")}
           disabled={status !== 'ready'} onClick={() => stepZoom(-ZOOM_STEP)}
         ><Icon name="minus" size={14}/></button>
-        <span className="ln-artifact-pdf-zoom" aria-label="当前缩放">{Math.round(scale * 100)}%</span>
+        <span className="ln-artifact-pdf-zoom" aria-label={uiAttribute("当前缩放")}>{Math.round(scale * 100)}%</span>
         <button
-          type="button" title="放大" aria-label="放大"
+          type="button" title={uiAttribute("放大")} aria-label={uiAttribute("放大")}
           disabled={status !== 'ready'} onClick={() => stepZoom(ZOOM_STEP)}
         ><Icon name="plus" size={14}/></button>
         <button
           type="button" className="ln-artifact-pdf-fit" data-active={fitWidth ? 'true' : 'false'}
-          aria-pressed={fitWidth} title="适配宽度" aria-label="适配宽度"
+          aria-pressed={fitWidth} title={uiAttribute("适配宽度")} aria-label={uiAttribute("适配宽度")}
           disabled={status !== 'ready'} onClick={() => { setZoom(scale); setFitWidth(true) }}
-        >适配宽度</button>
+        >{uiAttribute("适配宽度")}</button>
       </span>
     </div>
     <div
       className="ln-artifact-pdf-pages-scroll" ref={pagesRef}
-      role="document" aria-label={`${fileName} PDF 预览`}
+      role="document" aria-label={uiAttribute("{0} PDF 预览", fileName)}
     >
       {pageCount === 0
-        ? <div className="ln-artifact-state" data-state="reading" role="status">正在打开 PDF…</div>
+        ? <div className="ln-artifact-state" data-state="reading" role="status">{uiAttribute("正在打开 PDF…")}</div>
         : Array.from({ length: pageCount }, (_, index) => {
             const pageNumber = index + 1
             return <ArtifactPdfPage

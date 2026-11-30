@@ -7,6 +7,7 @@ import type { ComputerAgentApproval, ComputerControl, ComputerEvent, ComputerFra
 import { hostFeatureError, screenPoint } from './host-services'
 import { Icon, IconButton } from './icons'
 import { FormMessage } from './Controls'
+import { uiAttribute } from '../interface-language'
 
 const KEYS: Record<string, string> = { Enter:'enter', Tab:'tab', Backspace:'backspace', Delete:'delete', ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', Home:'home', End:'end', PageUp:'pageup', PageDown:'pagedown' }
 
@@ -39,7 +40,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     setControl(null)
     if (previous && port) {
       try { await port.release({ viewId: previous.viewId, controlId: previous.controlId, generation: previous.generation }) }
-      catch (cause) { if (notify) setError(`已停止输入，尚未确认权限已撤销。${hostFeatureError(cause)}`) }
+      catch (cause) { if (notify) setError(uiAttribute("已停止输入，尚未确认权限已撤销。{0}", hostFeatureError(cause))) }
     }
   }, [port])
   const stop = useCallback(async (notify = true) => {
@@ -51,7 +52,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     if (objectUrl.current) { URL.revokeObjectURL(objectUrl.current); objectUrl.current = null }
     if (previous && port) {
       try { await port.stop(previous.viewId) }
-      catch (cause) { if (notify) setError(`画面和输入已停止，尚未确认连接已关闭。${hostFeatureError(cause)}`) }
+      catch (cause) { if (notify) setError(uiAttribute("画面和输入已停止，尚未确认连接已关闭。{0}", hostFeatureError(cause))) }
     }
   }, [port])
   const refreshStatus = useCallback(async () => {
@@ -115,7 +116,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     const clock = setInterval(() => {
       const now = Date.now(); setTick(now)
       const lease = controlRef.current
-      if (lease && now + clockSkew.current >= Math.min(lease.expiresAt, lease.totalDeadline)) { setError('控制授权已到期，输入已停止。'); void dropControl(false) }
+      if (lease && now + clockSkew.current >= Math.min(lease.expiresAt, lease.totalDeadline)) { setError(uiAttribute("控制授权已到期，输入已停止。")); void dropControl(false) }
     }, 500)
     return () => { ended = true; clearInterval(heartbeat); clearInterval(clock) }
   }, [control?.controlId, port, dropControl])
@@ -154,7 +155,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
       if (ticket !== epoch.current || !latest || latest.controlId !== id || document.visibilityState !== 'visible') return
       const seq = ++nextSequence.current
       const result = await port.input({ viewId: latest.viewId, controlId: latest.controlId, generation: latest.generation }, seq, event)
-      if (!result.applied || result.seq !== seq || result.generation !== latest.generation) throw new Error('未收到输入确认，控制已停止。')
+      if (!result.applied || result.seq !== seq || result.generation !== latest.generation) throw new Error(uiAttribute("未收到输入确认，控制已停止。"))
     }).catch(cause => { if (controlRef.current?.controlId === id) { setError(hostFeatureError(cause)); void dropControl(false) } })
   }, [port, dropControl])
   useEffect(() => {
@@ -197,19 +198,19 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
     x: ((pendingApproval.x - frame.bounds.x) / frame.bounds.width) * 100,
     y: ((pendingApproval.y - frame.bounds.y) / frame.bounds.height) * 100,
   } : null
-  return <section className="ln-computer-panel" aria-label="电脑控制">
-    <div className="ln-computer-title"><div><strong>电脑</strong><span>{control ? '由你控制' : view ? '仅查看' : '未连接'}</span></div><IconButton icon="refresh" label="检查电脑连接" disabled={busy || !!view} onClick={() => { void refreshStatus() }}/></div>
-    <p className="ln-computer-scope">先允许查看屏幕；点一下画面立即接管鼠标和键盘，最长五分钟，可点“交还助手”停止。</p>
+  return <section className="ln-computer-panel" aria-label={uiAttribute("电脑控制")}>
+    <div className="ln-computer-title"><div><strong>{uiAttribute("电脑")}</strong><span>{control ? uiAttribute("由你控制") : view ? uiAttribute("仅查看") : uiAttribute("未连接")}</span></div><IconButton icon="refresh" label={uiAttribute("检查电脑连接")} disabled={busy || !!view} onClick={() => { void refreshStatus() }}/></div>
+    <p className="ln-computer-scope">{uiAttribute("先允许查看屏幕；点一下画面立即接管鼠标和键盘，最长五分钟，可点“交还助手”停止。")}</p>
     {error && <FormMessage error>{error}</FormMessage>}
     <ComputerUnavailableHint status={status} viewActive={!!view} busy={busy} hasPort={!!port} statusFailed={statusCheckFailed} refreshStatus={port ? refreshStatus : undefined} retryDiscovery={retryDiscovery} openSettings={openSettings}/>
-    <div ref={screen} className={`ln-computer-screen${control ? ' is-controlled' : ''}`} tabIndex={control ? 0 : -1} role={control ? 'application' : undefined} aria-label={control ? '远程桌面输入区域；Escape交还助手' : '所选电脑屏幕；点击接管'} onKeyDown={event => {
+    <div ref={screen} className={`ln-computer-screen${control ? ' is-controlled' : ''}`} tabIndex={control ? 0 : -1} role={control ? 'application' : undefined} aria-label={control ? uiAttribute("远程桌面输入区域；Escape交还助手") : uiAttribute("所选电脑屏幕；点击接管")} onKeyDown={event => {
       if (!controlRef.current) return
       if (event.key === 'Escape') { event.preventDefault(); void dropControl(); return }
       if (event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return
       if (KEYS[event.key]) { event.preventDefault(); send({ kind: 'key', key: KEYS[event.key]! }) }
       else if ([...event.key].length === 1) { event.preventDefault(); send({ kind: 'text', text: event.key }) }
     }}>
-      {frame ? <div className="ln-computer-picture"><img ref={image} src={frame.url} alt="所选电脑实时屏幕" draggable={false} onClick={event => {
+      {frame ? <div className="ln-computer-picture"><img ref={image} src={frame.url} alt={uiAttribute("所选电脑实时屏幕")} draggable={false} onClick={event => {
         if (!controlRef.current) { void acquire(); return }
         const point = screenPoint(event.currentTarget.getBoundingClientRect(), frame.bounds, event.clientX, event.clientY)
         if (point) { screen.current?.focus(); send({ kind: 'pointer', action: 'click', button: 'left', ...point }) }
@@ -218,11 +219,11 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
         event.preventDefault()
         const point = screenPoint(event.currentTarget.getBoundingClientRect(), frame.bounds, event.clientX, event.clientY)
         if (point) send({ kind: 'pointer', action: 'click', button: 'right', ...point })
-      }}/>{pendingApproval && targetRect && <span aria-hidden="true" className="ln-computer-approval-target" style={{ left: `${targetRect.x}%`, top: `${targetRect.y}%`, width: `${targetRect.w}%`, height: `${targetRect.h}%` }}/>}{pendingApproval && targetPoint && <span aria-hidden="true" className="ln-computer-cursor" style={{ left: `${targetPoint.x}%`, top: `${targetPoint.y}%` }}><svg viewBox="0 0 16 16" focusable="false"><path d="M0 0 L15 6.5 L7.5 8.5 L5.5 15 Z"/></svg></span>}</div> : <div className="ln-computer-placeholder"><Icon name="computer" size={43}/><strong>{view ? '正在连接屏幕…' : !port ? '此设备暂不支持查看屏幕' : status?.ready ? '查看这台电脑的屏幕' : '电脑连接未就绪'}</strong><span>{view ? '请稍候' : status?.ready ? '点击下方按钮开始查看' : '请检查电脑连接'}</span></div>}
+      }}/>{pendingApproval && targetRect && <span aria-hidden="true" className="ln-computer-approval-target" style={{ left: `${targetRect.x}%`, top: `${targetRect.y}%`, width: `${targetRect.w}%`, height: `${targetRect.h}%` }}/>}{pendingApproval && targetPoint && <span aria-hidden="true" className="ln-computer-cursor" style={{ left: `${targetPoint.x}%`, top: `${targetPoint.y}%` }}><svg viewBox="0 0 16 16" focusable="false"><path d="M0 0 L15 6.5 L7.5 8.5 L5.5 15 Z"/></svg></span>}</div> : <div className="ln-computer-placeholder"><Icon name="computer" size={43}/><strong>{view ? uiAttribute("正在连接屏幕…") : !port ? uiAttribute("此设备暂不支持查看屏幕") : status?.ready ? uiAttribute("查看这台电脑的屏幕") : uiAttribute("电脑连接未就绪")}</strong><span>{view ? uiAttribute("请稍候") : status?.ready ? uiAttribute("点击下方按钮开始查看") : uiAttribute("请检查电脑连接")}</span></div>}
     </div>
-    <div className="ln-computer-actions">{!view ? <button type="button" className="ln-action is-primary" disabled={busy || !port || !status?.ready || !status.device} onClick={() => { void beginView() }}>允许本次查看屏幕</button> : <><button type="button" className="ln-action" onClick={() => { void stop() }}>断开画面</button>{control ? <button type="button" className="ln-action is-danger" onClick={() => { void dropControl() }}>交还助手 · {seconds}秒</button> : <button type="button" className="ln-action is-primary" disabled={busy || !frame} onClick={() => { void acquire() }}>接管电脑</button>}</>}</div>
-    {control && <div className="ln-computer-inputs"><p>点击画面后可打字。按 Esc 交还助手；离开页面或五分钟后自动停止。</p><div className="ln-computer-keys">{[['Enter','enter'],['Tab','tab'],['Esc','escape'],['⌫','backspace'],['↑','up'],['↓','down']].map(([label,key]) => <button key={key} type="button" className="ln-action" onClick={() => send({ kind: 'key', key: key! })}>{label}</button>)}</div><form onSubmit={event => { event.preventDefault(); if (text.trim()) { send({ kind: 'text', text }); setText('') } }}><input value={text} onChange={event => setText(event.target.value)} maxLength={2048} placeholder="向电脑输入文字…" aria-label="发送到电脑的文字" autoComplete="off"/><button type="submit" className="ln-action" disabled={!text}>输入</button></form></div>}
-    {frame && <small className="ln-computer-footnote">{frame.width} × {frame.height} · {view?.platform} · 查看授权仅限本次连接</small>}
+    <div className="ln-computer-actions">{!view ? <button type="button" className="ln-action is-primary" disabled={busy || !port || !status?.ready || !status.device} onClick={() => { void beginView() }}>{uiAttribute("允许本次查看屏幕")}</button> : <><button type="button" className="ln-action" onClick={() => { void stop() }}>{uiAttribute("断开画面")}</button>{control ? <button type="button" className="ln-action is-danger" onClick={() => { void dropControl() }}>{uiAttribute("交还助手 · {0}秒", seconds)}</button> : <button type="button" className="ln-action is-primary" disabled={busy || !frame} onClick={() => { void acquire() }}>{uiAttribute("接管电脑")}</button>}</>}</div>
+    {control && <div className="ln-computer-inputs"><p>{uiAttribute("点击画面后可打字。按 Esc 交还助手；离开页面或五分钟后自动停止。")}</p><div className="ln-computer-keys">{[['Enter','enter'],['Tab','tab'],['Esc','escape'],['⌫','backspace'],['↑','up'],['↓','down']].map(([label,key]) => <button key={key} type="button" className="ln-action" onClick={() => send({ kind: 'key', key: key! })}>{label}</button>)}</div><form onSubmit={event => { event.preventDefault(); if (text.trim()) { send({ kind: 'text', text }); setText('') } }}><input value={text} onChange={event => setText(event.target.value)} maxLength={2048} placeholder={uiAttribute("向电脑输入文字…")} aria-label={uiAttribute("发送到电脑的文字")} autoComplete="off"/><button type="submit" className="ln-action" disabled={!text}>{uiAttribute("输入")}</button></form></div>}
+    {frame && <small className="ln-computer-footnote">{frame.width} × {frame.height} · {view?.platform} {uiAttribute("· 查看授权仅限本次连接")}</small>}
     {client && <ComputerAgentAccess key={agent?.agentId} port={port?.agents} client={client} agent={agent} device={status?.device ?? null} theme={theme}/>}
   </section>
 }

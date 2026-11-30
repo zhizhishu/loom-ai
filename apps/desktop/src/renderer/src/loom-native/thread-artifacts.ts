@@ -1,5 +1,6 @@
 import type { LoomArtifact, LoomCandidate } from '@contracts'
 import type { ArtifactSelection, WorkBundle } from './types'
+import { uiAttribute } from '../interface-language'
 
 /**
  * 一条线程的「成果」段（参照 Mikka `apps/mobile/features/tasks/model/thread-artifacts.ts:4-30`
@@ -91,7 +92,7 @@ export function resultGroupViews(entries: readonly ThreadResultEntry[]): ThreadR
   return THREAD_RESULT_GROUPS.flatMap(group => {
     const groupEntries = entries.filter(entry => entry.group === group)
     return groupEntries.length > 0
-      ? [{ group, label: RESULT_GROUP_LABELS[group], count: groupEntries.length, entries: groupEntries }]
+      ? [{ group, label: uiAttribute(RESULT_GROUP_LABELS[group]), count: groupEntries.length, entries: groupEntries }]
       : []
   })
 }
@@ -108,6 +109,6 @@ export function resultEntryTitle(relativePath: string): string {
 /** 成果行状态词，与会话流里现有产物卡同一套：候选被接受/退回，其余（含未归属候选）都在等审阅。 */
 export function resultStatusLabel(candidate: Pick<LoomCandidate, 'acceptanceStatus'> | null): string {
   return candidate?.acceptanceStatus === 'accepted'
-    ? '已接受'
-    : candidate?.acceptanceStatus === 'rejected' ? '已退回' : '等待审阅'
+    ? uiAttribute('已接受')
+    : candidate?.acceptanceStatus === 'rejected' ? uiAttribute('已退回') : uiAttribute('等待审阅')
 }

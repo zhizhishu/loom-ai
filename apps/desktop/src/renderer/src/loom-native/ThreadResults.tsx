@@ -6,6 +6,7 @@ import { artifactCaptureKind, resultGroupViews, resultEntryTitle, resultStatusLa
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { SurfaceDialog } from './Controls'
 import { useThreadClient } from '../camp-client'
+import { uiAttribute } from '../interface-language'
 import type { ThreadResultEntry } from './thread-artifacts'
 
 function mediaObjectUrl(media: ArtifactMedia): string {
@@ -19,10 +20,10 @@ type CaptureMediaState =
 
 function mediaFailure(preview: ArtifactPreviewState): string {
   if (preview.status === 'unavailable') {
-    return preview.reason === 'too_large' ? '这份媒体超过当前 8 MiB 预览上限。'
-      : preview.reason === 'not_archived' ? '这份媒体没有归档内容。' : '这份媒体不能按文本预览。'
+    return preview.reason === 'too_large' ? uiAttribute('这份媒体超过当前 8 MiB 预览上限。')
+      : preview.reason === 'not_archived' ? uiAttribute('这份媒体没有归档内容。') : uiAttribute('这份媒体不能按文本预览。')
   }
-  return preview.status === 'error' ? preview.message : '这份媒体没有可预览字节。'
+  return preview.status === 'error' ? preview.message : uiAttribute('这份媒体没有可预览字节。')
 }
 
 /** 读取一份 captures 成果的归档字节；object URL 随条目切换/卸载释放。 */
@@ -63,7 +64,7 @@ function CaptureThumb({ entry, selected = false, onOpen }: { entry: ThreadResult
   const media = useArtifactMediaUrl(entry.selection, kind === 'image')
   const title = resultEntryTitle(artifact.relativePath)
   return <button type="button" className="ln-capture-tile" data-artifact-id={artifact.artifactId}
-    data-artifact-group="captures" data-capture-kind={kind ?? 'image'} aria-label={`打开成果：${title}`} aria-current={selected || undefined} onClick={onOpen}>
+    data-artifact-group="captures" data-capture-kind={kind ?? 'image'} aria-label={uiAttribute('打开成果：{0}', title)} aria-current={selected || undefined} onClick={onOpen}>
     {kind === 'image' && media.status === 'ready'
       ? <img src={media.url} alt="" loading="lazy" draggable={false}/>
       : <span className="ln-capture-placeholder"><Icon name="image" size={22}/></span>}
@@ -100,19 +101,19 @@ function EvidenceViewer({ entries, index, onIndex, onClose }: {
   return <SurfaceDialog open title={title} description={`${index + 1} / ${entries.length}`} onClose={onClose} className="ln-evidence-viewer-dialog">
     <div className="ln-evidence-viewer">
       <div className="ln-evidence-stage">
-        <button type="button" className="ln-evidence-step" aria-label="上一条" disabled={index === 0} onClick={() => onIndex(index - 1)}><Icon name="left" size={17}/></button>
+        <button type="button" className="ln-evidence-step" aria-label={uiAttribute('上一条')} disabled={index === 0} onClick={() => onIndex(index - 1)}><Icon name="left" size={17}/></button>
         <div className="ln-evidence-media">
           {media.status !== 'ready'
             ? media.status === 'failed'
               ? <div className="ln-evidence-loading" role="alert">{media.message}</div>
-              : <div className="ln-evidence-loading" role="status">正在读取归档媒体…</div>
+              : <div className="ln-evidence-loading" role="status">{uiAttribute('正在读取归档媒体…')}</div>
             : kind === 'video' || media.kind === 'video'
               ? <video src={media.url} controls autoPlay playsInline preload="metadata" aria-label={title}/>
               : <img src={media.url} alt={title}/>}
         </div>
-        <button type="button" className="ln-evidence-step" aria-label="下一条" disabled={index >= entries.length - 1} onClick={() => onIndex(index + 1)}><Icon name="right" size={17}/></button>
+        <button type="button" className="ln-evidence-step" aria-label={uiAttribute('下一条')} disabled={index >= entries.length - 1} onClick={() => onIndex(index + 1)}><Icon name="right" size={17}/></button>
       </div>
-      <div ref={strip} className="ln-evidence-strip" role="group" aria-label="全部截图录屏">
+      <div ref={strip} className="ln-evidence-strip" role="group" aria-label={uiAttribute('全部截图录屏')}>
         {entries.map((item, position) => <CaptureThumb entry={item} key={item.selection.artifact.artifactId} selected={position === index} onOpen={() => onIndex(position)}/>)}
       </div>
     </div>
@@ -131,8 +132,8 @@ export function ThreadResults({ entries, onArtifact }: {
   const groups = resultGroupViews(entries)
   const captures = entries.filter(entry => entry.group === 'captures')
   const [viewing, setViewing] = useState<number | null>(null)
-  return <div className="ln-results" role="tabpanel" aria-label="成果">
-    {groups.length === 0 && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="file" size={18}/></EmptyMedia><EmptyTitle>这场对话还没有成果</EmptyTitle><EmptyDescription>助手交付的文件会归档在这里。</EmptyDescription></EmptyHeader></Empty>}
+  return <div className="ln-results" role="tabpanel" aria-label={uiAttribute('成果')}>
+    {groups.length === 0 && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="file" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('这场对话还没有成果')}</EmptyTitle><EmptyDescription>{uiAttribute('助手交付的文件会归档在这里。')}</EmptyDescription></EmptyHeader></Empty>}
     {groups.map(({ group, label, count, entries: groupEntries }) => <section className="ln-result-group" data-group={group} key={group}>
       <h3>{label}<span className="ln-result-count">{count}</span></h3>
       {group === 'captures' ? <div className="ln-capture-grid">
@@ -140,7 +141,7 @@ export function ThreadResults({ entries, onArtifact }: {
       </div> : <div className="ln-result-list">
         {groupEntries.map(({ selection }) => <button className="ln-artifact-card" data-artifact-id={selection.artifact.artifactId}
           data-artifact-group={group} key={selection.artifact.artifactId} type="button"
-          aria-label={`打开成果：${resultEntryTitle(selection.artifact.relativePath)}`}
+          aria-label={uiAttribute('打开成果：{0}', resultEntryTitle(selection.artifact.relativePath))}
           onClick={() => onArtifact(selection)}>
           <span className="ln-document-icon"><Icon name="file" size={22}/></span>
           <span>

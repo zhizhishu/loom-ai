@@ -45,7 +45,6 @@ export type ThinkingLoaderProps = {
   className?: string
 }
 
-const DEFAULT_PHASES = ['正在处理']
 const RAYS = Array.from({ length: 8 }, (_, i) => i)
 // 75s reads "1m 15s", a long run "2h 05m" or "3d 4h"
 const took = (s: number) => {
@@ -59,7 +58,7 @@ const took = (s: number) => {
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 export function ThinkingLoader({
-  phases: phasesProp = DEFAULT_PHASES,
+  phases: phasesProp,
   interval: intervalProp = 2200,
   phase,
   loop = false,
@@ -71,7 +70,7 @@ export function ThinkingLoader({
 }: ThinkingLoaderProps) {
   // An empty or missing list still says something; 0 or NaN never spins the timer every frame
   const given = Array.isArray(phasesProp) ? phasesProp.map((p) => String(p ?? '')) : []
-  const phases = given.length ? given : DEFAULT_PHASES.slice(0, 1)
+  const phases = given.length ? given : [uiAttribute('正在处理')]
   const interval = Number.isFinite(intervalProp) && intervalProp > 0 ? Math.max(intervalProp, 200) : 2200
   const [step, setStep] = useState(0)
   const [started, setStarted] = useState(() => Date.now())
@@ -239,10 +238,10 @@ export function RunningActivity({ label, className, stopping = false, onStop }: 
       {onStop && <button
         type="button"
         className="ln-action is-danger"
-        aria-label="停止本次运行"
+        aria-label={uiAttribute("停止本次运行")}
         disabled={stopping}
         onClick={onStop}
-      >{stopping ? '正在停止…' : '停止'}</button>}
+      >{stopping ? uiAttribute('正在停止…') : uiAttribute('停止')}</button>}
     </div>
   )
 }
@@ -266,10 +265,10 @@ export function runActivitySummary(
 
 /** Mikka `chat-event-line.tsx:15-29` 的 runFinished：一行灰字事件，不说模型内部细节。 */
 export function runEventStatusLabel(status: AgentRunView['status']): string {
-  if (status === 'succeeded') return '运行完成'
-  if (status === 'failed') return '运行失败'
-  if (status === 'cancelled') return '已停止'
-  return '运行状态变化'
+  if (status === 'succeeded') return uiAttribute('运行完成')
+  if (status === 'failed') return uiAttribute('运行失败')
+  if (status === 'cancelled') return uiAttribute('已停止')
+  return uiAttribute('运行状态变化')
 }
 
 export function RunEventLine({ run, agentName, onJump }: {
@@ -284,7 +283,7 @@ export function RunEventLine({ run, agentName, onJump }: {
   return (
     <p className="ln-run-event-line" data-event-line="runFinished" data-state={run.status} data-run-id={run.id}>
       {jump
-        ? <button type="button" className="ln-run-event-chip" aria-label={`${text}，跳到触发消息`} title="跳到触发消息" onClick={jump}>{agentName}</button>
+        ? <button type="button" className="ln-run-event-chip" aria-label={uiAttribute('{0}，跳到触发消息', text)} title={uiAttribute('跳到触发消息')} onClick={jump}>{agentName}</button>
         : <span className="ln-run-event-chip">{agentName}</span>}
       <span>{label}</span>
     </p>
@@ -316,16 +315,16 @@ export function RunActivityHistory({ runs, agents, sending = false, onRetry }: {
   onRetry?(): void
 }) {
   if (!runs.length) return <Empty className="ln-empty--inline">
-    <EmptyHeader><EmptyMedia variant="icon"><Icon name="clock" size={18}/></EmptyMedia><EmptyTitle>当前对话暂无执行活动</EmptyTitle><EmptyDescription>发出消息后，这里会留下去过的运行和它们结束在哪一步。</EmptyDescription></EmptyHeader>
+    <EmptyHeader><EmptyMedia variant="icon"><Icon name="clock" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('当前对话暂无执行活动')}</EmptyTitle><EmptyDescription>{uiAttribute('发出消息后，这里会留下去过的运行和它们结束在哪一步。')}</EmptyDescription></EmptyHeader>
   </Empty>
   return <>{runs.slice().reverse().map(run => {
     const presentation = agentRunPresentation(run)
     const terminal = ['succeeded', 'failed', 'cancelled'].includes(run.status)
     const reason = run.status === 'failed' && run.failure ? runtimeFailureMessage(run.failure) : null
     return <div className="ln-settings-row ln-activity-row" key={run.id} data-state={run.status} data-run-id={run.id}>
-      <span className="ln-activity-who"><strong>{agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}</strong>{reason && <small>{reason}</small>}</span>
+      <span className="ln-activity-who"><strong>{agents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}</strong>{reason && <small>{reason}</small>}</span>
       <span className="ln-activity-state">{terminal ? runActivitySummary(run) : presentation.label}</span>
-      {run.status === 'failed' && onRetry && (() => { const ux = manualRetryUx(run, runs); return ux !== 'hidden' && <button type="button" className="ln-action" disabled={sending || ux === 'automatic'} title={ux === 'automatic' ? '自动重试最多 3 次，全部失败后才需要手动重试。' : '重试前先检查已有成果，不重复外部操作。'} onClick={onRetry}>{sending ? '正在重试…' : ux === 'automatic' ? '自动重试中' : '重试'}</button> })()}
+      {run.status === 'failed' && onRetry && (() => { const ux = manualRetryUx(run, runs); return ux !== 'hidden' && <button type="button" className="ln-action" disabled={sending || ux === 'automatic'} title={ux === 'automatic' ? uiAttribute('自动重试最多 3 次，全部失败后才需要手动重试。') : uiAttribute('重试前先检查已有成果，不重复外部操作。')} onClick={onRetry}>{sending ? uiAttribute('正在重试…') : ux === 'automatic' ? uiAttribute('自动重试中') : uiAttribute('重试')}</button> })()}
     </div>
   })}</>
 }

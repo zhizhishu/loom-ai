@@ -42,6 +42,7 @@ import {
   type ArtifactReviewAttempt,
   type ArtifactReviewKind
 } from './artifact-service'
+import { uiAttribute } from '../interface-language'
 
 /**
  * 图片/视频预览的 object URL：切换文件、重试、关闭浮层都必须 revoke，否则 Blob 会一直留在内存里。
@@ -74,12 +75,12 @@ export function ArtifactReviewStatus({ kind }: { kind: ArtifactReviewKind }): Re
   if (label === '') return null
   return <>
     <div className="ln-artifact-fact" data-fact="review-status">
-      <span className="ln-artifact-fact-label">成果状态</span>
+      <span className="ln-artifact-fact-label">{uiAttribute("成果状态")}</span>
       <span className="ln-artifact-badge" data-state={kind}>{label}</span>
     </div>
-    {kind === 'reviewing' && <p className="ln-artifact-fact-note">助手审查还没有交回结论。</p>}
-    {kind === 'fixing' && <p className="ln-artifact-fact-note">助手正在按审查意见返工。</p>}
-    {kind === 'ready' && <p className="ln-artifact-fact-note">这份归档没有可验收的候选。</p>}
+    {kind === 'reviewing' && <p className="ln-artifact-fact-note">{uiAttribute("助手审查还没有交回结论。")}</p>}
+    {kind === 'fixing' && <p className="ln-artifact-fact-note">{uiAttribute("助手正在按审查意见返工。")}</p>}
+    {kind === 'ready' && <p className="ln-artifact-fact-note">{uiAttribute("这份归档没有可验收的候选。")}</p>}
   </>
 }
 
@@ -101,8 +102,8 @@ export function ArtifactReviewBlockedNotice({ reason, onRefresh, onReleaseRework
   // 只有阶段审查受阻、且调用方给了真实调用时，才有退回重做。
   const rework = stageReviewBlocked(detail) ? onReleaseRework : null
   return <div className="ln-artifact-state" role="status" data-state="blocked">
-    <strong>受阻</strong>
-    <p className="ln-artifact-fact-note">{detail === '' ? '任务已被阻塞，但没有记录阻塞原因。' : detail}</p>
+    <strong>{uiAttribute("受阻")}</strong>
+    <p className="ln-artifact-fact-note">{detail === '' ? uiAttribute("任务已被阻塞，但没有记录阻塞原因。") : detail}</p>
     {rework !== null && <button
       type="button" className="ln-artifact-retry" data-action="release-stage-review"
       disabled={releasing} aria-busy={releasing}
@@ -112,8 +113,8 @@ export function ArtifactReviewBlockedNotice({ reason, onRefresh, onReleaseRework
         // 调用方用现有错误展示位承接失败；这里只结束这次点击的 pending。
         void Promise.resolve(rework()).catch(() => undefined).finally(() => setReleasing(false))
       }}
-    >{releasing ? '正在退回…' : '退回重做'}</button>}
-    <button type="button" className="ln-artifact-retry" onClick={onRefresh}>刷新记录</button>
+    >{releasing ? uiAttribute("正在退回…") : uiAttribute("退回重做")}</button>}
+    <button type="button" className="ln-artifact-retry" onClick={onRefresh}>{uiAttribute("刷新记录")}</button>
   </div>
 }
 
@@ -239,7 +240,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     setAttempt(recovered)
     setDraft(restored)
     setReviewNote(restored?.reason ?? (saved?.identity === draftIdentity ? saved.note : ''))
-    setFailure(recovered === null ? null : '上次验收结果尚未确认，请核对。')
+    setFailure(recovered === null ? null : uiAttribute("上次验收结果尚未确认，请核对。"))
     setReceipt(null)
     setPending(false)
     return () => { writeScope.current += 1 }
@@ -296,7 +297,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     const current = (): boolean => scope === writeScope.current
     let intent = attempt ?? recallUnconfirmedReviewAttempt(client, missionId, facts.candidate.candidateId)
     if (intent === null && (draft === null || draft.candidateId !== facts.candidate.candidateId || !facts.latest || !facts.reviewable)) {
-      setFailure('这份成果现在不可提交，请刷新记录后再决定')
+      setFailure(uiAttribute("这份成果现在不可提交，请刷新记录后再决定"))
       return
     }
     sending.current = true
@@ -318,7 +319,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
         setDraft(null)
         setReviewNote('')
         try { await onRefresh() } catch (error) {
-          if (current()) setFailure('验收已记录，但列表刷新失败：'+readErrorMessage(error, '请稍后刷新'))
+          if (current()) setFailure(uiAttribute("验收已记录，但列表刷新失败：")+readErrorMessage(error, uiAttribute("请稍后刷新")))
         }
       } else if (outcome.state === 'rejected') {
         discardUnconfirmedReviewAttempt(client, intent, 'confirmed_rejection')
@@ -326,10 +327,10 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
         setAttempt(null)
         setFailure(artifactReviewRejectionMessage(outcome.code, outcome.message))
       } else if (current()) {
-        setFailure(outcome.message+'。请核对上次提交。')
+        setFailure(outcome.message+uiAttribute("。请核对上次提交。"))
       }
     } catch (error) {
-      if (current()) setFailure(readErrorMessage(error, '暂时不能提交验收'))
+      if (current()) setFailure(readErrorMessage(error, uiAttribute("暂时不能提交验收")))
     } finally {
       if (current()) { sending.current=false; setPending(false) }
     }
@@ -345,25 +346,25 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     try {
       await releaseStageReviewRework({ rpc: client, missionId, taskId: task.taskId, refresh: onRefresh })
     } catch (error) {
-      setFailure(readErrorMessage(error, '暂时不能退回重做'))
+      setFailure(readErrorMessage(error, uiAttribute("暂时不能退回重做")))
     }
   }
 
   const unavailableText = (reason: 'too_large' | 'binary' | 'not_archived'): string =>
-    reason === 'too_large' ? '该文件较大，暂不支持预览。'
-      : reason === 'binary' ? '这是二进制文件，不展示正文。'
-        : '这份成果没有归档内容，只能看登记信息。'
+    reason === 'too_large' ? uiAttribute("该文件较大，暂不支持预览。")
+      : reason === 'binary' ? uiAttribute("这是二进制文件，不展示正文。")
+        : uiAttribute("这份成果没有归档内容，只能看登记信息。")
 
   const documentBody = preview.status === 'reading'
-    ? <div className="ln-artifact-state" data-state="reading" role="status">正在读取正文…</div>
+    ? <div className="ln-artifact-state" data-state="reading" role="status">{uiAttribute("正在读取正文…")}</div>
     : preview.status === 'unavailable'
       ? <div className="ln-artifact-state" data-state="unavailable" data-reason={preview.reason}>
           {unavailableText(preview.reason)}
         </div>
       : preview.status === 'error'
         ? <div className="ln-artifact-state" data-state="error" role="alert">
-            <span>内容读取失败：{preview.message}</span>
-            <button type="button" className="ln-artifact-retry" onClick={() => setRetry(value => value + 1)}>重试</button>
+            <span>{uiAttribute("内容读取失败：")}{preview.message}</span>
+            <button type="button" className="ln-artifact-retry" onClick={() => setRetry(value => value + 1)}>{uiAttribute("重试")}</button>
           </div>
         : preview.status === 'pptx'
           ? <ArtifactPptxPreview preview={preview.pptx} fileName={fileName}/>
@@ -374,27 +375,27 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
               ? <ArtifactXlsxPreview bytes={preview.media.bytes} fileName={fileName}/>
               : preview.media.kind === 'video'
                 ? videoUrl === null
-                  ? <div className="ln-artifact-state" data-state="reading" role="status">正在准备视频…</div>
+                  ? <div className="ln-artifact-state" data-state="reading" role="status">{uiAttribute("正在准备视频…")}</div>
                   : <div className="ln-artifact-media" data-media={preview.media.mediaType}>
                       <video className="ln-artifact-video" src={videoUrl} controls playsInline preload="metadata" aria-label={fileName}/>
                       <p className="ln-artifact-image-hint">{preview.media.mediaType}</p>
                     </div>
                 : imageUrl === null
                 // 字节已经解码，但 object URL 还没就绪：这是短暂的过渡态，不是「没有图」。
-                ? <div className="ln-artifact-state" data-state="reading" role="status">正在准备图片…</div>
+                ? <div className="ln-artifact-state" data-state="reading" role="status">{uiAttribute("正在准备图片…")}</div>
                 : <div className="ln-artifact-media" data-media={preview.media.mediaType}>
                     <button
                       type="button" className="ln-artifact-image-button"
-                      title="放大查看" aria-label={`放大查看 ${fileName} · 按 Esc 关闭`}
+                      title={uiAttribute("放大查看")} aria-label={uiAttribute("放大查看 {0} · 按 Esc 关闭", fileName)}
                       onClick={() => setLightboxOpen(true)}
                     >
                       <img className="ln-artifact-image" src={imageUrl} alt={fileName}/>
                     </button>
-                    <p className="ln-artifact-image-hint">{preview.media.mediaType} · 点击图片放大</p>
+                    <p className="ln-artifact-image-hint">{preview.media.mediaType} {uiAttribute("· 点击图片放大")}</p>
                   </div>
           : markdown
             ? <div className="ln-markdown">
-                {comparing && previousPreview?.status === 'reading' && <div className="ln-artifact-state">正在读取上一版…</div>}
+                {comparing && previousPreview?.status === 'reading' && <div className="ln-artifact-state">{uiAttribute("正在读取上一版…")}</div>}
                 {comparing && previousPreview?.status === 'error' && <div className="ln-artifact-state" role="alert">{previousPreview.message}</div>}
                 {comparing && previousPreview?.status !== 'ready'
                   ? null
@@ -440,27 +441,27 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
               </span>}
             <span className="ln-artifact-head-actions">
               {markdown && previousArtifact !== null && <button
-                type="button" className="ln-artifact-download" title="对比上一版" aria-label="对比上一版"
+                type="button" className="ln-artifact-download" title={uiAttribute("对比上一版")} aria-label={uiAttribute("对比上一版")}
                 data-active={comparing ? 'true' : 'false'}
                 onClick={() => setComparing(value => !value)}
-              ><span>{comparing ? '关闭对比' : '版本对比'}</span></button>}
+              ><span>{comparing ? uiAttribute("关闭对比") : uiAttribute("版本对比")}</span></button>}
               {download !== null && <button
-                type="button" className="ln-artifact-download" title="下载文件" aria-label="下载文件"
+                type="button" className="ln-artifact-download" title={uiAttribute("下载文件")} aria-label={uiAttribute("下载文件")}
                 onClick={startDownload}
-              ><Icon name="download" size={16}/><span>下载</span></button>}
+              ><Icon name="download" size={16}/><span>{uiAttribute("下载")}</span></button>}
               <Dialog.Close asChild>
-                <button type="button" className="ln-artifact-close" title="关闭" aria-label="关闭成果正文">
+                <button type="button" className="ln-artifact-close" data-testid="artifact-close" title={uiAttribute("关闭")} aria-label={uiAttribute("关闭成果正文")}>
                   <Icon name="close" size={16}/>
                 </button>
               </Dialog.Close>
             </span>
           </header>
 
-          {!contextAvailable && <div className="ln-artifact-state" role="alert">工作记录已更新，请刷新后再验收。<button type="button" className="ln-artifact-retry" onClick={()=>{void onRefresh().catch(error=>setFailure(readErrorMessage(error, '刷新失败')))}}>刷新记录</button></div>}
+          {!contextAvailable && <div className="ln-artifact-state" role="alert">{uiAttribute("工作记录已更新，请刷新后再验收。")}<button type="button" className="ln-artifact-retry" onClick={()=>{void onRefresh().catch(error=>setFailure(readErrorMessage(error, uiAttribute("刷新失败"))))}}>{uiAttribute("刷新记录")}</button></div>}
           <div className="ln-artifact-body">
             <div className="ln-artifact-document">
               <h2 className="ln-artifact-doc-title">{documentTitle}</h2>
-              <p className="ln-artifact-doc-meta">{bundle.mission.title} · {new Date(artifact.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 更新</p>
+              <p className="ln-artifact-doc-meta">{bundle.mission.title} · {new Date(artifact.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} {uiAttribute("更新")}</p>
               <div ref={documentText} className="ln-artifact-selectable" onMouseUp={readSelection} onKeyUp={readSelection}>{documentBody}</div>
               {onQuote && <ArtifactSelectionActions selection={textSelection} onClose={() => setTextSelection(null)} onQuote={text => {
                 onQuote({ artifactId: artifact.artifactId, version: facts.version ?? 1, kind: 'text', text })
@@ -468,14 +469,14 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
               }}/>}
             </div>
 
-            <aside className="ln-artifact-context" aria-label="验收上下文">
-              <h3 className="ln-artifact-context-title">验收</h3>
-              {facts.task?.description && <details className="ln-artifact-criteria"><summary className="ln-artifact-criteria-head">任务要求</summary><p className="ln-artifact-fact-note">{facts.task.description}</p></details>}
+            <aside className="ln-artifact-context" aria-label={uiAttribute("验收上下文")}>
+              <h3 className="ln-artifact-context-title">{uiAttribute("验收")}</h3>
+              {facts.task?.description && <details className="ln-artifact-criteria"><summary className="ln-artifact-criteria-head">{uiAttribute("任务要求")}</summary><p className="ln-artifact-fact-note">{facts.task.description}</p></details>}
 
               <div className="ln-artifact-fact" data-fact="task">
-                <span className="ln-artifact-fact-label">相关任务</span>
+                <span className="ln-artifact-fact-label">{uiAttribute("相关任务")}</span>
                 <span className="ln-artifact-fact-value">
-                  {facts.task === null ? '未关联任务' : facts.task.title}
+                  {facts.task === null ? uiAttribute("未关联任务") : facts.task.title}
                 </span>
                 {facts.task !== null && <span className="ln-artifact-badge" data-state={facts.task.status}>
                   {taskStatusLabel(facts.task.status)}
@@ -485,12 +486,12 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
               <ArtifactReviewStatus kind={facts.reviewKind}/>
               {facts.reviewKind === 'blocked' && <ArtifactReviewBlockedNotice
                 reason={facts.task?.blockedReason ?? null}
-                onRefresh={() => { void onRefresh().catch(error => setFailure(readErrorMessage(error, '刷新失败'))) }}
+                onRefresh={() => { void onRefresh().catch(error => setFailure(readErrorMessage(error, uiAttribute("刷新失败")))) }}
                 onReleaseRework={facts.task === null ? null : releaseRework}
               />}
 
-              <details className="ln-artifact-metadata"><summary>文件信息</summary>              <div className="ln-artifact-fact" data-fact="artifact">
-                <span className="ln-artifact-fact-label">档案</span>
+              <details className="ln-artifact-metadata"><summary>{uiAttribute("文件信息")}</summary>              <div className="ln-artifact-fact" data-fact="artifact">
+                <span className="ln-artifact-fact-label">{uiAttribute("档案")}</span>
                 <span className="ln-artifact-fact-value" title={artifact.relativePath}>{artifact.relativePath}</span>
                 <span className="ln-artifact-fact-note">
                   {artifactSizeLabel(artifact.sizeBytes)} · {artifact.sha256.slice(0, 12)}
@@ -500,13 +501,13 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
 
               {facts.candidate !== null && <>
                 <div className="ln-artifact-fact" data-fact="verification">
-                  <span className="ln-artifact-fact-label">检查结果</span>
+                  <span className="ln-artifact-fact-label">{uiAttribute("检查结果")}</span>
                   <span className="ln-artifact-badge" data-state={facts.candidate.verificationStatus}>
                     {verificationLabel(facts.candidate.verificationStatus)}
                   </span>
                 </div>
                 <div className="ln-artifact-fact" data-fact="acceptance">
-                  <span className="ln-artifact-fact-label">你的验收</span>
+                  <span className="ln-artifact-fact-label">{uiAttribute("你的验收")}</span>
                   <span className="ln-artifact-badge" data-state={facts.candidate.acceptanceStatus}>
                     {acceptanceLabel(facts.candidate.acceptanceStatus)}
                   </span>
@@ -515,10 +516,9 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
 
               <details className="ln-artifact-criteria">
                 <summary className="ln-artifact-criteria-head">
-                  验收标准
-                </summary>
+                  {uiAttribute("验收标准")}</summary>
                 {facts.criteria.length === 0
-                  ? <p className="ln-artifact-fact-note">尚未设置验收标准。</p>
+                  ? <p className="ln-artifact-fact-note">{uiAttribute("尚未设置验收标准。")}</p>
                   : <ul className="ln-artifact-criteria-list">
                       {facts.criteria.map(criterion => <li key={criterion.criterionId} className="ln-artifact-criterion">
 
@@ -529,30 +529,29 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
 
               {receipt !== null
                 ? <div className="ln-artifact-review-record" data-verdict={receipt.review.verdict} role="status">
-                    <p>验收已记录：{receipt.review.verdict === 'accepted' ? '通过' : '退回'} · {receipt.review.reason}</p>
+                    <p>{uiAttribute("验收已记录：")}{receipt.review.verdict === 'accepted' ? uiAttribute("通过") : uiAttribute("退回")} · {receipt.review.reason}</p>
                     <p className="ln-artifact-fact-note">
-                      任务状态：{taskStatusLabel(receipt.taskStatus)} · 候选：
-                      {acceptanceLabel(receipt.candidateAcceptanceStatus)}
+                      {uiAttribute("任务状态：")}{taskStatusLabel(receipt.taskStatus)} {uiAttribute("· 候选：")}{acceptanceLabel(receipt.candidateAcceptanceStatus)}
                     </p>
                   </div>
                 : facts.review !== null
                   ? <div className="ln-artifact-review-record" data-verdict={facts.review.verdict}>
-                      <p>验收结论：{facts.review.verdict === 'accepted' ? '通过' : '退回'} · {facts.review.reason}</p>
+                      <p>{uiAttribute("验收结论：")}{facts.review.verdict === 'accepted' ? uiAttribute("通过") : uiAttribute("退回")} · {facts.review.reason}</p>
                       {facts.review.criteriaResults.map(result => <p key={result.criterionId} className="ln-artifact-fact-note">
-                        {result.criterionId} · {result.satisfied ? '满足' : '未满足'}
+                        {result.criterionId} · {result.satisfied ? uiAttribute("满足") : uiAttribute("未满足")}
                       </p>)}
                     </div>
                   : null}
 
               {facts.candidate === null
-                ? <p className="ln-artifact-fact-note">这份文件尚未提交审核。</p>
+                ? <p className="ln-artifact-fact-note">{uiAttribute("这份文件尚未提交审核。")}</p>
                 : !facts.latest
-                  ? <p className="ln-artifact-fact-note">这是历史版本，请查看最新版本后再验收。</p>
+                  ? <p className="ln-artifact-fact-note">{uiAttribute("这是历史版本，请查看最新版本后再验收。")}</p>
                   : null}
 
               {contextAvailable && candidate !== null && facts.latest && facts.reviewable && facts.review === null && receipt === null && attempt === null && draft === null
                 && <div className="ln-artifact-review-composer">
-                  <textarea aria-label="审阅意见草稿" placeholder="写下审阅意见…" value={reviewNote} onChange={event => {
+                  <textarea aria-label={uiAttribute("审阅意见草稿")} placeholder={uiAttribute("写下审阅意见…")} value={reviewNote} onChange={event => {
                     const note=event.target.value; setReviewNote(note)
                     const store=savedDrafts(client); store.delete(draftKey)
                     store.set(draftKey,{identity:draftIdentity,draft:null,note})
@@ -562,24 +561,24 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                   <button
                     type="button" className="ln-artifact-accept" disabled={pending}
                     onClick={() => { setFailure(null); saveDraft({ ...newReviewDraft(candidate.candidateId, 'accepted'), reason: reviewNote }) }}
-                  >接受</button>
+                  >{uiAttribute("接受")}</button>
                   <button
                     type="button" className="ln-artifact-reject" disabled={pending}
                     onClick={() => { setFailure(null); saveDraft({ ...newReviewDraft(candidate.candidateId, 'rejected'), reason: reviewNote }) }}
-                  >退回</button>
+                  >{uiAttribute("退回")}</button>
                   </div>
                 </div>}
 
-              {attempt !== null && <p className="ln-artifact-fact-note" role="status">请先核对上次提交，再修改验收意见。</p>}
+              {attempt !== null && <p className="ln-artifact-fact-note" role="status">{uiAttribute("请先核对上次提交，再修改验收意见。")}</p>}
               {draft !== null && candidate !== null && (facts.reviewable || attempt !== null) && <form
                 className="ln-artifact-review-form"
                 data-verdict={draft.verdict}
                 onSubmit={event => { event.preventDefault(); void record() }}
               >
                 <fieldset className="ln-artifact-review-criteria" disabled={pending || attempt !== null || !contextAvailable}>
-                  <legend>逐条确认（接受需全部勾选）</legend>
+                  <legend>{uiAttribute("逐条确认（接受需全部勾选）")}</legend>
                   {facts.criteria.length === 0
-                    ? <p className="ln-artifact-fact-note">尚无逐条标准，请写明验收理由。</p>
+                    ? <p className="ln-artifact-fact-note">{uiAttribute("尚无逐条标准，请写明验收理由。")}</p>
                     : facts.criteria.map(criterion => <label key={criterion.criterionId} className="ln-artifact-criterion">
                         <input
                           type="checkbox"
@@ -590,24 +589,24 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                         <span className="ln-artifact-criterion-text">{criterion.text}</span>
                       </label>)}
                 </fieldset>
-                <label className="ln-artifact-review-reason-label" htmlFor="ln-artifact-reason">验收理由（必填）</label>
+                <label className="ln-artifact-review-reason-label" htmlFor="ln-artifact-reason">{uiAttribute("验收理由（必填）")}</label>
                 <textarea
                   id="ln-artifact-reason"
                   readOnly={pending || attempt !== null || !contextAvailable}
                   className="ln-artifact-review-reason"
                   rows={3}
                   value={draft.reason}
-                  placeholder="说明接受或退回的理由…"
+                  placeholder={uiAttribute("说明接受或退回的理由…")}
                   onChange={event => { if (draft !== null) saveDraft({ ...draft, reason: event.target.value }) }}
                 />
                 <div className="ln-artifact-actions">
                   <button type="submit" className="ln-artifact-accept" disabled={!canSubmit}>
-                    {pending ? '正在核对…' : attempt !== null ? '核对上次提交' : draft.verdict === 'accepted' ? '确认接受' : '确认退回'}
+                    {pending ? uiAttribute("正在核对…") : attempt !== null ? uiAttribute("核对上次提交") : draft.verdict === 'accepted' ? uiAttribute("确认接受") : uiAttribute("确认退回")}
                   </button>
                   <button
                     type="button" className="ln-artifact-cancel" disabled={pending || attempt !== null}
                     onClick={() => { saveDraft(null); setFailure(null) }}
-                  >取消</button>
+                  >{uiAttribute("取消")}</button>
                 </div>
               </form>}
 
@@ -626,7 +625,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
           <Dialog.Content className="ln-artifact-lightbox" aria-describedby={undefined}>
             <Dialog.Title className="ln-artifact-lightbox-title">{fileName}</Dialog.Title>
             <img className="ln-artifact-lightbox-image" src={imageUrl} alt={fileName}/>
-            <Dialog.Close className="ln-artifact-lightbox-close" aria-label="关闭图片预览">
+            <Dialog.Close className="ln-artifact-lightbox-close" aria-label={uiAttribute("关闭图片预览")}>
               <Icon name="close" size={16}/>
             </Dialog.Close>
           </Dialog.Content>
