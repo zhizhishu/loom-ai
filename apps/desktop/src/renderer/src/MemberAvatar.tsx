@@ -7,6 +7,7 @@ import { avatarDisplayStyle } from './member-avatar-crop'
 import { useManagedAvatarUrl } from './use-managed-avatar'
 import { OpenBotAvatar } from './OpenBotAvatar'
 import { openBotAvatarShape } from './open-bot-avatar-catalog'
+import { avatarInkFor, defaultBotAvatar, defaultBotAvatarColor } from './default-bot-avatar'
 
 export type MemberAvatarSize = 'execution' | 'mention' | 'list' | 'workspace' | 'picker' | 'profile'
 
@@ -28,6 +29,11 @@ export interface MemberAvatarProps {
   size?: MemberAvatarSize
   decorative?: boolean
   className?: string
+  /**
+   * The member's runtime, when the caller already read it. Only used to keep the
+   * built-in Pi primary on its fixed shape; the avatar itself is never written.
+   */
+  runtimeKind?: string | null
 }
 
 export function MemberAvatar({
@@ -36,11 +42,12 @@ export function MemberAvatar({
   displayName,
   size = 'list',
   decorative = false,
-  className
+  className,
+  runtimeKind = null
 }: MemberAvatarProps): React.JSX.Element {
   const parsed = avatarRef ? parseControlledMemberAvatarRef(avatarRef) : null
   const managed = useManagedAvatarUrl(avatarRef, 'icon')
-  // Retired built-in references render the neutral name-badge fallback.
+  // Keyed per rendition so one failed load never hides a different avatar.
   const renditionKey = parsed?.kind === 'bot'
     ? `${avatarRef}:bot`
     : parsed?.kind === 'managed'
@@ -49,11 +56,24 @@ export function MemberAvatar({
   const [failedRenditionKey, setFailedRenditionKey] = useState<string | null>(null)
   const failed = failedRenditionKey === renditionKey
   const hasManagedImage = parsed?.kind === 'managed' && managed.url && !failed
-  const botShape = parsed?.kind === 'bot' ? openBotAvatarShape(parsed.id) : null
-  const hasBotAvatar = Boolean(parsed?.kind === 'bot' && parsed.color && botShape)
+  const savedBotShape = parsed?.kind === 'bot' ? openBotAvatarShape(parsed.id) : null
+  // A saved shape ref renders exactly what the user chose. A member with no
+  // renderable ref gets the one shape+color pair this agentId always resolves to,
+  // instead of the black name badge. An unknown saved shape id stays a resource
+  // failure and falls through to the initials.
+  const botAvatar = parsed?.kind === 'bot'
+    ? savedBotShape && parsed.color
+      ? { shape: savedBotShape, color: parsed.color }
+      : null
+    : parsed === null
+      ? defaultBotAvatar(agentId, runtimeKind)
+      : null
+  const fallbackColor = defaultBotAvatarColor(agentId)
   const style = {
     '--member-avatar-accent': identityColorToken(agentId),
-    '--member-avatar-size': `${MEMBER_AVATAR_PIXEL_SIZE[size]}px`
+    '--member-avatar-size': `${MEMBER_AVATAR_PIXEL_SIZE[size]}px`,
+    '--member-avatar-fallback': fallbackColor,
+    '--member-avatar-fallback-ink': avatarInkFor(fallbackColor)
   } as CSSProperties
   const semanticProps = decorative
     ? { 'aria-hidden': true }
@@ -70,10 +90,10 @@ export function MemberAvatar({
       aria-busy={!decorative && managed.loading ? true : undefined}
       {...semanticProps}
     >
-      {hasBotAvatar && parsed?.kind === 'bot' && botShape && (
+      {botAvatar && (
         <OpenBotAvatar
-          definition={botShape.definition}
-          color={parsed.color}
+          definition={botAvatar.shape.definition}
+          color={botAvatar.color}
           // The surrounding member-avatar span owns the accessible name.
           label=""
           className="member-avatar-bot"
@@ -89,7 +109,7 @@ export function MemberAvatar({
           onError={() => setFailedRenditionKey(renditionKey)}
         />
       )}
-      {!hasManagedImage && !hasBotAvatar && (
+      {!hasManagedImage && !botAvatar && (
         <span className="member-avatar-fallback" aria-hidden="true">
           {firstGrapheme(displayName)}
         </span>

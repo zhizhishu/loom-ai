@@ -241,6 +241,7 @@ export function StructuredMentionOptionAvatar({
   }
   return <MemberAvatar agentId={option.member.agentId}
     avatarRef={option.member.avatarRef ?? null} displayName={option.member.displayName}
+    runtimeKind={option.member.runtimeKind ?? null}
     size="mention" decorative className="mention-avatar" />
 }
 
@@ -918,7 +919,7 @@ export function renderSkillMenu(
               {sourceCounts.get(option.name)! > 1 && <em>{skillSource(option)}</em>}
               <small>{option.description}</small></span>
             <span className="simple-skill-members" title={associated.map((m) => m.displayName).join('、')}>
-              {associated.slice(0, 2).map((m) => <MemberAvatar key={m.agentId} agentId={m.agentId} avatarRef={m.avatarRef ?? null} displayName={m.displayName} size="mention" decorative />)}
+              {associated.slice(0, 2).map((m) => <MemberAvatar key={m.agentId} agentId={m.agentId} avatarRef={m.avatarRef ?? null} displayName={m.displayName} runtimeKind={m.runtimeKind ?? null} size="mention" decorative />)}
               {associated.length > 2 && <span>+{associated.length - 2}</span>}
             </span>
           </button>

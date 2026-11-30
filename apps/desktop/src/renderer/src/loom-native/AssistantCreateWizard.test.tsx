@@ -64,13 +64,20 @@ describe('assistant wizard first screen', () => {
     expect(html).not.toContain('运行端读取失败')
   })
 
-  it('uses the name badge by default and has no preset avatar picker', () => {
+  it('starts from an animated default avatar and offers presets plus picture upload', () => {
     const html = firstScreen()
-    expect(html).toContain('member-avatar-fallback')
-    expect(html).not.toContain('open-bot-avatar')
-    expect(html).not.toContain('ln-assistant-avatar')
-    expect(html).not.toContain('aria-label="新助手头像"')
-    expect(html).not.toContain('使用这个外形')
+    // 没保存过头像的助手不再落到黑底首字母：默认就是会动的头像。
+    expect(html).toContain('open-bot-avatar member-avatar-bot')
+    expect(html).not.toContain('class="member-avatar-fallback"')
+    // 头像选择收在闭合的 details 里，首屏仍然只要一个名字。
+    expect(html).toContain('<details class="ln-wizard-permissions ln-wizard-avatar">')
+    expect(html).toContain('aria-label="助手头像"')
+    expect(html).toContain('aria-label="头像外形"')
+    expect(html).toContain('aria-label="头像颜色"')
+    expect(html).toContain('使用这个外形')
+    expect(html).toContain('上传图片')
+    // 已有头像时才出现「恢复自动头像」。
+    expect(html).not.toContain('恢复自动头像')
   })
 
   it('keeps role starters quiet and unselected', () => {
@@ -96,12 +103,18 @@ describe('assistant wizard draft recovery', () => {
     expect(recoverAssistantDraft(draft({ avatarRef: 'rovai://member-avatar/builtin/builtin-1/v1' }))?.avatarRef).toBeNull()
     expect(recoverAssistantDraft(draft({ avatarRef: 'rovai://member-avatar/bot/shape/%23fff/asset/v1' }))?.avatarRef).toBeNull()
   })
+
+  it('keeps a controlled avatar the user already picked', () => {
+    const bot = 'rovai://member-avatar/bot/cat/f4c026/00000000-0000-4000-8000-000000000001/v1'
+    expect(recoverAssistantDraft(draft({ avatarRef: bot }))?.avatarRef).toBe(bot)
+  })
 })
 
 describe('assistant wizard save gate', () => {
   it('blocks navigation and submission while writes are in flight', () => {
     expect(assistantWizardBusy({ busy: true, importBusy: false })).toBe(true)
     expect(assistantWizardBusy({ busy: false, importBusy: true })).toBe(true)
+    expect(assistantWizardBusy({ busy: false, importBusy: false, avatarBusy: true })).toBe(true)
     expect(assistantWizardBusy({ busy: false, importBusy: false })).toBe(false)
   })
 })

@@ -493,6 +493,36 @@ export async function saveAssistantIdentity({
   return readAssistant(client, agent.agentId)
 }
 
+/**
+ * Save only the avatar ref. Core keeps the member avatar in its own command and
+ * its own version, so an avatar choice can never be replayed through the identity
+ * save or overwrite a field the user is still editing. `null` restores the
+ * assistant's deterministic animated default by clearing the stored ref.
+ */
+export async function saveAssistantAvatar({
+  client,
+  agent,
+  avatarRef
+}: {
+  client: Reader
+  agent: AgentProfile
+  avatarRef: string | null
+}): Promise<AgentProfile> {
+  if (agent.presence === 'removed' || agent.removedAt !== null) {
+    throw new Error(uiAttribute('该助手已不在团队中，无法保存。'))
+  }
+  if (avatarRef === agent.avatarRef) return agent
+  const result = await client.request<StoredCommandResult | null>('members.avatar.set', {
+    commandId: newCommandId(),
+    command: { agentId: agent.agentId, expectedVersion: agent.version, avatarRef }
+  })
+  if (!result || typeof result.status !== 'string') {
+    throw new Error(uiAttribute('头像的保存结果暂时不可用，请重新载入后核对。'))
+  }
+  if (result.status === 'rejected') throw new Error(identityRejectionMessage(result))
+  return readAssistant(client, agent.agentId)
+}
+
 // --------------------------------------------------------------------- create
 
 /**
