@@ -95,8 +95,8 @@ export function recoveryKindLabel(kind: LoomDispatch['kind']): string {
 }
 
 export function workStatus(item: WorkStatusInput): { label: string; group: string; icon: IconName } {
-  if (item.waitingForAnswer) return { label: uiAttribute("等你回答"), group: uiAttribute("等待你"), icon: 'chat' }
-  if (unknownRecoveryDispatch(item) !== null) return { label: uiAttribute("等你处理"), group: uiAttribute("等待你"), icon: 'hand' }
+  if (item.waitingForAnswer) return { label: uiAttribute("等你回答"), group: "等待你", icon: 'chat' }
+  if (unknownRecoveryDispatch(item) !== null) return { label: uiAttribute("等你处理"), group: "等待你", icon: 'hand' }
   const kind = artifactReviewKind({
     // 卡片只跟链头候选：链头没有归档证据时才是「准备中」。
     hasArtifact: item.hasArtifact ?? item.candidate !== null,

@@ -5911,5 +5911,6 @@
   "上游候选未通过用户验收": "The upstream candidate has not passed user acceptance",
   "缺少同版本的人工验收记录": "The manual acceptance record for the same version is missing",
   "验收标准版本不一致": "Acceptance criteria versions do not match",
-  "逐条验收结论不全": "Criterion-by-criterion acceptance results are incomplete"
+  "逐条验收结论不全": "Criterion-by-criterion acceptance results are incomplete",
+  "交还助手 · {0}秒": "Return control to assistant · {0}s"
 }

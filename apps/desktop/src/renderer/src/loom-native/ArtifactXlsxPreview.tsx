@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { read, utils } from '@e965/xlsx'
-import { uiAttribute } from '../interface-language'
+import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 
 const MAX_ROWS = 100
 const MAX_COLUMNS = 24
 
 export function ArtifactXlsxPreview({ bytes, fileName }: { bytes: Uint8Array; fileName: string }) {
+  const interfaceLanguage = useInterfaceLanguage()
   const parsed = useMemo(() => {
     try {
       const workbook = read(bytes, { type: 'array', dense: true })
@@ -13,7 +14,7 @@ export function ArtifactXlsxPreview({ bytes, fileName }: { bytes: Uint8Array; fi
     } catch (error) {
       return { workbook: null, error: error instanceof Error ? error.message : uiAttribute('表格解析失败') }
     }
-  }, [bytes])
+  }, [bytes, interfaceLanguage])
   const [sheetIndex, setSheetIndex] = useState(0)
   if (parsed.error || !parsed.workbook) return <div className="ln-artifact-state" data-state="error">{uiAttribute('表格解析失败：{0}', parsed.error ?? '')}</div>
   const workbook = parsed.workbook

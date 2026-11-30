@@ -55,7 +55,7 @@ app.whenReady().then(async()=>{
   await wait("!!document.querySelector('[data-artifact-id=\"second-result\"]')&&!document.body.innerText.includes('正在更新')");
   cases.push('completed file snapshots stay visible during continuous same-work updates');
   await js("runStatusQA.setReadTimeoutMs(500);runStatusQA.setMode('deferred');runStatusQA.refresh()");await wait("document.body.innerText.includes('读取超时')");
-  assert(await js("!!document.querySelector('[data-mission-id=\"P\"]')&&!document.querySelector('[aria-label=\"刷新运行与成果\"]').disabled"));
+  assert(await js("!!document.querySelector('[data-mission-id=\"P\"]')&&!document.querySelector('[data-testid=\"run-status-refresh\"]').disabled"));
   await js("runStatusQA.setMode('success')");await click('[data-testid="run-status-refresh"]');await wait("!document.body.innerText.includes('读取超时')&&document.querySelector('.ln-run-diagnostics').textContent.includes('认领有效')");
   await js("runStatusQA.releaseExpired('P')");await sleep(120);assert(!(await js("document.querySelector('.ln-run-diagnostics').textContent.includes('认领已过期')")));
   await js('runStatusQA.setReadTimeoutMs(15000)');cases.push('hung read times out, supports explicit retry, and rejects its late reply');
@@ -63,7 +63,7 @@ app.whenReady().then(async()=>{
   win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});win.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'});await wait("!document.querySelector('[role=dialog]')");
   // Initial failure has no retained snapshot, unlike the refresh failure above.
   stage='initial empty read failure';await js("runStatusQA.setEmpty(false);runStatusQA.setMode('failure');runStatusQA.switchWork('C')");await click('#open-runs');
-  await wait("document.body.innerText.includes('Fixture connection unavailable')");assert(await js("!!document.querySelector('[data-mission-id=\"C\"]')&&!document.querySelector('[data-mission-id=\"P\"]')"));assert(!(await js("document.querySelector('[aria-label=\"刷新运行与成果\"]').disabled")));cases.push('initial claims-read failure preserves only current work and an explicit retry');
+  await wait("document.body.innerText.includes('Fixture connection unavailable')");assert(await js("!!document.querySelector('[data-mission-id=\"C\"]')&&!document.querySelector('[data-mission-id=\"P\"]')"));assert(!(await js("document.querySelector('[data-testid=\"run-status-refresh\"]').disabled")));cases.push('initial claims-read failure preserves only current work and an explicit retry');
   await js("runStatusQA.setMode('success')");await click('[data-testid="run-status-refresh"]');await wait("!!document.querySelector('[data-mission-id=\"C\"]')");cases.push('initial failure can retry without reopening');
   // Real pointer navigation through production ArtifactView; synthetic write receipts only.
   win.setContentSize(1440,920);await js("runStatusQA.setTheme('day');runStatusQA.setOpenArtifacts(true);runStatusQA.setReviewMode('lose-once')");

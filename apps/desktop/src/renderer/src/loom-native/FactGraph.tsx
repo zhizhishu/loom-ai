@@ -5,7 +5,7 @@ import { Avatar } from './Avatar'
 import { Icon, IconButton } from './icons'
 import { graphEdgePath, layoutFactGraph, GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT, type GraphEdge } from './graph-layout'
 import { loomCandidateVersions } from '../loom-control-model'
-import { uiAttribute } from '../interface-language'
+import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 
 type Node = { id: string; kind: 'task' | 'candidate' | 'artifact'; title: string; detail: string; status: string; agent?: AgentProfile; artifact?: ArtifactSelection; conversation: string }
 const TASK_STATE: Record<string, string> = { draft: "计划中", ready: "待开始", in_progress: "进行中", in_review: "审查中", blocked: "受阻", done: "执行已结束", canceled: "已取消" }
@@ -16,6 +16,7 @@ export function FactGraph({ bundle, dependencies, agents, view, onArtifact, onCo
   onArtifact(value: ArtifactSelection): void; onConversation(id: string): void
   focusedTaskId?: string | null; onTaskSelect?(taskId: string | null): void
 }) {
+  const interfaceLanguage = useInterfaceLanguage()
   const [zoom, setZoom] = useState(.85)
   const [selected, setSelected] = useState<string | null>(focusedTaskId ? `task:${focusedTaskId}` : null)
   useEffect(() => {
@@ -61,7 +62,7 @@ export function FactGraph({ bundle, dependencies, agents, view, onArtifact, onCo
       }
     }
     return { nodes: rows, layout: layoutFactGraph(rows.map(node => node.id), edges) }
-  }, [bundle, dependencies, agents, view])
+  }, [bundle, dependencies, agents, view, interfaceLanguage])
   const selectedNode = nodes.find(node => node.id === selected)
   const positions = new Map(layout.nodes.map(node => [node.id, node]))
   const normalized = query.trim().toLocaleLowerCase()
