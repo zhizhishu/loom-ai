@@ -16,17 +16,18 @@ const nestedSandboxProbe = {
 
 const electronFixtureImport = /from ['"]electron['"]/
 const admissionImport = /from ['"]\.\/electron-sandbox-capability\.mjs['"]/
-// The guard is a semantic shape rather than a layout: any whitespace and any fixture
-// identifier are admissible, as long as the shared admission is negated and short-circuits.
-const admissionGuard = /if\s*\(\s*!admitElectronIntegrationTest\(\s*\w+\s*\)\s*\)\s*return/
+// The guard is a semantic shape rather than a layout: any whitespace and any JavaScript
+// identifier are admissible, as long as the shared admission is negated and short-circuits
+// with a `return` statement rather than an identifier such as `returnValue`.
+const admissionGuard = /if\s*\(\s*!admitElectronIntegrationTest\(\s*[A-Za-z_$][\w$]*\s*\)\s*\)\s*return(?![\w$])/
 
 function sandboxAdmissionViolation(source, file) {
   if (!electronFixtureImport.test(source)) return null
   if (!admissionImport.test(source)) return `${file} must import the shared admission`
-  if (!admissionGuard.test(source)) return `${file} must run the shared admission`
-  const admissionOffset = source.search(admissionGuard)
+  const admission = source.match(admissionGuard)
+  if (admission === null) return `${file} must run the shared admission`
   const fixtureOffset = source.indexOf('mkdtemp(')
-  if (fixtureOffset !== -1 && !(admissionOffset < fixtureOffset)) {
+  if (fixtureOffset !== -1 && !(admission.index < fixtureOffset)) {
     return `${file} must run the shared admission before fixture setup`
   }
   return null
@@ -97,6 +98,50 @@ test('an Electron fixture that admits only after fixture setup is still rejected
   assert.equal(
     sandboxAdmissionViolation(lateAdmission, 'late-admission.test.mjs'),
     'late-admission.test.mjs must run the shared admission before fixture setup'
+  )
+})
+
+// Counter-example for the identifier shape: `0` is not a JavaScript identifier, so the
+// apparent guard could never receive the test context and must not be admitted.
+test('an Electron fixture that passes a numeric admission argument is still rejected', () => {
+  const electronModule = 'electron'
+  const numericArgument = [
+    `import electron from '${electronModule}'`,
+    "import { mkdtemp } from 'node:fs/promises'",
+    "import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'",
+    '',
+    "test('numeric admission argument', async () => {",
+    '  if (!admitElectronIntegrationTest(0)) return',
+    "  const root = await mkdtemp('/tmp/numeric-admission-')",
+    '  assert.ok(electron)',
+    '})'
+  ].join('\n')
+
+  assert.equal(
+    sandboxAdmissionViolation(numericArgument, 'numeric-argument.test.mjs'),
+    'numeric-argument.test.mjs must run the shared admission'
+  )
+})
+
+// Counter-example for the return boundary: `returnValue()` is a call, not a short-circuit
+// return, so the guard-looking prefix must not admit the fixture.
+test('an Electron fixture that calls returnValue instead of returning is still rejected', () => {
+  const electronModule = 'electron'
+  const returnValueCall = [
+    `import electron from '${electronModule}'`,
+    "import { mkdtemp } from 'node:fs/promises'",
+    "import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'",
+    '',
+    "test('returnValue instead of return', async (context) => {",
+    '  if (!admitElectronIntegrationTest(context)) returnValue()',
+    "  const root = await mkdtemp('/tmp/return-value-admission-')",
+    '  assert.ok(electron)',
+    '})'
+  ].join('\n')
+
+  assert.equal(
+    sandboxAdmissionViolation(returnValueCall, 'return-value.test.mjs'),
+    'return-value.test.mjs must run the shared admission'
   )
 })
 
