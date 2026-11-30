@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
 
-export type IconName = 'home' | 'bulb' | 'board' | 'clock' | 'files' | 'settings' | 'search' | 'plus' | 'close' | 'left' | 'right' | 'down' | 'up' | 'panel' | 'expand' | 'chat' | 'globe' | 'download' | 'check' | 'hand' | 'progress' | 'blocked' | 'file' | 'image' | 'audio' | 'computer' | 'refresh' | 'attach' | 'copy' | 'quote' | 'stop' | 'more' | 'branch' | 'sun' | 'moon' | 'people' | 'minus' | 'user' | 'bell' | 'command' | 'info'
+export type IconName = 'home' | 'bulb' | 'board' | 'clock' | 'files' | 'settings' | 'search' | 'plus' | 'close' | 'left' | 'right' | 'down' | 'up' | 'panel' | 'expand' | 'chat' | 'globe' | 'download' | 'check' | 'hand' | 'progress' | 'blocked' | 'file' | 'image' | 'audio' | 'computer' | 'refresh' | 'attach' | 'copy' | 'quote' | 'stop' | 'more' | 'branch' | 'sun' | 'moon' | 'people' | 'at' | 'minus' | 'user' | 'bell' | 'command' | 'info'
   | 'dashboard' | 'inbox' | 'sparkle' | 'pin' | 'lock' | 'archive'
 const paths: Record<IconName, ReactNode> = {
   dashboard: <><rect x="3" y="3" width="7" height="18" rx="1"/><rect x="14" y="3" width="7" height="8" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/></>,
@@ -15,6 +15,7 @@ const paths: Record<IconName, ReactNode> = {
   command: <path d="M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3Z"/>,
   info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></>,
   people: <><circle cx="8" cy="7" r="3"/><path d="M2.5 19v-2a5.5 5.5 0 0 1 11 0v2M16 4.5a3 3 0 0 1 0 6M16.5 13a5 5 0 0 1 5 4v2"/></>,
+  at: <><circle cx="12" cy="12" r="8"/><path d="M15.5 12a3.5 3.5 0 1 1-1.1-2.5"/><path d="M15.5 8.5v3.7a1.8 1.8 0 0 0 3.3.8"/></>,
   home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></>,
   bulb: <><path d="M9 18h6m-5 3h4M8.2 14.5a6 6 0 1 1 7.6 0c-.8.6-.8 1.5-.8 2.5H9c0-1-.1-1.9-.8-2.5Z"/></>,
   board: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/></>,

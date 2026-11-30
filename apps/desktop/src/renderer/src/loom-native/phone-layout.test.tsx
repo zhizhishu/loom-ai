@@ -226,7 +226,8 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(phone).toMatch(/\.ln-frame:has\(\.ln-sidebar\) \.ln-setup-checklist,\.ln-frame:has\(\.ln-inspector\) \.ln-setup-checklist\{display:none\}/)
     // 发指令：输入区贴着 home bar 之上（安全区由 .ln-app 让出），本身只留呼吸。
     expect(phone).toMatch(/\.ln-composer-area\{padding-bottom:8px\}/)
-    expect(nativeCss).toMatch(/@media\(max-width:520px\)\{[^@]*\.ln-composer\{padding:10px;min-height:90px;border-radius:17px\}/)
+    expect(mediaAppliesAt390('(max-width:520px)')).toBe(true)
+    expect(phoneApplicableCss(nativeCss)).toMatch(/\.ln-composer\{padding:0 8px 8px;min-height:90px;border-radius:16px/)
     // 批准：授权卡自己滚动，聊天记录不会被一张长卡挤成 0 高；选项色必须压过基础按钮底色，不能白字落白底。
     expect(phone).toMatch(/\.ln-approval-request\{max-height:min\(46dvh,340px\);overflow:auto\}/)
     expect(nativeCss).toMatch(/\.ln-approval-request>div\{display:flex;gap:8px;flex-wrap:wrap/)

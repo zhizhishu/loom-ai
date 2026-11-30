@@ -231,7 +231,13 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     setError(null)
     // Switching always drops the previous Thread surface first; a member row has none.
     commit({ selectedId: item.id, selectedThreadId: item.threadId, snapshot: null })
-    if (!item.threadId) return
+    if (!item.threadId) {
+      setLoading(false)
+      return
+    }
+    // A selected-but-unread thread is loading, not empty; a failed read keeps snapshot null
+    // and surfaces error instead of flashing the empty state over the previous conversation.
+    setLoading(true)
     const ticket = ++snapshotGeneration.current
     try {
       const next = await readThreadSnapshot(client, item.threadId)
@@ -241,6 +247,8 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
       if (ticket !== snapshotGeneration.current) return
       setError(readErrorMessage(nextError))
       throw nextError
+    } finally {
+      if (ticket === snapshotGeneration.current) setLoading(false)
     }
   }, [client, commit])
 

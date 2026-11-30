@@ -50,7 +50,10 @@ export function ThinkingShell({ runId, entries, agent = null, authorName, showAu
 }) {
   if (!entries || entries.length === 0) return null
   return <article className="ln-message is-assistant" data-slot="thinking-shell" data-thinking-run-id={runId}>
-    {showAuthor && <div className="ln-message-author"><Avatar agent={agent} name={authorName} size={16}/><span>{authorName}</span></div>}
-    <div className="ln-message-content ln-message-with-thinking"><ThinkingBubbles entries={entries}/></div>
+    <span className="ln-message-avatar" aria-hidden="true"><Avatar agent={agent} name={authorName} size={28}/></span>
+    <div className="ln-message-body">
+      {showAuthor && <div className="ln-message-header ln-message-author"><span>{authorName}</span></div>}
+      <div className="ln-message-content ln-message-with-thinking"><ThinkingBubbles entries={entries}/></div>
+    </div>
   </article>
 }
