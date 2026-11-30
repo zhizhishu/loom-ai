@@ -57313,10 +57313,6 @@ mod tests {
             super::v26_maps_legacy_presence_and_enforces_terminal_removal();
         }
         #[test]
-        fn v25_backfills_only_empty_canonical_companion_avatars() {
-            super::v25_backfills_only_empty_canonical_companion_avatars();
-        }
-        #[test]
         fn v65_installs_durable_task_v2_and_sets_v047_contract() {
             super::v65_installs_durable_task_v2_and_sets_v047_contract();
         }
