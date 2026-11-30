@@ -31,9 +31,18 @@ use std::path::{Component, Path, PathBuf};
 pub const PROVIDER_ID: &str = "loom";
 /// Environment name `models.json` references. The value is stored encrypted, never inline.
 pub const API_KEY_ENV: &str = "OCT_API_KEY";
+/// The managed OCT defaults shared by first-run provisioning and the seeded Pi lead binding.
+pub const DEFAULT_BASE_URL: &str = "https://oct.agent-ai.vip/v1";
+pub const DEFAULT_MODEL_ID: &str = "deepseek-v4.1-flash";
+
+/// Pi explicit runtime identity for the managed default model.
+pub fn default_model_identity() -> String {
+    format!("pi://model?provider={PROVIDER_ID}&id={DEFAULT_MODEL_ID}")
+}
+
 /// The fixed DSH ACP provider and model LOOM owns in the native profile patch.
 const DSH_PROVIDER_ID: &str = "relay";
-const DSH_MODEL_ID: &str = "deepseek-v4.1-flash";
+const DSH_MODEL_ID: &str = DEFAULT_MODEL_ID;
 const DSH_CONTEXT_WINDOW: u64 = 1_000_000;
 const DSH_MAX_TOKENS: u64 = 384_000;
 const DSH_MODEL_PLUGIN_ID: &str = "llm-pi-ai";
@@ -582,7 +591,7 @@ pub fn rotate_retired_managed_model(database: &mut Database, data_dir: &Path) ->
         .get("baseUrl")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
-        .unwrap_or("https://oct.agent-ai.vip/v1")
+        .unwrap_or(DEFAULT_BASE_URL)
         .to_owned();
     let key_revision = current
         .get("keyRevision")

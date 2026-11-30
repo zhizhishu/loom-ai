@@ -207,7 +207,7 @@ export function bootstrapSelection(
 export async function readThreadSnapshot(client: Reader, threadId: string): Promise<ThreadSnapshot> {
   const [projection, timeline] = await Promise.all([
     client.request<ThreadOpenProjection>('threads.open', { threadId, traceId: newCommandId() }),
-    client.request<DomainEventView[]>('threads.memberTimeline', { threadId })
+    client.request<DomainEventView[]>('camps.memberTimeline', { threadId })
   ])
   if (!projection || projection.schemaVersion !== 9 || projection.thread.id !== threadId) {
     throw new Error('会话打开数据版本不兼容，请重试。')

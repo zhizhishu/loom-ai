@@ -4628,7 +4628,7 @@ export type CoreMethod =
   | 'threads.exists'
   | 'threads.enter'
   | 'threads.open'
-  | 'threads.memberTimeline'
+  | 'camps.memberTimeline'
   | 'threads.delete'
   | 'threads.deletionIssues'
   | 'threads.retryDeletion'
