@@ -12,7 +12,7 @@ isolated Chromium and no Core, Runtime or daily profile. These are UI verificati
 
 The retired `test:execution-avatar-rail` fixture verified all three execution placements in both themes; it is not a current command.
 including connecting → thinking → first narration geometry and native disclosure interactions.
-See the [transition fixture](../../../scripts/fixtures/execution-state-transition/README.md).
+The transition fixture was retired with the legacy shell and is kept here only as screenshot provenance, not as a current verification entry.
 The rename and selection screenshots were captured with the retired `host-web-parity` renderer; the current fixture keeps only `main.cjs` for the official-host parity shell.
 
 The color audit found generic blue styling on conversation/project rename actions, new-conversation

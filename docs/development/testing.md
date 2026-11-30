@@ -52,7 +52,7 @@ node scripts/probe-steer-version.mjs /absolute/new-fixture /absolute/bin/rovai-c
 不绕过普通 Runtime 或 Steer 门槛。特殊原生配置可通过对应 Runtime 的 Home 环境变量指向隔离副本，
 报告中必须注明差异。原生小文本探针与本脚本的生产 Builder／Adapter 验收分别记账。
 
-`node --test scripts/lib/steer-race-outcome.test.mjs scripts/lib/steer-ui.test.mjs` 分别验证三种合法竞态结果及反例、生产 UI 的逐目标路线／原因和接收文案。
+`node --test scripts/lib/steer-race-outcome.test.mjs` 验证三种合法竞态结果及反例。旧壳 `steer-ui` 夹具已退役，逐目标路线／原因和接收文案没有独立的浏览器级 successor。
 
 `report.json` 和 fixture 原生日志属于私有诊断，可能含本机路径、服务地址、上下文和原生错误；
 不得直接作为公开附件。只导出版本、摘要、回执关联、case 结果与必要的脱敏错误，并清理本次复制的凭据。
@@ -353,9 +353,9 @@ Host 配置/协议/恢复定向测试以 extended-tests 执行，分类全表 ow
   归入 extended-tests，纯函数不能证明内核进程所有权释放；不使用模型/真实 token，不代表 OAuth 刷新通过。
 - 既有 `cline_hub::failure::tests` 增加认证/订阅/网络分类；既有产品 Smoke 增加显式 `--native-account`，
   无静态 key、直接引用授权原生源，保留失败记录。既有 diagnostic/recovery fixture 扩展已保存路径与凭据源的 Core 登录路由，
-  发现并防止 fresh discovery 丢失已保存配置的回归。Renderer 登录交互由现有 settings-workspace fixture 承接。
+  发现并防止 fresh discovery 丢失已保存配置的回归。Renderer 登录交互的旧 settings-workspace fixture 已退役，没有同形 successor。
 
-最小命令：`cargo test -p rovai-core --features extended-tests --lib cline`、历史 `test:settings-workspace`（已随旧壳退役，非现行命令）。
+最小命令：`cargo test -p rovai-core --features extended-tests --lib cline`。历史 `test:settings-workspace` 已随旧壳退役，非现行命令。
 真实账号/刷新/并发结论必须来自独立[验收矩阵](../research/cline-runtime/native-account-auth-2026-10-08.md)。
 
 ## Cline 认证简化的测试变更（2026-10-08，User 89）
@@ -545,7 +545,7 @@ macOS `killpg` 的已退出进程组修正扩展既有
 Claude/Pi 空思考块和 ACP 订阅协商扩展已有 Runtime owner（`--features extended-tests`）；标题不落库复用
 `execution_text::slow_tests::text_blocks_preserve_interleaving_live_reads_and_shutdown_without_fragment_writes`
 （`--features slow-tests`）。前端复用 `App.test.ts`、分页缓存和事件缓冲 owner；
-`node --test scripts/lib/execution-state-transition.test.mjs` 验证真实浏览器布局、旧读取/旧 epoch 隔离与重连恢复。
+旧壳 `execution-state-transition` 浏览器夹具已退役；真实浏览器布局、旧读取/旧 epoch 隔离与重连恢复没有同形 successor，不能引用已删除脚本。
 
 显式真实模型验收：`node scripts/smoke-runtime-thinking.mjs codex-cli copilot-cli claude-code-cli pi`。
 脚本使用独立 Core data-dir、Skill Library 与 Workspace，只保留 phase/标题长度和终态元数据。
@@ -594,11 +594,7 @@ Desktop/Web 的原始文件检查共用 `packages/contracts/src/member-avatar-im
 `member-avatar-assets.test.ts` owner 覆盖标准循环扩展、逐位置截断、越界帧、元数据和浏览器 MIME
 不可靠输入；UI 的静态图片与提交失败恢复继续由现有 avatar image/submit owner 负责。
 
-`cargo build -p rovai-core --bin rovai-core` 后运行 历史 `test:member-avatar-flow`（已随旧壳退役，非现行命令）：真实编辑器与
-Web 序列化适配调用独立 Core，覆盖动画预览、调整取景不重建 Blob URL、超宽图规范化后
-保存/重开/重新裁剪、页面刷新与渠道静态 PNG 首帧。夹具通过 Chromium 指定测试文件，不启动真实 Runtime；
-userData、Skill Library 和 MCP 路径均为本次临时目录，成功后清理。可通过
-`ROVAI_CORE_BINARY` 指定已构建 Core，`ROVAI_KEEP_MEMBER_AVATAR_FIXTURE=1` 保留验收数据。
+历史 `test:member-avatar-flow` 已随旧壳退役，非现行命令；真实编辑器动画预览、调整取景不重建 Blob URL、超宽图规范化后保存/重开/重新裁剪、页面刷新与渠道静态 PNG 首帧没有同形 successor。现存 Renderer 覆盖只含裁剪与静态图片边界的 Vitest owner。
 
 ## Thread 执行查询
 
@@ -1047,11 +1043,7 @@ Electron 夹具验证 Camp-local 草稿在业务投影刷新和重挂载后保�
 替换和无效快照拒绝。历史 `test:composer-continuation` 夹具依赖已退出的 Core Draft/Pending 接口，不能作为
 当前发布门禁。
 
-公共/单聊输入历史复用上述 CampOpen 与 `single-chat-panel` Electron 夹具的 `--input-history` 模式：
-验证固定浏览列表、零历史请求、结构化预览、原草稿/Undo 保留、有效输入驱动发送及 pending 变化。
-最小命令为
-`node --test --test-concurrency=1 --test-name-pattern='input history' scripts/lib/camp-open-projection.test.mjs scripts/lib/single-chat-panel.test.mjs`。
-`input-history.test.ts` 覆盖独立内容提取、筛选、固定数组、导航边界和退出恢复。
+公共/单聊输入历史曾由 CampOpen 与 `single-chat-panel` Electron 夹具的 `--input-history` 模式验证固定浏览列表、零历史请求、结构化预览、原草稿/Undo 保留、有效输入驱动发送及 pending 变化。旧壳夹具已退役，不再给出可执行的最小命令。现行 `input-history.test.ts` 覆盖独立内容提取、筛选、固定数组、导航边界和退出恢复。
 历史专用 Core 查询及两个 SQLite 测试随生产路径一起退役；消息读取与草稿保存继续由原 owner 覆盖。
 退役依据和验证命令见[实施记录](../versions/v1.72/input-history-implementation.md#验证归属)。
 
@@ -1203,8 +1195,7 @@ Team Case 可在密封 manifest 中声明 `collaboration` 合同。Runner 将它
 单聊的完成静默、抑制不等于已读、原始来源点击、单卡与手动队列、前后台收敛，以及悬停 / 焦点暂停剩余
 时间。`ROVAI_KEEP_NOTIFICATION_FIXTURE=1` 保留双主题截图。历史 `test:single-chat-pending`（已随旧壳退役，非现行命令）已纳入
 `test:desktop:integration`，验证私有待发送撤回的回执恢复、导航围栏与命令重放；
-`node --test scripts/lib/single-chat-panel.test.mjs` 的既有 owner 另验证原 Conversation / Run 定位、结束来源明确失败且不创建后继对话。两者使用临时绝对 userData 和
-封闭 RPC 投影，不启动 Core、Runtime 或日常 App，不代替真实模型 Smoke。
+原 `single-chat-panel` owner 已随旧壳退役；Conversation / Run 定位、结束来源明确失败且不创建后继对话没有同形 successor。历史夹具曾使用临时绝对 userData 和封闭 RPC 投影，不启动 Core、Runtime 或日常 App，不代替真实模型 Smoke。
 
 历史 `test:approval-dock`（已随旧壳退役，非现行命令）使用生产 ApprovalDock/CSS 的独立 Electron fixture，验证原生顺序、标签与
 决定身份，翻页边界与摘要焦点、普通刷新不抢焦点、Reason 精确去重/按审批隔离及无重渲染的容器宽度变化，
@@ -1361,7 +1352,7 @@ Windows 平台实测独立记录，不能由此 macOS 浏览器结果推断。
 覆盖工作区、外部只读源、Run 临时源、默认输出、目录、跨 Camp 原路径、替换保存及源消失后内部重放；
 扩展既有 Camp 删除 journal、Pi 当前图片、Desktop file preview、Host HTTP/Chrome HTML 和临时实例清理 owner。
 定向验证：`cargo test -p rovai-core --features extended-tests --lib attachment_send_keeps_source_path`、
-`cargo test -p rovai-core --bin rovai`、`node --test scripts/lib/host-web-html.test.mjs scripts/lib/host-web.test.mjs`；
+`cargo test -p rovai-core --bin rovai`、`node --test scripts/lib/host-web.test.mjs`；旧 `host-web-html` 脚本已退役。
 完整 Core library 与 Context slow suite 继续执行，不用删除旧迁移测试换取通过。
 
 ## 原生执行指标 Runtime 验收
@@ -1616,7 +1607,7 @@ version/auth 零调用及一次正文/零重放。Codex 既有真实 Host owner 
 Runtime 的合并与检查强度不变；DSH 原生计数和配置变更屏障进入既有
 `scripts/smoke-dsh-model-availability.mjs`，使用合成凭据和本地接收服务。60 秒过期场景仅在隔离数据库
 将对应成功时间调旧，不通过睡眠拖慢验收，不修改日常数据库。生产参数控件继续由
-`node --test scripts/lib/runtime-model-picker.test.mjs` 验证默认模型零查询、历史显示及迟到结果保护。
+旧 `runtime-model-picker` 脚本已随旧壳退役；默认模型零查询、历史显示及迟到结果保护没有同形浏览器级 successor。
 
 ## 原生会话恢复 owner（2026-10-12）
 
@@ -1708,7 +1699,7 @@ CLI 解析与教学 owner 保留文件输入矩阵并覆盖旧 taskId 兼容；`
 
 历史 `test:capability-workspace`（已随旧壳退役，非现行命令）挂载生产 `NativeSkillsSettings`、`ToolboxSettings` 和 `McpSettings`。
 它拥有原生文件阅读、失败恢复、迟到响应、键盘导航、逐队员配置与 MCP 凭据编辑的 Electron 交互覆盖；
-完整范围见 [fixture 说明](../../scripts/fixtures/capability-workspace/README.md)。旧 `SkillSettings` 页面及仅服务
+完整范围曾由已退役的 capability-workspace fixture 说明承载；该链接目标已删除。旧 `SkillSettings` 页面及仅服务
 旧导入／交付组的单元测试已退役。Core 的历史 Library、Revision、投影恢复与兼容测试继续拥有旧数据路径。
 
 

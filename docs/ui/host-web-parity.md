@@ -38,10 +38,7 @@ G 不得改写为“Web 不支持”。下面列出的 Host 操作是需要逐�
 
 ## 可点击对照稿与范围
 
-运行 `pnpm review:host-web-parity`，打开输出的 `out/review-delivery/host-web-parity/rovai-desktop-web-parity.html`。
-它是可离线打开的构建产物：在固定 1440×920 iframe 中运行生产 React 组件，外部工具栏负责切换
-Desktop/Web、路径、主题和模拟离线，不属于产品导航。没有建立另一套业务页面或组件样式。
-构建源在 [`scripts/fixtures/host-web-parity`](../../scripts/fixtures/host-web-parity/renderer.tsx)，沿用既有 UI fixture/test 体系。
+历史评审入口 `review:host-web-parity` 与旧 renderer entrypoint 已随 legacy business shell 退役，不是现行命令或源码链接。当前 `scripts/fixtures/host-web-parity` 只保留 `main.cjs`，作为 official-host parity shell 的输入。以下对照内容保留为历史设计证据，不能当作现行验收入口。
 
 - 已有 Camp：相同固定消息、Composer、执行台、任务/队员入口，可编辑本页草稿、模拟发送。
 - 新建 Camp：生产 Dialog；选择固定授权目录、队员和队长后模拟创建。Runtime 沿用 Desktop 的队员页配置入口，
