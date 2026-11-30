@@ -462,7 +462,7 @@ fn supporting_builtin_invocation(
     .filter_map(|path| item.payload.pointer(path).and_then(Value::as_str))
     .find(|command| !command.trim().is_empty())
     .unwrap_or_default();
-    if !command.contains("rovai") {
+    if !command.contains("loom") {
         return Ok(None);
     }
     let payload_json: Option<String> = connection

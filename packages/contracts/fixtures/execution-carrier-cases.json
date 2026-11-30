@@ -1,118 +1,118 @@
 [
   {
-    "command": "rovai send --body hello",
+    "command": "loom send --body hello",
     "operation": "thread.message.send"
   },
   {
-    "command": "/bin/zsh -lc 'rovai send --body hello'",
+    "command": "/bin/zsh -lc 'loom send --body hello'",
     "operation": "thread.message.send"
   },
   {
-    "command": "env MODE=test npx --yes rovai send --body 'hello world'",
+    "command": "env MODE=test npx --yes loom send --body 'hello world'",
     "operation": "thread.message.send"
   },
   {
-    "command": "rovai send <<'JSON'\n{\"body\":\"$(not executed)\"}\nJSON",
+    "command": "loom send <<'JSON'\n{\"body\":\"$(not executed)\"}\nJSON",
     "operation": "thread.message.send"
   },
   {
-    "command": "rovai send <<JSON\n{\"body\":\"hello\"}\nJSON",
+    "command": "loom send <<JSON\n{\"body\":\"hello\"}\nJSON",
     "operation": "thread.message.send"
   },
   {
-    "command": "rovai send <<<'{\"body\":\"hello\"}'",
+    "command": "loom send <<<'{\"body\":\"hello\"}'",
     "operation": "thread.message.send"
   },
   {
-    "command": "\u001b[32mrovai\u001b[0m send --body hello",
+    "command": "\u001b[32mloom\u001b[0m send --body hello",
     "operation": "thread.message.send"
   },
   {
-    "command": "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -Command 'rovai send --body hello'",
+    "command": "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -Command 'loom send --body hello'",
     "operation": "thread.message.send"
   },
   {
-    "command": "ROVAI send --body hello",
+    "command": "LOOM send --body hello",
     "operation": "thread.message.send"
   },
   {
-    "command": "rovai send --body hello;",
+    "command": "loom send --body hello;",
     "operation": "thread.message.send"
   },
   {
-    "command": "rovai send --body \"中文🙂\"",
+    "command": "loom send --body \"中文🙂\"",
     "operation": "thread.message.send"
   },
   {
-    "command": "rovai send --help",
+    "command": "loom send --help",
     "operation": null
   },
   {
-    "command": "rovai send --body hello && git status",
+    "command": "loom send --body hello && git status",
     "operation": null
   },
   {
-    "command": "rovai send > output.json",
+    "command": "loom send > output.json",
     "operation": null
   },
   {
-    "command": "rovai send --body \"$(pwd)\"",
+    "command": "loom send --body \"$(pwd)\"",
     "operation": null
   },
   {
-    "command": "rovai send <<JSON\n{\"body\":\"$(pwd)\"}\nJSON",
+    "command": "loom send <<JSON\n{\"body\":\"$(pwd)\"}\nJSON",
     "operation": null
   },
   {
-    "command": "rovai send <<JSON\n{\"body\":\"missing terminator\"}",
+    "command": "loom send <<JSON\n{\"body\":\"missing terminator\"}",
     "operation": null
   },
   {
-    "command": "echo 'rovai send'",
+    "command": "echo 'loom send'",
     "operation": null
   },
   {
-    "command": "rovai send --body 'unclosed",
+    "command": "loom send --body 'unclosed",
     "operation": null
   },
   {
-    "command": "rovai send --body hello; git status",
+    "command": "loom send --body hello; git status",
     "operation": null
   },
   {
-    "command": "rovai send --body `pwd`",
+    "command": "loom send --body `pwd`",
     "operation": null
   },
   {
-    "command": "rovai send --body hello | cat",
+    "command": "loom send --body hello | cat",
     "operation": null
   },
   {
-    "command": "rovai task nope",
+    "command": "loom task nope",
     "operation": null
   },
   {
-    "command": "rovai camp read",
+    "command": "loom camp read",
     "operation": null
   },
   {
-    "command": "pwsh -File 'rovai send'",
+    "command": "pwsh -File 'loom send'",
     "operation": null
   },
   {
-    "command": "rovai task get --task-id task",
+    "command": "loom task get --task-id task",
     "operation": "team.get_task"
   },
   {
-    "command": "rovai thread read",
+    "command": "loom thread read",
     "operation": "thread.read"
   },
   {
-    "command": "rovai member create",
+    "command": "loom member create",
     "operation": "member.create"
   },
   {
-    "command": "rovai mission status",
+    "command": "loom mission status",
     "operation": "mission.status"
   }
 ]

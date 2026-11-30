@@ -131,7 +131,7 @@ fn operation(tokens: &[Token]) -> Option<String> {
     }
     if tokens
         .get(cursor)
-        .is_none_or(|token| executable(&token.value) != "rovai")
+        .is_none_or(|token| executable(&token.value) != "loom")
     {
         return None;
     }

@@ -61,7 +61,7 @@ export function feishuExecutionPreviewFixture(
         command(`cargo test -p rovai-core preview_case_${label} -- --exact`, `running 1 test\ntest preview_case_${label} ... ok\ntest result: ok. 1 passed; 0 failed`)
         break
       case 7:
-        command("rovai send --public-only --body '这段测试正文保留原值'", 'message sent')
+        command("loom send --public-only --body '这段测试正文保留原值'", 'message sent')
         break
       case 8:
         command(`API_TOKEN=preview-only-secret-${label} curl --header 'Authorization: Bearer preview-only-token-${label}' https://example.test/health`, `Authorization: Bearer preview-only-token-${label}\nCookie: session=preview-only-cookie-${label}\nstatus: ok`)

@@ -361,7 +361,7 @@ mod tests {
             "an authority path must never become a truncated path"
         );
         let value = preview(
-            &json!({"input":format!("rovai task get --task-id fixture {} ; echo next", " ".repeat(PREVIEW_BYTES)),"idempotentReplay":false}),
+            &json!({"input":format!("loom task get --task-id fixture {} ; echo next", " ".repeat(PREVIEW_BYTES)),"idempotentReplay":false}),
         );
         assert!(
             value.get("input").is_none(),
