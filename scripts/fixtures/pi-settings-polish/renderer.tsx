@@ -3,6 +3,7 @@ import type { CoreMethod, PiModelProviderSettings, RuntimeStartupSettings } from
 import type { BusinessEnvironment } from '../../../apps/desktop/src/renderer/src/business-environment'
 import type { ThreadClient } from '../../../apps/desktop/src/renderer/src/camp-client'
 import { RuntimeConnectionSettings } from '../../../apps/desktop/src/renderer/src/loom-native/RuntimeConnectionSettings'
+import { initializeInterfaceLanguage } from '../../../apps/desktop/src/renderer/src/interface-language'
 import '../../../apps/desktop/src/renderer/src/loom-native/native.css'
 import '../../../apps/desktop/src/renderer/src/loom-native/product.css'
 import '../../../apps/desktop/src/renderer/src/loom-native/settings-page.css'
@@ -39,6 +40,7 @@ const request = async <T,>(method: CoreMethod, params?: Record<string, unknown>)
 }
 const client = { request, subscribe: () => () => {}, selectRuntimeExecutable: async () => '/usr/local/bin/pi' } as unknown as ThreadClient
 const environment = { client, workbench: { catalog: async () => ({ protocolVersion: 1, programs: [], items: [], errors: [], truncated: { limitHit: false, visited: 0, visitedItems: 0, depth: 0 } }) } } as unknown as BusinessEnvironment
+if (new URLSearchParams(location.search).get('lang') === 'en') initializeInterfaceLanguage({ interfaceLanguagePreference: 'en', interfaceLanguage: 'en', systemLanguage: 'en', languageRevision: 1, readError: null })
 Object.assign(window, { piSettingsPolishQA: { calls } })
 createRoot(document.getElementById('root')!).render(<main className="ln-shell" data-theme="day">
   <RuntimeConnectionSettings environment={environment} runtimeKind="pi" theme="day" onClose={() => {}}/>

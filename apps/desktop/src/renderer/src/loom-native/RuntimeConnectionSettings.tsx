@@ -5,7 +5,7 @@ import { ThreadClientProvider } from '../camp-client'
 import { RuntimeStartupSettings, type RuntimeStartupLeaveGuard } from '../RuntimeStartupSettings'
 import { ASSISTANT_RUNTIME_REGISTRY, type AssistantRuntimeKind } from './assistant-service'
 import { SurfaceDialog, FormMessage } from './Controls'
-import { uiAttribute } from '../interface-language'
+import { useUiText } from '../interface-language'
 import './runtime-settings.css'
 
 /** Expose the existing private configuration editor through the personal UI. */
@@ -15,8 +15,9 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
   theme: 'day' | 'night'
   onClose(): void
 }) {
+  const t = useUiText()
   const [health, setHealth] = useState<RuntimeStatus | null>(null)
-  const [readError, setReadError] = useState('')
+  const [readError, setReadError] = useState(false)
   const leaveGuard = useRef<RuntimeStartupLeaveGuard | null>(null)
   const alive = useRef(true)
   const registerGuard = useCallback((guard: RuntimeStartupLeaveGuard | null) => { leaveGuard.current = guard }, [])
@@ -25,7 +26,7 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
     let active = true
     void environment.client.request<RuntimeStatus>('runtime.status.get').then(value => {
       if (active) setHealth(value)
-    }).catch(() => { if (active) setReadError('暂时无法读取运行端状态，仍可查看连接设置。') })
+    }).catch(() => { if (active) setReadError(true) })
     return () => { active = false; alive.current = false }
   }, [environment.client, runtimeKind])
   const close = async () => {
@@ -33,11 +34,11 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
     if (!leaveGuard.current) return
     if (await leaveGuard.current() && alive.current) onClose()
   }
-  return <SurfaceDialog open title={`${ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label} 连接设置`} description={runtimeKind === 'pi' ? uiAttribute('配置 Pi 的模型服务和连接信息。') : uiAttribute('设置程序路径和供助手共用的连接变量。')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings">
+  return <SurfaceDialog open title={t('{0} 连接设置', ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label)} description={runtimeKind === 'pi' ? t('配置 Pi 的模型服务和连接信息。') : t('设置程序路径和供助手共用的连接变量。')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings">
     <div className="ln-room-content">
-      {readError && <FormMessage error>{readError}</FormMessage>}
+      {readError && <FormMessage error>{t('暂时无法读取运行端状态，仍可查看连接设置。')}</FormMessage>}
       <ThreadClientProvider client={environment.client}>
-        <RuntimeStartupSettings key={runtimeKind} runtimeKind={runtimeKind} health={health} nativeTheme={theme} backLabel="返回运行端" onBack={onClose} onLeaveGuardChange={registerGuard}/>
+        <RuntimeStartupSettings key={runtimeKind} runtimeKind={runtimeKind} health={health} nativeTheme={theme} backLabel={t('返回运行端')} onBack={onClose} onLeaveGuardChange={registerGuard}/>
       </ThreadClientProvider>
     </div>
   </SurfaceDialog>

@@ -9,6 +9,6 @@ const repoRoot = resolve(fixtureRoot, '../../..')
 export default defineConfig({
   root: fixtureRoot,
   plugins: [react()],
-  build: { outDir: '/tmp/board-polish-dist', emptyOutDir: true },
+  build: { outDir: resolve(fixtureRoot, 'dist'), emptyOutDir: true },
   resolve: { alias: { '@contracts': resolve(repoRoot, 'packages/contracts/src/index.ts'), '@': resolve(repoRoot, 'apps/desktop/src/renderer/src') } }
 })
