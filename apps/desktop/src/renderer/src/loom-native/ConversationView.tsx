@@ -25,7 +25,7 @@ import { CollapsibleMessage } from './CollapsibleMessage'
 import { ArtifactQuoteChip, ArtifactQuoteLine } from './ArtifactQuote'
 import { splitQuote, type ArtifactQuote } from './artifact-quote'
 import { bottomUnreadCount, UnreadPill } from './UnreadPill'
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia } from './EmptyState'
 import { runtimeFailureMessage } from '../RuntimeFailureNotice'
 import { RuntimeInstallationGuide } from '../RuntimeInstallationGuide'
 import { runtimeInstallGuide } from '../runtime-install-guide'
@@ -408,7 +408,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       }
     }}>
       {loading && !snapshot && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
-      {!loading && !flowEntries.length && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{item?.threadId ? '从一条消息开始。' : '聊聊想法，或交给我一件事。'}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label="试试从这些事情开始">{[
+      {!loading && !flowEntries.length && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? '从一条消息开始。' : '聊聊想法，或交给我一件事。'}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label="试试从这些事情开始">{[
         { icon:'board' as const, title:'拆解项目计划', detail:'把想法拆成清晰的阶段和可执行任务', prompt:'帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。' },
         { icon:'files' as const, title:'整理任务清单', detail:'梳理待办事项，明确下一步优先级', prompt:'帮我整理接下来要做的事，按优先级生成一份任务清单。' },
         { icon:'file' as const, title:'起草项目周报', detail:'整理进展、风险和下周计划', prompt:'帮我起草一份项目周报，包含本周进展、风险和下周计划。' },
