@@ -488,7 +488,7 @@ test('the manager resolves program names from each version manifest', () => {
   assert.doesNotMatch(managerText, /'rovai-(?:server|host|core)\.exe'/)
   assert.doesNotMatch(managerText, /files\.'loom-server\.exe'/)
   // installation.json keeps its existing schema and keys.
-  assert.match(managerText, /\$state\.schema -ne 1/)
+  assert.ok(managerText.includes("(Get-SavedValue $state 'schema') -ne 1"))
   assert.match(managerText, /\[ordered\]@\{ schema = 1; current = /)
 })
 
@@ -568,7 +568,7 @@ test('rollback fully verifies both installed versions and install stays strict',
     /\$current = Verify-Package \(Join-Path \$InstallDirectory "versions\\\$\(\$state\.current\)"\) -Installed\n/,
     'the current installed version must be verified as installed')
   assert.match(rollback,
-    /\$previous = Verify-Package \(Join-Path \$InstallDirectory "versions\\\$\(\$state\.previous\)"\) -Installed\n/,
+    /\$previous = Verify-Package \(Join-Path \$InstallDirectory "versions\\\$previousCommit"\) -Installed\n/,
     'the previous installed version must be verified as installed')
 
   // Every Rollback call is a full closure verification: the entry-check switch
