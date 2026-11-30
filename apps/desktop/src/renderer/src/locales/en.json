@@ -5169,6 +5169,9 @@
   "首次引导状态不完整。": "The first-run state is incomplete.",
   "首次引导进度": "First-run progress",
   "默认已经填好 OCT 网关和 deepseek-v4.1-flash；Key 只在本机保存或从环境读取。": "The OCT gateway and deepseek-v4.1-flash are prefilled; the key is only saved locally or read from the environment.",
-  "你好，从今天开始我们一起工作。先介绍一下你自己，再告诉我接下来可以怎样协作。": "Hello, we are working together starting today. Introduce yourself, then tell me how we can collaborate next."
+  "你好，从今天开始我们一起工作。先介绍一下你自己，再告诉我接下来可以怎样协作。": "Hello, we are working together starting today. Introduce yourself, then tell me how we can collaborate next.",
+  "还没有可用 Key。请先补充 Key；运行检查不代表鉴权已通过。": "No usable key is configured. Add a key first; the runtime check does not mean authentication has been verified.",
+  "Pi 运行检查暂时被推迟（{0}）。请稍后重试。": "The Pi runtime check was deferred ({0}). Retry later.",
+  "Pi 运行检查未通过（{0}）。请检查本机 Pi 与配置后重试。": "The Pi runtime check failed ({0}). Check the local Pi installation and configuration, then retry."
 
 }

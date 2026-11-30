@@ -148,11 +148,12 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {})
       })
       setProvider(saved)
+      if (!saved.keyConfigured) throw new Error(t('还没有可用 Key。请先补充 Key；运行检查不代表鉴权已通过。'))
       const check = await client.request<ProductRuntimeCheckResult>('runtime.product.check', { runtimeKind: 'pi' })
       if (!check.ready) {
         throw new Error(check.outcome === 'deferred'
-          ? t('Pi 连接检查暂时被推迟（{0}）。请稍后重试；如果还没有 Key，请先补充。', check.outcome)
-          : t('Pi 连接检查未通过（{0}）。请补充或更正 Key 后重试。', check.outcome))
+          ? t('Pi 运行检查暂时被推迟（{0}）。请稍后重试。', check.outcome)
+          : t('Pi 运行检查未通过（{0}）。请检查本机 Pi 与配置后重试。', check.outcome))
       }
       setApiKey('')
       const selection = { adapterKind: 'pi' as const, model: { mode: 'explicit' as const, modelId: piRuntimeModelIdentity(modelId), options: {} } }
