@@ -341,8 +341,8 @@ test('official rovai-host + two real guarded Pi writes -> production Web LoomApp
 
     // Production navigation: rail workspace -> assets tab -> the exact Pi artifact row.
     const rowSelector = `[...document.querySelectorAll('.ln-asset-row')].find(row => row.textContent.includes(${JSON.stringify(WORKERS[0].relativePath)}))`
-    await browser.wait(`document.querySelector('.ln-rail button[aria-label="工作空间"]') !== null`, 30_000)
-    await browser.click(`document.querySelector('.ln-rail button[aria-label="工作空间"]')`)
+    await browser.wait(`document.querySelector('.ln-rail button[data-icon="board"]') !== null`, 30_000)
+    await browser.click(`document.querySelector('.ln-rail button[data-icon="board"]')`)
     await browser.wait(`document.querySelector('#workspace-tab-assets') !== null`, 30_000)
     await browser.click(`document.querySelector('#workspace-tab-assets')`)
     await browser.wait(`Boolean(${rowSelector})`, 60_000)

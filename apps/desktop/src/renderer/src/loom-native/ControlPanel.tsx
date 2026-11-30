@@ -394,7 +394,7 @@ export function ControlPanel({ missionId, threadId, thread, tasks, agents = [], 
           ]
           return <div key={task.taskId} className={`ln-control-task${selected ? ' is-selected' : ''}`}>
             <input type="checkbox" checked={selected} disabled={pending !== '' || locked}
-              aria-label={`纳入自动接力：${task.title}`} onChange={() => toggleTask(task.taskId)}/>
+              data-task-title={task.title} aria-label={`纳入自动接力：${task.title}`} onChange={() => toggleTask(task.taskId)}/>
             <span className="ln-control-task-title">{task.title}</span>
             <span className="ln-control-task-meta">
               {task.assigneeAgentId === null ? '未指定执行者' : `执行者 ${agentName(agents, task.assigneeAgentId)}`}

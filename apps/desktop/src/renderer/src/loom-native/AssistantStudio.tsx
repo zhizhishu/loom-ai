@@ -19,6 +19,7 @@ import {
   saveAssistantRuntime, withPiPurgeFileGrant,
   type AssistantIdentity, type AssistantRuntimeKind, type AssistantRuntimeOption
 } from './assistant-service'
+import { UiText, uiAttribute } from '../interface-language'
 
 const blankIdentity = (): AssistantIdentity => ({ name: '', role: '', purpose: '', style: [], instructions: '' })
 export function AssistantLearnedTab({ environment, agent }: { environment: BusinessEnvironment; agent: AgentProfile | null }) {
@@ -197,51 +198,51 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     const value = runtime?.permissions.values[descriptor.key]
     const disabled = !descriptor.supported || busy
     return <label className="ln-field" key={descriptor.key}><span>{descriptor.label}</span>
-      {descriptor.valueType === 'enum' ? <ChoiceMenu label={descriptor.label} theme={theme} disabled={disabled} value={JSON.stringify(value)}
+      {descriptor.valueType === 'enum' ? <ChoiceMenu testId={`permission-${descriptor.key}`} label={descriptor.label} theme={theme} disabled={disabled} value={JSON.stringify(value)}
         onChange={encoded => updatePermission(descriptor.key, JSON.parse(encoded))} choices={descriptor.choices.map(choice => ({ value: JSON.stringify(choice.value), label: choice.label }))}/>
       : descriptor.valueType === 'boolean' ? <button type="button" className="ln-toggle" role="switch" aria-checked={value === true} aria-label={descriptor.label} disabled={disabled} onClick={() => updatePermission(descriptor.key, value !== true)}><i/></button>
-      : descriptor.valueType === 'rule_list' ? <div className="ln-review-card"><pre>{JSON.stringify(value ?? [],null,2)}</pre><small>保留原生结构化权限规则，本页不会把它转换成普通文本。</small></div>
-      : <><textarea aria-label={descriptor.label} value={Array.isArray(value) ? value.join('\n') : ''} disabled={disabled} placeholder="每行一项" onChange={event => updatePermission(descriptor.key, event.target.value.split('\n').map(line => line.trim()).filter(Boolean))}/><small>每行一项，格式由当前运行端校验。</small></>}
+      : descriptor.valueType === 'rule_list' ? <div className="ln-review-card"><pre>{JSON.stringify(value ?? [],null,2)}</pre><small>{<UiText zh={"保留原生结构化权限规则，本页不会把它转换成普通文本。"} />}</small></div>
+      : <><textarea aria-label={descriptor.label} value={Array.isArray(value) ? value.join('\n') : ''} disabled={disabled} placeholder={uiAttribute("每行一项")} onChange={event => updatePermission(descriptor.key, event.target.value.split('\n').map(line => line.trim()).filter(Boolean))}/><small>{<UiText zh={"每行一项，格式由当前运行端校验。"} />}</small></>}
       <small>{descriptor.unsupportedReason || descriptor.description}{descriptor.risk !== 'normal' ? ' · 变更前将单独确认范围' : ''}</small>
     </label>
   }
   // The one-click repair sits next to whichever tab the user is editing, because
   // the append switch (人格) and the file policy (运行与权限) are two tabs apart.
-  const purgeGrantWarning = piPurgeNeedsFileGrant(runtime) ? <section className="ln-review-card" aria-label="Pi Purge 文件权限提示">
-    <h3>追加（Append）需要工作目录文件权限</h3>
-    <p>当前「文件与任务权限」是原生或未设置，Core 会在保存时拒绝这个组合（pi_purge_requires_file_grant）。</p>
-    <button type="button" className="ln-action" disabled={busy} onClick={() => setRuntime(current => current ? withPiPurgeFileGrant(current) : current)}>设为读写工作目录</button>
+  const purgeGrantWarning = piPurgeNeedsFileGrant(runtime) ? <section className="ln-review-card" aria-label={uiAttribute("Pi Purge 文件权限提示")}>
+    <h3>{<UiText zh={"追加（Append）需要工作目录文件权限"} />}</h3>
+    <p>{<UiText zh={"当前「文件与任务权限」是原生或未设置，Core 会在保存时拒绝这个组合（pi_purge_requires_file_grant）。"} />}</p>
+    <button type="button" className="ln-action" disabled={busy} onClick={() => setRuntime(current => current ? withPiPurgeFileGrant(current) : current)}>{<UiText zh={"设为读写工作目录"} />}</button>
   </section> : null
-  return <SurfaceDialog open={open} title="助手管理" theme={theme} onClose={() => guard(onClose)} className="ln-studio" presentation="page" closeLabel="返回对话">
-    <div className="ln-studio-layout"><aside className="ln-studio-roster" aria-label="助手名单">
+  return <SurfaceDialog open={open} title={uiAttribute("助手管理")} theme={theme} onClose={() => guard(onClose)} className="ln-studio" presentation="page" closeLabel="返回对话">
+    <div className="ln-studio-layout"><aside className="ln-studio-roster" aria-label={uiAttribute("助手名单")}>
       {liveAgents.map(agent => <button type="button" className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small></span></button>)}
-      <button type="button" className={`ln-studio-person ${!selected ? 'is-selected' : ''}`} onClick={() => guard(() => choose(null))}><Icon name="plus" size={25}/><span><strong>新建助手</strong></span></button>
+      <button type="button" className={`ln-studio-person ${!selected ? 'is-selected' : ''}`} onClick={() => guard(() => choose(null))}><Icon name="plus" size={25}/><span><strong>{<UiText zh={"新建助手"} />}</strong></span></button>
     </aside><div className="ln-studio-main">{!local ? <AssistantCreateWizard environment={environment} agents={agents} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onOpenConnections={onOpenConnections}
       onCreated={async (created, threadId) => { choose(created); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }} /> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || '新助手'} size={48}/><div><h3>{local?.displayName || '新助手'}</h3><p>{local ? local.teamRole || '定义职责，配好能力，再开始协作。' : '从用途开始，不需要写很长的提示词。'}</p></div></div>
-      <nav className="ln-segment-tabs ln-studio-tabs" aria-label="助手配置分区">{(['identity','capabilities','runtime','persona','location','learned'] as const).map((value,index) => <button type="button" key={value} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{['资料','能力','运行与权限','人格','工作位置','学到'][index]}</button>)}</nav>
+      <nav className="ln-segment-tabs ln-studio-tabs" aria-label={uiAttribute("助手配置分区")}>{(['identity','capabilities','runtime','persona','location','learned'] as const).map((value,index) => <button type="button" key={value} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{['资料','能力','运行与权限','人格','工作位置','学到'][index]}</button>)}</nav>
       <div className="ln-studio-content">
         {tab === 'learned' && <AssistantLearnedTab environment={environment} agent={local}/>}
         {tab === 'identity' && <>
           <section className="ln-settings-card-stack">
-          {local && <details className="ln-cap-detail ln-wizard-avatar ln-settings-card" style={{ marginLeft:0 }}><summary>头像 <small>{local.avatarRef ? '已设为自定义头像' : '正在使用自动头像'}</small></summary><AssistantAvatarPicker client={environment.client} value={local.avatarRef} disabled={busy || avatarBusy} onChange={avatarRef => { void saveAvatar(avatarRef) }}/></details>}
-          <section className="ln-settings-card" aria-label="基本资料">
-          <div className="ln-field-grid"><label className="ln-field"><span>名称</span><input aria-label="助手名称" value={identity.name} maxLength={40} onChange={event => patch({ name: event.target.value })} placeholder="给它一个名字"/></label><label className="ln-field"><span>职责</span><input aria-label="助手职责" value={identity.role} maxLength={120} onChange={event => patch({ role: event.target.value })} placeholder="例如：前端工程师"/></label></div>
-          <label className="ln-field"><span>它主要帮助你做什么</span><textarea aria-label="助手用途" rows={4} value={identity.purpose} onChange={event => patch({ purpose: event.target.value })} placeholder="写清目标和分工，不需要列出平台内部规则。"/></label>
-          <div className="ln-panel-title"><small>从简洁职责模板开始</small><ChoiceMenu label="使用职责模板" theme={theme} value="" onChange={value => { const template = purposeTemplates.find(row => row.value === value); if (template) patch({ role: template.role, purpose: template.purpose, style: template.style, instructions: '依据实际结果汇报，遇到阻塞说清原因。用户决定是否接受成果。' }) }} choices={[{ value:'', label:'选择模板' }, ...purposeTemplates.map(template => ({ value: template.value, label:template.label, description: template.description }))]}/></div>
-          <label className="ln-field"><span>沟通方式</span><input aria-label="助手沟通方式" value={identity.style.join('、')} onChange={event => patch({ style: event.target.value.split(/[、,，]/).map(value => value.trim()).filter(Boolean) })} placeholder="例如：简洁、直接、讲清依据"/><small>多个词用逗号分隔。规则、工具和自动动作在“能力”里选择。</small></label>
-          <details className="ln-cap-detail" style={{ marginLeft:0 }}><summary>补充工作约定</summary><label className="ln-field" style={{ marginTop:10 }}><textarea aria-label="补充工作约定" value={identity.instructions ?? ''} onChange={event => patch({ instructions: event.target.value })}/><small>仅修改这个助手，不覆盖项目规则或系统权限。</small></label></details>
+          {local && <details className="ln-cap-detail ln-wizard-avatar ln-settings-card" style={{ marginLeft:0 }}><summary>{<UiText zh={"头像"} />} <small>{local.avatarRef ? '已设为自定义头像' : '正在使用自动头像'}</small></summary><AssistantAvatarPicker client={environment.client} value={local.avatarRef} disabled={busy || avatarBusy} onChange={avatarRef => { void saveAvatar(avatarRef) }}/></details>}
+          <section className="ln-settings-card" aria-label={uiAttribute("基本资料")}>
+          <div className="ln-field-grid"><label className="ln-field"><span>{<UiText zh={"名称"} />}</span><input aria-label={uiAttribute("助手名称")} value={identity.name} maxLength={40} onChange={event => patch({ name: event.target.value })} placeholder={uiAttribute("给它一个名字")}/></label><label className="ln-field"><span>{<UiText zh={"职责"} />}</span><input aria-label={uiAttribute("助手职责")} value={identity.role} maxLength={120} onChange={event => patch({ role: event.target.value })} placeholder={uiAttribute("例如：前端工程师")}/></label></div>
+          <label className="ln-field"><span>{<UiText zh={"它主要帮助你做什么"} />}</span><textarea aria-label={uiAttribute("助手用途")} rows={4} value={identity.purpose} onChange={event => patch({ purpose: event.target.value })} placeholder={uiAttribute("写清目标和分工，不需要列出平台内部规则。")}/></label>
+          <div className="ln-panel-title"><small>{<UiText zh={"从简洁职责模板开始"} />}</small><ChoiceMenu label={uiAttribute("使用职责模板")} theme={theme} value="" onChange={value => { const template = purposeTemplates.find(row => row.value === value); if (template) patch({ role: template.role, purpose: template.purpose, style: template.style, instructions: '依据实际结果汇报，遇到阻塞说清原因。用户决定是否接受成果。' }) }} choices={[{ value:'', label:'选择模板' }, ...purposeTemplates.map(template => ({ value: template.value, label:template.label, description: template.description }))]}/></div>
+          <label className="ln-field"><span>{<UiText zh={"沟通方式"} />}</span><input aria-label={uiAttribute("助手沟通方式")} value={identity.style.join('、')} onChange={event => patch({ style: event.target.value.split(/[、,，]/).map(value => value.trim()).filter(Boolean) })} placeholder={uiAttribute("例如：简洁、直接、讲清依据")}/><small>{<UiText zh={"多个词用逗号分隔。规则、工具和自动动作在“能力”里选择。"} />}</small></label>
+          <details className="ln-cap-detail" style={{ marginLeft:0 }}><summary>{<UiText zh={"补充工作约定"} />}</summary><label className="ln-field" style={{ marginTop:10 }}><textarea aria-label={uiAttribute("补充工作约定")} value={identity.instructions ?? ''} onChange={event => patch({ instructions: event.target.value })}/><small>{<UiText zh={"仅修改这个助手，不覆盖项目规则或系统权限。"} />}</small></label></details>
           </section>
           {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
-          <footer className="ln-form-actions"><small>头像和既有运行配置不会被资料保存覆盖。</small><button type="button" className="ln-action is-primary" disabled={busy || !identityDirty || !identity.name.trim()} onClick={() => { void saveIdentity() }}>{busy ? '保存中…' : local ? '保存资料' : '创建助手'}</button></footer>
+          <footer className="ln-form-actions"><small>{<UiText zh={"头像和既有运行配置不会被资料保存覆盖。"} />}</small><button type="button" className="ln-action is-primary" disabled={busy || !identityDirty || !identity.name.trim()} onClick={() => { void saveIdentity() }}>{busy ? '保存中…' : local ? '保存资料' : '创建助手'}</button></footer>
           </section>
         </>}
         {tab === 'capabilities' && local && <AssistantCapabilityEditor key={`${local.agentId}:${catalogEpoch}`} environment={environment} agent={local} threadId={threadId} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onSaved={() => { void onRefresh() }}/>}
         {tab === 'location' && local && <ExecutionPanel environment={environment} agentId={local.agentId} threadId={threadId} theme={theme} onDirtyChange={setLocationDirty} onSaved={() => { void onRefresh() }}/>}
         {tab === 'runtime' && local && <>
           <section className="ln-settings-card-stack">
-          <section className="ln-settings-card" aria-label="运行端">
-            <div className="ln-settings-card-head"><div><h3>运行端</h3><p>仅支持 Claude、Codex、DSH 和 Pi。配置跟随当前助手，不改全局默认。</p></div>{loadingRuntime && <span className="ln-status-pill">读取中</span>}</div>
-            <div className="ln-runtime-select-grid" aria-label="助手运行端">
+          <section className="ln-settings-card" aria-label={uiAttribute("运行端")}>
+            <div className="ln-settings-card-head"><div><h3>{<UiText zh={"运行端"} />}</h3><p>{<UiText zh={"仅支持 Claude、Codex、DSH 和 Pi。配置跟随当前助手，不改全局默认。"} />}</p></div>{loadingRuntime && <span className="ln-status-pill">{<UiText zh={"读取中"} />}</span>}</div>
+            <div className="ln-runtime-select-grid" aria-label={uiAttribute("助手运行端")}>
               {options.map(row => <button type="button" aria-pressed={runtime?.adapterKind === row.kind} key={row.kind}
                 className={runtime?.adapterKind === row.kind ? 'is-selected' : ''} disabled={busy || loadingRuntime || !row.usable} onClick={() => switchRuntime(row.kind)}>
                 <span className={`ln-runtime-mark is-${row.kind}`}>{row.kind === 'pi' ? 'π' : row.kind === 'claude-code-cli' ? 'C' : row.kind === 'codex-cli' ? '◧' : 'D'}</span>
@@ -250,40 +251,40 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
               </button>)}
             </div>
           </section>
-          {runtime && !Object.hasOwn(ASSISTANT_RUNTIME_REGISTRY,runtime.adapterKind) && <FormMessage>此助手使用的既有运行端不在本期四种选项中，原配置已保留。</FormMessage>}
+          {runtime && !Object.hasOwn(ASSISTANT_RUNTIME_REGISTRY,runtime.adapterKind) && <FormMessage>{<UiText zh={"此助手使用的既有运行端不在本期四种选项中，原配置已保留。"} />}</FormMessage>}
           {runtime && option && <>
-            <section className="ln-settings-card" aria-label="模型与权限">
-            <label className="ln-field"><span>模型</span><ChoiceMenu label="助手模型" theme={theme} disabled={busy} value={runtime.model.mode === 'explicit' ? runtime.model.modelId : '__default'} onChange={id => setRuntime(current => { if (!current) return current; if (id === '__default') return { ...current, model: { mode:'runtime_default' } }; const model = option.models.find(row => row.id === id); const source = model?.runtimeMetadata?.dshSource; return { ...current, model: { mode:'explicit', modelId:id, options:Object.fromEntries((model?.options ?? []).filter(item => item.defaultValue !== null).map(item => [item.key,item.defaultValue])), ...(source === 'native' || source === 'web' ? { dshSource:source } : {}) } } })} choices={[
-              { value:'__default', label:'使用运行端默认模型', description:'不改动主机的全局模型配置' },
+            <section className="ln-settings-card" aria-label={uiAttribute("模型与权限")}>
+            <label className="ln-field"><span>{<UiText zh={"模型"} />}</span><ChoiceMenu label={uiAttribute("助手模型")} theme={theme} disabled={busy} value={runtime.model.mode === 'explicit' ? runtime.model.modelId : '__default'} onChange={id => setRuntime(current => { if (!current) return current; if (id === '__default') return { ...current, model: { mode:'runtime_default' } }; const model = option.models.find(row => row.id === id); const source = model?.runtimeMetadata?.dshSource; return { ...current, model: { mode:'explicit', modelId:id, options:Object.fromEntries((model?.options ?? []).filter(item => item.defaultValue !== null).map(item => [item.key,item.defaultValue])), ...(source === 'native' || source === 'web' ? { dshSource:source } : {}) } } })} choices={[
+              { value:'__default', label:uiAttribute('使用运行端默认模型'), description:uiAttribute('不改动主机的全局模型配置') },
               ...option.models.filter(model => !model.hidden && !model.deprecated).map(model => ({ value:model.id,label:model.displayName || model.id }))
-            ]}/>{runtime.model.mode === 'explicit' && !option.models.some(model => runtime.model.mode === 'explicit' && model.id === runtime.model.modelId) && <small>当前已保存的模型不在最新目录中：{runtime.model.modelId}。不会自动换成其他模型。</small>}</label>
+            ]}/>{runtime.model.mode === 'explicit' && !option.models.some(model => runtime.model.mode === 'explicit' && model.id === runtime.model.modelId) && <small>{<UiText zh={"当前已保存的模型不在最新目录中："} />}{runtime.model.modelId}{<UiText zh={"。不会自动换成其他模型。"} />}</small>}</label>
             {explicitModel && selectedModel?.options.map(modelOption => <label className="ln-field" key={modelOption.key}><span>{modelOption.label}</span><ChoiceMenu theme={theme} label={modelOption.label} value={String(explicitModel.options[modelOption.key] ?? modelOption.defaultValue ?? '')} disabled={busy} onChange={value => setRuntime(current => current?.model.mode === 'explicit' ? { ...current, model: { ...current.model, options: { ...current.model.options, [modelOption.key]:value } } } : current)} choices={modelOption.values.map(choice => ({value:choice.value,label:choice.label}))}/></label>)}
-            <div className="ln-panel-title"><h3>权限与确认方式</h3></div>
-            {option.permissionOptions.length ? option.permissionOptions.map(permissionField) : <FormMessage>当前运行端没有提供可编辑的权限选项。实际操作仍以运行时授权为准。</FormMessage>}
+            <div className="ln-panel-title"><h3>{<UiText zh={"权限与确认方式"} />}</h3></div>
+            {option.permissionOptions.length ? option.permissionOptions.map(permissionField) : <FormMessage>{<UiText zh={"当前运行端没有提供可编辑的权限选项。实际操作仍以运行时授权为准。"} />}</FormMessage>}
             {purgeGrantWarning}
-            <FormMessage>运行中需要授权时，会在对话里向你确认。</FormMessage>
+            <FormMessage>{<UiText zh={"运行中需要授权时，会在对话里向你确认。"} />}</FormMessage>
             </section>
           </>}
           {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
-          <footer className="ln-form-actions"><small>新配置从下次运行开始生效。{runtime?.adapterKind === 'pi' ? '人格设定在「人格」里。' : ''}</small><button type="button" className="ln-action is-primary" disabled={saveDisabled} onClick={requestSave}>{busy ? '保存中…' : '保存运行配置'}</button></footer>
+          <footer className="ln-form-actions"><small>{<UiText zh={"新配置从下次运行开始生效。"} />}{runtime?.adapterKind === 'pi' ? '人格设定在「人格」里。' : ''}</small><button type="button" className="ln-action is-primary" disabled={saveDisabled} onClick={requestSave}>{busy ? '保存中…' : '保存运行配置'}</button></footer>
           </section>
         </>}
         {tab === 'persona' && local && (runtime?.adapterKind === 'pi' ? <>
-          <div className="ln-panel-title"><h3>人格 · Pi Purge</h3><small>只作用于这个 Pi 助手</small></div>
-          <p className="ln-native-help">追加（Append）把下面的设定放在 Pi 原始系统提示词前面，不改写宿主提示词，也不扩大工具与文件授权。</p>
-          <section className="ln-review-card" aria-label="Pi Purge 人格扩展">
-            <label className="ln-field"><span>启用方式</span><ChoiceMenu label="Pi Purge 模式" theme={theme} value={runtime.piPurge?.mode ?? 'off'} disabled={busy} onChange={value => updatePiPurge({mode: value as 'off' | 'append'})} choices={[{ value:'off', label:'关闭', description:'Off' }, { value:'append', label:'追加助手设定', description:'Append' }]}/></label>
-            <label className="ln-field"><span>导入 Markdown 人格</span><input aria-label="导入 Markdown 人格" type="file" accept=".md,text/markdown" disabled={busy} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importPersona(file) }}/><small>读取 frontmatter 的 name/version/license，正文进入 Append；hash 是原始 Markdown 文件的内容摘要。</small></label>
-            <label className="ln-field"><span>角色与偏好</span><textarea aria-label="Pi Purge 人格提示词" rows={6} maxLength={16 * 1024} disabled={busy} value={runtime.piPurge?.persona ?? ''} placeholder="写清这个助手的角色、表达风格和任务偏好" onChange={event => updatePiPurge({persona:event.target.value})}/><small>{purgeStatus}{purgeDirty ? ' · 有未保存修改，保存后自下次运行开始生效。' : ''}</small></label>
-            {runtime.piPurge?.source && <div className="ln-review-card" aria-label="人格来源"><h3>导入来源</h3><p>{runtime.piPurge.source.name ? `${runtime.piPurge.source.name} · ` : ''}{runtime.piPurge.source.fileName}{runtime.piPurge.source.origin ? ` · ${runtime.piPurge.source.origin}` : ''}{runtime.piPurge.source.version ? ` · v${runtime.piPurge.source.version}` : ''}{runtime.piPurge.source.license ? ` · ${runtime.piPurge.source.license}` : ''}</p><p><small>SHA-256 {runtime.piPurge.source.sha256} · 导入于 {runtime.piPurge.source.importedAt}</small></p></div>}
+          <div className="ln-panel-title"><h3>{<UiText zh={"人格 · Pi Purge"} />}</h3><small>{<UiText zh={"只作用于这个 Pi 助手"} />}</small></div>
+          <p className="ln-native-help">{<UiText zh={"追加（Append）把下面的设定放在 Pi 原始系统提示词前面，不改写宿主提示词，也不扩大工具与文件授权。"} />}</p>
+          <section className="ln-review-card" aria-label={uiAttribute("Pi Purge 人格扩展")}>
+            <label className="ln-field"><span>{<UiText zh={"启用方式"} />}</span><ChoiceMenu testId="pi-purge-mode" label={uiAttribute("Pi Purge 模式")} theme={theme} value={runtime.piPurge?.mode ?? 'off'} disabled={busy} onChange={value => updatePiPurge({mode: value as 'off' | 'append'})} choices={[{ value:'off', label:uiAttribute('关闭'), description:'Off' }, { value:'append', label:uiAttribute('追加助手设定'), description:'Append' }]}/></label>
+            <label className="ln-field"><span>{<UiText zh={"导入 Markdown 人格"} />}</span><input aria-label={uiAttribute("导入 Markdown 人格")} type="file" accept=".md,text/markdown" disabled={busy} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importPersona(file) }}/><small>{<UiText zh={"读取 frontmatter 的 name/version/license，正文进入 Append；hash 是原始 Markdown 文件的内容摘要。"} />}</small></label>
+            <label className="ln-field"><span>{<UiText zh={"角色与偏好"} />}</span><textarea data-testid="pi-purge-persona" aria-label={uiAttribute("Pi Purge 人格提示词")} rows={6} maxLength={16 * 1024} disabled={busy} value={runtime.piPurge?.persona ?? ''} placeholder={uiAttribute("写清这个助手的角色、表达风格和任务偏好")} onChange={event => updatePiPurge({persona:event.target.value})}/><small>{purgeStatus}{purgeDirty ? ' · 有未保存修改，保存后自下次运行开始生效。' : ''}</small></label>
+            {runtime.piPurge?.source && <div className="ln-review-card" aria-label={uiAttribute("人格来源")}><h3>{<UiText zh={"导入来源"} />}</h3><p>{runtime.piPurge.source.name ? `${runtime.piPurge.source.name} · ` : ''}{runtime.piPurge.source.fileName}{runtime.piPurge.source.origin ? ` · ${runtime.piPurge.source.origin}` : ''}{runtime.piPurge.source.version ? ` · v${runtime.piPurge.source.version}` : ''}{runtime.piPurge.source.license ? ` · ${runtime.piPurge.source.license}` : ''}</p><p><small>SHA-256 {runtime.piPurge.source.sha256} {<UiText zh={"· 导入于"} />} {runtime.piPurge.source.importedAt}</small></p></div>}
           </section>
           {purgeGrantWarning}
           {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
-          <footer className="ln-form-actions"><small>人格只改变表达方式，不改变这个助手的权限。</small><button type="button" className="ln-action is-primary" disabled={saveDisabled} onClick={requestSave}>{busy ? '保存中…' : '保存人格'}</button></footer>
-        </> : <FormMessage>人格扩展只用于 Pi 运行端的内置主助手。请先在「运行与权限」里选择 Pi。</FormMessage>)}
+          <footer className="ln-form-actions"><small>{<UiText zh={"人格只改变表达方式，不改变这个助手的权限。"} />}</small><button type="button" className="ln-action is-primary" disabled={saveDisabled} onClick={requestSave}>{busy ? '保存中…' : '保存人格'}</button></footer>
+        </> : <FormMessage>{<UiText zh={"人格扩展只用于 Pi 运行端的内置主助手。请先在「运行与权限」里选择 Pi。"} />}</FormMessage>)}
       </div></>}
     </div></div>
     {pendingAction && <UnsavedNotice onKeep={() => setPendingAction(null)} onDiscard={() => { const action = pendingAction; setPendingAction(null); setCapDirty(false); setLocationDirty(false); if (!local) { try { sessionStorage.removeItem('loom.assistant.onboarding.v1'); sessionStorage.removeItem('loom.assistant.onboarding.attempt.v1') } catch { /* browser storage may be disabled */ } } if (local) { const restored = assistantIdentityOf(local); setIdentity(restored); setBaseline(JSON.stringify(restored)); setRuntime(local.runtimeConfiguration); setRuntimeBase(JSON.stringify(local.runtimeConfiguration)); } action() }}/>}
-    <SurfaceDialog open={dangerConfirm} title="确认权限配置" description="请核对作用范围。此保存不会自动批准当前等待中的工具操作。" theme={theme} onClose={() => { if (!busy) setDangerConfirm(false) }} className="ln-room-dialog"><div className="ln-room-content">{changedDangerous.map(descriptor => <div className="ln-review-card" key={descriptor.key}><h3>{descriptor.label}</h3><p>{descriptor.description}</p>{descriptor.valueType === 'enum' && descriptor.choices.some(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key])) ? <p>{descriptor.choices.find(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key]))?.label}</p> : <pre>{JSON.stringify(runtime?.permissions.values[descriptor.key],null,2)}</pre>}</div>)}{error && <FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setDangerConfirm(false)}>取消</button><button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void saveRuntime() }}>确认并保存</button></footer></div></SurfaceDialog>
+    <SurfaceDialog open={dangerConfirm} title={uiAttribute("确认权限配置")} description={uiAttribute("请核对作用范围。此保存不会自动批准当前等待中的工具操作。")} theme={theme} onClose={() => { if (!busy) setDangerConfirm(false) }} className="ln-room-dialog"><div className="ln-room-content">{changedDangerous.map(descriptor => <div className="ln-review-card" key={descriptor.key}><h3>{descriptor.label}</h3><p>{descriptor.description}</p>{descriptor.valueType === 'enum' && descriptor.choices.some(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key])) ? <p>{descriptor.choices.find(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key]))?.label}</p> : <pre>{JSON.stringify(runtime?.permissions.values[descriptor.key],null,2)}</pre>}</div>)}{error && <FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setDangerConfirm(false)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void saveRuntime() }}>{<UiText zh={"确认并保存"} />}</button></footer></div></SurfaceDialog>
   </SurfaceDialog>
 }

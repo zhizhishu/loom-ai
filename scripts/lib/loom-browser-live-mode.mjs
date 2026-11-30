@@ -227,10 +227,9 @@ export function findSecretLeak (text, secrets = []) {
  * Real DOM hooks, copied from the production renderers:
  * - `SurfaceDialog` content is `ln-surface-dialog` + the caller's className (`Controls.tsx:35`).
  * - `RoomDialog` passes `className="ln-room-dialog"` (RoomDialog.tsx:141).
- * - Work fields are `input[aria-label="工作名称"]` / `textarea[aria-label="工作目标"]` (RoomDialog.tsx:143-144).
+ * - Work fields are `[data-testid="room-work-name"]` / `[data-testid="room-work-goal"]` (RoomDialog.tsx:143-144).
  * - Members are `label.ln-room-person > input[type=checkbox][name=room-members]` (RoomDialog.tsx:146).
- * - The lead picker is `button.ln-choice[aria-label="选择主助手"]`, items are `.ln-choice-item`
- *   (`Controls.tsx:13-23`), so `[role=menuitem]` would never match a RadioItem.
+ * - Member selection uses `.ln-room-people input[name="room-members"]`; the first checked member is the lead.
  * - The relay panel is `ControlPanel.tsx` `.ln-control`, with `.ln-control-task`,
  *   `.ln-control-task-reviewer button.ln-choice`, `.ln-control-budgets input`.
  */
@@ -239,16 +238,16 @@ export const UI = Object.freeze({
   loginSubmit: '.web-login button[type=submit]',
   loginOverlay: '.web-login-overlay',
   appRoot: '.ln-app',
-  newConversation: '.ln-rail button[aria-label="开始新对话"]',
-  runEntry: '.ln-rail button[aria-label="运行与成果"]',
+  newConversation: '.ln-rail button[data-icon="plus"]',
+  runEntry: '.ln-rail button[data-icon="branch"]',
   surfaceDialog: '.ln-surface-dialog',
   roomDialog: '.ln-surface-dialog.ln-room-dialog',
   roomTabs: 'nav.ln-segment-tabs button',
-  workName: 'input[aria-label="工作名称"]',
-  workGoal: 'textarea[aria-label="工作目标"]',
+  workName: '[data-testid="room-work-name"]',
+  workGoal: '[data-testid="room-work-goal"]',
   memberRow: 'label.ln-room-person',
   memberCheckbox: 'label.ln-room-person input[type="checkbox"]',
-  leadTrigger: 'button.ln-choice[aria-label="选择主助手"]',
+  leadTrigger: '.ln-room-person:has(.ln-room-lead-badge)',
   choiceItem: '.ln-choice-menu .ln-choice-item',
   startNow: 'label.ln-work-start-choice input[type="checkbox"]',
   roomSubmit: '.ln-room-dialog footer.ln-form-actions button.ln-action.is-primary',
@@ -285,7 +284,7 @@ export function relayTaskCheckboxSelector (taskTitle) {
   if (typeof taskTitle !== 'string' || taskTitle.trim() === '' || /[\r\n\0]/u.test(taskTitle)) {
     throw new Error('a nonempty single-line task title is required for exact UI selection')
   }
-  return `.ln-control-task input[type="checkbox"][aria-label=${JSON.stringify(`纳入自动接力：${taskTitle}`)}]`
+  return `.ln-control-task input[type="checkbox"][data-task-title=${JSON.stringify(taskTitle)}]`
 }
 
 /** Page expression that reads the roster rows (name + checked) without mutating anything. */

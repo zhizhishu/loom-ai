@@ -21,7 +21,7 @@ export async function configureBrowserCamp({ browser, read, workspace, name }) {
   const installation = (await read('runtime.installations.list')).find(item => item.adapterKind === 'codex-cli' && item.memberRuntimeDefaults)
   assert.ok(installation, 'UI Runtime check did not produce usable Codex defaults')
   await browser.click(`document.querySelector('.settings-sidebar-back')`)
-  await browser.click(`document.querySelector('.rail-button[aria-label="队员"]')`)
+  await browser.click(`document.querySelector('[data-testid="nav-members"]')`)
   const memberButton = `[...document.querySelectorAll('.member-sidebar-select')].find(e=>e.getAttribute('aria-label')?.startsWith(${JSON.stringify(member.displayName + '，')}))`
   await browser.wait(`${memberButton}!==undefined`)
   await browser.click(memberButton)
@@ -60,7 +60,7 @@ export async function configureBrowserCamp({ browser, read, workspace, name }) {
   await browser.wait(`document.querySelector('[role=dialog] .primary-button:not(:disabled)')!==null`)
   await browser.click(`document.querySelector('[role=dialog] .primary-button')`)
   await browser.wait(`document.querySelector('.web-workspace-picker')===null`)
-  await browser.click(`document.querySelector('.rail-button[aria-label="新对话"]')`)
+  await browser.click(`document.querySelector('[data-testid="nav-new-conversation"]')`)
   await browser.wait(`document.querySelector('[aria-controls="new-camp-optional-panel"]')!==null`)
   await browser.click(`document.querySelector('[aria-controls="new-camp-optional-panel"]')`)
   await browser.click(`document.querySelector('#new-camp-name')`)

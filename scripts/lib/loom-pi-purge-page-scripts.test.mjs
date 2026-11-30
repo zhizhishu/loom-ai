@@ -16,7 +16,7 @@ test('every generated Pi UI page expression compiles with the actual browser wra
   assert.equal(ast.parseDiagnostics.length, 0)
   const context = { UI, rosterJs, tagMemberJs, tagByTextJs, tagChoiceItemJs,
     selector: '.ln-studio-tabs button', text: '运行与权限', tag: 'fixture-tag',
-    trigger: 'button[aria-label="Pi Purge 模式"]', actual: '读写文件并处理任务',
+    trigger: '[data-testid="pi-purge-mode"]', actual: '读写文件并处理任务',
     readyWait: 'purge_trigger_ready', selectedWait: 'purge_selection_applied',
     target: { displayName: '助手 "A"\n验收' }, row: { name: '助手 "A"\n验收' },
     goal: '目标含 "双引号"、\'单引号\'与\n换行',

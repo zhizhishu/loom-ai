@@ -417,13 +417,6 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         { icon:'files' as const, title:t('整理任务清单'), detail:t('梳理待办事项，明确下一步优先级'), prompt:t('帮我整理接下来要做的事，按优先级生成一份任务清单。') },
         { icon:'file' as const, title:t('起草项目周报'), detail:t('整理进展、风险和下周计划'), prompt:t('帮我起草一份项目周报，包含本周进展、风险和下周计划。') },
         { icon:'branch' as const, title:t('比较实施方案'), detail:t('从成本、复杂度和可维护性比较'), prompt:t('帮我从成本、复杂度和可维护性三个方面比较实施方案。') }
-||||||| parent of e40d2c1d (Localize native shell and first conversation copy)
-      {loading && !snapshot && <div className="ln-chat-loading" role="status" aria-label="正在读取对话…"><span className="ln-sr-only">正在读取对话…</span><i/><i/><i/></div>}
-      {!loading && !flowEntries.length && <Empty className="ln-chat-empty"><EmptyHeader><EmptyMedia>{isGroup ? <GroupAvatar title={title} members={activeMembers} size={56}/> : <Avatar agent={activeAgent} name={title} size={56}/>}</EmptyMedia><h1 className="ln-empty__title" data-slot="empty-title">{title}</h1><EmptyDescription>{item?.threadId ? t('从一条消息开始。') : t('聊聊想法，或交给我一件事。')}</EmptyDescription></EmptyHeader><EmptyContent><div className="ln-empty-starters" aria-label={t('试试从这些事情开始')}>{[
-        { icon:'board' as const, title:t('拆解项目计划'), detail:t('把想法拆成清晰的阶段和可执行任务'), prompt:t('帮我把一个新项目拆解成清晰的阶段、交付物和可执行任务。') },
-        { icon:'files' as const, title:t('整理任务清单'), detail:t('梳理待办事项，明确下一步优先级'), prompt:t('帮我整理接下来要做的事，按优先级生成一份任务清单。') },
-        { icon:'file' as const, title:t('起草项目周报'), detail:t('整理进展、风险和下周计划'), prompt:t('帮我起草一份项目周报，包含本周进展、风险和下周计划。') },
-        { icon:'branch' as const, title:t('比较实施方案'), detail:t('从成本、复杂度和可维护性比较'), prompt:t('帮我从成本、复杂度和可维护性三个方面比较实施方案。') }
       ].map(starter => <button type="button" className="ln-empty-starter" key={starter.title} onClick={() => { onDraft(starter.prompt); input.current?.focus() }}><Icon name={starter.icon} size={16}/><span><strong>{starter.title}</strong><small>{starter.detail}</small></span></button>)}</div></EmptyContent></Empty>}
       {flowEntries.map((entry, entryIndex) => {
         if (entry.kind === 'member-line') {
