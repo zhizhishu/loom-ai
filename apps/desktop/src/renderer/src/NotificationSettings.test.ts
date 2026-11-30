@@ -2,7 +2,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { NotificationPreference } from '@contracts'
 import { describe, expect, it, vi, afterEach } from 'vitest'
-import { NotificationPreferenceEditor } from './NotificationSettings'
+import type { ThreadClient } from './camp-client'
+import { NotificationPreferenceEditor, saveNotificationPreference } from './NotificationSettings'
 
 function preference(overrides: Partial<NotificationPreference> = {}): NotificationPreference {
   return {
@@ -87,6 +88,49 @@ describe('notification settings', () => {
     expect(failedMarkup).toContain('role="alert"')
     expect(failedMarkup).toContain('保存失败，已恢复之前的设置。')
     expect(failedMarkup).toContain('>重试</button>')
+  })
+
+  it('turns one switch change into the exact versioned preference write', async () => {
+    const previous = preference()
+    const calls: Array<[string, unknown]> = []
+    const result = {
+      commandId: 'command-1',
+      commandType: 'notification_episode.preference.update',
+      status: 'applied' as const,
+      code: 'notification_episode.preference_updated',
+      payload: { ...previous, userMentionHeadsUpEnabled: false, version: previous.version + 1 },
+      resultEntity: { entityType: 'notification_preference', entityId: '1' },
+      recordedAt: '2026-08-13T00:00:01Z'
+    }
+    const client = {
+      request: async (method: string, params?: unknown): Promise<typeof result> => {
+        calls.push([method, params])
+        return result
+      }
+    } as unknown as Pick<ThreadClient, 'request'>
+
+    const saved = await saveNotificationPreference(client, previous, 'userMentionHeadsUpEnabled', false)
+
+    expect(saved.next.userMentionHeadsUpEnabled).toBe(false)
+    expect(saved.result).toBe(result)
+    expect(previous.userMentionHeadsUpEnabled).toBe(true)
+    expect(calls).toEqual([['notifications.preference.update', {
+      commandId: expect.any(String),
+      command: {
+        expectedVersion: 4,
+        headsUpEnabled: true,
+        approvalHeadsUpEnabled: true,
+        userMentionHeadsUpEnabled: false,
+        turnCompletedHeadsUpEnabled: true,
+        turnIncompleteHeadsUpEnabled: true,
+        singleChatHeadsUpEnabled: true,
+        missionNeedsYouHeadsUpEnabled: true,
+        missionStatusHeadsUpEnabled: true,
+        taskStatusHeadsUpEnabled: false,
+        missionStatuses: ['completed'],
+        taskStatuses: ['completed', 'blocked', 'cancelled']
+      }
+    }]])
   })
 })
 

@@ -153,14 +153,20 @@ describe('running row (Mikka agent-activity working row)', () => {
     expect(html.indexOf('你好')).toBeLessThan(eventAt)
     expect(eventAt).toBeLessThan(html.indexOf('后来'))
   })
-  it('uses the real event-line button to jump to the run anchor and omits it without an anchor', () => {
+  it('passes the exact run anchor to the event-line jump target and omits it without an anchor', () => {
     const onJump = vi.fn()
-    const line = RunEventLine({ run: run({ status: 'cancelled' }), agentName: 'Nova', onJump })
+    const line = RunEventLine({ run: run({ status: 'cancelled', anchorMessageId: 'm1' }), agentName: 'Nova', onJump })
     const [jump] = buttons(line)
     expect(jump?.props['aria-label']).toBe('Nova · 已停止，跳到触发消息')
     jump?.props.onClick?.()
     expect(onJump).toHaveBeenCalledOnce()
+    expect(onJump).toHaveBeenCalledWith('m1')
 
+    const second = RunEventLine({ run: run({ id: 'r2', status: 'succeeded', anchorMessageId: 'm2' }), agentName: 'Nova', onJump })
+    buttons(second)[0]?.props.onClick?.()
+    expect(onJump).toHaveBeenLastCalledWith('m2')
+
+    expect(buttons(RunEventLine({ run: run({ status: 'cancelled', anchorMessageId: null }), agentName: 'Nova', onJump }))).toHaveLength(0)
     expect(buttons(RunEventLine({ run: run({ status: 'cancelled' }), agentName: 'Nova' }))).toHaveLength(0)
     const anchored = conversation({ snapshot: { agentRuns: [run({ status: 'cancelled', anchorMessageId: 'm1' })] } })
     expect(anchored).toContain('跳到触发消息')

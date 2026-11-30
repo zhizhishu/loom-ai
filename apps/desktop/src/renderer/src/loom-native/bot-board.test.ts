@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -15,28 +15,15 @@ import type {
 import { BotBoard, subscribeBoardRefresh } from './BotBoard'
 import { BOARD_WAIT_SUMMARY_MAX, botBoardBucket, botBoardTargets, botBoardWait, boardWaitSummary, deriveTaskStatusLine, type BoardTarget } from './bot-board'
 import { markViewed, readSeen, readSeenIds } from './bot-board-seen'
-import type { CollabCard } from './collaboration-board'
+import { collaborationCards } from './collaboration-board'
 import { RailBottom } from './LoomApp'
 
-// 协作投影是 W1 的冻结契约（collaboration-board.test.ts 覆盖它）；多数面板用例按契约夹具渲染 UI，
-// 三列另有一例直接调用真实 collaborationCards，避免只证明 mock 的夹具形状。
-const board = vi.hoisted(() => ({ cards: [] as unknown[], seen: null as ReadonlySet<string> | null }))
-vi.mock('./collaboration-board', () => ({
-  collaborationCards: (...args: unknown[]) => { board.seen = args[3] as ReadonlySet<string>; return board.cards }
-}))
+// 渲染用例一律用真实 missions/bundles 走真实 collaborationCards 投影；
+// 不再用 mock 的卡代替投影，避免只证明夹具形状。
 vi.mock('./Controls', async original => ({ ...await original<typeof import('./Controls')>(), SurfaceDialog: ({ children }: { children: ReactNode }) => children }))
 
 const at = '2026-11-26T00:00:00Z'
-const card = (overrides: Partial<CollabCard> & Pick<CollabCard, 'key' | 'bucket'>): CollabCard => ({
-  missionTitle: 'Mission', taskTitle: 'Task', ownerAgentId: 'a', ownerName: 'A',
-  threadId: 'thread-1', taskId: 'task-1', candidateId: null, progress: null,
-  latestArtifactTitle: null, statusLabel: '进行中', ...overrides
-})
-const cards: Record<'needsYou' | 'working' | 'review', CollabCard> = {
-  needsYou: card({ key: 'card-approve', bucket: 'needsYou', reason: '待批准', taskTitle: '待批准卡', statusLabel: '等待验收' }),
-  working: card({ key: 'card-working', bucket: 'working', taskTitle: '工作中卡' }),
-  review: card({ key: 'card-review', bucket: 'review', taskTitle: '待查看卡', candidateId: 'candidate-1', latestArtifactTitle: '结果.md', statusLabel: '执行已结束' })
-}
+// SSR 只渲染静态标记：验证真实投影的挂载与只读文案；本文件不模拟点击。
 const render = (overrides: Partial<Parameters<typeof BotBoard>[0]> = {}) => renderToStaticMarkup(createElement(BotBoard, {
   open: true, agents: [], conversations: [], missions: [], bundles: [], error: null,
   refresh: async () => {}, onOpen: () => {}, onClose: () => {}, onCreate: () => {}, ...overrides
@@ -100,8 +87,6 @@ function observedControl(missionId: string): WorkControlFacts {
   }
 }
 
-beforeEach(() => { board.cards = []; board.seen = null })
-
 it('renders inbox, badge and profile in one bottom rail',()=>{
  const html=renderToStaticMarkup(createElement(RailBottom,{children:[createElement('button',{key:'inbox'},'待发送'),createElement('small',{key:'badge'},'2'),createElement('button',{key:'profile'},'设置')]}))
  expect(html.match(/class="ln-rail-bottom"/g)).toHaveLength(1)
@@ -112,8 +97,22 @@ it('renders inbox, badge and profile in one bottom rail',()=>{
 })
 
 it('renders exactly three work-item columns, collapsed idle rows, and an honest read failure', () => {
-  board.cards = [cards.needsYou, cards.working, cards.review]
-  const html = render({ error: 'offline' })
+  const agent = profile()
+  const record = mission({ missionId: 'm-board', title: 'Board mission' })
+  const approveTask = task({ taskId: 'task-approve', title: '待批准卡', status: 'done' })
+  const workingTask = task({ taskId: 'task-working', title: '工作中卡', status: 'in_review' })
+  const reviewTask = task({ taskId: 'task-review', title: '待查看卡', status: 'done' })
+  const approveArtifact = artifact({ artifactId: 'artifact-approve', taskId: 'task-approve', relativePath: 'out/approve.md' })
+  const reviewArtifact = artifact({ artifactId: 'artifact-review', taskId: 'task-review', relativePath: 'out/review.md' })
+  const approveCandidate = candidate({ candidateId: 'candidate-approve', taskId: 'task-approve', evidenceIds: [approveArtifact.artifactId] })
+  const reviewCandidate = candidate({ candidateId: 'candidate-review', taskId: 'task-review', acceptanceStatus: 'accepted', evidenceIds: [reviewArtifact.artifactId] })
+  const bundles = [bundle(record, {
+    tasks: [approveTask, workingTask, reviewTask],
+    candidates: [approveCandidate, reviewCandidate],
+    artifacts: [approveArtifact, reviewArtifact],
+    control: observedControl(record.missionId)
+  })]
+  const html = render({ agents: [agent], missions: [record], bundles, error: 'offline' })
   expect(html.match(/<h3>/g)).toHaveLength(3)
   for (const label of ['要你处理', '工作中', '待查看', '空闲 0 · 离线 0', '上次更新', '刷新看板']) expect(html).toContain(label)
   const columns = html.split('<section class="ln-board-column">').slice(1)
@@ -130,7 +129,6 @@ it('renders exactly three work-item columns, collapsed idle rows, and an honest 
   // 只读：面板不出现任何批准/写状态动作（reason 文案可以有「待批准」，动作按钮不可以）。
   expect(html).not.toMatch(/<button[^>]*>[^<]*批准/)
   expect(html).not.toContain('approvals')
-  expect(board.seen).toBeInstanceOf(Set)
 })
 
 it('uses the shared empty pattern for a confirmed empty board and never for a read failure', () => {
@@ -143,8 +141,22 @@ it('uses the shared empty pattern for a confirmed empty board and never for a re
 })
 
 it('renders card facts: owner, honest status, mission progress and latest artifact', () => {
-  board.cards = [card({ key: 'card-progress', bucket: 'working', missionTitle: 'Mission', taskTitle: 'Current task', ownerName: 'A', progress: { completed: 1, total: 2, current: '「Mission」 · Current task' }, latestArtifactTitle: '结果.md', statusLabel: '进行中' })]
-  const html = render()
+  const agent = profile()
+  const workMission = mission({ missionId: 'm-work', title: 'Mission', runningAgentIds: ['a'] })
+  const reviewMission = mission({ missionId: 'm-review', title: 'Review mission' })
+  const doneTask = task({ taskId: 'done', title: 'Done task', status: 'done' })
+  const currentTask = task({ taskId: 'current', title: 'Current task', status: 'ready' })
+  const reviewTask = task({ taskId: 'review', title: 'Review task', status: 'done' })
+  const reviewCandidate = candidate({ candidateId: 'candidate-review', taskId: 'review', acceptanceStatus: 'accepted', evidenceIds: ['artifact-review'] })
+  const reviewArtifact = artifact({ artifactId: 'artifact-review', taskId: 'review', relativePath: 'out/结果.md' })
+  const html = render({
+    agents: [agent],
+    missions: [workMission, reviewMission],
+    bundles: [
+      bundle(workMission, { tasks: [doneTask, currentTask] }),
+      bundle(reviewMission, { tasks: [reviewTask], candidates: [reviewCandidate], artifacts: [reviewArtifact] })
+    ]
+  })
   expect(html).toContain('已完成 1 / 2 项')
   expect(html).toContain('「Mission」 · Current task')
   expect(html).toContain('最近产物：结果.md')
@@ -261,8 +273,7 @@ it('keeps ready, running, blocked and review task facts in the assistant project
  expect(botBoardBucket(reviewed)).toBe('review')
 })
 
-it('renders the real collaborationCards three columns without promoting ready or blocked work',async()=>{
- const actual=await vi.importActual<typeof import('./collaboration-board')>('./collaboration-board')
+it('renders the real collaborationCards three columns without promoting ready or blocked work',()=>{
  const readyMission=mission({missionId:'m-ready',title:'Ready mission'})
  const runningMission=mission({missionId:'m-running',title:'Running mission',runningAgentIds:['a']})
  const blockedMission=mission({missionId:'m-blocked',title:'Blocked mission'})
@@ -286,7 +297,7 @@ it('renders the real collaborationCards three columns without promoting ready or
   bundle(reviewMission,{tasks:[reviewTask],candidates:[reviewCandidate],artifacts:[reviewArtifact]})
  ]
  const agent=profile()
- const projected=actual.collaborationCards([agent],missions,bundles,new Set())
+ const projected=collaborationCards([agent],missions,bundles,new Set())
  expect(projected.map(item=>[item.key,item.bucket])).toEqual([
   ['task:task-approve','needsYou'],
   ['task:task-running','working'],
@@ -294,7 +305,6 @@ it('renders the real collaborationCards three columns without promoting ready or
  ])
  expect(projected.some(item=>item.key==='task:task-ready')).toBe(false)
  expect(projected.some(item=>item.key==='task:task-blocked')).toBe(false)
- board.cards=projected
  const html=render({agents:[agent],missions,bundles})
  const columns=html.split('<section class="ln-board-column">').slice(1)
  expect(columns).toHaveLength(3)
@@ -345,12 +355,9 @@ it('projects completed total and current task onto board cards',()=>{
 })
 
 const waitingAgent=profile()
-// 合并后卡片来自 collab 投影（本文件把它 mock 成 board.cards）：等待中的助手在这份 Mission
-// 上有一张工作项卡，Core 的等待原因才会落在卡上。
-const waitingBoard=(record:MissionRecord)=>{
- board.cards=[card({key:'task:task-1',bucket:'working',ownerAgentId:'a',ownerName:'A'})]
- return render({agents:[waitingAgent],missions:[record]})
-}
+// 等待中的助手在这份 Mission 上有一张真实的 Mission 级工作项卡（runningAgentIds 来自 Core），
+// Core 的等待原因才会落在卡上；不再用 mock 卡代替投影。
+const waitingBoard=(record:MissionRecord)=>render({agents:[waitingAgent],missions:[record]})
 const waitMission=(waits:Record<string,ActiveRunWaitView>,extra:Partial<MissionRecord>={})=>
  mission({missionId:'m',runningAgentIds:['a'],title:'Mission',activeRunWaits:waits,...extra})
 
@@ -425,18 +432,29 @@ it('keeps a long wait summary inside a narrow card',()=>{
 it('puts a wait only on the card that can attribute it, once per mission and owner',()=>{
  const one=waitMission({a:{kind:'user_approval',summary:'批准一'}},{missionId:'m1',title:'One'})
  const two=waitMission({a:{kind:'gateway',summary:'等待二'}},{missionId:'m2',title:'Two'})
- board.cards=[card({key:'mission:m1',bucket:'working',taskId:null,ownerAgentId:'a',missionTitle:'One'}),
-  card({key:'mission:m2',bucket:'working',taskId:null,ownerAgentId:'a',missionTitle:'Two'}),
-  card({key:'mission:m1',bucket:'working',taskId:null,ownerAgentId:'a',missionTitle:'One again'})]
- const html=render({agents:[waitingAgent],missions:[one,two]})
+ const oneA=task({taskId:'task-m1-a',title:'One A',status:'ready'})
+ const oneB=task({taskId:'task-m1-b',title:'One B',status:'ready'})
+ const twoTask=task({taskId:'task-m2',title:'Two task',status:'ready'})
+ const html=render({agents:[waitingAgent],missions:[one,two],bundles:[
+  bundle(one,{tasks:[oneA,oneB]}),
+  bundle(two,{tasks:[twoTask]})
+ ]})
  const articles=html.split('<article').slice(1)
  expect(articles).toHaveLength(3)
  // 每张卡只认自己 Mission 的那条等待，不把别的 Mission 的等待贴过来。
- expect(articles[0]).toContain('data-wait-kind="user_approval"');expect(articles[0]).toContain('批准一');expect(articles[0]).not.toContain('等待二')
- expect(articles[1]).toContain('data-wait-kind="gateway"');expect(articles[1]).toContain('等待二');expect(articles[1]).not.toContain('批准一')
+ const oneCards=articles.filter(item=>item.includes('One A')||item.includes('One B'))
+ expect(oneCards).toHaveLength(2)
+ expect(oneCards.filter(item=>item.includes('data-wait-kind="user_approval"'))).toHaveLength(1)
+ expect(oneCards.filter(item=>item.includes('批准一'))).toHaveLength(1)
+ expect(oneCards.join('')).not.toContain('等待二')
+ const twoCards=articles.filter(item=>item.includes('Two task'))
+ expect(twoCards).toHaveLength(1)
+ expect(twoCards[0]).toContain('data-wait-kind="gateway"')
+ expect(twoCards[0]).toContain('等待二')
+ expect(twoCards[0]).not.toContain('批准一')
  // 一条等待事实只标一处：同一 Mission 的同一助手不会在第二张卡上重复出现。
- expect(articles[2]).not.toContain('data-wait-kind')
+ expect(articles.filter(item=>item.includes('data-wait-kind'))).toHaveLength(2)
  // 没有负责人的工作项无法归因，就不显示——不猜。
- board.cards=[card({key:'task:task-1',bucket:'working',ownerAgentId:null,ownerName:null})]
- expect(render({agents:[waitingAgent],missions:[one]})).not.toContain('ln-board-wait')
+ const unowned=waitMission({a:{kind:'user_approval',summary:'批准一'}},{missionId:'m3',title:'Unowned',defaultLeadAgentId:null})
+ expect(render({agents:[waitingAgent],missions:[unowned]})).not.toContain('ln-board-wait')
 })

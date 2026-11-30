@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ActionApprovalView, AgentProfile, LoomControlSnapshot, LoomStageReview, MessageQuoteSnapshot, MissionRecord, NavigationSnapshot, ThreadComposerDraftView, ThreadOpenProjection } from '@contracts'
+import type { ActionApprovalView, AgentProfile, LoomControlSnapshot, LoomStageReview, MessageQuoteSnapshot, MissionRecord, NavigationSnapshot, StoredCommandResult, ThreadComposerDraftView, ThreadOpenProjection } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import { emptyLocalThreadComposerDraft, loadLocalThreadComposerDraft, saveLocalThreadComposerDraft } from '../camp-composer-local-store'
 import { bootstrapSelection, conversationItems, createThreadForAgent, latestStageReview, LOOM_BUNDLE_CONCURRENCY, LoomCommandRejected, prepareSendDraft, readThreadSnapshot, readWorkBundle, readWorkBundles, readWorkBundlesFast, sendThreadMessage, stageDraftAttachments, stageReviewFacts, threadMessageSendParams, workControl } from './service'
 import type { RoomPort } from './room-service'
 import { resolveRoomPermission } from './room-service'
+import { resolveApprovalAndRefresh } from './LoomApp'
 import type { WorkBundle } from './types'
 import { ConsoleClient, type WebOperation } from '../../../../../web/src/client'
 import { notifyUnconfirmedThreadSend } from '../camp-client'
@@ -454,13 +455,27 @@ describe('pending approval resolution', () => {
     registerProject: async () => undefined,
     nativeDirectoryPicker: false
   })
+  /** A real approval receipt, never the thread.messages.send fixture above. */
+  const approvalReceipt = (status: 'applied' | 'accepted' | 'rejected'): StoredCommandResult => ({
+    commandId: 'approval-command',
+    commandType: 'action.approvals.resolve',
+    status,
+    code: status === 'rejected' ? 'approval.version_conflict' : 'ok',
+    payload: status === 'rejected' ? {} : {
+      approvalId: 'approval-1', actionId: 'action-1',
+      decision: status === 'accepted' ? 'accepted' : 'approved', optionId: 'session'
+    },
+    resultEntity: status === 'rejected' ? null : { entityType: 'approval', entityId: 'approval-1' },
+    recordedAt: '2026-11-22T00:00:01.000Z'
+  })
+  const approvalSnapshot = { thread: { id: 'thread-1' }, approvals: [pendingApproval] }
 
-  it('sends the exact pending version and selected option, and only an applied receipt is success', async () => {
-    const request = vi.fn().mockResolvedValue({ ...applied, commandType: 'action.approvals.resolve' })
+  it.each(['applied', 'accepted'] as const)('sends the exact pending version and selected option, and only an %s receipt is success', async status => {
+    const request = vi.fn().mockResolvedValue(approvalReceipt(status))
     const result = await resolveRoomPermission(port(request), {
       threadId: 'thread-1', approval: pendingApproval, optionId: 'session'
     })
-    expect(result).toMatchObject({ status: 'applied' })
+    expect(result).toMatchObject({ status, commandType: 'action.approvals.resolve' })
     expect(request).toHaveBeenCalledTimes(1)
     expect(request).toHaveBeenCalledWith('action.approvals.resolve', {
       commandId: expect.any(String),
@@ -473,7 +488,7 @@ describe('pending approval resolution', () => {
   })
 
   it('never turns a rejected, missing or unrecognized receipt into success', async () => {
-    const rejected = vi.fn().mockResolvedValue({ ...applied, status: 'rejected', code: 'approval.version_changed' })
+    const rejected = vi.fn().mockResolvedValue(approvalReceipt('rejected'))
     await expect(resolveRoomPermission(port(rejected), {
       threadId: 'thread-1', approval: pendingApproval, optionId: 'once'
     })).rejects.toBeInstanceOf(LoomCommandRejected)
@@ -485,11 +500,40 @@ describe('pending approval resolution', () => {
     })).rejects.toThrow('回执缺失')
     expect(missing).toHaveBeenCalledTimes(1)
 
-    const unrecognized = vi.fn().mockResolvedValue({ ...applied, status: 'pending' })
+    const unrecognized = vi.fn().mockResolvedValue({ ...approvalReceipt('applied'), status: 'pending' })
     await expect(resolveRoomPermission(port(unrecognized), {
       threadId: 'thread-1', approval: pendingApproval, optionId: 'once'
     })).rejects.toThrow('回执缺失')
     expect(unrecognized).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['applied', 'accepted'] as const)('refreshes the room after an %s approval receipt', async status => {
+    const request = vi.fn().mockResolvedValue(approvalReceipt(status))
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    const result = await resolveApprovalAndRefresh({
+      snapshot: approvalSnapshot, approvalId: 'approval-1', optionId: 'session',
+      port: port(request), refresh
+    })
+    expect(result).toMatchObject({ status, commandType: 'action.approvals.resolve' })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('never refreshes the room for a rejected, missing or unrecognized approval receipt', async () => {
+    for (const receipt of [
+      approvalReceipt('rejected'),
+      null,
+      { ...approvalReceipt('applied'), status: 'pending' }
+    ]) {
+      const request = vi.fn().mockResolvedValue(receipt)
+      const refresh = vi.fn().mockResolvedValue(undefined)
+      await expect(resolveApprovalAndRefresh({
+        snapshot: approvalSnapshot, approvalId: 'approval-1', optionId: 'session',
+        port: port(request), refresh
+      })).rejects.toThrow()
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(refresh).not.toHaveBeenCalled()
+    }
   })
 
   it('refuses an option the pending card never offered and sends no command', async () => {

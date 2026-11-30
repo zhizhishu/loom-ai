@@ -58,32 +58,37 @@ const agents: AgentProfile[] = [
   { ...live('a-retired', 'Retired'), presence: 'removed', removedAt: '2026-01-01' }
 ]
 
-// 一个真实的 Claude 安装：权限描述符只声明 permission_mode，没有 Codex 的 sandbox_mode。
+// 一个真实的 Claude 安装：权限描述符与 Core 的 claude_code_permission_options 一致，
+// 只声明 permission_mode，没有 Codex 的 sandbox_mode；schema 也是 Core 当前下发的 1。
 const claudeModel = {
   id: 'claude-sonnet-4-6',
   displayName: 'Claude Sonnet 4.6',
-  isDefault: true,
+  isDefault: false,
   hidden: false,
   deprecated: false,
   options: [{
     key: 'effort',
-    label: 'Thinking intensity',
+    label: 'effort',
     valueType: 'enum',
-    values: [{ value: 'high', label: 'High' }],
-    defaultValue: 'high',
+    values: [{ value: 'low', label: 'low' }, { value: 'high', label: 'high' }],
+    defaultValue: null,
     scope: 'run'
   }]
 } satisfies ModelDescriptor
 const claudePermission = {
   key: 'permission_mode',
-  label: 'Permission mode',
-  description: '',
+  label: 'permission-mode',
+  description: "Claude Code's native permission mode for writable non-interactive Runs. A read-only Workspace is narrowed to dontAsk and denies Runtime-native write/Shell tools; Rovai built-in operations remain available through the binding-authenticated bundled CLI.",
   valueType: 'enum',
   choices: [
-    { value: 'default', label: 'Default' },
-    { value: 'plan', label: 'Plan' }
+    { value: 'manual', label: 'manual' },
+    { value: 'acceptEdits', label: 'acceptEdits' },
+    { value: 'plan', label: 'plan' },
+    { value: 'dontAsk', label: 'dontAsk' },
+    { value: 'auto', label: 'auto' },
+    { value: 'bypassPermissions', label: 'bypassPermissions' }
   ],
-  recommendedValue: 'default',
+  recommendedValue: 'acceptEdits',
   scope: 'run',
   risk: 'elevated',
   supported: true,
@@ -93,7 +98,7 @@ const claudePermission = {
 const claudeDefaults = {
   adapterKind: 'claude-code-cli',
   model: { mode: 'runtime_default' },
-  permissions: { adapterKind: 'claude-code-cli', schemaVersion: 1, values: { permission_mode: 'default' } }
+  permissions: { adapterKind: 'claude-code-cli', schemaVersion: 1, values: { permission_mode: 'bypassPermissions' } }
 } satisfies MemberRuntimeConfiguration
 const claudeInstallation = {
   id: 'installation-claude',
@@ -114,7 +119,7 @@ const claudeInstallation = {
     executableFingerprint: 'sha256:test',
     authenticationStatus: 'authenticated',
     probeStatus: 'ready',
-    permissionSchemaVersion: 4,
+    permissionSchemaVersion: 1,
     permissionSchemaDigest: 'sha256:permissions',
     capabilities: [],
     protocols: [],
@@ -217,12 +222,12 @@ describe('助手运行与权限保存', () => {
     const claude = options.find(option => option.kind === 'claude-code-cli')!
     expect(claude.installation?.id).toBe('installation-claude')
     expect(claude.permissionOptions.map(option => option.key)).toEqual(['permission_mode'])
-    expect(claude.defaults?.permissions.values).toEqual({ permission_mode: 'default' })
+    expect(claude.defaults?.permissions.values).toEqual({ permission_mode: 'bypassPermissions' })
 
     const choice = assistantRuntimeChoice(runtimeAgent, 'claude-code-cli', claude.installation)!
     expect(choice.permissions).toEqual({
       adapterKind: 'claude-code-cli',
-      schemaVersion: 4,
+      schemaVersion: 1,
       values: { permission_mode: 'plan' }
     })
 

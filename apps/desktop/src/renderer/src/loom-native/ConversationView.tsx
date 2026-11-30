@@ -403,7 +403,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
           return <Fragment key={entry.key}>
             {thinkingShell(run)}
             <RunEventLine run={run} agentName={agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}
-              onJump={run.anchorMessageId ? () => jumpToMessage(run.anchorMessageId!) : undefined}/>
+              onJump={jumpToMessage}/>
           </Fragment>
         }
         const message = entry.message

@@ -1,5 +1,5 @@
 import { useTaskCapability } from './TaskCapabilityProvider'
-import { useThreadClient } from './camp-client'
+import { useThreadClient, type ThreadClient } from './camp-client'
 import { newCommandId } from '../../shared/command-id'
 import { readErrorMessage } from './error-message'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -73,6 +73,46 @@ const STATUS_OPTIONS: Record<FilterKey, readonly { value: string; label: string 
   taskStatuses: [{ value: 'completed', label:"已完成" }, { value: 'blocked', label:"受阻" }, { value: 'cancelled', label:"已取消" }, { value: 'in_progress', label:"进行中" }, { value: 'pending', label:"待开始" }]
 }
 
+/** Apply one editor change locally; the service below sends the same value to Core. */
+export function applyNotificationPreferenceChange(
+  preference: NotificationPreference,
+  key: SettingKey,
+  value: SettingValue
+): NotificationPreference {
+  return { ...preference, [key]: value }
+}
+
+/** One full preference write, including the version the editor loaded. */
+export async function saveNotificationPreference(
+  client: Pick<ThreadClient, 'request'>,
+  preference: NotificationPreference,
+  key: SettingKey,
+  value: SettingValue
+): Promise<{ next: NotificationPreference; result: StoredCommandResult }> {
+  const next = applyNotificationPreferenceChange(preference, key, value)
+  const result = await client.request<StoredCommandResult>(
+    'notifications.preference.update',
+    {
+      commandId: newCommandId(),
+      command: {
+        expectedVersion: preference.version,
+        headsUpEnabled: next.headsUpEnabled,
+        approvalHeadsUpEnabled: next.approvalHeadsUpEnabled,
+        userMentionHeadsUpEnabled: next.userMentionHeadsUpEnabled,
+        turnCompletedHeadsUpEnabled: next.turnCompletedHeadsUpEnabled,
+        turnIncompleteHeadsUpEnabled: next.turnIncompleteHeadsUpEnabled,
+        singleChatHeadsUpEnabled: next.singleChatHeadsUpEnabled,
+        missionNeedsYouHeadsUpEnabled: next.missionNeedsYouHeadsUpEnabled,
+        missionStatusHeadsUpEnabled: next.missionStatusHeadsUpEnabled,
+        taskStatusHeadsUpEnabled: next.taskStatusHeadsUpEnabled,
+        missionStatuses: next.missionStatuses,
+        taskStatuses: next.taskStatuses
+      }
+    }
+  )
+  return { next, result }
+}
+
 export function NotificationSettings(): React.JSX.Element {
   const client = useThreadClient()
   const push = client.pushNotifications ?? null
@@ -128,7 +168,7 @@ export function NotificationSettings(): React.JSX.Element {
     if (!preference || savingKey) return
 
     const previous = preference
-    const next = { ...preference, [key]: value }
+    const next = applyNotificationPreferenceChange(previous, key, value)
     let lastKnownCurrent = previous
     const panel = document.querySelector<HTMLElement>('.settings-panel-notifications')
     interactionRef.current = { key, controlKey, scrollTop: panel?.scrollTop ?? null }
@@ -141,26 +181,7 @@ export function NotificationSettings(): React.JSX.Element {
     restorePreferenceInteraction(key)
 
     try {
-      const result = await client.request<StoredCommandResult>(
-        'notifications.preference.update',
-        {
-          commandId: newCommandId(),
-          command: {
-            expectedVersion: preference.version,
-            headsUpEnabled: next.headsUpEnabled,
-            approvalHeadsUpEnabled: next.approvalHeadsUpEnabled,
-            userMentionHeadsUpEnabled: next.userMentionHeadsUpEnabled,
-            turnCompletedHeadsUpEnabled: next.turnCompletedHeadsUpEnabled,
-            turnIncompleteHeadsUpEnabled: next.turnIncompleteHeadsUpEnabled,
-            singleChatHeadsUpEnabled: next.singleChatHeadsUpEnabled,
-            missionNeedsYouHeadsUpEnabled: next.missionNeedsYouHeadsUpEnabled,
-            missionStatusHeadsUpEnabled: next.missionStatusHeadsUpEnabled,
-            taskStatusHeadsUpEnabled: next.taskStatusHeadsUpEnabled,
-            missionStatuses: next.missionStatuses,
-            taskStatuses: next.taskStatuses
-          }
-        }
-      )
+      const { result } = await saveNotificationPreference(client, previous, key, value)
       if (result.status !== 'applied') {
         const current = preferenceFromUnknown(result.payload)
         if (current) {

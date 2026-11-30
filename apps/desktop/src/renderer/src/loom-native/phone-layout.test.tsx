@@ -68,12 +68,19 @@ function mediaSpans(css: string): Array<{ start: number; open: number; end: numb
   return spans
 }
 
-/** Base rules plus media layers whose max-width still includes 390px; desktop-only media stays out. */
+/** A width media layer applies at 390px when every min/max bound includes it. */
+function mediaAppliesAt390(query: string): boolean {
+  const bounds = [...query.matchAll(/(min|max)-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)]
+  if (!bounds.length) return false
+  return bounds.every(([, kind, value]) => kind === 'min' ? 390 >= Number(value) : 390 <= Number(value))
+}
+
+/** Base rules plus media layers whose width bounds still include 390px; desktop-only media stays out. */
 function phoneApplicableCss(css: string): string {
   const spans = mediaSpans(css)
   let base = css
   for (const span of [...spans].sort((left, right) => right.start - left.start)) base = base.slice(0, span.start) + base.slice(span.end)
-  const narrow = spans.filter(span => [...span.query.matchAll(/max-width\s*:\s*(\d+)px/g)].some(match => Number(match[1]) >= 390))
+  const narrow = spans.filter(span => mediaAppliesAt390(span.query))
     .map(span => css.slice(span.open + 1, span.end - 1))
   return [base, ...narrow].join('\n')
 }
@@ -155,7 +162,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
 
     // 两个当前电话层里没有超过 390 的固定 min-width；94px 的 inspector select 也在内。
     for (const layer of [phone, settingsPhone]) {
-      for (const [, width] of layer.matchAll(/min-width:(\d+)px/g)) expect(Number(width)).toBeLessThanOrEqual(390)
+      for (const [, width] of layer.matchAll(/min-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)) expect(Number(width)).toBeLessThanOrEqual(390)
     }
 
     // Host Web 入口挂当前 LoomApp，不再加载旧移动壳或旧设置壳。
@@ -169,12 +176,16 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
   })
 
   it('rejects a 500px fixed minimum in any rule that applies to a 390px phone', () => {
-    const fixedMinWidths = (css: string): number[] => [...css.matchAll(/min-width\s*:\s*(\d+)px/gi)].map(match => Number(match[1]))
+    const fixedMinWidths = (css: string): number[] => [...css.matchAll(/min-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)].map(match => Number(match[1]))
     // Synthetic proof: an unconditional rule and a spaced narrow-media declaration are both caught.
     expect(fixedMinWidths(phoneApplicableCss('.ln-phone{min-width: 500px}'))).toEqual([500])
     expect(fixedMinWidths(phoneApplicableCss('@media(max-width:700px){.ln-phone{min-width: 500px}}'))).toEqual([500])
+    // 390px exactly is inside a min-width layer, and decimal thresholds are dimensions not integers.
+    expect(fixedMinWidths(phoneApplicableCss('@media(min-width:390px){.ln-phone{min-width: 500.5px}}'))).toEqual([500.5])
+    expect(fixedMinWidths(phoneApplicableCss('@media(max-width:500.5px){.ln-phone{min-width: 500.5px}}'))).toEqual([500.5])
     // A desktop-only layer must not create a false positive.
     expect(fixedMinWidths(phoneApplicableCss('@media(min-width:801px){.ln-phone{min-width: 500px}}'))).toEqual([])
+    expect(fixedMinWidths(phoneApplicableCss('@media(min-width:500.5px){.ln-phone{min-width: 500.5px}}'))).toEqual([])
     const sheets = [nativeCss, productCss, settingsCss, mobileSettingsCss, read('apps/desktop/src/renderer/src/loom-native/bot-board.css')]
     for (const sheet of sheets) {
       for (const width of fixedMinWidths(phoneApplicableCss(sheet))) expect(width).toBeLessThanOrEqual(390)
