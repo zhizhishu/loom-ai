@@ -1,4 +1,4 @@
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import {
   CURRENT_PACKAGE_GENERATION,
@@ -27,8 +27,9 @@ import { hostSidecarTargetKey, sidecarTarget, stagedSidecarPath } from './sideca
 //   facts ask the filesystem themselves.
 // * No existence-based fallback. A `rovai-core` that happens to sit next to a
 //   missing `loom-core` never rescues a current-generation lookup, and vice
-//   versa. Only an explicit `generation` (or an App name that is one of the two
-//   shipped spellings) selects the pre-rename generation.
+//   versa. Only an explicit `generation`, an App name that is one of the two
+//   shipped spellings, or the shipped Core file name a caller actually selected
+//   selects the pre-rename generation.
 // * The current generation is the default, so an unnamed lookup is LOOM's.
 // * Unknown names are refused, never mapped to the current generation.
 
@@ -152,6 +153,49 @@ export function packagedCorePath({
     return bundledWindowsCorePath(appPath, { generation: resolved })
   }
   return bundledMacCorePath(appPath, { generation: resolved })
+}
+
+/**
+ * The generation whose Core program `name` is, else null.
+ *
+ * A harness may select a Core by absolute path (`ROVAI_QUALIFICATION_CORE_BIN`)
+ * instead of letting this module build one, so the generation is read back from
+ * the file name that was actually chosen. Only the two shipped Core spellings
+ * qualify: an unknown name is unknown, never the current generation.
+ */
+export function coreGenerationFromName(name) {
+  const value = basename(String(name ?? '').trim())
+  if (value === '') return null
+  return PACKAGE_GENERATION_NAMES.find((generation) => {
+    const core = PACKAGE_GENERATIONS[generation].core
+    return value === core || value === `${core}.exe`
+  }) ?? null
+}
+
+/**
+ * The builtin CLI that ships beside the Core at `corePath`.
+ *
+ * Core runs the Agent CLI that sits next to its own executable (it injects it as
+ * `ROVAI_AGENT_CLI`), so a harness that hands Core one specific build must name
+ * that build's CLI instead of the current one. The CLI follows the Core's
+ * generation and the Core file's own suffix, so a pre-rename Core keeps
+ * `rovai(.exe)` and a current Core keeps `loom(.exe)`. A Core file name that is
+ * neither shipped spelling has no generation to follow and keeps the current
+ * one, and an explicit `generation` (or a CLI override in the caller) still
+ * wins.
+ */
+export function cliBesideCore(corePath, { generation } = {}) {
+  if (corePath === undefined || corePath === null || String(corePath).trim() === '') {
+    throw new Error('cliBesideCore requires the path of the Core program it runs beside')
+  }
+  const program = resolve(String(corePath))
+  const file = basename(program)
+  const requested = generation !== undefined && generation !== null && String(generation).trim() !== ''
+    ? generation
+    : coreGenerationFromName(file)
+  const { generation: resolved } = resolvePackageGeneration({ requested })
+  const suffix = file.toLowerCase().endsWith('.exe') ? '.exe' : ''
+  return join(dirname(program), `${PACKAGE_GENERATIONS[resolved].cli}${suffix}`)
 }
 
 /** The debug program names of a generation: the Core and the builtin CLI. */

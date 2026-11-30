@@ -251,7 +251,7 @@ try {
   const workspace = await core.request('workspaces.inspect', { path: workspacePath })
   const accepted = await createConfiguredCampAndSend(core.request, { commandId: crypto.randomUUID(), workspace,
     memberAgentIds: ['agent_1'], defaultLeadAgentId: 'agent_1',
-    body: (process.env.ROVAI_METRICS_PROMPT_FILE ? await readFile(process.env.ROVAI_METRICS_PROMPT_FILE, 'utf8') : process.env.ROVAI_METRICS_PROMPT) ?? 'This is an isolated native usage and context acceptance. Analyze consistency, retries and recovery in a library catalogue. Use a read-only shell command to inspect the workspace, then explain the design in about 600 words. Do not delegate or modify files. Finally use rovai send --public-only for a brief completion, following Session Charter. Finish normally.',
+    body: (process.env.ROVAI_METRICS_PROMPT_FILE ? await readFile(process.env.ROVAI_METRICS_PROMPT_FILE, 'utf8') : process.env.ROVAI_METRICS_PROMPT) ?? 'This is an isolated native usage and context acceptance. Analyze consistency, retries and recovery in a library catalogue. Use a read-only shell command to inspect the workspace, then explain the design in about 600 words. Do not delegate or modify files. Finally use "$ROVAI_AGENT_CLI" send --public-only for a brief completion, following Session Charter. Finish normally.',
     purpose: 'Native Usage and Session Context acceptance' })
   campId = accepted.payload.threadId ?? accepted.payload.campId
   const deadline = performance.now() + Number(process.env.ROVAI_METRICS_TIMEOUT_MS ?? 480000)
@@ -290,7 +290,7 @@ try {
           }
           const followup = process.env.ROVAI_METRICS_FOLLOWUP_PROMPT_FILE
             ? await readFile(process.env.ROVAI_METRICS_FOLLOWUP_PROMPT_FILE, 'utf8')
-            : 'Continue in this same native session for a second isolated metrics acceptance. Explain retry ownership in about 250 words, run sleep 3 once, then briefly describe recovery. Do not delegate or change files. Send a short completion with rovai send --public-only and finish normally.'
+            : 'Continue in this same native session for a second isolated metrics acceptance. Explain retry ownership in about 250 words, run sleep 3 once, then briefly describe recovery. Do not delegate or change files. Send a short completion with "$ROVAI_AGENT_CLI" send --public-only and finish normally.'
           await core.request('camp.messages.send', { commandId: crypto.randomUUID(), campId,
             content: composerDocumentForAddress({ mode: 'default' }, followup),
             sourceAttachments: [], quotes: [], replyToCampMessageId: null,

@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
-import { debugProgramPaths } from './lib/core-binary-paths.mjs'
+import { join } from 'node:path'
+import { cliBesideCore } from './lib/core-binary-paths.mjs'
 import { createMinimaxFixture, repository } from './lib/minimax-live-qualification.mjs'
 
 const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.ROVAI_MINIMAX_NATIVE_SCRIPT,phase:'builtin-cli'})
-// The CLI beside the Core is the same generation's builtin CLI. The fixture Core
-// comes from the name table's debug lookup, so that table also names the CLI
-// shipped next to it (`loom.exe` today, `rovai.exe` only for a pre-rename Core).
+// Core runs the builtin CLI shipped beside its own executable, so the CLI is the
+// one of the Core that was actually selected — including a Core chosen through
+// ROVAI_QUALIFICATION_CORE_BIN: a `rovai-core(.exe)` build keeps `rovai(.exe)`
+// and a `loom-core(.exe)` build keeps `loom(.exe)`.
 const builtinCliExecutable=process.env.ROVAI_BUILTIN_CLI_EXECUTABLE
-  ?? join(dirname(f.coreExecutable),basename(debugProgramPaths({repositoryRoot:repository}).cli))
+  ?? cliBesideCore(f.coreExecutable)
 let error
 try {
   const child=spawn(process.execPath,[join(repository,'scripts/smoke-builtin-cli.mjs')],{cwd:repository,windowsHide:true,

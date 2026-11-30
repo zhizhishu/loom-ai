@@ -1,14 +1,20 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { assertUserDataIsIsolated, seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
+import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 
-const appPath = process.argv[2]
+const suppliedAppPath = process.argv[2]
 const outputDirectory = process.argv[3] && resolve(process.argv[3])
-if (!appPath || !outputDirectory) {
-  throw new Error('Usage: ROVAI_CAPTURE_USER_DATA_DIR=<isolated path> node scripts/accept-rebuilt-skills-ui.mjs <Rovai AI.app> <output-directory>')
+if (!suppliedAppPath || !outputDirectory) {
+  throw new Error('Usage: ROVAI_CAPTURE_USER_DATA_DIR=<isolated path> node scripts/accept-rebuilt-skills-ui.mjs <LOOM.app> <output-directory>')
 }
+const appPath = resolve(suppliedAppPath)
+// The App binary is named by the generation of the App that was handed in: the
+// current LOOM layout, and the pre-rename Rovai layout only when that App is
+// passed explicitly.
+const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
 const userDataDirectory = assertUserDataIsIsolated(process.env.ROVAI_CAPTURE_USER_DATA_DIR)
 const theme = process.env.ROVAI_CAPTURE_THEME ?? 'day'
 const zoom = Number(process.env.ROVAI_CAPTURE_ZOOM_FACTOR ?? 1)
@@ -37,7 +43,7 @@ for (const [directory, name] of [['.agents', 'shared-user-skill'], ['.qoder', 'q
 seedCompletedOnboardingForAcceptance(userDataDirectory)
 
 const port = await freePort()
-const app = spawn(join(appPath, 'Contents', 'MacOS', 'Rovai AI'), [
+const app = spawn(appExecutablePath(appPath, { generation: appGeneration }), [
   `--remote-debugging-port=${port}`,
   `--user-data-dir=${userDataDirectory}`
 ], {

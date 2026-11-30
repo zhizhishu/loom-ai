@@ -9,17 +9,22 @@ import {
   writeFile
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
+import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const cliArguments = process.argv.slice(2)
 const suppliedAppPath = cliArguments.find((argument) => !argument.startsWith('--'))
 const appPath = resolve(
-  suppliedAppPath ?? join(root, 'dist', 'mac-arm64', 'Rovai AI.app')
+  suppliedAppPath ?? join(root, 'dist', 'mac-arm64', 'LOOM.app')
 )
+// The App binary is named by the generation of the App that was handed in: the
+// current LOOM layout by default, and the pre-rename Rovai layout only when that
+// App is passed explicitly.
+const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
 const suppliedFixtureRoot = process.env.ROVAI_STRUCTURED_MENTIONS_ACCEPT_DATA_DIR
 const fixtureRoot = suppliedFixtureRoot
   ? resolve(suppliedFixtureRoot)
@@ -140,7 +145,7 @@ const acceptancePermissionOptions = JSON.stringify([
   }
 ])
 
-await access(join(appPath, 'Contents', 'MacOS', 'Rovai AI'))
+await access(appExecutablePath(appPath, { generation: appGeneration }))
 await mkdir(dataDir, { recursive: true })
 seedCompletedOnboardingForAcceptance(dataDir)
 await mkdir(acceptanceHome, { recursive: true })
@@ -2150,7 +2155,7 @@ async function removeDirectoryWithRetry(path) {
 
 async function launchApp(userDataDir, port, width, height) {
   const stderr = []
-  const child = spawn(join(appPath, 'Contents', 'MacOS', 'Rovai AI'), [
+  const child = spawn(appExecutablePath(appPath, { generation: appGeneration }), [
     ...(process.env.ROVAI_STRUCTURED_MENTIONS_ACCEPT_DISABLE_SANDBOX === '1'
       ? ['--no-sandbox']
       : []),

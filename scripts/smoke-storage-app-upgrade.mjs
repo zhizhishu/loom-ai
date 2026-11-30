@@ -2,23 +2,28 @@
 // existing CDP acceptance helper. Only the explicit temporary fixture is touched.
 // Fixture: ROVAI_STORAGE_UPGRADE_FIXTURE=/absolute/temp/root cargo test -p rovai-core
 // --features extended-tests --lib file_preview_authority::tests::run_activity_file_uses_the_exact_evidence_and_mission_worktree -- --exact
-// Run: node scripts/smoke-storage-app-upgrade.mjs /absolute/temp/root /absolute/Rovai\ AI.app
+// Run: node scripts/smoke-storage-app-upgrade.mjs /absolute/temp/root /absolute/LOOM.app
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir,readFile,writeFile,chmod,copyFile,readdir } from 'node:fs/promises'
-import { isAbsolute,join,resolve,relative } from 'node:path'
+import { isAbsolute,basename,join,resolve,relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { launchAcceptanceBrowser } from './lib/host-web-browser.mjs'
 import { assertUserDataIsIsolated,seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 
 const root=resolve(process.argv[2]??'')
 assert.ok(process.argv[2] && isAbsolute(process.argv[2]))
 assert.ok(!relative('/private/tmp',root).startsWith('..') || !relative(tmpdir(),root).startsWith('..'),'fixture must be temporary')
 const fixture=JSON.parse(await readFile(join(root,'fixture.json'),'utf8'))
 const userData=assertUserDataIsIsolated(join(root,'user-data'))
-const app=resolve(process.argv[3]??'dist/mac-arm64/Rovai AI.app')
+const app=resolve(process.argv[3]??'dist/mac-arm64/LOOM.app')
+// The App binary is named by the generation of the App that was handed in: the
+// current LOOM layout by default, and the pre-rename Rovai layout only when that
+// App is passed explicitly.
+const appGeneration=resolvePackageGeneration({inferredFrom:basename(app)}).generation
 const query=(sql,...args)=>{const c=new DatabaseSync(join(userData,'rovai.sqlite'),{readOnly:true});try{return c.prepare(sql).all(...args)}finally{c.close()}}
 assert.equal(query('SELECT projection_schema_version AS version FROM rovai_data_contract')[0].version,149,'start from the exported old schema')
 const oldDigest=()=>createHash('sha256').update(JSON.stringify(query(`SELECT id,payload_preview_json,input_preview_json,result_preview_json,content_blob_id,input_blob_id,result_blob_id FROM agent_run_execution_evidence WHERE agent_run_id=? ORDER BY id`,fixture.runId))).digest('hex')
@@ -74,7 +79,7 @@ let browser
 const start=async()=>{
  console.error(`隔离打包验收：userData=${userData}; Skill Library=${join(userData,'managed-skill-library')}; App=${app}`)
  const began=performance.now()
- browser=await launchAcceptanceBrowser({executable:join(app,'Contents/MacOS/Rovai AI'),args:['--remote-debugging-port=0',`--user-data-dir=${userData}`],env:{...process.env,ROVAI_ALLOW_ISOLATED_INSTANCE:'1',ROVAI_DISABLE_AUTO_UPDATE_CHECKS:'1',ROVAI_CODEX_BIN:stub}})
+ browser=await launchAcceptanceBrowser({executable:appExecutablePath(app,{generation:appGeneration}),args:['--remote-debugging-port=0',`--user-data-dir=${userData}`],env:{...process.env,ROVAI_ALLOW_ISOLATED_INSTANCE:'1',ROVAI_DISABLE_AUTO_UPDATE_CHECKS:'1',ROVAI_CODEX_BIN:stub}})
  // This fixture sends one input through the real bridge. Ignore physical input
  // in this acceptance page so typing in another task cannot add an unrelated Run.
  await browser.send('Input.setIgnoreInputEvents',{ignore:true})

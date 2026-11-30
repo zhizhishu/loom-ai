@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import {
   CURRENT_PACKAGE_GENERATION,
+  cliBesideCore,
+  coreGenerationFromName,
   debugCorePath,
   debugProgramPaths,
   packagedCorePath,
@@ -179,4 +181,30 @@ test('the builtin CLI debug companion comes from the same name table', () => {
   for (const generation of ['loom', 'rovai']) {
     assert.ok(debugProgramPaths({ repositoryRoot: repo, generation }).core.includes(PACKAGE_GENERATIONS[generation].core))
   }
+})
+
+test('the builtin CLI beside a selected Core is that Core generation CLI', () => {
+  const chosen = name => resolve('/build', name)
+  // Both generations, with and without the Windows suffix the file itself carries.
+  assert.equal(coreGenerationFromName('loom-core'), 'loom')
+  assert.equal(coreGenerationFromName('loom-core.exe'), 'loom')
+  assert.equal(coreGenerationFromName('rovai-core'), 'rovai')
+  assert.equal(coreGenerationFromName('rovai-core.exe'), 'rovai')
+  assert.equal(cliBesideCore(chosen('loom-core')), chosen(PACKAGE_GENERATIONS.loom.cli))
+  assert.equal(cliBesideCore(chosen('loom-core.exe')), chosen('loom.exe'))
+  assert.equal(cliBesideCore(chosen('rovai-core')), chosen(PACKAGE_GENERATIONS.rovai.cli))
+  assert.equal(cliBesideCore(chosen('rovai-core.exe')), chosen('rovai.exe'))
+  // A current Core never yields the pre-rename CLI and the other way round.
+  assert.notEqual(cliBesideCore(chosen('loom-core.exe')), cliBesideCore(chosen('rovai-core.exe')))
+  // A file name that is neither shipped spelling is not a generation.
+  assert.equal(coreGenerationFromName('custom-core'), null)
+  assert.equal(coreGenerationFromName(''), null)
+  assert.equal(
+    cliBesideCore(chosen('custom-core')),
+    chosen(PACKAGE_GENERATIONS[CURRENT_PACKAGE_GENERATION].cli)
+  )
+  // An explicit generation wins, and an unknown one is refused.
+  assert.equal(cliBesideCore(chosen('custom-core.exe'), { generation: 'rovai' }), chosen('rovai.exe'))
+  assert.throws(() => cliBesideCore(chosen('loom-core.exe'), { generation: 'rupay' }), /unknown package generation/)
+  assert.throws(() => cliBesideCore(''), /cliBesideCore requires the path of the Core program/)
 })
