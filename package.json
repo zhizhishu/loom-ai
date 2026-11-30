@@ -1,6 +1,6 @@
 {
   "name": "rovai-ai",
-  "productName": "Rovai AI",
+  "productName": "LOOM",
   "version": "0.5.1",
   "private": true,
   "type": "module",
@@ -28,8 +28,8 @@
     "core:build:windows:x64": "node scripts/build-core.mjs --release --target-key windows-x64",
     "check:rust": "cargo check --workspace --all-targets",
     "test:rust:lib": "cargo test -p rovai-core --lib",
-    "test:rust:cli": "cargo test -p rovai-core --bin rovai",
-    "test:send-input-file": "cargo build -p rovai-core --bin rovai && node --test scripts/lib/send-file-input.test.mjs",
+    "test:rust:cli": "cargo test -p rovai-core --bin loom",
+    "test:send-input-file": "cargo build -p rovai-core --bin loom && node --test scripts/lib/send-file-input.test.mjs",
     "test:rust:core": "cargo test -p rovai-core --lib",
     "test:rust:workspace-default": "cargo test --workspace",
     "test:rust:extended": "cargo test --workspace --features extended-tests",
@@ -58,7 +58,7 @@
     "smoke:zcode-background": "node scripts/smoke-zcode-background.mjs",
     "test:core-startup": "cargo build -p rovai-core --bins && node --test scripts/lib/core-startup-availability.test.mjs",
     "test:host-startup": "cargo build -p rovai-host && node --test scripts/lib/host-lifecycle.test.mjs",
-    "test": "pnpm docs:test && pnpm docs:check && pnpm skills:test && pnpm skills:check && pnpm test:electron-sandbox-capability && vitest run && node --test scripts/lib/collapsible-splitter.test.mjs scripts/lib/steer-race-outcome.test.mjs scripts/test-zcode-owner.mjs scripts/lib/dsh-host.test.mjs scripts/lib/command-code-bootstrap.test.mjs scripts/lib/cline-observer.test.mjs scripts/lib/check-rust-staged.test.mjs scripts/lib/create-configured-camp.test.mjs scripts/lib/copilot-native-turn-reconciliation-evidence.test.mjs scripts/lib/native-resume-probe-history.test.mjs scripts/lib/dev-desktop.test.mjs scripts/lib/install-macos-daily.test.mjs scripts/lib/macos-app-verification.test.mjs scripts/lib/macos-signing-policy.test.mjs scripts/lib/macos-update-info.test.mjs scripts/lib/release-notes.test.mjs scripts/lib/release-notes-localization.test.mjs scripts/lib/missing-send-recovery-protocol.test.mjs scripts/lib/planned-shutdown-app-quit.test.mjs scripts/lib/sidecar-targets.test.mjs scripts/lib/windows-installer-shutdown.test.mjs scripts/lib/qualification-acceptance-v034.test.mjs scripts/lib/qualification-acceptance-v036.test.mjs scripts/lib/qualification-artifacts.test.mjs scripts/lib/qualification-bundle.test.mjs scripts/lib/qualification-case-v3.test.mjs scripts/lib/qualification-collaboration.test.mjs scripts/lib/qualification-collaboration-ledger.test.mjs scripts/lib/qualification-core.test.mjs scripts/lib/qualification-demo-cases.test.mjs scripts/lib/qualification-diagnostic-portfolio.test.mjs scripts/lib/qualification-evaluation.test.mjs scripts/lib/qualification-evidence-index.test.mjs scripts/lib/qualification-isolation.test.mjs scripts/lib/qualification-judge-views.test.mjs scripts/lib/qualification-observation.test.mjs scripts/lib/qualification-public-report.test.mjs scripts/lib/qualification-recovery.test.mjs scripts/lib/qualification-schema-validation.test.mjs scripts/lib/qualification-semantic-evidence.test.mjs scripts/lib/qualification-semantic-judge.test.mjs scripts/lib/qualification-tool-evidence.test.mjs scripts/lib/qualification-tool-ledger.test.mjs scripts/lib/qualification-tool-use-judge.test.mjs scripts/lib/qualification-workspace-mutation-ledger.test.mjs scripts/lib/tool-interaction-measurement/index.test.mjs scripts/lib/qualification-tool-measurement-spec.test.mjs scripts/benchmark-paired-collaboration.test.mjs scripts/benchmark/*.test.mjs scripts/benchmark/**/*.test.mjs scripts/lib/context-evaluation.test.mjs scripts/lib/context-quality.test.mjs scripts/lib/context-weekly.test.mjs scripts/lib/qualification-api-judge-adapter.test.mjs scripts/lib/qualification-cli-judge-adapter.test.mjs scripts/lib/qualification-claim-audit.test.mjs scripts/lib/qualification-native-witness.test.mjs scripts/lib/qualification-resource-usage.test.mjs scripts/lib/qualification-evaluation-context.test.mjs scripts/lib/provision-remote-runtimes.test.mjs scripts/lib/loom-profile.test.mjs",
+    "test": "pnpm docs:test && pnpm docs:check && pnpm skills:test && pnpm skills:check && pnpm test:electron-sandbox-capability && vitest run && node --test scripts/lib/collapsible-splitter.test.mjs scripts/lib/steer-race-outcome.test.mjs scripts/test-zcode-owner.mjs scripts/lib/dsh-host.test.mjs scripts/lib/command-code-bootstrap.test.mjs scripts/lib/cline-observer.test.mjs scripts/lib/check-rust-staged.test.mjs scripts/lib/create-configured-camp.test.mjs scripts/lib/copilot-native-turn-reconciliation-evidence.test.mjs scripts/lib/native-resume-probe-history.test.mjs scripts/lib/dev-desktop.test.mjs scripts/lib/install-macos-daily.test.mjs scripts/lib/macos-app-verification.test.mjs scripts/lib/macos-signing-policy.test.mjs scripts/lib/macos-update-info.test.mjs scripts/lib/release-notes.test.mjs scripts/lib/release-notes-localization.test.mjs scripts/lib/missing-send-recovery-protocol.test.mjs scripts/lib/planned-shutdown-app-quit.test.mjs scripts/lib/package-generation.test.mjs scripts/lib/sidecar-targets.test.mjs scripts/lib/core-binary-paths.test.mjs scripts/lib/windows-installer-shutdown.test.mjs scripts/lib/qualification-acceptance-v034.test.mjs scripts/lib/qualification-acceptance-v036.test.mjs scripts/lib/qualification-artifacts.test.mjs scripts/lib/qualification-bundle.test.mjs scripts/lib/qualification-case-v3.test.mjs scripts/lib/qualification-collaboration.test.mjs scripts/lib/qualification-collaboration-ledger.test.mjs scripts/lib/qualification-core.test.mjs scripts/lib/qualification-demo-cases.test.mjs scripts/lib/qualification-diagnostic-portfolio.test.mjs scripts/lib/qualification-evaluation.test.mjs scripts/lib/qualification-evidence-index.test.mjs scripts/lib/qualification-isolation.test.mjs scripts/lib/qualification-judge-views.test.mjs scripts/lib/qualification-observation.test.mjs scripts/lib/qualification-public-report.test.mjs scripts/lib/qualification-recovery.test.mjs scripts/lib/qualification-schema-validation.test.mjs scripts/lib/qualification-semantic-evidence.test.mjs scripts/lib/qualification-semantic-judge.test.mjs scripts/lib/qualification-tool-evidence.test.mjs scripts/lib/qualification-tool-ledger.test.mjs scripts/lib/qualification-tool-use-judge.test.mjs scripts/lib/qualification-workspace-mutation-ledger.test.mjs scripts/lib/tool-interaction-measurement/index.test.mjs scripts/lib/qualification-tool-measurement-spec.test.mjs scripts/benchmark-paired-collaboration.test.mjs scripts/benchmark/*.test.mjs scripts/benchmark/**/*.test.mjs scripts/lib/context-evaluation.test.mjs scripts/lib/context-quality.test.mjs scripts/lib/context-weekly.test.mjs scripts/lib/qualification-api-judge-adapter.test.mjs scripts/lib/qualification-cli-judge-adapter.test.mjs scripts/lib/qualification-claim-audit.test.mjs scripts/lib/qualification-native-witness.test.mjs scripts/lib/qualification-resource-usage.test.mjs scripts/lib/qualification-evaluation-context.test.mjs scripts/lib/provision-remote-runtimes.test.mjs scripts/lib/loom-profile.test.mjs",
     "smoke:core": "pnpm core:build:debug && node scripts/smoke-core.mjs",
     "smoke:member-config": "pnpm core:build:debug && node scripts/smoke-member-config.mjs",
     "smoke:intake": "pnpm core:build:debug && node scripts/smoke-intake.mjs",
@@ -69,7 +69,7 @@
     "smoke:claude-runtime": "pnpm core:build:debug && node scripts/smoke-claude-runtime.mjs",
     "smoke:grok-runtime": "node scripts/probe-grok-runtime.mjs",
     "smoke:antigravity-runtime": "pnpm core:build:debug && node scripts/smoke-antigravity-runtime.mjs",
-    "smoke:builtin-cli": "pnpm core:build:debug && node scripts/smoke-builtin-cli.mjs",
+    "smoke:builtin-cli": "cargo build --package rovai-core --bins && node scripts/smoke-builtin-cli.mjs",
     "qualification:demo:check": "node scripts/qualification-demo-cases.mjs check",
     "qualification:case": "node scripts/qualification-case.mjs",
     "qualification:run": "node scripts/qualification-runner.mjs",
@@ -116,7 +116,7 @@
     "accept:world-map-ui": "ROVAI_RUNTIME_ACTIVITY_ACCEPT_WORLD_MAP_ONLY=1 node scripts/accept-runtime-activity-ui.mjs",
     "accept:conversation-drop-zone-ui": "ROVAI_RUNTIME_ACTIVITY_ACCEPT_DROP_ZONE_ONLY=1 node scripts/accept-runtime-activity-ui.mjs",
     "accept:planned-shutdown": "node scripts/accept-planned-shutdown.mjs",
-    "accept:network-recovery": "pnpm core:build:debug && node scripts/accept-network-interruption-recovery.mjs",
+    "accept:network-recovery": "cargo build --package rovai-core --bins && node scripts/accept-network-interruption-recovery.mjs",
     "accept:windows:installer-shutdown": "node scripts/accept-windows-installer-shutdown.mjs",
     "accept:windows:installer": "node scripts/accept-windows-installation.mjs",
     "accept:diagnostics-ui": "node scripts/accept-diagnostics-ui.mjs",
@@ -217,7 +217,7 @@
   },
   "build": {
     "appId": "ai.rovai.desktop",
-    "productName": "Rovai AI",
+    "productName": "LOOM",
     "asar": true,
     "directories": {
       "output": "dist",
@@ -243,16 +243,16 @@
       "icon": "build/icon.png",
       "extraResources": [
         {
-          "from": "resources/bin/macos-${arch}/rovai-core",
-          "to": "bin/rovai-core"
+          "from": "resources/bin/macos-${arch}/loom-core",
+          "to": "bin/loom-core"
         },
         {
-          "from": "resources/bin/macos-${arch}/rovai-host",
-          "to": "bin/rovai-host"
+          "from": "resources/bin/macos-${arch}/loom-host",
+          "to": "bin/loom-host"
         },
         {
-          "from": "resources/bin/macos-${arch}/rovai",
-          "to": "bin/rovai"
+          "from": "resources/bin/macos-${arch}/loom",
+          "to": "bin/loom"
         },
         {
           "from": "out/web",
@@ -264,15 +264,15 @@
         }
       ],
       "binaries": [
-        "Contents/Resources/bin/rovai-core",
-        "Contents/Resources/bin/rovai-host",
-        "Contents/Resources/bin/rovai"
+        "Contents/Resources/bin/loom-core",
+        "Contents/Resources/bin/loom-host",
+        "Contents/Resources/bin/loom"
       ],
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "CFBundleDisplayName": "Rovai AI",
+        "CFBundleDisplayName": "LOOM",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
           "NSAllowsLocalNetworking": true
@@ -285,11 +285,11 @@
         "dmg",
         "zip"
       ],
-      "artifactName": "Rovai-AI-${version}-${arch}.${ext}"
+      "artifactName": "LOOM-${version}-${arch}.${ext}"
     },
     "win": {
       "icon": "build/icon.png",
-      "executableName": "Rovai-ai",
+      "executableName": "Loom",
       "target": [
         {
           "target": "nsis",
@@ -304,16 +304,16 @@
       },
       "extraResources": [
         {
-          "from": "resources/bin/windows-x64/rovai-core.exe",
-          "to": "bin/rovai-core.exe"
+          "from": "resources/bin/windows-x64/loom-core.exe",
+          "to": "bin/loom-core.exe"
         },
         {
-          "from": "resources/bin/windows-x64/rovai-host.exe",
-          "to": "bin/rovai-host.exe"
+          "from": "resources/bin/windows-x64/loom-host.exe",
+          "to": "bin/loom-host.exe"
         },
         {
-          "from": "resources/bin/windows-x64/rovai.exe",
-          "to": "bin/rovai.exe"
+          "from": "resources/bin/windows-x64/loom.exe",
+          "to": "bin/loom.exe"
         },
         {
           "from": "out/web",
@@ -324,7 +324,7 @@
           "to": "skills"
         }
       ],
-      "artifactName": "Rovai-AI-${version}-${arch}.${ext}"
+      "artifactName": "LOOM-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -338,7 +338,7 @@
       "warningsAsErrors": true
     },
     "dmg": {
-      "title": "Rovai AI ${version}",
+      "title": "LOOM ${version}",
       "window": {
         "width": 540,
         "height": 380

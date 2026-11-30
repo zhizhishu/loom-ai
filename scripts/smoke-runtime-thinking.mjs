@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -25,7 +26,10 @@ for (const args of [['init', '-b', 'main'], ['config', 'user.name', 'Runtime Thi
 const report = { channel: 'automatic_acceptance', fixture, userData: data, skillLibrary: skills,
   privateFrames: 0, stderrBytes: 0, samples: [] }
 console.log(JSON.stringify({ channel: report.channel, fixture, userData: data, skillLibrary: skills }))
-const core = spawn(join(root, 'target/debug/rovai-core'), [...coreDataDirectoryArguments(data),
+// The crate builds as `rovai-core`, but the program it produces is `loom-core`:
+// the generation table owns that spelling, not this script.
+const coreExecutable = debugCorePath({ repositoryRoot: root })
+const core = spawn(coreExecutable, [...coreDataDirectoryArguments(data),
   '--skill-library-root', skills, '--mcp-config-path', join(data, 'mcp.json')], {
   cwd: root, stdio: ['pipe', 'pipe', 'pipe']
 })

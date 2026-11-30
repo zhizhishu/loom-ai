@@ -4,6 +4,18 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# The crate/package name stays `rovai-core`; only the user-visible program names
+# change to LOOM spelling. Explicit targets keep the existing sources: the
+# delivered Core stdio executable stays `src/main.rs`, and the bundled Agent CLI
+# helper comes from `src/bin/rovai.rs` (which owns the `rovai/app_cli.rs` module).
+[[bin]]
+name = "loom-core"
+path = "src/main.rs"
+
+[[bin]]
+name = "loom"
+path = "src/bin/rovai.rs"
+
 [features]
 default = []
 extended-tests = ["rovai-private-storage/extended-tests"]

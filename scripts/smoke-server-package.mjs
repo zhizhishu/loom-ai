@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, realpath, writeFile, lstat, chmod, readdir } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pause } from './lib/host-web-browser.mjs'
 
@@ -27,11 +27,25 @@ async function verify(directory) {
 }
 const current = await verify(product), previous = await verify(baseline)
 const env = { ...process.env, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }
-const binary = directory => join(directory, 'rovai-host')
+// The two phases run in two package generations, so each program is resolved in
+// the package it actually came from: the current package ships loom-host/loom,
+// while the baseline may predate the rename and only ship rovai-host/rovai. The
+// program name is what differs; the data root, protocol and env are unchanged.
+const program = (directory, current, legacy) =>
+  lstat(join(directory, current)).then(() => join(directory, current), () => join(directory, legacy))
+const hostBinary = {
+  current: await program(product, 'loom-host', 'rovai-host'),
+  baseline: await program(baseline, 'loom-host', 'rovai-host')
+}
+const binary = directory => directory === product ? hostBinary.current : hostBinary.baseline
+const cliBinary = await program(product, 'loom', 'rovai')
+console.log(JSON.stringify({
+  channel: 'automatic_acceptance', fixture, product, baseline, runtime: false, hostPathExcludesNode: true,
+  programs: { currentHost: basename(hostBinary.current), baselineHost: basename(hostBinary.baseline), currentCli: basename(cliBinary) }
+}))
 const prepared = JSON.parse(execFileSync(binary(product), ['prepare', '--data-dir', join(fixture, 'data')], { cwd: product, env, encoding: 'utf8' }))
-console.log(JSON.stringify({ channel: 'automatic_acceptance', fixture, ...prepared, product, baseline, runtime: false, hostPathExcludesNode: true }))
-assert.match(execFileSync(binary(product), ['--version'], { env, encoding: 'utf8' }), /rovai-host/)
-execFileSync(join(product, 'rovai'), ['--help'], { env, encoding: 'utf8' })
+assert.match(execFileSync(binary(product), ['--version'], { env, encoding: 'utf8' }), /^loom-host /)
+execFileSync(cliBinary, ['--help'], { env, encoding: 'utf8' })
 const workspace = join(fixture, 'workspace'); await mkdir(workspace)
 const report = { current, previous, fixture, realRuntime: false, checks: {} }
 let active

@@ -8,11 +8,11 @@ const roots: string[] = []
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'rovai-cli-install-'))
   roots.push(root)
-  const cli = join(root, 'Rovai AI.app', 'Contents', 'Resources', 'bin', 'rovai')
+  const cli = join(root, 'LOOM.app', 'Contents', 'Resources', 'bin', 'loom')
   const home = join(root, 'user')
   await mkdir(dirname(cli), { recursive: true })
   await writeFile(cli, '#!/bin/sh\necho first\n', { mode: 0o755 })
-  return { cli, home, entry: join(home, '.local', 'bin', 'rovai') }
+  return { cli, home, entry: join(home, '.local', 'bin', 'loom') }
 }
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))

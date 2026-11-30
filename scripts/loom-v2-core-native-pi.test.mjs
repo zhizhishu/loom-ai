@@ -29,7 +29,7 @@ test('builtin helper is never substituted: a missing same-source rovai.exe is a 
   const empty = await mkdtemp(join(tmpdir(), 'loom-native-pi-helper-'))
   try {
     await assert.rejects(
-      () => resolveBuiltinToolHelper({ coreBinaryPath: join(empty, 'rovai-core.exe') }),
+      () => resolveBuiltinToolHelper({ coreBinaryPath: join(empty, 'loom-core.exe') }),
       (error) => {
         assert.equal(error.code, 'BLOCKED_BUILTIN_HELPER_MISSING')
         assert.match(error.message, /same-source rovai\.exe/)

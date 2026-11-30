@@ -59,7 +59,7 @@
 #   Only the allowlisted payload is copied. The embedded Pi runtime is part of
 #   that allowlist — runtime/pi and runtime/extensions are staged into the image
 #   so Core can configure Pi (members.runtime.set pi) — while the remaining
-#   personal-package extras (runtime/computer, runtime/office, rovai-core,
+#   personal-package extras (runtime/computer, runtime/office, loom-core,
 #   loom-node, *-Loom.sh, candidate-manifest.json) never reach the build
 #   context or the image.
 set -Eeuo pipefail

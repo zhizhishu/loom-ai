@@ -67,10 +67,10 @@ jobs:
           fi
           mkdir -p "$staging"
           cp target/debug/loom-node "$staging/loom-node"
-          cp target/debug/rovai "$staging/rovai"
+          cp target/debug/loom "$staging/loom"
           cp scripts/node/Connect-LoomNode-macOS.sh "$staging/Connect-LoomNode.sh"
           cp scripts/node/README-macos.md "$staging/README.md"
-          chmod +x "$staging/loom-node" "$staging/rovai" "$staging/Connect-LoomNode.sh"
+          chmod +x "$staging/loom-node" "$staging/loom" "$staging/Connect-LoomNode.sh"
           test "$(ls -A "$staging" | wc -l | tr -d ' ')" -eq 4
           mkdir -p out
           archive="out/loom-node-macos-${LOOM_SOURCE_COMMIT}.tar.gz"
@@ -93,7 +93,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SRV_BIN="$PWD/out/server/macos-arm64/rovai-server"
+          SRV_BIN="$PWD/out/server/macos-arm64/loom-server"
           test -x "$SRV_BIN"
           SRV="$RUNNER_TEMP/loom-smoke"
           SRV_DATA="$SRV/server"

@@ -926,14 +926,16 @@ fn remove_retired_run_tmp(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn bundled_cli_executable() -> Result<PathBuf> {
-    let current = std::env::current_exe().context("failed to locate rovai-core executable")?;
+    let current = std::env::current_exe().context("failed to locate loom-core executable")?;
     let directory = current
         .parent()
-        .context("rovai-core executable has no parent directory")?;
+        .context("loom-core executable has no parent directory")?;
+    // The bundled Agent CLI ships beside the Core as the `loom` program. Its
+    // `--version` first field stays the frozen `rovai` contract token.
     let name: OsString = if cfg!(windows) {
-        "rovai.exe".into()
+        "loom.exe".into()
     } else {
-        "rovai".into()
+        "loom".into()
     };
     Ok(directory.join(name))
 }

@@ -8,7 +8,7 @@
 // succeeds and the attachment is present in the thread snapshot.
 //
 // Environment (each path is validated; missing paths fail naming the variable):
-//   LOOM_ROVAI_HOST_BIN   default <repo>/target/debug/rovai-host
+//   LOOM_ROVAI_HOST_BIN   default <repo>/target/debug/loom-host (legacy variable name kept)
 //   LOOM_NODE_BIN         default <repo>/target/debug/loom-node
 //   LOOM_PI_RUNTIME_ROOT  default <repo>/resources/runtime/pi
 //   LOOM_PI_CONFIG_DIR    default ~/.pi/agent (models.json source; never printed)
@@ -91,8 +91,8 @@ const proofDocx = Buffer.from(PROOF_DOCX_BASE64, 'base64')
 assert.equal(sha256Hex(proofDocx), PROOF_DOCX_SHA256,
   'embedded proof.docx bytes do not match the pinned sha256')
 
-const hostBinary = configuredPath('LOOM_ROVAI_HOST_BIN', join(repository, 'target/debug/rovai-host'))
-requireFile('LOOM_ROVAI_HOST_BIN', hostBinary, 'the built rovai-host binary')
+const hostBinary = configuredPath('LOOM_ROVAI_HOST_BIN', join(repository, 'target/debug/loom-host'))
+requireFile('LOOM_ROVAI_HOST_BIN', hostBinary, 'the built loom-host binary')
 const nodeBinary = configuredPath('LOOM_NODE_BIN', join(repository, 'target/debug/loom-node'))
 requireFile('LOOM_NODE_BIN', nodeBinary, 'the built loom-node binary')
 const piRuntimeRoot = configuredPath('LOOM_PI_RUNTIME_ROOT', join(repository, 'resources/runtime/pi'))

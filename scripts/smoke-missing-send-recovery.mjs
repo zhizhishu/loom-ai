@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { validateAcpRecoveryProtocolFixture } from './lib/missing-send-recovery-protocol.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
 import {
@@ -15,10 +16,10 @@ import {
 import { prepareIsolatedPiAgentDir } from './lib/pi-smoke-config.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const coreExecutable = resolve(
-  process.env.ROVAI_MISSING_SEND_RECOVERY_CORE_EXECUTABLE
-    ?? join(root, 'target', 'debug', 'rovai-core')
-)
+const coreExecutable = debugCorePath({
+  repositoryRoot: root,
+  override: process.env.ROVAI_MISSING_SEND_RECOVERY_CORE_EXECUTABLE
+})
 const allSpecifications = [
   ['codex-cli', 'Codex'],
   ['pi', 'Pi'],
@@ -620,7 +621,7 @@ function startCore(dataDirectory, piAgentDir = null) {
   child.once('error', rejectPending)
   child.once('close', (code, signal) => {
     if (!stopping) {
-      rejectPending(new Error(`rovai-core exited early (code=${code}, signal=${signal}): ${stderr.slice(-10).join('')}`))
+      rejectPending(new Error(`Core (${coreExecutable}) exited early (code=${code}, signal=${signal}): ${stderr.slice(-10).join('')}`))
     }
   })
   createInterface({ input: child.stdout }).on('line', (line) => {

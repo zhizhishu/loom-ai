@@ -59,6 +59,21 @@ test('Skill authoring validation reports routing, metadata, and link failures to
     assert(errors.some((error) => error.includes('name must match directory')))
     assert(errors.some((error) => error.includes('internal token gather_completed')))
     assert(errors.some((error) => error.includes('command syntax rovai send')))
+    // The current CLI name is rejected on the same boundary, so a description
+    // cannot start naming `loom <operation>` either.
+    const loomDescription = await writeFixture(root, {
+      name: 'loom-naming',
+      description: 'Use when the user needs an example workflow, then run loom send.',
+    })
+    await writeFile(
+      join(loomDescription, 'SKILL.md'),
+      '---\nname: loom-naming\ndescription: Use when the user needs an example workflow, then run loom send.\n---\n\nRead [guide](references/guide.md).\n',
+    )
+    assert(
+      (await validateSkillDirectory(loomDescription)).some((error) =>
+        error.includes('command syntax loom send'),
+      ),
+    )
     assert(errors.some((error) => error.includes('short_description must be 25–64')))
     assert(errors.some((error) => error.includes('relative link target does not exist')))
   } finally {

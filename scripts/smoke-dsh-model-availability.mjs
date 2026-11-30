@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createConfiguredCampAndSend, composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
@@ -204,8 +205,7 @@ child.on('close', code => process.exit(code ?? 1))
   Object.assign(process.env, { DSH_HOME: home, DSH_AGENTS_HOME: join(root, 'agents'),
     DSH_TELEMETRY_DISABLED: '1', NATIVE_FIXTURE_KEY: 'native-synthetic', WEB_FIXTURE_KEY: 'web-synthetic',
     DEEPSEEK_API_KEY: 'native-synthetic' })
-  core = startQualificationCore({ coreExecutable: process.env.ROVAI_DSH_SMOKE_CORE
-    ?? join(repository, 'target/debug', process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core'),
+  core = startQualificationCore({ coreExecutable: debugCorePath({ repositoryRoot: repository, override: process.env.ROVAI_DSH_SMOKE_CORE }),
     dataDirectory: data, workingDirectory: repository, runtimeCacheDirectory: join(root, 'cache'),
     mcpConfigPath: join(root, 'mcp.json'), onNotification: message => events.push(message) })
   await core.request('health.check')

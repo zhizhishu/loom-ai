@@ -8,13 +8,19 @@ import { createServer } from 'node:net'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { composerDocumentForAddress, createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { packagedCorePath } from './lib/core-binary-paths.mjs'
+import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 import {
   coreDataDirectoryArguments,
   runtimeCampFilesRootForDataDirectory
 } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'Rovai AI.app'))
+const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
+// The App binary and its bundled Core are both named by the generation of the
+// App that was handed in: the current LOOM layout by default, and the
+// pre-rename Rovai layout only when that App is passed explicitly.
+const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
 const previewOnly = process.argv.includes('--preview')
 const fixtureRoot = await realpath(
   process.env.ROVAI_RUNTIME_ACTIVITY_ACCEPT_FIXTURE_ROOT
@@ -5535,7 +5541,7 @@ async function verifyExecutionPlacementWriteFailure(cdp) {
 }
 
 async function launchApp(port, width, height) {
-  const executable = join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  const executable = appExecutablePath(appPath, { generation: appGeneration })
   const stderr = []
   const contextTrace = []
   let traceLine = ''
@@ -5628,7 +5634,7 @@ async function waitForCoreProcessExit(coreDataDir, timeoutMs = 15_000) {
     }
     await wait(100)
   }
-  throw new Error(`Isolated rovai-core did not exit for ${coreDataDir}`)
+  throw new Error(`Isolated Core did not exit for ${coreDataDir}`)
 }
 
 function processIsAlive(processId) {
@@ -5821,7 +5827,9 @@ async function connectCdp(url) {
 }
 
 function startCore(dataDirectory) {
-  const child = spawn(join(appPath, 'Contents', 'Resources', 'bin', 'rovai-core'), [
+  // The packaged Core is the one inside the App that is actually driven, so the
+  // same App generation decides both its directory and its program spelling.
+  const child = spawn(packagedCorePath({ appPath, generation: appGeneration }), [
     ...coreDataDirectoryArguments(dataDirectory),
     '--skill-library-root', join(dataDirectory, 'managed-skill-library'),
     '--mcp-config-path', join(dataDirectory, 'mcp.json')

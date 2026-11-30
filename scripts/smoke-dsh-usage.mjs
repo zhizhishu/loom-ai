@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { prepareDshSmokeHome } from './lib/dsh-smoke-home.mjs'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
@@ -53,7 +54,7 @@ let core, workspace, events = [], threadId
 const runs = []
 async function start() {
   events = []
-  core = startQualificationCore({ coreExecutable: join(repository, 'target/debug/rovai-core'),
+  core = startQualificationCore({ coreExecutable: debugCorePath({ repositoryRoot: repository }),
     dataDirectory: data, workingDirectory: repository, runtimeCacheDirectory: join(root, 'cache'),
     mcpConfigPath: join(root, 'mcp.json'), onNotification: event => events.push(event) })
   await core.request('health.check')

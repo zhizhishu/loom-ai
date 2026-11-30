@@ -248,7 +248,7 @@ jobs:
 
       - name: Exercise Windows CLI attachment snapshots
         run: >-
-          cargo test -p rovai-core --bin rovai
+          cargo test -p rovai-core --bin loom
           --target x86_64-pc-windows-msvc
           send_attachments
 
@@ -363,8 +363,8 @@ jobs:
           cargo test -p rovai-core --lib storage_layout
       - name: Verify packaged Host and shared Web lifecycle
         env:
-          ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/rovai-host${{ matrix.target == 'windows-x64' && '.exe' || '' }}
-          ROVAI_SERVER_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/rovai-server${{ matrix.target == 'windows-x64' && '.exe' || '' }}
+          ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/loom-host${{ matrix.target == 'windows-x64' && '.exe' || '' }}
+          ROVAI_SERVER_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/loom-server${{ matrix.target == 'windows-x64' && '.exe' || '' }}
           ROVAI_SERVER_RELEASE_DIR: ${{ github.workspace }}/out/server/releases/${{ matrix.target }}
           ROVAI_WEB_UI: ${{ github.workspace }}/out/server/${{ matrix.target }}/web-ui
         run: node --test scripts/lib/host-lifecycle.test.mjs scripts/lib/host-web.test.mjs scripts/lib/host-web-channels.test.mjs scripts/lib/server-entry.test.mjs scripts/lib/server-install.test.mjs

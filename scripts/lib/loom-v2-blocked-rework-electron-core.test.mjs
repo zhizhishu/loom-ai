@@ -2,7 +2,7 @@
 //
 // One chain, three real transports and a synthetic model:
 //
-//   real `rovai-core`  ←→  real `rovai` CLI  ←→  scripts/fixtures/loom-control-acp.mjs
+//   real `loom-core`  ←→  real `rovai` CLI  ←→  scripts/fixtures/loom-control-acp.mjs
 //   (isolated data dir)                            (ACP handshake + CLI calls, no LLM)
 //
 //   real isolated Core  ←→  nonce-gated 127.0.0.1 proxy  ←→  production renderer
@@ -24,7 +24,7 @@
 // NOT a provider acceptance: no vendor runtime, no account, no credentials, no LLM. The "model" is a
 // protocol fixture. The UI input is automation, not a human click.
 //
-//   ROVAI_CORE_BIN=/abs/target/debug/rovai-core \
+//   ROVAI_CORE_BIN=/abs/target/debug/loom-core \
 //     xvfb-run -a node --test --test-force-exit --test-concurrency=1 \
 //     scripts/lib/loom-v2-blocked-rework-electron-core.test.mjs
 //
@@ -129,7 +129,7 @@ test('stage verdict BLOCKED -> real Electron pointer 退回重做 -> REWORK -> P
   let preserved = false
   const report = {
     name: 'loom-blocked-rework',
-    subject: 'real rovai-core + real rovai CLI + synthetic ACP protocol process + real Electron pointer on the shipped ArtifactView',
+    subject: 'real loom-core + real rovai CLI + synthetic ACP protocol process + real Electron pointer on the shipped ArtifactView',
     realModelCalled: false,
     vendorRuntimeAcceptance: false,
     credentialsUsed: false,

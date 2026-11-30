@@ -149,7 +149,7 @@ async fn run() -> Result<u8> {
     let (operation, input) = match args.as_slice() {
         [command, rest @ ..] if command == "send" => {
             let identity = builtin_tool_identity_by_command(command, "")
-                .with_context(|| format!("unknown Rovai command: rovai {command}"))?;
+                .with_context(|| format!("unknown LOOM command: loom {command}"))?;
             let description = builtin_tool_description(identity.operation, tasks_enabled)?;
             let input = match parse_and_validate_operation_input_with_source(&description, rest) {
                 Ok((input, path)) => {
@@ -165,7 +165,7 @@ async fn run() -> Result<u8> {
         }
         [group, action, rest @ ..] => {
             let identity = builtin_tool_identity_by_command(group, action)
-                .with_context(|| format!("unknown Rovai command: rovai {group} {action}"))?;
+                .with_context(|| format!("unknown LOOM command: loom {group} {action}"))?;
             let description = builtin_tool_description(identity.operation, tasks_enabled)?;
             let input = match parse_and_validate_operation_input(&description, rest) {
                 Ok(input) => input,
@@ -176,7 +176,7 @@ async fn run() -> Result<u8> {
             };
             (identity.operation.to_string(), input)
         }
-        _ => bail!("invalid Rovai command; run `rovai --help`"),
+        _ => bail!("invalid LOOM command; run `loom --help`"),
     };
     // Only the existing nine-operation managed bridge asks for a machine receipt. This marker
     // carries request identity, not authority; authentication and input validation stay unchanged.
@@ -1621,23 +1621,23 @@ fn print_root_help() {
 }
 
 fn root_help_text(managed_runtime: bool, tasks_enabled: bool) -> String {
-    let mut text = "Rovai CLI\n\nAgent operations:\n  rovai send\n  rovai member list|get|create|update\n  rovai task create|get|list|update\n  rovai thread list|search|read|runs\n  rovai history search\n  rovai memory view|search|read|write\n  rovai automation list|get|create|run|close|update|delete\n  rovai mission list|get|update|status\n  rovai loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  rovai workspace list|read|write|run|poll|cancel\n\nRun an Agent operation's exact `--help` for its closed inputs.\n".to_string();
+    let mut text = "LOOM CLI\n\nAgent operations:\n  loom send\n  loom member list|get|create|update\n  loom task create|get|list|update\n  loom thread list|search|read|runs\n  loom history search\n  loom memory view|search|read|write\n  loom automation list|get|create|run|close|update|delete\n  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n\nRun an Agent operation's exact `--help` for its closed inputs.\n".to_string();
     if !tasks_enabled {
-        text = text.replace("  rovai task create|get|list|update\n", "");
+        text = text.replace("  loom task create|get|list|update\n", "");
     }
     if !managed_runtime {
-        text.push_str("\nUser Automation:\n  rovai app --help\n\nAgent operations keep their process-private transport. `rovai app` uses the running Desktop App's separate User Automation transport.\n");
+        text.push_str("\nUser Automation:\n  loom app --help\n\nAgent operations keep their process-private transport. `loom app` uses the running Desktop App's separate User Automation transport.\n");
     }
     text
 }
 
 fn task_family_help_text() -> &'static str {
-    "rovai task\n\nUse Tasks for responsibility that spans Runs and needs independent handoff or acceptance.\nUse messages for one-time coordination. Update Task state before a required handoff, request or result.\n\n  create  Create a durable task.\n  get     Read task details.\n  list    List task summaries.\n  update  Update an existing task.\n\nUse rovai task <command> --help for arguments.\n"
+    "loom task\n\nUse Tasks for responsibility that spans Runs and needs independent handoff or acceptance.\nUse messages for one-time coordination. Update Task state before a required handoff, request or result.\n\n  create  Create a durable task.\n  get     Read task details.\n  list    List task summaries.\n  update  Update an existing task.\n\nUse loom task <command> --help for arguments.\n"
 }
 
 /// Confirmed r1 text of `docs/versions/v1.72/model-context-change-loom-accp.md`.
 fn loom_family_help_text() -> &'static str {
-    "rovai loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n\nUse rovai loom <command> --help for arguments.\n"
+    "loom loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n\nUse loom loom <command> --help for arguments.\n"
 }
 
 fn user_automation_available_in_current_process() -> bool {
@@ -1774,7 +1774,7 @@ fn operation_help_text(description: &BuiltinToolDescription) -> String {
     };
     writeln!(
         output,
-        "rovai {}\n{}\n\n{input_help}\n",
+        "loom {}\n{}\n\n{input_help}\n",
         description.command.join(" "),
         description.summary
     )
@@ -2161,10 +2161,10 @@ fn operation_help_examples_for_variant(
     discriminator_value: &str,
 ) -> &'static [&'static str] {
     match (operation, discriminator_value) {
-        ("memory.view", "hearth") => &["rovai memory view --scope hearth"],
-        ("memory.view", "companion") => &["rovai memory view --scope companion"],
+        ("memory.view", "hearth") => &["loom memory view --scope hearth"],
+        ("memory.view", "companion") => &["loom memory view --scope companion"],
         ("memory.view", "relationship") => {
-            &["rovai memory view --scope relationship --counterparty-agent-id agent_3"]
+            &["loom memory view --scope relationship --counterparty-agent-id agent_3"]
         }
         _ => &[],
     }
@@ -2241,98 +2241,98 @@ fn managed_workflow_request_id(operation: &str, raw: Option<&str>) -> Result<Opt
 fn operation_help_examples(operation: &str) -> &'static [&'static str] {
     match operation {
         "mission.list" => &[
-            "rovai mission list",
-            "rovai mission list --query \"attachments\"",
-            "rovai mission list --status needs_you",
+            "loom mission list",
+            "loom mission list --query \"attachments\"",
+            "loom mission list --status needs_you",
         ],
         "mission.get" => &[
-            "rovai mission get",
-            "rovai mission get --mission-id rvm_example",
+            "loom mission get",
+            "loom mission get --mission-id rvm_example",
         ],
-        "mission.update" => &["rovai mission update --title \"Directory navigation\""],
-        "mission.status" => &["rovai mission status --status needs_you"],
-        "loom.workspace.list" => &["rovai workspace list --workspace-id workspace-id"],
+        "mission.update" => &["loom mission update --title \"Directory navigation\""],
+        "mission.status" => &["loom mission status --status needs_you"],
+        "loom.workspace.list" => &["loom workspace list --workspace-id workspace-id"],
         "loom.workspace.read" => {
-            &["rovai workspace read --workspace-id workspace-id --path r2-fixture.txt"]
+            &["loom workspace read --workspace-id workspace-id --path r2-fixture.txt"]
         }
         "loom.workspace.write" => &[
-            "rovai workspace write --workspace-id workspace-id --path out/report.md --data PGgxPmhpPC9oMT4=",
+            "loom workspace write --workspace-id workspace-id --path out/report.md --data PGgxPmhpPC9oMT4=",
         ],
         "loom.workspace.run" => {
-            &["rovai workspace run --workspace-id workspace-id --tool-id git.status"]
+            &["loom workspace run --workspace-id workspace-id --tool-id git.status"]
         }
         "loom.workspace.poll" => &[
-            "rovai workspace poll --request-id wrpc_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "loom workspace poll --request-id wrpc_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         ],
         "loom.workspace.cancel" => &[
-            "rovai workspace cancel --request-id wrpc_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "loom workspace cancel --request-id wrpc_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         ],
-        "loom.status" => &["rovai loom status"],
-        "loom.skill_suggest" => &["rovai loom skill-suggest --input-file skill.json"],
-        "loom.plan" => &["rovai loom plan --input-file plan.json"],
-        "loom.release" => &["rovai loom release --task-id report-draft"],
-        "loom.claim" => &["rovai loom claim --task-id report-draft"],
+        "loom.status" => &["loom loom status"],
+        "loom.skill_suggest" => &["loom loom skill-suggest --input-file skill.json"],
+        "loom.plan" => &["loom loom plan --input-file plan.json"],
+        "loom.release" => &["loom loom release --task-id report-draft"],
+        "loom.claim" => &["loom loom claim --task-id report-draft"],
         "loom.claim_heartbeat" => &[
-            "rovai loom claim-heartbeat --claim-id claim_abc --fence-generation 1",
+            "loom loom claim-heartbeat --claim-id claim_abc --fence-generation 1",
         ],
         "loom.evidence" => {
-            &["rovai loom evidence --relative-path out/report.md --task-id report-draft"]
+            &["loom loom evidence --relative-path out/report.md --task-id report-draft"]
         }
-        "loom.submit" => &["rovai loom submit --task-id report-draft --evidence-ids <artifactId>"],
-        "loom.inspect" => &["rovai loom inspect --task-id t1"],
-        "loom.stage-review" => &["rovai loom stage-review --input-file review.json"],
+        "loom.submit" => &["loom loom submit --task-id report-draft --evidence-ids <artifactId>"],
+        "loom.inspect" => &["loom loom inspect --task-id t1"],
+        "loom.stage-review" => &["loom loom stage-review --input-file review.json"],
         "thread.message.send" => &CAMP_MESSAGE_SEND_HELP_EXAMPLES,
-        "member.list" => &["rovai member list"],
-        "member.get" => &["rovai member get --agent-id agent_27"],
+        "member.list" => &["loom member list"],
+        "member.get" => &["loom member get --agent-id agent_27"],
         "member.update" => &[
-            "rovai member update --agent-id agent_27 --expected-version 3 --request-id 51d668e1-6dc7-4f39-80b2-0555f823715a --team-role 'Researcher'",
-            "rovai member update --input-file member-update.json",
+            "loom member update --agent-id agent_27 --expected-version 3 --request-id 51d668e1-6dc7-4f39-80b2-0555f823715a --team-role 'Researcher'",
+            "loom member update --input-file member-update.json",
         ],
         "member.create" => &[
-            "rovai member create --creation-key 2b945f3f-4b45-4ae5-92b2-739fce600338 --display-name 'Nova' --team-role 'Researcher'",
-            "rovai member create --input-file confirmed-member.json",
+            "loom member create --creation-key 2b945f3f-4b45-4ae5-92b2-739fce600338 --display-name 'Nova' --team-role 'Researcher'",
+            "loom member create --input-file confirmed-member.json",
         ],
         "team.create_task" => {
-            &["rovai task create --title 'Prepare release notes' --assignee-agent-id agent_27"]
+            &["loom task create --title 'Prepare release notes' --assignee-agent-id agent_27"]
         }
-        "team.get_task" => &["rovai task get --task-id task_123"],
-        "team.list_tasks" => &["rovai task list --limit 10"],
-        "team.update_task" => &["rovai task update --task-id task_123 --status in_progress"],
-        "thread.list" => &["rovai thread list --limit 10"],
+        "team.get_task" => &["loom task get --task-id task_123"],
+        "team.list_tasks" => &["loom task list --limit 10"],
+        "team.update_task" => &["loom task update --task-id task_123 --status in_progress"],
+        "thread.list" => &["loom thread list --limit 10"],
         "thread.search" => &[
-            "rovai thread search --query 'amount'",
-            "rovai thread search --thread-id '<thread-id>' --query 'amount'",
+            "loom thread search --query 'amount'",
+            "loom thread search --thread-id '<thread-id>' --query 'amount'",
         ],
         "thread.runs" => &[
-            "rovai thread runs",
-            "rovai thread runs --active",
-            "rovai thread runs --agent-id agent_5 --active",
-            "rovai thread runs --status queued",
-            "rovai thread runs --thread-id '<thread-id>' --active",
-            "rovai thread runs --limit 20",
-            "rovai thread runs --cursor '<nextCursor>'",
-            "rovai thread runs --input-file query.json",
+            "loom thread runs",
+            "loom thread runs --active",
+            "loom thread runs --agent-id agent_5 --active",
+            "loom thread runs --status queued",
+            "loom thread runs --thread-id '<thread-id>' --active",
+            "loom thread runs --limit 20",
+            "loom thread runs --cursor '<nextCursor>'",
+            "loom thread runs --input-file query.json",
         ],
         "thread.read" => &[
-            "rovai thread read",
-            "rovai thread read --after 123",
-            "rovai thread read --before 123",
-            "rovai thread read --message-id '<message-id>'",
-            "rovai thread read --reply-chain '<message-id>' --limit 20",
+            "loom thread read",
+            "loom thread read --after 123",
+            "loom thread read --before 123",
+            "loom thread read --message-id '<message-id>'",
+            "loom thread read --reply-chain '<message-id>' --limit 20",
         ],
-        "history.search" => &["rovai history search --query 'amount'"],
+        "history.search" => &["loom history search --query 'amount'"],
         "single_chat.history" => &[
-            "rovai single-chat history",
-            "rovai single-chat history --before-sequence 12 --limit 20",
+            "loom single-chat history",
+            "loom single-chat history --before-sequence 12 --limit 20",
         ],
         "memory.view" => &[
-            "rovai memory view --scope companion",
-            "rovai memory view --scope relationship --counterparty-agent-id agent_3",
+            "loom memory view --scope companion",
+            "loom memory view --scope relationship --counterparty-agent-id agent_3",
         ],
-        "memory.search" => &["rovai memory search --query 'preferences' --limit 6"],
-        "memory.read" => &["rovai memory read --memory-ids memory_123"],
-        "memory.write" => &["rovai memory write --input-file memory-write.json"],
-        _ => &["rovai --help"],
+        "memory.search" => &["loom memory search --query 'preferences' --limit 6"],
+        "memory.read" => &["loom memory read --memory-ids memory_123"],
+        "memory.write" => &["loom memory write --input-file memory-write.json"],
+        _ => &["loom --help"],
     }
 }
 
@@ -2390,8 +2390,8 @@ mod tests {
     #[test]
     fn managed_runtime_cli_surface_does_not_advertise_or_admit_user_automation() {
         assert!(!user_automation_available_in_process(None, None, true));
-        assert!(!root_help_text(true, true).contains("rovai app"));
-        assert!(root_help_text(false, true).contains("rovai app --help"));
+        assert!(!root_help_text(true, true).contains("loom app"));
+        assert!(root_help_text(false, true).contains("loom app --help"));
         for (context, run_tmp, available) in [
             (None, None, true),
             (Some("context"), None, false),
@@ -2490,7 +2490,7 @@ mod tests {
             "Optional reference to an existing public message in this Thread."
         );
         let help = operation_help_text(&description);
-        assert!(help.contains("rovai mission status --status needs_you"));
+        assert!(help.contains("loom mission status --status needs_you"));
         assert!(!help.contains("Required for needs_you or completed"));
         assert_eq!(
             parse_and_validate_operation_input(
@@ -2664,20 +2664,20 @@ mod tests {
         assert!(!is_family_help(&loom_help));
         assert_eq!(
             loom_family_help_text(),
-            "rovai loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n\nUse rovai loom <command> --help for arguments.\n"
+            "loom loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n\nUse loom loom <command> --help for arguments.\n"
         );
         assert!(root_help_text(true, true).contains(
-            "  rovai mission list|get|update|status\n  rovai loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  rovai workspace list|read|write|run|poll|cancel\n\n"
+            "  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n\n"
         ));
         assert_eq!(
             task_family_help_text(),
-            "rovai task\n\nUse Tasks for responsibility that spans Runs and needs independent handoff or acceptance.\nUse messages for one-time coordination. Update Task state before a required handoff, request or result.\n\n  create  Create a durable task.\n  get     Read task details.\n  list    List task summaries.\n  update  Update an existing task.\n\nUse rovai task <command> --help for arguments.\n"
+            "loom task\n\nUse Tasks for responsibility that spans Runs and needs independent handoff or acceptance.\nUse messages for one-time coordination. Update Task state before a required handoff, request or result.\n\n  create  Create a durable task.\n  get     Read task details.\n  list    List task summaries.\n  update  Update an existing task.\n\nUse loom task <command> --help for arguments.\n"
         );
     }
 
     #[test]
     fn exact_help_surface_covers_the_current_catalog_and_no_family_aliases() {
-        assert!(root_help_text(true, true).contains("rovai workspace list|read|write|run|poll|cancel"));
+        assert!(root_help_text(true, true).contains("loom workspace list|read|write|run|poll|cancel"));
         let exact_paths: &[&[&str]] = &[
             &["send", "--help"],
             &["member", "list", "--help"],
@@ -2812,8 +2812,8 @@ mod tests {
         assert_eq!(
             operation_help_examples("thread.search"),
             [
-                "rovai thread search --query 'amount'",
-                "rovai thread search --thread-id '<thread-id>' --query 'amount'",
+                "loom thread search --query 'amount'",
+                "loom thread search --thread-id '<thread-id>' --query 'amount'",
             ]
         );
 
@@ -2836,11 +2836,11 @@ mod tests {
         assert_eq!(
             operation_help_examples("thread.read"),
             [
-                "rovai thread read",
-                "rovai thread read --after 123",
-                "rovai thread read --before 123",
-                "rovai thread read --message-id '<message-id>'",
-                "rovai thread read --reply-chain '<message-id>' --limit 20",
+                "loom thread read",
+                "loom thread read --after 123",
+                "loom thread read --before 123",
+                "loom thread read --message-id '<message-id>'",
+                "loom thread read --reply-chain '<message-id>' --limit 20",
             ]
         );
         for (args, expected) in [
@@ -2898,7 +2898,7 @@ mod tests {
         );
         assert_eq!(
             operation_help_examples("history.search"),
-            ["rovai history search --query 'amount'"]
+            ["loom history search --query 'amount'"]
         );
     }
 
@@ -3261,10 +3261,10 @@ mod tests {
         assert_eq!(
             operation_help_examples("thread.message.send"),
             [
-                "rovai send --public-only --body 'Updated [src/example.rs](src/example.rs).'",
-                "Write a temporary body file (e.g. reply.md):\n  Result:\n\n  Updated [src/example.rs](src/example.rs).\nAfter the write succeeds:\n  rovai send --public-only --input-file reply.md",
-                "rovai send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'",
-                "rovai send --public-only --to-user --body 'Please choose whether to roll back the client or continue the token investigation.'",
+                "loom send --public-only --body 'Updated [src/example.rs](src/example.rs).'",
+                "Write a temporary body file (e.g. reply.md):\n  Result:\n\n  Updated [src/example.rs](src/example.rs).\nAfter the write succeeds:\n  loom send --public-only --input-file reply.md",
+                "loom send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'",
+                "loom send --public-only --to-user --body 'Please choose whether to roll back the client or continue the token investigation.'",
             ]
         );
         for flags in [
@@ -3292,7 +3292,7 @@ mod tests {
         assert!(help.contains("After a successful send, delete files you created solely as temporary input for that send."));
         assert!(!help.contains("JSON"));
         assert!(!help.contains("ROVAI_RUN_TMP"));
-        assert!(help.contains("Examples:\n  rovai send --public-only --body 'Updated [src/example.rs](src/example.rs).'\n  Write a temporary body file (e.g. reply.md):\n    Result:\n\n    Updated [src/example.rs](src/example.rs).\n  After the write succeeds:\n    rovai send --public-only --input-file reply.md"));
+        assert!(help.contains("Examples:\n  loom send --public-only --body 'Updated [src/example.rs](src/example.rs).'\n  Write a temporary body file (e.g. reply.md):\n    Result:\n\n    Updated [src/example.rs](src/example.rs).\n  After the write succeeds:\n    loom send --public-only --input-file reply.md"));
         assert!(help.contains(CAMP_MESSAGE_SEND_FILE_HELP));
         assert!(!help.contains("Rovai privately snapshots"));
         assert!(help.contains("It may be combined with --to-user."));
@@ -3595,8 +3595,8 @@ mod tests {
         let summary = "Import the current Mission's one LOOM plan. Default Lead only. A Mission accepts one plan; it cannot be replaced. Importing starts approved automatic dispatch for assigned tasks; do not release, message, claim, or implement them in the Lead run. In multi-task plans, task acceptanceCriteria must reference only that task output; cross-task Mission criteria belong on the terminal task. Pass the plan as JSON with --input-file; the exact file shape is in the cli-operations LOOM reference.";
         assert_eq!(description.summary, summary);
         let help = operation_help_text(&description);
-        assert!(help.starts_with(&format!("rovai loom plan\n{summary}\n")));
-        assert!(help.contains("rovai loom plan --input-file plan.json"));
+        assert!(help.starts_with(&format!("loom loom plan\n{summary}\n")));
+        assert!(help.contains("loom loom plan --input-file plan.json"));
     }
 }
 
@@ -3743,7 +3743,7 @@ mod workspace_rpc_cli_tests {
             "loom.workspace.poll",
             "loom.workspace.cancel",
         ] {
-            assert!(operation_help_examples(operation)[0].starts_with("rovai workspace "));
+            assert!(operation_help_examples(operation)[0].starts_with("loom workspace "));
         }
     }
 }

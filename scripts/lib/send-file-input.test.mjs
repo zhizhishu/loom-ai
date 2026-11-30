@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 
 const repository = resolve(import.meta.dirname, '../..')
-const cli = join(repository, 'target/debug', process.platform === 'win32' ? 'rovai.exe' : 'rovai')
+const cli = join(repository, 'target/debug', process.platform === 'win32' ? 'loom.exe' : 'loom')
 
 // Owns the CLI process/IPC seam. Input matrices belong to the Rust parser tests;
 // this fixture neither starts Core nor claims actual message publication.
@@ -103,7 +103,7 @@ test('CLI discovery stays local and Send files preserve requests without waiting
       else await writeFile(contextPath, typeof projection === 'string' ? projection : JSON.stringify(projection))
       const help = await run(['--help'], undefined, false)
       assert.equal(help.code, 0)
-      assert.ok(!help.output.includes('rovai task'))
+      assert.ok(!help.output.includes('loom task'))
       for (const args of [['task', '--help'], ['task', 'get', '--help'], ['task', 'list']]) {
         const disabled = await run(args)
         assert.equal(disabled.code, 2)
@@ -113,7 +113,7 @@ test('CLI discovery stays local and Send files preserve requests without waiting
       }
     }
     await writeFile(contextPath, JSON.stringify({ ...context, tasksEnabled: true }))
-    assert.ok((await run(['--help'], undefined, false)).output.includes('rovai task'))
+    assert.ok((await run(['--help'], undefined, false)).output.includes('loom task'))
     assert.equal((await run(['task', 'get', '--help'], undefined, false)).code, 0)
     assert.ok(!(await run(['send', '--help'], undefined, false)).output.includes('--task-id'))
     assert.equal(requests.length, 0, 'help and disabled Task calls must not contact Core')

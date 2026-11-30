@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { startQualificationCore, processTable, descendantsOf, waitForProcessesToExit } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
@@ -19,7 +20,7 @@ await mkdir(project)
 await writeFile(join(project,'README.md'),'# Isolated DSH permission acceptance\n')
 execFileSync('git',['init','-b','main'],{cwd:project,stdio:'ignore'})
 execFileSync('git',['-c','user.name=Runtime acceptance','-c','user.email=runtime@rovai.local','commit','--allow-empty','-m','fixture'],{cwd:project,stdio:'ignore'})
-const core=startQualificationCore({coreExecutable:join(repository,'target/debug/rovai-core'),dataDirectory:data,
+const core=startQualificationCore({coreExecutable:debugCorePath({repositoryRoot:repository}),dataDirectory:data,
   workingDirectory:repository,runtimeCacheDirectory:join(root,'cache'),mcpConfigPath:join(root,'mcp.json'),onNotification:event=>events.push(event)})
 const evidence={runtime:'deepseek-harness',version:'0.1.5-rc.2',checks:[]}
 try {

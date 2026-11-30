@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
@@ -105,7 +106,7 @@ try {
   process.env.DSH_TELEMETRY_DISABLED = '1'
   process.env.ROVAI_DSH_FIXTURE_KEY = 'synthetic-loopback-only'
   core = startQualificationCore({
-    coreExecutable: join(repository, 'target/debug/rovai-core'), dataDirectory: data,
+    coreExecutable: debugCorePath({ repositoryRoot: repository }), dataDirectory: data,
     workingDirectory: repository, runtimeCacheDirectory: join(root, 'cache'), mcpConfigPath: join(root, 'mcp.json')
   })
   await core.request('health.check')

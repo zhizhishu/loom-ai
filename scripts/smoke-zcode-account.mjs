@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
@@ -28,7 +29,7 @@ process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} --require=${hook}`
 let core, passed = false
 const methods = async () => (await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse)
 try {
-  core = startQualificationCore({ coreExecutable: join(repo, 'target/debug/rovai-core'),
+  core = startQualificationCore({ coreExecutable: debugCorePath({ repositoryRoot: repo }),
     dataDirectory: data, workingDirectory: project, runtimeCacheDirectory: join(root, 'cache'),
     mcpConfigPath: join(data, 'mcp.json') })
   const workspace = await core.request('workspaces.inspect', { path: project })

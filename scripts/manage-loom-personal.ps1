@@ -153,6 +153,25 @@ function Test-StateKey($State, [string]$Name) {
     return $false
 }
 
+function Test-SavedKey($State, [string]$Name) {
+    if (-not $State) { return $false }
+    if ($State -is [Collections.IDictionary]) { return Test-StateKey $State $Name }
+    return $null -ne $State.PSObject.Properties[$Name]
+}
+
+function Get-SavedValue($State, [string]$Name) {
+    # StrictMode-safe read of installation.json properties that older versions
+    # may not have written yet.
+    if (-not $State) { return $null }
+    if ($State -is [Collections.IDictionary]) {
+        if (Test-StateKey $State $Name) { return $State[$Name] }
+        return $null
+    }
+    $property = $State.PSObject.Properties[$Name]
+    if ($property) { return $property.Value }
+    return $null
+}
+
 function Get-SavedRuntimes($State) {
     # StrictMode-safe read of the optional installation.json runtime selection.
     if (-not $State) { return $null }
@@ -344,7 +363,7 @@ function Verify-Closure([string]$Root, $Manifest, $Allowed) {
     return $bytes
 }
 
-function Verify-Package([string]$Root, [switch]$InstalledStart) {
+function Verify-Package([string]$Root, [switch]$Installed, [switch]$EntryCheckOnly) {
     $Root = Resolve-Directory $Root
     $manifestPath = Join-Path $Root 'candidate-manifest.json'
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw 'Extract the complete LOOM package before installing.' }
@@ -362,9 +381,36 @@ function Verify-Package([string]$Root, [switch]$InstalledStart) {
             throw 'Package file list is invalid.'
         }
     }
-    foreach ($required in @('rovai-server.exe', 'rovai-host.exe', 'rovai-core.exe', 'rovai.exe', 'loom-node.exe',
-        'web-ui/index.html', 'Start-Loom.cmd', 'LICENSE')) {
+    # The common closure every LOOM package carries, whatever generation of
+    # program names it ships. Checked on install and on installed start alike.
+    foreach ($required in @('loom-node.exe', 'web-ui/index.html', 'Start-Loom.cmd', 'LICENSE')) {
         if (-not $allowed.Contains($required)) { throw "Package is incomplete: $required" }
+    }
+    # Program names are the one part of the closure that depends on the
+    # version's own manifest, so the requirement differs by purpose:
+    #
+    # * A package being installed or upgraded to is a new package. It must ship
+    #   the current loom* program names; a legacy rovai*-only package is
+    #   rejected here and can never become an installation.
+    # * An installed version being verified is bound by its own manifest. It may
+    #   predate the LOOM rename, so its rovai* spelling is what must resolve,
+    #   and demanding loom* here would make rollback compatibility unreachable.
+    #
+    # Get-ProgramKey is the single resolver for both spellings; these two calls
+    # only decide which spellings are admissible for the caller's purpose.
+    $programs = $null
+    if ($Installed) {
+        $programs = @(foreach ($base in @('loom-server', 'loom-host', 'loom-core', 'loom')) {
+            $key = Get-ProgramKey $manifest $base
+            if (-not $key) {
+                throw "Package is incomplete: $($base -replace '^loom', 'rovai').exe or $base.exe"
+            }
+            $key
+        })
+    } else {
+        foreach ($required in @('loom-server.exe', 'loom-host.exe', 'loom-core.exe', 'loom.exe')) {
+            if (-not $allowed.Contains($required)) { throw "Package is incomplete: $required" }
+        }
     }
     if ($manifest.ContainsKey('computerRuntime')) {
         foreach ($required in @('runtime/computer/computer-bundle.json', 'runtime/computer/python/python.exe',
@@ -398,10 +444,16 @@ function Verify-Package([string]$Root, [switch]$InstalledStart) {
             throw 'DSH runtime manifest does not match the package file list.'
         }
     }
-    if ($InstalledStart) {
-        # The whole closure was verified before activation. Recheck entry
-        # points on launch without rereading thousands of Pi dependency files.
-        $entries = @('rovai-server.exe', 'rovai-core.exe', 'rovai.exe', 'web-ui/index.html') +
+    if ($EntryCheckOnly) {
+        # Start runs on every launch, so it rechecks only entry points instead of
+        # rereading thousands of Pi dependency files; the whole closure was
+        # verified before activation. Only Start passes this switch: Rollback and
+        # Install take the full closure path below.
+        # $programs holds exactly one key per Server/Host/Core/CLI slot, resolved
+        # from this version's own manifest above, so each entry point is
+        # re-verified under the spelling the version actually shipped.
+        $entries = @($programs) +
+            @('web-ui/index.html') +
             @($allowed | Where-Object { $_.StartsWith('runtime/computer/', [StringComparison]::Ordinal) }) +
             @($allowed | Where-Object {
                 $_ -match '^runtime/dsh-hook-executor/(hook-executor-bundle\.json|executor\.mjs|verify\.mjs|package(?:-lock)?\.json|THIRD-PARTY-NOTICES\.txt)$'
@@ -420,6 +472,26 @@ function Verify-Package([string]$Root, [switch]$InstalledStart) {
     return $manifest
 }
 
+function Get-ProgramKey($Manifest, [string]$BaseName) {
+    # The manifest file map is the authority for which program spelling a given
+    # version actually ships: a package built before the LOOM rename lists
+    # rovai-server.exe, a current one lists loom-server.exe. Resolve by the
+    # version's own file list so an older installed version is still readable;
+    # never assume the current spelling and never fall back to one that the
+    # manifest does not declare.
+    foreach ($candidate in @("$BaseName.exe", "$($BaseName -replace '^loom', 'rovai').exe")) {
+        if ($Manifest.files.ContainsKey($candidate)) { return $candidate }
+    }
+    return $null
+}
+
+function Get-ServerProgramKey($Manifest) {
+    # The Server is the program the launcher starts, so its key is required.
+    $key = Get-ProgramKey $Manifest 'loom-server'
+    if (-not $key) { throw 'Package is incomplete: no Server program in the file list.' }
+    return $key
+}
+
 function Write-AtomicJson([string]$Path, $Value) {
     $temp = $Path + '.new-' + [Guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText($temp, ($Value | ConvertTo-Json -Depth 8), $utf8)
@@ -433,11 +505,16 @@ function Write-AtomicJson([string]$Path, $Value) {
 
 function Read-State([string]$Root) {
     $state = Read-Json (Join-Path $Root 'installation.json')
-    if ($state.schema -ne 1 -or $state.current -cnotmatch '^[0-9a-f]{40}$' -or
-        ($state.previous -and $state.previous -cnotmatch '^[0-9a-f]{40}$') -or
-        ($state.lastStarted -and $state.lastStarted -cnotmatch '^[0-9a-f]{40}$') -or
-        $state.port -lt 1024 -or $state.port -gt 65535) { throw 'LOOM installation information is invalid.' }
-    [void](Resolve-Directory $state.dataDirectory)
+    foreach ($required in @('schema', 'current', 'previous', 'lastStarted', 'dataDirectory', 'port')) {
+        if (-not (Test-SavedKey $state $required)) { throw 'LOOM installation information is invalid.' }
+    }
+    $previous = Get-SavedValue $state 'previous'
+    $lastStarted = Get-SavedValue $state 'lastStarted'
+    if ((Get-SavedValue $state 'schema') -ne 1 -or (Get-SavedValue $state 'current') -cnotmatch '^[0-9a-f]{40}$' -or
+        ($previous -and $previous -cnotmatch '^[0-9a-f]{40}$') -or
+        ($lastStarted -and $lastStarted -cnotmatch '^[0-9a-f]{40}$') -or
+        (Get-SavedValue $state 'port') -lt 1024 -or (Get-SavedValue $state 'port') -gt 65535) { throw 'LOOM installation information is invalid.' }
+    [void](Resolve-Directory (Get-SavedValue $state 'dataDirectory'))
     return $state
 }
 
@@ -450,7 +527,11 @@ function Assert-DataSeparate([string]$DataRoot, [string]$ProgramRoot) {
 }
 
 function Assert-Stopped([string]$Root) {
-    foreach ($process_ in @(Get-Process -Name 'rovai-server', 'rovai-host' -ErrorAction SilentlyContinue)) {
+    # Both naming generations are watched, still restricted to this installation
+    # tree: an upgrade launched over an older Rovai-named program must not copy
+    # files under a running Server. A process whose path cannot be read is left
+    # alone rather than assumed to belong here.
+    foreach ($process_ in @(Get-Process -Name 'loom-server', 'loom-host', 'rovai-server', 'rovai-host' -ErrorAction SilentlyContinue)) {
         if ($process_.Path -and $process_.Path.StartsWith($Root + '\', [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Close this LOOM console before updating or switching versions.'
         }
@@ -497,7 +578,9 @@ function Run-Loom([string]$Root, [string]$DataRoot, [int]$ListenPort, $Manifest,
     Write-Host "Claude runtime: $claudeRuntime"
     # The native Server prepares its private data root, Skill library and MCP
     # path. Never create this directory with inherited ACLs in the launcher.
-    & (Join-Path $Root 'rovai-server.exe') --data-dir $DataRoot --listen "127.0.0.1:$ListenPort"
+    # The program name is the one this version's manifest declares, so older
+    # installations keep starting the executable they were installed with.
+    & (Join-Path $Root (Get-ServerProgramKey $Manifest)) --data-dir $DataRoot --listen "127.0.0.1:$ListenPort"
     if ($LASTEXITCODE -ne 0) { throw "LOOM could not start (exit $LASTEXITCODE). Your data was kept." }
 }
 
@@ -530,7 +613,12 @@ try {
     try { $lease = [IO.File]::Open((Join-Path $InstallDirectory '.install-lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
     catch { throw 'LOOM is running or another installation is in progress. Close its console and try again.' }
     $statePath = Join-Path $InstallDirectory 'installation.json'
-    $state = if (Test-Path -LiteralPath $statePath) { Read-State $InstallDirectory } else { $null }
+    # LOOM has not shipped a persistent personal installation yet. A state file
+    # that cannot be read as the current format is ignored as a fresh install;
+    # there is no legacy-format compatibility branch to maintain.
+    $state = if (Test-Path -LiteralPath $statePath) {
+        try { Read-State $InstallDirectory } catch { $null }
+    } else { $null }
 
     if ($Action -eq 'Install') {
         Assert-Stopped $InstallDirectory
@@ -603,8 +691,20 @@ try {
     } elseif ($Action -eq 'Rollback') {
         if (-not $state -or -not $state.previous) { throw 'There is no previous version to switch to.' }
         Assert-Stopped $InstallDirectory
-        $current = Verify-Package (Join-Path $InstallDirectory "versions\$($state.current)")
-        $previous = Verify-Package (Join-Path $InstallDirectory "versions\$($state.previous)")
+        # Both operands are already-installed versions, never a package being
+        # installed. A rollback target installed before the LOOM rename ships
+        # rovai* program names, so each side is resolved through its own
+        # manifest with -Installed. Applying the strict new-package loom* name
+        # list here would reject every legacy version and make rollback
+        # impossible exactly where it is needed.
+        #
+        # The full closure is still verified for both versions: switching
+        # versions is the one moment the program the owner will run changes
+        # without a fresh download, so a damaged or tampered file must be caught
+        # here. Rollback therefore never uses -EntryCheckOnly, and a launch-speed
+        # shortcut cannot downgrade it.
+        $current = Verify-Package (Join-Path $InstallDirectory "versions\$($state.current)") -Installed
+        $previous = Verify-Package (Join-Path $InstallDirectory "versions\$($state.previous)") -Installed
         # Before a newer build ever starts, switching back cannot downgrade
         # data. Afterwards require the Core's declared data contract to match.
         if ($state.lastStarted -eq $state.current) {
@@ -624,10 +724,17 @@ try {
     } elseif ($Action -eq 'Start') {
         if (-not $state) { throw 'LOOM installation did not finish. Run Install-Loom.cmd again.' }
         $release = Join-Path $InstallDirectory "versions\$($state.current)"
-        $selected = Verify-Package $release -InstalledStart
+        # Start is the hot path: it rechecks entry points only, and the full
+        # closure was verified when this version was installed or rolled back to.
+        $selected = Verify-Package $release -Installed -EntryCheckOnly
         if ($state.lastStarted -and $state.lastStarted -ne $state.current) {
-            $last = Verify-Package (Join-Path $InstallDirectory "versions\$($state.lastStarted)") -InstalledStart
-            if ($last.files.'rovai-server.exe' -cne $selected.files.'rovai-server.exe') {
+            $last = Verify-Package (Join-Path $InstallDirectory "versions\$($state.lastStarted)") -Installed -EntryCheckOnly
+            # Compare the Server bytes of both versions by the key each version's
+            # own manifest declares: an older rovai-named version and a current
+            # loom-named one are the same program under a different name.
+            $selectedServer = $selected.files[(Get-ServerProgramKey $selected)]
+            $lastServer = $last.files[(Get-ServerProgramKey $last)]
+            if ($lastServer -cne $selectedServer) {
                 $selectedContract = Data-Contract $selected
                 $lastContract = Data-Contract $last
                 if (-not $selectedContract -or -not $lastContract -or

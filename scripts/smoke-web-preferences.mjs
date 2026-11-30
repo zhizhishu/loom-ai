@@ -2,12 +2,19 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { launchAcceptanceBrowser } from './lib/host-web-browser.mjs'
+import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 
 // Owns actual Main legacy import + production Web settings / creation. Only
 // Runtime availability is a browser response fixture; no model is launched.
 const root = resolve(import.meta.dirname, '..')
+// The packaged App is the second argument (the first is the evidence directory),
+// and the generation of the App that was handed in names its binary: the current
+// LOOM layout by default, and the pre-rename Rovai layout only when that App is
+// passed explicitly.
+const appPath = resolve(process.argv[3] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
+const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
 const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-web-preferences-')))
 const userData = join(fixture, 'user-data')
 const output = resolve(process.argv[2] ?? join(fixture, 'evidence'))
@@ -18,7 +25,7 @@ console.log(JSON.stringify({ channel: 'packaged_acceptance', userData, skillLibr
 const env = { ...process.env, ROVAI_ALLOW_ISOLATED_INSTANCE: '1', ROVAI_DISABLE_AUTO_UPDATE_CHECKS: '1' }; delete env.ELECTRON_RUN_AS_NODE
 let app, browser
 try {
-  app = await launchAcceptanceBrowser({ executable: join(root, 'dist/mac-arm64/Rovai AI.app/Contents/MacOS/Rovai AI'), args: ['--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${userData}`], env })
+  app = await launchAcceptanceBrowser({ executable: appExecutablePath(appPath, { generation: appGeneration }), args: ['--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${userData}`], env })
   console.log('stage: Core readiness')
   await app.send('Page.bringToFront')
   await app.wait(`window.rovai?.supervisor && window.rovai.supervisor.getSnapshot().then(s=>s.fullCoreState==='ready')`, 60_000)

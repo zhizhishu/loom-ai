@@ -1,6 +1,6 @@
 // Cross-version acceptance owner: the previous Core must create the native binding
 // itself. A stored-ID-only unit fixture cannot prove that the next CLI resumes it.
-// Usage: node scripts/smoke-member-environment-upgrade.mjs /absolute/old/rovai-core [candidate-core]
+// Usage: node scripts/smoke-member-environment-upgrade.mjs /absolute/old/loom-core [candidate-core]
 // Adapter-only regressions: replace the old Core path with --adapter-regressions.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -11,13 +11,14 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
 const previousCore = process.argv[2]
 const adapterRegressionsOnly = previousCore === '--adapter-regressions'
 assert.ok(adapterRegressionsOnly || (previousCore && isAbsolute(previousCore)), 'Supply the absolute pre-upgrade Core path (with its adjacent rovai CLI) or --adapter-regressions')
 assert.notEqual(process.platform, 'win32', 'This synthetic Python CLI fixture requires macOS or Linux')
-const candidateCore = resolve(process.argv[3] ?? join(import.meta.dirname, '../target/debug/rovai-core'))
+const candidateCore = resolve(process.argv[3] ?? debugCorePath({ repositoryRoot: resolve(import.meta.dirname, '..') }))
 const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-env-upgrade-')))
 const results = []
 const failures = []

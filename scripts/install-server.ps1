@@ -67,8 +67,8 @@ try {
     $payload = Join-Path $staging 'rovai-server'
     $info = @(Get-Content (Join-Path $payload 'package-info'))
     if ($info -cnotcontains "version=$Version" -or $info -cnotcontains 'target=windows-x64' -or -not (Test-Path -LiteralPath (Join-Path $payload 'web-ui\index.html') -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $payload 'skills\cli-operations\SKILL.md') -PathType Leaf)) { throw 'Package version, target, WebUI, or bundled Skills mismatch.' }
-    $reportedVersion = & (Join-Path $payload 'rovai-server.exe') --version
-    if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne "rovai-server $Version") { throw 'Host/package mismatch or missing native dependency.' }
+    $reportedVersion = & (Join-Path $payload 'loom-server.exe') --version
+    if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne "loom-server $Version") { throw 'Host/package mismatch or missing native dependency.' }
     $marker = Join-Path $InstallDirectory 'INSTALLER-V1'
     if (Test-Path -LiteralPath $InstallDirectory) {
         if ((Get-Item -LiteralPath $InstallDirectory).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installation directory cannot be a reparse point.' }
@@ -79,7 +79,9 @@ try {
     }
     try { $lease = [IO.File]::Open((Join-Path $InstallDirectory '.install-lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
     catch { throw 'Another installation is in progress.' }
-    foreach ($process_ in @(Get-Process -Name 'rovai-server', 'rovai-host' -ErrorAction SilentlyContinue)) {
+    # An installed pre-rename package still runs rovai-server/rovai-host; the
+    # path prefix keeps the guard scoped to this installation either way.
+    foreach ($process_ in @(Get-Process -Name 'loom-server', 'loom-host', 'rovai-server', 'rovai-host' -ErrorAction SilentlyContinue)) {
         if ($process_.Path -and $process_.Path.StartsWith($InstallDirectory + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Stop this Server before updating. The installer does not terminate running Hosts.' }
     }
     $current = Join-Path $InstallDirectory 'current'
@@ -99,7 +101,7 @@ try {
         if (@($userPath -split ';') -notcontains $current) { [Environment]::SetEnvironmentVariable('Path', ($current + ';' + $userPath), 'User') }
         Write-Output "Open a new terminal, or run: `$env:Path = '$current;' + `$env:Path"
     }
-    Write-Output "Installed Rovai Server $Version (windows-x64). Run rovai-server. Data is selected at launch with --data-dir; installation does not open it."
+    Write-Output "Installed LOOM Server $Version (windows-x64). Run loom-server. Data is selected at launch with --data-dir; installation does not open it."
 } finally {
     if ($incoming -and (Test-Path -LiteralPath $incoming)) { Remove-Item -LiteralPath $incoming -Recurse -Force }
     if ($lease) { $lease.Dispose() }

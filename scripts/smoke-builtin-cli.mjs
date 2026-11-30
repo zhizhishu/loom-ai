@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
+import { debugCorePath, debugProgramPaths } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
@@ -27,12 +29,70 @@ const builtinCliCapability = builtinTransportSource.match(
 if (!builtinCliContractVersion || !builtinCliIpcVersion || !builtinCliCapability) {
   throw new Error('Current Built-in CLI transport constants were not found')
 }
-const coreExecutable = resolve(
-  process.env.ROVAI_BUILTIN_CLI_CORE_EXECUTABLE ?? join(root, 'target', 'debug', process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core')
-)
+const debugPrograms = debugProgramPaths({ repositoryRoot: root })
+// The Core program name is owned by the generation table (`loom-core`, or
+// `rovai-core` only when an explicit pre-rename generation is requested), so the
+// smoke never spells a Core filename of its own.
+const coreExecutable = debugCorePath({
+  repositoryRoot: root,
+  override: process.env.ROVAI_BUILTIN_CLI_CORE_EXECUTABLE
+})
 const cliExecutable = resolve(
-  process.env.ROVAI_BUILTIN_CLI_EXECUTABLE ?? join(root, 'target', 'debug', process.platform === 'win32' ? 'rovai.exe' : 'rovai')
+  process.env.ROVAI_BUILTIN_CLI_EXECUTABLE ?? debugPrograms.cli
 )
+
+// Adapter selection is resolved before anything touches the filesystem so that
+// `--preflight` can report the same selection the formal run will use without
+// creating a fixture root first.
+const allRuntimeSpecifications = [
+  ['codex-cli', 'Codex'],
+  ['pi', 'Pi'],
+  ['opencode-cli', 'OpenCode'],
+  ['copilot-cli', 'Copilot'],
+  ['claude-code-cli', 'Claude'],
+  ['antigravity-app', 'Antigravity'],
+  ['kiro-cli', 'Kiro'],
+  ['qoder-cli', 'Qoder'],
+  ['codebuddy-cli', 'CodeBuddy'],
+  ['qwen-code', 'Qwen'],
+  ['trae-cn-cli', 'TRAE'],
+  ['kimi-code-cli', 'Kimi Code'],
+  ['minimax-code-cli', 'MiniMax Code'],
+  ['grok-build', 'Grok Build'],
+  ['deepseek-harness', 'DeepSeek Harness'],
+  ['zcode-app', 'ZCode']
+].map(([adapterKind, label]) => ({ adapterKind, label, slug: adapterKind.replaceAll('-', '_') }))
+// MiniMax is Preview: available for explicit qualification, outside the default matrix.
+const defaultRuntimeSpecifications = allRuntimeSpecifications.filter((value) => value.adapterKind !== 'minimax-code-cli')
+const selectedAdapters = new Set((process.env.ROVAI_BUILTIN_CLI_ADAPTERS
+  ?? defaultRuntimeSpecifications.map((value) => value.adapterKind).join(','))
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean))
+const unknownAdapters = [...selectedAdapters].filter((adapterKind) =>
+  !allRuntimeSpecifications.some((value) => value.adapterKind === adapterKind)
+)
+if (unknownAdapters.length) {
+  throw new Error(`Unknown ROVAI_BUILTIN_CLI_ADAPTERS: ${unknownAdapters.join(', ')}`)
+}
+const runtimeSpecifications = allRuntimeSpecifications.filter((value) =>
+  selectedAdapters.has(value.adapterKind)
+)
+
+// `--preflight` proves the public entry points this smoke will use are reachable
+// before the expensive fixture exists: the exact same resolved programs and the
+// exact same Core start arguments as the formal run, with no model, no Runtime
+// and no project tree. It exits before the fixture root is created at all, so a
+// broken `smoke:builtin-cli` fails in seconds instead of after minutes of setup.
+//
+// `piAgentDir` is declared here, before the preflight call, because `startCore`
+// reads it: a preflight starts the same Core a formal run starts.
+let piAgentDir = null
+if (process.argv.includes('--preflight')) {
+  reportPreflight(await runPreflight())
+  process.exit(process.exitCode ?? 0)
+}
+
 const fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'rovai-builtin-cli-smoke-')))
 const projectRoot = join(fixtureRoot, 'project')
 const dataDir = process.platform === 'win32'
@@ -79,44 +139,9 @@ const expectedOperations = [
   'team.list_tasks',
   'team.update_task'
 ].sort()
-const allRuntimeSpecifications = [
-  ['codex-cli', 'Codex'],
-  ['pi', 'Pi'],
-  ['opencode-cli', 'OpenCode'],
-  ['copilot-cli', 'Copilot'],
-  ['claude-code-cli', 'Claude'],
-  ['antigravity-app', 'Antigravity'],
-  ['kiro-cli', 'Kiro'],
-  ['qoder-cli', 'Qoder'],
-  ['codebuddy-cli', 'CodeBuddy'],
-  ['qwen-code', 'Qwen'],
-  ['trae-cn-cli', 'TRAE'],
-  ['kimi-code-cli', 'Kimi Code'],
-  ['minimax-code-cli', 'MiniMax Code'],
-  ['grok-build', 'Grok Build'],
-  ['deepseek-harness', 'DeepSeek Harness'],
-  ['zcode-app', 'ZCode']
-].map(([adapterKind, label]) => ({ adapterKind, label, slug: adapterKind.replaceAll('-', '_') }))
-// MiniMax is Preview: available for explicit qualification, outside the default matrix.
-const defaultRuntimeSpecifications = allRuntimeSpecifications.filter((value) => value.adapterKind !== 'minimax-code-cli')
-const selectedAdapters = new Set((process.env.ROVAI_BUILTIN_CLI_ADAPTERS
-  ?? defaultRuntimeSpecifications.map((value) => value.adapterKind).join(','))
-  .split(',')
-  .map((value) => value.trim())
-  .filter(Boolean))
-const unknownAdapters = [...selectedAdapters].filter((adapterKind) =>
-  !allRuntimeSpecifications.some((value) => value.adapterKind === adapterKind)
-)
-if (unknownAdapters.length) {
-  throw new Error(`Unknown ROVAI_BUILTIN_CLI_ADAPTERS: ${unknownAdapters.join(', ')}`)
-}
-const runtimeSpecifications = allRuntimeSpecifications.filter((value) =>
-  selectedAdapters.has(value.adapterKind)
-)
 
 let core = null
 let keepFixture = process.env.ROVAI_KEEP_BUILTIN_CLI_FIXTURE === '1'
-let piAgentDir = null
 
 try {
   if (selectedAdapters.has('pi')) {
@@ -990,7 +1015,7 @@ function verificationScript(input) {
     body: `The ${input.adapterKind} Runtime can invoke Rovai built-ins only through the local CLI.`,
     retrievalKeys: [`hearth-${input.slug.slice(0, 14)}`]
   })
-  const publicSend = `Publish exactly one important-result notification with rovai send --public-only --to-user --body 'ROVAI_PUBLIC_A2A_${input.slug.toUpperCase()}_RESULT', then finish. Do not route to any Agent.`
+  const publicSend = `Publish exactly one important-result notification with loom send --public-only --to-user --body 'ROVAI_PUBLIC_A2A_${input.slug.toUpperCase()}_RESULT', then finish. Do not route to any Agent.`
 
   return `#!/bin/bash
 set -euo pipefail
@@ -1066,25 +1091,25 @@ printf '%s\n' "$send_help" | grep -Fq -- ${shellQuote('For multiline or complex 
 printf '%s\n' "$send_help" | grep -Fq -- ${shellQuote('Input: direct flags, or --input-file <path> with send flags except --body.')}
 printf '%s\n' "$send_help" | grep -Fq -- ${shellQuote('  Write a temporary body file (e.g. reply.md):')}
 printf '%s\n' "$send_help" | grep -Fq -- ${shellQuote('  After the write succeeds:')}
-printf '%s\n' "$send_help" | grep -Fq -- ${shellQuote('    rovai send --public-only --input-file reply.md')}
-printf '%s\n' "$send_help" | grep -Fq -- "rovai send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'"
-printf '%s\n' "$send_help" | grep -Fq -- "rovai send --public-only --to-user --body 'Please choose whether to roll back the client or continue the token investigation.'"
+printf '%s\n' "$send_help" | grep -Fq -- ${shellQuote('    loom send --public-only --input-file reply.md')}
+printf '%s\n' "$send_help" | grep -Fq -- "loom send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'"
+printf '%s\n' "$send_help" | grep -Fq -- "loom send --public-only --to-user --body 'Please choose whether to roll back the client or continue the token investigation.'"
 member_help="$("$CLI" member create --help)"
 printf '%s\n' "$member_help" | grep -Fq -- '--creation-key'
 printf '%s\n' "$member_help" | grep -Fq -- '--avatar-file'
 printf '%s\n' "$member_help" | grep -Fq -- 'complete card explicitly confirmed by the User'
 camp_search_help="$("$CLI" camp search --help)"
-printf '%s\n' "$camp_search_help" | grep -Fq -- "rovai thread search --query 'amount'"
-printf '%s\n' "$camp_search_help" | grep -Fq -- "rovai thread search --thread-id '<thread-id>' --query 'amount'"
+printf '%s\n' "$camp_search_help" | grep -Fq -- "loom thread search --query 'amount'"
+printf '%s\n' "$camp_search_help" | grep -Fq -- "loom thread search --thread-id '<thread-id>' --query 'amount'"
 camp_read_help="$("$CLI" camp read --help)"
-printf '%s\n' "$camp_read_help" | grep -Fq -- 'rovai thread read --after 123'
-printf '%s\n' "$camp_read_help" | grep -Fq -- 'rovai thread read --before 123'
-printf '%s\n' "$camp_read_help" | grep -Fq -- "rovai thread read --message-id '<message-id>'"
-printf '%s\n' "$camp_read_help" | grep -Fq -- "rovai thread read --reply-chain '<message-id>' --limit 20"
+printf '%s\n' "$camp_read_help" | grep -Fq -- 'loom thread read --after 123'
+printf '%s\n' "$camp_read_help" | grep -Fq -- 'loom thread read --before 123'
+printf '%s\n' "$camp_read_help" | grep -Fq -- "loom thread read --message-id '<message-id>'"
+printf '%s\n' "$camp_read_help" | grep -Fq -- "loom thread read --reply-chain '<message-id>' --limit 20"
 ! printf '%s\n' "$camp_read_help" | grep -Fq -- '--mode'
 ! printf '%s\n' "$camp_read_help" | grep -Fq -- '--direction'
 history_search_help="$("$CLI" history search --help)"
-printf '%s\n' "$history_search_help" | grep -Fq -- "rovai history search --query 'amount'"
+printf '%s\n' "$history_search_help" | grep -Fq -- "loom history search --query 'amount'"
 set +e
 family_help="$("$CLI" camp --help 2>"$RUN_TMP/family-help.err")"
 family_help_status=$?
@@ -1573,12 +1598,12 @@ function shellLeasePrelude(includeRunTmp) {
     if (includeRunTmp) {
       lines.push('RUN_TMP="$(cygpath -u "$RUN_TMP")"')
       // Git Bash needs the POSIX path for redirection, while the native
-      // rovai.exe must receive a Win32 --input-file path. CodeBuddy exports
+      // loom.exe must receive a Win32 --input-file path. CodeBuddy exports
       // MSYS2_ARG_CONV_EXCL=*, so relying on implicit MSYS argv conversion
       // makes every input-file operation fail after the first flag-only step.
       lines.push('RUN_TMP_NATIVE="$(cygpath -w "$RUN_TMP")"')
     }
-    // Every executable used below (rovai.exe and jq.exe) is native Windows.
+    // Every executable used below (loom.exe and jq.exe) is native Windows.
     // Pass the explicit Win32 paths above without ambient MSYS rewriting.
     lines.push("export MSYS2_ARG_CONV_EXCL='*'")
   } else {
@@ -1597,16 +1622,16 @@ function shellContextPrivacyAssertion() {
     : 'test "$(stat -f \'%Lp\' "$CONTEXT")" = "600"'
 }
 
-function startCore(dataDirectory) {
+function startCore(dataDirectory, skillLibraryRootDirectory = skillLibraryRoot) {
   const child = spawn(coreExecutable, [
     ...coreDataDirectoryArguments(dataDirectory),
-    '--skill-library-root', skillLibraryRoot,
+    '--skill-library-root', skillLibraryRootDirectory,
     '--mcp-config-path', join(dataDirectory, 'mcp.json')
   ], {
     cwd: root,
     env: {
       ...process.env,
-      ...(selectedAdapters.has('pi')
+      ...(selectedAdapters.has('pi') && piAgentDir
         ? {
             PI_CODING_AGENT_DIR: piAgentDir,
           }
@@ -1634,7 +1659,7 @@ function startCore(dataDirectory) {
   child.once('error', rejectPending)
   child.once('close', (code, signal) => {
     if (!stopping) {
-      rejectPending(new Error(`rovai-core exited early (code=${code}, signal=${signal}): ${stderr.slice(-10).join('')}`))
+      rejectPending(new Error(`Core (${coreExecutable}) exited early (code=${code}, signal=${signal}): ${stderr.slice(-10).join('')}`))
     }
   })
   createInterface({ input: child.stdout }).on('line', (line) => {
@@ -1669,7 +1694,7 @@ function startCore(dataDirectory) {
     ])
     if (child.exitCode === null) child.kill('SIGTERM')
   }
-  return { request, stop, events }
+  return { request, stop, events, stderr }
 }
 
 async function runCapture(command, args, options = {}) {
@@ -1694,6 +1719,121 @@ async function runCapture(command, args, options = {}) {
 
 function delay(milliseconds) {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds))
+}
+
+// `--preflight` coverage.
+//
+// It answers one question: can this machine reach the programs and the Core
+// startup path the formal run depends on? It deliberately exercises the same
+// resolved executables and the same Core start arguments as the formal run, and
+// nothing else: no Adapter profile, no model, no Runtime process, no project
+// tree. Everything is measured, so the report is evidence rather than a claim.
+async function runPreflight() {
+  const findings = {
+    coreExecutable,
+    cliExecutable,
+    coreExecutableExists: existsSync(coreExecutable),
+    cliExecutableExists: existsSync(cliExecutable),
+    overrides: {
+      core: process.env.ROVAI_BUILTIN_CLI_CORE_EXECUTABLE ?? null,
+      cli: process.env.ROVAI_BUILTIN_CLI_EXECUTABLE ?? null
+    },
+    platform: process.platform,
+    adapters: [...selectedAdapters],
+    cli: null,
+    core: null
+  }
+  const failures = []
+
+  if (!findings.coreExecutableExists) {
+    failures.push(`Core executable is missing: ${coreExecutable}`)
+  }
+  if (!findings.cliExecutableExists) {
+    failures.push(`Built-in CLI executable is missing: ${cliExecutable}`)
+  }
+
+  if (findings.cliExecutableExists) {
+    // The frozen `--version` protocol token is printed by the CLI itself; the
+    // preflight only checks that the documented contract/ipc versions appear.
+    const version = await runCapture(cliExecutable, ['--version'], { expectedCode: 0 })
+    const help = await runCapture(cliExecutable, ['--help'], { expectedCode: 0 })
+    const versionContract = new RegExp(
+      `contract-v${builtinCliContractVersion} ipc-v${builtinCliIpcVersion}`,
+      'u'
+    ).test(version.stdout)
+    const helpOperation = help.stdout
+      .includes("Run an Agent operation's exact `--help` for its closed inputs.")
+    findings.cli = {
+      version: version.stdout.trim(),
+      versionContract,
+      helpOperation
+    }
+    if (!versionContract) {
+      failures.push('CLI --version did not report the current contract/ipc protocol versions')
+    }
+    if (!helpOperation) {
+      failures.push('CLI --help did not report the Agent operation help pointer')
+    }
+  }
+
+  if (findings.coreExecutableExists) {
+    findings.core = await preflightCore()
+    failures.push(...findings.core.failures)
+  }
+
+  return { ok: failures.length === 0, failures, findings }
+}
+
+// Start the Core exactly as the formal run does, in a throwaway root, and prove
+// the transport answers a real request. The data root is isolated so a preflight
+// never touches a developer's data.
+async function preflightCore() {
+  const preflightRoot = await realpath(await mkdtemp(join(tmpdir(), 'rovai-builtin-cli-preflight-')))
+  const preflightDataDir = process.platform === 'win32'
+    ? JSON.parse(execFileSync(
+      coreExecutable,
+      ['--prepare-windows-data-root', join(preflightRoot, 'formal')],
+      { encoding: 'utf8', windowsHide: true }
+    )).core
+    : join(preflightRoot, 'data')
+  const preflightSkillLibraryRoot = join(preflightDataDir, 'managed-skill-library')
+  let handle = null
+  try {
+    handle = startCore(preflightDataDir, preflightSkillLibraryRoot)
+    const health = await handle.request('health.check')
+    return {
+      failures: [],
+      started: true,
+      healthOk: health?.ok !== false,
+      dataDirectory: preflightDataDir,
+      stderrBytes: handle.stderr.join('').length
+    }
+  } catch (error) {
+    return {
+      failures: [
+        `Core did not answer health.check: ${error instanceof Error ? error.message : String(error)}`
+      ],
+      started: handle !== null,
+      healthOk: false,
+      dataDirectory: preflightDataDir,
+      stderr: Array.isArray(handle?.stderr) ? handle.stderr.join('') : null
+    }
+  } finally {
+    if (handle) await handle.stop().catch(() => undefined)
+    await removeEphemeralRuntimeCampFilesRoot(preflightDataDir).catch(() => undefined)
+    await rm(preflightRoot, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
+  }
+}
+
+function reportPreflight(result) {
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+  if (!result.ok) {
+    process.stderr.write(`\n[builtin-cli] PREFLIGHT FAILED\n`)
+    for (const failure of result.failures) process.stderr.write(`  - ${failure}\n`)
+    process.exitCode = 1
+  } else {
+    process.stdout.write('[builtin-cli] preflight passed\n')
+  }
 }
 
 async function makeAttachmentTreeRemovable(dataDirectory) {

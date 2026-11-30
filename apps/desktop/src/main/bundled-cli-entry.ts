@@ -9,7 +9,7 @@ export async function installBundledCliEntry(cliExecutable: string, home: string
     throw new Error('Bundled CLI installation requires absolute paths.')
   }
   await access(cliExecutable, constants.X_OK)
-  const entry = join(home, '.local', 'bin', 'rovai')
+  const entry = join(home, '.local', 'bin', 'loom')
   await mkdir(dirname(entry), { recursive: true })
   try {
     await symlink(cliExecutable, entry)
@@ -17,7 +17,7 @@ export async function installBundledCliEntry(cliExecutable: string, home: string
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     const target = await readlink(entry).catch(() => null)
     if (target === null || resolve(dirname(entry), target) !== resolve(cliExecutable)) {
-      throw new Error(`The rovai command at ${entry} already belongs to another installation or user file; it was left unchanged.`)
+      throw new Error(`The loom command at ${entry} already belongs to another installation or user file; it was left unchanged.`)
     }
   }
 }

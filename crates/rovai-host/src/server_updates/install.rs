@@ -26,6 +26,21 @@ pub(super) struct Handoff {
     pipe: std::process::ChildStdin,
 }
 
+/// The program an existing installation actually runs. Packages renamed the
+/// executable from `rovai-server` to `loom-server`, so an update must read, lease,
+/// and fall back to whichever name the installed root still carries. The new
+/// program after a successful switch is always `loom-server`.
+fn active_program(root: &Path) -> Option<PathBuf> {
+    ["loom-server", "rovai-server"]
+        .into_iter()
+        .map(|name| root.join(program(name)))
+        .find(|path| path.is_file())
+}
+
+fn existing_program(root: &Path) -> PathBuf {
+    active_program(root).unwrap_or_else(|| root.join(program("loom-server")))
+}
+
 /// Releases the advisory lock explicitly before closing the file. On Unix a
 /// forked child briefly inherits open file descriptions before exec; relying
 /// on close alone can therefore retain a lock after the owning scope returns.
@@ -128,9 +143,9 @@ pub(super) fn prepare(
     );
     let payload = fs::canonicalize(prefix.join("current"))?;
     for name in [
-        program("rovai-server"),
-        program("rovai-host"),
-        program("rovai"),
+        program("loom-server"),
+        program("loom-host"),
+        program("loom"),
         "web-ui/index.html".into(),
         "skills/cli-operations/SKILL.md".into(),
     ] {
@@ -198,7 +213,7 @@ impl Prepared {
             );
         }
         ensure!(
-            self.incoming.join(program("rovai-server")).is_file(),
+            self.incoming.join(program("loom-server")).is_file(),
             "prepared update missing"
         );
         Ok(())
@@ -248,9 +263,10 @@ impl Prepared {
     }
     fn apply(&self) -> Result<PathBuf> {
         self.unchanged()?;
-        let _program_lease =
-            ScopedFileLock::acquire(fs::File::open(self.root.join(program("rovai-server")))?)
-                .context("another Server is using this program installation")?;
+        let _program_lease = ScopedFileLock::acquire(
+            fs::File::open(existing_program(&self.root)).context("installed Server program")?,
+        )
+        .context("another Server is using this program installation")?;
         let parent = self
             .managed_prefix
             .as_deref()
@@ -306,7 +322,7 @@ impl Prepared {
                     std::os::unix::fs::symlink(Path::new("revisions").join(&self.revision), &next)?;
                     fs::rename(next, prefix.join("current"))?;
                 }
-                Ok(prefix.join("current").join(program("rovai-server")))
+                Ok(prefix.join("current").join(program("loom-server")))
             })();
             let _ = fs::remove_dir_all(installer_lock);
             return result;
@@ -320,7 +336,7 @@ impl Prepared {
         drop(_program_lease);
         let backup = parent.join(format!(".rovai-previous-{}", rovai_web::new_token()?));
         switch_directory(&self.root, &self.incoming, &backup)?;
-        Ok(self.root.join(program("rovai-server")))
+        Ok(self.root.join(program("loom-server")))
     }
     fn launch(&self, executable: PathBuf) -> Result<()> {
         let mut command = Command::new(executable);
@@ -355,7 +371,7 @@ impl Prepared {
                     format!("Program update was not applied: {error:#}"),
                 )?;
                 // A failed preflight/switch has not opened the data with new code.
-                self.launch(self.root.join(program("rovai-server")))
+                self.launch(existing_program(&self.root))
             }
         }
     }
@@ -400,12 +416,9 @@ pub(super) fn helper(path: PathBuf) -> Result<()> {
     #[cfg(windows)]
     {
         // The parent has closed the pipe, but may still be releasing its executable.
+        let current = existing_program(&prepared.root);
         for _ in 0..100 {
-            if fs::OpenOptions::new()
-                .write(true)
-                .open(prepared.root.join(program("rovai-server")))
-                .is_ok()
-            {
+            if fs::OpenOptions::new().write(true).open(&current).is_ok() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -489,9 +502,9 @@ mod tests {
             fs::create_dir_all(&old).unwrap();
             fs::create_dir(&candidate).unwrap();
             fs::write(old.join("package-info"), "old").unwrap();
-            fs::write(old.join("rovai-server"), "old").unwrap();
+            fs::write(old.join("loom-server"), "old").unwrap();
             fs::write(candidate.join("package-info"), "new").unwrap();
-            fs::write(candidate.join("rovai-server"), "new").unwrap();
+            fs::write(candidate.join("loom-server"), "new").unwrap();
             std::os::unix::fs::symlink("revisions/old", prefix.join("current")).unwrap();
             let prepared = Prepared {
                 version: "999.0.0".into(),
@@ -516,7 +529,7 @@ mod tests {
             fs::remove_dir(prefix.join(".install-lock")).unwrap();
             assert_eq!(
                 prepared.apply().unwrap(),
-                prefix.join("current/rovai-server")
+                prefix.join("current/loom-server")
             );
             assert_eq!(
                 fs::read_to_string(prefix.join("current/package-info")).unwrap(),
@@ -528,6 +541,63 @@ mod tests {
                 "a changed active revision cannot be installed again"
             );
         }
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
+    // The rename to `loom-server` cannot strand an installed pre-rename package:
+    // the lease, the failed-apply relaunch, and the Windows helper all act on the
+    // program the installed root really carries, while a success lands on loom-server.
+    #[test]
+    fn pre_rename_rovai_server_install_can_apply_and_fall_back_to_its_own_program() {
+        let fixture = std::env::temp_dir().join(format!(
+            "rovai-update-legacy-program-{}",
+            rovai_web::new_token().unwrap()
+        ));
+        let root = fixture.join("program");
+        let incoming = fixture.join("incoming");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&incoming).unwrap();
+        // Only the pre-rename executable exists in the installed root.
+        fs::write(root.join(program("rovai-server")), "old").unwrap();
+        fs::write(root.join("package-info"), "old").unwrap();
+        fs::write(incoming.join(program("loom-server")), "new").unwrap();
+        fs::write(incoming.join("package-info"), "new").unwrap();
+        assert!(!root.join(program("loom-server")).exists());
+        assert_eq!(
+            active_program(&root),
+            Some(root.join(program("rovai-server")))
+        );
+        assert_eq!(existing_program(&root), root.join(program("rovai-server")));
+        let prepared = Prepared {
+            version: "999.0.0".into(),
+            staging: fixture.clone(),
+            incoming,
+            root: root.clone(),
+            expected_info: "old".into(),
+            managed_prefix: None,
+            revision: "b".repeat(64),
+            arguments: vec![],
+            data: fixture.clone(),
+        };
+        // The lease must be taken on the installed executable, not a file that
+        // does not exist; a held lease from that path still fails the apply.
+        let blocked = fs::File::open(root.join(program("rovai-server"))).unwrap();
+        blocked.try_lock().unwrap();
+        assert!(prepared.apply().is_err());
+        assert_eq!(
+            fs::read_to_string(root.join("package-info")).unwrap(),
+            "old"
+        );
+        drop(blocked);
+        assert_eq!(prepared.apply().unwrap(), root.join(program("loom-server")));
+        assert_eq!(
+            fs::read_to_string(root.join("package-info")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            active_program(&root),
+            Some(root.join(program("loom-server")))
+        );
         fs::remove_dir_all(fixture).unwrap();
     }
 
@@ -567,14 +637,15 @@ mod tests {
         }
         fs::copy(
             std::env::current_exe().unwrap(),
-            root.join(program("rovai-server")),
+            root.join(program("loom-server")),
         )
         .unwrap();
         fs::copy(
             std::env::current_exe().unwrap(),
-            incoming.join(program("rovai-server")),
+            incoming.join(program("loom-server")),
         )
         .unwrap();
+        assert_eq!(existing_program(&root), root.join(program("loom-server")));
         fs::write(root.join("package-info"), "old").unwrap();
         fs::write(incoming.join("package-info"), "new").unwrap();
         fs::write(data.join("sentinel"), "retained data").unwrap();
@@ -614,7 +685,7 @@ mod tests {
             "old"
         );
         assert!(!data.join("restarted").exists());
-        let active_program = fs::File::open(root.join(program("rovai-server"))).unwrap();
+        let active_program = fs::File::open(root.join(program("loom-server"))).unwrap();
         active_program.try_lock_shared().unwrap();
         // Another live instance pins the program. The attempted update must
         // return to the old executable, retaining the staged candidate for retry.

@@ -36,16 +36,130 @@ export function frozenMemberRuntimeDifferences(member, profile) {
   return differences
 }
 
+// A competing App/Core is one exact program image of the current LOOM or the
+// pre-rename Rovai generation. Only the program itself is ever matched, never a
+// command-line argument, so `tail -f /tmp/loom-core.log` is not an App/Core.
+//
+// The admitted images are:
+// * the Core, `loom-core`/`rovai-core`, optionally with `.exe` on Windows, bare
+//   as ps reports it or as an image path such as `target/debug/rovai-core.exe`;
+// * the Windows App, `Loom.exe`, `Rovai AI.exe` and the historical
+//   `Rovai-ai.exe`;
+// * a macOS App bundle binary, `LOOM.app/Contents/MacOS/LOOM` and the Rovai
+//   generation's matching binary. The packaged Core that such an App launches is
+//   already covered by the first bullet.
+//
+// Every admission is exact. A Core is admitted by basename alone: it is the Core
+// wherever it lives, so the macOS bundle's `bin` copy and a Windows install whose
+// command segment is quoted (`"C:\Program Files\…\loom-core.exe"`) or contains
+// spaces are reported without depending on bundle-path parsing. A Core helper
+// (`loom-core-helper`) or a CLI helper (`loom.exe`) is therefore still never
+// reported. Path prefixes are free because a dev build lives in `target/debug` and
+// an installed build wherever the owner unpacked it.
+//
+// The App binary is the only admission that needs its bundle, because `LOOM` is
+// not unique on its own: the `.app` directory must name the same generation as
+// the binary it runs, so a lookalike App (`NotLOOM.app`) is never reported.
+const coreBasename = /^(?:loom-core|rovai-core)(?:\.exe)?$/iu
+const windowsAppBasename = /^(?:loom\.exe|rovai ai\.exe|rovai-ai\.exe)$/iu
+
+// A bundle path contains real spaces (`Rovai AI.app`, `Rovai AI`), so both bundle
+// forms are matched as a whole path anchored at the start of the command: the
+// bundle directory names the generation and the element after `Contents/MacOS` is
+// the binary it runs. Each path element is either whitespace-free or is a
+// complete `.app` directory, so a lookalike directory such as `NotLOOM.app` can
+// never satisfy the `.app` boundary by suffix matching, and an argument that
+// merely names a bundle (`tail -f /Applications/LOOM.app/...`) never matches
+// because its program segment is not an absolute bundle path.
+const bundleSegment = '(?:[^\\/\\s]+\\/|[^\\/]+?\\.app\\/)'
+const bundleRoot = `^\\/(?:${bundleSegment})*`
+const bundleBinary = new RegExp(`${bundleRoot}(Rovai AI|Rovai-ai|LOOM)\\.app\\/Contents\\/MacOS\\/(Rovai AI|Rovai-ai|LOOM)(?:$|\\s)`, 'u')
+const bundledCore = new RegExp(`${bundleRoot}(Rovai AI|Rovai-ai|LOOM)\\.app\\/Contents\\/Resources\\/bin\\/(rovai-core|loom-core)(?:$|\\s)`, 'u')
+
+// The `.app` directory names the generation, and what runs inside it must be
+// that generation's own, so `LOOM.app` never reports a Rovai binary by accident.
+function sameGeneration(bundle, image) {
+  const generation = bundle === 'LOOM' ? 'loom' : 'rovai'
+  return image.toLowerCase().startsWith(generation)
+}
+
+function bundleImageFor(command) {
+  const match = bundleBinary.exec(command)
+  return match ? sameGeneration(match[1], match[2]) : false
+}
+
+function bundledCoreFor(command) {
+  const match = bundledCore.exec(command)
+  return match ? sameGeneration(match[1], match[2]) : false
+}
+
+function programBasename(path) {
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
+// Windows reports a program path with spaces either quoted (handled by
+// `programSegment`) or bare. A bare one cannot be split on whitespace, so its
+// leading drive path up to the exact Core name is matched instead. `C:\Program
+// Files\LOOM\loom-core.exe --x` matches; `grep rovai-core /tmp/ps.txt` and
+// `tail -f /tmp/rovai-core.log` do not, because neither starts with a drive path.
+const ledDriveCorePath = /^"?[A-Za-z]:[^"\n]*[\\/](?:loom-core|rovai-core)(?:\.exe)?(?=$|[\s"])/iu
+
+// The program segment is `args[0]` as the process table reports it. A path that
+// contains spaces cannot be split on whitespace, so the surrounding quotes are
+// honored first; everything after the segment is an argument and never makes a
+// row a competing App/Core.
+function programSegment(command) {
+  const trimmed = command.trim()
+  if (trimmed.startsWith('"')) {
+    const close = trimmed.indexOf('"', 1)
+    if (close > 0) return trimmed.slice(1, close)
+  }
+  return trimmed.split(/\s+/u, 1)[0] ?? ''
+}
+
+// A packaged App keeps its CLI and its Core together under `resources/bin`; only
+// the Core there is the App's Core, the CLI next to it is a helper.
+function isPackagedHelper(path) {
+  return /\/resources\/bin\/[^/]+$/iu.test(path)
+}
+
+/**
+ * True when one process-table row is a LOOM/Rovai App or Core, in either the
+ * current or the pre-rename generation. Exported so the exact admission
+ * boundary can be asserted without a live process on the test host.
+ */
+export function isCompetingRovaiProcess(process) {
+  // Windows rows carry a dashed executable path; POSIX rows only a ps command.
+  const executable = (process.executable ?? '').replaceAll('\\', '/')
+  const command = process.command ?? ''
+  // The full executable path identifies the program exactly. `loom.exe` is also
+  // the CLI under an App's `Resources/bin`, so a Windows App image is only an
+  // App when it is a top-level program of a build, not a helper below one.
+  const image = programBasename(executable)
+  if (windowsAppBasename.test(image) && !isPackagedHelper(executable)) return true
+  // A ps command line is reduced to its program segment, i.e. `args[0]`: the
+  // rest of the line is arguments and must never make a row a competing
+  // App/Core. Windows reports that segment quoted and with backslashes, so the
+  // quotes are dropped and the dashes normalized before its basename is taken.
+  const program = programBasename(programSegment(command).replaceAll('\\', '/'))
+  // An exact Core basename is the Core, wherever it lives: a dev build, a Windows
+  // install, or the packaged copy inside a macOS App bundle. It is the Core itself,
+  // not a helper, so no bundle has to agree with it.
+  if (coreBasename.test(program)) return true
+  // A Windows command line that names a Core behind a drive path but carries
+  // spaces is not splittable, so its leading path is matched as a whole. The
+  // fallback is limited to drive-letter commands, so a POSIX argument such as
+  // `cat /Applications/LOOM.app/Contents/Resources/bin/loom-core` stays an argument.
+  if (ledDriveCorePath.test(command.trim())) return true
+  // A bundle path that contains spaces cannot yield a program segment, so the
+  // bundle forms are matched on the whole command instead; the bundle and the
+  // binary or Core inside it must name the same generation.
+  if (bundleImageFor(command)) return true
+  return bundledCoreFor(command)
+}
+
 export async function findCompetingRovaiProcesses() {
-  return (await processTable()).filter((process) => {
-    const executable = process.executable?.replaceAll('\\', '/') ?? ''
-    const command = process.command
-    return /\/rovai-core\.exe$/iu.test(executable)
-      || /\/Rovai-ai\.exe$/iu.test(executable)
-      || /^(?:\S*\/)rovai-core(?:\s|$)/.test(command)
-      || /^rovai-core(?:\s|$)/.test(command)
-      || /^\S*Rovai(?:-ai| AI)\.app\/Contents\/MacOS\/Rovai(?:-ai| AI)(?:\s|$)/.test(command)
-  })
+  return (await processTable()).filter(isCompetingRovaiProcess)
 }
 
 export async function processTable() {
@@ -143,7 +257,7 @@ export function startQualificationCore({
     child.once('close', (code, signal) => {
       closeResult = { code, signal }
       resolveClose(closeResult)
-      if (!stopping) rejectPending(new Error(`rovai-core exited early (code=${code}, signal=${signal})`))
+      if (!stopping) rejectPending(new Error(`Core (${executable}) exited early (code=${code}, signal=${signal})`))
     })
   })
   child.stderr.on('data', (chunk) => {
@@ -157,7 +271,7 @@ export function startQualificationCore({
     try {
       message = JSON.parse(line)
     } catch (error) {
-      rejectPending(new Error(`rovai-core emitted invalid JSON: ${error.message}`))
+      rejectPending(new Error(`Core (${executable}) emitted invalid JSON: ${error.message}`))
       return
     }
     if (message.kind === 'core_startup') {
@@ -200,7 +314,7 @@ export function startQualificationCore({
     get stderrTail() { return stderrTail },
     executable,
     request(method, params = {}, timeoutMs = 60_000) {
-      if (child.exitCode !== null) return Promise.reject(new Error(`rovai-core is not running: ${method}`))
+      if (child.exitCode !== null) return Promise.reject(new Error(`Core (${executable}) is not running: ${method}`))
       const id = nextId++
       return new Promise((resolveRequest, rejectRequest) => {
         const timer = setTimeout(() => {
@@ -225,7 +339,7 @@ export function startQualificationCore({
       ])
       if (child.exitCode === null) child.kill('SIGKILL')
       await closePromise
-      rejectPending(new Error('rovai-core stopped'))
+      rejectPending(new Error(`Core (${executable}) stopped`))
       return {
         ...closeResult,
         stderrDigest: stderrHash.digest('hex'),

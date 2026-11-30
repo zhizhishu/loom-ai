@@ -7,6 +7,7 @@ import { hostServerTargetKey, serverTarget } from './lib/sidecar-targets.mjs'
 import { archiveServerPackage } from './lib/server-archive.mjs'
 import { inspectLinuxServerAbi } from './lib/linux-server-abi.mjs'
 import { makeWebUiWorldReadable } from './lib/server-package-permissions.mjs'
+import { installPreRenameProgramAliases } from './lib/server-compat-programs.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const arguments_ = process.argv.slice(2)
@@ -32,10 +33,10 @@ function run(command, args) {
 }
 // A Desktop build may empty out/web while native Rust compilation runs.
 // Own this UI build directory until the matching package has been copied.
-const webBuildDirectory = mkdtempSync(join(tmpdir(), 'rovai-server-web-'))
+const webBuildDirectory = mkdtempSync(join(tmpdir(), 'loom-server-web-'))
 try {
   run('pnpm', ['build:web', '--outDir', webBuildDirectory])
-  run('cargo', ['build', '--locked', '-p', 'rovai-host', '-p', 'rovai-core', '--bin', 'rovai-host', '--bin', 'rovai-server', '--bin', 'rovai', ...(debug ? [] : ['--release'])])
+  run('cargo', ['build', '--locked', '-p', 'rovai-host', '-p', 'rovai-core', '--bin', 'loom-host', '--bin', 'loom-server', '--bin', 'loom', ...(debug ? [] : ['--release'])])
   if (customOutput) {
     mkdirSync(dirname(destination), { recursive: true })
     mkdirSync(destination) // Refuse a concurrently created installation, too.
@@ -43,11 +44,12 @@ try {
     rmSync(destination, { recursive: true, force: true })
     mkdirSync(destination, { recursive: true })
   }
-  for (const name of ['rovai-host', 'rovai-server', 'rovai']) {
+  for (const name of ['loom-host', 'loom-server', 'loom']) {
     const executable = `${name}${target.executableSuffix}`
     copyFileSync(join(repository, 'target', profile, executable), join(destination, executable))
     if (target.platform !== 'win32') chmodSync(join(destination, executable), 0o755)
   }
+  installPreRenameProgramAliases(destination, target)
   if (!existsSync(join(webBuildDirectory, 'index.html'))) throw new Error('Server WebUI build is missing index.html')
   // The Vite build directory is a 0700 mkdtemp, so the staged WebUI inherits
   // that private mode; normalize it so the package itself is world-readable.
@@ -85,8 +87,8 @@ try {
     schemaVersion: 1, version, commit, dirty, target: target.key, rustTarget: target.rustTarget,
     profile, qualification: 'development-preview', files
   }, null, 2) + '\n')
-  execFileSync(join(destination, `rovai-host${target.executableSuffix}`), ['--version'], { stdio: 'inherit' })
-  execFileSync(join(destination, `rovai-server${target.executableSuffix}`), ['--version'], { stdio: 'inherit' })
+  execFileSync(join(destination, `loom-host${target.executableSuffix}`), ['--version'], { stdio: 'inherit' })
+  execFileSync(join(destination, `loom-server${target.executableSuffix}`), ['--version'], { stdio: 'inherit' })
   console.log(`Server preview staged at ${destination}`)
   const archive = archiveServerPackage(destination, customOutput ? `${destination}-release` : join(repository, 'out/server/releases', key), { version, target: key })
   console.log(`Unpublished Server archive: ${archive.archive}`)

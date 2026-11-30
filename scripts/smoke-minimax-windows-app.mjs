@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { createMinimaxFixture, repository, digest } from './lib/minimax-live-qualification.mjs'
+import { packagedCorePath } from './lib/core-binary-paths.mjs'
 
 const f=await createMinimaxFixture({native:process.argv[2],nativeScript:process.env.ROVAI_MINIMAX_NATIVE_SCRIPT,phase:'packaged-app'})
 const app=process.argv[3]
@@ -12,7 +13,7 @@ let error
 try {
   // The helper Core only prepares the private Native profile. The App launches
   // its own bundled sidecar, whose fingerprint is the relevant execution proof.
-  f.report.appCoreSha256=digest(await readFile(join(dirname(app),'resources/bin/rovai-core.exe')))
+  f.report.appCoreSha256=digest(await readFile(packagedCorePath({ appPath: app })))
   f.report.appAsarSha256=digest(await readFile(join(dirname(app),'resources/app.asar')))
   const fixture=join(f.root,'shutdown'),output=join(f.root,'captures')
   // The production default asks before closing. Set only this fixture's explicit

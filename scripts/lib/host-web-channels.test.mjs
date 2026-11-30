@@ -16,7 +16,7 @@ const vite = await createViteServer({ root, configFile: false, appType: 'custom'
 const { createHostChannelHandler, parseHostChannelRequest } = await vite.ssrLoadModule('/apps/desktop/src/main/host-channels.ts')
 await vite.close()
 const uiDirectory = process.env.ROVAI_WEB_UI ?? join(root, 'out/web')
-const binary = process.env.ROVAI_HOST_BIN ?? join(root, 'target/debug', process.platform === 'win32' ? 'rovai-host.exe' : 'rovai-host')
+const binary = process.env.ROVAI_HOST_BIN ?? join(root, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 
 // Real Axum/auth/Host/parent pipe and production Main adapter; platform service
 // is a controlled fixture, no real account login or Bot publication occurs.

@@ -8,14 +8,14 @@ const packageMetadata = JSON.parse(readFileSync(
 
 describe('desktop package metadata', () => {
   it('keeps the visible brand separate from Electron helper bundle identity', () => {
-    expect(packageMetadata.productName).toBe('Rovai AI')
+    expect(packageMetadata.productName).toBe('LOOM')
     expect(packageMetadata.version).toBe('0.5.1')
-    expect(packageMetadata.build.productName).toBe('Rovai AI')
+    expect(packageMetadata.build.productName).toBe('LOOM')
     expect(packageMetadata.build.mac.executableName).toBeUndefined()
-    expect(packageMetadata.build.win.executableName).toBe('Rovai-ai')
-    expect(packageMetadata.build.mac.artifactName).toBe('Rovai-AI-${version}-${arch}.${ext}')
-    expect(packageMetadata.build.win.artifactName).toBe('Rovai-AI-${version}-${arch}.${ext}')
-    expect(packageMetadata.build.mac.extendInfo.CFBundleDisplayName).toBe('Rovai AI')
+    expect(packageMetadata.build.win.executableName).toBe('Loom')
+    expect(packageMetadata.build.mac.artifactName).toBe('LOOM-${version}-${arch}.${ext}')
+    expect(packageMetadata.build.win.artifactName).toBe('LOOM-${version}-${arch}.${ext}')
+    expect(packageMetadata.build.mac.extendInfo.CFBundleDisplayName).toBe('LOOM')
     expect(packageMetadata.build.mac.extendInfo.CFBundleName).toBeUndefined()
   })
 
@@ -61,46 +61,46 @@ describe('desktop package metadata', () => {
     expect(packageMetadata.scripts.dev).not.toContain('native:build:macos')
     expect(packageMetadata.scripts['build:desktop']).not.toContain('native:build:macos')
     expect(packageMetadata.build.mac.extraResources.map(({ to }: { to: string }) => to)).toEqual([
-      'bin/rovai-core',
-      'bin/rovai-host',
-      'bin/rovai',
+      'bin/loom-core',
+      'bin/loom-host',
+      'bin/loom',
       'web-ui',
       'skills'
     ])
   })
 
-  it('packages only Rovai-owned target-specific sidecars', () => {
+  it('packages only LOOM-owned target-specific sidecars', () => {
     expect(packageMetadata.build.mac.extraResources).toEqual([
       {
-        from: 'resources/bin/macos-${arch}/rovai-core',
-        to: 'bin/rovai-core'
+        from: 'resources/bin/macos-${arch}/loom-core',
+        to: 'bin/loom-core'
       },
-      { from: 'resources/bin/macos-${arch}/rovai-host', to: 'bin/rovai-host' },
+      { from: 'resources/bin/macos-${arch}/loom-host', to: 'bin/loom-host' },
       {
-        from: 'resources/bin/macos-${arch}/rovai',
-        to: 'bin/rovai'
+        from: 'resources/bin/macos-${arch}/loom',
+        to: 'bin/loom'
       },
       { from: 'out/web', to: 'web-ui' },
       { from: 'skills', to: 'skills' }
     ])
     expect(packageMetadata.build.win.extraResources).toEqual([
       {
-        from: 'resources/bin/windows-x64/rovai-core.exe',
-        to: 'bin/rovai-core.exe'
+        from: 'resources/bin/windows-x64/loom-core.exe',
+        to: 'bin/loom-core.exe'
       },
-      { from: 'resources/bin/windows-x64/rovai-host.exe', to: 'bin/rovai-host.exe' },
+      { from: 'resources/bin/windows-x64/loom-host.exe', to: 'bin/loom-host.exe' },
       {
-        from: 'resources/bin/windows-x64/rovai.exe',
-        to: 'bin/rovai.exe'
+        from: 'resources/bin/windows-x64/loom.exe',
+        to: 'bin/loom.exe'
       },
       { from: 'out/web', to: 'web-ui' },
       { from: 'skills', to: 'skills' }
     ])
     expect(packageMetadata.build).not.toHaveProperty('extraResources')
     expect(packageMetadata.build.mac.binaries).toEqual([
-      'Contents/Resources/bin/rovai-core',
-      'Contents/Resources/bin/rovai-host',
-      'Contents/Resources/bin/rovai'
+      'Contents/Resources/bin/loom-core',
+      'Contents/Resources/bin/loom-host',
+      'Contents/Resources/bin/loom'
     ])
     expect(JSON.stringify(packageMetadata.build)).not.toMatch(/dws/iu)
     expect(Object.keys(packageMetadata.scripts).some((name) => name.startsWith('dws:'))).toBe(false)

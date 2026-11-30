@@ -9,7 +9,7 @@
 
 ## Validate and submit
 
-1. Check file access, format and import limits in `rovai member create --help` before preparing a preview or creation input. Use PNG/JPEG by default; GIF only when supplied or explicitly requested. Use a smaller file if over budget; automatic GIF compression is unavailable.
+1. Check file access, format and import limits in `loom member create --help` before preparing a preview or creation input. Use PNG/JPEG by default; GIF only when supplied or explicitly requested. Use a smaller file if over budget; automatic GIF compression is unavailable.
 2. For generated images, check that the subject matches the plan and remains recognizable at avatar size.
 3. Pass the readable local image path to `--avatar-file`; no specific directory is required.
 

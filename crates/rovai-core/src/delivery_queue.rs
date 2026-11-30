@@ -2892,7 +2892,7 @@ mod tests {
 
         // A file-only runtime must not be ordered to run a CLI it may not expose, and no Candidate may
         // be promised on its behalf.
-        assert!(instructions.contains("If this Run exposes the rovai LOOM CLI"));
+        assert!(instructions.contains("If this Run exposes the loom LOOM CLI"));
         assert!(
             !instructions.contains("Read current state with"),
             "an execute handoff must not demand a CLI unconditionally: {instructions}"

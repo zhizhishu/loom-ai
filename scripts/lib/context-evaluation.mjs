@@ -1,5 +1,5 @@
 import { copyFile, mkdir, readFile, writeFile, open, unlink, readdir } from 'node:fs/promises'
-import { join, resolve, isAbsolute } from 'node:path'
+import { join, resolve, isAbsolute, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { digestFile, digestJson, runCaptured, verifyStoredCaseSeal, writePrivateJsonExclusive } from './qualification-common.mjs'
 import { loadQualificationResultHistory, computeQualificationEvaluatorDigest } from './qualification-recovery.mjs'
@@ -9,6 +9,7 @@ import { SUBSTANTIATION_OUTCOME_RUBRIC, HISTORY_OUTCOME_RUBRIC, SOURCE_OUTCOME_R
 import { readJudgeExecutionFailures, PROCESS_JUDGE_RUBRIC, OUTCOME_JUDGE_RUBRIC } from './qualification-judge-views.mjs'
 import { validateRegressionConfiguration } from './context-regression-fixture.mjs'
 import { runCurrentContractConformance } from '../benchmark/execution/current-contract-runner.mjs'
+import { debugProgramPaths } from './core-binary-paths.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
@@ -34,16 +35,17 @@ export async function buildProduct(repository, directory, { timeoutMs = 30 * 60_
   repository = resolve(repository); directory = resolve(directory)
   await mkdir(directory, { mode: 0o700 })
   const before = await sourceFingerprint(repository)
-  const command = ['cargo', 'build', '--locked', '-p', 'rovai-core', '--bin', 'rovai-core', '--bin', 'rovai', '--target-dir', join(repository, 'target')]
+  const command = ['cargo', 'build', '--locked', '-p', 'rovai-core', '--bin', 'loom-core', '--bin', 'loom', '--target-dir', join(repository, 'target')]
   const execution = await runCaptured(command[0], command.slice(1), { cwd: repository, timeoutMs, maxOutputBytes: 16 * 1024 * 1024 })
   await writePrivateJsonExclusive(join(directory, 'build-execution.json'), execution)
   if (execution.code !== 0 || execution.timedOut || execution.outputOverflow) throw new Error('Product build did not complete; build evidence retained')
   const after = await sourceFingerprint(repository)
   if (digestJson(before) !== digestJson(after)) throw new Error('Source changed while building')
-  const extension = process.platform === 'win32' ? '.exe' : ''
-  const core = join(directory, `rovai-core${extension}`), cli = join(directory, `rovai${extension}`)
-  await copyFile(join(repository, 'target', 'debug', `rovai-core${extension}`), core)
-  await copyFile(join(repository, 'target', 'debug', `rovai${extension}`), cli)
+  // Both built programs are the generation table's, not this module's spelling.
+  const programs = debugProgramPaths({ repositoryRoot: repository })
+  const core = join(directory, basename(programs.core)), cli = join(directory, basename(programs.cli))
+  await copyFile(programs.core, core)
+  await copyFile(programs.cli, cli)
   const manifest = { schemaVersion: 1, repository, core, cli, source: after, coreDigest: await digestFile(core), cliDigest: await digestFile(cli), builtAt: new Date().toISOString(), command, profile: 'debug' }
   await writePrivateJsonExclusive(join(directory, 'product.json'), manifest)
   return manifest

@@ -8,21 +8,24 @@
 | 文件 | 用途 |
 | --- | --- |
 | `loom-node.exe` | 节点程序，外连 Server 的 `/api/v1/nodes/connect` |
-| `rovai.exe` | 同一份源码编出的 Rovai CLI helper；`loom-node.exe` 需要它在同目录 |
+| `loom.exe` | 同一份源码编出的 LOOM CLI helper；`loom-node.exe` 需要它在同目录 |
 | `Connect-LoomNode.ps1` | 连接 / 重连脚本，读取配对码并前台启动 `loom-node.exe` |
 | `README.md` | 本文件 |
 
 包里没有 Server、Web UI、Pi runtime 或 computer helper；解压后请让这四个文件保持在同一目录。
 
-`rovai.exe` 不是 Server，也不是另一个节点：它是 `loom-node.exe` 的本地 CLI helper。
-`loom-node.exe` 默认在同目录里找 `rovai.exe`，找不到就无法使用持久原生会话（它会报
-`builtin_helper_missing`）。所以不要只拷 `loom-node.exe`，四个文件要一起留着。`rovai.exe`
+`loom.exe` 不是 Server，也不是另一个节点：它是 `loom-node.exe` 的本地 CLI helper。
+`loom-node.exe` 默认在同目录里找 `loom.exe`，找不到就无法使用持久原生会话（它会报
+`builtin_helper_missing`）。所以不要只拷 `loom-node.exe`，四个文件要一起留着。`loom.exe`
 与 `loom-node.exe` 必须来自同一次构建，不要混用不同版本的这两个文件。
+
+程序文件名统一为 `loom-*`/`loom.exe`（安装包内的 Host、Server、Core、CLI 也一样）；crate 名、
+环境变量名（如 `ROVAI_HOST_BIN`）、数据目录和协议字段仍是既有名称，未随文件改名变化。
 
 ## 首次配对（只需要一次）
 
 1. 在 Server 上取一个一次性配对码（短时有效、只能用一次）：
-   `rovai-server node-pair --data-dir <Server 数据目录>`，它会在 stdout 打印配对码，并在 stderr 打印 `connect:` 地址。
+   `loom-server node-pair --data-dir <Server 数据目录>`，它会在 stdout 打印配对码，并在 stderr 打印 `connect:` 地址。
 2. 在节点机上运行脚本，把 `connect:` 地址原样传给 `-Server`：
 
    ```powershell
@@ -36,7 +39,7 @@
 脚本也支持非交互：标准输入被重定向时，它只读第一行当配对码。同机示例：
 
 ```powershell
-rovai-server node-pair --data-dir C:\loom-server | powershell -NoProfile -ExecutionPolicy Bypass -File .\Connect-LoomNode.ps1 -Server ws://127.0.0.1:8767/api/v1/nodes/connect
+loom-server node-pair --data-dir C:\loom-server | powershell -NoProfile -ExecutionPolicy Bypass -File .\Connect-LoomNode.ps1 -Server ws://127.0.0.1:8767/api/v1/nodes/connect
 ```
 
 注意：不要把配对码写进命令行（有的 shell 会把命令行记进历史）。

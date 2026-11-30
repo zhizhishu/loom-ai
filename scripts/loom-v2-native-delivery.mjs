@@ -31,7 +31,7 @@
 //    dispatch 行 + deliveryId 已附加"间接证明，不能从读回直接核 dedupe key；
 // 5. 读回完整性由 `camps.open` 的 `coverage` 声明；`coverage.agentRuns.complete !== true` 时
 //    本文件**绝不**把"没找到 Run"当作"没有 Run"。
-// 6. **已实测的缓存二进制—源码漂移**：本机缓存的 `rovai-core` 在 `loom.control.configure` 上
+// 6. **已实测的缓存二进制—源码漂移**：本机缓存的 `loom-core` 在 `loom.control.configure` 上
 //    要求"每个 Task 恰好一个 reviewer"（`LOOM_CONTROL_REVIEWER_INVALID: every Task needs
 //    exactly one reviewer; missing <task>`），而当前源码 `loom/control.rs:1302-1387` 只校验
 //    **已提供**的 reviewer，不做完整性检查。本文件不放宽 Core 检查、不伪造接受，只如实声明：
@@ -1033,7 +1033,7 @@ export async function startNativeDispatch({
  * 在一个独占隔离 Core 里跑一次"计划 → 已批准 policy → Core 自己派发 → 读回 Run 身份"的闭环。
  *
  * 诚实边界（每次运行都随 evidence 返回）：
- * - 二进制是仓库既有 `target/debug/rovai-core(.exe)`，本文件从不编译（`cargoBuildInvoked=false`）；
+ * - 二进制是仓库既有 `target/debug/loom-core(.exe)`，本文件从不编译（`cargoBuildInvoked=false`）；
  * - 没有配置任何 Runtime，所以真实结果是 `waiting_for_runtime` 之类，**不会**有 Run 被物化；
  *   这就是诚实的 BLOCKED/queued，不是完成；
  * - `loom.control.configure` 的批准人是 Host 注入的 local_user，不是用户 UI 批准；

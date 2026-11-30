@@ -10,6 +10,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { startQualificationCore } from './lib/qualification-core.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 import { sharedNativeTestHistory } from './lib/native-resume-probe-history.mjs'
@@ -195,7 +196,7 @@ function query(sql, ...params) {
 }
 async function setStage(value) { stage = value; await writeFile(stagePath, value, { mode: 0o600 }) }
 async function startCore() {
-  core = startQualificationCore({ coreExecutable: join(repo, 'target/debug/rovai-core'), dataDirectory: data,
+  core = startQualificationCore({ coreExecutable: debugCorePath({ repositoryRoot: repo }), dataDirectory: data,
     workingDirectory: project, runtimeCacheDirectory: join(fixture, 'cache'), mcpConfigPath: join(data, 'mcp.json'),
     onNotification: message => {
       if (['agent_run.started','agent_run.native_session_bound','agent_run.native_session_continuity_lost','agent_run.terminal','error'].includes(message.method)) notifications.push({ stage, ...message })

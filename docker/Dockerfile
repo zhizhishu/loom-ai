@@ -3,7 +3,7 @@
 # LOOM Host + Web container — CANDIDATE (`--debug`) build only.
 #
 # Scope and non-claims:
-#   * Ships the standalone Server (`rovai-server`) plus its matching WebUI and
+#   * Ships the standalone Server (`loom-server`) plus its matching WebUI and
 #     bundled Skill library. Host+Web only.
 #   * The Pi runtime is NOT bundled. `scripts/build-server.mjs` packages no Pi
 #     assets, so this image cannot start a Pi agent. Do not claim otherwise
@@ -69,7 +69,7 @@ COPY --chown=root:root healthcheck.sh /usr/local/bin/loom-healthcheck
 
 RUN chmod 0755 /usr/local/bin/loom-entrypoint \
  && chmod 0755 /usr/local/bin/loom-healthcheck \
- && chmod 0755 /opt/rovai/rovai-server /opt/rovai/rovai-host /opt/rovai/rovai \
+ && chmod 0755 /opt/rovai/loom-server /opt/rovai/loom-host /opt/rovai/loom \
  && test -f /opt/rovai/web-ui/index.html \
  && test -f /opt/rovai/skills/cli-operations/SKILL.md \
  && test -f /opt/rovai/manifest.json \

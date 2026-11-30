@@ -137,7 +137,7 @@ test('Dockerfile COPY sources match the workflow staging directory exactly', () 
 test('the entrypoint execs the native Server and refuses implicit credentials', () => {
   assert.match(entrypoint, /^set -eu$/m)
   assert.match(entrypoint, /^umask 077$/m)
-  assert.match(entrypoint, /program=\/opt\/rovai\/rovai-server/)
+  assert.match(entrypoint, /program=\/opt\/rovai\/loom-server/)
   assert.match(entrypoint, /exec "\$program" "\$@"/)
   assert.match(entrypoint, /refusing \$name: this image has no automatic authentication/)
   assert.match(entrypoint, /ROVAI_TOKEN ROVAI_SERVER_TOKEN ROVAI_WEB_TOKEN ADMIN_TOKEN/)

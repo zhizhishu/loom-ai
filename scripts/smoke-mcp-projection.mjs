@@ -17,6 +17,7 @@ import { createInterface } from 'node:readline'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { prepareDshSmokeHome } from './lib/dsh-smoke-home.mjs'
 import { createConfiguredCampAndSend, composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
@@ -678,9 +679,7 @@ function adapterName(adapterKind) {
 }
 
 function startCore() {
-  const coreExecutable = process.env.ROVAI_CORE_EXECUTABLE
-    ? resolve(process.env.ROVAI_CORE_EXECUTABLE)
-    : join(root, 'target', 'debug', 'rovai-core')
+  const coreExecutable = debugCorePath({ repositoryRoot: root, override: process.env.ROVAI_CORE_EXECUTABLE })
   const coreEnvironment = { ...process.env, GROK_HOME: grokHome,
     ...(adapters.includes('deepseek-harness') ? { DSH_HOME: dshHome } : {}) }
   const child = spawn(coreExecutable, [

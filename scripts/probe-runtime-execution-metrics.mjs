@@ -2,11 +2,13 @@
 // only field names, identities, numeric counts and timings are retained by the probe.
 import { mkdtemp, mkdir, writeFile, chmod, readFile, realpath, copyFile, cp } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
-import { join, resolve, dirname } from 'node:path'
+import { join, resolve, dirname, basename } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { startQualificationCore } from './lib/qualification-core.mjs'
+import { CURRENT_PACKAGE_GENERATION, stagedCorePath } from './lib/core-binary-paths.mjs'
+import { PACKAGE_GENERATIONS } from './lib/package-generation.mjs'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend, composerDocumentForAddress } from './lib/create-configured-camp.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
@@ -42,11 +44,23 @@ if (kind === 'kimi-code-cli' && !process.env.ROVAI_METRICS_NATIVE_HOME) {
 const fixture = await realpath(process.env.ROVAI_METRICS_FIXTURE_ROOT ?? await mkdtemp(join(tmpdir(), `rovai-runtime-metrics-${kind}-`)))
 const data = join(fixture, 'user-data'), workspacePath = join(fixture, 'workspace')
 const rawPath = join(fixture, 'native-shapes.jsonl')
-const coreSource = process.env.ROVAI_METRICS_CORE ?? join(repository, 'resources/bin/macos-arm64/rovai-core')
-const fixtureCore = join(fixture, 'rovai-core')
+// An explicit Core still wins over the staged default, so an operator can drive
+// any build; the CLI copied beside it is then that Core's own generation.
+const coreSource = process.env.ROVAI_METRICS_CORE
+  ?? stagedCorePath({ repositoryRoot: repository, targetKey: 'macos-arm64' })
+// The fixture copy keeps the source program name, so this probe never spells one.
+const fixtureCore = join(fixture, basename(coreSource))
+// Core resolves its bundled Agent CLI beside its own executable, so the fixture
+// needs the same generation's CLI. The name table is the only place that
+// spelling lives: the chosen Core's generation picks it, and a Core that is
+// neither shipped spelling keeps the current generation.
+const coreFile = basename(coreSource)
+const cliGeneration = Object.keys(PACKAGE_GENERATIONS).find(name => coreFile === PACKAGE_GENERATIONS[name].core
+  || coreFile === `${PACKAGE_GENERATIONS[name].core}.exe`) ?? CURRENT_PACKAGE_GENERATION
+const cliFile = `${PACKAGE_GENERATIONS[cliGeneration].cli}${coreFile.endsWith('.exe') ? '.exe' : ''}`
 await copyFile(coreSource, fixtureCore); await chmod(fixtureCore, 0o700)
-await copyFile(join(dirname(coreSource), 'rovai'), join(fixture, 'rovai'))
-await chmod(join(fixture, 'rovai'), 0o700)
+await copyFile(join(dirname(coreSource), cliFile), join(fixture, cliFile))
+await chmod(join(fixture, cliFile), 0o700)
 // Release Core resolves bundled Skills beside its owned executable. Copy the
 // source bundle; the installed library remains isolated under this fixture.
 await cp(join(repository, 'skills'), join(fixture, 'skills'), { recursive: true })
@@ -237,7 +251,7 @@ try {
   const workspace = await core.request('workspaces.inspect', { path: workspacePath })
   const accepted = await createConfiguredCampAndSend(core.request, { commandId: crypto.randomUUID(), workspace,
     memberAgentIds: ['agent_1'], defaultLeadAgentId: 'agent_1',
-    body: (process.env.ROVAI_METRICS_PROMPT_FILE ? await readFile(process.env.ROVAI_METRICS_PROMPT_FILE, 'utf8') : process.env.ROVAI_METRICS_PROMPT) ?? 'This is an isolated native usage and context acceptance. Analyze consistency, retries and recovery in a library catalogue. Use a read-only shell command to inspect the workspace, then explain the design in about 600 words. Do not delegate or modify files. Finally use rovai send --public-only for a brief completion, following Session Charter. Finish normally.',
+    body: (process.env.ROVAI_METRICS_PROMPT_FILE ? await readFile(process.env.ROVAI_METRICS_PROMPT_FILE, 'utf8') : process.env.ROVAI_METRICS_PROMPT) ?? 'This is an isolated native usage and context acceptance. Analyze consistency, retries and recovery in a library catalogue. Use a read-only shell command to inspect the workspace, then explain the design in about 600 words. Do not delegate or modify files. Finally use "$ROVAI_AGENT_CLI" send --public-only for a brief completion, following Session Charter. Finish normally.',
     purpose: 'Native Usage and Session Context acceptance' })
   campId = accepted.payload.threadId ?? accepted.payload.campId
   const deadline = performance.now() + Number(process.env.ROVAI_METRICS_TIMEOUT_MS ?? 480000)
@@ -276,7 +290,7 @@ try {
           }
           const followup = process.env.ROVAI_METRICS_FOLLOWUP_PROMPT_FILE
             ? await readFile(process.env.ROVAI_METRICS_FOLLOWUP_PROMPT_FILE, 'utf8')
-            : 'Continue in this same native session for a second isolated metrics acceptance. Explain retry ownership in about 250 words, run sleep 3 once, then briefly describe recovery. Do not delegate or change files. Send a short completion with rovai send --public-only and finish normally.'
+            : 'Continue in this same native session for a second isolated metrics acceptance. Explain retry ownership in about 250 words, run sleep 3 once, then briefly describe recovery. Do not delegate or change files. Send a short completion with "$ROVAI_AGENT_CLI" send --public-only and finish normally.'
           await core.request('camp.messages.send', { commandId: crypto.randomUUID(), campId,
             content: composerDocumentForAddress({ mode: 'default' }, followup),
             sourceAttachments: [], quotes: [], replyToCampMessageId: null,

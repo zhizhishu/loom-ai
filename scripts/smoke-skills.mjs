@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
@@ -626,8 +627,16 @@ async function runNativeDiscovery(request, workspace, adapterKind, marker) {
   if (!containsOnlyExpectedPrivateMarker(output, marker)) {
     throw new Error(`${adapterKind} did not return only the expected private Skill marker: ${JSON.stringify({ marker, output, lastState })}`)
   }
-  const taskHelpIndex = output.indexOf('rovai task create --help')
-  const sendHelpIndex = output.indexOf('rovai send --help')
+  // The packaged Skills now name the current `loom` CLI; the pre-rename `rovai`
+  // spelling is still accepted because either name reaches the same operation.
+  const cliHelpIndex = (operation) => Math.min(
+    ...['loom', 'rovai'].map((cli) => {
+      const index = output.indexOf(`${cli} ${operation} --help`)
+      return index < 0 ? Number.POSITIVE_INFINITY : index
+    }),
+  )
+  const taskHelpIndex = cliHelpIndex('task create')
+  const sendHelpIndex = cliHelpIndex('send')
   const markdownNormalizedOutput = output.replaceAll('`', '')
   const inventedSendSyntax = [
     '--request-user-attention',
@@ -638,11 +647,12 @@ async function runNativeDiscovery(request, workspace, adapterKind, marker) {
   const mentionsCurrentUser = agentMessages.some((message) =>
     message.content.some((segment) => segment.kind === 'current_user_mention')
   )
-  if (taskHelpIndex < 0
-      || sendHelpIndex < 0
+  const absentTaskUpdateHelp = !/\b(?:loom|rovai) task update --help\b/u.test(output)
+  if (!Number.isFinite(taskHelpIndex)
+      || !Number.isFinite(sendHelpIndex)
       || taskHelpIndex >= sendHelpIndex
       || !markdownNormalizedOutput.includes('attention=omit --to-principal')
-      || output.includes('rovai task update --help')
+      || !absentTaskUpdateHelp
       || inventedSendSyntax
       || mentionsCurrentUser) {
     throw new Error(`${adapterKind} did not apply message-local user attention teaching to the internal handoff: ${JSON.stringify({ output, mentionsCurrentUser, lastState })}`)
@@ -782,9 +792,7 @@ async function assertManagedProjection(adapterKind, label, entryPath, managedPat
 }
 
 function startCore() {
-  const coreExecutable = process.env.ROVAI_CORE_EXECUTABLE
-    ? resolve(process.env.ROVAI_CORE_EXECUTABLE)
-    : join(root, 'target', 'debug', 'rovai-core')
+  const coreExecutable = debugCorePath({ repositoryRoot: root, override: process.env.ROVAI_CORE_EXECUTABLE })
   const child = spawn(coreExecutable, [
     ...coreDataDirectoryArguments(dataDir),
     '--skill-library-root',

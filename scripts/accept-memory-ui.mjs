@@ -3,9 +3,14 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
+import { appExecutablePath, resolvePackageGeneration } from './lib/package-generation.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'Rovai AI.app'))
+const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
+// The App binary is named by the generation of the App that was handed in: the
+// current LOOM layout by default, and the pre-rename Rovai layout only when that
+// App is passed explicitly.
+const appGeneration = resolvePackageGeneration({ inferredFrom: basename(appPath) }).generation
 const dataDir = process.env.ROVAI_MEMORY_ACCEPT_DATA_DIR
   ?? await mkdtemp(join(tmpdir(), 'rovai-memory-ui-accept-'))
 const outputDir = process.env.ROVAI_MEMORY_ACCEPT_OUTPUT_DIR
@@ -726,7 +731,7 @@ async function assertNoHorizontalOverflow(cdp, context) {
 }
 
 async function launchApp(port, width, height) {
-  const executable = join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  const executable = appExecutablePath(appPath, { generation: appGeneration })
   const stderr = []
   const child = spawn(executable, [
     `--remote-debugging-port=${port}`,

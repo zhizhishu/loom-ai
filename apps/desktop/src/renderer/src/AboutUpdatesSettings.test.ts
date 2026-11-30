@@ -238,7 +238,7 @@ describe('AboutUpdatesSettingsView', () => {
 
   it('retains Server restart recovery and disables mutations when the bridge is unavailable', () => {
     const installing = render(snapshot({ status: 'installing', availableRelease: release }), { product: 'server' })
-    expect(installing).toContain('Rovai AI Server')
+    expect(installing).toContain('LOOM Server')
     expect(installing).toContain('Server 正在重启，页面会自动恢复连接。')
     const requestFailed = render(snapshot({ status: 'installing', availableRelease: release }), { product: 'server', actionError: 'install' })
     expect(requestFailed).toContain('安装请求未完成')

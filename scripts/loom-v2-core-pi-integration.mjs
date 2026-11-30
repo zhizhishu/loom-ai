@@ -1,10 +1,10 @@
-// LOOM V2 E3 · 单一真实 Core（缓存 target/debug/rovai-core.exe，绝不冷构建）+ 两个并发真实 Pi
+// LOOM V2 E3 · 单一真实 Core（缓存 target/debug/loom-core.exe，绝不冷构建）+ 两个并发真实 Pi
 // （各自独立 127.0.0.1:0 本机假 Provider）的 Core↔Pi 集成编排器，沙箱专用。
 //
 // 本文件是「编排器」，被 scripts/loom-v2-core-pi-integration.test.mjs 调用；它自己也能作为 CLI 直跑。
 //
 // 诚实边界（绝不冒充）：
-// - 二进制来自仓库既有 target/debug/rovai-core.exe。这里**只做** path 存在性 + sha256 + lstat 元数据校验，
+// - 二进制来自仓库既有 target/debug/loom-core.exe。这里**只做** path 存在性 + sha256 + lstat 元数据校验，
 //   并在 evidence 里显式声明 binarySource='cached-prebuild' / coldBuilt=false / cargoBuildInvoked=false。
 //   本文件**从不**运行 cargo，绝不冒充 600s 冷构建产出的二进制。
 // - 模型侧只有本机假 Provider（mockProvider=true / realExternalProvider=false），Pi 的假回复是 mock
@@ -36,6 +36,7 @@ import {
   removeEphemeralRuntimeCampFilesRoot,
   runtimeCampFilesRootForDataDirectory
 } from './lib/runtime-camp-files-root.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import {
   DEFAULT_TWO_WORKER_PROMPT,
   assertNoSecrets,
@@ -44,7 +45,6 @@ import {
 import { DUMMY_API_KEY } from './loom-v2-pi-loopback-provider.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
-const CORE_BINARY_NAME = process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core'
 
 /** The only evidence envelope this file may ever claim. Every field is a standing declaration. */
 export const E3_EVIDENCE_ENVELOPE = Object.freeze({
@@ -88,7 +88,8 @@ const SETTLED_BUDGET_MS = 60_000
 const sha256Of = (contents) => createHash('sha256').update(contents).digest('hex')
 
 export function defaultCoreBinaryPath() {
-  return process.env.ROVAI_CORE_BIN ?? join(repository, 'target', 'debug', CORE_BINARY_NAME)
+  // The Core program name belongs to the generation table, not to this file.
+  return debugCorePath({ repositoryRoot: repository, override: process.env.ROVAI_CORE_BIN })
 }
 
 /**
@@ -99,8 +100,8 @@ export async function verifyCachedCoreBinary(binaryPath) {
   const stats = await lstat(binaryPath).catch(() => null)
   if (!stats || !stats.isFile() || stats.isSymbolicLink()) {
     throw new Error(
-      `rovai-core is missing at ${binaryPath}; this test uses a cached prebuild and never builds:`
-        + ' cargo build -p rovai-core --bin rovai-core'
+      `Core is missing at ${binaryPath}; this test uses a cached prebuild and never builds:`
+        + ' cargo build -p rovai-core --bin loom-core'
     )
   }
   const bytes = await readFile(binaryPath)

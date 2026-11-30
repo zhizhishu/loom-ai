@@ -412,7 +412,7 @@ async fn execute(args: &[String]) -> Result<u8> {
         _ => {
             return Err(CliError::new(
                 "automation_invalid_input",
-                "Unknown `rovai app` command; run `rovai app --help`.",
+                "Unknown `loom app` command; run `loom app --help`.",
             )
             .into());
         }
@@ -440,68 +440,68 @@ async fn evaluation_actions_reach_their_public_help_without_owner_ipc() {
 
 fn print_help() {
     println!(
-        "Rovai User Automation CLI\n\nOperations:\n  rovai app status\n  rovai app runtime list|check|models\n  rovai app member list|show|create\n  rovai app member runtime set|clear\n  rovai app thread create|send|open\n  rovai app agent-run show|watch|export|cancel\n  rovai app trial run\n  rovai app trace export|schedule|schedules\n  rovai app eval configure|gate|weekly|schedule|status|cancel\n\nThe Desktop App must already be running. V1 never launches it automatically."
+        "LOOM User Automation CLI\n\nOperations:\n  loom app status\n  loom app runtime list|check|models\n  loom app member list|show|create\n  loom app member runtime set|clear\n  loom app thread create|send|open\n  loom app agent-run show|watch|export|cancel\n  loom app trial run\n  loom app trace export|schedule|schedules\n  loom app eval configure|gate|weekly|schedule|status|cancel\n\nThe Desktop App must already be running. V1 never launches it automatically."
     );
 }
 
 fn print_command_help(command: &str, action: Option<&str>) -> Result<()> {
     let usage = match (command, action) {
-        ("status", None) => "rovai app status [--json]",
-        ("runtime", Some("list")) => "rovai app runtime list [--ready-only] [--json]",
-        ("runtime", Some("check")) => "rovai app runtime check --adapter <adapter> [--json]",
-        ("runtime", Some("models")) => "rovai app runtime models --adapter <adapter> [--json]",
-        ("member", Some("list")) => "rovai app member list [--runtime <adapter>] [--json]",
-        ("member", Some("show")) => "rovai app member show --agent-id <id> [--json]",
+        ("status", None) => "loom app status [--json]",
+        ("runtime", Some("list")) => "loom app runtime list [--ready-only] [--json]",
+        ("runtime", Some("check")) => "loom app runtime check --adapter <adapter> [--json]",
+        ("runtime", Some("models")) => "loom app runtime models --adapter <adapter> [--json]",
+        ("member", Some("list")) => "loom app member list [--runtime <adapter>] [--json]",
+        ("member", Some("show")) => "loom app member show --agent-id <id> [--json]",
         ("member", Some("create")) => {
-            "rovai app member create --display-name <name> [--avatar-ref <ref>] [--team-role <role>] [--professional-responsibilities <text>] [--personality-trait <trait> ...] [--working-principles <text>] [--growth-topic <text>] [--command-id <id>] [--json]"
+            "loom app member create --display-name <name> [--avatar-ref <ref>] [--team-role <role>] [--professional-responsibilities <text>] [--personality-trait <trait> ...] [--working-principles <text>] [--growth-topic <text>] [--command-id <id>] [--json]"
         }
         ("member", Some("runtime.set")) => {
-            "rovai app member runtime set --agent-id <id> --expected-version <version> --adapter <adapter> (--runtime-default | --model <model-id>) --permission-schema-version <version> --permissions-json <object> [--model-options-json <object>] [--command-id <id>] [--json]"
+            "loom app member runtime set --agent-id <id> --expected-version <version> --adapter <adapter> (--runtime-default | --model <model-id>) --permission-schema-version <version> --permissions-json <object> [--model-options-json <object>] [--command-id <id>] [--json]"
         }
         ("member", Some("runtime.clear")) => {
-            "rovai app member runtime clear --agent-id <id> --expected-version <version> [--command-id <id>] [--json]"
+            "loom app member runtime clear --agent-id <id> --expected-version <version> [--command-id <id>] [--json]"
         }
         ("camp", Some("create")) => {
-            "rovai app thread create [--name <name>] (--workspace <path> | --quick-chat) --member <id> [--member <id> ...] [--lead <id>] [--json]"
+            "loom app thread create [--name <name>] (--workspace <path> | --quick-chat) --member <id> [--member <id> ...] [--lead <id>] [--json]"
         }
         ("camp", Some("send")) => {
-            "rovai app thread send --thread-id <id> --agent-id <id> (--body <text> | --body-file <path>) [--timeout <duration> | explicit budget] [--json]"
+            "loom app thread send --thread-id <id> --agent-id <id> (--body <text> | --body-file <path>) [--timeout <duration> | explicit budget] [--json]"
         }
-        ("camp", Some("open")) => "rovai app thread open --thread-id <id> [--json]",
-        ("agent-run", Some("show")) => "rovai app agent-run show --agent-run-id <id> [--json]",
-        ("agent-run", Some("watch")) => "rovai app agent-run watch --agent-run-id <id> [--jsonl]",
+        ("camp", Some("open")) => "loom app thread open --thread-id <id> [--json]",
+        ("agent-run", Some("show")) => "loom app agent-run show --agent-run-id <id> [--json]",
+        ("agent-run", Some("watch")) => "loom app agent-run watch --agent-run-id <id> [--jsonl]",
         ("agent-run", Some("export")) => {
-            "rovai app agent-run export --agent-run-id <id> --output <directory> [--json]"
+            "loom app agent-run export --agent-run-id <id> --output <directory> [--json]"
         }
-        ("agent-run", Some("cancel")) => "rovai app agent-run cancel --agent-run-id <id> [--json]",
+        ("agent-run", Some("cancel")) => "loom app agent-run cancel --agent-run-id <id> [--json]",
         ("trial", Some("run")) => {
-            "rovai app trial run --agent-id <id> --workspace <directory> --task-file <file> [--name <name>] [--timeout 30m] [--wait | --no-wait] [--export <directory>] [--open] [--json]"
+            "loom app trial run --agent-id <id> --workspace <directory> --task-file <file> [--name <name>] [--timeout 30m] [--wait | --no-wait] [--export <directory>] [--open] [--json]"
         }
         ("trace", Some("export")) => {
-            "rovai app trace export --since <RFC3339> --until <RFC3339> --output <new-directory> [--thread-id <id> ...] [--exclude-thread-id <id> ...] [--exclude-automation-id <id> ...] [--json]"
+            "loom app trace export --since <RFC3339> --until <RFC3339> --output <new-directory> [--thread-id <id> ...] [--exclude-thread-id <id> ...] [--exclude-automation-id <id> ...] [--json]"
         }
         ("trace", Some("schedule")) => {
-            "rovai app trace schedule --automation-id <existing-id> --timezone <IANA-zone> --output <directory-in-automation-workspace> [--thread-id <id> ...] [--exclude-thread-id <id> ...] [--exclude-automation-id <id> ...] [--json]"
+            "loom app trace schedule --automation-id <existing-id> --timezone <IANA-zone> --output <directory-in-automation-workspace> [--thread-id <id> ...] [--exclude-thread-id <id> ...] [--exclude-automation-id <id> ...] [--json]"
         }
-        ("trace", Some("schedules")) => "rovai app trace schedules [--json]",
+        ("trace", Some("schedules")) => "loom app trace schedules [--json]",
         ("eval", Some("configure")) => {
-            "rovai app eval configure --source <absolute-developer-checkout> --node <absolute-node-binary> [--json]"
+            "loom app eval configure --source <absolute-developer-checkout> --node <absolute-node-binary> [--json]"
         }
         ("eval", Some("gate")) => {
-            "rovai app eval gate --plan <absolute-frozen-plan.json> --output <absolute-campaign-directory> --job-id <stable-id> [--json] (returns a job; inspect with eval status)"
+            "loom app eval gate --plan <absolute-frozen-plan.json> --output <absolute-campaign-directory> --job-id <stable-id> [--json] (returns a job; inspect with eval status)"
         }
         ("eval", Some("weekly")) => {
-            "rovai app eval weekly --plan <absolute-frozen-weekly-plan.json> --output <absolute-history-directory> --job-id <stable-id> [--json]"
+            "loom app eval weekly --plan <absolute-frozen-weekly-plan.json> --output <absolute-history-directory> --job-id <stable-id> [--json]"
         }
         ("eval", Some("schedule")) => {
-            "rovai app eval schedule --automation-id <existing-id> --plan <absolute-frozen-weekly-plan.json> --output <directory-in-automation-workspace> [--json]"
+            "loom app eval schedule --automation-id <existing-id> --plan <absolute-frozen-weekly-plan.json> --output <directory-in-automation-workspace> [--json]"
         }
-        ("eval", Some("status")) => "rovai app eval status [--job-id <id>] [--json]",
-        ("eval", Some("cancel")) => "rovai app eval cancel --job-id <id> [--json]",
+        ("eval", Some("status")) => "loom app eval status [--job-id <id>] [--json]",
+        ("eval", Some("cancel")) => "loom app eval cancel --job-id <id> [--json]",
         _ => {
             return Err(CliError::new(
                 "automation_invalid_input",
-                "Unknown `rovai app` command; run `rovai app --help`.",
+                "Unknown `loom app` command; run `loom app --help`.",
             )
             .into());
         }

@@ -11,6 +11,7 @@ import { join, resolve, basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const root = await realpath(await mkdtemp(join(tmpdir(), 'rovai-continuation-real-')))
@@ -18,7 +19,7 @@ const data = join(root, 'data')
 const workspace = join(root, 'workspace')
 const skillLibraryRoot = join(data, 'managed-skill-library')
 const mcpConfigPath = join(data, 'mcp.json')
-const executable = resolve(process.env.ROVAI_CONTINUATION_CORE ?? join(repository, 'target/debug/rovai-core'))
+const executable = debugCorePath({ repositoryRoot: repository, override: process.env.ROVAI_CONTINUATION_CORE })
 const executableHash = createHash('sha256')
 for await (const chunk of createReadStream(executable)) executableHash.update(chunk)
 for (const directory of [data, workspace, skillLibraryRoot]) await mkdir(directory, { recursive: true, mode: 0o700 })

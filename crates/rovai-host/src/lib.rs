@@ -25,7 +25,7 @@ use rovai_core::{
 };
 
 #[derive(Parser)]
-#[command(version, about = "Run the shared Rovai Core without Electron")]
+#[command(name = "loom-host", version, about = "Run the shared LOOM Host without Electron")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

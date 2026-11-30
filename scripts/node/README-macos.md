@@ -8,7 +8,7 @@
 | 文件 | 用途 |
 | --- | --- |
 | `loom-node` | 节点程序，外连 Server 的 `/api/v1/nodes/connect` |
-| `rovai` | 同一份源码编出的 Rovai CLI helper；`loom-node` 需要它在同目录 |
+| `loom` | 同一份源码编出的 LOOM CLI helper；`loom-node` 需要它在同目录 |
 | `Connect-LoomNode.sh` | 连接 / 重连脚本，读取配对码并前台启动 `loom-node` |
 | `README.md` | 本文件 |
 
@@ -17,15 +17,15 @@
 用浏览器下载解压时文件可能带 quarantine 标记，若 Gatekeeper 拦下，可对单个文件执行
 `xattr -d com.apple.quarantine <文件>` 后再运行；不要为此关闭全局安全检查。
 
-`rovai` 不是 Server，也不是另一个节点：它是 `loom-node` 的本地 CLI helper。
-`loom-node` 默认在同目录里找 `rovai`，找不到就无法使用持久原生会话（它会报
-`builtin_helper_missing`）。所以不要只拷 `loom-node`，四个文件要一起留着。`rovai`
+`loom` 不是 Server，也不是另一个节点：它是 `loom-node` 的本地 CLI helper。
+`loom-node` 默认在同目录里找 `loom`，找不到就无法使用持久原生会话（它会报
+`builtin_helper_missing`）。所以不要只拷 `loom-node`，四个文件要一起留着。`loom`
 与 `loom-node` 必须来自同一次构建，不要混用不同版本的这两个文件。
 
 ## 首次配对（只需要一次）
 
 1. 在 Server 上取一个一次性配对码（短时有效、只能用一次）：
-   `rovai-server node-pair --data-dir <Server 数据目录>`，它会在 stdout 打印配对码，并在 stderr 打印 `connect:` 地址。
+   `loom-server node-pair --data-dir <Server 数据目录>`，它会在 stdout 打印配对码，并在 stderr 打印 `connect:` 地址。
 2. 在节点机上运行脚本，把 `connect:` 地址原样传给 `-s`（或 `--server`）：
 
    ```bash
@@ -39,7 +39,7 @@
 脚本也支持非交互：标准输入被重定向时，它只读第一行当配对码。同机示例：
 
 ```bash
-rovai-server node-pair --data-dir "$HOME/Library/Application Support/LoomServer" | ./Connect-LoomNode.sh -s ws://127.0.0.1:8767/api/v1/nodes/connect
+loom-server node-pair --data-dir "$HOME/Library/Application Support/LoomServer" | ./Connect-LoomNode.sh -s ws://127.0.0.1:8767/api/v1/nodes/connect
 ```
 
 注意：不要把配对码写进命令行（有的 shell 会把命令行记进历史）。

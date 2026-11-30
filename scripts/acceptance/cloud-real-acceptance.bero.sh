@@ -21,7 +21,7 @@
 #
 # Sources for every command used below:
 #   docker-compose.yml:19-30            read the current trycloudflare URL from `docker compose logs cloudflared`
-#   docker-compose.yml:31-32            `docker compose exec core /opt/rovai/rovai-server --data-dir /data token`
+#   docker-compose.yml:31-32            `docker compose exec core /opt/rovai/loom-server --data-dir /data token`
 #   docker-compose.yml:56,59-60         LISTEN=127.0.0.1:8767 and PUBLIC_ORIGIN are Core's own argv
 #   docker/entrypoint.sh:27-30,83       a token is never accepted from the environment; it lives in <DATA_DIR>/web-auth.json
 #   crates/rovai-host/src/server.rs:114-117,178-185
@@ -39,7 +39,8 @@
 #   LOOM_CORE_SERVICE     core
 #   LOOM_TUNNEL_SERVICE   cloudflared
 #   LOOM_DATA_DIR         /data              (inside the container)
-#   LOOM_SERVER_PROGRAM   /opt/rovai/rovai-server   (inside the container)
+#   LOOM_SERVER_PROGRAM   /opt/rovai/rovai-server   (inside the container; the deployed
+#                         program image still carries the legacy file name)
 
 LOOM_COMPOSE_PROJECT=${LOOM_COMPOSE_PROJECT:-loomcloud}
 LOOM_CLOUD_SRC=${LOOM_CLOUD_SRC:-/opt/loom-cloud/src}
@@ -112,7 +113,7 @@ origin_export() {
 }
 
 owner_token_print() {
-    # `rovai-server token` prints the stored management token (server.rs:159-185) and the
+    # `loom-server token` prints the stored management token (server.rs:159-185) and the
     # image never accepts one from the environment (docker/entrypoint.sh:27-30).
     loom_require || return 1
     token=$(loom_compose exec -T "$LOOM_CORE_SERVICE" "$LOOM_SERVER_PROGRAM" --data-dir "$LOOM_DATA_DIR" token 2>/dev/null)

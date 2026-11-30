@@ -8,15 +8,18 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 
 const source = resolve(import.meta.dirname, '..')
+// The Core program name is owned by the generation table, not by this script.
+const coreExecutable = debugCorePath({ repositoryRoot: source })
 const fixture = process.argv[2]
 const adapterKind = process.argv[3] ?? 'codex-cli'
 assert.ok(fixture && isAbsolute(fixture), 'Supply an empty absolute fixture root')
 assert.deepEqual(await readdir(fixture), [], 'Never reuse an existing data directory')
 const data = join(fixture, 'core'), project = join(fixture, 'project')
 await mkdir(data); await mkdir(project)
-console.error(`Automatic acceptance: Core=${join(source, 'target/debug/rovai-core')}; data=${data}; skills=${join(data, 'managed-skill-library')}; MCP=${join(data, 'mcp.json')}`)
+console.error(`Automatic acceptance: Core=${coreExecutable}; data=${data}; skills=${join(data, 'managed-skill-library')}; MCP=${join(data, 'mcp.json')}`)
 const markers = Object.fromEntries(['begin', 'middle', 'end'].map(key => [key, `${key.toUpperCase()}_${randomUUID()}`]))
 const filler = '😀'.repeat(10_000)
 const scalarLength = value => Array.from(value).length
@@ -27,7 +30,7 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 const report = { adapterKind, startedAt: new Date().toISOString(), scalars: scalarLength(duties), utf8Bytes: Buffer.byteLength(duties), responsibilitiesSha256: hash(duties), status: 'running' }
 const notifications = []
 let database, core
-const startCore = () => startQualificationCore({ coreExecutable: join(source, 'target/debug/rovai-core'), dataDirectory: data,
+const startCore = () => startQualificationCore({ coreExecutable, dataDirectory: data,
   workingDirectory: project, runtimeCacheDirectory: join(fixture, 'cache'), mcpConfigPath: join(data, 'mcp.json'),
   onNotification: message => notifications.push(message) })
 try {

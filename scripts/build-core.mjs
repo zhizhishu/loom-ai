@@ -38,7 +38,7 @@ const destinationDir = stagedSidecarDirectory(root, targetKey)
 rmSync(destinationDir, { recursive: true, force: true })
 mkdirSync(destinationDir, { recursive: true })
 
-for (const binary of ['rovai-core', 'rovai-host', 'rovai']) {
+for (const binary of ['loom-core', 'loom-host', 'loom']) {
   const executable = sidecarExecutableName(binary, targetKey)
   const source = resolve(sourceDir, executable)
   const destination = resolve(destinationDir, executable)

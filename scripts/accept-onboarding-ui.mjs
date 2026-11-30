@@ -2,12 +2,40 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { assertUserDataIsIsolated } from './lib/dev-desktop.mjs'
+import {
+  appExecutablePath,
+  bundledWindowsCorePath,
+  generationProductNames,
+  resolvePackageGeneration
+} from './lib/package-generation.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'Rovai AI.app'))
+// The App being driven. A caller that installed the App (for example
+// accept-windows-installation.mjs) passes its real path; a direct run keeps the
+// default of the freshly packaged current build.
+const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
+// The program names of the driven package come from its generation, never from
+// the fact that it is "some App". A caller passes `--generation` when it already
+// knows which layout it installed; otherwise the generation is inferred from the
+// App bundle/image name that exists on disk. Nothing falls back to a fixed name
+// and an unrecognised App still fails loudly. Data, env and protocol names are
+// generation-independent and stay exactly as they are.
+const requestedGeneration = readGenerationArgument(process.argv.slice(3))
+const packageGeneration = resolvePackageGeneration({
+  requested: requestedGeneration,
+  inferredFrom: basename(appPath)
+})
+const welcomeProductNames = generationProductNames(packageGeneration.generation)
+// The bundled Core used to prepare this run's isolated Windows data root. The
+// installer acceptance knows the Core of the layout it actually installed, so
+// the caller passes it explicitly; a direct run uses the current package's own
+// bundled Core next to the App.
+const windowsCorePath = process.env.ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE
+  ? resolve(process.env.ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE)
+  : null
 const fixtureRoot = resolve(process.env.ROVAI_ONBOARDING_ACCEPT_FIXTURE_ROOT
   ?? await mkdtemp(join(tmpdir(), 'rovai-onboarding-ui-accept-')))
 const dataDir = assertUserDataIsIsolated(join(fixtureRoot, 'user-data'))
@@ -38,6 +66,7 @@ const captures = {}
 const report = {
   schemaVersion: 1,
   appPath,
+  packageGeneration: packageGeneration.generation,
   fixtureRoot,
   dataDir,
   outputDir,
@@ -65,7 +94,7 @@ try {
 
   await clickSelector(running.cdp, '.onboarding-language input[value="en"]')
   await waitForExpression(running.cdp,
-    `document.documentElement.lang === 'en' && document.querySelector('#onboarding-welcome-title')?.textContent === 'Welcome to Rovai'`)
+    `document.documentElement.lang === 'en' && ${welcomeTitleAssertion('Welcome to')}`)
   const englishWelcome = await surfaceState(running.cdp, '.onboarding-welcome')
   assert(englishWelcome.visible && englishWelcome.primaryVisible && !englishWelcome.horizontalOverflow,
     `English welcome is clipped or overflows: ${JSON.stringify(englishWelcome)}`)
@@ -76,7 +105,7 @@ try {
   await capture(running.cdp, captures.welcomeEnglishNight)
   await clickSelector(running.cdp, '.onboarding-language input[value="zh-CN"]')
   await waitForExpression(running.cdp,
-    `document.documentElement.lang === 'zh-CN' && document.querySelector('#onboarding-welcome-title')?.textContent === '欢迎来到 Rovai'`)
+    `document.documentElement.lang === 'zh-CN' && ${welcomeTitleAssertion('欢迎来到')}`)
 
   captures.welcomeNight = join(outputDir, '02-welcome-night-1040x700.png')
   await capture(running.cdp, captures.welcomeNight)
@@ -426,11 +455,19 @@ try {
 
 async function launchApp(port) {
   const stderr = []
-  const executable = process.platform === 'win32'
-    ? appPath
-    : join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  const executable = appExecutablePath(appPath, { generation: packageGeneration.generation })
   if (process.platform === 'win32' && !existsSync(dataDir)) {
-    const preparer = join(dirname(executable), 'resources', 'bin', 'rovai-core.exe')
+    // The bundled Core prepares this run's isolated data root before the App
+    // starts, so the App never creates it with inherited ACLs. Only the program
+    // path comes from the installed payload; every directory below still
+    // belongs to ROVAI_ONBOARDING_ACCEPT_FIXTURE_ROOT, so the isolation
+    // assertion above and the old-data path assertions are unchanged. The Core
+    // is the one the caller installed, named by the caller, never a fixed name.
+    const preparer = windowsCorePath
+      ?? bundledWindowsCorePath(executable, { generation: packageGeneration.generation })
+    if (!existsSync(preparer)) {
+      throw new Error(`Windows acceptance Core is missing: ${preparer}`)
+    }
     const prepared = spawnSync(preparer, ['--prepare-windows-data-root', dataDir], {
       cwd: root,
       encoding: 'utf8'
@@ -505,7 +542,7 @@ async function waitForCoreProcessExit(timeoutMs = 15_000) {
     }
     await wait(100)
   }
-  throw new Error(`Isolated rovai-core did not exit for ${dataDir}`)
+  throw new Error(`Isolated Core did not exit for ${dataDir}`)
 }
 
 function processIsAlive(processId) {
@@ -565,6 +602,36 @@ async function assertProgress(cdp, step) {
   const expectedLabel = initialCopy('第 {0} 步，共 2 步').replace('{0}', String(step))
   assert(progress.text === `${step} / 2` && progress.label === expectedLabel && progress.tag === 'SPAN',
     `Onboarding progress must be read-only and describe the current step: ${JSON.stringify(progress)}`)
+}
+
+// The welcome heading is brand copy, so the exact text depends on the package
+// generation that is being driven. Only the product names of that generation are
+// accepted: the assertion stays exact (prefix plus a closing quote) and never
+// degrades to a substring or "any text" check.
+function welcomeTitleAssertion(prefix) {
+  const accepted = welcomeProductNames
+    .map((name) => `${prefix} ${name}`)
+    .map((text) => `document.querySelector('#onboarding-welcome-title')?.textContent === ${JSON.stringify(text)}`)
+  return `(${accepted.join(' || ')})`
+}
+
+// An explicit `--generation <name>` (or ROVAI_PACKAGE_GENERATION) is a caller
+// decision; otherwise the App name on disk decides. Both paths go through
+// resolvePackageGeneration, which rejects unknown values.
+function readGenerationArgument(args) {
+  let value = process.env.ROVAI_PACKAGE_GENERATION
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index]
+    if (argument === '--generation') {
+      const next = args[index + 1]
+      if (!next) throw new Error('--generation requires a value')
+      value = next
+      index += 1
+      continue
+    }
+    if (argument.startsWith('--generation=')) value = argument.slice('--generation='.length)
+  }
+  return value
 }
 
 async function surfaceState(cdp, selector) {

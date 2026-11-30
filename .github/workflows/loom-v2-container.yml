@@ -129,7 +129,7 @@ jobs:
             if (manifest.target !== "linux-x64") throw new Error(`unexpected target ${manifest.target}`);
             if (manifest.profile !== "debug") throw new Error(`unexpected profile ${manifest.profile}; this job builds the debug candidate only`);
             if (manifest.qualification !== "development-preview") throw new Error(`unexpected qualification ${manifest.qualification}`);
-            for (const required of ["rovai-server", "rovai-host", "rovai", "web-ui/index.html", "skills/cli-operations/SKILL.md", "linux-abi.json", "LICENSE"]) {
+            for (const required of ["loom-server", "loom-host", "loom", "web-ui/index.html", "skills/cli-operations/SKILL.md", "linux-abi.json", "LICENSE"]) {
               if (!(required in manifest.files)) throw new Error(`package is missing ${required}`);
             }
             console.log(`manifest ok: ${manifest.commit} ${manifest.target} ${manifest.profile} dirty=${manifest.dirty}`);
@@ -137,8 +137,8 @@ jobs:
 
       - name: Run the existing Server entry, lifecycle and install tests
         env:
-          ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/linux-x64/rovai-host
-          ROVAI_SERVER_BIN: ${{ github.workspace }}/out/server/linux-x64/rovai-server
+          ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-host
+          ROVAI_SERVER_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-server
           ROVAI_SERVER_RELEASE_DIR: ${{ github.workspace }}/out/server/releases/linux-x64
           ROVAI_WEB_UI: ${{ github.workspace }}/out/server/linux-x64/web-ui
         run: |
@@ -408,7 +408,7 @@ jobs:
             echo "- digest: \`${LOOM_PUSHED_DIGEST:-not pushed (publish=false)}\`"
             echo "- runtime user: 10001:10001, data root \`/data\`, port 8767"
             echo "- Pi runtime: **NOT bundled** (host+web candidate only)"
-            echo "- authentication: manual owner token via \`rovai-server token\`; no default and no env token"
+            echo "- authentication: manual owner token via \`loom-server token\`; no default and no env token"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the sanitized build proof

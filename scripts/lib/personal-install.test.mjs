@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync, symlinkSync, copyFileSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync, symlinkSync, copyFileSync, cpSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,8 +11,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { verifyRunningHostSchema } from './loom-host-schema.mjs'
 
 const windows = process.platform === 'win32'
+const hasOwn = (value, key) => Object.hasOwn(value, key)
 const manager = fileURLToPath(new URL('../manage-loom-personal.ps1', import.meta.url))
-const required = ['rovai-server.exe', 'rovai-host.exe', 'rovai-core.exe', 'rovai.exe', 'loom-node.exe', 'web-ui/index.html', 'Start-Loom.cmd', 'LICENSE']
+const required = ['loom-server.exe', 'loom-host.exe', 'loom-core.exe', 'loom.exe', 'loom-node.exe', 'web-ui/index.html', 'Start-Loom.cmd', 'LICENSE']
 const hash = value => createHash('sha256').update(value).digest('hex')
 
 function fixture(t, chosenRoot) {
@@ -48,12 +49,37 @@ $buffer.ToString()`
   assert.equal(child.data, join(parent.root, 'nested fixture', 'personal data'))
 })
 
-function makePackage(root, letter, contract = { version: 'v1.72', projectionSchema: 184 }) {
+// The program spellings a version may ship. A current package carries the
+// loom* names; a package installed before the LOOM rename carries the legacy
+// rovai* names. Both are real installed versions the manager must keep able to
+// start, roll back to and re-verify, so the compatibility tests build either.
+const PROGRAM_GENERATIONS = {
+  loom: required.filter(path => path.endsWith('.exe') && path !== 'loom-node.exe'),
+  rovai: ['rovai-server.exe', 'rovai-host.exe', 'rovai-core.exe', 'rovai.exe']
+}
+const COMMON_FILES = ['loom-node.exe', 'web-ui/index.html', 'Start-Loom.cmd', 'LICENSE']
+
+function makePackage(root, letter, contract = { version: 'v1.72', projectionSchema: 184 },
+  { generation = 'loom' } = {}) {
   const directory = join(root, 'package-' + letter)
   mkdirSync(directory)
   const files = {}
+  const programs = generation === 'rovai' ? PROGRAM_GENERATIONS.rovai : PROGRAM_GENERATIONS.loom
   const longPath = 'runtime/pi/' + Array.from({ length: 4 }, (_, i) => 'dependency-' + i + '-'.repeat(48)).join('/') + '/index.js'
-  for (const path of [...required, 'runtime/pi/.runtime-marker', 'runtime/pi/node/node.exe', longPath]) {
+  // A closure file that is not an entry point: the full closure verification
+  // reads it and the startup quick-check does not, so a test can tell the two
+  // verification strengths apart.
+  const closureOnlyPath = 'runtime/pi/node_modules/@deepseek-ai/dsh/lib/closure-only.txt'
+  for (const path of programs) {
+    // Version bytes differ just like real rebuilds do; the data guard tests
+    // depend on the manager comparing those bytes before opening old data.
+    const value = Buffer.from(letter + ':' + path)
+    mkdirSync(dirname(join(directory, path)), { recursive: true })
+    writeFileSync(join(directory, path), value)
+    files[path] = hash(value)
+  }
+  for (const path of [...COMMON_FILES, 'runtime/pi/.runtime-marker', 'runtime/pi/node/node.exe', longPath,
+    closureOnlyPath]) {
     const value = Buffer.from(letter + ':' + path)
     mkdirSync(dirname(join(directory, path)), { recursive: true })
     writeFileSync(join(directory, path), value)
@@ -266,7 +292,7 @@ test('installing only pi writes just pi to installation.json and keeps every pac
   assert.equal(recorded.current, 'a'.repeat(40))
   // "pi only" is an enable list, not a copy list: the whole closure is installed.
   const version = join(f.install, 'versions', 'a'.repeat(40))
-  for (const relative of ['runtime/pi/.runtime-marker', 'runtime/pi/node/node.exe', 'rovai-server.exe', 'web-ui/index.html']) {
+  for (const relative of ['runtime/pi/.runtime-marker', 'runtime/pi/node/node.exe', 'loom-server.exe', 'loom-host.exe', 'loom-core.exe', 'loom.exe', 'web-ui/index.html']) {
     assert.equal(existsSync(join(version, relative)), true, relative)
   }
   assert.match(result.stdout, /Enabled runtimes: pi/)
@@ -408,14 +434,15 @@ test('Start persists a normalized runtimes selection even without -Runtimes', ()
 // selected, and never persisted in installation.json.
 test('the launcher derives the Claude opt-in from the effective runtime selection', () => {
   const managerText = readFileSync(manager, 'utf8')
-  // Run-Loom is the only path that starts rovai-server.exe, so it must set the
+  // Run-Loom is the only path that starts the Server, so it must set the
   // flag from the selection it already exports.
   const runLoom = managerText.slice(managerText.indexOf('function Run-Loom'))
   const selection = runLoom.indexOf('$env:LOOM_ENABLED_RUNTIMES = Format-RuntimeSelection $EnabledRuntimes')
   const claude = runLoom.indexOf('Set-ClaudeRuntimeEnvironment $EnabledRuntimes')
-  const server = runLoom.indexOf("'rovai-server.exe'")
+  const server = runLoom.indexOf('(Get-ServerProgramKey $Manifest)')
   assert.notEqual(selection, -1, 'Run-Loom must export the canonical runtime list')
   assert.notEqual(claude, -1, 'Run-Loom must derive the Claude opt-in from the same selection')
+  assert.notEqual(server, -1, 'Run-Loom must start the Server program the version manifest declares')
   assert.ok(claude > selection && claude < server, 'the opt-in must be resolved before the Server starts')
   // Set, clear, then set from the derived selection: never inherited, never a
   // different source of truth than LOOM_ENABLED_RUNTIMES.
@@ -433,6 +460,256 @@ test('the launcher derives the Claude opt-in from the effective runtime selectio
   assert.ok(installStart > 0 && installEnd > installStart, 'the Install branch moved; update this test')
   assert.doesNotMatch(managerText.slice(installStart, installEnd), /LOOM_CLAUDE_RUNTIME_ENABLED/,
     'the opt-in must not be written to installation.json')
+})
+
+// Version compatibility is resolved from each installed version's own
+// manifest file list, never from an assumed program spelling and never from a
+// new installation.json field. Mirrored here so a regression is caught on every
+// host, not only on the Windows job that can execute the manager.
+test('the manager resolves program names from each version manifest', () => {
+  const managerText = readFileSync(manager, 'utf8')
+  const resolve = managerText.slice(managerText.indexOf('function Get-ProgramKey'),
+    managerText.indexOf('function Get-ServerProgramKey'))
+  assert.ok(resolve, 'the per-version program resolver must exist')
+  // The resolver decides only from the manifest file list, never from a path
+  // probe on disk and never from the state file.
+  assert.ok(resolve.includes('if ($Manifest.files.ContainsKey($candidate)) { return $candidate }'))
+  assert.doesNotMatch(resolve, /Test-Path|Get-ChildItem|installation\.json/)
+  // A current spelling is tried first and the pre-rename spelling second; the
+  // resolver never invents a third name and never returns an absent key.
+  assert.match(managerText, /foreach \(\$candidate in @\("\$BaseName\.exe", "\$\(\$BaseName -replace '\^loom', 'rovai'\)\.exe"\)\)/)
+  assert.match(managerText, /if \(-not \$key\) \{ throw 'Package is incomplete: no Server program in the file list\.' \}/)
+  // Launch, installed-start re-verification and the lastStarted guard all use
+  // the per-version resolver instead of one hard-coded name.
+  assert.match(managerText, /& \(Join-Path \$Root \(Get-ServerProgramKey \$Manifest\)\) --data-dir/)
+  assert.match(managerText, /\$selectedServer = \$selected\.files\[\(Get-ServerProgramKey \$selected\)\]/)
+  assert.match(managerText, /\$lastServer = \$last\.files\[\(Get-ServerProgramKey \$last\)\]/)
+  // No hard-coded program name survives in the launch or start paths.
+  assert.doesNotMatch(managerText, /'rovai-(?:server|host|core)\.exe'/)
+  assert.doesNotMatch(managerText, /files\.'loom-server\.exe'/)
+  // installation.json keeps its existing schema and keys.
+  assert.ok(managerText.includes("(Get-SavedValue $state 'schema') -ne 1"))
+  assert.match(managerText, /\[ordered\]@\{ schema = 1; current = /)
+})
+
+// The program-name gate inside Verify-Package must differ by purpose. A package
+// being installed or upgraded to is new and has to ship the current loom* names;
+// an installed version being started or rolled back to is verified against its
+// own manifest and may predate the LOOM rename. If the new-name list ran before
+// the -Installed branch, every installed rovai* version would throw before
+// Get-ProgramKey was ever consulted, which is exactly what made rollback
+// compatibility fake. The Windows-only tests above cover the behaviour; this one
+// reads the shipped source so the ordering is guarded on every host.
+test('an installed version never hits the new program-name list before per-version resolution', () => {
+  const managerText = readFileSync(manager, 'utf8')
+  const verify = managerText.slice(managerText.indexOf('function Verify-Package'),
+    managerText.indexOf('function Write-AtomicJson'))
+  assert.ok(verify, 'Verify-Package must exist')
+
+  // The new-package name list is precisely these four loom* programs.
+  const strictList = verify.match(/foreach \(\$required in @\('loom-server\.exe', 'loom-host\.exe', 'loom-core\.exe', 'loom\.exe'\)\)/)
+  assert.ok(strictList, 'the strict new-package program list must stay intact')
+
+  // That list must live in the else branch of the Installed decision, so it
+  // is never reached for an installed version.
+  const gate = verify.indexOf('if ($Installed) {')
+  const strictAt = verify.indexOf(strictList[0])
+  assert.ok(gate > 0, 'Verify-Package must branch on -Installed')
+  assert.ok(strictAt > gate, 'the loom* name list must come after the -Installed branch')
+  assert.ok(verify.indexOf('} else {', gate) < strictAt,
+    'the loom* name list must sit in the else branch, never the installed-start branch')
+
+  // The installed branch resolves all four slots through Get-ProgramKey and
+  // requires each one, instead of assuming the loom* spelling.
+  const branch = verify.slice(gate, verify.indexOf('} else {', gate))
+  assert.match(branch, /foreach \(\$base in @\('loom-server', 'loom-host', 'loom-core', 'loom'\)\)/)
+  assert.match(branch, /\$key = Get-ProgramKey \$manifest \$base/)
+  assert.match(branch, /if \(-not \$key\) \{/,
+    'each Server/Host/Core/CLI slot must be required on an installed start')
+  assert.doesNotMatch(branch, /'loom-(?:server|host|core)\.exe', 'loom-(?:host|core)\.exe'/,
+    'the installed branch must not demand the new names')
+
+  // The common closure and both spellings resolve from the manifest file list,
+  // so nothing here became an on-disk probe or a hard-coded fallback.
+  assert.match(verify, /foreach \(\$required in @\('loom-node\.exe', 'web-ui\/index\.html', 'Start-Loom\.cmd', 'LICENSE'\)\)/)
+  assert.doesNotMatch(verify, /Test-Path[^\n]*\.exe/)
+
+  // The entry-point recheck consumes the resolved slots, so a legacy version is
+  // re-verified under the spelling it actually ships.
+  assert.match(verify, /\$entries = @\(\$programs\) \+/)
+})
+
+// Rollback switches the program the owner will run next, without a fresh
+// download, so it must satisfy both requirements at once and neither may
+// weaken the other:
+//
+// * Both operands are already-installed versions, so they are resolved through
+//   their own manifests with -Installed. A rollback target installed before the
+//   LOOM rename ships rovai* names; demanding the strict new-package loom* list
+//   would reject every legacy version exactly where rollback is needed.
+// * Both operands still get the full closure re-hash. Rollback must never take
+//   the launch-speed entry check: switching versions is the moment a damaged or
+//   tampered file has to be caught, so no start-only shortcut may apply here.
+//
+// Installing and upgrading stay strict: only the Install path may call
+// Verify-Package without -Installed.
+test('rollback fully verifies both installed versions and install stays strict', () => {
+  const managerText = readFileSync(manager, 'utf8')
+
+  // Locate the Rollback branch by its own guard, not by line numbers.
+  const rollbackGuard = managerText.indexOf("$Action -eq 'Rollback')")
+  assert.ok(rollbackGuard > 0, 'the Rollback branch must exist')
+  const rollback = managerText.slice(rollbackGuard, managerText.indexOf("$Action -eq 'Start')", rollbackGuard))
+  assert.ok(rollback.length > 0, 'the Rollback branch must end before the Start branch')
+
+  // Both installed operands resolve through -Installed, so a legacy rovai*
+  // version is read against its own manifest instead of the loom* new-package list.
+  assert.match(rollback,
+    /\$current = Verify-Package \(Join-Path \$InstallDirectory "versions\\\$\(\$state\.current\)"\) -Installed\n/,
+    'the current installed version must be verified as installed')
+  assert.match(rollback,
+    /\$previous = Verify-Package \(Join-Path \$InstallDirectory "versions\\\$\(\$state\.previous\)"\) -Installed\n/,
+    'the previous installed version must be verified as installed')
+
+  // Every Rollback call is a full closure verification: the entry-check switch
+  // is what turns verification into a startup quick-check, and it must not
+  // appear anywhere in this branch.
+  const rollbackCalls = rollback.match(/Verify-Package[^\n]*/g) ?? []
+  assert.ok(rollbackCalls.length >= 2, 'rollback must verify both versions')
+  for (const call of rollbackCalls) {
+    assert.match(call, /-Installed\b/, 'every Rollback Verify-Package call needs -Installed: ' + call)
+    assert.doesNotMatch(call, /-EntryCheckOnly/,
+      'Rollback must never downgrade to the startup quick-check: ' + call)
+  }
+
+  // The full closure is still reached for an installed version that does not
+  // ask for the entry check, i.e. -Installed alone does not skip it.
+  const verify = managerText.slice(managerText.indexOf('function Verify-Package'),
+    managerText.indexOf('function Write-AtomicJson'))
+  const entryOnly = verify.indexOf('if ($EntryCheckOnly) {')
+  const closure = verify.indexOf('[void](Verify-Closure $Root $manifest $allowed)')
+  assert.ok(entryOnly > 0 && closure > entryOnly,
+    'the quick-check must be an early return that the full closure path bypasses')
+  assert.doesNotMatch(verify.slice(0, entryOnly), /\[void\]\(Verify-Closure/,
+    'the full closure must not run before the entry-check branch')
+
+  // Only Start takes the launch-speed entry check; it is the hot path that runs
+  // on every launch, and the closure was verified when the version was installed
+  // or rolled back to.
+  const startBranch = managerText.slice(managerText.indexOf("$Action -eq 'Start')"))
+  const entryCalls = startBranch.match(/Verify-Package[^\n]*/g) ?? []
+  assert.ok(entryCalls.length >= 1, 'Start must verify the version it launches')
+  for (const call of entryCalls) {
+    assert.match(call, /-EntryCheckOnly/,
+      'Start is the only launch-speed path and must request it explicitly: ' + call)
+  }
+  // Exactly the Start calls carry it, so no other action inherits the shortcut.
+  const allEntryCalls = managerText.match(/Verify-Package[^\n]*-EntryCheckOnly[^\n]*/g) ?? []
+  assert.equal(allEntryCalls.length, entryCalls.length,
+    'no action outside Start may take the startup quick-check')
+
+  // The new-package paths stay strict, so a legacy rovai*-only package can
+  // never be installed or upgraded to through the compatibility relaxation.
+  assert.match(managerText, /\$manifest = if \(\$Action -eq 'Install'\) \{ Verify-Package \$PackageDirectory \}/,
+    'install must verify the new package strictly')
+  assert.match(managerText, /\[void\]\(Verify-Package \$destination\)/,
+    'an already-present destination must be re-verified strictly')
+  assert.match(managerText, /\[void\]\(Verify-Package \$incoming\)/,
+    'the staged copy of a new package must be verified strictly')
+  assert.match(managerText, /\$manifest = Verify-Package \$PackageDirectory\n/,
+    'Portable runs a new package and must verify it strictly')
+  assert.doesNotMatch(managerText, /Verify-Package \$PackageDirectory -Installed/,
+    'a new package must never be verified as an installed version')
+})
+
+// Drive the shipped Verify-Package function itself, without running the
+// installer body: the script is cut at the helper boundary so the assertions are
+// about the real function, not a copy of it. It needs Windows PowerShell, but
+// not a real Windows package: the synthetic packages below are plain folders.
+test('Verify-Package accepts a legacy installed version only through -Installed', { skip: !windows }, () => {
+  const managerText = readFileSync(manager, 'utf8')
+  const start = managerText.indexOf('function Resolve-Directory')
+  const end = managerText.indexOf('function Write-AtomicJson')
+  assert.ok(start > 0 && end > start, 'the verification helper block moved; update this test')
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    'Set-StrictMode -Version Latest',
+    '$utf8 = New-Object Text.UTF8Encoding($false)',
+    managerText.slice(start, end),
+    '$legacy = $env:LOOM_VERIFY_LEGACY',
+    '$current = $env:LOOM_VERIFY_CURRENT',
+    'function Invoke-Case([string]$Name, [scriptblock]$Body) {',
+    '  try { & $Body; Write-Output "$Name=accepted" }',
+    '  catch { Write-Output "$Name=rejected:$($_.Exception.Message)" }',
+    '}',
+    'Invoke-Case \'legacy-strict\' { [void](Verify-Package $legacy) }',
+    'Invoke-Case \'legacy-installed\' { [void](Verify-Package $legacy -Installed) }',
+    'Invoke-Case \'current-strict\' { [void](Verify-Package $current) }',
+    'Invoke-Case \'current-installed\' { [void](Verify-Package $current -Installed) }',
+    // -Installed alone must be a full closure verification, and the entry-only
+    // switch must be a distinct, explicit choice. Rollback passes only
+    // -Installed, so these two cases pin its exact verification strength.
+    'Invoke-Case \'legacy-installed-entry\' { [void](Verify-Package $legacy -Installed -EntryCheckOnly) }',
+    'Invoke-Case \'current-installed-entry\' { [void](Verify-Package $current -Installed -EntryCheckOnly) }'
+  ].join('\n')
+  const run = (legacy, current) => spawnSync('powershell.exe',
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8', timeout: 120_000, windowsHide: true,
+      env: { ...process.env, LOOM_VERIFY_LEGACY: legacy, LOOM_VERIFY_CURRENT: current }
+    })
+
+  // Real Windows paths are used because Resolve-Directory canonicalizes them.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'loom-verify-package-')))
+  try {
+    const legacy = makePackage(root, 'a', { version: 'v1.72', projectionSchema: 184 }, { generation: 'rovai' })
+    const current = makePackage(root, 'b')
+    const result = run(legacy, current)
+    assert.equal(result.status, 0, result.stderr || result.stdout)
+    const outcome = Object.fromEntries(result.stdout.trim().split(/\r?\n/).filter(Boolean)
+      .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))
+
+    // A new package must ship the current loom* program names.
+    assert.equal(outcome['legacy-strict'],
+      'rejected:Package is incomplete: loom-server.exe',
+      'a rovai-only package must stay uninstallable')
+    assert.equal(outcome['current-strict'], 'accepted')
+
+    // An installed version is verified against its own manifest, so a legacy
+    // version resolves and re-hashes its real rovai* entry points.
+    assert.equal(outcome['legacy-installed'], 'accepted',
+      'rollback and start must accept an installed pre-rename version')
+    assert.equal(outcome['current-installed'], 'accepted')
+
+    // Rollback passes -Installed without the entry switch, so it must run the
+    // full closure exactly like a strict verification does.
+    assert.equal(outcome['legacy-installed-entry'], 'accepted')
+    assert.equal(outcome['current-installed-entry'], 'accepted')
+
+    // The relaxation is not a bypass: an installed version whose declared
+    // program bytes changed is still reported as damaged.
+    writeFileSync(join(legacy, 'rovai.exe'), 'tampered after installation')
+    const damaged = run(legacy, current)
+    assert.equal(damaged.status, 0, damaged.stderr || damaged.stdout)
+    assert.match(damaged.stdout, /legacy-installed=rejected:Damaged package file: rovai\.exe/)
+    assert.match(damaged.stdout, /legacy-installed-entry=rejected:Damaged program file: rovai\.exe/,
+      'the entry check alone already covers the declared entry points')
+
+    // The full closure is what Rollback relies on, so damage to a file that is
+    // *not* an entry point must be caught too. Restore the entry-point damage
+    // first, so the only corrupted bytes below belong to the closure-only file.
+    writeFileSync(join(legacy, 'rovai.exe'), 'a:rovai.exe')
+    const closureOnly = 'runtime/pi/node_modules/@deepseek-ai/dsh/lib/closure-only.txt'
+    writeFileSync(join(legacy, closureOnly), 'tampered closure file')
+    const closureDamaged = run(legacy, current)
+    assert.equal(closureDamaged.status, 0, closureDamaged.stderr || closureDamaged.stdout)
+    assert.match(closureDamaged.stdout,
+      /legacy-installed=rejected:Damaged package file: runtime\/pi\/node_modules\/@deepseek-ai\/dsh\/lib\/closure-only\.txt/,
+      'a full closure verification must catch damage outside the entry points')
+    assert.match(closureDamaged.stdout, /legacy-installed-entry=accepted/,
+      'the startup quick-check cannot see it, so Rollback must not downgrade to it')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 // Run an expression against the manager's real selection helpers without
@@ -579,6 +856,25 @@ test('an unstarted upgrade can be rolled back without opening personal data', { 
   assert.equal(existsSync(f.data), false)
 })
 
+// There is no released personal installation to migrate. If an old or damaged
+// installation.json cannot be read as the current format, Install ignores it
+// and starts with a fresh state instead of maintaining legacy-format branches.
+test('an unreadable legacy installation state is treated as a fresh install', { skip: !windows }, t => {
+  const f = fixture(t)
+  const legacy = makePackage(f.root, 'a', { version: 'v1.72', projectionSchema: 184 }, { generation: 'rovai' })
+  const current = makePackage(f.root, 'b', { version: 'v1.72', projectionSchema: 184 })
+  const legacyManifest = JSON.parse(readFileSync(join(legacy, 'candidate-manifest.json'), 'utf8'))
+  seedInstalledVersion(f, legacy)
+  writeInstallationState(f, { current: legacyManifest.commit })
+  installPackage(current, f)
+  assert.equal(state(f.install).current, 'b'.repeat(40))
+  assert.equal(state(f.install).previous, null)
+  assert.equal(state(f.install).lastStarted, null)
+  const rollback = run('Rollback', f.install)
+  assert.notEqual(rollback.status, 0)
+  assert.match(rollback.stderr, /no previous version/)
+})
+
 test('package traversal, missing files and junctions fail before installation', { skip: !windows }, t => {
   const f = fixture(t)
   const a = makePackage(f.root, 'a')
@@ -590,7 +886,7 @@ test('package traversal, missing files and junctions fail before installation', 
   assert.equal(existsSync(f.install), false)
   delete manifest.files['../escape']
   writeFileSync(manifestPath, JSON.stringify(manifest))
-  rmSync(join(a, 'rovai.exe'))
+  rmSync(join(a, 'loom.exe'))
   assert.notEqual(run('Install', f.install, ['-PackageDirectory', a]).status, 0)
   assert.equal(existsSync(f.install), false)
   const b = makePackage(f.root, 'b')
@@ -603,6 +899,121 @@ test('package traversal, missing files and junctions fail before installation', 
   assert.match(linked.stderr, /linked path/)
   assert.equal(existsSync(f.install), false)
   assert.equal(readFileSync(join(outside, 'keep'), 'utf8'), 'untouched')
+})
+
+// Every user-visible program the package must carry is checked by name, so a
+// legacy rovai*.exe-only package cannot be installed under the loom* white
+// list, and the current loom*-named package cannot pass while a program is
+// missing. Verify-Package checks the required-name list before it walks the
+// closure, so the deletion is reported as an incomplete package rather than as
+// a damaged hash.
+for (const program of ['loom-server.exe', 'loom-host.exe', 'loom-core.exe', 'loom.exe']) {
+  test(`install refuses a package without ${program}`, { skip: !windows }, t => {
+    const f = fixture(t)
+    const pkg = makePackage(f.root, 'a')
+    // Drop the program from both the payload and the manifest, so the package
+    // stays self-consistent and the required-name list is the only gate left.
+    rmSync(join(pkg, program))
+    const manifestPath = join(pkg, 'candidate-manifest.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    delete manifest.files[program]
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    const missing = run('Install', f.install, ['-PackageDirectory', pkg])
+    assert.notEqual(missing.status, 0, 'a package without ' + program + ' must be rejected')
+    assert.match(missing.stderr, /Package is incomplete: /)
+    assert.ok(missing.stderr.includes(program), missing.stderr)
+    assert.equal(existsSync(f.install), false, 'a rejected package must leave no installation behind')
+  })
+}
+
+test('install rejects a legacy package that ships only rovai-named programs', { skip: !windows }, t => {
+  const f = fixture(t)
+  const directory = join(f.root, 'legacy-package')
+  mkdirSync(directory)
+  const files = {}
+  for (const path of ['rovai-server.exe', 'rovai-host.exe', 'rovai-core.exe', 'rovai.exe', 'loom-node.exe',
+    'web-ui/index.html', 'Start-Loom.cmd', 'LICENSE']) {
+    const value = Buffer.from('legacy:' + path)
+    mkdirSync(dirname(join(directory, path)), { recursive: true })
+    writeFileSync(join(directory, path), value)
+    files[path] = hash(value)
+  }
+  writeFileSync(join(directory, 'candidate-manifest.json'), JSON.stringify({
+    qualification: 'isolated-personal-development-preview', target: 'windows-x64',
+    commit: 'e'.repeat(40), dailyDataIncluded: false, files
+  }))
+  const rejected = run('Install', f.install, ['-PackageDirectory', directory])
+  assert.notEqual(rejected.status, 0)
+  assert.match(rejected.stderr, /Package is incomplete: loom-server\.exe/)
+  assert.equal(existsSync(f.install), false)
+})
+
+// The strict new-package name list must stay strict. A pure rovai package cannot
+// be installed, and the only way to reach a legitimately installed older version
+// is to already have one: this test therefore lays down the installed state a
+// pre-rename installation would have (version folder, installation.json, the
+// stable entry points), never an Install of that package. Rollback and Start must
+// then verify it through -Installed against its own manifest.
+function seedInstalledVersion(f, pkg) {
+  const manifest = JSON.parse(readFileSync(join(pkg, 'candidate-manifest.json'), 'utf8'))
+  const destination = join(f.install, 'versions', manifest.commit)
+  mkdirSync(destination, { recursive: true })
+  cpSync(pkg, destination, { recursive: true })
+  writeFileSync(join(f.install, 'INSTALLER-V1'), 'loom-personal\n')
+  copyFileSync(manager, join(f.install, 'Manage-Loom.ps1'))
+  return manifest
+}
+
+function writeInstallationState(f, values) {
+  writeFileSync(join(f.install, 'installation.json'), JSON.stringify({
+    schema: 1, dataDirectory: f.data, port: 64852, lastStarted: null, runtimes: ALL_RUNTIMES, ...values
+  }))
+}
+
+test('rollback switches to a directly installed pre-rename version', { skip: !windows }, t => {
+  const f = fixture(t)
+  // The current version is installed normally; the older one only ever exists as
+  // an installed state, the way a real upgraded machine carries it forward.
+  installPackage(makePackage(f.root, 'b'), f)
+  const legacyManifest = seedInstalledVersion(f,
+    makePackage(f.root, 'a', { version: 'v1.72', projectionSchema: 184 }, { generation: 'rovai' }))
+  assert.equal(Object.hasOwn(legacyManifest.files, 'rovai-server.exe'), true)
+  writeInstallationState(f, {
+    current: 'b'.repeat(40), previous: legacyManifest.commit, lastStarted: null
+  })
+  mkdirSync(f.data, { recursive: true })
+  writeFileSync(join(f.data, 'preserved.txt'), 'existing personal data')
+
+  const rolledBack = run('Rollback', f.install)
+  assert.equal(rolledBack.status, 0, rolledBack.stderr || rolledBack.stdout)
+  assert.equal(state(f.install).current, legacyManifest.commit)
+  assert.equal(state(f.install).previous, 'b'.repeat(40))
+  assert.equal(readFileSync(join(f.data, 'preserved.txt'), 'utf8'), 'existing personal data')
+
+  // Start must accept the same installed version. The synthetic Server is not a
+  // real LOOM binary, so the launch itself cannot complete; the assertions are
+  // that the version check passed and left lastStarted recorded.
+  const started = run('Start', f.install)
+  assert.doesNotMatch(started.stderr, /Package is incomplete: loom-/, started.stderr || started.stdout)
+  assert.doesNotMatch(started.stderr, /Damaged program file/, started.stderr || started.stdout)
+  assert.equal(state(f.install).lastStarted, legacyManifest.commit)
+})
+
+test('a damaged directly installed pre-rename version still fails rollback', { skip: !windows }, t => {
+  const f = fixture(t)
+  installPackage(makePackage(f.root, 'b'), f)
+  const legacyManifest = seedInstalledVersion(f,
+    makePackage(f.root, 'a', { version: 'v1.72', projectionSchema: 184 }, { generation: 'rovai' }))
+  writeInstallationState(f, {
+    current: 'b'.repeat(40), previous: legacyManifest.commit, lastStarted: null
+  })
+  // -Installed relaxes the name list, not the integrity check: an installed
+  // version whose declared program bytes changed must never become active.
+  writeFileSync(join(f.install, 'versions', legacyManifest.commit, 'rovai-host.exe'), 'tampered')
+  const rejected = run('Rollback', f.install)
+  assert.notEqual(rejected.status, 0)
+  assert.match(rejected.stderr, /Damaged package file: rovai-host\.exe/)
+  assert.equal(state(f.install).current, 'b'.repeat(40))
 })
 
 test('installer refuses unknown folders and changing the selected data directory', { skip: !windows }, t => {

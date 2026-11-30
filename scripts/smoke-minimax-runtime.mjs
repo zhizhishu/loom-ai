@@ -11,10 +11,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { parse as parseYaml } from 'yaml'
 import { startQualificationCore, processTable } from './lib/qualification-core.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 
 const repo = resolve(import.meta.dirname, '..')
-const coreExecutable = resolve(process.env.ROVAI_MINIMAX_CONTROL_CORE_EXECUTABLE ?? process.env.ROVAI_QUALIFICATION_CORE_BIN
-  ?? join(repo, 'target', 'debug', process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core'))
+const coreExecutable = debugCorePath({ repositoryRoot: repo,
+  override: process.env.ROVAI_MINIMAX_CONTROL_CORE_EXECUTABLE ?? process.env.ROVAI_QUALIFICATION_CORE_BIN })
 const native = process.argv[2]
 const filesOnly = process.argv.includes('--files-only')
 const completionOnly = process.argv.includes('--completion-only')

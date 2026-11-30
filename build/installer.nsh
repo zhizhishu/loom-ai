@@ -42,6 +42,37 @@ Var rovaiShutdownFailure
   Pop ${RESULT}
 !macroend
 
+; The App executable plus every sidecar image name shipped by either the
+; previous Rovai-named build or the current LOOM-named build. Detection stays
+; name-exact: nothing is matched by prefix or by a user-supplied pattern.
+!macro ROVAI_FIND_EXACT_IMAGE_NAMES RESULT
+  !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" ${RESULT}
+  ${if} ${RESULT} != 0
+    !insertmacro FIND_PROCESS "Rovai-ai.exe" ${RESULT}
+  ${endif}
+  ${if} ${RESULT} != 0
+    !insertmacro FIND_PROCESS "Loom.exe" ${RESULT}
+  ${endif}
+  ${if} ${RESULT} != 0
+    !insertmacro FIND_PROCESS "rovai-host.exe" ${RESULT}
+  ${endif}
+  ${if} ${RESULT} != 0
+    !insertmacro FIND_PROCESS "loom-host.exe" ${RESULT}
+  ${endif}
+  ${if} ${RESULT} != 0
+    !insertmacro FIND_PROCESS "rovai-core.exe" ${RESULT}
+  ${endif}
+  ${if} ${RESULT} != 0
+    !insertmacro FIND_PROCESS "loom-core.exe" ${RESULT}
+  ${endif}
+  ${if} ${RESULT} != 0
+    !insertmacro FIND_PROCESS "rovai.exe" ${RESULT}
+  ${endif}
+  ${if} ${RESULT} != 0
+    !insertmacro FIND_PROCESS "loom.exe" ${RESULT}
+  ${endif}
+!macroend
+
 ; Return the same convention as electron-builder's FIND_PROCESS macro:
 ; 0 means at least one relevant process remains; non-zero means quiescent.
 !macro ROVAI_FIND_INSTALL_PROCESSES RESULT
@@ -53,49 +84,35 @@ Var rovaiShutdownFailure
       StrCpy ${RESULT} 0
     ${elseif} ${RESULT} == 11
       ; A same-name process whose executable path cannot be read is commonly an
-      ; elevated Rovai process. Treat it as running, but never force an unknown PID.
+      ; elevated LOOM (or legacy Rovai) process. Treat it as running, but never
+      ; force an unknown PID.
       StrCpy ${RESULT} 0
     ${else}
-      DetailPrint "Rovai process coordinator was unavailable (exit ${RESULT}); using the image-name fallback."
+      DetailPrint "LOOM process coordinator was unavailable (exit ${RESULT}); using the image-name fallback."
       StrCpy $IsPowerShellAvailable 1
-      !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" ${RESULT}
-      ${if} ${RESULT} != 0
-        !insertmacro FIND_PROCESS "rovai-host.exe" ${RESULT}
-      ${endif}
-      ${if} ${RESULT} != 0
-        !insertmacro FIND_PROCESS "rovai-core.exe" ${RESULT}
-      ${endif}
-      ${if} ${RESULT} != 0
-        !insertmacro FIND_PROCESS "rovai.exe" ${RESULT}
-      ${endif}
+      ; Both naming generations stay covered so an upgrade over an older
+      ; installation still detects the processes that older build started.
+      !insertmacro ROVAI_FIND_EXACT_IMAGE_NAMES ${RESULT}
     ${endif}
   ${else}
-    !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" ${RESULT}
-    ${if} ${RESULT} != 0
-      !insertmacro FIND_PROCESS "rovai-host.exe" ${RESULT}
-    ${endif}
-    ${if} ${RESULT} != 0
-      !insertmacro FIND_PROCESS "rovai-core.exe" ${RESULT}
-    ${endif}
-    ${if} ${RESULT} != 0
-      !insertmacro FIND_PROCESS "rovai.exe" ${RESULT}
-    ${endif}
+    ; Path verification is unavailable; only these exact image names are polled.
+    !insertmacro ROVAI_FIND_EXACT_IMAGE_NAMES ${RESULT}
   ${endif}
 !macroend
 
 !macro ROVAI_REQUEST_GRACEFUL_CLOSE
   ${if} $IsPowerShellAvailable == 0
     !insertmacro ROVAI_RUN_PROCESS_COORDINATOR "RequestClose" $rovaiProcessStatus
-    DetailPrint "Rovai graceful close request returned $rovaiProcessStatus."
+    DetailPrint "LOOM graceful close request returned $rovaiProcessStatus."
   ${else}
-    DetailPrint "Automatic close is unavailable because the exact Rovai process identity could not be verified."
+    DetailPrint "Automatic close is unavailable because the exact LOOM process identity could not be verified."
   ${endif}
 !macroend
 
 !macro ROVAI_FORCE_CLOSE
   ${if} $IsPowerShellAvailable == 0
     !insertmacro ROVAI_RUN_PROCESS_COORDINATOR "ForceClose" $rovaiProcessStatus
-    DetailPrint "Rovai force-close request returned $rovaiProcessStatus."
+    DetailPrint "LOOM force-close request returned $rovaiProcessStatus."
   ${else}
     DetailPrint "Refusing to force-close a process whose installation path could not be verified."
   ${endif}
@@ -104,24 +121,24 @@ Var rovaiShutdownFailure
 !macro ROVAI_SET_SHUTDOWN_MESSAGES
   ${if} $IsPowerShellAvailable != 0
     ${if} $LANGUAGE == 2052
-      StrCpy $rovaiShutdownPrompt "安装器无法验证 Rovai 进程的安装路径，因此不会自动结束任何进程。请在任务管理器中关闭 Rovai AI、rovai-host、rovai-core 和 rovai，然后点击“重试”再等待 20 秒；点击“取消”停止安装。"
-      StrCpy $rovaiShutdownFailure "仍检测到 Rovai 进程，或无法验证其安装路径，安装已安全停止。请关闭对应进程，并确认 Windows PowerShell 未被策略禁用，然后重新运行安装程序。"
+      StrCpy $rovaiShutdownPrompt "安装器无法验证 LOOM 进程的安装路径，因此不会自动结束任何进程。请在任务管理器中关闭 LOOM 或 Rovai AI，以及 rovai-host、loom-host、rovai-core、loom-core、rovai 和 loom，然后点击“重试”再等待 20 秒；点击“取消”停止安装。"
+      StrCpy $rovaiShutdownFailure "仍检测到 LOOM 进程，或无法验证其安装路径，安装已安全停止。请关闭对应进程，并确认 Windows PowerShell 未被策略禁用，然后重新运行安装程序。"
     ${elseif} $LANGUAGE == 1028
-      StrCpy $rovaiShutdownPrompt "安裝程式無法驗證 Rovai 程序的安裝路徑，因此不會自動結束任何程序。請在工作管理員中關閉 Rovai AI、rovai-host、rovai-core 和 rovai，然後點擊「重試」再等待 20 秒；點擊「取消」停止安裝。"
-      StrCpy $rovaiShutdownFailure "仍偵測到 Rovai 程序，或無法驗證其安裝路徑，安裝已安全停止。請關閉對應程序，並確認 Windows PowerShell 未被原則停用，然後重新執行安裝程式。"
+      StrCpy $rovaiShutdownPrompt "安裝程式無法驗證 LOOM 程序的路徑，因此不會自動結束任何程序。請在工作管理員中關閉 LOOM 或 Rovai AI，以及 rovai-host、loom-host、rovai-core、loom-core、rovai 和 loom，然後點擊「重試」再等待 20 秒；點擊「取消」停止安裝。"
+      StrCpy $rovaiShutdownFailure "仍偵測到 LOOM 程序，或無法驗證其安裝路徑，安裝已安全停止。請關閉對應程序，並確認 Windows PowerShell 未被原則停用，然後重新執行安裝程式。"
     ${else}
-      StrCpy $rovaiShutdownPrompt "Setup could not verify the installation path of the Rovai processes, so it will not end any process automatically. Close Rovai AI, rovai-host, rovai-core, and rovai in Task Manager, then click Retry to wait another 20 seconds, or Cancel to stop setup."
-      StrCpy $rovaiShutdownFailure "Rovai processes are still detected, or their installation paths could not be verified, so setup stopped safely. Close them and confirm that Windows PowerShell is not disabled by policy, then run setup again."
+      StrCpy $rovaiShutdownPrompt "Setup could not verify the installation path of the LOOM processes, so it will not end any process automatically. Close LOOM or Rovai AI and the rovai-host, loom-host, rovai-core, loom-core, rovai, and loom helper processes in Task Manager, then click Retry to wait another 20 seconds, or Cancel to stop setup."
+      StrCpy $rovaiShutdownFailure "LOOM processes are still detected, or their installation paths could not be verified, so setup stopped safely. Close them and confirm that Windows PowerShell is not disabled by policy, then run setup again."
     ${endif}
   ${elseif} $LANGUAGE == 2052
-    StrCpy $rovaiShutdownPrompt "Rovai AI 在 20 秒内尚未完成受控退出。$\r$\n$\r$\n点击“是”仅强制关闭安装目录内仍在运行的 Rovai 进程；点击“否”可再等待 20 秒，以便你手动关闭；点击“取消”停止安装。"
-    StrCpy $rovaiShutdownFailure "Rovai AI 仍无法退出，安装已安全停止。它可能以管理员身份或在其他 Windows 会话中运行。请在任务管理器中结束对应进程，然后重新运行安装程序。"
+    StrCpy $rovaiShutdownPrompt "LOOM 在 20 秒内尚未完成受控退出。$\r$\n$\r$\n点击“是”仅强制关闭安装目录内仍在运行的 LOOM 进程；点击“否”可再等待 20 秒，以便你手动关闭；点击“取消”停止安装。"
+    StrCpy $rovaiShutdownFailure "LOOM 仍无法退出，安装已安全停止。它可能以管理员身份或在其他 Windows 会话中运行。请在任务管理器中结束对应进程，然后重新运行安装程序。"
   ${elseif} $LANGUAGE == 1028
-    StrCpy $rovaiShutdownPrompt "Rovai AI 在 20 秒內尚未完成受控退出。$\r$\n$\r$\n點擊「是」僅強制關閉安裝目錄內仍在執行的 Rovai 程序；點擊「否」可再等待 20 秒，以便你手動關閉；點擊「取消」停止安裝。"
-    StrCpy $rovaiShutdownFailure "Rovai AI 仍無法退出，安裝已安全停止。它可能以系統管理員身分或在其他 Windows 工作階段中執行。請在工作管理員中結束對應程序，然後重新執行安裝程式。"
+    StrCpy $rovaiShutdownPrompt "LOOM 在 20 秒內尚未完成受控退出。$\r$\n$\r$\n點擊「是」僅強制關閉安裝目錄內仍在執行的 LOOM 程序；點擊「否」可再等待 20 秒，以便你手動關閉；點擊「取消」停止安裝。"
+    StrCpy $rovaiShutdownFailure "LOOM 仍無法退出，安裝已安全停止。它可能以系統管理員身分或在其他 Windows 工作階段中執行。請在工作管理員中結束對應程序，然後重新執行安裝程式。"
   ${else}
-    StrCpy $rovaiShutdownPrompt "Rovai AI did not finish its controlled shutdown within 20 seconds.$\r$\n$\r$\nClick Yes to force-close only Rovai processes inside the installation directory, No to wait another 20 seconds while you close it manually, or Cancel to stop setup."
-    StrCpy $rovaiShutdownFailure "Rovai AI still could not exit, so setup stopped without replacing files. It may be running as administrator or in another Windows session. End the corresponding processes in Task Manager, then run setup again."
+    StrCpy $rovaiShutdownPrompt "LOOM did not finish its controlled shutdown within 20 seconds.$\r$\n$\r$\nClick Yes to force-close only LOOM processes inside the installation directory, No to wait another 20 seconds while you close it manually, or Cancel to stop setup."
+    StrCpy $rovaiShutdownFailure "LOOM still could not exit, so setup stopped without replacing files. It may be running as administrator or in another Windows session. End the corresponding processes in Task Manager, then run setup again."
   ${endif}
 !macroend
 
@@ -135,13 +152,14 @@ Var rovaiShutdownFailure
     ${elseif} $rovaiProcessStatus == 11
       Goto ${EXHAUSTED_LABEL}
     ${else}
-      DetailPrint "Rovai wait coordinator was unavailable (exit $rovaiProcessStatus); using the image-name fallback."
+      DetailPrint "LOOM wait coordinator was unavailable (exit $rovaiProcessStatus); using the image-name fallback."
       StrCpy $IsPowerShellAvailable 1
     ${endif}
   ${endif}
 
-  ; Path verification is unavailable. Poll only the four exact image names and
-  ; never force them; the elapsed time can include native task-list overhead.
+  ; Path verification is unavailable. Poll only the exact image names listed in
+  ; ROVAI_FIND_EXACT_IMAGE_NAMES and never force them; the elapsed time can
+  ; include native task-list overhead.
   StrCpy $rovaiShutdownTicks 0
   rovai_wait_${LOOP_ID}:
     !insertmacro ROVAI_FIND_INSTALL_PROCESSES $rovaiProcessStatus
@@ -172,7 +190,7 @@ Var rovaiShutdownFailure
   ${EndIf}
 
   rovai_begin_shutdown:
-    DetailPrint "Requesting Rovai AI controlled shutdown and waiting up to 20 seconds."
+    DetailPrint "Requesting LOOM controlled shutdown and waiting up to 20 seconds."
     !insertmacro ROVAI_REQUEST_GRACEFUL_CLOSE
     !insertmacro ROVAI_WAIT_FOR_QUIESCENCE ${ROVAI_GRACEFUL_SHUTDOWN_MS} ${ROVAI_GRACEFUL_SHUTDOWN_TICKS} graceful rovai_graceful_timeout
 
@@ -189,7 +207,7 @@ Var rovaiShutdownFailure
     Goto rovai_cancel_setup
 
   rovai_manual_wait:
-    DetailPrint "Waiting another 20 seconds for Rovai AI to be closed manually."
+    DetailPrint "Waiting another 20 seconds for LOOM to be closed manually."
     !insertmacro ROVAI_WAIT_FOR_QUIESCENCE ${ROVAI_MANUAL_SHUTDOWN_MS} ${ROVAI_MANUAL_SHUTDOWN_TICKS} manual rovai_shutdown_failed
 
   rovai_force_shutdown:
@@ -215,13 +233,13 @@ Var rovaiShutdownFailure
 !macro customUnInstallCheck
   IfErrors rovai_uninstaller_launch_failed 0
   ${if} $R0 != 0
-    DetailPrint "Previous Rovai AI uninstaller failed with exit code $R0."
+    DetailPrint "Previous LOOM uninstaller failed with exit code $R0."
     ${if} $LANGUAGE == 2052
-      StrCpy $rovaiUninstallFailure "旧版 Rovai AI 卸载程序执行失败，错误码：$R0。安装已停止；这不是应用仍在后台的证明。请保存安装日志后重新运行安装程序。"
+      StrCpy $rovaiUninstallFailure "旧版 LOOM 卸载程序执行失败，错误码：$R0。安装已停止；这不是应用仍在后台的证明。请保存安装日志后重新运行安装程序。"
     ${elseif} $LANGUAGE == 1028
-      StrCpy $rovaiUninstallFailure "舊版 Rovai AI 解除安裝程式執行失敗，錯誤碼：$R0。安裝已停止；這不代表應用程式仍在背景執行。請儲存安裝記錄後重新執行安裝程式。"
+      StrCpy $rovaiUninstallFailure "舊版 LOOM 解除安裝程式執行失敗，錯誤碼：$R0。安裝已停止；這不代表應用程式仍在背景執行。請儲存安裝記錄後重新執行安裝程式。"
     ${else}
-      StrCpy $rovaiUninstallFailure "The previous Rovai AI uninstaller failed with exit code $R0. Setup stopped; this does not prove that the App is still running. Save the installer log, then run setup again."
+      StrCpy $rovaiUninstallFailure "The previous LOOM uninstaller failed with exit code $R0. Setup stopped; this does not prove that the App is still running. Save the installer log, then run setup again."
     ${endif}
     ${IfNot} ${Silent}
       MessageBox MB_OK|MB_ICONSTOP "$rovaiUninstallFailure"
@@ -232,13 +250,13 @@ Var rovaiShutdownFailure
   Goto rovai_uninstaller_check_complete
 
   rovai_uninstaller_launch_failed:
-    DetailPrint "Previous Rovai AI uninstaller could not be launched."
+    DetailPrint "Previous LOOM uninstaller could not be launched."
     ${if} $LANGUAGE == 2052
-      StrCpy $rovaiUninstallFailure "无法启动旧版 Rovai AI 卸载程序。安装已停止；这不是应用仍在后台的证明。请保存安装日志后重新运行安装程序。"
+      StrCpy $rovaiUninstallFailure "无法启动旧版 LOOM 卸载程序。安装已停止；这不是应用仍在后台的证明。请保存安装日志后重新运行安装程序。"
     ${elseif} $LANGUAGE == 1028
-      StrCpy $rovaiUninstallFailure "無法啟動舊版 Rovai AI 解除安裝程式。安裝已停止；這不代表應用程式仍在背景執行。請儲存安裝記錄後重新執行安裝程式。"
+      StrCpy $rovaiUninstallFailure "無法啟動舊版 LOOM 解除安裝程式。安裝已停止；這不代表應用程式仍在背景執行。請儲存安裝記錄後重新執行安裝程式。"
     ${else}
-      StrCpy $rovaiUninstallFailure "The previous Rovai AI uninstaller could not be launched. Setup stopped; this does not prove that the App is still running. Save the installer log, then run setup again."
+      StrCpy $rovaiUninstallFailure "The previous LOOM uninstaller could not be launched. Setup stopped; this does not prove that the App is still running. Save the installer log, then run setup again."
     ${endif}
     ${IfNot} ${Silent}
       MessageBox MB_OK|MB_ICONSTOP "$rovaiUninstallFailure"
@@ -250,12 +268,17 @@ Var rovaiShutdownFailure
 !macroend
 
 !macro customInstallMode
-  ; Rovai AI ships only as a non-admin, current-user installation.
+  ; LOOM ships only as a non-admin, current-user installation.
   StrCpy $isForceCurrentInstall "1"
 !macroend
 
 !macro customUnInstallSection
-  Section /o "删除 Rovai AI 用户数据" un.RemoveRovaiUserData
+  ; LOOM is the user-visible product name, but the Electron userData directory
+  ; keeps the historical persistent name (`%LOCALAPPDATA%\Rovai AI`) so existing
+  ; sessions, messages, run history, and settings are never migrated or lost.
+  ; This opt-in section must therefore delete exactly that real path; deleting a
+  ; LOOM-named path would silently miss the data the user asked to remove.
+  Section /o "删除 LOOM 用户数据" un.RemoveRovaiUserData
     MessageBox MB_ICONEXCLAMATION|MB_YESNO|MB_DEFBUTTON2 \
       "这将永久删除 $LOCALAPPDATA\Rovai AI 及其中的会话、消息、运行记录和设置。是否继续？" \
       IDNO keepRovaiUserData

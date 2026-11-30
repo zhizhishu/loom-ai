@@ -64,15 +64,15 @@ test('maps only the three shipped sidecar targets', () => {
 })
 
 test('keeps Windows executables and staging isolated from macOS', () => {
-  assert.equal(sidecarExecutableName('rovai-core', 'windows-x64'), 'rovai-core.exe')
-  assert.equal(sidecarExecutableName('rovai', 'windows-x64'), 'rovai.exe')
-  assert.equal(sidecarExecutableName('rovai-core', 'macos-arm64'), 'rovai-core')
+  assert.equal(sidecarExecutableName('loom-core', 'windows-x64'), 'loom-core.exe')
+  assert.equal(sidecarExecutableName('loom', 'windows-x64'), 'loom.exe')
+  assert.equal(sidecarExecutableName('loom-core', 'macos-arm64'), 'loom-core')
   assert.match(
-    stagedSidecarPath('/repo', 'rovai-core', 'windows-x64'),
-    /resources[\\/]bin[\\/]windows-x64[\\/]rovai-core\.exe$/
+    stagedSidecarPath('/repo', 'loom-core', 'windows-x64'),
+    /resources[\\/]bin[\\/]windows-x64[\\/]loom-core\.exe$/
   )
   assert.match(
-    stagedSidecarPath('/repo', 'rovai-core', 'macos-x64'),
-    /resources[\\/]bin[\\/]macos-x64[\\/]rovai-core$/
+    stagedSidecarPath('/repo', 'loom-core', 'macos-x64'),
+    /resources[\\/]bin[\\/]macos-x64[\\/]loom-core$/
   )
 })

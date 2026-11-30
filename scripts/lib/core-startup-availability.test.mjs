@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { composerDocumentForAddress } from './create-configured-camp.mjs'
+import { debugCorePath } from './core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
@@ -15,7 +16,7 @@ import {
 
 const repository = resolve(import.meta.dirname, '../..')
 const binary = process.env.ROVAI_CORE_BIN
-  ?? join(repository, 'target', 'debug', process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core')
+  ?? debugCorePath({ repositoryRoot: repository })
 
 // This seam owns actual Thread creation/output-root resolution and startup cleanup.
 // Main's file eligibility matrix remains in local-composer-attachments.test.ts.
@@ -267,11 +268,10 @@ test('queued input commits notify Desktop without exposing private bodies in pub
     database = null
     core = startCore(dataDir, skillRoot, mcpPath)
     await core.ready
-    const draft = await core.request('camp.composerDraft.save', {
-      threadId, expectedRevision: 0, content: composerDocumentForAddress({ mode: 'default' }, 'Private queued body')
-    })
     const result = await core.request('camp.messages.send', {
-      commandId: randomUUID(), threadId, draftRevision: draft.revision,
+      commandId: randomUUID(), threadId,
+      content: composerDocumentForAddress({ mode: 'default' }, 'Private queued body'),
+      sourceAttachments: [], quotes: [], replyToThreadMessageId: null,
       execution: { taskId: null, purpose: 'private queue fixture', completionRole: 'required' }
     })
     assert.equal(result.commandResult.code, 'pending_input.queued')
@@ -323,13 +323,13 @@ test('idle camps accept new input and drain backlog after legacy failed-turn rec
   let database
   const camps = []
   const sendText = async (threadId, body) => {
-    const current = await core.request('camp.composerDraft.get', { threadId })
-    const draft = await core.request('camp.composerDraft.save', {
-      threadId, expectedRevision: current.revision, content: composerDocumentForAddress({ mode: 'default' }, body)
-    })
-    // No new Run or model is allowed in this transport/scheduler fixture.
+    // No new Run or model is allowed in this transport/scheduler fixture. The
+    // current Core accepts the composed document directly; the removed draft
+    // RPCs and revision token are not part of this transport seam anymore.
     return core.request('camp.messages.send', {
-      commandId: randomUUID(), threadId, draftRevision: draft.revision, execution: null
+      commandId: randomUUID(), threadId,
+      content: composerDocumentForAddress({ mode: 'default' }, body),
+      sourceAttachments: [], quotes: [], replyToThreadMessageId: null, execution: null
     })
   }
   try {

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend, composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { startQualificationCore, processTable, descendantsOf, waitForProcessesToExit } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
@@ -26,7 +27,7 @@ try {
   for (const args of [['init', '-b', 'main'], ['add', 'README.md'], ['-c', 'user.name=Rovai Smoke', '-c', 'user.email=smoke@rovai.local', 'commit', '-m', 'fixture']]) {
     execFileSync('git', args, { cwd: project, stdio: 'ignore' })
   }
-  core = startQualificationCore({ coreExecutable: join(root, 'target/debug/rovai-core'), dataDirectory: data,
+  core = startQualificationCore({ coreExecutable: debugCorePath({ repositoryRoot: root }), dataDirectory: data,
     workingDirectory: root, runtimeCacheDirectory: join(fixture, 'cache'), onNotification: (event) => events.push(event) })
   const workspace = await core.request('workspaces.inspect', { path: project })
   await until(() => events.some((e) => e.method === 'runtime.discovery.completed'), 90_000)

@@ -1,7 +1,7 @@
 # LOOM Host + Web container — candidate
 
 A Linux x64 container for the **standalone Rovai Server**: the native
-`rovai-server` Host plus its matching WebUI and bundled Skill library.
+`loom-server` Host plus its matching WebUI and bundled Skill library.
 
 This is a **candidate (`--debug`) build, not a release**, and it is deliberately
 narrow. Read the non-claims before relying on it.
@@ -10,8 +10,8 @@ narrow. Read the non-claims before relying on it.
 
 | Path | Content |
 | --- | --- |
-| `/opt/rovai/rovai-server` | Native standalone Server entrypoint (root-owned, read-only) |
-| `/opt/rovai/rovai-host`, `/opt/rovai/rovai` | Compatibility binary and the `rovai` Agent CLI |
+| `/opt/rovai/loom-server` | Native standalone Server entrypoint (root-owned, read-only) |
+| `/opt/rovai/loom-host`, `/opt/rovai/loom` | Compatibility binary and the `loom` Agent CLI |
 | `/opt/rovai/web-ui/` | Matching WebUI build (the Server requires it beside the binary) |
 | `/opt/rovai/skills/` | Bundled Skill resources (`cli-operations/SKILL.md` is required at startup) |
 | `/opt/rovai/manifest.json`, `linux-abi.json` | Package provenance and the recorded GLIBC ≤ 2.35 ABI report |
@@ -86,7 +86,7 @@ The token is created on first start and stored only in
 banner never prints it, and the workflow never reads it:
 
 ```sh
-docker exec loom /opt/rovai/rovai-server --data-dir /data token
+docker exec loom /opt/rovai/loom-server --data-dir /data token
 ```
 
 Treat that stdout as a secret: do not paste it into CI logs, issues, URLs or

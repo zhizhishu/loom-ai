@@ -2,7 +2,7 @@
 //
 // 两类：
 // A. 纯函数测试（不启动 Core）：身份门、派发解析、policy 校验、未知结果纪律。
-// B. 真实隔离 Core 集成（使用仓库既有 target/debug/rovai-core，不编译、不配置 Runtime）：
+// B. 真实隔离 Core 集成（使用仓库既有 target/debug/loom-core，不编译、不配置 Runtime）：
 //    证明"计划 → 已批准 policy → Core 自己派发 → 派发行真的带 Delivery"，
 //    并如实报告 Run 是否被物化；没有 Runtime 时必须是 BLOCKED/queued，不是完成。
 //

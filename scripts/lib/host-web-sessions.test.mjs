@@ -18,7 +18,7 @@ test('closing and reopening more than 32 browser tabs preserves online sessions 
   const output = process.env.ROVAI_SESSION_OUTPUT ?? join(fixture, 'evidence')
   await mkdir(output, { recursive: true })
   console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir: data, skillLibraryRoot: join(data, 'skills'), mcpConfigPath: join(data, 'mcp.json'), profile, runtime: false }))
-  const host = launchHost(process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug/rovai-host'), [
+  const host = launchHost(process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug/loom-host'), [
     ...coreDataDirectoryArguments(data), '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')
   ], { cwd: repository })
   const launch = () => launchAcceptanceBrowser({ executable: chrome, args: ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'] })

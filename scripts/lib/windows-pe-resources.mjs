@@ -8,7 +8,7 @@ export const WINDOWS_APPLICATION_MANIFEST = resolve(
   '..',
   'build',
   'windows',
-  'rovai.exe.manifest'
+  'loom.exe.manifest'
 )
 
 export function windowsResourceVersion(version) {
@@ -34,11 +34,11 @@ export async function stampWindowsExecutable(executable, {
     'file-version': resourceVersion,
     'product-version': resourceVersion,
     'version-string': {
-      CompanyName: 'Rovai AI',
+      CompanyName: 'LOOM',
       FileDescription: description,
       InternalFilename: originalFilename.replace(/\.exe$/i, ''),
       OriginalFilename: originalFilename,
-      ProductName: 'Rovai AI'
+      ProductName: 'LOOM'
     },
     ...(iconPath ? { icon: iconPath } : {})
   })

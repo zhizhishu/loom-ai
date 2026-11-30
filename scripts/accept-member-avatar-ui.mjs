@@ -12,11 +12,17 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
+import { resolvePackageGeneration } from './lib/package-generation.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const appPath = resolve(
-  process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'Rovai AI.app')
+  process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app')
 )
+// The App is started by bundle name only (`open -na`), so the bundle it is handed
+// decides the generation: the current LOOM App by default, and the pre-rename
+// Rovai App only when that bundle is passed explicitly. Resolving it here refuses
+// an unknown bundle instead of starting something unintended.
+resolvePackageGeneration({ inferredFrom: basename(appPath) })
 const dataDir = process.env.ROVAI_MEMBER_AVATAR_ACCEPT_DATA_DIR
   ?? await mkdtemp(join(tmpdir(), 'rovai-member-avatar-ui-accept-'))
 const outputDir = process.env.ROVAI_MEMBER_AVATAR_ACCEPT_OUTPUT_DIR

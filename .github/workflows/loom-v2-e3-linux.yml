@@ -169,8 +169,8 @@ jobs:
             echo "::error::RUNNER_TEMP is required for the node pairing TLS evidence" >&2
             exit 1
           fi
-          if [ ! -x target/debug/rovai-host ]; then
-            echo "::error::The node pairing TLS acceptance needs the debug target/debug/rovai-host this job built" >&2
+          if [ ! -x target/debug/loom-host ]; then
+            echo "::error::The node pairing TLS acceptance needs the debug target/debug/loom-host this job built" >&2
             exit 1
           fi
           if ! command -v openssl >/dev/null 2>&1; then
@@ -181,7 +181,7 @@ jobs:
           mkdir -p "$evidence"
           tap="$evidence/node-pair-tls-tap.txt"
           rm -f "$tap"
-          export ROVAI_HOST_BIN="$PWD/target/debug/rovai-host"
+          export ROVAI_HOST_BIN="$PWD/target/debug/loom-host"
           # set +e so the pipeline's exit code is inspected instead of aborting the step.
           set +e
           node --test --test-force-exit --test-reporter=tap --test-timeout=420000 scripts/lib/loom-v2-node-pair-tls.test.mjs 2>&1 | tee "$tap"
@@ -228,16 +228,16 @@ jobs:
           set -euo pipefail
           kit_name="loom-node-linux-${LOOM_SOURCE_COMMIT}"
           test -f target/debug/loom-node
-          test -f target/debug/rovai
+          test -f target/debug/loom
           bash -n scripts/node/Connect-LoomNode.sh
           staging="out/loom-node-kit"
           rm -rf "$staging"
           mkdir -p "$staging"
           cp target/debug/loom-node "$staging/loom-node"
-          cp target/debug/rovai "$staging/rovai"
+          cp target/debug/loom "$staging/loom"
           cp scripts/node/Connect-LoomNode.sh "$staging/Connect-LoomNode.sh"
           cp scripts/node/README-linux.md "$staging/README.md"
-          chmod +x "$staging/loom-node" "$staging/rovai" "$staging/Connect-LoomNode.sh"
+          chmod +x "$staging/loom-node" "$staging/loom" "$staging/Connect-LoomNode.sh"
           test "$(ls -A "$staging" | wc -l)" -eq 4
           archive="out/${kit_name}.tar.gz"
           rm -f "$archive"
@@ -290,7 +290,7 @@ jobs:
             --computer-dir resources/runtime/computer-linux \
             --office-dir resources/runtime/office-linux \
             --pi-purge-file _artifacts/reference-repos/pi-purge-current/extensions/pi-purge.ts \
-            --binary target/debug/rovai-core \
+            --binary target/debug/loom-core \
             --binary target/debug/loom-node \
             --output out/linux-personal/loom-personal-linux-x64 \
             --archive out/linux-personal/loom-personal-linux-x64.tar.gz
@@ -429,7 +429,7 @@ jobs:
           rm -rf "$evidence"
           mkdir -p "$evidence"
           tap="$evidence/paired-device.tap"
-          ROVAI_HOST_BIN="$PWD/target/debug/rovai-host" \
+          ROVAI_HOST_BIN="$PWD/target/debug/loom-host" \
           ROVAI_WEB_UI="$PWD/out/server/linux-x64/web-ui" \
           ROVAI_TEST_CHROME="$chrome" \
           ROVAI_PAIRED_OUTPUT="$evidence" \

@@ -46,8 +46,8 @@ jobs:
         with:
           name: rovai-windows-x64-unsigned-${{ github.sha }}
           path: |
-            dist/Rovai-AI-*-x64.exe
-            dist/Rovai-AI-*-x64.exe.blockmap
+            dist/LOOM-*-x64.exe
+            dist/LOOM-*-x64.exe.blockmap
             dist/latest.yml
             dist/windows-release-manifest.json
             dist/windows-verification-report.txt

@@ -1,7 +1,7 @@
 // LOOM E3 · 单一真实 Core + 两个并发真实 Pi（本机假 Provider）的双 Worker 交付闭环，沙箱专用。
 //
 // Scope (E3-sandbox-only):
-// - 真实启动当前 target/debug/rovai-core.exe（由 Root 另行受控 cargo build；本文件从不编译）。
+// - 真实启动当前 target/debug/loom-core.exe（由 Root 另行受控 cargo build；本文件从不编译）。
 // - 一个独占的 Windows protected Core data-root（--prepare-windows-data-root）+ 独占 skill-root +
 //   独占 mcp.json，全部落在本次 mkdtemp fixture 内；HOME/USERPROFILE/TMP/TEMP/XDG 一并重定向进
 //   fixture。绝不触碰用户日常 DB、64851、~/.pi、全局 mcp.json 或全局 Skill Library。
@@ -49,10 +49,10 @@ import {
   runTwoWorkerLoopbackEvidence
 } from '../loom-v2-two-worker-loopback.mjs'
 import { DUMMY_API_KEY } from '../loom-v2-pi-loopback-provider.mjs'
+import { debugCorePath } from './core-binary-paths.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-const binary = process.env.ROVAI_CORE_BIN
-  ?? join(repository, 'target', 'debug', process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core')
+const binary = debugCorePath({ repositoryRoot: repository, override: process.env.ROVAI_CORE_BIN })
 
 /** The only evidence envelope this file may ever claim. Every field is a standing declaration. */
 const E3_EVIDENCE_ENVELOPE = Object.freeze({
@@ -128,7 +128,7 @@ test('a real Core holds two concurrent real Pi workers on one Mission and keeps 
   }
   // A missing binary must fail as an actionable assertion, not as a Core startup timeout.
   assert.ok(await lstat(binary).then(() => true, () => false),
-    `rovai-core is missing at ${binary}; build it first: cargo build -p rovai-core --bin rovai-core`)
+    `Core is missing at ${binary}; build it first: cargo build -p rovai-core --bin loom-core`)
   const binarySha256 = sha256Of(await readFile(binary))
   // The protected root is created by Core itself: a plain `mkdir` would inherit ACLs and be refused.
   const dataDir = JSON.parse(execFileSync(binary, ['--prepare-windows-data-root', join(fixture, 'formal')], { encoding: 'utf8' })).core

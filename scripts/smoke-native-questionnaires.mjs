@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 
 const [adapter, native, fixture] = process.argv.slice(2)
 const duplicateQuestionnaires = process.argv.includes('--duplicate-questionnaires')
@@ -20,7 +21,7 @@ const data = join(fixture, 'data'), project = join(fixture, 'project'), nativeDa
 await mkdir(fixture) // Deliberately refuse to reuse an existing acceptance directory.
 for (const path of [data, project, nativeData]) await mkdir(path)
 const report = { adapter, evidenceKind: 'real-cli-scripted-provider', duplicateQuestionnaires, fixture, cases: [], requests: [] }
-const coreExecutable = join(repo, 'target', 'debug', 'rovai-core')
+const coreExecutable = debugCorePath({ repositoryRoot: repo })
 report.coreSha256 = createHash('sha256').update(await readFile(coreExecutable)).digest('hex')
 console.error(JSON.stringify({ channel: 'automatic acceptance', data, skills: join(data, 'managed-skill-library'), mcp: join(data, 'mcp.json'), nativeData }))
 let stage = 'setup', step = 0, core, db, threadId

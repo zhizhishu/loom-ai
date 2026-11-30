@@ -1162,6 +1162,8 @@ Team Case 可在密封 manifest 中声明 `collaboration` 合同。Runner 将它
 | `ROVAI_KEEP_PLANNED_SHUTDOWN_FIXTURE=1` | 成功后保留 Planned Shutdown 隔离 fixture |
 | `ROVAI_ONBOARDING_ACCEPT_FIXTURE_ROOT` | 首次训练验收的显式隔离 fixture root |
 | `ROVAI_ONBOARDING_ACCEPT_OUTPUT_DIR` | 首次训练验收 JSON report 与截图输出目录 |
+| `ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE` | 首次训练验收用来准备隔离数据根的已安装 Core 路径；缺省用被测 App 同代的包内 Core |
+| `ROVAI_PACKAGE_GENERATION` | App 验收驱动的包代际（`loom` / `rovai`）；缺省由被测 App 的 bundle/镜像名推断，未知名称直接失败 |
 | `ROVAI_RUNTIME_PICKER_FIXTURE` | 模型选择器 Electron 验收的显式隔离临时目录 |
 | `ROVAI_KEEP_RUNTIME_PICKER_FIXTURE=1` | 保留模型选择器验收截图与临时目录 |
 | `ROVAI_KEEP_SMOKE_FIXTURE=1` | 保留 intake fixture 供排查 |
