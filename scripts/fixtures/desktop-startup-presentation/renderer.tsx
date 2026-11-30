@@ -416,7 +416,7 @@ Object.assign(window, { startupTest: {
     check(languages.length === 3, 'Onboarding exposes system, Simplified Chinese and English in the existing position')
     document.querySelector<HTMLInputElement>('input[name="onboarding-language"][value="en"]')!.click()
     await flush()
-    check(document.documentElement.lang === 'en' && document.querySelector('#onboarding-welcome-title')?.textContent === 'Welcome to Rovai',
+    check(document.documentElement.lang === 'en' && document.querySelector('#onboarding-welcome-title')?.textContent === 'Welcome to LOOM',
       'Manual English updates app-owned content and the page language')
     document.querySelector<HTMLInputElement>('input[name="onboarding-language"][value="system"]')!.click()
     await flush()

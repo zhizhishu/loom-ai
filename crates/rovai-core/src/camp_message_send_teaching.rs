@@ -32,10 +32,10 @@ Ordinary public Thread messages are already visible to the User. Use this flag o
 It creates no Agent Delivery, does not represent approval, and may be combined with --public-only. User attention is message-local and is never inherited.";
 
 pub const CAMP_MESSAGE_SEND_HELP_EXAMPLES: [&str; 4] = [
-    "rovai send --public-only --body 'Updated [src/example.rs](src/example.rs).'",
-    "Write a temporary body file (e.g. reply.md):\n  Result:\n\n  Updated [src/example.rs](src/example.rs).\nAfter the write succeeds:\n  rovai send --public-only --input-file reply.md",
-    "rovai send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'",
-    "rovai send --public-only --to-user --body 'Please choose whether to roll back the client or continue the token investigation.'",
+    "loom send --public-only --body 'Updated [src/example.rs](src/example.rs).'",
+    "Write a temporary body file (e.g. reply.md):\n  Result:\n\n  Updated [src/example.rs](src/example.rs).\nAfter the write succeeds:\n  loom send --public-only --input-file reply.md",
+    "loom send --to agent_5 --body 'Please reproduce on the previous client build and return the version and result.'",
+    "loom send --public-only --to-user --body 'Please choose whether to roll back the client or continue the token investigation.'",
 ];
 
 #[cfg(test)]
@@ -96,7 +96,7 @@ mod tests {
         assert_eq!(CAMP_MESSAGE_SEND_HELP_EXAMPLES.len(), 4);
         assert_eq!(
             CAMP_MESSAGE_SEND_HELP_EXAMPLES[0],
-            "rovai send --public-only --body 'Updated [src/example.rs](src/example.rs).'"
+            "loom send --public-only --body 'Updated [src/example.rs](src/example.rs).'"
         );
         assert!(CAMP_MESSAGE_SEND_HELP_EXAMPLES[0].contains("--public-only"));
         assert!(CAMP_MESSAGE_SEND_HELP_EXAMPLES[1].contains("e.g. reply.md"));

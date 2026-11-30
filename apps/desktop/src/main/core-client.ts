@@ -1078,7 +1078,7 @@ export function sidecarExecutableName(
 }
 
 export function resolveCoreBinary(): string {
-  return resolveBundledSidecar('rovai-host', [
+  return resolveBundledSidecar('loom-host', [
     process.env.ROVAI_HOST_BIN,
     process.env.ROVAI_CORE_BIN,
     process.env.HORIZONWARD_CORE_BIN,
@@ -1087,18 +1087,26 @@ export function resolveCoreBinary(): string {
 }
 
 export function resolveDesktopBootstrapBinary(): string {
-  return resolveBundledSidecar('rovai')
+  return resolveBundledSidecar('loom')
 }
 
-function resolveBundledSidecar(binary: 'rovai-host' | 'rovai', overrides: Array<string | undefined> = []): string {
+function resolveBundledSidecar(binary: 'loom-host' | 'loom', overrides: Array<string | undefined> = []): string {
   const executable = sidecarExecutableName(binary)
+  const legacyExecutable = sidecarExecutableName(binary === 'loom-host' ? 'rovai-host' : 'rovai')
   const stagedTarget = sidecarTargetKey()
+  // Packaged 0.5.x builds still ship the pre-rename executable names. Keeping
+  // that fallback admits an in-place App update without a data or protocol change.
   const candidates = app.isPackaged
-    ? [join(process.resourcesPath, 'bin', executable)]
+    ? [
+        join(process.resourcesPath, 'bin', executable),
+        join(process.resourcesPath, 'bin', legacyExecutable)
+      ]
     : [
         ...overrides,
         join(app.getAppPath(), 'resources', 'bin', stagedTarget, executable),
-        join(process.cwd(), 'resources', 'bin', stagedTarget, executable)
+        join(process.cwd(), 'resources', 'bin', stagedTarget, executable),
+        join(app.getAppPath(), 'resources', 'bin', stagedTarget, legacyExecutable),
+        join(process.cwd(), 'resources', 'bin', stagedTarget, legacyExecutable)
       ]
 
   for (const candidate of candidates) {
@@ -1112,5 +1120,5 @@ function resolveBundledSidecar(binary: 'rovai-host' | 'rovai', overrides: Array<
     }
   }
 
-  throw new Error(`Rovai AI ${binary === 'rovai-host' ? 'Rust Host binary' : 'Desktop bootstrap helper'} was not found. Checked: ${candidates.filter(Boolean).map((candidate) => resolve(candidate as string)).join(', ')}`)
+  throw new Error(`LOOM ${binary === 'loom-host' ? 'Rust Host binary' : 'Desktop bootstrap helper'} was not found. Checked: ${candidates.filter(Boolean).map((candidate) => resolve(candidate as string)).join(', ')}`)
 }

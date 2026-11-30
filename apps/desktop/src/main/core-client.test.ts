@@ -222,8 +222,8 @@ printf '%s\\n' '${JSON.stringify({ kind: 'core_startup', schemaVersion: 1, ...re
     expect(sidecarTargetKey('darwin', 'x64')).toBe('macos-x64')
     expect(sidecarTargetKey('win32', 'x64')).toBe('windows-x64')
     expect(() => sidecarTargetKey('win32', 'arm64')).toThrow('Unsupported Rovai sidecar host')
-    expect(sidecarExecutableName('rovai-core', 'darwin')).toBe('rovai-core')
-    expect(sidecarExecutableName('rovai-core', 'win32')).toBe('rovai-core.exe')
+    expect(sidecarExecutableName('loom-core', 'darwin')).toBe('loom-core')
+    expect(sidecarExecutableName('loom-core', 'win32')).toBe('loom-core.exe')
   })
 
   it('passes an isolated Skill Library root to Core', () => {

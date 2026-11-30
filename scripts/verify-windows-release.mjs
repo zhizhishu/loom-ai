@@ -48,9 +48,9 @@ const unpackedOnly = process.argv.includes('--unpacked-only')
 const appDirectory = join(dist, 'win-unpacked')
 const executableName = packageMetadata.build.win.executableName ?? packageMetadata.build.productName
 const appExecutable = join(appDirectory, `${executableName}.exe`)
-const hostExecutable = join(appDirectory, 'resources', 'bin', 'rovai-host.exe')
-const coreExecutable = join(appDirectory, 'resources', 'bin', 'rovai-core.exe')
-const cliExecutable = join(appDirectory, 'resources', 'bin', 'rovai.exe')
+const hostExecutable = join(appDirectory, 'resources', 'bin', 'loom-host.exe')
+const coreExecutable = join(appDirectory, 'resources', 'bin', 'loom-core.exe')
+const cliExecutable = join(appDirectory, 'resources', 'bin', 'loom.exe')
 const installer = join(
   dist,
   artifactName('exe')
@@ -59,9 +59,10 @@ const installerBlockmap = `${installer}.blockmap`
 const updateInfoPath = join(dist, 'latest.yml')
 const installerIncludePath = join(root, 'build', 'installer.nsh')
 const installerCoordinatorPath = join(root, 'build', 'installer-process-coordinator.ps1')
+const applicationManifestPath = join(root, 'build', 'windows', 'loom.exe.manifest')
 const reportPath = join(dist, 'windows-verification-report.txt')
 const manifestPath = join(dist, 'windows-release-manifest.json')
-const report = ['Rovai AI Windows x64 verification']
+const report = ['LOOM Windows x64 verification']
 let isolatedParent = null
 let core = null
 
@@ -231,10 +232,28 @@ async function verifyInstallerConfiguration() {
       throw new Error(`NSIS ${key} must be ${value} for the selectable per-user installer`)
     }
   }
-  const [installerInclude, coordinator] = await Promise.all([
+  const [installerInclude, coordinator, applicationManifest] = await Promise.all([
     readFile(installerIncludePath, 'utf8'),
-    readFile(installerCoordinatorPath, 'utf8')
+    readFile(installerCoordinatorPath, 'utf8'),
+    readFile(applicationManifestPath, 'utf8')
   ])
+  // Product branding and Windows identity are separate concerns. package.json
+  // keeps the historical package name and appId so updater/installer identity
+  // stays stable across the rename; only user-visible names change.
+  if (packageMetadata.name !== 'rovai-ai') {
+    throw new Error(`package.json name must stay rovai-ai for installer identity, found ${packageMetadata.name}`)
+  }
+  if (packageMetadata.build?.appId !== 'ai.rovai.desktop') {
+    throw new Error(`build.appId must stay ai.rovai.desktop, found ${packageMetadata.build?.appId}`)
+  }
+  if (!/\bname="RovaiAI\.Desktop"/u.test(applicationManifest)) {
+    throw new Error('the Windows application manifest must keep the RovaiAI.Desktop assembly identity')
+  }
+  // The uninstall data section must name the real persisted Electron userData
+  // directory, not the user-visible product name.
+  if (!installerInclude.includes('RMDir /r "$LOCALAPPDATA\\Rovai AI"')) {
+    throw new Error('the LOOM uninstaller must delete the real %LOCALAPPDATA%\\Rovai AI userData directory')
+  }
   const pollMs = nsisDefineNumber(installerInclude, 'ROVAI_SHUTDOWN_POLL_MS')
   const gracefulMs = nsisDefineNumber(installerInclude, 'ROVAI_GRACEFUL_SHUTDOWN_MS')
   const forceMs = nsisDefineNumber(installerInclude, 'ROVAI_FORCE_SHUTDOWN_MS')
@@ -259,6 +278,25 @@ async function verifyInstallerConfiguration() {
   }
   if (installerInclude.includes('!insertmacro KILL_PROCESS')) {
     throw new Error('NSIS running-App fallback must not force-close a path-unverified process')
+  }
+  // Detection covers both naming generations; the installation-path check is
+  // still the authority, so the force-close scope is not widened.
+  for (const required of [
+    'rovai-host.exe',
+    'loom-host.exe',
+    'rovai-core.exe',
+    'loom-core.exe',
+    'loom.exe'
+  ]) {
+    if (!coordinator.includes(required)) {
+      throw new Error(`installer process coordinator is missing legacy/current image name ${required}`)
+    }
+    if (!installerInclude.includes(required)) {
+      throw new Error(`installer image-name fallback is missing legacy/current image name ${required}`)
+    }
+  }
+  if (!coordinator.includes('Test-PathInsideInstallDirectory')) {
+    throw new Error('installer process coordinator must keep verifying the installation path')
   }
   for (const required of [
     "[ValidateSet('Status', 'RequestClose', 'WaitForExit', 'ForceClose')]",
@@ -392,15 +430,19 @@ try {
   const updaterArtifacts = await verifyUpdateArtifacts()
   const binaries = {
     app: await verifyBinary('App', appExecutable),
-    host: await verifyBinary('rovai-host', hostExecutable),
-    core: await verifyBinary('rovai-core', coreExecutable),
-    cli: await verifyBinary('rovai', cliExecutable)
+    host: await verifyBinary('loom-host', hostExecutable),
+    core: await verifyBinary('loom-core', coreExecutable),
+    cli: await verifyBinary('loom', cliExecutable)
   }
   const cliVersion = run(cliExecutable, ['--version'])
-  if (!cliVersion.includes(
+  // The bundled Agent CLI ships as `loom`/`loom.exe`, but its `--version` banner
+  // first field stays the frozen `rovai` protocol token. loom-node's
+  // builtin_bridge rejects any other first field, so this release check must
+  // keep requiring all four fields verbatim rather than only the tail.
+  const expectedCliVersion =
     `rovai ${packageMetadata.version} contract-v${builtinToolContractVersion} ipc-v${builtinToolIpcProtocolVersion}`
-  )) {
-    throw new Error(`unexpected packaged CLI version: ${cliVersion}`)
+  if (cliVersion.trim() !== expectedCliVersion) {
+    throw new Error(`unexpected packaged CLI version: ${cliVersion} (expected ${expectedCliVersion})`)
   }
   report.push(`CLI: ${cliVersion}`)
 

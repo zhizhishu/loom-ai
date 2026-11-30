@@ -13,9 +13,11 @@ const packageMetadata = JSON.parse(await readFile(join(root, 'package.json'), 'u
 const executableName = `${packageMetadata.build.win.executableName ?? packageMetadata.build.productName}.exe`
 const executable = resolve(process.argv[2] ?? join(root, 'dist', 'win-unpacked', executableName))
 const installDirectory = dirname(executable)
-const core = join(installDirectory, 'resources', 'bin', 'rovai-host.exe')
+// The packaged Host binary is loom-named; the acceptance runs the pinned
+// payload that was actually built rather than a pre-rename name.
+const core = join(installDirectory, 'resources', 'bin', 'loom-host.exe')
 const coordinator = join(root, 'build', 'installer-process-coordinator.ps1')
-const fixtureRoot = await mkdtemp(join(tmpdir(), 'rovai-installer-shutdown-accept-'))
+const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-installer-shutdown-accept-'))
 const dataRoot = join(fixtureRoot, 'user-data')
 const outputDirectory = join(root, 'dist', 'windows-installer-shutdown-acceptance')
 const reportPath = join(outputDirectory, 'report.json')
@@ -230,6 +232,8 @@ function parseCoordinatorOutput(output) {
 }
 
 function parseShutdownResult(log) {
+  // The main process writes this prefix; it is the App's log channel, not the
+  // packaged program name, so it keeps its existing spelling.
   const prefix = '[rovai-core] controlled shutdown result '
   const line = log.split(/\r?\n/u).findLast((candidate) => candidate.includes(prefix))
   if (!line) return null

@@ -45,7 +45,7 @@
 //     report that contains a 64-hex token or one of the codes this run issued.
 //
 // Run: node --test --test-force-exit scripts/lib/loom-v2-node-pair-tls.test.mjs
-// Env: ROVAI_HOST_BIN (default target/debug/rovai-host), LOOM_NODE_TLS_OPENSSL.
+// Env: ROVAI_HOST_BIN (default target/debug/loom-host), LOOM_NODE_TLS_OPENSSL.
 //      LOOM_CLOUD_USERS and LOOM_TEST_PAIRING_TTL_SECONDS are NOT inherited: this file
 //      owns both inputs and never takes them from the operator's environment.
 
@@ -67,7 +67,7 @@ import { isLoopbackAddress, startLoopbackTlsProxy } from './loom-node-tls-proxy.
 
 const repository = resolve(import.meta.dirname, '../..')
 const hostBinary = process.env.ROVAI_HOST_BIN ??
-  join(repository, 'target/debug', process.platform === 'win32' ? 'rovai-host.exe' : 'rovai-host')
+  join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 
 const OPENSSL_ENV = 'LOOM_NODE_TLS_OPENSSL'
 const PAIRING_TTL_SECONDS = 8
@@ -565,7 +565,7 @@ test.after(async () => {
  */
 function prerequisiteFailure () {
   if (!existsSync(hostBinary)) {
-    return `a built rovai-host is required at ${hostBinary}; set ROVAI_HOST_BIN (pnpm core:build:debug builds it)`
+    return `a built loom-host is required at ${hostBinary}; set ROVAI_HOST_BIN (pnpm core:build:debug builds it)`
   }
   try { accessSync(hostBinary, fsConstants.X_OK) } catch { return `${hostBinary} is not executable` }
   return null

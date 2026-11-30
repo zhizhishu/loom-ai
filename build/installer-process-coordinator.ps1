@@ -100,11 +100,20 @@ try {
   )
   $installPrefix = $normalizedInstallDirectory.TrimEnd($trimCharacters) +
     [System.IO.Path]::DirectorySeparatorChar
+  # Both naming generations stay covered: an upgrade launched by the older
+  # Rovai-named build must still see the processes that build started. Identity
+  # is still decided by Test-ManagedProcessIdentity, so the install-path check
+  # below remains the authority and the force-close scope is not widened.
   $managedNames = @(
     $ExecutableName,
+    'Rovai-ai.exe',
+    'Loom.exe',
     'rovai-host.exe',
+    'loom-host.exe',
     'rovai-core.exe',
-    'rovai.exe'
+    'loom-core.exe',
+    'rovai.exe',
+    'loom.exe'
   ) | Sort-Object -Unique
 
   if ($Action -eq 'WaitForExit') {
@@ -190,6 +199,6 @@ try {
   if ($unresolvedIds.Count -gt 0 -or $forceErrors.Count -gt 0) { exit 11 }
   exit 0
 } catch {
-  Write-Error "Rovai installer process coordination failed: $($_.Exception.Message)"
+  Write-Error "LOOM installer process coordination failed: $($_.Exception.Message)"
   exit 20
 }

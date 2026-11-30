@@ -383,8 +383,15 @@ const allowedMethods = new Set<CoreMethod>([
   'events.subscribe',
   'diagnostics.export'
 ])
-const APP_NAME = 'Rovai AI'
-app.setName(APP_NAME)
+// User-visible product name for window titles and native dialogs.
+const APP_DISPLAY_NAME = 'LOOM'
+// Deliberately the historical product name: this string is the on-disk
+// userData directory (`%APPDATA%\Rovai AI`) and ADR-gated data location, not
+// user-visible branding. Renaming it would relocate daily data and force a
+// migration, which the branding change must not do. Keep it verbatim so
+// existing sessions, messages, run history, and settings stay where they are.
+const APP_DATA_NAME = 'Rovai AI'
+app.setName(APP_DATA_NAME)
 protocol.registerSchemesAsPrivileged([{
   scheme: 'rovai-preview',
   privileges: {
@@ -435,13 +442,13 @@ if (process.platform === 'win32') {
     // No safe Chromium profile exists. Do not silently switch to a broad-ACL
     // default or write authority into a fallback folder. This is a native dialog,
     // not a thrown module-load exception or a Full Core crash/restart loop.
-    dialog.showErrorBox('Rovai 无法准备安全的桌面存储',
+    dialog.showErrorBox('LOOM 无法准备安全的桌面存储',
       `Core 未启动，也没有创建替代工作区。\n\n${windowsBootstrap.error.message}`)
   }
 } else {
   const legacyDataPath = legacyUserDataPath(
     app.getPath('appData'),
-    APP_NAME,
+    APP_DATA_NAME,
     hasExplicitUserDataDirectory
   )
   if (legacyDataPath) app.setPath('userData', legacyDataPath)
@@ -857,7 +864,7 @@ function createWindow(): void {
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     show: false,
-    title: APP_NAME,
+    title: APP_DISPLAY_NAME,
     ...windowChromeOptions(process.platform, initialAppearance),
     backgroundColor: themeBackground(resolveThemeId(initialAppearance.preference, initialAppearance.resolvedTheme)),
     webPreferences: {
@@ -2692,12 +2699,12 @@ ipcMain.handle('rovai:reveal-mcp-config', async () => {
 ipcMain.handle('rovai:export-diagnostics', async () => {
   const result = mainWindow
     ? await dialog.showSaveDialog(mainWindow, {
-        title: '导出 Rovai AI 诊断数据',
+        title: '导出 LOOM 诊断数据',
         defaultPath: `rovai-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
       })
     : await dialog.showSaveDialog({
-        title: '导出 Rovai AI 诊断数据',
+        title: '导出 LOOM 诊断数据',
         defaultPath: `rovai-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
   })
@@ -2741,12 +2748,12 @@ ipcMain.handle('rovai:reveal-diagnostics-export', (_event, path: unknown) => {
 ipcMain.handle('rovai:export-monitoring', async (_event, filter: MonitoringFilter) => {
   const result = mainWindow
     ? await dialog.showSaveDialog(mainWindow, {
-        title: '导出 Rovai AI 运行监控数据',
+        title: '导出 LOOM 运行监控数据',
         defaultPath: `rovai-runtime-monitoring-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
       })
     : await dialog.showSaveDialog({
-        title: '导出 Rovai AI 运行监控数据',
+        title: '导出 LOOM 运行监控数据',
         defaultPath: `rovai-runtime-monitoring-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
       })
@@ -2782,7 +2789,7 @@ ipcMain.handle('rovai:reveal-monitoring-export', (_event, path: unknown) => {
 
 ipcMain.handle('rovai:export-memory', async () => {
   const options = {
-    title: '导出 Rovai AI 记忆',
+    title: '导出 LOOM 记忆',
     defaultPath: `rovai-memory-${new Date().toISOString().slice(0, 10)}.json`,
     filters: [{ name: 'JSON', extensions: ['json'] }]
   }

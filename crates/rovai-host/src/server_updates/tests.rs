@@ -139,10 +139,10 @@ async fn update_pipeline_keeps_the_running_program_until_verified_and_durably_se
         "---\nname: cli-operations\ndescription: Fixture.\n---\n",
     )
     .unwrap();
-    for program in ["rovai-server", "rovai-host", "rovai"] {
+    for program in ["loom-server", "loom-host", "loom"] {
         fs::write(
             package.join(program),
-            format!("#!/bin/sh\nprintf '%s\\n' 'rovai-server {version}'\n"),
+            format!("#!/bin/sh\nprintf '%s\\n' 'loom-server {version}'\n"),
         )
         .unwrap();
         fs::set_permissions(package.join(program), fs::Permissions::from_mode(0o755)).unwrap();

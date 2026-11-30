@@ -24,7 +24,9 @@ test('V2 E3 runs the same-source managed workflow CLI owner without an optional 
   const gate = workflow.split('      - name: Verify same-source managed workflow CLI through real processes')[1]?.split('      - name:')[0]
   assert.ok(gate, 'the real CLI owner must be a dedicated post-build gate')
   assert.ok(workflow.indexOf('cargo build --locked') < workflow.indexOf('name: Verify same-source managed workflow CLI through real processes'))
-  assert.match(gate, /LOOM_MANAGED_WORKFLOW_CLI = \(Resolve-Path 'target\/debug\/rovai\.exe' -ErrorAction Stop\)\.Path/)
+  // The gate names the user-visible program, never the legacy rovai*.exe spelling.
+  assert.match(gate, /LOOM_MANAGED_WORKFLOW_CLI = \(Resolve-Path 'target\/debug\/loom\.exe' -ErrorAction Stop\)\.Path/)
+  assert.doesNotMatch(gate, /rovai[\w.-]*\.exe/)
   assert.match(gate, /Remove-Item Env:LOOM_MANAGED_WORKFLOW_BASELINE_CLI -ErrorAction SilentlyContinue/)
   assert.match(gate, /node --test --test-reporter=tap scripts\/lib\/loom-workflow-cli\.test\.mjs/)
   assert.match(gate, /\$workflowCliExit -ne 0/)
@@ -101,7 +103,11 @@ test('compiler outputs stay explicitly unaccepted and omit runtime state', () =>
   assert.match(workflow, /Same-source Core\/helper binaries missing/)
   const upload = workflow.split('name: loom-v2-compile-only-windows-')[1]?.split('      - name:')[0]
   assert.ok(upload)
-  for (const path of ['rovai-host.exe', 'rovai-core.exe', 'rovai.exe', 'compile-only-manifest.json', 'out/web/']) assert.ok(upload.includes(path))
+  for (const path of ['loom-host.exe', 'loom-core.exe', 'loom.exe', 'compile-only-manifest.json', 'out/web/']) assert.ok(upload.includes(path))
+  // Legacy rovai*-named build outputs must not come back into the artifact set.
+  for (const path of ['rovai-host.exe', 'rovai-server.exe', 'rovai-core.exe', 'rovai.exe']) {
+    assert.equal(upload.includes(path), false, `legacy executable must not be uploaded: ${path}`)
+  }
   assert.doesNotMatch(upload, /(?:auth\.json|models\.json|\.env|_artifacts|userData|\.sqlite|\.db|sessions\/)/)
   assert.ok(workflow.indexOf('compile-only-development-candidate') < workflow.indexOf('Test real guarded Pi + official Host'))
 })
@@ -136,7 +142,7 @@ test('candidate CI validates real Host brand routes and retains the same-source 
   assert.match(workflow, /Same-source device Node missing/)
   assert.match(workflow, /target\/debug\/loom-node\.exe/)
   const assembly = workflow.slice(workflow.indexOf('name: Assemble isolated personal preview only after E3 passes'))
-  assert.match(assembly, /'rovai', 'loom-node'/)
+  assert.match(assembly, /'loom-host', 'loom-server', 'loom-core', 'loom', 'loom-node'/)
 })
 
 // The node channel is the other half of E3: it must pair over a real TLS hop against the
@@ -172,8 +178,10 @@ test('candidate runs the node pairing TLS acceptance fail-closed after the real 
   assert.doesNotMatch(step, /^ {8}if:/m)
   assert.match(step, /^ {10}\$ErrorActionPreference = 'Stop'$/m)
   // Fail closed on missing inputs: no silent fallback path, no inherited TAP directory.
-  assert.match(step, /^ {10}if \(!\(Test-Path -LiteralPath 'target\/debug\/rovai-host\.exe' -PathType Leaf\)\) \{ throw /m)
-  assert.match(step, /^ {10}\$env:ROVAI_HOST_BIN = \(Resolve-Path 'target\/debug\/rovai-host\.exe'\)\.Path$/m)
+  assert.match(step, /^ {10}if \(!\(Test-Path -LiteralPath 'target\/debug\/loom-host\.exe' -PathType Leaf\)\) \{ throw /m)
+  // The env var name stays ROVAI_HOST_BIN; only the executable is loom-named.
+  assert.match(step, /^ {10}\$env:ROVAI_HOST_BIN = \(Resolve-Path 'target\/debug\/loom-host\.exe'\)\.Path$/m)
+  assert.doesNotMatch(step, /target\/debug\/rovai[\w.-]*\.exe/)
   assert.match(step, /^ {10}if \(\[string\]::IsNullOrWhiteSpace\(\$env:RUNNER_TEMP\)\) \{ throw /m)
   // Exact command, reporter and budget: a different timeout is a different gate.
   assert.match(step, /^ {10}node --test --test-force-exit --test-reporter=tap --test-timeout=420000 scripts\/lib\/loom-v2-node-pair-tls\.test\.mjs 2>&1 \| Tee-Object -FilePath \$tapFile$/m)
@@ -357,4 +365,28 @@ test('candidate builds and re-verifies the private Hook closure with one provena
   assert.match(delivered, /\$manifest\.dshHookExecutor\.manifestSha256 -cne \$deliveredHookSha/)
   assert.match(delivered, /Delivered Hook provenance does not match the candidate manifest/)
   assert.match(delivered, /loom-hook-executor-evidence\.json/)
+})
+
+// The delivered Windows program names are loom*; crate/package names, the
+// ROVAI_* environment contract and the Core data-file names are not renamed by
+// this job. Every executable reference in the workflow must therefore be
+// loom-named while those unchanged contracts stay exactly as they are.
+test('candidate workflow references only loom-named executables', () => {
+  const executableReferences = workflow.match(/[\w./-]*rovai[\w.-]*\.exe/gu) ?? []
+  assert.deepEqual(executableReferences, [],
+    'the workflow must not reference a legacy rovai*.exe executable')
+  const buildStep = workflow.split('      - name: Fresh official Host and native Pi launcher')[1]?.split('      - name:')[0]
+  assert.ok(buildStep, 'the native build step must exist')
+  for (const name of ['loom-host', 'loom-server', 'loom-core', 'loom']) {
+    assert.ok(buildStep.includes(`target/debug/${name}.exe`), `the build step must produce ${name}.exe`)
+  }
+  // Unchanged contracts: crate/package names, ROVAI_* environment variables and
+  // the Core data paths keep their existing spelling.
+  assert.match(workflow, /cargo build --locked -p rovai-host -p rovai-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
+  assert.match(workflow, /\$env:ROVAI_HOST_BIN = /)
+  assert.match(workflow, /crates\/rovai-core\/src\/db\.rs/)
+  // The personal-preview assembly copies exactly the loom-named executables.
+  const assembly = workflow.split('      - name: Assemble isolated personal preview only after E3 passes')[1]?.split('      - name:')[0]
+  assert.ok(assembly, 'the personal preview assembly step must exist')
+  assert.doesNotMatch(assembly, /rovai[\w.-]*\.exe/)
 })

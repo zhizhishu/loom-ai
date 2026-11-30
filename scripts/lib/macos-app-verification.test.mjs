@@ -10,22 +10,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { verifyAdhocMacosApp } from './macos-app-verification.mjs'
 
-test('verifies an ad-hoc App, Host, Core, and CLI with the expected architecture and bundle ID', (context) => {
+test('verifies an ad-hoc LOOM App, Host, Core, and CLI with the expected architecture and bundle ID', (context) => {
   const root = mkdtempSync(join(tmpdir(), 'rovai-adhoc-verification-'))
   context.after(() => rmSync(root, { recursive: true, force: true }))
-  const appPath = join(root, 'Rovai AI.app')
-  const appBinary = join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  const appPath = join(root, 'LOOM.app')
+  const appBinary = join(appPath, 'Contents', 'MacOS', 'LOOM')
   const resources = join(appPath, 'Contents', 'Resources', 'bin')
 
   mkdirSync(join(appPath, 'Contents', 'MacOS'), { recursive: true })
   mkdirSync(resources, { recursive: true })
   writeFileSync(join(root, 'package.json'), JSON.stringify({
     build: {
-      productName: 'Rovai AI',
+      productName: 'LOOM',
       mac: {}
     }
   }))
-  for (const binary of [appBinary, join(resources, 'rovai-host'), join(resources, 'rovai-core'), join(resources, 'rovai')]) {
+  for (const binary of [appBinary, join(resources, 'loom-host'), join(resources, 'loom-core'), join(resources, 'loom')]) {
     writeFileSync(binary, 'binary')
   }
   const result = verifyAdhocMacosApp(appPath, 'arm64', {
@@ -54,22 +54,22 @@ test('verifies an ad-hoc App, Host, Core, and CLI with the expected architecture
 test('rejects any packaged DingTalk DWS artifact', (context) => {
   const root = mkdtempSync(join(tmpdir(), 'rovai-dws-verification-'))
   context.after(() => rmSync(root, { recursive: true, force: true }))
-  const appPath = join(root, 'Rovai AI.app')
-  const appBinary = join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  const appPath = join(root, 'LOOM.app')
+  const appBinary = join(appPath, 'Contents', 'MacOS', 'LOOM')
   const resources = join(appPath, 'Contents', 'Resources', 'bin')
 
   mkdirSync(join(appPath, 'Contents', 'MacOS'), { recursive: true })
   mkdirSync(resources, { recursive: true })
   writeFileSync(join(root, 'package.json'), JSON.stringify({
     build: {
-      productName: 'Rovai AI',
+      productName: 'LOOM',
       mac: {}
     }
   }))
   for (const binary of [
     appBinary,
-    join(resources, 'rovai-host'), join(resources, 'rovai-core'),
-    join(resources, 'rovai')
+    join(resources, 'loom-host'), join(resources, 'loom-core'),
+    join(resources, 'loom')
   ]) {
     writeFileSync(binary, 'tampered-binary')
   }

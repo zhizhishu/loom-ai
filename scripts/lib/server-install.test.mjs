@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { archiveServerPackage } from './server-archive.mjs'
 import { makeRuntimeDirectoriesTraversable, makeWebUiWorldReadable } from './server-package-permissions.mjs'
+import { installPreRenameProgramAliases } from './server-compat-programs.mjs'
 import { hostServerTargetKey } from './sidecar-targets.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
@@ -14,11 +15,11 @@ const windows = process.platform === 'win32'
 const target = hostServerTargetKey()
 
 test('Native installer verifies before switching, safely repeats, retains data, and configures PATH once', { timeout: 120_000 }, () => {
-  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'rovai-server-installer-')))
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'loom-server-installer-')))
   const account = join(fixture, 'account'), prefix = join(fixture, 'installation'), bin = join(account, '.local/bin')
   const payload = join(fixture, 'payload'), release = join(fixture, 'release')
   const version = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8')).version
-  const program = windows ? 'rovai-server.exe' : 'rovai-server'
+  const program = windows ? 'loom-server.exe' : 'loom-server'
   const data = join(account, '.rovai-server')
   // Preserve setuid/setgid/sticky bits so exact-mode assertions cannot hide them.
   const mode = path => statSync(path).mode & 0o7777
@@ -35,7 +36,7 @@ test('Native installer verifies before switching, safely repeats, retains data, 
   // On Unix the package/installer seam uses a tiny native-shell executable;
   // actual Rust/Core/data lifecycle is independently owned by server-entry.
   if (windows) copyFileSync(process.env.ROVAI_SERVER_BIN ?? join(repository, 'target/debug', program), join(payload, program))
-  else { writeFileSync(join(payload, program), `#!/bin/sh\nprintf '%s\\n' 'rovai-server ${version}'\n`); chmodSync(join(payload, program), 0o755) }
+  else { writeFileSync(join(payload, program), `#!/bin/sh\nprintf '%s\\n' 'loom-server ${version}'\n`); chmodSync(join(payload, program), 0o755) }
   const publicDirectories = [
     'web-ui',
     'skills',
@@ -94,7 +95,7 @@ test('Native installer verifies before switching, safely repeats, retains data, 
     const first = archiveServerPackage(payload, release, { version, target })
     success()
     const installed = join(prefix, 'current', program)
-    assert.equal(execFileSync(installed, ['--version'], { encoding: 'utf8' }).trim(), `rovai-server ${version}`)
+    assert.equal(execFileSync(installed, ['--version'], { encoding: 'utf8' }).trim(), `loom-server ${version}`)
     const initialLocation = realpathSync(installed)
     if (!windows) assertInstalledModes(join(prefix, 'revisions', first.digest))
     success()
@@ -102,7 +103,7 @@ test('Native installer verifies before switching, safely repeats, retains data, 
       assert.equal(realpathSync(installed), initialLocation)
       assert.equal(realpathSync(join(bin, program)), initialLocation)
       assertInstalledModes(join(prefix, 'revisions', first.digest))
-      for (const name of ['.profile', '.bashrc', '.bash_profile', '.zshrc']) assert.equal(readFileSync(join(account, name), 'utf8').split('# rovai-server PATH').length - 1, 1)
+      for (const name of ['.profile', '.bashrc', '.bash_profile', '.zshrc']) assert.equal(readFileSync(join(account, name), 'utf8').split('# loom-server PATH').length - 1, 1)
     }
     const valid = readFileSync(first.archive)
     writeFileSync(first.archive, Buffer.concat([valid, Buffer.from('corrupted')]))
@@ -143,7 +144,7 @@ test('Native installer verifies before switching, safely repeats, retains data, 
 // build mode boots from the checkout yet is unreadable inside the image.
 // POSIX modes do not exist on Windows; this is a Unix packaging property.
 test('Packaged WebUI is normalized to world-readable modes for the runtime identity', { skip: windows && 'POSIX permission bits are not observable on Windows' }, () => {
-  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'rovai-server-webui-mode-')))
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'loom-server-webui-mode-')))
   const mode = path => statSync(path).mode & 0o7777
   try {
     // Reproduce the packaging input: the private Vite `mkdtempSync` build tree.
@@ -174,7 +175,7 @@ test('Packaged WebUI is normalized to world-readable modes for the runtime ident
 // package structure and must stay traversable by the unprivileged container
 // identity, while file executable bits must not be flattened away.
 test('Packaged runtime directories are traversable without changing file modes', { skip: windows && 'POSIX permission bits are not observable on Windows' }, () => {
-  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'rovai-runtime-mode-')))
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'loom-runtime-mode-')))
   const mode = path => statSync(path).mode & 0o7777
   try {
     const runtime = join(fixture, 'runtime/pi/node_modules/pi')
@@ -219,4 +220,23 @@ test('Staged package WebUI stays traversable and readable for other users', { sk
   assert.ok(files.length > 0, 'the staged WebUI must contain files')
   for (const directory of directories) assert.equal(mode(directory) & 0o005, 0o005, `${directory} is not traversable by other users`)
   for (const file of files) assert.equal(mode(file) & 0o004, 0o004, `${file} is not readable by other users`)
+})
+
+test('Server package keeps executable pre-rename compatibility entry points', { skip: windows && 'Unix wrapper behavior is POSIX-specific; Windows uses copied PE files' }, () => {
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'loom-server-compat-')))
+  try {
+    for (const [name, text] of [
+      ['loom-server', 'loom-server 9.9.9'],
+      ['loom-host', 'loom-host 9.9.9'],
+      ['loom', 'rovai 9.9.9 contract-v46 ipc-v3']
+    ]) {
+      writeFileSync(join(fixture, name), `#!/bin/sh\nprintf '%s\\n' '${text}'\n`)
+      chmodSync(join(fixture, name), 0o755)
+    }
+    installPreRenameProgramAliases(fixture, { platform: 'linux', executableSuffix: '' })
+    assert.equal(execFileSync(join(fixture, 'rovai-server'), ['--version'], { encoding: 'utf8' }).trim(), 'rovai-server 9.9.9')
+    assert.equal(execFileSync(join(fixture, 'rovai-host'), ['--version'], { encoding: 'utf8' }).trim(), 'rovai-host 9.9.9')
+    assert.equal(execFileSync(join(fixture, 'rovai'), ['--version'], { encoding: 'utf8' }).trim(), 'rovai 9.9.9 contract-v46 ipc-v3')
+    for (const name of ['rovai-server', 'rovai-host', 'rovai']) assert.equal(statSync(join(fixture, name)).mode & 0o111, 0o111, name)
+  } finally { rmSync(fixture, { recursive: true, force: true }) }
 })

@@ -1,4 +1,4 @@
-//! Agent-side LOOM built-in tools (`rovai loom ...`).
+//! Agent-side LOOM built-in tools (`loom loom ...`).
 //!
 //! The domain transactions stay in [`crate::loom`]; this adapter only decides *who* and *where*.
 //! Every identity the domain needs (`missionId`, `agentRunId`, `claimantAgentId`, `commandId`,
@@ -554,7 +554,7 @@ fn inspect(database: &Database, mission_id: &str, task_id: &str) -> Result<Value
         .collect();
     let review_submission = json!({
         "tool": LOOM_STAGE_REVIEW_TOOL_NAME,
-        "cli": "rovai loom stage-review --input-file review.json",
+        "cli": "loom loom stage-review --input-file review.json",
         "prefilled": {
             "taskId": task.task_id.clone(),
             "candidateId": candidate
@@ -640,7 +640,7 @@ fn submit(
             LoomToolError::new(
                 "loom.claim_absent",
                 format!(
-                    "this Run holds no claim on task {}; run `rovai loom claim --task-id {}` first",
+                    "this Run holds no claim on task {}; run `loom loom claim --task-id {}` first",
                     input.task_id, input.task_id
                 ),
             )
@@ -1432,7 +1432,7 @@ mod tests {
         assert_eq!(submission["tool"], json!(LOOM_STAGE_REVIEW_TOOL_NAME));
         assert_eq!(
             submission["cli"],
-            json!("rovai loom stage-review --input-file review.json")
+            json!("loom loom stage-review --input-file review.json")
         );
         assert_eq!(submission["prefilled"]["taskId"], json!("t1"));
         assert_eq!(
@@ -1639,7 +1639,7 @@ mod tests {
     /// Bytes packaged as `skills/cli-operations/references/loom.md`.
     const LOOM_REFERENCE: &str = include_str!("../../../skills/cli-operations/references/loom.md");
 
-    const PLAN_FILE_SHAPE: &str = r#"Plan file shape (`rovai loom plan --input-file plan.json`). Every object has exactly these fields; leave an optional field out instead of sending `null`, and add no other fields:
+    const PLAN_FILE_SHAPE: &str = r#"Plan file shape (`loom loom plan --input-file plan.json`). Every object has exactly these fields; leave an optional field out instead of sending `null`, and add no other fields:
 
 ```json
 {

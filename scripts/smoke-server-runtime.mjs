@@ -22,7 +22,7 @@ await writeFile(join(project, 'README.md'), '# Isolated Linux Server Runtime acc
 execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: project })
 execFileSync('git', ['add', 'README.md'], { cwd: project })
 execFileSync('git', ['-c', 'user.name=Rovai acceptance', '-c', 'user.email=acceptance@rovai.local', 'commit', '-qm', 'fixture'], { cwd: project })
-const binary = join(packageRoot, 'rovai-server')
+const binary = join(packageRoot, 'loom-server')
 let child, origin, session, closed, output = ''
 const checks = [], runFacts = []
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))

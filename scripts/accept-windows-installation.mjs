@@ -31,19 +31,40 @@ if (!existsSync(baselineInstaller)) {
 }
 const crossVersionUpgrade = baselineInstaller.toLocaleLowerCase() !== installer.toLocaleLowerCase()
 
+// The Built-in Tool contract is read from Core's own constants, exactly as
+// scripts/verify-windows-release.mjs does, so this acceptance never restates a
+// version that Core already owns. The CLI names itself `rovai` on the wire
+// (`rovai <version> contract-vN ipc-vM`); only that first field is frozen and
+// the two protocol fields follow Core.
+const builtinTransportSource = await readFile(
+  join(root, 'crates', 'rovai-core', 'src', 'builtin_tool_transport.rs'),
+  'utf8'
+)
+const builtinToolContractVersion = Number(builtinTransportSource.match(
+  /BUILTIN_TOOL_CONTRACT_VERSION: u32 = (\d+);/u
+)?.[1])
+const builtinToolIpcProtocolVersion = Number(builtinTransportSource.match(
+  /BUILTIN_TOOL_IPC_PROTOCOL_VERSION: u32 = (\d+);/u
+)?.[1])
+if (!Number.isSafeInteger(builtinToolContractVersion)
+    || !Number.isSafeInteger(builtinToolIpcProtocolVersion)) {
+  throw new Error('Current Built-in Tool transport constants were not found')
+}
+
 const preexisting = installedRovaiEntries()
 if (preexisting.length > 0) {
-  throw new Error(`refusing to replace an existing Rovai installation: ${JSON.stringify(preexisting)}`)
+  throw new Error(`refusing to replace an existing LOOM installation: ${JSON.stringify(preexisting)}`)
 }
 
 const programRoot = join(process.env.LOCALAPPDATA ?? '', 'Programs')
 const installCandidates = [
   join(programRoot, packageMetadata.build.productName),
   join(programRoot, packageMetadata.name),
+  // A program directory left by a pre-rename build must still be refused.
   join(programRoot, 'Rovai AI')
 ]
 if (installCandidates.some((candidate) => existsSync(candidate))) {
-  throw new Error('refusing to replace a pre-existing Rovai program directory')
+  throw new Error('refusing to replace a pre-existing LOOM program directory')
 }
 
 const fixtureRoot = await mkdtemp(join(tmpdir(), 'rovai-windows-install-accept-'))
@@ -66,6 +87,7 @@ const report = {
   result: 'running'
 }
 let installDirectory = null
+let baselineLayout = null
 let runningUpgradeApp = null
 
 function run(command, args, options = {}) {
@@ -83,10 +105,14 @@ function run(command, args, options = {}) {
   return `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
 }
 
+// The uninstall registration is matched by both display-name generations: an
+// upgrade baseline installer may be an older Rovai-named build, and the current
+// build is LOOM-named. Detect the same entries as before plus the new name, so
+// the refusal/cleanup checks never shrink.
 function installedRovaiEntries() {
   const script = [
     "$entries = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue",
-    "$entries = @($entries | Where-Object { $_.DisplayName -like '*Rovai*' } | Select-Object DisplayName, DisplayVersion, InstallLocation, UninstallString)",
+    "$entries = @($entries | Where-Object { $_.DisplayName -like '*LOOM*' -or $_.DisplayName -like '*Rovai*' } | Select-Object DisplayName, DisplayVersion, InstallLocation, UninstallString)",
     '$entries | ConvertTo-Json -Compress'
   ].join('; ')
   const output = run('powershell.exe', [
@@ -121,23 +147,83 @@ async function locateInstallation() {
     .map((entry) => entry.InstallLocation)
     .find((value) => typeof value === 'string' && value.length > 0)
   const candidates = registryDirectory ? [registryDirectory, ...installCandidates] : installCandidates
+  // Either generation is recognised, because the baseline phase may install a
+  // pre-rename build and the upgrade phase must land on the same directory.
   return candidates.find((candidate) => (
-    existsSync(join(candidate, `${executableName}.exe`))
+    Object.values(PROGRAM_LAYOUTS).some((layout) => existsSync(join(candidate, layout.app)))
   )) ?? null
 }
 
-async function installedFileEvidence(directory, { compareWithCurrentPayload = true } = {}) {
+// Program names are the one part of an installed layout that depends on the
+// build generation. A pre-rename baseline installs an App executable and a
+// resources/bin payload under the Rovai spelling; the current build installs the
+// LOOM spelling. Both generations are described here once, so the baseline phase
+// (which must recognise the old layout completely) and the post-upgrade phase
+// (which must demand the new one) never disagree, and neither can hide a missing
+// file behind a skipped hash comparison.
+const PROGRAM_LAYOUTS = {
+  loom: {
+    app: 'Loom.exe',
+    core: join('resources', 'bin', 'loom-core.exe'),
+    host: join('resources', 'bin', 'loom-host.exe'),
+    cli: join('resources', 'bin', 'loom.exe')
+  },
+  rovai: {
+    app: 'Rovai AI.exe',
+    core: join('resources', 'bin', 'rovai-core.exe'),
+    host: join('resources', 'bin', 'rovai-host.exe'),
+    cli: join('resources', 'bin', 'rovai.exe')
+  }
+}
+
+// The layout generation an installer produced is read from the installation it
+// actually created, never from a flag or an environment variable. An App
+// executable plus a complete resources/bin payload of the same generation is the
+// only accepted shape; a mixed or partial tree is an error, because it would
+// otherwise let the upgrade step 'fix' a broken baseline silently.
+function detectProgramLayout(directory) {
+  const matches = Object.entries(PROGRAM_LAYOUTS)
+    .filter(([, layout]) => existsSync(join(directory, layout.app)))
+    .map(([generation]) => generation)
+  if (matches.length === 0) {
+    throw new Error(`installed layout is not recognisable in ${directory}: `
+      + Object.values(PROGRAM_LAYOUTS).map((layout) => layout.app).join(' or '))
+  }
+  if (matches.length > 1) {
+    throw new Error(`installed directory carries more than one program generation: ${matches.join(', ')}`)
+  }
+  const generation = matches[0]
+  const layout = PROGRAM_LAYOUTS[generation]
+  const missing = ['core', 'host', 'cli']
+    .filter((name) => !existsSync(join(directory, layout[name])))
+  if (missing.length > 0) {
+    throw new Error(`installed ${generation} layout is incomplete, missing: `
+      + missing.map((name) => layout[name]).join(', '))
+  }
+  return { generation, layout }
+}
+
+// Resolve the four programs of one installed layout. `compareWithCurrentPayload`
+// is only ever true for the current generation: an older baseline ships
+// different bytes on purpose, so its own layout is still walked in full and
+// hashed, and only the comparison against dist/ is skipped.
+async function installedFileEvidence(directory, { generation, layout }, { compareWithCurrentPayload = true } = {}) {
+  if (generation !== 'loom' && compareWithCurrentPayload) {
+    throw new Error(`a ${generation} baseline cannot be compared with the current loom payload`)
+  }
   const files = {
-    app: join(directory, `${executableName}.exe`),
-    core: join(directory, 'resources', 'bin', 'rovai-core.exe'),
-    cli: join(directory, 'resources', 'bin', 'rovai.exe')
+    app: join(directory, layout.app),
+    core: join(directory, layout.core),
+    host: join(directory, layout.host),
+    cli: join(directory, layout.cli)
   }
   const unpacked = {
     app: join(root, 'dist', 'win-unpacked', `${executableName}.exe`),
-    core: join(root, 'dist', 'win-unpacked', 'resources', 'bin', 'rovai-core.exe'),
-    cli: join(root, 'dist', 'win-unpacked', 'resources', 'bin', 'rovai.exe')
+    core: join(root, 'dist', 'win-unpacked', 'resources', 'bin', 'loom-core.exe'),
+    host: join(root, 'dist', 'win-unpacked', 'resources', 'bin', 'loom-host.exe'),
+    cli: join(root, 'dist', 'win-unpacked', 'resources', 'bin', 'loom.exe')
   }
-  const evidence = {}
+  const evidence = { generation }
   for (const [name, path] of Object.entries(files)) {
     if (!existsSync(path)) throw new Error(`installed ${name} is missing: ${path}`)
     const installedHash = await sha256(path)
@@ -147,23 +233,40 @@ async function installedFileEvidence(directory, { compareWithCurrentPayload = tr
     }
     evidence[name] = { path, bytes: (await stat(path)).size, sha256: installedHash }
   }
-  const version = run(files.cli, ['--version'])
-  if (!version.includes('contract-v23 ipc-v2')) throw new Error(`installed CLI is incompatible: ${version}`)
   return evidence
+}
+
+// Only the current generation is required to answer the current CLI contract.
+// A baseline built before the rename does not speak it, and asking it to would
+// turn a legitimate cross-version upgrade into a failure of the wrong phase.
+// The CLI path is the resolved one for the directory being inspected, so the
+// probe never falls back to a name the layout does not declare.
+async function assertCurrentCliContract(cliPath) {
+  const version = run(cliPath, ['--version'])
+  const expected =
+    `rovai ${packageMetadata.version} contract-v${builtinToolContractVersion} ipc-v${builtinToolIpcProtocolVersion}`
+  if (version.trim() !== expected) {
+    throw new Error(`installed CLI is incompatible: ${version} (expected ${expected})`)
+  }
+  return version
 }
 
 async function waitForUninstall(directory, timeoutMs = 20_000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (!existsSync(join(directory, `${executableName}.exe`))
+    if (!Object.values(PROGRAM_LAYOUTS).some((layout) => existsSync(join(directory, layout.app)))
         && installedRovaiEntries().length === 0) return
     await new Promise((resolveWait) => setTimeout(resolveWait, 200))
   }
   throw new Error('per-user uninstall did not finish within the acceptance timeout')
 }
 
-function launchRunningUpgradeApp(executable, dataRoot, logPath) {
-  const preparer = join(dirname(executable), 'resources', 'bin', 'rovai-core.exe')
+function launchRunningUpgradeApp(executable, corePath, dataRoot, logPath) {
+  // The Core bundled next to this App prepares its isolated data root; it is a
+  // bundled program path, not a user-visible one, so it is the Core of the
+  // installed layout being upgraded. A pre-rename baseline ships rovai-core.exe
+  // and has no loom-core.exe at all, so the generation is never assumed here.
+  const preparer = corePath
   run(preparer, ['--prepare-windows-data-root', dataRoot])
   const logHandle = openSync(logPath, 'w')
   try {
@@ -272,6 +375,8 @@ function processExists(processId) {
 }
 
 function parseShutdownResult(log) {
+  // The main process writes this prefix; it is the App's log channel, not the
+  // packaged program name, so it keeps its existing spelling.
   const prefix = '[rovai-core] controlled shutdown result '
   const line = log.split(/\r?\n/u).findLast((candidate) => candidate.includes(prefix))
   if (!line) return null
@@ -327,14 +432,37 @@ try {
     )
   }
   report.baselineVersion = baselineVersion
-  report.installedFiles = await installedFileEvidence(installDirectory, {
-    compareWithCurrentPayload: !crossVersionUpgrade
+  // The baseline phase recognises one complete installed layout: a same-version
+  // run installs the current loom layout, a cross-version run installs the old
+  // rovai layout. The generation is read from the tree that was just created,
+  // and every program of that generation must be present and hashed. Only the
+  // byte-for-byte comparison with dist/ is limited to the same-version case.
+  baselineLayout = detectProgramLayout(installDirectory)
+  report.baselineLayout = baselineLayout.generation
+  report.installedFiles = await installedFileEvidence(installDirectory, baselineLayout, {
+    compareWithCurrentPayload: baselineLayout.generation === 'loom'
   })
+  if (baselineLayout.generation === 'loom') await assertCurrentCliContract(report.installedFiles.cli.path)
   report.cleanInstall = true
 
+  // The App the onboarding acceptance drives is the one the baseline installer
+  // actually placed, by its own name, not the current build's executable name.
+  const baselineAppPath = join(installDirectory, baselineLayout.layout.app)
+  if (!existsSync(baselineAppPath)) throw new Error(`baseline App is missing: ${baselineAppPath}`)
+  // The same installed layout also names the Core that prepares the isolated
+  // data root onboarding needs. It is passed explicitly so the driver never
+  // assumes a current-generation program name next to a baseline App.
+  const baselinePreparerPath = join(installDirectory, baselineLayout.layout.core)
+  if (!existsSync(baselinePreparerPath)) {
+    throw new Error(`baseline Core is missing: ${baselinePreparerPath}`)
+  }
   const onboarding = spawnSync(process.execPath, [
     join(root, 'scripts', 'accept-onboarding-ui.mjs'),
-    join(installDirectory, `${executableName}.exe`)
+    baselineAppPath,
+    // The installed layout is already known here, so the driver is told which
+    // generation to assert instead of re-inferring it from a name. The welcome
+    // heading, App image and bucketed Core all follow this one decision.
+    '--generation', baselineLayout.generation
   ], {
     cwd: root,
     env: {
@@ -342,6 +470,7 @@ try {
       ROVAI_ONBOARDING_ACCEPT_FIXTURE_ROOT: fixtureRoot,
       ROVAI_ONBOARDING_ACCEPT_OUTPUT_DIR: outputRoot,
       ROVAI_ONBOARDING_ACCEPT_DEBUG_PORT: '9589',
+      ROVAI_ONBOARDING_ACCEPT_WINDOWS_CORE: baselinePreparerPath,
       ROVAI_ONBOARDING_ALLOW_PLATFORM_BLOCKED: '1'
     },
     stdio: 'inherit'
@@ -359,8 +488,13 @@ try {
 
   const runningUpgradeDataRoot = join(fixtureRoot, 'running-upgrade-data-root')
   const runningUpgradeLog = join(outputRoot, 'running-app-upgrade.log')
+  // The prepared data root comes from the Core of the layout that produced this
+  // App, not from a hard-coded current-generation path.
+  const baselineCorePath = join(installDirectory, baselineLayout.layout.core)
+  if (!existsSync(baselineCorePath)) throw new Error(`baseline Core is missing: ${baselineCorePath}`)
   runningUpgradeApp = launchRunningUpgradeApp(
-    join(installDirectory, `${executableName}.exe`),
+    baselineAppPath,
+    baselineCorePath,
     runningUpgradeDataRoot,
     runningUpgradeLog
   )
@@ -386,7 +520,31 @@ try {
 
   const upgradedDirectory = await locateInstallation()
   if (upgradedDirectory !== installDirectory) throw new Error('upgrade changed the per-user install directory')
-  report.installedFiles = await installedFileEvidence(installDirectory)
+  // After the upgrade the tree must be the current generation, completely and
+  // with the current bytes. A leftover rovai* program is a failure here rather
+  // than something the evidence step quietly skips, and a skipped hash
+  // comparison can no longer stand in for a file that was never installed.
+  const upgradedLayout = detectProgramLayout(installDirectory)
+  if (upgradedLayout.generation !== 'loom') {
+    throw new Error(`upgrade left the ${upgradedLayout.generation} layout installed`)
+  }
+  if (upgradedLayout.layout.app !== `${executableName}.exe`) {
+    throw new Error(`upgrade installed ${upgradedLayout.layout.app}, expected ${executableName}.exe`)
+  }
+  report.upgradedLayout = upgradedLayout.generation
+  report.installedFiles = await installedFileEvidence(installDirectory, upgradedLayout, {
+    compareWithCurrentPayload: true
+  })
+  report.cliVersion = await assertCurrentCliContract(report.installedFiles.cli.path)
+  for (const staleGeneration of Object.keys(PROGRAM_LAYOUTS).filter((name) => name !== 'loom')) {
+    const stale = PROGRAM_LAYOUTS[staleGeneration]
+    const leftovers = ['app', 'core', 'host', 'cli']
+      .map((name) => stale[name])
+      .filter((relative) => existsSync(join(installDirectory, relative)))
+    if (leftovers.length > 0) {
+      throw new Error(`upgrade left stale ${staleGeneration} programs behind: ${leftovers.join(', ')}`)
+    }
+  }
   if (await sha256(persistedOnboarding) !== persistedBeforeUpgrade) {
     throw new Error('upgrade mutated the isolated onboarding state while the App was closed')
   }
@@ -397,8 +555,10 @@ try {
   if (uninstallers.length !== 1) throw new Error(`expected one uninstaller, found ${uninstallers.length}`)
   run(join(installDirectory, uninstallers[0]), ['/currentuser', '/S'])
   await waitForUninstall(installDirectory)
-  if (existsSync(join(installDirectory, `${executableName}.exe`))) {
-    throw new Error('default uninstall left the application executable installed')
+  for (const layout of Object.values(PROGRAM_LAYOUTS)) {
+    if (existsSync(join(installDirectory, layout.app))) {
+      throw new Error(`default uninstall left ${layout.app} installed`)
+    }
   }
   if (installedRovaiEntries().length > 0) throw new Error('default uninstall left its HKCU uninstall registration')
   if (!existsSync(persistedOnboarding)) throw new Error('default uninstall deleted isolated user data')

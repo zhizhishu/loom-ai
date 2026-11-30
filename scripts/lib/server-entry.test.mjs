@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { launchHost } from './host-test-client.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
-const executable = process.platform === 'win32' ? 'rovai-server.exe' : 'rovai-server'
+const executable = process.platform === 'win32' ? 'loom-server.exe' : 'loom-server'
 const binary = process.env.ROVAI_SERVER_BIN ?? join(root, 'target/debug', executable)
 const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version
 
@@ -48,7 +48,7 @@ test('Native Server default and custom roots retain data and token, reject anoth
     await mkdir(join(install, 'web-ui'), { recursive: true }); await cp(binary, installedBinary)
     await writeFile(join(install, 'web-ui/index.html'), '<!doctype html><title>Matched package UI</title><h1>Shared Host</h1>')
   }
-  const hostBinary = process.env.ROVAI_HOST_BIN ?? join(root, 'target/debug/rovai-host')
+  const hostBinary = process.env.ROVAI_HOST_BIN ?? join(root, 'target/debug/loom-host')
   const isolatedEnvironment = { ...process.env, HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }
   const desktopPaths = JSON.parse(execFileSync(hostBinary, ['prepare', '--data-dir', join(fixture, 'desktop-data')], { env: isolatedEnvironment, encoding: 'utf8' }))
   console.log(JSON.stringify({ channel: 'automatic_acceptance', name: 'parallel-desktop-host', dataDir: desktopPaths.dataDir, skillLibraryRoot: join(desktop, 'skills'), mcpConfigPath: join(desktop, 'mcp.json'), runtime: false }))
@@ -106,7 +106,7 @@ test('Native Server default and custom roots retain data and token, reject anoth
       assert.ok(first.origin(), first.output())
       const token = await readFile(join(data, 'server-token'), 'utf8')
       assert.equal(first.output().includes(token), false)
-      assert.ok(first.output().includes(`Rovai Server ${version} · Ready`))
+      assert.ok(first.output().includes(`LOOM Server ${version} · Ready`))
       assert.match(first.output(), /Foreground/)
       assert.equal(first.output().includes('Host Core is ready'), false)
       assert.equal(first.output().includes('\x1b['), false)
@@ -247,7 +247,7 @@ try:
         'mirrored': b'Host Core is ready' in output,
         'durableStop': b'Host Core stopped after durable settlement' in logs,
         'normalExit': os.waitstatus_to_exitcode(status) == 0,
-        'realVersion': ('Rovai Server ' + version).encode() in output,
+        'realVersion': ('LOOM Server ' + version).encode() in output,
     }))
 finally:
     try: os.kill(pid, signal.SIGKILL)

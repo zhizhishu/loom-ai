@@ -23,7 +23,7 @@ type InProgress = Extract<OnboardingSnapshot, { status: 'in_progress' }>
 describe('first-run onboarding flow', () => {
   it('renders a mandatory welcome with read-only progress and no skip', () => {
     const markup = renderOnboarding(snapshot('welcome'))
-    expect(markup).toContain('欢迎来到 Rovai')
+    expect(markup).toContain('欢迎来到 LOOM')
     expect(markup).toContain('选择语言与外观偏好')
     expect(markup).not.toContain('选择队员')
     expect(markup).not.toContain('跳过')

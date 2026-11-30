@@ -42,8 +42,35 @@ test('Windows installer grants Planned Shutdown its full budget before bounded f
   assert.doesNotMatch(installerInclude, /!insertmacro KILL_PROCESS/u)
 
   assert.match(coordinator, /\[ValidateSet\('Status', 'RequestClose', 'WaitForExit', 'ForceClose'\)\]/u)
-  assert.match(installerInclude, /FIND_PROCESS "rovai-host\.exe"/u)
-  assert.match(coordinator, /'rovai-host\.exe'/u)
+
+  // Detection must cover both naming generations: the legacy Rovai image names
+  // and the current LOOM image names. The installation-path check stays the
+  // authority for every one of them, so the force-close scope is not widened.
+  for (const imageName of [
+    'Rovai-ai.exe',
+    'Loom.exe',
+    'rovai-host.exe',
+    'loom-host.exe',
+    'rovai-core.exe',
+    'loom-core.exe',
+    'rovai.exe',
+    'loom.exe'
+  ]) {
+    assert.ok(
+      installerInclude.includes(`FIND_PROCESS "${imageName}"`),
+      `installer fallback is missing FIND_PROCESS for ${imageName}`
+    )
+    assert.ok(
+      coordinator.includes(`'${imageName}'`),
+      `coordinator is missing the managed image name ${imageName}`
+    )
+  }
+  assert.match(coordinator, /Test-PathInsideInstallDirectory/u)
+  assert.match(coordinator, /ExecutablePath -and/u)
+
+  // Uninstall deletes the real persisted userData directory, never a LOOM path.
+  assert.match(installerInclude, /RMDir \/r "\$LOCALAPPDATA\\Rovai AI"/u)
+  assert.doesNotMatch(installerInclude, /RMDir \/r "\$LOCALAPPDATA\\LOOM"/u)
   assert.match(coordinator, /System\.Diagnostics\.Stopwatch/u)
   assert.match(coordinator, /\.CloseMainWindow\(\)/u)
   assert.match(coordinator, /Stop-Process -Id \$processId -Force/u)
@@ -65,18 +92,21 @@ test('Windows installer grants Planned Shutdown its full budget before bounded f
 test('Windows installer coordinator targets an exact installation tree', {
   skip: process.platform !== 'win32'
 }, async (context) => {
-  const fixtureRoot = await mkdtemp(join(tmpdir(), 'rovai-installer-process-'))
-  const installDirectory = join(fixtureRoot, 'Rovai AI')
-  const siblingDirectory = join(fixtureRoot, 'Rovai AI-old')
+  const fixtureRoot = await mkdtemp(join(tmpdir(), 'loom-installer-process-'))
+  const installDirectory = join(fixtureRoot, 'LOOM')
+  const siblingDirectory = join(fixtureRoot, 'LOOM-old')
   await Promise.all([
     mkdir(installDirectory),
     mkdir(siblingDirectory)
   ])
 
+  // The App executable of the current build is Loom.exe. The coordinator keeps
+  // Rovai-ai.exe only as upgrade compatibility, and the sibling control below
+  // proves the installation-path boundary - not the image name - decides scope.
   const systemPing = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'ping.exe')
-  const installedExecutable = join(installDirectory, 'Rovai-ai.exe')
+  const installedExecutable = join(installDirectory, 'Loom.exe')
   const unrelatedExecutable = join(installDirectory, 'unrelated.exe')
-  const siblingExecutable = join(siblingDirectory, 'Rovai-ai.exe')
+  const siblingExecutable = join(siblingDirectory, 'Loom.exe')
   await Promise.all([
     copyFile(systemPing, installedExecutable),
     copyFile(systemPing, unrelatedExecutable),
@@ -145,7 +175,7 @@ function runCoordinator(action, installDirectory, timeoutMilliseconds = null) {
     '-InstallDirectory',
     `${installDirectory}\\.`,
     '-ExecutableName',
-    'Rovai-ai.exe',
+    'Loom.exe',
     '-ExcludeProcessId',
     '0'
   ]

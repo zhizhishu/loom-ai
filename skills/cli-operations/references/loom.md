@@ -1,23 +1,23 @@
 # LOOM
 
-LOOM keeps a Mission's plan, task claims, deliveries and the User's verdicts on record. The User sees them in the Mission's Orchestration and Delivery tabs. Most `rovai loom` commands target the current Thread's Mission; `skill-suggest` records this assistant's learning instead.
+LOOM keeps a Mission's plan, task claims, deliveries and the User's verdicts on record. The User sees them in the Mission's Orchestration and Delivery tabs. Most `loom loom` commands target the current Thread's Mission; `skill-suggest` records this assistant's learning instead.
 
 ## Who does what
 
 | Step | Who | Command |
 | --- | --- | --- |
-| Check whether a plan exists | Anyone | `rovai loom status` |
-| Import the plan | Default Lead | `rovai loom plan --input-file plan.json` |
+| Check whether a plan exists | Anyone | `loom loom status` |
+| Import the plan | Default Lead | `loom loom plan --input-file plan.json` |
 | Dispatch approved assigned tasks | Core automatic control plane | system handoff delivery |
-| Claim the task before working | Assignee | `rovai loom claim --task-id <id>` |
-| Register each produced file | Assignee | `rovai loom evidence --relative-path <path> --task-id <id>` |
-| Submit the delivery | Assignee | `rovai loom submit --task-id <id> --evidence-ids <artifactId>` |
+| Claim the task before working | Assignee | `loom loom claim --task-id <id>` |
+| Register each produced file | Assignee | `loom loom evidence --relative-path <path> --task-id <id>` |
+| Submit the delivery | Assignee | `loom loom submit --task-id <id> --evidence-ids <artifactId>` |
 | Accept or reject | User only | Delivery tab |
 | Continue after acceptance | Core automatic control plane | dependency release and system handoff |
 
 ## Learned Skill suggestions
 
-When a completed interaction reveals a durable reusable procedure, record it once with `rovai loom skill-suggest --input-file skill.json`. Do not use this for secrets, one-off task facts, user preferences, or memory-owned content. The result is private and pending review; it becomes authority only after review and assignment.
+When a completed interaction reveals a durable reusable procedure, record it once with `loom loom skill-suggest --input-file skill.json`. Do not use this for secrets, one-off task facts, user preferences, or memory-owned content. The result is private and pending review; it becomes authority only after review and assignment.
 
 Skill file shape. Every object has exactly these fields:
 
@@ -32,11 +32,11 @@ Skill file shape. Every object has exactly these fields:
 
 ## Plan
 
-Read `rovai loom status` first. A Mission accepts one plan and it cannot be replaced, so draft it from the Mission's full definition (`rovai mission get`) before importing. Write 2–8 tasks a member can finish and hand over; assign every implementation task to the active member who must produce it, copying real member ids from `rovai mission get`; give each acceptance criterion a short stable `criterionId`. In a multi-task plan, put task-scoped `acceptanceCriteria` on each task and make them mention only that task's own output; put cross-task Mission criteria only on the terminal task, never copy future final artifacts into upstream worker tasks. Task ids are unique across every Mission, so start each with a word from this Mission, such as `report-draft`, never a bare `t1`. Use `task_done` dependencies for ordering and `artifact_accepted` only when the downstream task needs the User-accepted output.
+Read `loom loom status` first. A Mission accepts one plan and it cannot be replaced, so draft it from the Mission's full definition (`loom mission get`) before importing. Write 2–8 tasks a member can finish and hand over; assign every implementation task to the active member who must produce it, copying real member ids from `loom mission get`; give each acceptance criterion a short stable `criterionId`. In a multi-task plan, put task-scoped `acceptanceCriteria` on each task and make them mention only that task's own output; put cross-task Mission criteria only on the terminal task, never copy future final artifacts into upstream worker tasks. Task ids are unique across every Mission, so start each with a word from this Mission, such as `report-draft`, never a bare `t1`. Use `task_done` dependencies for ordering and `artifact_accepted` only when the downstream task needs the User-accepted output.
 
 After importing, stop the Lead run. Importing seeds the personal default control policy and Core automatically releases and dispatches every assigned task whose dependencies are met. Do not release tasks, message assignees, claim tasks, or implement assigned work from the Lead run. Write implementation tasks rather than separate stage-review tasks; the control plane dispatches the independent review itself.
 
-Plan file shape (`rovai loom plan --input-file plan.json`). Every object has exactly these fields; leave an optional field out instead of sending `null`, and add no other fields:
+Plan file shape (`loom loom plan --input-file plan.json`). Every object has exactly these fields; leave an optional field out instead of sending `null`, and add no other fields:
 
 ```json
 {
@@ -68,9 +68,9 @@ User acceptance is recorded by Core. When it satisfies a dependency, the automat
 
 Importing a plan seeds the personal default control policy: all imported tasks, an independent active reviewer, a small dispatch/rework budget and a 24-hour expiry. The User can inspect, pause, resume or rewrite that approval in the Orchestration tab. Only the User can change or pause this policy.
 
-An assigned reviewer first runs `rovai loom inspect --task-id <id>`, checks the frozen candidate and its evidence, and submits `rovai loom stage-review --input-file review.json`. The response's `reviewSubmission` block carries the exact shape: copy `taskId`, `candidateId`, `policyRevision` and `manifestHash` from it, and answer every `criterionId` it lists exactly once. Each `criteriaResults` entry uses `satisfied` (a boolean) — there is no `passed` field — and may cite evidence ids of that candidate plus a note. Do not edit the candidate under review. The block is guidance only: it records nothing, approves nothing, and only the User accepts a delivery.
+An assigned reviewer first runs `loom loom inspect --task-id <id>`, checks the frozen candidate and its evidence, and submits `loom loom stage-review --input-file review.json`. The response's `reviewSubmission` block carries the exact shape: copy `taskId`, `candidateId`, `policyRevision` and `manifestHash` from it, and answer every `criterionId` it lists exactly once. Each `criteriaResults` entry uses `satisfied` (a boolean) — there is no `passed` field — and may cite evidence ids of that candidate plus a note. Do not edit the candidate under review. The block is guidance only: it records nothing, approves nothing, and only the User accepts a delivery.
 
-Review file shape (`rovai loom stage-review --input-file review.json`). Every object has exactly these fields:
+Review file shape (`loom loom stage-review --input-file review.json`). Every object has exactly these fields:
 
 ```json
 {

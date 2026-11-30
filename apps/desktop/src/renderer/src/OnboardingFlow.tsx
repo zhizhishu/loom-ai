@@ -162,9 +162,9 @@ export function OnboardingFlow({
   return (
     <div className="onboarding-shell">
       <header className="onboarding-header">
-        <div className="onboarding-lockup" aria-label="Rovai AI">
+        <div className="onboarding-lockup" aria-label="LOOM">
           <OnboardingBrandMark compact />
-          <strong>Rovai AI</strong>
+          <strong>LOOM</strong>
         </div>
         <div className="onboarding-header-actions">
           {backAction && (
@@ -228,7 +228,7 @@ function WelcomeStep({
   return (
     <section className="onboarding-welcome" aria-labelledby="onboarding-welcome-title">
       <div className="onboarding-welcome-mark"><OnboardingBrandMark /></div>
-      <h1 id="onboarding-welcome-title">{t('欢迎来到 Rovai')}</h1>
+      <h1 id="onboarding-welcome-title">{t('欢迎来到 LOOM')}</h1>
       <p>{t('选择语言与外观偏好，然后查看这台电脑上的智能体。')}</p>
       <button className="primary-button conversation-primary-button onboarding-primary" type="button" disabled={busy} onClick={onContinue}>
         {t('开始')}

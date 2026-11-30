@@ -121,7 +121,7 @@ param(
     # The exact https origin the Core advertises as --public-origin. The Host rejects
     # any other Host/Origin pair with origin_not_allowed (crates/rovai-web/src/network.rs:110-120).
     [Parameter(Mandatory = $true)][string]$CloudBaseUrl,
-    # Directory holding Connect-LoomNode.ps1, loom-node.exe and rovai.exe.
+    # Directory holding Connect-LoomNode.ps1, loom-node.exe and loom.exe.
     [Parameter(Mandatory = $true)][string]$NodePackageDir,
     # Short work root. Expand-Archive, git and the node kit all stay well below MAX_PATH.
     [string]$WorkRoot = (Join-Path $env:SystemDrive 'loomacc'),
@@ -581,7 +581,7 @@ function Assert-NodePackage {
     if (-not [IO.Directory]::Exists($NodePackageDir)) {
         throw "NodePackageDir does not exist: $NodePackageDir"
     }
-    foreach ($name in @('Connect-LoomNode.ps1', 'loom-node.exe', 'rovai.exe')) {
+    foreach ($name in @('Connect-LoomNode.ps1', 'loom-node.exe', 'loom.exe')) {
         $path = Join-Path $NodePackageDir $name
         if (-not [IO.File]::Exists($path)) {
             throw "the node kit is incomplete: $name is missing from $NodePackageDir"
@@ -760,7 +760,7 @@ function Assert-Inputs {
     $token = $null
 
     Assert-NodePackage
-    Add-Result 'NODE_KIT' 'PASS' "Connect-LoomNode.ps1, loom-node.exe and rovai.exe found in $NodePackageDir"
+    Add-Result 'NODE_KIT' 'PASS' "Connect-LoomNode.ps1, loom-node.exe and loom.exe found in $NodePackageDir"
 
     $credentialPath = Join-Path $script:NodeDataDir 'node.json'
     $hasCredential = [IO.File]::Exists($credentialPath)

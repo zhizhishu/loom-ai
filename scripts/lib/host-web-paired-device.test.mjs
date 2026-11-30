@@ -40,7 +40,7 @@ async function reviewChrome() {
 }
 
 function hostBinary() {
-  return process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'rovai-host.exe' : 'rovai-host')
+  return process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 }
 
 async function launchFixtureHost(binary, dataDir) {

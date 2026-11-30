@@ -2045,8 +2045,12 @@ function isTurnTerminal(status) {
   return ['completed', 'failed', 'cancelled'].includes(status)
 }
 
+// The packaged Release Core is the App bundle's own Core executable: the
+// current LOOM name and the pre-rename rovai-core spelling are the same slot,
+// so a build made before the rename still counts as packaged, while a
+// target/debug binary of either generation never does.
 function isPackagedCore(path) {
-  return /\.app\/Contents\/Resources\/bin\/rovai-core$/.test(resolve(path))
+  return /\.app\/Contents\/Resources\/bin\/(?:loom|rovai)-core$/.test(resolve(path))
 }
 
 function sanitizeCoreStop(value) {

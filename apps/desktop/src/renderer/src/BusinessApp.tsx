@@ -906,9 +906,9 @@ export function BootstrapShell({
   return (
     <div className="bootstrap-shell" data-runtime-mode={snapshot?.runtimeMode ?? 'bootstrap_only'}>
       <WindowDragStrip page="settings" />
-      <header className="bootstrap-shell-brand" aria-label="Rovai AI">
+      <header className="bootstrap-shell-brand" aria-label="LOOM">
         <span className="bootstrap-shell-mark" aria-hidden="true">R</span>
-        <span>Rovai AI</span>
+        <span>LOOM</span>
       </header>
       <main className="bootstrap-shell-main">
         <section className="bootstrap-authority-card" aria-live="polite">
@@ -4737,7 +4737,7 @@ export function BusinessApp({
               : [...document.querySelectorAll<HTMLButtonElement>('.app-shell [aria-label="打开主菜单"]')].find(button => button.getClientRects().length)
             visibleTrigger?.focus({ preventScroll: true })
           }}>
-            <header className="app-menu-heading"><Dialog.Title>Rovai AI</Dialog.Title>
+            <header className="app-menu-heading"><Dialog.Title>LOOM</Dialog.Title>
               <Dialog.Close asChild><button className="mobile-icon-button" type="button" aria-label={uiAttribute("关闭主菜单")}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button></Dialog.Close>
             </header>
             {renderNavigation(true)}

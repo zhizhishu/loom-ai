@@ -9,7 +9,7 @@ import { makeRuntimeDirectoriesTraversable } from './lib/server-package-permissi
 
 const repository = resolve(import.meta.dirname, '..')
 const REQUIRED = [
-  'rovai-host', 'rovai-server', 'rovai', 'rovai-core', 'loom-node',
+  'loom-host', 'loom-server', 'loom', 'loom-core', 'loom-node',
   'web-ui/index.html', 'skills/cli-operations/SKILL.md', 'LICENSE',
   'Manage-Loom.sh', 'Start-Loom.sh', 'Install-Loom.sh', 'README.md',
   'runtime/pi/pi-bundle.json', 'runtime/pi/node/node', 'runtime/pi/pi',
@@ -22,7 +22,7 @@ const REQUIRED = [
   'runtime/office/linux-x64/poppler/bin/pdftoppm'
 ]
 const PI_PURGE_SOURCE_SHA256 = '983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d'
-const EXECUTABLES = ['rovai-host', 'rovai-server', 'rovai', 'rovai-core', 'loom-node', 'Manage-Loom.sh', 'Start-Loom.sh', 'Install-Loom.sh', 'runtime/pi/pi', 'runtime/pi/node/node', 'runtime/dsh/dsh', 'runtime/dsh/node/node', 'runtime/computer/python']
+const EXECUTABLES = ['loom-host', 'loom-server', 'loom', 'loom-core', 'loom-node', 'Manage-Loom.sh', 'Start-Loom.sh', 'Install-Loom.sh', 'runtime/pi/pi', 'runtime/pi/node/node', 'runtime/dsh/dsh', 'runtime/dsh/node/node', 'runtime/computer/python']
 
 function sha256(path) { return createHash('sha256').update(readFileSync(path)).digest('hex') }
 function run(command, args, options = {}) {
@@ -70,13 +70,13 @@ export function verifyLinuxPersonalPackage(root) {
   if (dsh.manifest.platform !== 'linux' || dsh.manifest.arch !== 'x86_64' || dsh.manifest.launcher !== 'dsh') {
     throw new Error('Linux personal package carries a DSH runtime for another target')
   }
-  const version = spawnSync(join(root, 'rovai-server'), ['--version'], { encoding: 'utf8' })
-  if (version.status !== 0 || !version.stdout.startsWith('rovai-server ')) throw new Error('packaged rovai-server did not start for --version')
+  const version = spawnSync(join(root, 'loom-server'), ['--version'], { encoding: 'utf8' })
+  if (version.status !== 0 || !version.stdout.startsWith('loom-server ')) throw new Error('packaged loom-server did not start for --version')
   return manifest
 }
 function stage(options) {
   for (const key of ['serverDir', 'piDir', 'dshDir', 'computerDir', 'officeDir', 'piPurgeFile', 'output']) if (!options[key]) throw new Error(`missing --${key.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}`)
-  if (!existsSync(join(options.serverDir, 'rovai-server'))) throw new Error('--server-dir must be a built linux server preview')
+  if (!existsSync(join(options.serverDir, 'loom-server'))) throw new Error('--server-dir must be a built linux server preview')
   if (existsSync(options.output)) {
     if (readdirSync(options.output).length) throw new Error(`refusing to overwrite non-empty output ${options.output}`)
   } else mkdirSync(options.output, { recursive: true })

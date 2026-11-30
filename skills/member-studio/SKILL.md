@@ -35,7 +35,7 @@ Ask the current user to confirm or edit this card. The initial creation request 
 
 ## Create
 
-After confirmation, read `rovai member create --help`, prepare any custom avatar, and submit the confirmed fields.
+After confirmation, read `loom member create --help`, prepare any custom avatar, and submit the confirmed fields.
 
 If avatar preparation fails, retain the identity and repair the image or propose an available alternative. A changed avatar plan follows the confirmation rule above.
 

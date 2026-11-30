@@ -80,8 +80,8 @@ LC_ALL=C awk 'substr($0,1,1)!="-" && substr($0,1,1)!="d" { bad=1 } END { exit ba
 (umask 022; tar -xzf "$staging/$asset" -C "$staging")
 payload="$staging/rovai-server"
 grep -qx "version=$version" "$payload/package-info" && grep -qx "target=$target" "$payload/package-info" || fail 'Package version or target mismatch'
-[ -f "$payload/web-ui/index.html" ] && [ -f "$payload/skills/cli-operations/SKILL.md" ] && [ -x "$payload/rovai-server" ] || fail 'Incomplete package'
-[ "$("$payload/rovai-server" --version)" = "rovai-server $version" ] || fail 'Host/package version mismatch'
+[ -f "$payload/web-ui/index.html" ] && [ -f "$payload/skills/cli-operations/SKILL.md" ] && [ -x "$payload/loom-server" ] || fail 'Incomplete package'
+[ "$("$payload/loom-server" --version)" = "loom-server $version" ] || fail 'Host/package version mismatch'
 # Claim only a new directory or an installation already owned by this installer.
 if [ -e "$prefix" ] || [ -L "$prefix" ]; then
   [ -d "$prefix" ] && [ ! -L "$prefix" ] && [ -f "$prefix/INSTALLER-V1" ] && [ ! -L "$prefix/INSTALLER-V1" ] || fail 'Program directory is not an installer-owned installation'
@@ -90,9 +90,9 @@ else (umask 022; mkdir -p "$prefix"); printf '%s\n' rovai-server > "$prefix/INST
 mkdir "$prefix/.install-lock" 2>/dev/null || fail 'Another installation is in progress'
 locked=yes
 (umask 022; mkdir -p "$bin_dir")
-command_path="$bin_dir/rovai-server"
+command_path="$bin_dir/loom-server"
 if [ -e "$command_path" ] || [ -L "$command_path" ]; then
-  [ -L "$command_path" ] && [ "$(readlink "$command_path")" = "$prefix/current/rovai-server" ] || fail 'Existing rovai-server command belongs to another installation'
+  [ -L "$command_path" ] && [ "$(readlink "$command_path")" = "$prefix/current/loom-server" ] || fail 'Existing loom-server command belongs to another installation'
 fi
 [ ! -L "$prefix/revisions" ] || fail 'Invalid revisions directory'
 (umask 022; mkdir -p "$prefix/revisions")
@@ -111,13 +111,13 @@ replace_link() {
 if [ -e "$prefix/current" ] && [ ! -L "$prefix/current" ]; then fail 'Current program entry is not a managed link'; fi
 ln -s "revisions/$expected" "$prefix/.install-lock/current"
 replace_link "$prefix/.install-lock/current" "$prefix/current"
-if [ ! -L "$command_path" ]; then ln -s "$prefix/current/rovai-server" "$command_path"; fi
+if [ ! -L "$command_path" ]; then ln -s "$prefix/current/loom-server" "$command_path"; fi
 if [ "$modify_path" = yes ]; then
   # Add a guarded entry once per common shell; do not execute user profiles.
-  path_line="case :\$PATH: in *:'$bin_dir':*) ;; *) export PATH='$bin_dir':\$PATH ;; esac # rovai-server PATH"
+  path_line="case :\$PATH: in *:'$bin_dir':*) ;; *) export PATH='$bin_dir':\$PATH ;; esac # loom-server PATH"
   for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.bash_profile" "${ZDOTDIR:-$HOME}/.zshrc"; do
     if ! grep -Fqx "$path_line" "$profile" 2>/dev/null; then printf '\n%s\n' "$path_line" >> "$profile"; fi
   done
   printf 'Open a new terminal, or run: export PATH=%s:$PATH\n' "'$bin_dir'"
 fi
-printf 'Installed Rovai Server %s (%s). Run rovai-server. Data is selected at launch with --data-dir; installation does not open it.\n' "$version" "$target"
+printf 'Installed LOOM Server %s (%s). Run loom-server. Data is selected at launch with --data-dir; installation does not open it.\n' "$version" "$target"

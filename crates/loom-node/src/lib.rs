@@ -36,13 +36,13 @@ struct Cli {
     /// WebSocket URL of the server node channel.
     #[arg(long)]
     server: String,
-    /// One-time pairing code from `rovai-server node-pair`.
+    /// One-time pairing code from `loom-server node-pair`.
     #[arg(long, conflicts_with = "pair_code_stdin")]
     pair_code: Option<String>,
     /// Read one pairing code from stdin, keeping it out of process arguments.
     #[arg(long, conflicts_with = "pair_code")]
     pair_code_stdin: bool,
-    /// Local Rovai CLI helper; defaults to rovai beside loom-node.
+    /// Local Rovai CLI helper; defaults to loom beside loom-node.
     #[arg(long, conflicts_with = "device_only")]
     agent_cli: Option<PathBuf>,
     /// Run as a pure device daemon: no Agent CLI discovery or probe, no R1
@@ -133,7 +133,7 @@ async fn run_async(cli: Cli) -> Result<()> {
         cli.computer_helper.clone(),
         cli.computer_python.clone(),
     );
-    // Same order as before for the default node: the local `rovai` helper is
+    // Same order as before for the default node: the local `loom` helper is
     // still verified last, right before serving. A device-only node verifies no
     // helper and can therefore never admit an R1 runtime.
     let hands = match discovered {
@@ -172,7 +172,7 @@ async fn load_builtin_bridge(
         None => std::env::current_exe()?
             .parent()
             .context("node executable directory")?
-            .join(format!("rovai{}", std::env::consts::EXE_SUFFIX)),
+            .join(format!("loom{}", std::env::consts::EXE_SUFFIX)),
     };
     match builtin_bridge::BuiltinBridge::new(data_dir, &helper).await {
         Ok(bridge) => Ok(Some(bridge)),
@@ -389,7 +389,7 @@ mod pairing_stdin_tests {
         assert!(
             Cli::try_parse_from(
                 base.into_iter()
-                    .chain(["--device-only", "--agent-cli", "/owned/rovai"])
+                    .chain(["--device-only", "--agent-cli", "/owned/loom"])
             )
             .is_err(),
             "device-only must refuse an Agent CLI helper"

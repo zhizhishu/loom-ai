@@ -39,19 +39,19 @@ export function verifyAdhocMacosApp(appPath, arch, options = {}) {
       deep: true
     },
     {
-      label: 'rovai-host',
-      path: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'rovai-host'),
-      binaryPath: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'rovai-host')
+      label: 'loom-host',
+      path: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'loom-host'),
+      binaryPath: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'loom-host')
     },
     {
-      label: 'rovai-core',
-      path: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'rovai-core'),
-      binaryPath: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'rovai-core')
+      label: 'loom-core',
+      path: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'loom-core'),
+      binaryPath: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'loom-core')
     },
     {
-      label: 'rovai',
-      path: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'rovai'),
-      binaryPath: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'rovai')
+      label: 'loom',
+      path: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'loom'),
+      binaryPath: join(resolvedAppPath, 'Contents', 'Resources', 'bin', 'loom')
     }
   ]
 

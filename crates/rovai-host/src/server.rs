@@ -9,12 +9,12 @@ use std::{
 
 #[derive(Parser)]
 #[command(
-    name = "rovai-server",
+    name = "loom-server",
     version,
-    about = "Run the shared Rovai Host with one standalone data root"
+    about = "Run the LOOM Host with one standalone data root"
 )]
 struct Cli {
-    /// All Rovai-owned Server data. Defaults to ~/.rovai-server, independently of cwd.
+    /// All LOOM Server data. Defaults to ~/.rovai-server, independently of cwd.
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     #[arg(long, default_value = "127.0.0.1:8767")]
@@ -94,6 +94,19 @@ enum Command {
 }
 
 pub fn run() -> Result<()> {
+    // A copied compatibility executable still has Clap's canonical loom-server
+    // metadata. The one consumer of the legacy spelling is a pre-rename
+    // installer's exact `--version` validation; answer it only when the program
+    // was actually invoked through that legacy filename.
+    let arguments = std::env::args().collect::<Vec<_>>();
+    let legacy_invocation = arguments
+        .first()
+        .and_then(|program| PathBuf::from(program).file_name().map(|name| name.to_string_lossy().into_owned()))
+        .is_some_and(|name| name == "rovai-server" || name == "rovai-server.exe");
+    if legacy_invocation && arguments.len() == 2 && arguments[1] == "--version" {
+        println!("rovai-server {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let cli = Cli::parse();
     if let Some(Command::UpdateHelper { plan }) = cli.command {
         return super::server_updates::ServerUpdates::helper(plan);
@@ -266,7 +279,7 @@ pub fn run() -> Result<()> {
     updates.finish(result.is_ok())?;
     match result {
         Ok(()) => {
-            console.line("Rovai Server stopped.");
+            console.line("LOOM Server stopped.");
             Ok(())
         }
         Err(error) => Err(anyhow::anyhow!(
@@ -304,7 +317,7 @@ impl Console {
     }
 
     pub(crate) fn ready(&self, status: &serde_json::Value, token: &str) {
-        let heading = format!("Rovai Server {} · Ready", env!("CARGO_PKG_VERSION"));
+        let heading = format!("LOOM Server {} · Ready", env!("CARGO_PKG_VERSION"));
         let mut lines = vec![if self.color {
             format!("\x1b[1;32m{heading}\x1b[0m")
         } else {
@@ -336,7 +349,7 @@ impl Console {
             lines.push(format!("  Token    {token}"));
         } else {
             lines.push(
-                "  Token    available with rovai-server --data-dir <same-directory> token".into(),
+                "  Token    available with loom-server --data-dir <same-directory> token".into(),
             );
         }
         lines.push("  Foreground · Ctrl-C to stop · --verbose for terminal diagnostics".into());

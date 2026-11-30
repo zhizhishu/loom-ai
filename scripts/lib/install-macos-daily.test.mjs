@@ -106,17 +106,20 @@ test('rejects a non-App destructive target before verification or copy', (contex
   assert.equal(copyCount, 0)
   if (process.platform === 'win32') {
     // A Windows drive path is never an admitted macOS installation target.
-    assert.throws(() => assertAdmittedDailyInstallTarget('/Applications/Rovai AI.app'), /admitted daily App target/)
+    assert.throws(() => assertAdmittedDailyInstallTarget('/Applications/LOOM.app'), /admitted daily App target/)
   } else {
     assert.equal(
-      assertAdmittedDailyInstallTarget('/Applications/Rovai AI.app'),
-      '/Applications/Rovai AI.app'
+      assertAdmittedDailyInstallTarget('/Applications/LOOM.app'),
+      '/Applications/LOOM.app'
     )
   }
+  // The daily App is LOOM; the pre-rename bundle name is not an admitted target,
+  // so a stale local copy can never overwrite the delivered App.
+  assert.throws(() => assertAdmittedDailyInstallTarget('/Applications/Rovai AI.app'), /admitted daily App target/)
   assert.throws(() => assertAdmittedDailyInstallTarget('/'), /admitted daily App target/)
   assert.throws(() => assertAdmittedDailyInstallTarget('/Applications'), /admitted daily App target/)
   assert.throws(
-    () => assertAdmittedDailyInstallTarget(join(directory, 'dist', 'Rovai AI.app')),
+    () => assertAdmittedDailyInstallTarget(join(directory, 'dist', 'LOOM.app')),
     /admitted daily App target/
   )
 })

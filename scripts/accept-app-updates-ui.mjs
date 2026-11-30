@@ -3,6 +3,12 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
+import {
+  appExecutablePath,
+  generationProductNames,
+  packageGenerationFromName,
+  resolvePackageGeneration
+} from './lib/package-generation.mjs'
 import { selectReleaseNotesLanguage } from '../apps/desktop/src/shared/release-notes-localization.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -11,7 +17,18 @@ const releaseVersion = releaseMetadata.version
 const releaseNotes = await readFile(join(root, 'build', 'release-notes.md'), 'utf8')
 const releaseSummary = selectReleaseNotesLanguage(releaseNotes, 'zh-CN').split('\n')
   .find((line) => line.trim() && !line.startsWith('#'))
-const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'Rovai AI.app'))
+const appPath = resolve(process.argv[2] ?? join(root, 'dist', 'mac-arm64', 'LOOM.app'))
+// The visible product name on the About page follows the package that is actually
+// driven (the default above is the current LOOM build). The durable identity the
+// updater keeps -- appId, Electron name/userData directory, release channel -- is
+// not a generation fact and is never asserted through this value.
+const packageGeneration = resolvePackageGeneration({
+  requested: process.env.ROVAI_PACKAGE_GENERATION,
+  inferredFrom: packageGenerationFromName(basename(appPath))
+    ? basename(appPath)
+    : undefined
+})
+const aboutProductNames = generationProductNames(packageGeneration.generation)
 const fixtureRoot = process.env.ROVAI_APP_UPDATES_ACCEPT_FIXTURE_ROOT
   ?? await mkdtemp(join(tmpdir(), 'rovai-app-updates-ui-accept-'))
 const dataDir = join(fixtureRoot, 'user-data')
@@ -67,7 +84,8 @@ try {
       bundledCurrentRelease: true,
       bundledCurrentReleaseDate: true,
       duplicateReleaseTitleRemoved: true,
-      productAndBundleName: 'Rovai AI',
+      productAndBundleName: aboutProductNames[0],
+      packageGeneration: packageGeneration.generation,
       existingSettingsVisualWorld: true,
       noVerticalHeadingRules: true,
       automaticChecksDeterministicallyDisabled: true,
@@ -139,7 +157,12 @@ async function assertAboutUpdates(cdp, context) {
       releaseNotesText: surface?.querySelector('.about-release-notes')?.textContent ?? '',
       releaseDate: surface?.querySelector('.about-release-header time')?.getAttribute('datetime') ?? '',
       releaseDateText: surface?.querySelector('.about-release-header time')?.textContent ?? '',
-      repeatedReleaseTitle: Boolean(surface?.querySelector(${JSON.stringify(`[data-markdown-heading="Rovai AI v${releaseVersion}"]`)})),
+      // The bundled release heading is '# <releaseName>' and the page must not
+      // repeat it as body copy. The expected heading comes from the live
+      // snapshot, so a renamed or re-versioned release keeps being checked.
+      repeatedReleaseTitle: [...(surface?.querySelectorAll('[data-markdown-heading]') ?? [])]
+        .some((heading) => heading.getAttribute('data-markdown-heading')
+          === ${JSON.stringify(updaterSnapshot.currentRelease.releaseName)}),
       fallbackVisible: Boolean(surface?.querySelector('.about-update-fallback')),
       globalPromptVisible: Boolean(document.querySelector('.app-update-prompt')),
       forbiddenCopy: /校验 hash|等待当前任务|自动开始下载/.test(surface?.textContent ?? ''),
@@ -152,7 +175,7 @@ async function assertAboutUpdates(cdp, context) {
   assert(state.heading === '关于与更新', `${context} omitted the page heading`)
   assert(state.description === '自动检查新版本，下载与安装由你决定。',
     `${context} used the wrong description`)
-  assert(state.product === 'Rovai AI' && state.version === `v${releaseVersion}`,
+  assert(aboutProductNames.includes(state.product) && state.version === `v${releaseVersion}`,
     `${context} used the wrong product/version: ${JSON.stringify(state)}`)
   assert(state.action === '检查更新' && state.actionTag === 'BUTTON' && state.actionFocused,
     `${context} did not expose a keyboard-focusable check action`)
@@ -197,7 +220,7 @@ async function setTheme(cdp, preference) {
 }
 
 async function launchApp(width, height) {
-  const executable = join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  const executable = appExecutablePath(appPath, { generation: packageGeneration.generation })
   const stderr = []
   const child = spawn(executable, [
     '--no-sandbox',

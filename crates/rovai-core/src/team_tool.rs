@@ -45,7 +45,7 @@ use crate::{
     single_chat::SINGLE_CHAT_HISTORY_TOOL_NAME,
 };
 
-pub const TASK_CREATE_DESCRIPTION: &str = "Create an independently owned task that persists across runs or handoffs.\nPrefer existing tasks; do not create tasks for one-off collaboration or local steps.\nUser/Default Lead only. Put scope and requirements in description.\nDoes not notify or start work; use rovai send --to <assignee>.";
+pub const TASK_CREATE_DESCRIPTION: &str = "Create an independently owned task that persists across runs or handoffs.\nPrefer existing tasks; do not create tasks for one-off collaboration or local steps.\nUser/Default Lead only. Put scope and requirements in description.\nDoes not notify or start work; use loom send --to <assignee>.";
 
 pub const TEAM_CREATE_TASK_TOOL_NAME: &str = "team.create_task";
 pub const TEAM_GET_TASK_TOOL_NAME: &str = "team.get_task";

@@ -10,7 +10,7 @@
       scripts/manage-loom-personal.ps1
         :2-9       param block, Port default 64852 (this draft uses 18990)
         :273-295   Run-Loom: environment, "LOOM: http://127.0.0.1:<port>/",
-                   `& rovai-server.exe --data-dir <data> --listen 127.0.0.1:<port>`
+                   `& loom-server.exe --data-dir <data> --listen 127.0.0.1:<port>`
         :299-339   Install: absolute short paths, package/data/install separation
         :324       installation.json holds current commit, dataDirectory and port
         :361-371   stable Manage-Loom.ps1 / Start-Loom.cmd entry points
@@ -1251,7 +1251,7 @@ function New-PiProviderEntry {
 
 function Set-PiOctChatGateway {
     # Pi reads its provider catalog from PI_CODING_AGENT_DIR. The personal install exports
-    # that directory as <data>\runtime-home\pi before rovai-server.exe starts
+    # that directory as <data>\runtime-home\pi before loom-server.exe starts
     # (scripts/manage-loom-personal.ps1:276). Core keeps its own private Pi session root at
     # <data>\runtime\pi-windows-private-v1 (crates/rovai-core/src/pi/host.rs:3168-3179); that
     # root is not Pi's config root, so models.json belongs to the agent directory above.

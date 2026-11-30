@@ -23,6 +23,48 @@ import time
 import urllib.error
 import urllib.request
 
+# Program spellings of one Server package generation. The brand rename changed
+# the entry program (``rovai-server`` -> ``loom-server``) and the sidecars it
+# ships, but not the data root, the ``--data-dir``/``token`` interface, the
+# environment or the HTTP protocol this gate exercises. The generation is read
+# from the package that was actually handed over, so a current package is driven
+# as ``loom-server`` and a pre-rename baseline archive is still accepted by its
+# own complete set of names. Nothing here accepts a partial or mixed tree.
+SERVER_GENERATIONS = {
+    'loom': {
+        'server': 'loom-server',
+        'host': 'loom-host',
+        'core': 'loom-core',
+        'cli': 'loom',
+        'database': 'rovai.sqlite',
+    },
+    'rovai': {
+        'server': 'rovai-server',
+        'host': 'rovai-host',
+        'core': 'rovai-core',
+        'cli': 'rovai',
+        'database': 'rovai.sqlite',
+    },
+}
+CURRENT_SERVER_GENERATION = 'loom'
+
+
+def detect_server_layout(package):
+    """Read one complete generation from the package directory that exists."""
+    found = [name for name, layout in SERVER_GENERATIONS.items()
+             if (package / layout['server']).is_file()]
+    if not found:
+        names = ', '.join(layout['server'] for layout in SERVER_GENERATIONS.values())
+        raise AssertionError(f'no Server entry program in {package}; expected one of {names}')
+    if len(found) > 1:
+        raise AssertionError(f'package carries more than one Server generation: {found}')
+    generation = found[0]
+    layout = SERVER_GENERATIONS[generation]
+    for name in ('server', 'host'):
+        if not (package / layout[name]).is_file():
+            raise AssertionError(f'{generation} Server package is incomplete, missing {layout[name]}')
+    return generation, layout
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -39,6 +81,10 @@ def main():
     manifest = json.loads((package / 'manifest.json').read_text())
     assert manifest['commit'] == args.expected_source and not manifest['dirty']
     assert manifest['target'] == 'linux-x64' and manifest['profile'] == args.expected_profile, 'Package profile does not match explicit acceptance scope'
+    # One complete generation, read from the package itself. The manifest hash
+    # verification below then proves the program this gate is about to execute
+    # is the one the package recorded, whichever generation shipped it.
+    server_generation, server_layout = detect_server_layout(package)
     for name, expected in manifest['files'].items():
         path = (package / name).resolve(strict=True)
         assert path.is_relative_to(package)
@@ -83,7 +129,7 @@ def main():
             if source:
                 (isolated_path / tool).symlink_to(source)
         environment = {'HOME': str(home), 'PATH': str(isolated_path), 'LANG': 'C.UTF-8'}
-        binary = str(package / 'rovai-server')
+        binary = str(package / server_layout['server'])
         command = [binary, '--data-dir', str(data), '--listen', '127.0.0.1:0']
         print(json.dumps({'channel': 'automatic_acceptance', 'dataDir': str(data), 'skillLibraryRoot': str(data / 'skills'), 'runtime': False}), flush=True)
 
@@ -153,7 +199,7 @@ def main():
             assert token == restored
             config = call(origin, session['token'], 'mcp.config.get')
             assert any(server['name'] == 'linux-os-fixture' for server in config['servers'])
-            assert (data / 'rovai.sqlite').is_file() and (data / 'skills').is_dir()
+            assert (data / server_layout['database']).is_file() and (data / 'skills').is_dir()
             assert (data / 'logs/server.log').is_file()
             stop(process)
             checks.extend(['durable_sigterm', 'restart', 'persisted_data', 'persisted_session', 'persisted_token'])
@@ -167,6 +213,7 @@ def main():
                         process.kill()
                         process.wait()
     report = {'schemaVersion': 1, 'gate': 'server_os', 'runtimeQualification': False,
+              'serverGeneration': server_generation,
               'sourceCommit': manifest['commit'], 'packageProfile': manifest['profile'],
               'releaseProfileVerified': manifest['profile'] == 'release', 'packageManifestSha256': hashlib.sha256((package / 'manifest.json').read_bytes()).hexdigest(),
               'platform': platform.platform(), 'libc': platform.libc_ver(),

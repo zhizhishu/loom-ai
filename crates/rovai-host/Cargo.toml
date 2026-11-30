@@ -4,6 +4,18 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# The crate/package name stays `rovai-host`; only the user-visible program names
+# change to LOOM spelling. Explicit targets keep source paths stable: the
+# `loom-host` compatibility entry is `src/main.rs`, the standalone Server entry
+# is `src/bin/rovai-server.rs`.
+[[bin]]
+name = "loom-host"
+path = "src/main.rs"
+
+[[bin]]
+name = "loom-server"
+path = "src/bin/rovai-server.rs"
+
 [dependencies]
 os_pipe = "1.2"
 dirs = "6"

@@ -6,15 +6,33 @@ import { spawn } from 'node:child_process'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
+import {
+  appExecutablePath,
+  bundledMacCorePath,
+  bundledWindowsCorePath,
+  packageGenerationFromName,
+  resolvePackageGeneration
+} from './lib/package-generation.mjs'
 import { requestNormalApplicationQuit } from './lib/planned-shutdown-app-quit.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
 import { acceptExecutionText } from './lib/execution-text-acceptance.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const defaultAppPath = process.platform === 'win32'
-  ? join(root, 'dist', 'win-unpacked', 'Rovai-ai.exe')
-  : join(root, 'dist', 'mac-arm64', 'Rovai AI.app')
+  ? join(root, 'dist', 'win-unpacked', 'Loom.exe')
+  : join(root, 'dist', 'mac-arm64', 'LOOM.app')
 const appPath = resolve(process.argv[2] ?? defaultAppPath)
+// The App image and the bundled Core are named by the generation of the App that
+// was actually handed over, not by the current package: the default paths above
+// are the current LOOM build, and a pre-rename baseline App still starts when the
+// caller passes it. Data paths, env names and the shutdown protocol are
+// generation-independent and are untouched.
+const packageGeneration = resolvePackageGeneration({
+  requested: process.env.ROVAI_PACKAGE_GENERATION,
+  inferredFrom: packageGenerationFromName(basename(appPath))
+    ? basename(appPath)
+    : undefined
+})
 const fixtureRoot = process.env.ROVAI_PLANNED_SHUTDOWN_ACCEPT_FIXTURE_ROOT
   ?? await mkdtemp(join(tmpdir(), 'rovai-planned-shutdown-accept-'))
 const outputDir = process.env.ROVAI_PLANNED_SHUTDOWN_ACCEPT_OUTPUT_DIR
@@ -343,6 +361,7 @@ try {
       partialTextPreservedOnQuit: acceptedText ? { characters: acceptedText.text.length, status: 'interrupted' } : null,
       mode: `packaged-app-real-${runtimeKind}-runtime`,
       app: basename(appPath),
+      packageGeneration: packageGeneration.generation,
       runtime: {
         adapterKind: runtimeKind,
         reportedVersion: installation.snapshot?.reportedVersion ?? null,
@@ -486,15 +505,13 @@ async function launchApp(port, width, height, {
 }
 
 function packagedAppExecutable() {
-  return process.platform === 'win32'
-    ? appPath
-    : join(appPath, 'Contents', 'MacOS', 'Rovai AI')
+  return appExecutablePath(appPath, { generation: packageGeneration.generation })
 }
 
 function packagedCoreExecutable() {
   return process.platform === 'win32'
-    ? join(resolve(appPath, '..'), 'resources', 'bin', 'rovai-core.exe')
-    : join(appPath, 'Contents', 'Resources', 'bin', 'rovai-core')
+    ? bundledWindowsCorePath(appPath, { generation: packageGeneration.generation })
+    : bundledMacCorePath(appPath, { generation: packageGeneration.generation })
 }
 
 function parseShutdownResult(stderr) {

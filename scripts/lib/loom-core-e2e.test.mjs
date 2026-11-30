@@ -20,8 +20,11 @@ import {
 } from './runtime-camp-files-root.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-const binary = process.env.ROVAI_CORE_BIN
-  ?? join(repository, 'target', 'debug', process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core')
+// The crate keeps the name `rovai-core`, but the artifacts it builds are the
+// renamed `loom-core` (and `loom`) bin targets, so every default and every
+// command below selects the valid Cargo bin target of the current generation.
+const coreProgram = process.platform === 'win32' ? 'loom-core.exe' : 'loom-core'
+const binary = process.env.ROVAI_CORE_BIN ?? join(repository, 'target', 'debug', coreProgram)
 
 // This owns the real Core seam for LOOM orchestration: binary startup -> JSON-RPC
 // -> one transaction -> read model. The plan/Task state machine and every rejection
@@ -39,7 +42,7 @@ test('a real Core persists one LOOM plan, its Tasks and its dependency edges ins
   const runtimeFilesRoot = runtimeCampFilesRootForDataDirectory(dataDir)
   // A missing binary must fail as an actionable assertion, not as a Core timeout.
   assert.ok(await lstat(binary).then(() => true, () => false),
-    `rovai-core is missing at ${binary}; build it first: cargo build -p rovai-core --bin rovai-core`)
+    `${coreProgram} is missing at ${binary}; build it first: cargo build -p rovai-core --bin loom-core`)
   const contained = path => {
     const offset = relative(fixture, path)
     return offset !== '' && offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)
@@ -334,18 +337,18 @@ test('a real Core carries one LOOM delivery through release, claim, candidate, r
     XDG_STATE_HOME: join(isolatedHome, '.local', 'state'),
     XDG_RUNTIME_DIR: isolatedRuntimeDirectory
   }
-  const builtBinary = join(cargoTargetDir, 'debug', process.platform === 'win32' ? 'rovai-core.exe' : 'rovai-core')
+  const builtBinary = join(cargoTargetDir, 'debug', coreProgram)
   // Whole seconds, so a coarse filesystem timestamp cannot fail the "just built" assertion.
   const buildStartedAt = Math.floor(Date.now() / 1000) * 1000
   try {
-    execFileSync('cargo', ['build', '-p', 'rovai-core', '--bin', 'rovai-core'], {
+    execFileSync('cargo', ['build', '-p', 'rovai-core', '--bin', 'loom-core'], {
       cwd: repository,
       env: { ...process.env, CARGO_TARGET_DIR: cargoTargetDir },
       stdio: 'pipe',
       timeout: 600_000
     })
   } catch (error) {
-    assert.fail(`cargo build -p rovai-core --bin rovai-core failed against an empty CARGO_TARGET_DIR: ${error.message}`)
+    assert.fail(`cargo build -p rovai-core --bin loom-core failed against an empty CARGO_TARGET_DIR: ${error.message}`)
   }
   const built = await lstat(builtBinary)
   assert.ok(built.mtimeMs >= buildStartedAt,
@@ -354,7 +357,7 @@ test('a real Core carries one LOOM delivery through release, claim, candidate, r
   // release build; the freshly built artifact is the default.
   const launchBinary = process.env.ROVAI_CORE_BIN ?? builtBinary
   assert.ok(await lstat(launchBinary).then(() => true, () => false),
-    `rovai-core is missing at ${launchBinary}; build it first: cargo build -p rovai-core --bin rovai-core`)
+    `${coreProgram} is missing at ${launchBinary}; build it first: cargo build -p rovai-core --bin loom-core`)
   const digest = createHash('sha256').update(await readFile(launchBinary)).digest('hex')
   console.log(`LOOM delivery e2e binary ${launchBinary} sha256=${digest} builtAt=${built.mtime.toISOString()}`)
   const dataDir = process.platform === 'win32'

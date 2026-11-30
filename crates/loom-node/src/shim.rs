@@ -1,8 +1,11 @@
-//! The `rovai` command placed first on one Run's PATH.
+//! The `loom` command placed first on one Run's PATH.
 //!
 //! It is a launcher for this same binary. The per-run token lives in a 0600
 //! file next to the launcher, never in the child environment, and the node
 //! token is not written there either. The launcher dials A; it does not listen.
+//! Every launcher name below installs the same content, so a Run may invoke the
+//! current `loom` spelling; `rovai` is kept only so instructions written before
+//! the rename keep resolving to the same dialer instead of failing to execute.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -33,6 +36,11 @@ pub(crate) struct Installed {
     root: PathBuf,
     pub(crate) bin_dir: PathBuf,
 }
+
+/// Launcher names installed into one Run's `bin`. The first entry is the
+/// current Agent CLI name; the rest are compatibility aliases carrying the
+/// identical launcher content.
+pub(crate) const LAUNCHER_NAMES: [&str; 2] = ["loom", "rovai"];
 
 impl Installed {
     pub(crate) fn root(&self) -> &Path { &self.root }
@@ -111,8 +119,9 @@ pub(crate) fn http_url(server: &str) -> Result<String> {
     Ok(format!("{scheme}://{authority}/api/v1/nodes/shim"))
 }
 
-/// Write `bin/rovai` and a sibling credential file. The launcher script names
-/// the credential path; it does not contain the token.
+/// Write the launcher names from `LAUNCHER_NAMES` and a sibling credential
+/// file. The launcher script names the credential path; it does not contain the
+/// token.
 pub(crate) fn install(
     data_dir: &Path,
     run_id: &str,
@@ -146,12 +155,21 @@ pub(crate) fn install(
         !script.contains(token),
         "shim launcher must not embed the run token"
     );
-    let launcher = bin_dir.join("rovai");
+    let launcher = bin_dir.join(LAUNCHER_NAMES[0]);
     write_private(&launcher, script.as_bytes())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
+    }
+    for alias in &LAUNCHER_NAMES[1..] {
+        let path = bin_dir.join(alias);
+        write_private(&path, script.as_bytes())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        }
     }
     Ok(installed)
 }
@@ -246,9 +264,22 @@ mod tests {
             "ws://127.0.0.1:8767/api/v1/nodes/connect",
         )
         .unwrap();
-        let script = fs::read_to_string(installed.bin_dir.join("rovai")).unwrap();
+        let script = fs::read_to_string(installed.bin_dir.join("loom")).unwrap();
         assert!(!script.contains(&token));
         assert!(script.contains("--shim"));
+        // The current spelling and its compatibility alias carry one launcher
+        // content, so both dial the same credential without exposing it.
+        for name in LAUNCHER_NAMES {
+            let path = installed.bin_dir.join(name);
+            assert_eq!(fs::read_to_string(&path).unwrap(), script, "{name} differs");
+            assert!(!fs::read_to_string(&path).unwrap().contains(&token));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(&path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o700, "{name} is not private/executable");
+            }
+        }
         let credential_path = installed.root.join("credential");
         // Native private-file admission includes Windows DACLs / Unix mode.
         drop(rovai_private_storage::open_private_read_file(&credential_path).unwrap());
@@ -261,6 +292,57 @@ mod tests {
         assert_eq!(credential["url"], "http://127.0.0.1:8767/api/v1/nodes/shim");
         drop(installed);
         assert!(!root.join("runs").join("run_1-1").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // The launcher is a `#!/bin/sh` script, which is only an executable program on
+    // Unix. Windows exposes the same launcher through its own shell wrapper and is
+    // covered by the install test above; making this one run there would test a
+    // different mechanism than the file this test is about.
+    #[cfg(unix)]
+    #[test]
+    fn run_can_invoke_the_loom_launcher_and_it_still_hides_the_token() {
+        let root = std::env::temp_dir().join(format!("loom-shim-call-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let token = "cd".repeat(32);
+        let installed = install(
+            &root,
+            "run_2",
+            1,
+            &token,
+            "ws://127.0.0.1:9/api/v1/nodes/connect",
+        )
+        .unwrap();
+        let launcher = installed.bin_dir.join("loom");
+        assert!(launcher.is_file(), "the loom launcher was not installed");
+        // The launcher is a real program: it forwards to this binary's shim
+        // entry with the credential file, and never with a token argument.
+        let script = fs::read_to_string(&launcher).unwrap();
+        let credential = installed.root.join("credential");
+        assert!(
+            script.contains(&format!("--shim {}", shell_single(&credential))),
+            "{script}"
+        );
+        assert!(!script.contains(&token));
+        // Executing it must reach the shim dialer rather than fail to spawn. The
+        // running test executable is not the node binary, so the shim entry is
+        // rejected instead of dialing; either way the failure proof is that the
+        // process really ran the launcher and never printed the token.
+        let invoked = std::process::Command::new(&launcher)
+            .arg("--version")
+            .env_clear()
+            .output();
+        let invoked = invoked.expect("the loom launcher was not executable");
+        let stderr = String::from_utf8_lossy(&invoked.stderr);
+        assert!(!invoked.status.success(), "{stderr}");
+        assert!(!stderr.contains(&token), "{stderr}");
+        assert!(!String::from_utf8_lossy(&invoked.stdout).contains(&token));
+        assert!(
+            stderr.contains("shim") || stderr.contains("Unrecognized option"),
+            "the launcher did not reach the shim entry: {stderr}"
+        );
+        drop(installed);
         let _ = fs::remove_dir_all(&root);
     }
 

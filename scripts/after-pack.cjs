@@ -11,26 +11,26 @@ module.exports = async function afterPack(context) {
     const version = context.packager.appInfo.version
     await stampWindowsExecutable(join(context.appOutDir, appFilename), {
       version,
-      description: 'Rovai AI Desktop',
+      description: 'LOOM Desktop',
       originalFilename: appFilename,
       iconPath
     })
-    await stampWindowsExecutable(join(bundledBin, 'rovai-core.exe'), {
+    await stampWindowsExecutable(join(bundledBin, 'loom-core.exe'), {
       version,
-      description: 'Rovai AI Core',
-      originalFilename: 'rovai-core.exe',
+      description: 'LOOM Core',
+      originalFilename: 'loom-core.exe',
       iconPath
     })
-    await stampWindowsExecutable(join(bundledBin, 'rovai-host.exe'), {
+    await stampWindowsExecutable(join(bundledBin, 'loom-host.exe'), {
       version,
-      description: 'Rovai AI Host',
-      originalFilename: 'rovai-host.exe',
+      description: 'LOOM Host',
+      originalFilename: 'loom-host.exe',
       iconPath
     })
-    await stampWindowsExecutable(join(bundledBin, 'rovai.exe'), {
+    await stampWindowsExecutable(join(bundledBin, 'loom.exe'), {
       version,
-      description: 'Rovai AI CLI',
-      originalFilename: 'rovai.exe',
+      description: 'LOOM CLI',
+      originalFilename: 'loom.exe',
       iconPath
     })
     return
@@ -40,9 +40,9 @@ module.exports = async function afterPack(context) {
   const appName = `${context.packager.appInfo.productFilename}.app`
   const infoPlist = join(context.appOutDir, appName, 'Contents', 'Info.plist')
   const bundledBin = join(context.appOutDir, appName, 'Contents', 'Resources', 'bin')
-  chmodSync(join(bundledBin, 'rovai-core'), 0o755)
-  chmodSync(join(bundledBin, 'rovai-host'), 0o755)
-  chmodSync(join(bundledBin, 'rovai'), 0o755)
+  chmodSync(join(bundledBin, 'loom-core'), 0o755)
+  chmodSync(join(bundledBin, 'loom-host'), 0o755)
+  chmodSync(join(bundledBin, 'loom'), 0o755)
   execFileSync('/usr/libexec/PlistBuddy', [
     '-c',
     'Set :NSAppTransportSecurity:NSAllowsArbitraryLoads false',

@@ -284,9 +284,9 @@ try {
   if (!existsSync(appPath)) throw new Error(`${appName} is missing from the mounted DMG`)
 
   const appExecutable = join(appPath, 'Contents', 'MacOS', executableName)
-  const corePath = join(appPath, 'Contents', 'Resources', 'bin', 'rovai-core')
-  const hostPath = join(appPath, 'Contents', 'Resources', 'bin', 'rovai-host')
-  const cliPath = join(appPath, 'Contents', 'Resources', 'bin', 'rovai')
+  const corePath = join(appPath, 'Contents', 'Resources', 'bin', 'loom-core')
+  const hostPath = join(appPath, 'Contents', 'Resources', 'bin', 'loom-host')
+  const cliPath = join(appPath, 'Contents', 'Resources', 'bin', 'loom')
   for (const requiredPath of [appExecutable, corePath, hostPath, cliPath]) {
     if (!existsSync(requiredPath)) throw new Error(`required binary is missing: ${requiredPath}`)
   }
@@ -296,21 +296,21 @@ try {
   run('/usr/bin/codesign', ['--verify', '--strict', '--verbose=2', hostPath])
   run('/usr/bin/codesign', ['--verify', '--strict', '--verbose=2', cliPath])
   report.push('App codesign verification: passed')
-  report.push('rovai-core codesign verification: passed')
-  report.push('rovai-host codesign verification: passed')
-  report.push('rovai codesign verification: passed')
+  report.push('loom-core codesign verification: passed')
+  report.push('loom-host codesign verification: passed')
+  report.push('loom codesign verification: passed')
 
   assertArchitecture('App', appExecutable)
-  assertArchitecture('rovai-core', corePath)
-  assertArchitecture('rovai-host', hostPath)
-  assertArchitecture('rovai', cliPath)
+  assertArchitecture('loom-core', corePath)
+  assertArchitecture('loom-host', hostPath)
+  assertArchitecture('loom', cliPath)
 
   assertAppMetadata('DMG App', appPath)
 
   signatureDetails('App', appPath, EXPECTED_APP_ID)
-  signatureDetails('rovai-core', corePath)
-  signatureDetails('rovai-host', hostPath)
-  signatureDetails('rovai', cliPath)
+  signatureDetails('loom-core', corePath)
+  signatureDetails('loom-host', hostPath)
+  signatureDetails('loom', cliPath)
   runMacosTicket('validate', appPath, { cwd: root })
   runMacosTicket('validate', dmgPath, { cwd: root })
   run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=2', appPath])
@@ -325,7 +325,7 @@ try {
   signatureDetails('Update ZIP App', zipAppPath, EXPECTED_APP_ID)
   assertArchitecture('Update ZIP App', join(zipAppPath, 'Contents', 'MacOS', executableName))
   assertAppMetadata('Update ZIP App', zipAppPath)
-  for (const binaryName of ['rovai-core', 'rovai-host', 'rovai']) {
+  for (const binaryName of ['loom-core', 'loom-host', 'loom']) {
     const binaryPath = join(zipAppPath, 'Contents', 'Resources', 'bin', binaryName)
     run('/usr/bin/codesign', ['--verify', '--strict', '--verbose=2', binaryPath])
     signatureDetails(`Update ZIP ${binaryName}`, binaryPath)

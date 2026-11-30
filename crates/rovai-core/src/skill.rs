@@ -5724,7 +5724,7 @@ mod loom_reference_tests {
             .expect("Deliver follows Plan")
             .0;
         assert!(plan.contains(
-            "Plan file shape (`rovai loom plan --input-file plan.json`). Every object has exactly these fields; leave an optional field out instead of sending `null`, and add no other fields:"
+            "Plan file shape (`loom loom plan --input-file plan.json`). Every object has exactly these fields; leave an optional field out instead of sending `null`, and add no other fields:"
         ));
         assert!(plan.contains(
             "Optional: `acceptanceCriteriaVersion` (top level), `description`, `assigneeAgentId` and task-scoped `acceptanceCriteria` (per task), `condition` (per dependency, `task_done` or `artifact_accepted`, lowercase), `dependencies` itself."
