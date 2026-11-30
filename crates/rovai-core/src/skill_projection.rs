@@ -1840,7 +1840,6 @@ fn load_observation(
         .context("failed to load Skill projection observation")
 }
 
-#[allow(clippy::too_many_arguments)]
 fn reconcile_desired_entry(
     database: &mut Database,
     library: &SkillLibraryService,
@@ -2017,7 +2016,6 @@ fn reconcile_desired_entry(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn reconcile_undesired_entry(
     database: &mut Database,
     library: &SkillLibraryService,
@@ -2343,7 +2341,6 @@ fn ensure_observation_proves_entry(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn upsert_observation(
     database: &mut Database,
     execution_root: &str,
@@ -2369,7 +2366,6 @@ fn upsert_observation(
 }
 
 #[cfg(windows)]
-#[allow(clippy::too_many_arguments)]
 fn upsert_observation_for_operation(
     database: &mut Database,
     execution_root: &str,
@@ -2397,7 +2393,6 @@ fn upsert_observation_for_operation(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn upsert_observation_internal(
     database: &mut Database,
     execution_root: &str,

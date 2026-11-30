@@ -23,7 +23,7 @@ use crate::{acp, antigravity, builtin_tool_runtime, claude, codex, health, pi, r
 mod runtime_check_environment;
 #[path = "startup_settings.rs"]
 mod startup_settings;
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos", feature = "slow-tests"))]
 use rovai_core::delivery_queue::claim_waiting_delivery_batches;
 use rovai_core::zcode;
 
@@ -5800,7 +5800,7 @@ impl Core {
         }
     }
 
-    #[cfg(all(test, feature = "slow-tests"))]
+    #[cfg(all(test, target_os = "macos", feature = "slow-tests"))]
     async fn run_product_runtime_resolution(
         &self,
         kind: rovai_core::agent_profile::AdapterKind,
@@ -23317,7 +23317,6 @@ async fn process_pi_events(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn process_agent_run_pi_message(
     core: &Arc<Core>,
     output: &mpsc::UnboundedSender<String>,
@@ -23656,7 +23655,7 @@ async fn persist_pi_prompt_completion(
                 "settlement": settlement,
             }),
         );
-        if let Some(execution_root) = terminal_execution_root {
+        if terminal_execution_root.is_some() {
             core.reconcile_skill_projection_after_run_terminal(&agent_run_id)
                 .await;
         }
@@ -24423,7 +24422,6 @@ async fn acp_runtime_on_host(
         .await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn process_acp_input_accepted(
     core: &Arc<Core>,
     adapter_kind: rovai_core::agent_profile::AdapterKind,
@@ -24476,7 +24474,6 @@ async fn process_acp_input_accepted(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn process_acp_input_not_accepted(
     core: &Arc<Core>,
     adapter_kind: rovai_core::agent_profile::AdapterKind,
@@ -24518,7 +24515,6 @@ async fn process_acp_input_not_accepted(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn process_agent_run_acp_delta_batch(
     core: &Arc<Core>,
     output: &mpsc::UnboundedSender<String>,
@@ -24695,7 +24691,6 @@ async fn process_agent_run_acp_delta_batch(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn process_agent_run_acp_message(
     core: &Arc<Core>,
     output: &mpsc::UnboundedSender<String>,
@@ -25481,7 +25476,6 @@ async fn record_runtime_model_observation(
     Ok(changed)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn record_available_runtime_model(
     core: &Core,
     output: &mpsc::UnboundedSender<String>,
@@ -26347,7 +26341,6 @@ async fn record_acp_action_completion(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn persist_acp_prompt_completion(
     core: &Arc<Core>,
     output: &mpsc::UnboundedSender<String>,
@@ -26649,7 +26642,7 @@ async fn persist_acp_prompt_completion(
                 "settlement": settlement,
             }),
         );
-        if let Some(execution_root) = terminal_execution_root {
+        if terminal_execution_root.is_some() {
             core.reconcile_skill_projection_after_run_terminal(&agent_run_id)
                 .await;
         }
@@ -27776,7 +27769,7 @@ async fn process_agent_run_codex_message(
                         "settlement": settlement,
                     }),
                 );
-                if let Some(execution_root) = terminal_execution_root {
+                if terminal_execution_root.is_some() {
                     core.reconcile_skill_projection_after_run_terminal(&agent_run_id)
                         .await;
                 }
@@ -27962,7 +27955,7 @@ async fn process_agent_run_codex_message(
     if !terminal_persisted {
         return;
     }
-    if let Some(execution_root) = terminal_execution_root {
+    if terminal_execution_root.is_some() {
         core.reconcile_skill_projection_after_run_terminal(&agent_run_id)
             .await;
     }

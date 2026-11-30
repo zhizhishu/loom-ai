@@ -6840,7 +6840,6 @@ pub(crate) struct ThreadMembershipEndOutcome {
     pub affected_run_ids: Vec<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn end_camp_membership(
     transaction: &Transaction<'_>,
     camp_id: &str,
@@ -7602,8 +7601,7 @@ mod routing_tests {
                 },
                 &fixture.user(),
             )
-            .err()
-            .expect("a departed member cannot be addressed");
+            .expect_err("a departed member cannot be addressed");
         assert_eq!(
             rejection
                 .offenders()
@@ -7642,8 +7640,7 @@ mod routing_tests {
                 },
                 &fixture.user(),
             )
-            .err()
-            .expect("an absent profile is not addressable");
+            .expect_err("an absent profile is not addressable");
         assert_eq!(
             rejection.offenders()[0].reason(),
             AddressRejectionReason::NotActiveMember
@@ -7668,8 +7665,7 @@ mod routing_tests {
         let fixture = Fixture::new(None);
         let rejection = fixture
             .resolve(ThreadMessageAddress::Default, &fixture.user())
-            .err()
-            .expect("no Lead means no route");
+            .expect_err("no Lead means no route");
         assert_eq!(
             rejection.reason,
             AddressRejectionReason::DefaultLeadUnavailable
@@ -7742,8 +7738,7 @@ mod routing_tests {
                 },
                 &fixture.agent("ui"),
             )
-            .err()
-            .expect("self addressing is refused");
+            .expect_err("self addressing is refused");
         assert_eq!(rejection.reason, AddressRejectionReason::SelfTarget);
         assert_eq!(rejection.offenders()[0].agent_id(), "ui");
     }
@@ -7768,8 +7763,7 @@ mod routing_tests {
                 ThreadMessageAddress::Explicit { agent_ids: vec![] },
                 &fixture.user(),
             )
-            .err()
-            .expect("an empty mention list is not a Lead route");
+            .expect_err("an empty mention list is not a Lead route");
         assert_eq!(rejection.reason, AddressRejectionReason::EmptyMention);
     }
 }

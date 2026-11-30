@@ -97,11 +97,6 @@ const MAX_JOBS: usize = 4;
 const DEVICE_RETRY_MS: u64 = 5_000;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
-/// Static capability projection for `/api/v1/capabilities` and the login reply.
-pub(crate) fn capabilities(state: &WebState) -> Value {
-    state.computer.report()
-}
-
 fn wall_clock() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -261,7 +256,7 @@ impl Failure {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PointerButton {
+pub(crate) enum PointerButton {
     Left,
     Right,
     Middle,
@@ -278,7 +273,7 @@ impl PointerButton {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PointerAction {
+pub(crate) enum PointerAction {
     Click,
     Move,
 }
@@ -295,7 +290,7 @@ impl PointerAction {
 /// Closed key whitelist. Every key is a tap (down+up in one atomic backend call),
 /// so a key can never be left in the down state by a dropped client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum KeyName {
+pub(crate) enum KeyName {
     Enter,
     Tab,
     Escape,
@@ -1819,6 +1814,7 @@ impl From<WireKey> for KeyName {
 impl EventBody {
     /// Closed whitelist: one shape per kind, no field from another kind, one
     /// bounded event per request.
+    #[allow(clippy::redundant_static_lifetimes)]
     fn command(&self, bounds: Bounds) -> Result<InputCommand, &'static str> {
         const INVALID: &'static str = "computer_input_invalid";
         match self.kind {
@@ -1982,6 +1978,7 @@ where
     }
 }
 
+#[allow(clippy::result_large_err)]
 fn json_or_bad<T>(body: Result<Json<T>, axum::extract::rejection::JsonRejection>) -> Result<T, Response> {
     body.map(|Json(value)| value)
         .map_err(|_| reject("computer_invalid_request"))
@@ -2431,7 +2428,6 @@ mod tests {
         let sessions = Arc::new(Sessions::new(&token).unwrap());
         let (_, session) = sessions
             .login(&token)
-            .ok()
             .expect("browser session must be issued");
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let computer = Arc::new(Computer::with_parts(mock.clone(), {
@@ -2514,7 +2510,6 @@ mod tests {
         fn second_session(&self) -> Arc<Session> {
             self.sessions
                 .login(&self.token)
-                .ok()
                 .expect("second browser session must be issued")
                 .1
         }
@@ -2651,7 +2646,6 @@ mod tests {
         let (_, other) = fixture
             .sessions
             .login(&fixture.token)
-            .ok()
             .expect("second browser session must be issued");
         let other_view = fixture
             .computer
@@ -3449,7 +3443,6 @@ mod tests {
         let sessions = Arc::new(Sessions::new(&token).unwrap());
         let (_, session) = sessions
             .login(&token)
-            .ok()
             .expect("browser session must be issued");
         let computer = Computer {
             config: None,

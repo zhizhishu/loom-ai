@@ -325,6 +325,7 @@ LOOM V2 已有 Windows 隔离预览、双真实 Core→Pi Worker、Codex 原生�
 - **Purge 配置与反例**：当前通过用例显式使用 Core workspace 文件 Grant；Append 与无 Grant 的原生权限组合仍是运行时拒绝，配置期反馈待补。只读审查提出激活回执缺专属代次、Core 未将 applied 回执作为强制门禁的风险，尚未完成相关故障反例；不以本次正向通过消除此风险。
 - **DSH/跨机恢复**：DSH 原生 0.1.5-rc.2 的自动压力压缩、溢出重试、用量、取消/失败隔离及冷恢复 **六类通过**；`CoreIntegrated=false`。跨机配对/工作区 Grant/真实工具任务与运行中故障恢复依然缺证。
 - **治理门禁**：Windows E3 与 Linux 容器对 `e4a0aea` 均通过；通用 [CI #43864920977](https://github.com/zhizhishu/loom-ai/actions/runs/43864920977) **failure**，两份旧 v1.72 `model-context-change-loom-{productization,run-bundle}.md` 缺真实人工确认元数据，不得伪造 `confirmed_*` 消红。
+- **b2_resume 验收测试债**：CI full-check「Run all-features Rust tests」首次暴露 `b2_resume` 确定性失败（"node was still online 45s after the process exited"）——测试仍按心跳模型写（`crates/loom-node/tests/b2_resume.rs:205-219`），产品在线判定已改为设备会话列对（`crates/rovai-core/src/device_presence.rs:47-57` 明写无心跳时钟）；对照实验基线 a9d31206 2/2 同败，属基线既有红非回归。按 Hark 08:09 裁量记债，本轮不改不重写。
 - **发布边界**：GitHub 候选与 GHCR Linux debug Host/Web **不等于正式 Release**，镜像不含 Pi。最近 64851 监听缺失原因未明，不因文档整理启动替换日常进程；User Owner 必须亲自审阅。
 
 ## 证据、历史与更新规则

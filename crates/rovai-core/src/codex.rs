@@ -959,6 +959,7 @@ impl CodexHost {
         self.is_alive() && self.pending.lock().await.is_empty() && self.routes.is_empty().await
     }
 
+    #[allow(clippy::needless_bool)]
     pub(crate) async fn force_reap_until(&self, deadline: tokio::time::Instant) -> bool {
         self.alive.store(false, Ordering::Release);
         let Ok(mut child) = tokio::time::timeout_at(deadline, self.child.lock()).await else {

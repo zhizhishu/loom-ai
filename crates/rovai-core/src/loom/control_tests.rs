@@ -6279,19 +6279,6 @@ fn acknowledge_stop(database: &OwnedTestDatabase, run_id: &str, at: chrono::Date
         .unwrap();
 }
 
-/// The claims of `task_a` that still hold it. The real Run admission
-/// (`claim_the_run` → `preclaim_loom_dispatch_tasks`) is what writes the claim, so an open claim here
-/// is exactly the fence a dead executor leaves behind.
-fn is_watchdog_hold_reason(reason: &str) -> bool {
-    matches!(
-        reason,
-        "loom.watchdog.task_stalled"
-            | "loom.watchdog.external_effect_uncertain"
-            | "loom.watchdog.stop_unacknowledged"
-            | "loom.watchdog.recovery_exhausted"
-    )
-}
-
 fn open_claims(database: &OwnedTestDatabase) -> i64 {
     count(
         database,
@@ -9287,7 +9274,6 @@ fn loom_m6c_failure_retries_then_stops_at_budget() {
     let mut database = fixture();
     let now = at(1_910_000_000);
     let task = retry_test_task(&mut database, now);
-    let epoch = task.epoch(&database);
     let (old_dispatch, old_run, _old_key) = latest_dispatch_and_run(&database, "task_a");
     assert_eq!(old_run.as_deref(), Some(task.run_id.as_str()));
     let (claimed_run, run_epoch, ledger_epoch) = {
@@ -9582,7 +9568,7 @@ fn loom_m6c_existing_recovery_successor_suppresses_second_launch() {
     let task = retry_test_task(&mut database, now);
     let (old_dispatch, old_run, _old_key) = latest_dispatch_and_run(&database, "task_a");
     assert_eq!(old_run.as_deref(), Some(task.run_id.as_str()));
-    let (claimed_run, run_epoch, ledger_epoch) = {
+    let (claimed_run, _run_epoch, ledger_epoch) = {
         let (claimed_run, run_epoch) = claimed_run_of(&database, "task_a");
         (claimed_run, run_epoch, task.epoch(&database))
     };

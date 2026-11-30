@@ -1,5 +1,7 @@
 //! `node-pair`, `node-list`, and `node-exec` talk to the already running server.
 //! They do not start a second Core.
+// LOOM-1130 债单：存量风格 lint 本模块定点压制，增量清理见 docs/development/testing.md。
+#![allow(clippy::items_after_test_module)]
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

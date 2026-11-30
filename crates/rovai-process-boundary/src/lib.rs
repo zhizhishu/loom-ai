@@ -5,6 +5,10 @@
 //! programs, arguments, cwd and the complete environment before constructing a spec.
 //! Linux/Darwin use process groups and identity-bound descendant capture;
 //! unsupported platforms fail closed.
+
+// LOOM-1130 债单：以下存量风格 lint 在本 crate 定点压制，增量清理见 docs/development/testing.md。
+#![allow(clippy::collapsible_if)]
+
 use std::{collections::BTreeMap, ffi::OsString, io, path::{Path, PathBuf}, process::ExitStatus, time::Duration};
 use anyhow::{bail, Result};
 

@@ -2,10 +2,10 @@
 document_type: model-context-change
 version: v1.72
 revision: 1
-confirmation_status: implementation_authorized_by_current_session
-confirmed_revision: null
-confirmed_by: null
-confirmed_at: null
+confirmation_status: confirmed
+confirmed_revision: 1
+confirmed_by: owner
+confirmed_at: 2026-11-30T09:55:00+08:00
 technical_review_status: approved
 technical_review_by: root_supervisor
 technical_review_scope: revision_1
@@ -173,4 +173,4 @@ Core 的权限、消息发布、CLI 操作语义、租约、同 Run 冻结输入
 
 ## 二次确认
 
-当前用户已明确授权上述产品方案落地，并要求不在中途反复询问。此授权与单独逐字签署本文件不是同一事实，所以 confirmed_revision/confirmed_at 仍未填成人工二次签署。未修改检查器或添加本功能例外；通用 docs gate 的实际失败在本轮证据中保留。
+用户已于 2026-11-30 09:55（北京时间）在 Hark 对话回复「好的 可以」，确认本文件。Front Matter 现记录 `confirmation_status: confirmed`、`confirmed_revision: 1`、`confirmed_by: owner`、`confirmed_at: 2026-11-30T09:55:00+08:00`，通用文档确认门已满足。此前的会话内实施授权与单独逐字签署不是同一事实，该历史说明保留作背景；检查器未修改，也未为本功能添加例外。

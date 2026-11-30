@@ -32,9 +32,11 @@ use crate::db::Database;
 #[path = "dispatch.rs"]
 mod dispatch;
 pub use dispatch::admit_due_dispatches;
+#[cfg(test)]
+pub(crate) use dispatch::request_epoch;
 pub(crate) use dispatch::{
     LoomTickOutcome, admit_due_dispatches_at, dispatch_block_reason, reconcile_completed_run_at,
-    record_verification_mismatch, request_epoch,
+    record_verification_mismatch,
 };
 
 /// Only the real Owner may grant or pause the authority. There is no other identity that can
@@ -583,7 +585,6 @@ pub fn pause(
 /// assignment must be the ones that stand. A `pass` ends only the internal stage; `request_changes`
 /// sends the Task back to `READY` under a new Run and leaves the old Candidate `PENDING`;
 /// `blocked` parks the Task and stops it.
-#[allow(clippy::too_many_arguments)]
 pub fn stage_review_record(
     database: &mut Database,
     mission_id: &str,

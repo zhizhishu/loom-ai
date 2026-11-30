@@ -425,7 +425,7 @@ superseded_by: null
 ### Context
 
 Rovai previously used one `AgentProfile.id` value for SQLite identity, Core relationships, model
-context, and tool routing. Built-in members used fixed semantic identifiers; user-created
+context, and tool routing. Built-in members used semantic values such as `agent-luoke`; user-created
 members used `agent-<UUID>`. The first form coupled identity to a mutable product persona, while the
 second exposed long, semantically empty values to language models. Long UUID-shaped values are
 costly when repeated across team context, easier for a model to copy incorrectly, and unsuitable as
@@ -476,10 +476,10 @@ The four built-in companions receive the first four IDs in stable Member Order:
 
 | Agent ID | Built-in role | Initial Member Name |
 |---|---|---|
-| `agent_1` | `builtin-1` | 队员甲 |
-| `agent_2` | `builtin-2` | 队员乙 |
-| `agent_3` | `builtin-3` | 队员丙 |
-| `agent_4` | `builtin-4` | 队员丁 |
+| `agent_1` | `luoke` | 小狐狸 |
+| `agent_2` | `muwa` | 小河狸 |
+| `agent_3` | `mianzhi` | 咕咕 |
+| `agent_4` | `qilu` | 小兔 |
 
 Built-ins and user-created Profiles use the same ID format and allocator contract. A built-in role
 does not become a domain subtype, and no behavior may be inferred from `agent_1` through `agent_4`.
@@ -493,7 +493,7 @@ identity rather than presenting the short ID alone:
 ```json
 {
   "agentId": "agent_2",
-  "name": "队员乙",
+  "name": "小河狸",
   "teamRole": "鉴定士",
   "professionalResponsibilities": "..."
 }

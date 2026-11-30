@@ -83,7 +83,6 @@ pub fn classify_evidence(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn classify_evidence_with_version(
     classifier_version: &str,
     agent_run_id: &str,

@@ -442,6 +442,8 @@ mod tests {
     }
 
     #[test]
+    // LOOM-1130: the identity/parser matrix stays one local table by design.
+    #[allow(clippy::type_complexity)]
     fn v2_identity_kinds_round_trip_and_refuse_other_kinds_and_bad_bodies() {
         let kinds: [(&str, &str, fn(&str) -> bool); 6] = [
             ("bot_", "bot_b1", |value| BotId::parse(value).is_ok()),

@@ -1866,3 +1866,37 @@ Node Mod owner 验证过滤问卷且保留其余 active tools。
 定向命令仍为 `cargo test -p rovai-core --features extended-tests --lib <owner>` 和上述 Node 文件；
 真实 owner 显式 `--ignored --nocapture`，需 `ROVAI_COMMAND_CODE_SMOKE_ROOT` 与
 `ROVAI_COMMAND_CODE_SMOKE_EXECUTABLE` 指向一次性原生夹具与官方 CLI。默认 workspace 和文档门禁继续运行。
+
+## clippy 存量 lint 债单（LOOM-1130）
+
+`cargo clippy --workspace --all-targets --all-features -- -D warnings` 仍是完整门禁。本单只对
+存量纯风格 lint 定点压制，不做批量重构；`zombie_processes`、`err_expect`/`ok_expect`、
+`unnecessary_unwrap`、`unnecessary_literal_unwrap` 及死代码/死参数已真修。清理时逐条删除对应
+`#![allow]` 或 item 级 `#[allow]`，不要扩大压制面。
+
+`large_enum_variant`、`new_ret_no_self`、`manual_div_ceil` 不进入 crate 级压制：枚举布局与
+constructor 语义属于类型合同，只能在对应 item 上带理由定点 allow，或按 clippy 建议真修。
+验证时必须确保 crate 真的重编（`cargo clean -p <crate>` 或 touch crate 根），否则 cargo 会重放旧的
+空诊断，得到「缓存假绿」。
+
+| crate/模块 | 压制 lint（存量计数） |
+| --- | --- |
+| rovai-core (lib) | collapsible_if×61, redundant_closure×23, useless_conversion×20, type_complexity×16, too_many_arguments×12, needless_borrow×10, cloned_ref_to_slice_refs×7, manual_range_patterns×6, bool_assert_comparison×5, explicit_auto_deref×4, manual_range_contains×4, manual_contains×4, needless_question_mark×4, empty_line_after_doc_comments×3 |
+| rovai-core (item 级) | large_enum_variant×4（ContextMaterialization、ThoughtSeal、ExplicitEmbeddedPiLead、ExplicitEmbeddedDshLead）, new_ret_no_self×3（返回 `anyhow::Error` 的错误 constructor）, needless_bool×2, needless_borrows_for_generic_args×2, field_reassign_with_default×2, result_large_err×1, default_constructed_unit_structs×1, filter_map_bool_then×1, identity_op×1, int_plus_one×1, into_iter_on_ref×1, manual_strip×1, match_like_matches_macro×1, needless_lifetimes×1, single_element_loop×1, trim_split_whitespace×1, unnecessary_lazy_evaluations×1, collapsible_if×1（bin/rovai） |
+| loom-pi-launcher | collapsible_if×1 |
+| rovai-process-boundary | collapsible_if×1 |
+| loom-node | needless_borrow×10；item 级：too_many_arguments×2, manual_contains×2, while_let_loop×2, unnecessary_map_or×2, collapsible_if×1, collapsible_match×1, clone_on_copy×1, explicit_auto_deref×1, items_after_test_module×1, manual_inspect×1, needless_bool×1, needless_return×1 |
+| loom-protocol | type_complexity×1（v2_domain.rs:446，按 computer_provider.rs 先例定点 allow） |
+| rovai-web | collapsible_if×17, io_other_error×4, manual_pattern_char_comparison×2；item 级：clone_on_copy×1, derivable_impls×1, empty_line_after_doc_comments×1, items_after_test_module×1, question_mark×1, redundant_static_lifetimes×1, result_large_err×1, to_string_in_format_args×1 |
+| rovai-host | items_after_test_module×1 |
+
+以上均为纯风格/可读性建议，不涉及行为、协议或安全边界。`large_enum_variant` 的 item 级 allow 保留在
+`loom-protocol` 的 `ServerMessage`/`ProcessPipeCommand` 与 rovai-core 的四个一次性枚举上，理由随定义
+注释；`manual_div_ceil` 三处（`channel.rs` 的二分中点）已改用 `.div_ceil(2)`，`db.rs` 的
+`needless_borrows_for_generic_args` 已去掉多余 borrow，两者不再需要 allow。rovai-core lib 内原有的
+item 级 `#[allow(clippy::too_many_arguments)]` 与新 crate 级压制重复，已合并删除；
+`needless_borrows_for_generic_args` 的 2 处 item 级 allow 覆盖 `Mapping::get(&key)` 的误报：去掉 `&`
+会按值传参、无法满足 `Index`，1.99.1 与 1.100.1 都会误报（1.100.1 只是不再报 `.map(&closure)` 这类
+方法调用的多余 borrow）。仅测试断言会读取的数据字段
+（`PiMcpDocumentFile` 的摘要字段、`RunSnapshot.task_id`、`HelperReply.detail`、
+`StreamItem::Fault.seq`）保留带注释的 `#[allow(dead_code)]`，属于测试可观测性而非生产路径。

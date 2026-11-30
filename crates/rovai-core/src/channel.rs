@@ -1199,7 +1199,7 @@ fn truncate_sealed_public_output_to_budget(
     let mut low = 0usize;
     let mut high = utf8_prefix_floor(&original, SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES);
     while low < high {
-        let mid = low + (high - low + 1) / 2;
+        let mid = low + (high - low).div_ceil(2);
         let end = utf8_prefix_floor(&original, mid);
         snapshot.public_output = Some(original[..end].to_string());
         if sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
@@ -1264,7 +1264,7 @@ fn truncate_sealed_agent_display_name_to_budget(
     let mut low = 0usize;
     let mut high = utf8_prefix_floor(&original, SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES);
     while low < high {
-        let mid = low + (high - low + 1) / 2;
+        let mid = low + (high - low).div_ceil(2);
         let end = utf8_prefix_floor(&original, mid);
         snapshot.agent_display_name = original[..end].to_string();
         if sealed_snapshot_len(snapshot)? <= SEALED_EXECUTION_CONSOLE_SNAPSHOT_BUDGET_BYTES {
@@ -1469,7 +1469,7 @@ fn fit_execution_web_run_content(
             let mut best = Some(0usize);
             let (mut low, mut high) = (0usize, utf8_prefix_floor(&original, limit));
             while low < high {
-                let mid = low + (high - low + 1) / 2;
+                let mid = low + (high - low).div_ceil(2);
                 let end = utf8_prefix_floor(&original, mid);
                 run.public_output = Some(original[..end].to_string());
                 if execution_web_run_len(run)? <= limit {
@@ -8107,7 +8107,6 @@ fn validate_owner_identity_input(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn classify_and_record_feishu_owner(
     spec: &ChannelProviderSpec,
     transaction: &Transaction<'_>,
@@ -8390,7 +8389,6 @@ fn classify_and_record_dingtalk_owner(
     Ok(FeishuOwnerClassification::Owner { principal_id })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn persist_external_principal_identities(
     transaction: &Transaction<'_>,
     principal_id: &str,
@@ -8484,7 +8482,6 @@ fn load_verified_owner_for_app(
         .map_err(Into::into)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn operator_matches_channel_owner(
     transaction: &Transaction<'_>,
     provider: &str,
@@ -8555,7 +8552,6 @@ fn operator_matches_channel_owner(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn operator_matches_feishu_owner_with_spec(
     spec: &ChannelProviderSpec,
     transaction: &Transaction<'_>,
@@ -8661,7 +8657,6 @@ fn operator_matches_feishu_owner_with_spec(
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn upsert_channel_conversation(
     transaction: &Transaction<'_>,
     conversation_id: &str,
@@ -9564,7 +9559,6 @@ fn mark_aggregate_failed(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_channel_turn_request(
     transaction: &Transaction<'_>,
     binding_id: &str,
@@ -10117,7 +10111,6 @@ fn insert_queue_ack_delivery(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_delivery(
     transaction: &Transaction<'_>,
     request_id: &str,
@@ -10158,7 +10151,6 @@ fn insert_delivery(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_bound_delivery(
     transaction: &Transaction<'_>,
     channel_binding_id: &str,
@@ -10201,7 +10193,6 @@ fn insert_bound_delivery(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_bound_attachment_delivery(
     transaction: &Transaction<'_>,
     channel_binding_id: &str,
@@ -10244,7 +10235,6 @@ fn insert_bound_attachment_delivery(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_console_delivery(
     transaction: &Transaction<'_>,
     request_id: &str,
@@ -10287,7 +10277,6 @@ fn insert_console_delivery(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_attachment_delivery(
     transaction: &Transaction<'_>,
     request_id: &str,
@@ -11191,7 +11180,6 @@ fn upgrade_legacy_feishu_output_claim(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn materialize_execution_console(
     transaction: &Transaction<'_>,
     request_id: &str,
@@ -11403,7 +11391,6 @@ fn materialize_execution_console(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn queue_execution_console_upsert(
     transaction: &Transaction<'_>,
     request_id: &str,
@@ -17797,7 +17784,6 @@ mod tests {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn observation_command(
         app_id: &str,
         external_message_id: &str,
@@ -17839,7 +17825,6 @@ mod tests {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn dingtalk_observation_command(
         app_id: &str,
         external_message_id: &str,

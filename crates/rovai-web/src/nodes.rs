@@ -76,6 +76,7 @@ const PAIRING_WINDOW: Duration = Duration::from_secs(60);
 /// only the global limit still bounds the process. Rate-limit this socket at
 /// the proxy as well when one sits in front of it.
 
+#[allow(clippy::empty_line_after_doc_comments)]
 enum Outbound {
     Text(String),
     Pong(Vec<u8>),
@@ -1374,6 +1375,7 @@ impl Hub {
         // Generic old-peer errors and unknown outcomes never permit another spawn.
     }
 
+    #[allow(clippy::question_mark)]
     async fn list_nodes(&self) -> Result<Value, &'static str> {
         let nodes = self
             .store
@@ -2154,6 +2156,7 @@ fn host_matches_origin(host: &str, origin: &url::Url) -> bool {
     name.eq_ignore_ascii_case(expected_host) && port.unwrap_or(443) == expected_port
 }
 
+#[allow(clippy::manual_pattern_char_comparison)]
 fn split_authority(value: &str) -> Option<(&str, Option<u16>)> {
     let value = value.trim();
     if value.is_empty() || value.contains(|ch: char| matches!(ch, '/' | '@' | '?' | '#')) {
@@ -4030,7 +4033,8 @@ mod tests {
     /// every real remote capture was refused by the provider's shape check while the node
     /// had answered correctly. This pins the device (and the decoded pixels) end to end.
     #[tokio::test]
-    async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
+    #[allow(clippy::clone_on_copy)]
+async fn a_completed_remote_capture_keeps_the_device_and_the_pixels() {
         use base64::Engine as _;
         use base64::engine::general_purpose::STANDARD as B64;
         use loom_protocol::computer::{

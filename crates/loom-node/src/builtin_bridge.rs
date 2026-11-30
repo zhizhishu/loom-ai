@@ -15,7 +15,7 @@ use loom_protocol::{
 use rovai_local_ipc::{LocalIpcEndpoint, LocalIpcListener, LocalIpcStream};
 use rovai_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy, inspect_application_identity};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     sync::{Semaphore, oneshot, watch},
@@ -98,7 +98,6 @@ impl PreparedBuiltin {
             (OsString::from("ROVAI_RUN_TMP"), visible(&self.lease.run_tmp)?),
         ]))
     }
-    pub(crate) fn run_tmp(&self) -> &Path { &self.lease.run_tmp }
 }
 impl Drop for PreparedBuiltin {
     fn drop(&mut self) {

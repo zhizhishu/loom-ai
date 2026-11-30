@@ -302,6 +302,7 @@ fn thought_item_id(payload: &Value) -> Option<&str> {
             .filter(|id| !id.trim().is_empty())
     })
 }
+#[allow(clippy::needless_lifetimes)]
 fn thought_text<'a>(payload: &'a Value) -> &'a str {
     payload
         .get("delta")
@@ -675,9 +676,11 @@ fn is_duplicate_thought_identity(error: &anyhow::Error) -> bool {
         })
 }
 
+// Returned once per sealed block and matched immediately by the caller.
 /// What one seal attempt produced. A failure never escapes to the caller: a private block
 /// must not be able to fail a public event, a settlement or the Runtime ingress, and the
 /// report may only ever name the context, never any accepted text.
+#[allow(clippy::large_enum_variant)]
 enum ThoughtSeal {
     Sealed(RecordedExecutionEvidence),
     Deferred,
@@ -2243,7 +2246,6 @@ mod thought_tests {
 
     /// A row shaped like a pre-mask build could have written it: same event name, no
     /// `chat-masked-thought:v1:` proof in `source_event_key`.
-    #[allow(clippy::too_many_arguments)]
     fn inject_thought_row(
         database: &mut Database,
         run: &str,

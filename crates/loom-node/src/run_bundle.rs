@@ -150,6 +150,7 @@ enum CodexMcpMode {
     ThreadConfiguration,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn materialize_internal(
     data_dir: &Path,
     bundle: &RunBundleV1,

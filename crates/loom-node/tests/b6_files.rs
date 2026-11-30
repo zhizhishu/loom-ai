@@ -36,6 +36,7 @@ fn main() {
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::manual_contains)]
 fn acceptance() -> Result<()> {
     let root = std::env::temp_dir().join(format!(
         "loom-b6-{}-{}",

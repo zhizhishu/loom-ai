@@ -305,6 +305,9 @@ pub struct ContextWait {
     pub reason: String,
 }
 
+// Produced once per turn and consumed immediately; the large `Ready` payload never
+// sits in a collection that would pay for the enum's stack size.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextMaterialization {
     Ready(PreparedContext),
@@ -3045,6 +3048,7 @@ struct RunSnapshot {
     camp_turn_id: String,
     conversation_id: String,
     agent_id: String,
+    #[allow(dead_code)] // Read by the context/materialization fixtures below.
     task_id: Option<String>,
     execution_epoch: i64,
     invocation_kind: String,
@@ -5791,7 +5795,6 @@ fn load_recent_public_messages<R: ContextReadConnection>(
     Ok(messages)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn project_shared_message<R: ContextReadConnection>(
     database: &R,
     camp_id: String,
@@ -8364,7 +8367,6 @@ fn frozen_additional_skill_omissions(frozen: &FrozenDeliveryContext) -> Result<V
     )?)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn materialize_frozen_delivery_context(
     database: &mut Database,
     blob_store: &ManagedBlobStore,
@@ -10453,6 +10455,8 @@ mod slow_tests {
                 snapshot
                     .claim_has_additional_public_messages
                     .unwrap_or(false),
+                // The fixture Run is a first claim, never a continuation delivery.
+                false,
             )
             .unwrap();
         tx.execute(

@@ -1013,7 +1013,8 @@ mod tests {
     async fn owner_receipts_reject_stale_rebind_and_accept_initial_zero() {
         let control = FakeControl::new();
         let process = process(control.clone());
-        let first = Some(launch().initial_owner);
+        let first_owner = launch().initial_owner;
+        let first = Some(first_owner.clone());
         assert_eq!(process.bind_owner(first.clone(), false).await, Ok(()));
         assert_eq!(process.owner_receipt().unwrap().unwrap().binding_seq, 0);
         assert_eq!(process.bind_owner(first.clone(), false).await, Ok(()));
@@ -1083,7 +1084,7 @@ mod tests {
         );
         assert_eq!(process.owner_receipt().unwrap().unwrap().binding_seq, 5);
 
-        let old_owner_refresh = binding.sync_tasks(first.unwrap(), desired.clone());
+        let old_owner_refresh = binding.sync_tasks(first_owner, desired.clone());
         control.binding_seq.store(6, Ordering::Release);
         process.bind_owner(None, false).await.unwrap();
         let successor = AgentRunOwner {

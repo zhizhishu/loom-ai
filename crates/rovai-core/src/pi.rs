@@ -20,11 +20,12 @@ use tokio::io::AsyncBufRead;
 use crate::acp::CompletedAcpAction;
 
 pub(crate) use file_grant::{
-    PI_FILE_ACCESS_KEY, PI_FILE_ACCESS_NATIVE, PI_FILE_ACCESS_WORKSPACE_READ_ONLY,
-    PI_FILE_ACCESS_WORKSPACE_READ_WRITE, PI_FILE_ACCESS_WORKSPACE_WORKFLOW,
+    PI_FILE_ACCESS_WORKSPACE_WORKFLOW, PI_LOOM_TOOL_NAME, PiFileAccessMode, PiFileGrant,
+    mode_from_permissions, now_epoch_ms,
+};
+#[cfg(test)]
+pub(crate) use file_grant::{
     PI_FILE_GRANT_READ_ONLY_TOOLS, PI_FILE_GRANT_READ_WRITE_TOOLS, PI_FILE_GRANT_WORKFLOW_TOOLS,
-    PI_FILE_GRANT_SCHEMA, PI_LOOM_TOOL_NAME, PiFileAccessMode, PiFileGrant, mode_from_permissions,
-    now_epoch_ms,
 };
 pub(crate) use host::{
     PiActivationFailureKind, PiHost, PiPromptImage, PreparedPiPromptImage, activation_failure_kind,
@@ -412,14 +413,6 @@ impl PiTextState {
     }
 }
 
-pub(crate) fn runtime_compatibility_digest(
-    frozen_runtime: &FrozenAgentRuntimeConfig,
-    cwd: &Path,
-    attachment_authorization: &ThreadOutputDirectory,
-) -> Result<String> {
-    runtime_compatibility_digest_with_mcp(frozen_runtime, cwd, attachment_authorization, None)
-}
-
 /// Same identity, plus the frozen MCP document this Run actually carries.
 ///
 /// Warm reuse is fenced on the whole document digest, so two Runs with different
@@ -465,9 +458,6 @@ pub(crate) fn runtime_compatibility_digest_with_mcp(
     }
     canonical_json_digest(&identity)
 }
-
-/// Constant used when this Run selects no MCP server at all.
-pub(crate) const PI_MCP_NO_DOCUMENT_DIGEST: &str = "none";
 
 /// One frozen MCP server, in the exact shape the managed extension consumes.
 ///
@@ -516,6 +506,7 @@ fn sha256_prefixed(bytes: &[u8]) -> String {
 ///   because the extension hashes the file it actually read.
 ///
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // bytes/config_digest/file_digest are asserted by the serializer tests.
 pub(crate) struct PiMcpDocumentFile {
     pub document: Value,
     pub bytes: Vec<u8>,
@@ -1441,8 +1432,6 @@ mod managed_mcp_document_tests {
             managed_mcp_document_digest(&two.document).unwrap()
         );
         assert_eq!(managed_mcp_document(&plain).unwrap(), one.document);
-        // A Run with no selected server keeps the original identity.
-        assert_eq!(PI_MCP_NO_DOCUMENT_DIGEST, "none");
     }
 
     /// The shared fixture is the same frozen shape both Core and the Node test read.

@@ -79,11 +79,14 @@ impl BuiltinReplyV1 {
             || !self.request_digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
             return Err("builtin_pipe_identity");
         }
-        if let Some(response) = &self.response {
-            if !response.is_object()
-                || !matches!(response.get("kind").and_then(Value::as_str), Some("envelope" | "error")) {
-                return Err("builtin_pipe_response");
-            }
+        if let Some(response) = &self.response
+            && (!response.is_object()
+                || !matches!(
+                    response.get("kind").and_then(Value::as_str),
+                    Some("envelope" | "error")
+                ))
+        {
+            return Err("builtin_pipe_response");
         }
         if serde_json::to_vec(self).map_err(|_| "builtin_pipe_encoding")?.len() > MAX_BUILTIN_FRAME {
             return Err("builtin_pipe_frame_limit");

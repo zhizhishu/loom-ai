@@ -62,6 +62,7 @@ pub(crate) fn check_run_identity(run_id: &str, attempt: u32) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::needless_bool)]
 fn plain_directory(path: &Path) -> bool {
     let Ok(metadata) = fs::symlink_metadata(path) else { return false; };
     if !metadata.is_dir() || metadata.file_type().is_symlink() { return false; }

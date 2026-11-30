@@ -1763,6 +1763,7 @@ mod tests {
 
     #[test]
     fn public_send_has_no_agent_supplied_camp_scope() {
+        #[allow(clippy::into_iter_on_ref)]
         let send = builtin_tool_definitions()
             .into_iter()
             .find(|definition| definition["name"] == CAMP_MESSAGE_SEND_TOOL_NAME)

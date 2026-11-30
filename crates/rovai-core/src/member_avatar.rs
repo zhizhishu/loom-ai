@@ -2149,6 +2149,7 @@ mod tests {
         bytes.extend_from_slice(b"GIF89a");
         bytes.extend_from_slice(&width.to_le_bytes());
         bytes.extend_from_slice(&height.to_le_bytes());
+        #[allow(clippy::identity_op)] // The OR documents the GIF flag byte layout.
         bytes.push(0x80 | 0x00); // global color table flag, 2 entries
         bytes.push(0); // background color index
         bytes.push(0); // pixel aspect ratio

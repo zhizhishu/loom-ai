@@ -63,6 +63,7 @@ pub(crate) struct HelperReply {
     #[serde(default)]
     pub captured_at: Option<u64>,
     #[serde(default)]
+    #[allow(dead_code)] // Parsed from the wire; only the test-only Debug impl reads it.
     pub detail: Option<String>,
 }
 

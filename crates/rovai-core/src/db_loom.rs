@@ -3666,7 +3666,7 @@ mod tests {
     /// index or a neutered budget trigger must all be refused, not just counted.
     #[test]
     fn recovery_ledger_schema_refuses_a_renamed_column_a_wrong_index_and_a_neutered_trigger() {
-        let mut database = crate::test_support::seeded_runtime_database_owned();
+        let database = crate::test_support::seeded_runtime_database_owned();
         let connection = database.connection();
         assert!(recovery_schema_matches_m5c(connection).unwrap());
 

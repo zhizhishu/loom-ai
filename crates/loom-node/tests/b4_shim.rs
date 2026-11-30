@@ -566,6 +566,7 @@ fn spawn_server(
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 fn spawn_node(
     data: &Path,
     bin: &Path,
@@ -745,6 +746,7 @@ fn request(
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::while_let_loop)]
 fn decode_body(headers: &str, raw: &str) -> String {
     let head = headers
         .split_once("\r\n\r\n")

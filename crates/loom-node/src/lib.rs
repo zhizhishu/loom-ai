@@ -1,3 +1,6 @@
+// LOOM-1130 债单：以下存量风格 lint 在本 crate 定点压制，增量清理见 docs/development/testing.md。
+#![allow(clippy::needless_borrow)]
+
 mod builtin_bridge;
 mod computer_provider;
 mod discover;
@@ -282,6 +285,7 @@ pub fn machine_hostname() -> String {
     name.to_owned()
 }
 
+#[allow(clippy::needless_return)]
 fn raw_hostname() -> String {
     #[cfg(unix)]
     {

@@ -498,6 +498,7 @@ impl NodePipes {
         }
     }
 
+    #[allow(clippy::collapsible_if)]
     async fn flush(self: Arc<Self>) {
         let mut manager_changed = self.manager.subscribe();
         let mut transport_changed = self.changed.subscribe();

@@ -202,7 +202,7 @@ pub(crate) fn fake_runtime_process_host(process_id: impl Into<String>) -> Runtim
     }))
 }
 
-#[cfg(all(test, feature = "extended-tests"))]
+#[cfg(all(test, target_os = "macos", feature = "extended-tests"))]
 pub(crate) fn fake_runtime_process_host_with_reap_gate(
     process_id: &str,
 ) -> (
@@ -1523,7 +1523,6 @@ impl AgentRuntimeFleetManager {
         completion.wait().await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn drive_startup<Fut>(
         config: AgentRuntimeFleetConfig,
         operations: Arc<Mutex<()>>,
@@ -1671,7 +1670,6 @@ impl AgentRuntimeFleetManager {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn retire_failed_start(
         config: &AgentRuntimeFleetConfig,
         operations: &Mutex<()>,

@@ -2340,7 +2340,6 @@ fn acknowledge_only_action(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn action_view(
     episode: &RawEpisode,
     kind: NotificationActionKind,
