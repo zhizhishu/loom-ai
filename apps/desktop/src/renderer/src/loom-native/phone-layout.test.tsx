@@ -30,11 +30,17 @@ const read = (relative: string): string => readFileSync(new URL(relative, root),
 const nativeCss = read('apps/desktop/src/renderer/src/loom-native/native.css')
 const productCss = read('apps/desktop/src/renderer/src/loom-native/product.css')
 const mobileSettingsCss = read('apps/web/src/mobile-settings.css') + read('apps/desktop/src/renderer/src/loom-native/settings-page.css')
+const settingsCss = read('apps/desktop/src/renderer/src/loom-native/settings-page.css')
 
 /** 只抽 `@media(max-width:520px)` 这一层，避免用「全文件出现过」冒充「窄屏生效」。 */
 function phoneBlocks(css: string): string {
+  return mediaBlocks(css, '@media(max-width:520px)')
+}
+
+/** 抽某一层 `@media(...)` 的全部块（同名媒体查询可能分好几段写）。 */
+function mediaBlocks(css: string, query: string): string {
   const blocks: string[] = []
-  for (let at = css.indexOf('@media(max-width:520px)'); at !== -1; at = css.indexOf('@media(max-width:520px)', at + 1)) {
+  for (let at = css.indexOf(query); at !== -1; at = css.indexOf(query, at + 1)) {
     const open = css.indexOf('{', at)
     if (open === -1) continue
     let depth = 0
@@ -46,6 +52,7 @@ function phoneBlocks(css: string): string {
   return blocks.join('\n')
 }
 const phone = phoneBlocks(nativeCss) + '\n' + phoneBlocks(productCss)
+const settingsPhone = mediaBlocks(settingsCss, '@media(max-width:760px)')
 
 describe('PWA entry in the production Web shell', () => {
   const html = read('apps/web/index.html')
@@ -104,6 +111,37 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(narrow).toMatch(/\.ln-inspector\{position:absolute/)
     // 手机层只是在覆盖显示之上补宽度，不新增第二套三栏。
     expect(phoneBlocks(nativeCss)).not.toContain('.ln-inspector{width:var(--ln-inspector)')
+  })
+
+  it('keeps the conversation and settings surfaces inside a 390px page boundary', () => {
+    // 会话：外壳先裁掉横向溢出，消息列自身也能收缩，长内容留在各自的滚动区。
+    expect(nativeCss).toMatch(/\.ln-app\{[^}]*overflow:hidden[^}]*min-width:0/)
+    expect(nativeCss).toMatch(/\.ln-frame\{[^}]*min-width:0;min-height:0;overflow:hidden/)
+    expect(nativeCss).toMatch(/\.ln-conversation\{[^}]*min-width:0;min-height:0[^}]*overflow:hidden/)
+    expect(phone).toMatch(/\.ln-transcript\{padding:4px 13px 16px;gap:14px\}/)
+    expect(phone).toMatch(/\.ln-message\.is-user\{max-width:90%\}/)
+
+    // 设置：760px 以下改上下两段，正文自己滚动；行 copy 可收缩，不把 390 撑宽。
+    expect(settingsCss).toMatch(/\.ln-settings\{[^}]*min-width:0/)
+    expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*min-width:0;overflow:auto/)
+    expect(settingsCss).toMatch(/\.ln-settings-row-copy\{[^}]*min-width:0/)
+    expect(settingsPhone).toMatch(/\.ln-settings\{flex-direction:column\}/)
+    expect(settingsPhone).toMatch(/\.ln-settings-list\{[^}]*width:auto[^}]*max-height:38vh/)
+    expect(settingsPhone).toMatch(/\.ln-settings-body\{padding:18px 14px 40px\}/)
+
+    // 两个当前电话层里没有超过 390 的固定 min-width；94px 的 inspector select 也在内。
+    for (const layer of [phone, settingsPhone]) {
+      for (const [, width] of layer.matchAll(/min-width:(\d+)px/g)) expect(Number(width)).toBeLessThanOrEqual(390)
+    }
+
+    // Host Web 入口挂当前 LoomApp，不再加载旧移动壳或旧设置壳。
+    // 只检查 import/JSX 结构：源码注释可以提到退役组件，但不能真的引入或渲染它。
+    const webEntry = read('apps/web/src/main.tsx')
+    expect(webEntry).toMatch(/import\s*\{[^}]*\bLoomApp\b[^}]*\}\s*from\s*['"][^'"]*loom-native\/LoomApp['"]/)
+    expect(webEntry).toMatch(/<LoomApp\b/)
+    expect(webEntry).not.toMatch(/^\s*import\b[^\n]*\bBusinessApp\b/mu)
+    expect(webEntry).not.toMatch(/<BusinessApp(?:\s|\/?>)/u)
+    expect(webEntry).not.toMatch(/^\s*import\b[^\n]*mobile-settings\.css/mu)
   })
 
   it('keeps the collaboration board single-column on a 390x844 phone and wraps a Core wait reason', () => {

@@ -315,6 +315,7 @@ describe('assistant Runtime choice and save', () => {
       model: { mode: 'runtime_default' },
       permissions: { adapterKind: 'claude-code-cli', schemaVersion: 4, values: { permission_mode: 'default' } }
     })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['members.runtime.set'])
   })
 
   it('persists Pi Purge as an independent per-assistant preference and refuses invalid input', async () => {
@@ -616,6 +617,7 @@ describe('assistant creation', () => {
     })
     const create = (request.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
     expect((create.command as Record<string, unknown>).avatarRef).toBe(avatarRef)
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['members.create', 'members.get'])
 
     const rejected = vi.fn(async () => ({ ...applied({}), status: 'rejected', code: 'agent_profile.display_name_conflict' }))
     await expect(createAssistant({

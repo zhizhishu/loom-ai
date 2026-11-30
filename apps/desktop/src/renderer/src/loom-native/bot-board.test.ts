@@ -161,6 +161,32 @@ it('keeps control transitions ahead of attention and maps upstream task lines',(
  expect(deriveTaskStatusLine({status:'waiting'})).toBe('等待前置结果')
 })
 
+it('keeps ready, running, blocked and review task facts in the board projection',()=>{
+ const agent={agentId:'a',displayName:'A',presence:'present',removedAt:null,runtimeReadiness:{status:'ready',blockers:[]}} as unknown as AgentProfile
+ const mission=(runningAgentIds:readonly string[])=>({missionId:'m',threadId:'t',title:'Mission',status:'in_progress',memberAgentIds:['a'],defaultLeadAgentId:'a',runningAgentIds}) as unknown as MissionRecord
+ const task=(status:string)=>({taskId:`task-${status}`,title:`${status} task`,assigneeAgentId:'a',status,blockedReason:null})
+ const bundle=(status:string,runningAgentIds:readonly string[]=[],extra:Record<string,unknown>={})=>({mission:mission(runningAgentIds),plan:null,tasks:[task(status)],candidates:[],artifacts:[],reviews:[],verifications:[],...extra}) as never
+ const target=(status:string,runningAgentIds:readonly string[]=[],extra:Record<string,unknown>={})=>botBoardTargets([agent],[],[mission(runningAgentIds)],[bundle(status,runningAgentIds,extra)])[0]!
+ const ready=target('ready')
+ expect(ready).toMatchObject({status:'待开始'})
+ expect(botBoardBucket(ready)).toBe('idle')
+ // 「进行中」来自 Mission 的 runningAgentIds，不是伪造一个不存在的 task.status；
+ // ready 任务被该 Mission 领跑时，投影才应变成进行中。
+ const running=target('ready',['a'])
+ expect(running).toMatchObject({status:'进行中',working:true,taskId:'task-ready'})
+ expect(botBoardBucket(running)).toBe('working')
+ const blocked=target('blocked')
+ expect(blocked).toMatchObject({status:'受阻'})
+ // 受阻仍是任务自己的事实，不冒充进行中或待处理；桶的既有优先级不变。
+ expect(botBoardBucket(blocked)).toBe('idle')
+ const reviewed=target('done',[],{
+  candidates:[{candidateId:'candidate-done',taskId:'task-done',acceptanceStatus:'accepted',evidenceIds:['file-done'],createdAt:'2026-11-26T00:00:00Z'}],
+  artifacts:[{artifactId:'file-done',relativePath:'out/result.md',createdAt:'2026-11-26T00:00:00Z'}]
+ })
+ expect(reviewed).toMatchObject({status:'已接受',resultId:'candidate-done'})
+ expect(botBoardBucket(reviewed)).toBe('review')
+})
+
 it('shows assigned task ownership even before control facts are observed',()=>{
  const agent={agentId:'a',displayName:'A'} as AgentProfile
  const mission={missionId:'m',threadId:'t',memberAgentIds:['a'],runningAgentIds:[],title:'Mission'} as unknown as MissionRecord

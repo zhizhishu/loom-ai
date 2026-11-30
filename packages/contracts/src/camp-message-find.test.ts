@@ -29,7 +29,15 @@ describe('Thread conversation find contract', () => {
     }
 
     expect(method).toBe('thread.messages.find')
+    expect(params.anchorMessageId).toBe('message-7')
     expect(params.selectedMatchIndex).toBe(2)
+    expect(snapshot.match).toEqual({
+      messageId: 'message-7',
+      messageSequence: 7,
+      occurrenceIndex: 0,
+      startOffset: 3,
+      endOffset: 9
+    })
     expect(snapshot.match?.messageId).toBe('message-7')
     expect(snapshot.totalMatchCount).toBe(4)
   })

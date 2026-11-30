@@ -1,9 +1,10 @@
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentProfile } from './types'
+import type { AgentProfile, MemberRuntimeConfiguration } from './types'
 import type { AssistantRoleStarter } from './assistant-starters'
 import { AssistantStudio } from './AssistantStudio'
+import { saveAssistantRuntime } from './assistant-service'
 
 // 弹窗在 SSR 里没有 portal；只留 children，好让名单直接进静态 HTML（先例 empty-panels-more.test.tsx）。
 vi.mock('./Controls', async original => ({
@@ -38,6 +39,18 @@ const agents = [
   { ...live('a-retired', 'Retired'), presence: 'removed', removedAt: '2026-01-01' } as unknown as AgentProfile
 ]
 
+// 「运行与权限」保存使用和 Studio 相同的 members.runtime.set 入口。
+const runtimeAgent = { ...live('a-nova', 'Nova'), version: 9 } as unknown as AgentProfile
+const runtimeChoice: MemberRuntimeConfiguration = {
+  adapterKind: 'claude-code-cli',
+  model: { mode: 'explicit', modelId: 'claude-sonnet-4-6', options: { effort: 'high' } },
+  permissions: {
+    adapterKind: 'claude-code-cli',
+    schemaVersion: 4,
+    values: { permission_mode: 'plan', sandbox_mode: 'workspace-write' }
+  }
+}
+
 const renderStudio = () => renderToStaticMarkup(createElement(AssistantStudio, {
   open: true, environment, agents, theme: 'day', onClose: () => {}, onRefresh: async () => {}
 }))
@@ -63,5 +76,41 @@ describe('助手页直接使用传入的名单', () => {
     const roster = rosterMarkup(renderStudio())
     expect(roster).not.toContain('Retired')
     expect(roster.match(/ln-studio-person/g)).toHaveLength(3)
+  })
+})
+
+describe('助手运行与权限保存', () => {
+  it('走 members.runtime.set 并原样保留所选模型与权限值', async () => {
+    const request = vi.fn(async () => ({
+      commandId: 'runtime-command',
+      commandType: 'members.runtime.set',
+      status: 'applied',
+      code: 'ok',
+      payload: { version: 10 },
+      resultEntity: null,
+      recordedAt: '2026-11-20T00:00:00.000Z'
+    }))
+    await expect(saveAssistantRuntime({
+      client: { request } as never,
+      agent: runtimeAgent,
+      choice: runtimeChoice
+    })).resolves.toEqual({ version: 10 })
+
+    expect(request).toHaveBeenCalledTimes(1)
+    const [method, params] = request.mock.calls[0] as unknown as [string, {
+      commandId: string
+      command: Record<string, unknown>
+    }]
+    expect(method).toBe('members.runtime.set')
+    expect(typeof params.commandId).toBe('string')
+    expect(params.command).toEqual({
+      agentId: 'a-nova',
+      expectedVersion: 9,
+      adapterKind: 'claude-code-cli',
+      model: runtimeChoice.model,
+      permissions: runtimeChoice.permissions
+    })
+    expect(params.command).not.toHaveProperty('avatarRef')
+    expect(params.command).not.toHaveProperty('capabilityKeys')
   })
 })

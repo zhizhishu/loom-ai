@@ -246,6 +246,17 @@ describe('approval request (Mikka approval-card)', () => {
     expect(html).toContain('等待你的选择')
     expect(html).toContain('允许一次')
   })
+  it('keeps a pending approval visible while its run is waiting', () => {
+    const html = conversation({ snapshot: {
+      agentRuns: [run({ status: 'waiting', waitReason: 'approval', endedAt: null })],
+      approvals: [approval()]
+    } })
+    expect(html).toContain('Nova正在处理')
+    expect(html).not.toContain('ln-run-failure')
+    expect(html).toContain('ln-approval-request')
+    expect(html).toContain('data-state="pending"')
+    expect(html).toContain('等待你的选择')
+  })
   it('keeps a resolved request as a conclusion line instead of dropping the whole block', () => {
     const html = conversation({ snapshot: { approvals: [approval({
       status: 'approved', resolvedByType: 'user', resolvedById: 'local_user', resolvedAt: '2026-11-22T00:01:00.000Z'

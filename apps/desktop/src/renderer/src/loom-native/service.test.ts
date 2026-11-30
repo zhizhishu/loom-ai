@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentProfile, LoomControlSnapshot, LoomStageReview, MissionRecord, NavigationSnapshot, ThreadOpenProjection } from '@contracts'
+import type { AgentProfile, LoomControlSnapshot, LoomStageReview, MissionRecord, NavigationSnapshot, ThreadComposerDraftView, ThreadOpenProjection } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import { emptyLocalThreadComposerDraft, loadLocalThreadComposerDraft, saveLocalThreadComposerDraft } from '../camp-composer-local-store'
 import { bootstrapSelection, conversationItems, createThreadForAgent, latestStageReview, LOOM_BUNDLE_CONCURRENCY, prepareSendDraft, readThreadSnapshot, readWorkBundle, readWorkBundles, readWorkBundlesFast, sendThreadMessage, stageDraftAttachments, stageReviewFacts, threadMessageSendParams, workControl } from './service'
@@ -329,6 +329,24 @@ describe('native sender preservation and replay',()=>{
     expect(prepared.revision).toBe(7)
     expect(prepared.body).toBe('different')
     expect(prepared.content.segments).toEqual([{kind:'text',text:'different'}])
+  })
+  it('carries quotes, reply target and source attachments into the Core send params unchanged',()=>{
+    const draft:ThreadComposerDraftView={...emptyLocalThreadComposerDraft('t'),body:'带引用和附件',
+      quotes:[{version:1,quoteId:'quote-1',source:{scope:'camp',campId:'t',messageId:'message-source'},
+        authorAtCapture:{type:'agent',agentId:'agent',displayName:'Helper'},text:'引用原文',format:'plain_text',
+        capturedAt:'2026-11-13T00:00:00Z',sourceContentDigest:'sha256:source',snapshotDigest:'sha256:snapshot'}],
+      replyIntent:{replyToThreadMessageId:'message-parent',targetState:'available',
+        author:{authorType:'agent',authorId:'agent',displayName:'Helper',recipientAvailability:'available'},
+        excerpt:'引用原文',recipientSelectionRequired:false},
+      attachments:[{id:'11111111-1111-4111-8111-111111111111',sourcePath:'/tmp/quoted.txt',displayName:'quoted.txt',
+        kind:'file',fileCount:1,mediaType:'text/plain',byteSize:12,previewKind:'none',availability:'available',
+        pastedTextPreview:'粘贴开头',extractedText:'展开后的正文'}]}
+    const params=threadMessageSendParams('cmd',draft)
+    expect(params.quotes).toBe(draft.quotes)
+    expect(params.replyToThreadMessageId).toBe('message-parent')
+    expect(params.sourceAttachments).toEqual([{id:'11111111-1111-4111-8111-111111111111',sourcePath:'/tmp/quoted.txt',
+      displayName:'quoted.txt',kind:'file',mediaType:'text/plain',observedByteSize:12,
+      pastedTextPreview:'粘贴开头',extractedText:'展开后的正文'}])
   })
   it('keeps text after a rejected command and never declares success',async()=>{
     const request=vi.fn().mockResolvedValue({commandResult:{...applied,status:'rejected',code:'denied'}})

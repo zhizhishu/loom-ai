@@ -78,6 +78,28 @@ describe('settings page', () => {
     expect(h1(html)).toBe(0)
     expect(html).toContain('正在打开通知设置')
   })
+  it('reaches notifications and shortcuts through the native page instead of the retired shell', () => {
+    for (const [section, title, loading] of [
+      ['notifications', '通知', '正在打开通知设置'],
+      ['shortcuts', '快捷键', '正在打开快捷键设置']
+    ] as const) {
+      // 侧栏搜索能定位到同一个现行分区，页面主体用当前设置的骨架，不是旧壳整页。
+      const nav = sidebar(title)
+      expect(nav.match(/class="ln-settings-item/g)).toHaveLength(1)
+      expect(nav).toContain(`<span>${title}</span>`)
+      const html = page(section)
+      expect(html).toContain('class="ln-settings-list"')
+      expect(html).toContain('class="ln-settings-body"')
+      expect(html).toContain(`aria-label="${title}设置"`)
+      expect(html).toContain(loading)
+      expect(html).not.toMatch(/class="(?:app-shell|business-shell|mobile-settings-workspace|settings-workbench)/)
+    }
+    const source = readFileSync(new URL('./SettingsPage.tsx', import.meta.url), 'utf8')
+    expect(source).toContain("{section === 'notifications' && <NotificationsSection {...personal}/>}")
+    expect(source).toContain("{section === 'shortcuts' && <ShortcutsSection {...personal}/>}")
+    // 旧壳的设置路由已经退役；现行页面不再把整页交给它。
+    expect(source).not.toMatch(/\b(?:BusinessApp|GeneralSettings|MobileSettingsLayout)\b/)
+  })
   it('moves runtimes, MCP and the workspace manager in', () => {
     const runtime = page('runtime')
     for (const name of ['Claude Code', 'Codex', 'DSH', 'Pi']) expect(runtime).toContain(name)
