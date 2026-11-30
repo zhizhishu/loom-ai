@@ -1,13 +1,39 @@
-.ln-memory-library .ln-native-nav{min-width:0;min-height:0;overflow-y:auto}
-.ln-memory-library .ln-native-nav>button{flex-shrink:0;min-width:0}
-.ln-memory-library .ln-native-body{min-height:0}
-.ln-memory-library .ln-row-copy{display:grid;min-width:0;gap:4px}
-.ln-memory-library .ln-row-copy>strong,.ln-memory-library .ln-row-copy>small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-memory-library[data-mobile="true"] .ln-native-layout{grid-template-columns:minmax(0,1fr);max-height:none}
-/* 旧 Web 详情规则只认识 memory-workbench，会误隐藏原生轨道；只恢复此处的真实详情布局。 */
-.ln-memory-library[data-mobile="true"][data-mobile-detail="true"]>.ln-native-layout{display:grid!important}
-.ln-memory-library[data-mobile="true"] .ln-native-nav{flex-direction:column;overflow:visible;border:0}
-.ln-memory-library[data-mobile="true"][data-mobile-detail="true"] .ln-native-nav{display:none}
-.ln-memory-library[data-mobile="true"]:not([data-mobile-detail="true"]) .ln-native-body{display:none}
+/* 记忆页：沿用 Mikka settings-memory 的“细线分区 + 安静列表”节奏，并把 PiBot
+   列表卡片的层级/短状态徽标投射到现有 nav/detail 结构。只限 `.ln-memory-library`。 */
+.ln-settings .ln-memory-library.memory-library{display:flex;min-height:0;flex-direction:column}
+.ln-settings .ln-memory-library.memory-library>.ln-settings-section,.ln-settings .ln-memory-library.memory-library>.ln-native-filter{flex:none}
+.ln-memory-library .ln-native-filter{display:flex;align-items:center;gap:10px;margin:18px 0 16px}
+.ln-memory-library .ln-segment-tabs{padding:3px;border-radius:999px;background:var(--ln-soft-fill)}
+.ln-memory-library .ln-segment-tabs button{min-height:34px;padding:5px 13px;border-radius:999px}
+.ln-memory-library .ln-cap-search{min-height:38px;border-radius:999px;background:var(--ln-soft-fill)}
+.ln-memory-library .ln-cap-search:focus-within{outline:2px solid var(--ln-blue);outline-offset:2px}
+.ln-memory-library .ln-native-layout{grid-template-columns:minmax(250px,32%) minmax(0,1fr);overflow:hidden;border:1px solid color-mix(in srgb,var(--ln-line) 82%,transparent);border-radius:16px;background:color-mix(in srgb,var(--ln-glass-raised) 72%,transparent)}
+.ln-memory-library .ln-native-nav{min-width:0;min-height:0;overflow-y:auto;gap:7px;padding:12px;border-right:1px solid color-mix(in srgb,var(--ln-line) 82%,transparent);background:color-mix(in srgb,var(--ln-soft-fill) 64%,transparent)}
+.ln-memory-library .ln-native-nav>button{flex-shrink:0;min-width:0;min-height:0;align-items:center;gap:10px;padding:11px 12px;border:1px solid color-mix(in srgb,var(--ln-line) 58%,transparent);border-radius:12px;color:var(--ln-text);background:color-mix(in srgb,var(--ln-glass-raised) 42%,transparent);text-align:left}
+.ln-memory-library .ln-native-nav>button:hover{border-color:color-mix(in srgb,var(--ln-line) 82%,transparent);background:color-mix(in srgb,var(--ln-glass-raised) 78%,transparent)}
+.ln-memory-library .ln-native-nav>button.is-active{border-color:color-mix(in srgb,var(--ln-blue) 30%,var(--ln-line));background:var(--ln-glass-raised);box-shadow:0 1px 3px rgb(0 0 0/.045)}
+.ln-memory-library .ln-native-nav>button:focus-visible{outline:2px solid var(--ln-blue);outline-offset:2px}
+.ln-memory-library .ln-native-body{min-width:0;min-height:0;padding:22px 26px 26px;background:var(--ln-glass-raised)}
+.ln-memory-library .ln-row-copy{display:grid;min-width:0;gap:5px}
+.ln-memory-library .ln-row-copy>strong{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:13px;font-weight:550;line-height:1.45;white-space:normal}
+.ln-memory-row-meta{display:flex;min-width:0;align-items:center;gap:6px;color:var(--ln-muted);font-size:11px;line-height:1.4}
+.ln-memory-row-meta>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-memory-row-meta em{flex:none;padding:1px 7px;border-radius:999px;font-style:normal;font-size:10.5px;font-weight:600}
+.ln-memory-row-meta em[data-state="review"]{color:#8a5a00;background:rgb(245 158 11/.16)}
+.ln-memory-row-meta em[data-state="retired"]{color:var(--ln-muted);background:color-mix(in srgb,var(--ln-text) 7%,transparent)}
+.ln-app[data-theme="night"] .ln-memory-row-meta em[data-state="review"]{color:#f4c56b;background:rgb(245 158 11/.14)}
+.ln-memory-library .ln-native-help{display:flex;min-height:150px;flex-direction:column;align-items:center;justify-content:center;gap:6px;margin:0;padding:20px;border:1px dashed color-mix(in srgb,var(--ln-line) 84%,transparent);border-radius:12px;text-align:center}
+.ln-memory-library .ln-native-help strong{color:var(--ln-text);font-size:13px;font-weight:550}
+.ln-memory-library .ln-native-help p{margin:0;color:var(--ln-muted);font-size:12px}
 .ln-memory-library .ln-settings-section-description{color:#686868}
 .ln-app[data-theme="night"] .ln-memory-library .ln-settings-section-description{color:#adadad}
+.ln-memory-library[data-mobile="true"] .ln-native-layout{grid-template-columns:minmax(0,1fr);max-height:none;border-radius:0;border-inline:0}
+/* 旧 Web 详情规则只认识 memory-workbench，会误隐藏原生轨道；只恢复此处的真实详情布局。 */
+.ln-memory-library[data-mobile="true"][data-mobile-detail="true"]>.ln-native-layout{display:grid!important}
+.ln-memory-library[data-mobile="true"] .ln-native-nav{flex-direction:column;overflow:visible;border:0;border-bottom:1px solid color-mix(in srgb,var(--ln-line) 82%,transparent)}
+.ln-memory-library[data-mobile="true"][data-mobile-detail="true"] .ln-native-nav{display:none}
+.ln-memory-library[data-mobile="true"]:not([data-mobile-detail="true"]) .ln-native-body{display:none}
+.ln-memory-library[data-mobile="true"] .ln-native-filter{align-items:stretch;flex-direction:column}
+.ln-memory-library[data-mobile="true"] .ln-segment-tabs{display:flex;width:100%}
+.ln-memory-library[data-mobile="true"] .ln-segment-tabs button{flex:1;min-height:44px}
+.ln-memory-library[data-mobile="true"] .ln-cap-search{min-height:44px}

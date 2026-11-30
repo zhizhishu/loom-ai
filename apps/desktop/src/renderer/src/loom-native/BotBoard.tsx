@@ -10,10 +10,10 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Icon } from './icons'
 import './bot-board.css'
 
-const columns: ReadonlyArray<{ bucket: CollabBucket; label: string }> = [
-  { bucket: 'needsYou', label: '要你处理' },
-  { bucket: 'working', label: '工作中' },
-  { bucket: 'review', label: '待查看' }
+const columns: ReadonlyArray<{ bucket: CollabBucket; label: string; icon: 'hand' | 'progress' | 'check' }> = [
+  { bucket: 'needsYou', label: '要你处理', icon: 'hand' },
+  { bucket: 'working', label: '工作中', icon: 'progress' },
+  { bucket: 'review', label: '待查看', icon: 'check' }
 ]
 /** 数据源自己持有错误（`error` prop 另行展示），刷新失败不在面板里编第二份结论。 */
 const quiet = () => {}
@@ -131,12 +131,18 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
       <div className="ln-bot-board-header">
         <div className="ln-bot-board-toolbar"><button type="button" onClick={() => void reload().catch(quiet)}>刷新看板</button><button type="button" onClick={onCreate}>新建助手</button></div>
         <label className="ln-bot-board-search"><Icon name="search" size={14}/><input aria-label="搜索协作面板" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索工作项、负责人"/></label>
-        <select aria-label="看板状态" value={filter} onChange={event => setFilter(event.target.value as 'all' | CollabBucket)}><option value="all">全部状态</option>{columns.map(column => <option key={column.bucket} value={column.bucket}>{column.label}</option>)}</select>
+        <div className="ln-board-filter" role="radiogroup" aria-label="看板状态">
+          <label className={filter === 'all' ? 'is-selected' : ''}><input type="radio" name="board-filter" value="all" checked={filter === 'all'} onChange={() => setFilter('all')}/>{filter === 'all' && <small aria-hidden="true">✓</small>}<span>全部状态</span></label>
+          {columns.map(column => <label key={column.bucket} className={filter === column.bucket ? 'is-selected' : ''}><input type="radio" name="board-filter" value={column.bucket} checked={filter === column.bucket} onChange={() => setFilter(column.bucket)}/>{filter === column.bucket && <small aria-hidden="true">✓</small>}<span>{column.label}</span></label>)}
+        </div>
       </div>
       <p className="ln-bot-board-summary">要你处理 {count('needsYou')} · 工作中 {count('working')} · 待查看 {count('review')} · 上次更新 {updated || '尚无成功更新'}</p>
       {storageError && <p role="alert">{storageError}</p>}
       {error && <p role="alert">状态未确认：{error} · 上次更新 {updated || '尚无成功更新'}</p>}
-      <div className="ln-board-columns">{columns.map(column => <section key={column.bucket} className="ln-board-column"><h3>{column.label}</h3>{visible.filter(item => item.bucket === column.bucket).map(card)}</section>)}</div>
+      <div className="ln-board-columns">{columns.map(column => {
+        const columnCards = visible.filter(item => item.bucket === column.bucket)
+        return <section key={column.bucket} className="ln-board-column"><h3><Icon name={column.icon} size={15}/><span>{column.label}</span><small>{columnCards.length}</small></h3>{columnCards.map(card)}{!!visible.length && (filter === 'all' || column.bucket === filter) && !columnCards.length && <p className="ln-board-column-empty">暂无工作项</p>}</section>
+      })}</div>
       {!cards.length && !error && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>还没有工作项</EmptyTitle><EmptyDescription>看板按要你处理、工作中、待查看投影工作项；先创建一个工作项，或新建一位助手开始协作。</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>新建助手</button></EmptyContent></Empty>}
       {!!cards.length && !visible.length && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="search" size={18}/></EmptyMedia><EmptyTitle>没有匹配的工作项</EmptyTitle><EmptyDescription>换一个关键词，或清除搜索和状态筛选。</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={() => { setQuery(''); setFilter('all') }}>清除筛选</button></EmptyContent></Empty>}
       <details className="ln-bot-board-other"><summary>空闲 {idleCount} · 离线 {otherRows.length - idleCount}</summary>{otherRows.map(row => onDetails

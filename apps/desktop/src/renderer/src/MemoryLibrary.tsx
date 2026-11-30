@@ -715,7 +715,7 @@ export function MemoryLibrary({
                   <MemoryAvatar memory={memory} agents={agents} />
                   <span className="ln-row-copy">
                     <strong>{memory.currentBody ?? uiAttribute('正文已清除')}</strong>
-                    <span>{memoryPeopleLabel(memory, agents)} · {kindLabel(memory.kind)}{memory.lifecycle === 'retired' ? <> · <UiText zh="已停止" /></> : memory.reviewDue ? <> · <UiText zh="待复核" /></> : null}</span>
+                    <span className="ln-memory-row-meta"><span>{memoryPeopleLabel(memory, agents)} · {kindLabel(memory.kind)}</span>{memory.lifecycle === 'retired' ? <em data-state="retired"><UiText zh="已停止" /></em> : memory.reviewDue ? <em data-state="review"><UiText zh="待复核" /></em> : null}</span>
                   </span>
                 </button>
               ))}
