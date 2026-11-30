@@ -51,7 +51,7 @@ describe('first-run onboarding surface', () => {
       environment: environment(), initialSnapshot: snapshot('runtime'), onComplete: () => undefined
     }))
     expect(markup).toContain('连上网关，选好模型')
-    expect(markup).toContain('value="https://oct.agent-ai.vip"')
+    expect(markup).toContain('value="https://oct.agent-ai.vip/v1"')
     expect(markup).toContain('value="deepseek-v4.1-flash"')
     expect(markup).toContain('type="password"')
     expect(markup).toContain('留空使用环境或已保存 Key')
