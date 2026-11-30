@@ -71,6 +71,8 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
   const attempt = useRef<AssistantSetupAttempt | null>(readAttempt(draft))
   const [locked,setLocked] = useState(() => attempt.current !== null)
   const ticket = useRef(0)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const focusedStep = useRef(step)
   const catalogAgentId = agents.find(agent=>agent.presence==='present'&&!agent.removedAt)?.agentId??null
   const selectedOption=options.find(option=>option.kind===draft.runtime?.adapterKind)
   // Pi is LOOM's built-in primary assistant. Its absence is a connection problem the
@@ -89,6 +91,16 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
   const patch=(value:Partial<AssistantSetupDraft>)=>{if(locked)return;setDraft(current=>({...current,...value}));setTouched(true);setError('');setMessage('');setAcknowledged(false)}
   useEffect(()=>{onDirtyChange(touched||locked);return()=>onDirtyChange(false)},[touched,locked,onDirtyChange])
   useEffect(()=>{onBusyChange(pending);return()=>onBusyChange(false)},[pending,onBusyChange])
+  useEffect(()=>{
+    if(focusedStep.current===step)return
+    focusedStep.current=step
+    const frame=requestAnimationFrame(()=>{
+      const root=bodyRef.current
+      const target=root?.querySelector<HTMLElement>('input:not([disabled]),textarea:not([disabled]),button:not([disabled]),summary')
+      ;(target??root)?.focus({preventScroll:true})
+    })
+    return()=>cancelAnimationFrame(frame)
+  },[step])
   useEffect(()=>{if(touched&&!locked){try{sessionStorage.setItem(DRAFT_KEY,JSON.stringify(draft))}catch{/* keep in-memory draft */}}},[draft,touched,locked])
   const readOptions=useCallback(async()=>{const generation=++ticket.current;setLoading(true);setRuntimeError('');try{const value=await readAssistantRuntimeOptions(environment.client);if(generation===ticket.current)setOptions(value)}catch(cause){if(generation===ticket.current)setRuntimeError(cause instanceof Error?cause.message:'运行端读取失败。')}finally{if(generation===ticket.current)setLoading(false)}},[environment.client])
   useEffect(()=>{void readOptions();return()=>{ticket.current++}},[readOptions])
@@ -161,7 +173,7 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
   return <div className={`ln-assistant-wizard ${step===0?'is-name-step':''}`}>
     <header className="ln-wizard-heading">{step>0&&<Avatar agent={avatarAgent} name={draft.identity.name} size={44}/>}<div><h3>创建你的助手</h3><p>先起个名字，其余稍后。</p></div><span>{step+1} / {STEPS.length}</span></header>
     <ol className="ln-wizard-steps" aria-label="创建助手步骤">{STEPS.map((label,index)=><li key={label} className={step===index?'is-current':index<step?'is-done':''} aria-current={step===index?'step':undefined}><i>{index<step?<Icon name="check" size={12}/>:index+1}</i><span>{label}</span></li>)}</ol>
-    <div className="ln-wizard-body">
+    <div className="ln-wizard-body" ref={bodyRef} tabIndex={-1}>
       {step===0&&<><div className="ln-onboarding-section-head"><div><h3>给它一个名字</h3><p>运行端、能力、工作区都能稍后配置；起点不会替你授予权限。</p></div></div>
         <label className="ln-field"><span>名字</span><input aria-label="新助手名称" value={draft.identity.name} maxLength={40} placeholder="给这个助手起个名字" disabled={locked} onChange={event=>patch({identity:{...draft.identity,name:event.target.value}})}/><small>填好名字就能继续；头像和其余配置都是可选项。</small></label>{identityProblems.length>0&&<FormMessage error>{identityProblems.map(issue=>issue.message).join(' ')}</FormMessage>}
 </>}
