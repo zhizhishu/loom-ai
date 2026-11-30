@@ -4452,6 +4452,8 @@
   "登录已失效，请重新登录后再读取节点。": "The session has expired. Sign in again, then read the nodes.",
   "请重新读取。失败时若已有上次成功的列表，会保留那份列表。": "Read again. If a list loaded before, that list stays when a later read fails.",
   "节点通道只接受本机回环上的配对。": "The node channel only accepts pairing on the local loopback address.",
+  "远程节点通道需要回环监听或已配置的 https 公网地址。": "The remote node channel requires a loopback listener or a configured public HTTPS address.",
+  "只有 Owner 能生成配对码。": "Only the Owner can create a pairing code.",
   "配对码暂时无法生成，请重试。": "Could not create a pairing code. Try again.",
   "本机节点不能作废。": "The local node cannot be revoked.",
   "没有找到这台节点。": "That node was not found.",
