@@ -36,4 +36,12 @@ describe('会话列表直接使用传入的名册', () => {
     expect(html).toContain('工作对话')
     expect(html).not.toContain('Retired')
   })
+
+  it('lifts the first ordered assistant into a hero and keeps row status slots factual', () => {
+    const html = renderSidebar()
+    expect(html).toContain('ln-primary-hero')
+    expect(html).toContain('主助手')
+    expect(html).toContain('ln-row-status')
+    expect(html).not.toContain('Retired')
+  })
 })
