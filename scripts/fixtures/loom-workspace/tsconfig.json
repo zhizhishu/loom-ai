@@ -1,8 +1,0 @@
-{
-  "extends": "../../../tsconfig.json",
-  "include": [
-    "./renderer.tsx",
-    "../../../apps/desktop/src/renderer/src/vite-env.d.ts",
-    "../../../apps/desktop/src/preload/global.d.ts"
-  ]
-}
