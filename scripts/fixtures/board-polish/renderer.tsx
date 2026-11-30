@@ -4,6 +4,7 @@ import type { ThreadClient } from '../../../apps/desktop/src/renderer/src/camp-c
 import { ThreadClientProvider } from '../../../apps/desktop/src/renderer/src/camp-client'
 import { BotBoard } from '../../../apps/desktop/src/renderer/src/loom-native/BotBoard'
 import { MemoryLibrary } from '../../../apps/desktop/src/renderer/src/MemoryLibrary'
+import { initializeInterfaceLanguage } from '../../../apps/desktop/src/renderer/src/interface-language'
 import '../../../apps/desktop/src/renderer/src/loom-native/native.css'
 import '../../../apps/desktop/src/renderer/src/loom-native/product.css'
 import '../../../apps/desktop/src/renderer/src/loom-native/settings-page.css'
@@ -68,7 +69,9 @@ const request = async <T,>(method: string): Promise<T> => {
   throw new Error('Unexpected fixture request: ' + method)
 }
 const client = { request, platform: 'linux', attachments: { kind: 'native' }, exportMonitoring: async () => ({ exported: false }), exportDiagnostics: async () => ({ exported: false }) } as unknown as ThreadClient
-const view = new URLSearchParams(location.search).get('view') ?? 'board'
+const params = new URLSearchParams(location.search)
+if (params.get('lang') === 'en') initializeInterfaceLanguage({ interfaceLanguagePreference: 'en', interfaceLanguage: 'en', systemLanguage: 'en', languageRevision: 1, readError: null })
+const view = params.get('view') ?? 'board'
 createRoot(document.getElementById('root')!).render(<main className="ln-shell ln-app" data-theme="day">
   {view === 'memory'
     ? <ThreadClientProvider client={client}><div className="ln-settings memory-fixture" style={{ width: 'min(1120px, calc(100vw - 48px))', margin: '24px auto', boxSizing: 'border-box' }}><MemoryLibrary agents={agents}/></div></ThreadClientProvider>

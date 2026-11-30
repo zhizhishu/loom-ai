@@ -8,6 +8,7 @@ import { markViewed, readSeenIds } from './bot-board-seen'
 import { SurfaceDialog } from './Controls'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
+import { useUiText } from '../interface-language'
 import './bot-board.css'
 
 const columns: ReadonlyArray<{ bucket: CollabBucket; label: string; icon: 'hand' | 'progress' | 'check' }> = [
@@ -36,10 +37,11 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
   error: string | null; refresh(): Promise<void>; subscribeRefresh?: (onRefresh: () => void) => () => void;
   onOpen(card: CollabCard): void; onDetails?(row: BoardTarget): void; onClose(): void; onCreate(): void; theme?: 'day' | 'night'
 }) {
+  const t = useUiText()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | CollabBucket>('all')
   const [seenIds, setSeenIds] = useState<ReadonlySet<string>>(() => new Set<string>())
-  const [storageError, setStorageError] = useState('')
+  const [storageError, setStorageError] = useState<'read' | 'write' | null>(null)
   const [updated, setUpdated] = useState('')
   const flight = useRef(false)
   const latest = useRef(refresh); latest.current = refresh
@@ -63,7 +65,7 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
   useEffect(() => {
     if (!open) return
     try { setSeenIds(readSeenIds()) }
-    catch { setStorageError('无法读取本机查看标记；待查看状态可能不完整。') }
+    catch { setStorageError('read') }
   }, [open])
   useEffect(() => {
     if (!open) return
@@ -87,7 +89,7 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
       try {
         markViewed(candidateId)
         setSeenIds(previous => new Set([...previous, candidateId]))
-      } catch { setStorageError('查看标记未能保存；稍后可能再次显示待查看。') }
+      } catch { setStorageError('write') }
     }
     onOpen(card)
   }
@@ -114,40 +116,40 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
   const card = (item: CollabCard) => {
     const wait = waitOf(item)
     return <article key={item.key} className="ln-board-card" data-bucket={item.bucket}>
-      {item.reason && <span className="ln-board-reason" data-reason={item.reason}>{item.reason}</span>}
+      {item.reason && <span className="ln-board-reason" data-reason={item.reason}>{t(item.reason)}</span>}
       <div className="ln-board-card-head"><span>
-        <strong>{item.taskTitle ?? item.missionTitle ?? '未命名工作项'}</strong>
+        <strong>{item.taskTitle ?? item.missionTitle ?? t('未命名工作项')}</strong>
         {item.taskTitle && item.missionTitle && <small>{item.missionTitle}</small>}
       </span></div>
-      <small>{item.ownerName ? `负责人 ${item.ownerName}` : '未指派负责人'} · {item.statusLabel}</small>
-      {wait && <p className="ln-board-wait" data-wait-kind={wait.kind}><span className="ln-board-wait-label">{wait.label}</span>{wait.summary && <span className="ln-board-wait-summary" title={wait.full === wait.summary ? undefined : wait.full}>{wait.summary}</span>}</p>}
-      {item.progress && <span className="ln-board-progress"><small>已完成 {item.progress.completed} / {item.progress.total} 项</small>{item.progress.current && <p>{item.progress.current}</p>}</span>}
-      {item.latestArtifactTitle && <p className="ln-board-artifact">最近产物：{item.latestArtifactTitle}</p>}
-      <button type="button" className="ln-board-action" disabled={!item.threadId || !!error} onClick={() => openCard(item)}>{item.bucket === 'review' ? '查看成果' : '打开会话'}</button>
+      <small>{item.ownerName ? t('负责人 {0}',item.ownerName) : t('未指派负责人')} · {t(item.statusLabel)}</small>
+      {wait && <p className="ln-board-wait" data-wait-kind={wait.kind}><span className="ln-board-wait-label">{t(wait.label)}</span>{wait.summary && <span className="ln-board-wait-summary" title={wait.full === wait.summary ? undefined : wait.full}>{wait.summary}</span>}</p>}
+      {item.progress && <span className="ln-board-progress"><small>{t('已完成 {0} / {1} 项',item.progress.completed,item.progress.total)}</small>{item.progress.current && <p>{item.progress.current}</p>}</span>}
+      {item.latestArtifactTitle && <p className="ln-board-artifact">{t('最近产物：{0}',item.latestArtifactTitle)}</p>}
+      <button type="button" className="ln-board-action" disabled={!item.threadId || !!error} onClick={() => openCard(item)}>{item.bucket === 'review' ? t('查看成果') : t('打开会话')}</button>
     </article>
   }
-  return <SurfaceDialog open={open} onClose={onClose} theme={theme} title="协作面板" description="按工作项只读投影 · 要你处理、工作中、待查看">
+  return <SurfaceDialog open={open} onClose={onClose} theme={theme} title={t('协作面板')} description={t('按工作项只读投影 · 要你处理、工作中、待查看')}>
     <section className="ln-bot-board">
       <div className="ln-bot-board-header">
-        <div className="ln-bot-board-toolbar"><button type="button" onClick={() => void reload().catch(quiet)}>刷新看板</button><button type="button" onClick={onCreate}>新建助手</button></div>
-        <label className="ln-bot-board-search"><Icon name="search" size={14}/><input aria-label="搜索协作面板" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索工作项、负责人"/></label>
-        <div className="ln-board-filter" role="radiogroup" aria-label="看板状态">
-          <label className={filter === 'all' ? 'is-selected' : ''}><input type="radio" name="board-filter" value="all" checked={filter === 'all'} onChange={() => setFilter('all')}/>{filter === 'all' && <small aria-hidden="true">✓</small>}<span>全部状态</span></label>
-          {columns.map(column => <label key={column.bucket} className={filter === column.bucket ? 'is-selected' : ''}><input type="radio" name="board-filter" value={column.bucket} checked={filter === column.bucket} onChange={() => setFilter(column.bucket)}/>{filter === column.bucket && <small aria-hidden="true">✓</small>}<span>{column.label}</span></label>)}
+        <div className="ln-bot-board-toolbar"><button type="button" onClick={() => void reload().catch(quiet)}>{t('刷新看板')}</button><button type="button" onClick={onCreate}>{t('新建助手')}</button></div>
+        <label className="ln-bot-board-search"><Icon name="search" size={14}/><input aria-label={t('搜索协作面板')} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索工作项、负责人')}/></label>
+        <div className="ln-board-filter" role="radiogroup" aria-label={t('看板状态')}>
+          <label className={filter === 'all' ? 'is-selected' : ''}><input type="radio" name="board-filter" value="all" checked={filter === 'all'} onChange={() => setFilter('all')}/>{filter === 'all' && <small aria-hidden="true">✓</small>}<span>{t('全部状态')}</span></label>
+          {columns.map(column => <label key={column.bucket} className={filter === column.bucket ? 'is-selected' : ''}><input type="radio" name="board-filter" value={column.bucket} checked={filter === column.bucket} onChange={() => setFilter(column.bucket)}/>{filter === column.bucket && <small aria-hidden="true">✓</small>}<span>{t(column.label)}</span></label>)}
         </div>
       </div>
-      <p className="ln-bot-board-summary">要你处理 {count('needsYou')} · 工作中 {count('working')} · 待查看 {count('review')} · 上次更新 {updated || '尚无成功更新'}</p>
-      {storageError && <p role="alert">{storageError}</p>}
-      {error && <p role="alert">状态未确认：{error} · 上次更新 {updated || '尚无成功更新'}</p>}
+      <p className="ln-bot-board-summary">{t('要你处理 {0} · 工作中 {1} · 待查看 {2} · 上次更新 {3}',count('needsYou'),count('working'),count('review'),updated || t('尚无成功更新'))}</p>
+      {storageError && <p role="alert">{storageError === 'read' ? t('无法读取本机查看标记；待查看状态可能不完整。') : t('查看标记未能保存；稍后可能再次显示待查看。')}</p>}
+      {error && <p role="alert">{t('状态未确认：{0} · 上次更新 {1}',error,updated || t('尚无成功更新'))}</p>}
       <div className="ln-board-columns">{columns.map(column => {
         const columnCards = visible.filter(item => item.bucket === column.bucket)
-        return <section key={column.bucket} className="ln-board-column"><h3><Icon name={column.icon} size={15}/><span>{column.label}</span><small>{columnCards.length}</small></h3>{columnCards.map(card)}{!!visible.length && (filter === 'all' || column.bucket === filter) && !columnCards.length && <p className="ln-board-column-empty">暂无工作项</p>}</section>
+        return <section key={column.bucket} className="ln-board-column"><h3><Icon name={column.icon} size={15}/><span>{t(column.label)}</span><small>{columnCards.length}</small></h3>{columnCards.map(card)}{!!visible.length && (filter === 'all' || column.bucket === filter) && !columnCards.length && <p className="ln-board-column-empty">{t('暂无工作项')}</p>}</section>
       })}</div>
-      {!cards.length && !error && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>还没有工作项</EmptyTitle><EmptyDescription>看板按要你处理、工作中、待查看投影工作项；先创建一个工作项，或新建一位助手开始协作。</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>新建助手</button></EmptyContent></Empty>}
-      {!!cards.length && !visible.length && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="search" size={18}/></EmptyMedia><EmptyTitle>没有匹配的工作项</EmptyTitle><EmptyDescription>换一个关键词，或清除搜索和状态筛选。</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={() => { setQuery(''); setFilter('all') }}>清除筛选</button></EmptyContent></Empty>}
-      <details className="ln-bot-board-other"><summary>空闲 {idleCount} · 离线 {otherRows.length - idleCount}</summary>{otherRows.map(row => onDetails
-        ? <button type="button" key={row.key} className="ln-board-other-row" onClick={() => onDetails(row)}><span>{row.name}</span><small>{row.status} · {row.runtimeLabel ?? '未配置'}</small></button>
-        : <div key={row.key} className="ln-board-other-row"><span>{row.name}</span><small>{row.status} · {row.runtimeLabel ?? '未配置'}</small></div>)}</details>
+      {!cards.length && !error && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>{t('还没有工作项')}</EmptyTitle><EmptyDescription>{t('看板按要你处理、工作中、待查看投影工作项；先创建一个工作项，或新建一位助手开始协作。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{t('新建助手')}</button></EmptyContent></Empty>}
+      {!!cards.length && !visible.length && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="search" size={18}/></EmptyMedia><EmptyTitle>{t('没有匹配的工作项')}</EmptyTitle><EmptyDescription>{t('换一个关键词，或清除搜索和状态筛选。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={() => { setQuery(''); setFilter('all') }}>{t('清除筛选')}</button></EmptyContent></Empty>}
+      <details className="ln-bot-board-other"><summary>{t('空闲 {0} · 离线 {1}',idleCount,otherRows.length - idleCount)}</summary>{otherRows.map(row => onDetails
+        ? <button type="button" key={row.key} className="ln-board-other-row" onClick={() => onDetails(row)}><span>{row.name}</span><small>{t(row.status)} · {row.runtimeLabel ?? t('未配置')}</small></button>
+        : <div key={row.key} className="ln-board-other-row"><span>{row.name}</span><small>{t(row.status)} · {row.runtimeLabel ?? t('未配置')}</small></div>)}</details>
     </section>
   </SurfaceDialog>
 }

@@ -487,3 +487,9 @@ it('puts a wait only on the card that can attribute it, once per mission and own
  const unowned=waitMission({a:{kind:'user_approval',summary:'批准一'}},{missionId:'m3',title:'Unowned',defaultLeadAgentId:null})
  expect(render({agents:[waitingAgent],missions:[unowned]})).not.toContain('ln-board-wait')
 })
+
+it('keeps every application-owned board status and reason in the English catalog',()=>{
+ const catalog=JSON.parse(readFileSync(new URL('../locales/en.json',import.meta.url),'utf8')) as Record<string,string>
+ const keys=['要你处理','工作中','待查看','待批准','待确认','出错','等你批准','等网关','等远程节点','离开','已移除','运行需处理','需要你','进行中','空闲','待你回应','等待开始','受阻 · 等待前置结果','等待确认','拆解中','等待前置结果','运行配置需要处理','准备中','已归档','审查中','返工中','等你','已接受','受阻','等你回答','等你处理','已取消','执行已结束','计划中','待开始','未配置','无法读取本机查看标记；待查看状态可能不完整。','查看标记未能保存；稍后可能再次显示待查看。']
+ expect(keys.filter(key=>catalog[key]===undefined || catalog[key].trim()==='' || /[\u4e00-\u9fff]/.test(catalog[key]))).toEqual([])
+})

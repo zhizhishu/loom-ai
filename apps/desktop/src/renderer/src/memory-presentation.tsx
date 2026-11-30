@@ -1,6 +1,6 @@
 import type { AgentProfile, HearthReviewItem, MemoryKind, MemoryRecord, MemoryScopeKind } from '@contracts'
 import { MemberAvatar } from './MemberAvatar'
-import { uiAttribute } from './interface-language'
+import { getInterfaceLanguage, uiAttribute } from './interface-language'
 
 export function MemoryAvatar({ memory, agents }: { memory: MemoryRecord; agents: AgentProfile[] }): React.JSX.Element {
   const people = memoryPeople(memory, agents)
@@ -71,5 +71,5 @@ export function shortId(value: string | null | undefined): string {
 
 export function formatTime(value: string): string {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(getInterfaceLanguage() === 'en' ? 'en-US' : 'zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 }

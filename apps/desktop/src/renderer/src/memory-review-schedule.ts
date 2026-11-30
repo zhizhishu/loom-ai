@@ -1,4 +1,5 @@
 import type { MemoryRecord } from '@contracts'
+import { getInterfaceLanguage, uiAttribute } from './interface-language'
 
 export const reviewSchedulePresetModes = ['30', '90', '180'] as const
 
@@ -89,7 +90,7 @@ export function validateReviewScheduleDraft(
     return {
       selectedDate: null,
       code: 'required',
-      message: '请选择下次复核时间。',
+      message: uiAttribute('请选择下次复核时间。'),
       invalid: true
     }
   }
@@ -97,7 +98,7 @@ export function validateReviewScheduleDraft(
     return {
       selectedDate: null,
       code: 'invalid',
-      message: '请选择有效且确实存在的本地日期和时间。',
+      message: uiAttribute('请选择有效且确实存在的本地日期和时间。'),
       invalid: true
     }
   }
@@ -105,7 +106,7 @@ export function validateReviewScheduleDraft(
     return {
       selectedDate,
       code: 'past',
-      message: '请选择晚于当前时间的复核时间。',
+      message: uiAttribute('请选择晚于当前时间的复核时间。'),
       invalid: true
     }
   }
@@ -113,7 +114,7 @@ export function validateReviewScheduleDraft(
     return {
       selectedDate,
       code: 'unchanged',
-      message: '当前选择与已有复核时间相同，无需重复保存。',
+      message: uiAttribute('当前选择与已有复核时间相同，无需重复保存。'),
       invalid: false
     }
   }
@@ -140,11 +141,11 @@ export function formatReviewPresetDate(date: Date, reference: Date): string {
     hourCycle: 'h23'
   }
   if (date.getFullYear() !== reference.getFullYear()) options.year = 'numeric'
-  return new Intl.DateTimeFormat('zh-CN', options).format(date)
+  return new Intl.DateTimeFormat(getInterfaceLanguage() === 'en' ? 'en-US' : 'zh-CN', options).format(date)
 }
 
 export function localTimeZoneName(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区'
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || uiAttribute('本地时区')
 }
 
 export function nextLocalMinute(now = new Date()): Date {
