@@ -71,9 +71,9 @@ function makePackage(root, letter, contract = { version: 'v1.72', projectionSche
   // verification strengths apart.
   const closureOnlyPath = 'runtime/pi/node_modules/@deepseek-ai/dsh/lib/closure-only.txt'
   for (const path of programs) {
-    // A program's bytes are what the manager compares across versions, so the
-    // content identifies the program rather than the package letter.
-    const value = Buffer.from('program:' + path)
+    // Version bytes differ just like real rebuilds do; the data guard tests
+    // depend on the manager comparing those bytes before opening old data.
+    const value = Buffer.from(letter + ':' + path)
     mkdirSync(dirname(join(directory, path)), { recursive: true })
     writeFileSync(join(directory, path), value)
     files[path] = hash(value)
@@ -469,7 +469,7 @@ test('the launcher derives the Claude opt-in from the effective runtime selectio
 test('the manager resolves program names from each version manifest', () => {
   const managerText = readFileSync(manager, 'utf8')
   const resolve = managerText.slice(managerText.indexOf('function Get-ProgramKey'),
-    managerText.indexOf('function Assert-Stopped'))
+    managerText.indexOf('function Get-ServerProgramKey'))
   assert.ok(resolve, 'the per-version program resolver must exist')
   // The resolver decides only from the manifest file list, never from a path
   // probe on disk and never from the state file.
@@ -690,14 +690,14 @@ test('Verify-Package accepts a legacy installed version only through -Installed'
     writeFileSync(join(legacy, 'rovai.exe'), 'tampered after installation')
     const damaged = run(legacy, current)
     assert.equal(damaged.status, 0, damaged.stderr || damaged.stdout)
-    assert.match(damaged.stdout, /legacy-installed=rejected:Damaged program file: rovai\.exe/)
+    assert.match(damaged.stdout, /legacy-installed=rejected:Damaged package file: rovai\.exe/)
     assert.match(damaged.stdout, /legacy-installed-entry=rejected:Damaged program file: rovai\.exe/,
       'the entry check alone already covers the declared entry points')
 
     // The full closure is what Rollback relies on, so damage to a file that is
-    // *not* an entry point must be caught too. Only -Installed finds it; the
-    // startup quick-check never reads it, which is exactly why Rollback must
-    // not use the quick-check.
+    // *not* an entry point must be caught too. Restore the entry-point damage
+    // first, so the only corrupted bytes below belong to the closure-only file.
+    writeFileSync(join(legacy, 'rovai.exe'), 'a:rovai.exe')
     const closureOnly = 'runtime/pi/node_modules/@deepseek-ai/dsh/lib/closure-only.txt'
     writeFileSync(join(legacy, closureOnly), 'tampered closure file')
     const closureDamaged = run(legacy, current)
@@ -869,7 +869,8 @@ test('a pre-rename version and a current version roll back onto each other', { s
   const legacyManifest = JSON.parse(readFileSync(join(legacy, 'candidate-manifest.json'), 'utf8'))
   assert.equal(hasOwn(legacyManifest.files, 'rovai-server.exe'), true)
   assert.equal(hasOwn(legacyManifest.files, 'loom-server.exe'), false)
-  installPackage(legacy, f)
+  seedInstalledVersion(f, legacy)
+  writeInstallationState(f, { current: legacyManifest.commit })
   assert.equal(state(f.install).schema, 1)
   installPackage(current, f)
   assert.equal(state(f.install).previous, 'a'.repeat(40))
@@ -892,7 +893,9 @@ test('a pre-rename version and a current version roll back onto each other', { s
 // meaningful if the recorded version is still verified by its own file list.
 test('a current version may start after a pre-rename version started the same data', { skip: !windows }, t => {
   const f = fixture(t)
-  installPackage(makePackage(f.root, 'a', { version: 'v1.72', projectionSchema: 184 }, { generation: 'rovai' }), f)
+  const legacyManifest = seedInstalledVersion(f,
+    makePackage(f.root, 'a', { version: 'v1.72', projectionSchema: 184 }, { generation: 'rovai' }))
+  writeInstallationState(f, { current: legacyManifest.commit })
   markStarted(f.install)
   installPackage(makePackage(f.root, 'b', { version: 'v1.72', projectionSchema: 184 }), f)
   // The synthetic Server does not run, so the start fails at launch, never at
@@ -910,7 +913,9 @@ test('a newer version still cannot start on data written by a pre-rename version
   const f = fixture(t)
   // The legacy version declared a newer projection schema, so opening it with
   // the older current package is the downgrade the guard must refuse.
-  installPackage(makePackage(f.root, 'a', { version: 'v2', projectionSchema: 200 }, { generation: 'rovai' }), f)
+  const legacyManifest = seedInstalledVersion(f,
+    makePackage(f.root, 'a', { version: 'v2', projectionSchema: 200 }, { generation: 'rovai' }))
+  writeInstallationState(f, { current: legacyManifest.commit })
   markStarted(f.install)
   installPackage(makePackage(f.root, 'b', { version: 'v1.72', projectionSchema: 184 }), f)
   const denied = run('Start', f.install)
@@ -1057,7 +1062,7 @@ test('a damaged directly installed pre-rename version still fails rollback', { s
   writeFileSync(join(f.install, 'versions', legacyManifest.commit, 'rovai-host.exe'), 'tampered')
   const rejected = run('Rollback', f.install)
   assert.notEqual(rejected.status, 0)
-  assert.match(rejected.stderr, /Damaged program file: rovai-host\.exe/)
+  assert.match(rejected.stderr, /Damaged package file: rovai-host\.exe/)
   assert.equal(state(f.install).current, 'b'.repeat(40))
 })
 

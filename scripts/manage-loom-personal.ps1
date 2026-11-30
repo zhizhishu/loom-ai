@@ -453,6 +453,26 @@ function Verify-Package([string]$Root, [switch]$Installed, [switch]$EntryCheckOn
     return $manifest
 }
 
+function Get-ProgramKey($Manifest, [string]$BaseName) {
+    # The manifest file map is the authority for which program spelling a given
+    # version actually ships: a package built before the LOOM rename lists
+    # rovai-server.exe, a current one lists loom-server.exe. Resolve by the
+    # version's own file list so an older installed version is still readable;
+    # never assume the current spelling and never fall back to one that the
+    # manifest does not declare.
+    foreach ($candidate in @("$BaseName.exe", "$($BaseName -replace '^loom', 'rovai').exe")) {
+        if ($Manifest.files.ContainsKey($candidate)) { return $candidate }
+    }
+    return $null
+}
+
+function Get-ServerProgramKey($Manifest) {
+    # The Server is the program the launcher starts, so its key is required.
+    $key = Get-ProgramKey $Manifest 'loom-server'
+    if (-not $key) { throw 'Package is incomplete: no Server program in the file list.' }
+    return $key
+}
+
 function Write-AtomicJson([string]$Path, $Value) {
     $temp = $Path + '.new-' + [Guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText($temp, ($Value | ConvertTo-Json -Depth 8), $utf8)
@@ -480,26 +500,6 @@ function Assert-DataSeparate([string]$DataRoot, [string]$ProgramRoot) {
         $ProgramRoot.StartsWith($DataRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Keep program files and personal data in separate directories.'
     }
-}
-
-function Get-ProgramKey($Manifest, [string]$BaseName) {
-    # The manifest file map is the authority for which program spelling a given
-    # version actually ships: a package built before the LOOM rename lists
-    # rovai-server.exe, a current one lists loom-server.exe. Resolve by the
-    # version's own file list so an older installed version is still readable;
-    # never assume the current spelling and never fall back to one that the
-    # manifest does not declare.
-    foreach ($candidate in @("$BaseName.exe", "$($BaseName -replace '^loom', 'rovai').exe")) {
-        if ($Manifest.files.ContainsKey($candidate)) { return $candidate }
-    }
-    return $null
-}
-
-function Get-ServerProgramKey($Manifest) {
-    # The Server is the program the launcher starts, so its key is required.
-    $key = Get-ProgramKey $Manifest 'loom-server'
-    if (-not $key) { throw 'Package is incomplete: no Server program in the file list.' }
-    return $key
 }
 
 function Assert-Stopped([string]$Root) {
