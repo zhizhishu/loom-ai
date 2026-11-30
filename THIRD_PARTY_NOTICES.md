@@ -171,18 +171,25 @@ trademarks, characters, or people merely because a compatibility surface,
 notice, schema, or project artwork refers to them. All such rights remain with
 their respective owners.
 
-## 11. Assistant Creation Flow Reference (no source copied)
+## 12. Mikka (MIT)
 
-The assistant-creation flow in `apps/desktop/src/renderer/src/loom-native/` — name and
-avatar first, every other setting optional and editable later — was designed with
-reference to Mikka commit `250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d`.
+LOOM may reuse Mikka under the MIT License carried by the project owner's local
+Mikka reference snapshot (working copy based on commit
+`250d245159ca82b8879ffa5fc7b0c5a2d78e2f1d`). The project owner confirmed these
+MIT terms for LOOM on 2026-11-30; the MIT statement here applies to that
+snapshot. Copyright in Mikka remains with Aspectly Labs and the Mikka
+contributors. The exact `LICENSE` copy from that snapshot is retained at
+`legal/licenses/mikka/LICENSE` with SHA-256
+`b49c13150b75367c4251bba3fd779b86dfb4836cee2cfbcbbe22cd64de5dc97b`.
 
-No Mikka source code, schema, copy, translation, or asset is included for that flow.
-Mikka's public new-bot surface is a slot that throws instead of a usable form
-(`components/slots/new-bot.tsx`), and its server-side bot creation writes Mikka's own
-table layout (`lib/bot-create.ts`), which is incompatible with LOOM's Rust
-`members.create` command. The flow was therefore implemented independently on LOOM's own
-`members.create` / `members.runtime.set` commands and the existing resumable setup
-(session draft/attempt keys, command-id replay, rejected-create handling).
+Current use is design reference only; no Mikka source file is copied:
 
-This notice makes no claim about Mikka's license and does not relicense any upstream code.
+- The assistant-creation flow in `apps/desktop/src/renderer/src/loom-native/`
+  (name first, every other setting optional and configurable later) was
+  designed with reference to Mikka and implemented independently on LOOM's own
+  `members.create` / `members.runtime.set` commands, because Mikka's public
+  new-bot slot (`components/slots/new-bot.tsx`) throws instead of rendering a
+  form and its server-side creation (`lib/bot-create.ts`) writes Mikka's own
+  table layout.
+
+Any future verbatim reuse must add `Mikka@250d2451 path:line` to this section.
