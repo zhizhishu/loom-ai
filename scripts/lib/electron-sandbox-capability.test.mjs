@@ -18,8 +18,11 @@ const electronFixtureImport = /from ['"]electron['"]/
 const admissionImport = /from ['"]\.\/electron-sandbox-capability\.mjs['"]/
 // The guard is a semantic shape rather than a layout: any whitespace and any JavaScript
 // identifier are admissible, as long as the shared admission is negated and short-circuits
-// with a `return` statement rather than an identifier such as `returnValue`.
-const admissionGuard = /if\s*\(\s*!admitElectronIntegrationTest\(\s*[A-Za-z_$][\w$]*\s*\)\s*\)\s*return(?![\w$])/
+// with a `return` statement rather than an identifier call. The terminator is matched
+// positively (whitespace, `;`, `}` or end of input): a negative `[\w$]` exclusion is
+// ASCII-only and would accept `return值()`; it would also accept `return\u0056alue()`
+// because the backslash is outside `[\w$]`, even though that lexes as `returnValue()`.
+const admissionGuard = /if\s*\(\s*!admitElectronIntegrationTest\(\s*[A-Za-z_$][\w$]*\s*\)\s*\)\s*return(?=[\s;}]|$)/
 
 function sandboxAdmissionViolation(source, file) {
   if (!electronFixtureImport.test(source)) return null
@@ -143,6 +146,63 @@ test('an Electron fixture that calls returnValue instead of returning is still r
     sandboxAdmissionViolation(returnValueCall, 'return-value.test.mjs'),
     'return-value.test.mjs must run the shared admission'
   )
+})
+
+// Counter-example for Unicode identifiers after `return`: `return值()` is a call to an
+// identifier whose name merely starts with `return`, not a bare `return` statement.
+test('an Electron fixture that calls a Unicode identifier after return is still rejected', () => {
+  const electronModule = 'electron'
+  const unicodeReturnCall = [
+    `import electron from '${electronModule}'`,
+    "import { mkdtemp } from 'node:fs/promises'",
+    "import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'",
+    '',
+    "test('unicode identifier after return', async (context) => {",
+    '  if (!admitElectronIntegrationTest(context)) return值()',
+    "  const root = await mkdtemp('/tmp/unicode-return-admission-')",
+    '  assert.ok(electron)',
+    '})'
+  ].join('\n')
+
+  assert.equal(
+    sandboxAdmissionViolation(unicodeReturnCall, 'unicode-return.test.mjs'),
+    'unicode-return.test.mjs must run the shared admission'
+  )
+})
+
+// Counter-example for an escaped identifier after `return`: the source contains a
+// backslash, which is outside `[\w$]`, yet it lexes as the identifier `returnValue`.
+test('an Electron fixture that escapes returnValue after return is still rejected', () => {
+  const electronModule = 'electron'
+  const escapedReturnCall = [
+    `import electron from '${electronModule}'`,
+    "import { mkdtemp } from 'node:fs/promises'",
+    "import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'",
+    '',
+    "test('escaped identifier after return', async (context) => {",
+    '  if (!admitElectronIntegrationTest(context)) return\\u0056alue()',
+    "  const root = await mkdtemp('/tmp/escaped-return-admission-')",
+    '  assert.ok(electron)',
+    '})'
+  ].join('\n')
+
+  assert.equal(
+    sandboxAdmissionViolation(escapedReturnCall, 'escaped-return.test.mjs'),
+    'escaped-return.test.mjs must run the shared admission'
+  )
+})
+
+// Positive regression for the terminator change: a legal bare `return` must still be
+// recognized when followed by a newline, a semicolon, a closing brace or end of input.
+test('a bare return terminator is accepted after whitespace, semicolon, brace or end of input', () => {
+  for (const guard of [
+    'if (!admitElectronIntegrationTest(t)) return\n  assert.ok(true)',
+    'if (!admitElectronIntegrationTest(t)) return;',
+    'if (!admitElectronIntegrationTest(t)) return}',
+    'if (!admitElectronIntegrationTest(t)) return'
+  ]) {
+    assert.match(guard, admissionGuard)
+  }
 })
 
 test('the macOS sandbox probe recognizes only the known nested-sandbox denial', () => {
