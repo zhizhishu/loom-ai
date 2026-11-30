@@ -29,13 +29,13 @@
 | `packages/desktop-package.json` | 旧 `apps/desktop/package.json`（verbatim） | `@rovai/desktop` |
 | `packages/server-package-manifest.json` | 旧 server 包 `manifest.json`（从离线归档 verbatim 取出） | `schemaVersion=1`、`files` 散列表 |
 | `packages/package-info.txt` | 旧 server 包 `package-info`（verbatim） | `version=0.5.1`、`target=linux-x64` |
-| `packages/packages.json` | B0 离线包登记表：个人包/server 包为 `present`，桌面包为 `missing_not_available` | `status`、`archiveSha256` |
+| `packages/packages.json` | B0 离线包登记表：个人包/server 包为 `present`，桌面包为 `missing_not_available` | `status`、`archive_sha256` |
 | `manifest.json` | 冻结清单：每个样本的 `sha256`/`bytes`、生成来源与 hard-cut 后预期 | — |
 | `generate.mjs` | 从固定提交重新生成格式样本的工具（不是样本本身） | — |
 
 `packages/packages.json` 是 **B0 登记表，不是生产格式**，没有产品代码读取它。`missing_not_available`
-表示离线机上确实没有对应产物；该条目没有路径、没有散列，只有源码声明的版本和一个空标记，
-不允许用新包或伪造散列冒充旧桌面包。
+表示离线机上确实没有对应产物；该条目没有路径、没有散列、没有版本产物，只有源码声明的
+`declared_workspace_version` / `declared_product_version` 和一个显式空标记，不允许用新包或伪造散列冒充旧桌面包。
 
 ## 校验
 
@@ -44,7 +44,7 @@ node --test scripts/lib/hard-cut-external.test.mjs
 ```
 
 测试只校验旧样本可读、结构完整、散列固定，以及 `missing_not_available` 没有被填上假散列。
-离线归档仍在本机时，测试会额外重算归档散列并比对归档内的 `package/manifest.json`；不在本机时跳过该项。
+离线归档仍在本机时，测试会额外重算归档散列并比对归档内的 `package/manifest.json`（与 `packages/server-package-manifest.json` 逐字节一致）；不在本机时跳过该项。
 
 ## 重新冻结
 
