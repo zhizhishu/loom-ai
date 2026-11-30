@@ -91,6 +91,13 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
 
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 800)
   const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > 800)
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 520px)')
+    const collapseForNarrow = () => { if (narrow.matches) setInspectorOpen(false) }
+    collapseForNarrow()
+    narrow.addEventListener('change', collapseForNarrow)
+    return () => narrow.removeEventListener('change', collapseForNarrow)
+  }, [])
   const frameRef = useRef<HTMLElement>(null)
   const [panelWidths, setPanelWidths] = useState<PanelWidths>(() => {
     try { return { sidebar: storedPanelWidth(localStorage.getItem('loom.panel.sidebar'),264,'sidebar'), inspector: storedPanelWidth(localStorage.getItem('loom.panel.inspector'),470,'inspector') } }

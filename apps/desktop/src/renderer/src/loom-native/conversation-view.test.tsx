@@ -28,7 +28,8 @@ function buttons(node: ReactNode): TestButton[] {
 }
 
 const agent = (agentId: string, displayName: string): AgentProfile =>
-  ({ agentId, displayName, avatarRef: null, teamRole: '助手' } as unknown as AgentProfile)
+  ({ agentId, displayName, avatarRef: null, teamRole: '助手', runtimeConfiguration: null,
+    runtimeReadiness: { status: 'runtime_not_configured', blockers: [] } } as unknown as AgentProfile)
 const member = (agentId: string, displayName: string) =>
   ({ agentId, displayName, avatarRef: null, teamRole: '助手', profilePresence: 'present', membershipStatus: 'active' })
 const nova = agent('a1', 'Nova')
@@ -93,6 +94,44 @@ describe('composer address names the group, not the lead assistant', () => {
     expect(group).toContain('ln-group-avatar')
     expect(group).toContain('data-agent="a1"')
     expect(group).toContain('data-agent="a2"')
+  })
+})
+
+describe('chat empty, loading and failure states stay distinct', () => {
+  it('keeps starters on a truly empty idle thread and swaps them for loading skeletons while loading', () => {
+    const thread = snapshot('与 Nova 的对话', [member('a1', 'Nova')])
+    const idle = view(thread)
+    expect(idle).toContain('ln-empty-starters')
+    expect(idle).not.toContain('ln-chat-loading')
+    const loadingHtml = renderToStaticMarkup(createElement(ConversationView, {
+      item: item(), snapshot: thread, agents: [nova, iris], bundles: [], loading: true, sending: false,
+      draft: '', files: [], error: null, onDraft: () => {}, onFiles: () => {}, onSend: () => {},
+      onProfile: () => {}, onArtifact: () => {}, onShowSidebar: () => {}, sidebarHidden: false,
+      onShowWork: () => {}, inspectorHidden: false, onAttachment: () => {}, onResolveApproval: () => {}, approvalBusy: false
+    }))
+    expect(loadingHtml).toContain('ln-chat-loading')
+    expect(loadingHtml).not.toContain('ln-empty-starters')
+  })
+
+  it('a failed run keeps the actionable failure card and never shows starter empty cards', () => {
+    const failedRun = {
+      id: 'run-failed-empty', threadTurnId: null, conversationId: 'th-1', agentId: 'a1', taskId: null,
+      responsibilityKey: 'k', responsibilityGeneration: 0, purpose: '', completionRole: 'required',
+      status: 'failed', waitReason: null, cancelRequestedAt: null, cancelReasonCode: null, cancelAcknowledgedAt: null,
+      terminalResolutionSource: null, terminalReasonCode: null, failure: null, runtimeModel: null,
+      executionEpoch: 0, permissionSemantics: 'core_enforced_v1', invocationKind: 'direct',
+      triggerDeliveryGeneration: 0, a2aParentAgentRunId: null, a2aRootAgentRunId: null, a2aDepth: 0,
+      executionEvidenceCount: 0, executionEvidenceChangeSequence: 0, hasUnsettledExternalEffects: false,
+      workspace: null, startingGitObservation: null, endingGitObservation: null, version: 1,
+      createdAt: '2026-11-27T10:00:00.000Z', startedAt: '2026-11-27T10:00:00.000Z',
+      endedAt: '2026-11-27T10:01:00.000Z', updatedAt: '2026-11-27T10:01:00.000Z', anchorMessageId: null
+    } as unknown as ThreadSnapshot['agentRuns'][number]
+    const thread = { ...snapshot('与 Nova 的对话', [member('a1', 'Nova')]), agentRuns: [failedRun] } as ThreadSnapshot
+    const html = view(thread)
+    expect(html).toContain('ln-run-failure')
+    expect(html).not.toContain('ln-empty-starters')
+    expect(html).not.toContain('从一条消息开始。')
+    expect(html).not.toContain('ln-chat-loading')
   })
 })
 
