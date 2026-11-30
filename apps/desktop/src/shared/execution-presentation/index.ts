@@ -1593,12 +1593,15 @@ function unwrapShellCommand(command: string): string {
         : token.value === '-c' || token.value === '-lc')
     )
     if (commandIndex < 0 || commandIndex + 2 !== tokens.length) break
+    // The wrapper argument keeps its own quoting context: live substitution inside it is
+    // expanded before any carrier runs, so discarding the outer quotes is unsound.
+    if (activeShellSyntax(tokens[commandIndex + 1].raw)) break
     current = tokens[commandIndex + 1].value.trim()
   }
   return current
 }
 
-function rovaiCommandCursor(tokens: ShellPreviewToken[]): number | null {
+function loomCommandCursor(tokens: ShellPreviewToken[]): number | null {
   let cursor = 0
   if (shellExecutable(tokens[cursor]?.value ?? '') === 'env') cursor += 1
   while (cursor < tokens.length && shellAssignment(tokens[cursor].value)) cursor += 1
@@ -1606,11 +1609,11 @@ function rovaiCommandCursor(tokens: ShellPreviewToken[]): number | null {
     cursor += 1
     if (['--yes', '-y'].includes(tokens[cursor]?.value)) cursor += 1
   }
-  return shellExecutable(tokens[cursor]?.value ?? '') === 'rovai' ? cursor : null
+  return loomCarrier(tokens[cursor]) ? cursor : null
 }
 
-/** Omit Rovai stdin before the one-line tokenizer can expose its JSON as commands.
- * Preserve every independent command and non-Rovai heredoc, including mixed Shells. */
+/** Omit Loom stdin before the one-line tokenizer can expose its JSON as commands.
+ * Preserve every independent command and non-Loom heredoc, including mixed Shells. */
 function omitBuiltinStdin(command: string): { command: string; complete: boolean; hasExpansion: boolean } {
   const lines = command.split(/\r?\n/u)
   const output: string[] = []
@@ -1638,7 +1641,7 @@ function omitBuiltinStdin(command: string): { command: string; complete: boolean
       const value = attached || valueToken?.value
       if (!valueToken || valueToken.operator || !value) continue
       const segment = tokens.slice(segmentStart, index)
-      const cursor = rovaiCommandCursor(segment)
+      const cursor = loomCommandCursor(segment)
       const words = cursor === null ? [] : segment.slice(cursor + 1).map(part => part.value)
       const builtin = cursor !== null && Object.values(BUILTIN_CLI_NAMES).some(name =>
         name.split(' ').slice(1).every((part, position) => words[position] === part))
@@ -1699,7 +1702,7 @@ export function pureBuiltinShellOperation(command: string): string | null {
   const tokens = tokenizeShellPreview(stdin.command)
   // Dynamic commands, redirection and additional work cannot be hidden as a CLI carrier.
   if (tokens.some(token => token.operator || activeShellSyntax(token.raw))) return null
-  const cursor = rovaiCommandCursor(tokens)
+  const cursor = loomCommandCursor(tokens)
   if (cursor === null) return null
   const words = tokens.slice(cursor + 1).map(token => token.value)
   if (words.some(word => ['--help', '-h', '--version', '-V'].includes(word))) return null
@@ -2035,7 +2038,7 @@ function shellSegmentLabel(tokens: string[], depth: number): string | null {
   const labelParts = [executable]
   const following = tokens.slice(cursor + 1)
   let displayedArgumentCount = 0
-  if (executable === 'rovai') {
+  if (executable === 'loom') {
     const command = following[0]
     const safeCommand = command && !command.startsWith('-') ? shellLabelPart(command) : null
     if (safeCommand) {
@@ -2139,6 +2142,14 @@ function splitShellSegments(tokens: ShellToken[]): string[][] {
 function shellExecutable(token: string): string | null {
   const basename = token.replaceAll('\\', '/').split('/').at(-1)?.toLocaleLowerCase() ?? ''
   return shellLabelPart(basename)
+}
+
+/** The exact carrier name. The tokenizer consumes quoted Windows separators, so the raw token
+ * decides the basename; `loomx`, `myloom` or a trailing space name a different file. */
+function loomCarrier(token: ShellPreviewToken | undefined): boolean {
+  const raw = (token?.raw ?? '').replace(/^(['"])(.*)\1$/u, '$2')
+  const basename = raw.replaceAll('\\', '/').split('/').at(-1)?.toLocaleLowerCase() ?? ''
+  return basename === 'loom' || basename === 'loom.exe'
 }
 
 function shellLabelPart(token: string): string | null {

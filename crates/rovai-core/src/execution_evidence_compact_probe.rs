@@ -201,7 +201,7 @@ pub(super) fn assert_storage(
         let carrier_id = format!("compact-carrier-{format}");
         let shell = with_operation_storage_for_test(format, || {
             ExecutionEvidenceService.record_runtime_event(db,store,run,epoch,"activity.started",
-            &json!({"item":{"id":carrier_id,"type":"commandExecution","command":"rovai task get --task-id fixture-task --json","status":"inProgress"}})).unwrap().unwrap()
+            &json!({"item":{"id":carrier_id,"type":"commandExecution","command":"loom task get --task-id fixture-task --json","status":"inProgress"}})).unwrap().unwrap()
         });
         let envelope=BuiltinToolInvocationEnvelope::success("team.get_task","7b5db24c-4a43-4cab-9217-d982b08f7691",
             json!({"taskId":"fixture-task","title":format!("fixture-{format}"),"description":"d".repeat(10000),"status":"in_progress","assigneeAgentId":"agent_1"})).unwrap();

@@ -6882,7 +6882,7 @@ mod slow_tests {
                 "carrier-start",
                 90,
                 "activity.started",
-                json!({"item": {"id": "carrier", "type": "commandExecution", "command": "rovai task get --task-id fixture-task --json", "status": "inProgress"}}),
+                json!({"item": {"id": "carrier", "type": "commandExecution", "command": "loom task get --task-id fixture-task --json", "status": "inProgress"}}),
             ),
             (
                 "core-get",
@@ -6994,7 +6994,7 @@ mod slow_tests {
                 96,
                 "activity.completed",
                 "command",
-                json!({"resultDigest": response_digest, "item": {"id": "single-carrier", "type": "commandExecution", "command": "rovai task get --task-id fixture-task", "status": "completed"}}),
+                json!({"resultDigest": response_digest, "item": {"id": "single-carrier", "type": "commandExecution", "command": "loom task get --task-id fixture-task", "status": "completed"}}),
             ),
         ] {
             database.connection().execute(
@@ -7042,7 +7042,7 @@ mod slow_tests {
                 97,
                 "activity.completed",
                 "command",
-                json!({"resultDigest": response_digest, "item": {"id": "early-carrier", "type": "commandExecution", "command": "rovai task get --task-id fixture-task", "status": "completed"}}),
+                json!({"resultDigest": response_digest, "item": {"id": "early-carrier", "type": "commandExecution", "command": "loom task get --task-id fixture-task", "status": "completed"}}),
             ),
             (
                 "late-core",
@@ -7086,7 +7086,7 @@ mod slow_tests {
                 "trae-shell",
                 99,
                 "tool_result",
-                json!({"kind": "execute", "input": "rovai task get --task-id trae-task", "resultDigest": trae_digest, "status": "completed"}),
+                json!({"kind": "execute", "input": "loom task get --task-id trae-task", "resultDigest": trae_digest, "status": "completed"}),
             ),
             (
                 "trae-core",
@@ -7185,7 +7185,7 @@ mod slow_tests {
         let old = read_block_page(database, camp, run, None, None, 1).unwrap();
         let old_count = old.blocks[0].tool_count;
         database.connection().execute(
-            "UPDATE agent_run_execution_evidence SET payload_preview_json = json_set(payload_preview_json, '$.input', 'rovai task get --task-id trae-task && echo extra') WHERE id = 'trae-shell'", [],
+            "UPDATE agent_run_execution_evidence SET payload_preview_json = json_set(payload_preview_json, '$.input', 'loom task get --task-id trae-task && echo extra') WHERE id = 'trae-shell'", [],
         ).unwrap();
         let mixed = read_block_page(database, camp, run, None, None, 1).unwrap();
         assert_eq!(
@@ -7341,7 +7341,7 @@ mod slow_tests {
             let shell = sequence % 2 == 0;
             let id = format!("block-fixture-{sequence}");
             let payload = if shell {
-                json!({"resultDigest":"same-result", "item":{"type":"commandExecution","command":"rovai task get --task-id fixture"}})
+                json!({"resultDigest":"same-result", "item":{"type":"commandExecution","command":"loom task get --task-id fixture"}})
             } else {
                 json!({"sourceAuthority":"core", "canonicalTool":"team.get_task", "agentOutputDigest":"same-result", "coreEnvelope":{"ok":true,"operation":"team.get_task"}})
             };
@@ -7371,7 +7371,7 @@ mod slow_tests {
             database.connection().execute(
                 "INSERT INTO agent_run_execution_evidence(id, agent_run_id, execution_epoch, sequence, event_type, kind, phase, payload_preview_json, content_byte_count, is_truncated, occurred_at)
                  VALUES(?1, ?2, 0, ?3, ?4, 'command', 'completed', ?5, 100, 0, ?6)",
-                params![id, run, sequence, event, json!({"item":{"type":"commandExecution","command":"rovai task get --task-id fixture"}}).to_string(), now],
+                params![id, run, sequence, event, json!({"item":{"type":"commandExecution","command":"loom task get --task-id fixture"}}).to_string(), now],
             ).unwrap();
         }
         database.connection().execute(

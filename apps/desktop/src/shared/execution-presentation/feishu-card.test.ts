@@ -392,15 +392,15 @@ describe('Feishu execution console card', () => {
 
   it('retains textual results and command bodies without treating input envelopes or reasoning as output', () => {
     const card = executionConsoleCard(snapshot('succeeded', { evidence: [
-      command(1, "TOKEN=top-secret rovai send --public-only --body 'private message' && curl -H 'Cookie: session=private-cookie' https://example.test", 'private message'),
+      command(1, "TOKEN=top-secret loom send --public-only --body 'private message' && curl -H 'Cookie: session=private-cookie' https://example.test", 'private message'),
       evidence(2, 'runtime.action', 'tool_result', 'completed', { kind: 'tool', input: { token: 'private-input', stdin: 'typed-password' }, output: { body: 'private-output', token: 'private-token' } }),
       evidence(3, 'agent.reasoning.summary.delta', 'reasoning_summary', 'updated', { delta: 'private reasoning' }),
       command(4, 'json-command', '{"tool_input":{"body":"json-private-input"},"output":"json-private-output"}'),
-      command(5, 'npx rovai send --public-only --body="wrapped-private-body"', 'wrapped-private-body'),
-      command(6, String.raw`C:\tools\rovai.exe send --body "windows-private-body"`, 'windows-private-body'),
+      command(5, 'npx loom send --public-only --body="wrapped-private-body"', 'wrapped-private-body'),
+      command(6, String.raw`C:\tools\loom.exe send --body "windows-private-body"`, 'windows-private-body'),
       { ...evidence(7, 'runtime.action', 'tool_result', 'completed', { kind: 'shell', input: { cmd: 'verify-cli', stdin: ['typed-password', 'nested-private-stdin'] }, output: { stdout: 'ok', stderr: 'echoed typed-password and private-input; nested-private-stdin' } }), canonical: canonical('op-7') }
     ] }))
-    expect(header(panels(card)[0])).toContain('rovai send --public-only')
+    expect(header(panels(card)[0])).toContain('loom send --public-only')
     expect(result(panels(card)[2])).toContain('json-private-input')
     for (const value of ['top-secret', 'private message', 'private-cookie', 'private-input', 'typed-password', 'json-private-input', 'json-private-output', 'wrapped-private-body', 'windows-private-body', 'nested-private-stdin']) expect(JSON.stringify(card)).toContain(value)
     expect(result(panels(card)[1])).toBe('（无可展示结果）')

@@ -97,6 +97,16 @@ fn executable(value: &str) -> String {
         .unwrap_or(value)
         .to_ascii_lowercase()
 }
+
+// The exact carrier name. The POSIX tokenizer consumes quoted Windows separators, so the
+// basename comes from the raw token; `loomx`, `myloom` or a trailing space are different files.
+fn loom_carrier(token: &Token) -> bool {
+    matches!(
+        executable(token.raw.trim_matches(['\'', '"'])).as_str(),
+        "loom" | "loom.exe"
+    )
+}
+
 fn assignment(value: &str) -> bool {
     value.split_once('=').is_some_and(|(key, _)| {
         !key.is_empty()
@@ -129,10 +139,7 @@ fn operation(tokens: &[Token]) -> Option<String> {
             cursor += 1;
         }
     }
-    if tokens
-        .get(cursor)
-        .is_none_or(|token| executable(&token.value) != "rovai")
-    {
+    if !tokens.get(cursor).is_some_and(loom_carrier) {
         return None;
     }
     let words = tokens.get(cursor + 1..)?;
@@ -262,7 +269,13 @@ pub(super) fn pure_builtin_operation(source: &str) -> Option<String> {
         let Some(command) = command.filter(|index| index + 2 == parts.len()) else {
             break;
         };
-        source = parts[command + 1].value.trim().into();
+        let argument = &parts[command + 1];
+        // The argument keeps its own quoting context: live substitution inside it is expanded by
+        // the wrapper before any carrier would run, so discarding the outer quotes is unsound.
+        if dynamic(&argument.raw, false) {
+            return None;
+        }
+        source = argument.value.trim().into();
     }
     let lines = source.lines().collect::<Vec<_>>();
     let mut retained = Vec::new();

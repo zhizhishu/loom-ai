@@ -85,7 +85,7 @@ if (Buffer.byteLength(longToolOutput) !== persistedToolOutputByteLimit
 }
 const directoryAttachmentSource = join(fixtureRoot, '项目资料')
 const fixtureExecutionRoot = join(fixtureRoot, 'workspace')
-const codexExpectedCommand = 'rovai camp read --limit 20'
+const codexExpectedCommand = 'loom camp read --limit 20'
 const claudeExpectedCommand = "printf '%s\\n' 'ROVAI_CLAUDE_EMPTY_OUTPUT_OK'"
 const webSearchQueries = ['password=公开验收词 token=保持原样', '第二项公开查询']
 const fixtureContextManifestVersion = 33
@@ -100,7 +100,7 @@ const runtimes = [
     evidenceKind: 'command', eventType: 'activity.completed', payload: {
       item: {
         id: 'op-codex', type: 'commandExecution', status: 'completed', title: null,
-        command: '/bin/zsh -lc "rovai camp read --limit 20"',
+        command: '/bin/zsh -lc "loom camp read --limit 20"',
         commandActions: [{ type: 'unknown', name: null, path: null }],
         output: longToolOutput
       }
@@ -152,7 +152,7 @@ const runtimes = [
       toolName: 'Bash', title: 'Bash', input: "printf '%s\\n' 'ROVAI_CLAUDE_EMPTY_OUTPUT_OK'", output: null
     }
   }),
-  runtime('antigravity', 'antigravity-app', 'Antigravity', 'rovai send', {
+  runtime('antigravity', 'antigravity-app', 'Antigravity', 'loom send', {
     protocol: 'antigravity-log', domain: 'tool', semantic: 'tool.call',
     evidenceKind: 'runtime.action', eventType: 'runtime.action', sourceAuthority: 'core',
     credibility: 'core_verified', payload: {
@@ -1031,7 +1031,7 @@ try {
       completeToolOutput,
       webSearchPresentation,
       claudeCommandDisclosure,
-      antigravityCoreToolCatalogName: observed.find((row) => row.agentId === runtimes.find(entry => entry.key === 'antigravity').agentId)?.toolTitles[0] === 'rovai send',
+      antigravityCoreToolCatalogName: observed.find((row) => row.agentId === runtimes.find(entry => entry.key === 'antigravity').agentId)?.toolTitles[0] === 'loom send',
       conversationPresentation,
       timelineFollowLatest,
       messageAuthorProfileTriggers,
@@ -4701,7 +4701,7 @@ async function verifyCampWorldMap(cdp, capturesDirectory) {
     && staticPresentation.documentOverflow <= 1,
   `World map or floating controls escaped the conversation surface: ${JSON.stringify(staticPresentation)}`)
   assert(staticPresentation.realSpeechText.includes('执行 · 正在运行')
-    && staticPresentation.realSpeechText.includes('rovai camp read'),
+    && staticPresentation.realSpeechText.includes('loom camp read'),
   `World map did not use the real AgentRun activity summary: ${JSON.stringify(staticPresentation)}`)
 
   const routeToggleClicked = await evaluate(cdp, `(() => {
