@@ -40,3 +40,24 @@
 .ln-assistant-wizard .ln-picker-row>input[type="checkbox"]:disabled{opacity:.4;cursor:not-allowed}
 .ln-assistant-wizard .ln-wizard-runtimes>button{min-height:68px;border-radius:15px;background:var(--ln-card)}
 .ln-assistant-wizard .ln-wizard-runtimes .ln-runtime-mark{display:grid;place-items:center;width:36px;height:36px;flex:0 0 36px;border-radius:11px;background:var(--ln-soft-fill);font-weight:700;color:var(--ln-blue)}
+
+/* Mikka-style stepper: progress is visible, but it is not a row of extra decisions. */
+.ln-wizard-steps{padding:0;list-style:none}
+.ln-wizard-steps>li{display:flex;align-items:center;gap:5px;padding:5px 6px;border-radius:8px;font-size:12px;color:var(--ln-muted);flex:1;white-space:nowrap;min-width:0}
+.ln-wizard-footer>.is-primary{margin-left:auto;min-width:172px}
+@media(max-width:1100px){.ln-wizard-steps>li{gap:4px;padding-inline:3px;font-size:11px}}
+@media(max-width:700px){.ln-wizard-steps>li{flex-direction:column;gap:4px;font-size:10px;white-space:normal;text-align:center}}
+
+.ln-wizard-optional{margin:0 0 18px}
+.ln-wizard-optional>summary{min-height:40px;cursor:pointer;color:var(--ln-muted);font-size:12px;padding:9px 2px}
+.ln-wizard-optional[open]>summary{color:var(--ln-text)}
+
+/* In the full-page Studio the decision itself stays in a calm central column;
+ * the page is wide, while the input never becomes a billboard-wide textarea. */
+.ln-assistant-wizard .ln-wizard-heading,.ln-assistant-wizard .ln-wizard-steps,.ln-assistant-wizard .ln-wizard-body,.ln-assistant-wizard .ln-wizard-footer{box-sizing:border-box;width:min(720px,100%);margin-left:auto;margin-right:auto}
+.ln-assistant-wizard .ln-wizard-body{padding-left:0;padding-right:0}
+.ln-assistant-wizard .ln-wizard-heading{padding-left:0;padding-right:0}
+.ln-assistant-wizard .ln-wizard-steps{margin-left:auto;margin-right:auto}
+.ln-assistant-wizard .ln-wizard-footer{padding-left:0;padding-right:0;background:transparent;border-top-color:var(--ln-soft-line)}
+
+.ln-assistant-wizard.is-name-step .ln-wizard-body{display:flex;flex-direction:column;justify-content:center;padding-bottom:13vh}

@@ -212,7 +212,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     <p>当前「文件与任务权限」是原生或未设置，Core 会在保存时拒绝这个组合（pi_purge_requires_file_grant）。</p>
     <button type="button" className="ln-action" disabled={busy} onClick={() => setRuntime(current => current ? withPiPurgeFileGrant(current) : current)}>设为读写工作目录</button>
   </section> : null
-  return <SurfaceDialog open={open} title="你的助手" description="每位助手有自己的职责、能力和运行方式。" theme={theme} onClose={() => guard(onClose)} className="ln-studio">
+  return <SurfaceDialog open={open} title="助手管理" theme={theme} onClose={() => guard(onClose)} className="ln-studio" presentation="page" closeLabel="返回对话">
     <div className="ln-studio-layout"><aside className="ln-studio-roster" aria-label="助手名单">
       {liveAgents.map(agent => <button type="button" className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small></span></button>)}
       <button type="button" className={`ln-studio-person ${!selected ? 'is-selected' : ''}`} onClick={() => guard(() => choose(null))}><Icon name="plus" size={25}/><span><strong>新建助手</strong></span></button>
@@ -223,7 +223,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
         {tab === 'learned' && <AssistantLearnedTab environment={environment} agent={local}/>}
         {tab === 'identity' && <>
           <section className="ln-settings-card-stack">
-          {local && <details open className="ln-cap-detail ln-wizard-avatar ln-settings-card" style={{ marginLeft:0 }}><summary>头像 <small>{local.avatarRef ? '已设为自定义头像' : '正在使用自动头像'}</small></summary><AssistantAvatarPicker client={environment.client} value={local.avatarRef} disabled={busy || avatarBusy} onChange={avatarRef => { void saveAvatar(avatarRef) }}/></details>}
+          {local && <details className="ln-cap-detail ln-wizard-avatar ln-settings-card" style={{ marginLeft:0 }}><summary>头像 <small>{local.avatarRef ? '已设为自定义头像' : '正在使用自动头像'}</small></summary><AssistantAvatarPicker client={environment.client} value={local.avatarRef} disabled={busy || avatarBusy} onChange={avatarRef => { void saveAvatar(avatarRef) }}/></details>}
           <section className="ln-settings-card" aria-label="基本资料">
           <div className="ln-field-grid"><label className="ln-field"><span>名称</span><input aria-label="助手名称" value={identity.name} maxLength={40} onChange={event => patch({ name: event.target.value })} placeholder="给它一个名字"/></label><label className="ln-field"><span>职责</span><input aria-label="助手职责" value={identity.role} maxLength={120} onChange={event => patch({ role: event.target.value })} placeholder="例如：前端工程师"/></label></div>
           <label className="ln-field"><span>它主要帮助你做什么</span><textarea aria-label="助手用途" rows={4} value={identity.purpose} onChange={event => patch({ purpose: event.target.value })} placeholder="写清目标和分工，不需要列出平台内部规则。"/></label>
