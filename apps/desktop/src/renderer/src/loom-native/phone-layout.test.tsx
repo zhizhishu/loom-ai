@@ -226,6 +226,11 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(phone).toMatch(/\.ln-frame:has\(\.ln-sidebar\) \.ln-setup-checklist,\.ln-frame:has\(\.ln-inspector\) \.ln-setup-checklist\{display:none\}/)
     // 发指令：输入区贴着 home bar 之上（安全区由 .ln-app 让出），本身只留呼吸。
     expect(phone).toMatch(/\.ln-composer-area\{padding-bottom:8px\}/)
+    expect(phone).toMatch(/\.ln-send-error\{position:absolute/)
+    expect(phone).toMatch(/\.ln-send-error\{[^}]*bottom:calc\(100% - 4px\)/)
+    const appSource = read('apps/desktop/src/renderer/src/loom-native/LoomApp.tsx')
+    expect(appSource).toContain("window.matchMedia('(max-width: 520px)')")
+    expect(appSource).toContain('collapseForNarrow')
     expect(mediaAppliesAt390('(max-width:520px)')).toBe(true)
     expect(phoneApplicableCss(nativeCss)).toMatch(/\.ln-composer\{padding:0 8px 8px;min-height:90px;border-radius:16px/)
     // 批准：授权卡自己滚动，聊天记录不会被一张长卡挤成 0 高；选项色必须压过基础按钮底色，不能白字落白底。
