@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { PiModelProviderSettings } from '@contracts'
 import type { ThreadClient } from './camp-client'
 import {
-  PI_PROVIDER_API_OPTIONS, PiModelProviderSection, piProviderBaseUrlPlaceholder, savePiModelProvider
+  PI_PROVIDER_API_OPTIONS, PiModelProviderSection, piProviderApiChoices, piProviderBaseUrlPlaceholder, savePiModelProvider
 } from './PiModelProviderSection'
 
 const snapshot: PiModelProviderSettings = {
@@ -37,8 +37,14 @@ describe('Pi provider settings form', () => {
     expect(markup).not.toMatch(/value="sk-/)
   })
 
-  it('offers the four Pi protocols and selects Chat Completions by default', () => {
+  it('offers the five Pi protocols and selects Chat Completions by default', () => {
     const markup = renderToStaticMarkup(<PiModelProviderSection disabled={false}/>)
+    expect(PI_PROVIDER_API_OPTIONS.map((option) => option.value)).toEqual([
+      'openai-completions', 'openai-responses', 'openai-codex-responses', 'anthropic-messages', 'google-generative-ai'
+    ])
+    expect(PI_PROVIDER_API_OPTIONS.map((option) => option.label)).toEqual([
+      'OpenAI 兼容（Chat Completions）', 'OpenAI Responses', 'OpenAI Codex（Responses）', 'Anthropic（Claude）', 'Google Gemini'
+    ])
     for (const option of PI_PROVIDER_API_OPTIONS) {
       expect(markup).toContain(`value="${option.value}"`)
       expect(markup).toContain(option.label)
@@ -48,9 +54,31 @@ describe('Pi provider settings form', () => {
     expect(PI_PROVIDER_API_OPTIONS.map((option) => piProviderBaseUrlPlaceholder(option.value))).toEqual([
       'https://api.openai.com/v1',
       'https://api.openai.com/v1',
+      'https://api.openai.com/v1',
       'https://api.anthropic.com',
       'https://generativelanguage.googleapis.com/v1beta'
     ])
+  })
+
+  it('keeps a stored protocol the selector does not know instead of rewriting it', async () => {
+    // A value Pi accepts but this form does not offer is shown exactly as stored and is not
+    // selectable, so an explicit pick is the only way it ever changes.
+    const known = PI_PROVIDER_API_OPTIONS.map((option) => ({ value: option.value, label: option.label, selectable: true }))
+    expect(piProviderApiChoices('google-vertex')).toEqual([
+      { value: 'google-vertex', label: 'google-vertex', selectable: false }, ...known
+    ])
+    expect(piProviderApiChoices('anthropic-messages')).toEqual(known)
+    // Nothing is stored yet: only the five selectable protocols, never an empty row.
+    expect(piProviderApiChoices('')).toEqual(known)
+
+    // The save the form issues when only the Key changed sends the stored protocol back unchanged.
+    const { calls, client } = requester()
+    await savePiModelProvider(client, {
+      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'google-vertex', apiKey: 'sk-live-1234', keyRevision: 3
+    })
+    expect(calls[0]).toEqual(['pi.modelProvider.save', {
+      baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: 'google-vertex', keyRevision: 3, apiKey: 'sk-live-1234'
+    }])
   })
 
   it('saves the provider with its environment key and then revalidates Pi', async () => {

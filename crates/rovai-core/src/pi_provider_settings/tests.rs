@@ -238,7 +238,22 @@ fn a_valid_reference_roundtrip_redacts_the_key_and_preserves_other_configuration
 }
 
 #[test]
-fn all_four_pi_protocols_are_written_and_echoed() {
+fn the_supported_protocols_are_the_pi_0851_known_api_strings() {
+    // `@earendil-works/pi-ai` 0.85.1 `dist/types.d.ts:15` spells these five wire protocols.
+    assert_eq!(
+        SUPPORTED_APIS,
+        [
+            "openai-completions",
+            "openai-responses",
+            "openai-codex-responses",
+            "anthropic-messages",
+            "google-generative-ai",
+        ]
+    );
+}
+
+#[test]
+fn all_five_pi_protocols_are_written_and_echoed() {
     for api in SUPPORTED_APIS {
         let data = data_dir();
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
@@ -282,6 +297,201 @@ fn saving_a_different_protocol_replaces_the_previous_api() {
     assert_eq!(
         get(database.connection(), &data).unwrap()["api"],
         "anthropic-messages"
+    );
+}
+
+#[test]
+fn a_non_chat_protocol_leaves_the_dsh_patch_and_its_credential_untouched() {
+    for api in [
+        "openai-responses",
+        "openai-codex-responses",
+        "anthropic-messages",
+        "google-generative-ai",
+    ] {
+        let data = data_dir();
+        let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+        let patch_path = dsh_patch_file(&data).unwrap();
+        let original = "- id: llm-pi-ai\n  config:\n    providers:\n      relay:\n        api: openai-completions\n        baseURL: https://old.example/v1\n        apiKeyEnv: OCT_API_KEY\n        models:\n          - id: old-model\n- id: acp\n  config:\n    provider: relay\n    model: old-model\n";
+        write(&patch_path, original);
+        set_common(
+            &mut database,
+            AdapterKind::DeepseekHarness,
+            0,
+            json!({"DSH_KEEP": "keep"}),
+        );
+        let secret = format!("sk-synthetic-{}", uuid::Uuid::new_v4());
+
+        let saved = save(
+            &mut database,
+            &data,
+            saved_params_with_api(api, Some(&secret), 0),
+        )
+        .unwrap();
+        assert_eq!(saved["api"], api, "{api}");
+        let models: Value = serde_json::from_str(
+            &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(models["providers"][PROVIDER_ID]["api"], api, "{api}");
+
+        // The DSH relay is fixed to openai-completions, so its file is byte-identical.
+        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), original, "{api}");
+        // DSH's shared environment keeps its own value, revision and no Pi key.
+        let dsh = common::current(database.connection(), AdapterKind::DeepseekHarness).unwrap();
+        assert_eq!(dsh["DSH_KEEP"], "keep", "{api}");
+        assert!(!dsh.contains_key(API_KEY_ENV), "{api}");
+        assert_eq!(
+            common::get(database.connection(), AdapterKind::DeepseekHarness).unwrap()["revision"],
+            1,
+            "{api}"
+        );
+        // Pi still owns the key the selected protocol uses.
+        assert_eq!(
+            common::current(database.connection(), AdapterKind::Pi).unwrap()[API_KEY_ENV],
+            secret,
+            "{api}"
+        );
+        assert_eq!(saved["keyConfigured"], true, "{api}");
+    }
+}
+
+#[test]
+fn a_non_chat_protocol_never_creates_a_dsh_patch_or_directory() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    save(
+        &mut database,
+        &data,
+        saved_params_with_api("anthropic-messages", Some("sk-live-secret-1234"), 0),
+    )
+    .unwrap();
+    assert!(!dsh_patch_file(&data).unwrap().exists());
+    assert!(!dsh_home(&data).join("profiles").exists());
+    assert!(
+        common::current(database.connection(), AdapterKind::DeepseekHarness)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(runtime_home(&data).join(MODELS_FILE).exists());
+}
+
+#[test]
+fn the_default_protocol_still_owns_the_dsh_patch_and_credential() {
+    // The old callers kept working: openai-completions writes both DSH entries and both keys.
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let params: SaveParams = serde_json::from_value(json!({
+        "baseUrl": "https://gateway.example/v1",
+        "modelId": "oct-model",
+        "api": DEFAULT_API,
+        "apiKey": "sk-live-secret-1234",
+        "keyRevision": 0,
+    }))
+    .unwrap();
+    save(&mut database, &data, params).unwrap();
+    let written = std::fs::read_to_string(dsh_patch_file(&data).unwrap()).unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&written).unwrap();
+    let entries = document.as_sequence().unwrap();
+    let llm = patch_entry(entries, DSH_MODEL_PLUGIN_ID).unwrap();
+    let providers = yaml_field(yaml_field(llm, "config").unwrap(), "providers").unwrap();
+    assert_eq!(
+        yaml_text(yaml_field(providers, DSH_PROVIDER_ID).unwrap(), "api"),
+        Some("openai-completions")
+    );
+    assert_eq!(
+        common::current(database.connection(), AdapterKind::DeepseekHarness).unwrap()[API_KEY_ENV],
+        "sk-live-secret-1234"
+    );
+}
+
+#[test]
+fn saving_clears_a_stale_model_level_api_override() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let home = runtime_home(&data);
+    write(
+        &home.join(MODELS_FILE),
+        r#"{"providers":{"loom":{"name":"MINE","baseUrl":"https://old.example/v1","apiKey":"$OCT_API_KEY","api":"openai-completions","models":[{"id":"oct-model","api":"anthropic-messages","contextWindow":200000,"maxTokens":64000}]}}}"#,
+    );
+    // Pi prefers the model-level `api`, and so does the echo this form starts from.
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["api"],
+        "anthropic-messages"
+    );
+
+    let saved = save(
+        &mut database,
+        &data,
+        saved_params_with_api("openai-responses", Some("sk-live-secret-1234"), 0),
+    )
+    .unwrap();
+    assert_eq!(saved["api"], "openai-responses");
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    let section = &models["providers"][PROVIDER_ID];
+    assert_eq!(section["api"], "openai-responses");
+    assert!(
+        section["models"][0].get("api").is_none(),
+        "the model-level override must be cleared: {}",
+        section["models"][0]
+    );
+    // Everything else on that model entry is still the user's own numbers.
+    assert_eq!(section["models"][0]["contextWindow"], 200000);
+    assert_eq!(section["models"][0]["maxTokens"], 64000);
+    assert_eq!(section["name"], "MINE");
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["api"],
+        "openai-responses"
+    );
+}
+
+#[test]
+fn a_stored_protocol_outside_the_list_is_kept_only_when_it_is_echoed_back() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let home = runtime_home(&data);
+    write(
+        &home.join(MODELS_FILE),
+        r#"{"providers":{"loom":{"baseUrl":"https://old.example/v1","apiKey":"$OCT_API_KEY","api":"google-vertex","models":[{"id":"oct-model"}]}}}"#,
+    );
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["api"],
+        "google-vertex"
+    );
+    // The selector shows that value as it is; a Key-only save sends it back unchanged.
+    let saved = save(
+        &mut database,
+        &data,
+        saved_params_with_api("google-vertex", Some("sk-live-secret-1234"), 0),
+    )
+    .unwrap();
+    assert_eq!(saved["api"], "google-vertex");
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(models["providers"][PROVIDER_ID]["api"], "google-vertex");
+    // It is not a chat protocol, so DSH stays untouched.
+    assert!(!dsh_patch_file(&data).unwrap().exists());
+    assert!(
+        common::current(database.connection(), AdapterKind::DeepseekHarness)
+            .unwrap()
+            .is_empty()
+    );
+    // A different value outside the list is still refused, before anything is written.
+    let error = save(
+        &mut database,
+        &data,
+        saved_params_with_api("openai-chat", None, 1),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("接口协议"), "{error}");
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["api"],
+        "google-vertex"
     );
 }
 

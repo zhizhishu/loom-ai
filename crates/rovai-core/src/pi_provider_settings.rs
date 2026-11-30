@@ -8,7 +8,9 @@
 //! The same save also owns the two entries LOOM needs in the DeepSeek Harness ACP profile patch
 //! (`<data>/runtime-home/dsh/profiles/acp/cordis.patch.yml`, exported as `DSH_HOME` by the same
 //! manage scripts): the fixed `relay` provider and the explicit ACP default route. Every other
-//! patch entry and every other field of those two entries is parsed and preserved.
+//! patch entry and every other field of those two entries is parsed and preserved. That relay is
+//! fixed to `openai-completions`, so a save for any other protocol leaves the patch and DSH's
+//! shared credential exactly as they were.
 //!
 //! The credential never reaches disk: `models.json` keeps `apiKey: "$ENV_NAME"` (Pi resolves
 //! `$NAME` through dist/core/resolve-config-value.js, the contract mirrored by
@@ -38,12 +40,13 @@ const DSH_MODEL_PLUGIN_ID: &str = "llm-pi-ai";
 const DSH_ACP_ENTRY_ID: &str = "acp";
 /// The protocol that historical callers already wrote and that the form starts from.
 pub const DEFAULT_API: &str = "openai-completions";
-/// Exact Pi `api` values the settings form can write. They are the four protocols named by
-/// `KnownApi` in `@earendil-works/pi-ai` 0.85.1, the version pinned by
+/// Exact Pi `api` values the settings form can write. They are the five wire protocols named by
+/// `KnownApi` in `@earendil-works/pi-ai` 0.85.1 (`dist/types.d.ts:15`), the version pinned by
 /// `scripts/runtime/pi-source/package-lock.json`.
-pub const SUPPORTED_APIS: [&str; 4] = [
+pub const SUPPORTED_APIS: [&str; 5] = [
     DEFAULT_API,
     "openai-responses",
+    "openai-codex-responses",
     "anthropic-messages",
     "google-generative-ai",
 ];
@@ -372,6 +375,30 @@ fn text<'a>(section: Option<&'a Map<String, Value>>, field: &str) -> &'a str {
         .unwrap_or_default()
 }
 
+/// Every protocol already stored in the owned section: its own `api` plus any model-level
+/// override, because a model-level `api` wins in Pi (provider-composer.js:49) and is what the
+/// settings form reads back and echoes.
+fn stored_apis(section: Option<&Map<String, Value>>) -> Vec<&str> {
+    let Some(section) = section else {
+        return Vec::new();
+    };
+    let mut apis: Vec<&str> = section
+        .get("api")
+        .and_then(Value::as_str)
+        .into_iter()
+        .collect();
+    apis.extend(
+        section
+            .get("models")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|model| model.get("api").and_then(Value::as_str)),
+    );
+    apis.retain(|api| !api.is_empty());
+    apis
+}
+
 fn last4(value: &str) -> String {
     let characters: Vec<char> = value.chars().collect();
     characters[characters.len().saturating_sub(4)..]
@@ -453,8 +480,23 @@ fn snapshot(
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
         .or_else(|| process_environment_key(key_name));
-    let api = text(section, "api");
-    let api = if api.is_empty() { DEFAULT_API } else { api };
+    // A model-level `api` wins over the section's own value in Pi (provider-composer.js:49), so
+    // the reported protocol is the one the reported model would actually use.
+    let model_api = section
+        .and_then(|section| section.get("models"))
+        .and_then(Value::as_array)
+        .and_then(|models| {
+            models
+                .iter()
+                .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
+        })
+        .and_then(|model| model.get("api"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let api = model_api.unwrap_or_else(|| {
+        let api = text(section, "api");
+        if api.is_empty() { DEFAULT_API } else { api }
+    });
     Ok(json!({
         "status": "ready",
         "providerId": PROVIDER_ID,
@@ -481,10 +523,14 @@ fn default_model(model_id: &str) -> Value {
 }
 
 /// Stores the same key through both independent encrypted shared environments.
+///
+/// `write_dsh` is false for a protocol DSH's fixed `openai-completions` relay cannot use: the Pi
+/// key is stored alone and the DSH environment keeps exactly the value it already had.
 fn save_keys(
     database: &mut Database,
     api_key: Option<&str>,
     expected_pi_revision: i64,
+    write_dsh: bool,
 ) -> Result<()> {
     let stored_pi = common::current(database.connection(), AdapterKind::Pi)?;
     let Some(effective_key) = api_key
@@ -506,27 +552,33 @@ fn save_keys(
             },
         )
     });
-    let dsh_expected = common::get(database.connection(), AdapterKind::DeepseekHarness)?
-        .get("revision")
-        .and_then(Value::as_i64)
-        .context("DSH 共享环境版本无效。")?;
-    let mut dsh_values = common::current(database.connection(), AdapterKind::DeepseekHarness)?;
-    dsh_values.insert(API_KEY_ENV.to_owned(), effective_key);
-    let dsh = common::prepare(
-        database.connection(),
-        AdapterKind::DeepseekHarness,
-        common::Edit {
-            expected_revision: dsh_expected,
-            json: serde_json::to_string(&dsh_values)?,
-        },
-    )?;
+    let dsh = if write_dsh {
+        let dsh_expected = common::get(database.connection(), AdapterKind::DeepseekHarness)?
+            .get("revision")
+            .and_then(Value::as_i64)
+            .context("DSH 共享环境版本无效。")?;
+        let mut dsh_values = common::current(database.connection(), AdapterKind::DeepseekHarness)?;
+        dsh_values.insert(API_KEY_ENV.to_owned(), effective_key);
+        Some(common::prepare(
+            database.connection(),
+            AdapterKind::DeepseekHarness,
+            common::Edit {
+                expected_revision: dsh_expected,
+                json: serde_json::to_string(&dsh_values)?,
+            },
+        )?)
+    } else {
+        None
+    };
     let pi = pi.transpose()?;
     let transaction = database.connection_mut().transaction()?;
     if let Some(pi) = pi {
         pi.commit(&transaction)?;
     }
     // DSH revisions are independent of Pi's; its own current revision was the expectation.
-    dsh.commit(&transaction)?;
+    if let Some(dsh) = dsh {
+        dsh.commit(&transaction)?;
+    }
     transaction.commit()?;
     Ok(())
 }
@@ -594,7 +646,7 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
     ensure!(!model_id.is_empty(), "请填写模型 ID。");
     let api = params.api.trim();
     ensure!(
-        SUPPORTED_APIS.contains(&api),
+        !api.is_empty(),
         "接口协议必须是以下之一：{}；未写入任何修改。",
         SUPPORTED_APIS.join("、")
     );
@@ -617,15 +669,28 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
     // Corrupt JSON stops here, before the encrypted key or either file is touched.
     let mut models = read_json(&models_path, MODELS_LABEL)?;
     let mut settings = read_json(&settings_path, SETTINGS_LABEL)?;
-    // The DSH patch is parsed even when its directories do not exist yet. A corrupt patch or
-    // an owned entry of the wrong shape stops before any key or Pi file is written.
-    crate::camp_attachment_view::reject_existing_symlink_components(&dsh_home(data_dir))?;
-    crate::camp_attachment_view::reject_existing_symlink_components(&acp_home)?;
-    crate::camp_attachment_view::reject_existing_symlink_components(&patch_path)?;
-    reject_symlink(&patch_path, DSH_PATCH_LABEL)?;
-    let mut patch = read_patch(&patch_path)?;
-    update_patch(&mut patch, base_url)?;
     let existing = section(&models)?.cloned();
+    // The selector shows a stored protocol it does not know exactly as it is and a Key-only save
+    // echoes it back unchanged; anything else must be one of the selectable protocols.
+    ensure!(
+        SUPPORTED_APIS.contains(&api) || stored_apis(existing.as_ref()).contains(&api),
+        "接口协议必须是以下之一：{}；未写入任何修改。",
+        SUPPORTED_APIS.join("、")
+    );
+    // DSH's own relay is fixed to openai-completions (see `update_patch`); another protocol must
+    // neither rewrite that patch nor overwrite DSH's credential with a key it cannot use.
+    let owns_dsh = api == DEFAULT_API;
+    let mut patch: Vec<serde_yaml::Value> = Vec::new();
+    if owns_dsh {
+        // The DSH patch is parsed even when its directories do not exist yet. A corrupt patch or
+        // an owned entry of the wrong shape stops before any key or Pi file is written.
+        crate::camp_attachment_view::reject_existing_symlink_components(&dsh_home(data_dir))?;
+        crate::camp_attachment_view::reject_existing_symlink_components(&acp_home)?;
+        crate::camp_attachment_view::reject_existing_symlink_components(&patch_path)?;
+        reject_symlink(&patch_path, DSH_PATCH_LABEL)?;
+        patch = read_patch(&patch_path)?;
+        update_patch(&mut patch, base_url)?;
+    }
     let name = existing
         .as_ref()
         .and_then(|section| section.get("name"))
@@ -633,7 +698,7 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
         .filter(|name| !name.is_empty())
         .unwrap_or("LOOM");
     // A model edited earlier keeps its own numbers; a new id gets the documented fallback.
-    let model = existing
+    let mut model = existing
         .as_ref()
         .and_then(|section| section.get("models"))
         .and_then(Value::as_array)
@@ -644,6 +709,11 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
         })
         .cloned()
         .unwrap_or_else(|| default_model(model_id));
+    // A model-level `api` would win over the section's (provider-composer.js:49) and silently
+    // override the protocol this form shows, so the save clears that override.
+    if let Some(model) = model.as_object_mut() {
+        model.remove("api");
+    }
     let providers = models
         .entry("providers")
         .or_insert_with(|| json!({}))
@@ -664,20 +734,22 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
     settings.insert("defaultProvider".into(), json!(PROVIDER_ID));
     settings.insert("defaultModel".into(), json!(model_id));
     // The key is committed first: a later file failure leaves the previous configuration intact.
-    save_keys(database, api_key, params.key_revision)?;
+    save_keys(database, api_key, params.key_revision, owns_dsh)?;
     write_json(&models_path, &models)?;
     write_json(&settings_path, &settings)?;
-    std::fs::create_dir_all(&acp_home)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&acp_home, std::fs::Permissions::from_mode(0o700))?;
+    if owns_dsh {
+        std::fs::create_dir_all(&acp_home)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&acp_home, std::fs::Permissions::from_mode(0o700))?;
+        }
+        // Recheck after directory creation so a symlink cannot redirect the final write.
+        crate::camp_attachment_view::reject_existing_symlink_components(&dsh_home(data_dir))?;
+        crate::camp_attachment_view::reject_existing_symlink_components(&patch_path)?;
+        reject_symlink(&patch_path, DSH_PATCH_LABEL)?;
+        write_patch(&patch_path, &patch)?;
     }
-    // Recheck after directory creation so a symlink cannot redirect the final write.
-    crate::camp_attachment_view::reject_existing_symlink_components(&dsh_home(data_dir))?;
-    crate::camp_attachment_view::reject_existing_symlink_components(&patch_path)?;
-    reject_symlink(&patch_path, DSH_PATCH_LABEL)?;
-    write_patch(&patch_path, &patch)?;
     get(database.connection(), data_dir)
 }
 

@@ -7,17 +7,18 @@ import { UiText, uiAttribute } from './interface-language'
 export type PiModelProviderDraft = {
   baseUrl: string
   modelId: string
-  /** Exact Pi protocol string written to models.json. */
-  api: PiProviderApi
+  /** Exact Pi protocol string written to models.json; a stored protocol is echoed back as it is. */
+  api: string
   /** Empty keeps the key already stored in the shared runtime environment. */
   apiKey: string
   keyRevision: number
 }
 
-/** The four Pi `KnownApi` protocols this form can select; strings are Pi's own. */
+/** The five Pi `KnownApi` protocols this form can select; strings are Pi's own. */
 export const PI_PROVIDER_API_OPTIONS = [
   { value: 'openai-completions', label: 'OpenAI 兼容（Chat Completions）', baseUrlPlaceholder: 'https://api.openai.com/v1' },
-  { value: 'openai-responses', label: 'OpenAI Responses（Codex）', baseUrlPlaceholder: 'https://api.openai.com/v1' },
+  { value: 'openai-responses', label: 'OpenAI Responses', baseUrlPlaceholder: 'https://api.openai.com/v1' },
+  { value: 'openai-codex-responses', label: 'OpenAI Codex（Responses）', baseUrlPlaceholder: 'https://api.openai.com/v1' },
   { value: 'anthropic-messages', label: 'Anthropic（Claude）', baseUrlPlaceholder: 'https://api.anthropic.com' },
   { value: 'google-generative-ai', label: 'Google Gemini', baseUrlPlaceholder: 'https://generativelanguage.googleapis.com/v1beta' }
 ] as const
@@ -29,11 +30,22 @@ export function isPiProviderApi(value: string): value is PiProviderApi {
   return PI_PROVIDER_API_OPTIONS.some((option) => option.value === value)
 }
 
-export function piProviderApiOrDefault(value: string): PiProviderApi {
-  return isPiProviderApi(value) ? value : DEFAULT_PI_PROVIDER_API
+/** One row of the protocol selector. `label` is the stored string itself for a foreign protocol. */
+export type PiProviderApiChoice = { value: string; label: string; selectable: boolean }
+
+/**
+ * The selector's rows: the five selectable protocols, plus the protocol already stored when it is
+ * not one of them. That row is shown exactly as stored and cannot be picked, so a save that only
+ * changes the Key keeps the original protocol instead of silently rewriting it to the default;
+ * only an explicit pick replaces it.
+ */
+export function piProviderApiChoices(api: string): PiProviderApiChoice[] {
+  const choices: PiProviderApiChoice[] = PI_PROVIDER_API_OPTIONS.map((option) => ({ value: option.value, label: option.label, selectable: true }))
+  if (api && !isPiProviderApi(api)) choices.unshift({ value: api, label: api, selectable: false })
+  return choices
 }
 
-export function piProviderBaseUrlPlaceholder(api: PiProviderApi): string {
+export function piProviderBaseUrlPlaceholder(api: string): string {
   return PI_PROVIDER_API_OPTIONS.find((option) => option.value === api)?.baseUrlPlaceholder
     ?? PI_PROVIDER_API_OPTIONS[0].baseUrlPlaceholder
 }
@@ -58,7 +70,7 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   const client = useThreadClient()
   const id = useId()
   const [saved, setSaved] = useState<PiModelProviderSettings | null>(null)
-  const [baseUrl, setBaseUrl] = useState(''), [modelId, setModelId] = useState(''), [api, setApi] = useState<PiProviderApi>(DEFAULT_PI_PROVIDER_API), [apiKey, setApiKey] = useState('')
+  const [baseUrl, setBaseUrl] = useState(''), [modelId, setModelId] = useState(''), [api, setApi] = useState<string>(DEFAULT_PI_PROVIDER_API), [apiKey, setApiKey] = useState('')
   const [busy, setBusy] = useState<'load' | 'save' | null>('load')
   const [error, setError] = useState<string | null>(null)
   const [completed, setCompleted] = useState(false)
@@ -66,7 +78,9 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
   const state = useRef({ saved, baseUrl, modelId, api, apiKey, busy })
   state.current = { saved, baseUrl, modelId, api, apiKey, busy }
   const accept = (next: PiModelProviderSettings): void => {
-    setSaved(next); setBaseUrl(next.baseUrl); setModelId(next.modelId); setApi(piProviderApiOrDefault(next.api)); setApiKey(''); setError(null)
+    // A stored protocol the selector does not know is kept verbatim; only a truly absent one
+    // falls back to the default, so a Key-only save never rewrites the protocol.
+    setSaved(next); setBaseUrl(next.baseUrl); setModelId(next.modelId); setApi(next.api || DEFAULT_PI_PROVIDER_API); setApiKey(''); setError(null)
   }
 
   useEffect(() => {
@@ -108,8 +122,10 @@ export function PiModelProviderSection({ disabled }: { disabled: boolean }): Rea
     <div className="runtime-startup-section-heading"><label htmlFor={`${id}-api`}><UiText zh={"Pi 连接"}/></label></div>
     <div className="runtime-startup-path">
       <select id={`${id}-api`} value={api} disabled={locked} aria-label={uiAttribute('接口协议')}
-        onChange={(event) => { setCompleted(false); setApi(event.target.value as PiProviderApi) }}>
-        {PI_PROVIDER_API_OPTIONS.map((option) => <option key={option.value} value={option.value}><UiText zh={option.label}/></option>)}
+        onChange={(event) => { setCompleted(false); setApi(event.target.value) }}>
+        {piProviderApiChoices(api).map((choice) => <option key={choice.value} value={choice.value} disabled={!choice.selectable}>
+          {choice.selectable ? <UiText zh={choice.label}/> : uiAttribute('{0}（当前配置，保持原样）', choice.label)}
+        </option>)}
       </select>
     </div>
     <div className="runtime-startup-path">
