@@ -1,6 +1,6 @@
 import * as childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -25,6 +25,8 @@ import {
   coreStartupRetryDelay,
   coreLaunchArguments,
   desktopSkillLibraryRoot,
+  resolveCoreBinary,
+  resolveDesktopBootstrapBinary,
   runtimeThreadFilesRoot,
   sidecarExecutableName,
   sidecarTargetKey
@@ -221,9 +223,30 @@ printf '%s\\n' '${JSON.stringify({ kind: 'core_startup', schemaVersion: 1, ...re
     expect(sidecarTargetKey('darwin', 'arm64')).toBe('macos-arm64')
     expect(sidecarTargetKey('darwin', 'x64')).toBe('macos-x64')
     expect(sidecarTargetKey('win32', 'x64')).toBe('windows-x64')
-    expect(() => sidecarTargetKey('win32', 'arm64')).toThrow('Unsupported Rovai sidecar host')
+    expect(() => sidecarTargetKey('win32', 'arm64')).toThrow('Unsupported LOOM sidecar host')
     expect(sidecarExecutableName('loom-core', 'darwin')).toBe('loom-core')
     expect(sidecarExecutableName('loom-core', 'win32')).toBe('loom-core.exe')
+  })
+
+  it.runIf(process.platform !== 'win32')('refuses to launch when only pre-rename executable names exist', () => {
+    useSupportedPosixHost()
+    const root = mkdtempSync(join(tmpdir(), 'loom-core-current-only-'))
+    temporaryRoots.push(root)
+    const staged = join(root, 'resources', 'bin', sidecarTargetKey('darwin', process.arch))
+    mkdirSync(staged, { recursive: true })
+    for (const name of ['rovai-host', 'rovai']) {
+      const legacy = join(staged, name)
+      writeFileSync(legacy, '')
+      chmodSync(legacy, 0o700)
+    }
+    const previousCwd = process.cwd()
+    process.chdir(root)
+    try {
+      expect(() => resolveCoreBinary()).toThrow(/LOOM Rust Host binary/)
+      expect(() => resolveDesktopBootstrapBinary()).toThrow(/LOOM Desktop bootstrap helper/)
+    } finally {
+      process.chdir(previousCwd)
+    }
   })
 
   it('passes an isolated Skill Library root to Core', () => {

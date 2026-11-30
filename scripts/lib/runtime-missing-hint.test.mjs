@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,6 +13,8 @@ import { build } from 'vite'
 import { launchAcceptanceBrowser } from './host-web-browser.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
+const require = createRequire(import.meta.url)
+const isReactEntry = id => /^(react|react-dom)(\/|$)/.test(id)
 const settingsMachine = join(root, 'apps/desktop/src/renderer/src/loom-native/SettingsMachine.tsx')
 const productCss = join(root, 'apps/desktop/src/renderer/src/loom-native/product.css')
 const fixtureSource = join(root, 'scripts/fixtures/runtime-missing-hint')
@@ -35,7 +38,14 @@ test('runtime cards hide unselected deployments and state missing installs', { t
         outDir: join(fixture, 'helpers'),
         emptyOutDir: true,
         minify: false,
-        rollupOptions: { output: { entryFileNames: 'settings-machine.mjs' } }
+        // Hooks and the host SSR renderer must share one React dispatcher, not a bundled copy.
+        rollupOptions: {
+          external: isReactEntry,
+          output: {
+            entryFileNames: 'settings-machine.mjs',
+            paths: id => isReactEntry(id) ? pathToFileURL(require.resolve(id)).href : id
+          }
+        }
       },
       ssr: { noExternal: true, target: 'node' }
     })

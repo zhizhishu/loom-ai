@@ -1,4 +1,10 @@
-// rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
+// Renderer 侧的更新控制器：把一个 `AppUpdatesApi`（`@contracts`）包成只读快照 + 单个动作错误。
+// 挂载时订阅一次 `onChanged` 并读一次 `get()`；拿到过事件就丢弃初读结果，不让旧快照盖住新状态。
+// `check`/`download`/`install`/`dismissPrompt` 各自把结果归成 `AppUpdateActionError` 的一种，
+// `setAutoCheck` 只在 API 真的提供自动检查时才存在（默认关）；本文件不排定任何定时器，也不改写
+// 检查/下载/安装/重试的业务，哪些实现全在 Host 侧。
+// 之前那行 rakazo 快照出处在本机核对不到（该 SHA/快照不存在），本文件不再引用它。
+// PiBot@6741737 `web/src/ClientUpdateSection.tsx` / `web/src/ClientUpdateProvider.tsx`：同一块更新界面的结构参考。
 import { useCallback, useEffect, useState } from 'react'
 import type { AppUpdateSnapshot, AppUpdatesApi } from '@contracts'
 

@@ -66,7 +66,7 @@ describe('DingTalk Web Session developer gateway', () => {
     expect(f.request.mock.calls[0]![1]?.body).toEqual({
       appType: 2, appName: '成员甲', appDesc: 'Rovai AI Teammate 审查员 开发测试。'
     })
-    expect(dingTalkApplicationPresentation('惠', 'x')).toEqual({ name: '惠Bot', description: 'Rovai AI Member' })
+    expect(dingTalkApplicationPresentation('惠', 'x')).toEqual({ name: '惠Bot', description: 'LOOM Member' })
     expect(dingTalkApplicationPresentation('a'.repeat(25), 'b'.repeat(205)))
       .toEqual({ name: 'a'.repeat(20), description: 'b'.repeat(200) })
     expect(f.request).toHaveBeenCalledOnce()

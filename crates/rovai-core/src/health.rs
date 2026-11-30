@@ -797,7 +797,7 @@ async fn claude_code_probe_at(
             RuntimeFailureOrigin::Compatibility,
             RuntimeFailurePhase::Execution,
             "runtime_capability_incompatible",
-            "当前 Claude Code 版本缺少 Rovai 所需能力",
+            "当前 Claude Code 版本缺少 LOOM 所需能力",
             &raw_detail,
             &canonical,
             false,
@@ -1140,7 +1140,7 @@ async fn antigravity_probe_at(
             RuntimeFailureOrigin::Compatibility,
             RuntimeFailurePhase::Execution,
             "runtime_capability_incompatible",
-            "当前 Antigravity 版本缺少 Rovai 所需能力",
+            "当前 Antigravity 版本缺少 LOOM 所需能力",
             &raw_detail,
             &canonical,
             false,
@@ -1413,7 +1413,7 @@ fn public_probe_failure(
         (
             RuntimeFailureOrigin::Rovai,
             code,
-            "Rovai 探测读取容量不足或配置无效",
+            "LOOM 探测读取容量不足或配置无效",
         )
     } else if option_incompatible {
         (

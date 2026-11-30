@@ -201,7 +201,7 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
       {mode !== 'direct' && draft.memberAgentIds.length > 0 && <p className="ln-native-help">第一个勾选的助手负责回复；群里写 @名字 时由被点名的助手先答。</p>}
       <div className="ln-panel-title"><h3>工作区 · 默认运行目录</h3></div>
       <p className="ln-native-help">助手开始执行文件任务时的项目根目录，不是聊天附件位置。</p>
-      <div className="ln-workspace-choice"><Icon name="files" size={23}/><span><strong>{draft.workspace?.name || '快速对话 · 主机默认目录'}</strong><small>{draft.workspace?.projectPath || '未指定项目根；由已连接主机按原有规则安排'}</small></span><button type="button" className="ln-action" disabled={picking || busy || creationUnknown} onClick={() => { void selectWorkspace() }}>{picking ? '选择中…' : '浏览目录'}</button></div>
+      <div className="ln-workspace-choice"><Icon name="files" size={23}/><span><strong>{draft.workspace?.name || '快速对话 · 主机默认目录'}</strong><small>{draft.workspace?.projectPath || '未指定项目根；默认目录由已连接的 LOOM 主机管理'}</small></span><button type="button" className="ln-action" disabled={picking || busy || creationUnknown} onClick={() => { void selectWorkspace() }}>{picking ? '选择中…' : '浏览目录'}</button></div>
       {knownWorkspaces.length > 1 && <div className="ln-workspace-presets" aria-label="选择已有工作区">
         <small>已登记的项目</small>
         {knownWorkspaces.filter(choice => choice.kind === 'project').map(choice => <button type="button" key={choice.projectKey}

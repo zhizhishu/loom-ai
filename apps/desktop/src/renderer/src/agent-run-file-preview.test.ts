@@ -1,9 +1,12 @@
-import type { AgentRunFileChangesView } from '@contracts'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { AgentRunFileChangesDetailView, AgentRunFileChangesView } from '@contracts'
 import { describe, expect, it, vi } from 'vitest'
 import {
   openAgentRunActivityFilePreview,
   openAgentRunCurrentFilePreview
 } from './agent-run-file-preview'
+import { AgentRunFileChangesReviewSurface } from './FileChangesPreview'
 import { agentRunFileChangesPreviewTarget } from './file-changes-presentation'
 
 const changes = {
@@ -222,5 +225,30 @@ describe('AgentRun file preview routing', () => {
       onError
     })).resolves.toBe(false)
     expect(onError).toHaveBeenCalledWith('无法打开该文件')
+  })
+})
+
+describe('AgentRun file preview rendering', () => {
+  it('renders the operation-only truth note with the LOOM brand in the real review surface', () => {
+    const detail = {
+      schemaVersion: 2,
+      card: changes,
+      files: [{ ...changes.files[0], blocks: [] }]
+    } satisfies AgentRunFileChangesDetailView
+    const markup = renderToStaticMarkup(createElement(AgentRunFileChangesReviewSurface, {
+      changes,
+      detail,
+      detailStatus: 'ready',
+      selectedEvidenceFileId: 'operation-only',
+      onSelectEvidenceFileId: vi.fn(),
+      onOpenCurrent: vi.fn(),
+      openCurrentStatus: 'idle',
+      openCurrentError: null,
+      onRetry: vi.fn()
+    }))
+
+    expect(markup).toContain('没有可审查的差异内容')
+    expect(markup).toContain('这条记录只证明智能体成功操作了该文件；LOOM 不读取当前文件，也不推测修改内容。')
+    expect(markup).toContain('LOOM')
   })
 })

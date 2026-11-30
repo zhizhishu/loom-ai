@@ -306,7 +306,7 @@ export async function commitSkill(
   const candidate = inspection.candidates.find((entry) => entry.name === pick.candidateName)
   if (!candidate) throw localError('local.inspection_mismatch', '这次检查里没有这个候选，请重新检查。')
   if (candidate.importAction === 'official_conflict') {
-    throw localError('local.official_conflict', '这个名字属于内置技能，导入不能覆盖。')
+    throw localError('local.official_conflict', '这个名字属于 LOOM 内置技能，导入不能覆盖。')
   }
   if (candidate.existingSkillVersion !== pick.expectedSkillVersion) {
     throw localError('local.inspection_mismatch', '候选版本和这次检查对不上，请重新检查。')

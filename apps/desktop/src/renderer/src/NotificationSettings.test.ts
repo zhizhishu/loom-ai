@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { NotificationPreference, StoredCommandResult } from '@contracts'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import type { ThreadClient } from './camp-client'
-import { NotificationPreferenceEditor, parseNotificationSaveReceipt, saveNotificationPreference } from './NotificationSettings'
+import { NotificationPreferenceEditor, NOTIFICATION_SCROLL_CONTAINER, parseNotificationSaveReceipt, saveNotificationPreference } from './NotificationSettings'
 
 function preference(overrides: Partial<NotificationPreference> = {}): NotificationPreference {
   return {
@@ -36,14 +36,25 @@ function renderPreferenceEditor(
   }))
 }
 
+/** The switch a preference key belongs to: the data hook wraps it so save recovery can
+ * focus the real control (the primitive keeps its own signature). */
+function switchFor(markup: string, key: string): string {
+  const match = markup.match(new RegExp(`<span[^>]*data-notification-preference="${key}"[^>]*>(<button[^>]*>)`))
+  if (!match) throw new Error(`no switch for ${key}`)
+  return match[1]
+}
+
 describe('notification settings', () => {
   it('uses one master switch and groups eight categories by conversation, mission and task', () => {
     const markup = renderPreferenceEditor(preference())
 
     expect(markup.match(/role="switch"/g)).toHaveLength(9)
-    expect(markup).toContain('class="notification-master-panel"')
+    // Mikka's notification page: titled sections, rows, one switch per row — no card,
+    // no 42px icon panel, no fieldset.
+    expect(markup).toContain('id="settings-notifications-master"')
+    expect(markup).toContain('>应用内提醒</h2>')
     for (const [id, title] of [['conversation', '会话'], ['mission', '使命'], ['task', '任务']]) {
-      expect(markup).toContain(`id="notification-scenario-${id}">${title}</h3>`)
+      expect(markup).toMatch(new RegExp(`id="notification-scenario-${id}"[^>]*>${title}</h2>`))
     }
     expect(markup).toContain('单聊回复')
     expect(markup).toContain('使命需要你')
@@ -55,6 +66,33 @@ describe('notification settings', () => {
     expect(markup).toContain('aria-label="执行未完成"')
     expect(markup).not.toContain('普通队员消息')
     expect(markup).not.toContain('持久边界')
+  })
+
+  it('keeps every preference hook addressable and drops the older shell structure', () => {
+    const markup = renderPreferenceEditor(preference())
+
+    for (const key of [
+      'headsUpEnabled', 'approvalHeadsUpEnabled', 'userMentionHeadsUpEnabled',
+      'turnCompletedHeadsUpEnabled', 'turnIncompleteHeadsUpEnabled', 'singleChatHeadsUpEnabled',
+      'missionNeedsYouHeadsUpEnabled', 'missionStatusHeadsUpEnabled', 'taskStatusHeadsUpEnabled',
+      'missionStatuses', 'taskStatuses'
+    ]) expect(markup).toContain(`data-notification-preference="${key}"`)
+    // The status list is a disclosure, not a second page.
+    expect(markup).toMatch(/class="notification-filter-toggle" aria-expanded="false"/)
+    expect(markup).toContain('class="ln-toggle"')
+    // 现行设置页只有 `.ln-settings-body` 一个滚动列；旧通知面板外壳已退役。
+    expect(NOTIFICATION_SCROLL_CONTAINER).toBe('.ln-settings-body')
+    expect(NOTIFICATION_SCROLL_CONTAINER).not.toContain('.settings-panel-notifications')
+
+    for (const legacy of ['settings-page-heading', 'section-block', '<fieldset', 'notification-master-panel',
+      'notification-master-icon', 'class="notification-switch"', 'primary-button', 'quiet-button']) {
+      expect(markup).not.toContain(legacy)
+    }
+  })
+
+  it('keeps user-visible copy in the Chinese catalog instead of hard-coded English', () => {
+    const text = renderPreferenceEditor(preference()).replace(/<[^>]*>/g, ' ')
+    expect(text).not.toMatch(/[A-Za-z]/)
   })
 
   it('preserves category choices while the master switch disables heads-up delivery', () => {
@@ -79,12 +117,10 @@ describe('notification settings', () => {
     })
 
     expect(savingMarkup).toContain('保存中…')
-    const activeInput = savingMarkup.match(
-      /<input[^>]+data-notification-preference="userMentionHeadsUpEnabled"[^>]*>/
-    )?.[0]
-    expect(activeInput).toContain('aria-disabled="true"')
-    expect(activeInput).toContain('checked=""')
-    expect(activeInput).not.toMatch(/\sdisabled=/)
+    const activeSwitch = switchFor(savingMarkup, 'userMentionHeadsUpEnabled')
+    expect(activeSwitch).toContain('aria-disabled="true"')
+    expect(activeSwitch).toContain('aria-checked="true"')
+    expect(activeSwitch).not.toMatch(/\sdisabled=/)
     expect(failedMarkup).toContain('role="alert"')
     expect(failedMarkup).toContain('保存失败，已恢复之前的设置。')
     expect(failedMarkup).toContain('>重试</button>')

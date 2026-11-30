@@ -1,10 +1,14 @@
-// rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
-import { useEffect, useState } from 'react'
+// 远端/只读宿主上的「关于」：桌面宿主只读展示 app.info 的版本；Server 宿主把 Server 的更新快照
+// 与本机 app.info 的真实版本合并（出处见 mergeServerUpdateSnapshot 的注释）。
+// 三种宿主形态都传同一份 bundled 发布源，是否采用始终由 app.info 的真实版本决定，不静态假装任何版本。
+// PiBot@6741737b8c0f0bfc45b92f1dcb0bb4d074f28666 web/src/ClientUpdateSection.tsx:70-77（已读）：
+// 当前版本/状态是独立事实行，一行读不到不抹掉另一行。
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppUpdateSnapshot, AppUpdatesApi } from '@contracts'
 import { useThreadClient } from './camp-client'
 import { AboutUpdatesSettingsView } from './AboutUpdatesSettings'
 import { useAppUpdates } from './useAppUpdates'
-import { currentReleaseFromBundledSources } from '../../shared/app-current-release'
+import { currentReleaseFromBundledSources, type BundledReleaseMetadata } from '../../shared/app-current-release'
 import releaseNotes from '../../../../../build/release-notes.md?raw'
 import releaseMetadata from '../../../../../build/release-metadata.json'
 
@@ -14,29 +18,119 @@ export function RemoteAboutSettings({ updatesApi }: { updatesApi?: AppUpdatesApi
   const updates = useAppUpdates(desktopHosted ? null : updatesApi ?? null)
   const [current, setCurrent] = useState<AppUpdateSnapshot | null>(null)
   const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let active = true
-    void client.request<{ version: string }>('app.info').then(info => {
-      if (!active) return
-      setCurrent({ currentVersion: info.version, status: 'idle',
-        currentRelease: currentReleaseFromBundledSources(
-          info.version,
-          desktopHosted ? releaseNotes : null,
-          desktopHosted ? releaseMetadata : null
-        ),
-        availableRelease: null,
-        lastCheckSource: null, checkedAt: null, lastSuccessfulCheckAt: null,
-        downloadPercent: null, transferredBytes: null, totalBytes: null, bytesPerSecond: null,
-        failureReason: null, pendingPrompt: null })
-    }, () => { if (active) setFailed(true) })
-    return () => { active = false }
-  }, [client, desktopHosted])
-  const snapshot = desktopHosted ? current : updates.snapshot && {
-    ...updates.snapshot, currentRelease: updates.snapshot.currentRelease ?? current?.currentRelease ?? null
-  }
+  const [reading, setReading] = useState(true)
+  // 只有最后一次读取能写回状态；卸载后任何回写都丢弃（和原先的 active 标志同一口径）。
+  const generation = useRef(0)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const readInstalled = useCallback(async (): Promise<void> => {
+    const ticket = ++generation.current
+    setReading(true)
+    try {
+      const next = await readInstalledVersion(
+        () => client.request<{ version: string }>('app.info'),
+        { notes: releaseNotes, metadata: releaseMetadata }
+      )
+      if (!mounted.current || ticket !== generation.current) return
+      setCurrent(next)
+      setFailed(false)
+    } catch {
+      // 读失败只标事实：保留上一次真实读到的版本，绝不用编造值填上。
+      if (!mounted.current || ticket !== generation.current) return
+      setFailed(true)
+    } finally {
+      if (mounted.current && ticket === generation.current) setReading(false)
+    }
+  }, [client])
+  useEffect(() => { void readInstalled() }, [readInstalled])
+  const bridgeAvailable = updatesApi !== undefined
+  const snapshot = desktopHosted ? current : mergeServerUpdateSnapshot(updates.snapshot, current, bridgeAvailable)
+  // app.info 读取失败是独立事实：三种宿主形态都上报，绝不因为「没有更新桥接」被吞掉。
+  const versionReadFailed = failed
+  // loadError 只描述「更新状态」读不到，不含版本读取；两者互不覆盖。
+  const loadError = desktopHosted ? false : bridgeAvailable && updates.loadError
+  // 只读宿主的「重试」必须重读 app.info；desktopHosted 下 updates.check() 是空操作，不能接它。
+  const retryRead = useCallback(() => { void readInstalled() }, [readInstalled])
+  // 三形态的初读都以 app.info 为准：reading 未落定前不许把「版本未知/读取失败」当结论。
+  const loading = remoteAboutLoading({ reading, desktopHosted, updatesLoading: updates.loading })
   return <AboutUpdatesSettingsView snapshot={snapshot} product={desktopHosted ? 'desktop' : 'server'} readOnly={desktopHosted}
-    canUpdate={!desktopHosted && !!updatesApi} loading={desktopHosted ? !current && !failed : updates.loading}
-    loadError={desktopHosted ? failed : updates.loadError} actionError={desktopHosted ? null : updates.actionError}
+    canUpdate={!desktopHosted && bridgeAvailable} loading={loading}
+    loadError={loadError} actionError={desktopHosted ? null : updates.actionError}
+    onRetryRead={retryRead}
+    versionReadFailed={versionReadFailed}
     onSetAutoCheck={desktopHosted ? undefined : updates.setAutoCheck}
     onCheck={() => { void updates.check() }} onDownload={() => { void updates.download() }} onInstall={() => { void updates.install() }} />
+}
+
+/**
+ * 只读宿主上「当前版本」的唯一读取入口：`app.info` 读失败就抛，由调用方如实显示错误并允许
+ * 重试，绝不编造版本号（PiBot `ClientUpdateSection.tsx:70-77` 把当前版本与状态拆成独立事实行）。
+ * 复用方式：同一个函数挂载时读一次、用户点「重试」时再读一次，读到的永远是同一个形状。
+ */
+export async function readInstalledVersion(
+  requestAppInfo: () => Promise<{ version: string }>,
+  bundled: { notes?: string | null; metadata?: BundledReleaseMetadata | null } = {}
+): Promise<AppUpdateSnapshot> {
+  const info = await requestAppInfo()
+  return {
+    currentVersion: info.version,
+    status: 'idle',
+    currentRelease: currentReleaseFromBundledSources(info.version, bundled.notes ?? null, bundled.metadata ?? null),
+    availableRelease: null,
+    lastCheckSource: null, checkedAt: null, lastSuccessfulCheckAt: null,
+    downloadPercent: null, transferredBytes: null, totalBytes: null, bytesPerSecond: null,
+    failureReason: null, pendingPrompt: null
+  }
+}
+
+/**
+ * 「关于」页的 loading 推导（三形态单一事实源）：
+ * - desktopHosted：只等 `app.info`（没有更新桥接，`updates` 永远是空操作）；
+ * - Server 有/无 updatesApi：`app.info` 与更新快照谁没落定都要等，先到者不得提前宣布「版本未知/失败」。
+ * 单独导出是为了在无 DOM 的测试里直接验证 wrapper 的推导（而不是给 View 手塞 loading）。
+ */
+export function remoteAboutLoading(input: {
+  reading: boolean
+  desktopHosted: boolean
+  updatesLoading: boolean
+}): boolean {
+  return input.reading || (!input.desktopHosted && input.updatesLoading)
+}
+
+/**
+ * `app.info` 给出的版本是真实事实，因此「更新状态读不到」不得把它抹掉。
+ * PiBot@6741737b8c0f0bfc45b92f1dcb0bb4d074f28666 `web/src/ClientUpdateSection.tsx:70-77`（已读）把
+ * 当前版本 / 状态 / 新版本画成三条独立事实行，一行读不到不影响其它行；这里沿用同一口径：
+ *
+ * - Server 已回报更新快照：原样保留，只在它没给出时用本机真实版本/日志兜底；本机日志只有在它的
+ *   version 与采纳的 currentVersion 归一化后相等（去掉前导 v）时才回填，否则如实缺席——
+ *   绝不把 0.1.0 的日志贴给 0.1.1；
+ * - 本 Host 没有更新桥接：保留真实版本，并如实说「这里不能用自动更新」（check_failed ·
+ *   updater_unavailable），绝不说「版本暂不可用」，也绝不编造版本号；
+ * - 桥接存在但首次读取失败：保留真实版本，状态留空，由 `loadError` 走诚实的错误 + 重试。
+ */
+export function mergeServerUpdateSnapshot(
+  server: AppUpdateSnapshot | null,
+  installed: AppUpdateSnapshot | null,
+  bridgeAvailable: boolean
+): AppUpdateSnapshot | null {
+  if (server) {
+    const currentVersion = server.currentVersion.trim() ? server.currentVersion : installed?.currentVersion ?? ''
+    // 日志属于版本：归一化（去掉前导 v，和 AboutUpdatesSettings 的口径一致）后不等就不回填。
+    const normalizedVersion = currentVersion.trim().replace(/^v/iu, '')
+    const bundledRelease = installed?.currentRelease ?? null
+    const bundledVersion = bundledRelease ? bundledRelease.version.trim().replace(/^v/iu, '') : ''
+    const matchingRelease = bundledRelease && bundledVersion && bundledVersion === normalizedVersion
+      ? bundledRelease
+      : null
+    return {
+      ...server,
+      currentVersion,
+      currentRelease: server.currentRelease ?? matchingRelease
+    }
+  }
+  if (!installed) return null
+  return bridgeAvailable
+    ? { ...installed, status: 'idle', failureReason: null }
+    : { ...installed, status: 'check_failed', failureReason: 'updater_unavailable' }
 }

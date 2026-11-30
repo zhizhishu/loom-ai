@@ -1,14 +1,34 @@
-/* 语义移植自 mikka-current@250d2451（Win11 loom\_artifacts\reference-repos\mikka-current，或 Bero /bundles/refs/mikka-current）：components/devices/devices-settings.tsx:15-27、lib/device-revocation.ts:10-37。
- * 跨栈移植（Next/Postgres → React/Rust JSON store），没有逐字节复制；设备身份以 Host 的登录设备登记为准，
- * 标签只作展示，不能当成物理设备指纹。撤销停止该设备的全部会话，不猜测较早登录的旧身份。 */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+/* 登录设备（LOOM 设置页自有实现）。
+ *
+ * 这个文件只做一件事：把 Host 的登录设备登记投影成设置行，并把撤销写成一次显式的 Host 写入。
+ * 分层是刻意的，四层之间只通过下面这些具名函数/组件相接，任一层都能单独读、单独验：
+ *
+ *   1. 事实（readDevice / devicesFromPage）：只接受 Host 原样给的字段——64 位 hex 的 deviceId、
+ *      可选 label、毫秒时间戳、可选 online。缺的、异常的都不补：时间读不出就是 0（本仓既有的
+ *      “时间未知”约定，0 不等于 1970 年登录），没有 Host 签发 id 的行整行丢弃。
+ *   2. 展示（deviceStateLabel / deviceIdTail / deviceLabelNeedsTail / deviceLabelParts /
+ *      deviceDisplayLabel / formatDeviceTime）：状态只从 revokedAt、online、sessionCount 三个
+ *      Host 事实推出；label 只是标签，空标签、Host 默认标签或重名标签用 deviceId 末四位区分，
+ *      不按序号、登录时间或 IP 猜设备。“本机”只在端口真的回传了这个 deviceId 时出现。
+ *   3. 读写状态机（PairedDevicesSection）：一个 list 状态 + 一个写入互斥。第一次读不到只报错误
+ *      并给重试，不画成空列表；之后的刷新失败保留上一批真值并单独说明；撤销成功后先按回执把
+ *      这一行标成已撤销，再重新读 Host 自己的结果。卸载、StrictMode 重挂、迟到的响应都不写回。
+ *   4. 确认（PairedDeviceRow + SurfaceDialog）：撤销只有一条入口——行 → 确认框 → 端口
+ *      revoke。取消只关掉确认框，不改变读取循环、列表和任何后台状态。
+ *
+ * 边界：不新增 RPC、字段、存储、迁移或权限模型，不猜硬件与版本；端口缺失时整块不渲染。
+ * Host 侧的 Owner/Member 可见性与撤销准入由凭据登记表判定（成员只看到并能撤销自己的设备，
+ * 越权与不存在返回同一个 NotFound），这里只如实显示失败并允许重试，不自行假设调用者权限。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BusinessEnvironment } from '../business-environment'
+import { uiAttribute } from '../interface-language'
 import { FormMessage, SurfaceDialog } from './Controls'
 import { Icon } from './icons'
 import { hostFeatureError } from './host-services'
 
-/** The Host's read-only login-device row, matching the Web client's optional
- * `PairedDevicesApi`. Desktop has no such provider, so the block stays absent. */
+/** 一台 Host 登记的登录设备，字段与 Web 边界的 `PairedDeviceRecord` 一致：`deviceId` 是唯一的
+ * 持久身份，`label` 只是展示辅助，`online` / `sessionCount` 只在 Host 真的给了才存在。 */
 export interface PairedDeviceView {
   deviceId: string
   label: string
@@ -23,19 +43,30 @@ export interface PairedDeviceView {
 export interface PairedDevicesList { devices: PairedDeviceView[] }
 export interface PairedDeviceRevocation { deviceId: string; revokedAt: number }
 
-/** The optional provider `BusinessEnvironment` may carry on the Web boundary. */
+/** `BusinessEnvironment` 可选携带的端口。Desktop 不注入，所以这块整块不出现；
+ * `currentDeviceId` 保持可选：旧端口（或 Desktop 的桩）本来就不认识“本页是哪台设备”。 */
 export interface PairedDevicesPort {
   list(): Promise<PairedDevicesList | readonly PairedDeviceView[] | null | undefined>
   revoke(deviceId: string): Promise<PairedDeviceRevocation>
+  currentDeviceId?(): string | null
 }
 
+/** 只有 Host 签发的 id 才是身份：64 位小写 hex，和 Web 边界在调用 revoke 前校验的形状一致。 */
 const DEVICE_ID = /^[a-f0-9]{64}$/
 const MAX_LABEL = 60
+/** `Web 设备` 是 Rust 侧的 `DEFAULT_DEVICE_LABEL`；`未命名设备` 是本文件给空标签留的占位。
+ * 两者都不指向任何一台具体设备，所以都补 id 短尾。它们是行上的“值”，不是界面文案：必须保持
+ * 字面稳定才能做默认标签判定，因此不经过语言目录。 */
+const DEFAULT_DEVICE_LABELS: ReadonlySet<string> = new Set(['Web 设备', '未命名设备'])
+const UNNAMED_LABEL = '未命名设备'
+/** 列表只是登录登记，不是实时在线状态；10 秒一次足够发现“在别的设备上登录/被撤销”。 */
+const DEVICE_POLL_MS = 10_000
 
 function validRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** Host 的时间是毫秒。零、负数、解析不出的字符串一律回到 0（= 时间未知），不编一个时间。 */
 function readTime(value: unknown): number {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value
   if (typeof value === 'string') {
@@ -45,6 +76,7 @@ function readTime(value: unknown): number {
   return 0
 }
 
+/** 一行只保留能证明的事实：没有 Host 签发 id 的行返回 null（既不能区分也不能撤销）。 */
 function readDevice(value: unknown): PairedDeviceView | null {
   if (!validRecord(value)) return null
   const deviceId = typeof value.deviceId === 'string' ? value.deviceId : typeof value.id === 'string' ? value.id : ''
@@ -53,11 +85,12 @@ function readDevice(value: unknown): PairedDeviceView | null {
   const revokedAt = value.revokedAt === null || value.revokedAt === undefined ? null : readTime(value.revokedAt)
   return {
     deviceId,
-    label: label || '未命名设备',
+    label: label || UNNAMED_LABEL,
     cloudUserId: typeof value.cloudUserId === 'string' ? value.cloudUserId : '',
     pairedAt: readTime(value.pairedAt),
     lastUsedAt: readTime(value.lastUsedAt),
     revokedAt,
+    // online 只在 Host 真的给了布尔值时才存在；否则保持缺失，由展示层决定能不能说“在线”。
     ...(typeof value.online === 'boolean' ? { online: value.online } : {}),
     ...(typeof value.sessionCount === 'number' && Number.isSafeInteger(value.sessionCount) && value.sessionCount >= 0 ? { sessionCount: value.sessionCount } : {})
   }
@@ -68,121 +101,273 @@ function asPort(value: unknown): PairedDevicesPort | null {
   return typeof value.list === 'function' && typeof value.revoke === 'function' ? value as unknown as PairedDevicesPort : null
 }
 
-/** Read the optional `BusinessEnvironment.devices` provider. Desktop injects
- * none, so the section renders nothing rather than inventing an empty account.
- * The provider is the authenticated Web boundary; this component never calls a
- * route or reads a credential on its own. */
+/** 读可选的 `BusinessEnvironment.devices` 端口。Desktop 什么都不注入，于是这块不渲染，
+ * 而不是画一个空账户。端口就是已登录的边界，本组件自己不发路由、不读凭据。 */
 export function pairedDevicesPort(environment: BusinessEnvironment): PairedDevicesPort | null {
   return asPort((environment as BusinessEnvironment & { devices?: unknown }).devices)
 }
 
-function devicesFromPage(page: PairedDevicesList | readonly PairedDeviceView[] | null | undefined): PairedDeviceView[] {
+/** `null` = 端口根本没给出可读列表：那是“这次读不到”，不是“没有设备”，交给调用方保留旧值并报错。 */
+function devicesFromPage(page: PairedDevicesList | readonly PairedDeviceView[] | null | undefined): PairedDeviceView[] | null {
   const value: unknown = page
-  const rows: readonly unknown[] = Array.isArray(value)
+  const rows: readonly unknown[] | null = Array.isArray(value)
     ? value
-    : validRecord(value) && Array.isArray(value.devices) ? value.devices : []
+    : validRecord(value) && Array.isArray(value.devices) ? value.devices : null
+  if (!rows) return null
   return rows.map(readDevice).filter((row): row is PairedDeviceView => row !== null)
 }
 
-/** Host timestamps are milliseconds; a zero/missing value is not a 1970 login. */
+/** Host 时间戳是毫秒；零或缺失不是“1970 年登录”。 */
 export function formatDeviceTime(value: number): string {
-  if (!Number.isSafeInteger(value) || value <= 0) return '时间未知'
+  if (!Number.isSafeInteger(value) || value <= 0) return uiAttribute('时间未知')
   return new Date(value).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
+/** 状态只从 Host 的三个事实推出，顺序固定：已撤销 > 在线 > 已配对。
+ * `online === false` 是 Host 的明确结论，不会被 `sessionCount` 翻成在线；Host 没给 `online`
+ * （旧端口）时才看活动会话数；两者都没有就只说“已配对”，不猜在不在线。 */
 export function deviceStateLabel(device: Pick<PairedDeviceView, 'revokedAt' | 'online' | 'sessionCount'>): string {
-  if (device.revokedAt !== null) return '已撤销'
-  if (device.online === true || (device.online === undefined && (device.sessionCount ?? 0) > 0)) return '在线'
-  return '已配对'
+  if (device.revokedAt !== null) return uiAttribute('已撤销')
+  if (device.online === true) return uiAttribute('在线')
+  if (device.online === undefined && (device.sessionCount ?? 0) > 0) return uiAttribute('在线')
+  return uiAttribute('已配对')
 }
 
-/** One row is pure so the phone layout and revoked presentation can be checked
- * without a running Host. `data-device-state` is the E3 hook, not decoration. */
-export function PairedDeviceRow({ device, busy, onRevoke }: {
+/** 设备 id 的末四位，写成 `····a1b2`。id 是这一行唯一的持久身份，所以两行标签相同或都是默认
+ * 标签时，只靠这串短尾区分：不哈希、不改 label 本身，也不拿它当物理设备指纹。 */
+export function deviceIdTail(deviceId: string): string {
+  return `····${deviceId.trim().toLowerCase().slice(-4)}`
+}
+
+/** 只有标签本身分辨不了这一行时才补短尾：空标签、Host 的默认标签，或同一批里重名。
+ * 重名按 deviceId 比较，同一行与自己做对照不算重复。 */
+export function deviceLabelNeedsTail(
+  device: Pick<PairedDeviceView, 'deviceId' | 'label'>,
+  peers: readonly Pick<PairedDeviceView, 'deviceId' | 'label'>[] = []
+): boolean {
+  const label = device.label.trim()
+  if (!label || DEFAULT_DEVICE_LABELS.has(label)) return true
+  return peers.some(peer => peer.deviceId !== device.deviceId && peer.label.trim() === label)
+}
+
+/** 一行名字的两半：原样保留的 label，和“光看 label 分不开”时才出现的 id 短尾。
+ * 行内展示、确认框标题和撤销按钮的无障碍名都读这一份结果，不会各说各的。 */
+export function deviceLabelParts(
+  device: Pick<PairedDeviceView, 'deviceId' | 'label'>,
+  peers: readonly Pick<PairedDeviceView, 'deviceId' | 'label'>[] = []
+): { label: string; tail: string | null } {
+  return { label: device.label, tail: deviceLabelNeedsTail(device, peers) ? deviceIdTail(device.deviceId) : null }
+}
+
+/** 一行写不开两段的地方（确认框标题、无障碍名）用的单行名。 */
+export function deviceDisplayLabel(
+  device: Pick<PairedDeviceView, 'deviceId' | 'label'>,
+  peers: readonly Pick<PairedDeviceView, 'deviceId' | 'label'>[] = []
+): string {
+  const { label, tail } = deviceLabelParts(device, peers)
+  return tail ? `${label} ${tail}` : label
+}
+
+/** 这个页面自己登录的是哪台设备，只认端口给出的 Host deviceId：方法缺失、抛错、或返回值不是
+ * Host 签发的 id 时一律 null，整张表都不标“本机”。标签、UA、IP 都不能顶替这个事实。 */
+export function portCurrentDeviceId(port: PairedDevicesPort | null): string | null {
+  try {
+    const value = port?.currentDeviceId?.()
+    return typeof value === 'string' && DEVICE_ID.test(value) ? value : null
+  } catch {
+    // 读不到就是不知道；不因此断言“不是本机”以外的任何结论。
+    return null
+  }
+}
+
+/** 只有同一份 Host id 且这台设备还没被撤销，才允许标“本机”：已撤销的登录不再是本页的会话。 */
+export function deviceIsCurrent(
+  device: Pick<PairedDeviceView, 'deviceId' | 'revokedAt'>,
+  hostDeviceId: string | null
+): boolean {
+  return hostDeviceId !== null && device.deviceId === hostDeviceId && device.revokedAt === null
+}
+
+/** 一次读取的结果：成功给整份行，失败给一条已经翻成人话的错误。 */
+type PairedDeviceRead = { ok: true; devices: PairedDeviceView[] } | { ok: false; message: string }
+/** `devices === null` = 还没有任何 Host 答复落地。两个错误位分开是刻意的：第一次读不到时没有
+ * 可保留的值（readError），之后的刷新失败必须保住上一批真值（refreshError）。 */
+type PairedDeviceListState = { devices: PairedDeviceView[] | null; readError: string; refreshError: string }
+
+const NO_DEVICES_READ: PairedDeviceListState = { devices: null, readError: '', refreshError: '' }
+
+function applyDeviceRead(current: PairedDeviceListState, result: PairedDeviceRead): PairedDeviceListState {
+  if (result.ok) return { devices: result.devices, readError: '', refreshError: '' }
+  if (current.devices) return { devices: current.devices, readError: '', refreshError: result.message }
+  return { devices: null, readError: result.message, refreshError: '' }
+}
+
+/** Host 撤销回执里的时间；回执没给可用值时沿用本仓的“时间未知”（0），不拿本机时钟冒充。 */
+function hostRevokedAt(result: unknown): number {
+  return readTime(validRecord(result) ? result.revokedAt : undefined)
+}
+
+/** 撤销成功后先按回执标这一行：状态由 revokedAt 决定，`online`/`sessionCount` 留给下一次
+ * Host 列表覆盖，本文件不替 Host 推断会话数。 */
+function applyRevocation(current: PairedDeviceListState, deviceId: string, revokedAt: number): PairedDeviceListState {
+  if (!current.devices) return current
+  return {
+    ...current,
+    devices: current.devices.map(row => row.deviceId === deviceId ? { ...row, revokedAt } : row)
+  }
+}
+
+/** 一行是纯的：手机版式与“已撤销”呈现都能在没有 Host 的情况下读出来。
+ * `data-device-state` 是既有脚本钩子；`data-device-current` 只在 Host 说这台设备就是本页时出现。 */
+export function PairedDeviceRow({ device, busy, current = false, peers = [], onRevoke }: {
   device: PairedDeviceView
   busy: boolean
+  /** 只有 `port.currentDeviceId()` 回的正是这一行的 id 时才为 true。 */
+  current?: boolean
+  /** 同一批其他行：默认/重名标签靠它们判断要不要补 id 短尾。 */
+  peers?: readonly PairedDeviceView[]
   onRevoke(device: PairedDeviceView): void
 }) {
+  const { label, tail } = deviceLabelParts(device, peers)
+  const name = tail ? `${label} ${tail}` : label
+  const revoked = device.revokedAt !== null
   const state = deviceStateLabel(device)
-  return <article className="ln-native-resource ln-paired-device" data-device-id={device.deviceId} data-device-state={device.revokedAt === null ? 'active' : 'revoked'}>
+  return <article className="ln-native-resource ln-paired-device" data-device-id={device.deviceId} data-device-state={revoked ? 'revoked' : 'active'} data-device-current={current ? 'true' : undefined}>
     <span className="ln-native-type"><Icon name="globe" size={19}/></span>
     <div className="ln-native-resource-copy">
-      <strong>{device.label}</strong>
-      <p>{state} · 最近使用 {formatDeviceTime(device.lastUsedAt)}</p>
-      <small>配对于 {formatDeviceTime(device.pairedAt)}</small>
+      <div className="ln-paired-device-name">
+        <strong>{label}{tail && <span className="ln-paired-device-tail">{tail}</span>}</strong>
+        {current && <span className="ln-paired-device-current">{uiAttribute('本机')}</span>}
+      </div>
+      <p>{state} · {uiAttribute('最近使用')} {formatDeviceTime(device.lastUsedAt)}</p>
+      <small>{uiAttribute('配对于')} {formatDeviceTime(device.pairedAt)}</small>
     </div>
-    <button type="button" className="ln-action" disabled={busy || device.revokedAt !== null} aria-label={`撤销 ${device.label} 的登录`} onClick={() => onRevoke(device)}>{device.revokedAt !== null ? '已撤销' : busy ? '撤销中…' : '撤销登录'}</button>
+    {/* 已撤销是真的不能再撤销（原生 disabled）；正在撤销只是这一次请求还在飞，用 aria-disabled
+        保住焦点和 Tab 顺序，点击由组件外的互斥位丢弃。 */}
+    <button type="button" className="ln-action" disabled={revoked} aria-disabled={busy || undefined} aria-label={uiAttribute('撤销 {0} 的登录', name)}
+      onClick={() => { if (revoked || busy) return; onRevoke(device) }}>{revoked ? uiAttribute('已撤销') : busy ? uiAttribute('撤销中…') : uiAttribute('撤销登录')}</button>
   </article>
 }
 
-/** 登录设备: browser and phone logins registered by the Host's Web boundary.
- * This is deliberately separate from 执行节点 above: a device can hold an
- * authenticated session without running any agent work. */
+/** 登录设备：Host 的 Web 边界登记的浏览器与手机登录。故意和执行节点分开——
+ * 一台设备可以只有登录会话，完全不执行任何助手工作。 */
 export function PairedDevicesSection({ environment, theme }: { environment: BusinessEnvironment; theme: 'day' | 'night' }) {
   const port = useMemo(() => pairedDevicesPort(environment), [environment])
-  const [devices, setDevices] = useState<PairedDeviceView[] | null>(null)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState<string | null>(null)
+  const [list, setList] = useState<PairedDeviceListState>(NO_DEVICES_READ)
   const [confirm, setConfirm] = useState<PairedDeviceView | null>(null)
+  const [revoking, setRevoking] = useState<string | null>(null)
+  const [revokeError, setRevokeError] = useState('')
+  const alive = useRef(true)
+  // 撤销是真实写入：一个互斥位保证一次只有一个 Host 写入，写的时候也不再发新的 list。
+  const writing = useRef(false)
+  // 只有最新一次读取能落回 state；撤销成功推进 epoch，把撤销前发出的响应整条作废。
+  const ticket = useRef(0)
+  const epoch = useRef(0)
 
-  const load = useCallback(async () => {
-    if (!port) return
+  const read = useCallback(async () => {
+    if (!port || writing.current) return
+    const mine = ++ticket.current
+    const at = epoch.current
+    const settle = (result: PairedDeviceRead): void => {
+      // 卸载后、或这条响应已被更新的读取/撤销超过时，整条丢弃。
+      if (!alive.current || mine !== ticket.current || at !== epoch.current) return
+      setList(current => applyDeviceRead(current, result))
+    }
     try {
-      setDevices(devicesFromPage(await port.list()))
-      setError('')
+      const devices = devicesFromPage(await port.list())
+      // 端口答不出列表：这是读失败，不是“没有登录设备”。
+      if (devices) settle({ ok: true, devices })
+      else settle({ ok: false, message: hostFeatureError(undefined) })
     } catch (cause) {
-      setError(hostFeatureError(cause))
+      settle({ ok: false, message: hostFeatureError(cause) })
     }
   }, [port])
 
+  // StrictMode 的 setup-cleanup-setup 是安全的：每次 setup 先把 alive 置回 true，cleanup 只关
+  // 自己那轮的定时器与监听；上一轮的迟到响应被 ticket/alive 两道判断挡在外面。
   useEffect(() => {
     if (!port) return
-    let alive = true
-    const read = async () => {
-      try {
-        const rows = devicesFromPage(await port.list())
-        if (!alive) return
-        setDevices(rows)
-        setError('')
-      } catch (cause) {
-        if (alive) setError(hostFeatureError(cause))
-      }
-    }
+    alive.current = true
     void read()
-    const timer = setInterval(() => { void read() }, 10_000)
-    return () => { alive = false; clearInterval(timer) }
-  }, [port])
+    const timer = setInterval(() => { if (typeof document === 'undefined' || !document.hidden) void read() }, DEVICE_POLL_MS)
+    const wake = (): void => { if (typeof document === 'undefined' || !document.hidden) void read() }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake)
+    return () => {
+      alive.current = false
+      clearInterval(timer)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake)
+    }
+  }, [port, read])
 
-  const revoke = async () => {
-    if (!port || !confirm || busy) return
+  const choose = useCallback((device: PairedDeviceView) => {
+    // 写入在飞时不再开第二个确认：这次撤销还没有结论。
+    if (writing.current) return
+    setRevokeError('')
+    setConfirm(device)
+  }, [])
+
+  const revoke = useCallback(async () => {
     const device = confirm
-    setBusy(device.deviceId)
-    setError('')
+    if (!port || !device || writing.current) return
+    writing.current = true
+    setRevoking(device.deviceId)
+    setRevokeError('')
     try {
       const result = await port.revoke(device.deviceId)
-      const revokedAt = Number.isSafeInteger(result?.revokedAt) && result.revokedAt >= 0 ? result.revokedAt : Date.now()
-      setDevices(current => current?.map(row => row.deviceId === device.deviceId ? { ...row, revokedAt, online: false, sessionCount: 0 } : row) ?? current)
+      if (!alive.current) return
+      // Host 已经受理：先按回执把这一行标出来，再让下一次 list 用 Host 自己的结果覆盖它。
+      epoch.current++
+      setList(current => applyRevocation(current, device.deviceId, hostRevokedAt(result)))
       setConfirm(null)
-      await load()
     } catch (cause) {
-      setError(hostFeatureError(cause))
+      // 失败留在确认框里：已确认的对象还在，用户看到的不是“成功”，列表也保持上一批真值。
+      if (alive.current) setRevokeError(hostFeatureError(cause))
+      return
     } finally {
-      setBusy(null)
+      writing.current = false
+      if (alive.current) setRevoking(null)
     }
-  }
+    // 只有真的撤销成功才重读；失败保持原样，等用户自己决定重试还是取消。
+    void read()
+  }, [confirm, port, read])
 
   if (!port) return null
-  return <section className="ln-settings-block ln-paired-devices" aria-label="登录设备">
-    <div className="ln-panel-title"><div><h3>登录设备</h3><small>这些浏览器或手机使用你的账号登录过本机 Host。撤销只停止这台设备的登录，不影响其他设备。</small></div></div>
-    {error && <FormMessage error>{error}</FormMessage>}
-    {devices === null
-      ? <p className="ln-native-help" aria-busy="true">正在读取登录设备…</p>
-      : devices.length === 0
-        ? <div className="ln-native-empty"><Icon name="globe" size={28}/><strong>还没有登录设备记录</strong><p>用手机扫码配对，或用浏览器登录后，这里会显示每台设备最近使用的时间。</p></div>
-        : devices.map(device => <PairedDeviceRow key={device.deviceId} device={device} busy={busy === device.deviceId} onRevoke={setConfirm}/>)}
-    <p className="ln-native-help">设备列表来自 Host 的登录登记，不是物理设备指纹。清空浏览器存储后重新登录会登记为新设备，旧行保留“已撤销”或最近使用记录。</p>
-    <SurfaceDialog open={confirm !== null} title="撤销这台设备的登录？" description="该设备上的会话会立即失效；它需要重新登录，或在 Desktop 重新扫码配对。这个操作不能恢复原来的登录。" theme={theme} className="ln-room-dialog" onClose={() => { if (!busy) setConfirm(null) }}>
-      <div className="ln-room-content">{confirm && <><div className="ln-review-card"><h3>{confirm.label}</h3><p>最近使用 {formatDeviceTime(confirm.lastUsedAt)}</p><small>配对于 {formatDeviceTime(confirm.pairedAt)}</small></div>{error && <FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={Boolean(busy)} onClick={() => setConfirm(null)}>取消</button><button type="button" className="ln-action is-danger" disabled={Boolean(busy)} onClick={() => { void revoke() }}>{busy ? '撤销中…' : '撤销登录'}</button></footer></>}</div>
+  const hostDeviceId = portCurrentDeviceId(port)
+  const rows = list.devices ?? []
+  const busy = revoking !== null
+  // 确认框跟最新的 Host 行走（标签、时间可能刚被刷新），找不到就退回开框时的快照。
+  const target = confirm ? (rows.find(row => row.deviceId === confirm.deviceId) ?? confirm) : null
+  return <section className="ln-settings-block ln-paired-devices" aria-label={uiAttribute('登录设备')}>
+    <div className="ln-panel-title"><div><h3>{uiAttribute('登录设备')}</h3><small>{uiAttribute('这些浏览器或手机使用你的账号登录过本机 Host。撤销只停止这台设备的登录，不影响其他设备。')}</small></div></div>
+    {list.refreshError && <FormMessage error>{uiAttribute('刷新失败，保留上次结果。')} {list.refreshError}</FormMessage>}
+    {list.devices === null
+      ? list.readError
+        ? <div className="ln-native-empty" role="alert">
+          <Icon name="globe" size={28}/>
+          <strong>{uiAttribute('读取失败')}</strong>
+          <p>{list.readError}</p>
+          <button type="button" className="ln-action" aria-disabled={busy || undefined} onClick={() => { if (!busy) void read() }}>{uiAttribute('重新读取')}</button>
+        </div>
+        : <p className="ln-native-help" aria-busy="true">{uiAttribute('正在读取登录设备…')}</p>
+      : rows.length === 0
+        ? <div className="ln-native-empty"><Icon name="globe" size={28}/><strong>{uiAttribute('还没有登录设备记录')}</strong><p>{uiAttribute('用手机扫码配对，或用浏览器登录后，这里会显示每台设备最近使用的时间。')}</p></div>
+        : rows.map(device => <PairedDeviceRow key={device.deviceId} device={device} peers={rows} current={deviceIsCurrent(device, hostDeviceId)} busy={revoking === device.deviceId} onRevoke={choose}/>)}
+    {revokeError && target === null && <FormMessage error>{revokeError}</FormMessage>}
+    <p className="ln-native-help">{uiAttribute('设备列表来自 Host 的登录登记，不是物理设备指纹。清空浏览器存储后重新登录会登记为新设备，旧行保留“已撤销”或最近使用记录。')}</p>
+    <SurfaceDialog open={target !== null} title={uiAttribute('撤销这台设备的登录？')} description={uiAttribute('该设备上的会话会立即失效；它需要重新登录，或在 Desktop 重新扫码配对。这个操作不能恢复原来的登录。')} theme={theme} className="ln-room-dialog" onClose={() => { if (!writing.current) setConfirm(null) }}>
+      <div className="ln-room-content">{target && <>
+        <div className="ln-review-card">
+          <h3>{deviceDisplayLabel(target, rows)}</h3>
+          <p>{uiAttribute('最近使用')} {formatDeviceTime(target.lastUsedAt)}</p>
+          <small>{uiAttribute('配对于')} {formatDeviceTime(target.pairedAt)}</small>
+          {deviceIsCurrent(target, hostDeviceId) && <small>{uiAttribute('本机')}</small>}
+        </div>
+        {revokeError && <FormMessage error>{revokeError}</FormMessage>}
+        <footer className="ln-form-actions">
+          <button type="button" className="ln-action" aria-disabled={busy || undefined} onClick={() => { if (!busy) setConfirm(null) }}>{uiAttribute('取消')}</button>
+          <button type="button" className="ln-action is-danger" aria-disabled={busy || undefined} onClick={() => { void revoke() }}>{busy ? uiAttribute('撤销中…') : uiAttribute('撤销登录')}</button>
+        </footer>
+      </>}</div>
     </SurfaceDialog>
   </section>
 }

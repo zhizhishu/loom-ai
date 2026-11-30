@@ -17,9 +17,9 @@ update candidate.
 ## Installed release
 
 Desktop `AppUpdatesApi.get()` and `onChanged()` always include `currentRelease: AppUpdateRelease`. Its `version` is the
-running `currentVersion` without an optional leading `v`, `releaseName` is `Rovai AI v<version>`, and `releaseDate` is
+running `currentVersion` without an optional leading `v`, `releaseName` is `LOOM v<version>`, and `releaseDate` is
 `null` because the bundled source has no publication date. The `releaseNotes` field contains the exact bundled
-`build/release-notes.md` text only when its first non-empty line is exactly `# Rovai AI v<version>`, its body is
+`build/release-notes.md` text only when its first non-empty line is exactly `# LOOM v<version>`, its body is
 non-empty, and it is at most 100,000 characters. Otherwise `releaseNotes` is `null`. Older and Server snapshots may
 omit `currentRelease`; the Renderer treats a missing or version-mismatched value as an installed release with no
 built-in notes. It must never substitute the GitHub latest release or a candidate release for that missing content.

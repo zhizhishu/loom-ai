@@ -14,10 +14,11 @@ describe('settings sections table', () => {
     expect(SETTINGS_SECTIONS.filter(row => row.group === 'personal').map(row => row.id)).toEqual(['account', 'preferences', 'notifications', 'shortcuts', 'memory', 'diagnostics', 'about'])
     expect(SETTINGS_SECTIONS.filter(row => row.group === 'machine').map(row => row.id)).toEqual(['workspace', 'runtime', 'connections', 'devices'])
   })
-  it('names the tenth section 连接 and marks the five self-titled bodies', () => {
+  it('names the tenth section 连接 and draws every title on the page, not in a body', () => {
     expect(SETTINGS_SECTIONS.find(row => row.id === 'connections')?.title).toBe('连接')
-    for (const row of SETTINGS_SECTIONS) { expect(row.title).not.toBe(''); expect(ICON_NAMES).toContain(row.icon); expect(typeof (row.selfTitled ?? false)).toBe('boolean') }
-    expect(SETTINGS_SECTIONS.filter(row => row.selfTitled).map(row => row.id)).toEqual(['notifications', 'shortcuts', 'memory', 'diagnostics', 'about'])
+    for (const row of SETTINGS_SECTIONS) { expect(row.title).not.toBe(''); expect(ICON_NAMES).toContain(row.icon) }
+    // 2026-11-25: 五个重建的分区不再自带页头，页面统一为每个分区画一个 h1。
+    expect(SETTINGS_SECTIONS.filter(row => 'selfTitled' in row)).toEqual([])
   })
   it('resolves stored and legacy ids', () => {
     expect(resolveSettingsSection(null)).toBe('preferences')

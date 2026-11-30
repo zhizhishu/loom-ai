@@ -295,3 +295,43 @@ it('keeps generated paste identity through local drafts and sends, with explicit
     expect(uploaded).toBe(1)
   } finally { transport.clear() }
 })
+
+it('exports diagnostics under the LOOM download name while keeping Host formats and monitoring name', async () => {
+  const storage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
+  vi.stubGlobal('sessionStorage', storage); vi.stubGlobal('localStorage', storage)
+  vi.stubGlobal('navigator', { platform: 'MacIntel' })
+  vi.stubGlobal('window', { sessionStorage: storage, history: { state: null } })
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const link = { href: '', download: '', click: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => link })
+  const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export')
+  const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+  const operations: string[] = []
+  const fetcher = vi.fn<typeof fetch>(async (url, options) => {
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    const { operation } = JSON.parse(String(options?.body)) as { operation: string }
+    operations.push(operation)
+    if (operation === 'diagnostics.export') return Response.json({ result: { format: 'rovai-diagnostics-v5' } })
+    if (operation === 'monitoring.snapshot') return Response.json({ result: { exportedAt: '2026-11-30T00:00:00.000Z' } })
+    throw new Error(`unexpected request: ${operation}`)
+  })
+  const transport = new ConsoleClient('http://127.0.0.1:8769', fetcher)
+  await transport.login('b'.repeat(64))
+  try {
+    const client = createThreadAdapter(transport, async () => null).environment.client
+    expect(await client.exportDiagnostics()).toEqual({ exported: true })
+    expect(link.download).toBe('loom-diagnostics.json')
+    expect(link.click).toHaveBeenCalledOnce()
+    expect(await client.exportMonitoring({ range: '24h' })).toEqual({ exported: true })
+    // 监控文件名、协议和导出内容都不随品牌改名；只有诊断下载名按候选迁移。
+    expect(link.download).toBe('rovai-runtime-monitoring.json')
+    expect(link.click).toHaveBeenCalledTimes(2)
+    expect(operations).toEqual(['diagnostics.export', 'monitoring.snapshot'])
+    expect(createObjectURL).toHaveBeenCalledTimes(2)
+    expect(revokeObjectURL).not.toHaveBeenCalled()
+  } finally {
+    transport.clear()
+    createObjectURL.mockRestore()
+    revokeObjectURL.mockRestore()
+  }
+})

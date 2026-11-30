@@ -1,37 +1,23 @@
-# Rovai AI v0.5.1
+# LOOM v0.1.0
 
 <!-- lang:zh-CN -->
 
-本次更新支持在创建使命时选用团队，改善会话引用与执行状态展示，并修复多项智能体运行问题。
-
-- 【功能】**创建使命时支持选用团队。** 可直接使用已保存的队员组合、队长和协作指引，也可自定义成员。较长的指引支持展开阅读全文，描述中额外 @ 的队员也会加入使命。
-- 【交互】**优化会话与使命引用。** 长标题自动省略显示，避免撑开输入框和消息气泡，详情中仍可查看完整标题。在公屏 `@` 列表中，可用 Tab、Shift+Tab 切换队员、会话和使命，用 Enter 插入引用。
-- 【交互】**统一执行启动与停止时的提示。** 启动阶段显示“启动中”，尚未开始处理的消息显示“准备中”或“排队中”。停止时保留已有内容和执行步骤，减少重复提示。
-- 【修复】**修复 Claude Code 审批通过后可能一直显示运行中的问题。** 当原生进程已经退出、工具结果未返回时，执行会结束为中断状态，并保留操作结果未知的记录。
-- 【修复】**修复新版 Copilot CLI 无法启动的问题。** 调整启动参数，兼容 Copilot CLI 1.0.103。
-- 【修复】**修复运行时检测使用的路径不一致问题。** 应用启动、重新检测和单项检查统一使用相同的命令搜索路径；主动点击“检查”时会刷新路径，减少 macOS 从 Dock 启动后反复检测失败的情况。
-- 【修复】**补齐 Command Code 写入文件的差异展示。** 对新建文件或空文件写入内容并成功后，可查看新增行数和完整差异，不再只显示一次文件操作。
-- 【优化】**减少 MCP 配置快照的重复写入。** 同一次执行恢复时复用配置快照，并补齐 Grok 临时 MCP 插件的启动清理。
-
-感谢 @arschlochnop 反馈的 Claude Code 审批与运行时检测问题（[#889](https://github.com/murray17/rovai-ai/issues/889)、[#891](https://github.com/murray17/rovai-ai/issues/891)）。
-
-[完整变更](https://github.com/murray17/rovai-ai/compare/v0.5.0...v0.5.1)
+- **手机五步。** 完善从连接、登录到在手机上发消息的五步体验，改进窄屏布局、侧栏和输入区。
+- **思考过程。** 助手的思考内容可以在回复气泡中展开查看，默认收起，并在展示前隐藏敏感信息。
+- **Pi 根修。** 修复内置 Pi 升级后可能无法启动或恢复的问题，保留已有助手的使用设置。
+- **安全配对。** 执行节点使用短时、一次性配对码；远程连接使用加密通道，并限制失败尝试。
+- **安装器权限。** Linux 安装时保留包内文件的原始权限，私密文件的权限不会被放宽；Windows 按当前用户安装，不请求管理员权限，也不强行关闭归属不明的进程。
+- **去预设与新建助手。** 首次启动只保留 Pi 主助手，其余助手由你自己新建；从名字开始，之后随时完善资料与能力。
+- **设置页与品牌。** 11 个设置分区统一使用 LOOM 样式，支持设置搜索和手机折叠导航；关于页使用 LOOM 的版本与更新日志。
 
 ---
 
 <!-- lang:en -->
 
-This release brings team presets to mission creation, improves conversation references and execution status, and fixes several agent runtime issues.
-
-- [Feature] **Use saved teams when creating missions.** Choose an existing teammate lineup, lead, and collaboration guidance, or set up a custom roster. Expand long guidance to read it in full. Additional teammates mentioned in the description also join the mission.
-- [Interaction] **Improve conversation and mission references.** Long titles are ellipsized to fit the input and message bubble, with full titles available in the details. In the public `@` picker, use Tab or Shift+Tab to switch between teammates, conversations, and missions, then Enter to insert a reference.
-- [Interaction] **Make startup and stop feedback consistent.** Show a single startup status, distinguish preparation from queued messages, and retain existing content and execution steps while stopping, with fewer duplicate notices.
-- [Fix] **Fix Claude Code remaining in a running state after approval.** If the native process has exited without returning its tool result, finish the execution as interrupted while retaining an unknown result for the affected operation.
-- [Fix] **Restore startup with newer Copilot CLI releases.** Update launch arguments for compatibility with Copilot CLI 1.0.103.
-- [Fix] **Use consistent command search paths for runtime checks.** Startup, rediscovery, and individual checks now use the same path capture policy. Clicking Check refreshes the paths, reducing repeated detection failures when launching from the macOS Dock.
-- [Fix] **Show complete diffs for Command Code writes from empty content.** Successful writes to new or empty files now show added line counts and the full diff instead of only a file operation.
-- [Improvement] **Reduce duplicate MCP configuration snapshots.** Reuse the snapshot when recovering the same execution, and clean up abandoned temporary Grok MCP plugins at startup.
-
-Thanks to @arschlochnop for reporting the Claude Code approval and runtime detection issues ([#889](https://github.com/murray17/rovai-ai/issues/889), [#891](https://github.com/murray17/rovai-ai/issues/891)).
-
-[Full changelog](https://github.com/murray17/rovai-ai/compare/v0.5.0...v0.5.1)
+- **Five phone steps.** Improved the five-step experience from connecting and signing in to sending messages on your phone, with better narrow-screen layouts, navigation, and input.
+- **Thinking process.** Expand an assistant's thinking inside its reply bubble. It starts collapsed, and sensitive information is hidden before display.
+- **Pi root fix.** Fixed cases where the built-in Pi assistant could fail to start or resume after an upgrade, while preserving existing assistant settings.
+- **Secure pairing.** Execution nodes use short-lived, single-use pairing codes. Remote connections are encrypted, and failed attempts are rate limited.
+- **Installer permissions.** Linux installs keep the file permissions shipped in the package, and private files are never made more permissive. Windows installs per user without requesting administrator rights or force-closing unverified processes.
+- **Create your own assistants.** A fresh start keeps only the Pi lead assistant instead of the old preset roster. Create your assistants from a name and refine their profiles and capabilities later.
+- **Settings and branding.** All 11 settings sections share the LOOM style, with settings search and collapsible phone navigation. About uses LOOM's own version and changelog.

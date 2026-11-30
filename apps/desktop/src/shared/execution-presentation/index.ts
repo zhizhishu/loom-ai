@@ -361,14 +361,14 @@ export function agentRunStateTag(
 
 export function agentRunWaitDetail(waitReason: string | null): string | null {
   return ({
-    delivery_unknown: '智能体是否接收输入尚不可确认；为避免重复执行，Rovai AI 不会盲目重发。',
+    delivery_unknown: '智能体是否接收输入尚不可确认；为避免重复执行，LOOM 不会盲目重发。',
     runtime_delivery: '等待网关把这轮输入投递给运行端。',
     runtime_delivery_recovery: '正在确认上一次输入是否已到达运行端；确认后会继续。',
     runtime_recovery: '正在从已保存的执行、运行会话与输入回执恢复。',
-    network_recovery: '连接中断，等待恢复。确认输入未被接收后，Rovai AI 会自动重试。',
+    network_recovery: '连接中断，等待恢复。确认输入未被接收后，LOOM 会自动重试。',
     network_recovery_blocked: '自动恢复的安全条件已经变化，需要处理。请检查执行记录；确认后可停止本次运行并发送后续任务。',
-    recovery_blocked: '智能体已接受任务，但 Rovai AI 重启后无法确认原任务的最终结果。原请求不会自动重发。',
-    unknown_action_outcome: '受限动作的结果尚不可确认；为避免重复执行，Rovai AI 不会盲目重发。',
+    recovery_blocked: '智能体已接受任务，但 LOOM 重启后无法确认原任务的最终结果。原请求不会自动重发。',
+    unknown_action_outcome: '受限动作的结果尚不可确认；为避免重复执行，LOOM 不会盲目重发。',
     action_execution: '受限动作已交给执行端，等待执行结果。',
     context_compaction: '正在压缩上下文，完成后会继续。',
     skill_projection_drain: '正在写入技能投影，完成后会继续。',

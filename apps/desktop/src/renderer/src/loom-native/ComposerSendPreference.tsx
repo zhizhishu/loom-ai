@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ShortcutPreferences } from '@contracts'
 import { useShortcuts } from '../ShortcutProvider'
-import { SettingRow } from './SettingsPrimitives'
+import { uiAttribute, useUiText } from '../interface-language'
+import { SettingRow, SettingSwitch } from './SettingsPrimitives'
 import './m9-3.css'
 
 /**
@@ -16,7 +17,8 @@ import './m9-3.css'
  *   写成功时内存里不留副本：订阅者全部卸载后别的标签页改了存储，重新挂载必须读到存储现状。
  *
  * 保存失败不假更新：桌面端 `save` 抛错时 snapshot 不会被改（provider 会重新读回服务端值），
- * 这里只把错误报出来。
+ * 这里只把错误报出来。出站写入另有一个同步互斥位：保存还没返回时 `saving` 的 state 尚未刷新，
+ * 同一刻的第二次写入直接丢掉，不会拿旧 revision 再提交一遍。
  */
 export type ComposerSendMode = ShortcutPreferences['sendMode']
 
@@ -138,14 +140,18 @@ export function useComposerSendPreference(): ComposerSendPreferenceState {
   }, [shortcuts])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 同步互斥位：`saving` 要等一次渲染，重复点按不能发出第二次一模一样的写入。
+  const inFlight = useRef(false)
   const save = useCallback(async (mode: ComposerSendMode) => {
     if (!shortcuts) { setError(null); setWebMode(writeWebComposerSendMode(mode)); return }
     const snapshot = shortcuts.snapshot
-    if (!snapshot) { setError('快捷键设置还没读出来，请稍后重试。'); return }
+    if (!snapshot) { setError(uiAttribute('快捷键设置还没读出来，请稍后重试。')); return }
+    if (inFlight.current) return
+    inFlight.current = true
     setSaving(true); setError(null)
     try { await shortcuts.save({ ...snapshot.preferences, sendMode: mode }) }
-    catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : '无法保存发送方式，请重试。') }
-    finally { setSaving(false) }
+    catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : uiAttribute('无法保存发送方式，请重试。')) }
+    finally { inFlight.current = false; setSaving(false) }
   }, [shortcuts])
   return {
     // 桌面端读到设置前一律按默认（回车发送）显示，不掺浏览器本地值。
@@ -160,16 +166,25 @@ export function useComposerSendPreference(): ComposerSendPreferenceState {
 }
 
 /**
- * 可复用的设置项：一行「回车发送」开关（Mikka 的设置行 + `ln-toggle`）。
- * 等设置页挂载后由设置页消费；现在由 ConversationView 通过上面的 hook 消费同一个偏好。
+ * 可复用的设置项：一行「回车发送」开关。行与开关都是 LOOM 设置页自有的原语——
+ * `SettingRow` + `SettingSwitch`（`SettingsPrimitives.tsx`，开关外观沿用 product.css 的 `.ln-toggle`）。
+ * 值、保存与失败都归上面的 hook：读不到时真禁用（`disabled`），保存中只标忙（`busy` → `aria-disabled`），
+ * 控件留在 Tab 顺序与焦点环里，不掉焦也不重复提交。设置页挂载后由设置页消费；
+ * 现在由 ConversationView 通过上面的 hook 消费同一个偏好。
  */
 export function ComposerSendPreference(): React.JSX.Element {
+  const t = useUiText()
   const { sendMode, platform, loading, saving, error, setSendMode } = useComposerSendPreference()
   const on = sendMode === 'enter'
+  // 说明文字在界面上走语言目录；纯函数 `composerSendModeDescription` 保持它的中文返回契约，
+  // 其它调用方（以及它的测试）照旧拿中文。
+  const description = sendMode === 'enter'
+    ? t('Enter 发送，Shift + Enter 换行')
+    : t('Enter 换行，{0} 发送', composerPrimaryEnterLabel(platform))
   return <div className="ln-composer-preference" data-slot="composer-send-preference">
-    <SettingRow title="回车发送" description={composerSendModeDescription(sendMode, platform)}>
-      <button type="button" className="ln-toggle" role="switch" aria-checked={on} aria-label="回车发送"
-        disabled={loading || saving} onClick={() => { void setSendMode(toggleComposerSendMode(sendMode)) }}><i/></button>
+    <SettingRow title={t('回车发送')} description={description}>
+      <SettingSwitch checked={on} disabled={loading} busy={saving} label={t('回车发送')}
+        onChange={() => { void setSendMode(toggleComposerSendMode(sendMode)) }}/>
     </SettingRow>
     {error && <p className="ln-composer-preference-error" role="alert">{error}</p>}
   </div>

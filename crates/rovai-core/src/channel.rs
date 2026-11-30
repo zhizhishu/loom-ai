@@ -10105,7 +10105,7 @@ fn insert_queue_ack_delivery(
             "kind": "queue_ack",
             "queuePosition": queue_position,
             "status": "queued",
-            "text": "Rovai 已接收，正在排队",
+            "text": "LOOM 已接收，正在排队",
         }),
         now,
     )
@@ -10750,7 +10750,7 @@ fn project_active_request_deliveries_for_turn(
                     &json!({
                         "kind": "attention",
                         "failureCode": "channel.author_bot_unpublished",
-                        "text": "一名队员已开始执行，但其对应渠道 Bot 当前不可用；Rovai 没有用其他 Bot 冒充发送执行台。",
+                        "text": "一名队员已开始执行，但其对应渠道 Bot 当前不可用；LOOM 没有用其他 Bot 冒充发送执行台。",
                     }),
                     now,
                 )?;
@@ -10855,7 +10855,7 @@ fn project_active_request_deliveries_for_turn(
                     &json!({
                         "kind": "attention",
                         "failureCode": "channel.author_bot_unpublished",
-                        "text": "一名队员已产生公开回复，但其对应渠道 Bot 当前不可用；Rovai 没有用其他 Bot 冒充发送。",
+                        "text": "一名队员已产生公开回复，但其对应渠道 Bot 当前不可用；LOOM 没有用其他 Bot 冒充发送。",
                     }),
                     now,
                 )?;

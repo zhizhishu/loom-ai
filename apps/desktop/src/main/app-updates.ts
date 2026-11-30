@@ -77,6 +77,16 @@ export function createAppUpdatesServiceFailOpen(
   }
 }
 
+// The previous rovai product line is 0.5.x and is incompatible with LOOM. LOOM itself never
+// ships 0.5.x (it goes 0.4 -> 0.6), so the whole line is rejected statically instead of by
+// semver order: semver ranks any 0.5.x above 0.1.0 and would offer a downgrade.
+export function isLegacyProductLineVersion(version: string): boolean {
+  const normalized = safeVersion(version)
+  if (!normalized) return false
+  const [major, minor] = normalized.split('.')
+  return major === '0' && minor === '5'
+}
+
 export class AppUpdatesService {
   readonly #currentVersion: () => string
   readonly #bundledReleaseNotes: string | undefined
@@ -148,6 +158,12 @@ export class AppUpdatesService {
         this.#acceptFailure('invalid_release', 'check')
         return
       }
+      // A legacy rovai 0.5.x release on the shared feed must never be offered or installed.
+      // Report it as "nothing to update" so the round stays a clean success, not an error.
+      if (isLegacyProductLineVersion(release.version)) {
+        this.#acceptUpToDate()
+        return
+      }
       this.#replace({
         ...this.#snapshot,
         currentVersion: this.#currentVersion(),
@@ -170,14 +186,7 @@ export class AppUpdatesService {
         this.#acceptFailure('invalid_release', 'check')
         return
       }
-      this.#replace({
-        ...idleSnapshot(this.#currentVersion(), this.#bundledReleaseNotes, this.#bundledReleaseMetadata),
-        autoCheck: this.#snapshot.autoCheck,
-        status: 'up_to_date',
-        lastCheckSource: this.#snapshot.lastCheckSource,
-        checkedAt: this.#snapshot.checkedAt ?? this.#nowIso(),
-        lastSuccessfulCheckAt: this.#nowIso()
-      })
+      this.#acceptUpToDate()
     })
     this.#updater.on('download-progress', (progress) => {
       if (this.#snapshot.status !== 'downloading') return
@@ -384,10 +393,26 @@ export class AppUpdatesService {
     })
   }
 
+  #acceptUpToDate(): void {
+    this.#replace({
+      ...idleSnapshot(this.#currentVersion(), this.#bundledReleaseNotes, this.#bundledReleaseMetadata),
+      autoCheck: this.#snapshot.autoCheck,
+      status: 'up_to_date',
+      lastCheckSource: this.#snapshot.lastCheckSource,
+      checkedAt: this.#snapshot.checkedAt ?? this.#nowIso(),
+      lastSuccessfulCheckAt: this.#nowIso()
+    })
+  }
+
   #acceptDownloaded(versionValue: string): void {
     const release = this.#snapshot.availableRelease
     const version = safeVersion(versionValue)
-    if (!release || !version || release.version !== version) {
+    // A downloaded legacy 0.5.x build must never become installable, even when a stale
+    // snapshot or a provider event slipped past the check guard above.
+    if (!release
+        || !version
+        || release.version !== version
+        || isLegacyProductLineVersion(version)) {
       this.#acceptFailure('invalid_release', 'download')
       return
     }

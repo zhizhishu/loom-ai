@@ -1,58 +1,54 @@
-/* Setting fields inherit production tokens, typography, shell, headers and dialogs. */
-.shortcut-settings { padding-bottom: 16px; }
-.settings-panel-shortcuts .dialog-glyph { width: 15px; height: 15px; }
-/* Shared form: label and control remain on a single horizontal row. */
-.shortcut-section { padding: 24px 0; border-bottom: 1px solid var(--line); }
-.shortcut-workspace-section { padding-top: 8px; }
-.shortcut-section .section-heading { display: flex; align-items: baseline; gap: 16px; margin: 0 0 8px; }
-.shortcut-section .section-heading h2 { margin: 0; }
-.shortcut-fields { min-width: 0; }
-.shortcut-field { display: grid; --shortcut-control-width: 224px; grid-template-columns: minmax(0, 1fr) minmax(var(--shortcut-control-width), max-content); align-items: center; column-gap: 32px; min-height: 54px; padding: 8px 0; min-width: 0; }
-.shortcut-field > :not(.shortcut-field-label) { grid-column: 2; }
-.shortcut-field-label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-width: 0; grid-column: 1; grid-row: 1; }
-.shortcut-field-label label { min-width: 0; font-size: 12.5px; font-weight: 400; line-height: 1.5; color: var(--ink); }
-.shortcut-restore { flex: none; padding: 2px 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: 10.5px; line-height: 1.4; cursor: pointer; }
-.shortcut-restore:hover, .shortcut-restore:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-.shortcut-field-control { display: flex; align-items: center; min-height: 36px; min-width: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; }
-.shortcut-field-control:hover, .shortcut-field-control:focus-within { border-color: var(--settings-field-line); background: var(--input); }
-.shortcut-binding { display: flex; flex: 1; min-width: 0; min-height: 36px; align-items: center; padding: 5px 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; text-align: left; }
-.shortcut-binding:focus-visible { background: var(--surface-muted); }
-.shortcut-keycaps { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.shortcut-keycaps kbd { display: inline-flex; min-width: 22px; height: 23px; align-items: center; justify-content: center; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); background: var(--surface-muted); font: 500 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.shortcut-unbound { color: var(--muted); font-size: 12px; }
-.shortcut-clear { display: grid; flex: none; width: 28px; height: 28px; margin-right: 3px; padding: 0; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
-.shortcut-clear:hover:not(:disabled), .shortcut-clear:focus-visible { color: var(--ink); background: var(--surface-muted); }
-.shortcut-clear:disabled { visibility: hidden; }
-.shortcut-clear .dialog-glyph { width: 13px; height: 13px; }
-.shortcut-inline-recorder { display: flex; min-height: 38px; min-width: 0; align-items: center; padding: 5px 10px; border: 1px solid var(--settings-choice-selected-line); border-radius: 6px; background: var(--surface-muted); color: var(--muted); font-size: 12px; cursor: text; }
-.shortcut-inline-recorder.is-invalid { border-color: var(--danger); }
-.shortcut-inline-feedback { margin-top: 8px; min-height: 18px; }
-.shortcut-inline-feedback:empty { display: none; }
-.shortcut-inline-feedback p { margin: 0; font-size: 11px; line-height: 1.6; }
-.shortcut-inline-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
-.shortcut-inline-actions :is(.primary-button,.quiet-button) { min-height: 28px; padding: 4px 8px; font-size: 11px; }
-.shortcut-validation-error { color: var(--danger); }
-.shortcut-record-valid { color: var(--muted); }
-.shortcut-conflict { padding: 8px; border-radius: 5px; color: var(--attention); background: var(--attention-soft); }
-.shortcut-conflict strong { display: block; font-size: 11px; line-height: 1.6; font-weight: 500; }
-.shortcut-conflict p { margin-top: 3px; }
-.settings-panel-shortcuts .setting-select { width: 100%; height: 38px; min-height: 38px; border: 1px solid var(--settings-field-line); border-radius: 6px; font-size: 12px; }
-.shortcut-page-footer { display: flex; justify-content: flex-end; padding-top: 18px; }
-.shortcut-page-footer button { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; }
-.shortcut-toast { position: fixed; z-index: 200; left: 50%; bottom: 50px; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 36px); padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow-float); transform: translateX(-50%); font-size: 12px; pointer-events: none; visibility: hidden; }
-.shortcut-toast.is-visible { visibility: visible; }
-.shortcut-toast > svg { width: 16px; height: 16px; flex: none; }
-.shortcut-save-error { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 18px; color: var(--danger); font-size: 12px; }
-.shortcut-settings[data-layout=side] .shortcut-section { display: grid; grid-template-columns: 132px minmax(0, 1fr); column-gap: 32px; }
-.shortcut-settings[data-layout=side] .section-heading { display: block; margin: 0; padding-top: 15px; }
-.shortcut-settings[data-layout=side] .shortcut-field { --shortcut-control-width: 208px; grid-template-columns: minmax(0, 1fr) minmax(var(--shortcut-control-width), max-content); gap: 0 24px; }
-.shortcut-bindings { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; }
-.shortcut-bindings > .shortcut-field-control { flex: 1; }
-.shortcut-field.is-editing > :not(.shortcut-field-label) { width: var(--shortcut-control-width); }
-.shortcut-bindings.has-mouse > .shortcut-field-control { flex: 0 1 auto; }
-.shortcut-bindings.has-mouse .shortcut-binding { padding: 5px 6px; }
-.shortcut-bindings.has-mouse .shortcut-clear { width: 24px; height: 28px; margin-right: 2px; }
-.shortcut-mouse-key { display: inline-flex; align-items: center; white-space: nowrap; color: var(--ink); font-size: 12px; }
-@media (max-width: 1120px) { .shortcut-settings[data-layout=side] .shortcut-section { grid-template-columns: 110px minmax(0, 1fr); gap: 24px; } }
-@media (max-width: 960px) { .shortcut-settings[data-layout=side] .shortcut-section { display: block; } .shortcut-settings[data-layout=side] .section-heading { margin-bottom: 8px; padding-top: 0; } .shortcut-settings[data-layout=side] .shortcut-field { --shortcut-control-width: 170px; column-gap: 16px; } .shortcut-field-label { gap: 3px 8px; } }
-.shortcut-reset-dialog { --brand: var(--conversation-action); --brand-hover: var(--conversation-action-hover); --brand-contrast: var(--conversation-action-contrast); }
+/* 快捷键页：loom-native 的分区/行（SettingsSection/SettingRow）之外，本页只补键帽、侧键、
+   录制对话框与保存提示。全部取 --ln-* token，不再依赖旧壳 .general-settings /
+   .settings-panel-shortcuts / --settings-* 变量；作用域只有 .ln-shortcut-settings 与两个
+   本页对话框（对话框 Portal 到 .ln-portal，故不挂在页面根下）。 */
+
+/* 与 .ln-settings-content 同一条列的 28px 节奏：新设置页里本页是它的一个直接子块，
+   旧整合页里本页自己就是整页内容。 */
+.ln-shortcut-settings { display: flex; flex-direction: column; gap: 28px; width: 100%; min-width: 0; color: var(--ln-text); }
+.ln-shortcut-settings .shortcut-hint { margin: 0 2px; font-size: 12px; line-height: 1.65; color: var(--ln-muted); }
+
+/* 一行里保存失败：提示贴着这一行的发丝线，不再另起卡片。 */
+.ln-shortcut-settings .shortcut-row { display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--ln-line); }
+.ln-shortcut-settings .shortcut-row:last-child { border-bottom: 0; }
+
+/* 按键区：键帽 + 清除 + 侧键 + 恢复默认，全部排在行右。 */
+.ln-shortcut-settings .shortcut-bindings { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.ln-shortcut-settings .shortcut-binding { min-height: 30px; padding: 5px 9px !important; border-radius: 8px !important; gap: 4px; }
+.ln-shortcut-settings .shortcut-binding[data-edit] { min-width: 64px; }
+.ln-shortcut-settings .shortcut-mouse-control { display: inline-flex; align-items: center; gap: 2px; }
+.ln-shortcut-settings .shortcut-mouse-binding { padding: 5px 8px !important; }
+.ln-shortcut-settings .shortcut-keycaps { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.ln-shortcut-settings .shortcut-keycaps kbd { display: inline-flex; min-width: 22px; height: 22px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 6px; background: var(--ln-bg); box-shadow: inset 0 0 0 1px var(--ln-line); color: var(--ln-text); font: 500 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.ln-shortcut-settings .shortcut-unbound { color: var(--ln-muted); font-size: 12px; }
+.ln-shortcut-settings .shortcut-mouse-key { color: var(--ln-text); font-size: 12px; white-space: nowrap; }
+.ln-shortcut-settings .shortcut-clear { display: grid; width: 24px; height: 24px; flex: 0 0 24px; place-items: center; border-radius: 6px; color: var(--ln-muted); }
+.ln-shortcut-settings .shortcut-clear:hover:not(:disabled) { background: var(--ln-hover); color: var(--ln-text); }
+.ln-shortcut-settings .shortcut-restore { min-height: 28px; padding: 4px 8px !important; font-size: 11.5px !important; }
+.ln-shortcut-settings .shortcut-restore:hover:not(:disabled) { background: var(--ln-hover) !important; }
+
+/* 发送方式：原生 select 只换外观，语义与键盘行为不变。 */
+.ln-shortcut-settings .shortcut-select { min-height: 32px; max-width: 220px; padding: 5px 9px; border: 1px solid var(--ln-line); border-radius: 9px; background: var(--ln-soft-fill); color: var(--ln-text); font-size: 12px; }
+
+.ln-shortcut-settings .shortcut-footer { display: flex; justify-content: flex-end; padding: 0 2px 16px; }
+.ln-shortcut-settings .shortcut-footer .ln-action { gap: 7px; }
+.ln-shortcut-settings .shortcut-toast { position: fixed; z-index: 200; left: 50%; bottom: 50px; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 36px); padding: 10px 14px; border: 1px solid var(--ln-soft-line); border-radius: 10px; color: var(--ln-text); background: var(--ln-glass-raised); box-shadow: var(--ln-elevation); transform: translateX(-50%); font-size: 12px; pointer-events: none; visibility: hidden; }
+.ln-shortcut-settings .shortcut-toast.is-visible { visibility: visible; }
+
+/* 录制对话框：一个接收按键的框 + 一行实时结果 + 取消/保存。 */
+.shortcut-editor-dialog .shortcut-recorder { display: flex; min-height: 62px; align-items: center; justify-content: center; gap: 10px; padding: 12px; border: 1px solid var(--ln-soft-line); border-radius: 12px; background: var(--ln-soft-fill); color: var(--ln-muted); font-size: 12px; cursor: text; }
+.shortcut-editor-dialog .shortcut-recorder:focus-visible { outline: 2px solid var(--ln-blue); outline-offset: 2px; }
+.shortcut-editor-dialog .shortcut-recorder.is-invalid { border-color: var(--ln-danger); }
+.shortcut-editor-dialog .shortcut-recorder .shortcut-keycaps kbd { display: inline-flex; min-width: 24px; height: 24px; align-items: center; justify-content: center; padding: 0 7px; border-radius: 6px; background: var(--ln-bg); box-shadow: inset 0 0 0 1px var(--ln-line); color: var(--ln-text); font: 500 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.shortcut-editor-dialog .shortcut-recorder .shortcut-unbound,
+.shortcut-editor-dialog .shortcut-recorder .shortcut-mouse-key { color: var(--ln-text); font-size: 13px; }
+.shortcut-editor-dialog .shortcut-feedback { margin-top: 12px; min-height: 18px; }
+.shortcut-editor-dialog .shortcut-feedback:empty { display: none; }
+.shortcut-editor-dialog .shortcut-record-valid { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--ln-muted); }
+
+@media (max-width: 700px) {
+  .ln-shortcut-settings .ln-settings-row { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .ln-shortcut-settings .ln-settings-row-control { flex: 1 0 100%; justify-content: flex-start; }
+  .ln-shortcut-settings .shortcut-bindings { justify-content: flex-start; }
+  .ln-shortcut-settings .shortcut-select { max-width: 100%; min-height: 40px; }
+}

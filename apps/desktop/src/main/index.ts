@@ -2700,12 +2700,12 @@ ipcMain.handle('rovai:export-diagnostics', async () => {
   const result = mainWindow
     ? await dialog.showSaveDialog(mainWindow, {
         title: '导出 LOOM 诊断数据',
-        defaultPath: `rovai-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
+        defaultPath: `loom-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
       })
     : await dialog.showSaveDialog({
         title: '导出 LOOM 诊断数据',
-        defaultPath: `rovai-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
+        defaultPath: `loom-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
   })
   if (result.canceled || !result.filePath) return null

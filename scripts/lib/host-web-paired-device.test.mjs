@@ -8,6 +8,7 @@
 //
 // 构建物缺失时显式 skip；workflow 用 TAP 的 `# skipped 0` 守卫，skip 不算通过。
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -49,7 +50,9 @@ async function launchFixtureHost(binary, dataDir) {
     '--skill-library-root', join(dataDir, 'skills'),
     '--mcp-config-path', join(dataDir, 'mcp.json')
   ], { cwd: repository })
-  await within(host.ready)
+  // A fresh authority can take longer than one RPC on an I/O-bound VM.
+  // Bound initialization separately; each authenticated request still has its 15s deadline.
+  await within(host.ready, 60_000, 'Fresh Host authority initialization')
   return host
 }
 
@@ -178,12 +181,17 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
       executable,
       args: ['--headless=new', `--user-data-dir=${ownerProfile}`, '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', 'about:blank']
     })
+    // This acceptance asserts Chinese copy; select Chinese rather than inheriting the CI runner's English locale.
+    await owner.send('Emulation.setUserAgentOverride', {
+      userAgent: await owner.evaluate('navigator.userAgent'), acceptLanguage: 'zh-CN,zh;q=0.9'
+    })
     await owner.send('Page.navigate', { url: service.origin })
     await owner.wait(`document.querySelector('#administrator-token') !== null`)
     await owner.click(`document.querySelector('#administrator-token')`)
     await owner.send('Input.insertText', { text: service.administratorToken })
     await owner.click(`document.querySelector('.web-login button[type=submit]')`)
     await owner.wait(`document.querySelector('.web-login-overlay') === null && document.querySelector('.ln-app') !== null`)
+    assert.equal(await owner.evaluate('document.documentElement.lang'), 'zh-CN')
 
     stage = 'owner opens 登录设备'
     await owner.send('Page.navigate', { url: `${service.origin}/?section=devices` })
@@ -200,10 +208,12 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     await phone.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
     await phone.send('Emulation.setUserAgentOverride', {
       userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      acceptLanguage: 'zh-CN,zh;q=0.9',
       platform: 'iPhone'
     })
     await phone.send('Page.navigate', { url: `${service.origin}/#login-ticket=${ticket.ticket}` })
     await phone.wait(`document.querySelector('.web-login-overlay') === null && document.querySelector('.ln-app') !== null`)
+    assert.equal(await phone.evaluate('document.documentElement.lang'), 'zh-CN')
 
     const phoneDeviceId = await phone.evaluate(`new Promise((resolve, reject) => {
       const open = indexedDB.open('rovai-web-device-v1', 1)
@@ -288,6 +298,33 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
     await phone.capture(join(output, 'phone-390x844-relogin-devices.png'))
     await owner.wait(`[...document.querySelectorAll('.ln-paired-device')].some(row => row.dataset.deviceId === ${JSON.stringify(phoneDeviceIdAfter)} && row.dataset.deviceState === 'active')`, 25_000)
     await owner.capture(join(output, 'desktop-owner-after-relogin.png'))
+
+    stage = 'phone native settings memory list, detail and back'
+    await t.test('native phone settings opens memory details and returns to the filtered list', async () => {
+      const body = '手机设置记忆详情与返回的真实回归记录'
+      const created = await host.request('memory.create', { commandId: randomUUID(), command: {
+        scope: 'hearth', kind: 'preference', body, retrievalKeys: ['手机设置回归'],
+        companionAgentId: null, relationshipAgentIds: [], direction: null, directedActorAgentId: null, reviewAfter: null
+      } })
+      assert.equal(created.status, 'applied', 'seed one real memory through the isolated Core')
+      await phone.send('Page.navigate', { url: `${service.origin}/?section=memory` })
+      await phone.wait(`document.querySelector('.ln-settings .ln-memory-library[data-startup-status="ready"]') !== null`)
+      assert.equal(await phone.evaluate(`document.querySelector('.ln-memory-library').dataset.mobile`), 'true')
+      const search = '.ln-memory-library input[type="search"]'
+      await phone.click(`document.querySelector(${JSON.stringify(search)})`)
+      await phone.send('Input.insertText', { text: body })
+      const memoryRow = `[...document.querySelectorAll('.ln-memory-library .ln-native-nav > button')].find(row => row.textContent.includes(${JSON.stringify(body)}))`
+      await phone.wait(`!!(${memoryRow})`)
+      assert.equal(await phone.evaluate(`!document.querySelector('.ln-memory-library').dataset.mobileDetail`), true, 'phone starts with the list, not an auto-selected record')
+      await phone.click(`(() => { const row = ${memoryRow}; row.scrollIntoView({ block: 'center' }); return row })()`)
+      await phone.wait(`(() => { const library = document.querySelector('.ln-memory-library'); const detail = library?.querySelector('.ln-native-body'); return library?.dataset.mobileDetail === 'true' && detail?.textContent.includes(${JSON.stringify(body)}) && getComputedStyle(detail).display !== 'none' })()`)
+      await phone.capture(join(output, 'phone-390x844-native-memory-detail.png'))
+      await phone.click(`document.querySelector('.ln-memory-library button[aria-label="返回记忆列表"]')`)
+      await phone.wait(`(() => { const library = document.querySelector('.ln-memory-library'); const list = library?.querySelector('.ln-native-nav'); return !library?.dataset.mobileDetail && getComputedStyle(list).display !== 'none' })()`)
+      assert.equal(await phone.evaluate(`document.querySelector(${JSON.stringify(search)}).value`), body, 'Back preserves the search')
+      assert.equal(await phone.evaluate(`!!(${memoryRow})`), true, 'the real record remains in the list after Back')
+      await phone.capture(join(output, 'phone-390x844-native-memory-list-back.png'))
+    })
 
     await writeFile(join(output, 'paired-device-phone.json'), JSON.stringify({
       passed: true, phoneDeviceId, phoneDeviceIdAfter, viewport: layout.viewport, overflow: layout.overflow,
