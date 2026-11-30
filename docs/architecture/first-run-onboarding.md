@@ -75,9 +75,9 @@ The first message is sent only through the normal user-send path after the real 
 - A corrupt or unreadable onboarding file is preserved while the user sees a recoverable local state.
 - An unfinished mandatory page is never represented only in React or browser storage.
 - Completed installations never receive a synthetic onboarding Camp or identity backfill.
-- The built-in Pi primary is recognized by its reserved Core identity/slug, not merely by any assistant whose runtime kind is `pi`.
+- First-run provisioning uses `firstPresentMember`: the first present member whose presence is not `removed` and whose `removedAt` is null; it does not re-resolve the built-in Pi primary by slug or runtime kind at this stage.
 - Onboarding never creates additional preset members and never overwrites customized, configured or removed profiles.
-- The first Camp contains exactly the built-in Pi primary member and makes that member Default Lead.
+- The first Camp contains exactly that first present member and makes that member Default Lead.
 - API Key ciphertext/storage ownership stays in the existing encrypted local channel; plaintext keys never enter Core documents or git-tracked fixtures.
 - User-entered text, saved names, messages, Runtime output and persisted Camp titles are user data and are not rewritten by interface-language changes.
 

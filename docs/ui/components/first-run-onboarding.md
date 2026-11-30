@@ -32,11 +32,12 @@ OpenAI 兼容协议会在用户未输入 `/v1` 后缀时补 `/v1`；Anthropic �
 
 第一条消息发送前，Renderer 读取最新 onboarding 快照并按持久检查点初始化。初始化只使用现有 Core 命令：
 
-- 找到未移除的内置主助手；不创建新队员。
-- 将所选 Pi runtime、显式模型和安装提供的默认权限绑定到这个主助手。
-- 创建 Active Quick Chat「初次集结」，主助手是唯一成员和 Default Lead。
-- 先提交真实 Camp 的 restorable location，再完成 onboarding。
-- 最后把用户输入的第一条消息按正常发送路径发给该 Camp。
+- 按 `firstPresentMember` 取成员列表中第一个未移除成员作为首个助手；不创建新队员。
+- 将所选 Pi runtime、显式模型和安装提供的默认权限绑定到这个助手。
+- 创建 Active Quick Chat「初次集结」，该助手是唯一成员和 Default Lead。
+- 先提交真实 Camp 的 restorable location。
+- 再通过 `beforeComplete` 按正常发送路径发出用户输入的第一条消息。
+- 首条消息流程返回后才调用 `onboarding.complete` 完成 onboarding。
 
 初始化分阶段持久化 command ID、版本与结果；崩溃或重开后重放同一命令，不刷新旧版本覆盖用户后来修改。没有预设团队复制计划，runtime copy list 持久为空。已完成或旧安装不会收到合成 onboarding Camp，也不会被补写身份。
 
