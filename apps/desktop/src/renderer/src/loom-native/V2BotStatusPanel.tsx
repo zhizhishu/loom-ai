@@ -101,7 +101,7 @@ export function V2BotStatusPanel({ facts, bundle, onArtifact }: {
         <p className="ln-run-meta">{uiAttribute('核验：')}{verification ? `${label(verification.result,{passed:uiAttribute("通过"),failed:uiAttribute("未通过")})} · ${verification.method}` : uiAttribute('未核验')}</p>
         {changes && <p className="ln-run-meta">{uiAttribute('改动：')}{runCompletionChangeText(changes)}</p>}
         {commandExits.length > 0 && <ul className="ln-run-commands">{commandExits.map((entry, index) => <li key={`${entry.command}-${index}`}>
-          <code>{entry.command}</code><span>{uiAttribute('退出码 ')}{entry.exitCode ?? uiAttribute('未记录')}</span>
+          <code>{entry.command}</code><span>{uiAttribute('退出码')} {entry.exitCode ?? uiAttribute('未记录')}</span>
         </li>)}</ul>}
         {[...new Set([...candidate.evidenceIds,...(verification?.evidenceIds ?? [])])].map(evidenceId => {
           const artifact = bundle.artifacts.find(item => item.artifactId === evidenceId)

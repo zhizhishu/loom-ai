@@ -127,7 +127,7 @@ export function ControlSummary({ state, policy, dispatches, stageReviews, tasks,
             <span>{reviewer === '' ? uiAttribute("未指定审查者") : agentName(agents, reviewer)}</span>
             <span>{latest === null
               ? uiAttribute("尚无助手审查")
-              : `${loomStageVerdictLabel(latest.verdict)}${freshness === 'current' ? '' : uiAttribute(" · 非当前授权")}`}</span>
+              : `${loomStageVerdictLabel(latest.verdict)}${freshness === 'current' ? '' : ` ${uiAttribute("·")} ${uiAttribute("非当前授权")}`}`}</span>
           </div>
         })}
       </div>
