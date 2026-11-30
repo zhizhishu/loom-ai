@@ -1,0 +1,25 @@
+{
+  "schema": "hard-cut-web-sample/1",
+  "kind": "web_storage",
+  "area": "sessionStorage",
+  "captured_origin": "http://192.168.1.20:47821",
+  "tab": "tab-b",
+  "scope": "http://192.168.1.20:47821/local_user/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+  "history_state": {
+    "rovai": {
+      "scope": "http://192.168.1.20:47821/local_user/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "id": "1234567890abcdef12345678",
+      "target": {
+        "kind": "camp",
+        "campId": "thread_01J7Y3M4P6W8J2L1U5A7B9C0DE"
+      }
+    }
+  },
+  "entries": {
+    "rovai.web.auth.v1": "{\"version\":1,\"origin\":\"http://192.168.1.20:47821\",\"token\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"ownerId\":\"local_user\",\"expiresAt\":null}",
+    "rovai.web.session.v1": "{\"version\":2,\"origin\":\"http://192.168.1.20:47821\",\"editor\":{\"clientId\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"proof\":\"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5\"},\"ownerId\":\"local_user\",\"pending\":[],\"uploads\":[],\"receivedUploads\":[]}",
+    "rovai.web.tab.v1": "00112233445566778899aabbccddeeff",
+    "rovai.web.edits.v1": "{\"scope\":\"http://192.168.1.20:47821/local_user/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"entries\":{\"loom-native-compose:thread_01J8Z4N5Q7X9K3M2V6B8C0D1EF\":\"标签 B 独立草稿\",\"loom-native-send:thread_01J8Z4N5Q7X9K3M2V6B8C0D1EF\":{\"commandId\":\"9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a\"}}}",
+    "rovai.web.history.v1:http://192.168.1.20:47821/local_user/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4": "{\"snapshot\":{\"entries\":[{\"kind\":\"camp\",\"campId\":\"thread_01J7Y3M4P6W8J2L1U5A7B9C0DE\"},{\"kind\":\"quick_chat\"}],\"index\":0},\"ids\":[\"1234567890abcdef12345678\",\"abcdef0123456789abcdef01\"]}"
+  }
+}

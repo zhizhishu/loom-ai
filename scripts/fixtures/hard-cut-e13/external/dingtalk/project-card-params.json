@@ -1,0 +1,7 @@
+{
+  "flowStatus": "2",
+  "msgTitle": "选择 Rovai 项目",
+  "staticMsgContent": "选择一个项目，或直接开始快速对话。",
+  "msgContent": "",
+  "sys_full_json_obj": "{\"order\":[\"msgTitle\",\"staticMsgContent\",\"msgButtons\"],\"msgButtons\":[{\"text\":\"桌面端重构\",\"color\":\"gray\",\"id\":\"rovai.v1.eyJwZW5kaW5nQmluZGluZ0lkIjoicnZwY2JfZWE2MmY4ZGMxNDFiMjcwN2NiYTRkZjgxZjkwMDRmM2MiLCJleHBlY3RlZFZlcnNpb24iOjMsIm5vbmNlIjoiNjlkOTVmZTk1N2Y1ZTAzY2YwNGZmMTAwNTc2MTdkMmIiLCJhY3Rpb24iOiJiaW5kIiwicHJvamVjdElkIjoicnZwcm9qXzRiM2EyMmZjYmZhZjY4MDdhNzgzMTA5Yjc4M2Q4MjU1In0\",\"request\":true},{\"text\":\"发布流水线\",\"color\":\"gray\",\"id\":\"rovai.v1.eyJwZW5kaW5nQmluZGluZ0lkIjoicnZwY2JfZWE2MmY4ZGMxNDFiMjcwN2NiYTRkZjgxZjkwMDRmM2MiLCJleHBlY3RlZFZlcnNpb24iOjMsIm5vbmNlIjoiNjlkOTVmZTk1N2Y1ZTAzY2YwNGZmMTAwNTc2MTdkMmIiLCJhY3Rpb24iOiJiaW5kIiwicHJvamVjdElkIjoicnZwcm9qX2FlNWFlYzdiYTgzOTJjMjkxZDg1NTQzMTgxZWQ2OGZhIn0\",\"request\":true},{\"text\":\"开始快速对话\",\"color\":\"gray\",\"id\":\"rovai.v1.eyJwZW5kaW5nQmluZGluZ0lkIjoicnZwY2JfZWE2MmY4ZGMxNDFiMjcwN2NiYTRkZjgxZjkwMDRmM2MiLCJleHBlY3RlZFZlcnNpb24iOjMsIm5vbmNlIjoiNjlkOTVmZTk1N2Y1ZTAzY2YwNGZmMTAwNTc2MTdkMmIiLCJhY3Rpb24iOiJxdWlja19jaGF0In0\",\"request\":true},{\"text\":\"刷新项目\",\"color\":\"gray\",\"id\":\"rovai.v1.eyJwZW5kaW5nQmluZGluZ0lkIjoicnZwY2JfZWE2MmY4ZGMxNDFiMjcwN2NiYTRkZjgxZjkwMDRmM2MiLCJleHBlY3RlZFZlcnNpb24iOjMsIm5vbmNlIjoiNjlkOTVmZTk1N2Y1ZTAzY2YwNGZmMTAwNTc2MTdkMmIiLCJhY3Rpb24iOiJyZWZyZXNoIn0\",\"request\":true}]}"
+}

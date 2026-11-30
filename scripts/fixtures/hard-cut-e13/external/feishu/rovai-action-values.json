@@ -1,0 +1,46 @@
+{
+  "note": "Old sender action values. `emitted` is what the pre-hard-cut Feishu sender writes; `acceptedLegacy` is still decoded by the old parser but is never emitted by it. This file records the old contract only; it makes no claim about the new side.",
+  "emitted": [
+    {
+      "rovaiAction": "bind_project",
+      "where": "select_static callback",
+      "requires": [
+        "pendingBindingId",
+        "expectedVersion",
+        "nonce"
+      ],
+      "note": "The selected project travel as the select_static option value, not in the callback payload."
+    },
+    {
+      "rovaiAction": "start_quick_chat",
+      "where": "quick-chat button",
+      "requires": [
+        "pendingBindingId",
+        "expectedVersion",
+        "nonce"
+      ],
+      "forbids": [
+        "projectId"
+      ]
+    },
+    {
+      "rovaiAction": "refresh_projects",
+      "where": "refresh button",
+      "requires": [
+        "pendingBindingId",
+        "expectedVersion",
+        "nonce"
+      ],
+      "forbids": [
+        "projectId"
+      ]
+    }
+  ],
+  "acceptedLegacy": [
+    {
+      "rovaiAction": "cancel_binding",
+      "emittedByOldSender": false,
+      "note": "Only accepted by the old parser; no pre-hard-cut sender writes it."
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "fixture": "hard-cut-e13/state",
+  "purpose": "old node/run/pairing credential material frozen for B0; isolated test identity only",
+  "baseline_commit": "e13b6f8e35dcab611c76eeae90e44b29f50a7fe6",
+  "identity": {
+    "kind": "isolated_test_identity",
+    "data_dir": "scripts/fixtures/hard-cut-e13/state",
+    "user_data_name": "b0-hard-cut-e13",
+    "instance_key": "b0-freeze-only",
+    "owner_principal": "b0-freeze@hard-cut-e13.invalid",
+    "local_node_id": "node-b0-local",
+    "remote_node_id": "node-b0-remote",
+    "member_id": "member-b0-fixture",
+    "mission_id": "mission-b0-fixture",
+    "run_id": "run-b0-0001",
+    "note": "every id, code and token below belongs to this fixture; never point a real Host or userData here"
+  },
+  "domains": {
+    "node": {
+      "prefixText": "rovai-node-v1\u0000",
+      "prefixHex": "726f7661692d6e6f64652d763100",
+      "storedIn": "execution_node.token_digest"
+    },
+    "run": {
+      "prefixText": "rovai-node-run-v1\u0000",
+      "prefixHex": "726f7661692d6e6f64652d72756e2d763100",
+      "storedIn": "node_run_credential.token_digest"
+    },
+    "pairing": {
+      "prefixText": "rovai-node-pairing-v1\u0000",
+      "prefixHex": "726f7661692d6e6f64652d70616972696e672d763100",
+      "storedIn": null,
+      "storage": "the hub keeps only this keyed digest in memory, so no row can show it again"
+    }
+  },
+  "credentials": {
+    "node": {
+      "nodeId": "node-b0-remote",
+      "displayName": "b0 remote desk",
+      "role": "remote",
+      "plaintextToken": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+      "digestHex": "70848f7c8d5fde8e8fa5f32a9b5dcc2e1e2b9196176b79969b4b7e55a9fe70be"
+    },
+    "run": {
+      "runId": "run-b0-0001",
+      "attempt": 1,
+      "nodeId": "node-b0-remote",
+      "memberId": "member-b0-fixture",
+      "missionId": "mission-b0-fixture",
+      "plaintextToken": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+      "dispatchStatus": "running",
+      "digestHex": "8687ce82b721a9c256801d0f3bbf903badc22e86eef0e72d05b057dc3abaa079"
+    },
+    "pairing": {
+      "code": "B0-HARDCUT-PAIR-0001",
+      "digestHex": "e589ac7fba196027af9d1085a8674df86fe6a32e7e4d847392257d54bb9316ae"
+    }
+  },
+  "recompute": {
+    "formula": "sha256(domainPrefixHex bytes || utf8(plaintext))",
+    "note": "digestHex values are the old ones; a LOOM-domain recompute must differ"
+  }
+}
