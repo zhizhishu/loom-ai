@@ -17,6 +17,7 @@ import type {
 } from '@contracts'
 import type { ThreadClient } from '../camp-client'
 import { readErrorMessage } from '../error-message'
+import { uiAttribute } from '../interface-language'
 import { runtimePlatformAdmissionFor, runtimeProductPresentation, type RuntimeStatusPresentation } from '../runtime-status'
 // 只借类型与产品名：runtime-check.ts 的结果形状就是 Core 的真实回执。
 import type { ProductRuntimeCheckResult } from '../runtime-check'
@@ -68,7 +69,7 @@ export class RuntimeSetupError extends Error {
 }
 
 function setupError(code: RuntimeSetupErrorCode, message: string): RuntimeSetupError {
-  return new RuntimeSetupError(code, message)
+  return new RuntimeSetupError(code, uiAttribute(message))
 }
 
 function asSetupError(error: unknown): RuntimeSetupError {
@@ -76,7 +77,7 @@ function asSetupError(error: unknown): RuntimeSetupError {
   const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
     ? error.code
     : ''
-  return new RuntimeSetupError(code, readErrorMessage(error, code || 'Runtime 请求失败'))
+  return new RuntimeSetupError(code, readErrorMessage(error, code || uiAttribute('Runtime 请求失败')))
 }
 
 /** 显式动作只有两种结局：Core 接受了，或它拒绝了。没有「大概成功」。 */
