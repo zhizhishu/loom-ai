@@ -1,0 +1,254 @@
+{
+  "fixture": "hard-cut-e13",
+  "batch": "B0",
+  "worker": "external-formats-and-package-samples",
+  "schema": "loom.hard-cut.external-freeze.v1",
+  "baseline_commit": "e13b6f8e35dcab611c76eeae90e44b29f50a7fe6",
+  "branch": "cand/rename-b0-freeze",
+  "product": "Rovai AI",
+  "product_version": "0.5.1",
+  "generated_by": {
+    "method": "old encoders from the pinned commit plus verbatim offline package metadata; never the post-hard-cut working tree",
+    "commands": [
+      "node scripts/fixtures/hard-cut-e13/external/generate.mjs (format samples and npm package metadata)",
+      "tar -xzOf /home/ubuntu/final2de6/loom-personal-linux-x64.tar.gz package/manifest.json > packages/server-package-manifest.json",
+      "tar -xzOf /home/ubuntu/final2de6/loom-personal-linux-x64.tar.gz package/package-info > packages/package-info.txt"
+    ],
+    "source_of_truth": "git show/git archive of e13b6f8, a verified offline package archive, and measured digests",
+    "not_produced_by": "no post-hard-cut encoder, no rewritten sample, no fabricated package digest"
+  },
+  "claims": {
+    "proves": [
+      "old_samples_readable",
+      "sample_set_complete",
+      "sample_digests_fixed"
+    ],
+    "does_not_prove": [
+      "new_side_rejects_old_samples",
+      "new_side_round_trip",
+      "package_installability",
+      "runtime_or_upgrade_behavior"
+    ],
+    "reason": "B0 freezes only what the pre-hard-cut version wrote and read. Negative acceptance of the new side belongs to B5/B7; nothing here asserts or implies a new-side outcome."
+  },
+  "expected_after_hard_cut": "declared_expectation_only_not_asserted_by_b0",
+  "samples": [
+    {
+      "path": "feishu/project-selection-card-group.json",
+      "kind": "feishu_card",
+      "bytes": 3240,
+      "sha256": "80bf1efed18bf701e1f70c1ed68763f43c09765e88bc56fca7d875770b8cd0ad",
+      "format_markers": [
+        "rovaiAction",
+        "选择 Rovai 项目",
+        "column_set"
+      ],
+      "produced_by": "channel-settings.ts#projectSelectionCard (group, 2 projects, card schema 2.0)",
+      "expected_after_hard_cut": "old_card_invalid",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "feishu/project-selection-card-topic-empty.json",
+      "kind": "feishu_card",
+      "bytes": 2443,
+      "sha256": "03807c9ba8eac7372212f2aaff3136e643e82879b2e4d6ceb4a558157d63c9e1",
+      "format_markers": [
+        "rovaiAction",
+        "notice=project_unavailable",
+        "no select_static when the project list is empty"
+      ],
+      "produced_by": "channel-settings.ts#projectSelectionCard (topic, empty project list, project_unavailable notice)",
+      "expected_after_hard_cut": "old_card_invalid",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "feishu/rovai-action-values.json",
+      "kind": "feishu_action_values",
+      "bytes": 1243,
+      "sha256": "4f2404c5b66dd21985ef7ae0d16032e5eb8fce8e4f4364bfdaebd6e7323eb8b0",
+      "format_markers": [
+        "rovaiAction",
+        "bind_project",
+        "start_quick_chat",
+        "refresh_projects",
+        "cancel_binding (acceptedLegacy only)"
+      ],
+      "produced_by": "channel-settings.ts#projectSelectionCard + #projectCardAction (old sender and old parser)",
+      "expected_after_hard_cut": "old_action_values_not_emitted_or_accepted",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "dingtalk/project-card-params.json",
+      "kind": "dingtalk_card_params",
+      "bytes": 1520,
+      "sha256": "52ee94c3cc411320c249fc5a082a4561318390c485271e4ccf578e19ed2112cc",
+      "format_markers": [
+        "rovai.v1.",
+        "sys_full_json_obj",
+        "msgButtons"
+      ],
+      "produced_by": "dingtalk-channel-settings.ts#projectCardParams + dingtalk-open-api.ts#dingtalkCardParams",
+      "expected_after_hard_cut": "old_card_invalid",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "dingtalk/project-card-action-ids.json",
+      "kind": "dingtalk_action_ids",
+      "bytes": 2650,
+      "sha256": "8d1282009168cc29185610c6afbb760cdcd35539a5a5b23c644ea018143bba8a",
+      "format_markers": [
+        "rovai.v1.",
+        "base64url payloads decoded by the old codec"
+      ],
+      "produced_by": "dingtalk-open-api.ts#encodeDingTalkCardActionId/#decodeDingTalkCardActionId (old codec)",
+      "expected_after_hard_cut": "old_action_id_rejected",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "clipboard/structured-message.html",
+      "kind": "clipboard_html",
+      "bytes": 907,
+      "sha256": "b218334f1607e98b4238f711e7072c9b1f389a54026295ce05d1afe64a6ed51a",
+      "format_markers": [
+        "data-rovai-structured-camp-message-v1",
+        "base64 payload version 1",
+        "rovai:// reference URI"
+      ],
+      "produced_by": "structured-message-clipboard.ts#createStructuredMessageClipboardData",
+      "expected_after_hard_cut": "old_clipboard_payload_not_recognized",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "clipboard/structured-message.txt",
+      "kind": "clipboard_text",
+      "bytes": 139,
+      "sha256": "9b155c68f091fdeeb7a67b526f19e426bfb322e9e69432acc794e448d0ed741a",
+      "format_markers": [
+        "plain-text fallback produced beside the HTML"
+      ],
+      "produced_by": "structured-message-clipboard.ts#createStructuredMessageClipboardData",
+      "expected_after_hard_cut": "old_clipboard_payload_not_recognized",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "packages/root-package.json",
+      "kind": "npm_package_metadata",
+      "bytes": 26231,
+      "sha256": "f0c1729ce9107bc15575ccc4fcc39a0d9427199606dcde33c7a4582878a57ac7",
+      "format_markers": [
+        "name=rovai-ai",
+        "productName=Rovai AI",
+        "version=0.5.1",
+        "main=out/main/index.js"
+      ],
+      "produced_by": "git show e13b6f8:package.json (verbatim)",
+      "expected_after_hard_cut": "old_identity_historical",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "packages/desktop-package.json",
+      "kind": "npm_package_metadata",
+      "bytes": 112,
+      "sha256": "e3c125951f18ab3c48fe7a8183b0c6963bbb978829795b88189ba5861e181370",
+      "format_markers": [
+        "name=@rovai/desktop",
+        "version=0.4.7"
+      ],
+      "produced_by": "git show e13b6f8:apps/desktop/package.json (verbatim)",
+      "expected_after_hard_cut": "old_identity_historical",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "packages/server-package-manifest.json",
+      "kind": "server_package_manifest",
+      "bytes": 25332,
+      "sha256": "b4d4971aaf79740a70c5628f1a0cbb29c72e0be8827605965f13fc60bbc34f7a",
+      "format_markers": [
+        "schemaVersion=1",
+        "version=0.5.1",
+        "target=linux-x64",
+        "files sha256 map"
+      ],
+      "produced_by": "tar -xzOf <old personal archive> package/manifest.json (verbatim)",
+      "expected_after_hard_cut": "old_package_metadata_historical",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "packages/package-info.txt",
+      "kind": "server_package_info",
+      "bytes": 40,
+      "sha256": "f3f6b9ad5a5d7e9f3bcf4d07081d03d26e4d61d41142df6f6da61bff837c4053",
+      "format_markers": [
+        "schema=1",
+        "version=0.5.1",
+        "target=linux-x64"
+      ],
+      "produced_by": "tar -xzOf <old personal archive> package/package-info (verbatim)",
+      "expected_after_hard_cut": "old_package_metadata_historical",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    },
+    {
+      "path": "packages/packages.json",
+      "kind": "package_registry",
+      "bytes": 6186,
+      "sha256": "38852ea65aa7f85a5dcc967194e82a3ea2279f56168e3411f1a0f96d1b6849ad",
+      "format_markers": [
+        "rovai-personal-linux-x64-0.5.1 present",
+        "rovai-server-linux-x64-0.5.1 present",
+        "rovai-desktop missing_not_available"
+      ],
+      "produced_by": "B0 authoring: measured offline artifact digests + explicit missing marker",
+      "expected_after_hard_cut": "old_package_artifacts_historical",
+      "asserted_by_b0": [
+        "readable",
+        "digest_fixed",
+        "structure_complete"
+      ]
+    }
+  ],
+  "packages_registry": "packages/packages.json"
+}

@@ -1,0 +1,158 @@
+{
+  "schema": "loom.hard-cut.external-packages.v1",
+  "fixture": "hard-cut-e13",
+  "batch": "B0",
+  "worker": "external-formats-and-package-samples",
+  "note": "B0 offline package register. This is a freeze-time record, not a production format: no product code reads this file. Every entry either points at an offline artifact whose digest was measured at capture time, or is explicitly marked missing_not_available. No digest, path or version is invented for a missing artifact.",
+  "frozen_from": {
+    "commit": "e13b6f8e35dcab611c76eeae90e44b29f50a7fe6",
+    "version": "0.5.1"
+  },
+  "entries": [
+    {
+      "id": "rovai-ai-npm-packages",
+      "kind": "npm_workspace_metadata",
+      "status": "present",
+      "version": "0.5.1",
+      "package_name": "rovai-ai",
+      "product_name": "Rovai AI",
+      "desktop_package_name": "@rovai/desktop",
+      "desktop_package_version": "0.4.7",
+      "frozen_metadata": [
+        {
+          "path": "packages/root-package.json",
+          "sha256": "f0c1729ce9107bc15575ccc4fcc39a0d9427199606dcde33c7a4582878a57ac7"
+        },
+        {
+          "path": "packages/desktop-package.json",
+          "sha256": "e3c125951f18ab3c48fe7a8183b0c6963bbb978829795b88189ba5861e181370"
+        }
+      ],
+      "source": "git show e13b6f8:package.json and git show e13b6f8:apps/desktop/package.json (verbatim)",
+      "expected_after_hard_cut": "old package identity superseded by the rename; old names are not rewritten in historical artifacts",
+      "asserted_by_b0": [
+        "metadata_readable",
+        "digest_fixed"
+      ]
+    },
+    {
+      "id": "rovai-personal-linux-x64-0.5.1",
+      "kind": "personal_package",
+      "status": "present",
+      "version": "0.5.1",
+      "target": "linux-x64",
+      "commit": "2de6f214a932520129c1029dfc63341bf167dfa9",
+      "qualification": "development-preview",
+      "archive": {
+        "path": "/home/ubuntu/final2de6/loom-personal-linux-x64.tar.gz",
+        "bytes": 629035735,
+        "sha256": "3c9b3c766a857bdc1252d05b31e2c3a046d5f3032239a402857da3e80195e879"
+      },
+      "extracted_tree": {
+        "path": "/home/ubuntu/final2de6/package",
+        "candidate_manifest": {
+          "path": "candidate-manifest.json",
+          "bytes": 7742390,
+          "sha256": "218f701b66fb564f09ebf8fd5ee177bff4e9aef8621a75f2290703c3de449da4",
+          "file_count": 35675
+        }
+      },
+      "integrity_at_capture": {
+        "method": "recomputed sha256 and byte length for every candidate-manifest entry in the extracted tree; compared the archive's metadata entries with the extracted tree",
+        "result": "all_checked_entries_match",
+        "checked_entries": 35675
+      },
+      "expected_after_hard_cut": "old personal package stays as offline history; the post-hard-cut build is a new artifact",
+      "asserted_by_b0": [
+        "artifact_digest_fixed",
+        "metadata_readable"
+      ]
+    },
+    {
+      "id": "rovai-server-linux-x64-0.5.1",
+      "kind": "server_package",
+      "status": "present",
+      "version": "0.5.1",
+      "target": "linux-x64",
+      "rust_target": "x86_64-unknown-linux-gnu",
+      "commit": "2de6f214a932520129c1029dfc63341bf167dfa9",
+      "profile": "release",
+      "qualification": "development-preview",
+      "distribution": {
+        "note": "The old server preview package is embedded unchanged inside the registered personal archive.",
+        "archive_path": "/home/ubuntu/final2de6/loom-personal-linux-x64.tar.gz",
+        "archive_bytes": 629035735,
+        "archive_sha256": "3c9b3c766a857bdc1252d05b31e2c3a046d5f3032239a402857da3e80195e879",
+        "member_path": "package/manifest.json"
+      },
+      "manifest_summary": {
+        "schemaVersion": 1,
+        "version": "0.5.1",
+        "commit": "2de6f214a932520129c1029dfc63341bf167dfa9",
+        "target": "linux-x64",
+        "rustTarget": "x86_64-unknown-linux-gnu",
+        "profile": "release",
+        "qualification": "development-preview",
+        "file_count": 230
+      },
+      "frozen_metadata": [
+        {
+          "path": "packages/server-package-manifest.json",
+          "sha256": "b4d4971aaf79740a70c5628f1a0cbb29c72e0be8827605965f13fc60bbc34f7a"
+        },
+        {
+          "path": "packages/package-info.txt",
+          "sha256": "f3f6b9ad5a5d7e9f3bcf4d07081d03d26e4d61d41142df6f6da61bff837c4053"
+        }
+      ],
+      "expected_after_hard_cut": "old server package is not the post-hard-cut deliverable; old package metadata only documents the pre-hard-cut contract",
+      "asserted_by_b0": [
+        "metadata_readable",
+        "digest_fixed"
+      ]
+    },
+    {
+      "id": "rovai-desktop",
+      "kind": "desktop_package",
+      "status": "missing_not_available",
+      "version": null,
+      "target": null,
+      "commit": null,
+      "archive_path": null,
+      "archive_bytes": null,
+      "archive_sha256": null,
+      "declared_workspace_version": "0.4.7",
+      "declared_workspace_version_source": "packages/desktop-package.json (apps/desktop/package.json at e13b6f8)",
+      "declared_product_version": "0.5.1",
+      "declared_product_version_source": "packages/root-package.json (package.json at e13b6f8)",
+      "reason": "No macOS/Windows/Linux desktop distributable (dmg, exe, AppImage, app.asar or unpacked app) exists on the offline capture host. Only Linux personal/server packages were retained, so the desktop package cannot be registered with a real digest.",
+      "search": {
+        "scopes": [
+          "/home/ubuntu",
+          "/tmp"
+        ],
+        "max_depth": 6,
+        "directory_probe_max_depth": 5,
+        "patterns": [
+          "*.dmg",
+          "*.AppImage",
+          "*Setup*.exe",
+          "app.asar",
+          "*.asar",
+          "Rovai AI.app",
+          "mac",
+          "win-unpacked",
+          "linux-unpacked"
+        ],
+        "excluded": [
+          "**/node_modules/**"
+        ],
+        "result": "no_match"
+      },
+      "expected_after_hard_cut": "not declared by B0: with no old desktop artifact there is nothing to replay; B7 must record this gap instead of substituting a new artifact",
+      "asserted_by_b0": [
+        "missing_marked_not_faked"
+      ]
+    }
+  ]
+}

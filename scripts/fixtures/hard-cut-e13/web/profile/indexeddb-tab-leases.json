@@ -1,0 +1,25 @@
+{
+  "schema": "hard-cut-web-sample/1",
+  "kind": "indexeddb_store",
+  "database": "rovai-web-tab-owners-v1",
+  "database_version": 1,
+  "store": "leases",
+  "key_path": null,
+  "captured_origin": "http://192.168.1.20:47821",
+  "records": [
+    {
+      "key": "3f2a1b0c9d8e7f607152433465768798",
+      "value": {
+        "documentId": "8a7b6c5d4e3f201132435465768798a7",
+        "until": 1795997430000
+      }
+    },
+    {
+      "key": "00112233445566778899aabbccddeeff",
+      "value": {
+        "documentId": "1029384756abcdef1029384756abcdef",
+        "until": 1795997430000
+      }
+    }
+  ]
+}

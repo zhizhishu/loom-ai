@@ -1,0 +1,26 @@
+{
+  "schema": "hard-cut-web-sample/1",
+  "kind": "web_storage",
+  "area": "sessionStorage",
+  "captured_origin": "http://192.168.1.20:47821",
+  "tab": "tab-a",
+  "scope": "http://192.168.1.20:47821/local_user/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+  "history_state": {
+    "rovai": {
+      "scope": "http://192.168.1.20:47821/local_user/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "id": "0f1e2d3c4b5a69788796a5b4",
+      "target": {
+        "kind": "members",
+        "agentId": "agent_local_lead",
+        "tab": "identity"
+      }
+    }
+  },
+  "entries": {
+    "rovai.web.auth.v1": "{\"version\":1,\"origin\":\"http://192.168.1.20:47821\",\"token\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"ownerId\":\"local_user\",\"expiresAt\":null}",
+    "rovai.web.session.v1": "{\"version\":2,\"origin\":\"http://192.168.1.20:47821\",\"editor\":{\"clientId\":\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"proof\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\"},\"ownerId\":\"local_user\",\"pending\":[],\"uploads\":[],\"receivedUploads\":[]}",
+    "rovai.web.tab.v1": "3f2a1b0c9d8e7f607152433465768798",
+    "rovai.web.edits.v1": "{\"scope\":\"http://192.168.1.20:47821/local_user/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"entries\":{\"loom-native-compose:thread_01J8Z4N5Q7X9K3M2V6B8C0D1EF\":\"标签 A 未发送的草稿\",\"single-chat:thread_01J8Z4N5Q7X9K3M2V6B8C0D1EF\":{\"thread_01J8Z4N5Q7X9K3M2V6B8C0D1EF:conversation_01J8Z4P6R8Y0M4N3W7C9D1E2FG\":\"单聊草稿 A\"}}}",
+    "rovai.web.history.v1:http://192.168.1.20:47821/local_user/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": "{\"snapshot\":{\"entries\":[{\"kind\":\"camp\",\"threadId\":\"thread_01J8Z4N5Q7X9K3M2V6B8C0D1EF\"},{\"kind\":\"members\",\"agentId\":\"agent_local_lead\",\"tab\":\"identity\"},{\"kind\":\"settings\",\"section\":\"general\"}],\"index\":1},\"ids\":[\"a1b2c3d4e5f60718293a4b5c\",\"0f1e2d3c4b5a69788796a5b4\",\"ffeeddccbbaa998877665544\"]}"
+  }
+}

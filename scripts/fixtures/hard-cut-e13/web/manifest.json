@@ -1,0 +1,86 @@
+{
+  "schema": "hard-cut-web-fixture/1",
+  "id": "hard-cut-e13-web",
+  "generated_by": "hand_authored_reconstruction_from_baseline_web_storage_contract",
+  "generation_notes": [
+    "No live browser profile was captured or mounted in this environment; every record was hand-written to the exact key/value shape the baseline Web build wrote.",
+    "The reconstruction was checked against the baseline readers themselves (apps/web/src/auth-storage.ts, device-storage.ts, editing-recovery.ts, navigation-history.ts, tab-recovery.ts and apps/desktop/src/shared/general-preferences-model.ts, appearance.ts) rather than a re-implemented schema.",
+    "Tokens, owner and editor identities are deterministic placeholders; no real credential, device or Host data is present."
+  ],
+  "fixture_scope": "minimal_old_origin_storage_records",
+  "not_a_full_profile": true,
+  "baseline_commit": "e13b6f8",
+  "product": "Rovai AI",
+  "product_version": "0.5.1",
+  "old_origin": "http://192.168.1.20:47821",
+  "presentation_scope": "http://192.168.1.20:47821/local_user",
+  "recorded_at": "2026-11-30T00:10:00.000Z",
+  "recorded_at_lease_until": "2026-11-30T00:10:30.000Z",
+  "sample_count": 7,
+  "samples": [
+    {
+      "path": "profile/indexeddb-auth-sessions.json",
+      "kind": "indexeddb_store",
+      "bytes": 534,
+      "sha256": "2a9223133fafd3cc0143fbfca7345e6aa6f7120084641c8a816501a2ff7194be"
+    },
+    {
+      "path": "profile/indexeddb-device-identity.json",
+      "kind": "indexeddb_store",
+      "bytes": 512,
+      "sha256": "fb90fbd33a0cde6817807d56a1f6f4ec3da3590fbc522cf42e148705b9c497fc"
+    },
+    {
+      "path": "profile/indexeddb-tab-leases.json",
+      "kind": "indexeddb_store",
+      "bytes": 597,
+      "sha256": "5bc4bd0e2452ab571772caf22ac019c5cfeb9c619ed3866a89de10e11dc0d375"
+    },
+    {
+      "path": "profile/session-storage-tab-a.json",
+      "kind": "web_storage",
+      "bytes": 2102,
+      "sha256": "8ba51e3c51c98e4ed8cc2c23a4dc4f81f00ab9f014fc01047e490bc1d486fd30"
+    },
+    {
+      "path": "profile/session-storage-tab-b.json",
+      "kind": "web_storage",
+      "bytes": 1943,
+      "sha256": "7ab78be8063c8afcaec2ed2fcccf49617a91a7932793e237c36ba025c3208802"
+    },
+    {
+      "path": "profile/local-storage-tab-released.json",
+      "kind": "web_storage",
+      "bytes": 273,
+      "sha256": "304709015a6f9d3c4b8397b7e4a54094f5512bd006fba280e00eaa104f08e154"
+    },
+    {
+      "path": "profile/local-storage-presentation.json",
+      "kind": "web_storage",
+      "bytes": 835,
+      "sha256": "2a6af273dda30a945ce6b1c2c5d70cde8a08ec4be08fe69c331d3fa87799a48b"
+    }
+  ],
+  "scenarios": [
+    "old origin durable login + per-tab login snapshot",
+    "old origin durable device identity",
+    "two tabs with distinct editor ownership, drafts and navigation history",
+    "same-tab reload release marker and copied-tab lease separation",
+    "old presentation preferences in localStorage"
+  ],
+  "claims": {
+    "old_browser_readers_accept_samples": true,
+    "samples_complete_for_listed_stores": true,
+    "real_full_chrome_profile": false,
+    "captured_from_live_browser": false,
+    "contains_real_credentials": false,
+    "contains_indexeddb_leveldb_bytes": false,
+    "new_end_behavior_asserted": false
+  },
+  "limits": [
+    "These files are logical store dumps, not a Chrome user-data directory or IndexedDB LevelDB snapshot; they cannot be mounted as a browser profile.",
+    "recorded_at is the nominal timestamp used for lease arithmetic, not a live capture receipt; the frozen lease deadlines have already passed at read time.",
+    "B0 proves only that the frozen bytes are complete, hash-stable and readable by the baseline readers. It deliberately asserts nothing about the new end, including rejection or migration.",
+    "The tab lease sample documents the baseline predicates (released marker versus live document id); it is not a recording of an actual IndexedDB lease transaction."
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "选择 Rovai 项目"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "刚才选择的项目已不可用，项目列表已经更新。\n\n选择一个项目，或直接开始快速对话。\n\n选择项目后，这个话题之后都会使用该项目；快速对话不绑定项目。\n\n当前没有可用项目。可以直接开始快速对话，或在 Rovai 创建或打开一个项目后刷新。"
+      },
+      {
+        "tag": "column_set",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "开始快速对话"
+                },
+                "type": "primary",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "rovaiAction": "start_quick_chat",
+                      "pendingBindingId": "rvpcb_4bd82f08179875e4e68dbc0b4ae51e61",
+                      "expectedVersion": 7,
+                      "nonce": "e3b60b42f6bd7ce6830b78d6986a6f3c"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "刷新项目"
+                },
+                "type": "default",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "rovaiAction": "refresh_projects",
+                      "pendingBindingId": "rvpcb_4bd82f08179875e4e68dbc0b4ae51e61",
+                      "expectedVersion": 7,
+                      "nonce": "e3b60b42f6bd7ce6830b78d6986a6f3c"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "选择 Rovai 项目"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "elements": [
+      {
+        "tag": "markdown",
+        "content": "选择一个项目，或直接开始快速对话。\n\n选择项目后，这个群聊之后都会使用该项目；快速对话不绑定项目。"
+      },
+      {
+        "tag": "select_static",
+        "type": "default",
+        "width": "fill",
+        "placeholder": {
+          "tag": "plain_text",
+          "content": "选择项目"
+        },
+        "options": [
+          {
+            "text": {
+              "tag": "plain_text",
+              "content": "桌面端重构"
+            },
+            "value": "rvproj_4b3a22fcbfaf6807a783109b783d8255"
+          },
+          {
+            "text": {
+              "tag": "plain_text",
+              "content": "发布流水线"
+            },
+            "value": "rvproj_ae5aec7ba8392c291d85543181ed68fa"
+          }
+        ],
+        "behaviors": [
+          {
+            "type": "callback",
+            "value": {
+              "rovaiAction": "bind_project",
+              "pendingBindingId": "rvpcb_ea62f8dc141b2707cba4df81f9004f3c",
+              "expectedVersion": 3,
+              "nonce": "69d95fe957f5e03cf04ff10057617d2b"
+            }
+          }
+        ]
+      },
+      {
+        "tag": "column_set",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "开始快速对话"
+                },
+                "type": "primary",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "rovaiAction": "start_quick_chat",
+                      "pendingBindingId": "rvpcb_ea62f8dc141b2707cba4df81f9004f3c",
+                      "expectedVersion": 3,
+                      "nonce": "69d95fe957f5e03cf04ff10057617d2b"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "elements": [
+              {
+                "tag": "button",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "刷新项目"
+                },
+                "type": "default",
+                "width": "fill",
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "rovaiAction": "refresh_projects",
+                      "pendingBindingId": "rvpcb_ea62f8dc141b2707cba4df81f9004f3c",
+                      "expectedVersion": 3,
+                      "nonce": "69d95fe957f5e03cf04ff10057617d2b"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
