@@ -1459,8 +1459,9 @@
 .runtime-startup-form .quiet-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; font-size: 12px; }
 .runtime-startup-form .quiet-button svg { width: 14px; height: 14px; }
 .runtime-startup-path { display: flex; gap: 8px; }
-.runtime-startup-path > input { flex: 1; min-width: 0; }
-.runtime-startup-form input { width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; background: var(--workspace-surface-raised); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.runtime-startup-path > :is(input,select) { flex: 1; min-width: 0; }
+.runtime-startup-form input, .runtime-startup-form select { width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; background-color: var(--workspace-surface-raised); color: var(--ink); font-size: 12px; }
+.runtime-startup-form input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .runtime-startup-form input[aria-invalid="true"] { border-color: var(--danger); }
 .runtime-startup-inspection { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; }
 .runtime-startup-result { min-width: 0; color: var(--success); font-size: 12px; overflow-wrap: anywhere; }
@@ -1485,7 +1486,7 @@
   :root .settings-panel-runtime .runtime-product-settings { grid-column: 4; grid-row: 1 / 3; }
   :root .settings-panel-runtime .runtime-product-logo { grid-row: 1 / 3; }
   .runtime-startup-path { flex-wrap: wrap; }
-  .runtime-startup-path > input { flex-basis: 100%; }
+  .runtime-startup-path > :is(input,select) { flex-basis: 100%; }
   .runtime-environment-labels { display: none; }
   .runtime-environment-row { grid-template-columns: minmax(0, 1fr) 32px; }
   .runtime-environment-row > input { grid-column: 1; }

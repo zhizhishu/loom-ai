@@ -10,9 +10,14 @@ fn write(path: &Path, text: &str) {
 }
 
 fn saved_params(api_key: Option<&str>, key_revision: i64) -> SaveParams {
+    saved_params_with_api(DEFAULT_API, api_key, key_revision)
+}
+
+fn saved_params_with_api(api: &str, api_key: Option<&str>, key_revision: i64) -> SaveParams {
     SaveParams {
         base_url: "https://gateway.example/v1".into(),
         model_id: "oct-model".into(),
+        api: api.to_owned(),
         api_key: api_key.map(str::to_owned),
         key_revision,
     }
@@ -233,6 +238,106 @@ fn a_valid_reference_roundtrip_redacts_the_key_and_preserves_other_configuration
 }
 
 #[test]
+fn all_four_pi_protocols_are_written_and_echoed() {
+    for api in SUPPORTED_APIS {
+        let data = data_dir();
+        let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+        let saved = save(&mut database, &data, saved_params_with_api(api, None, 0)).unwrap();
+        assert_eq!(saved["api"], api, "{api}");
+        let models: Value = serde_json::from_str(
+            &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(models["providers"][PROVIDER_ID]["api"], api, "{api}");
+        // Each protocol keeps Pi's own model fields; this form does not invent a reasoning map.
+        assert_eq!(
+            models["providers"][PROVIDER_ID]["models"][0]["reasoning"], false,
+            "{api}"
+        );
+        let reloaded = get(database.connection(), &data).unwrap();
+        assert_eq!(reloaded["api"], api, "{api}");
+    }
+}
+
+#[test]
+fn saving_a_different_protocol_replaces_the_previous_api() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    save(&mut database, &data, saved_params(None, 0)).unwrap();
+    let saved = save(
+        &mut database,
+        &data,
+        saved_params_with_api("anthropic-messages", None, 0),
+    )
+    .unwrap();
+    assert_eq!(saved["api"], "anthropic-messages");
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        models["providers"][PROVIDER_ID]["api"],
+        "anthropic-messages"
+    );
+    assert_eq!(
+        get(database.connection(), &data).unwrap()["api"],
+        "anthropic-messages"
+    );
+}
+
+#[test]
+fn an_unknown_protocol_is_rejected_before_anything_is_written() {
+    for api in ["openai-chat", "google-gemini", "OpenAI-Completions", ""] {
+        let data = data_dir();
+        let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+        let error = save(
+            &mut database,
+            &data,
+            saved_params_with_api(api, Some("sk-live-secret-1234"), 0),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("接口协议"), "{api}: {error}");
+        let home = runtime_home(&data);
+        assert!(!home.join(MODELS_FILE).exists(), "{api}");
+        assert!(!home.join(SETTINGS_FILE).exists(), "{api}");
+        assert!(!dsh_patch_file(&data).unwrap().exists(), "{api}");
+        assert!(
+            common::current(database.connection(), AdapterKind::Pi)
+                .unwrap()
+                .is_empty(),
+            "{api}"
+        );
+        assert!(
+            common::current(database.connection(), AdapterKind::DeepseekHarness)
+                .unwrap()
+                .is_empty(),
+            "{api}"
+        );
+    }
+}
+
+#[test]
+fn an_omitted_protocol_defaults_to_openai_completions() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let params: SaveParams = serde_json::from_value(json!({
+        "baseUrl": "https://gateway.example/v1",
+        "modelId": "oct-model",
+        "keyRevision": 0,
+    }))
+    .unwrap();
+    assert_eq!(params.api, DEFAULT_API);
+    let saved = save(&mut database, &data, params).unwrap();
+    assert_eq!(saved["api"], DEFAULT_API);
+    let models: Value = serde_json::from_str(
+        &std::fs::read_to_string(runtime_home(&data).join(MODELS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(models["providers"][PROVIDER_ID]["api"], DEFAULT_API);
+}
+
+#[test]
 fn an_env_only_save_writes_gateway_configuration_without_persisting_a_key() {
     let data = data_dir();
     let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
@@ -285,6 +390,7 @@ fn retired_managed_glm_catalog_rotates_to_deepseek_without_touching_the_key() {
         SaveParams {
             base_url: "https://oct.agent-ai.vip/v1".into(),
             model_id: "glm-5.3".into(),
+            api: DEFAULT_API.into(),
             api_key: Some("sk-live-secret-1234".into()),
             key_revision: 0,
         },

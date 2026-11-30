@@ -36,7 +36,21 @@ const DSH_CONTEXT_WINDOW: u64 = 1_000_000;
 const DSH_MAX_TOKENS: u64 = 384_000;
 const DSH_MODEL_PLUGIN_ID: &str = "llm-pi-ai";
 const DSH_ACP_ENTRY_ID: &str = "acp";
-const DEFAULT_API: &str = "openai-completions";
+/// The protocol that historical callers already wrote and that the form starts from.
+pub const DEFAULT_API: &str = "openai-completions";
+/// Exact Pi `api` values the settings form can write. They are the four protocols named by
+/// `KnownApi` in `@earendil-works/pi-ai` 0.85.1, the version pinned by
+/// `scripts/runtime/pi-source/package-lock.json`.
+pub const SUPPORTED_APIS: [&str; 4] = [
+    DEFAULT_API,
+    "openai-responses",
+    "anthropic-messages",
+    "google-generative-ai",
+];
+
+fn default_api() -> String {
+    DEFAULT_API.to_owned()
+}
 /// Numbers a model created through the settings form carries; a profile written by
 /// scripts/loom-v2-runtime-execution.mjs:333-376 always keeps the Run's own values instead.
 const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
@@ -53,6 +67,9 @@ const DSH_PATCH_LABEL: &str = "DSH 的 profiles/acp/cordis.patch.yml";
 pub struct SaveParams {
     pub base_url: String,
     pub model_id: String,
+    /// Pi protocol; a caller that omits it falls back to the historical Chat Completions value.
+    #[serde(default = "default_api")]
+    pub api: String,
     /// Omitted when the user keeps the stored key.
     #[serde(default)]
     pub api_key: Option<String>,
@@ -538,12 +555,19 @@ pub fn rotate_retired_managed_model(database: &mut Database, data_dir: &Path) ->
         .get("keyRevision")
         .and_then(Value::as_i64)
         .unwrap_or_default();
+    let api = current
+        .get("api")
+        .and_then(Value::as_str)
+        .filter(|value| SUPPORTED_APIS.contains(value))
+        .unwrap_or(DEFAULT_API)
+        .to_owned();
     save(
         database,
         data_dir,
         SaveParams {
             base_url,
             model_id: DSH_MODEL_ID.to_owned(),
+            api,
             api_key: None,
             key_revision,
         },
@@ -568,6 +592,12 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
     );
     let model_id = params.model_id.trim();
     ensure!(!model_id.is_empty(), "请填写模型 ID。");
+    let api = params.api.trim();
+    ensure!(
+        SUPPORTED_APIS.contains(&api),
+        "接口协议必须是以下之一：{}；未写入任何修改。",
+        SUPPORTED_APIS.join("、")
+    );
     let api_key = params
         .api_key
         .as_deref()
@@ -602,12 +632,6 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .unwrap_or("LOOM");
-    let api = existing
-        .as_ref()
-        .and_then(|section| section.get("api"))
-        .and_then(Value::as_str)
-        .filter(|api| !api.is_empty())
-        .unwrap_or(DEFAULT_API);
     // A model edited earlier keeps its own numbers; a new id gets the documented fallback.
     let model = existing
         .as_ref()
