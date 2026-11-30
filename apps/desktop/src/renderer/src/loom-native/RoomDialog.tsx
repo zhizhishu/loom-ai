@@ -1,4 +1,5 @@
 import { createTrackedWork, newWorkAttempt, WorkCommandUnknown, WorkCommandRejected, WorkStartFailed, type ResumableWorkAttempt, type TrackedWorkDraft } from './work-service'
+import { uiAttribute } from '../interface-language'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BusinessEnvironment, CloudUser } from '../business-environment'
 import type { AgentProfile, ThreadSnapshot } from './types'
@@ -228,7 +229,7 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
         ? <GroupNameField name={draft.name} disabled={busy || creationUnknown} onChange={value => patch({ name: value || null })}/>
         : <input data-testid="room-work-name" aria-label="工作名称" placeholder="例如：做一个可以使用的网站" maxLength={200} disabled={busy || creationUnknown} value={draft.name ?? ''} onChange={event => patch({ name: event.target.value || null })}/>}</label>}
       {mode === 'work' && <label className="ln-field"><span>想要什么结果？</span><textarea data-testid="room-work-goal" aria-label="工作目标" rows={4} maxLength={12000} placeholder="描述目标、约束和你希望交付的成果。协调助手会组织队友，进度与成果显示在右侧。" disabled={busy || creationUnknown} value={goal} onChange={event => { setGoal(event.target.value); setChanged(true); setError(''); if (!creationUnknown) workAttempt.current = undefined }}/><small>工作会保留目标、任务进展和成果；不是只建一个空群。</small></label>}
-      <div className="ln-panel-title"><h3>{mode === 'direct' ? '选择助手' : '邀请助手'}</h3><small>{draft.memberAgentIds.length} 位已选</small></div>
+      <div className="ln-panel-title"><h3>{mode === 'direct' ? '选择助手' : '邀请助手'}</h3><small>{uiAttribute("{0} 位已选", draft.memberAgentIds.length)}</small></div>
       {people.length > 0 ? <div className="ln-room-people">{people.map(agent => <label className="ln-room-person" key={agent.agentId}><input type={mode === 'direct' ? 'radio' : 'checkbox'} name="room-members" checked={draft.memberAgentIds.includes(agent.agentId)} onChange={() => toggle(agent.agentId)} disabled={busy || creationUnknown}/><Avatar agent={agent} size={32}/><span className="ln-member-copy"><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small><MemberRuntimeLine agent={agent}/></span>{mode !== 'direct' && draft.leadAgentId === agent.agentId && <span className="ln-room-lead-badge">负责回复</span>}</label>)}</div>
         : <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>还没有可选的助手</EmptyTitle><EmptyDescription>先建立一位助手，再开始单聊、群聊或共同工作。</EmptyDescription></EmptyHeader>{onNewAssistant && <EmptyContent><button type="button" className="ln-action" onClick={onNewAssistant}>新建助手</button></EmptyContent>}</Empty>}
       {mode !== 'direct' && draft.memberAgentIds.length > 0 && <p className="ln-native-help">第一个勾选的助手负责回复；群里写 @名字 时由被点名的助手先答。</p>}
@@ -387,7 +388,7 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
   }
   return <SurfaceDialog open={open} title="群聊成员" description="协调助手协调当前群聊，其他助手是独立参与者。" theme={theme} onClose={() => { if (!busy) onClose() }} className="ln-room-dialog"><div className="ln-room-content">
     <section className="ln-member-group" aria-label="当前成员">
-      <div className="ln-panel-title"><h3>当前成员</h3><small>{active.length} 位助手</small></div>
+      <div className="ln-panel-title"><h3>当前成员</h3><small>{uiAttribute("{0} 位助手", active.length)}</small></div>
       <div className="ln-room-summary">
         {leadMember && activeRow(leadMember)}
         {collaboratorMembers.length > 0 && <div className="ln-member-subhead">协作助手</div>}
@@ -402,6 +403,6 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
     {hiding && <div className="ln-unsaved-notice" role="alertdialog" aria-label="隐藏群聊"><span>把「{snapshot.thread.title}」从会话列表隐藏？群里的助手、消息和历史全部保留，可以在「已隐藏」里恢复。</span><button type="button" disabled={busy} onClick={() => setHiding(false)}>取消</button><button type="button" disabled={busy} onClick={() => { void hide() }}>确认隐藏</button></div>}
     {notice && <FormMessage>{notice}</FormMessage>}
     {error && <FormMessage error>{error}</FormMessage>}
-    <footer className="ln-form-actions"><small>{active.length} 位助手</small><button type="button" className="ln-text-action" disabled={busy} onClick={() => { setHiding(true); setRemoving(null); setError(''); setNotice('') }}>退出群聊</button><button type="button" className="ln-action is-primary" disabled={busy || !selected.length} onClick={() => { void add() }}>{busy ? '更新中…' : '添加到群聊'}</button></footer>
+    <footer className="ln-form-actions"><small>{uiAttribute("{0} 位助手", active.length)}</small><button type="button" className="ln-text-action" disabled={busy} onClick={() => { setHiding(true); setRemoving(null); setError(''); setNotice('') }}>退出群聊</button><button type="button" className="ln-action is-primary" disabled={busy || !selected.length} onClick={() => { void add() }}>{busy ? '更新中…' : '添加到群聊'}</button></footer>
   </div></SurfaceDialog>
 }
