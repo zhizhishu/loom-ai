@@ -5,6 +5,7 @@ import { ThreadClientProvider } from '../camp-client'
 import { RuntimeStartupSettings, type RuntimeStartupLeaveGuard } from '../RuntimeStartupSettings'
 import { ASSISTANT_RUNTIME_REGISTRY, type AssistantRuntimeKind } from './assistant-service'
 import { SurfaceDialog, FormMessage } from './Controls'
+import { uiAttribute } from '../interface-language'
 import './runtime-settings.css'
 
 /** Expose the existing private configuration editor through the personal UI. */
@@ -32,7 +33,7 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
     if (!leaveGuard.current) return
     if (await leaveGuard.current() && alive.current) onClose()
   }
-  return <SurfaceDialog open title={`${ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label} 连接设置`} description="设置程序路径和供助手共用的连接变量。" theme={theme} onClose={() => { void close() }} className="ln-runtime-settings">
+  return <SurfaceDialog open title={`${ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label} 连接设置`} description={runtimeKind === 'pi' ? uiAttribute('配置 Pi 的模型服务和连接信息。') : uiAttribute('设置程序路径和供助手共用的连接变量。')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings">
     <div className="ln-room-content">
       {readError && <FormMessage error>{readError}</FormMessage>}
       <ThreadClientProvider client={environment.client}>

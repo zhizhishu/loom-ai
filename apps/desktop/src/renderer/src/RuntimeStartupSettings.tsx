@@ -222,18 +222,7 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
     !startupDirty && !saved?.reconnectRequired && !error && busy !== 'inspect' && busy !== 'check' ? initialPath : null)
   const environmentIncomplete = (inspection?.searchEnvironment?.diagnosticCodes?.length ?? 0) > 0
 
-  // Hidden settings categories retain their draft, leave guard and confirmation dialog.
-  return <><Activity mode={active ? 'visible' : 'hidden'}><section className="runtime-startup-page" aria-busy={busy === 'load' || busy === 'save'}>
-    <button className="quiet-button runtime-startup-back" type="button" disabled={busy !== null}
-      onClick={() => { void requestLeave().then(allowed => { if (allowed) onBack() }) }}><DialogControlIcon name="back" />{backLabel ?? uiAttribute('智能体')}</button>
-    <header className="runtime-startup-heading">
-      <span className="runtime-product-logo" aria-hidden="true"><img src={PRODUCT_RUNTIME_LOGOS[runtimeKind]} alt="" /></span>
-      <div><h1>{label}</h1><p><UiText zh={"启动设置"} /></p></div>
-    </header>
-    {busy === 'load' && <p role="status"><UiText zh={"正在读取…"} /></p>}
-    {loadError && <div className="runtime-startup-read-error" role="alert"><span>{loadError}</span><button className="quiet-button" type="button" onClick={retryRead} disabled={busy !== null}><UiText zh={"重试"} /></button></div>}
-    <form className="runtime-startup-form" noValidate onSubmit={(event) => { event.preventDefault(); void save() }}>
-      <section className="runtime-startup-section">
+  const programPathSection = <section className="runtime-startup-section">
         <div className="runtime-startup-section-heading"><label htmlFor={`${id}-path`}><UiText zh={"程序路径"} /></label>
           <button className="quiet-button" type="button" disabled={locked || draft.programPath === null}
             onClick={() => { const next = { ...draft, programPath: null }; change(next); void inspect(next) }}><UiText zh={"恢复自动"} /></button></div>
@@ -250,8 +239,31 @@ export function RuntimeStartupSettings({ runtimeKind, health, onBack, backLabel,
         {environmentIncomplete && <p className="runtime-startup-result is-warning" role="status"><UiText zh={"部分查找来源不可用，本次结果使用已读取的可用环境。"} /></p>}
       </section>
 
-      <CommonEnvironmentEditor environment={common} fields={Boolean(nativeTheme)} disabled={locked} onChange={() => { sequence.current++; setInspection(null); setError(null); setSaveCompleted(false) }}/>
+  const piAdvancedProgramPath = <details className="runtime-startup-advanced">
+    <summary>
+      <span className="runtime-startup-advanced-copy">
+        <strong><UiText zh={"高级选项"} /></strong>
+        <small>{draft.programPath ? uiAttribute('自定义程序路径') : uiAttribute('自动检测')}{statusLabel ? ` · ${statusLabel}` : ''}</small>
+      </span>
+    </summary>
+    {programPathSection}
+  </details>
+
+  // Hidden settings categories retain their draft, leave guard and confirmation dialog.
+  return <><Activity mode={active ? 'visible' : 'hidden'}><section className="runtime-startup-page" aria-busy={busy === 'load' || busy === 'save'}>
+    <button className="quiet-button runtime-startup-back" type="button" disabled={busy !== null}
+      onClick={() => { void requestLeave().then(allowed => { if (allowed) onBack() }) }}><DialogControlIcon name="back" />{backLabel ?? uiAttribute('智能体')}</button>
+    <header className="runtime-startup-heading">
+      <span className="runtime-product-logo" aria-hidden="true"><img src={PRODUCT_RUNTIME_LOGOS[runtimeKind]} alt="" /></span>
+      <div><h1>{label}</h1><p><UiText zh={"启动设置"} /></p></div>
+    </header>
+    {busy === 'load' && <p role="status"><UiText zh={"正在读取…"} /></p>}
+    {loadError && <div className="runtime-startup-read-error" role="alert"><span>{loadError}</span><button className="quiet-button" type="button" onClick={retryRead} disabled={busy !== null}><UiText zh={"重试"} /></button></div>}
+    <form className="runtime-startup-form" noValidate onSubmit={(event) => { event.preventDefault(); void save() }}>
       {runtimeKind === 'pi' && <PiModelProviderSection disabled={busy !== null}/>}
+      {runtimeKind !== 'pi' && programPathSection}
+      <CommonEnvironmentEditor environment={common} fields={Boolean(nativeTheme)} disabled={locked} onChange={() => { sequence.current++; setInspection(null); setError(null); setSaveCompleted(false) }}/>
+      {runtimeKind === 'pi' && piAdvancedProgramPath}
       {saved && error && <p className="inline-error" role="alert">{error}</p>}
       {conflicts.map((conflict) => <div className="runtime-save-conflict" role="alert" key={JSON.stringify(conflict.path)}>
         <p>{conflict.label}<UiText zh={"也在外部修改过，请选择保留哪一项。其他编辑已保留。"} /></p>
