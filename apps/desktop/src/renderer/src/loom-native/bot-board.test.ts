@@ -119,6 +119,12 @@ it('renders inbox, badge and profile in one bottom rail',()=>{
  expect(html).toContain('待发送');expect(html).toContain('<small>2</small>');expect(html).toContain('设置')
 })
 
+it('closes the board before opening the assistant studio',()=>{
+ const source=readFileSync(new URL('./LoomApp.tsx',import.meta.url),'utf8')
+ expect(source).toContain('onDetails={row=>{setBoardOpen(false);manageAssistant(row.key,false)}}')
+ expect(source).toContain('onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}}')
+})
+
 it('renders exactly three work-item columns, collapsed idle rows, and an honest read failure', () => {
   const agent = profile()
   const record = mission({ missionId: 'm-board', title: 'Board mission' })

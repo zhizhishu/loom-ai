@@ -55,6 +55,7 @@ import { localizeExecutionEngineTerms } from './product-copy'
 import { UiText, uiAttribute, useInterfaceLanguage } from './interface-language'
 import { SettingRow, SettingsLoading, SettingsSection } from './loom-native/SettingsPrimitives'
 import { FormMessage } from './loom-native/Controls'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './loom-native/EmptyState'
 
 type LibraryScope = MemoryScopeKind | 'all'
 type Editor =
@@ -732,10 +733,14 @@ export function MemoryLibrary({
                     onReactivate={(memory) => lifecycle('memory.reactivate', memory)}
                     onForget={setForgetTarget}
                   />
-                : <div className="ln-native-help" data-empty="true">
-                    <strong>{uiAttribute("暂无记忆条目")}</strong>
-                    <p>{uiAttribute("选择左侧条目查看详情，或新增一条记忆。")}</p>
-                  </div>}
+                : <Empty className="ln-empty--inline ln-memory-empty" data-empty="true">
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon"><AppDialogGlyph name="brain" /></EmptyMedia>
+                      <EmptyTitle>{uiAttribute("暂无记忆条目")}</EmptyTitle>
+                      <EmptyDescription>{uiAttribute("选择左侧条目查看详情，或新增一条记忆。")}</EmptyDescription>
+                    </EmptyHeader>
+                    <EmptyContent><button className="ln-action is-primary" type="button" onClick={openCreate} disabled={!library}><DialogControlIcon name="plus" /><UiText zh="新增记忆" /></button></EmptyContent>
+                  </Empty>}
             </div>
           </div>}
       <MemoryReviewDialog
@@ -811,17 +816,16 @@ function MemoryDetail({
   onForget(memory: MemoryRecord): void
 }): React.JSX.Element {
   const openingDialog = useRef(false)
-  return <>
-    {/* 详情也是原生分区：元信息/动作在分区的 title/action 槽，事实各占一行。 */}
-    <SettingsSection id={`memory-detail-${memory.id}`} title={uiAttribute("记忆详情")}
-      description={[
-        memoryPeopleLabel(memory, agents),
-        scopeLabel(memory.scope),
-        kindLabel(memory.kind),
-        memory.direction === 'mutual' ? directionLabel(memory, agents) : null,
-        memory.lifecycle === 'retired' ? uiAttribute("已停止") : memory.reviewDue ? uiAttribute("待复核") : null
-      ].filter(Boolean).join(' · ')}
-      action={<>
+  const lifecycleState = memory.lifecycle === 'retired' ? 'retired' : memory.reviewDue ? 'review' : 'active'
+  return <div className="ln-memory-detail">
+    <header className="ln-memory-profile-head">
+      <MemoryAvatar memory={memory} agents={agents} />
+      <div className="ln-memory-profile-copy">
+        <h2>{memoryPeopleLabel(memory, agents)}</h2>
+        <span>{scopeLabel(memory.scope)} · {kindLabel(memory.kind)}</span>
+        <em data-state={lifecycleState}>{memory.lifecycle === 'retired' ? uiAttribute("已停止") : memory.reviewDue ? uiAttribute("待复核") : uiAttribute("正在沿用")}</em>
+      </div>
+      <div className="ln-memory-profile-actions">
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><button type="button" className="ln-icon-button memory-more-button" aria-label={uiAttribute("更多记忆操作")} disabled={busy !== null}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><circle cx="4" cy="10" r="1.4" /><circle cx="10" cy="10" r="1.4" /><circle cx="16" cy="10" r="1.4" /></svg></button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="memory-actions-menu" align="end" sideOffset={5} onCloseAutoFocus={(event) => { if (openingDialog.current) { event.preventDefault(); openingDialog.current = false } }}>
@@ -834,14 +838,25 @@ function MemoryDetail({
         </DropdownMenu.Root>
         {memory.lifecycle === 'active' && <button className="ln-action is-primary" data-memory-revise type="button" onClick={() => onRevise(memory)} disabled={busy !== null}><AppDialogGlyph name="pencil" /><UiText zh="修订" /></button>}
         {memory.lifecycle === 'retired' && memory.outgoingSuccessorIds.length === 0 && <button className="ln-action is-primary" type="button" onClick={() => void onReactivate(memory)} disabled={busy !== null}><UiText zh="重新沿用" /></button>}
-      </>}>
-      <SettingRow title={uiAttribute("形成来源")}><span className="ln-settings-value">{originLabel(memory.creationOrigin)}</span></SettingRow>
-      <SettingRow title={uiAttribute("最近更新")}><span className="ln-settings-value">{formatTime(memory.updatedAt)}</span></SettingRow>
-      <SettingRow title={uiAttribute("下次复核")}>
-        <button type="button" className="ln-action" disabled={memory.lifecycle !== 'active' || busy !== null} onClick={() => onReview(memory)}>{memory.reviewAfter ? formatTime(memory.reviewAfter) : uiAttribute("未设置")}</button>
-      </SettingRow>
-      <SettingRow title={uiAttribute("当前版本")}><span className="ln-settings-value">v{memory.version}</span></SettingRow>
-    </SettingsSection>
+      </div>
+    </header>
+
+    <div className="ln-memory-meta-groups">
+      <SettingsSection id={`memory-detail-${memory.id}`} title={uiAttribute("归属")}>
+        <SettingRow title={uiAttribute("对象")}><span className="ln-settings-value">{memoryPeopleLabel(memory, agents)}</span></SettingRow>
+        <SettingRow title={uiAttribute("范围")}><span className="ln-settings-value">{scopeLabel(memory.scope)}</span></SettingRow>
+        <SettingRow title={uiAttribute("类型")}><span className="ln-settings-value">{kindLabel(memory.kind)}</span></SettingRow>
+        <SettingRow title={uiAttribute("方向")}><span className="ln-settings-value">{memory.direction ? directionLabel(memory, agents) : '—'}</span></SettingRow>
+      </SettingsSection>
+      <SettingsSection id={`memory-maintenance-${memory.id}`} title={uiAttribute("维护")}>
+        <SettingRow title={uiAttribute("形成来源")}><span className="ln-settings-value">{originLabel(memory.creationOrigin)}</span></SettingRow>
+        <SettingRow title={uiAttribute("最近更新")}><span className="ln-settings-value">{formatTime(memory.updatedAt)}</span></SettingRow>
+        <SettingRow title={uiAttribute("下次复核")}>
+          <button type="button" className="ln-action" disabled={memory.lifecycle !== 'active' || busy !== null} onClick={() => onReview(memory)}>{memory.reviewAfter ? formatTime(memory.reviewAfter) : uiAttribute("未设置")}</button>
+        </SettingRow>
+        <SettingRow title={uiAttribute("当前版本")}><span className="ln-settings-value">v{memory.version}</span></SettingRow>
+      </SettingsSection>
+    </div>
 
     <SettingsSection id={`memory-body-${memory.id}`} title={uiAttribute("正文")}>
       <p className="ln-picker-preview" aria-label={uiAttribute("记忆正文")}>{memory.currentBody ?? uiAttribute("正文已遗忘")}</p>
@@ -856,7 +871,7 @@ function MemoryDetail({
         <time className="ln-settings-value">{formatTime(revision.createdAt)}</time>
       </SettingRow>)}
     </SettingsSection>
-  </>
+  </div>
 }
 
 function ReviewScheduleDialog({
