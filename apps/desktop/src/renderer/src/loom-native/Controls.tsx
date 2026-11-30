@@ -23,15 +23,28 @@ export function ChoiceMenu({ value, choices, onChange, label, theme = 'day', dis
   </div></Menu.Portal></Menu.Root>
 }
 
-export function SurfaceDialog({ open, title, description, theme = 'day', onClose, children, className = '', onOpenAutoFocus, onCloseAutoFocus }: {
+export function SurfaceDialog({ open, title, description, theme = 'day', onClose, children, className = '', onOpenAutoFocus, onCloseAutoFocus, presentation = 'modal', closeLabel = '关闭窗口' }: {
   open: boolean; title: string; description?: string; theme?: 'day' | 'night'; onClose(): void; children: ReactNode; className?: string
   onOpenAutoFocus?(event: Event): void; onCloseAutoFocus?(event: Event): void
+  presentation?: 'modal' | 'page'; closeLabel?: string
 }) {
+  const page = presentation === 'page'
+  const openFocus = (event: Event) => {
+    if (onOpenAutoFocus) return onOpenAutoFocus(event)
+    if (page) {
+      event.preventDefault()
+      const target = event.currentTarget as HTMLElement | null
+      target?.focus?.()
+    }
+  }
   return <Dialog.Root open={open} onOpenChange={value => { if (!value) onClose() }}><Dialog.Portal>
-    <div className="ln-portal" data-theme={theme}><Dialog.Overlay className="ln-modal-backdrop"/>
-      <Dialog.Content className={`ln-surface-dialog ${className}`} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus} {...(!description ? { 'aria-describedby': undefined } : {})}>
-        <header className="ln-surface-title"><div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>
-          <button type="button" className="ln-icon-button" aria-label="关闭窗口" onClick={onClose}><Icon name="close"/></button></header>
+    <div className="ln-portal" data-theme={theme}>{!page && <Dialog.Overlay className="ln-modal-backdrop"/>}
+      <Dialog.Content className={`ln-surface-dialog ${page ? 'ln-page-dialog' : ''} ${className}`} onOpenAutoFocus={openFocus} onCloseAutoFocus={onCloseAutoFocus} {...(!description ? { 'aria-describedby': undefined } : {})}>
+        <header className={`ln-surface-title ${page ? 'is-page' : ''}`}><div className={page ? 'ln-page-titlebar' : ''}>
+          {page && <button type="button" className="ln-page-back" aria-label={closeLabel} onClick={onClose}><Icon name="left" size={16}/><span>{closeLabel}</span></button>}
+          <div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>
+        </div>
+          {!page && <button type="button" className="ln-icon-button" aria-label={closeLabel} onClick={onClose}><Icon name="close"/></button>}</header>
         {children}
       </Dialog.Content>
     </div>

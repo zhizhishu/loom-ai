@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BusinessEnvironment } from '../business-environment'
 import { AssistantCreateWizard, assistantWizardBusy, recoverAssistantDraft } from './AssistantCreateWizard'
 import type { AssistantSetupDraft } from './assistant-onboarding'
-import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
 
 const DRAFT_KEY = 'loom.assistant.onboarding.v1'
 const ATTEMPT_KEY = 'loom.assistant.onboarding.attempt.v1'
@@ -28,8 +27,8 @@ function storedSession(saved: AssistantSetupDraft, attempt?: unknown): void {
     removeItem: (key: string) => { values.delete(key) }
   })
 }
-function renderWizard(): string {
-  return renderToStaticMarkup(<AssistantCreateWizard environment={{ client: {} } as BusinessEnvironment} agents={[]} theme="day" onCreated={() => {}} onDirtyChange={() => {}} onBusyChange={() => {}} />)
+function renderWizard(agents: Array<{ displayName: string }> = []): string {
+  return renderToStaticMarkup(<AssistantCreateWizard environment={{ client: {} } as BusinessEnvironment} agents={agents as never} theme="day" onCreated={() => {}} onDirtyChange={() => {}} onBusyChange={() => {}} />)
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -57,44 +56,44 @@ describe('assistant wizard first screen', () => {
     expect(html).toContain('aria-label="新助手名称"')
     // 名字默认为空，由用户自己写；不由向导预填任何人名。
     expect(html).not.toMatch(/aria-label="新助手名称"[^>]*value="[^"]/)
-    expect(html).toContain('继续配置')
-    expect(html).toContain('创建助手')
-    // 运行端、能力、工作区都只在可选步骤里，首屏不出现它们的读取结果或错误。
+    expect(html).toContain('继续')
+    expect(html).not.toContain('继续配置')
+    expect(html).not.toContain('创建助手</button>')
+    // 运行端、能力、工作区都只在后续步骤里，首屏不出现它们的读取结果或错误。
     expect(html).not.toContain('选择执行引擎')
     expect(html).not.toContain('运行端读取失败')
   })
 
-  it('starts from an animated default avatar and offers presets plus picture upload', () => {
+  it('keeps avatar picking out of the first decision', () => {
     const html = firstScreen()
-    // 没保存过头像的助手不再落到黑底首字母：默认就是会动的头像。
-    expect(html).toContain('open-bot-avatar member-avatar-bot')
-    expect(html).not.toContain('class="member-avatar-fallback"')
-    // 头像选择是可见分组卡片；首屏仍然只要一个名字。
-    expect(html).toContain('ln-settings-card ln-wizard-avatar-open')
-    expect(html).toContain('aria-label="助手头像"')
-    expect(html).toContain('aria-label="头像外形"')
-    expect(html).toContain('aria-label="头像颜色"')
-    expect(html).toContain('使用这个外形')
-    expect(html).toContain('上传图片')
-    // 已有头像时才出现「恢复自动头像」。
-    expect(html).not.toContain('恢复自动头像')
+    // 首屏不做形象决定；头像选择移到“形象”步骤。
+    expect(html).not.toContain('open-bot-avatar member-avatar-bot')
+    expect(html).not.toContain('ln-settings-card ln-wizard-avatar-open')
+    expect(html).not.toContain('aria-label="助手头像"')
+    expect(html).not.toContain('上传图片')
+    expect(html).toContain('<span>形象</span>')
   })
 
-  it('keeps role starters quiet and unselected', () => {
+  it('keeps role starters out of the first decision and shows the full path', () => {
     const html = firstScreen()
-    // 起点在可见分组卡片里，默认一个都不选。
-    expect(html).toContain('ln-settings-card ln-wizard-persona-open')
-    expect(html).toContain('角色与人格')
-    expect(html).toContain('ln-starter-grid')
-    for (const starter of ASSISTANT_ROLE_STARTERS) expect(html).toContain(starter.name)
-    expect(html).not.toContain('is-selected')
-    for (const label of ['身份', '运行方式', '选择能力', '工作区域', '准备完成']) expect(html).toContain(label)
+    expect(html).not.toContain('ln-settings-card ln-wizard-persona-open')
+    expect(html).not.toContain('角色与人格')
+    expect(html).not.toContain('ln-starter-grid')
+    for (const label of ['身份', '形象', '运行方式', '选择能力', '工作区域', '准备完成']) expect(html).toContain(label)
   })
 
-  it('keeps the primary action disabled until a name exists, while 继续配置 stays open', () => {
+  it('keeps one primary action, disabled until a name exists', () => {
     const html = firstScreen()
-    expect(buttonTag(html, '创建助手')).toContain('disabled')
-    expect(buttonTag(html, '继续配置')).not.toContain('disabled')
+    expect((html.match(/<button/g) ?? []).length).toBe(1)
+    expect(buttonTag(html, '继续')).toContain('disabled')
+    expect(buttonTag(html, '继续')).toContain('is-primary')
+  })
+
+  it('keeps the first decision disabled for a duplicate assistant name', () => {
+    storedSession(draft({ identity: { name: 'Pi', role: '', purpose: '', style: [] } }))
+    const html = renderWizard([{ displayName: 'Pi' }])
+    expect(buttonTag(html, '继续')).toContain('disabled')
+    expect(html).toContain('这个名字已被使用，请换一个名字。')
   })
 })
 

@@ -56,7 +56,7 @@ export function setupProblems(draft: AssistantSetupDraft, existingNames: readonl
 }
 /** 哪一步能修它：身份问题回第 1 步（索引 0），运行端问题只在运行方式步骤呈现。 */
 export function setupProblemStep(field: AssistantSetupProblemField): number {
-  return field === 'identity' ? 0 : 1
+  return field === 'identity' ? 0 : 2
 }
 /** 快速创建只要一个可用名字：运行端、能力、工作区都是可选项，不得阻塞。 */
 export function canCreateQuickly(draft: AssistantSetupDraft, existingNames: readonly string[] = []): boolean {

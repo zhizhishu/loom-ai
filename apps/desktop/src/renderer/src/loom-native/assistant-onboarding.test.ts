@@ -127,7 +127,7 @@ describe('identity-first creation',()=>{
  it('classifies every problem by the step that can fix it',()=>{
   const unnamed=draft();unnamed.identity.name=' '
   expect(setupProblemList(unnamed)).toEqual([{field:'identity',message:'给助手起一个名字。'}])
-  expect(setupProblemStep('identity')).toBe(0);expect(setupProblemStep('runtime')).toBe(1)
+  expect(setupProblemStep('identity')).toBe(0);expect(setupProblemStep('runtime')).toBe(2)
   const hooks=draft();hooks.capabilityKeys=['hook:cleanup']
   expect(setupProblemList(hooks).map(issue=>issue.field)).toEqual(['runtime'])
   const clash=draft()
