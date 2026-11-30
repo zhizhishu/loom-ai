@@ -169,6 +169,7 @@ pub(crate) fn has_secret_marker(value: &Value) -> bool {
     }
 }
 
+#[allow(clippy::manual_pattern_char_comparison)]
 fn text_has_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     const MARKERS: [&str; 14] = [

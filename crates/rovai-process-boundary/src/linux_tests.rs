@@ -14,10 +14,13 @@ fn spec(mode:&str,cwd:PathBuf)->ProcessSpec {
 fn owned_child_fixture() {
     let mode=std::env::var("ROVAI_LINUX_FIXTURE").unwrap();
     if mode=="sleep" {std::thread::sleep(Duration::from_secs(30)); return;}
-    let child=Command::new(std::env::current_exe().unwrap())
+    let mut child=Command::new(std::env::current_exe().unwrap())
         .args(["--exact","linux_tests::owned_child_fixture","--ignored","--nocapture"])
         .env("ROVAI_LINUX_FIXTURE","sleep").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     println!("CHILD:{}",child.id());std::io::stdout().flush().unwrap();
+    // This fixture must leave the child alive for the process-group owners
+    // below; reap it only if the fixture itself outlives the child.
+    std::thread::spawn(move || { let _ = child.wait(); });
     if mode=="exit" {std::process::exit(0);}
     std::thread::sleep(Duration::from_secs(30));
 }

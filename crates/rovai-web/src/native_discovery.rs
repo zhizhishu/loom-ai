@@ -73,12 +73,14 @@ impl NativeDiscovery {
         }
     }
 
-    /// Explicit construction for the Host and for tests: the same admission
-    /// rules apply, so a supervisor-supplied value is checked identically.
+    /// Explicit construction for tests: the same admission rules apply, so a
+    /// supervisor-supplied value is checked identically.
+    #[cfg(test)]
     pub(crate) fn admitted(root: PathBuf) -> Result<Self> {
         Self::admitted_with_dsh_source(root, false)
     }
 
+    #[cfg(test)]
     pub(crate) fn admitted_with_dsh_source(root: PathBuf, dsh_claude_live: bool) -> Result<Self> {
         let candidate = Self {
             root: Some(root),
@@ -933,7 +935,3 @@ fn path_presence(name: &str) -> Option<String> {
     }
     None
 }
-
-/// The Host stores this as `WebState::native_discovery`; the constructors above
-/// are the only way it is produced.
-pub(crate) type SharedNativeDiscovery = Arc<NativeDiscovery>;

@@ -30,11 +30,17 @@ const read = (relative: string): string => readFileSync(new URL(relative, root),
 const nativeCss = read('apps/desktop/src/renderer/src/loom-native/native.css')
 const productCss = read('apps/desktop/src/renderer/src/loom-native/product.css')
 const mobileSettingsCss = read('apps/web/src/mobile-settings.css') + read('apps/desktop/src/renderer/src/loom-native/settings-page.css')
+const settingsCss = read('apps/desktop/src/renderer/src/loom-native/settings-page.css')
 
 /** 只抽 `@media(max-width:520px)` 这一层，避免用「全文件出现过」冒充「窄屏生效」。 */
 function phoneBlocks(css: string): string {
+  return mediaBlocks(css, '@media(max-width:520px)')
+}
+
+/** 抽某一层 `@media(...)` 的全部块（同名媒体查询可能分好几段写）。 */
+function mediaBlocks(css: string, query: string): string {
   const blocks: string[] = []
-  for (let at = css.indexOf('@media(max-width:520px)'); at !== -1; at = css.indexOf('@media(max-width:520px)', at + 1)) {
+  for (let at = css.indexOf(query); at !== -1; at = css.indexOf(query, at + 1)) {
     const open = css.indexOf('{', at)
     if (open === -1) continue
     let depth = 0
@@ -46,6 +52,38 @@ function phoneBlocks(css: string): string {
   return blocks.join('\n')
 }
 const phone = phoneBlocks(nativeCss) + '\n' + phoneBlocks(productCss)
+const settingsPhone = mediaBlocks(settingsCss, '@media(max-width:760px)')
+
+/** Every @media span, so a phone test can include only layers that still apply at 390px. */
+function mediaSpans(css: string): Array<{ start: number; open: number; end: number; query: string }> {
+  const spans: Array<{ start: number; open: number; end: number; query: string }> = []
+  for (const match of css.matchAll(/@media([^{]+)\{/g)) {
+    const start = match.index ?? 0, open = start + match[0].length - 1
+    let depth = 0
+    for (let index = open; index < css.length; index++) {
+      if (css[index] === '{') depth++
+      else if (css[index] === '}' && --depth === 0) { spans.push({ start, open, end: index + 1, query: match[1] }); break }
+    }
+  }
+  return spans
+}
+
+/** A width media layer applies at 390px when every min/max bound includes it. */
+function mediaAppliesAt390(query: string): boolean {
+  const bounds = [...query.matchAll(/(min|max)-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)]
+  if (!bounds.length) return false
+  return bounds.every(([, kind, value]) => kind === 'min' ? 390 >= Number(value) : 390 <= Number(value))
+}
+
+/** Base rules plus media layers whose width bounds still include 390px; desktop-only media stays out. */
+function phoneApplicableCss(css: string): string {
+  const spans = mediaSpans(css)
+  let base = css
+  for (const span of [...spans].sort((left, right) => right.start - left.start)) base = base.slice(0, span.start) + base.slice(span.end)
+  const narrow = spans.filter(span => mediaAppliesAt390(span.query))
+    .map(span => css.slice(span.open + 1, span.end - 1))
+  return [base, ...narrow].join('\n')
+}
 
 describe('PWA entry in the production Web shell', () => {
   const html = read('apps/web/index.html')
@@ -104,6 +142,54 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(narrow).toMatch(/\.ln-inspector\{position:absolute/)
     // 手机层只是在覆盖显示之上补宽度，不新增第二套三栏。
     expect(phoneBlocks(nativeCss)).not.toContain('.ln-inspector{width:var(--ln-inspector)')
+  })
+
+  it('keeps the conversation and settings surfaces inside a 390px page boundary', () => {
+    // 会话：外壳先裁掉横向溢出，消息列自身也能收缩，长内容留在各自的滚动区。
+    expect(nativeCss).toMatch(/\.ln-app\{[^}]*overflow:hidden[^}]*min-width:0/)
+    expect(nativeCss).toMatch(/\.ln-frame\{[^}]*min-width:0;min-height:0;overflow:hidden/)
+    expect(nativeCss).toMatch(/\.ln-conversation\{[^}]*min-width:0;min-height:0[^}]*overflow:hidden/)
+    expect(phone).toMatch(/\.ln-transcript\{padding:4px 13px 16px;gap:14px\}/)
+    expect(phone).toMatch(/\.ln-message\.is-user\{max-width:90%\}/)
+
+    // 设置：760px 以下改上下两段，正文自己滚动；行 copy 可收缩，不把 390 撑宽。
+    expect(settingsCss).toMatch(/\.ln-settings\{[^}]*min-width:0/)
+    expect(settingsCss).toMatch(/\.ln-settings-body\{[^}]*min-width:0;overflow:auto/)
+    expect(settingsCss).toMatch(/\.ln-settings-row-copy\{[^}]*min-width:0/)
+    expect(settingsPhone).toMatch(/\.ln-settings\{flex-direction:column\}/)
+    expect(settingsPhone).toMatch(/\.ln-settings-list\{[^}]*width:auto[^}]*max-height:38vh/)
+    expect(settingsPhone).toMatch(/\.ln-settings-body\{padding:18px 14px 40px\}/)
+
+    // 两个当前电话层里没有超过 390 的固定 min-width；94px 的 inspector select 也在内。
+    for (const layer of [phone, settingsPhone]) {
+      for (const [, width] of layer.matchAll(/min-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)) expect(Number(width)).toBeLessThanOrEqual(390)
+    }
+
+    // Host Web 入口挂当前 LoomApp，不再加载旧移动壳或旧设置壳。
+    // 只检查 import/JSX 结构：源码注释可以提到退役组件，但不能真的引入或渲染它。
+    const webEntry = read('apps/web/src/main.tsx')
+    expect(webEntry).toMatch(/import\s*\{[^}]*\bLoomApp\b[^}]*\}\s*from\s*['"][^'"]*loom-native\/LoomApp['"]/)
+    expect(webEntry).toMatch(/<LoomApp\b/)
+    expect(webEntry).not.toMatch(/^\s*import\b[^\n]*\bBusinessApp\b/mu)
+    expect(webEntry).not.toMatch(/<BusinessApp(?:\s|\/?>)/u)
+    expect(webEntry).not.toMatch(/^\s*import\b[^\n]*mobile-settings\.css/mu)
+  })
+
+  it('rejects a 500px fixed minimum in any rule that applies to a 390px phone', () => {
+    const fixedMinWidths = (css: string): number[] => [...css.matchAll(/min-width\s*:\s*([0-9]*\.?[0-9]+)px/gi)].map(match => Number(match[1]))
+    // Synthetic proof: an unconditional rule and a spaced narrow-media declaration are both caught.
+    expect(fixedMinWidths(phoneApplicableCss('.ln-phone{min-width: 500px}'))).toEqual([500])
+    expect(fixedMinWidths(phoneApplicableCss('@media(max-width:700px){.ln-phone{min-width: 500px}}'))).toEqual([500])
+    // 390px exactly is inside a min-width layer, and decimal thresholds are dimensions not integers.
+    expect(fixedMinWidths(phoneApplicableCss('@media(min-width:390px){.ln-phone{min-width: 500.5px}}'))).toEqual([500.5])
+    expect(fixedMinWidths(phoneApplicableCss('@media(max-width:500.5px){.ln-phone{min-width: 500.5px}}'))).toEqual([500.5])
+    // A desktop-only layer must not create a false positive.
+    expect(fixedMinWidths(phoneApplicableCss('@media(min-width:801px){.ln-phone{min-width: 500px}}'))).toEqual([])
+    expect(fixedMinWidths(phoneApplicableCss('@media(min-width:500.5px){.ln-phone{min-width: 500.5px}}'))).toEqual([])
+    const sheets = [nativeCss, productCss, settingsCss, mobileSettingsCss, read('apps/desktop/src/renderer/src/loom-native/bot-board.css')]
+    for (const sheet of sheets) {
+      for (const width of fixedMinWidths(phoneApplicableCss(sheet))) expect(width).toBeLessThanOrEqual(390)
+    }
   })
 
   it('keeps the collaboration board single-column on a 390x844 phone and wraps a Core wait reason', () => {

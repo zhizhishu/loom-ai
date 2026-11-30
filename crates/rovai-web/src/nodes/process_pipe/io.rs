@@ -42,6 +42,8 @@ pub(super) enum StreamItem {
     },
     /// A stream fault that follows every earlier byte of that stream.
     Fault {
+        #[allow(dead_code)]
+        // Kept for sequence parity with Chunk; the fault path reports code only.
         seq: u64,
         code: String,
     },

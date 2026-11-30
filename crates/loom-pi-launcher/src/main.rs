@@ -19,6 +19,9 @@
 //! Unix replaces the launcher process with Node (`exec`). Windows spawns Node,
 //! waits for it inside the existing Core job tree, and propagates its exit code.
 
+// LOOM-1130 债单：以下存量风格 lint 在本 crate 定点压制，增量清理见 docs/development/testing.md。
+#![allow(clippy::collapsible_if)]
+
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

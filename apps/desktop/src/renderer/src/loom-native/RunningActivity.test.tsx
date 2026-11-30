@@ -1,10 +1,22 @@
-import { createElement } from 'react'
+import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ActionApprovalView, AgentRunView, RuntimeFailureView, ThreadSnapshot } from '@contracts'
 import type { AgentProfile, ConversationItem } from './types'
-import { RunActivityHistory, RunActivityLine, RunningActivity, runActivitySummary } from './RunningActivity'
+import { RunActivityHistory, RunActivityLine, RunEventLine, RunningActivity, runActivitySummary } from './RunningActivity'
 import { approvalStatusLabel, ConversationView, RunFailure, runRuntimeGuidance } from './ConversationView'
+
+type TestButton = ReactElement<{ onClick?(): void; disabled?: boolean; children?: ReactNode; 'aria-label'?: string }>
+
+function elements(node: ReactNode): ReactElement[] {
+  if (!isValidElement(node)) return []
+  const children = (node.props as { children?: ReactNode }).children
+  return [node, ...Children.toArray(children).flatMap(elements)]
+}
+
+function buttons(node: ReactNode): TestButton[] {
+  return elements(node).filter((element): element is TestButton => element.type === 'button')
+}
 
 // 夹具直接照着 Core 的投影字段写，不另造中间态：失败块与状态行只读这些字段。
 const failure = (over: Partial<RuntimeFailureView> = {}): RuntimeFailureView => ({
@@ -141,6 +153,26 @@ describe('running row (Mikka agent-activity working row)', () => {
     expect(html.indexOf('你好')).toBeLessThan(eventAt)
     expect(eventAt).toBeLessThan(html.indexOf('后来'))
   })
+  it('passes the exact run anchor to the event-line jump target and omits it without an anchor', () => {
+    const onJump = vi.fn()
+    const line = RunEventLine({ run: run({ status: 'cancelled', anchorMessageId: 'm1' }), agentName: 'Nova', onJump })
+    const [jump] = buttons(line)
+    expect(jump?.props['aria-label']).toBe('Nova · 已停止，跳到触发消息')
+    jump?.props.onClick?.()
+    expect(onJump).toHaveBeenCalledOnce()
+    expect(onJump).toHaveBeenCalledWith('m1')
+
+    const second = RunEventLine({ run: run({ id: 'r2', status: 'succeeded', anchorMessageId: 'm2' }), agentName: 'Nova', onJump })
+    buttons(second)[0]?.props.onClick?.()
+    expect(onJump).toHaveBeenLastCalledWith('m2')
+
+    expect(buttons(RunEventLine({ run: run({ status: 'cancelled', anchorMessageId: null }), agentName: 'Nova', onJump }))).toHaveLength(0)
+    expect(buttons(RunEventLine({ run: run({ status: 'cancelled' }), agentName: 'Nova' }))).toHaveLength(0)
+    const anchored = conversation({ snapshot: { agentRuns: [run({ status: 'cancelled', anchorMessageId: 'm1' })] } })
+    expect(anchored).toContain('跳到触发消息')
+    const unanchored = conversation({ snapshot: { agentRuns: [run({ status: 'cancelled', anchorMessageId: null })] } })
+    expect(unanchored).not.toContain('跳到触发消息')
+  })
   it('keeps the working row in the transcript and drops it once the run failed', () => {
     expect(conversation({ snapshot: { agentRuns: [run({ status: 'running', endedAt: null })] } }))
       .toContain('Nova正在处理')
@@ -245,6 +277,17 @@ describe('approval request (Mikka approval-card)', () => {
     expect(html).toContain('data-state="pending"')
     expect(html).toContain('等待你的选择')
     expect(html).toContain('允许一次')
+  })
+  it('keeps a pending approval visible while its run is waiting', () => {
+    const html = conversation({ snapshot: {
+      agentRuns: [run({ status: 'waiting', waitReason: 'approval', endedAt: null })],
+      approvals: [approval()]
+    } })
+    expect(html).toContain('Nova正在处理')
+    expect(html).not.toContain('ln-run-failure')
+    expect(html).toContain('ln-approval-request')
+    expect(html).toContain('data-state="pending"')
+    expect(html).toContain('等待你的选择')
   })
   it('keeps a resolved request as a conclusion line instead of dropping the whole block', () => {
     const html = conversation({ snapshot: { approvals: [approval({

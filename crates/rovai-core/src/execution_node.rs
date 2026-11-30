@@ -230,17 +230,6 @@ fn is_path_sentinel(path: &str) -> bool {
     path.is_empty() || path == "path_missing"
 }
 
-pub(crate) fn fresh_heartbeat(stamp: Option<&str>, now: DateTime<Utc>) -> bool {
-    let Some(stamp) = stamp else {
-        return false;
-    };
-    let Ok(parsed) = DateTime::parse_from_rfc3339(stamp) else {
-        return false;
-    };
-    let age = now.signed_duration_since(parsed.with_timezone(&Utc));
-    age <= chrono::Duration::from_std(HEARTBEAT_TIMEOUT).unwrap_or(chrono::Duration::seconds(30))
-}
-
 #[derive(Clone)]
 pub struct NodeStore {
     connection: Arc<Mutex<Connection>>,

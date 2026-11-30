@@ -27,7 +27,7 @@
 | 10 记忆提报与持续演进 | [手绘图源](source/context-memory.mjs) | [矢量图](10-memory-governance.svg) | [位图](10-memory-governance.png) |
 | 11 技术栈架构 | [架构图源](source/toolkit-stack.mjs) | [矢量图](11-technology-stack.svg) | [位图](11-technology-stack.png) |
 
-角色插图嵌入仓库内置的[队员甲](../../../../apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-1.png)、[队员乙](../../../../apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-2.png)与[队员丙](../../../../apps/desktop/src/renderer/src/assets/member-avatar/builtin-icon-3.png)头像，遵循[项目素材来源与授权](../../../../legal/provenance/ai-generated-project-artwork.md)。角色分工沿用各自资料，图中的协作请求是说明用场景。
+图中的[队员甲](04-a2a-handoff.svg)、[队员乙](04-a2a-handoff.svg)与[队员丙](04-a2a-handoff.svg)均为漫画示例角色，并非当前产品内置头像；角色分工沿用各自资料，图中的协作请求是说明用场景。图源遵循[项目素材来源与授权](../../../../legal/provenance/ai-generated-project-artwork.md)。
 
 [Codex 图标](../../../../apps/desktop/src/renderer/src/assets/runtime-logos/codex-color.svg)与 [Claude Code 图标](../../../../apps/desktop/src/renderer/src/assets/runtime-logos/claudecode-color.svg)来自仓库内置资源，来源及许可见 [Runtime 图标资产说明](../../../../apps/desktop/src/renderer/src/assets/runtime-logos/ASSET-NOTICE.md)。
 

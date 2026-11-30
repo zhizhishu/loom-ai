@@ -72,16 +72,6 @@ impl BuiltinToolProcessConfigFactory {
         })
     }
 
-    pub(crate) fn for_remote_process(
-        mut self,
-        key: crate::remote_process::RemoteProcessKey,
-    ) -> Result<Self> {
-        key.validate()?;
-        self.context_file = false;
-        self.remote_process = Some(key);
-        Ok(self)
-    }
-
     pub(crate) fn without_context_file(mut self) -> Self {
         self.context_file = false;
         self

@@ -176,6 +176,7 @@ fn remove_sql_words(sql: &mut String, pattern: &[&str], first_removed: usize) {
             i += 1;
         }
     }
+    #[allow(clippy::filter_map_bool_then)]
     let removals = spans
         .windows(pattern.len())
         .filter_map(|window| {

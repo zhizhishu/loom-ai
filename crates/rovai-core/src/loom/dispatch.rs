@@ -554,7 +554,6 @@ pub(crate) fn dispatch_block_reason(
     Ok(problem.map(str::to_string))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn admit_plan(
     transaction: &Transaction<'_>,
     plan_id: &str,
@@ -1444,7 +1443,6 @@ fn due_events(
 
 /// Everything that has to be true for one event to be allowed to exist, shared by the scheduler and
 /// by the pre-execution recheck so there is exactly one rule set.
-#[allow(clippy::too_many_arguments)]
 fn event_problem(
     transaction: &Connection,
     policy: &LoomControlPolicy,

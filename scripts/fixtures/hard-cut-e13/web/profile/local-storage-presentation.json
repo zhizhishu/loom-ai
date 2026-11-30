@@ -1,0 +1,11 @@
+{
+  "schema": "hard-cut-web-sample/1",
+  "kind": "web_storage",
+  "area": "localStorage",
+  "captured_origin": "http://192.168.1.20:47821",
+  "presentation_scope": "http://192.168.1.20:47821/local_user",
+  "entries": {
+    "rovai.presentation:http://192.168.1.20:47821/local_user:general": "{\"schemaVersion\":7,\"interfaceLanguagePreference\":\"zh-CN\",\"startupLocationMode\":\"last_location\",\"lastSettingsSection\":\"general\",\"executionConsolePlacement\":\"inspector\",\"newConversationDefaults\":null,\"newConversationTeamId\":null,\"newConversationDefaultsRequireConfirmation\":false,\"oneClickNewConversationEnabled\":false,\"worldMapEnabled\":true}",
+    "rovai.presentation:http://192.168.1.20:47821/local_user:appearance": "{\"preference\":\"night\",\"readingDensity\":\"standard\",\"motionPreference\":\"system\"}"
+  }
+}

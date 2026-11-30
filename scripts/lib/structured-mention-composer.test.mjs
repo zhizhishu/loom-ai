@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { launchAcceptanceBrowser, pause } from './host-web-browser.mjs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import test from 'node:test'
 import react from '@vitejs/plugin-react'
 import electron from 'electron'
@@ -14,6 +15,23 @@ import { admitElectronIntegrationTest } from './electron-sandbox-capability.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const fixtureSource = join(root, 'scripts/fixtures/structured-mention-composer')
+const execFileAsync = promisify(execFile)
+
+// Chromium's browser process can exit before its renderer and utility children
+// finish flushing the profile. Removing the fixture then races those writes and
+// fails with ENOTEMPTY. Wait for every process launched against this isolated
+// profile to disappear before deleting it; rm's bounded retries cover the last
+// open-handle window.
+async function waitForBrowserProfileRelease(profile, timeoutMs = 10_000) {
+  const marker = `--user-data-dir=${profile}`
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const { stdout } = await execFileAsync('ps', ['-ww', '-axo', 'command='], { maxBuffer: 4 * 1024 * 1024, timeout: 2_000 })
+      .catch(() => ({ stdout: '' }))
+    if (!stdout.includes(marker)) return
+    await pause(100)
+  }
+}
 
 test('Composer edits preserve text, structured tokens and Skill query interactions', {
   timeout: 180_000
@@ -88,6 +106,7 @@ test('Web URL gestures open one new tab and keep the session, draft and error fe
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome')
   if (!await access(executable).then(() => true, () => false)) { t.skip('Chrome unavailable'); return }
   const fixture = await mkdtemp(join(tmpdir(), 'rovai-composer-web-'))
+  const profile = join(fixture, 'profile')
   const requests = []
   let browser, server
   try {
@@ -108,7 +127,7 @@ test('Web URL gestures open one new tab and keep the session, draft and error fe
     const target = origin + '/opened?x=1&y=%E4%B8%AD%E6%96%87#part'
     const page = origin + '/?url=' + encodeURIComponent(target)
     browser = await launchAcceptanceBrowser({executable,args:[
-      '--headless=new','--user-data-dir='+join(fixture,'profile'),'--no-first-run','--no-default-browser-check',
+      '--headless=new','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check',
       '--disable-background-networking','--remote-debugging-port=0',...(process.platform==='linux'?['--no-sandbox']:[]),'about:blank']})
     await browser.send('Emulation.setFocusEmulationEnabled',{enabled:true})
     await browser.send('Page.navigate',{url:page})
@@ -181,7 +200,8 @@ test('Web URL gestures open one new tab and keep the session, draft and error fe
     console.log(JSON.stringify({webLinks:true,newTabs:requests.length,themeGeometry:['day','night'],draftUnchanged:true,explicitFailures:true}))
   } finally {
     await browser?.close()
+    await waitForBrowserProfileRelease(profile)
     await new Promise(resolve => server ? server.close(resolve) : resolve())
-    await rm(fixture,{recursive:true,force:true})
+    await rm(fixture,{recursive:true,force:true,maxRetries:10,retryDelay:250})
   }
 })

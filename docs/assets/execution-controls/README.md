@@ -10,10 +10,10 @@ isolated Chromium and no Core, Runtime or daily profile. These are UI verificati
 | Conversation rename save action, Day | [Rename](rename-day.png) |
 | New-conversation teammate selection, Day | [Teammates](teammates-day.png) |
 
-`pnpm test:execution-avatar-rail` verifies all three execution placements in both themes,
+The retired `test:execution-avatar-rail` fixture verified all three execution placements in both themes; it is not a current command.
 including connecting → thinking → first narration geometry and native disclosure interactions.
-See the [transition fixture](../../../scripts/fixtures/execution-state-transition/README.md).
-The rename and selection screenshots use the existing `scripts/fixtures/host-web-parity` renderer.
+The transition fixture was retired with the legacy shell and is kept here only as screenshot provenance, not as a current verification entry.
+The rename and selection screenshots were captured with the retired `host-web-parity` renderer; the current fixture keeps only `main.cjs` for the official-host parity shell.
 
 The color audit found generic blue styling on conversation/project rename actions, new-conversation
 teammate selection, default-team selection and member invitation checkboxes. These now use the

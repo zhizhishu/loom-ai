@@ -2,7 +2,7 @@ import { readOutbox } from './pending-outbox-store'
 import { attentionFactsFromApprovals, summarizeAttention } from './attention'
 import { BotBoard } from './BotBoard'
 import { PendingInbox } from './PendingInbox'
-import type { AgentRunView, LocalAttachmentOwnerLocator, StoredCommandResult,WorkspaceSelection } from '@contracts'
+import type { AgentRunView, ActionApprovalView, LocalAttachmentOwnerLocator, StoredCommandResult,WorkspaceSelection } from '@contracts'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type { BusinessEnvironment } from '../business-environment'
@@ -33,6 +33,7 @@ import { storedPanelWidth, fittedPanelWidths, type PanelSide, type PanelWidths }
 import { SetupChecklist } from './SetupChecklist'
 import { readWorkspaceDefault } from './workspace-defaults'
 import { readMcpConnections } from './mcp-service'
+import { resolveRoomPermission, roomPort, type RoomPort } from './room-service'
 
 // Load optional editors only when opened; keep them mounted after first use so
 // transport-unknown drafts cannot be discarded by closing a modal.
@@ -50,6 +51,25 @@ type Draft = { text: string; files: File[]; quote?: ArtifactQuote | null }
  * tree. Only the authenticated adapter, domain types and animated avatar are shared. */
 export function RailBottom({ children }: { children: React.ReactNode }) {
   return <div className="ln-rail-bottom">{children}</div>
+}
+
+/** Submit exactly one pending approval, then refresh the room. Only an applied/accepted
+ * receipt returns past the shared resolver; rejected/missing/unknown receipts throw first. */
+export async function resolveApprovalAndRefresh(input: {
+  snapshot: { thread: { id: string }; approvals: readonly ActionApprovalView[] } | null
+  approvalId: string
+  optionId: string
+  port: RoomPort
+  refresh(): Promise<unknown>
+}): Promise<StoredCommandResult | null> {
+  const approval = input.snapshot?.approvals.find(item =>
+    item.id === input.approvalId && item.status === 'pending')
+  if (!input.snapshot || !approval || !approval.options.some(option => option.optionId === input.optionId)) return null
+  const result = await resolveRoomPermission(input.port, {
+    threadId: input.snapshot.thread.id, approval, optionId: input.optionId
+  })
+  await input.refresh()
+  return result
 }
 
 export function LoomApp({ environment, onLogout, initialSettingsSection = null, onSettingsSectionChange }: Props) {
@@ -310,9 +330,9 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (!snapshot || !approval || approvalBusy || !approval.options.some(option => option.optionId === optionId)) return
     setApprovalBusy(true)
     try {
-      const result = await environment.client.request<StoredCommandResult>('action.approvals.resolve', { commandId: crypto.randomUUID(), threadId: snapshot.thread.id, approvalId, expectedVersion: approval.version, optionId, reason: `用户选择原生选项：${optionId}。` })
-      if (result.status === 'rejected') throw new Error(result.code || '授权未被接受，请刷新后重试。')
-      await data.refresh()
+      // The shared resolver validates the pending option and Core version, and treats a
+      // missing/unknown receipt as uncertainty: only applied/accepted refreshes the room.
+      await resolveApprovalAndRefresh({ snapshot, approvalId, optionId, port: roomPort(environment), refresh: data.refresh })
     } catch (error) { report(error) } finally { setApprovalBusy(false) }
   }
   const stopRun = async (run: AgentRunView) => {

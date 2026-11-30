@@ -522,6 +522,56 @@ describe('Goal, Bot, Lead and Run facts are projections, not promises', () => {
     expect(mismatched.claims.status).toBe('observed')
   })
 
+  it('keeps a waiting approval run only in its matching Thread', async () => {
+    const request = vi.fn().mockResolvedValue(claimsReceipt([]))
+    const waiting = run('run-waiting', { status: 'waiting', waitReason: 'approval', startedAt: '2026-11-15T00:00:00Z', endedAt: null })
+    const matching = await readV2RunFacts({
+      port: port(request),
+      declaration: declared(CLAIMS_LIST_METHOD),
+      missionId: 'rvm_1',
+      bundle: bundle(),
+      thread: thread({ agentRuns: [waiting] })
+    })
+    expect(matching.runs).toEqual({
+      status: 'observed',
+      value: [{
+        agentRunId: 'run-waiting',
+        agentId: 'agent-worker',
+        taskId: 'task-1',
+        status: 'waiting',
+        waitReason: 'approval',
+        startedAt: '2026-11-15T00:00:00Z',
+        endedAt: null,
+        fileChanges: [],
+        commandExits: []
+      }]
+    })
+
+    const mismatched = await readV2RunFacts({
+      port: port(request),
+      declaration: declared(CLAIMS_LIST_METHOD),
+      missionId: 'rvm_1',
+      bundle: bundle(),
+      thread: thread({ id: 'camp-2', agentRuns: [waiting] })
+    })
+    expect(mismatched.runs).toEqual({ status: 'unavailable', reason: 'thread_mismatch' })
+  })
+
+  it('keeps queued, running and approval-waiting presence as separate run facts without terminal inference', () => {
+    const facts = runFacts(thread({ agentRuns: [
+      run('run-queued', { status: 'queued', startedAt: null, endedAt: null, taskId: null }),
+      run('run-waiting', { status: 'waiting', waitReason: 'approval', endedAt: null }),
+      run('run-running', { status: 'running', endedAt: null })
+    ] }))
+    expect(facts.map(({ agentRunId, status, waitReason, endedAt }) => ({ agentRunId, status, waitReason, endedAt }))).toEqual([
+      { agentRunId: 'run-queued', status: 'queued', waitReason: null, endedAt: null },
+      { agentRunId: 'run-waiting', status: 'waiting', waitReason: 'approval', endedAt: null },
+      { agentRunId: 'run-running', status: 'running', waitReason: null, endedAt: null }
+    ])
+    // Waiting for approval is Host status, not a completed/failed result invented by the client.
+    expect(facts.every(fact => fact.status !== 'succeeded' && fact.status !== 'failed')).toBe(true)
+  })
+
   it('projects command exit codes only from the matching run epoch', () => {
     const evidence = (sequence: number, executionEpoch: number, exitCode?: number): ThreadSnapshot['executionEvidence'][number] => ({
       id: `ev-${sequence}`,

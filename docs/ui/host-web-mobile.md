@@ -180,7 +180,7 @@ Server 更新通过统一 Rust Host 的认证接口完成，使用独立 Server 
 [独立 Server 验证](../versions/v1.59/evidence/mobile-compact/server-validation.json)。
 最终紧凑稿的包级检查和本机安装交接见[验收记录](../versions/v1.59/evidence/mobile-compact/README.md)。
 
-`pnpm build:web` 后运行 `pnpm test:host-web-mobile`；需要本机已构建的 `rovai-host`、`rovai-server`、macOS Chrome 和已安装的 Codex CLI。
+`pnpm build:web` 仍是现行构建入口；历史 `test:host-web-mobile` 已随旧壳退役，不是现行命令。旧验收需要本机已构建的 `rovai-host`、`rovai-server`、macOS Chrome 和已安装的 Codex CLI。
 新建使命用例在隔离数据内配置队员使用 Runtime 默认模型，只保存使命，并断言没有启动 Run。
 `ROVAI_MOBILE_OUTPUT=<绝对路径>` 可保留截图与 JSON。测试使用隔离数据根、Skill Library、MCP config 和浏览器目录，
 日志记录绝对位置，不使用日常 App 数据，也不启动真实 Runtime。
@@ -207,6 +207,6 @@ Server 更新通过统一 Rust Host 的认证接口完成，使用独立 Server 
 更多设定默认收起，运行配置置底。详细呈现规则由[会话队员管理](components/conversation-workspace.md#camp-队员管理)
 和[人物信息卡](components/structured-mentions.md#atom-激活与人物信息卡)拥有。
 
-自动验收沿用 `pnpm test:composer-input` 与 `pnpm test:run-presence-ui`，覆盖中英文、日夜主题、
+历史自动验收曾沿用 `test:composer-input` 与 `test:run-presence-ui`；两者已随旧壳退役，不是现行命令。其覆盖范围包括中英文、日夜主题、
 375 / 390 / 430px 竖屏、844×390 横屏、缩小可视高度、搜索多选、职责展开与空字段。
 Electron / Chrome 视口模拟不替代实体手机键盘和安全区验收。

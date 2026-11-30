@@ -315,6 +315,7 @@ describe('assistant Runtime choice and save', () => {
       model: { mode: 'runtime_default' },
       permissions: { adapterKind: 'claude-code-cli', schemaVersion: 4, values: { permission_mode: 'default' } }
     })
+    expect(request.mock.calls.map(call => (call as unknown as unknown[])[0])).toEqual(['members.runtime.set'])
   })
 
   it('persists Pi Purge as an independent per-assistant preference and refuses invalid input', async () => {
@@ -525,6 +526,7 @@ describe('assistant identity', () => {
       client: client(request), agent: profile, patch: { name: 'Nova2' }
     })
     expect(saved).toBe(readBack)
+    expect(saved.avatarRef).toBe(profile.avatarRef)
     expect(request.mock.calls.map(([method]) => method)).toEqual(['members.update', 'members.get'])
     const params = (request.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
     expect(typeof params.commandId).toBe('string')
@@ -600,22 +602,25 @@ describe('assistant creation', () => {
     expect(JSON.stringify(params.command)).not.toMatch(/runtimeConfiguration|adapterKind|model|permissions/)
   })
 
-  it('accepts an explicit avatar reference and reports a rejected create', async () => {
-    const request = vi.fn(async (method: string) => (
-      method === 'members.get' ? profile : applied({ agentId: 'agent_1', version: 1 })
-    ))
+  it('accepts an explicit avatar reference, echoes it from the read-back profile, and reports a rejected create', async () => {
     const avatarRef = botMemberAvatarRef(
       'witch-hat',
       '#f97316',
       '00000000-0000-4000-8000-000000000001'
     )
-    await createAssistant({
+    const readBack: AgentProfile = { ...profile, avatarRef }
+    const request = vi.fn(async (method: string) => (
+      method === 'members.get' ? readBack : applied({ agentId: 'agent_1', version: 1 })
+    ))
+    const created = await createAssistant({
       client: client(request),
       identity: { name: '新人', role: '评审', purpose: '把关质量', style: [] },
       avatarRef
     })
+    expect(created.avatarRef).toBe(avatarRef)
     const create = (request.mock.calls[0] as unknown as [string, Record<string, unknown>])[1]
     expect((create.command as Record<string, unknown>).avatarRef).toBe(avatarRef)
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['members.create', 'members.get'])
 
     const rejected = vi.fn(async () => ({ ...applied({}), status: 'rejected', code: 'agent_profile.display_name_conflict' }))
     await expect(createAssistant({

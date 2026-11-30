@@ -1726,6 +1726,7 @@ impl ControlLog {
 }
 
 /// Payload-free orphan evidence for the parent. No bytes, no argv, no env.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OrphanReport {
     pub key: RemoteProcessKey,
@@ -1891,6 +1892,7 @@ impl PipeRegistry {
             .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn orphan_reports(&self) -> Vec<OrphanReport> {
         let wired = lock(&self.receipts).receipts.clone();
         lock(&self.orphans)
@@ -2309,6 +2311,7 @@ impl PipeRegistry {
         let _ = self.release_pipe(Arc::clone(pipe), !complete).await;
     }
 
+    #[cfg(test)]
     pub(crate) async fn release(
         self: &Arc<Self>,
         key: &RemoteProcessKey,

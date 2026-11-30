@@ -630,6 +630,7 @@ impl RuntimeSearchEnvironment {
         )
     }
 
+    #[cfg(test)]
     fn candidates_with_override_and_embedded_pi(
         &self,
         kind: AdapterKind,
@@ -692,7 +693,7 @@ impl RuntimeSearchEnvironment {
         // native Pi stays available as a later candidate. A configured root that
         // fails verification yields no candidates at all rather than an
         // unverified command.
-        match explicit_embedded_pi_lead(kind, embedded_pi_root, &self.executable_suffixes) {
+        match explicit_embedded_pi_lead(kind, embedded_pi_root) {
             ExplicitEmbeddedPiLead::Unset => {}
             ExplicitEmbeddedPiLead::Refused => return Vec::new(),
             ExplicitEmbeddedPiLead::Lead(candidate) => candidates.push(candidate),
@@ -701,7 +702,7 @@ impl RuntimeSearchEnvironment {
         // a verified package leads so a saved PATH entry or a stale system
         // install cannot displace it, while a configured root that no longer
         // verifies refuses every candidate. Native DSH remains behind it.
-        match explicit_embedded_dsh_lead(kind, embedded_dsh_root, &self.executable_suffixes) {
+        match explicit_embedded_dsh_lead(kind, embedded_dsh_root) {
             ExplicitEmbeddedDshLead::Unset => {}
             ExplicitEmbeddedDshLead::Refused => return Vec::new(),
             ExplicitEmbeddedDshLead::Lead(candidate) => candidates.push(candidate),
@@ -1196,7 +1197,9 @@ fn missing_diagnostic_code(
     }
 }
 
+// Built once per discovery call and moved straight into the caller.
 /// How an explicit packaged Pi bundle participates in candidate order.
+#[allow(clippy::large_enum_variant)]
 enum ExplicitEmbeddedPiLead {
     Unset,
     Lead(RuntimeExecutableCandidate),
@@ -1206,7 +1209,6 @@ enum ExplicitEmbeddedPiLead {
 fn explicit_embedded_pi_lead(
     kind: AdapterKind,
     embedded_pi_root: Option<&OsStr>,
-    executable_suffixes: &[OsString],
 ) -> ExplicitEmbeddedPiLead {
     if kind != AdapterKind::Pi {
         return ExplicitEmbeddedPiLead::Unset;
@@ -1244,7 +1246,9 @@ fn explicit_embedded_pi_refused(kind: AdapterKind, embedded_pi_root: Option<&OsS
         )
 }
 
+// Built once per discovery call and moved straight into the caller.
 /// How an explicit packaged DSH bundle participates in candidate order.
+#[allow(clippy::large_enum_variant)]
 enum ExplicitEmbeddedDshLead {
     Unset,
     Lead(RuntimeExecutableCandidate),
@@ -1254,7 +1258,6 @@ enum ExplicitEmbeddedDshLead {
 fn explicit_embedded_dsh_lead(
     kind: AdapterKind,
     embedded_dsh_root: Option<&OsStr>,
-    executable_suffixes: &[OsString],
 ) -> ExplicitEmbeddedDshLead {
     if kind != AdapterKind::DeepseekHarness {
         return ExplicitEmbeddedDshLead::Unset;
@@ -1857,7 +1860,6 @@ pub fn is_cursor_agent_version(version: &str) -> bool {
             .all(|value| value.is_ascii_alphanumeric() || value == b'.')
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_concrete_candidate(
     candidates: &mut Vec<RuntimeExecutableCandidate>,
     path: PathBuf,

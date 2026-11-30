@@ -1,0 +1,60 @@
+{
+  "note": "Old DingTalk card action ids: `rovai.v1.` + base64url(JSON). `payload` is decoded with the old codec; it describes the old wire format only.",
+  "prefix": "rovai.v1.",
+  "buttons": [
+    {
+      "title": "桌面端重构",
+      "color": "gray",
+      "request": true,
+      "id": "rovai.v1.eyJwZW5kaW5nQmluZGluZ0lkIjoicnZwY2JfZWE2MmY4ZGMxNDFiMjcwN2NiYTRkZjgxZjkwMDRmM2MiLCJleHBlY3RlZFZlcnNpb24iOjMsIm5vbmNlIjoiNjlkOTVmZTk1N2Y1ZTAzY2YwNGZmMTAwNTc2MTdkMmIiLCJhY3Rpb24iOiJiaW5kIiwicHJvamVjdElkIjoicnZwcm9qXzRiM2EyMmZjYmZhZjY4MDdhNzgzMTA5Yjc4M2Q4MjU1In0",
+      "prefix": "rovai.v1.",
+      "payload": {
+        "pendingBindingId": "rvpcb_ea62f8dc141b2707cba4df81f9004f3c",
+        "expectedVersion": 3,
+        "nonce": "69d95fe957f5e03cf04ff10057617d2b",
+        "action": "bind",
+        "projectId": "rvproj_4b3a22fcbfaf6807a783109b783d8255"
+      }
+    },
+    {
+      "title": "发布流水线",
+      "color": "gray",
+      "request": true,
+      "id": "rovai.v1.eyJwZW5kaW5nQmluZGluZ0lkIjoicnZwY2JfZWE2MmY4ZGMxNDFiMjcwN2NiYTRkZjgxZjkwMDRmM2MiLCJleHBlY3RlZFZlcnNpb24iOjMsIm5vbmNlIjoiNjlkOTVmZTk1N2Y1ZTAzY2YwNGZmMTAwNTc2MTdkMmIiLCJhY3Rpb24iOiJiaW5kIiwicHJvamVjdElkIjoicnZwcm9qX2FlNWFlYzdiYTgzOTJjMjkxZDg1NTQzMTgxZWQ2OGZhIn0",
+      "prefix": "rovai.v1.",
+      "payload": {
+        "pendingBindingId": "rvpcb_ea62f8dc141b2707cba4df81f9004f3c",
+        "expectedVersion": 3,
+        "nonce": "69d95fe957f5e03cf04ff10057617d2b",
+        "action": "bind",
+        "projectId": "rvproj_ae5aec7ba8392c291d85543181ed68fa"
+      }
+    },
+    {
+      "title": "开始快速对话",
+      "color": "gray",
+      "request": true,
+      "id": "rovai.v1.eyJwZW5kaW5nQmluZGluZ0lkIjoicnZwY2JfZWE2MmY4ZGMxNDFiMjcwN2NiYTRkZjgxZjkwMDRmM2MiLCJleHBlY3RlZFZlcnNpb24iOjMsIm5vbmNlIjoiNjlkOTVmZTk1N2Y1ZTAzY2YwNGZmMTAwNTc2MTdkMmIiLCJhY3Rpb24iOiJxdWlja19jaGF0In0",
+      "prefix": "rovai.v1.",
+      "payload": {
+        "pendingBindingId": "rvpcb_ea62f8dc141b2707cba4df81f9004f3c",
+        "expectedVersion": 3,
+        "nonce": "69d95fe957f5e03cf04ff10057617d2b",
+        "action": "quick_chat"
+      }
+    },
+    {
+      "title": "刷新项目",
+      "color": "gray",
+      "request": true,
+      "id": "rovai.v1.eyJwZW5kaW5nQmluZGluZ0lkIjoicnZwY2JfZWE2MmY4ZGMxNDFiMjcwN2NiYTRkZjgxZjkwMDRmM2MiLCJleHBlY3RlZFZlcnNpb24iOjMsIm5vbmNlIjoiNjlkOTVmZTk1N2Y1ZTAzY2YwNGZmMTAwNTc2MTdkMmIiLCJhY3Rpb24iOiJyZWZyZXNoIn0",
+      "prefix": "rovai.v1.",
+      "payload": {
+        "pendingBindingId": "rvpcb_ea62f8dc141b2707cba4df81f9004f3c",
+        "expectedVersion": 3,
+        "nonce": "69d95fe957f5e03cf04ff10057617d2b",
+        "action": "refresh"
+      }
+    }
+  ]
+}

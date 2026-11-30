@@ -52,7 +52,7 @@ node scripts/probe-steer-version.mjs /absolute/new-fixture /absolute/bin/rovai-c
 不绕过普通 Runtime 或 Steer 门槛。特殊原生配置可通过对应 Runtime 的 Home 环境变量指向隔离副本，
 报告中必须注明差异。原生小文本探针与本脚本的生产 Builder／Adapter 验收分别记账。
 
-`node --test scripts/lib/steer-race-outcome.test.mjs scripts/lib/steer-ui.test.mjs` 分别验证三种合法竞态结果及反例、生产 UI 的逐目标路线／原因和接收文案。
+`node --test scripts/lib/steer-race-outcome.test.mjs` 验证三种合法竞态结果及反例。旧壳 `steer-ui` 夹具已退役，逐目标路线／原因和接收文案没有独立的浏览器级 successor。
 
 `report.json` 和 fixture 原生日志属于私有诊断，可能含本机路径、服务地址、上下文和原生错误；
 不得直接作为公开附件。只导出版本、摘要、回执关联、case 结果与必要的脱敏错误，并清理本次复制的凭据。
@@ -353,9 +353,9 @@ Host 配置/协议/恢复定向测试以 extended-tests 执行，分类全表 ow
   归入 extended-tests，纯函数不能证明内核进程所有权释放；不使用模型/真实 token，不代表 OAuth 刷新通过。
 - 既有 `cline_hub::failure::tests` 增加认证/订阅/网络分类；既有产品 Smoke 增加显式 `--native-account`，
   无静态 key、直接引用授权原生源，保留失败记录。既有 diagnostic/recovery fixture 扩展已保存路径与凭据源的 Core 登录路由，
-  发现并防止 fresh discovery 丢失已保存配置的回归。Renderer 登录交互由现有 settings-workspace fixture 承接。
+  发现并防止 fresh discovery 丢失已保存配置的回归。Renderer 登录交互的旧 settings-workspace fixture 已退役，没有同形 successor。
 
-最小命令：`cargo test -p rovai-core --features extended-tests --lib cline`、`pnpm test:settings-workspace`。
+最小命令：`cargo test -p rovai-core --features extended-tests --lib cline`。历史 `test:settings-workspace` 已随旧壳退役，非现行命令。
 真实账号/刷新/并发结论必须来自独立[验收矩阵](../research/cline-runtime/native-account-auth-2026-10-08.md)。
 
 ## Cline 认证简化的测试变更（2026-10-08，User 89）
@@ -545,7 +545,7 @@ macOS `killpg` 的已退出进程组修正扩展既有
 Claude/Pi 空思考块和 ACP 订阅协商扩展已有 Runtime owner（`--features extended-tests`）；标题不落库复用
 `execution_text::slow_tests::text_blocks_preserve_interleaving_live_reads_and_shutdown_without_fragment_writes`
 （`--features slow-tests`）。前端复用 `App.test.ts`、分页缓存和事件缓冲 owner；
-`node --test scripts/lib/execution-state-transition.test.mjs` 验证真实浏览器布局、旧读取/旧 epoch 隔离与重连恢复。
+旧壳 `execution-state-transition` 浏览器夹具已退役；真实浏览器布局、旧读取/旧 epoch 隔离与重连恢复没有同形 successor，不能引用已删除脚本。
 
 显式真实模型验收：`node scripts/smoke-runtime-thinking.mjs codex-cli copilot-cli claude-code-cli pi`。
 脚本使用独立 Core data-dir、Skill Library 与 Workspace，只保留 phase/标题长度和终态元数据。
@@ -594,11 +594,7 @@ Desktop/Web 的原始文件检查共用 `packages/contracts/src/member-avatar-im
 `member-avatar-assets.test.ts` owner 覆盖标准循环扩展、逐位置截断、越界帧、元数据和浏览器 MIME
 不可靠输入；UI 的静态图片与提交失败恢复继续由现有 avatar image/submit owner 负责。
 
-`cargo build -p rovai-core --bin rovai-core` 后运行 `pnpm test:member-avatar-flow`：真实编辑器与
-Web 序列化适配调用独立 Core，覆盖动画预览、调整取景不重建 Blob URL、超宽图规范化后
-保存/重开/重新裁剪、页面刷新与渠道静态 PNG 首帧。夹具通过 Chromium 指定测试文件，不启动真实 Runtime；
-userData、Skill Library 和 MCP 路径均为本次临时目录，成功后清理。可通过
-`ROVAI_CORE_BINARY` 指定已构建 Core，`ROVAI_KEEP_MEMBER_AVATAR_FIXTURE=1` 保留验收数据。
+历史 `test:member-avatar-flow` 已随旧壳退役，非现行命令；真实编辑器动画预览、调整取景不重建 Blob URL、超宽图规范化后保存/重开/重新裁剪、页面刷新与渠道静态 PNG 首帧没有同形 successor。现存 Renderer 覆盖只含裁剪与静态图片边界的 Vitest owner。
 
 ## Thread 执行查询
 
@@ -645,7 +641,7 @@ Open API grant 兑换、独立 CDN 请求无 token、取消与丢失 grant 的 s
 
 最小命令：`cargo test -p rovai-core --features extended-tests --lib runtime_custom_api::`、
 同参数的 `runtime_startup::` 与 `runtime_check_environment::tests::`；冻结 seam 属于 `slow-tests`，
-按既有 owner 单独执行。UI 复用 `pnpm test:settings-workspace`，覆盖两种智能体无连接表单、保存一次请求、
+按既有 owner 单独执行。UI 复用 历史 `test:settings-workspace`（已随旧壳退役，非现行命令），覆盖两种智能体无连接表单、保存一次请求、
 立即结束加载、失败草稿、主题及缩放。已删除专用 API UI/CLI smoke，原生执行回归仍由 Claude/Codex owner 拥有。
 完整退役清单及证据见 [v1.72 实施计划](../versions/v1.72/implementation-plan.md#2026-10-07-移除自定义-api-配置)。
 
@@ -783,13 +779,13 @@ Host 参数验证 canonical Quick Chat/中文目录上的 `get_state`，不指�
 
 ```bash
 cargo test -p rovai-core --features slow-tests --lib camp_open_slow_tests:: -- --nocapture
-pnpm test:camp-open-projection
+# test:camp-open-projection（旧壳命令，已退役，不可执行）
 ```
 
 Electron 回归使用生产 adapter、CampWorkspace 与 CSS，验证空事件下的三类卡片、Task 业务原因、已加载
 旧页与 DOM 阅读锚点，以及后台新消息不抢位置。排序/时钟回拨输入矩阵由既有 `App.test.ts` owner 负责。
 夹具创建临时绝对 `userData`，不启动 Core/SQLite/Skill Library/Runtime；`ROVAI_KEEP_CAMP_OPEN_FIXTURE=1`
-保留测量和双主题截图。手动 Full check 的 Linux job 使用 `xvfb-run -a pnpm test:camp-open-projection`。这些分别是数据库边界
+保留测量和双主题截图。手动 Full check 的 Linux job 使用 旧壳 `xvfb-run -a test:camp-open-projection`（已退役，非现行命令）。这些分别是数据库边界
 和生产组件组合测试，不冒充已安装 App 的真实会话端到端耗时。
 
 ### Claude Code 无 Prompt 目录验证
@@ -975,29 +971,29 @@ ROVAI_REQUIRE_ELECTRON_INTEGRATION=1 pnpm test:desktop-bridge
 能力分类由 `pnpm test:electron-sandbox-capability` 独立验证；手动 Full check 也显式启用
 required 模式，防止未来迁移到 macOS runner 时把环境阻断当成通过。
 
-执行台的头像轨道与协作投递收件人行运行 `pnpm test:execution-avatar-rail`。夹具挂载真实 CampWorkspace，
+执行台的头像轨道与协作投递收件人行运行 历史 `test:execution-avatar-rail`（已随旧壳退役，非现行命令）。夹具挂载真实 CampWorkspace，
 用原生指针和键盘验证队员轨道、来源归属、重复投递去重、0 / 1 / 2 / 16 / 48 人的完整单行与溢出名单，
 以及名单滚动、焦点返回、Escape 层级、承载位置切换和双主题尺寸适配。它只使用临时 `userData` 与封闭
 演示投影，不启动 Core、Skill Library 或模型，不访问日常数据；`ROVAI_KEEP_EXECUTION_AVATAR_FIXTURE=1`
 保留截图与 fixture。Core 的投递来源 SQL → DTO seam 由 `read_model::tests::public_delivery_projection_preserves_causal_source_not_target_lineage`
 独立验证，不用 UI 夹具代替数据库读取验证。
 
-启动页面与 authority gate 的组合回归运行 `pnpm test:startup-presentation`。它在真实 Electron 中挂载生产 `App` 与 CSS，
+启动页面与 authority gate 的组合回归运行 历史 `test:startup-presentation`（已随旧壳退役，非现行命令）。它在真实 Electron 中挂载生产 `App` 与 CSS，
 仅替换本机 API 和反馈时钟：验证 null/starting、四类恢复目标、迁移、ready 交接、首次训练、订阅竞态与明确阻断；
 同时检查首帧即显示不透明整窗品牌画布、就绪交接持续覆盖、未准入时没有权威请求、未知导航不显示空态。Main Window Session
 延后冻结恢复目标与关闭窗口后的迟到读取由 `desktop-session.test.ts` 单独拥有。
 
 夹具创建临时绝对 `userData`，不启动 Core/SQLite/Runtime，也不读取日常数据；它是生产组件组合测试，不冒充真实数据库
 迁移端到端验收。默认删除本次夹具，`ROVAI_KEEP_STARTUP_PRESENTATION_FIXTURE=1` 可保留 Day/Night、最小窗口与
-200%/reduced-motion 截图。手动 Full check 的 Linux job 通过 `xvfb-run -a pnpm test:startup-presentation` 执行。
+200%/reduced-motion 截图。手动 Full check 的 Linux job 通过 旧壳 `xvfb-run -a test:startup-presentation`（已退役，非现行命令）执行。
 
-Markdown 代码块复制运行 `pnpm test:markdown-code-copy`。先执行根目录 `pnpm install --frozen-lockfile` 和
+Markdown 代码块复制运行 历史 `test:markdown-code-copy`（已随旧壳退役，非现行命令）。先执行根目录 `pnpm install --frozen-lockfile` 和
 `npm ci --prefix website`；使用本机 Chrome（可由 `ROVAI_TEST_CHROME` 指定）。夹具直接挂载生产会话、文件
 预览与代码组件，并构建真实 VitePress 页面，在独立临时浏览器 profile 中验证剪贴板、键盘、失败恢复、
 引用/查找排除、代码更新与页面导航时的异步竞争，以及双主题和窄屏。没有 Chrome 时明确 skip，不能视为通过。
 可设置 `ROVAI_CODE_COPY_OUTPUT=/absolute/path` 保留截图与结果；此入口不启动 Electron、Core 或 Runtime。
 
-文件预览分栏交互运行 `pnpm test:file-preview-layout`。它在真实 Electron 中挂载生产 `FilePreviewProvider`、
+文件预览分栏交互运行 历史 `test:file-preview-layout`（已随旧壳退役，非现行命令）。它在真实 Electron 中挂载生产 `FilePreviewProvider`、
 标题栏、分栏组件、文件 Tab 与 Viewer，以原生鼠标/键盘输入验证拖动提交、回弹、关闭与取消、焦点回退、
 阅读位置和草稿保留、窗口缩放及重载后的比例。它还组合真实 Task、Files Changed、结构化 Composer 和
 Approval/Recovery Dock，验证大屏中 481/480/450/420px 会话的容器断点、信息与按钮命中区域、DOM 保留，
@@ -1008,9 +1004,9 @@ Approval/Recovery Dock，验证大屏中 481/480/450/420px 会话的容器断点
 静态 Markup/CSS 测试不能替代指针捕获、ResizeObserver 和浏览器布局组合。
 夹具只使用临时绝对 `userData` 与受控文件 API，不启动 Core/SQLite/Skill Library/Runtime，不读取真实 Camp。
 `ROVAI_KEEP_FILE_PREVIEW_FIXTURE=1` 保留双主题、宽/窄窗口、关闭提示和 200%/reduced-motion 截图；
-默认清理本次夹具。手动 Full check 的 Linux job 使用 `xvfb-run -a pnpm test:file-preview-layout`。
+默认清理本次夹具。手动 Full check 的 Linux job 使用 旧壳 `xvfb-run -a test:file-preview-layout`（已退役，非现行命令）。
 
-消息文件引用运行 `pnpm test:file-reference-navigation`。它在同样隔离的真实 Electron 中挂载生产 Camp、Markdown 与预览，
+消息文件引用运行 历史 `test:file-reference-navigation`（已随旧壳退役，非现行命令）。它在同样隔离的真实 Electron 中挂载生产 Camp、Markdown 与预览，
 验证显式 Markdown 短文件名定位、行范围高亮、inline-code/正文不生成文件入口、字段误识别及 URL 中文尾部恢复；
 真实鼠标覆盖已有选区下的普通/带位置 Markdown 文件链接点击、链接内拖选不打开及其后的再次单击，键盘激活保持可用。
 并逐帧检查打开/关闭、键盘调宽和持续拖动时
@@ -1018,7 +1014,7 @@ Approval/Recovery Dock，验证大屏中 481/480/450/420px 会话的容器断点
 `authorization_required` 结果不会调用目录选择器或泄露内部授权原因。宽度回归经过真实消息容器，覆盖宽屏断点、
 预览开合与拖窄后的长代码和宽表格独立滚动，并挂载首页验证最近对话长标题、时间与状态在双主题和缩放下不撑宽页面。
 相同环境变量可保留双主题截图
-和测量报告；手动 Full check 的 Linux job 使用 `xvfb-run -a pnpm test:file-reference-navigation`，不替代 Main 的来源、文件类型和系统动作测试。
+和测量报告；手动 Full check 的 Linux job 使用 旧壳 `xvfb-run -a test:file-reference-navigation`（已退役，非现行命令），不替代 Main 的来源、文件类型和系统动作测试。
 
 涉及 Preload 请求 transport 或 Renderer 错误读取时，除普通 Vitest 外还运行：
 
@@ -1034,24 +1030,20 @@ pnpm test:desktop-bridge
 修改 Composer 的原生输入、IME、DOM 同步或光标恢复时，还运行：
 
 ```bash
-pnpm test:composer-input
+# test:composer-input（旧壳命令，已退役，不可执行）
 ```
 
 该测试把生产 Composer 装入独立 Electron Renderer，用真实 Chromium IME/input 事件与受控原生节点变动
 验证可见正文、受控草稿值、焦点及页面存活。夹具隔离 `userData`，不启动 Core 或调用模型；不能用静态
-Markup 测试替代。无显示器 Linux 使用 `xvfb-run -a pnpm test:composer-input`，同一手动完整验证工作流覆盖相关改动。
+Markup 测试替代。无显示器 Linux 使用 旧壳 `xvfb-run -a test:composer-input`（已退役，非现行命令），同一手动完整验证工作流覆盖相关改动。
 
-当前 Public Camp Composer 不再有 Core Draft 或未公开 Pending。`pnpm test:camp-open-projection` 的隔离
+当前 Public Camp Composer 不再有 Core Draft 或未公开 Pending。历史 `test:camp-open-projection`（已随旧壳退役，非现行命令）的隔离
 Electron 夹具验证 Camp-local 草稿在业务投影刷新和重挂载后保留，并确认页面没有私有 Pending 队列；
 `camp-composer-local-store.test.ts` 验证续发目标只来自已接受的唯一非 Lead 路由，以及按 Camp 隔离、成功发送后
 替换和无效快照拒绝。历史 `test:composer-continuation` 夹具依赖已退出的 Core Draft/Pending 接口，不能作为
 当前发布门禁。
 
-公共/单聊输入历史复用上述 CampOpen 与 `single-chat-panel` Electron 夹具的 `--input-history` 模式：
-验证固定浏览列表、零历史请求、结构化预览、原草稿/Undo 保留、有效输入驱动发送及 pending 变化。
-最小命令为
-`node --test --test-concurrency=1 --test-name-pattern='input history' scripts/lib/camp-open-projection.test.mjs scripts/lib/single-chat-panel.test.mjs`。
-`input-history.test.ts` 覆盖独立内容提取、筛选、固定数组、导航边界和退出恢复。
+公共/单聊输入历史曾由 CampOpen 与 `single-chat-panel` Electron 夹具的 `--input-history` 模式验证固定浏览列表、零历史请求、结构化预览、原草稿/Undo 保留、有效输入驱动发送及 pending 变化。旧壳夹具已退役，不再给出可执行的最小命令。现行 `input-history.test.ts` 覆盖独立内容提取、筛选、固定数组、导航边界和退出恢复。
 历史专用 Core 查询及两个 SQLite 测试随生产路径一起退役；消息读取与草稿保存继续由原 owner 覆盖。
 退役依据和验证命令见[实施记录](../versions/v1.72/input-history-implementation.md#验证归属)。
 
@@ -1090,7 +1082,7 @@ Windows x64 job 验证。改动还涉及完整桌面挂载和恢复时，在遵�
 | 命令 | 默认或支持的 Runtime | 额外说明 |
 | --- | --- | --- |
 | `pnpm smoke:intake` | Codex | 创建 Git fixture；验证 Camp 消息、连续 Conversation、重启和删除 |
-| `pnpm smoke:acp-runtime` | 已完成接入的 ACP Runtime（含 TRAE、Kimi、Grok） | `ROVAI_ACP_SMOKE_ADAPTER` 可选择单一 Runtime；命令矩阵断言公开 command output 进入 `runtime.action.payload.output`。TRAE 覆盖 warm Host/Session 与 exact `session/load` HistoryRestore；Grok `>= 1.0.0` 覆盖 warm Host/Session 与标准 ACP `session/resume`；Kimi/Grok 的普通 ACP agent text（包括 provider `<think>`）原样进入执行台与 final。Grok 正式 Host 使用官方 `$GROK_HOME/config.toml` 和 mode-0600 `.env`；隔离 Probe/Smoke 使用同一官方布局 |
+| `pnpm smoke:acp-runtime` | 已完成接入的 ACP Runtime（含 TRAE、Kimi、Grok）| `ROVAI_ACP_SMOKE_ADAPTER` 可选择单一 Runtime；命令矩阵断言公开 command output 进入 `runtime.action.payload.output`。TRAE 覆盖 warm Host/Session 与 exact `session/load` HistoryRestore；Grok `>= 1.0.0` 覆盖 warm Host/Session 与标准 ACP `session/resume`；Kimi/Grok 的普通 ACP agent text（包括 provider `<think>`）原样进入执行台与 final。Grok 正式 Host 使用官方 `$GROK_HOME/config.toml` 和 mode-0600 `.env`；隔离 Probe/Smoke 使用同一官方布局 |
 | `pnpm smoke:claude-runtime` | Claude Code | 验证原生权限、连续性和 Resume；两次无工具回复必须投影公开 narration；随后强制 `Bash` 固定 `printf`，断言公开 output、原生 tool-use ID 与同 Session/Conversation 关联。`ROVAI_CLAUDE_APPROVAL_SMOKE=1` 追加 `acceptEdits` 下真实 `rovai send` 允许一次、拒绝及待审批取消，核对 Action、Run 和消息效果 |
 | `pnpm smoke:antigravity-runtime` | Antigravity + Codex | 要求 `output.stream_json`，强制原生 `run_command` 固定 `printf` 并断言公开 output/step ID；另覆盖同 Session 续接、私有日志清理和 Antigravity 到 Codex 换绑 |
 | `pnpm smoke:pi-runtime` | Pi 0.84.4+ | 复制官方 Pi auth/settings/models 到临时 0700 `PI_CODING_AGENT_DIR`，隔离 Probe/Native Session/data/workspace；验证 exact cold resume、warm LRU、managed receipt、allow/deny、cancel 无副作用、Action output、locator 隐私与结构化 Usage。自动设置只在 debug Core 有效的 Pi qualification override；结果不是正式平台资格 |
@@ -1156,10 +1148,10 @@ Team Case 可在密封 manifest 中声明 `collaboration` 合同。Runner 将它
 | `ROVAI_MCP_TRAE_MODEL` | TRAE MCP Projection Smoke 的可选显式动态模型 ID；省略时使用 Runtime 当前默认 |
 | `ROVAI_CORE_EXECUTABLE` | 让 MCP Projection Smoke 使用指定 Core，例如 packaged App 内的 Release Core |
 | `ROVAI_MCP_QODER_MODEL` / `ROVAI_MCP_CODEBUDDY_MODEL` / `ROVAI_MCP_QWEN_MODEL` | 同名 MCP Projection Smoke 的显式模型 |
-| `ROVAI_CODEBUDDY_MODEL` | CodeBuddy ACP 资格探测启动时使用的显式模型；自定义模型需使用 CLI 报告的完整 ID（例如 `custom-local:deepseek-v4-flash`） |
+| `ROVAI_CODEBUDDY_MODEL` | CodeBuddy ACP 资格探测启动时使用的显式模型；自定义模型需使用 CLI 报告的完整 ID（例如 `custom-local:deepseek-v4-flash`）|
 | `ROVAI_MEMORY_RUNTIME_ADAPTERS` | Memory Runtime 列表 |
 | `ROVAI_RECOVERY_ADAPTER` | Recovery Runtime |
-| `ROVAI_MISSING_SEND_RECOVERY_ADAPTERS` | Missing-Send Recovery Runtime 列表或 `all`（默认） |
+| `ROVAI_MISSING_SEND_RECOVERY_ADAPTERS` | Missing-Send Recovery Runtime 列表或 `all`（默认）|
 | `ROVAI_MISSING_SEND_RECOVERY_REPORT_DIR` | Missing-Send Recovery 的持久 report/protocol fixture 输出目录 |
 | `ROVAI_MISSING_SEND_RECOVERY_MODEL_<ADAPTER_SLUG>` | 为单个 Missing-Send Runtime 选择真实显式模型；Adapter slug 转为大写并把 `-` 换成 `_`，例如 `ROVAI_MISSING_SEND_RECOVERY_MODEL_COPILOT_CLI=gpt-5.6-sol` |
 | `ROVAI_NETWORK_RECOVERY_ACCEPT_FIXTURE_ROOT` | Network Recovery 验收的显式隔离 data/workspace root |
@@ -1181,7 +1173,7 @@ Team Case 可在密封 manifest 中声明 `collaboration` 合同。Runner 将它
 
 ## UI 验收命令
 
-`pnpm test:execution-metrics-ui` 复用 ThreadWorkspace 的隔离 Renderer fixture，独立验证当前指标的
+历史 `test:execution-metrics-ui`（已随旧壳退役，非现行命令）复用 ThreadWorkspace 的隔离 Renderer fixture，独立验证当前指标的
 500 Run 范围读取、可见收起卡片、滚动与展开、面板／页面隐藏、恢复速度基线、有限终态尾读后的
 迟到用量，以及当前 Context 整体换代和删除；夹具数值不是 Runtime 能力证据。
 `ROVAI_KEEP_EXECUTION_METRICS_FIXTURE=1` 保留报告与双主题截图；默认清理本次临时目录。
@@ -1195,25 +1187,24 @@ Team Case 可在密封 manifest 中声明 `collaboration` 合同。Runner 将它
 不建立完整 Database、迁移或 Runtime fixture。原实现逐 Run 查询的数值结果一致，新增失败语义是批量读取
 改变范围或稀疏语义。最小命令为 `cargo test -p rovai-core --lib execution_usage_batch_keeps_requested_scope`。
 
-`pnpm test:runtime-model-picker` 在隔离 Electron 中挂载生产模型、推理强度、权限与运行时选择组件，
+历史 `test:runtime-model-picker`（已随旧壳退役，非现行命令）在隔离 Electron 中挂载生产模型、推理强度、权限与运行时选择组件，
 验证队员页和训练营共享字段的默认值、本地搜索、中文输入法、键盘与焦点、目录失败/迟到响应和双主题布局。
 覆盖 1040×700、1440×920、2560×1440 与 200% 缩放。它属于 `test:desktop:integration`；Linux 使用 `xvfb-run -a`。
 不启动 Core、Skill Library 或 Runtime。`ROVAI_KEEP_RUNTIME_PICKER_FIXTURE=1` 保留截图；
 `ROVAI_RUNTIME_PICKER_FIXTURE` 可指定已存在、位于系统临时目录下且以 `rovai-runtime-picker-` 开头的独立绝对路径。
 
-`pnpm test:notification-attention` 在隔离 Electron 中挂载生产通知 Controller 与 CSS，验证当前公屏 / 精确
+历史 `test:notification-attention`（已随旧壳退役，非现行命令）在隔离 Electron 中挂载生产通知 Controller 与 CSS，验证当前公屏 / 精确
 单聊的完成静默、抑制不等于已读、原始来源点击、单卡与手动队列、前后台收敛，以及悬停 / 焦点暂停剩余
-时间。`ROVAI_KEEP_NOTIFICATION_FIXTURE=1` 保留双主题截图。`pnpm test:single-chat-pending` 已纳入
+时间。`ROVAI_KEEP_NOTIFICATION_FIXTURE=1` 保留双主题截图。历史 `test:single-chat-pending`（已随旧壳退役，非现行命令）已纳入
 `test:desktop:integration`，验证私有待发送撤回的回执恢复、导航围栏与命令重放；
-`node --test scripts/lib/single-chat-panel.test.mjs` 的既有 owner 另验证原 Conversation / Run 定位、结束来源明确失败且不创建后继对话。两者使用临时绝对 userData 和
-封闭 RPC 投影，不启动 Core、Runtime 或日常 App，不代替真实模型 Smoke。
+原 `single-chat-panel` owner 已随旧壳退役；Conversation / Run 定位、结束来源明确失败且不创建后继对话没有同形 successor。历史夹具曾使用临时绝对 userData 和封闭 RPC 投影，不启动 Core、Runtime 或日常 App，不代替真实模型 Smoke。
 
-`pnpm test:approval-dock` 使用生产 ApprovalDock/CSS 的独立 Electron fixture，验证原生顺序、标签与
+历史 `test:approval-dock`（已随旧壳退役，非现行命令）使用生产 ApprovalDock/CSS 的独立 Electron fixture，验证原生顺序、标签与
 决定身份，翻页边界与摘要焦点、普通刷新不抢焦点、Reason 精确去重/按审批隔离及无重渲染的容器宽度变化，
 并覆盖双主题、最小窗口与 420px 会话列。临时 `userData` 与日常 App 隔离，不启动 Core 或 Runtime；
 `ROVAI_KEEP_APPROVAL_FIXTURE=1` 保留截图，默认清理。手动 Full check 的 Linux job 使用 `xvfb-run -a`。
 
-`pnpm test:camp-fast-layout` 使用生产 CampWorkspace/CSS 的独立 Electron fixture，无需打包或 Core。
+历史 `test:camp-fast-layout`（已随旧壳退役，非现行命令）使用生产 CampWorkspace/CSS 的独立 Electron fixture，无需打包或 Core。
 关闭的模拟 API 只提供成员偏好与 Draft；临时 userData 与日常 App 完全分离，不调用模型。
 它拥有 Fast 的 1280×720/窄屏/大屏布局、日夜主题、键盘焦点、失败保留、直接静默切换、旧观测不影响偏好与初始默认。
 同一 owner 验证打开/切换零资格请求、三态保存、同成员保存去重、跨成员并发、绑定与迟到回执隔离；
@@ -1263,7 +1254,7 @@ Issue #891 扩展上述 owner，旧“只有显式重扫才采集”断言随合
 ```bash
 cargo test -p rovai-core --lib --features slow-tests runtime_check_environment::tests
 pnpm exec vitest run apps/desktop/src/renderer/src/runtime-check.test.ts
-pnpm test:settings-workspace
+# test:settings-workspace（旧壳命令，已退役，不可执行）
 ```
 
 Renderer 复用生产设置组件和既有隔离 Electron fixture，增加恢复自动、失败预览及离开后迟到结果检查。
@@ -1363,7 +1354,7 @@ Windows 平台实测独立记录，不能由此 macOS 浏览器结果推断。
 覆盖工作区、外部只读源、Run 临时源、默认输出、目录、跨 Camp 原路径、替换保存及源消失后内部重放；
 扩展既有 Camp 删除 journal、Pi 当前图片、Desktop file preview、Host HTTP/Chrome HTML 和临时实例清理 owner。
 定向验证：`cargo test -p rovai-core --features extended-tests --lib attachment_send_keeps_source_path`、
-`cargo test -p rovai-core --bin rovai`、`node --test scripts/lib/host-web-html.test.mjs scripts/lib/host-web.test.mjs`；
+`cargo test -p rovai-core --bin rovai`、`node --test scripts/lib/host-web.test.mjs`；旧 `host-web-html` 脚本已退役。
 完整 Core library 与 Context slow suite 继续执行，不用删除旧迁移测试换取通过。
 
 ## 原生执行指标 Runtime 验收
@@ -1414,9 +1405,9 @@ ROVAI_RUNTIME_ACTIVITY_ACCEPT_METRICS_REAL=1 node scripts/accept-runtime-activit
 移除仅为测速维护的 UTF-16 游标。Codex ingress 保留当前 turn／旧 turn 栅栏，移除测速 receipt 断言。
 共享根身份检查移入 `runtime::is_root_output`，原有 ACP、Pi、ZCode 与原生 Usage owner 继续覆盖其边界。
 
-原生 Usage／Context、迁移、恢复、权限和内容隔离测试继续执行。`pnpm test:execution-metrics-ui` 保留
+原生 Usage／Context、迁移、恢复、权限和内容隔离测试继续执行。历史 `test:execution-metrics-ui`（已随旧壳退役，非现行命令）保留
 隐藏暂停、恢复刷新、500 Run 范围收敛、稳定终态和迟到用量测试；打包 App 混合验收移除测速断言，
-继续检查四项用量与思考内容不扩散。最低验证命令为 `pnpm typecheck`、`pnpm test:execution-metrics-ui`、
+继续检查四项用量与思考内容不扩散。最低验证命令为 `pnpm typecheck`、历史 `test:execution-metrics-ui`（已随旧壳退役，非现行命令）、
 `pnpm test:rust:pr` 和以下原生 owner 的定向命令。历史测速脚本／环境变量仅适用于 `ee444ab1` 及此前记录。
 
 ### 原生 Usage／Context 测试准入（2026-09-30）
@@ -1429,7 +1420,7 @@ ROVAI_RUNTIME_ACTIVITY_ACCEPT_METRICS_REAL=1 node scripts/accept-runtime-activit
 - `call_normalization_and_request_counts_do_not_depend_on_flush_partition` 保持每调用归一化、未知/零和完整性不受 Context 改动影响。
 
 最低命令为 `pnpm test:rust:pr`，以及 `cargo test -p rovai-core --features extended-tests --lib <owner>`；
-`pnpm test:execution-metrics-ui` 验证隐藏暂停、范围读取、稳定引用和迟到结果，新增时间戳单独变化的引用复用断言。
+历史 `test:execution-metrics-ui`（已随旧壳退役，非现行命令）验证隐藏暂停、范围读取、稳定引用和迟到结果，新增时间戳单独变化的引用复用断言。
 打包 App 真实验收使用上述 `METRICS_REAL` 入口；`ROVAI_METRICS_VERIFY_WINDOW_REUSE=1` 在同一 Session 执行两轮，
 `ROVAI_METRICS_MIN_LIVE_UPDATES=2` 强制不同占用至少两次在终态前显示。`ROVAI_METRICS_HELD_FINAL=1` 显式切为
 受控 ACP（不能标成真实 Qwen 样本），验证 prepared 输入、used-only、下降和返回旧数值；
@@ -1564,7 +1555,7 @@ Antigravity 原取消 owner 同时覆盖初始化期间取消及接收后终止�
 `cargo test -p rovai-core --lib delivery_queue::` 与 `cargo test -p rovai-core --lib antigravity::`。
 完整切片结果记录在当前版本实施计划，合成测试不替代真实账户、CLI 与跨平台验收。
 
-`ROVAI_FAST_CHECK_ONLY=1 pnpm test:camp-fast-layout` 使用原隔离 Electron fixture 验证零资格检查、直接三态保存、
+`ROVAI_FAST_CHECK_ONLY=1 历史 test:camp-fast-layout（已随旧壳退役，非现行命令）` 使用原隔离 Electron fixture 验证零资格检查、直接三态保存、
 绑定与迟到响应 fence、保存去重、两处界面共享偏好及原生键鼠/主题/响应式布局。默认无此变量时继续执行原有完整布局与 Stop 回归，
 不将旧夹具的其他失败静默跳过；两种范围的结果分别记录。
 
@@ -1618,7 +1609,7 @@ version/auth 零调用及一次正文/零重放。Codex 既有真实 Host owner 
 Runtime 的合并与检查强度不变；DSH 原生计数和配置变更屏障进入既有
 `scripts/smoke-dsh-model-availability.mjs`，使用合成凭据和本地接收服务。60 秒过期场景仅在隔离数据库
 将对应成功时间调旧，不通过睡眠拖慢验收，不修改日常数据库。生产参数控件继续由
-`node --test scripts/lib/runtime-model-picker.test.mjs` 验证默认模型零查询、历史显示及迟到结果保护。
+旧 `runtime-model-picker` 脚本已随旧壳退役；默认模型零查询、历史显示及迟到结果保护没有同形浏览器级 successor。
 
 ## 原生会话恢复 owner（2026-10-12）
 
@@ -1708,9 +1699,9 @@ CLI 解析与教学 owner 保留文件输入矩阵并覆盖旧 taskId 兼容；`
 
 ### 当前 Skills 设置的验收归属
 
-`pnpm test:capability-workspace` 挂载生产 `NativeSkillsSettings`、`ToolboxSettings` 和 `McpSettings`。
+历史 `test:capability-workspace`（已随旧壳退役，非现行命令）挂载生产 `NativeSkillsSettings`、`ToolboxSettings` 和 `McpSettings`。
 它拥有原生文件阅读、失败恢复、迟到响应、键盘导航、逐队员配置与 MCP 凭据编辑的 Electron 交互覆盖；
-完整范围见 [fixture 说明](../../scripts/fixtures/capability-workspace/README.md)。旧 `SkillSettings` 页面及仅服务
+完整范围曾由已退役的 capability-workspace fixture 说明承载；该链接目标已删除。旧 `SkillSettings` 页面及仅服务
 旧导入／交付组的单元测试已退役。Core 的历史 Library、Revision、投影恢复与兼容测试继续拥有旧数据路径。
 
 
@@ -1877,3 +1868,37 @@ Node Mod owner 验证过滤问卷且保留其余 active tools。
 定向命令仍为 `cargo test -p rovai-core --features extended-tests --lib <owner>` 和上述 Node 文件；
 真实 owner 显式 `--ignored --nocapture`，需 `ROVAI_COMMAND_CODE_SMOKE_ROOT` 与
 `ROVAI_COMMAND_CODE_SMOKE_EXECUTABLE` 指向一次性原生夹具与官方 CLI。默认 workspace 和文档门禁继续运行。
+
+## clippy 存量 lint 债单（LOOM-1130）
+
+`cargo clippy --workspace --all-targets --all-features -- -D warnings` 仍是完整门禁。本单只对
+存量纯风格 lint 定点压制，不做批量重构；`zombie_processes`、`err_expect`/`ok_expect`、
+`unnecessary_unwrap`、`unnecessary_literal_unwrap` 及死代码/死参数已真修。清理时逐条删除对应
+`#![allow]` 或 item 级 `#[allow]`，不要扩大压制面。
+
+`large_enum_variant`、`new_ret_no_self`、`manual_div_ceil` 不进入 crate 级压制：枚举布局与
+constructor 语义属于类型合同，只能在对应 item 上带理由定点 allow，或按 clippy 建议真修。
+验证时必须确保 crate 真的重编（`cargo clean -p <crate>` 或 touch crate 根），否则 cargo 会重放旧的
+空诊断，得到「缓存假绿」。
+
+| crate/模块 | 压制 lint（存量计数） |
+| --- | --- |
+| rovai-core (lib) | collapsible_if×61, redundant_closure×23, useless_conversion×20, type_complexity×16, too_many_arguments×12, needless_borrow×10, cloned_ref_to_slice_refs×7, manual_range_patterns×6, bool_assert_comparison×5, explicit_auto_deref×4, manual_range_contains×4, manual_contains×4, needless_question_mark×4, empty_line_after_doc_comments×3 |
+| rovai-core (item 级) | large_enum_variant×4（ContextMaterialization、ThoughtSeal、ExplicitEmbeddedPiLead、ExplicitEmbeddedDshLead）, new_ret_no_self×3（返回 `anyhow::Error` 的错误 constructor）, needless_bool×2, needless_borrows_for_generic_args×2, field_reassign_with_default×2, result_large_err×1, default_constructed_unit_structs×1, filter_map_bool_then×1, identity_op×1, int_plus_one×1, into_iter_on_ref×1, manual_strip×1, match_like_matches_macro×1, needless_lifetimes×1, single_element_loop×1, trim_split_whitespace×1, unnecessary_lazy_evaluations×1, collapsible_if×1（bin/rovai） |
+| loom-pi-launcher | collapsible_if×1 |
+| rovai-process-boundary | collapsible_if×1 |
+| loom-node | needless_borrow×10；item 级：too_many_arguments×2, manual_contains×2, while_let_loop×2, unnecessary_map_or×2, collapsible_if×1, collapsible_match×1, clone_on_copy×1, explicit_auto_deref×1, items_after_test_module×1, manual_inspect×1, needless_bool×1, needless_return×1 |
+| loom-protocol | type_complexity×1（v2_domain.rs:446，按 computer_provider.rs 先例定点 allow） |
+| rovai-web | collapsible_if×17, io_other_error×4, manual_pattern_char_comparison×2；item 级：clone_on_copy×1, derivable_impls×1, empty_line_after_doc_comments×1, items_after_test_module×1, question_mark×1, redundant_static_lifetimes×1, result_large_err×1, to_string_in_format_args×1 |
+| rovai-host | items_after_test_module×1 |
+
+以上均为纯风格/可读性建议，不涉及行为、协议或安全边界。`large_enum_variant` 的 item 级 allow 保留在
+`loom-protocol` 的 `ServerMessage`/`ProcessPipeCommand` 与 rovai-core 的四个一次性枚举上，理由随定义
+注释；`manual_div_ceil` 三处（`channel.rs` 的二分中点）已改用 `.div_ceil(2)`，`db.rs` 的
+`needless_borrows_for_generic_args` 已去掉多余 borrow，两者不再需要 allow。rovai-core lib 内原有的
+item 级 `#[allow(clippy::too_many_arguments)]` 与新 crate 级压制重复，已合并删除；
+`needless_borrows_for_generic_args` 的 2 处 item 级 allow 覆盖 `Mapping::get(&key)` 的误报：去掉 `&`
+会按值传参、无法满足 `Index`，1.99.1 与 1.100.1 都会误报（1.100.1 只是不再报 `.map(&closure)` 这类
+方法调用的多余 borrow）。仅测试断言会读取的数据字段
+（`PiMcpDocumentFile` 的摘要字段、`RunSnapshot.task_id`、`HelperReply.detail`、
+`StreamItem::Fault.seq`）保留带注释的 `#[allow(dead_code)]`，属于测试可观测性而非生产路径。

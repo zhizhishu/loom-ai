@@ -57,12 +57,14 @@ fn owned_tool_fixture() {
         std::io::stdout().write_all(&bytes).unwrap();std::io::stdout().flush().unwrap();return;
     }
     if mode=="wait" {
-        let child=std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child=std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact",&std::env::var("NODE_RPC_TEST_FILTER").unwrap(),"--ignored","--nocapture"])
             .env("NODE_RPC_TEST_MODE","sleep")
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
         fs::write(root.join("grandchild.pid"),child.id().to_string()).unwrap();
         println!("GRANDCHILD:{}",child.id());std::io::stdout().flush().unwrap();
+        // The owner tests kill this process group; reap only if this fixture outlives it.
+        std::thread::spawn(move || { let _ = child.wait(); });
         std::thread::sleep(Duration::from_secs(30));
     } else {println!("NODE_RPC_RUN_OK");}
 }

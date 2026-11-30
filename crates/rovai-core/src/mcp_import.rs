@@ -944,7 +944,6 @@ fn compatibility(issues: &[McpImportIssue]) -> McpImportCompatibility {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn candidate_without_definition(
     source_kind: McpImportSourceKind,
     source_path: &Path,

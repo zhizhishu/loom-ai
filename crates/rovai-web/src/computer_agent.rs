@@ -636,6 +636,7 @@ struct RunState {
     seq_high: u64,
 }
 
+#[allow(clippy::derivable_impls)]
 impl Default for RunState {
     fn default() -> Self {
         Self {
@@ -1047,7 +1048,7 @@ pub(crate) trait McpOps: Send + Sync + 'static {
 /// `definition` is the *unmasked* definition `mcp.servers.reveal` returned for exactly this
 /// server id at the same digest. It exists only for the duration of one authorization check:
 /// it is never logged, persisted, projected or returned.
-struct ServerState {
+pub(crate) struct ServerState {
     enabled: bool,
     assigned: Vec<String>,
     definition: String,
@@ -1443,67 +1444,6 @@ impl McpOps for CoreMcp {
     }
 }
 
-/// Used when the Host has not enabled the feature; every call fails closed.
-struct DisabledMcp;
-
-fn disabled_code() -> &'static str {
-    "computer_agent_unsupported"
-}
-
-impl McpOps for DisabledMcp {
-    fn digest(&self, _owner: String) -> BoxFuture<'static, Result<String, &'static str>> {
-        Box::pin(async { Err(disabled_code()) })
-    }
-    fn assistant(
-        &self,
-        _owner: String,
-        _agent_id: String,
-    ) -> BoxFuture<'static, Result<AssistantInfo, &'static str>> {
-        Box::pin(async { Err(disabled_code()) })
-    }
-    fn create(
-        &self,
-        _owner: String,
-        _digest: String,
-        _definition: String,
-    ) -> BoxFuture<'static, Result<(String, String), &'static str>> {
-        Box::pin(async { Err(disabled_code()) })
-    }
-    fn set_members(
-        &self,
-        _owner: String,
-        _digest: String,
-        _server_id: String,
-        _agent_id: String,
-    ) -> BoxFuture<'static, Result<String, &'static str>> {
-        Box::pin(async { Err(disabled_code()) })
-    }
-    fn set_enabled(
-        &self,
-        _owner: String,
-        _digest: String,
-        _server_id: String,
-        _enabled: bool,
-    ) -> BoxFuture<'static, Result<String, &'static str>> {
-        Box::pin(async { Err(disabled_code()) })
-    }
-    fn delete(
-        &self,
-        _owner: String,
-        _digest: String,
-        _server_id: String,
-    ) -> BoxFuture<'static, Result<(), &'static str>> {
-        Box::pin(async { Err(disabled_code()) })
-    }
-    fn server(
-        &self,
-        _owner: String,
-        _server_id: String,
-    ) -> BoxFuture<'static, Result<Option<ServerState>, &'static str>> {
-        Box::pin(async { Err(disabled_code()) })
-    }
-}
-
 pub(crate) struct AgentGrants {
     config: Option<Config>,
     mcp: Arc<dyn McpOps>,
@@ -1515,12 +1455,6 @@ pub(crate) struct AgentGrants {
 }
 
 impl AgentGrants {
-    /// Production factory. `data_dir` is the Host-owned private data directory, so no
-    /// client can choose where grant tokens live.
-    pub(crate) fn from_env(data_dir: &Path, port: u16) -> Arc<Self> {
-        Self::with_config(Config::from_env(data_dir, port), Arc::new(DisabledMcp))
-    }
-
     /// Core-backed production instance.
     pub(crate) fn with_core(
         data_dir: &Path,
@@ -3200,6 +3134,7 @@ fn event_and_step(tool: Tool, arguments: Value) -> Result<(EventBody, Option<Str
     }
 }
 
+#[cfg(test)]
 fn event_for(tool: Tool, arguments: Value) -> Result<EventBody, Failure> {
     event_and_step(tool, arguments).map(|(event, _step)| event)
 }
@@ -3469,11 +3404,9 @@ mod tests {
         // `LoginFailure` deliberately has no `Debug`, so these cannot be `unwrap`ped.
         let generation = registry
             .authorize_login(&administrator)
-            .ok()
             .expect("administrator login must be authorized");
         let (_, session) = registry
             .issue(generation, crate::new_token().unwrap())
-            .ok()
             .expect("session must be issued");
         Arc::new(Grant {
             id: "g".repeat(64),
@@ -3507,7 +3440,6 @@ mod tests {
         let sessions = Arc::new(Sessions::new(&token).unwrap());
         let (_, session) = sessions
             .login(&token)
-            .ok()
             .expect("browser session must be issued");
         (sessions, session, token)
     }
@@ -3699,7 +3631,6 @@ mod tests {
                     device_id: "sha256:blocking".to_owned(),
                 },
             )
-            .ok()
             .expect("human view must open");
         computer
             .acquire(
@@ -3712,7 +3643,6 @@ mod tests {
                     ttl_seconds: 30,
                 },
             )
-            .ok()
             .expect("human takeover must acquire the device");
 
         let failure = run_tool(
@@ -3724,8 +3654,7 @@ mod tests {
             "req-human-before-approval",
             json!({"x": 100, "y": 100, "button": "left", "step": "点击屏幕"}),
         )
-        .err()
-        .expect("human control must refuse the assistant input");
+        .expect_err("human control must refuse the assistant input");
         assert_eq!(failure.code, "computer_agent_human_control");
         assert!(agents.list_approvals(Some("assistant-1")).is_empty());
         assert_eq!(provider.inputs.load(Ordering::SeqCst), 0);
@@ -3988,7 +3917,7 @@ mod tests {
         });
         // `MutationView` holds no `Debug` (it can carry a whole config), so the helpers
         // below are asserted through `ok()`/`err()` instead of `unwrap()`.
-        let view = mutation(&ok).ok().expect("an ok reply must parse");
+        let view = mutation(&ok).expect("an ok reply must parse");
         assert_eq!(view.digest, digest);
         assert_eq!(
             server_id_by_name(&view.servers, name).as_deref(),
@@ -3997,8 +3926,7 @@ mod tests {
         assert!(server_id_by_name(&view.servers, "other").is_none());
         assert_eq!(
             mutation(&json!({"status": "conflict", "actualConfigDigest": stale.clone()}))
-                .err()
-                .expect("a conflict must be refused"),
+                .expect_err("a conflict must be refused"),
             "computer_agent_digest_mismatch"
         );
         for refused in [
@@ -4010,9 +3938,7 @@ mod tests {
             json!({"status": "ok", "configDigest": "d1", "config": {"servers": []}}),
         ] {
             assert_eq!(
-                mutation(&refused)
-                    .err()
-                    .expect("a malformed reply must be refused"),
+                mutation(&refused).expect_err("a malformed reply must be refused"),
                 "computer_agent_mcp_unavailable"
             );
         }
@@ -4022,7 +3948,6 @@ mod tests {
         assert!(
             server_id_by_name(
                 &mutation(&unauthored)
-                    .ok()
                     .expect("an ok reply must parse")
                     .servers,
                 name
@@ -4255,7 +4180,6 @@ mod tests {
             Tool::MouseClick,
             json!({"x": -5, "y": 5, "button": "left", "step": "点击按钮"}),
         )
-        .ok()
         .expect("a valid click must parse");
         assert_eq!(click.action, Some(computer::WireAction::Click));
     }
@@ -4584,7 +4508,6 @@ mod tests {
             let computer = computer.clone();
             let grant = grant.clone();
             let sessions = sessions.clone();
-            let owner = owner.clone();
             let _ = &fake;
             std::thread::spawn(move || {
                 run_tool(
@@ -4605,7 +4528,6 @@ mod tests {
         holder
             .join()
             .expect("the worker must not panic")
-            .ok()
             .expect("the first input must succeed");
         let queued = queued.join().unwrap();
         assert_eq!(
@@ -4655,9 +4577,8 @@ mod tests {
                 },
                 &|| admit(&grant, &sessions),
             )
-            // The Ok side is a captured frame, which holds screen bytes and no `Debug`.
-            .err()
-            .expect("a frame must not escape a dead browser session");
+            // The Ok side is a captured frame; the guard must refuse before any bytes escape.
+            .expect_err("a frame must not escape a dead browser session");
         assert_eq!(failure, "computer_agent_owner_session_required");
     }
 
@@ -4760,8 +4681,7 @@ mod tests {
             "req-once",
             json!({"key": "enter", "step": "按回车"}),
         )
-        .err()
-        .expect("replay must fail");
+        .expect_err("replay must fail");
         assert_eq!(replay.code, "computer_agent_request_replayed");
         assert_eq!(provider.inputs.load(Ordering::SeqCst), 1);
     }
@@ -4800,7 +4720,6 @@ mod tests {
             "pi-shot-1",
             json!({}),
         )
-        .ok()
         .expect("a view grant must capture");
         assert!(
             shot["pngBase64"]
@@ -4816,8 +4735,7 @@ mod tests {
             "pi-key-view",
             json!({"key": "enter", "step": "按回车"}),
         )
-        .err()
-        .expect("a view grant must not type");
+        .expect_err("a view grant must not type");
         assert_eq!(refused.code, "computer_agent_scope_denied");
         assert!(!refused.revoke, "a scope refusal is not a revocation");
         assert_eq!(
@@ -4838,7 +4756,6 @@ mod tests {
             "pi-key-1",
             json!({"key": "enter", "step": "按回车"}),
         )
-        .ok()
         .expect("the first input must be admitted");
         assert_eq!(first["seq"], json!(1));
         assert_eq!(provider.inputs.load(Ordering::SeqCst), 1);
@@ -4851,8 +4768,7 @@ mod tests {
             "pi-key-1",
             json!({"key": "enter", "step": "按回车"}),
         )
-        .err()
-        .expect("a replay must be refused");
+        .expect_err("a replay must be refused");
         assert_eq!(replay.code, "computer_agent_request_replayed");
         assert_eq!(provider.inputs.load(Ordering::SeqCst), 1);
 
@@ -4867,8 +4783,7 @@ mod tests {
             "pi-key-2",
             json!({"key": "enter", "step": "按回车"}),
         )
-        .err()
-        .expect("a revoked grant must not type");
+        .expect_err("a revoked grant must not type");
         assert_eq!(revoked.code, "computer_agent_grant_revoked");
         assert_eq!(provider.inputs.load(Ordering::SeqCst), 1);
 
@@ -4884,8 +4799,7 @@ mod tests {
             "pi-key-3",
             json!({"key": "enter", "step": "按回车"}),
         )
-        .err()
-        .expect("an expired grant must not type");
+        .expect_err("an expired grant must not type");
         assert_eq!(late.code, "computer_agent_grant_expired");
         assert_eq!(provider.inputs.load(Ordering::SeqCst), 0);
     }
@@ -5077,7 +4991,6 @@ mod tests {
             "node-shot-1",
             json!({}),
         )
-        .ok()
         .expect("a node-bound grant must capture the node's screen");
         assert!(
             shot["pngBase64"]
@@ -5099,7 +5012,6 @@ mod tests {
                 request_id,
                 arguments,
             )
-            .ok()
             .expect("a control grant must type on the node");
         }
         assert_eq!(node_provider.captures.load(Ordering::SeqCst), 1);
@@ -5137,8 +5049,7 @@ mod tests {
             "node-key-2",
             json!({"key": "enter", "step": "按回车"}),
         )
-        .err()
-        .expect("a revoked node grant must be refused");
+        .expect_err("a revoked node grant must be refused");
         assert_eq!(refused.code, "computer_agent_grant_revoked");
         assert_eq!(node_provider.inputs.load(Ordering::SeqCst), 2);
         assert_eq!(local_provider.inputs.load(Ordering::SeqCst), 0);
@@ -5176,7 +5087,6 @@ mod tests {
             "unconfirmed-shot-1",
             json!({}),
         )
-        .ok()
         .expect("the grant must capture before any failure");
 
         // The node died in flight: the `Computer` fenced the lease and the result is
@@ -5211,7 +5121,6 @@ mod tests {
             "unconfirmed-text-2",
             json!({"text": "hello", "step": "输入问候"}),
         )
-        .ok()
         .expect("an unconfirmed input must leave the grant serving");
     }
 
@@ -5270,7 +5179,6 @@ mod tests {
             "node-key-1",
             key(),
         )
-        .ok()
         .expect("the generation the consent resolved must type");
         assert_eq!(resolved_provider.inputs.load(Ordering::SeqCst), 1);
 
@@ -5286,8 +5194,7 @@ mod tests {
             "node-key-2",
             key(),
         )
-        .err()
-        .expect("a retired generation must not type");
+        .expect_err("a retired generation must not type");
         assert!(!stale.revoke, "a retired generation is not a revocation");
         assert_eq!(resolved_provider.inputs.load(Ordering::SeqCst), 1);
 
@@ -5303,7 +5210,6 @@ mod tests {
             "node-key-3",
             key(),
         )
-        .ok()
         .expect("the reconnected node must still type");
         assert_eq!(current_provider.inputs.load(Ordering::SeqCst), 1);
         assert_eq!(resolved_provider.inputs.load(Ordering::SeqCst), 1);
@@ -5343,8 +5249,7 @@ mod tests {
             "other-shot-1",
             json!({}),
         )
-        .err()
-        .expect("another device must not serve this grant");
+        .expect_err("another device must not serve this grant");
         assert_eq!(refused.code, "computer_agent_device_mismatch");
         assert!(!refused.revoke);
         assert_eq!(other_provider.captures.load(Ordering::SeqCst), 0);
@@ -5700,7 +5605,8 @@ mod tests {
     /// Every negative case keeps the grant id and the token-file basename intact, so only a
     /// structural comparison can refuse them.
     #[test]
-    fn a_definition_that_is_not_this_grant_is_refused() {
+    #[allow(clippy::to_string_in_format_args)]
+fn a_definition_that_is_not_this_grant_is_refused() {
         let (sessions, owner, _token) = browser();
         let grant = grant_for(&sessions, &owner, wall_clock() + 60_000, false);
         let id = grant.id.clone();

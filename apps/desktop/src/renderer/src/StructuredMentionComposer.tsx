@@ -57,10 +57,10 @@ import { MemberAvatar } from './MemberAvatar'
 import { NavigationIcon } from './NavigationIcon'
 import { MentionRuntimeButton } from './MentionRuntimeButton'
 import {
-  RovaiComposerExtension,
+  LoomComposerExtension,
   setComposerExtensionRuntime,
   type ComposerExtensionRuntime
-} from './RovaiComposerExtension'
+} from './LoomComposerExtension'
 import type { ComposerSkillOption } from './composer-skill-picker'
 import { $replaceEditorWithComposerDocument, $rootToComposerDocument } from './composer-editor-state'
 import {
@@ -271,7 +271,7 @@ export const StructuredMentionComposer = forwardRef<
 >(function StructuredMentionComposer(props, ref): JSX.Element {
   return (
     <LexicalExtensionComposer key={props.draftIdentity}
-      extension={RovaiComposerExtension} contentEditable={null}>
+      extension={LoomComposerExtension} contentEditable={null}>
       <ComposerBridge {...props} forwardedRef={ref} />
     </LexicalExtensionComposer>
   )

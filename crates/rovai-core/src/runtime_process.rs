@@ -8,11 +8,11 @@ use std::path::Path;
 use std::{fmt, io, process::ExitStatus, sync::Arc, time::Duration};
 
 use crate::{
-    managed_process::{ManagedProcess, ManagedProcessLaunchSpec, ManagedProcessSpawnFailure},
+    managed_process::{ManagedProcess, ManagedProcessLaunchSpec},
     remote_process::{
         AgentRunOwner, NonSecretEnvironment, RemoteArgument, RemoteExitReceipt, RemoteProcess,
-        RemoteProcessError, RemoteProcessKey, RemoteProcessLauncher, RemoteProcessState,
-        RemoteRead, RemoteTerminationMode, RemoteWrite, ScopedRemoteLaunch, launch_remote,
+        RemoteProcessError, RemoteProcessKey, RemoteProcessLauncher, RemoteRead,
+        RemoteTerminationMode, RemoteWrite, ScopedRemoteLaunch, launch_remote,
     },
 };
 use anyhow::Result;
@@ -82,30 +82,10 @@ pub(crate) enum RuntimeExitStatus {
 }
 
 impl RuntimeExitStatus {
-    pub fn code(&self) -> Option<i32> {
-        match self {
-            Self::Local(status) => status.code(),
-            Self::Remote(receipt) => receipt.exit_code,
-        }
-    }
-
     pub fn success(&self) -> bool {
         match self {
             Self::Local(status) => status.success(),
             Self::Remote(receipt) => receipt.exit_code == Some(0) && receipt.signal.is_none(),
-        }
-    }
-
-    pub fn signal(&self) -> Option<i32> {
-        match self {
-            #[cfg(unix)]
-            Self::Local(status) => {
-                use std::os::unix::process::ExitStatusExt;
-                status.signal()
-            }
-            #[cfg(not(unix))]
-            Self::Local(_) => None,
-            Self::Remote(receipt) => receipt.signal,
         }
     }
 }
@@ -150,12 +130,6 @@ impl RuntimeProcess {
         ManagedProcess::spawn(spec).map(Self::Local)
     }
 
-    pub(crate) fn spawn_owned(
-        spec: ManagedProcessLaunchSpec,
-    ) -> std::result::Result<Self, ManagedProcessSpawnFailure> {
-        ManagedProcess::spawn_owned(spec).map(Self::Local)
-    }
-
     pub fn is_remote(&self) -> bool {
         matches!(self, Self::Remote(_))
     }
@@ -173,13 +147,6 @@ impl RuntimeProcess {
         match self {
             Self::Local(process) => process.id(),
             Self::Remote(_) => None,
-        }
-    }
-
-    pub fn owns_process_id(&self, pid: u32) -> bool {
-        match self {
-            Self::Local(process) => process.owns_process_id(pid),
-            Self::Remote(_) => false,
         }
     }
 
@@ -218,20 +185,6 @@ impl RuntimeProcess {
         }
     }
 
-    pub fn try_wait(&mut self) -> io::Result<Option<RuntimeExitStatus>> {
-        match self {
-            Self::Local(process) => process
-                .try_wait()
-                .map(|status| status.map(RuntimeExitStatus::Local)),
-            Self::Remote(process) => match process.state() {
-                RemoteProcessState::Exited(receipt) => Ok(Some(RuntimeExitStatus::Remote(receipt))),
-                RemoteProcessState::Starting | RemoteProcessState::Running => Ok(None),
-                RemoteProcessState::Unreachable => Err(remote_io(RemoteProcessError::Unavailable)),
-                RemoteProcessState::Unknown => Err(remote_io(RemoteProcessError::UnknownOutcome)),
-            },
-        }
-    }
-
     pub async fn wait(&mut self) -> io::Result<RuntimeExitStatus> {
         match self {
             Self::Local(process) => process.wait().await.map(RuntimeExitStatus::Local),
@@ -265,22 +218,6 @@ impl RuntimeProcess {
     pub fn tree_is_empty(&self) -> io::Result<bool> {
         match self {
             Self::Local(process) => process.tree_is_empty(),
-            Self::Remote(process) => process.tree_stopped().map_err(remote_io),
-        }
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub fn capture_descendants(&mut self) -> io::Result<()> {
-        match self {
-            Self::Local(process) => process.capture_descendants(),
-            Self::Remote(_) => Ok(()), // Node owns capture; cleanup still requires its receipt.
-        }
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub fn captured_tree_is_empty(&self) -> io::Result<bool> {
-        match self {
-            Self::Local(process) => process.captured_tree_is_empty(),
             Self::Remote(process) => process.tree_stopped().map_err(remote_io),
         }
     }

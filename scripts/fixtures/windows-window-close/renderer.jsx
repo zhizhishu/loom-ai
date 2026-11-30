@@ -1,27 +1,37 @@
-import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { GeneralSettings } from '@renderer/GeneralSettings'
-import { WindowCloseDialog } from '@renderer/WindowCloseSettings'
-import { DEFAULT_GENERAL_PREFERENCES } from '@shared/general-preferences-model'
+import { WindowCloseDialog, WindowCloseSettings } from '@renderer/WindowCloseSettings'
 import { initializeInterfaceLanguage, changeInterfaceLanguage } from '@renderer/interface-language'
 import '@renderer/styles.css'
-import '@renderer/member-editor.css'
 
-let preferences = { ...DEFAULT_GENERAL_PREFERENCES, interfaceLanguagePreference: 'zh-CN', interfaceLanguage: 'zh-CN' }
-const api = {
-  get: async () => preferences,
-  setInterfaceLanguagePreference: async preference => (preferences = { ...preferences, interfaceLanguagePreference: preference, interfaceLanguage: preference === 'system' ? preferences.systemLanguage : preference, languageRevision: preferences.languageRevision + 1 }),
-  setStartupLocationMode: async startupLocationMode => (preferences = { ...preferences, startupLocationMode }),
-  setWorldMapEnabled: async worldMapEnabled => (preferences = { ...preferences, worldMapEnabled })
+// The production mount for the close surface is SettingsPersonal's `窗口` section
+// (`apps/desktop/src/renderer/src/loom-native/SettingsPersonal.tsx`), which needs the whole
+// business environment. The fixture keeps that mount's essentials only: the settings
+// panel, the section heading it scrolls, and the production WindowCloseSettings/Dialog.
+let language = { interfaceLanguagePreference: 'zh-CN', interfaceLanguage: 'zh-CN', systemLanguage: 'zh-CN', languageRevision: 0, readError: null }
+const languageApi = {
+  getInterfaceLanguage: async () => language,
+  setInterfaceLanguagePreference: async preference => (language = {
+    ...language,
+    interfaceLanguagePreference: preference,
+    interfaceLanguage: preference === 'system' ? language.systemLanguage : preference,
+    languageRevision: language.languageRevision + 1,
+    readError: null
+  }),
+  onInterfaceLanguageChanged: () => () => {}
 }
-const controls = { getResetCapability: async () => ({ canReset: true, reason: null }), resetBounds: async () => ({ performed: true, reason: null }) }
-initializeInterfaceLanguage(preferences)
+initializeInterfaceLanguage(language)
 document.documentElement.dataset.theme = 'day'
 createRoot(document.getElementById('root')).render(<>
   <div className="settings-panel settings-panel-general" style={{ height: '100vh', overflow: 'auto' }}>
-    <GeneralSettings api={api} windowControls={controls} windowClose={window.closeTestApi} initialPreferences={preferences} />
-    <input id="preserved-draft" aria-label="Fixture draft" defaultValue="Keep this unsaved draft" />
+    {/* Spacers make the panel scrollable so hiding/restoring can prove the scroll position survives. */}
+    <div style={{ height: '30vh' }} aria-hidden="true"/>
+    <section className="general-section">
+      <h2 className="section-heading" id="general-window-heading">窗口</h2>
+      <WindowCloseSettings api={window.closeTestApi}/>
+    </section>
+    <input id="preserved-draft" aria-label="Fixture draft" defaultValue="Keep this unsaved draft"/>
+    <div style={{ height: '80vh' }} aria-hidden="true"/>
   </div>
-  <WindowCloseDialog api={window.closeTestApi} />
+  <WindowCloseDialog api={window.closeTestApi}/>
 </>)
-window.closeFixture = { language: interfaceLanguage => changeInterfaceLanguage(api, interfaceLanguage) }
+window.closeFixture = { language: interfaceLanguage => changeInterfaceLanguage(languageApi, interfaceLanguage) }

@@ -741,6 +741,68 @@ describe('tab session recovery', () => {
     await vi.waitFor(async () => { await next.reconcilePending(); expect(next.pendingCommandCount).toBe(0) })
     expect(JSON.parse(storage.getItem('rovai.web.session.v1')!).pending).toEqual([])
   })
+  it('keeps every queued command through a lost reply, a failed retry and a reload', async () => {
+    const storage = memory()
+    const inFlight: Array<{ request: { operation: string; params: unknown }; fail(error: unknown): void }> = []
+    const redispatched: Array<{ operation: string; params: unknown }> = []
+    let recover = false
+    let lose = true
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
+      if (!String(url).endsWith('/request')) return Response.json(identity)
+      const request = JSON.parse(String(options?.body)) as { operation: string; params: unknown }
+      if (request.operation === 'commands.reconcile') return Response.json({ result: { state: 'unknown' } })
+      if (request.operation === 'app.info') {
+        if (!recover) throw new TypeError('network down')
+        return Response.json({ result: {} })
+      }
+      if (lose) return new Promise<Response>((_resolve, reject) => { inFlight.push({ request, fail: reject }) })
+      redispatched.push(request)
+      return Response.json({ result: request })
+    })
+    const first = new ConsoleClient('http://localhost:4317', fetcher, storage)
+    await first.login('d'.repeat(64))
+    const sendParams = { commandId: newCommandId(), threadId: 'original', draftRevision: 7 }
+    const createParams = { commandId: newCommandId(), command: { title: 'original' } }
+    const sendIntent = structuredClone(sendParams)
+    const createIntent = structuredClone(createParams)
+    void first.request('thread.messages.send', sendParams)
+    void first.request('threads.create', createParams)
+    await vi.waitFor(() => expect(inFlight).toHaveLength(2))
+    sendParams.draftRevision = 99
+    createParams.command.title = 'later-ui-state'
+    for (const request of inFlight) request.fail(new TypeError('reply lost'))
+    await vi.waitFor(() => expect(first.connectionState).toBe('offline'))
+    expect(first.pendingCommandCount).toBe(2)
+    expect(JSON.parse(storage.getItem('rovai.web.session.v1')!).pending).toEqual([
+      { operation: 'thread.messages.send', params: sendIntent },
+      { operation: 'threads.create', params: createIntent }
+    ])
+
+    const next = new ConsoleClient('http://localhost:4317', fetcher, storage)
+    // 先让新页面恢复同一份 Bearer/编辑归属，再清理旧页；反过来会擦掉共享标签页认证，
+    // restore 只能返回 false，retryPending 就会先抛 SessionRequired，测不到网络失败时的重试。
+    expect(await next.restore()).toBe(true)
+    expect(next.authenticated).toBe(true)
+    first.clear()
+    expect(next.pendingCommandCount).toBe(2)
+    await expect(next.retryPending()).rejects.toThrow('network down')
+    expect(next.pendingCommandCount).toBe(2)
+    expect(redispatched).toEqual([])
+    expect(JSON.parse(storage.getItem('rovai.web.session.v1')!).pending).toEqual([
+      { operation: 'thread.messages.send', params: sendIntent },
+      { operation: 'threads.create', params: createIntent }
+    ])
+
+    recover = true
+    lose = false
+    await next.retryPending()
+    expect(redispatched).toEqual([
+      { operation: 'thread.messages.send', params: sendIntent },
+      { operation: 'threads.create', params: createIntent }
+    ])
+    expect(next.pendingCommandCount).toBe(0)
+    expect(JSON.parse(storage.getItem('rovai.web.session.v1')!).pending).toEqual([])
+  })
 })
 
 // Extends the browser auth owner with a controlled wall clock and shared durable

@@ -275,7 +275,6 @@ fn admit_candidate(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn inferred_acp_source_is_allowlisted(
     observed_adapter: AdapterKind,
     expected_adapter: AdapterKind,

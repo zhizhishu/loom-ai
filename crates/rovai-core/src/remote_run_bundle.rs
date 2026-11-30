@@ -33,7 +33,7 @@
 
 mod source;
 pub(crate) use source::collect_skill_files;
-pub(crate) use source::{BundleSourceError, FreezeMemberBundleParams, FrozenMemberBundle, FrozenBundleSource, CapturedMemberBundleSource, BundleSourceDatabaseStamp, freeze_member_bundle, capture_member_bundle_source, capture_in_existing_transaction};
+pub(crate) use source::{BundleSourceError, FreezeMemberBundleParams, FrozenBundleSource, BundleSourceDatabaseStamp, freeze_member_bundle, capture_in_existing_transaction};
 
 use std::collections::{BTreeMap, BTreeSet};
 

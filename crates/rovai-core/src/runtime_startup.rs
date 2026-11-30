@@ -125,6 +125,7 @@ impl RuntimeStartupConfiguration {
     }
 }
 
+#[allow(clippy::field_reassign_with_default)]
 fn load_record(
     connection: &rusqlite::Connection,
     runtime_kind: AdapterKind,

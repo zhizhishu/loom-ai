@@ -1,3 +1,20 @@
+// LOOM-1130 债单：以下存量纯风格 lint 在本 crate 定点压制，增量清理见 docs/development/testing.md。
+// large_enum_variant / manual_div_ceil / new_ret_no_self 不使用 crate 级压制；
+// 残留项改由对应 item 上的定点 allow（附理由）或真实修复承担。
+#![allow(clippy::collapsible_if)]
+#![allow(clippy::redundant_closure)]
+#![allow(clippy::useless_conversion)]
+#![allow(clippy::type_complexity)]
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::needless_borrow)]
+#![allow(clippy::cloned_ref_to_slice_refs)]
+#![allow(clippy::manual_range_patterns)]
+#![allow(clippy::bool_assert_comparison)]
+#![allow(clippy::explicit_auto_deref)]
+#![allow(clippy::manual_range_contains)]
+#![allow(clippy::manual_contains)]
+#![allow(clippy::needless_question_mark)]
+#![allow(clippy::empty_line_after_doc_comments)]
 // Runtime adapters share the same domain implementation as external Core consumers.
 extern crate self as rovai_core;
 

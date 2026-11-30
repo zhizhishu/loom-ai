@@ -4697,7 +4697,6 @@ fn replace_runtime_entrypoint_locator_identity(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_probe_attempt(
     transaction: &Transaction<'_>,
     installation_id: &str,

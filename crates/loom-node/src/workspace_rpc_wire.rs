@@ -130,6 +130,7 @@ fn terminal(body:&WorkspaceEventBody)->bool {
     matches!(body,WorkspaceEventBody::Completed{..}|WorkspaceEventBody::Failed{..}|
         WorkspaceEventBody::Cancelled{..}|WorkspaceEventBody::Unknown{..})
 }
+#[allow(clippy::while_let_loop)]
 async fn forward(executor:WorkspaceRpcExecutor,mut cursor:WorkspaceReplay,mut submission:Submission,
     output:mpsc::Sender<ClientMessage>) {
     loop {

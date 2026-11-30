@@ -2182,6 +2182,7 @@ fn write_indented_help(output: &mut String, help: &str) {
     }
 }
 
+#[allow(clippy::collapsible_if)]
 fn invocation_request_id(operation: &str, input: &Value) -> Result<String> {
     if let Some(request_id) =
         managed_workflow_request_id(operation, env::var(ROVAI_BUILTIN_REQUEST_ID_ENV).ok().as_deref())?

@@ -2,10 +2,10 @@
 document_type: model-context-change
 version: v1.72
 revision: 2
-confirmation_status: implementation_authorized_by_current_session
-confirmed_revision: null
-confirmed_by: null
-confirmed_at: null
+confirmation_status: confirmed
+confirmed_revision: 2
+confirmed_by: owner
+confirmed_at: 2026-11-30T09:55:00+08:00
 technical_review_status: approved
 technical_review_by: root_supervisor
 technical_review_scope: revision_2
@@ -209,11 +209,11 @@ Existing Bootstrap renderer sections and bytes, the local AgentRun formatter, Co
 
 ## 二次确认
 
-Current-session user instructions explicitly authorize continued implementation of selectable Skill/MCP/rules/hooks and cloud/local control without stopping for repeated permission. Root supervisor reviewed the concrete before/after proposal and approved revision 2 technically. No separate human review of this document was observed; `confirmed_revision`, `confirmed_by` and `confirmed_at` therefore remain null. The existing documentation gate requires those human confirmation fields and its failure is recorded honestly, without changing the checker or claiming it passed.
+The User confirmed this document on 2026-11-30 09:55 (UTC+08:00) in the Hark conversation with the reply "好的 可以". Front Matter now records `confirmation_status: confirmed`, `confirmed_revision: 2`, `confirmed_by: owner` and `confirmed_at: 2026-11-30T09:55:00+08:00`; the documentation confirmation gate is satisfied. The earlier record stays as background: current-session implementation authorization and a separate verbatim human sign-off are not the same fact, and root supervisor technical approval of revision 2 is recorded below. The checker was not modified and no exception was added for this change.
 
 ## 技术复核
 
-Root supervisor approved revision 1 with recorded conditions on 2026-11-04: keep the two existing platform Skills separate from optional selections; distinguish bundle and launch digests; validate native Windows flags/PATHEXT/ACL; disclose independent host configuration; reject unsupported Codex hook trust; and reject unsupported credential-dependent MCP definitions. Revision 2 makes those approved boundaries explicit in the delivery table and cwd policy, corrects the implemented migration status, and records the actual native flag shape. It adds no new model-visible section or permission bypass. Root supervisor reviewed the complete revision 2 before/after shape, asset ownership, native flags, freeze and evidence sections on 2026-11-04 and technically approved revision 2; human second-confirmation fields remain unset.
+Root supervisor approved revision 1 with recorded conditions on 2026-11-04: keep the two existing platform Skills separate from optional selections; distinguish bundle and launch digests; validate native Windows flags/PATHEXT/ACL; disclose independent host configuration; reject unsupported Codex hook trust; and reject unsupported credential-dependent MCP definitions. Revision 2 makes those approved boundaries explicit in the delivery table and cwd policy, corrects the implemented migration status, and records the actual native flag shape. It adds no new model-visible section or permission bypass. Root supervisor reviewed the complete revision 2 before/after shape, asset ownership, native flags, freeze and evidence sections on 2026-11-04 and technically approved revision 2; the separate human second-confirmation fields were subsequently set, recording the User's confirmation of 2026-11-30 (see 二次确认).
 
 ### Verification evidence recorded on 2026-11-04
 

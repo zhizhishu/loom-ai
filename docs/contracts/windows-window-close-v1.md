@@ -44,6 +44,6 @@ Main 在 Electron 私有 userData 下保存 `window-close.json`：`{ schemaVersi
 ## 验证边界
 
 Unit tests 覆盖持久化、取消/重复/迟到回复、并发保存、退出覆盖、创建失败和恢复顺序。
-`pnpm test:windows-close` 使用生产 owner、preload capability、GeneralSettings 和 AppDialog；自动验收实例使用隔离
+`pnpm test:windows-close` 使用生产 owner、preload capability、WindowCloseSettings 和 WindowCloseDialog/AppDialog；自动验收实例使用隔离
 userData/Skill Library，不连接 Core 或 Runtime。非 Windows 运行只证明控制流，Windows runner 才创建原生 Tray。
 真实任务继续执行、Explorer/任务栏交互、Win10/11 多屏 DPI、NVDA 与安装重启仍以平台实际验收为准。

@@ -1,7 +1,8 @@
 // rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
 import { createElement } from 'react'
 import { readFileSync } from 'node:fs'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { Writable } from 'node:stream'
+import { renderToPipeableStream, renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { SettingsSidebar } from './SettingsSidebar'
 import { SettingRow, SettingsSection } from './SettingsPrimitives'
@@ -65,6 +66,28 @@ const renderPage = (section: SettingsSectionId, environment: BusinessEnvironment
 const page = (section: SettingsSectionId) => renderPage(section)
 const h1 = (html: string) => (html.match(/<h1[\s>]/g) ?? []).length
 
+// SSR does not run effects and `renderToStaticMarkup` stops at Suspense, so the
+// lazy section screens need the streaming renderer: it waits for the real imports
+// and lets a test fail when a section is replaced by an empty stand-in.
+function renderPageStreamed(section: SettingsSectionId, environment: BusinessEnvironment = stub() as BusinessEnvironment): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let html = '', settled = false
+    const fail = (error: unknown) => { if (!settled) { settled = true; reject(error) } }
+    const sink = new Writable({
+      write(chunk, _encoding, done) { html += String(chunk); done() }
+    })
+    sink.on('error', fail)
+    sink.on('finish', () => { if (!settled) { settled = true; resolve(html) } })
+    const stream = renderToPipeableStream(createElement(SettingsPage, {
+      section, onSection() {}, environment, agents: [], theme: 'day', onTheme() {},
+      onManageAssistants() {}, onStartWorkspace() {}, onChanged() {}
+    } satisfies SettingsPageProps), {
+      onAllReady() { queueMicrotask(() => stream.pipe(sink)) },
+      onError: fail
+    })
+  })
+}
+
 describe('settings page', () => {
   it('draws one page title for devices and keeps the sidebar', () => {
     const html = page('devices')
@@ -77,6 +100,35 @@ describe('settings page', () => {
     const html = page('notifications')
     expect(h1(html)).toBe(0)
     expect(html).toContain('正在打开通知设置')
+  })
+  it('reaches notifications and shortcuts through the native page instead of the retired shell', () => {
+    for (const [section, title, loading] of [
+      ['notifications', '通知', '正在打开通知设置'],
+      ['shortcuts', '快捷键', '正在打开快捷键设置']
+    ] as const) {
+      // 侧栏搜索能定位到同一个现行分区，页面主体用当前设置的骨架，不是旧壳整页。
+      const nav = sidebar(title)
+      expect(nav.match(/class="ln-settings-item/g)).toHaveLength(1)
+      expect(nav).toContain(`<span>${title}</span>`)
+      const html = page(section)
+      expect(html).toContain('class="ln-settings-list"')
+      expect(html).toContain('class="ln-settings-body"')
+      expect(html).toContain(`aria-label="${title}设置"`)
+      expect(html).toContain(loading)
+      expect(html).not.toMatch(/class="(?:app-shell|business-shell|mobile-settings-workspace|settings-workbench)/)
+    }
+    const source = readFileSync(new URL('./SettingsPage.tsx', import.meta.url), 'utf8')
+    expect(source).toContain("{section === 'notifications' && <NotificationsSection {...personal}/>}")
+    expect(source).toContain("{section === 'shortcuts' && <ShortcutsSection {...personal}/>}")
+    // 旧壳的设置路由已经退役；现行页面不再把整页交给它。
+    expect(source).not.toMatch(/\b(?:BusinessApp|GeneralSettings|MobileSettingsLayout)\b/)
+  })
+  it('mounts the real notification and shortcut screens, not only the sidebar or source text', async () => {
+    const notifications = await renderPageStreamed('notifications')
+    // These strings exist inside the lazy production screens, not in their Suspense fallbacks.
+    expect(notifications).toContain('正在读取提醒设置…')
+    const shortcuts = await renderPageStreamed('shortcuts')
+    expect(shortcuts).toContain('此环境暂无快捷键')
   })
   it('moves runtimes, MCP and the workspace manager in', () => {
     const runtime = page('runtime')
