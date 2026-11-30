@@ -214,6 +214,7 @@ impl Core {
         let mut compatibility = json!({
             "schemaVersion": 3,
             "nativeAutoMemoryPolicy": "disabled-v1",
+            "nativeShellSnapshotPolicy": "disabled-v1",
             "adapterKind": execution.runtime.adapter_kind,
             "memberId": execution.agent_id,
             "conversationId": execution.conversation_id,

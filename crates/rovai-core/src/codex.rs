@@ -522,6 +522,8 @@ impl CodexHost {
         command
             .args([
                 "-c",
+                "features.shell_snapshot=false",
+                "-c",
                 "features.memories=false",
                 "-c",
                 "memories.generate_memories=false",
@@ -579,6 +581,8 @@ impl CodexHost {
         let arguments = [
             "-c",
             "allow_login_shell=false",
+            "-c",
+            "features.shell_snapshot=false",
             "-c",
             "features.memories=false",
             "-c",
@@ -2609,6 +2613,7 @@ pub(crate) fn runtime_compatibility_digest(
         // Retire Hosts launched without this policy, without rotating the
         // independent Native Session binding or discarding its history.
         "nativeAutoMemoryPolicy": "disabled-v1",
+        "nativeShellSnapshotPolicy": "disabled-v1",
         "adapterKind": frozen_runtime.adapter_kind,
         // The full Run digest includes model, reasoning and Fast audit data.
         // Codex receives those on thread/turn requests, not Host startup.
@@ -3521,7 +3526,7 @@ mod tests {
             make_test_executable(&executable, &r#"#!/usr/bin/python3
 import json, os, sys
 root = os.path.dirname(__file__)
-assert sys.argv[1:] == ['-c', 'allow_login_shell=false', '-c', 'features.memories=false', '-c', 'memories.generate_memories=false', '-c', 'memories.use_memories=false', 'app-server', '--listen', 'stdio://']
+assert sys.argv[1:] == ['-c', 'allow_login_shell=false', '-c', 'features.shell_snapshot=false', '-c', 'features.memories=false', '-c', 'memories.generate_memories=false', '-c', 'memories.use_memories=false', 'app-server', '--listen', 'stdio://']
 credential = open(os.path.join(root, 'credentials')).read()
 turn = 0
 sandbox_types = {'read-only': 'readOnly', 'workspace-write': 'workspaceWrite', 'danger-full-access': 'dangerFullAccess'}
@@ -4125,7 +4130,7 @@ root = os.path.dirname(__file__)
 scenario = '__SCENARIO__'
 with open(os.path.join(root, 'starts'), 'a') as log: log.write('start\n')
 open(os.path.join(root, 'requests'), 'a').close()
-assert sys.argv[1:] == ['-c', 'allow_login_shell=false', '-c', 'features.memories=false', '-c', 'memories.generate_memories=false', '-c', 'memories.use_memories=false', 'app-server', '--listen', 'stdio://']
+assert sys.argv[1:] == ['-c', 'allow_login_shell=false', '-c', 'features.shell_snapshot=false', '-c', 'features.memories=false', '-c', 'memories.generate_memories=false', '-c', 'memories.use_memories=false', 'app-server', '--listen', 'stdio://']
 if scenario == 'memory_rejected':
     print('memory configuration rejected', file=sys.stderr, flush=True)
     sys.exit(2)

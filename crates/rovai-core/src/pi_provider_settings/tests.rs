@@ -19,6 +19,80 @@ fn saved_params(api_key: Option<&str>, key_revision: i64) -> SaveParams {
 }
 
 #[test]
+fn a_foreign_key_name_never_calls_the_environment_lookup() {
+    const FOREIGN_ENV: &str = "PI_SETTINGS_FOREIGN_ENV_TEST";
+    // The lookup is injected, so the assertion never depends on the real process
+    // environment and no test mutates process-wide state.
+    let mut lookups = 0;
+    let key = process_environment_key_with(FOREIGN_ENV, |_| {
+        lookups += 1;
+        Ok("sk-foreign-process-secret-9876".to_owned())
+    });
+    assert_eq!(key, None);
+    assert_eq!(
+        lookups, 0,
+        "a foreign key name must not read the environment"
+    );
+    // The same holds for every other name, including the empty and near-miss forms.
+    for foreign in ["", "oct_api_key", "OCT_API_KEY_2", "PI_SETTINGS_OTHER"] {
+        let mut lookups = 0;
+        let key = process_environment_key_with(foreign, |_| {
+            lookups += 1;
+            Ok("sk-foreign-process-secret-9876".to_owned())
+        });
+        assert_eq!(key, None, "{foreign}");
+        assert_eq!(lookups, 0, "{foreign}");
+    }
+}
+
+#[test]
+fn the_product_key_name_reads_the_environment_and_ignores_blank_values() {
+    // The product-owned name is the only one forwarded to the lookup, unchanged.
+    let mut seen: Option<String> = None;
+    let key = process_environment_key_with(API_KEY_ENV, |name| {
+        seen = Some(name.to_owned());
+        Ok("sk-oct-4321".to_owned())
+    });
+    assert_eq!(key.as_deref(), Some("sk-oct-4321"));
+    assert_eq!(seen.as_deref(), Some(API_KEY_ENV));
+
+    // A blank or empty variable is not a configured key.
+    for blank in ["", "   ", "\t", " \n\r "] {
+        let key = process_environment_key_with(API_KEY_ENV, |_| Ok(blank.to_owned()));
+        assert_eq!(key, None, "{blank:?}");
+    }
+    // An unset variable is not a configured key either.
+    let key = process_environment_key_with(API_KEY_ENV, |_| Err(std::env::VarError::NotPresent));
+    assert!(key.is_none());
+}
+
+#[test]
+fn a_foreign_key_name_is_answered_from_the_shared_environment_alone() {
+    const FOREIGN_ENV: &str = "PI_SETTINGS_FOREIGN_ENV_TEST";
+    let data = data_dir();
+    let database = crate::test_support::fresh_schema_database_fast_at(&data);
+    let home = runtime_home(&data);
+    write(
+        &home.join(MODELS_FILE),
+        &format!(
+            r#"{{"providers":{{"loom":{{"baseUrl":"https://gateway.example/v1","apiKey":"${FOREIGN_ENV}","models":[{{"id":"oct-model"}}]}}}}}}"#
+        ),
+    );
+    write(
+        &home.join(SETTINGS_FILE),
+        r#"{"defaultProvider":"loom","defaultModel":"oct-model"}"#,
+    );
+
+    // Only the product-owned name may be read from the process environment, so a foreign
+    // reference is answered from the encrypted shared environment alone: no key, no suffix.
+    let snapshot = get(database.connection(), &data).unwrap();
+    assert_eq!(snapshot["apiKeyEnv"], FOREIGN_ENV);
+    assert_eq!(snapshot["keyConfigured"], false);
+    assert_eq!(snapshot["keyLast4"], Value::Null);
+    assert!(!snapshot.to_string().contains("9876"));
+}
+
+#[test]
 fn only_environment_references_are_accepted_as_api_keys() {
     for accepted in ["$OCT_API_KEY", "$_A1"] {
         assert!(env_reference(accepted).is_some(), "{accepted}");
@@ -158,6 +232,48 @@ fn a_valid_reference_roundtrip_redacts_the_key_and_preserves_other_configuration
     );
 }
 
+#[test]
+fn an_env_only_save_writes_gateway_configuration_without_persisting_a_key() {
+    let data = data_dir();
+    let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
+
+    let saved = save(&mut database, &data, saved_params(None, 0)).unwrap();
+    assert_eq!(saved["providerId"], "loom");
+    assert_eq!(saved["baseUrl"], "https://gateway.example/v1");
+    assert_eq!(saved["modelId"], "oct-model");
+    assert!(
+        common::current(database.connection(), AdapterKind::Pi)
+            .unwrap()
+            .get(API_KEY_ENV)
+            .is_none()
+    );
+    assert!(
+        common::current(database.connection(), AdapterKind::DeepseekHarness)
+            .unwrap()
+            .get(API_KEY_ENV)
+            .is_none()
+    );
+
+    let written = std::fs::read_to_string(dsh_patch_file(&data).unwrap()).unwrap();
+    let document: serde_yaml::Value = serde_yaml::from_str(&written).unwrap();
+    let entries = document.as_sequence().unwrap();
+    let llm = patch_entry(entries, DSH_MODEL_PLUGIN_ID).unwrap();
+    let providers = yaml_field(yaml_field(llm, "config").unwrap(), "providers").unwrap();
+    let relay = yaml_field(providers, DSH_PROVIDER_ID).unwrap();
+    assert_eq!(yaml_text(relay, "api"), Some("openai-completions"));
+    assert_eq!(yaml_text(relay, "apiKeyEnv"), Some(API_KEY_ENV));
+    assert_eq!(yaml_text(relay, "reasoning"), Some("max"));
+    assert!(yaml_field(relay, "apiKey").is_none());
+    let models = yaml_field(relay, "models").unwrap().as_sequence().unwrap();
+    assert_eq!(
+        yaml_text(yaml_field(&models[0], "reasoningEfforts").unwrap(), "max"),
+        Some("max")
+    );
+    let acp = patch_entry(entries, DSH_ACP_ENTRY_ID).unwrap();
+    let acp_config = yaml_field(acp, "config").unwrap();
+    assert_eq!(yaml_text(acp_config, "provider"), Some(DSH_PROVIDER_ID));
+    assert_eq!(yaml_text(acp_config, "model"), Some(DSH_MODEL_ID));
+}
 
 #[test]
 fn retired_managed_glm_catalog_rotates_to_deepseek_without_touching_the_key() {
@@ -335,15 +451,18 @@ fn acp_patch_preserves_user_configuration_and_replaces_only_the_owned_route() {
         1
     );
     let relay = yaml_field(providers, DSH_PROVIDER_ID).unwrap();
-    assert_eq!(yaml_text(relay, "api"), Some("openai-responses"));
+    assert_eq!(yaml_text(relay, "api"), Some("openai-completions"));
     assert_eq!(
         yaml_text(relay, "baseURL"),
         Some("https://gateway.example/v1")
     );
     assert_eq!(yaml_text(relay, "apiKeyEnv"), Some(API_KEY_ENV));
+    assert_eq!(yaml_text(relay, "reasoning"), Some("max"));
     let models = yaml_field(relay, "models").unwrap().as_sequence().unwrap();
     assert_eq!(models.len(), 1);
     assert_eq!(yaml_text(&models[0], "id"), Some(DSH_MODEL_ID));
+    let efforts = yaml_field(&models[0], "reasoningEfforts").unwrap();
+    assert_eq!(yaml_text(efforts, "max"), Some("max"));
     assert_eq!(
         yaml_field(&models[0], "contextWindow").unwrap().as_u64(),
         Some(DSH_CONTEXT_WINDOW)

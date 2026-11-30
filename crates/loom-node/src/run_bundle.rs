@@ -326,6 +326,7 @@ pub(crate) fn materialize_pipe(
             if !matches!(
                 configuration.as_str(),
                 "allow_login_shell=false"
+                    | "features.shell_snapshot=false"
                     | "features.memories=false"
                     | "memories.generate_memories=false"
                     | "memories.use_memories=false"
@@ -813,8 +814,14 @@ mod tests {
             program_identity: format!("sha256:{}", "1".repeat(64)),
             program: "fixture-native-program".into(),
             cwd: "fixture-prepared-workspace".into(),
-            args: ["-c", "features.memories=false", "app-server"]
-                .into_iter()
+            args: [
+                "-c",
+                "features.shell_snapshot=false",
+                "-c",
+                "features.memories=false",
+                "app-server",
+            ]
+            .into_iter()
                 .map(|value| ProcessArgument::Literal {
                     value: value.into(),
                 })
@@ -834,6 +841,12 @@ mod tests {
                 .args()
                 .iter()
                 .any(|arg| arg.starts_with("developer_instructions="))
+        );
+        assert!(
+            persistent
+                .args()
+                .iter()
+                .any(|arg| arg == "features.shell_snapshot=false")
         );
         assert!(
             persistent
