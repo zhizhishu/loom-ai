@@ -6,9 +6,9 @@ import { ShortcutProvider, useShortcuts } from './ShortcutProvider'
 
 describe('ShortcutProvider recording', () => {
   it('turns recording on and off through the native shortcut API', async () => {
-    let shortcuts: ReturnType<typeof useShortcuts> = null
+    const captured: { shortcuts: ReturnType<typeof useShortcuts> } = { shortcuts: null }
     function Capture(): null {
-      shortcuts = useShortcuts()
+      captured.shortcuts = useShortcuts()
       return null
     }
     const setRecording = vi.fn(async (_recording: boolean) => undefined)
@@ -20,9 +20,9 @@ describe('ShortcutProvider recording', () => {
       onMouseSide: vi.fn(() => () => undefined)
     }
 
-    renderToStaticMarkup(createElement(ShortcutProvider, { api, platform: 'win32' }, createElement(Capture)))
-    if (!shortcuts) throw new Error('ShortcutProvider did not expose a shortcut context')
-    const context = shortcuts
+    renderToStaticMarkup(createElement(ShortcutProvider, { api, platform: 'win32', children: createElement(Capture) }))
+    const context = captured.shortcuts
+    if (!context) throw new Error('ShortcutProvider did not expose a shortcut context')
 
     await context.record(vi.fn())
     expect(setRecording).toHaveBeenLastCalledWith(true)
