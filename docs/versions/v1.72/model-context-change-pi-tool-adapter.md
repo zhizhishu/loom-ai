@@ -2,10 +2,10 @@
 document_type: model-context-change
 version: v1.72
 revision: 2
-confirmation_status: implementation_authorized_by_current_session
-confirmed_revision:
-confirmed_by:
-confirmed_at:
+confirmation_status: confirmed
+confirmed_revision: 2
+confirmed_by: owner
+confirmed_at: 2026-11-30T09:55:00+08:00
 last_updated: 2026-11-17
 ---
 
@@ -15,7 +15,7 @@ last_updated: 2026-11-17
 
 ## 二次确认
 
-本轮用户已授权继续完成个人版并修复真实运行中的问题，实施按该授权进行。上方人工确认字段保持空白；本记录没有人工二次确认签名。
+用户已于 2026-11-30 09:55（北京时间）在 Hark 对话回复「好的 可以」，确认本文件。Front Matter 现记录 `confirmation_status: confirmed`、`confirmed_revision: 2`、`confirmed_by: owner`、`confirmed_at: 2026-11-30T09:55:00+08:00`，通用文档确认门已满足。此前按会话内实施授权推进的事实保留作背景：该授权与单独逐字签署不是同一事实；检查器未修改，也未为本功能添加例外。
 
 ## 基线与依据
 
@@ -155,4 +155,4 @@ SDK 模块路径必须指向实际安装版本；未提供该环境变量时 SDK
 
 真实 CLI owner 必须提供当前编译出的 `LOOM_MANAGED_WORKFLOW_CLI`；缺少时的明确跳过不能算通过。可选的 `LOOM_MANAGED_WORKFLOW_BASELINE_CLI` 只用于本地旧版对照，CI 不依赖旧二进制，仍实际执行上述七条路径。Windows E3 需在同源 CLI 构建后设置当前路径并执行此 owner。
 
-真实 Pi UI 03 和 04 的失败继续有效。04 已通过 UI 保存 Append、运行来源和最高思考档前置，但没有形成任务认领与候选成果，不能算完整交付。下一次独立 UI 05 将使用已冻结 Host/Core/Web 和修复后的 helper，检查当前 Run 的冻结与激活、真实文件、Artifact、PENDING Candidate 及 UI 预览；本说明当前不把尚未执行的真实链记为通过。人工确认字段为空，通用文档确认门尚未满足。
+真实 Pi UI 03 和 04 的失败继续有效。04 已通过 UI 保存 Append、运行来源和最高思考档前置，但没有形成任务认领与候选成果，不能算完整交付。下一次独立 UI 05 将使用已冻结 Host/Core/Web 和修复后的 helper，检查当前 Run 的冻结与激活、真实文件、Artifact、PENDING Candidate 及 UI 预览；本说明当前不把尚未执行的真实链记为通过。人工确认字段已于 2026-11-30 填入（`confirmed_by: owner`、`confirmed_at: 2026-11-30T09:55:00+08:00`），通用文档确认门已满足。
