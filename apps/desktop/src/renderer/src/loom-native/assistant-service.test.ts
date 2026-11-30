@@ -315,7 +315,7 @@ describe('assistant Runtime choice and save', () => {
       model: { mode: 'runtime_default' },
       permissions: { adapterKind: 'claude-code-cli', schemaVersion: 4, values: { permission_mode: 'default' } }
     })
-    expect(request.mock.calls.map(([method]) => method)).toEqual(['members.runtime.set'])
+    expect(request.mock.calls.map(call => (call as unknown as unknown[])[0])).toEqual(['members.runtime.set'])
   })
 
   it('persists Pi Purge as an independent per-assistant preference and refuses invalid input', async () => {
