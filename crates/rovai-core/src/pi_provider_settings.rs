@@ -232,13 +232,15 @@ fn read_patch(path: &Path) -> Result<Vec<serde_yaml::Value>> {
 /// Replace only `config.providers.relay` and the two ACP route fields; preserve all else.
 fn update_patch(entries: &mut Vec<serde_yaml::Value>, base_url: &str) -> Result<()> {
     let relay = serde_yaml::to_value(json!({
-        "api": "openai-responses",
+        "api": "openai-completions",
         "baseURL": base_url,
         "apiKeyEnv": API_KEY_ENV,
+        "reasoning": "max",
         "models": [{
             "id": DSH_MODEL_ID,
             "contextWindow": DSH_CONTEXT_WINDOW,
             "maxTokens": DSH_MAX_TOKENS,
+            "reasoningEfforts": {"max": "max"},
         }],
     }))
     .context("无法构造 DSH relay 配置；未写入任何修改。")?;
@@ -368,6 +370,30 @@ pub fn get(connection: &Connection, data_dir: &Path) -> Result<Value> {
     snapshot(connection, section(&models)?, &settings)
 }
 
+/// The process environment is read for the product-owned key name only.
+///
+/// `models.json` may reference any `$NAME`, and an unknown name could belong to an
+/// unrelated host secret; reporting its `keyLast4` would disclose part of it. A foreign
+/// name is therefore answered from the encrypted shared environment alone.
+fn process_environment_key(key_name: &str) -> Option<String> {
+    // The production lookup is `std::env::var` and nothing else.
+    process_environment_key_with(key_name, |name| std::env::var(name))
+}
+
+/// The injectable form of [`process_environment_key`]: a foreign name is answered without
+/// calling `lookup` at all, so a test can prove that no host variable is ever consulted.
+fn process_environment_key_with<Lookup>(key_name: &str, lookup: Lookup) -> Option<String>
+where
+    Lookup: FnOnce(&str) -> std::result::Result<String, std::env::VarError>,
+{
+    if key_name != API_KEY_ENV {
+        return None;
+    }
+    lookup(key_name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+}
+
 fn snapshot(
     connection: &Connection,
     section: Option<&Map<String, Value>>,
@@ -403,10 +429,13 @@ fn snapshot(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let key_name = api_key_env.as_deref().unwrap_or(API_KEY_ENV);
     let key = environment
-        .get(api_key_env.as_deref().unwrap_or(API_KEY_ENV))
+        .get(key_name)
         .and_then(Value::as_str)
-        .filter(|value| !value.is_empty());
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| process_environment_key(key_name));
     let api = text(section, "api");
     let api = if api.is_empty() { DEFAULT_API } else { api };
     Ok(json!({
@@ -418,7 +447,7 @@ fn snapshot(
         "modelId": model_id,
         "apiKeyEnv": api_key_env,
         "keyConfigured": key.is_some(),
-        "keyLast4": key.map(|value| last4(value)),
+        "keyLast4": key.map(|value| last4(&value)),
         "keyRevision": stored.get("revision").and_then(Value::as_i64).unwrap_or_default(),
     }))
 }
@@ -441,11 +470,13 @@ fn save_keys(
     expected_pi_revision: i64,
 ) -> Result<()> {
     let stored_pi = common::current(database.connection(), AdapterKind::Pi)?;
-    let effective_key = api_key
+    let Some(effective_key) = api_key
         .map(str::to_owned)
         .or_else(|| stored_pi.get(API_KEY_ENV).cloned())
         .filter(|value| !value.is_empty())
-        .context("请填写 Pi 的 API Key。")?;
+    else {
+        return Ok(());
+    };
     let pi = api_key.map(|_| {
         let mut values = stored_pi;
         values.insert(API_KEY_ENV.to_owned(), effective_key.clone());
@@ -565,10 +596,6 @@ pub fn save(database: &mut Database, data_dir: &Path, params: SaveParams) -> Res
     let mut patch = read_patch(&patch_path)?;
     update_patch(&mut patch, base_url)?;
     let existing = section(&models)?.cloned();
-    let stored_key = common::current(database.connection(), AdapterKind::Pi)?
-        .get(API_KEY_ENV)
-        .is_some_and(|value| !value.is_empty());
-    ensure!(api_key.is_some() || stored_key, "请填写 Pi 的 API Key。");
     let name = existing
         .as_ref()
         .and_then(|section| section.get("name"))
