@@ -241,8 +241,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
           <section className="ln-settings-card-stack">
           <section className="ln-settings-card" aria-label="运行端">
             <div className="ln-settings-card-head"><div><h3>运行端</h3><p>仅支持 Claude、Codex、DSH 和 Pi。配置跟随当前助手，不改全局默认。</p></div>{loadingRuntime && <span className="ln-status-pill">读取中</span>}</div>
-            <div className="ln-runtime-select-grid" role="radiogroup" aria-label="助手运行端">
-              {options.map(row => <button type="button" role="radio" aria-checked={runtime?.adapterKind === row.kind} key={row.kind}
+            <div className="ln-runtime-select-grid" aria-label="助手运行端">
+              {options.map(row => <button type="button" aria-pressed={runtime?.adapterKind === row.kind} key={row.kind}
                 className={runtime?.adapterKind === row.kind ? 'is-selected' : ''} disabled={busy || loadingRuntime || !row.usable} onClick={() => switchRuntime(row.kind)}>
                 <span className={`ln-runtime-mark is-${row.kind}`}>{row.kind === 'pi' ? 'π' : row.kind === 'claude-code-cli' ? 'C' : row.kind === 'codex-cli' ? '◧' : 'D'}</span>
                 <span><strong>{row.label}</strong><small>{assistantRuntimeAvailabilityLabel(row)}</small></span>
