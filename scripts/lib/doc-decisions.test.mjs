@@ -395,14 +395,15 @@ lifecycle: current
   });
 });
 
-test("PR gate runs one diff-aware documentation check without a main push trigger", async () => {
+test("PR gate runs one diff-aware documentation check with a main-only push trigger", async () => {
   const workflow = await readFile(
     path.join(repositoryRoot, ".github/workflows/ci.yml"),
     "utf8"
   );
   assert.doesNotMatch(workflow, /docs:adr:generate/);
   assert.ok(workflow.includes("DOCS_BASE_REF: ${{ github.event.pull_request.base.sha }}"));
-  assert.doesNotMatch(workflow, /^\s+push:/m);
+  assert.ok(workflow.includes("push:\n    branches: [main]"));
+  assert.ok(workflow.includes("on:\n  push:\n    branches: [main]\n  pull_request:"));
   assert.equal(workflow.match(/pnpm docs:check:ci/g)?.length, 1);
 });
 
