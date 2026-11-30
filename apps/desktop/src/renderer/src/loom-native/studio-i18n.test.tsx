@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import english from '../locales/en.json'
 import { translateUi } from '../interface-language'
 
-const han = /[\u3400-\u9fff]/u
+const han = /[\u3000-\u303f\uff00-\uffef\u3400-\u9fff]/u
 const componentFiles = ['AssistantStudio.tsx', 'AssistantCreateWizard.tsx', 'AssistantAvatarPicker.tsx'] as const
 const keyFiles = ['assistant-onboarding.ts', 'assistant-avatar.ts', 'assistant-starters.ts'] as const
 const sourceText = (file: string): string => readFileSync(fileURLToPath(new URL(`./${file}`, import.meta.url)), 'utf8')

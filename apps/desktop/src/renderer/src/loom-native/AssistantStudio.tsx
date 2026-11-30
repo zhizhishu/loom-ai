@@ -19,7 +19,7 @@ import {
   saveAssistantRuntime, withPiPurgeFileGrant,
   type AssistantIdentity, type AssistantRuntimeKind, type AssistantRuntimeOption
 } from './assistant-service'
-import { UiText, uiAttribute } from '../interface-language'
+import { UiText, uiAttribute, useInterfaceLanguage } from '../interface-language'
 
 const blankIdentity = (): AssistantIdentity => ({ name: '', role: '', purpose: '', style: [], instructions: '' })
 export function AssistantLearnedTab({ environment, agent }: { environment: BusinessEnvironment; agent: AgentProfile | null }) {
@@ -75,6 +75,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const [message, setMessage] = useState('')
   const [loadingRuntime, setLoadingRuntime] = useState(false)
   const generation = useRef(0)
+  const interfaceLanguage = useInterfaceLanguage()
+  const listSeparator = useMemo(() => uiAttribute('、'), [interfaceLanguage])
   const createCommandId = useRef<string | null>(null)
   // 名单直接使用 Core 交来的 live agents；重名检查、
   // member_order 顺序和历史仍用全量 `agents`（见 saveAssistantIdentity 与创建向导）。
@@ -229,7 +231,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
           <div className="ln-field-grid"><label className="ln-field"><span>{<UiText zh={"名称"} />}</span><input aria-label={uiAttribute("助手名称")} value={identity.name} maxLength={40} onChange={event => patch({ name: event.target.value })} placeholder={uiAttribute("给它一个名字")}/></label><label className="ln-field"><span>{<UiText zh={"职责"} />}</span><input aria-label={uiAttribute("助手职责")} value={identity.role} maxLength={120} onChange={event => patch({ role: event.target.value })} placeholder={uiAttribute("例如：前端工程师")}/></label></div>
           <label className="ln-field"><span>{<UiText zh={"它主要帮助你做什么"} />}</span><textarea aria-label={uiAttribute("助手用途")} rows={4} value={identity.purpose} onChange={event => patch({ purpose: event.target.value })} placeholder={uiAttribute("写清目标和分工，不需要列出平台内部规则。")}/></label>
           <div className="ln-panel-title"><small>{<UiText zh={"从简洁职责模板开始"} />}</small><ChoiceMenu label={uiAttribute("使用职责模板")} theme={theme} value="" onChange={value => { const template = purposeTemplates.find(row => row.value === value); if (template) patch({ role: uiAttribute(template.role), purpose: uiAttribute(template.purpose), style: template.style.map(value => uiAttribute(value)), instructions: uiAttribute('依据实际结果汇报，遇到阻塞说清原因。用户决定是否接受成果。') }) }} choices={[{ value:'', label:uiAttribute('选择模板') }, ...purposeTemplates.map(template => ({ value: template.value, label:uiAttribute(template.label), description: template.description ? uiAttribute(template.description) : undefined }))]}/></div>
-          <label className="ln-field"><span>{<UiText zh={"沟通方式"} />}</span><input aria-label={uiAttribute("助手沟通方式")} value={identity.style.join('、')} onChange={event => patch({ style: event.target.value.split(/[、,，]/).map(value => value.trim()).filter(Boolean) })} placeholder={uiAttribute("例如：简洁、直接、讲清依据")}/><small>{<UiText zh={"多个词用逗号分隔。规则、工具和自动动作在“能力”里选择。"} />}</small></label>
+          <label className="ln-field"><span>{<UiText zh={"沟通方式"} />}</span><input aria-label={uiAttribute("助手沟通方式")} value={identity.style.join(listSeparator)} onChange={event => patch({ style: event.target.value.split(/[、,，]/).map(value => value.trim()).filter(Boolean) })} placeholder={uiAttribute("例如：简洁、直接、讲清依据")}/><small>{<UiText zh={"多个词用逗号分隔。规则、工具和自动动作在“能力”里选择。"} />}</small></label>
           <details className="ln-cap-detail" style={{ marginLeft:0 }}><summary>{<UiText zh={"补充工作约定"} />}</summary><label className="ln-field" style={{ marginTop:10 }}><textarea aria-label={uiAttribute("补充工作约定")} value={identity.instructions ?? ''} onChange={event => patch({ instructions: event.target.value })}/><small>{<UiText zh={"仅修改这个助手，不覆盖项目规则或系统权限。"} />}</small></label></details>
           </section>
           {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
