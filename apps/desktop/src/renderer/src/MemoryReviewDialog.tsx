@@ -184,7 +184,7 @@ function ReviewHistory({ items, agents, expanded }: { items: HearthReviewItem[];
       <summary><span>{agentName(item.sourceAgentId, agents)}</span><span>{reviewStatusLabel(item.status)}</span></summary>
       <p>{reviewResolutionLabel(item)}</p>
       <time>{formatTime(item.resolvedAt ?? item.createdAt)}</time>
-      {item.status === 'accepted' && <p><UiText zh="正式记忆 " />{shortId(item.acceptedMemoryId)}<UiText zh=" · 版本 " />{shortId(item.acceptedRevisionId)}{item.editedBeforeAcceptance ? uiAttribute(' · 接受前已编辑') : ''}</p>}
+      {item.status === 'accepted' && <p><UiText zh="正式记忆" /> {shortId(item.acceptedMemoryId)} <UiText zh="版本" /> {shortId(item.acceptedRevisionId)}{item.editedBeforeAcceptance ? ` · ${uiAttribute("接受前已编辑")}` : ''}</p>}
     </details>)}
   </details>
 }
