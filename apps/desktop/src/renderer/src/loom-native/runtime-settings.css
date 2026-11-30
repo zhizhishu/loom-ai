@@ -60,7 +60,8 @@
 .ln-runtime-settings .pi-provider-field{display:grid;gap:7px;min-width:0;font-size:12px}
 .ln-runtime-settings .pi-provider-field>span{font-weight:600;color:var(--ln-text)}
 .ln-runtime-settings .pi-provider-field input{width:100%;min-height:40px;padding:9px 11px;border:1px solid transparent;border-radius:10px;background:var(--ln-soft-fill);color:var(--ln-text);font-size:13px}
-.ln-runtime-settings .pi-provider-field input:focus{outline:0;border-color:color-mix(in srgb,var(--ln-blue) 30%,transparent);background:var(--ln-bg)}
+.ln-runtime-settings .pi-provider-field input:focus{border-color:color-mix(in srgb,var(--ln-blue) 30%,transparent);background:var(--ln-bg)}
+.ln-runtime-settings .pi-provider-field input:focus-visible{outline:2px solid var(--ln-blue);outline-offset:2px}
 .ln-runtime-settings .pi-provider-field small{font-size:11px;line-height:1.55;color:var(--ln-muted)}
 .ln-runtime-settings .pi-provider-secret-card{display:grid;gap:13px;padding:13px;border-radius:13px;background:var(--ln-soft-fill)}
 .ln-runtime-settings .pi-provider-secret-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px}
