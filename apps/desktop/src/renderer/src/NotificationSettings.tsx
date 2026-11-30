@@ -113,6 +113,21 @@ export async function saveNotificationPreference(
   return { next, result }
 }
 
+/** UI decision parsed from one stored-command receipt of a preference save. */
+export type NotificationSaveReceipt =
+  | { kind: 'saved'; preference: NotificationPreference }
+  | { kind: 'conflict'; current: NotificationPreference | null }
+  | { kind: 'failed' }
+
+/** Parse one save receipt; anything but applied with a valid payload must not count as success. */
+export function parseNotificationSaveReceipt(result: StoredCommandResult): NotificationSaveReceipt {
+  if (result.status === 'applied') {
+    const preference = preferenceFromUnknown(result.payload)
+    return preference ? { kind: 'saved', preference } : { kind: 'failed' }
+  }
+  return { kind: 'conflict', current: preferenceFromUnknown(result.payload) }
+}
+
 export function NotificationSettings(): React.JSX.Element {
   const client = useThreadClient()
   const push = client.pushNotifications ?? null
@@ -182,22 +197,24 @@ export function NotificationSettings(): React.JSX.Element {
 
     try {
       const { result } = await saveNotificationPreference(client, previous, key, value)
-      if (result.status !== 'applied') {
-        const current = preferenceFromUnknown(result.payload)
-        if (current) {
-          lastKnownCurrent = current
-          setPreference(current)
+      const receipt = parseNotificationSaveReceipt(result)
+      if (receipt.kind === 'saved') {
+        setPreference(receipt.preference)
+        setLastAttempt(null)
+        setSaveStatus('saved')
+        savedStatusTimerRef.current = window.setTimeout(() => {
+          setSaveStatus('idle')
+          savedStatusTimerRef.current = null
+        }, 1800)
+      } else {
+        if (receipt.kind === 'conflict' && receipt.current) {
+          lastKnownCurrent = receipt.current
+          setPreference(receipt.current)
         }
-        throw new Error(uiAttribute('设置已在其他窗口更新，请检查当前值后重试。'))
+        throw new Error(receipt.kind === 'conflict'
+          ? uiAttribute('设置已在其他窗口更新，请检查当前值后重试。')
+          : uiAttribute('通知设置合同不兼容。'))
       }
-
-      setPreference(assertPreference(result.payload))
-      setLastAttempt(null)
-      setSaveStatus('saved')
-      savedStatusTimerRef.current = window.setTimeout(() => {
-        setSaveStatus('idle')
-        savedStatusTimerRef.current = null
-      }, 1800)
     } catch (nextError) {
       let message = errorMessage(nextError)
       try {

@@ -64,7 +64,9 @@ Desktop 基准也是生产组件的受控组合夹具，排除了原生启动、
 `.app-shell-camp` 明确使用 38px。首轮 Electron 夹具也测得 38px。本稿复用该生产样式并要求 Web 与 Desktop
 相等，没有为了匹配文档数字修改生产布局；这项文档—实现差异单独记录，不影响“共用同一页面”的目标。
 
-`pnpm test:host-web-parity` 在独立 Chrome/Electron profile 中检查相同 fixture 的视口、页面、主题、
+现行 `scripts/fixtures/host-web-parity` 只保留 `main.cjs`，作为 official-host parity shell；旧 `renderer.tsx` 与独立 parity 验收已随 legacy business shell 退役。下面是历史验收记录，不是现行入口。
+
+历史 `test:host-web-parity`（已随旧壳退役，非现行命令）曾在独立 Chrome/Electron profile 中检查相同 fixture 的视口、页面、主题、
 无原生全局桥接依赖、交互与截图。它不启动 Core/Runtime。测试缺少浏览器时明确跳过，不能计为通过。
 自动点击覆盖本页模拟发送、授权目录/队员选择与新建、工具组/完整结果展开、原生选项提交/处理、
 固定示例下载和 Runtime 配置保存；同时检查独立 HTML 的入口切换、主题、场景和模拟连接状态。

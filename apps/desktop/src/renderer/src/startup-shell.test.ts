@@ -1,9 +1,13 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { SupervisorSnapshot } from '@contracts'
+import type { DesktopStartupSnapshot, SupervisorSnapshot } from '@contracts'
 import {
   authoritativeWorkspaceIsAvailable,
+  BootstrapShell,
+  StartupGate,
+  StartupRouteLoading,
+  StartupWorkspace,
   bootstrapAuthorityCopy,
   ControlledShutdownOverlay,
   SHUTDOWN_FEEDBACK_DELAY_MS,
@@ -168,6 +172,133 @@ describe('language-bootstrap first frame', () => {
       expect(markup).not.toContain('bootstrap-shell')
       expect(markup).not.toContain('sidebar-empty')
       expect(markup).not.toContain('onboarding-app-shell')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+
+describe('startup recovery surfaces', () => {
+  const noop = (): void => undefined
+  const exportDiagnostics = async (): Promise<void> => undefined
+
+  it('renders the waiting gate as a labelled modal recovery surface', () => {
+    const markup = renderToStaticMarkup(createElement(StartupGate, {
+      waiting: true,
+      error: 'blocked',
+      onRetry: noop,
+      onExportDiagnostics: exportDiagnostics
+    }))
+
+    expect(markup).toContain('role="alertdialog"')
+    expect(markup).toContain('aria-modal="true"')
+    expect(markup).toContain('aria-labelledby="startup-recovery-title"')
+    expect(markup).toContain('data-startup-route="location"')
+    expect(markup).toContain('<h1 id="startup-recovery-title"')
+    expect(markup).toContain('暂时无法打开会话')
+    expect(markup).toContain('重新打开')
+    expect(markup).toContain('导出诊断')
+  })
+
+  it('renders route recovery for a camp and loading canvas while waiting is false', () => {
+    const recovery = renderToStaticMarkup(createElement(StartupRouteLoading, {
+      kind: 'camp',
+      waiting: true,
+      error: 'blocked',
+      onRetry: noop,
+      onExportDiagnostics: exportDiagnostics
+    }))
+    expect(recovery).toContain('role="alertdialog"')
+    expect(recovery).toContain('<h2 id="startup-recovery-title"')
+    expect(recovery).toContain('data-startup-route="camp"')
+    expect(recovery).toContain('重新打开')
+
+    const loading = renderToStaticMarkup(createElement(StartupRouteLoading, {
+      kind: 'camp',
+      waiting: false,
+      error: null,
+      onRetry: noop
+    }))
+    expect(loading).not.toContain('role="alertdialog"')
+    expect(loading).toContain('startup-loading-canvas')
+    expect(loading).toContain('data-startup-route="camp"')
+  })
+
+  it('mounts the matching route recovery inside the disabled startup workspace', () => {
+    vi.stubGlobal('window', {
+      rovai: {
+        platform: 'darwin',
+        exportDiagnostics
+      }
+    })
+    try {
+      const missing = renderToStaticMarkup(createElement(StartupWorkspace, {
+        snapshot: null,
+        feedbackVisible: false,
+        error: 'blocked',
+        onRetry: noop
+      }))
+      expect(missing).toContain('role="alertdialog"')
+      expect(missing).toContain('data-startup-route="location"')
+      expect(missing).toContain('aria-busy="true"')
+
+      const snapshot: DesktopStartupSnapshot = {
+        schemaVersion: 1,
+        sessionId: 'session-1',
+        startupLocationMode: 'last_location',
+        lastSettingsSection: 'general',
+        restorableLocationStatus: 'valid',
+        restorableLocation: { kind: 'camp', threadId: 'thread-1' }
+      }
+      const markup = renderToStaticMarkup(createElement(StartupWorkspace, {
+        snapshot,
+        feedbackVisible: false,
+        error: 'blocked',
+        onRetry: noop
+      }))
+      expect(markup).toContain('data-startup-frame="camp"')
+      expect(markup).toContain('data-startup-route="camp"')
+      expect(markup).toContain('role="alertdialog"')
+      expect(markup).toContain('aria-busy="true"')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps local appearance and safe diagnostics available in the bootstrap shell', () => {
+    vi.stubGlobal('document', { documentElement: { dataset: {}, style: {} } })
+    try {
+      const markup = renderToStaticMarkup(createElement(BootstrapShell, {
+        snapshot: supervisorSnapshot({
+          fullCoreState: 'blocked',
+          authorityState: { kind: 'unknown' },
+          startupPhase: null,
+          capabilities: {
+            authoritativeWorkspace: false,
+            coreRequests: false,
+            localPreferences: true,
+            supervisorStatus: true,
+            diagnosticsExport: true,
+            fullCoreRetry: false
+          },
+          localDegradations: [{
+            code: 'appearance_read_failed',
+            message: 'internal technical detail',
+            retryable: true,
+            details: null
+          }]
+        })
+      }))
+
+      expect(markup).toContain('bootstrap-shell')
+      expect(markup).toContain('跟随系统')
+      expect(markup).toContain('日间')
+      expect(markup).toContain('夜间')
+      expect(markup).toContain('部分本机设置暂时无法读取')
+      expect(markup).toContain('导出诊断')
+      expect(markup).not.toContain('internal technical detail')
+      expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>重新打开<\/button>/)
     } finally {
       vi.unstubAllGlobals()
     }

@@ -1,9 +1,9 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { NotificationPreference } from '@contracts'
+import type { NotificationPreference, StoredCommandResult } from '@contracts'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import type { ThreadClient } from './camp-client'
-import { NotificationPreferenceEditor, saveNotificationPreference } from './NotificationSettings'
+import { NotificationPreferenceEditor, parseNotificationSaveReceipt, saveNotificationPreference } from './NotificationSettings'
 
 function preference(overrides: Partial<NotificationPreference> = {}): NotificationPreference {
   return {
@@ -131,6 +131,57 @@ describe('notification settings', () => {
         taskStatuses: ['completed', 'blocked', 'cancelled']
       }
     }]])
+  })
+
+  describe('save receipt parsing', () => {
+    const appliedPayload = { ...preference(), userMentionHeadsUpEnabled: false, version: 5 }
+
+    function receipt(overrides: Partial<StoredCommandResult> = {}): StoredCommandResult {
+      return {
+        commandId: 'command-1',
+        commandType: 'notification_episode.preference.update',
+        status: 'applied',
+        code: 'notification_episode.preference_updated',
+        payload: appliedPayload,
+        resultEntity: { entityType: 'notification_preference', entityId: '1' },
+        recordedAt: '2026-08-13T00:00:01Z',
+        ...overrides
+      }
+    }
+
+    it('parses an applied receipt with a valid payload into the saved preference', () => {
+      expect(parseNotificationSaveReceipt(receipt()))
+        .toEqual({ kind: 'saved', preference: appliedPayload })
+    })
+
+    it('parses a rejected version-conflict receipt into the conflict current', () => {
+      const current = preference({ version: 5, updatedAt: '2026-08-13T00:00:05Z' })
+      expect(parseNotificationSaveReceipt(receipt({
+        status: 'rejected',
+        code: 'notification_episode.preference_conflict',
+        payload: current as unknown as Record<string, unknown>
+      }))).toEqual({ kind: 'conflict', current })
+    })
+
+    it('does not treat an accepted but unapplied status as success', () => {
+      expect(parseNotificationSaveReceipt(receipt({ status: 'accepted' })))
+        .toEqual({ kind: 'conflict', current: appliedPayload })
+    })
+
+    it('does not treat an applied receipt with a missing or malformed payload as success', () => {
+      const missing = receipt({ payload: undefined as unknown as Record<string, unknown> })
+      const malformed = receipt({ payload: { headsUpEnabled: 'yes', version: '5' } })
+      expect(parseNotificationSaveReceipt(missing)).toEqual({ kind: 'failed' })
+      expect(parseNotificationSaveReceipt(malformed)).toEqual({ kind: 'failed' })
+    })
+
+    it('does not crash or fabricate a current when a rejection carries a malformed payload', () => {
+      expect(parseNotificationSaveReceipt(receipt({
+        status: 'rejected',
+        code: 'notification_episode.preference_conflict',
+        payload: { headsUpEnabled: true }
+      }))).toEqual({ kind: 'conflict', current: null })
+    })
   })
 })
 
