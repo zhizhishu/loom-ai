@@ -301,3 +301,33 @@
   .ln-surface-dialog{background:var(--ln-bg);backdrop-filter:none;-webkit-backdrop-filter:none}
   .ln-choice-menu{backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 }
+
+/* Members polish: Mikka 成员页 / PiBot 成员列表的行结构——头像、名字、运行端徽标、
+   状态与动作在同一行；分组卡片只组织事实，不新增数据语义。 */
+.ln-member-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.ln-member-copy strong{font-size:13px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ln-text)}
+.ln-member-copy>small{margin-left:0;font-size:11px;line-height:1.35;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-member-runtime-line{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}
+.ln-member-runtime-badge{display:inline-flex;align-items:center;gap:4px;max-width:112px;min-height:20px;padding:1px 6px 1px 2px;border-radius:999px;background:var(--ln-soft-fill);color:var(--ln-muted);font-size:10px;line-height:16px;white-space:nowrap}
+.ln-member-runtime-badge i{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--ln-bg);font-style:normal;font-size:10px;font-weight:700;color:var(--ln-muted)}
+.ln-member-runtime-badge b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.ln-member-runtime-badge.is-claude-code-cli i{color:#b46b48}.ln-member-runtime-badge.is-codex-cli i{color:var(--ln-text)}.ln-member-runtime-badge.is-deepseek-harness i{color:#416acb}.ln-member-runtime-badge.is-pi i{color:#8c6aa9}
+.ln-member-state{font-style:normal;font-size:10px;line-height:16px;color:var(--ln-muted);white-space:nowrap}
+.ln-member-state.is-ready{color:var(--ln-success)}
+.ln-member-state.is-attention{color:var(--ln-danger)}
+.ln-member-state.is-missing,.ln-member-state.is-unverified{color:#a66b24}
+.ln-room-person{align-items:center;min-height:66px;padding:11px;border:1px solid transparent;background:var(--ln-soft-fill)}
+.ln-room-person:hover{background:color-mix(in srgb,var(--ln-soft-fill),var(--ln-blue) 3%)}
+.ln-room-person:has(input:checked){border-color:color-mix(in srgb,var(--ln-blue) 24%,transparent);background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg));box-shadow:none}
+.ln-room-person input{width:16px;height:16px;flex:0 0 16px}
+.ln-member-group{margin-bottom:17px}
+.ln-member-group>.ln-panel-title{margin-bottom:9px}
+.ln-room-summary{gap:0;padding:0;margin:0 0 17px;overflow:hidden;border:1px solid var(--ln-soft-line);border-radius:15px;background:var(--ln-glass-raised);box-shadow:0 8px 24px #23303b07}
+.ln-member-row{display:flex;align-items:center;gap:11px;min-height:66px;padding:11px 13px;border-bottom:1px solid var(--ln-soft-line)}
+.ln-member-row:last-child{border-bottom:0}
+.ln-member-subhead{padding:7px 13px;border-bottom:1px solid var(--ln-soft-line);background:var(--ln-soft-fill);color:var(--ln-muted);font-size:11px;font-weight:600}
+.ln-member-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex:0 0 auto}
+.ln-member-row-actions .ln-action{min-height:32px;padding:5px 9px;font-size:11px}
+.ln-room-person>span.ln-room-lead-badge,.ln-member-row-actions>.ln-room-lead-badge{display:inline-flex;flex-direction:row;align-items:center;flex:0 0 auto;font-size:10px;line-height:16px;color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 9%,transparent);border-radius:999px;padding:2px 7px;white-space:nowrap}
+.ln-members-empty{margin:4px 0 18px;border:1px dashed var(--ln-soft-line);border-radius:14px;background:var(--ln-soft-fill)}
+@media(max-width:520px){.ln-member-row{align-items:flex-start;flex-wrap:wrap}.ln-member-row-actions{width:100%;justify-content:flex-start;padding-left:45px}.ln-room-person{min-height:72px}.ln-member-runtime-badge{max-width:96px}}

@@ -40,6 +40,39 @@ export function groupNameCounter(name: string | null): { shown: string; atLimit:
   return { shown: `${length}/${GROUP_NAME_MAX_LENGTH}`, atLimit: length >= GROUP_NAME_MAX_LENGTH }
 }
 
+const MEMBER_RUNTIME_META: Record<string, { mark: string; label: string }> = {
+  'claude-code-cli': { mark: 'C', label: 'Claude' },
+  'codex-cli': { mark: '◧', label: 'Codex' },
+  'deepseek-harness': { mark: 'D', label: 'DSH' },
+  pi: { mark: 'π', label: 'Pi' }
+}
+
+/** Existing member facts only: runtime kind plus Core readiness/presence. Missing facts stay missing. */
+function memberRuntimeFacts(agent: AgentProfile | undefined): { kind: string | null; runtimeLabel: string; state: string; stateLabel: string } {
+  const kind = agent?.runtimeConfiguration?.adapterKind ?? null
+  const runtimeLabel = kind ? MEMBER_RUNTIME_META[kind]?.label ?? kind : '未配置运行端'
+  if (!agent) return { kind, runtimeLabel, state: 'unknown', stateLabel: '状态未确认' }
+  if (agent.presence === 'away') return { kind, runtimeLabel, state: 'away', stateLabel: '离开' }
+  const readiness = agent.runtimeReadiness?.status
+  if (readiness === 'ready' || readiness === 'light_ready') return { kind, runtimeLabel, state: 'ready', stateLabel: '在线' }
+  if (readiness === 'installed_unverified') return { kind, runtimeLabel, state: 'unverified', stateLabel: '已安装未验证' }
+  if (readiness === 'needs_attention') return { kind, runtimeLabel, state: 'attention', stateLabel: '需处理' }
+  if (readiness === 'runtime_not_configured' || !kind) return { kind, runtimeLabel, state: 'missing', stateLabel: '待配置' }
+  return { kind, runtimeLabel, state: 'unknown', stateLabel: '状态未确认' }
+}
+
+function MemberRuntimeLine({ agent }: { agent: AgentProfile | undefined }) {
+  const facts = memberRuntimeFacts(agent)
+  const meta = facts.kind ? MEMBER_RUNTIME_META[facts.kind] : undefined
+  return <span className="ln-member-runtime-line">
+    <span className={`ln-member-runtime-badge${facts.kind ? ` is-${facts.kind}` : ' is-missing'}`} aria-label={`运行端：${facts.runtimeLabel}`}>
+      {facts.kind ? <i aria-hidden="true">{meta?.mark ?? facts.kind.slice(0, 1)}</i> : <i aria-hidden="true">—</i>}
+      <b>{facts.runtimeLabel}</b>
+    </span>
+    <em className={`ln-member-state is-${facts.state}`}>{facts.stateLabel}</em>
+  </span>
+}
+
 export function GroupNameField({ name, disabled, onChange }: {
   name: string | null; disabled?: boolean; onChange(value: string): void
 }) {
@@ -196,7 +229,7 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
         : <input aria-label="工作名称" placeholder="例如：做一个可以使用的网站" maxLength={200} disabled={busy || creationUnknown} value={draft.name ?? ''} onChange={event => patch({ name: event.target.value || null })}/>}</label>}
       {mode === 'work' && <label className="ln-field"><span>想要什么结果？</span><textarea aria-label="工作目标" rows={4} maxLength={12000} placeholder="描述目标、约束和你希望交付的成果。协调助手会组织队友，进度与成果显示在右侧。" disabled={busy || creationUnknown} value={goal} onChange={event => { setGoal(event.target.value); setChanged(true); setError(''); if (!creationUnknown) workAttempt.current = undefined }}/><small>工作会保留目标、任务进展和成果；不是只建一个空群。</small></label>}
       <div className="ln-panel-title"><h3>{mode === 'direct' ? '选择助手' : '邀请助手'}</h3><small>{draft.memberAgentIds.length} 位已选</small></div>
-      {people.length > 0 ? <div className="ln-room-people">{people.map(agent => <label className="ln-room-person" key={agent.agentId}><input type={mode === 'direct' ? 'radio' : 'checkbox'} name="room-members" checked={draft.memberAgentIds.includes(agent.agentId)} onChange={() => toggle(agent.agentId)} disabled={busy || creationUnknown}/><Avatar agent={agent} size={32}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}{!agent.runtimeConfiguration ? ' · 待配置运行端' : ''}</small></span>{mode !== 'direct' && draft.leadAgentId === agent.agentId && <span className="ln-room-lead-badge">负责回复</span>}</label>)}</div>
+      {people.length > 0 ? <div className="ln-room-people">{people.map(agent => <label className="ln-room-person" key={agent.agentId}><input type={mode === 'direct' ? 'radio' : 'checkbox'} name="room-members" checked={draft.memberAgentIds.includes(agent.agentId)} onChange={() => toggle(agent.agentId)} disabled={busy || creationUnknown}/><Avatar agent={agent} size={32}/><span className="ln-member-copy"><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small><MemberRuntimeLine agent={agent}/></span>{mode !== 'direct' && draft.leadAgentId === agent.agentId && <span className="ln-room-lead-badge">负责回复</span>}</label>)}</div>
         : <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>还没有可选的助手</EmptyTitle><EmptyDescription>先建立一位助手，再开始单聊、群聊或共同工作。</EmptyDescription></EmptyHeader>{onNewAssistant && <EmptyContent><button type="button" className="ln-action" onClick={onNewAssistant}>新建助手</button></EmptyContent>}</Empty>}
       {mode !== 'direct' && draft.memberAgentIds.length > 0 && <p className="ln-native-help">第一个勾选的助手负责回复；群里写 @名字 时由被点名的助手先答。</p>}
       <div className="ln-panel-title"><h3>工作区 · 默认运行目录</h3></div>
@@ -247,7 +280,7 @@ export function CloudPeopleSection({ users, memberUserIds, busyUserId, disabled,
     <div className="ln-room-people">
       {rows.map(({ user, inCamp }) => <div className="ln-room-person" key={user.id}>
         <Avatar name={user.displayName} size={28}/>
-        <span><strong>{user.displayName}</strong><small>{inCamp ? '已在群聊' : user.role === 'owner' ? '所有者' : '成员'}</small></span>
+        <span className="ln-member-copy"><strong>{user.displayName}</strong><small>{inCamp ? '已在群聊' : user.role === 'owner' ? '所有者' : '成员'}</small></span>
         {!inCamp && <button type="button" className="ln-action" disabled={disabled || busyUserId !== null} onClick={() => onPullIn(user.id)}>{busyUserId === user.id ? '拉入中…' : '拉入群聊'}</button>}
       </div>)}
     </div>
@@ -337,10 +370,33 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
     finally { setCloudBusy(null) }
   }
   const removingName = removing === null ? '' : active.find(member => member.agentId === removing)?.displayName || removing
+  const leadMember = active.find(member => member.agentId === snapshot.thread.defaultLeadAgentId) ?? null
+  const collaboratorMembers = active.filter(member => member.agentId !== snapshot.thread.defaultLeadAgentId)
+  const activeRow = (member: (typeof active)[number]) => {
+    const agent = agents.find(row => row.agentId === member.agentId)
+    const isLead = member.agentId === snapshot.thread.defaultLeadAgentId
+    return <div className="ln-member-row" key={member.agentId}>
+      <Avatar agent={agent} name={member.displayName} size={34}/>
+      <span className="ln-member-copy"><strong>{member.displayName}</strong><small>{agent?.teamRole || (isLead ? '协调助手' : '协作助手')}</small><MemberRuntimeLine agent={agent}/></span>
+      <span className="ln-member-row-actions">
+        {isLead && <span className="ln-room-lead-badge">协调助手</span>}
+        {!isLead && <button type="button" className="ln-action" disabled={busy} onClick={() => { void lead(member.agentId) }}>设为协调助手</button>}
+        <button type="button" className="ln-text-action" disabled={busy} onClick={() => { setRemoving(member.agentId); setError(''); setNotice('') }}>移出</button>
+      </span>
+    </div>
+  }
   return <SurfaceDialog open={open} title="群聊成员" description="协调助手协调当前群聊，其他助手是独立参与者。" theme={theme} onClose={() => { if (!busy) onClose() }} className="ln-room-dialog"><div className="ln-room-content">
-    <div className="ln-room-summary">{active.map(member => { const agent = agents.find(row => row.agentId === member.agentId); return <div key={member.agentId}><Avatar agent={agent} name={member.displayName} size={28}/><strong>{member.displayName}</strong><small>{member.agentId === snapshot.thread.defaultLeadAgentId ? '协调助手' : '协作助手'}</small>{member.agentId !== snapshot.thread.defaultLeadAgentId && <button type="button" className="ln-action" disabled={busy} onClick={() => { void lead(member.agentId) }}>设为协调助手</button>}<button type="button" className="ln-text-action" disabled={busy} onClick={() => { setRemoving(member.agentId); setError(''); setNotice('') }}>移出</button></div> })}</div>
+    <section className="ln-member-group" aria-label="当前成员">
+      <div className="ln-panel-title"><h3>当前成员</h3><small>{active.length} 位助手</small></div>
+      <div className="ln-room-summary">
+        {leadMember && activeRow(leadMember)}
+        {collaboratorMembers.length > 0 && <div className="ln-member-subhead">协作助手</div>}
+        {collaboratorMembers.map(activeRow)}
+      </div>
+    </section>
     <div className="ln-workspace-choice"><Icon name="files" size={22}/><span><strong>当前工作区域</strong><small>{snapshot.thread.projectPath || '主机快速对话目录'}</small></span></div>
-    {available.length > 0 && <><div className="ln-panel-title"><h3>添加协作助手</h3><small>不会自动发送消息</small></div><div className="ln-room-people">{available.map(agent => <label className="ln-room-person" key={agent.agentId}><input type="checkbox" checked={selected.includes(agent.agentId)} disabled={busy} onChange={() => setSelected(current => current.includes(agent.agentId) ? current.filter(id => id !== agent.agentId) : [...current, agent.agentId])}/><Avatar agent={agent} size={28}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole}</small></span></label>)}</div></>}
+    {available.length > 0 && <><div className="ln-panel-title"><h3>添加协作助手</h3><small>不会自动发送消息</small></div><div className="ln-room-people">{available.map(agent => <label className="ln-room-person" key={agent.agentId}><input type="checkbox" checked={selected.includes(agent.agentId)} disabled={busy} onChange={() => setSelected(current => current.includes(agent.agentId) ? current.filter(id => id !== agent.agentId) : [...current, agent.agentId])}/><Avatar agent={agent} size={28}/><span className="ln-member-copy"><strong>{agent.displayName}</strong><small>{agent.teamRole || '助手'}</small><MemberRuntimeLine agent={agent}/></span></label>)}</div></>}
+    {available.length === 0 && <Empty className="ln-empty--inline ln-members-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="people" size={18}/></EmptyMedia><EmptyTitle>没有可添加的助手</EmptyTitle><EmptyDescription>团队里的可用助手都已经在这个群聊中。</EmptyDescription></EmptyHeader></Empty>}
     {cloudOwner && cloudPeople !== null && cloudMemberIds !== null && <CloudPeopleSection users={cloudPeople} memberUserIds={cloudMemberIds} busyUserId={cloudBusy} disabled={busy} error={cloudError} onPullIn={userId => { void pullInCloudUser(userId) }}/>}
     {removing !== null && <div className="ln-unsaved-notice" role="alertdialog" aria-label="移出成员"><span>把「{removingName}」移出群聊？移出后 Ta 不再收到群里的消息，需要时可以重新邀请。</span><button type="button" disabled={busy} onClick={() => setRemoving(null)}>取消</button><button type="button" disabled={busy} onClick={() => { void remove(removing) }}>确认移出</button></div>}
     {hiding && <div className="ln-unsaved-notice" role="alertdialog" aria-label="隐藏群聊"><span>把「{snapshot.thread.title}」从会话列表隐藏？群里的助手、消息和历史全部保留，可以在「已隐藏」里恢复。</span><button type="button" disabled={busy} onClick={() => setHiding(false)}>取消</button><button type="button" disabled={busy} onClick={() => { void hide() }}>确认隐藏</button></div>}
