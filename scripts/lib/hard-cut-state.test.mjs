@@ -1,24 +1,33 @@
-// B0 freeze of the *old* local state sample: `rovai.sqlite` with an
-// uncheckpointed WAL, its `rovai_data_contract` marker, and the node/run/
-// pairing credential material under the old digest domains.
+// B0 sample of the *old* local state: `rovai.sqlite` with an uncheckpointed
+// WAL, its `rovai_data_contract` marker, and the node/run/pairing credential
+// material under the old digest domains.
 //
-// B0 proves only three things: the old sample is readable, complete per the
-// sample scope and byte-frozen (its hashes are fixed). It does not assert how a
-// LOOM build must reject the sample; that negative acceptance lands with the
-// B5 state hard cut, and this fixture is the input for it.
+// B0 proves three things: the sample is readable with the old contract, complete
+// per the sample scope, and structurally frozen. The SQLite bytes are NOT
+// committed: `*.sqlite`, `*.sqlite-wal` and `*.sqlite-shm` are build products
+// that `generateStateSample` materialises into a fresh OS temp directory on
+// every run. Only the text samples (`node-tokens.json`, `manifest.json`) live in
+// this directory, so no runtime database, WAL or shared-memory file can be
+// checked in.
 //
-// The committed bytes are produced by this file, not by hand. Regenerating the
-// sample rewrites the three state files and refreshes `manifest.json` hashes:
+// What is frozen is the state, not the encoding: the DDL and CHECK constraints,
+// the contract marker, the row contents, the WAL frame count / index version and
+// the difference between the database file alone and the database plus WAL.
+// SQLite's WAL salts, frame checksums and header counters stay random, so the
+// byte sizes and sha256 of the generated sqlite files are deliberately not
+// recorded anywhere.
+//
+// It does not assert how a LOOM build must reject the sample; that negative
+// acceptance lands with the B5 state hard cut, and this fixture is its input.
 //
 //   HARD_CUT_E13_REWRITE=1 node --test scripts/lib/hard-cut-state.test.mjs
 //
-// A regenerated sample is not byte-identical (SQLite WAL salts and header
-// counters are random), which is why the hashes are recorded and verified
-// instead of being recomputed on every run.
+// rewrites `node-tokens.json` and `manifest.json` from a freshly generated
+// sample; it never writes sqlite files into the repository.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
-  copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync
+  copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync
 } from 'node:fs'
 import { endianness, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,15 +38,18 @@ import { querySqliteRows, querySqliteScalar } from './sqlite.mjs'
 
 const STATE_DIR = fileURLToPath(new URL('../fixtures/hard-cut-e13/state/', import.meta.url))
 const MANIFEST_PATH = join(STATE_DIR, 'manifest.json')
-// Freeze anchor for the manifest itself: editing any sample, or regenerating
-// it, has to re-pin these two lines on purpose instead of silently re-freezing.
-const FROZEN_MANIFEST_SHA256 = 'f114198add8f79f007b3019e8e03039f8f367fb24897746f7b0932a91b02db51'
-const FROZEN_MANIFEST_BYTES = 11099
+// Freeze anchor for the manifest itself: editing the manifest or the committed
+// token sample has to re-pin these two lines on purpose instead of silently
+// re-freezing.
+const FROZEN_MANIFEST_SHA256 = '5eafff73cc6d58c060742523d28f82abf7cc9c8ec2478d1f15bc81850b628a5c'
+const FROZEN_MANIFEST_BYTES = 12238
 /** The sample was captured at this commit and must keep describing it. */
 const BASELINE_COMMIT = 'e13b6f8e35dcab611c76eeae90e44b29f50a7fe6'
+/** Build products: generated at test time and never committed. */
 const STATE_FILES = ['rovai.sqlite', 'rovai.sqlite-wal', 'rovai.sqlite-shm']
-const SAMPLE_FILES = [...STATE_FILES, 'node-tokens.json']
-const FIXTURE_FILES = [...SAMPLE_FILES, 'manifest.json']
+/** The only files allowed inside this fixture directory in the repository. */
+const COMMITTED_FILES = ['manifest.json', 'node-tokens.json']
+const SQLITE_STATE_FILE_PATTERN = /\.sqlite(?:-wal|-shm)?$/u
 const CONTRACT = { contractVersion: 'v1.72', projectionSchema: 187, classifierVersion: 'activity-v4' }
 const LAST_MIGRATION = 243
 const PAGE_SIZE = 4096
@@ -248,10 +260,16 @@ function writeWalState (database) {
   database.exec('COMMIT')
 }
 
-/** Build a sample with the newest rows left in uncheckpointed WAL frames. */
+/**
+ * Build a sample with the newest rows left in uncheckpointed WAL frames.
+ * The sample is written to a throwaway temp directory: the repository fixture
+ * directory only ever receives text.
+ */
 function generateStateSample () {
   const staging = mkdtempSync(join(tmpdir(), 'hard-cut-e13-build-'))
   const output = mkdtempSync(join(tmpdir(), 'hard-cut-e13-sample-'))
+  assert.equal(output.startsWith(STATE_DIR), false,
+    'the runtime sample must live outside the repository fixture directory')
   const database = new DatabaseSync(join(staging, 'rovai.sqlite'))
   try {
     const journal = database.prepare('PRAGMA journal_mode = WAL').get()
@@ -561,14 +579,23 @@ function expectations () {
 }
 
 const FILE_ROLES = {
+  'node-tokens.json': 'old_credential_sample'
+}
+const GENERATED_FILE_ROLES = {
   'rovai.sqlite': 'old_state_database',
   'rovai.sqlite-wal': 'old_state_uncheckpointed_wal',
-  'rovai.sqlite-shm': 'old_state_wal_index',
-  'node-tokens.json': 'old_credential_sample',
-  'manifest.json': 'sample_manifest'
+  'rovai.sqlite-shm': 'old_state_wal_index'
 }
 
 function fixtureManifest (measurement, sqliteVersion, generatedAt) {
+  // Drop every value that changes between two runs of the generator: sqlite
+  // file sizes, WAL checkpoint counters and WAL salts are encoding details, not
+  // the state this fixture freezes.
+  const state = { ...measurement.state }
+  delete state.bytes
+  const wal = { ...measurement.wal, shm: { ...measurement.wal.shm } }
+  delete wal.bytes
+  delete wal.shm.salts
   return {
     fixture: 'hard-cut-e13',
     batch: 'B0',
@@ -587,6 +614,7 @@ function fixtureManifest (measurement, sqliteVersion, generatedAt) {
     },
     fixture_scope: {
       kind: 'minimal_honest_subset',
+      materialization: 'generated_at_runtime',
       is_real_user_database: false,
       included: [
         'schema_migration receipts 1..243',
@@ -602,21 +630,43 @@ function fixtureManifest (measurement, sqliteVersion, generatedAt) {
         'browser profile state (auth, device, editing recovery, tab recovery) — sibling B0 samples',
         'feishu rovaiAction cards, dingtalk rovai.v1. action ids, structured clipboard HTML and installers — sibling B0 samples',
         'real row history, row ids, applied_at values and the receipt gaps of an actual install',
-        'any real credential, account, node or path outside the fixture identity'
+        'any real credential, account, node or path outside the fixture identity',
+        'the sqlite/wal/shm bytes themselves: Hark forbids committing runtime databases, so they are rebuilt per test run'
       ],
-      why: 'a complete production database needs a running baseline binary; this sample freezes the exact state the B5 hard cut must refuse without pretending to be a user backup'
+      why: 'a complete production database needs a running baseline binary; this sample freezes the exact state the B5 hard cut must refuse without pretending to be a user backup, and without checking a runtime database into git'
     },
     identity: IDENTITY,
-    // `manifest.json` cannot hash itself; the directory contents are checked
-    // against FIXTURE_FILES by the verification below.
-    files: SAMPLE_FILES.map(name => ({
+    // Committed text samples only. `manifest.json` cannot hash itself; the
+    // directory contents are checked against COMMITTED_FILES by the tests.
+    committed_files: Object.entries(FILE_ROLES).map(([name, role]) => ({
       path: name,
       bytes: statSync(join(STATE_DIR, name)).size,
       sha256: sha256File(join(STATE_DIR, name)),
-      role: FILE_ROLES[name]
+      role
     })),
-    state: measurement.state,
-    wal: measurement.wal,
+    generated_at_runtime: {
+      files: Object.entries(GENERATED_FILE_ROLES).map(([path, role]) => ({ path, role })),
+      location: 'a fresh OS temp directory (mkdtemp) per test process; nothing is written into scripts/fixtures/hard-cut-e13/state',
+      command: 'node --test scripts/lib/hard-cut-state.test.mjs',
+      fixed: [
+        'the old DDL, indexes and digest CHECK constraints',
+        'the rovai_data_contract marker values',
+        'schema_migration receipts 1..243',
+        'every node/cli/dispatch/output/run-credential row',
+        'WAL frame count, WAL index version/magic and the fact that it is uncheckpointed',
+        'the database-file-only snapshot versus the database-plus-WAL state',
+        'the node/run/pairing digest domains and the absence of plaintext secrets'
+      ],
+      volatile: [
+        'rovai.sqlite / rovai.sqlite-wal / rovai.sqlite-shm byte sizes and sha256',
+        'WAL salt bytes, frame checksums and shared-memory salt copy',
+        'sqlite header change counters and page allocation',
+        'generated_at in this manifest'
+      ],
+      hash_policy: 'no committed byte size or sha256 is claimed for the generated sqlite files; the tests regenerate them and compare structure and row content instead'
+    },
+    state,
+    wal,
     credentials: {
       sample: 'node-tokens.json',
       sampleSha256: sha256File(join(STATE_DIR, 'node-tokens.json')),
@@ -629,24 +679,24 @@ function fixtureManifest (measurement, sqliteVersion, generatedAt) {
     expectations: expectations(),
     negative_acceptance: {
       asserted_here: false,
-      reason: 'B0 proves the old sample is readable, complete and frozen; proving that a LOOM build refuses it belongs to B5 and B7'
+      reason: 'B0 proves the old sample is readable, complete and structurally frozen; proving that a LOOM build refuses it belongs to B5 and B7'
     },
     regenerate: {
       command: 'HARD_CUT_E13_REWRITE=1 node --test scripts/lib/hard-cut-state.test.mjs',
-      effect: 'rewrites the three state files, node-tokens.json and this manifest; the new bytes and hashes replace the frozen ones',
+      effect: 'regenerates the sample in a temp directory, rewrites node-tokens.json and this manifest from it; the sqlite/wal/shm files are never written to the repository',
       repin: 'after regenerating, paste the new manifest sha256 and byte size into FROZEN_MANIFEST_SHA256 / FROZEN_MANIFEST_BYTES in the test so the manifest is re-pinned on purpose',
-      not_byte_identical: 'SQLite WAL salts and header counters are random, so a regenerated sample has different hashes with the same state'
+      not_byte_identical: 'SQLite WAL salts and header counters are random, so two generated samples have different file hashes while encoding the same state; that is why only the state is frozen'
     }
   }
 }
 
-function writeFrozenFixture () {
+function writeFixtureManifest () {
+  // Build the sample first: the manifest describes state that exists at test
+  // time, and no sqlite file is copied into the repository.
   const generated = generateStateSample()
   try {
-    mkdirSync(STATE_DIR, { recursive: true })
-    for (const name of STATE_FILES) copyFileSync(join(generated.directory, name), join(STATE_DIR, name))
     writeFileSync(join(STATE_DIR, 'node-tokens.json'), `${JSON.stringify(credentialSample(), null, 2)}\n`)
-    const measurement = measureSample(STATE_DIR)
+    const measurement = measureSample(generated.directory)
     const manifest = fixtureManifest(measurement, generated.sqliteVersion, new Date().toISOString())
     writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`)
     const bytes = readFileSync(MANIFEST_PATH)
@@ -657,41 +707,59 @@ function writeFrozenFixture () {
 }
 
 let frozen
-function readFrozenFixture () {
+function readFixture () {
   if (frozen) return frozen
   if (process.env.HARD_CUT_E13_REWRITE === '1') {
-    const { manifestPin } = writeFrozenFixture()
-    process.stdout.write(`[hard-cut-e13] frozen sample rewritten; re-pin manifest: `
+    const { manifestPin } = writeFixtureManifest()
+    process.stdout.write(`[hard-cut-e13] manifest rewritten from a runtime sample; re-pin manifest: `
       + `FROZEN_MANIFEST_SHA256 = '${manifestPin.sha256}', FROZEN_MANIFEST_BYTES = ${manifestPin.bytes}\n`)
   }
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'))
   const tokens = JSON.parse(readFileSync(join(STATE_DIR, 'node-tokens.json'), 'utf8'))
-  frozen = { manifest, tokens }
+  // The old store is materialised here, on every run. It is never read from a
+  // committed file and never written back into the repository.
+  const generated = generateStateSample()
+  frozen = { manifest, tokens, stateDir: generated.directory, sqliteVersion: generated.sqliteVersion }
+  process.once('exit', () => rmSync(frozen.stateDir, { recursive: true, force: true }))
   return frozen
 }
 
-test('B0: the frozen old state sample matches its manifest hashes exactly', () => {
-  const { manifest } = readFrozenFixture()
+test('B0: the fixture directory is text-only and no runtime database is committed', () => {
+  const { manifest, stateDir } = readFixture()
   assert.equal(manifest.fixture, 'hard-cut-e13')
   assert.equal(manifest.batch, 'B0')
   assert.equal(manifest.baseline_commit, BASELINE_COMMIT)
-  assert.deepEqual(readdirSync(STATE_DIR).sort(), [...FIXTURE_FILES].sort(),
-    'the sample directory holds only the declared files')
-  assert.deepEqual(manifest.files.map(file => file.path).sort(), [...SAMPLE_FILES].sort())
-  for (const file of manifest.files) {
+  assert.deepEqual(readdirSync(STATE_DIR).sort(), [...COMMITTED_FILES].sort(),
+    'the fixture directory may hold only the committed text samples')
+  assert.equal(readdirSync(STATE_DIR).some(name => SQLITE_STATE_FILE_PATTERN.test(name)), false,
+    'sqlite/wal/shm files must never be committed (Hark red line)')
+  assert.deepEqual(manifest.committed_files.map(file => file.path), ['node-tokens.json'])
+  for (const file of manifest.committed_files) {
     const path = join(STATE_DIR, file.path)
     assert.equal(statSync(path).size, file.bytes, `${file.path} changed size`)
     assert.equal(sha256File(path), file.sha256, `${file.path} changed bytes`)
     assert.match(file.sha256, DIGEST_PATTERN)
     assert.ok(file.role, `${file.path} needs a role in the manifest`)
   }
-  const wal = manifest.files.find(file => file.path === 'rovai.sqlite-wal')
-  assert.ok(wal.bytes > 0, 'the frozen sample must keep a non-empty WAL')
+  assert.equal(manifest.files, undefined, 'the manifest must not claim committed sqlite bytes')
+  assert.deepEqual(manifest.generated_at_runtime.files.map(file => file.path), STATE_FILES)
+  for (const file of manifest.generated_at_runtime.files) {
+    assert.equal('bytes' in file || 'sha256' in file, false,
+      `${file.path} must not carry a fixed byte size or hash`)
+    assert.ok(file.role, `${file.path} needs a generated role`)
+  }
+  // The generated sample exists, lives outside the repo, and keeps a non-empty WAL.
+  assert.equal(stateDir.startsWith(STATE_DIR), false, 'the runtime sample must not live in the repository')
+  for (const name of STATE_FILES) {
+    assert.ok(statSync(join(stateDir, name)).size > 0, `${name} must be generated`)
+  }
+  assert.ok(statSync(join(stateDir, 'rovai.sqlite-wal')).size > 0,
+    'the generated sample must keep a non-empty WAL')
 })
 
 test('B0: the old store still reads through scripts/lib/sqlite.mjs with its old data contract', () => {
-  const { manifest } = readFrozenFixture()
-  const copy = copyStateFiles(STATE_DIR)
+  const { manifest, stateDir } = readFixture()
+  const copy = copyStateFiles(stateDir)
   try {
     const databasePath = join(copy, 'rovai.sqlite')
     const marker = querySqliteRows(databasePath, `SELECT contract_version, projection_schema_version,
@@ -728,11 +796,11 @@ test('B0: the old store still reads through scripts/lib/sqlite.mjs with its old 
   }
 })
 
-test('B0: the frozen WAL is not checkpointed and carries the newest state', () => {
-  const { manifest } = readFrozenFixture()
-  const walBytes = readFileSync(join(STATE_DIR, 'rovai.sqlite-wal'))
+test('B0: the generated WAL is not checkpointed and carries the newest state', () => {
+  const { manifest, stateDir } = readFixture()
+  const walBytes = readFileSync(join(stateDir, 'rovai.sqlite-wal'))
   const wal = readWalBytes(walBytes)
-  const shm = readShmBytes(readFileSync(join(STATE_DIR, 'rovai.sqlite-shm')))
+  const shm = readShmBytes(readFileSync(join(stateDir, 'rovai.sqlite-shm')))
   assert.equal(manifest.wal.checkpointed, false)
   assert.ok(wal.frames > 0, 'the WAL must hold frames')
   assert.ok(WAL_MAGICS.has(wal.magicValue), 'the WAL header magic must be a SQLite WAL magic')
@@ -745,7 +813,7 @@ test('B0: the frozen WAL is not checkpointed and carries the newest state', () =
     assert.equal(shm.indexVersion, WAL_INDEX_VERSION)
     assert.equal(shm.initialized, true)
     assert.equal(shm.pageSize, wal.pageSize)
-    assert.equal(shm.frames, wal.frames, 'the WAL index describes exactly the frozen frames')
+    assert.equal(shm.frames, wal.frames, 'the WAL index describes exactly the generated frames')
     assert.equal(shm.salts, wal.salts, 'the WAL index belongs to this WAL')
   }
   assert.equal(manifest.wal.shm.frames, shm.frames)
@@ -754,8 +822,8 @@ test('B0: the frozen WAL is not checkpointed and carries the newest state', () =
 
   // Read a copy with the WAL present, then a copy of the database file alone:
   // the difference is exactly the state that only the WAL holds.
-  const withWal = copyStateFiles(STATE_DIR)
-  const mainOnly = copyStateFiles(STATE_DIR, { databaseOnly: true })
+  const withWal = copyStateFiles(stateDir)
+  const mainOnly = copyStateFiles(stateDir, { databaseOnly: true })
   try {
     const count = (path, sql) => withReadOnlyDatabase(path, database => database.prepare(sql).get().count)
     const current = withReadOnlyDatabase(join(withWal, 'rovai.sqlite'), database => ({
@@ -785,8 +853,8 @@ test('B0: the frozen WAL is not checkpointed and carries the newest state', () =
 })
 
 test('B0: node, run and pairing samples keep the old digest domains and storage shape', () => {
-  const { manifest, tokens } = readFrozenFixture()
-  assert.deepEqual(semanticSnapshot(measureSample(STATE_DIR)), semanticSnapshotFromManifest(manifest))
+  const { manifest, tokens, stateDir } = readFixture()
+  assert.deepEqual(semanticSnapshot(measureSample(stateDir)), semanticSnapshotFromManifest(manifest))
   assert.equal(tokens.baseline_commit, BASELINE_COMMIT)
   assert.equal(tokens.identity.kind, 'isolated_test_identity')
   assert.equal(tokens.fixture, 'hard-cut-e13/state')
@@ -825,9 +893,9 @@ test('B0: node, run and pairing samples keep the old digest domains and storage 
     'both tables must keep the old 64-hex digest CHECK constraint')
 
   // The old hub stores digests only. The plaintext node/run tokens and the
-  // pairing code must not appear anywhere in the frozen bytes, and the pairing
-  // digest itself is ephemeral so it is not persisted either.
-  const frozenBytes = STATE_FILES.map(name => readFileSync(join(STATE_DIR, name)))
+  // pairing code must not appear anywhere in the generated bytes, and the
+  // pairing digest itself is ephemeral so it is not persisted either.
+  const frozenBytes = STATE_FILES.map(name => readFileSync(join(stateDir, name)))
   for (const secret of [tokens.credentials.node.plaintextToken,
     tokens.credentials.run.plaintextToken, tokens.credentials.pairing.code]) {
     for (const [index, bytes] of frozenBytes.entries()) {
@@ -852,14 +920,19 @@ test('B0: node, run and pairing samples keep the old digest domains and storage 
 })
 
 test('B0: the manifest declares what the hard cut must refuse, without asserting it here', () => {
-  const { manifest } = readFrozenFixture()
+  const { manifest } = readFixture()
   assert.equal(manifest.negative_acceptance.asserted_here, false)
   assert.equal(manifest.fixture_scope.kind, 'minimal_honest_subset')
+  assert.equal(manifest.fixture_scope.materialization, 'generated_at_runtime')
   assert.equal(manifest.fixture_scope.is_real_user_database, false)
   assert.ok(manifest.fixture_scope.excluded.some(entry => entry.includes('browser profile')))
+  assert.ok(manifest.fixture_scope.excluded.some(entry => entry.includes('sqlite')))
   assert.ok(manifest.fixture_scope.why.length > 0)
   assert.match(manifest.generated_by.not_produced_by, /no production binary/u)
   assert.match(manifest.regenerate.command, /HARD_CUT_E13_REWRITE=1/u)
+  assert.ok(manifest.generated_at_runtime.volatile.some(entry => entry.includes('sha256')),
+    'the manifest must say which values are not fixed')
+  assert.match(manifest.generated_at_runtime.hash_policy, /no committed byte size or sha256/u)
   assert.deepEqual(new Set(manifest.expectations.map(entry => entry.category)), ALLOWED_EXPECTATIONS)
   assert.equal(new Set(manifest.expectations.map(entry => entry.id)).size, manifest.expectations.length)
   for (const entry of manifest.expectations) {
@@ -869,8 +942,8 @@ test('B0: the manifest declares what the hard cut must refuse, without asserting
   }
 })
 
-test('B0: the generator reproduces the frozen sample state, not a hand-written fixture', () => {
-  const { manifest } = readFrozenFixture()
+test('B0: the generator produces exactly the state the manifest describes', () => {
+  const { manifest } = readFixture()
   const generated = generateStateSample()
   try {
     const fresh = measureSample(generated.directory)
@@ -880,25 +953,34 @@ test('B0: the generator reproduces the frozen sample state, not a hand-written f
     assert.deepEqual(fresh.state.runCredentials.map(row => row.digestHex), [credentialDigest.run])
     assert.deepEqual(fresh.state.nodes.map(node => node.tokenDigest).filter(Boolean), [credentialDigest.node])
     assert.deepEqual(fresh.wal.mainOnlyState.contractUpdatedAt, STAMP_BASE)
+    // A second generation is a different encoding of the same state: its
+    // hashes are not recorded anywhere, which is why only structure is frozen.
+    assert.equal(manifest.generated_at_runtime.files.some(file => 'sha256' in file), false)
   } finally {
     rmSync(generated.directory, { recursive: true, force: true })
   }
 })
 
-test('B0: the frozen manifest is itself pinned against silent re-freezing', t => {
+test('B0: the committed manifest is itself pinned against silent re-freezing', t => {
   const bytes = readFileSync(MANIFEST_PATH)
   const actual = digest(bytes)
   if (process.env.HARD_CUT_E13_REWRITE === '1') {
     t.diagnostic(`re-pin manifest: FROZEN_MANIFEST_SHA256 = '${actual}', FROZEN_MANIFEST_BYTES = ${bytes.length}`)
     return
   }
-  assert.equal(bytes.length, FROZEN_MANIFEST_BYTES, 'the frozen manifest changed size')
-  assert.equal(actual, FROZEN_MANIFEST_SHA256, 'the frozen manifest was re-frozen without re-pinning')
+  assert.equal(bytes.length, FROZEN_MANIFEST_BYTES, 'the committed manifest changed size')
+  assert.equal(actual, FROZEN_MANIFEST_SHA256, 'the committed manifest was re-frozen without re-pinning')
 })
 
-test('B0: verifying the sample never mutates it', () => {
-  const { manifest } = readFrozenFixture()
-  for (const file of manifest.files) {
+test('B0: verifying the sample never mutates the committed text or the runtime sample', () => {
+  const { manifest, stateDir } = readFixture()
+  const generatedBefore = new Map(STATE_FILES.map(name => [name, sha256File(join(stateDir, name))]))
+  measureSample(stateDir)
+  for (const [name, before] of generatedBefore) {
+    assert.equal(sha256File(join(stateDir, name)), before,
+      `${name} was written during verification`)
+  }
+  for (const file of manifest.committed_files) {
     assert.equal(sha256File(join(STATE_DIR, file.path)), file.sha256,
       `${file.path} was written during verification`)
   }
