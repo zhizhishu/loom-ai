@@ -307,7 +307,7 @@
 .ln-member-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
 .ln-member-copy strong{font-size:13px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ln-text)}
 .ln-member-copy>small{margin-left:0;font-size:11px;line-height:1.35;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln-member-runtime-line{display:flex;align-items:center;gap:6px;min-width:0;margin-top:2px}
+.ln-member-runtime-line{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;min-width:0;margin-top:2px}
 .ln-member-runtime-badge{display:inline-flex;align-items:center;gap:4px;max-width:112px;min-height:20px;padding:1px 6px 1px 2px;border-radius:999px;background:var(--ln-soft-fill);color:var(--ln-muted);font-size:10px;line-height:16px;white-space:nowrap}
 .ln-member-runtime-badge i{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--ln-bg);font-style:normal;font-size:10px;font-weight:700;color:var(--ln-muted)}
 .ln-member-runtime-badge b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
@@ -315,7 +315,8 @@
 .ln-member-state{font-style:normal;font-size:10px;line-height:16px;color:var(--ln-muted);white-space:nowrap}
 .ln-member-state.is-ready{color:var(--ln-success)}
 .ln-member-state.is-attention{color:var(--ln-danger)}
-.ln-member-state.is-missing,.ln-member-state.is-unverified{color:#a66b24}
+.ln-member-state.is-missing,.ln-member-state.is-unverified{color:#8a5317}
+.ln-portal[data-theme=night] .ln-member-state.is-missing,.ln-portal[data-theme=night] .ln-member-state.is-unverified{color:#c58a45}
 .ln-room-person{align-items:center;min-height:66px;padding:11px;border:1px solid transparent;background:var(--ln-soft-fill)}
 .ln-room-person:hover{background:color-mix(in srgb,var(--ln-soft-fill),var(--ln-blue) 3%)}
 .ln-room-person:has(input:checked){border-color:color-mix(in srgb,var(--ln-blue) 24%,transparent);background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg));box-shadow:none}

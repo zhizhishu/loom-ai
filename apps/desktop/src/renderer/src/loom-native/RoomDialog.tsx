@@ -49,9 +49,9 @@ const MEMBER_RUNTIME_META: Record<string, { mark: string; label: string }> = {
 
 /** Existing member facts only: runtime kind plus Core readiness/presence. Missing facts stay missing. */
 function memberRuntimeFacts(agent: AgentProfile | undefined): { kind: string | null; runtimeLabel: string; state: string; stateLabel: string } {
-  const kind = agent?.runtimeConfiguration?.adapterKind ?? null
+  if (!agent) return { kind: null, runtimeLabel: '状态未确认', state: 'unknown', stateLabel: '状态未确认' }
+  const kind = agent.runtimeConfiguration?.adapterKind ?? null
   const runtimeLabel = kind ? MEMBER_RUNTIME_META[kind]?.label ?? kind : '未配置运行端'
-  if (!agent) return { kind, runtimeLabel, state: 'unknown', stateLabel: '状态未确认' }
   if (agent.presence === 'away') return { kind, runtimeLabel, state: 'away', stateLabel: '离开' }
   const readiness = agent.runtimeReadiness?.status
   if (readiness === 'ready' || readiness === 'light_ready') return { kind, runtimeLabel, state: 'ready', stateLabel: '在线' }
