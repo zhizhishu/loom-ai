@@ -94,10 +94,7 @@ function bundle(record: MissionRecord, overrides: Partial<Omit<WorkBundle, 'miss
   const artifacts = (overrides.artifacts ?? []).map(item => ({ ...item, planId: recordPlan.planId }))
   return {
     mission: record,
-    plan: recordPlan,
-    tasks,
     candidates: [],
-    artifacts,
     reviews: [],
     verifications: [],
     ...overrides,
