@@ -18,8 +18,8 @@
  * - 设置内仍按旧类名挂载的既有业务面板（关于与更新、通知状态过滤、个人资料编辑器、
  *   记忆库、窗口关闭）只做本页内的局部桥接：让它们在设置里沿用 --ln-* 的可读布局，
  *   不重建它们的交互，也不改它们在别处的样式。
- * - 桌面第一栏 240px 是本页布局与窄屏契约（phone-layout.test）共用的固定值；行与行
- *   之间只用发丝线分区，不套嵌套卡片。
+ * - 桌面第一栏 240px 是本页布局与窄屏契约（phone-layout.test）共用的固定值；分区行组
+ *   采用 Pi 连接设置同族的成品卡片：一张安静容器装连续行，行与行之间只用发丝线分区。
  * - 格式说明：本文件不是整体紧凑格式。仍保持紧凑单行的只有被静态契约测试逐字匹配的
  *   4 条——`.ln-settings-current{display:none}`、`.ln-settings-panel[hidden]{display:none}`、
  *   `.ln-settings-panel[data-open="false"]{display:none}`、`.ln-settings-group{display:contents}`
@@ -210,19 +210,26 @@
   gap:8px;
 }
 
-/* 行：左标题/说明、右值或控件；行本身没有底色与圆角，需要差异改内容不改行。 */
+/* 行组：PiBot bot-settings 的 Section/Card 口径——一张安静卡片装连续行；
+ * 行本身不再各自带底色，分隔只留在行与行之间。 */
 .ln-settings-rows{
   display:flex;
   flex-direction:column;
   min-width:0;
+  overflow:hidden;
+  border:1px solid var(--ln-soft-line);
+  border-radius:15px;
+  background:var(--ln-glass-raised);
+  box-shadow:0 8px 24px #23303b07;
 }
 .ln-settings-row{
   display:flex;
   align-items:center;
   justify-content:space-between;
   gap:18px;
-  padding:14px 2px;
-  border-bottom:1px solid var(--ln-line);
+  min-height:54px;
+  padding:13px 15px;
+  border-bottom:1px solid var(--ln-soft-line);
 }
 .ln-settings-rows>.ln-settings-row:last-child{
   border-bottom:0;
@@ -311,12 +318,19 @@
   display:flex;
   flex-direction:column;
   min-width:0;
-  padding:2px 0 6px;
+  padding:12px 14px;
 }
+/* 机器/运行分区的成品卡片：与 runtime-settings.css 的 Pi 连接设置同一族，
+ * 外层是一张玻璃卡片，内部列表/动作保持连续行而不是孤立按钮墙。 */
 .ln-settings-block{
   display:flex;
   flex-direction:column;
   min-width:0;
+  padding:17px;
+  border:1px solid var(--ln-soft-line);
+  border-radius:16px;
+  background:var(--ln-glass-raised);
+  box-shadow:0 8px 24px #23303b08;
 }
 
 /* 分区级错误边界：一个分区抛错只影响这一区；“重试”按钮是 .ln-action。 */
@@ -827,10 +841,14 @@
 .ln-settings .about-updates-body{
   display:grid;
   min-width:0;
+  gap:16px;
 }
 .ln-settings .about-updates-overview{
-  padding:6px 0 22px;
-  border-bottom:1px solid var(--ln-line);
+  padding:17px;
+  border:1px solid var(--ln-soft-line);
+  border-radius:16px;
+  background:var(--ln-glass-raised);
+  box-shadow:0 8px 24px #23303b08;
 }
 .ln-settings .about-updates-topline{
   display:flex;
@@ -891,7 +909,12 @@
   stroke-linejoin:round;
 }
 .ln-settings .about-release-section{
-  margin-top:20px;
+  margin-top:0;
+  padding:17px;
+  border:1px solid var(--ln-soft-line);
+  border-radius:16px;
+  background:var(--ln-glass-raised);
+  box-shadow:0 8px 24px #23303b08;
 }
 .ln-settings .about-release-heading{
   margin-bottom:10px;
@@ -1087,6 +1110,51 @@
   border-radius:9px;
   background:var(--ln-blue);
   color:#fff;
+}
+
+
+/* 设置内的运行端列表：沿用 Pi 连接设置卡片层级。外层已是一张卡片，引擎卡改为安静的
+ * 软填充行卡，状态、事实和动作都能在一格里读完。 */
+.ln-settings .ln-runtime-cards{
+  gap:12px;
+}
+.ln-settings .ln-runtime-card{
+  border-color:var(--ln-soft-line);
+  border-radius:14px;
+  background:var(--ln-soft-fill);
+  box-shadow:none;
+}
+.ln-settings .ln-runtime-card.is-ready{
+  background:color-mix(in srgb,var(--ln-soft-fill),var(--ln-success) 3%);
+}
+.ln-settings .ln-runtime-facts{
+  border-top-color:var(--ln-soft-line);
+}
+.ln-settings .ln-settings-block>.ln-panel-title{
+  margin-bottom:14px;
+}
+.ln-settings .ln-settings-block .ln-native-next{
+  margin-bottom:0;
+}
+
+/* 账户编辑器嵌入卡片后的内部节奏：头像/输入/保存条仍在同一容器，不再额外套卡。 */
+.ln-settings .member-detail-page{
+  padding:15px;
+  border:1px solid var(--ln-soft-line);
+  border-radius:15px;
+  background:var(--ln-glass-raised);
+  box-shadow:0 8px 24px #23303b07;
+}
+.ln-settings .profile-avatar-button{
+  background:var(--ln-soft-fill);
+}
+.ln-settings .profile-name-control input{
+  border-color:transparent;
+  background:var(--ln-soft-fill);
+}
+.ln-settings .profile-name-control input:focus{
+  border-color:color-mix(in srgb,var(--ln-blue) 30%,transparent);
+  background:var(--ln-bg);
 }
 
 /* ───────────────────────── 窄屏桥接（≤760px） ─────────────────────────
