@@ -1,8 +1,8 @@
-import type { RovaiApi } from '@contracts'
+import type { LoomApi } from '@contracts'
 
 declare global {
   interface Window {
-    rovai: RovaiApi
+    rovai: LoomApi
   }
 }
 

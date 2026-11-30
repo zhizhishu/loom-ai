@@ -21,8 +21,8 @@ import type {
   StartupLocationMode,
   NavigationPin,
   NavigationPreferencesSnapshot,
-  RovaiRequestTransport,
-  RovaiApi,
+  LoomRequestTransport,
+  LoomApi,
   SupervisorSnapshot,
   ThemePreference
 } from '@contracts'
@@ -54,14 +54,14 @@ ipcRenderer.on(APP_PREPARE_QUIT_CHANNEL, (event) => {
 })
 
 async function invokeHostWeb<T>(operation: string, input?: unknown): Promise<T> {
-  const transport = await ipcRenderer.invoke('rovai:host-web', operation, input) as RovaiRequestTransport<T>
+  const transport = await ipcRenderer.invoke('rovai:host-web', operation, input) as LoomRequestTransport<T>
   // Reuse the cloneable failure envelope: throwing in Main would prepend the
   // Electron remote-method exception and discard the domain error fields.
   if (transport.kind === 'failure') return Promise.reject(transport.failure)
   return transport.value
 }
 
-const api: RovaiApi = {
+const api: LoomApi = {
   shortcuts: {
     setTasksEnabled: (enabled) => ipcRenderer.invoke('rovai:shortcuts-tasks-enabled', enabled),
     get: () => ipcRenderer.invoke('rovai:shortcuts-get'),
@@ -106,7 +106,7 @@ const api: RovaiApi = {
       'rovai:request',
       method,
       params
-    ) as RovaiRequestTransport<T>
+    ) as LoomRequestTransport<T>
     if (transport.kind === 'failure') {
       // contextBridge drops custom Error properties; keep the rejection cloneable.
       // Any Error instance must be constructed after the Renderer receives it.

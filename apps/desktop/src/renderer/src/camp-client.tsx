@@ -1,7 +1,7 @@
 import { TaskCapabilityProvider } from './TaskCapabilityProvider'
 import { uiAttribute } from './interface-language'
 import { createContext, useContext, type ReactNode } from 'react'
-import type { RovaiApi } from '@contracts'
+import type { LoomApi } from '@contracts'
 import { desktopThreadClient } from './desktop-camp-client'
 import type { WithdrawalRequest } from './message-reedit-store'
 import type { WithdrawalResult } from './message-withdrawal'
@@ -12,11 +12,11 @@ import type { WithdrawalResult } from './message-withdrawal'
  */
 export interface EditingRecovery { get(identity: string): unknown; set(identity: string, value: unknown): void }
 
-export type ThreadClient = Pick<RovaiApi,
+export type ThreadClient = Pick<LoomApi,
   'request' | 'singleChatAttachments' | 'platform'
 > & {
-  missionAttachments: RovaiApi['missionAttachments'] | null
-  composerAttachments: Omit<RovaiApi['composerAttachments'], 'preview'> & {
+  missionAttachments: LoomApi['missionAttachments'] | null
+  composerAttachments: Omit<LoomApi['composerAttachments'], 'preview'> & {
     preview(locator: import('@contracts').LocalAttachmentOwnerLocator): Promise<Omit<import('@contracts').AttachmentPreviewResult, 'preview'> & {
       preview: import('@contracts').AttachmentPreview | { blob: Blob } | null
     }>
@@ -28,27 +28,27 @@ export type ThreadClient = Pick<RovaiApi,
   withdrawMessage?: (request: WithdrawalRequest) => Promise<WithdrawalResult>
   /** Explicit resource/platform dependencies of the shared management pages. */
   exportMonitoring: (filter: import('@contracts').MonitoringFilter) => Promise<{ exported: boolean; path?: string }>
-  revealMonitoringExport: RovaiApi['revealMonitoringExport'] | null
+  revealMonitoringExport: LoomApi['revealMonitoringExport'] | null
   exportDiagnostics: () => Promise<{ exported: boolean; path?: string }>
-  revealDiagnosticsExport: RovaiApi['revealDiagnosticsExport'] | null
-  memberAvatars: RovaiApi['memberAvatars']
-  selectSkillImportDirectory: RovaiApi['selectSkillImportDirectory']
-  selectRuntimeExecutable: RovaiApi['selectRuntimeExecutable'] | null
-  revealMcpConfig: RovaiApi['revealMcpConfig'] | null
+  revealDiagnosticsExport: LoomApi['revealDiagnosticsExport'] | null
+  memberAvatars: LoomApi['memberAvatars']
+  selectSkillImportDirectory: LoomApi['selectSkillImportDirectory']
+  selectRuntimeExecutable: LoomApi['selectRuntimeExecutable'] | null
+  revealMcpConfig: LoomApi['revealMcpConfig'] | null
   /** Browser-only device push (Web Push + Bark); absent surfaces show no push section. */
   pushNotifications?: import('./push-notification-contract').PushNotificationPort | null
-  channels: (Pick<RovaiApi['channels'], 'get' | 'onChanged' | 'publishMemberBot' | 'retryMemberBot' | 'selectPublicationApprover'> & {
-    native: Pick<RovaiApi['channels'], 'connect' | 'disconnect' | 'cancelQrAttempt' | 'refreshLoginQr'> | null
+  channels: (Pick<LoomApi['channels'], 'get' | 'onChanged' | 'publishMemberBot' | 'retryMemberBot' | 'selectPublicationApprover'> & {
+    native: Pick<LoomApi['channels'], 'connect' | 'disconnect' | 'cancelQrAttempt' | 'refreshLoginQr'> | null
   }) | null
-  onEvent?: RovaiApi['onEvent']
+  onEvent?: LoomApi['onEvent']
   /** Authorized invalidation signal; it is deliberately not a CoreEvent. */
   onInvalidated?: (listener: (change?: import('@contracts').ThreadReadInvalidation) => void) => () => void
   /** Optional host shortcut; browsers retain their own tab/window shortcuts. */
-  onClosePreviewRequested?: RovaiApi['windowControls']['onCloseTabRequested']
+  onClosePreviewRequested?: LoomApi['windowControls']['onCloseTabRequested']
   attachmentLocation?: (locator: import('@contracts').LocalAttachmentOwnerLocator) => Promise<{ path: string; location: 'local' | 'server' } | null>
-  attachments: (RovaiApi['attachments'] & { kind: 'native' }) | {
+  attachments: (LoomApi['attachments'] & { kind: 'native' }) | {
     kind: 'download'
-    download: RovaiApi['attachments']['open']
+    download: LoomApi['attachments']['open']
   }
 }
 
