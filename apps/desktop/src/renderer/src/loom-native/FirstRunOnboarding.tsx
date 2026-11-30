@@ -6,6 +6,7 @@ import { provisionFirstRun } from '../onboarding-provisioning'
 import { runtimeEditorInstallation } from '../MemberRuntimeParameters'
 import { sendThreadMessage } from './service'
 import { Icon } from './icons'
+import { LoomMark } from './Avatar'
 import './native.css'
 import './first-run.css'
 
@@ -77,7 +78,7 @@ export function FirstRunGate({ environment, children }: { environment: BusinessE
   if (!onboarding || finished || snapshot?.status === 'completed') return <>{children}</>
   if (!snapshot || snapshot.status === 'uninitialized') {
     return <div className="ln-app ln-first-run" data-theme={firstRunTheme()}>
-      <main className="ln-fr-stage" aria-busy="true"><div className="ln-fr-card ln-fr-loading"><span className="ln-fr-orb"><Icon name="sparkle"/></span><h1>{loadError ? '首次引导暂时无法读取' : '正在准备首次引导'}</h1><p>{loadError ?? '正在确认这台电脑上的工作区状态。'}</p></div></main>
+      <main className="ln-fr-stage" aria-busy="true"><div className="ln-fr-card ln-fr-loading"><span className="ln-fr-orb"><LoomMark/></span><h1>{loadError ? '首次引导暂时无法读取' : '正在准备首次引导'}</h1><p>{loadError ?? '正在确认这台电脑上的工作区状态。'}</p></div></main>
     </div>
   }
   return <FirstRunFlow environment={environment} initialSnapshot={snapshot} onComplete={() => setFinished(true)} />
@@ -198,7 +199,7 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
 
   const content = useMemo(() => {
     if (step === 'welcome') return <section className="ln-fr-page" aria-labelledby="ln-fr-welcome-title">
-      <div className="ln-fr-hero"><span className="ln-fr-orb large"><Icon name="sparkle" size={31}/></span></div>
+      <div className="ln-fr-hero"><span className="ln-fr-orb large"><LoomMark/></span></div>
       <h1 id="ln-fr-welcome-title">欢迎来到 LOOM</h1>
       <p className="ln-fr-lead">先接通一个模型，再让第一个助手开始第一件工作。</p>
       <div className="ln-fr-promises">
@@ -275,7 +276,7 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
   return <div className="ln-app ln-first-run" data-theme={theme}>
     <main className="ln-fr-stage">
       <aside className="ln-fr-progress" aria-label="首次引导进度">
-        <div className="ln-fr-brand"><span className="ln-fr-orb"><Icon name="sparkle"/></span><strong>LOOM</strong></div>
+        <div className="ln-fr-brand"><span className="ln-fr-orb"><LoomMark/></span><strong>LOOM</strong></div>
         {STEPS.map((item, index) => <div key={item.id} className={`ln-fr-step ${index === stepIndex(step) ? 'is-current' : index < stepIndex(step) ? 'is-done' : ''}`}>
           <i>{index < stepIndex(step) ? <Icon name="check" size={12}/> : index + 1}</i><span>{item.label}</span>
         </div>)}
