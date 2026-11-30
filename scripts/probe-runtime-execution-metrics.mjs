@@ -2,11 +2,12 @@
 // only field names, identities, numeric counts and timings are retained by the probe.
 import { mkdtemp, mkdir, writeFile, chmod, readFile, realpath, copyFile, cp } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
-import { join, resolve, dirname } from 'node:path'
+import { join, resolve, dirname, basename } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { startQualificationCore } from './lib/qualification-core.mjs'
+import { stagedCorePath } from './lib/core-binary-paths.mjs'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend, composerDocumentForAddress } from './lib/create-configured-camp.mjs'
 import { querySqliteRows } from './lib/sqlite.mjs'
@@ -42,8 +43,9 @@ if (kind === 'kimi-code-cli' && !process.env.ROVAI_METRICS_NATIVE_HOME) {
 const fixture = await realpath(process.env.ROVAI_METRICS_FIXTURE_ROOT ?? await mkdtemp(join(tmpdir(), `rovai-runtime-metrics-${kind}-`)))
 const data = join(fixture, 'user-data'), workspacePath = join(fixture, 'workspace')
 const rawPath = join(fixture, 'native-shapes.jsonl')
-const coreSource = process.env.ROVAI_METRICS_CORE ?? join(repository, 'resources/bin/macos-arm64/rovai-core')
-const fixtureCore = join(fixture, 'rovai-core')
+const coreSource = stagedCorePath({ repositoryRoot: repository, targetKey: 'macos-arm64', override: process.env.ROVAI_METRICS_CORE })
+// The fixture copy keeps the source program name, so this probe never spells one.
+const fixtureCore = join(fixture, basename(coreSource))
 await copyFile(coreSource, fixtureCore); await chmod(fixtureCore, 0o700)
 await copyFile(join(dirname(coreSource), 'rovai'), join(fixture, 'rovai'))
 await chmod(join(fixture, 'rovai'), 0o700)

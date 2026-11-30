@@ -8,6 +8,7 @@ import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { startQualificationCore, processTable, descendantsOf, waitForProcessIdentitiesToExit } from './qualification-core.mjs'
 import { composerDocumentForAddress } from './create-configured-camp.mjs'
+import { debugCorePath } from './core-binary-paths.mjs'
 
 export const repository = resolve(import.meta.dirname, '../..')
 export const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -17,7 +18,7 @@ export const shellQuote = text => `'${text.replaceAll('\\', '/').replaceAll("'",
 export async function createMinimaxFixture({ native, nativeScript, phase, traceProvider=false, contextLimit }) {
   assert.equal(process.platform, 'win32', 'This records Windows target-host evidence only')
   for (const path of [native, nativeScript]) assert.ok(path && isAbsolute(path))
-  const coreExecutable = process.env.ROVAI_QUALIFICATION_CORE_BIN ?? join(repository, 'target/debug/rovai-core.exe')
+  const coreExecutable = debugCorePath({ repositoryRoot: repository, override: process.env.ROVAI_QUALIFICATION_CORE_BIN })
   const apiKey = process.env.ROVAI_MINIMAX_LIVE_API_KEY
   const baseURL = process.env.ROVAI_MINIMAX_LIVE_BASE_URL
   const model = process.env.ROVAI_MINIMAX_LIVE_MODEL

@@ -15,7 +15,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { copyFile, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { delimiter, dirname, join, relative, resolve, sep } from 'node:path'
+import { delimiter, basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 
@@ -146,14 +146,14 @@ export async function verifyCoreBinary({ coreBinaryPath = DEFAULT_CORE_BINARY, c
   const stats = await lstat(coreBinaryPath).catch(() => null)
   if (!stats || !stats.isFile() || stats.isSymbolicLink()) {
     throw Object.assign(
-      new Error(`rovai-core is missing at ${coreBinaryPath}; this harness never builds and never substitutes a binary`),
+      new Error(`Core is missing at ${coreBinaryPath}; this harness never builds and never substitutes a binary`),
       { code: 'BLOCKED_CORE_BINARY_MISSING' }
     )
   }
   const sha256 = sha256Of(await readFile(coreBinaryPath))
   if (coreExpectedSha256 && sha256 !== coreExpectedSha256) {
     throw Object.assign(
-      new Error(`rovai-core sha256 mismatch at ${coreBinaryPath}: expected ${coreExpectedSha256}, got ${sha256}`),
+      new Error(`Core sha256 mismatch at ${coreBinaryPath}: expected ${coreExpectedSha256}, got ${sha256}`),
       { code: 'BLOCKED_CORE_BINARY_SHA_MISMATCH' }
     )
   }
@@ -1120,7 +1120,8 @@ export async function runCoreNativePiEvidence({
   for (const directory of ['home', 'tmp', 'bin', 'agent', 'project']) {
     await mkdir(join(fixtureRoot, directory), { recursive: true })
   }
-  const runCore = join(fixtureRoot, 'bin', 'rovai-core.exe')
+  // The fixture copy keeps the pinned artifact's own program name.
+  const runCore = join(fixtureRoot, 'bin', basename(binary.path))
   const runHelper = join(fixtureRoot, 'bin', 'rovai.exe')
   await copyFile(binary.path, runCore)
   await copyFile(helper.path, runHelper)

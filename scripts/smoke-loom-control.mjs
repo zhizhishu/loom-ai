@@ -1,4 +1,4 @@
-// LOOM control smoke: real `rovai-core` + real `rovai` CLI + a synthetic ACP protocol process.
+// LOOM control smoke: real `loom-core` + real `rovai` CLI + a synthetic ACP protocol process.
 //
 // What is real: Core, the Built-in Tool transport, the CLI, the control policy, the dispatch
 // ledger, the Delivery lane and every state transition they write.
@@ -6,7 +6,7 @@
 // handshake and then performs the work by calling the CLI that Core injected, so no vendor
 // runtime, no account and no LLM call is involved. This is therefore NOT a provider acceptance.
 //
-//   node scripts/smoke-loom-control.mjs --core /abs/target/debug/rovai-core --fixture /abs/empty-dir
+//   node scripts/smoke-loom-control.mjs --core /abs/target/debug/loom-core --fixture /abs/empty-dir
 //
 // The fixture directory (data dir, Skills, MCP, HOME/XDG/TMP, journal, wrapper and report.json)
 // is kept for independent inspection; only this round's Core is closed. The DSH is never touched.
@@ -27,7 +27,7 @@ const argumentOf = name => {
 }
 const coreArgument = argumentOf('--core')
 const fixtureArgument = argumentOf('--fixture')
-if (!coreArgument || !isAbsolute(coreArgument)) throw new Error('--core must be an absolute path to rovai-core')
+if (!coreArgument || !isAbsolute(coreArgument)) throw new Error('--core must be an absolute path to the Core program')
 if (!fixtureArgument || !isAbsolute(fixtureArgument)) throw new Error('--fixture must be an absolute, not yet existing directory')
 const coreBinary = resolve(coreArgument)
 const fixture = resolve(fixtureArgument)
@@ -65,7 +65,7 @@ const coreSha256 = createHash('sha256').update(await readFile(coreBinary)).diges
 const report = {
   name: 'loom-control',
   // The disclosure the report owes the reader: the model is a protocol fixture, not a vendor.
-  subject: 'real rovai-core + real rovai CLI + synthetic ACP protocol process',
+  subject: 'real loom-core + real rovai CLI + synthetic ACP protocol process',
   realModelCalled: false,
   vendorRuntimeAcceptance: false,
   credentialsUsed: false,

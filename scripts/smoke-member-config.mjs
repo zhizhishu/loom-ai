@@ -3,16 +3,21 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
 } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
+// One Core program for the whole script: the generation table owns the spelling
+// (`loom-core`), so the Windows data-root preparation drives the same image the
+// smoke starts.
+const coreExecutable = debugCorePath({ repositoryRoot: root })
 const dataFixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'rovai-member-config-smoke-')))
 const dataDir = process.platform === 'win32'
   ? await realpath(JSON.parse(execFileSync(
-    join(root, 'target', 'debug', 'rovai-core.exe'),
+    coreExecutable,
     ['--prepare-windows-data-root', join(dataFixtureRoot, 'formal')],
     { encoding: 'utf8' }
   )).core)
@@ -221,7 +226,7 @@ function startCore(dataDirectory) {
   ]) {
     delete childEnvironment[key]
   }
-  const child = spawn(join(root, 'target', 'debug', 'rovai-core'), [
+  const child = spawn(coreExecutable, [
     ...coreDataDirectoryArguments(dataDirectory, { homeDirectory: runtimeHome }),
     '--skill-library-root', join(dataDirectory, 'managed-skill-library')
   ], {
@@ -264,7 +269,7 @@ function startCore(dataDirectory) {
   child.once('close', (code, signal) => {
     for (const request of pending.values()) {
       clearTimeout(request.timer)
-      request.reject(new Error(`rovai-core exited before replying (code=${code}, signal=${signal}): ${JSON.stringify(startupFailures)} ${stderr.slice(-10).join('')}`))
+      request.reject(new Error(`Core (${coreExecutable}) exited before replying (code=${code}, signal=${signal}): ${JSON.stringify(startupFailures)} ${stderr.slice(-10).join('')}`))
     }
     pending.clear()
   })

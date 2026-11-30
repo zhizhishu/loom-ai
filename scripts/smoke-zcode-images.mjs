@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { randomInt } from 'node:crypto'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
@@ -26,7 +27,7 @@ const write=process.stdout.write;let output='';process.stdout.write=function(chu
 `)
 process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} --require=${hook}`.trim()
 console.log(JSON.stringify({ stage: 'fixture', dataDirectory: data, skillLibrary: join(data, 'managed-skill-library'), nativeHome: process.env.HOME }))
-const start = () => startQualificationCore({ coreExecutable: join(repo, 'target/debug/rovai-core'), dataDirectory: data, workingDirectory: repo, runtimeCacheDirectory: join(root, 'cache'), mcpConfigPath: join(data, 'mcp.json'), onNotification: event => events.push(event) })
+const start = () => startQualificationCore({ coreExecutable: debugCorePath({ repositoryRoot: repo }), dataDirectory: data, workingDirectory: repo, runtimeCacheDirectory: join(root, 'cache'), mcpConfigPath: join(data, 'mcp.json'), onNotification: event => events.push(event) })
 try {
   core = start()
   const workspace = await core.request('workspaces.inspect', { path: project })

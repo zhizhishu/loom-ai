@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { assertUserDataIsIsolated, seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
 
@@ -18,7 +19,7 @@ const { values } = parseArgs({ options: {
   'runtime-config': { type: 'string' }
 } })
 const repository = resolve(import.meta.dirname, '..')
-const executable = resolve(values.core ?? join(repository, 'target/debug/rovai-core'))
+const executable = resolve(values.core ?? debugCorePath({ repositoryRoot: repository }))
 const runtimeConfig = values['runtime-config']
   ? JSON.parse(await readFile(resolve(values['runtime-config']), 'utf8'))
   : { adapterKind: 'claude-code-cli' }

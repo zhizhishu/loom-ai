@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 
 /**
  * Camp-level real-LLM Memory behavior diagnostic.
@@ -779,7 +780,7 @@ function runSummary(run) {
 }
 
 function startCore(dataDirectory, environment = {}) {
-  const child = spawn(join(root, 'target', 'debug', 'rovai-core'), [
+  const child = spawn(debugCorePath({ repositoryRoot: root }), [
     '--data-dir', dataDirectory,
     '--skill-library-root', join(dataDirectory, 'managed-skill-library')
   ], {
@@ -807,7 +808,7 @@ function startCore(dataDirectory, environment = {}) {
   child.once('error', rejectPending)
   child.once('close', (code, signal) => {
     if (!stopped) {
-      rejectPending(new Error(`rovai-core exited early (code=${code}, signal=${signal})`))
+      rejectPending(new Error(`Core exited early (code=${code}, signal=${signal})`))
     }
   })
   createInterface({ input: child.stdout }).on('line', (line) => {
@@ -815,7 +816,7 @@ function startCore(dataDirectory, environment = {}) {
     try {
       message = JSON.parse(line)
     } catch (error) {
-      rejectPending(new Error(`rovai-core emitted invalid JSON: ${safeError(error).message}`))
+      rejectPending(new Error(`Core emitted invalid JSON: ${safeError(error).message}`))
       return
     }
     if (message.method) {

@@ -89,6 +89,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { startQualificationCore } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 import { readFrozenRule, readSelectedMaterial, readNativeSelectedSkill } from './lib/dsh-frozen-evidence.mjs'
@@ -940,7 +941,7 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
   const secrets = providerKey === null ? [] : [providerKey.value]
   const dshBin = options.dshBin ?? env.ROVAI_DEEPSEEK_HARNESS_BIN ?? ''
   const program = resolveDshProgramPath({ platform: process.platform, dshBin })
-  const coreBinary = resolve(options.coreBinary ?? join(repoRoot(), 'target', 'debug', 'rovai-core'))
+  const coreBinary = debugCorePath({ repositoryRoot: repoRoot(), override: options.coreBinary })
 
   if (options.prepareOnly) {
     // No network, no Core, no key material: only the isolated layout this run would own.
@@ -961,7 +962,7 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
       environmentNames: Object.keys(isolated.overrides).sort(),
       maskedCredentialNames: isolated.maskedSort,
       windowsDataRoot: process.platform === 'win32'
-        ? { preparedBy: 'core', args: windowsDataRootPreparationArgs(paths.formal), note: 'the formal root is created only by rovai-core --prepare-windows-data-root; this script never mkdirs it' }
+        ? { preparedBy: 'core', args: windowsDataRootPreparationArgs(paths.formal), note: 'the formal root is created only by loom-core --prepare-windows-data-root; this script never mkdirs it' }
         : { preparedBy: 'script', note: 'Linux keeps the ordinary data directory' },
       optInEnv: OPT_IN_ENV,
       providerKeyEnvResolved: providerKey?.name ?? null,
@@ -2169,7 +2170,7 @@ export async function mainL3 ({ options, env }) {
   const secrets = providerKey === null ? [] : [providerKey.value]
   const dshBin = options.dshBin ?? env.ROVAI_DEEPSEEK_HARNESS_BIN ?? ''
   const program = resolveDshProgramPath({ platform: process.platform, dshBin })
-  const coreBinary = resolve(options.coreBinary ?? join(repoRoot(), 'target', 'debug', 'rovai-core'))
+  const coreBinary = debugCorePath({ repositoryRoot: repoRoot(), override: options.coreBinary })
   const embeddedPiRoot = options.embeddedPiRoot ?? env[EMBEDDED_PI_ROOT_ENV] ?? null
 
   if (options.fixtureRoot === undefined) {

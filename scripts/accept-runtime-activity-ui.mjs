@@ -8,6 +8,7 @@ import { createServer } from 'node:net'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { composerDocumentForAddress, createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { packagedCorePath } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   runtimeCampFilesRootForDataDirectory
@@ -5628,7 +5629,7 @@ async function waitForCoreProcessExit(coreDataDir, timeoutMs = 15_000) {
     }
     await wait(100)
   }
-  throw new Error(`Isolated rovai-core did not exit for ${coreDataDir}`)
+  throw new Error(`Isolated Core did not exit for ${coreDataDir}`)
 }
 
 function processIsAlive(processId) {
@@ -5821,7 +5822,9 @@ async function connectCdp(url) {
 }
 
 function startCore(dataDirectory) {
-  const child = spawn(join(appPath, 'Contents', 'Resources', 'bin', 'rovai-core'), [
+  // The packaged Core is the one inside the App that is actually driven, so the
+  // App name decides both the directory and the program spelling.
+  const child = spawn(packagedCorePath({ appPath }), [
     ...coreDataDirectoryArguments(dataDirectory),
     '--skill-library-root', join(dataDirectory, 'managed-skill-library'),
     '--mcp-config-path', join(dataDirectory, 'mcp.json')

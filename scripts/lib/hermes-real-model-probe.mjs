@@ -10,6 +10,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {parse} from 'yaml'
 import {startQualificationCore} from './qualification-core.mjs'
 import {composerDocumentForAddress} from './create-configured-camp.mjs'
+import {debugCorePath} from './core-binary-paths.mjs'
 
 export async function runRealModelProbe(officialSource, python, secondModel) {
   assert(secondModel, 'Supply a second real model ID supported by the configured provider')
@@ -110,7 +111,7 @@ process.stdin.on('data',b=>observe('in',b));child.stdout.on('data',b=>observe('o
   await writeFile(launcher, `#!/bin/sh\ncase "$*" in *' acp') exec ${sh(process.execPath)} ${sh(tap)} ${sh(python)} -I -B -c ${sh(bootstrap)} "$@";; *) exec ${sh(python)} -I -B -c ${sh(bootstrap)} "$@";; esac\n`, {mode: 0o700})
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ROVAI_') && !k.startsWith('HERMES_')))
   Object.assign(env, {HOME: userHome, HERMES_HOME: nativeHome, HERMES_DISABLE_LAZY_INSTALLS: '1', PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'})
-  const options = {coreExecutable: join(repository, 'target/debug/rovai-core'), dataDirectory: data, workingDirectory: repository,
+  const options = {coreExecutable: debugCorePath({ repositoryRoot: repository }), dataDirectory: data, workingDirectory: repository,
     runtimeCacheDirectory: join(root, 'runtime-cache'), mcpConfigPath: join(root, 'mcp.json'),
     environmentOverrides: {...Object.fromEntries(Object.keys(process.env).filter(k => k.startsWith('ROVAI_') || k.startsWith('HERMES_')).map(k => [k, undefined])), ...env, ROVAI_HERMES_BIN: launcher}}
   await writeFile(join(root, 'mcp.json'), '{"mcpServers":{}}')

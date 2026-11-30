@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend, composerDocumentForAddress } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { startQualificationCore, processTable, descendantsOf, waitForProcessesToExit } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
 
@@ -36,7 +37,7 @@ const write=process.stdout.write;let out='';process.stdout.write=function(chunk,
 process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} --require=${hook}`.trim()
 console.log(JSON.stringify({ stage: 'fixture', dataDirectory: data, skillLibrary: join(data, 'managed-skill-library'), nativeHome: process.env.HOME }))
 try {
-  core = startQualificationCore({ coreExecutable: join(repo, 'target/debug/rovai-core'), dataDirectory: data, workingDirectory: repo,
+  core = startQualificationCore({ coreExecutable: debugCorePath({ repositoryRoot: repo }), dataDirectory: data, workingDirectory: repo,
     runtimeCacheDirectory: join(root, 'cache'), mcpConfigPath: join(data, 'mcp.json'), onNotification: (event) => events.push(event) })
   const workspace = await core.request('workspaces.inspect', { path: project })
   const installation = await configureProductRuntime(core.request, 'zcode-app', ['agent_2', 'agent_3'])

@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
@@ -665,7 +666,7 @@ function startCore(dataDirectory, isolatedPiAgentDir, resolvedPiBinary) {
   const pending = new Map()
   let nextId = 1
   let stopping = false
-  const child = spawn(join(root, 'target', 'debug', 'rovai-core'), [
+  const child = spawn(debugCorePath({ repositoryRoot: root }), [
     ...coreDataDirectoryArguments(dataDirectory),
     '--skill-library-root', join(dataDirectory, 'managed-skill-library'),
     '--mcp-config-path', join(dataDirectory, 'mcp.json')
@@ -691,7 +692,7 @@ function startCore(dataDirectory, isolatedPiAgentDir, resolvedPiBinary) {
   }
   child.once('error', rejectPending)
   child.once('close', (code, signal) => {
-    if (!stopping) rejectPending(new Error(`rovai-core exited early (code=${code}, signal=${signal})`))
+    if (!stopping) rejectPending(new Error(`Core exited early (code=${code}, signal=${signal})`))
   })
   const lines = createInterface({ input: child.stdout })
   lines.on('line', (line) => {

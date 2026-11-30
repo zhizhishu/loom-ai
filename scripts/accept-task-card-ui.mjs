@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { seedCompletedOnboardingForAcceptance } from './lib/dev-desktop.mjs'
+import { packagedCorePath } from './lib/core-binary-paths.mjs'
 import { coreDataDirectoryArguments } from './lib/runtime-camp-files-root.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -890,7 +891,9 @@ async function connectCdp(url) {
 }
 
 function startCore(dataDirectory) {
-  const child = spawn(join(appPath, 'Contents', 'Resources', 'bin', 'rovai-core'), [
+  // The packaged Core belongs to the App being driven: the helper reads its
+  // generation from the bundle name instead of spelling a program here.
+  const child = spawn(packagedCorePath({ appPath }), [
     ...coreDataDirectoryArguments(dataDirectory),
     '--skill-library-root', join(dataDirectory, 'managed-skill-library'),
     '--mcp-config-path', join(dataDirectory, 'mcp.json')

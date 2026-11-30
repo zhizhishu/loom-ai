@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
@@ -15,7 +16,7 @@ const fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), 'rovai-recovery-
 const projectRoot = join(fixtureRoot, 'project')
 const dataDir = join(fixtureRoot, 'data')
 const adapterKind = process.env.ROVAI_RECOVERY_ADAPTER ?? 'opencode-cli'
-const coreBinary = resolve(process.env.ROVAI_RECOVERY_BIN ?? join(root, 'target/debug/rovai-core'))
+const coreBinary = debugCorePath({ repositoryRoot: root, override: process.env.ROVAI_RECOVERY_BIN })
 console.log(JSON.stringify({ channel: 'automatic_acceptance', fixtureRoot, dataDir, skillLibraryRoot: join(dataDir, 'managed-skill-library'), mcpConfigPath: join(dataDir, 'mcp.json'), coreBinary, adapterKind }))
 const agentId = 'agent_1'
 let firstCore = null
@@ -259,7 +260,7 @@ function startCore(dataDirectory) {
   child.once('error', rejectPending)
   child.once('close', (code, signal) => {
     if (!shuttingDown) {
-      rejectPending(new Error(`rovai-core exited early (code=${code}, signal=${signal})`))
+      rejectPending(new Error(`Core (${coreBinary}) exited early (code=${code}, signal=${signal})`))
     }
   })
   createInterface({ input: child.stdout }).on('line', (line) => {
@@ -297,7 +298,7 @@ function startCore(dataDirectory) {
     shuttingDown = true
     child.kill('SIGKILL')
     await waitForExit()
-    rejectPending(new Error('rovai-core was killed for recovery smoke'))
+    rejectPending(new Error(`Core (${coreBinary}) was killed for recovery smoke`))
   }
   return {
     events,

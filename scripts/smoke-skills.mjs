@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
 import { createConfiguredCampAndSend } from './lib/create-configured-camp.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import {
   coreDataDirectoryArguments,
   removeEphemeralRuntimeCampFilesRoot
@@ -791,9 +792,7 @@ async function assertManagedProjection(adapterKind, label, entryPath, managedPat
 }
 
 function startCore() {
-  const coreExecutable = process.env.ROVAI_CORE_EXECUTABLE
-    ? resolve(process.env.ROVAI_CORE_EXECUTABLE)
-    : join(root, 'target', 'debug', 'rovai-core')
+  const coreExecutable = debugCorePath({ repositoryRoot: root, override: process.env.ROVAI_CORE_EXECUTABLE })
   const child = spawn(coreExecutable, [
     ...coreDataDirectoryArguments(dataDir),
     '--skill-library-root',

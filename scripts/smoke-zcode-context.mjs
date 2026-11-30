@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { configureProductRuntime } from './configure-product-runtime.mjs'
+import { debugCorePath } from './lib/core-binary-paths.mjs'
 import { createConfiguredCampAndSend, composerDocumentForAddress } from './lib/create-configured-camp.mjs'
 import { startQualificationCore, processTable, descendantsOf, waitForProcessesToExit } from './lib/qualification-core.mjs'
 import { removeEphemeralRuntimeCampFilesRoot } from './lib/runtime-camp-files-root.mjs'
@@ -25,7 +26,7 @@ try {
   await mkdir(project)
   await writeFile(join(project, 'README.md'), '# ZCode context fixture\n')
   for (const args of [['init', '-b', 'main'], ['add', '.'], ['-c', 'user.name=Rovai Smoke', '-c', 'user.email=smoke@rovai.local', 'commit', '-m', 'fixture']]) execFileSync('git', args, { cwd: project, stdio: 'ignore' })
-  const startCore = () => startQualificationCore({ coreExecutable: join(root, 'target/debug/rovai-core'), dataDirectory: data,
+  const startCore = () => startQualificationCore({ coreExecutable: debugCorePath({ repositoryRoot: root }), dataDirectory: data,
     workingDirectory: root, runtimeCacheDirectory: join(fixture, 'cache'), onNotification: (e) => events.push(e) })
   core = startCore()
   const workspace = await core.request('workspaces.inspect', { path: project })

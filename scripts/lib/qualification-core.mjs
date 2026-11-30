@@ -257,7 +257,7 @@ export function startQualificationCore({
     child.once('close', (code, signal) => {
       closeResult = { code, signal }
       resolveClose(closeResult)
-      if (!stopping) rejectPending(new Error(`rovai-core exited early (code=${code}, signal=${signal})`))
+      if (!stopping) rejectPending(new Error(`Core (${executable}) exited early (code=${code}, signal=${signal})`))
     })
   })
   child.stderr.on('data', (chunk) => {
@@ -271,7 +271,7 @@ export function startQualificationCore({
     try {
       message = JSON.parse(line)
     } catch (error) {
-      rejectPending(new Error(`rovai-core emitted invalid JSON: ${error.message}`))
+      rejectPending(new Error(`Core (${executable}) emitted invalid JSON: ${error.message}`))
       return
     }
     if (message.kind === 'core_startup') {
@@ -314,7 +314,7 @@ export function startQualificationCore({
     get stderrTail() { return stderrTail },
     executable,
     request(method, params = {}, timeoutMs = 60_000) {
-      if (child.exitCode !== null) return Promise.reject(new Error(`rovai-core is not running: ${method}`))
+      if (child.exitCode !== null) return Promise.reject(new Error(`Core (${executable}) is not running: ${method}`))
       const id = nextId++
       return new Promise((resolveRequest, rejectRequest) => {
         const timer = setTimeout(() => {
@@ -339,7 +339,7 @@ export function startQualificationCore({
       ])
       if (child.exitCode === null) child.kill('SIGKILL')
       await closePromise
-      rejectPending(new Error('rovai-core stopped'))
+      rejectPending(new Error(`Core (${executable}) stopped`))
       return {
         ...closeResult,
         stderrDigest: stderrHash.digest('hex'),

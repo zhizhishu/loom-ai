@@ -2202,7 +2202,7 @@ async function waitForCoreProcessExit(dataDir, timeoutMs = 15_000) {
     if (processId === null || !processIsAlive(processId)) return
     await wait(100)
   }
-  throw new Error(`Isolated rovai-core did not exit for ${dataDir}`)
+  throw new Error(`Isolated Core did not exit for ${dataDir}`)
 }
 
 function processIsAlive(processId) {

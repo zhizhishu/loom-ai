@@ -121,7 +121,7 @@ function startCore(executable, dataDirectory) {
   const closePromise = new Promise((resolveClose) => child.once('close', (code, signal) => {
     closeResult = { code, signal }
     resolveClose(closeResult)
-    if (!stopping) rejectPending(new Error(`rovai-core exited early: ${stderrTail}`))
+    if (!stopping) rejectPending(new Error(`Core (${executable}) exited early: ${stderrTail}`))
   }))
   child.stderr.on('data', (chunk) => { stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-16_384) })
   child.once('error', rejectPending)
@@ -170,8 +170,8 @@ function startCore(executable, dataDirectory) {
       await Promise.race([closePromise, delay(5_000)])
       if (child.exitCode === null) child.kill('SIGKILL')
       await closePromise
-      rejectPending(new Error('rovai-core stopped'))
-      if (closeResult?.code !== 0) throw new Error(`rovai-core import shutdown failed: ${stderrTail}`)
+      rejectPending(new Error(`Core (${executable}) stopped`))
+      if (closeResult?.code !== 0) throw new Error(`Core (${executable}) import shutdown failed: ${stderrTail}`)
     }
   }
 }

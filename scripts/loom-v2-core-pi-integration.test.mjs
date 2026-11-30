@@ -64,8 +64,8 @@ test('evidence envelope declares a cached prebuild + local mock provider + pendi
 // ---------------------------------------------------------------------------
 
 test('a missing cached binary fails closed before any Core or Pi is started', async () => {
-  const bogus = join(tmpdir(), `loom-e3-missing-${Date.now()}`, 'rovai-core.exe')
-  await assert.rejects(() => verifyCachedCoreBinary(bogus), /rovai-core is missing/)
+  const bogus = join(tmpdir(), `loom-e3-missing-${Date.now()}`, 'loom-core.exe')
+  await assert.rejects(() => verifyCachedCoreBinary(bogus), /Core is missing/)
 })
 
 // ---------------------------------------------------------------------------
