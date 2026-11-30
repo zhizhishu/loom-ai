@@ -53,9 +53,9 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   const primaryAgent = agents
     .filter(agent => agent.presence !== 'removed' && agent.removedAt === null)
     .sort((left, right) => left.memberOrder - right.memberOrder || left.agentId.localeCompare(right.agentId))[0]
-  const primaryItem = primaryAgent ? rows.find(item => item.agentId === primaryAgent.agentId && item.missionId === null) : undefined
+  const primaryItem = primaryAgent ? rows.find(item => item.agentId === primaryAgent.agentId && item.missionId === null && item.threadId === null) : undefined
   const listRows = primaryItem ? rows.filter(item => item.id !== primaryItem.id) : rows
-  const compact = listRows.length > 8
+  const compact = rows.length > 8
   const groupMembers = (item: ConversationItem): AgentProfile[] | null => {
     const roster = item.threadId === null ? undefined : groupRosters?.[item.threadId]
     if (!roster || roster.length < 2) return null
@@ -88,7 +88,7 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
           data-unread={item.unread || undefined} data-pinned={item.pinned || undefined} data-working={item.working || undefined}>
           <button type="button" className="ln-conversation-main" onClick={() => onSelect(item)}
             aria-current={selectedId === item.id ? 'page' : undefined} title={item.title}
-            aria-label={`${item.title}${item.unread ? '，有未读消息' : ''}${status ? `，${status}` : ''}`}>
+            aria-label={`${item.title}${item.unread ? '，有未读消息' : ''}${status ? `，${status}` : ''}${item.working ? '，正在工作' : ''}${typeof item.waitingCount === 'number' && item.waitingCount > 0 ? `，${item.waitingCount} 项等待处理` : ''}`}>
             {members ? <GroupAvatar title={item.title} members={members} size={compact ? 28 : 34}/> : <Avatar agent={agent} name={item.title} size={compact ? 28 : 34}/>}
             <span className="ln-row-copy"><span className="ln-row-head"><strong>{item.title}</strong>{time && <time>{time}</time>}</span><span>{item.subtitle || '开始对话'}</span></span>
             <span className="ln-row-status" aria-hidden="true">
