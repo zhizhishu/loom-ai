@@ -10,7 +10,7 @@ import { ASSISTANT_ROLE_STARTERS, type AssistantRoleStarter } from './assistant-
 import { AssistantCapabilityPicker } from './AssistantCapabilityPicker'
 import { AssistantAvatarPicker } from './AssistantAvatarPicker'
 import { restoredAssistantAvatarRef } from './assistant-avatar'
-import { finishAssistantSetup, newSetupAttempt, setupProblemList, setupProblemStep, setupSignature, type AssistantSetupAttempt, type AssistantSetupDraft } from './assistant-onboarding'
+import { assistantSetupErrorParts, finishAssistantSetup, newSetupAttempt, setupProblemList, setupProblemStep, setupSignature, type AssistantSetupAttempt, type AssistantSetupDraft } from './assistant-onboarding'
 import './assistant-wizard.css'
 import { UiText, uiAttribute, useInterfaceLanguage } from '../interface-language'
 
@@ -129,7 +129,7 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
     if(starter===item.id){setStarter(null);patch({identity:{...draft.identity,role:'',purpose:'',style:[]}});return}
     setStarter(item.id)
     // 起点只填职责描述：不碰名字，也不带任何头像归属或权限。
-    patch({identity:{...draft.identity,role:item.role,purpose:item.purpose,style:[...item.style]}})
+    patch({identity:{...draft.identity,role:uiAttribute(item.role),purpose:uiAttribute(item.purpose),style:item.style.map(value=>uiAttribute(value))}})
   }
   const persistAttempt = (value: AssistantSetupAttempt, source: AssistantSetupDraft) => {
     try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(source)); sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify(value)) } catch { /* in-memory replay ids are retained */ }
@@ -145,7 +145,7 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
     if(pending)return
     const target=input??draft
     const targetProblems=setupProblemList(target,existingNames)
-    if(targetProblems.length){setError(targetProblems.map(issue=>issue.message).join(' '));setStep(setupProblemStep(targetProblems[0].field));return}
+    if(targetProblems.length){setError(targetProblems.map(issue=>uiAttribute(issue.message)).join(' '));setStep(setupProblemStep(targetProblems[0].field));return}
     setBusy(true);setError('');setMessage('');setLocked(true)
     setDraft(target)
     attempt.current??=newSetupAttempt(target)
@@ -166,7 +166,8 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
         try{sessionStorage.removeItem(ATTEMPT_KEY)}catch{/* preserve the in-memory draft */}
         setLocked(false);setTouched(true);setDraft(current=>({...current,identityOnly:undefined}))
       }
-      setError(cause instanceof Error?cause.message:uiAttribute('创建尚未完成，输入和原请求已保留。'))
+      const parts=assistantSetupErrorParts(cause)
+      setError(parts?parts.map(part=>uiAttribute(part.key,...part.params)).join(' '):cause instanceof Error?cause.message:uiAttribute('创建尚未完成，输入和原请求已保留。'))
     }
     finally{setBusy(false)}
   }
@@ -177,7 +178,7 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
     <ol className="ln-wizard-steps" aria-label={uiAttribute("创建助手步骤")}>{STEPS.map((label,index)=><li key={label} className={step===index?'is-current':index<step?'is-done':''} aria-current={step===index?'step':undefined}><i>{index<step?<Icon name="check" size={12}/>:index+1}</i><span>{uiAttribute(label)}</span></li>)}</ol>
     <div className="ln-wizard-body" ref={bodyRef} tabIndex={-1}>
       {step===0&&<><div className="ln-onboarding-section-head"><div><h3>{<UiText zh={"给它一个名字"} />}</h3><p>{<UiText zh={"运行端、能力、工作区都能稍后配置；起点不会替你授予权限。"} />}</p></div></div>
-        <label className="ln-field"><span>{<UiText zh={"名字"} />}</span><input aria-label={uiAttribute("新助手名称")} value={draft.identity.name} maxLength={40} placeholder={uiAttribute("给这个助手起个名字")} disabled={locked} onChange={event=>patch({identity:{...draft.identity,name:event.target.value}})}/><small>{<UiText zh={"填好名字就能继续；头像和其余配置都是可选项。"} />}</small></label>{identityProblems.length>0&&<FormMessage error>{identityProblems.map(issue=>issue.message).join(' ')}</FormMessage>}
+        <label className="ln-field"><span>{<UiText zh={"名字"} />}</span><input aria-label={uiAttribute("新助手名称")} value={draft.identity.name} maxLength={40} placeholder={uiAttribute("给这个助手起个名字")} disabled={locked} onChange={event=>patch({identity:{...draft.identity,name:event.target.value}})}/><small>{<UiText zh={"填好名字就能继续；头像和其余配置都是可选项。"} />}</small></label>{identityProblems.length>0&&<FormMessage error>{identityProblems.map(issue=>uiAttribute(issue.message)).join(' ')}</FormMessage>}
 </>}
       {step===1&&<><div className="ln-onboarding-section-head"><div><h3>{<UiText zh={"给它一个形象"} />}</h3><p>{<UiText zh={"头像和角色都是可选项；不选也能继续。"} />}</p></div></div>
         <section className="ln-settings-card ln-wizard-avatar-open" aria-label={uiAttribute("头像")}><div className="ln-settings-card-head"><div><h3>{<UiText zh={"头像"} />}</h3><p>{<UiText zh={"可选；不选就按助手 ID 自动配一个会动的头像"} />}</p></div></div><AssistantAvatarPicker client={environment.client} value={draft.avatarRef} disabled={locked} onBusyChange={setAvatarBusy} onChange={avatarRef=>patch({avatarRef})}/></section>
@@ -203,7 +204,7 @@ export function AssistantCreateWizard({ environment, agents, theme, onCreated, o
       {step===4&&<><div className="ln-onboarding-section-head"><div><h3>{<UiText zh={"从哪个工作区域开始"} />}</h3><p>{<UiText zh={"目录由当前连接主机提供，不是浏览器设备的目录。"} />}</p></div></div><div className="ln-wizard-location"><Icon name="computer" size={28}/><div><strong>{<UiText zh={"当前连接主机"} />}</strong><p>{<UiText zh={"新对话使用这个工作区。每项工作仍有独立的授权和执行边界。"} />}</p></div><span>{<UiText zh={"本机"} />}</span></div><div className="ln-workspace-choice"><Icon name="files" size={23}/><span><strong>{draft.workspace?.name||uiAttribute('快速对话工作区')}</strong><small>{draft.workspace?.projectPath||uiAttribute('由主机创建独立工作目录')}</small></span><button type="button" className="ln-action" disabled={pending||locked} onClick={()=>{void chooseWorkspace()}}>{<UiText zh={"选择文件夹"} />}</button></div>{draft.workspace&&<button type="button" className="ln-text-action" disabled={locked} onClick={()=>patch({workspace:null})}>{<UiText zh={"改用快速对话目录"} />}</button>}
         <div className="ln-wizard-location-note"><Icon name="globe" size={19}/><span><strong>{<UiText zh={"在另一台电脑执行"} />}</strong><p>{<UiText zh={"已配对的设备和准备好的远端工作区可在助手的“工作位置”中选择。尚未就绪的节点不会被标成可用。"} />}</p><button type="button" className="ln-text-action" onClick={onOpenConnections}>{<UiText zh={"管理执行设备"} />}</button></span></div><label className="ln-wizard-check"><input type="checkbox" checked={draft.openConversation} disabled={locked} onChange={event=>patch({openConversation:event.target.checked})}/><span>{<UiText zh={"创建后打开一段对话"} />}<small>{<UiText zh={"不会自动发送消息或消耗模型额度。"} />}</small></span></label></>}
       {step===5&&<><div className="ln-wizard-review"><Avatar agent={avatarAgent} name={draft.identity.name} size={58}/><h3>{draft.identity.name}</h3><p>{draft.identity.role}</p><div><span>{<UiText zh={"执行引擎"} />}</span><strong>{selectedOption?.label||uiAttribute('稍后配置')}</strong></div><div><span>{<UiText zh={"模型"} />}</span><strong>{draft.runtime?.model.mode==='explicit'?draft.runtime.model.modelId:draft.runtime?uiAttribute('运行端默认'):uiAttribute('未配置')}</strong></div><div><span>{<UiText zh={"能力"} />}</span><strong>{count('skill')} Skills · {count('mcp')} MCP · {count('rule')} {<UiText zh={"规则 ·"} />} {count('hook')} Hooks</strong></div><div><span>{<UiText zh={"初始工作区"} />}</span><strong title={draft.workspace?.projectPath}>{draft.workspace?.name||uiAttribute('快速对话')}</strong></div></div><p className="ln-wizard-reassurance">{<UiText zh={"创建只保存你的选择。模型运行、电脑接管和高风险工具依然单独授权。"} />}</p>{dangerous.length>0&&<label className="ln-wizard-check"><input type="checkbox" checked={acknowledged} onChange={event=>setAcknowledged(event.target.checked)}/><span>{<UiText zh={"我已核对所选运行端的权限设置"} />}<small>{dangerous.map(item=>item.label).join('、')}{<UiText zh={"。不会替其他助手或当前等待中的操作授权。"} />}</small></span></label>}
-        {problems.length>0&&<FormMessage>{problems.map(issue=>issue.message).join(' ')}</FormMessage>}{!draft.runtime&&<FormMessage>{<UiText zh={"助手可以加入群聊，但配置运行端前不能执行模型任务。"} />}</FormMessage>}{locked&&<FormMessage>{<UiText zh={"创建请求已经提交。重试会继续同一个助手，不会重复创建；完成后再修改配置。"} />}</FormMessage>}
+        {problems.length>0&&<FormMessage>{problems.map(issue=>uiAttribute(issue.message)).join(' ')}</FormMessage>}{!draft.runtime&&<FormMessage>{<UiText zh={"助手可以加入群聊，但配置运行端前不能执行模型任务。"} />}</FormMessage>}{locked&&<FormMessage>{<UiText zh={"创建请求已经提交。重试会继续同一个助手，不会重复创建；完成后再修改配置。"} />}</FormMessage>}
       </>}
       {error&&<FormMessage error>{error}</FormMessage>}{locked&&attempt.current?.agentId&&<button type="button" className="ln-text-action" disabled={pending} onClick={()=>{void keepPartial()}}>{<UiText zh={"保留已创建的助手，打开配置继续完善"} />}</button>}{message&&<FormMessage>{message}</FormMessage>}
     </div>

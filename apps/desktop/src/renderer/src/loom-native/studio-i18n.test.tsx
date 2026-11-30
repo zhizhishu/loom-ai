@@ -3,9 +3,11 @@ import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import english from '../locales/en.json'
+import { translateUi } from '../interface-language'
 
 const han = /[\u3400-\u9fff]/u
 const componentFiles = ['AssistantStudio.tsx', 'AssistantCreateWizard.tsx', 'AssistantAvatarPicker.tsx'] as const
+const keyFiles = ['assistant-onboarding.ts', 'assistant-avatar.ts', 'assistant-starters.ts'] as const
 const sourceText = (file: string): string => readFileSync(fileURLToPath(new URL(`./${file}`, import.meta.url)), 'utf8')
 
 function inside(outer: ts.Node, node: ts.Node): boolean {
@@ -71,6 +73,21 @@ function starterDisplayKeys(): string[] {
   return keys
 }
 
+function chineseKeysInFile(file: string): string[] {
+  const source = ts.createSourceFile(file, sourceText(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const keys: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) && han.test(node.text)) keys.push(node.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return [...new Set(keys)]
+}
+
+function placeholders(value: string): string {
+  return [...value.matchAll(/\{\d+\}/gu)].map(([match]) => match).sort().join('|')
+}
+
 function wizardStepKeys(): string[] {
   const file = 'AssistantCreateWizard.tsx'
   const source = ts.createSourceFile(file, sourceText(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -90,24 +107,46 @@ describe('assistant studio localization gate', () => {
     expect(componentFiles.flatMap(unlocalizedCopy)).toEqual([])
   })
 
-  it('keeps starter names and styles as Chinese keys with English catalog entries', () => {
+  it('keeps helper and starter Chinese keys complete in the English catalog', () => {
     const entries: Record<string, string> = english
-    const keys = [...new Set(starterDisplayKeys())]
+    const keys = [...new Set([...keyFiles.flatMap(chineseKeysInFile), ...wizardStepKeys()])]
     expect(keys.length).toBeGreaterThan(0)
     expect(keys.filter(key => key !== key.trim())).toEqual([])
     expect(keys.filter(key => !Object.hasOwn(entries, key))).toEqual([])
     expect(keys.filter(key => han.test(entries[key] ?? ''))).toEqual([])
-    const stepKeys = wizardStepKeys()
-    expect(stepKeys.filter(key => !Object.hasOwn(entries, key))).toEqual([])
-    expect(stepKeys.filter(key => han.test(entries[key] ?? ''))).toEqual([])
+    expect(keys.filter(key => placeholders(key) !== placeholders(entries[key] ?? ''))).toEqual([])
+    expect(starterDisplayKeys().length).toBeGreaterThan(0)
   })
 
-  it('translates starter display at the wizard and Studio render sites', () => {
+  it('keeps starter and helper keys exact in Chinese and localized in English', () => {
+    const keys = keyFiles.flatMap(chineseKeysInFile).filter(key => !/\{\d+\}/u.test(key))
+    expect(keys.map(key => translateUi('zh-CN', key))).toEqual(keys)
+    expect(keys.filter(key => translateUi('en', key) === key)).toEqual([])
+    expect(keys.filter(key => han.test(translateUi('en', key)))).toEqual([])
+  })
+
+  it('translates starter display and form writes at the wizard and Studio render sites', () => {
     const wizard = sourceText('AssistantCreateWizard.tsx')
     const studio = sourceText('AssistantStudio.tsx')
+    for (const source of [wizard, studio]) {
+      expect(source).toMatch(/\.style\.map\(value\s*=>\s*uiAttribute\(value\)\)/u)
+    }
     expect(wizard).toMatch(/uiAttribute\(\s*item\.name\s*\)/u)
-    expect(wizard).toMatch(/item\.style\.map\(value\s*=>\s*uiAttribute\(value\)\)/u)
+    expect(wizard).toMatch(/role\s*:\s*uiAttribute\(\s*item\.role\s*\)/u)
+    expect(wizard).toMatch(/purpose\s*:\s*uiAttribute\(\s*item\.purpose\s*\)/u)
     expect(studio).toMatch(/uiAttribute\(\s*template\.label\s*\)/u)
     expect(studio).toMatch(/template\.description\s*\?\s*uiAttribute\(\s*template\.description\s*\)/u)
+    expect(studio).toMatch(/role\s*:\s*uiAttribute\(\s*template\.role\s*\)/u)
+    expect(studio).toMatch(/purpose\s*:\s*uiAttribute\(\s*template\.purpose\s*\)/u)
+  })
+
+  it('translates setup and avatar error keys where they are displayed', () => {
+    const wizard = sourceText('AssistantCreateWizard.tsx')
+    const picker = sourceText('AssistantAvatarPicker.tsx')
+    expect(wizard).toContain('assistantSetupErrorParts(cause)')
+    expect(wizard).toMatch(/uiAttribute\(\s*part\.key\s*,\s*\.\.\.part\.params\s*\)/u)
+    expect(wizard).toMatch(/uiAttribute\(\s*issue\.message\s*\)/u)
+    expect(picker).toContain('assistantAvatarErrorKey(cause)')
+    expect(picker).toMatch(/uiAttribute\(\s*key\s*\)/u)
   })
 })

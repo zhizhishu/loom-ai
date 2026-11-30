@@ -25,6 +25,23 @@ export type AssistantSetupAttempt = {
   capabilitiesSaved?: boolean
   threadId?: string
 }
+export type AssistantSetupMessagePart = { key: string; params: readonly (string | number)[] }
+export class AssistantSetupMessageError extends Error {
+  readonly parts: readonly AssistantSetupMessagePart[]
+  constructor(parts: readonly AssistantSetupMessagePart[], message: string) {
+    super(message)
+    this.name = 'AssistantSetupMessageError'
+    this.parts = parts
+  }
+}
+export function assistantSetupErrorParts(cause: unknown): readonly AssistantSetupMessagePart[] | null {
+  return cause instanceof AssistantSetupMessageError ? cause.parts : null
+}
+const zhPart = (part: AssistantSetupMessagePart): string => part.params.reduce<string>((text, value, index) => text.replaceAll(`{${index}}`, String(value)), part.key)
+const setupMessageError = (parts: readonly AssistantSetupMessagePart[]): AssistantSetupMessageError =>
+  new AssistantSetupMessageError(parts, parts.map(zhPart).join(' '))
+const setupPart = (key: string, ...params: Array<string | number>): AssistantSetupMessagePart => ({ key, params })
+
 export type AssistantSetupResult =
   | { status: 'review'; agent: AgentProfile; review: HookReviewSnapshot; names: string[] }
   | { status: 'complete'; agent: AgentProfile; threadId: string | null; warning: string | null }
@@ -73,9 +90,9 @@ export function quickCreateDraft(draft: AssistantSetupDraft): AssistantSetupDraf
 export async function finishAssistantSetup(environment: BusinessEnvironment, draft: AssistantSetupDraft,
   attempt: AssistantSetupAttempt, approvedReview?: HookReviewSnapshot | null,
   onProgress?: (attempt: AssistantSetupAttempt) => void): Promise<AssistantSetupResult> {
-  if (attempt.signature !== setupSignature(draft)) throw new Error('这次创建已经提交过；请先完成原配置，再编辑助手，避免重复创建。')
+  if (attempt.signature !== setupSignature(draft)) throw setupMessageError([setupPart('这次创建已经提交过；请先完成原配置，再编辑助手，避免重复创建。')])
   const issues = setupProblems(draft)
-  if (issues.length) throw new Error(issues.join(' '))
+  if (issues.length) throw setupMessageError(issues.map(message => setupPart(message)))
   const client = environment.client
   let agent = attempt.agentId ? await readAssistant(client, attempt.agentId) : await createAssistant({ client, identity:draft.identity, avatarRef:draft.avatarRef, commandId:attempt.createCommandId })
   attempt.agentId = agent.agentId
@@ -84,7 +101,7 @@ export async function finishAssistantSetup(environment: BusinessEnvironment, dra
     attempt.runtimeEnvelope ??= { agentId:agent.agentId, expectedVersion:agent.version, adapterKind:draft.runtime.adapterKind, model:structuredClone(draft.runtime.model), permissions:structuredClone(draft.runtime.permissions), ...(draft.runtime.adapterKind === 'pi' && draft.runtime.piPurge ? { piPurge:structuredClone(draft.runtime.piPurge) } : {}) }
     onProgress?.(attempt)
     const result = await client.request<StoredCommandResult>('members.runtime.set', { commandId:attempt.runtimeCommandId, command:attempt.runtimeEnvelope })
-    if (!result || result.status !== 'applied') throw new Error(result?.code ? `运行配置未保存：${result.code}` : '运行配置结果尚未确认，重试将核对同一次请求。')
+    if (!result || result.status !== 'applied') throw setupMessageError([result?.code ? setupPart('运行配置未保存：{0}', result.code) : setupPart('运行配置结果尚未确认，重试将核对同一次请求。')])
     attempt.runtimeSaved = true
     onProgress?.(attempt)
     agent = await readAssistant(client, agent.agentId)
@@ -95,14 +112,14 @@ export async function finishAssistantSetup(environment: BusinessEnvironment, dra
     const selected = new Set(draft.capabilityKeys)
     const known = new Set(catalog.items.map(itemKey))
     const missing = [...selected].filter(key => !known.has(key))
-    if (missing.length) throw new Error(`有${missing.length}项能力已改变或不可用；助手已保留，请在能力页重新确认。`)
+    if (missing.length) throw setupMessageError([setupPart('有{0}项能力已改变或不可用；助手已保留，请在能力页重新确认。', missing.length)])
     const items = catalog.items.map(item => ({ ...item, selected:item.kind === 'skill' && item.source === '工具箱' ? item.selected : selected.has(itemKey(item)) }))
     if (!sameSelection(items,catalog.items)) {
       const pending = pendingHookReview(items)
       const risky = highRiskToConfirm(items,catalog.items)
       if ((pending.length || risky.length) && !approvedReview) {
         const review = hookReviewSnapshot({ agentId:agent.agentId, revision:catalog.revision, token:Date.now(), acknowledgeHighRisk:true, selections:selectionsOf(items), pending })
-        if (!review) throw new Error('Hook 完整正文和工作范围尚不可读。助手已保留，但没有授予该能力。')
+        if (!review) throw setupMessageError([setupPart('Hook 完整正文和工作范围尚不可读。助手已保留，但没有授予该能力。')])
         return { status:'review', agent, review, names:risky.map(item => item.name) }
       }
       await port.save(catalog,items,approvedReview)

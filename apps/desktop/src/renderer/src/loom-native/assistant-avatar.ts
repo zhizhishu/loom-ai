@@ -19,6 +19,18 @@ import {
   type OpenBotAvatarShape
 } from '../open-bot-avatar-catalog'
 
+export class AssistantAvatarMessageError extends Error {
+  readonly key: string
+  constructor(key: string) {
+    super(key)
+    this.name = 'AssistantAvatarMessageError'
+    this.key = key
+  }
+}
+export function assistantAvatarErrorKey(cause: unknown): string | null {
+  return cause instanceof AssistantAvatarMessageError ? cause.key : null
+}
+
 /** The same still edge the managed member avatar path already accepts. */
 const ASSISTANT_AVATAR_STILL_EDGE = 512
 
@@ -62,8 +74,8 @@ export async function saveAssistantBotAvatar(
   color: string
 ): Promise<string> {
   const shape = openBotAvatarShape(shapeId)
-  if (!shape) throw new Error('这个头像外形不可用。')
-  if (!MEMBER_AVATAR_BOT_COLOR_PATTERN.test(color)) throw new Error('头像颜色不可用。')
+  if (!shape) throw new AssistantAvatarMessageError('这个头像外形不可用。')
+  if (!MEMBER_AVATAR_BOT_COLOR_PATTERN.test(color)) throw new AssistantAvatarMessageError('头像颜色不可用。')
   const svg = renderAvatarSvg(shape.definition, {
     color,
     size: ASSISTANT_AVATAR_STILL_EDGE,
@@ -78,7 +90,7 @@ export async function saveAssistantBotAvatar(
     crop: { centerX: 0.5, centerY: 0.5, size: 1 }
   })
   const managed = parseControlledMemberAvatarRef(saved.avatarRef)
-  if (managed?.kind !== 'managed') throw new Error('头像保存未返回可用的图片资产。')
+  if (managed?.kind !== 'managed') throw new AssistantAvatarMessageError('头像保存未返回可用的图片资产。')
   return botMemberAvatarRef(shape.id, color, managed.assetId)
 }
 
@@ -117,6 +129,6 @@ export async function saveAssistantUploadedAvatar(
 
 function managedAvatarRef(avatarRef: string): string {
   const parsed = parseControlledMemberAvatarRef(avatarRef)
-  if (parsed?.kind !== 'managed') throw new Error('头像保存未返回可用的图片资产。')
+  if (parsed?.kind !== 'managed') throw new AssistantAvatarMessageError('头像保存未返回可用的图片资产。')
   return parsed.value
 }

@@ -7,9 +7,21 @@ import {
   ASSISTANT_AVATAR_SHAPES,
   assistantAvatarChoice,
   saveAssistantBotAvatar,
-  saveAssistantUploadedAvatar
+  saveAssistantUploadedAvatar,
+  assistantAvatarErrorKey
 } from './assistant-avatar'
-import { UiText, uiAttribute } from '../interface-language'
+import { UiText, getInterfaceLanguage, uiAttribute } from '../interface-language'
+
+const han = /[\u3400-\u9fff]/u
+function avatarErrorText(cause: unknown, fallback: string): string {
+  const key = assistantAvatarErrorKey(cause)
+  if (key) return uiAttribute(key)
+  if (cause instanceof Error) {
+    const message = uiAttribute(cause.message)
+    if (getInterfaceLanguage() !== 'en' || !han.test(message)) return message
+  }
+  return fallback
+}
 
 /**
  * Avatar choice for one assistant: a live preview of the upstream shape library
@@ -53,7 +65,9 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
       const ref = await saveAssistantBotAvatar(client, shape.id, color)
       if (attempt.current === current) onChange(ref)
     } catch (cause) {
-      if (attempt.current === current) setError(cause instanceof Error ? cause.message : uiAttribute('头像暂时无法保存。'))
+      if (attempt.current === current) {
+        setError(avatarErrorText(cause, uiAttribute('头像暂时无法保存。')))
+      }
     } finally {
       if (attempt.current === current) setBusy(false)
     }
@@ -70,7 +84,9 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
       const ref = await saveAssistantUploadedAvatar(client, selection)
       if (attempt.current === current) onChange(ref)
     } catch (cause) {
-      if (attempt.current === current) setError(cause instanceof Error ? cause.message : uiAttribute('图片暂时无法保存。'))
+      if (attempt.current === current) {
+        setError(avatarErrorText(cause, uiAttribute('图片暂时无法保存。')))
+      }
     } finally {
       if (attempt.current === current) setBusy(false)
     }
