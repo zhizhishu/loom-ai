@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { PiModelProviderSettings } from '@contracts'
 import type { ThreadClient } from './camp-client'
 import {
-  PI_PROVIDER_API_OPTIONS, PiModelProviderSection, piProviderApiChoices, piProviderBaseUrlPlaceholder, savePiModelProvider
+  PI_PROVIDER_API_OPTIONS, PiModelProviderSection, piProviderApiChoices, piProviderBaseUrlPlaceholder, piProviderStatusText, savePiModelProvider
 } from './PiModelProviderSection'
 
 const snapshot: PiModelProviderSettings = {
@@ -47,9 +47,11 @@ describe('Pi provider settings form', () => {
     ])
     for (const option of PI_PROVIDER_API_OPTIONS) {
       expect(markup).toContain(`value="${option.value}"`)
-      expect(markup).toContain(option.label)
+      expect(markup).toContain(option.shortLabel)
     }
-    expect(markup).toMatch(/<option value="openai-completions"[^>]*selected=""/)
+    expect(markup).toContain('role="radiogroup"')
+    expect(markup).toContain('type="radio"')
+    expect(markup).toMatch(/<input class="pi-api-input"[^>]*value="openai-completions"[^>]*checked=""|<input class="pi-api-input"[^>]*checked=""[^>]*value="openai-completions"/)
     // Each protocol has its own common Base URL hint; changing the protocol never fills the field.
     expect(PI_PROVIDER_API_OPTIONS.map((option) => piProviderBaseUrlPlaceholder(option.value))).toEqual([
       'https://api.openai.com/v1',
@@ -58,6 +60,8 @@ describe('Pi provider settings form', () => {
       'https://api.anthropic.com',
       'https://generativelanguage.googleapis.com/v1beta'
     ])
+    expect(markup).toContain('pi-provider-secret-card')
+    expect(markup).toContain('模型与密钥')
   })
 
   it('keeps a stored protocol the selector does not know instead of rewriting it', async () => {
@@ -106,6 +110,12 @@ describe('Pi provider settings form', () => {
         baseUrl: 'https://gateway.example/v1', modelId: 'oct-model', api: option.value, keyRevision: 3
       }])
     }
+  })
+
+  it('distinguishes a read failure from a save failure', () => {
+    expect(piProviderStatusText({ busy: null, errorSource: 'load', completed: false, dirty: false, saved: false })).toBe('读取失败')
+    expect(piProviderStatusText({ busy: null, errorSource: 'save', completed: false, dirty: false, saved: true })).toBe('保存失败')
+    expect(piProviderStatusText({ busy: null, errorSource: null, completed: false, dirty: false, saved: true })).toBe('配置已保存')
   })
 
   it('keeps the stored key when the key field is empty and refuses an incomplete form', async () => {

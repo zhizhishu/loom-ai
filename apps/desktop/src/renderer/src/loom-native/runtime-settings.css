@@ -3,6 +3,7 @@
 .ln-runtime-settings .runtime-startup-heading{display:none}
 .ln-runtime-settings .runtime-startup-back{margin-bottom:22px;color:var(--ln-muted)}
 .ln-runtime-settings .runtime-startup-form{display:grid;gap:24px}
+.ln-runtime-settings .runtime-startup-section + .runtime-startup-section{margin-top:0;padding-top:0;border-top:0}
 .ln-runtime-settings .runtime-startup-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:13px;font-weight:600}
 .ln-runtime-settings .runtime-startup-path{display:flex;gap:8px;min-width:0}
 .ln-runtime-settings .runtime-startup-path input{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--ln-line);border-radius:9px;background:var(--ln-card);font-size:13px}
@@ -29,3 +30,65 @@
 .ln-runtime-settings .common-environment-value-input input{flex:1}
 .ln-runtime-settings .common-environment-field-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 @media(max-width:600px){.ln-runtime-settings .common-environment-row{grid-template-columns:minmax(0,1fr) auto}.ln-runtime-settings .common-environment-name,.ln-runtime-settings .common-environment-value{grid-column:1}.ln-runtime-settings .common-environment-remove{grid-column:2;grid-row:1 / span 2}}
+
+/* Pi provider polish: PiBot web/src/bot-settings/primitives.tsx 的 Section/Chips/Disclosure/SaveBar
+   结构对照，Mikka components/settings/primitives.tsx 的行内状态与无装饰文案口径；视觉落在 LOOM --ln-* token。 */
+.ln-runtime-settings .pi-provider-panel{display:grid;gap:16px;padding:17px;border:1px solid var(--ln-soft-line);border-radius:16px;background:var(--ln-glass-raised);box-shadow:0 8px 24px #23303b08}
+.ln-runtime-settings .pi-provider-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.ln-runtime-settings .pi-provider-heading>div{display:grid;gap:3px;min-width:0}
+.ln-runtime-settings .pi-provider-kicker{font-size:14px;font-weight:650;color:var(--ln-text)}
+.ln-runtime-settings .pi-provider-heading p{font-size:12px;line-height:1.6;color:var(--ln-muted)}
+.ln-runtime-settings .pi-provider-status{display:inline-flex;align-items:center;min-height:24px;padding:2px 9px;border-radius:999px;background:var(--ln-soft-fill);color:var(--ln-muted);font-size:11px;font-weight:600;white-space:nowrap}
+.ln-runtime-settings .pi-provider-status.is-ok{color:var(--ln-success);background:color-mix(in srgb,var(--ln-success) 10%,transparent)}
+.ln-runtime-settings .pi-provider-status.is-dirty{color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 9%,transparent)}
+.ln-runtime-settings .pi-provider-status.is-error{color:var(--ln-danger);background:color-mix(in srgb,var(--ln-danger) 9%,transparent)}
+.ln-runtime-settings .pi-provider-group{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.ln-runtime-settings .pi-api-option{position:relative;min-width:0;cursor:pointer}
+.ln-runtime-settings .pi-api-option.is-locked{cursor:default}
+.ln-runtime-settings .pi-api-input{position:absolute;inset:0;opacity:0;pointer-events:none}
+.ln-runtime-settings .pi-api-card{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:48px;padding:9px 8px;border-radius:12px;background:var(--ln-soft-fill);box-shadow:inset 0 0 0 1px transparent;transition:background .16s ease,box-shadow .16s ease,transform .16s ease}
+.ln-runtime-settings .pi-api-option:hover .pi-api-card{background:color-mix(in srgb,var(--ln-soft-fill),var(--ln-blue) 3%)}
+.ln-runtime-settings .pi-api-option.is-selected .pi-api-card{background:color-mix(in srgb,var(--ln-blue) 7%,var(--ln-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ln-blue) 22%,transparent)}
+.ln-runtime-settings .pi-api-input:focus-visible+.pi-api-card{outline:2px solid var(--ln-blue);outline-offset:2px}
+.ln-runtime-settings .pi-api-input:disabled+.pi-api-card{opacity:.55}
+.ln-runtime-settings .pi-api-option.is-selected .pi-api-input:disabled+.pi-api-card{opacity:.82}
+.ln-runtime-settings .pi-api-icon{display:grid;place-items:center;width:27px;height:27px;flex:0 0 27px;border-radius:9px;background:var(--ln-bg);color:var(--ln-muted)}
+.ln-runtime-settings .pi-api-option.is-selected .pi-api-icon{color:var(--ln-blue)}
+.ln-runtime-settings .pi-api-copy{display:grid;gap:2px;min-width:0}
+.ln-runtime-settings .pi-api-copy strong{font-size:12px;font-weight:650;line-height:1.25}
+.ln-runtime-settings .pi-api-copy small{font-size:10px;line-height:1.35;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-runtime-settings .pi-provider-field{display:grid;gap:7px;min-width:0;font-size:12px}
+.ln-runtime-settings .pi-provider-field>span{font-weight:600;color:var(--ln-text)}
+.ln-runtime-settings .pi-provider-field input{width:100%;min-height:40px;padding:9px 11px;border:1px solid transparent;border-radius:10px;background:var(--ln-soft-fill);color:var(--ln-text);font-size:13px}
+.ln-runtime-settings .pi-provider-field input:focus{outline:0;border-color:color-mix(in srgb,var(--ln-blue) 30%,transparent);background:var(--ln-bg)}
+.ln-runtime-settings .pi-provider-field small{font-size:11px;line-height:1.55;color:var(--ln-muted)}
+.ln-runtime-settings .pi-provider-secret-card{display:grid;gap:13px;padding:13px;border-radius:13px;background:var(--ln-soft-fill)}
+.ln-runtime-settings .pi-provider-secret-card>header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ln-runtime-settings .pi-provider-secret-card>header strong{font-size:13px;font-weight:650}
+.ln-runtime-settings .pi-provider-secret-card>header span{font-size:10px;color:var(--ln-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-runtime-settings .pi-provider-secret-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.ln-runtime-settings .pi-provider-secret-card .pi-provider-field input{background:var(--ln-bg)}
+.ln-runtime-settings .pi-provider-key-hint{margin:0;font-size:11px;line-height:1.6;color:var(--ln-muted)}
+.ln-runtime-settings .pi-provider-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:13px;border-top:1px solid var(--ln-soft-line)}
+.ln-runtime-settings .pi-provider-footer-state{min-width:0;font-size:12px;color:var(--ln-muted)}
+.ln-runtime-settings .pi-provider-footer-state.is-ok{color:var(--ln-success)}
+.ln-runtime-settings .pi-provider-footer-state.is-dirty{color:var(--ln-text);font-weight:550}
+.ln-runtime-settings .pi-provider-footer-state.is-error{color:var(--ln-danger)}
+.ln-runtime-settings .pi-provider-save{min-width:96px;background:var(--ln-blue)!important;color:#fff!important}
+.ln-runtime-settings .runtime-startup-advanced{border:1px solid var(--ln-soft-line);border-radius:13px;background:var(--ln-glass-raised)}
+.ln-runtime-settings .runtime-startup-advanced>summary{display:flex;align-items:center;min-height:44px;padding:9px 13px;border-radius:13px;cursor:pointer;list-style:none;color:var(--ln-muted)}
+.ln-runtime-settings .runtime-startup-advanced>summary::-webkit-details-marker{display:none}
+.ln-runtime-settings .runtime-startup-advanced>summary:before{content:'›';display:inline-grid;place-items:center;width:18px;font-size:15px;transition:transform .16s ease}
+.ln-runtime-settings .runtime-startup-advanced[open]>summary:before{transform:rotate(90deg)}
+.ln-runtime-settings .runtime-startup-advanced-copy{display:flex;align-items:baseline;gap:9px;min-width:0}
+.ln-runtime-settings .runtime-startup-advanced-copy strong{font-size:12px;font-weight:650;color:var(--ln-text)}
+.ln-runtime-settings .runtime-startup-advanced-copy small{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-runtime-settings .runtime-startup-advanced>.runtime-startup-section{margin:0 12px 12px;padding:12px;border-radius:10px;background:var(--ln-soft-fill)}
+.ln-runtime-settings .runtime-startup-advanced .runtime-startup-inspection{margin-bottom:0}
+@media(max-width:720px){
+.ln-runtime-settings .pi-provider-group{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ln-runtime-settings .pi-provider-secret-grid{grid-template-columns:minmax(0,1fr)}
+.ln-runtime-settings .pi-provider-heading,.ln-runtime-settings .pi-provider-footer{align-items:flex-start;flex-direction:column}
+.ln-runtime-settings .pi-provider-save{width:100%}
+}
+@media(max-width:420px){.ln-runtime-settings .pi-provider-group{grid-template-columns:minmax(0,1fr)}}
