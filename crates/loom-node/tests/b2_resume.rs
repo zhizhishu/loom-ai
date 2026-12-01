@@ -163,11 +163,17 @@ fn acceptance() -> Result<()> {
         .trim_start_matches("https://")
         .to_owned();
     session = login(&host, &a)?;
+    // Frames already on disk when the new listener opens do not prove the node reconnected.
+    let persisted = api_json(
+        "GET", &host, &format!("/api/v1/nodes/runs/{run_id}/output/1"), &session, None,
+    )?;
+    let persisted_frames = persisted["frames"].as_array().context("frames")?.len();
+    wait_remote_online(&host, &a, &mut session, Duration::from_secs(30))?;
     let after = wait_frames(
         &host,
         &session,
         &run_id,
-        before_frames + 1,
+        before_frames.max(persisted_frames) + 1,
         Duration::from_secs(40),
     )?;
     assert_contiguous(&after)?;
