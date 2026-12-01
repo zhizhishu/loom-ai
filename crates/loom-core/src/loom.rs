@@ -4569,6 +4569,10 @@ fn acceptance_report_sync(
 ) -> Result<Option<LoomArtifactRegisterResult>> {
     let connection = database.connection();
     let workspace = mission_workspace(connection, mission_id)?;
+    // A remote workspace root may use another OS's path syntax. Never write its report relative to this Host's CWD.
+    if !workspace.is_absolute() {
+        return Ok(None);
+    }
     let (goal, task_title, criteria_json) = connection.query_row(
         "SELECT plan.goal, task.title, task.acceptance_criteria_json
          FROM loom_plan AS plan JOIN loom_task AS task ON task.plan_id=plan.plan_id

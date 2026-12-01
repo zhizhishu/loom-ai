@@ -7629,6 +7629,11 @@ mod tests {
 
         run_remote_codex_identity_contract_on(fixture, &run);
         run_remote_loom_claim_contract_on(fixture, &run, node);
+        #[cfg(not(windows))]
+        assert!(
+            !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(ROOT).exists(),
+            "a foreign workspace must not be created under the Host checkout"
+        );
 
         // (2) A genuinely different selection changes the NEXT Run only.
         fixture.finish_live_batch_runs();
