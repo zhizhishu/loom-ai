@@ -511,15 +511,23 @@ impl Hub {
         Ok(generation)
     }
 
-    /// Open or close this exact socket's session. A failure is not surfaced: presence is read
-    /// from the columns, and a later report rewrites them.
+    /// Open or close this exact socket's session. A failure is not fatal, because presence is read
+    /// from the columns and the next report rewrites them, but it is reported: a lost open leaves a
+    /// live socket offline and a lost close leaves a dead one online. The message names neither the
+    /// node, the socket nor a credential, because a log is not an authority.
     fn report_session(&self, node_id: &str, generation: u64, connected: bool) {
         let socket_id = generation.to_string();
-        let _ = if connected {
+        let recorded = if connected {
             self.store.open_device_session(node_id, &socket_id)
         } else {
             self.store.close_device_session(node_id, &socket_id)
         };
+        if recorded.is_err() {
+            eprintln!(
+                "node session {} report failed",
+                if connected { "open" } else { "close" }
+            );
+        }
     }
 
     async fn set_run_bundle_versions(&self, node_id: &str, generation: u64, versions: Vec<u32>) {
@@ -611,6 +619,8 @@ impl Hub {
             let Some(node) = inner.nodes.get_mut(node_id) else {
                 return;
             };
+            // Presence belongs to the socket whose generation is current. Detaching a replaced
+            // socket changes nothing, so the replacement keeps its outbound and its open session.
             if node.generation != generation {
                 return;
             }
@@ -623,8 +633,9 @@ impl Hub {
         // deadline, and no stale frame can be delivered to its replacement.
         computer::fail_computer_waiters(&mut inner, node_id);
         drop(inner);
-        // Only the socket that owns the session closes it; a late close of a replaced socket is
-        // ignored above, exactly as the upstream session decision requires.
+        // Only the socket that owns the session closes it, and it closes the session its own
+        // generation opened: a late close of a replaced socket is ignored above, and the store's
+        // socket fence would ignore it as well.
         self.report_session(node_id, generation, false);
         if let Some(pipes) = self.pipes.get() {
             pipes.node_disconnected(node_id, generation).await;
@@ -1524,6 +1535,9 @@ impl Hub {
         let (tx, mut incoming) = mpsc::channel(OUTBOUND_QUEUE);
         let (urgent_tx, mut urgent_incoming) = mpsc::channel(16);
         let writer_acks = Arc::clone(&acks);
+        // The writer owns the only sink, so its termination is a socket fact the reader has to see:
+        // a sink that died first must not keep the session open behind a read that never returns.
+        let (writer_exit_tx, mut writer_exit_rx) = oneshot::channel();
         let mut writer = tokio::spawn(async move {
             loop {
                 let Some(item) = receive_outbound(&mut urgent_incoming, &mut incoming).await else {
@@ -1542,6 +1556,7 @@ impl Hub {
                 }
             }
             let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
+            let _ = writer_exit_tx.send(());
         });
         let outbound = Outbox {
             tx: tx.clone(),
@@ -1557,6 +1572,9 @@ impl Hub {
             let frame = if welcomed {
                 tokio::select! {
                     _ = &mut cancel_rx => break,
+                    // Nothing can be sent on this socket any more, so the session it opened is
+                    // closed now rather than at the peer's next read.
+                    _ = &mut writer_exit_rx => break,
                     frame = stream.next() => frame,
                 }
             } else {
@@ -1911,11 +1929,17 @@ impl Hub {
         drop(stored_cancel);
         drop(tx);
         drop(urgent_tx);
-        if tokio::time::timeout(Duration::from_secs(2), &mut writer).await.is_err() {
-            // An unresponsive peer cannot keep a detached writer alive forever.
-            // No successful delivery or process completion is inferred here.
-            writer.abort();
-            let _ = writer.await;
+        match tokio::time::timeout(Duration::from_secs(2), &mut writer).await {
+            Ok(Ok(())) => {}
+            // A panicked or cancelled writer is reported by its termination alone: what it carried
+            // is not repeated in a log.
+            Ok(Err(_)) => eprintln!("node writer terminated abnormally"),
+            Err(_) => {
+                // An unresponsive peer cannot keep a detached writer alive forever.
+                // No successful delivery or process completion is inferred here.
+                writer.abort();
+                let _ = writer.await;
+            }
         }
     }
 }

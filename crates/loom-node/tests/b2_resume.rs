@@ -188,19 +188,28 @@ fn acceptance() -> Result<()> {
         );
     }
 
-    let killed = Instant::now();
-    if let Some(mut node) = processes.node.take() {
-        let _ = node.kill();
-        let _ = node.wait();
-    }
-    thread::sleep(Duration::from_secs(5));
+    // Presence is the session the socket opened, so prove it is fresh while that socket is still
+    // live: a row left over from an earlier process must not satisfy this check.
     session = login(&host, &a)?;
-    let mid = api_json("GET", &host, "/api/v1/nodes", &session, None)?;
-    let remote = node_with_role(&mid, "remote")?;
+    let listed = api_json("GET", &host, "/api/v1/nodes", &session, None)?;
+    let remote = node_with_role(&listed, "remote")?;
     if remote["status"] != "online" {
-        bail!("node was marked offline before the heartbeat grace: {remote}");
+        bail!("remote node was not online before the kill: {remote}");
     }
     let remote_id = remote["nodeId"].as_str().context("node id")?.to_owned();
+
+    let killed = Instant::now();
+    let Some(mut node) = processes.node.take() else {
+        bail!("the node process is not running");
+    };
+    node.kill().context("failed to kill the node process")?;
+    let status = node.wait().context("failed to reap the node process")?;
+    if status.success() {
+        bail!("node exited on its own instead of being killed: {status}");
+    }
+
+    // The old post-kill heartbeat grace is gone: presence is the session columns, so the killed
+    // socket's close must be visible inside the same 45 seconds, with its CLI report retained.
     let mut offline = false;
     while killed.elapsed() < Duration::from_secs(45) {
         let listed = api_json("GET", &host, "/api/v1/nodes", &session, None)?;

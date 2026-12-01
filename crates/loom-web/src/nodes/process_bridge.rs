@@ -72,6 +72,14 @@ impl Hub {
         hub.store
             .rpc_recover(now)
             .map_err(|code| anyhow::anyhow!(code.code()))?;
+        // A fresh Hub owns no socket yet, so an open session a previous process left behind is
+        // stale presence rather than a connected node: close it here, and only here. The store's
+        // own open path (the pairing and node-exec CLI processes, which run beside a live Host)
+        // and a reused Hub keep the sessions their own sockets hold. A store failure is reported
+        // as a code; no node id, socket id or credential enters the message.
+        hub.store
+            .close_stale_device_sessions()
+            .map_err(|_| anyhow::anyhow!("node_session_reset_failed"))?;
         let rpc = super::workspace_rpc::transport(&hub);
         hub.workspace_transport
             .set(rpc.clone())

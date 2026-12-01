@@ -1002,6 +1002,27 @@ impl NodeStore {
         Ok(held)
     }
 
+    /// Close every session a previous Host process left open. A fresh Hub owns no live socket, so
+    /// an open nonlocal row is stale presence rather than a connected node; the store's own open
+    /// path and a Hub that is reused keep the sessions their own sockets hold. The close is clamped
+    /// to the open stamp, so a row whose open is later than the Host clock still reads offline, and
+    /// `last_heartbeat` is left alone as the display-only last-seen for people. The returned count
+    /// is the only report; a node id, a socket id and a credential are never part of it.
+    pub fn close_stale_device_sessions(&self) -> Result<usize> {
+        let at = now_stamp();
+        let connection = self.lock()?;
+        let closed = connection.execute(
+            "UPDATE execution_node
+                SET session_closed_at=CASE WHEN session_opened_at IS NOT NULL
+                                                AND session_opened_at > ?1
+                                           THEN session_opened_at ELSE ?1 END
+              WHERE role <> 'local' AND session_opened_at IS NOT NULL
+                AND (session_closed_at IS NULL OR session_closed_at < session_opened_at)",
+            [at],
+        )?;
+        Ok(closed)
+    }
+
     pub fn begin_dispatch(
         &self,
         run_id: &str,
@@ -1447,6 +1468,122 @@ mod tests {
             "a revoked node gains no session"
         );
         assert!(!store.device_session_held("node_a").unwrap());
+    }
+
+    /// A fresh Host closes only what a previous process left open: nonlocal rows, with a close that
+    /// is never earlier than the open it closes and a last heartbeat that stays the display-only
+    /// last-seen. A later socket still opens and closes its own session, so the reset cannot lock a
+    /// node out.
+    #[test]
+    fn a_fresh_host_closes_only_stale_nonlocal_sessions_and_keeps_the_last_heartbeat() {
+        let store = NodeStore::open_ephemeral().unwrap();
+        store
+            .insert_remote("node_remote", "desk", &"ab".repeat(32))
+            .unwrap();
+        store
+            .insert_remote("node_ahead", "ahead", &"cd".repeat(32))
+            .unwrap();
+        let now = now_stamp();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO execution_node(
+                    node_id, display_name, role, os, arch, token_digest, paired_at, revoked_at, last_heartbeat
+                 ) VALUES('host', '本机', 'local', 'linux', 'x86_64', NULL, ?1, NULL, ?1)",
+                [now],
+            )
+            .unwrap();
+        assert!(
+            store
+                .apply_device_session_report(
+                    "node_remote",
+                    &report(SessionReportState::Connected, "2026-11-17T10:00:00.000Z", "1")
+                )
+                .unwrap()
+        );
+        assert!(
+            store
+                .apply_device_session_report(
+                    "node_ahead",
+                    &report(SessionReportState::Connected, "2999-01-01T00:00:00.000Z", "1")
+                )
+                .unwrap(),
+            "an open stamp ahead of the Host clock is still a session"
+        );
+        // The local node has no socket of its own; even a session written onto its row stays its own.
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE execution_node SET session_opened_at=?1, session_socket_id='1'
+                  WHERE node_id='host'",
+                ["2026-11-17T10:00:00.000Z"],
+            )
+            .unwrap();
+        let heartbeat = |node_id: &str| {
+            store
+                .list_nodes()
+                .unwrap()
+                .into_iter()
+                .find(|node| node.node_id == node_id)
+                .and_then(|node| node.last_heartbeat)
+        };
+        let remote_seen = heartbeat("node_remote");
+        assert!(remote_seen.is_some(), "the open report is the display time too");
+        assert!(store.device_session_held("node_remote").unwrap());
+
+        assert_eq!(store.close_stale_device_sessions().unwrap(), 2);
+
+        assert!(!store.device_session_held("node_remote").unwrap());
+        assert_eq!(
+            heartbeat("node_remote"),
+            remote_seen,
+            "closing a stale session is not a new sighting"
+        );
+        let (opened, closed): (Option<String>, Option<String>) = store
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT session_opened_at, session_closed_at FROM execution_node
+                  WHERE node_id='node_ahead'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(closed.is_some(), "the future open is closed too");
+        assert_eq!(opened, closed, "a close is never earlier than the open it closes");
+        assert!(!store.device_session_held("node_ahead").unwrap());
+        assert!(
+            store.device_session_held("host").unwrap(),
+            "the reset never closes the local row"
+        );
+        assert_eq!(
+            store.close_stale_device_sessions().unwrap(),
+            0,
+            "a closed row is not closed twice"
+        );
+
+        assert!(
+            store
+                .apply_device_session_report(
+                    "node_remote",
+                    &report(SessionReportState::Connected, "2026-11-18T10:00:00.000Z", "2")
+                )
+                .unwrap(),
+            "a later socket opens after the reset"
+        );
+        assert!(store.device_session_held("node_remote").unwrap());
+        assert!(
+            store
+                .apply_device_session_report(
+                    "node_remote",
+                    &report(SessionReportState::Disconnected, "2026-11-18T10:00:10.000Z", "2")
+                )
+                .unwrap(),
+            "and closes its own session"
+        );
+        assert!(!store.device_session_held("node_remote").unwrap());
     }
 
     #[test]
