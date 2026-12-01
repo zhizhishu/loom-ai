@@ -652,6 +652,7 @@ impl CospanClient {
         let mut c = self.command(&self.node);
         c.env("COSPAN_HOME", &self.home)
             .env("COSPAN_LOOM_MANAGED", "1")
+            .env("COSPAN_CONFIG", &self.config)
             .env("COSPAN_NO_UPDATE_CHECK", "1")
             .arg(&self.entry);
         c

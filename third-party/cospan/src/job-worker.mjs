@@ -113,7 +113,9 @@ export function launchDetachedJob({
   }
   const root = repoRoot(cwd);
   const { config } = loadEffectiveConfig({ workspaceRoot: root, explicitConfigPath });
-  const effectivePermissions = permissions || resolveEffectivePermissions(config, driver.id);
+  const effectivePermissions = resolveEffectivePermissions(config, driver.id, {
+    restricted: permissions === 'restricted', unrestricted: permissions === 'unrestricted',
+  });
   const resolvedCfg = resolveJobModelAndEffort({ driver, model, effort, config, prior });
   const id = makeJobId(driver.id);
   const paths = buildJobArtifactPaths(path.join(workspaceStateDir(root), 'jobs'), id);
