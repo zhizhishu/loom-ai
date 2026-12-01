@@ -30,6 +30,14 @@
 .ln-rail .ln-icon-button{width:36px;height:36px;margin-bottom:0;border-radius:7px!important}.ln-rail .ln-icon{width:21px;height:21px}
 .ln-rail .ln-icon-button.is-active{background:#00000012!important;color:var(--ln-text)!important}.ln-rail-bottom{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:12px}
 .ln-user-button{width:32px;height:32px;border-radius:50%!important;background:#dce8ff!important;color:#477dff!important;font-weight:600!important;font-size:13px!important}
+.ln-app .ln-update-badge{display:flex;flex-direction:column;align-items:center;justify-content:center;width:44px;min-height:42px;padding:3px 2px;border-radius:9px;gap:1px;color:var(--ln-muted);background:transparent;font-size:10px;font-weight:600;line-height:1.1;text-align:center;font-variant-numeric:tabular-nums}
+.ln-app .ln-update-badge .ln-icon{width:17px;height:17px}
+.ln-app .ln-update-badge span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-app .ln-update-badge:hover{background:var(--ln-hover);color:var(--ln-text)}
+.ln-app .ln-update-badge.is-available,.ln-app .ln-update-badge.is-downloading{color:var(--ln-blue);background:color-mix(in srgb,var(--ln-blue) 8%,transparent)}
+.ln-app .ln-update-badge.is-ready{color:var(--ln-success);background:color-mix(in srgb,var(--ln-success) 9%,transparent)}
+.ln-app .ln-update-badge.is-installing{color:var(--ln-blue);background:var(--ln-soft-fill)}
+.ln-app .ln-update-badge.is-failed{color:var(--ln-danger);background:color-mix(in srgb,var(--ln-danger) 7%,transparent)}
 .ln-frame{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden;border-radius:16px;background:var(--ln-bg);box-shadow:0 0 0 1px #00000002}
 .ln-sidebar{width:264px;flex:0 0 264px;min-height:0;display:flex;flex-direction:column;background:var(--ln-side);overflow:hidden}
 .ln-sidebar-head{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;padding:0 14px 0 16px}
@@ -320,3 +328,5 @@ a.ln-openui-chip{color:var(--ln-blue);text-decoration:underline;text-underline-o
 @keyframes ln-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}
 @media (prefers-reduced-motion:reduce){.ln-chat-loading i{animation:none}}
 @media (forced-colors:active){.ln-chat-loading i{forced-color-adjust:none;animation:none;background:Canvas;border:1px solid ButtonText}}
+
+@media(max-width:520px){.ln-app .ln-update-badge{width:34px;min-height:37px;font-size:8.5px}.ln-app .ln-update-badge .ln-icon{width:16px;height:16px}}

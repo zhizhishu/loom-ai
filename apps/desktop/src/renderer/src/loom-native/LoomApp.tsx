@@ -38,6 +38,8 @@ import { resolveRoomPermission, roomPort, type RoomPort } from './room-service'
 import { useInterfaceLanguage, useUiText } from '../interface-language'
 import { formatThreadTitle } from '../camp-title'
 import { displayAgentCopy } from '../seed-copy'
+import { useAppUpdates } from '../useAppUpdates'
+import { UpdateRailBadge, updateApiForShell } from './UpdateRailBadge'
 
 // Load optional editors only when opened; keep them mounted after first use so
 // transport-unknown drafts cannot be discarded by closing a modal.
@@ -81,6 +83,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
   const interfaceLanguage = useInterfaceLanguage()
   const railLabel = (chinese: string, english: string) => interfaceLanguage === 'en' ? english : chinese
   const data = useLoomData(environment)
+  const shellUpdates = useAppUpdates(updateApiForShell(environment))
   const piQuestions = usePiQuestions(environment.client)
   const [hasMcpConnection, setHasMcpConnection] = useState(false)
   const [boardOpen,setBoardOpen] = useState(false)
@@ -430,7 +433,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       }}/>
       <IconButton icon="files" label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}/>
       <IconButton icon="people" label={t('管理助手')} active={studioOpen} onClick={() => manageAssistant(activeAgent?.agentId)}/>
-      <RailBottom><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/>{pendingCount>0&&<small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small>}<IconButton icon="clock" label={t('会话活动')} onClick={() => setModal('history')}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
+      <RailBottom><IconButton icon="inbox" label={t('待发送')} active={pendingOpen} onClick={() => setPendingOpen(true)}/>{pendingCount>0&&<small aria-label={t('待发送 {0} 条', pendingCount)}>{pendingCount}</small>}<IconButton icon="clock" label={t('会话活动')} onClick={() => setModal('history')}/><UpdateRailBadge snapshot={shellUpdates.snapshot} onOpen={() => leaveSettings(() => openSettings('about'))}/><ProfileMenu theme={theme} shortcutKey={shortcutKey} cloudUser={environment.cloudPeople?.current ?? null} onSettings={() => openSettings()} onHistory={() => setModal('history')} onLogout={onLogout}/></RailBottom>
     </nav>
       <section ref={frameRef} className="ln-frame" aria-label={t('LOOM 工作空间')} style={{ '--ln-sidebar-width': `${panelWidths.sidebar}px`, '--ln-inspector-width': `${panelWidths.inspector}px` } as React.CSSProperties}>
         {settingsSection ? <SettingsPage section={settingsSection} onLeaveGuard={registerSettingsLeave} onSection={setSettingsSection} environment={environment} agents={data.agents} theme={theme} onTheme={setTheme} threadId={active?.threadId ?? undefined} onLogout={onLogout} onRefreshWorkspace={() => { void data.refresh().catch(report) }} onManageAssistants={() => manageAssistant(activeAgent?.agentId)} onStartWorkspace={root => { setSettingsSection(null); beginWorkIn(root) }} onChanged={() => { setCapabilityEpoch(value => value + 1); void data.refresh().catch(report) }}/>

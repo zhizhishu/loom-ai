@@ -10,7 +10,7 @@ describe('settings entry points', () => {
     expect(app).toContain('<ProfileMenu')
     expect(app).toContain("event.key === ','")
     expect(app).toMatch(/<section[^>]*className="ln-frame"[\s\S]*<SettingsPage/)
-    expect(app).toContain("label=\"工作目录\" active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}")
+    expect(app).toContain("label={railLabel('工作目录','Workspace folders')} active={settingsSection === 'workspace'} onClick={() => leaveSettings(() => openSettings('workspace'))}")
     expect(app).toMatch(/const openSettings = [^\n]*safeInspectorAction\(/)
     expect(app).toContain('onCreated={openCreatedConversation}')
     expect(app).toContain('onCreatedConversation={openCreatedConversation}')
@@ -18,7 +18,7 @@ describe('settings entry points', () => {
     expect(existsSync(new URL('./NativeSetup.tsx', import.meta.url))).toBe(false)
   })
   it('asks before the rail 对话 button leaves settings with unsaved changes', () => {
-    expect(app).toMatch(/label="对话"[^\n]*onClick=\{\(\) => leaveSettings\(\(\) => \{ setSettingsSection\(null\)/)
+    expect(app).toMatch(/label=\{railLabel\('对话','Threads'\)\}[^\n]*onClick=\{\(\) => leaveSettings\(\(\) => \{ setSettingsSection\(null\)/)
   })
   it('asks before selecting a conversation leaves settings with unsaved changes', () => {
     expect(app).toMatch(/const select = [^\n]*=> leaveSettings\(\(\) => \{ void selectNow\(/)
