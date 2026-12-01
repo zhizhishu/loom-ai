@@ -12,7 +12,7 @@ const fixture=await realpath(await mkdtemp(join(tmpdir(),'rovai-resource-perf-')
 const data=join(fixture,'core'), workspace=join(fixture,'workspace')
 await mkdir(workspace)
 console.log(JSON.stringify({channel:'automatic_acceptance',dataDir:data,skillLibraryRoot:join(data,'skills'),mcpConfigPath:join(data,'mcp.json'),runtime:false}))
-const host=launchHost(process.env.ROVAI_HOST_BIN ?? join(root,'target/debug',process.platform==='win32'?'rovai-host.exe':'rovai-host'),[...coreDataDirectoryArguments(data),'--skill-library-root',join(data,'skills'),'--mcp-config-path',join(data,'mcp.json')],{cwd:root})
+const host=launchHost(process.env.ROVAI_HOST_BIN ?? join(root,'target/debug',process.platform==='win32'?'loom-host.exe':'loom-host'),[...coreDataDirectoryArguments(data),'--skill-library-root',join(data,'skills'),'--mcp-config-path',join(data,'mcp.json')],{cwd:root})
 try {
  await within(host.ready)
  const members=await host.request('members.list')

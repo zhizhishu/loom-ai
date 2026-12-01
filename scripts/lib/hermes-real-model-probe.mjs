@@ -10,7 +10,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {parse} from 'yaml'
 import {startQualificationCore} from './qualification-core.mjs'
 import {composerDocumentForAddress} from './create-configured-camp.mjs'
-import {debugCorePath} from './core-binary-paths.mjs'
+import {debugCorePath, debugProgramPaths} from './core-binary-paths.mjs'
 
 export async function runRealModelProbe(officialSource, python, secondModel) {
   assert(secondModel, 'Supply a second real model ID supported by the configured provider')
@@ -31,7 +31,7 @@ export async function runRealModelProbe(officialSource, python, secondModel) {
   const userHome = join(root, 'user'), nativeHome = join(userHome, '.hermes')
   const project = join(root, 'project'), data = join(root, 'data'), source = join(root, 'hermes-agent')
   for (const path of [nativeHome, project, data, join(userHome, '.local/bin')]) await mkdir(path, {recursive: true, mode: 0o700})
-  await symlink(join(repository, 'target/debug/rovai'), join(userHome, '.local/bin/rovai'))
+  await symlink(debugProgramPaths({ repositoryRoot: repository }).cli, join(userHome, '.local/bin/rovai'))
   execFileSync('git', ['clone', '--shared', '--no-hardlinks', officialSource, source], {stdio: 'pipe'})
   await cp(join(officialSource, 'install-stamp.json'), join(source, 'install-stamp.json'))
   const nativeCommit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: source, encoding: 'utf8'}).trim()

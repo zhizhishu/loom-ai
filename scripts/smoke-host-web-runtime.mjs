@@ -22,7 +22,7 @@ const skills = join(fixture, 'skills')
 const workspace = join(fixture, 'workspace')
 for (const directory of [data, skills, workspace]) await mkdir(directory, { mode: 0o700 })
 console.log(JSON.stringify({ channel: 'automatic_acceptance', fixture, data, skills, workspace, mcp: join(data, 'mcp.json') }))
-const hostBinary = resolve(process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug/rovai-host'))
+const hostBinary = resolve(process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug/loom-host'))
 const webUi = resolve(process.env.ROVAI_WEB_UI ?? join(repository, 'out/web'))
 const desktopEntry = process.env.ROVAI_HOST_ENTRY === 'desktop'
 let administrator = randomBytes(32).toString('hex')

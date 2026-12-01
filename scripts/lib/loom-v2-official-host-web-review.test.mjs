@@ -16,7 +16,7 @@ import { launchHost } from './host-test-client.mjs'
 import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
-const binary = process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'rovai-host.exe' : 'rovai-host')
+const binary = process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 const CRITERIA_VERSION = 'official-host-web-review-v1'
 const CRITERION = 'evidence-visible'
 const TASKS = ['official-web-worker-a', 'official-web-worker-b']

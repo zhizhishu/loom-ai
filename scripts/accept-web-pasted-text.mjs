@@ -12,7 +12,7 @@ const dataDir = join(fixture, 'data'), skills = join(fixture, 'skills'), profile
 const output = process.env.ROVAI_WEB_PASTE_OUTPUT ?? join(fixture, 'evidence')
 await mkdir(output, { recursive: true })
 console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir, skillLibraryRoot: skills, browserProfile: profile, runtime: false }))
-const host = launchHost(join(repository, 'target/debug/rovai-host'), [
+const host = launchHost(join(repository, 'target/debug/loom-host'), [
   ...coreDataDirectoryArguments(dataDir), '--skill-library-root', skills, '--mcp-config-path', join(dataDir, 'mcp.json')
 ], { cwd: repository })
 let browser

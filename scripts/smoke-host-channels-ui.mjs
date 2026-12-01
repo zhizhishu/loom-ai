@@ -17,7 +17,7 @@ const data = join(fixture, 'data'), skills = join(fixture, 'skills')
 await mkdir(skills)
 const output = resolve(process.env.ROVAI_CHANNEL_UI_OUTPUT ?? join(fixture, 'evidence')); await mkdir(output, { recursive: true })
 console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir: data, skillLibraryRoot: skills, mcpConfigPath: join(data, 'mcp.json'), runtime: false, platformService: 'fixture' }))
-const host = launchHost(join(root, 'target/debug/rovai-host'), [...coreDataDirectoryArguments(data), '--skill-library-root', skills, '--mcp-config-path', join(data, 'mcp.json')], { cwd: fixture })
+const host = launchHost(join(root, 'target/debug/loom-host'), [...coreDataDirectoryArguments(data), '--skill-library-root', skills, '--mcp-config-path', join(data, 'mcp.json')], { cwd: fixture })
 let browser, release, server, serverClosed, stage = 'startup'
 const callbacks = [], operations = []
 const snapshot = { schemaVersion: 4, channels: [], pendingBindingCount: 0, bindingIssueCount: 0, activeQrAttempt: null, activeProvisioning: null }
@@ -106,7 +106,7 @@ try {
   stage = 'standalone channel boundary'
   const serverData = join(fixture, 'server-data')
   console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir: serverData, skillLibraryRoot: join(serverData, 'skills'), mcpConfigPath: join(serverData, 'mcp.json'), runtime: false }))
-  server = spawn(join(root, 'target/debug/rovai-server'), ['--data-dir', serverData, '--web-ui', join(root, 'out/web'), '--listen', '127.0.0.1:0'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  server = spawn(join(root, 'target/debug/loom-server'), ['--data-dir', serverData, '--web-ui', join(root, 'out/web'), '--listen', '127.0.0.1:0'], { stdio: ['ignore', 'pipe', 'pipe'] })
   let serverOutput = ''
   server.stdout.on('data', bytes => { serverOutput += bytes }); server.stderr.on('data', bytes => { serverOutput += bytes })
   serverClosed = new Promise(resolve => server.once('close', resolve))

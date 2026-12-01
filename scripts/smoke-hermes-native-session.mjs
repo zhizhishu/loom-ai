@@ -12,7 +12,7 @@ import {tmpdir} from 'node:os'
 import {DatabaseSync} from 'node:sqlite'
 import {createHash, randomUUID} from 'node:crypto'
 import {startQualificationCore} from './lib/qualification-core.mjs'
-import {debugCorePath} from './lib/core-binary-paths.mjs'
+import {debugCorePath, debugProgramPaths} from './lib/core-binary-paths.mjs'
 import {createConfiguredCampAndSend, composerDocumentForAddress} from './lib/create-configured-camp.mjs'
 import {createHermesAcpObserver, holdHermesSession} from './lib/hermes-acp-observer.mjs'
 
@@ -34,7 +34,7 @@ for (const p of [nativeHome, project, data]) await mkdir(p, {recursive: true, mo
 // The test user's normal CLI installation precedes Gateway/Core startup.
 // A Run must not create or repair the fixed installation entry.
 await mkdir(join(userHome, '.local/bin'), {recursive: true})
-await symlink(join(repository, 'target/debug/rovai'), join(userHome, '.local/bin/rovai'))
+await symlink(debugProgramPaths({repositoryRoot: repository}).cli, join(userHome, '.local/bin/rovai'))
 execFileSync('git', ['clone', '--shared', '--no-hardlinks', officialSource, source], {stdio: 'pipe'})
 await cp(join(officialSource, 'install-stamp.json'), join(source, 'install-stamp.json'))
 const nativeCommit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: source, encoding: 'utf8'}).trim()

@@ -3,17 +3,18 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { access, chmod, cp, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { startQualificationCore } from './lib/qualification-core.mjs'
+import { cliBesideCore } from './lib/core-binary-paths.mjs'
 import { composerDocumentForAddress } from './lib/create-configured-camp.mjs'
 const [fixture, executable, targetAdapter = 'codex-cli', scenario = 'full', nativeExecutable] = process.argv.slice(2)
 assert.ok(['full','cancel-only','steer-only','mixed-only'].includes(scenario))
 assert.ok(['codex-cli','claude-code-cli','pi','codebuddy-cli','qwen-code','grok-build','kiro-cli','zcode-app','trae-cn-cli','minimax-code-cli'].includes(targetAdapter))
 assert.ok(isAbsolute(fixture) && isAbsolute(executable))
 assert.ok(!nativeExecutable || isAbsolute(nativeExecutable))
-await access(join(dirname(executable), process.platform === 'win32' ? 'rovai.exe' : 'rovai'))
+await access(cliBesideCore(executable))
 assert.deepEqual(await readdir(fixture), [])
 const data = join(fixture, 'core'), project = join(fixture, 'project')
 await mkdir(data); await mkdir(project)

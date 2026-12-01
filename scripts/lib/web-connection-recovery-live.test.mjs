@@ -14,7 +14,7 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 test('production Web retains its mounted Composer and authentication across a real Host stop/restart', { timeout: 90_000 }, async t => {
   const root = resolve(import.meta.dirname, '../..')
   const uiDirectory = process.env.ROVAI_WEB_RECOVERY_UI_DIRECTORY ?? join(root, 'out/web')
-  const binary = process.env.ROVAI_HOST_BIN ?? join(root, 'target/debug/rovai-host')
+  const binary = process.env.ROVAI_HOST_BIN ?? join(root, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
   const chrome = process.env.ROVAI_REVIEW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   try { await access(binary); await access(chrome); await access(join(uiDirectory, 'index.html')) }
   catch { t.skip('Requires a built Host, WebUI and Chrome'); return }

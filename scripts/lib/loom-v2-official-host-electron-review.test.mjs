@@ -38,7 +38,7 @@ import { DUMMY_API_KEY, MOCK_MODEL_ID } from '../loom-v2-pi-loopback-provider.mj
 
 const repository = resolve(import.meta.dirname, '../..')
 const binary = process.env.ROVAI_HOST_BIN
-  ?? join(repository, 'target/debug', process.platform === 'win32' ? 'rovai-host.exe' : 'rovai-host')
+  ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 // The production Web bundle. Same convention as the other Host Web acceptances, and never built here.
 const uiDirectory = process.env.ROVAI_WEB_UI ?? join(repository, 'out/web')
 // Bare Electron shell with an isolated profile and remote debugging. It only renders the Host origin;

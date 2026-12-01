@@ -13,7 +13,7 @@ test('phone Memory uses production Web navigation and real Host writes', { timeo
   const dataDir = join(fixture, 'core'), output = process.env.ROVAI_MEMORY_WEB_OUTPUT ?? join(fixture, 'evidence')
   await mkdir(output, { recursive: true })
   console.log(JSON.stringify({ dataDir, skillLibraryRoot: join(dataDir,'skills'), mcpConfigPath: join(dataDir,'mcp.json'), runtime: false }))
-  const host = launchHost(process.env.ROVAI_HOST_BIN ?? join(repository,'target/debug/rovai-host'), [...coreDataDirectoryArguments(dataDir),'--skill-library-root',join(dataDir,'skills'),'--mcp-config-path',join(dataDir,'mcp.json')], { cwd: repository })
+  const host = launchHost(process.env.ROVAI_HOST_BIN ?? join(repository,'target/debug',process.platform==='win32'?'loom-host.exe':'loom-host'), [...coreDataDirectoryArguments(dataDir),'--skill-library-root',join(dataDir,'skills'),'--mcp-config-path',join(dataDir,'mcp.json')], { cwd: repository })
   let b
   try {
     await within(host.ready)

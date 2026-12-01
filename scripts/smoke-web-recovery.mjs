@@ -12,7 +12,7 @@ const data = join(fixture, 'data'), skills = join(fixture, 'skills')
 const output = resolve(process.env.ROVAI_RECOVERY_OUTPUT ?? join(fixture, 'evidence'))
 await mkdir(skills); await mkdir(output, { recursive: true })
 console.log(JSON.stringify({ channel: 'automatic_acceptance', dataDir: data, skillLibraryRoot: skills, mcpConfigPath: join(data, 'mcp.json'), runtime: false }))
-const launch = () => launchHost(join(root, 'target/debug/rovai-host'), [...coreDataDirectoryArguments(data), '--skill-library-root', skills, '--mcp-config-path', join(data, 'mcp.json')], { cwd: fixture })
+const launch = () => launchHost(join(root, 'target/debug/loom-host'), [...coreDataDirectoryArguments(data), '--skill-library-root', skills, '--mcp-config-path', join(data, 'mcp.json')], { cwd: fixture })
 let host = launch()
 let browser, stage = 'startup'
 const ready = `document.querySelector('.unified-sidebar')!==null && document.querySelector('.web-login-overlay')===null`

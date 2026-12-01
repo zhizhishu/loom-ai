@@ -33,7 +33,7 @@ async function reviewChrome() {
 }
 
 test('iPhone 390x844 keeps the phone flows in one column with the home bar respected', { timeout: 240_000 }, async t => {
-  const binary = process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug/rovai-host')
+  const binary = process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
   const uiDirectory = process.env.ROVAI_WEB_UI ?? join(repository, 'out/web')
   const executable = await reviewChrome()
   for (const [label, path] of [['Host', binary], ['production Web build', join(uiDirectory, 'index.html')], ['Chrome', executable]]) {

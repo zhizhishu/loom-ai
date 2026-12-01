@@ -92,7 +92,7 @@ export async function prepareLivePiHost({ configPath, providerKey, readyBudgetMs
   assert.match(config.hostExpectedSha256, /^[0-9a-f]{64}$/u, 'the same-source Host hash must be explicitly pinned')
   const binary = await verifyCoreBinary({ coreBinaryPath: config.coreBinaryPath, coreExpectedSha256: config.coreExpectedSha256 })
   const helper = await resolveBuiltinToolHelper({ coreBinaryPath: binary.path })
-  const hostPath = resolve(config.hostBinaryPath ?? join(dirname(binary.path), 'rovai-host.exe'))
+  const hostPath = resolve(config.hostBinaryPath ?? join(dirname(binary.path), 'loom-host.exe'))
   const hostSha256 = createHash('sha256').update(await readFile(hostPath)).digest('hex')
   assert.equal(hostSha256, config.hostExpectedSha256, 'Host bytes differ from the verified candidate')
   const uiDirectory = resolve(config.uiDirectory ?? join(dirname(hostPath), 'web-ui'))

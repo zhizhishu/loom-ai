@@ -23,7 +23,7 @@ import { DUMMY_API_KEY, MOCK_MODEL_ID } from '../loom-v2-pi-loopback-provider.mj
 
 const repository = resolve(import.meta.dirname, '../..')
 const binary = process.env.ROVAI_HOST_BIN
-  ?? join(repository, 'target/debug', process.platform === 'win32' ? 'rovai-host.exe' : 'rovai-host')
+  ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 const WORKER_KEY = 'LOOM_BRIDGE_MOCK_ONLY'
 const CRITERIA_VERSION = 'official-host-real-pi-review-v1'
 const CRITERION = 'pi-artifact-inspected'
