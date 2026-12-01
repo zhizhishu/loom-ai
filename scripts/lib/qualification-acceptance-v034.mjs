@@ -6,6 +6,11 @@ const EXPECTED_IDS = Object.freeze(
   Array.from({ length: 25 }, (_, index) => `ACC-${String(index + 1).padStart(3, '0')}`)
 )
 
+// Resolve frozen registry entries against the current tree without changing their digest.
+function currentSourcePath(source) {
+  return source.replace(/^crates\/rovai-(core|host|web|private-storage|process-boundary|runtime-entrypoint|local-ipc)\//, 'crates/loom-$1/')
+}
+
 export async function validateV034AcceptanceRegistry({
   root = resolve(import.meta.dirname, '../..'),
   registryPath = resolve(
@@ -28,7 +33,7 @@ export async function validateV034AcceptanceRegistry({
         || entry.selector.length < 8) {
       throw new Error(`v0.34 acceptance registry entry is malformed: ${entry.id}`)
     }
-    const source = resolve(root, entry.source)
+    const source = resolve(root, currentSourcePath(entry.source))
     if (source !== root && !source.startsWith(`${root}${sep}`)) {
       throw new Error(`v0.34 acceptance source escapes the repository: ${entry.id}`)
     }

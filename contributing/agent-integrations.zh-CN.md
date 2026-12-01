@@ -8,24 +8,24 @@ Rovai 通过原生协议连接编程智能体，让它们以队员的身份参�
 
 | 智能体 | 接入方式 | 状态 | 参考实现 |
 | --- | --- | --- | --- |
-| Codex CLI | App Server | 按平台开放 | [代码](../crates/rovai-core/src/codex.rs) |
-| Claude Code | Stream JSON | 按平台开放 | [代码](../crates/rovai-core/src/claude.rs) |
-| Pi Coding Agent | JSONL RPC + extension | 按平台开放 | [代码](../crates/rovai-core/src/pi.rs) |
-| OpenCode | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| GitHub Copilot CLI | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| Kiro CLI | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| Qoder CLI | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| CodeBuddy CLI | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| Qwen Code | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| TRAE CLI CN | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| Kimi Code | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| Grok Build | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| DeepSeek Harness | ACP | 按平台开放 | [代码](../crates/rovai-core/src/acp.rs) |
-| ZCode | Native App Server | 按平台开放 | [代码](../crates/rovai-core/src/zcode.rs) |
-| Antigravity | Native application CLI | 按平台开放 | [代码](../crates/rovai-core/src/antigravity.rs) |
-| Cline | ACP | 暂缓公开 | [代码](../crates/rovai-core/src/acp.rs) |
-| Command Code | ACP | 暂缓公开 | [代码](../crates/rovai-core/src/command_code_acp.rs) |
-| Cursor Agent | ACP + vendor extensions | 待资格验证 | [代码](../crates/rovai-core/src/acp.rs) |
+| Codex CLI | App Server | 按平台开放 | [代码](../crates/loom-core/src/codex.rs) |
+| Claude Code | Stream JSON | 按平台开放 | [代码](../crates/loom-core/src/claude.rs) |
+| Pi Coding Agent | JSONL RPC + extension | 按平台开放 | [代码](../crates/loom-core/src/pi.rs) |
+| OpenCode | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| GitHub Copilot CLI | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| Kiro CLI | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| Qoder CLI | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| CodeBuddy CLI | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| Qwen Code | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| TRAE CLI CN | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| Kimi Code | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| Grok Build | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| DeepSeek Harness | ACP | 按平台开放 | [代码](../crates/loom-core/src/acp.rs) |
+| ZCode | Native App Server | 按平台开放 | [代码](../crates/loom-core/src/zcode.rs) |
+| Antigravity | Native application CLI | 按平台开放 | [代码](../crates/loom-core/src/antigravity.rs) |
+| Cline | ACP | 暂缓公开 | [代码](../crates/loom-core/src/acp.rs) |
+| Command Code | ACP | 暂缓公开 | [代码](../crates/loom-core/src/command_code_acp.rs) |
+| Cursor Agent | ACP + vendor extensions | 待资格验证 | [代码](../crates/loom-core/src/acp.rs) |
 
 以上为 **2026-10-10** 的 main 实现。具体平台范围见[兼容性记录](../docs/runtime-compatibility.md)；Cline、Command Code 与 Cursor 的代码已存在，尚未开放普通用户入口。
 
@@ -33,11 +33,11 @@ Rovai 通过原生协议连接编程智能体，让它们以队员的身份参�
 
 **原生结构化协议。** Codex CLI 使用 App Server，Claude Code 使用双向 Stream JSON，Pi 使用 JSONL RPC 与 Rovai 扩展。各自保留原生的认证、模型与会话能力，执行事件由 Rovai 转为统一的界面展示。
 
-**ACP。** OpenCode、Copilot、Kiro、Qoder、CodeBuddy、Qwen、TRAE、Kimi、Grok 和 DSH 共享 [ACP Host](../crates/rovai-core/src/acp.rs)。产品之间的模型选项、权限、MCP 和恢复能力仍有差异；这些差异保留在各自的适配策略中。例如，DSH 通过 `dsh --profile acp` 运行，并有单独的[模型配置准备逻辑](../crates/rovai-core/src/dsh.rs)来衔接原生与标准 Web 配置。
+**ACP。** OpenCode、Copilot、Kiro、Qoder、CodeBuddy、Qwen、TRAE、Kimi、Grok 和 DSH 共享 [ACP Host](../crates/loom-core/src/acp.rs)。产品之间的模型选项、权限、MCP 和恢复能力仍有差异；这些差异保留在各自的适配策略中。例如，DSH 通过 `dsh --profile acp` 运行，并有单独的[模型配置准备逻辑](../crates/loom-core/src/dsh.rs)来衔接原生与标准 Web 配置。
 
 **应用附带的入口。** ZCode 使用原生 App Server；Antigravity 使用应用附带的 CLI。程序发现、登录来源和执行方式跟随对应产品。
 
-[Adapter Registry](../crates/rovai-core/src/agent_runtime_adapter.rs) 汇总适配身份与平台状态，各产品的实现说明见 [Runtime Catalog Boundaries](../docs/architecture/runtime-catalog-boundaries.md)。
+[Adapter Registry](../crates/loom-core/src/agent_runtime_adapter.rs) 汇总适配身份与平台状态，各产品的实现说明见 [Runtime Catalog Boundaries](../docs/architecture/runtime-catalog-boundaries.md)。
 
 ## 尚未开放的接入
 

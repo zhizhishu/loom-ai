@@ -384,7 +384,7 @@ test('candidate workflow references only loom-named executables', () => {
   // the Core data paths keep their existing spelling.
   assert.match(workflow, /cargo build --locked -p loom-host -p loom-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
   assert.match(workflow, /\$env:ROVAI_HOST_BIN = /)
-  assert.match(workflow, /crates\/rovai-core\/src\/db\.rs/)
+  assert.match(workflow, /crates\/loom-core\/src\/db\.rs/)
   // The personal-preview assembly copies exactly the loom-named executables.
   const assembly = workflow.split('      - name: Assemble isolated personal preview only after E3 passes')[1]?.split('      - name:')[0]
   assert.ok(assembly, 'the personal preview assembly step must exist')
