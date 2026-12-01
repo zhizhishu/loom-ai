@@ -1004,18 +1004,18 @@ impl NodeStore {
 
     /// Close every session a previous Host process left open. A fresh Hub owns no live socket, so
     /// an open nonlocal row is stale presence rather than a connected node; the store's own open
-    /// path and a Hub that is reused keep the sessions their own sockets hold. The close is clamped
-    /// to the open stamp, so a row whose open is later than the Host clock still reads offline, and
-    /// `last_heartbeat` is left alone as the display-only last-seen for people. The returned count
+    /// path and a Hub that is reused keep the sessions their own sockets hold. If the previous
+    /// open is at or ahead of this clock tick, clear both stamps so a new socket can open now.
+    /// Keep `last_heartbeat` as the display-only last-seen for people. The returned count
     /// is the only report; a node id, a socket id and a credential are never part of it.
     pub fn close_stale_device_sessions(&self) -> Result<usize> {
         let at = now_stamp();
         let connection = self.lock()?;
         let closed = connection.execute(
             "UPDATE execution_node
-                SET session_closed_at=CASE WHEN session_opened_at IS NOT NULL
-                                                AND session_opened_at > ?1
-                                           THEN session_opened_at ELSE ?1 END
+                SET session_opened_at=CASE WHEN session_opened_at >= ?1 THEN NULL ELSE session_opened_at END,
+                    session_closed_at=CASE WHEN session_opened_at >= ?1 THEN NULL ELSE ?1 END,
+                    session_socket_id=NULL
               WHERE role <> 'local' AND session_opened_at IS NOT NULL
                 AND (session_closed_at IS NULL OR session_closed_at < session_opened_at)",
             [at],
@@ -1470,10 +1470,8 @@ mod tests {
         assert!(!store.device_session_held("node_a").unwrap());
     }
 
-    /// A fresh Host closes only what a previous process left open: nonlocal rows, with a close that
-    /// is never earlier than the open it closes and a last heartbeat that stays the display-only
-    /// last-seen. A later socket still opens and closes its own session, so the reset cannot lock a
-    /// node out.
+    /// A fresh Host drops stale nonlocal presence without changing last-seen. An old Host's
+    /// future timestamp must not fence a real socket on the new Host.
     #[test]
     fn a_fresh_host_closes_only_stale_nonlocal_sessions_and_keeps_the_last_heartbeat() {
         let store = NodeStore::open_ephemeral().unwrap();
@@ -1530,6 +1528,8 @@ mod tests {
                 .and_then(|node| node.last_heartbeat)
         };
         let remote_seen = heartbeat("node_remote");
+        let ahead_seen = heartbeat("node_ahead");
+        assert!(ahead_seen.is_some());
         assert!(remote_seen.is_some(), "the open report is the display time too");
         assert!(store.device_session_held("node_remote").unwrap());
 
@@ -1551,8 +1551,12 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert!(closed.is_some(), "the future open is closed too");
-        assert_eq!(opened, closed, "a close is never earlier than the open it closes");
+        assert_eq!((opened, closed), (None, None));
+        assert_eq!(heartbeat("node_ahead"), ahead_seen);
+        assert!(!store.device_session_held("node_ahead").unwrap());
+        assert!(store.open_device_session("node_ahead", "1").unwrap());
+        assert!(store.device_session_held("node_ahead").unwrap());
+        assert!(store.close_device_session("node_ahead", "1").unwrap());
         assert!(!store.device_session_held("node_ahead").unwrap());
         assert!(
             store.device_session_held("host").unwrap(),
