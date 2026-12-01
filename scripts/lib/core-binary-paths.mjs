@@ -168,7 +168,7 @@ export function coreGenerationFromName(name) {
   if (value === '') return null
   return PACKAGE_GENERATION_NAMES.find((generation) => {
     const core = PACKAGE_GENERATIONS[generation].core
-    return value === core || value === `${core}.exe`
+    return value === core || value.toLowerCase() === `${core}.exe`
   }) ?? null
 }
 

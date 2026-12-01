@@ -44,3 +44,19 @@ test('overriding the Host does not move the CLI away from its Core', async t => 
   assert.equal(host.path, path('other/host.exe'))
   assert.equal(helper.path, path('loom.exe'))
 })
+
+test('upper-case legacy Core in a mixed Windows layout attests its own CLI', async t => {
+  const path = await fixture(t, ['ROVAI-CORE.EXE', 'rovai.exe', 'rovai-host.exe', 'loom.exe', 'loom-host.exe', 'pinned/rovai-host.exe'])
+  const digest = name => createHash('sha256').update(name).digest('hex')
+  for (const pin of [null, 'pinned/rovai-host.exe']) {
+    const { helper, host } = await resolveLivePiCandidateSiblings({
+      coreBinaryPath: path('ROVAI-CORE.EXE'), hostBinaryPath: pin && path(pin)
+    })
+    const hostName = pin ?? 'rovai-host.exe'
+    assert.equal(host.path, path(hostName))
+    assert.equal(host.sha256, digest(hostName))
+    assert.equal(helper.path, path('rovai.exe'))
+    assert.equal(helper.sha256, digest('rovai.exe'))
+    assert.notEqual(helper.sha256, digest('loom.exe'))
+  }
+})
