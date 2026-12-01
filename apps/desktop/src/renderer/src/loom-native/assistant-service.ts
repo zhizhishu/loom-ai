@@ -21,6 +21,14 @@ import {
 } from '../member-identity-draft'
 import { assertApplied } from '../member-runtime-commands'
 import { uiAttribute } from '../interface-language'
+import {
+  displayAgentName,
+  displayAgentPurpose,
+  displayAgentRole,
+  storedAgentName,
+  storedAgentPurpose,
+  storedAgentRole
+} from '../seed-copy'
 
 /**
  * LOOM assistant service: the single place that reads and writes what the native UI
@@ -407,11 +415,24 @@ export type AssistantIdentity = {
   instructions?: string
 }
 
+export function editedAssistantIdentityPatch(
+  identity: AssistantIdentity,
+  touched: Partial<Record<keyof AssistantIdentity, boolean>>
+): Partial<AssistantIdentity> {
+  const patch: Partial<AssistantIdentity> = {}
+  if (touched.name) patch.name = identity.name
+  if (touched.role) patch.role = identity.role
+  if (touched.purpose) patch.purpose = identity.purpose
+  if (touched.style) patch.style = [...identity.style]
+  if (touched.instructions && identity.instructions !== undefined) patch.instructions = identity.instructions
+  return patch
+}
+
 export function assistantIdentityOf(agent: AgentProfile): AssistantIdentity {
   return {
-    name: agent.displayName,
-    role: agent.teamRole,
-    purpose: agent.professionalResponsibilities,
+    name: displayAgentName(agent),
+    role: displayAgentRole(agent),
+    purpose: displayAgentPurpose(agent),
     style: [...agent.personalityTraits],
     ...(agent.workingPrinciples ? { instructions: agent.workingPrinciples } : {})
   }
@@ -424,9 +445,9 @@ export function assistantIdentityDraft(
 ): IdentityDraft {
   const base = identityDraftFor(agent)
   return {
-    displayName: patch.name ?? base.displayName,
-    teamRole: patch.role ?? base.teamRole,
-    professionalResponsibilities: patch.purpose ?? base.professionalResponsibilities,
+    displayName: patch.name === undefined ? base.displayName : storedAgentName(agent, patch.name),
+    teamRole: patch.role === undefined ? base.teamRole : storedAgentRole(agent, patch.role),
+    professionalResponsibilities: patch.purpose === undefined ? base.professionalResponsibilities : storedAgentPurpose(agent, patch.purpose),
     personalityTraits: patch.style ? [...patch.style] : base.personalityTraits,
     workingPrinciples: patch.instructions ?? base.workingPrinciples,
     growthTopic: base.growthTopic

@@ -214,10 +214,11 @@ export async function provisionFirstRun(
 }
 
 function firstPresentMember(members: AgentProfile[]): AgentProfile | null {
-  return members.find((member) =>
+  const present = members.filter((member) =>
     member.presence !== 'removed'
     && member.removedAt === null
-  ) ?? null
+  )
+  return present.find(member => member.isBuiltinPiPrimary === true) ?? null
 }
 
 function requireProvisioningSnapshot(snapshot: OnboardingSnapshot): InProgressOnboarding & {

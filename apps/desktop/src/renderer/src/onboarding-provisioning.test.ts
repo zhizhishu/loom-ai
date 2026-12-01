@@ -71,7 +71,7 @@ describe('provisionFirstRun completion boundary', () => {
       complete: vi.fn(async () => { order.push('complete'); return completeSnapshot })
     }
     const request = vi.fn(async (method: string): Promise<any> => {
-      if (method === 'members.list') return [{ agentId: 'agent-1', version: 1, presence: 'active', removedAt: null }]
+      if (method === 'members.list') return [{ agentId: 'agent-1', version: 1, presence: 'active', removedAt: null, isBuiltinPiPrimary: true }]
       if (method === 'members.runtime.set') return { status: 'applied', payload: { version: 2 } }
       if (method === 'threads.create') { order.push('create-thread'); return { status: 'applied', payload: { threadId: 'thread-1' }, resultEntity: { entityId: 'thread-1' } } }
       throw new Error(method)

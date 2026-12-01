@@ -55,6 +55,8 @@ interface LiveState {
 }
 
 export interface LoomData {
+  /** Durable onboarding checkpoint id; null outside the real first-run thread. */
+  firstRunThreadId: string | null
   agents: AgentProfile[]
   conversations: ConversationItem[]
   /** `已隐藏` 里的群：不在会话列表里，但群、成员与历史都还在。 */
@@ -87,6 +89,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [firstRunThreadId, setFirstRunThreadId] = useState<string | null>(null)
 
   const listGeneration = useRef(0)
   const workCache = useRef(new WorkBundleCache())
@@ -308,6 +311,17 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
     await reloadThread(threadId).catch(nextError => setError(readErrorMessage(nextError)))
   }, [client, reloadThread])
 
+  useEffect(() => {
+    const onboarding = environment.desktop?.onboarding
+    if (!onboarding) return undefined
+    let alive = true
+    void onboarding.get().then(snapshot => {
+      if (!alive) return
+      setFirstRunThreadId(snapshot.status === 'completed' ? snapshot.quickChatThreadId : null)
+    }).catch(() => { if (alive) setFirstRunThreadId(null) })
+    return () => { alive = false }
+  }, [environment.desktop])
+
   const loadAllRef = useRef(loadAll)
   loadAllRef.current = loadAll
   const reloadSnapshotRef = useRef(reloadSnapshot)
@@ -405,6 +419,7 @@ export function useLoomData(environment: BusinessEnvironment): LoomData {
   }, [client])
 
   return {
+    firstRunThreadId,
     agents,
     conversations,
     hidden,

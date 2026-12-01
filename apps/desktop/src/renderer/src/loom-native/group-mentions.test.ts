@@ -42,3 +42,23 @@ describe('group mentions in a plain text body', () => {
     expect(mentionRecipient('大家看看这个报错', members)).toBeUndefined()
   })
 })
+
+describe('seed localization never enters recipient routing', () => {
+  const routedMembers = [
+    { agentId: 'builtin', displayName: 'Pi 主助手' },
+    { agentId: 'same-name-custom', displayName: 'Pi 主助手' }
+  ]
+
+  it('keeps an existing Chinese draft routable after the interface language changes', () => {
+    expect(mentionRecipient('@Pi 主助手 请继续', routedMembers)).toBe('builtin')
+  })
+
+  it('does not route the English display translation as a stored identity', () => {
+    expect(mentionRecipient('@Pi primary assistant 请继续', routedMembers)).toBeUndefined()
+  })
+
+  it('keeps same-stored-name conflicts on the original roster order instead of guessing by translation', () => {
+    expect(mentionsIn('@Pi 主助手 看一下', routedMembers)).toEqual(['builtin', 'same-name-custom'])
+    expect(mentionRecipient('@Pi 主助手 看一下', routedMembers)).toBe('builtin')
+  })
+})

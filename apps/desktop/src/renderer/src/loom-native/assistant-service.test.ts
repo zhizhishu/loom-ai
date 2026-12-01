@@ -7,11 +7,14 @@ import type {
   StoredCommandResult
 } from '@contracts'
 import type { ThreadClient } from '../camp-client'
+import { changeInterfaceLanguage } from '../interface-language'
+import { languageTestApi } from '../interface-language-test-api'
 import {
   ASSISTANT_RUNTIME_KINDS,
   ASSISTANT_RUNTIME_REGISTRY,
   AssistantCreateRejected,
   assistantIdentityDraft,
+  editedAssistantIdentityPatch,
   assistantIdentityOf,
   assistantRuntimeAvailabilityLabel,
   assistantRuntimeChoice,
@@ -139,6 +142,18 @@ const applied = (payload: Record<string, unknown>): StoredCommandResult => ({
   resultEntity: null,
   recordedAt: '2026-11-20T00:00:00.000Z'
 })
+
+
+function seededProfile(overrides: Partial<AgentProfile> = {}): AgentProfile {
+  return {
+    ...profile,
+    displayName: 'Pi 主助手',
+    teamRole: '内置主助手',
+    professionalResponsibilities: '负责把用户目标拆解为可执行的成员任务，跟踪执行结果并如实回报，不代替用户接受成果。',
+    isBuiltinPiPrimary: true,
+    ...overrides
+  }
+}
 
 function client(request: unknown): ThreadClient {
   return { request } as unknown as ThreadClient
@@ -506,6 +521,37 @@ describe('assistant identity', () => {
     })
   })
 
+
+  it('shows localized built-in seed defaults but saves the untouched defaults back as stored Chinese', async () => {
+    const seeded = seededProfile()
+    await changeInterfaceLanguage(languageTestApi, 'en')
+    try {
+      expect(assistantIdentityOf(seeded)).toMatchObject({
+        name: 'Pi primary assistant',
+        role: 'Built-in primary assistant',
+        purpose: "Breaks user goals into executable member tasks, tracks actual results, and reports truthfully without accepting outcomes on the user's behalf."
+      })
+      const shown = assistantIdentityOf(seeded)
+      const draft = assistantIdentityDraft(seeded, shown)
+      expect(draft.displayName).toBe('Pi 主助手')
+      expect(draft.teamRole).toBe('内置主助手')
+      expect(draft.professionalResponsibilities).toBe('负责把用户目标拆解为可执行的成员任务，跟踪执行结果并如实回报，不代替用户接受成果。')
+    } finally {
+      await changeInterfaceLanguage(languageTestApi, 'zh-CN')
+    }
+  })
+
+  it('does not translate a user-customized built-in assistant name in English', async () => {
+    const customized: AgentProfile = { ...profile, displayName: 'Pi 主助手', isBuiltinPiPrimary: false }
+    await changeInterfaceLanguage(languageTestApi, 'en')
+    try {
+      expect(assistantIdentityOf(customized).name).toBe('Pi 主助手')
+      expect(assistantIdentityOf({ ...seededProfile(), displayName: 'Renamed lead' }).name).toBe('Renamed lead')
+    } finally {
+      await changeInterfaceLanguage(languageTestApi, 'zh-CN')
+    }
+  })
+
   it('keeps growth topic, working principles and the avatar when they are not patched', () => {
     const draft = assistantIdentityDraft(profile, { name: 'Nova2', style: ['直接'] })
     expect(draft).toEqual({
@@ -756,5 +802,23 @@ describe('assistant creation', () => {
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(AssistantCreateRejected)
     expect((failure as Error).message).toContain('该名称已被其他助手使用')
+  })
+})
+
+describe('editedAssistantIdentityPatch', () => {
+  it('preserves untouched localized fields by omitting them and keeps only edited fields in the save patch', () => {
+    const identity = {
+      name: 'Pi primary assistant',
+      role: 'Built-in primary assistant',
+      purpose: 'Edited purpose',
+      style: ['Direct'],
+      instructions: 'Original instructions'
+    }
+    expect(editedAssistantIdentityPatch(identity, { purpose: true })).toEqual({ purpose: 'Edited purpose' })
+    expect(editedAssistantIdentityPatch(identity, { name: true, role: true })).toEqual({
+      name: 'Pi primary assistant',
+      role: 'Built-in primary assistant'
+    })
+    expect(editedAssistantIdentityPatch(identity, {})).toEqual({})
   })
 })

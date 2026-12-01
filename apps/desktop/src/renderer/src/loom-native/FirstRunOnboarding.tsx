@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { AdapterInstallation, OnboardingSnapshot, PiModelProviderSettings } from '@contracts'
+import type { AdapterInstallation, AgentProfile, OnboardingSnapshot, PiModelProviderSettings } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { readErrorMessage } from '../error-message'
 import { useInterfaceLanguage, useUiText } from '../interface-language'
 import type { ProductRuntimeCheckResult } from '../runtime-check'
 import { provisionFirstRun } from '../onboarding-provisioning'
+import { BUILTIN_PI_PRIMARY_DEFAULT_NAME, displayAgentName } from '../seed-copy'
+import { FIRST_RUN_CAMP_TITLE } from '../camp-title'
 import { runtimeEditorInstallation } from '../MemberRuntimeParameters'
 import { sendThreadMessage } from './service'
 import { Icon } from './icons'
@@ -96,7 +98,7 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
   const desktop = environment.desktop!
   const t = useUiText()
   const language = useInterfaceLanguage()
-  const [step, setStep] = useState<Step>(() => initialSnapshot.step === 'welcome' ? 'welcome' : initialSnapshot.provisioning ? 'message' : 'connect')
+  const [step, setStep] = useState<Step>(() => initialSnapshot.step === 'welcome' ? 'welcome' : initialSnapshot.step === 'member' ? 'assistant' : initialSnapshot.provisioning ? 'message' : 'connect')
   const [snapshot, setSnapshot] = useState<InProgress>(initialSnapshot)
   const [api, setApi] = useState('openai-completions')
   const [baseUrl, setBaseUrl] = useState(DEFAULT_GATEWAY)
@@ -104,7 +106,7 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
   const [apiKey, setApiKey] = useState('')
   const [provider, setProvider] = useState<PiModelProviderSettings | null>(null)
   const [connectionSaved, setConnectionSaved] = useState(Boolean(initialSnapshot.runtimeSelection))
-  const [assistantName, setAssistantName] = useState('Pi 主助手')
+  const [assistantName, setAssistantName] = useState(() => t(BUILTIN_PI_PRIMARY_DEFAULT_NAME))
   const [message, setMessage] = useState(() => t(DEFAULT_MESSAGE))
   const [busy, setBusy] = useState<'save' | 'assistant' | 'finish' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -122,9 +124,16 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
   }, [client])
 
   useEffect(() => {
+    setAssistantName(current => current === BUILTIN_PI_PRIMARY_DEFAULT_NAME || current === t(BUILTIN_PI_PRIMARY_DEFAULT_NAME)
+      ? t(BUILTIN_PI_PRIMARY_DEFAULT_NAME)
+      : current)
+  }, [language, t])
+
+  useEffect(() => {
     if (step !== 'assistant') return
-    void client.request<{ displayName?: string }[]>('members.list').then(members => {
-      const first = members[0]?.displayName
+    void client.request<AgentProfile[]>('members.list').then(members => {
+      const member = members.find(agent => agent.isBuiltinPiPrimary === true)
+      const first = member ? displayAgentName(member) : null
       if (first) setAssistantName(first)
     }).catch(() => undefined)
   }, [client, step])
@@ -273,7 +282,7 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
     return <section className="ln-fr-page" aria-labelledby="ln-fr-message-title">
       <span className="ln-fr-eyebrow"><Icon name="chat" size={15}/>{t('第一条消息')}</span>
       <h1 id="ln-fr-message-title">{t('把第一句话交给它')}</h1>
-      <p className="ln-fr-lead">{t('点击发送后，LOOM 会创建「初次集结」，配置助手，并真实发出这条消息。')}</p>
+      <p className="ln-fr-lead">{t('点击发送后，LOOM 会创建「{0}」，配置助手，并真实发出这条消息。', t(FIRST_RUN_CAMP_TITLE))}</p>
       <label className="ln-fr-message-box">{t('第一条消息')}
         <textarea value={message} disabled={busy !== null} rows={6} onChange={event => setMessage(event.target.value)}/>
       </label>

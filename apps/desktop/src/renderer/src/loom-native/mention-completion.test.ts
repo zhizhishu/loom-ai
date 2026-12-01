@@ -183,3 +183,13 @@ describe('mention candidates use the roster passed in', () => {
       .toEqual({ text: '@Nova 在吗', caret: 6 })
   })
 })
+
+describe('localized mention labels keep stored routing names', () => {
+  it('matches and inserts the persisted Chinese name while displaying the localized label', () => {
+    const member = { agentId: 'builtin', displayName: 'Pi primary assistant', storageName: 'Pi 主助手' }
+    const text = '@Pi'
+    const query = mentionQuery(text, text.length, text.length, [member])
+    expect(query).not.toBeNull()
+    expect(completeMention(text, query!, member).text).toBe('@Pi 主助手 ')
+  })
+})

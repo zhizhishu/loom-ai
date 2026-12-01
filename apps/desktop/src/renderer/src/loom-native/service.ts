@@ -28,6 +28,7 @@ import { newCommandId } from '../../../shared/command-id'
 import { readErrorMessage } from '../error-message'
 import { extractOfficeDocumentText } from './office-text'
 import { uiAttribute } from '../interface-language'
+import { displayAgentName, displayAgentRole } from '../seed-copy'
 import {
   clearLocalThreadComposerDraft,
   emptyLocalThreadComposerDraft,
@@ -144,10 +145,12 @@ export function conversationItems(
   const rows = navigationThreads(navigation)
   const items: ConversationItem[] = rows.map(thread => {
     const mission = missionByThreadId.get(thread.id) ?? null
+    const leadAgent = thread.defaultLead ? agents.find(agent => agent.agentId === thread.defaultLead?.agentId) ?? null : null
+    const leadSubtitle = leadAgent ? displayAgentName(leadAgent) : thread.defaultLead?.displayName
     return {
       id: thread.id,
       title: thread.title,
-      subtitle: mission?.title ?? thread.defaultLead?.displayName ?? projectLabel(thread),
+      subtitle: mission?.title ?? leadSubtitle ?? projectLabel(thread),
       agentId: thread.defaultLead?.agentId ?? mission?.defaultLeadAgentId ?? null,
       threadId: thread.id,
       missionId: mission?.missionId ?? null,
@@ -173,7 +176,7 @@ export function conversationItems(
     .map(agent => ({
       id: `agent:${agent.agentId}`,
       title: agent.displayName,
-      subtitle: agent.teamRole || uiAttribute('助手'),
+      subtitle: displayAgentRole(agent) || uiAttribute('助手'),
       agentId: agent.agentId,
       threadId: null,
       missionId: null,

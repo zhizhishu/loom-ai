@@ -1,6 +1,7 @@
 // PiBot@6741737 host-core/runtime-bot-board.js:116 分桶精神；对照本地 bot-board.ts 的按助手投影，这里按工作项投影。
 import type { AgentProfile, MissionRecord, WorkBundle } from './types'
 import { flattenWork, unknownRecoveryDispatch, workStatus, type WorkItemFacts } from './Inspector'
+import { displayAgentCopy } from '../seed-copy'
 export type CollabBucket = 'needsYou' | 'working' | 'review'
 export type CollabReason = '待批准' | '待确认' | '出错'
 export type CollabCard = {
@@ -54,7 +55,7 @@ function needsYouReason(row: WorkItemFacts): CollabReason {
 export function collaborationCards(agents: readonly AgentProfile[], missions: readonly MissionRecord[],
   bundles: WorkBundle[], seenCandidateIds: ReadonlySet<string>): CollabCard[] {
   const work = flattenWork(bundles)
-  const agentById = new Map(agents.map(agent => [agent.agentId, agent]))
+  const agentById = new Map(agents.map(displayAgentCopy).map(agent => [agent.agentId, agent]))
   const bundleByMission = new Map(bundles.map(bundle => [bundle.mission.missionId, bundle]))
   const rowsByMission = new Map<string, WorkItemFacts[]>()
   for (const row of work) {

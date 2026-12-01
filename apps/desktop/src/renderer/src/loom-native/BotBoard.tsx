@@ -8,7 +8,7 @@ import { markViewed, readSeenIds } from './bot-board-seen'
 import { SurfaceDialog } from './Controls'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { Icon } from './icons'
-import { useUiText } from '../interface-language'
+import { useInterfaceLanguage, useUiText } from '../interface-language'
 import './bot-board.css'
 
 const columns: ReadonlyArray<{ bucket: CollabBucket; label: string; icon: 'hand' | 'progress' | 'check' }> = [
@@ -38,6 +38,7 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
   onOpen(card: CollabCard): void; onDetails?(row: BoardTarget): void; onClose(): void; onCreate(): void; theme?: 'day' | 'night'
 }) {
   const t = useUiText()
+  const interfaceLanguage = useInterfaceLanguage()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | CollabBucket>('all')
   const [seenIds, setSeenIds] = useState<ReadonlySet<string>>(() => new Set<string>())
@@ -72,9 +73,9 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
     return subscribeBoardRefresh(subscribeRefresh, () => { void reloadRef.current().catch(quiet) })
   }, [open, subscribeRefresh])
   const cards = useMemo(() => collaborationCards(agents, missions, bundles, seenIds),
-    [agents, missions, bundles, seenIds])
+    [agents, missions, bundles, seenIds, interfaceLanguage])
   const rows = useMemo(() => botBoardTargets(boardRoster(agents), conversations, missions, bundles),
-    [agents, conversations, missions, bundles])
+    [agents, conversations, missions, bundles, interfaceLanguage])
   const seenOf = (row: BoardTarget) => (row.resultId !== undefined && seenIds.has(row.resultId) ? row.resultId : undefined)
   const otherRows = rows.filter(row => ['idle', 'offline'].includes(botBoardBucket(row, seenOf(row))))
   const idleCount = otherRows.filter(row => botBoardBucket(row, seenOf(row)) === 'idle').length

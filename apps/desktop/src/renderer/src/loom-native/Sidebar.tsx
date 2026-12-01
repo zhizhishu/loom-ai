@@ -5,6 +5,9 @@ import { GroupAvatar } from './GroupAvatar'
 import { Icon, IconButton } from './icons'
 import { sortConversationItems } from './conversation-order'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
+import { formatThreadTitle } from '../camp-title'
+import { displayAgentName, displayAgentRole } from '../seed-copy'
+import { uiAttribute } from '../interface-language'
 
 
 /** PiBot `ConversationRow` 的时间口径：今天时分、昨天、周内星期、其余月/日。 */
@@ -29,7 +32,7 @@ function assistantStatus(agent: AgentProfile): string {
   return agent.presence === 'present' ? '在线' : ''
 }
 
-export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden }: {
+export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null }: {
   agents: AgentProfile[]; items: ConversationItem[]; selectedId: string | null; loading: boolean
   onSelect(item: ConversationItem): void
   /** 列表头的 ＋ 只开新群聊；新单聊是左侧 rail 那一个 ＋。 */
@@ -40,6 +43,8 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   hidden?: readonly HiddenThreadItem[]
   /** 恢复：把群放回会话列表，群本身不动。 */
   onRestoreHidden?(threadId: string): void
+  /** Durable first-run checkpoint id; title text alone is never enough to localize a user room. */
+  firstRunThreadId?: string | null
 }) {
   const [showHidden, setShowHidden] = useState(false)
   // 隐藏 = 从我的列表拿出去（Mikka 群行的 hidden，bot-list.tsx:54-55）：群还在，
@@ -48,11 +53,11 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   const visible = items.filter(item => item.threadId === null || !hiddenIds.has(item.threadId))
   // 置顶 → 时间 → 名字；没有置顶事实时就是「最新在上，同一时间按名字」。
   const rows = sortConversationItems(visible)
-  // PiBot hero：主助手先从普通列表里拿出来。这里只用现有 memberOrder 的首位
-  // 和既有会话行；没有这条行就不造入口、不显示 hero。
-  const primaryAgent = agents
-    .filter(agent => agent.presence !== 'removed' && agent.removedAt === null)
-    .sort((left, right) => left.memberOrder - right.memberOrder || left.agentId.localeCompare(right.agentId))[0]
+  // PiBot hero：主助手先从普通列表里拿出来。身份只认 Core 投影的
+  // `isBuiltinPiPrimary` 和既有会话行；没有标志就不猜首位、不显示 hero。
+  const primaryAgent = agents.find(agent =>
+    agent.isBuiltinPiPrimary === true && agent.presence !== 'removed' && agent.removedAt === null
+  )
   const primaryItem = primaryAgent ? rows.find(item => item.agentId === primaryAgent.agentId && item.missionId === null && item.threadId === null) : undefined
   const listRows = primaryItem ? rows.filter(item => item.id !== primaryItem.id) : rows
   const compact = rows.length > 8
@@ -64,18 +69,30 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
       .filter((agent): agent is AgentProfile => agent !== undefined)
     return found.length >= 2 ? found : null
   }
+  const itemTitle = (item: ConversationItem): string => item.threadId
+    ? formatThreadTitle({ id: item.threadId, title: item.title }, firstRunThreadId)
+    : item.title
+  const rowTitle = (item: ConversationItem, agent: AgentProfile | undefined): string =>
+    item.threadId === null && agent ? displayAgentName(agent) : itemTitle(item)
+  const rowSubtitle = (item: ConversationItem, agent: AgentProfile | undefined): string => {
+    if (item.threadId === null && agent) return displayAgentRole(agent) || uiAttribute('助手')
+    if (agent && item.subtitle === agent.displayName) return displayAgentName(agent)
+    if (agent && item.subtitle === agent.teamRole) return displayAgentRole(agent)
+    return item.subtitle || uiAttribute('开始对话')
+  }
+
   return <aside className="ln-sidebar" aria-label="会话列表">
     <header className="ln-sidebar-head"><LoomMark/><div className="ln-sidebar-tools"><IconButton icon="panel" label="收起会话列表" onClick={onCollapse}/><IconButton icon="plus" label="新建群聊" onClick={onCreate}/></div></header>
     <div className="ln-conversations">
       {loading && items.length === 0 && <div className="ln-loading" role="status">正在读取会话…</div>}
       {primaryAgent && primaryItem && <div className={`ln-primary-hero ${selectedId === primaryItem.id ? 'is-selected' : ''}`}>
         <button type="button" className="ln-primary-hero-main" onClick={() => onSelect(primaryItem)} aria-current={selectedId === primaryItem.id ? 'page' : undefined}
-          aria-label={`${primaryAgent.displayName}，${assistantStatus(primaryAgent) || '助手'}${primaryItem.unread ? '，有未读消息' : ''}`}>
+          aria-label={`${displayAgentName(primaryAgent)}，${assistantStatus(primaryAgent) || uiAttribute('助手')}${primaryItem.unread ? `，${uiAttribute('有未读消息')}` : ''}`}>
           <Avatar agent={primaryAgent} size={48}/>
-          <span className="ln-primary-copy"><strong>{primaryAgent.displayName}<em>主助手</em></strong><span>{primaryItem.subtitle || assistantStatus(primaryAgent) || '点击进入对话'}</span></span>
+          <span className="ln-primary-copy"><strong>{displayAgentName(primaryAgent)}<em>{uiAttribute('主助手')}</em></strong><span>{displayAgentRole(primaryAgent) || (primaryItem.subtitle === primaryAgent.displayName ? displayAgentName(primaryAgent) : primaryItem.subtitle) || assistantStatus(primaryAgent) || uiAttribute('点击进入对话')}</span></span>
           {primaryItem.unread && <i className="ln-unread-dot" aria-label="有未读消息"/>}
         </button>
-        {onEditAssistant && <button type="button" className="ln-conversation-edit ln-primary-edit" aria-label={`编辑助手：${primaryAgent.displayName}`}
+        {onEditAssistant && <button type="button" className="ln-conversation-edit ln-primary-edit" aria-label={`${uiAttribute('编辑助手')}：${displayAgentName(primaryAgent)}`}
           title="编辑这个助手的资料、能力和运行配置" onClick={() => onEditAssistant(primaryAgent.agentId)}>
           <Icon name="settings" size={14}/></button>}
       </div>}
@@ -87,10 +104,10 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
         return <div className={`ln-conversation-row${selectedId === item.id ? ' is-selected' : ''} ${compact ? 'is-compact' : 'is-detailed'}`} key={item.id}
           data-unread={item.unread || undefined} data-pinned={item.pinned || undefined} data-working={item.working || undefined}>
           <button type="button" className="ln-conversation-main" onClick={() => onSelect(item)}
-            aria-current={selectedId === item.id ? 'page' : undefined} title={item.title}
-            aria-label={`${item.title}${item.unread ? '，有未读消息' : ''}${status ? `，${status}` : ''}${item.working ? '，正在工作' : ''}${typeof item.waitingCount === 'number' && item.waitingCount > 0 ? `，${item.waitingCount} 项等待处理` : ''}`}>
-            {members ? <GroupAvatar title={item.title} members={members} size={compact ? 28 : 34}/> : <Avatar agent={agent} name={item.title} size={compact ? 28 : 34}/>}
-            <span className="ln-row-copy"><span className="ln-row-head"><strong>{item.title}</strong>{time && <time>{time}</time>}</span><span>{item.subtitle || '开始对话'}</span></span>
+            aria-current={selectedId === item.id ? 'page' : undefined} title={rowTitle(item, agent)}
+            aria-label={`${rowTitle(item, agent)}${item.unread ? `，${uiAttribute('有未读消息')}` : ''}${status ? `，${status}` : ''}${item.working ? `，${uiAttribute('正在工作')}` : ''}${typeof item.waitingCount === 'number' && item.waitingCount > 0 ? `，${uiAttribute('{0} 项等待处理', item.waitingCount)}` : ''}`}>
+            {members ? <GroupAvatar title={rowTitle(item, agent)} members={members} size={compact ? 28 : 34}/> : <Avatar agent={agent} name={rowTitle(item, agent)} size={compact ? 28 : 34}/>}
+            <span className="ln-row-copy"><span className="ln-row-head"><strong>{rowTitle(item, agent)}</strong>{time && <time>{time}</time>}</span><span>{rowSubtitle(item, agent)}</span></span>
             <span className="ln-row-status" aria-hidden="true">
               {item.working && <i className="ln-working-dot"/>}
               {typeof item.waitingCount === 'number' && item.waitingCount > 0 && <em>{item.waitingCount}</em>}
@@ -98,7 +115,7 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
             </span>
           </button>
           {onEditAssistant && item.agentId && agent && <button type="button"
-            className="ln-conversation-edit" aria-label={`编辑助手：${agent.displayName || item.title}`}
+            className="ln-conversation-edit" aria-label={`${uiAttribute('编辑助手')}：${agent ? displayAgentName(agent) : rowTitle(item, agent)}`}
             title="编辑这个助手的资料、能力和运行配置" onClick={() => onEditAssistant(item.agentId!)}>
             <Icon name="settings" size={14}/></button>}
         </div>
@@ -111,7 +128,7 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
       </button>
       {showHidden && <div className="ln-hidden-list" role="list" aria-label="已隐藏的群">
         {hidden.map(row => <div className="ln-hidden-row" role="listitem" key={row.id}>
-          <span title={row.title}>{row.title}</span>
+          <span title={formatThreadTitle({ id: row.id, title: row.title }, firstRunThreadId)}>{formatThreadTitle({ id: row.id, title: row.title }, firstRunThreadId)}</span>
           <button type="button" className="ln-text-action" disabled={!onRestoreHidden} aria-label={`恢复：${row.title}`} onClick={() => onRestoreHidden?.(row.id)}>恢复</button>
         </div>)}
       </div>}

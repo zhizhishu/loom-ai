@@ -6,6 +6,7 @@ import { Icon, IconButton } from './icons'
 import { graphEdgePath, layoutFactGraph, GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT, type GraphEdge } from './graph-layout'
 import { loomCandidateVersions } from '../loom-control-model'
 import { uiAttribute, useInterfaceLanguage } from '../interface-language'
+import { displayAgentCopy } from '../seed-copy'
 
 type Node = { id: string; kind: 'task' | 'candidate' | 'artifact'; title: string; detail: string; status: string; agent?: AgentProfile; artifact?: ArtifactSelection; conversation: string }
 const TASK_STATE: Record<string, string> = { draft: "计划中", ready: "待开始", in_progress: "进行中", in_review: "审查中", blocked: "受阻", done: "执行已结束", canceled: "已取消" }
@@ -31,6 +32,7 @@ export function FactGraph({ bundle, dependencies, agents, view, onArtifact, onCo
   }, [focusedTaskId, bundle.candidates, bundle.artifacts])
   const [query, setQuery] = useState('')
   const marker = `graph-arrow-${useId().replace(/:/g, '')}`
+  const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
   const { nodes, layout } = useMemo(() => {
     const rows: Node[] = []
     const edges: GraphEdge[] = []
@@ -39,7 +41,7 @@ export function FactGraph({ bundle, dependencies, agents, view, onArtifact, onCo
     const candidateId = (id: string) => `candidate:${id}`
     const artifactId = (id: string) => `artifact:${id}`
     for (const task of bundle.tasks) {
-      const agent = agents.find(item => item.agentId === task.assigneeAgentId)
+      const agent = displayAgents.find(item => item.agentId === task.assigneeAgentId)
       rows.push({ id: taskId(task.taskId), kind: 'task', title: task.title, detail: task.blockedReason || task.description || uiAttribute("没有补充说明"), status: uiAttribute(TASK_STATE[task.status] ?? "状态未确认"), agent, conversation: bundle.mission.threadId })
     }
     if (view === 'flow') {
@@ -62,7 +64,7 @@ export function FactGraph({ bundle, dependencies, agents, view, onArtifact, onCo
       }
     }
     return { nodes: rows, layout: layoutFactGraph(rows.map(node => node.id), edges) }
-  }, [bundle, dependencies, agents, view, interfaceLanguage])
+  }, [bundle, dependencies, displayAgents, view, interfaceLanguage])
   const selectedNode = nodes.find(node => node.id === selected)
   const positions = new Map(layout.nodes.map(node => [node.id, node]))
   const normalized = query.trim().toLocaleLowerCase()

@@ -27,7 +27,7 @@ import { ArtifactQuoteChip, ArtifactQuoteLine } from './ArtifactQuote'
 import { splitQuote, type ArtifactQuote } from './artifact-quote'
 import { bottomUnreadCount, UnreadPill } from './UnreadPill'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia } from './EmptyState'
-import { useUiText } from '../interface-language'
+import { useInterfaceLanguage, useUiText } from '../interface-language'
 import { runtimeFailureMessage } from '../RuntimeFailureNotice'
 import { RuntimeInstallationGuide } from '../RuntimeInstallationGuide'
 import { runtimeInstallGuide } from '../runtime-install-guide'
@@ -38,6 +38,8 @@ import { adapterLabel } from '../runtime-products'
 import { hasThreadResults, resultStatusLabel, threadResultEntries, type ThreadSegment } from './thread-artifacts'
 import { ThreadResults } from './ThreadResults'
 import type { ComputerAgentMode, ComputerAgentPort } from './host-services'
+import { CURRENT_USER_LABEL, HOST_DEFAULT_ROOT_LABEL, displayAgentCopy } from '../seed-copy'
+import { formatThreadTitle } from '../camp-title'
 
 /** 群成员系统行（验收 C2）：由 timeline 的群成员变更事件生成，是聊天流条目，不写库、不进「会话记录」。 */
 export type MemberSystemLine = {
@@ -92,7 +94,7 @@ export function memberSystemLines(
     if (!agentId) continue
     const name = agents.find(agent => agent.agentId === agentId)?.displayName
       || members.find(member => member.agentId === agentId)?.displayName
-      || '助手'
+      || uiAttribute('助手')
     lines.push({
       key: `member:${dedupeKey}`,
       eventId: event.eventId,
@@ -130,7 +132,7 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
   </section>
 }
 
-export function ConversationView({ item, snapshot, agents, bundles, loading, sending, draft, files, error, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null }: {
+export function ConversationView({ item, snapshot, agents, bundles, loading, sending, draft, files, error, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
   draft: string; files: File[]; error: string | null
   /** 成果里选中的文字：在输入框上方等待随下一条消息发出。 */
@@ -149,8 +151,11 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   onOpenTaskCitation?(taskId: string): void
   /** Host-owned computer/runtime control mode port; absent in tests or unsupported hosts. */
   computerAgents?: ComputerAgentPort | null
+  /** Durable onboarding checkpoint id; never inferred from a user room's title text. */
+  firstRunThreadId?: string | null
 }) {
   const t = useUiText()
+  const interfaceLanguage = useInterfaceLanguage()
   const scroll = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -172,7 +177,8 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const [mentionIndex, setMentionIndex] = useState(0)
   const mentionToken = useRef<string | null>(null)
   const pendingCaret = useRef<number | null>(null)
-  const activeAgent = agents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
+  const displayAgents = useMemo(() => agents.map(displayAgentCopy), [agents, interfaceLanguage])
+  const activeAgent = displayAgents.find(agent => agent.agentId === (item?.agentId || snapshot?.thread.defaultLeadAgentId))
   const [fullMode, setFullMode] = useState<ComputerAgentMode>('ask')
   const [fullModeReady, setFullModeReady] = useState(false)
   const [fullModeBusy, setFullModeBusy] = useState(false)
@@ -182,7 +188,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const pendingQuestions = questions.filter(question => question.threadId === snapshot?.thread.id)
   const waitingRuns = new Set(pendingQuestions.map(question => question.agentRunId))
   const running = useMemo(() => snapshot?.agentRuns.filter(run => ['running', 'queued', 'waiting'].includes(run.status)) ?? [], [snapshot?.agentRuns])
-  const wakeLines = useMemo(() => snapshot ? wakeRestoreLines(snapshot, agents) : [], [snapshot, agents])
+  const wakeLines = useMemo(() => snapshot ? wakeRestoreLines(snapshot, displayAgents) : [], [snapshot, displayAgents])
   const terminalRuns = useMemo(() => snapshot?.agentRuns.filter(run => ['succeeded', 'failed', 'cancelled'].includes(run.status)) ?? [], [snapshot?.agentRuns])
   // 最近一次运行：失败时仍在末尾保留可操作的失败卡；终态事实本身进入上面的时间流。
   const endedRun = useMemo(() => {
@@ -198,26 +204,37 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       .sort((left, right) => (left.resolvedAt ?? left.requestedAt).localeCompare(right.resolvedAt ?? right.requestedAt))
     return resolved[resolved.length - 1] ?? null
   }, [snapshot?.approvals])
-  const activeMembers = useMemo(() => snapshot ? agents.filter(agent => snapshot.members.some(member => member.agentId === agent.agentId && member.membershipStatus === 'active')) : agents, [snapshot?.members,agents])
+  const rawActiveMembers = useMemo(() => snapshot
+    ? agents.filter(agent => snapshot.members.some(member => member.agentId === agent.agentId && member.membershipStatus === 'active'))
+    : agents, [snapshot?.members, agents])
+  const activeMembers = useMemo(() => {
+    const activeIds = new Set(rawActiveMembers.map(agent => agent.agentId))
+    return displayAgents.filter(agent => activeIds.has(agent.agentId))
+  }, [rawActiveMembers, displayAgents])
+  const mentionMembers = useMemo(() => rawActiveMembers.map(agent => ({
+    ...agent,
+    displayName: displayAgents.find(item => item.agentId === agent.agentId)?.displayName ?? agent.displayName,
+    storageName: agent.displayName
+  })), [rawActiveMembers, displayAgents])
   // 两位以上在册成员才算群聊。群的称呼挂在群上，不挂在其中某一位助手身上。
   const isGroup = (snapshot?.members.filter(member => member.membershipStatus === 'active').length ?? 0) > 1
   const composerAgentId = isGroup
-    ? mentionRecipient(draft, activeMembers) ?? activeAgent?.agentId
+    ? mentionRecipient(draft, rawActiveMembers) ?? activeAgent?.agentId
     : activeAgent?.agentId
-  const composerAgent = agents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
+  const composerAgent = displayAgents.find(agent => agent.agentId === composerAgentId) ?? activeAgent
   // @ 补全只在群聊、且会话条目与快照同步时开：单聊、快照缺失、两者不同步一律没有候选。
   const scope = mentionScope(item, snapshot, isGroup)
   // 草稿在别处被改写（发送后清空、换会话）时上一轮的区间立刻作废，不留悬空候选。
   const openMention = scope && mention && mention.scope === scope && mention.query.end <= draft.length && draft.startsWith('@', mention.query.start) ? mention.query : null
   // 候选只来自当前会话的在册成员，不造 everyone/别名，最多 10 个。
-  const mentionChoices = useMemo(() => openMention ? mentionOptions(activeMembers, openMention.query) : [], [openMention, activeMembers])
+  const mentionChoices = useMemo(() => openMention ? mentionOptions(mentionMembers, openMention.query) : [], [openMention, mentionMembers])
   const mentionOpen = openMention && mentionChoices.length > 0 ? openMention : null
   const mentionActiveIndex = Math.min(mentionIndex, Math.max(0, mentionChoices.length - 1))
   // 聊天流（验收 C2）：timeline 的群成员系统行与消息按时间并入同一条流；不写库、不进
   // systemMessages 的「会话记录」折叠区。空态判断和滚动锚点 lastId 都按这条流算，不含它们会漏。
   const memberLines = useMemo(
-    () => memberSystemLines(snapshot?.timeline ?? [], agents, snapshot?.members ?? []),
-    [snapshot?.timeline, agents, snapshot?.members]
+    () => memberSystemLines(snapshot?.timeline ?? [], displayAgents, snapshot?.members ?? []),
+    [snapshot?.timeline, displayAgents, snapshot?.members]
   )
   // 思考气泡（Core 已遮蔽正文）：投影结果按 run 取气泡；稳定 key 去重后重复快照不会多出气泡。
   const thinkingByRun = useMemo(() => chatThinkingByRun(snapshot?.executionEvidence), [snapshot?.executionEvidence])
@@ -242,8 +259,8 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   // 回复还没落地的 run（运行中、或回复缺失/被撤回）用同款助手气泡壳占位；已锚进消息的一律返回 null，不双份。
   const thinkingShell = (run: AgentRunView) => thinkingAnchors.has(run.id) ? null : <ThinkingShell key={run.id}
     runId={run.id} entries={thinkingByRun.get(run.id)}
-    agent={agents.find(agent => agent.agentId === run.agentId) ?? null}
-    authorName={agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}
+    agent={displayAgents.find(agent => agent.agentId === run.agentId) ?? null}
+    authorName={displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}
     showAuthor={Boolean(snapshot && snapshot.members.length > 1)}/>
   const flowEntries = useMemo<ChatFlowEntry[]>(() => {
     const entries: ChatFlowEntry[] = visibleMessages.map(message => ({ kind: 'message' as const, key: `message:${message.id}`, at: message.createdAt, message }))
@@ -313,7 +330,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       if (kind !== 'issue') {
         const run = snapshot?.agentRuns.find(row => row.id === id)
         if (run) {
-          const name = agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'
+          const name = displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')
           return { kind: 'run', id, label: `${name} · ${agentRunPresentation(run).label}` }
         }
       }
@@ -330,10 +347,12 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         setShowLatest(true)
       }
     }
-  }), [agents, bundles, snapshot?.agentRuns, onOpenTaskCitation])
+  }), [displayAgents, bundles, snapshot?.agentRuns, onOpenTaskCitation])
   const bottomNewCount = bottomUnreadCount(flowEntries, leftBottomKey)
   const showUnreadPill = showLatest && bottomNewCount > 0 && lastId !== dismissedLatestKey
-  const title = item?.title || activeAgent?.displayName || 'LOOM'
+  const title = item?.threadId
+    ? formatThreadTitle({ id: item.threadId, title: item.title }, firstRunThreadId)
+    : activeAgent?.displayName || item?.title || 'LOOM'
   // 群里说话是「给群名发消息」（Mikka `group-chat-view.tsx:271` 传的是 group.title）；
   // 只有单聊才写助手名（Mikka `messages/zh-CN.json:212` Nav.messageBot）。
   const speakerName = isGroup ? title : activeAgent?.displayName || title
@@ -344,7 +363,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
   const syncMention = (element: HTMLTextAreaElement): void => {
     // 输入法组合中、或当前作用域没有候选（单聊/快照不同步）时不开候选。
     if (composing.current || !scope) { mentionToken.current = null; setMention(null); setMentionIndex(0); return }
-    const next = mentionQuery(element.value, element.selectionStart ?? element.value.length, element.selectionEnd ?? element.value.length, activeMembers)
+    const next = mentionQuery(element.value, element.selectionStart ?? element.value.length, element.selectionEnd ?? element.value.length, mentionMembers)
     const token = next ? `${next.start}:${next.end}:${next.query}` : null
     setMention(next ? { scope, query: next } : null)
     if (mentionToken.current !== token) { mentionToken.current = token; setMentionIndex(0) }
@@ -390,8 +409,8 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         title={'当前工作根：'+snapshot.thread.projectPath+'。点击管理其他项目'}
         aria-label="管理工作根目录" onClick={onWorkspaceManager}><Icon name="files" size={13}/>
         <span>{snapshot.thread.projectBindingKind==='directory'
-          ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||'当前项目')
-          : '主机默认根'}</span></button>}
+          ? (snapshot.thread.projectPath.split(/[\\/]/).filter(Boolean).pop()||uiAttribute('当前项目'))
+          : uiAttribute(HOST_DEFAULT_ROOT_LABEL)}</span></button>}
       {onMembers && snapshot && <button type="button" className="ln-chat-members-trigger" aria-label={uiAttribute("管理群聊成员")} onClick={onMembers}><Icon name="people" size={15}/><span>{uiAttribute("{0} 位助手", snapshot.members.filter(member => member.membershipStatus === 'active').length)}</span></button>}
       {inspectorHidden && <IconButton icon="board" label="打开工作面板" onClick={onShowWork} className="ln-chat-work-toggle"/>}
     </header>
@@ -429,13 +448,13 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
           // 的 run 才用同款助手气泡壳占位——绝不裸放成状态行。RunEventLine 本身不动。
           return <Fragment key={entry.key}>
             {thinkingShell(run)}
-            <RunEventLine run={run} agentName={agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}
+            <RunEventLine run={run} agentName={displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}
               onJump={jumpToMessage}/>
           </Fragment>
         }
         const message = entry.message
         const user = message.authorType === 'user' || message.authorType === 'external_principal'
-        const author = agents.find(agent => agent.agentId === message.authorId)
+        const author = displayAgents.find(agent => agent.agentId === message.authorId)
         const handoff = !user && /\[LOOM_HANDOFF|"dispatchId"|"tool_call_id"/.test(message.body)
         const quoted = splitQuote(message.body)
         const messageThinking = user ? [] : (thinkingByMessage.get(message.id) ?? []).filter(run => thinkingByRun.has(run.id))
@@ -453,11 +472,11 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         const groupedWithPrevious = sameMessageGroup(neighborMessage(-1))
         const groupedWithNext = sameMessageGroup(neighborMessage(1))
         const groupClass = groupedWithPrevious ? groupedWithNext ? ' is-group-middle' : ' is-group-end' : groupedWithNext ? ' is-group-start' : ''
-        const senderName = user ? '你' : author?.displayName || message.authorDisplayName || '助手'
+        const senderName = user ? uiAttribute(CURRENT_USER_LABEL) : author?.displayName || message.authorDisplayName || uiAttribute('助手')
         const timeText = new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
         return <article className={`ln-message ${user ? 'is-user' : 'is-assistant'} ${handoff ? 'is-record' : ''}${groupClass}`} key={message.id} data-message-id={message.id} aria-label={`${senderName}，${timeText}`}>
           <span className={`ln-message-avatar${groupedWithNext ? ' is-placeholder' : ''}`} aria-hidden="true">{user
-            ? <span className="ln-message-user-avatar">你</span>
+            ? <span className="ln-message-user-avatar">{uiAttribute(CURRENT_USER_LABEL)}</span>
             : <Avatar agent={author} name={senderName} size={28}/>}</span>
           <div className="ln-message-body">
             {!groupedWithPrevious && <div className="ln-message-header ln-message-author"><span>{senderName}</span><time dateTime={message.createdAt}>{timeText}</time></div>}
@@ -473,33 +492,33 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
         </article>
       })}
       {artifacts.length > 0 && <div className="ln-delivered-files">{artifacts.map(selection => <button type="button" className="ln-artifact-card" key={selection.artifact.artifactId} onClick={() => onArtifact(selection)}><span className="ln-document-icon"><Icon name="file" size={22}/></span><span><strong>{selection.artifact.relativePath.split(/[\\/]/).pop()}</strong><small>{resultStatusLabel(selection.candidate)}</small></span><Icon name="right" size={15}/></button>)}</div>}
-      {pendingQuestions.map(question => onAnswerQuestion && <PiQuestionCard key={questionKey(question)} question={question} name={agents.find(agent => agent.agentId === question.agentId)?.displayName || '助手'} onAnswer={onAnswerQuestion}/>)}
+      {pendingQuestions.map(question => onAnswerQuestion && <PiQuestionCard key={questionKey(question)} question={question} name={displayAgents.find(agent => agent.agentId === question.agentId)?.displayName || uiAttribute('助手')} onAnswer={onAnswerQuestion}/>)}
       {running.map(run => <Fragment key={run.id}>
         {thinkingShell(run)}
         {waitingRuns.has(run.id)
-          ? <p role="status">{agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'} · 等你回答</p>
-          : <RunningActivity label={`${agents.find(agent => agent.agentId === run.agentId)?.displayName || '助手'}正在处理`}
+          ? <p role="status">{displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')} · 等你回答</p>
+          : <RunningActivity label={`${displayAgents.find(agent => agent.agentId === run.agentId)?.displayName || uiAttribute('助手')}正在处理`}
             stopping={stoppingRunIds.includes(run.id) || run.cancelRequestedAt !== null}
             onStop={onStopRun ? () => onStopRun(run) : undefined}/>}
       </Fragment>)}
       {wakeLines.map(line => <p key={`wake:${line.recipientAgentId}`} className="ln-wake-restore" role={line.working ? 'status' : 'alert'} data-state={line.state}>{line.label}</p>)}
-      {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={agents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={onRetryRun} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
+      {endedRun?.status === 'failed' && <RunFailure run={endedRun} runs={snapshot?.agentRuns ?? []} agent={displayAgents.find(agent => agent.agentId === endedRun.agentId) ?? null} sending={sending} onRetry={onRetryRun} onConfigure={onConfigureRuntime} onOpenRuntimeSetup={onOpenRuntimeSetup} platform={hostPlatform}/>}
       {systemMessages.length > 0 && <details className="ln-system-records"><summary>会话记录 <span>{systemMessages.length}</span></summary>{systemMessages.map(message => <AgentMarkdown key={message.id} text={message.body}/>)}</details>}
     </div> : <ThreadResults entries={resultEntries} onArtifact={onArtifact}/>}
     <div className="ln-composer-area">
       {segment === 'chat' && showLatest && (showUnreadPill
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title="回到最新消息" aria-label="回到最新消息" onClick={jump}><Icon name="down" size={18}/></button>)}
-      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(isGroup ? mentionRecipient(draft, activeMembers) : undefined)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
+      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(isGroup ? mentionRecipient(draft, rawActiveMembers) : undefined)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
       {snapshot?.approvals.filter(approval => approval.status === 'pending').map(approval => <ApprovalRequestCard
         key={approval.id}
         approval={approval}
-        agentName={agents.find(agent => agent.agentId === approval.agentId)?.displayName || '当前助手'}
+        agentName={displayAgents.find(agent => agent.agentId === approval.agentId)?.displayName || uiAttribute('当前助手')}
         busy={approvalBusy}
         onResolve={onResolveApproval}
       />)}
       {resolvedApproval && <p className="ln-approval-result" data-slot="approval-result" data-state={resolvedApproval.status} aria-label={`${approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}的授权`}><Icon name={resolvedApproval.status === 'approved' ? 'check' : 'blocked'} size={14}/><span>{resolvedApproval.actionSummary}</span><em>{approvalStatusLabel(resolvedApproval.status, resolvedApproval.resolutionCode)}</em></p>}
-      {segment === 'chat' && <form className="ln-composer" onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) onSend(isGroup ? mentionRecipient(draft, activeMembers) : undefined) }}>
+      {segment === 'chat' && <form className="ln-composer" onPaste={event => { if (pasteAttachments(event.clipboardData, files, onFiles)) { event.preventDefault(); event.stopPropagation() } }} onSubmit={event => { event.preventDefault(); if (!sending && !composing.current && (draft.trim() || files.length)) onSend(isGroup ? mentionRecipient(draft, rawActiveMembers) : undefined) }}>
         {quote && onRemoveQuote && <ArtifactQuoteChip quote={quote} onRemove={onRemoveQuote}/>}
         <PendingAttachments files={files} onRemove={onFiles}/>
         {mentionOpen && <MentionPopup id="ln-mention-options" options={mentionChoices} activeIndex={mentionActiveIndex} onPick={pickMention} onHover={setMentionIndex}/>}
@@ -593,7 +612,7 @@ export function RunFailure({ run, runs = [run], agent, sending, onRetry, onConfi
   return <section className="ln-run-failure" role="alert" data-run-id={run.id} data-state="failed" aria-label="这次运行没有完成">
     <p className="ln-run-failure-reason">{reason}</p>
     {run.terminalReasonCode && <details className="ln-run-failure-code"><summary>错误码</summary><code>{run.terminalReasonCode}</code></details>}
-    {guidance && !guidance.available && <p className="ln-run-failure-state">{agent?.displayName || '当前助手'} · {guidance.status}。先配置好运行端，再重试这次请求。</p>}
+    {guidance && !guidance.available && <p className="ln-run-failure-state">{agent?.displayName || uiAttribute('当前助手')} · {guidance.status}。先配置好运行端，再重试这次请求。</p>}
     {guide && guidance && !guidance.available && <details className="ln-run-failure-guide" data-slot="run-install-guide">
       <summary>{needsLogin ? '怎么登录' : '还没装 Agent，怎么装'}</summary>
       <RuntimeInstallationGuide id={`ln-run-failure-guide-${run.id}`} label={adapter ? adapterLabel(adapter) : '运行端'} guide={guide}

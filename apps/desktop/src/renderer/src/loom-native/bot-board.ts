@@ -1,6 +1,7 @@
 // PiBot@6741737 host-core/runtime-bot-board.js:116 deriveTaskStatusLine, 复制改写。
 import type { ActiveRunWaitKind, ActiveRunWaitView, AgentProfile, ConversationItem, MissionRecord, WorkBundle } from './types'
 import { flattenWork, workStatus } from './Inspector'
+import { displayAgentCopy } from '../seed-copy'
 export type BoardBucket = 'attention' | 'working' | 'review' | 'idle' | 'offline'
 /** One explicit Core wait fact, already attributed to this card's agent. */
 export type BoardWait = { kind: ActiveRunWaitKind; label: string; summary: string; full: string }
@@ -51,7 +52,7 @@ export function botBoardBucket(item: BoardTarget, seenId?: string): BoardBucket 
 export function botBoardTargets(agents: readonly AgentProfile[], conversations: readonly ConversationItem[],
   missions: readonly MissionRecord[], bundles: WorkBundle[]): BoardTarget[] {
   const work = flattenWork(bundles)
-  return agents.map(agent => {
+  return agents.map(displayAgentCopy).map(agent => {
     const tasks = work.filter(row => row.task.assigneeAgentId === agent.agentId)
     const related = missions.filter(m => m.memberAgentIds.includes(agent.agentId))
     const attention = tasks.find(row => workStatus(row).group === '等待你')

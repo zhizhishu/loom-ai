@@ -2,6 +2,7 @@ import { LearnedSkillsPanel } from './LearnedSkillsPanel'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantCreateWizard } from './AssistantCreateWizard'
 import './assistant-studio.css'
+import { displayAgentName, displayAgentRole } from '../seed-copy'
 import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
 import type { MemberRuntimeConfiguration, PermissionOptionDescriptor, PiPurgeSelection } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
@@ -14,7 +15,7 @@ import { AssistantAvatarPicker } from './AssistantAvatarPicker'
 import { importPersonaMarkdownFile } from './persona-markdown'
 import { ExecutionPanel } from './ExecutionPanel'
 import {
-  ASSISTANT_RUNTIME_REGISTRY, assistantIdentityOf, assistantRuntimeAvailabilityLabel, assistantRuntimeChoice,
+  ASSISTANT_RUNTIME_REGISTRY, assistantIdentityOf, assistantRuntimeAvailabilityLabel, assistantRuntimeChoice, editedAssistantIdentityPatch,
   createAssistant, piPurgeNeedsFileGrant, readAssistantRuntimeOptions, saveAssistantAvatar, saveAssistantIdentity,
   saveAssistantRuntime, withPiPurgeFileGrant,
   type AssistantIdentity, type AssistantRuntimeKind, type AssistantRuntimeOption
@@ -60,6 +61,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   // the model selectors.
   const [tab, setTab] = useState<'identity' | 'capabilities' | 'runtime' | 'persona' | 'location' | 'learned'>('identity')
   const [identity, setIdentity] = useState<AssistantIdentity>(blankIdentity)
+  const [identityTouched, setIdentityTouched] = useState<Partial<Record<keyof AssistantIdentity, boolean>>>({})
   const [baseline, setBaseline] = useState('')
   const [options, setOptions] = useState<AssistantRuntimeOption[]>([])
   const [runtime, setRuntime] = useState<MemberRuntimeConfiguration | null>(null)
@@ -84,7 +86,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const choose = (agent: AgentProfile | null) => {
     generation.current++; createCommandId.current = null; setSelected(agent?.agentId ?? null); setLocal(agent)
     const next = agent ? assistantIdentityOf(agent) : blankIdentity()
-    setIdentity(next); setBaseline(JSON.stringify(next)); setRuntime(agent?.runtimeConfiguration ?? null)
+    setIdentity(next); setIdentityTouched({}); setBaseline(JSON.stringify(next)); setRuntime(agent?.runtimeConfiguration ?? null)
     setRuntimeBase(JSON.stringify(agent?.runtimeConfiguration ?? null)); setTab('identity')
     setCapDirty(false); setLocationDirty(false); setError(''); setMessage(''); setDangerConfirm(false)
   }
@@ -105,17 +107,25 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const runtimeDirty = JSON.stringify(runtime) !== runtimeBase
   const dirty = identityDirty || runtimeDirty || capDirty || locationDirty
   const guard = (action: () => void) => { if (busy || wizardBusy) return; if (dirty) setPendingAction(() => action); else action() }
-  const patch = (value: Partial<AssistantIdentity>) => { setIdentity(current => ({ ...current, ...value })); setError(''); setMessage('') }
+  const patch = (value: Partial<AssistantIdentity>) => {
+    setIdentity(current => ({ ...current, ...value }))
+    setIdentityTouched(current => {
+      const next = { ...current }
+      for (const key of Object.keys(value) as Array<keyof AssistantIdentity>) next[key] = true
+      return next
+    })
+    setError(''); setMessage('')
+  }
   const saveIdentity = async () => {
     if (busy) return
     const ticket = generation.current
     setBusy(true); setError(''); setMessage('')
     try {
       const next = local
-        ? await saveAssistantIdentity({ client: environment.client, agent: local, agents, patch: identity })
+        ? await saveAssistantIdentity({ client: environment.client, agent: local, agents, patch: editedAssistantIdentityPatch(identity, identityTouched) })
         : await createAssistant({ client: environment.client, identity, commandId: createCommandId.current ??= crypto.randomUUID() })
       if (ticket !== generation.current) return
-      setLocal(next); setSelected(next.agentId); setBaseline(JSON.stringify(assistantIdentityOf(next))); setIdentity(assistantIdentityOf(next))
+      setLocal(next); setSelected(next.agentId); setBaseline(JSON.stringify(assistantIdentityOf(next))); setIdentity(assistantIdentityOf(next)); setIdentityTouched({})
       setMessage(local ? uiAttribute('助手资料已保存。') : uiAttribute('助手已创建。接下来为它选择运行端和能力。'))
       await onRefresh()
     } catch (cause) { if (ticket === generation.current) setError(cause instanceof Error ? cause.message : uiAttribute('保存未完成，输入仍保留。')) }
@@ -217,10 +227,10 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   </section> : null
   return <SurfaceDialog open={open} title={uiAttribute("助手管理")} theme={theme} onClose={() => guard(onClose)} className="ln-studio" presentation="page" closeLabel={uiAttribute("返回对话")}>
     <div className="ln-studio-layout"><aside className="ln-studio-roster" aria-label={uiAttribute("助手名单")}>
-      {liveAgents.map(agent => <button type="button" data-testid={`assistant-person-${agent.agentId}`} className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{agent.displayName}</strong><small>{agent.teamRole || uiAttribute('助手')}</small></span></button>)}
+      {liveAgents.map(agent => <button type="button" data-testid={`assistant-person-${agent.agentId}`} className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || uiAttribute('助手')}</small></span></button>)}
       <button type="button" className={`ln-studio-person ${!selected ? 'is-selected' : ''}`} onClick={() => guard(() => choose(null))}><Icon name="plus" size={25}/><span><strong>{<UiText zh={"新建助手"} />}</strong></span></button>
     </aside><div className="ln-studio-main">{!local ? <AssistantCreateWizard environment={environment} agents={agents} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onOpenConnections={onOpenConnections}
-      onCreated={async (created, threadId) => { choose(created); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }} /> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || uiAttribute('新助手')} size={48}/><div><h3>{local?.displayName || uiAttribute('新助手')}</h3><p>{local ? local.teamRole || uiAttribute('定义职责，配好能力，再开始协作。') : uiAttribute('从用途开始，不需要写很长的提示词。')}</p></div></div>
+      onCreated={async (created, threadId) => { choose(created); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }} /> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || uiAttribute('新助手')} size={48}/><div><h3>{local ? displayAgentName(local) : uiAttribute('新助手')}</h3><p>{local ? displayAgentRole(local) || uiAttribute('定义职责，配好能力，再开始协作。') : uiAttribute('从用途开始，不需要写很长的提示词。')}</p></div></div>
       <nav className="ln-segment-tabs ln-studio-tabs" aria-label={uiAttribute("助手配置分区")}>{(['identity','capabilities','runtime','persona','location','learned'] as const).map((value,index) => <button type="button" key={value} data-testid={`assistant-tab-${value}`} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{[uiAttribute('资料'),uiAttribute('能力'),uiAttribute('运行与权限'),uiAttribute('人格'),uiAttribute('工作位置'),uiAttribute('学到')][index]}</button>)}</nav>
       <div className="ln-studio-content">
         {tab === 'learned' && <AssistantLearnedTab environment={environment} agent={local}/>}
@@ -286,7 +296,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
         </> : <FormMessage>{<UiText zh={"人格扩展只用于 Pi 运行端的内置主助手。请先在「运行与权限」里选择 Pi。"} />}</FormMessage>)}
       </div></>}
     </div></div>
-    {pendingAction && <UnsavedNotice onKeep={() => setPendingAction(null)} onDiscard={() => { const action = pendingAction; setPendingAction(null); setCapDirty(false); setLocationDirty(false); if (!local) { try { sessionStorage.removeItem('loom.assistant.onboarding.v1'); sessionStorage.removeItem('loom.assistant.onboarding.attempt.v1') } catch { /* browser storage may be disabled */ } } if (local) { const restored = assistantIdentityOf(local); setIdentity(restored); setBaseline(JSON.stringify(restored)); setRuntime(local.runtimeConfiguration); setRuntimeBase(JSON.stringify(local.runtimeConfiguration)); } action() }}/>}
+    {pendingAction && <UnsavedNotice onKeep={() => setPendingAction(null)} onDiscard={() => { const action = pendingAction; setPendingAction(null); setCapDirty(false); setLocationDirty(false); if (!local) { try { sessionStorage.removeItem('loom.assistant.onboarding.v1'); sessionStorage.removeItem('loom.assistant.onboarding.attempt.v1') } catch { /* browser storage may be disabled */ } } if (local) { const restored = assistantIdentityOf(local); setIdentity(restored); setIdentityTouched({}); setBaseline(JSON.stringify(restored)); setRuntime(local.runtimeConfiguration); setRuntimeBase(JSON.stringify(local.runtimeConfiguration)); } action() }}/>}
     <SurfaceDialog open={dangerConfirm} title={uiAttribute("确认权限配置")} description={uiAttribute("请核对作用范围。此保存不会自动批准当前等待中的工具操作。")} theme={theme} onClose={() => { if (!busy) setDangerConfirm(false) }} className="ln-room-dialog"><div className="ln-room-content">{changedDangerous.map(descriptor => <div className="ln-review-card" key={descriptor.key}><h3>{descriptor.label}</h3><p>{descriptor.description}</p>{descriptor.valueType === 'enum' && descriptor.choices.some(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key])) ? <p>{descriptor.choices.find(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key]))?.label}</p> : <pre>{JSON.stringify(runtime?.permissions.values[descriptor.key],null,2)}</pre>}</div>)}{error && <FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setDangerConfirm(false)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" data-testid="assistant-confirm-save" disabled={busy} onClick={() => { void saveRuntime() }}>{<UiText zh={"确认并保存"} />}</button></footer></div></SurfaceDialog>
   </SurfaceDialog>
 }

@@ -9,7 +9,14 @@
 
 export interface MentionMember {
   agentId: string
+  /** Localized picker label only; never the routing identity. */
   displayName: string
+  /** Persisted member name used in textarea tokens and recipient routing. */
+  storageName?: string
+}
+
+function mentionStorageName(member: MentionMember): string {
+  return (member.storageName ?? member.displayName).trim()
 }
 
 /** 一次 @ 查询：`start` 是 `@` 的位置，`end` 是这个 token 的右边界（含已认出的完整名字）。 */
@@ -62,7 +69,7 @@ export function mentionQuery(
   let end = selectionStart + (cjk < 0 ? rest.length : cjk)
   const typed = text.slice(start + 1, selectionStart + rest.length)
   for (const member of members) {
-    const candidate = member.displayName.trim()
+    const candidate = mentionStorageName(member)
     if (!candidate) continue
     let matched = 0
     for (const character of typed) {
@@ -140,7 +147,7 @@ export function mentionOptions<T extends MentionMember>(members: readonly T[], q
  */
 export function completeMention(text: string, query: MentionQuery, member: MentionMember): { text: string; caret: number } {
   const suffix = text.slice(query.end)
-  const token = `@${member.displayName.trim()}`
+  const token = `@${mentionStorageName(member)}`
   const separator = suffix.length === 0 ? ' ' : ''
   return {
     text: `${text.slice(0, query.start)}${token}${separator}${suffix}`,

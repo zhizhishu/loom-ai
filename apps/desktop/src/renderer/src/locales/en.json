@@ -6189,5 +6189,18 @@
   "Hook 完整正文和工作范围尚不可读。助手已保留，但没有授予该能力。": "The full Hook body and scope cannot be read. The assistant is preserved, but the capability was not granted.",
   "这个头像外形不可用。": "This avatar shape is unavailable.",
   "头像颜色不可用。": "This avatar color is invalid.",
-  "头像保存未返回可用的图片资产。": "Saving the avatar did not return a usable image asset."
+  "头像保存未返回可用的图片资产。": "Saving the avatar did not return a usable image asset.",
+  "Pi 主助手": "Pi primary assistant",
+  "内置主助手": "Built-in primary assistant",
+  "负责把用户目标拆解为可执行的成员任务，跟踪执行结果并如实回报，不代替用户接受成果。": "Breaks user goals into executable member tasks, tracks actual results, and reports truthfully without accepting outcomes on the user's behalf.",
+  "主机默认根": "Host default root",
+  "点击发送后，LOOM 会创建「{0}」，配置助手，并真实发出这条消息。": "After you send, LOOM creates “{0}”, configures the assistant, and really sends this message.",
+  "当前助手": "Current assistant",
+  "有未读消息": "Unread messages",
+  "主助手": "Primary assistant",
+  "点击进入对话": "Open conversation",
+  "编辑助手": "Edit assistant",
+  "正在工作": "Working",
+  "{0} 项等待处理": "{0} items waiting",
+  "还有 {0} 项": "{0} more items"
 }

@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from 'vitest'
 import type { OnboardingSnapshot } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { FirstRunFlow, piRuntimeModelIdentity, piWireBaseUrl } from './FirstRunOnboarding'
+import { changeInterfaceLanguage } from '../interface-language'
+import { languageTestApi } from '../interface-language-test-api'
 
-function snapshot(step: 'welcome' | 'runtime'): Extract<OnboardingSnapshot, { status: 'in_progress' }> {
+function snapshot(step: 'welcome' | 'member' | 'runtime'): Extract<OnboardingSnapshot, { status: 'in_progress' }> {
   return {
     schemaVersion: 4,
     status: 'in_progress',
@@ -55,5 +57,23 @@ describe('first-run onboarding surface', () => {
     expect(markup).toContain('value="deepseek-v4.1-flash"')
     expect(markup).toContain('type="password"')
     expect(markup).toContain('留空使用环境或已保存 Key')
+  })
+  it('initializes the built-in assistant name in Chinese or English for first install', async () => {
+    await changeInterfaceLanguage(languageTestApi, 'zh-CN')
+    const chinese = renderToStaticMarkup(createElement(FirstRunFlow, {
+      environment: environment(), initialSnapshot: snapshot('member'), onComplete: () => undefined
+    }))
+    expect(chinese).toContain('Pi 主助手')
+
+    await changeInterfaceLanguage(languageTestApi, 'en')
+    try {
+      const english = renderToStaticMarkup(createElement(FirstRunFlow, {
+        environment: environment(), initialSnapshot: snapshot('member'), onComplete: () => undefined
+      }))
+      expect(english).toContain('Pi primary assistant')
+      expect(english).not.toContain('Pi 主助手')
+    } finally {
+      await changeInterfaceLanguage(languageTestApi, 'zh-CN')
+    }
   })
 })

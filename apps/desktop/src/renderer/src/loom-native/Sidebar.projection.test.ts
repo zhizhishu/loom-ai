@@ -12,8 +12,8 @@ vi.mock('../MemberAvatar', async () => {
 
 // 入口行直接使用调用方给的当前成员名册。
 const agents = [
-  { agentId: 'a-nova', displayName: 'Nova', presence: 'present', removedAt: null },
-  { agentId: 'a-iris', displayName: 'Iris', presence: 'present', removedAt: null },
+  { agentId: 'a-nova', displayName: 'Nova', presence: 'present', removedAt: null, memberOrder: 0 },
+  { agentId: 'a-iris', displayName: 'Iris', presence: 'present', removedAt: null, memberOrder: 1, isBuiltinPiPrimary: true },
   { agentId: 'a-retired', displayName: 'Retired', presence: 'removed', removedAt: '2026-01-01' }
 ] as unknown as AgentProfile[]
 
@@ -37,11 +37,22 @@ describe('会话列表直接使用传入的名册', () => {
     expect(html).not.toContain('Retired')
   })
 
-  it('lifts the first ordered assistant into a hero and keeps row status slots factual', () => {
+  it('lifts the flagged built-in assistant into a hero even when it is not first', () => {
     const html = renderSidebar()
     expect(html).toContain('ln-primary-hero')
+    expect(html).toContain('Iris')
     expect(html).toContain('主助手')
     expect(html).toContain('ln-row-status')
     expect(html).not.toContain('Retired')
+  })
+
+  it('does not guess a hero from member order when no assistant carries the built-in flag', () => {
+    const unflagged = agents.map(agent => ({ ...agent, isBuiltinPiPrimary: false }))
+    const html = renderToStaticMarkup(createElement(Sidebar, {
+      agents: unflagged, items, selectedId: 'thread-a', loading: false, onSelect: () => {}, onCreate: () => {}, onCollapse: () => {}
+    }))
+    expect(html).not.toContain('ln-primary-hero')
+    expect(html).toContain('Nova')
+    expect(html).toContain('Iris')
   })
 })
