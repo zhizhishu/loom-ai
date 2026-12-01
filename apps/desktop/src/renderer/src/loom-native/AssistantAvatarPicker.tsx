@@ -7,8 +7,21 @@ import {
   ASSISTANT_AVATAR_SHAPES,
   assistantAvatarChoice,
   saveAssistantBotAvatar,
-  saveAssistantUploadedAvatar
+  saveAssistantUploadedAvatar,
+  assistantAvatarErrorKey
 } from './assistant-avatar'
+import { UiText, getInterfaceLanguage, uiAttribute } from '../interface-language'
+
+const han = /[\u3400-\u9fff]/u
+function avatarErrorText(cause: unknown, fallback: string): string {
+  const key = assistantAvatarErrorKey(cause)
+  if (key) return uiAttribute(key)
+  if (cause instanceof Error) {
+    const message = uiAttribute(cause.message)
+    if (getInterfaceLanguage() !== 'en' || !han.test(message)) return message
+  }
+  return fallback
+}
 
 /**
  * Avatar choice for one assistant: a live preview of the upstream shape library
@@ -52,7 +65,9 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
       const ref = await saveAssistantBotAvatar(client, shape.id, color)
       if (attempt.current === current) onChange(ref)
     } catch (cause) {
-      if (attempt.current === current) setError(cause instanceof Error ? cause.message : '头像暂时无法保存。')
+      if (attempt.current === current) {
+        setError(avatarErrorText(cause, uiAttribute('头像暂时无法保存。')))
+      }
     } finally {
       if (attempt.current === current) setBusy(false)
     }
@@ -69,26 +84,28 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
       const ref = await saveAssistantUploadedAvatar(client, selection)
       if (attempt.current === current) onChange(ref)
     } catch (cause) {
-      if (attempt.current === current) setError(cause instanceof Error ? cause.message : '图片暂时无法保存。')
+      if (attempt.current === current) {
+        setError(avatarErrorText(cause, uiAttribute('图片暂时无法保存。')))
+      }
     } finally {
       if (attempt.current === current) setBusy(false)
     }
   }
 
-  if (!shape) return <p className="ln-native-help" role="status">暂时没有可用的头像外形。</p>
-  return <div className="ln-assistant-avatar" aria-label="助手头像">
+  if (!shape) return <p className="ln-native-help" role="status">{<UiText zh={"暂时没有可用的头像外形。"} />}</p>
+  return <div className="ln-assistant-avatar" aria-label={uiAttribute("助手头像")}>
     <div className="ln-assistant-avatar-preview" aria-hidden="true">
       <OpenBotAvatar definition={shape.definition} color={color} label="" followPointer className="ln-assistant-avatar-stage"/>
     </div>
     <div className="ln-assistant-avatar-body">
-      <div className="ln-assistant-avatar-shapes" role="group" aria-label="头像外形">
+      <div className="ln-assistant-avatar-shapes" role="group" aria-label={uiAttribute("头像外形")}>
         {ASSISTANT_AVATAR_SHAPES.map(item => <button key={item.id} type="button" className="ln-assistant-avatar-shape"
           aria-pressed={item.id === shape.id} aria-label={item.name} title={item.name} disabled={disabled || busy}
           onClick={() => setShapeId(item.id)}>
           <OpenBotAvatar definition={item.definition} color={color} label="" followPointer={false}/>
         </button>)}
       </div>
-      <div className="ln-assistant-avatar-colors" role="group" aria-label="头像颜色">
+      <div className="ln-assistant-avatar-colors" role="group" aria-label={uiAttribute("头像颜色")}>
         {ASSISTANT_AVATAR_COLORS.map(item => <button key={item} type="button" className="ln-assistant-avatar-color"
           aria-pressed={item === color} aria-label={item} title={item}
           style={{ '--ln-assistant-avatar-color': item } as React.CSSProperties}
@@ -96,16 +113,16 @@ export function AssistantAvatarPicker({ client, value, disabled, onBusyChange, o
       </div>
       <div className="ln-assistant-avatar-actions">
         <button type="button" className="ln-action" disabled={disabled || busy} onClick={() => { void apply() }}>
-          {busy ? '正在保存…' : '使用这个外形'}
+          {busy ? uiAttribute('正在保存…') : uiAttribute('使用这个外形')}
         </button>
         <button type="button" className="ln-action" disabled={disabled || busy} onClick={() => { void upload() }}>
-          上传图片
+          {<UiText zh={"上传图片"} />}
         </button>
         {value && <button type="button" className="ln-text-action" disabled={disabled || busy}
-          onClick={() => onChange(null)}>恢复自动头像</button>}
+          onClick={() => onChange(null)}>{<UiText zh={"恢复自动头像"} />}</button>}
       </div>
       <small className="ln-assistant-avatar-help">
-        PNG、JPG 或动图 GIF，最大 10 MB。不选外形时，这个助手会按它的 ID 自动佩戴一个会动的头像。
+        {<UiText zh={"PNG、JPG 或动图 GIF，最大 10 MB。不选外形时，这个助手会按它的 ID 自动佩戴一个会动的头像。"} />}
       </small>
       {error && <p className="ln-native-help" role="alert">{error}</p>}
     </div>
