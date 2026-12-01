@@ -13,13 +13,23 @@ export function sh(cmd, args, opts = {}) {
   return { code: r.status ?? -1, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 }
 
+// These settings apply only to read-only metadata probes, never to the target CLI.
+const SAFE_GIT_PROBE_FLAGS = ['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'diff.external='];
+function safeGitProbeEnv() {
+  return { ...process.env, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
+}
+function gitProbe(cwd, args) {
+  return sh('git', [...SAFE_GIT_PROBE_FLAGS, ...args], { cwd, timeout: 15000, killSignal: 'SIGKILL', env: safeGitProbeEnv() });
+}
 export function gitPorcelain(cwd) {
-  const r = sh('git', ['status', '--porcelain=v1', '-uall'], { cwd });
+  const r = gitProbe(cwd, ['status', '--porcelain=v1', '-uall']);
   return r.code === 0 ? r.out : null;
 }
 
 export function gitBranch(cwd) {
-  const r = sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd });
+  const r = gitProbe(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
   return r.code === 0 && r.out ? r.out : 'none';
 }
 

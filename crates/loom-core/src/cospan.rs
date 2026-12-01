@@ -533,19 +533,23 @@ impl CospanClient {
         c.check_workspace()?;
         Ok(c)
     }
-    fn check_workspace(&self) -> Result<()> {
+    fn verify_workspace_identity(&self) -> Result<()> {
         ensure!(
             self.workspace.canonicalize()? == self.workspace,
             "workspace identity changed"
         );
+        Ok(())
+    }
+    fn check_workspace(&self) -> Result<()> {
+        self.verify_workspace_identity()?;
         // Upstream resolves config/state from git's top level, not necessarily cwd.
         let root = self.git_probe(&["rev-parse", "--show-toplevel"], 10)?;
         ensure!(
             Path::new(std::str::from_utf8(&root)?.trim_end()).canonicalize()? == self.workspace,
             "workspace must be repository root"
         );
-        // This preflight isn't a seal: upstream reads workspace layers again when it
-        // launches, and a writable workspace can change after these checks.
+        // Admission rejects unsupported workspace settings. The managed CLI never
+        // merges workspace layers, even if the files change after this check.
         for rel in [".cospan/config.json", "cospan.config.json"] {
             let p = self.workspace.join(rel);
             let m = match fs::symlink_metadata(&p) {
@@ -641,12 +645,13 @@ impl CospanClient {
         seconds: u32,
         mode: OutputMode,
     ) -> Result<CommandOutput> {
-        self.check_workspace()?;
+        self.verify_workspace_identity()?;
         self.invoke(args, ok, seconds, mode)
     }
     fn cli_command(&self) -> Command {
         let mut c = self.command(&self.node);
         c.env("COSPAN_HOME", &self.home)
+            .env("COSPAN_LOOM_MANAGED", "1")
             .env("COSPAN_NO_UPDATE_CHECK", "1")
             .arg(&self.entry);
         c
@@ -803,6 +808,7 @@ impl CospanClient {
         Ok(())
     }
     pub fn doctor(&self) -> Result<String> {
+        self.check_workspace()?;
         let mut args = opts(["doctor", "--check", "--offline", "--json", "--config"]);
         args.push(self.config.clone().into_os_string());
         let output = self.call(args, &[0], 60, OutputMode::Capture)?;
@@ -1184,8 +1190,14 @@ console.log(JSON.stringify({ contracts_ok: true, update: { skipped: true, reason
 
         let hold = client.send("HOLD_FOR_CANCEL", None, 60, false)?;
         assert_eq!(client.wait(&hold, 1)?, 2);
+        let local_cfg = ws.join(".cospan/config.json");
+        fs::write(
+            &local_cfg,
+            br#"{"defaults":{"codex":{"model":"unsupported"}}}"#,
+        )?;
         client.cancel(&hold)?;
         assert_eq!(client.wait(&hold, 10)?, 4);
+        fs::remove_file(local_cfg)?;
         Ok(())
     }
 }

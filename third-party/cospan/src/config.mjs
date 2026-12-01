@@ -227,6 +227,20 @@ export function loadEffectiveConfig({
     sources.push({ scope, path: filePath, keys: res.keys });
   };
 
+  if (isLoomManagedMode()) {
+    const explicit = explicitConfigPath || process.env.COSPAN_CONFIG;
+    const data = explicit && readJsonIfExists(explicit);
+    if (!data) throw new Error('managed mode requires an explicit readable config file');
+    if (data.permissions === 'unrestricted' || Object.values(data.defaults || {}).some(t => t?.permissions === 'unrestricted')) {
+      throw new Error('managed mode forbids unrestricted permissions');
+    }
+    applyLayer('explicit', path.resolve(explicit), data);
+    merged.permissions = 'restricted';
+    merged.updateCheck = false;
+    for (const id of ['codex', 'dsh', 'claude', 'agy']) merged.defaults[id].permissions = 'restricted';
+    return { config: merged, loadedFiles, sources, overrides };
+  }
+
   for (const candidate of nonWorkspaceConfigCandidates(workspaceRoot)) {
     const data = readJsonIfExists(candidate.path);
     if (data) applyLayer(candidate.scope, candidate.path, data);
@@ -251,11 +265,19 @@ export function loadEffectiveConfig({
   return { config: merged, loadedFiles, sources, overrides };
 }
 
+function isLoomManagedMode() {
+  return process.env.COSPAN_LOOM_MANAGED === '1';
+}
+
 export function resolveEffectivePermissions(
   config,
   targetId,
   { restricted = false, unrestricted = false } = {}
 ) {
+  if (isLoomManagedMode()) {
+    if (unrestricted) throw new Error('managed mode forbids --unrestricted');
+    return 'restricted';
+  }
   if (restricted) return 'restricted';
   if (unrestricted) return 'unrestricted';
   const targetPerm = targetId ? config?.defaults?.[targetId]?.permissions : null;

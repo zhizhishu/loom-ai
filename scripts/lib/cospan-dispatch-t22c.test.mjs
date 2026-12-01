@@ -190,7 +190,7 @@ emit({
   },
 });
 emit({ type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 8 } });
-process.exit(0);
+process.exitCode = 0;
 `;
 
 // DeepSeek Harness dialect: `text` / `tool_call` / `tool_result` / `final`
@@ -221,7 +221,7 @@ emit({
   sessionId: sessionId,
   text: 'Status: DONE: appended the fixture marker to notes/plan.md on session ' + sessionId,
 });
-process.exit(0);
+process.exitCode = 0;
 `;
 
 const mockSource = (body) => `#!/usr/bin/env node\n${MOCK_PREFLIGHT}${body}`;
