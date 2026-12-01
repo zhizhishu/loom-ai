@@ -101,7 +101,7 @@ export async function verifyCachedCoreBinary(binaryPath) {
   if (!stats || !stats.isFile() || stats.isSymbolicLink()) {
     throw new Error(
       `Core is missing at ${binaryPath}; this test uses a cached prebuild and never builds:`
-        + ' cargo build -p rovai-core --bin loom-core'
+        + ' cargo build -p loom-core --bin loom-core'
     )
   }
   const bytes = await readFile(binaryPath)

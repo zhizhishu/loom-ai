@@ -109,7 +109,7 @@ const TOKEN_PREFIX: &str = "grant-";
 const RPC_PATH: &str = "/api/v1/computer-agent/rpc";
 
 /// The only adapter kinds this bridge will wire. These are the *wire* values of
-/// `rovai_core::agent_profile::AdapterKind`, which is `#[serde(rename_all = "kebab-case")]`
+/// `loom_core::agent_profile::AdapterKind`, which is `#[serde(rename_all = "kebab-case")]`
 /// (`agent_profile.rs:35-37`): `CodexCli`, `DeepseekHarness`, `Pi`.
 /// `pi` stays closed until the instance opts in through [`PI_COMPUTER_MCP_ENV`].
 /// `claude-code-cli` is absent on purpose: it is refused by product policy, not only
@@ -339,7 +339,7 @@ fn pi_mcp_opt_in(raw: Option<&str>) -> bool {
 /// The accepted runtimes, with the Pi opt-in passed in.
 ///
 /// `claude-code-cli` is refused unconditionally. LOOM disabled the Claude runtime by
-/// product policy (`rovai_core::runtime_platform_admission::CLAUDE_RUNTIME_ENABLED_ENV`),
+/// product policy (`loom_core::runtime_platform_admission::CLAUDE_RUNTIME_ENABLED_ENV`),
 /// and that switch only re-enables channel-endpoint Claude runs for manual testing. It is
 /// deliberately not accepted here: a desktop grant must never be a way around it, so this
 /// function takes no Claude opt-in at all.
@@ -1086,7 +1086,7 @@ fn server_entry(servers: &[Value], server_id: &str) -> Option<ServerEntry> {
 }
 
 struct CoreMcp {
-    core: rovai_core::application::CoreService,
+    core: loom_core::application::CoreService,
 }
 
 impl CoreMcp {
@@ -1102,7 +1102,7 @@ impl CoreMcp {
         params: Value,
         owner: &str,
     ) -> Result<Value, &'static str> {
-        let client = rovai_core::draft_client::DraftClient::verified_web(owner)
+        let client = loom_core::draft_client::DraftClient::verified_web(owner)
             .map_err(|_| "computer_agent_core_unavailable")?;
         let reply = tokio::time::timeout(
             CORE_DEADLINE,
@@ -1459,7 +1459,7 @@ impl AgentGrants {
     pub(crate) fn with_core(
         data_dir: &Path,
         port: u16,
-        core: rovai_core::application::CoreService,
+        core: loom_core::application::CoreService,
     ) -> Arc<Self> {
         Self::with_config(Config::from_env(data_dir, port), Arc::new(CoreMcp { core }))
     }
@@ -1468,7 +1468,7 @@ impl AgentGrants {
         if let Some(config) = &config {
             // Startup discards our own prior token files: sessions are in memory, so a
             // token from a previous process can never be valid again.
-            if rovai_core::platform::prepare_private_directory(&config.root).is_ok() {
+            if loom_core::platform::prepare_private_directory(&config.root).is_ok() {
                 if let Ok(entries) = std::fs::read_dir(&config.root) {
                     for entry in entries.flatten() {
                         let path = entry.path();
@@ -1521,7 +1521,7 @@ impl AgentGrants {
             return mode;
         }
         if let Some(config) = &self.config {
-            return AgentControlMode::parse(&rovai_core::creation_preferences::bot_control_mode(
+            return AgentControlMode::parse(&loom_core::creation_preferences::bot_control_mode(
                 &config.data_dir,
                 assistant_id,
             ))
@@ -1540,7 +1540,7 @@ impl AgentGrants {
         let Some(config) = &self.config else {
             return "ask".to_string();
         };
-        rovai_core::creation_preferences::owner_permission(&config.data_dir, "computer_use")
+        loom_core::creation_preferences::owner_permission(&config.data_dir, "computer_use")
             .unwrap_or_else(|| "allow".to_string())
     }
 
@@ -1824,7 +1824,7 @@ fn token_file_path(config: &Config) -> Result<PathBuf, &'static str> {
 }
 
 fn write_token(path: &Path, token: &str) -> Result<(), &'static str> {
-    rovai_core::platform::atomic_write_private_bytes(path, token.as_bytes())
+    loom_core::platform::atomic_write_private_bytes(path, token.as_bytes())
         .map_err(|_| "computer_agent_unsupported")
 }
 
@@ -2300,7 +2300,7 @@ pub(crate) async fn grant(
         Ok(path) => path,
         Err(code) => return reject(code),
     };
-    if rovai_core::platform::prepare_private_directory(&config.root).is_err() {
+    if loom_core::platform::prepare_private_directory(&config.root).is_err() {
         return reject("computer_agent_unsupported");
     }
     if let Err(code) = write_token(&token_path, &token) {
@@ -2545,7 +2545,7 @@ pub(crate) async fn set_control_mode(
         return reject("computer_agent_invalid_request");
     };
     if let Some(config) = &state.agents.config
-        && rovai_core::creation_preferences::set_bot_control_mode(
+        && loom_core::creation_preferences::set_bot_control_mode(
             &config.data_dir,
             &body.assistant_id,
             mode.label(),
@@ -3968,20 +3968,20 @@ mod tests {
             "env": {"LOOM_COMPUTER_AGENT_TOKEN_FILE": "********"}
         }}})
         .to_string();
-        let flat = serde_json::to_value(rovai_core::mcp::McpConfigView {
+        let flat = serde_json::to_value(loom_core::mcp::McpConfigView {
             path: "/p".to_owned(),
             exists: true,
             config_digest: digest.clone(),
             public_config_json: "{}".to_owned(),
-            servers: vec![rovai_core::mcp::McpServerView {
+            servers: vec![loom_core::mcp::McpServerView {
                 server_id: "srv-1".to_owned(),
                 name: name.to_owned(),
                 transport: "stdio".to_owned(),
                 endpoint: "python".to_owned(),
                 enabled: true,
                 assigned_agent_ids: vec!["assistant-1".to_owned()],
-                source: rovai_core::mcp::McpServerSource::User,
-                risk_level: rovai_core::mcp::McpRiskLevel::Standard,
+                source: loom_core::mcp::McpServerSource::User,
+                risk_level: loom_core::mcp::McpRiskLevel::Standard,
                 risk_acknowledged: false,
                 definition_json: masked.clone(),
                 configuration_issues: Vec::new(),
@@ -4028,7 +4028,7 @@ mod tests {
 
         // `McpRevealResult` (`mcp.rs:255-272`), again the real Core type serialized: only an
         // `ok` reply for exactly the requested id at the same digest carries a definition.
-        let revealed = serde_json::to_value(rovai_core::mcp::McpRevealResult::Ok {
+        let revealed = serde_json::to_value(loom_core::mcp::McpRevealResult::Ok {
             server_id: "srv-1".to_owned(),
             config_digest: digest.clone(),
             definition_json: definition.clone(),
@@ -4041,7 +4041,7 @@ mod tests {
             Some(definition.as_str()),
             "the exact reveal must hand back the definition verbatim"
         );
-        let wrong_id = serde_json::to_value(rovai_core::mcp::McpRevealResult::Ok {
+        let wrong_id = serde_json::to_value(loom_core::mcp::McpRevealResult::Ok {
             server_id: "srv-2".to_owned(),
             config_digest: digest.clone(),
             definition_json: definition.clone(),
@@ -4052,7 +4052,7 @@ mod tests {
             Some("computer_agent_mcp_unavailable"),
             "another server's definition must never be adopted"
         );
-        let wrong_digest = serde_json::to_value(rovai_core::mcp::McpRevealResult::Ok {
+        let wrong_digest = serde_json::to_value(loom_core::mcp::McpRevealResult::Ok {
             server_id: "srv-1".to_owned(),
             config_digest: stale.clone(),
             definition_json: definition.clone(),
@@ -4063,7 +4063,7 @@ mod tests {
             Some("computer_agent_mcp_unavailable"),
             "a reveal from a different revision is not this configuration"
         );
-        let conflict = serde_json::to_value(rovai_core::mcp::McpRevealResult::Conflict {
+        let conflict = serde_json::to_value(loom_core::mcp::McpRevealResult::Conflict {
             actual_config_digest: stale.clone(),
         })
         .unwrap();
@@ -4073,7 +4073,7 @@ mod tests {
             "a conflict must never fall back to another definition"
         );
         let invalid =
-            serde_json::to_value(rovai_core::mcp::McpRevealResult::Invalid { issues: Vec::new() })
+            serde_json::to_value(loom_core::mcp::McpRevealResult::Invalid { issues: Vec::new() })
                 .unwrap();
         assert_eq!(
             revealed_definition(&invalid, "srv-1", &digest).err(),
@@ -5751,7 +5751,7 @@ fn a_definition_that_is_not_this_grant_is_refused() {
     /// `definitionJson`, so no real grant could ever authorize its own server.
     #[test]
     fn the_masked_public_view_cannot_grant_but_the_exact_reveal_does() {
-        use rovai_core::mcp::{
+        use loom_core::mcp::{
             CreateMcpServerParams, McpConfigStore, McpMutationResult, RevealMcpServerParams,
             SetMcpMembersParams, SetMcpServerEnabledParams,
         };

@@ -172,7 +172,7 @@ pub(super) fn prepare(
     let parent = managed_prefix
         .as_deref()
         .unwrap_or(root.parent().context("program parent")?);
-    let incoming = parent.join(format!(".rovai-update-{}", rovai_web::new_token()?));
+    let incoming = parent.join(format!(".rovai-update-{}", loom_web::new_token()?));
     let result = copy_tree(&payload, &incoming);
     if result.is_err() {
         let _ = fs::remove_dir_all(&incoming);
@@ -334,7 +334,7 @@ impl Prepared {
         // still prevent the directory move if an instance starts during this switch.
         #[cfg(windows)]
         drop(_program_lease);
-        let backup = parent.join(format!(".rovai-previous-{}", rovai_web::new_token()?));
+        let backup = parent.join(format!(".rovai-previous-{}", loom_web::new_token()?));
         switch_directory(&self.root, &self.incoming, &backup)?;
         Ok(self.root.join(program("loom-server")))
     }
@@ -464,7 +464,7 @@ mod tests {
     fn directory_switch_restores_old_program_on_failure_and_retains_it_on_success() {
         let fixture = std::env::temp_dir().join(format!(
             "rovai-update-switch-{}",
-            rovai_web::new_token().unwrap()
+            loom_web::new_token().unwrap()
         ));
         let root = fixture.join("program");
         let incoming = fixture.join("incoming");
@@ -551,7 +551,7 @@ mod tests {
     fn pre_rename_rovai_server_install_can_apply_and_fall_back_to_its_own_program() {
         let fixture = std::env::temp_dir().join(format!(
             "rovai-update-legacy-program-{}",
-            rovai_web::new_token().unwrap()
+            loom_web::new_token().unwrap()
         ));
         let root = fixture.join("program");
         let incoming = fixture.join("incoming");
@@ -626,7 +626,7 @@ mod tests {
         }
         let fixture = std::env::temp_dir().join(format!(
             "rovai-update-handoff-{}",
-            rovai_web::new_token().unwrap()
+            loom_web::new_token().unwrap()
         ));
         let root = fixture.join("program");
         let incoming = fixture.join("incoming");

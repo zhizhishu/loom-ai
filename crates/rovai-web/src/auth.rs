@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 #[cfg(any(not(windows), test))]
-use rovai_core::platform::{atomic_write_private_bytes, open_private_read_file};
+use loom_core::platform::{atomic_write_private_bytes, open_private_read_file};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -380,7 +380,7 @@ impl AuthStoreFailure {
     }
     fn io(error: &anyhow::Error, saving: bool) -> Self {
         #[cfg(windows)]
-        if error.is::<rovai_core::platform::WebAuthPathError>() {
+        if error.is::<loom_core::platform::WebAuthPathError>() {
             return Self::Path;
         }
         match error.downcast_ref::<std::io::Error>() {
@@ -415,7 +415,7 @@ impl std::error::Error for AuthStoreFailure {}
 fn open_store_file(path: &Path) -> Result<std::fs::File> {
     #[cfg(windows)]
     let opened =
-        rovai_core::platform::open_web_auth_read_file(path.parent().expect("store parent"));
+        loom_core::platform::open_web_auth_read_file(path.parent().expect("store parent"));
     #[cfg(not(windows))]
     let opened = open_private_read_file(path);
     opened.map_err(|error| {
@@ -425,7 +425,7 @@ fn open_store_file(path: &Path) -> Result<std::fs::File> {
 }
 fn write_store_file(path: &Path, bytes: &[u8]) -> Result<()> {
     #[cfg(windows)]
-    let written = rovai_core::platform::atomic_write_web_auth_bytes(
+    let written = loom_core::platform::atomic_write_web_auth_bytes(
         path.parent().expect("store parent"),
         bytes,
     );
@@ -1585,7 +1585,7 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-{}", new_token().unwrap()));
-        rovai_core::platform::prepare_private_directory(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
             let now = now.clone();
@@ -1926,7 +1926,7 @@ mod tests {
     fn stored_sessions_reopen_with_cloud_identity_and_legacy_as_owner() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-cloud-{}", new_token().unwrap()));
-        rovai_core::platform::prepare_private_directory(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let member_token = new_token().unwrap();
         let cloud = CloudUsers::parse(&format!("boba={member_token}"));
         let registry = Sessions::open_with_cloud_users(&root, None, cloud.clone()).unwrap();
@@ -1975,7 +1975,7 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-v1-forward-{}", new_token().unwrap()));
-        rovai_core::platform::prepare_private_directory(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
             let now = now.clone();
@@ -2056,7 +2056,7 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-v2-down-{}", new_token().unwrap()));
-        rovai_core::platform::prepare_private_directory(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
             let now = now.clone();
@@ -2158,7 +2158,7 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-device-revoke-{}", new_token().unwrap()));
-        rovai_core::platform::prepare_private_directory(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
             let now = now.clone();
@@ -2240,7 +2240,7 @@ mod tests {
     fn revoked_device_ids_are_rejected_for_password_and_ticket_login() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-device-fence-{}", new_token().unwrap()));
-        rovai_core::platform::prepare_private_directory(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let registry = Sessions::open(&root, None).unwrap();
         let administrator = registry.administrator_token();
         let device = new_token().unwrap();
@@ -2497,7 +2497,7 @@ mod tests {
     fn v2_schema_rejects_malformed_devices_and_dangling_session_bindings() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-v2-schema-{}", new_token().unwrap()));
-        rovai_core::platform::prepare_private_directory(&root).unwrap();
+        loom_core::platform::prepare_private_directory(&root).unwrap();
         let administrator = new_token().unwrap();
         let bearer = new_token().unwrap();
         let client = new_token().unwrap();

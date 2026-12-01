@@ -117,7 +117,7 @@ impl SessionEvents {
             || self.turn.is_none()
             || self.terminal_seen
         {
-            return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+            return Err(loom_core::steer::ActiveInputNotAccepted.into());
         }
         if self.steering.contains_key(input) {
             bail!("ZCode steering source already submitted");
@@ -677,7 +677,7 @@ mod tests {
             guide
                 .begin_steer("root", "guide", "EXACT")
                 .unwrap_err()
-                .is::<rovai_core::steer::ActiveInputNotAccepted>()
+                .is::<loom_core::steer::ActiveInputNotAccepted>()
         );
         let event = |seq, turn, kind, payload| json!({"sessionId":"s1","seq":seq,"turnId":turn,"type":kind,"payload":payload});
         guide

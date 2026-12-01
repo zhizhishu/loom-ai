@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use rovai_core::{application::CoreConfig, storage_layout::ServerPaths};
+use loom_core::{application::CoreConfig, storage_layout::ServerPaths};
 use std::{
     io::{self, IsTerminal, Write},
     net::SocketAddr,
@@ -128,7 +128,7 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     if matches!(cli.command, Some(Command::WebAuthDowngrade)) {
-        let rewritten = rovai_web::downgrade_store_to_v1(&data_dir)?;
+        let rewritten = loom_web::downgrade_store_to_v1(&data_dir)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
@@ -201,9 +201,9 @@ pub fn run() -> Result<()> {
         Some(directory)
     };
     let paths = ServerPaths::prepare(&data_dir)?;
-    let token = match rovai_web::stored_administrator_token(&paths.data_dir)? {
+    let token = match loom_web::stored_administrator_token(&paths.data_dir)? {
         Some(token) => token,
-        None => paths.management_token(rovai_web::new_token)?,
+        None => paths.management_token(loom_web::new_token)?,
     };
     if matches!(cli.command, Some(Command::Token)) {
         println!("{token}");
@@ -256,7 +256,7 @@ pub fn run() -> Result<()> {
     let result = super::run(
         config,
         Some((
-            rovai_web::WebConfig {
+            loom_web::WebConfig {
                 listen: cli.listen,
                 public_origin: cli.public_origin,
                 allow_insecure_lan: cli.allow_insecure_lan,

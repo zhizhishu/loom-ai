@@ -1,7 +1,7 @@
 //! Developer-only metadata export through the production aggregator. No Core startup.
 #[cfg(feature = "slow-tests")]
 fn main() -> anyhow::Result<()> {
-    use rovai_core::{db::Database, execution_trace};
+    use loom_core::{db::Database, execution_trace};
     use std::{fs::OpenOptions, io::Write, path::Path};
     let args: Vec<_> = std::env::args().collect();
     anyhow::ensure!(

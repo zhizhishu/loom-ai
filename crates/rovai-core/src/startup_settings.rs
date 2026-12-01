@@ -6,7 +6,7 @@ use crate::application::{
     run_identity_checked_probe, with_runtime_configuration,
 };
 use anyhow::{Context, Result, ensure};
-use rovai_core::{
+use loom_core::{
     agent_profile::{AdapterKind, AgentProfileService, InstallationSource},
     member_environment::common,
     runtime_startup::{self, RuntimeStartupConfiguration},
@@ -204,7 +204,7 @@ impl Core {
             && let Some(path) = &prepared.configuration.program_path
         {
             ensure!(
-                rovai_core::runtime_discovery::is_runtime_entrypoint_file(std::path::Path::new(
+                loom_core::runtime_discovery::is_runtime_entrypoint_file(std::path::Path::new(
                     path
                 )),
                 "所选程序不存在或无法执行，请重新选择。"
@@ -281,7 +281,7 @@ impl Core {
         let expected_fingerprint = observation.executable_fingerprint.clone();
         let locator = observation.entrypoint_locator_identity.clone();
         let candidate_is_current = || {
-            rovai_core::agent_runtime_adapter::executable_fingerprint(&path).ok()
+            loom_core::agent_runtime_adapter::executable_fingerprint(&path).ok()
                 == expected_fingerprint
                 && search
                     .candidates(kind, std::iter::empty())

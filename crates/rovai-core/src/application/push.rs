@@ -2,7 +2,7 @@
 //!
 //! Two audiences share one small state. The browser names its own Web Push
 //! subscription and the user's Bark server here; the delivery worker
-//! (`rovai_core::push_delivery`) owns egress and reads the same state through
+//! (`loom_core::push_delivery`) owns egress and reads the same state through
 //! `bark_link`, `subscriptions`, `vapid_keys`, `vapid_subject` and
 //! `take_pending_tests`, and writes every attempt back with `record_delivery`.
 //! Neither the Bark device key nor a VAPID private key has a read path: `key` is
@@ -46,13 +46,13 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use rovai_core::member_environment::common as common_slot;
+use loom_core::member_environment::common as common_slot;
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use rovai_core::push_delivery::{
+use loom_core::push_delivery::{
     self, PushDeliveryConfig, PushDeliveryRecord, PushDeliveryWorker, PushEvent, PushInputs,
     PushSubscriptionInput,
 };
@@ -1138,8 +1138,8 @@ mod tests {
         record_attempts, record_delivery, subscription_endpoint, take_pending_tests,
         validated_bark_server, vapid_triple,
     };
-    use rovai_core::db::Database;
-    use rovai_core::push_delivery::{
+    use loom_core::db::Database;
+    use loom_core::push_delivery::{
         PushDeliveryRecord, PushOutcome, PushProviderKind, PushSubscriptionInput,
     };
     use rusqlite::Connection;
@@ -1165,7 +1165,7 @@ mod tests {
     /// real table, so a test cannot prove its story without one.
     fn database() -> (Database, std::path::PathBuf) {
         let root = std::env::temp_dir().join(format!("rovai-push-config-{}", uuid::Uuid::new_v4()));
-        let database = rovai_core::test_support::fresh_schema_database_fast_at(&root);
+        let database = loom_core::test_support::fresh_schema_database_fast_at(&root);
         (database, root)
     }
 
@@ -1911,7 +1911,7 @@ mod tests {
         let (stored_public, stored_private) = super::vapid_keys().expect("Web Push is enabled");
         assert_eq!(stored_public, public);
         assert!(
-            rovai_core::push_delivery::VapidKeys::parse(
+            loom_core::push_delivery::VapidKeys::parse(
                 &stored_private,
                 &stored_public,
                 &super::vapid_subject().expect("a subject is sealed with the pair"),
@@ -2588,7 +2588,7 @@ mod tests {
             let material = super::vapid_material_with(&inputs)
                 .expect("three variables are one complete shape");
             assert!(
-                rovai_core::push_delivery::VapidKeys::parse(
+                loom_core::push_delivery::VapidKeys::parse(
                     &material.private,
                     &material.public,
                     &material.subject,
@@ -2956,7 +2956,7 @@ mod tests {
             assert_eq!(inputs.vapid_public, None);
             assert_eq!(inputs.vapid_private, None);
             assert_eq!(inputs.vapid_subject, None);
-            let resolved = rovai_core::push_delivery::PushDeliveryConfig::resolve(&inputs);
+            let resolved = loom_core::push_delivery::PushDeliveryConfig::resolve(&inputs);
             assert!(
                 resolved.config.web_push.is_empty(),
                 "a mixed triple must not enable Web Push"

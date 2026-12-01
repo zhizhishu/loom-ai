@@ -85,7 +85,7 @@ impl CoreService {
     pub async fn invoke_remote_builtin(
         &self,
         request: crate::remote_runtime_services::RemoteBuiltinInvocation,
-    ) -> Result<rovai_core::builtin_tool_transport::BuiltinToolIpcResponse> {
+    ) -> Result<loom_core::builtin_tool_transport::BuiltinToolIpcResponse> {
         if self
             .output
             .startup
@@ -133,7 +133,7 @@ impl CoreService {
         self.request_for_editor(
             method,
             params,
-            rovai_core::draft_client::DraftClient::default(),
+            loom_core::draft_client::DraftClient::default(),
         )
         .await
     }
@@ -142,7 +142,7 @@ impl CoreService {
         &self,
         method: &str,
         params: Value,
-        client: rovai_core::draft_client::DraftClient,
+        client: loom_core::draft_client::DraftClient,
     ) -> Result<CoreReply> {
         // `request_for_editor` is the Desktop/embedded path, and the Desktop is
         // the local owner. A network caller goes through
@@ -163,7 +163,7 @@ impl CoreService {
         &self,
         method: &str,
         params: Value,
-        client: rovai_core::draft_client::DraftClient,
+        client: loom_core::draft_client::DraftClient,
         is_owner: bool,
     ) -> Result<CoreReply> {
         self.submit(method, params, client, is_owner).await
@@ -173,7 +173,7 @@ impl CoreService {
         &self,
         method: &str,
         params: Value,
-        client: rovai_core::draft_client::DraftClient,
+        client: loom_core::draft_client::DraftClient,
         is_owner: bool,
     ) -> Result<CoreReply> {
         let (ingress, capacity) = if is_control_request(method) {
@@ -219,7 +219,7 @@ impl CoreService {
                 client,
                 is_owner,
                 id: Value::String(id),
-                method: rovai_core::thread_compat::stored_host_method(method),
+                method: loom_core::thread_compat::stored_host_method(method),
                 params,
             })
             .await

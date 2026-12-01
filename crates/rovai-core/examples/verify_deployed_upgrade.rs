@@ -1,7 +1,7 @@
 //! Explicit isolated-copy acceptance. Runs production admission/migration, never
 //! Core startup, Runtime recovery, channels, or a Skill Library.
 fn main() -> anyhow::Result<()> {
-    use rovai_core::{
+    use loom_core::{
         authority_migration::AuthorityMigrationRunner,
         core_data_dir_lock::CoreDataDirLease,
         database_admission::{AdmissionAssessment, DatabaseAdmission},

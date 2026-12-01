@@ -13,7 +13,7 @@ use std::{
 const BUILTIN_TOOL_REPLAY_CACHE_CAPACITY: usize = 1_024;
 
 use anyhow::{Context, Result, bail};
-use rovai_core::{
+use loom_core::{
     builtin_tool_transport::{
         BUILTIN_TOOL_CONTRACT_VERSION, BUILTIN_TOOL_IPC_PROTOCOL_VERSION, BuiltinToolAuth,
         BuiltinToolCliContext, BuiltinToolInvocationEnvelope, BuiltinToolLeaseContext,
@@ -120,7 +120,7 @@ impl Drop for BuiltinToolProcessConfigInner {
             return;
         }
         let _ =
-            rovai_core::local_attachment_snapshot::remove_local_snapshot_tree(&self.process_root);
+            loom_core::local_attachment_snapshot::remove_local_snapshot_tree(&self.process_root);
     }
 }
 
@@ -919,7 +919,7 @@ fn remove_retired_run_tmp(path: &Path) -> Result<()> {
         fs::remove_file(path)
             .with_context(|| format!("failed to remove unsafe Run tmp {}", path.display()))?;
     } else {
-        rovai_core::local_attachment_snapshot::remove_local_snapshot_tree(path)
+        loom_core::local_attachment_snapshot::remove_local_snapshot_tree(path)
             .with_context(|| format!("failed to remove Run tmp tree {}", path.display()))?;
     }
     Ok(())
@@ -947,7 +947,7 @@ pub(crate) struct BuiltinToolDiscovery {
 
 impl BuiltinToolDiscovery {
     pub(crate) fn publish(endpoint: LocalIpcEndpoint) -> Result<Self> {
-        let path = rovai_core::builtin_tool_transport::builtin_tool_discovery_path()?;
+        let path = loom_core::builtin_tool_transport::builtin_tool_discovery_path()?;
         crate::platform::private_storage::prepare_private_directory(path.parent().unwrap())?;
         atomic_write_private_json(&path, &endpoint)?;
         Ok(Self { path, endpoint })
@@ -1315,12 +1315,12 @@ mod tests {
                 .unwrap();
             bytes
         };
-        let avatar_ref = rovai_core::member_avatar::save_member_avatar_image(
+        let avatar_ref = loom_core::member_avatar::save_member_avatar_image(
             &root,
             &avatar_png,
             2,
             2,
-            rovai_core::member_avatar::MemberAvatarCrop {
+            loom_core::member_avatar::MemberAvatarCrop {
                 center_x: 0.5,
                 center_y: 0.5,
                 size: 1.0,
@@ -1328,7 +1328,7 @@ mod tests {
         )
         .unwrap()
         .avatar_ref;
-        let member_image = rovai_core::member_avatar::materialize_member_avatar(
+        let member_image = loom_core::member_avatar::materialize_member_avatar(
             &root,
             config.run_tmp(),
             &avatar_ref,
@@ -1338,7 +1338,7 @@ mod tests {
         let frozen_source = root.join("frozen-source");
         fs::create_dir(&frozen_source).unwrap();
         fs::write(frozen_source.join("file.txt"), b"frozen").unwrap();
-        rovai_core::local_attachment_snapshot::snapshot_local_attachment(
+        loom_core::local_attachment_snapshot::snapshot_local_attachment(
             &frozen_source,
             &config.run_tmp().join("snapshot"),
         )
@@ -1370,7 +1370,7 @@ mod tests {
         assert!(config.run_tmp().is_dir());
         assert!(!config.run_tmp().join("stale-from-first-lease.txt").exists());
         assert!(!Path::new(&member_image.path).exists());
-        let reacquired = rovai_core::member_avatar::materialize_member_avatar(
+        let reacquired = loom_core::member_avatar::materialize_member_avatar(
             &root,
             config.run_tmp(),
             &avatar_ref,

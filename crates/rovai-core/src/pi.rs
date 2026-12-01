@@ -6,7 +6,7 @@ pub(crate) use extension_ui::{ExtensionUiAnswer, ExtensionUiRequest};
 use std::{fmt, path::Path, time::Duration};
 
 use anyhow::{Context, Result, bail};
-use rovai_core::{
+use loom_core::{
     action::ActionResultOutcome,
     agent_profile::{AdapterKind, FrozenAgentRuntimeConfig},
     command::canonical_json_digest,

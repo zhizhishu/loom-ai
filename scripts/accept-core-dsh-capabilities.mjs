@@ -997,7 +997,7 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
   }
   if (!program.ok) throw new UsageError(program.code, program.reason)
   if (!existsSync(coreBinary)) {
-    throw new UsageError('core_binary_missing', `${coreBinary} does not exist; build it with cargo build -p rovai-core --bins`)
+    throw new UsageError('core_binary_missing', `${coreBinary} does not exist; build it with cargo build -p loom-core --bins`)
   }
 
   const declared = readPublicConfig(await readFile(options.publicConfig, 'utf8'))
@@ -2188,7 +2188,7 @@ export async function mainL3 ({ options, env }) {
   }
   if (providerKey === null) throw new UsageError('provider_key', `one of ${PROVIDER_KEY_ENVS.join(' | ')} must carry the real provider credential`)
   if (!program.ok) throw new UsageError(program.code, program.reason)
-  if (!existsSync(coreBinary)) throw new UsageError('core_binary_missing', `${coreBinary} does not exist; build it with cargo build -p rovai-core --bins`)
+  if (!existsSync(coreBinary)) throw new UsageError('core_binary_missing', `${coreBinary} does not exist; build it with cargo build -p loom-core --bins`)
   // The reviewed Hook command runs only through Core's own pinned private
   // executor inside the embedded runtime. Without that root Core refuses the
   // Host outright (`local_hook_bundled_node_unavailable`), so this is required

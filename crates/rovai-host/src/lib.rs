@@ -19,7 +19,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
-use rovai_core::{
+use loom_core::{
     application::{CoreConfig, embedded},
     runtime_discovery::RuntimeSearchEnvironment,
 };
@@ -95,7 +95,7 @@ pub fn run_host() -> Result<()> {
         .first()
         .is_some_and(|argument| argument == "--prepare-windows-data-root")
     {
-        return rovai_core::application::run_stdio();
+        return loom_core::application::run_stdio();
     }
     let mut web = None;
     let config = if desktop {
@@ -103,11 +103,11 @@ pub fn run_host() -> Result<()> {
     } else {
         match Cli::parse().command {
             Command::Token => {
-                println!("{}", rovai_web::new_token()?);
+                println!("{}", loom_web::new_token()?);
                 return Ok(());
             }
             Command::WebAuthDowngrade { data_dir } => {
-                let rewritten = rovai_web::downgrade_store_to_v1(&data_dir)?;
+                let rewritten = loom_web::downgrade_store_to_v1(&data_dir)?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
@@ -142,7 +142,7 @@ pub fn run_host() -> Result<()> {
                     std::fs::canonicalize(&data_dir)?
                 };
                 #[cfg(not(unix))]
-                let data = rovai_core::platform::prepare_private_directory(&data_dir)?;
+                let data = loom_core::platform::prepare_private_directory(&data_dir)?;
                 let runtime_files = if cfg!(windows) {
                     data.join("runtime-files")
                 } else {
@@ -150,7 +150,7 @@ pub fn run_host() -> Result<()> {
                         dirs::home_dir().context("current Home is unavailable")?,
                     )?;
                     home.join(".rovai/instances")
-                        .join(rovai_core::camp_attachment_view::instance_key(&data)?)
+                        .join(loom_core::camp_attachment_view::instance_key(&data)?)
                         .join("runtime-files")
                 };
                 println!(
@@ -175,7 +175,7 @@ pub fn run_host() -> Result<()> {
                         .context("could not read Web management token from stdin")?;
                     let token = token.trim_end_matches(['\r', '\n']).to_owned();
                     web = Some((
-                        rovai_web::WebConfig {
+                        loom_web::WebConfig {
                             listen,
                             public_origin: args.web_public_origin,
                             allow_insecure_lan: args.allow_insecure_lan,
@@ -201,7 +201,7 @@ pub fn run_host() -> Result<()> {
 
 fn run(
     config: CoreConfig,
-    web: Option<(rovai_web::WebConfig, String)>,
+    web: Option<(loom_web::WebConfig, String)>,
     desktop: bool,
     console: Option<&server::Console>,
     updates: Option<server_updates::ServerUpdates>,
@@ -224,7 +224,7 @@ fn run(
         data_dir.clone(),
         updates
             .clone()
-            .map(|u| Arc::new(u) as Arc<dyn rovai_web::UpdateHost>),
+            .map(|u| Arc::new(u) as Arc<dyn loom_web::UpdateHost>),
     );
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

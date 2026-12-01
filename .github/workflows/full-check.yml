@@ -198,87 +198,87 @@ jobs:
 
       - name: Exercise Windows managed process ownership
         run: >-
-          cargo test -p rovai-core --lib
+          cargo test -p loom-core --lib
           --target x86_64-pc-windows-msvc
           managed_process
 
       - name: Exercise Windows Fleet cleanup receipts
         run: >-
-          cargo test -p rovai-core --lib --features extended-tests
+          cargo test -p loom-core --lib --features extended-tests
           --target x86_64-pc-windows-msvc runtime_fleet::tests::
 
       - name: Exercise Windows Codex release policy
         run: >-
-          cargo test -p rovai-core --lib --features extended-tests
+          cargo test -p loom-core --lib --features extended-tests
           --target x86_64-pc-windows-msvc codex::tests::
 
       - name: Exercise Windows Claude settings files and resume
         run: >-
-          cargo test -p rovai-core --lib --features extended-tests
+          cargo test -p loom-core --lib --features extended-tests
           --target x86_64-pc-windows-msvc claude::tests:: -- --test-threads=2
 
       - name: Exercise Windows OpenCode compaction plugin installation
         run: >-
-          cargo test -p rovai-core --lib --features extended-tests
+          cargo test -p loom-core --lib --features extended-tests
           --target x86_64-pc-windows-msvc acp::compaction_detector_tests::
 
       - name: Exercise Windows private storage admission
         run: >-
-          cargo test -p rovai-core --lib
+          cargo test -p loom-core --lib
           --target x86_64-pc-windows-msvc
           core_data_dir_lock
 
       - name: Exercise Windows data-root layout
         run: >-
-          cargo test -p rovai-core --all-targets
+          cargo test -p loom-core --all-targets
           --target x86_64-pc-windows-msvc
           windows_data_root
 
       - name: Exercise Core-independent Windows bootstrap storage
         run: >-
-          cargo test -p rovai-core --all-targets
+          cargo test -p loom-core --all-targets
           --target x86_64-pc-windows-msvc
           windows_bootstrap_root
 
       - name: Exercise Windows attachment traversal
         run: >-
-          cargo test -p rovai-core --lib
+          cargo test -p loom-core --lib
           --target x86_64-pc-windows-msvc
           windows_attachment
 
       - name: Exercise Windows CLI attachment snapshots
         run: >-
-          cargo test -p rovai-core --bin loom
+          cargo test -p loom-core --bin loom
           --target x86_64-pc-windows-msvc
           send_attachments
 
       - name: Exercise Windows Skill Library
         run: >-
-          cargo test -p rovai-core --lib
+          cargo test -p loom-core --lib
           --target x86_64-pc-windows-msvc
           windows_skill_library
 
       - name: Exercise Windows Skill projection lifecycle
         run: >-
-          cargo test -p rovai-core --lib
+          cargo test -p loom-core --lib
           --target x86_64-pc-windows-msvc
           windows_skill_projection
 
       - name: Exercise Windows Named Pipe transport
         run: >-
-          cargo test -p rovai-core --all-targets
+          cargo test -p loom-core --all-targets
           --target x86_64-pc-windows-msvc
           windows_named_pipe
 
       - name: Exercise Windows private JSON replacement
         run: >-
-          cargo test -p rovai-core --lib
+          cargo test -p loom-core --lib
           --target x86_64-pc-windows-msvc
           private_json_replacement
 
       - name: Exercise Windows MCP configuration permissions
         run: >-
-          cargo test -p rovai-core --features slow-tests --lib
+          cargo test -p loom-core --features slow-tests --lib
           --target x86_64-pc-windows-msvc
           mcp::slow_tests::
 
@@ -303,13 +303,13 @@ jobs:
           key: server-${{ matrix.target }}
       - name: Verify credentials and content versions
         id: web_check
-        run: cargo test --locked -p rovai-web
+        run: cargo test --locked -p loom-web
       - name: Verify updater and process handoff
         if: ${{ !cancelled() && (steps.web_check.conclusion == 'success' || steps.web_check.conclusion == 'failure') }}
-        run: cargo test --locked -p rovai-host --lib server_updates
+        run: cargo test --locked -p loom-host --lib server_updates
       - name: Verify Windows resolved-file boundary
         if: ${{ matrix.target == 'windows-x64' && !cancelled() && (steps.web_check.conclusion == 'success' || steps.web_check.conclusion == 'failure') }}
-        run: cargo test --locked -p rovai-core --lib windows_attachment_directory_rejects_junctions_and_cleans_only_owned_tree
+        run: cargo test --locked -p loom-core --lib windows_attachment_directory_rejects_junctions_and_cleans_only_owned_tree
 
   server-native:
     name: Server preview / ${{ matrix.target }}
@@ -350,17 +350,17 @@ jobs:
         if: matrix.target == 'linux-x64'
         run: node --test scripts/lib/linux-server-abi.test.mjs
       - name: Verify credential state transitions
-        run: cargo test -p rovai-web
+        run: cargo test -p loom-web
       - name: Verify Server updater state transitions
-        run: cargo test -p rovai-host --lib server_updates
+        run: cargo test -p loom-host --lib server_updates
       - name: Verify native process and private storage seams
         run: |
-          cargo test -p rovai-core --lib managed_process
-          cargo test -p rovai-core --lib antigravity::tests::
-          cargo test -p rovai-core --lib codebuddy_launch_preserves_native_default_and_explicit_model_selection
+          cargo test -p loom-core --lib managed_process
+          cargo test -p loom-core --lib antigravity::tests::
+          cargo test -p loom-core --lib codebuddy_launch_preserves_native_default_and_explicit_model_selection
           node --test scripts/test-zcode-owner.mjs
-          cargo test -p rovai-core --lib core_data_dir_lock
-          cargo test -p rovai-core --lib storage_layout
+          cargo test -p loom-core --lib core_data_dir_lock
+          cargo test -p loom-core --lib storage_layout
       - name: Verify packaged Host and shared Web lifecycle
         env:
           ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/loom-host${{ matrix.target == 'windows-x64' && '.exe' || '' }}
@@ -380,7 +380,7 @@ jobs:
         # not a strong-isolation release gate. Workspace access must still work.
         run: |
           node -e "require('node:fs').mkdirSync('out/server-evidence', { recursive: true })"
-          cargo run --quiet -p rovai-core --example host_runtime_boundary_probe > out/server-evidence/${{ matrix.target }}.json
+          cargo run --quiet -p loom-core --example host_runtime_boundary_probe > out/server-evidence/${{ matrix.target }}.json
           node -e "const r=JSON.parse(require('node:fs').readFileSync('out/server-evidence/${{ matrix.target }}.json','utf8')); console.log(JSON.stringify(r)); if (!r.observation.authorizedWorkspaceWritable || !r.observation.descendant.authorizedWorkspaceWritable) process.exit(2)"
       - name: Upload native boundary observation
         if: always()

@@ -5,7 +5,7 @@ mod workspace_rpc;
 use execution_drivers::*;
 use rusqlite::OptionalExtension;
 mod config;
-use rovai_core::creation_preferences;
+use loom_core::creation_preferences;
 mod mission;
 pub(crate) mod push;
 mod transport;
@@ -24,8 +24,8 @@ mod runtime_check_environment;
 #[path = "startup_settings.rs"]
 mod startup_settings;
 #[cfg(all(test, target_os = "macos", feature = "slow-tests"))]
-use rovai_core::delivery_queue::claim_waiting_delivery_batches;
-use rovai_core::zcode;
+use loom_core::delivery_queue::claim_waiting_delivery_batches;
+use loom_core::zcode;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -60,7 +60,7 @@ use pi::{
     PiAgentRunRuntimeRequest, PiIncoming, PiPromptImage, PiRpcRuntimeAdapter, PiRuntime,
     PreparedPiPromptImage, prepare_prompt_images,
 };
-use rovai_core::{
+use loom_core::{
     action::{
         AcknowledgeRuntimeDeliveryCommand, AcquireRuntimeDeliveryCommand, ActionControlMode,
         ActionResultOutcome, ActionSafetyService, ClaimActionCommand,
@@ -548,7 +548,7 @@ fn loom_dispatch_wait_reason(
     let Some(dispatch_id) = dispatch_id else {
         return Ok(None);
     };
-    rovai_core::loom::control::dispatch_block_reason(connection, &dispatch_id, now)
+    loom_core::loom::control::dispatch_block_reason(connection, &dispatch_id, now)
 }
 
 fn canonical_runtime_path(path: &Path) -> PathBuf {
@@ -565,7 +565,7 @@ async fn run_with_cancellation_deadline<T>(
 #[derive(Debug, Deserialize)]
 struct Request {
     #[serde(skip)]
-    client: rovai_core::draft_client::DraftClient,
+    client: loom_core::draft_client::DraftClient,
     /// Whether this caller is the local owner. `serde(skip)`, exactly like
     /// `client`: the trusted transport sets it after verifying the Session, so a
     /// network caller can never deserialize ownership onto its own request. It is
@@ -574,7 +574,7 @@ struct Request {
     #[serde(skip)]
     is_owner: bool,
     id: Value,
-    #[serde(deserialize_with = "rovai_core::thread_compat::deserialize_host_method")]
+    #[serde(deserialize_with = "loom_core::thread_compat::deserialize_host_method")]
     method: String,
     #[serde(default)]
     params: Value,
@@ -709,7 +709,7 @@ fn request_error_body(error: &anyhow::Error) -> ErrorBody {
             details: json!({ "subsystem": error.id, "state": error.state }),
         };
     }
-    if let Some(error) = error.downcast_ref::<rovai_core::loom::LoomPlanImportError>() {
+    if let Some(error) = error.downcast_ref::<loom_core::loom::LoomPlanImportError>() {
         return ErrorBody {
             kind: "domain_rejection",
             code: error.code().to_string(),
@@ -718,7 +718,7 @@ fn request_error_body(error: &anyhow::Error) -> ErrorBody {
             details: json!({}),
         };
     }
-    if let Some(error) = error.downcast_ref::<rovai_core::loom::LoomCommandError>() {
+    if let Some(error) = error.downcast_ref::<loom_core::loom::LoomCommandError>() {
         return ErrorBody {
             kind: "domain_rejection",
             code: error.code().to_string(),
@@ -989,7 +989,7 @@ fn channel_request_host_component(method: &str) -> Result<&'static str> {
         | "channels.lark.executionConsole.recentOutput.authorize"
         | "channels.lark.executionConsole.agentRun.cancel"
         | "channels.lark.executionConsole.page.authorize"
-        | "channels.lark.deliveries.settle" => Ok(rovai_core::channel::LARK_SPEC.host_component),
+        | "channels.lark.deliveries.settle" => Ok(loom_core::channel::LARK_SPEC.host_component),
         _ => anyhow::bail!("request does not identify a channel Host"),
     }
 }
@@ -1557,7 +1557,7 @@ fn loom_bundle_batch_admits_only_bounded_unique_identifiers() {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CreateThreadParams {
     #[serde(default)]
-    team: Option<rovai_core::teams::TeamSelection>,
+    team: Option<loom_core::teams::TeamSelection>,
     command_id: String,
     name: Option<String>,
     workspace: Option<SelectedWorkspaceParams>,
@@ -2010,17 +2010,17 @@ struct AcknowledgeThreadViewedParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SendThreadMessageParams {
     #[serde(default)]
-    delivery_mode: rovai_core::steer::UserDeliveryMode,
+    delivery_mode: loom_core::steer::UserDeliveryMode,
     #[serde(default)]
-    steer_targets: Option<Vec<rovai_core::steer::ActiveInputTarget>>,
+    steer_targets: Option<Vec<loom_core::steer::ActiveInputTarget>>,
     command_id: String,
     #[serde(rename = "threadId", alias = "campId")]
     camp_id: ThreadId,
     content: ComposerDocument,
     #[serde(default)]
-    source_attachments: Vec<rovai_core::local_attachment_source::LocalAttachmentSourceRef>,
+    source_attachments: Vec<loom_core::local_attachment_source::LocalAttachmentSourceRef>,
     #[serde(default)]
-    quotes: Vec<rovai_core::message_quote::MessageQuoteSnapshot>,
+    quotes: Vec<loom_core::message_quote::MessageQuoteSnapshot>,
     #[serde(rename = "replyToThreadMessageId", alias = "replyToCampMessageId")]
     reply_to_camp_message_id: Option<String>,
     execution: Option<ExecutionRequest>,
@@ -2103,7 +2103,7 @@ struct AutomationMutationParams<T> {
 struct CaptureThreadMessageQuoteParams {
     #[serde(rename = "threadId", alias = "campId")]
     camp_id: ThreadId,
-    selection: rovai_core::message_quote::QuoteSelection,
+    selection: loom_core::message_quote::QuoteSelection,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2312,7 +2312,7 @@ struct RuntimeDiscoveryRescanParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CheckProductRuntimeParams {
-    runtime_kind: rovai_core::agent_profile::AdapterKind,
+    runtime_kind: loom_core::agent_profile::AdapterKind,
     #[serde(default)]
     wait_for_refresh: bool,
     model_id: Option<String>,
@@ -2345,7 +2345,7 @@ struct ProductRuntimeDiagnostic {
 }
 
 struct RuntimeDeepProbeResult {
-    snapshot: rovai_core::agent_profile::AdapterCapabilitySnapshot,
+    snapshot: loom_core::agent_profile::AdapterCapabilitySnapshot,
     failure: Option<RuntimeFailureView>,
 }
 
@@ -2522,9 +2522,9 @@ struct RuntimeCheckInstallationTarget {
     executable_path: String,
     file_identity: Option<(
         String,
-        rovai_core::agent_runtime_adapter::ExecutableFileIdentity,
+        loom_core::agent_runtime_adapter::ExecutableFileIdentity,
     )>,
-    locator: Option<rovai_core::agent_profile::RuntimeEntrypointLocatorIdentity>,
+    locator: Option<loom_core::agent_profile::RuntimeEntrypointLocatorIdentity>,
 }
 
 struct RuntimeCheckAttempt {
@@ -2842,7 +2842,7 @@ struct Core {
     batch_workspace_preparations: Mutex<
         std::collections::BTreeMap<
             String,
-            Option<Result<rovai_core::delivery_queue::PreparedBatchWorkspace, String>>,
+            Option<Result<loom_core::delivery_queue::PreparedBatchWorkspace, String>>,
         >,
     >,
     mission_workspace_cleanup_gate: Mutex<()>,
@@ -2854,11 +2854,11 @@ struct Core {
     #[cfg(test)]
     runtime_search_capture: Option<runtime_check_environment::TestSearchCapture>,
     runtime_discovery:
-        RwLock<BTreeMap<rovai_core::agent_profile::AdapterKind, RuntimeDiscoveryObservation>>,
+        RwLock<BTreeMap<loom_core::agent_profile::AdapterKind, RuntimeDiscoveryObservation>>,
     runtime_product_diagnostics:
-        RwLock<BTreeMap<rovai_core::agent_profile::AdapterKind, ProductRuntimeDiagnostic>>,
+        RwLock<BTreeMap<loom_core::agent_profile::AdapterKind, ProductRuntimeDiagnostic>>,
     runtime_check_activity:
-        RwLock<BTreeMap<rovai_core::agent_profile::AdapterKind, RuntimeCheckActivity>>,
+        RwLock<BTreeMap<loom_core::agent_profile::AdapterKind, RuntimeCheckActivity>>,
     runtime_check_requests: mpsc::UnboundedSender<RuntimeCheckRequest>,
     attachment_projection_requests: mpsc::UnboundedSender<String>,
     automation_scheduler_control: RwLock<Option<AutomationSchedulerControl>>,
@@ -2872,7 +2872,7 @@ struct Core {
     network_recovery_notify: Notify,
     pending_execution_recovery: Mutex<()>,
     skill_library: SkillLibraryService,
-    native_skill_discovery: Arc<rovai_core::native_skills::NativeSkillDiscovery>,
+    native_skill_discovery: Arc<loom_core::native_skills::NativeSkillDiscovery>,
     mcp_config: Result<McpConfigStore>,
     mcp_projection: McpProjectionService,
     codex_cli: CodexCliRuntimeAdapter,
@@ -3259,10 +3259,10 @@ fn runtime_display_name(kind: AdapterKind) -> &'static str {
 }
 
 impl AgentRunRuntime {
-    fn adapter_kind(&self) -> rovai_core::agent_profile::AdapterKind {
+    fn adapter_kind(&self) -> loom_core::agent_profile::AdapterKind {
         match self {
-            Self::Codex(_) => rovai_core::agent_profile::AdapterKind::CodexCli,
-            Self::Pi(_) => rovai_core::agent_profile::AdapterKind::Pi,
+            Self::Codex(_) => loom_core::agent_profile::AdapterKind::CodexCli,
+            Self::Pi(_) => loom_core::agent_profile::AdapterKind::Pi,
             Self::Acp(runtime) => runtime.adapter_kind(),
             Self::Claude { .. } => AdapterKind::ClaudeCodeCli,
         }
@@ -3765,7 +3765,7 @@ impl Core {
 
     async fn record_camp_deletion_failure(
         &self,
-        candidate: &rovai_core::camp_deletion::ThreadDeletionCandidate,
+        candidate: &loom_core::camp_deletion::ThreadDeletionCandidate,
         error_code: &str,
         error: &anyhow::Error,
     ) {
@@ -3922,12 +3922,12 @@ impl Core {
                         agent_id: agent_id.clone(),
                         expected_version: 1,
                         adapter_kind: AdapterKind::Pi,
-                        model: rovai_core::agent_profile::ModelSelection::Explicit {
-                            model_id: rovai_core::pi_provider_settings::default_model_identity(),
+                        model: loom_core::agent_profile::ModelSelection::Explicit {
+                            model_id: loom_core::pi_provider_settings::default_model_identity(),
                             options: json!({}),
                             dsh_source: None,
                         },
-                        permissions: rovai_core::agent_profile::AdapterPermissionConfig {
+                        permissions: loom_core::agent_profile::AdapterPermissionConfig {
                             adapter_kind: AdapterKind::Pi,
                             schema_version: 1,
                             values: json!({
@@ -3977,14 +3977,14 @@ impl Core {
     ) -> Result<Option<String>> {
         // Only a verified packaged bundle is admitted: an unset or refused bundle never
         // falls back to an environment-configured Pi executable.
-        let package_launcher = match rovai_core::embedded_pi::explicit_embedded_pi(
-            std::env::var_os(rovai_core::embedded_pi::EMBEDDED_PI_ROOT_ENV).as_deref(),
+        let package_launcher = match loom_core::embedded_pi::explicit_embedded_pi(
+            std::env::var_os(loom_core::embedded_pi::EMBEDDED_PI_ROOT_ENV).as_deref(),
         ) {
-            rovai_core::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => bundle.launcher,
-            rovai_core::embedded_pi::ExplicitEmbeddedPi::Refused(reason) => {
+            loom_core::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => bundle.launcher,
+            loom_core::embedded_pi::ExplicitEmbeddedPi::Refused(reason) => {
                 return Ok(Some(format!("the packaged Pi was refused: {reason}")));
             }
-            rovai_core::embedded_pi::ExplicitEmbeddedPi::Unset => {
+            loom_core::embedded_pi::ExplicitEmbeddedPi::Unset => {
                 return Ok(Some("no packaged Pi bundle was verified for this Core".to_string()));
             }
         };
@@ -4049,12 +4049,12 @@ impl Core {
         installation: &AdapterInstallationView,
         embedded_root: Option<&std::ffi::OsStr>,
     ) -> Result<Option<String>> {
-        let _package_launcher = match rovai_core::embedded_pi::explicit_embedded_pi(embedded_root) {
-            rovai_core::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => bundle.launcher,
-            rovai_core::embedded_pi::ExplicitEmbeddedPi::Refused(reason) => {
+        let _package_launcher = match loom_core::embedded_pi::explicit_embedded_pi(embedded_root) {
+            loom_core::embedded_pi::ExplicitEmbeddedPi::Verified(bundle) => bundle.launcher,
+            loom_core::embedded_pi::ExplicitEmbeddedPi::Refused(reason) => {
                 return Ok(Some(format!("the packaged Pi was refused: {reason}")));
             }
-            rovai_core::embedded_pi::ExplicitEmbeddedPi::Unset => {
+            loom_core::embedded_pi::ExplicitEmbeddedPi::Unset => {
                 return Ok(Some("no packaged Pi bundle was verified for this Core".to_string()));
             }
         };
@@ -4201,7 +4201,7 @@ impl Core {
                                 .clone()
                                 .with_startup_configuration(
                                     kind,
-                                    rovai_core::runtime_startup::RuntimeStartupConfiguration {
+                                    loom_core::runtime_startup::RuntimeStartupConfiguration {
                                         program_path: saved_path
                                             .as_ref()
                                             .map(|path| path.to_string_lossy().into_owned()),
@@ -4229,7 +4229,7 @@ impl Core {
                             })
                         });
                         let (mut observation, mut verified) =
-                            rovai_core::runtime_discovery::discover_runtime_entry_from_candidates(
+                            loom_core::runtime_discovery::discover_runtime_entry_from_candidates(
                                 kind, &search, candidates, previous,
                             );
                         // Resolving a saved Windows shim also reads its dependencies.
@@ -4241,7 +4241,7 @@ impl Core {
                         {
                             let fallback = search.as_ref().clone().with_startup_configuration(
                                 kind,
-                                rovai_core::runtime_startup::RuntimeStartupConfiguration {
+                                loom_core::runtime_startup::RuntimeStartupConfiguration {
                                     program_path: saved_path
                                         .map(|path| path.to_string_lossy().into_owned()),
                                     ..Default::default()
@@ -4252,7 +4252,7 @@ impl Core {
                                 candidate.source = installation.source;
                             }
                             (observation, verified) =
-                        rovai_core::runtime_discovery::discover_runtime_entry_from_candidates(
+                        loom_core::runtime_discovery::discover_runtime_entry_from_candidates(
                             kind, &search, candidates, previous,
                         );
                         }
@@ -4278,7 +4278,7 @@ impl Core {
                             })
                         {
                             observation.reported_version =
-                                rovai_core::runtime_discovery::discover_static_runtime_version(
+                                loom_core::runtime_discovery::discover_static_runtime_version(
                                     kind,
                                     Path::new(&entry.entry().executable_path),
                                 );
@@ -4291,7 +4291,7 @@ impl Core {
                     // Version commands are part of this Runtime's worker, never the
                     // result collection loop. Bind the response to the same file.
                     if read_versions && observation.reported_version.is_none() {
-                        rovai_core::runtime_discovery::discover_runtime_version(
+                        loom_core::runtime_discovery::discover_runtime_version(
                             &mut observation,
                             &search,
                         )
@@ -4385,7 +4385,7 @@ impl Core {
     async fn publish_runtime_discovery(
         &self,
         observation: RuntimeDiscoveryObservation,
-        verified: Option<rovai_core::agent_profile::VerifiedDiscoveredRuntimeEntry>,
+        verified: Option<loom_core::agent_profile::VerifiedDiscoveredRuntimeEntry>,
         expected: Option<(String, i64)>,
     ) {
         let _update = self.runtime_search_update.lock().await;
@@ -4504,9 +4504,9 @@ impl Core {
     async fn verify_runtime_entry(
         &self,
         observation: &RuntimeDiscoveryObservation,
-        verified_identity: Option<&rovai_core::agent_runtime_adapter::ExecutableFileIdentity>,
-    ) -> Result<rovai_core::agent_profile::VerifiedDiscoveredRuntimeEntry> {
-        let entry = rovai_core::agent_profile::DiscoveredRuntimeEntry {
+        verified_identity: Option<&loom_core::agent_runtime_adapter::ExecutableFileIdentity>,
+    ) -> Result<loom_core::agent_profile::VerifiedDiscoveredRuntimeEntry> {
+        let entry = loom_core::agent_profile::DiscoveredRuntimeEntry {
             adapter_kind: observation.runtime_kind,
             executable_path: observation
                 .executable_path
@@ -4530,7 +4530,7 @@ impl Core {
     async fn commit_rebound_runtime_candidate(
         &self,
         kind: AdapterKind,
-        verified: &rovai_core::agent_profile::VerifiedDiscoveredRuntimeEntry,
+        verified: &loom_core::agent_profile::VerifiedDiscoveredRuntimeEntry,
         candidate: &RuntimeExecutableCandidate,
         search_generation: u64,
         expected: &Option<(String, i64)>,
@@ -4959,7 +4959,7 @@ impl Core {
         let executable_path = installation.executable_path.clone();
         let locator = target.locator.clone();
         let observed = tokio::task::spawn_blocking(move || {
-            if !rovai_core::runtime_discovery::entrypoint_locator_identity_is_current(
+            if !loom_core::runtime_discovery::entrypoint_locator_identity_is_current(
                 locator.as_ref(),
             ) {
                 return None;
@@ -5011,7 +5011,7 @@ impl Core {
 
     async fn ensure_runtime_check(
         &self,
-        _kind: rovai_core::agent_profile::AdapterKind,
+        _kind: loom_core::agent_profile::AdapterKind,
     ) -> Result<bool> {
         // `ensure` is retained for wire compatibility with older Renderers. Passive page loads,
         // selection changes and discovery refreshes never authorize a deep Runtime check.
@@ -5152,7 +5152,7 @@ impl Core {
                     let installation = installations.iter().find(|installation| {
                         installation.adapter_kind == kind
                             && installation.installation_class
-                                == rovai_core::agent_profile::InstallationClass::ManagedDefault
+                                == loom_core::agent_profile::InstallationClass::ManagedDefault
                             && installation.auth_scope == "default"
                     });
                     let product_diagnostic = product_diagnostics.get(&kind);
@@ -5243,7 +5243,7 @@ impl Core {
         {
             let database = self.database.lock().await;
             checks.push(database_integrity_check(&database));
-            match rovai_core::member_environment::legacy_list(database.connection()) {
+            match loom_core::member_environment::legacy_list(database.connection()) {
                 Ok(legacy) => {
                     for item in legacy.as_array().into_iter().flatten() {
                         let kind = item["runtimeKind"].as_str().unwrap_or_default();
@@ -5520,7 +5520,7 @@ impl Core {
             .as_ref()
             .map(|installation| PathBuf::from(&installation.executable_path));
         let observation = tokio::task::spawn_blocking(move || {
-            rovai_core::runtime_discovery::discover_runtime_path_with_manual_candidates(
+            loom_core::runtime_discovery::discover_runtime_path_with_manual_candidates(
                 kind,
                 &entry_search,
                 saved_path,
@@ -5571,7 +5571,7 @@ impl Core {
         .await;
         let identity_current = observe_executable_file_identity(&path).ok().as_ref()
             == Some(&identity)
-            && rovai_core::runtime_discovery::entrypoint_locator_identity_is_current(
+            && loom_core::runtime_discovery::entrypoint_locator_identity_is_current(
                 observation.entrypoint_locator_identity.as_ref(),
             );
         let Some(_update) = self.runtime_check_update_guard(&search).await else {
@@ -5807,7 +5807,7 @@ impl Core {
     #[cfg(all(test, target_os = "macos", feature = "slow-tests"))]
     async fn run_product_runtime_resolution(
         &self,
-        kind: rovai_core::agent_profile::AdapterKind,
+        kind: loom_core::agent_profile::AdapterKind,
         purpose: RuntimeLaunchPurpose,
         deadline: tokio::time::Instant,
     ) -> Result<RuntimeCheckOutcome> {
@@ -5867,7 +5867,7 @@ impl Core {
             Arc::new(
                 search.as_ref().clone().with_startup_configuration(
                     kind,
-                    rovai_core::runtime_startup::RuntimeStartupConfiguration {
+                    loom_core::runtime_startup::RuntimeStartupConfiguration {
                         custom_api_snapshot: None,
                         common_environment_unavailable: false,
                         program_path: Some(
@@ -6006,7 +6006,7 @@ impl Core {
             }
             let mut canonical = canonical_runtime_path(path);
             let mut verified_candidate =
-                match rovai_core::agent_profile::VerifiedDiscoveredRuntimeEntry::discover(
+                match loom_core::agent_profile::VerifiedDiscoveredRuntimeEntry::discover(
                     kind,
                     canonical.to_string_lossy().into_owned(),
                     source,
@@ -6283,7 +6283,7 @@ impl Core {
                             continue 'candidate;
                         }
                         canonical = canonical_runtime_path(path);
-                        verified_candidate = match rovai_core::agent_profile::VerifiedDiscoveredRuntimeEntry::discover(
+                        verified_candidate = match loom_core::agent_profile::VerifiedDiscoveredRuntimeEntry::discover(
                             kind, canonical.to_string_lossy().into_owned(), source,
                             candidate.entrypoint_locator_identity.clone(), None,
                         ) {
@@ -6905,35 +6905,35 @@ impl Core {
 
     fn acp_adapter(
         &self,
-        kind: rovai_core::agent_profile::AdapterKind,
+        kind: loom_core::agent_profile::AdapterKind,
     ) -> Option<&AcpCliRuntimeAdapter> {
         match kind {
-            rovai_core::agent_profile::AdapterKind::OpencodeCli => Some(&self.opencode_cli),
-            rovai_core::agent_profile::AdapterKind::CopilotCli => Some(&self.copilot_cli),
-            rovai_core::agent_profile::AdapterKind::KiroCli => Some(&self.kiro_cli),
-            rovai_core::agent_profile::AdapterKind::QoderCli => Some(&self.qoder_cli),
-            rovai_core::agent_profile::AdapterKind::CodebuddyCli => Some(&self.codebuddy_cli),
-            rovai_core::agent_profile::AdapterKind::QwenCode => Some(&self.qwen_code),
-            rovai_core::agent_profile::AdapterKind::TraeCnCli => Some(&self.trae_cn_cli),
-            rovai_core::agent_profile::AdapterKind::CursorAgent => Some(&self.cursor_agent),
-            rovai_core::agent_profile::AdapterKind::KimiCodeCli => Some(&self.kimi_code_cli),
-            rovai_core::agent_profile::AdapterKind::MinimaxCodeCli => Some(&self.minimax_code_cli),
-            rovai_core::agent_profile::AdapterKind::HermesCli => Some(&self.hermes_cli),
-            rovai_core::agent_profile::AdapterKind::GrokBuild => Some(&self.grok_build),
+            loom_core::agent_profile::AdapterKind::OpencodeCli => Some(&self.opencode_cli),
+            loom_core::agent_profile::AdapterKind::CopilotCli => Some(&self.copilot_cli),
+            loom_core::agent_profile::AdapterKind::KiroCli => Some(&self.kiro_cli),
+            loom_core::agent_profile::AdapterKind::QoderCli => Some(&self.qoder_cli),
+            loom_core::agent_profile::AdapterKind::CodebuddyCli => Some(&self.codebuddy_cli),
+            loom_core::agent_profile::AdapterKind::QwenCode => Some(&self.qwen_code),
+            loom_core::agent_profile::AdapterKind::TraeCnCli => Some(&self.trae_cn_cli),
+            loom_core::agent_profile::AdapterKind::CursorAgent => Some(&self.cursor_agent),
+            loom_core::agent_profile::AdapterKind::KimiCodeCli => Some(&self.kimi_code_cli),
+            loom_core::agent_profile::AdapterKind::MinimaxCodeCli => Some(&self.minimax_code_cli),
+            loom_core::agent_profile::AdapterKind::HermesCli => Some(&self.hermes_cli),
+            loom_core::agent_profile::AdapterKind::GrokBuild => Some(&self.grok_build),
             AdapterKind::DeepseekHarness => Some(&self.deepseek_harness),
             AdapterKind::CommandCodeCli => Some(&self.command_code_cli),
             AdapterKind::ClineCli => Some(&self.cline_cli),
-            rovai_core::agent_profile::AdapterKind::ZcodeApp => Some(&self.zcode_app),
-            rovai_core::agent_profile::AdapterKind::CodexCli
-            | rovai_core::agent_profile::AdapterKind::Pi
-            | rovai_core::agent_profile::AdapterKind::ClaudeCodeCli
-            | rovai_core::agent_profile::AdapterKind::AntigravityApp => None,
+            loom_core::agent_profile::AdapterKind::ZcodeApp => Some(&self.zcode_app),
+            loom_core::agent_profile::AdapterKind::CodexCli
+            | loom_core::agent_profile::AdapterKind::Pi
+            | loom_core::agent_profile::AdapterKind::ClaudeCodeCli
+            | loom_core::agent_profile::AdapterKind::AntigravityApp => None,
         }
     }
 
     async fn handle_hermes_session_ipc(
         &self,
-        request: rovai_core::builtin_tool_transport::HermesSessionIpcRequest,
+        request: loom_core::builtin_tool_transport::HermesSessionIpcRequest,
     ) -> BuiltinToolIpcResponse {
         let BuiltinToolIpcRequestBody::Invoke {
             request_id,
@@ -7039,10 +7039,10 @@ impl Core {
                 send_input_file_path,
             } => {
                 let operation =
-                    rovai_core::thread_compat::canonical_operation(&operation).to_string();
+                    loom_core::thread_compat::canonical_operation(&operation).to_string();
                 let send_input_file_path = match send_input_file_path {
                     Some(path) if operation == CAMP_MESSAGE_SEND_TOOL_NAME => {
-                        match rovai_core::builtin_tool_transport::normalize_send_input_file_path(
+                        match loom_core::builtin_tool_transport::normalize_send_input_file_path(
                             Path::new(&path),
                         ) {
                             Some(path) => Some(path),
@@ -7067,7 +7067,7 @@ impl Core {
                     None => None,
                 };
                 let input =
-                    match rovai_core::thread_compat::normalize_builtin_input(&operation, input) {
+                    match loom_core::thread_compat::normalize_builtin_input(&operation, input) {
                         Ok(input) => input,
                         Err(_) => {
                             return builtin_tool_rejection(
@@ -7100,7 +7100,7 @@ impl Core {
                 }
                 let single_chat_denial = {
                     let database = self.database.lock().await;
-                    rovai_core::single_chat::authorize_builtin_operation(
+                    loom_core::single_chat::authorize_builtin_operation(
                         &database,
                         &authorized.agent_run_id,
                         authorized.execution_epoch,
@@ -7247,7 +7247,7 @@ impl Core {
                     if let Some((_camp_id, workspace)) = scope {
                         let files = send_input.files;
                         source_files = match tokio::task::spawn_blocking(move || {
-                            rovai_core::local_attachment_source::observe_agent_source_attachments(
+                            loom_core::local_attachment_source::observe_agent_source_attachments(
                                 &files,
                                 workspace.path(),
                             )
@@ -7370,7 +7370,7 @@ impl Core {
         &self,
         source: &AgentRunExecution,
         payload: &Value,
-        output_redactor: &rovai_core::runtime_custom_api::CredentialRedactor,
+        output_redactor: &loom_core::runtime_custom_api::CredentialRedactor,
     ) -> Result<()> {
         let execution = {
             let database = self.database.lock().await;
@@ -7613,7 +7613,7 @@ impl Core {
         mut request: TeamToolIpcRequest,
         attested_run: Option<(String, i64)>,
         evidence_request_id: Option<String>,
-        source_files: Vec<rovai_core::local_attachment_source::LocalAttachmentSourceRef>,
+        source_files: Vec<loom_core::local_attachment_source::LocalAttachmentSourceRef>,
         send_input_file_path: Option<String>,
         run_tmp: &Path,
     ) -> TeamToolIpcResponse {
@@ -7627,8 +7627,8 @@ impl Core {
         let mut delivery_batch_state_changed = false;
         let mut member_roster_changed = false;
         let result: Result<Value> = async {
-            request.tool_name = rovai_core::thread_compat::canonical_operation(&request.tool_name).to_string();
-            request.input = rovai_core::thread_compat::normalize_builtin_input(&request.tool_name, request.input)
+            request.tool_name = loom_core::thread_compat::canonical_operation(&request.tool_name).to_string();
+            request.input = loom_core::thread_compat::normalize_builtin_input(&request.tool_name, request.input)
                 .map_err(|_| invalid_input_error("Command input does not match the accepted arguments."))?;
             let mut database = self.database.lock().await;
             let service = TeamToolService::default();
@@ -7662,7 +7662,7 @@ impl Core {
                 )?
             };
             evidence_run = Some(authenticated_run.clone());
-            if let Some(rejection) = rovai_core::single_chat::authorize_builtin_operation(
+            if let Some(rejection) = loom_core::single_chat::authorize_builtin_operation(
                 &database,
                 &authenticated_run.agent_run_id,
                 authenticated_run.execution_epoch,
@@ -7725,7 +7725,7 @@ impl Core {
                     &started_evidence,
                 )?
                 .context("Built-in Tool start evidence was not durably admitted")?;
-            rovai_core::member_studio::resolve_member_avatar_input(
+            loom_core::member_studio::resolve_member_avatar_input(
                 &database, &authenticated_run, &request.tool_name, &mut request.input,
             )?;
             let operation_result = match request.tool_name.as_str() {
@@ -8107,8 +8107,8 @@ impl Core {
                         &request.runtime_tool_call_id,
                     ).await
                 }
-                name if rovai_core::loom_tool::is_loom_tool(name) => {
-                    let read_only = rovai_core::loom_tool::is_read_only(name);
+                name if loom_core::loom_tool::is_loom_tool(name) => {
+                    let read_only = loom_core::loom_tool::is_read_only(name);
                     if !read_only {
                         let actor = ActorRef::Agent {
                             agent_id: authenticated_run.agent_id.clone(),
@@ -8126,28 +8126,28 @@ impl Core {
                             ));
                         }
                     }
-                    let caller = rovai_core::loom_tool::LoomToolCaller {
+                    let caller = loom_core::loom_tool::LoomToolCaller {
                         camp_id: &authenticated_run.camp_id,
                         agent_id: &authenticated_run.agent_id,
                         agent_run_id: &authenticated_run.agent_run_id,
                         command_id: &request.runtime_tool_call_id,
                     };
                     let tool_name = request.tool_name.clone();
-                    let remote_evidence = tool_name == rovai_core::loom_tool::LOOM_EVIDENCE_TOOL_NAME
+                    let remote_evidence = tool_name == loom_core::loom_tool::LOOM_EVIDENCE_TOOL_NAME
                         && crate::remote_execution::authority_table_available(database.connection(),"agent_run_execution_target")?
                         && crate::remote_execution::load_run_target(database.connection(),&authenticated_run.agent_run_id)?.is_some();
                     let output = if remote_evidence {
-                        let prepared = rovai_core::loom::remote_artifact::prepare(
+                        let prepared = loom_core::loom::remote_artifact::prepare(
                             database.connection(),&authenticated_run,&request.input,
-                        ).map_err(rovai_core::loom_tool::map_domain_error)
+                        ).map_err(loom_core::loom_tool::map_domain_error)
                         .map_err(map_loom_tool_error)?;
                         drop(database);
                         self.register_remote_loom_evidence(
                             &authenticated_run,prepared,&request.runtime_tool_call_id,
-                        ).await.map_err(rovai_core::loom_tool::map_domain_error)
+                        ).await.map_err(loom_core::loom_tool::map_domain_error)
                         .map_err(map_loom_tool_error)?
                     } else {
-                        let output = rovai_core::loom_tool::invoke_with_skill_root(
+                        let output = loom_core::loom_tool::invoke_with_skill_root(
                             &mut database,&caller,&tool_name,request.input,
                             self.skill_library.root(),
                         ).map_err(map_loom_tool_error)?;
@@ -8162,7 +8162,7 @@ impl Core {
                         // `claim_expired` from the instant its previous lease ran out. A Run with no
                         // guarded Host (native policy, already stopped) is a no-op, which keeps
                         // ordinary chat untouched.
-                        if rovai_core::loom_tool::reissues_write_authorisation(&tool_name) {
+                        if loom_core::loom_tool::reissues_write_authorisation(&tool_name) {
                             let claim = crate::loom::live_claim_for_run(
                                 database.connection(),
                                 &authenticated_run.agent_run_id,
@@ -8767,18 +8767,18 @@ impl Core {
                 )
             }
             "host.editor.resolve" => {
-                let resume: Option<rovai_core::draft_client::EditorResume> =
+                let resume: Option<loom_core::draft_client::EditorResume> =
                     serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
                 Ok(serde_json::to_value(
-                    rovai_core::draft_client::resolve_editor(&database, resume)?,
+                    loom_core::draft_client::resolve_editor(&database, resume)?,
                 )?)
             }
             "host.upload.pastedTextRoot" => {
-                let intent: rovai_core::web_upload::UploadIntent =
+                let intent: loom_core::web_upload::UploadIntent =
                     serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
-                Ok(json!(rovai_core::web_upload::pasted_text_root(
+                Ok(json!(loom_core::web_upload::pasted_text_root(
                     &database,
                     &request.client,
                     &intent
@@ -8798,7 +8798,7 @@ impl Core {
                 );
                 if request.method == "host.upload.discardPastedText" {
                     let database = self.database.lock().await;
-                    rovai_core::web_upload::discard_pasted_text(
+                    loom_core::web_upload::discard_pasted_text(
                         &database,
                         &request.client,
                         &params.thread_id,
@@ -8812,7 +8812,7 @@ impl Core {
                     );
                     let _attachments = self.pasted_text_operations.lock().await;
                     Ok(json!(
-                        rovai_core::web_upload::remove_pasted_text(
+                        loom_core::web_upload::remove_pasted_text(
                             &self.database,
                             &request.client,
                             &params.thread_id,
@@ -8840,13 +8840,13 @@ impl Core {
                         .attachment_ref_ids
                         .iter()
                         .map(|id| {
-                            let source = rovai_core::web_upload::load_composer_source(
+                            let source = loom_core::web_upload::load_composer_source(
                                 &database,
                                 &request.client,
                                 &params.thread_id,
                                 id,
                             )?;
-                            let generated = rovai_core::web_upload::is_pasted_text(
+                            let generated = loom_core::web_upload::is_pasted_text(
                                 &database,
                                 &request.client,
                                 &params.thread_id,
@@ -8862,7 +8862,7 @@ impl Core {
                         .map(|(source, generated)| match source {
                             Some(source) => {
                                 let mut view =
-                                    rovai_core::web_upload::composer_source_view(source)?;
+                                    loom_core::web_upload::composer_source_view(source)?;
                                 if *generated {
                                     view["generatedBy"] = json!("long_text_paste");
                                 }
@@ -8879,12 +8879,12 @@ impl Core {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase", deny_unknown_fields)]
                 struct Bind {
-                    intent: rovai_core::web_upload::UploadIntent,
-                    source: rovai_core::local_attachment_source::LocalAttachmentSourceRef,
+                    intent: loom_core::web_upload::UploadIntent,
+                    source: loom_core::local_attachment_source::LocalAttachmentSourceRef,
                 }
                 let params: Bind = serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = rovai_core::web_upload::bind(
+                let execution = loom_core::web_upload::bind(
                     &mut database,
                     &self.data_dir,
                     &request.client,
@@ -8892,17 +8892,17 @@ impl Core {
                     params.source,
                 )?;
                 Ok(
-                    json!({"receipt":execution.result, "replayed":execution.replayed, "draft":rovai_core::web_upload::snapshot(&database, &self.data_dir, &request.client, &params.intent)?}),
+                    json!({"receipt":execution.result, "replayed":execution.replayed, "draft":loom_core::web_upload::snapshot(&database, &self.data_dir, &request.client, &params.intent)?}),
                 )
             }
             "host.upload.reconcile" => {
-                let intent: rovai_core::web_upload::UploadIntent =
+                let intent: loom_core::web_upload::UploadIntent =
                     serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
                 let result =
-                    rovai_core::web_upload::reconcile(&database, &request.client, intent.clone())?;
+                    loom_core::web_upload::reconcile(&database, &request.client, intent.clone())?;
                 let draft = if result.is_some() {
-                    rovai_core::web_upload::snapshot(
+                    loom_core::web_upload::snapshot(
                         &database,
                         &self.data_dir,
                         &request.client,
@@ -9186,7 +9186,7 @@ impl Core {
             "channels.lark.snapshot" => {
                 let mut database = self.database.lock().await;
                 Ok(serde_json::to_value(
-                    ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                    ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                         .snapshot(&mut database)?,
                 )?)
             }
@@ -9392,10 +9392,10 @@ impl Core {
                 Ok(serde_json::to_value(execution.result)?)
             }
             "channels.lark.account.upsert" => {
-                let params: UserCommandParams<rovai_core::channel::UpsertLarkAccountCommand> =
+                let params: UserCommandParams<loom_core::channel::UpsertLarkAccountCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .upsert_feishu_account(
                         &mut database,
                         &system_command_envelope(
@@ -9424,10 +9424,10 @@ impl Core {
             }
             "channels.lark.account.commitConnection" => {
                 let params: UserCommandParams<
-                    rovai_core::channel::CommitLarkAccountConnectionCommand,
+                    loom_core::channel::CommitLarkAccountConnectionCommand,
                 > = serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .commit_feishu_account_connection(
                         &mut database,
                         &system_command_envelope(
@@ -9450,11 +9450,11 @@ impl Core {
                 Ok(serde_json::to_value(execution.result)?)
             }
             "channels.lark.account.disconnect" => {
-                let params: UserCommandParams<rovai_core::channel::DisconnectLarkAccountCommand> =
+                let params: UserCommandParams<loom_core::channel::DisconnectLarkAccountCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
                 // Disconnect is an Owner action for every provider, never a Host one.
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .disconnect_feishu_account(
                         &mut database,
                         &user_command_envelope(params.command_id, params.command),
@@ -9477,10 +9477,10 @@ impl Core {
                 Ok(serde_json::to_value(execution.result)?)
             }
             "channels.lark.account.expire" => {
-                let params: UserCommandParams<rovai_core::channel::ExpireLarkAccountCommand> =
+                let params: UserCommandParams<loom_core::channel::ExpireLarkAccountCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .expire_feishu_account(
                         &mut database,
                         &system_command_envelope(
@@ -9509,10 +9509,10 @@ impl Core {
             }
             "channels.lark.publicationIntent.create" => {
                 let params: UserCommandParams<
-                    rovai_core::channel::CreateLarkMemberBotPublicationIntentCommand,
+                    loom_core::channel::CreateLarkMemberBotPublicationIntentCommand,
                 > = serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .create_member_bot_publication_intent(
                         &mut database,
                         &system_command_envelope(
@@ -9541,10 +9541,10 @@ impl Core {
             }
             "channels.lark.publicationIntent.advance" => {
                 let params: UserCommandParams<
-                    rovai_core::channel::AdvanceLarkMemberBotPublicationIntentCommand,
+                    loom_core::channel::AdvanceLarkMemberBotPublicationIntentCommand,
                 > = serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .advance_member_bot_publication_intent(
                         &mut database,
                         &system_command_envelope(
@@ -9575,7 +9575,7 @@ impl Core {
                 let params: UserCommandParams<StorePublicationCredentialCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .store_publication_credential(
                         &mut database,
                         &system_command_envelope(
@@ -9603,10 +9603,10 @@ impl Core {
                 Ok(serde_json::to_value(execution.result)?)
             }
             "channels.lark.memberBot.upsert" => {
-                let params: UserCommandParams<rovai_core::channel::UpsertLarkMemberBotCommand> =
+                let params: UserCommandParams<loom_core::channel::UpsertLarkMemberBotCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .upsert_feishu_member_bot(
                         &mut database,
                         &system_command_envelope(
@@ -9634,10 +9634,10 @@ impl Core {
                 Ok(serde_json::to_value(execution.result)?)
             }
             "channels.lark.owner.verify" => {
-                let params: UserCommandParams<rovai_core::channel::VerifyLarkOwnerCommand> =
+                let params: UserCommandParams<loom_core::channel::VerifyLarkOwnerCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .verify_feishu_owner(
                         &mut database,
                         &system_command_envelope(
@@ -9685,7 +9685,7 @@ impl Core {
                     )
                 })?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .start_new_feishu_dm(
                         &mut database,
                         &quick_chat_path,
@@ -9732,7 +9732,7 @@ impl Core {
                         .context("failed to prepare the managed Quick Chat directory")?;
                 }
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .resolve_pending_camp_binding(
                         &mut database,
                         &quick_chat_path,
@@ -9867,7 +9867,7 @@ impl Core {
                 let params: UserCommandParams<ObserveChannelInboundCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .observe_inbound(
                         &mut database,
                         &system_command_envelope(
@@ -9898,7 +9898,7 @@ impl Core {
                 let params: UserCommandParams<ReconcileFeishuGroupRosterCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .reconcile_feishu_group_roster(
                         &mut database,
                         &system_command_envelope(
@@ -9914,10 +9914,10 @@ impl Core {
             | "channels.dingtalk.inbound.attachments.complete"
             | "channels.lark.inbound.attachments.complete" => {
                 let params: UserCommandParams<
-                    rovai_core::channel::inbound_attachments::CompleteAttachmentsCommand,
+                    loom_core::channel::inbound_attachments::CompleteAttachmentsCommand,
                 > = serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = rovai_core::channel::inbound_attachments::complete(
+                let execution = loom_core::channel::inbound_attachments::complete(
                     &mut database,
                     &system_command_envelope(
                         params.command_id,
@@ -9964,7 +9964,7 @@ impl Core {
                     )
                 })?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .finalize_inbound(
                         &mut database,
                         &quick_chat_path,
@@ -9997,7 +9997,7 @@ impl Core {
                 let params: ChannelHostTickRequest =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let tick = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC).host_tick(
+                let tick = ChannelService::for_spec(&loom_core::channel::LARK_SPEC).host_tick(
                     &mut database,
                     &ActorRef::System {
                         component_id: channel_request_host_component(&request.method)?.to_string(),
@@ -10057,7 +10057,7 @@ impl Core {
                     serde_json::from_value(request.params.clone())?;
                 let component_id = channel_request_host_component(&request.method)?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .authorize_execution_recent_output(
                         &mut database,
                         &system_command_envelope(
@@ -10104,7 +10104,7 @@ impl Core {
                     serde_json::from_value(request.params.clone())?;
                 let component_id = channel_request_host_component(&request.method)?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .cancel_channel_agent_run(
                         &mut database,
                         &system_command_envelope(
@@ -10153,7 +10153,7 @@ impl Core {
                 let params: UserCommandParams<AuthorizeChannelExecutionConsolePageCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .authorize_execution_console_page(
                         &mut database,
                         &system_command_envelope(
@@ -10199,7 +10199,7 @@ impl Core {
                 let params: UserCommandParams<SettleChannelDeliveryCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = ChannelService::for_spec(&rovai_core::channel::LARK_SPEC)
+                let execution = ChannelService::for_spec(&loom_core::channel::LARK_SPEC)
                     .settle_delivery(
                         &mut database,
                         &system_command_envelope(
@@ -10238,17 +10238,17 @@ impl Core {
                 let _: Empty = serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
                 Ok(serde_json::to_value(
-                    rovai_core::task_capability::snapshot(database.connection())?,
+                    loom_core::task_capability::snapshot(database.connection())?,
                 )?)
             }
             "preferences.tasks.set" => {
-                let input: rovai_core::task_capability::TaskPreferences =
+                let input: loom_core::task_capability::TaskPreferences =
                     serde_json::from_value(request.params.clone())?;
                 let (changed, snapshot) = {
                     let mut database = self.database.lock().await;
                     let tx = database.connection_mut().transaction()?;
-                    let changed = rovai_core::task_capability::set(&tx, input.enabled)?;
-                    let snapshot = rovai_core::task_capability::snapshot(&tx)?;
+                    let changed = loom_core::task_capability::set(&tx, input.enabled)?;
+                    let snapshot = loom_core::task_capability::snapshot(&tx)?;
                     tx.commit()?;
                     (changed, snapshot)
                 };
@@ -10276,10 +10276,10 @@ impl Core {
                 Ok(serde_json::to_value(snapshot)?)
             }
             "loom.plan.import" => {
-                let input: rovai_core::loom::LoomPlanImportInput =
+                let input: loom_core::loom::LoomPlanImportInput =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let result = rovai_core::loom::plan_import(&mut database, input)?;
+                let result = loom_core::loom::plan_import(&mut database, input)?;
                 drop(database);
                 self.delivery_batch_scheduler_notify.notify_one();
                 self.execution_wake.runs.notify_one();
@@ -10289,14 +10289,14 @@ impl Core {
             // and bind it to one AgentRun; both hold the database lock for the whole
             // transaction, because each checks the state it then writes.
             "loom.task.release" => {
-                let input: rovai_core::loom::LoomTaskReleaseInput =
+                let input: loom_core::loom::LoomTaskReleaseInput =
                     serde_json::from_value(request.params.clone())?;
                 // The Owner identity is always injected from the trusted Host, never trusted from
                 // the payload: releasing a stage-blocked Task for a redo is the User's own
                 // decision, and only that identity may take it.
                 let mission_id = input.mission_id.clone();
                 let mut database = self.database.lock().await;
-                let result = rovai_core::loom::task_release_as(
+                let result = loom_core::loom::task_release_as(
                     &mut database,
                     CURRENT_USER_ID,
                     input,
@@ -10314,20 +10314,20 @@ impl Core {
                 Ok(serde_json::to_value(result)?)
             }
             "loom.claim.acquire" => {
-                let input: rovai_core::loom::LoomClaimAcquireInput =
+                let input: loom_core::loom::LoomClaimAcquireInput =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let result = rovai_core::loom::claim_acquire(&mut database, input)?;
+                let result = loom_core::loom::claim_acquire(&mut database, input)?;
                 Ok(serde_json::to_value(result)?)
             }
             // Candidate record is the submit-side write: it re-checks the claim fence and
             // moves the Task READY → IN_REVIEW inside one transaction, so the lock covers
             // the fence check and the transition together.
             "loom.candidate.record" => {
-                let input: rovai_core::loom::LoomCandidateRecordInput =
+                let input: loom_core::loom::LoomCandidateRecordInput =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let result = rovai_core::loom::candidate_record(&mut database, input)?;
+                let result = loom_core::loom::candidate_record(&mut database, input)?;
                 Ok(serde_json::to_value(result)?)
             }
             // Review record is the Owner's write: the verdict, the Task transition and the
@@ -10337,22 +10337,22 @@ impl Core {
             "loom.artifact.register" => {
                 // The creator identity is injected from the trusted Host; the digest is computed
                 // here from the bytes on disk, so a payload can never nominate its own evidence.
-                let input: rovai_core::loom::LoomArtifactRegisterInput =
+                let input: loom_core::loom::LoomArtifactRegisterInput =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
                 let result =
-                    rovai_core::loom::artifact_register(&mut database, CURRENT_USER_ID, input)?;
+                    loom_core::loom::artifact_register(&mut database, CURRENT_USER_ID, input)?;
                 Ok(serde_json::to_value(result)?)
             }
             "loom.verification.record" => {
-                let mut input: rovai_core::loom::LoomVerificationRecordInput =
+                let mut input: loom_core::loom::LoomVerificationRecordInput =
                     serde_json::from_value(request.params.clone())?;
                 // The executor identity is always injected from the trusted Host, never
                 // trusted from the payload.
                 input.executor_id = CURRENT_USER_ID.to_string();
                 let mut database = self.database.lock().await;
                 let (result, mismatch_receipt) =
-                    rovai_core::loom::verification_record_with_archives_and_receipt(
+                    loom_core::loom::verification_record_with_archives_and_receipt(
                         &mut database,
                         &self.data_dir,
                         input,
@@ -10367,14 +10367,14 @@ impl Core {
                 Ok(serde_json::to_value(result?)?)
             }
             "loom.review.record" => {
-                let mut input: rovai_core::loom::LoomReviewRecordInput =
+                let mut input: loom_core::loom::LoomReviewRecordInput =
                     serde_json::from_value(request.params.clone())?;
                 // The reviewer identity is always injected from the trusted Host, never
                 // trusted from the payload.
                 input.reviewer_id = CURRENT_USER_ID.to_string();
                 let mission_id = input.mission_id.clone();
                 let mut database = self.database.lock().await;
-                let result = rovai_core::loom::review_record(&mut database, input)?;
+                let result = loom_core::loom::review_record(&mut database, input)?;
                 // The User's verdict can release a dependency or finish a Task, so the pages and
                 // the lanes learn about it exactly as they do for an Agent LOOM write. The result
                 // contract itself is unchanged.
@@ -10386,10 +10386,10 @@ impl Core {
                 Ok(serde_json::to_value(result)?)
             }
             "loom.artifact.preview" => {
-                let input: rovai_core::loom::LoomArtifactPreviewInput =
+                let input: loom_core::loom::LoomArtifactPreviewInput =
                     serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
-                Ok(serde_json::to_value(rovai_core::loom::artifact_preview(
+                Ok(serde_json::to_value(loom_core::loom::artifact_preview(
                     &database,
                     &self.data_dir,
                     input,
@@ -10403,12 +10403,12 @@ impl Core {
                 for id in &params.mission_ids {
                     rows.push(json!({
                         "missionId": id,
-                        "plan": rovai_core::loom::plan_get(&database, id)?,
-                        "tasks": rovai_core::loom::tasks_list(&database, id)?,
-                        "candidates": rovai_core::loom::candidates_list(&database, id)?,
-                        "reviews": rovai_core::loom::reviews_list(&database, id)?,
-                        "verifications": rovai_core::loom::verifications_list(&database, id)?,
-                        "artifacts": rovai_core::loom::artifacts_list(&database, id)?
+                        "plan": loom_core::loom::plan_get(&database, id)?,
+                        "tasks": loom_core::loom::tasks_list(&database, id)?,
+                        "candidates": loom_core::loom::candidates_list(&database, id)?,
+                        "reviews": loom_core::loom::reviews_list(&database, id)?,
+                        "verifications": loom_core::loom::verifications_list(&database, id)?,
+                        "artifacts": loom_core::loom::artifacts_list(&database, id)?
                     }));
                 }
                 let value = json!({"bundles":rows});
@@ -10426,33 +10426,33 @@ impl Core {
             | "loom.artifacts.list"
             | "loom.reviews.list"
             | "loom.verifications.list" => {
-                let params: rovai_core::loom::MissionScopeInput =
+                let params: loom_core::loom::MissionScopeInput =
                     serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
                 let mission_id = params.mission_id.as_str();
                 Ok(match request.method.as_str() {
                     "loom.plan.get" => {
-                        serde_json::to_value(rovai_core::loom::plan_get(&database, mission_id)?)?
+                        serde_json::to_value(loom_core::loom::plan_get(&database, mission_id)?)?
                     }
                     "loom.tasks.list" => {
-                        serde_json::to_value(rovai_core::loom::tasks_list(&database, mission_id)?)?
+                        serde_json::to_value(loom_core::loom::tasks_list(&database, mission_id)?)?
                     }
                     "loom.candidates.list" => serde_json::to_value(
-                        rovai_core::loom::candidates_list(&database, mission_id)?,
+                        loom_core::loom::candidates_list(&database, mission_id)?,
                     )?,
                     "loom.claims.list" => {
-                        serde_json::to_value(rovai_core::loom::claims_list(&database, mission_id)?)?
+                        serde_json::to_value(loom_core::loom::claims_list(&database, mission_id)?)?
                     }
                     "loom.artifacts.list" => serde_json::to_value(
-                        rovai_core::loom::artifacts_list(&database, mission_id)?,
+                        loom_core::loom::artifacts_list(&database, mission_id)?,
                     )?,
-                    "loom.reviews.list" => serde_json::to_value(rovai_core::loom::reviews_list(
+                    "loom.reviews.list" => serde_json::to_value(loom_core::loom::reviews_list(
                         &database, mission_id,
                     )?)?,
                     "loom.verifications.list" => serde_json::to_value(
-                        rovai_core::loom::verifications_list(&database, mission_id)?,
+                        loom_core::loom::verifications_list(&database, mission_id)?,
                     )?,
-                    _ => serde_json::to_value(rovai_core::loom::dependencies_list(
+                    _ => serde_json::to_value(loom_core::loom::dependencies_list(
                         &database, mission_id,
                     )?)?,
                 })
@@ -10463,20 +10463,20 @@ impl Core {
             // approval can move Tasks, release dependents and leave a Delivery waiting, so the Host
             // wakes the batch scheduler and the Run lanes here instead of waiting for the fallback.
             "loom.control.get" => {
-                let params: rovai_core::loom::MissionScopeInput =
+                let params: loom_core::loom::MissionScopeInput =
                     serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
-                Ok(serde_json::to_value(rovai_core::loom::control::get(
+                Ok(serde_json::to_value(loom_core::loom::control::get(
                     &database,
                     params.mission_id.as_str(),
                 )?)?)
             }
             "loom.control.configure" => {
-                let input: rovai_core::loom::control::LoomControlPolicyInput =
+                let input: loom_core::loom::control::LoomControlPolicyInput =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
                 let snapshot =
-                    rovai_core::loom::control::configure(&mut database, CURRENT_USER_ID, input)?;
+                    loom_core::loom::control::configure(&mut database, CURRENT_USER_ID, input)?;
                 let camp_id = mission_camp_id(&database, &snapshot.mission_id)?;
                 drop(database);
                 emit_missions_invalidated(&self.output, "missions.loomUpdated", camp_id.as_deref());
@@ -10485,11 +10485,11 @@ impl Core {
                 Ok(serde_json::to_value(snapshot)?)
             }
             "loom.control.pause" => {
-                let input: rovai_core::loom::control::LoomControlPauseInput =
+                let input: loom_core::loom::control::LoomControlPauseInput =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
                 let snapshot =
-                    rovai_core::loom::control::pause(&mut database, CURRENT_USER_ID, input)?;
+                    loom_core::loom::control::pause(&mut database, CURRENT_USER_ID, input)?;
                 let camp_id = mission_camp_id(&database, &snapshot.mission_id)?;
                 drop(database);
                 emit_missions_invalidated(&self.output, "missions.loomUpdated", camp_id.as_deref());
@@ -10499,13 +10499,13 @@ impl Core {
             }
             "teams.list" => {
                 let database = self.database.lock().await;
-                Ok(serde_json::to_value(rovai_core::teams::list(&database)?)?)
+                Ok(serde_json::to_value(loom_core::teams::list(&database)?)?)
             }
             "teams.save" => {
-                let params: UserCommandParams<rovai_core::teams::SaveTeamCommand> =
+                let params: UserCommandParams<loom_core::teams::SaveTeamCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = rovai_core::teams::save(
+                let execution = loom_core::teams::save(
                     &mut database,
                     &user_command_envelope(params.command_id, params.command),
                 )?;
@@ -10515,10 +10515,10 @@ impl Core {
                 Ok(serde_json::to_value(execution.result)?)
             }
             "teams.delete" => {
-                let params: UserCommandParams<rovai_core::teams::DeleteTeamCommand> =
+                let params: UserCommandParams<loom_core::teams::DeleteTeamCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = rovai_core::teams::delete(
+                let execution = loom_core::teams::delete(
                     &mut database,
                     &user_command_envelope(params.command_id, params.command),
                 )?;
@@ -10586,13 +10586,13 @@ impl Core {
                     "Export size requires static PNG"
                 );
                 let image = if params.static_png {
-                    rovai_core::member_avatar::read_managed_member_avatar_static_png(
+                    loom_core::member_avatar::read_managed_member_avatar_static_png(
                         &self.data_dir,
                         &params.avatar_ref,
                         params.target_edge.unwrap_or(192),
                     )?
                 } else {
-                    rovai_core::member_avatar::read_managed_member_avatar(
+                    loom_core::member_avatar::read_managed_member_avatar(
                         &self.data_dir,
                         &params.avatar_ref,
                         params.rendition == "portrait",
@@ -10614,24 +10614,24 @@ impl Core {
                         source_base64: String,
                         source_width: u32,
                         source_height: u32,
-                        crop: rovai_core::member_avatar::MemberAvatarCrop,
+                        crop: loom_core::member_avatar::MemberAvatarCrop,
                     },
                     Raster {
                         source_base64: String,
                         icon_base64: String,
                         source_width: u32,
                         source_height: u32,
-                        crop: rovai_core::member_avatar::MemberAvatarCrop,
+                        crop: loom_core::member_avatar::MemberAvatarCrop,
                     },
                     Gif {
                         source_gif_base64: String,
                         source_width: u32,
                         source_height: u32,
-                        crop: rovai_core::member_avatar::MemberAvatarCrop,
+                        crop: loom_core::member_avatar::MemberAvatarCrop,
                     },
                     Recrop {
                         avatar_ref: String,
-                        crop: rovai_core::member_avatar::MemberAvatarCrop,
+                        crop: loom_core::member_avatar::MemberAvatarCrop,
                     },
                 }
                 let mut value = request.params.clone();
@@ -10653,7 +10653,7 @@ impl Core {
                         );
                         let source =
                             base64::engine::general_purpose::STANDARD.decode(source_base64)?;
-                        rovai_core::member_avatar::save_member_avatar_image(
+                        loom_core::member_avatar::save_member_avatar_image(
                             &self.data_dir,
                             &source,
                             source_width,
@@ -10676,7 +10676,7 @@ impl Core {
                         let source =
                             base64::engine::general_purpose::STANDARD.decode(source_base64)?;
                         let icon = base64::engine::general_purpose::STANDARD.decode(icon_base64)?;
-                        rovai_core::member_avatar::save_managed_member_avatar(
+                        loom_core::member_avatar::save_managed_member_avatar(
                             &self.data_dir,
                             &source,
                             &icon,
@@ -10697,8 +10697,8 @@ impl Core {
                         );
                         let source =
                             base64::engine::general_purpose::STANDARD.decode(source_gif_base64)?;
-                        let frame_count = rovai_core::member_avatar::gif_frame_count_for(&source)?;
-                        rovai_core::member_avatar::save_managed_member_avatar_gif(
+                        let frame_count = loom_core::member_avatar::gif_frame_count_for(&source)?;
+                        loom_core::member_avatar::save_managed_member_avatar_gif(
                             &self.data_dir,
                             &source,
                             source_width,
@@ -10708,7 +10708,7 @@ impl Core {
                         )?
                     }
                     Save::Recrop { avatar_ref, crop } => {
-                        rovai_core::member_avatar::recrop_member_avatar(
+                        loom_core::member_avatar::recrop_member_avatar(
                             &self.data_dir,
                             &avatar_ref,
                             crop,
@@ -10879,7 +10879,7 @@ impl Core {
                     .get("command")
                     .and_then(|command| command.get("environment"))
                     .cloned()
-                    .map(serde_json::from_value::<rovai_core::member_environment::EnvironmentEdit>)
+                    .map(serde_json::from_value::<loom_core::member_environment::EnvironmentEdit>)
                     .transpose()
                     .map_err(|_| anyhow::anyhow!("Member environment input is invalid"))?;
                 // The receipt is Host-derived. Client environment values never enter the domain command.
@@ -10893,7 +10893,7 @@ impl Core {
                     let mut database = self.database.lock().await;
                     let environment = environment_edit
                         .map(|edit| {
-                            rovai_core::member_environment::prepare(
+                            loom_core::member_environment::prepare(
                                 database.connection(),
                                 &agent_id,
                                 params.command.adapter_kind,
@@ -10979,7 +10979,7 @@ impl Core {
                     // upstream: Mikka d59c85cb lib/coordinator/wake-after-commit.ts:wakeCoordinatorSoon
                     {
                         let database = self.database.lock().await;
-                        rovai_core::delivery_queue::wake_delivery_scheduler_now(&database);
+                        loom_core::delivery_queue::wake_delivery_scheduler_now(&database);
                     }
                     self.execution_wake.runs.notify_one();
                 }
@@ -11209,7 +11209,7 @@ impl Core {
             }
             "toolbox.list" => {
                 let managed =
-                    rovai_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir)?;
+                    loom_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir)?;
                 if let Err(error) = managed.sync() {
                     eprintln!("managed Skill refresh unavailable: {error:#}");
                 }
@@ -11221,7 +11221,7 @@ impl Core {
             "toolbox.read" => {
                 let params: ToolboxReadParams = serde_json::from_value(request.params.clone())?;
                 let managed =
-                    rovai_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir)?;
+                    loom_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir)?;
                 let content = tokio::task::spawn_blocking(move || {
                     managed.read_toolbox_content(&params.skill_name)
                 })
@@ -11230,10 +11230,10 @@ impl Core {
             }
             "toolbox.setMembers" => {
                 let params: UserCommandParams<
-                    rovai_core::managed_skills::SetToolboxMembersCommand,
+                    loom_core::managed_skills::SetToolboxMembersCommand,
                 > = serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = rovai_core::managed_skills::set_toolbox_members(
+                let execution = loom_core::managed_skills::set_toolbox_members(
                     &mut database,
                     &user_command_envelope(params.command_id, params.command),
                 )?;
@@ -11242,7 +11242,7 @@ impl Core {
             "nativeSkills.list" => {
                 let params: NativeSkillsListParams =
                     serde_json::from_value(request.params.clone())?;
-                let kind: rovai_core::agent_profile::AdapterKind = params.adapter_kind.parse()?;
+                let kind: loom_core::agent_profile::AdapterKind = params.adapter_kind.parse()?;
                 let configuration = self
                     .runtime_search_environment
                     .read()
@@ -11254,7 +11254,7 @@ impl Core {
                 })
                 .await??;
                 let mut database = self.database.lock().await;
-                rovai_core::native_skills::remember_native_skill_references(
+                loom_core::native_skills::remember_native_skill_references(
                     &mut database,
                     &scan.skills,
                 )?;
@@ -11271,7 +11271,7 @@ impl Core {
                 let id = params.skill_id;
                 let selected_path = params.path.unwrap_or_else(|| "SKILL.md".to_string());
                 let content = tokio::task::spawn_blocking(
-                    move || -> Result<rovai_core::skill::SkillContentView> {
+                    move || -> Result<loom_core::skill::SkillContentView> {
                         let entry = std::path::Path::new(&path);
                         anyhow::ensure!(
                             entry.is_absolute()
@@ -11284,7 +11284,7 @@ impl Core {
                             "Native Skill source changed; refresh the list"
                         );
                         let adapter = adapter.parse()?;
-                        let observed = rovai_core::native_skills::read_native_skill(
+                        let observed = loom_core::native_skills::read_native_skill(
                             entry, &current, &scope, adapter,
                         )?;
                         anyhow::ensure!(
@@ -11294,7 +11294,7 @@ impl Core {
                         let root = current
                             .parent()
                             .context("Native Skill source has no directory")?;
-                        rovai_core::native_skills::read_native_skill_content(root, &selected_path)
+                        loom_core::native_skills::read_native_skill_content(root, &selected_path)
                     },
                 )
                 .await??;
@@ -11303,7 +11303,7 @@ impl Core {
             "threadReferences.list" => {
                 let params = serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
-                Ok(serde_json::to_value(rovai_core::thread_reference::list(
+                Ok(serde_json::to_value(loom_core::thread_reference::list(
                     database.connection(),
                     params,
                 )?)?)
@@ -11312,7 +11312,7 @@ impl Core {
                 let params = serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
                 Ok(serde_json::to_value(
-                    rovai_core::thread_reference::resolve(database.connection(), params)?,
+                    loom_core::thread_reference::resolve(database.connection(), params)?,
                 )?)
             }
             "skills.candidates" => {
@@ -11354,7 +11354,7 @@ impl Core {
                 let mut member_sets = BTreeMap::<String, BTreeSet<String>>::new();
                 let mut errors = Vec::<String>::new();
                 let managed =
-                    rovai_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir)?;
+                    loom_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir)?;
                 if let Err(error) = managed.sync() {
                     errors.push(format!("LOOM Skills: {error:#}"));
                 }
@@ -11382,7 +11382,7 @@ impl Core {
                         .filter_map(|(member_id, kind)| {
                             let kind = kind?;
                             let scan = kind
-                                .parse::<rovai_core::agent_profile::AdapterKind>()
+                                .parse::<loom_core::agent_profile::AdapterKind>()
                                 .map_err(|_| format!("unknown Runtime {kind}"))
                                 .and_then(|kind| {
                                     request
@@ -11426,7 +11426,7 @@ impl Core {
                     }
                 }
                 let mut database = self.database.lock().await;
-                rovai_core::native_skills::remember_native_skill_references(
+                loom_core::native_skills::remember_native_skill_references(
                     &mut database,
                     &references,
                 )?;
@@ -11581,7 +11581,7 @@ impl Core {
                 };
                 drop(database);
                 // Only the mutation's actual member scope is a reload event.
-                if let rovai_core::mcp::McpMutationResult::Ok {
+                if let loom_core::mcp::McpMutationResult::Ok {
                     affected_agent_ids, ..
                 } = &result
                     && !affected_agent_ids.is_empty()
@@ -11706,7 +11706,7 @@ impl Core {
                 let reports = SkillProjectionReconciler
                     .reconcile_known_roots(&mut database, &self.skill_library)?;
                 let execution = DomainCommandGateway.execute(&mut database, &envelope, |_| {
-                    Ok(rovai_core::command::CommandHandlerResult::applied(
+                    Ok(loom_core::command::CommandHandlerResult::applied(
                         "skill_projections_reconciled",
                         json!({
                             "rootCount": reports.len(),
@@ -11731,7 +11731,7 @@ impl Core {
                 let report = SkillProjectionReconciler
                     .cleanup_legacy_entries(&mut database, &self.skill_library)?;
                 let execution = DomainCommandGateway.execute(&mut database, &envelope, |_| {
-                    Ok(rovai_core::command::CommandHandlerResult::applied(
+                    Ok(loom_core::command::CommandHandlerResult::applied(
                         "legacy_skill_entries_cleaned",
                         serde_json::to_value(report)?,
                         None,
@@ -11956,18 +11956,18 @@ impl Core {
                 let params: ThreadMemberRemovalPreviewParams =
                     serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
-                Ok(serde_json::to_value(rovai_core::camp_fast::view(
+                Ok(serde_json::to_value(loom_core::camp_fast::view(
                     &database,
                     params.camp_id.as_str(),
                     &params.agent_id,
                 )?)?)
             }
             "camps.members.fast.set" => {
-                let params: UserCommandParams<rovai_core::camp_fast::SetThreadMemberFastCommand> =
+                let params: UserCommandParams<loom_core::camp_fast::SetThreadMemberFastCommand> =
                     serde_json::from_value(request.params.clone())?;
                 let camp_id = params.command.camp_id.clone();
                 let mut database = self.database.lock().await;
-                let execution = rovai_core::camp_fast::set_preference(
+                let execution = loom_core::camp_fast::set_preference(
                     &mut database,
                     &user_camp_command_envelope(params.command_id, camp_id.clone(), params.command),
                 )?;
@@ -12167,7 +12167,7 @@ impl Core {
                 let camp_id = params.command.camp_id.clone();
                 let mut database = self.database.lock().await;
                 let remote_sources = self.mcp_config().ok().map(|mcp_store| {
-                    rovai_core::delivery_queue::RemoteBundleCaptureContext {
+                    loom_core::delivery_queue::RemoteBundleCaptureContext {
                         data_dir: &self.data_dir,
                         mcp_store,
                     }
@@ -12386,10 +12386,10 @@ impl Core {
                 Ok(serde_json::to_value(execution.result)?)
             }
             "camps.pendingDraft.setPresence" => {
-                let params: rovai_core::pending_thread_draft::SetPendingDraftPresence =
+                let params: loom_core::pending_thread_draft::SetPendingDraftPresence =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let changed = rovai_core::pending_thread_draft::set_presence(
+                let changed = loom_core::pending_thread_draft::set_presence(
                     &mut database,
                     &request.client,
                     &params,
@@ -12624,7 +12624,7 @@ impl Core {
                 Ok(serde_json::to_value(preview.format()?)?)
             }
             "camp.messages.replies" => {
-                let params = serde_json::from_value::<rovai_core::read_model::ReplyPageParams>(
+                let params = serde_json::from_value::<loom_core::read_model::ReplyPageParams>(
                     request.params.clone(),
                 )?;
                 let mut database = self.database.lock().await;
@@ -12669,7 +12669,7 @@ impl Core {
                     params.camp_id.as_str(),
                     &params.evidence_id,
                 )?;
-                let canonical = rovai_core::execution_window::content_canonical(
+                let canonical = loom_core::execution_window::content_canonical(
                     &database,
                     &params.evidence_id,
                     &payload,
@@ -12724,7 +12724,7 @@ impl Core {
                     "Execution blocks and group cursors cannot be combined"
                 );
                 let changes = if let Some(group) = params.group_sequence {
-                    serde_json::to_value(rovai_core::execution_window::read_group_changes(
+                    serde_json::to_value(loom_core::execution_window::read_group_changes(
                         &mut database,
                         params.camp_id.as_str(),
                         &params.agent_run_id,
@@ -12737,7 +12737,7 @@ impl Core {
                         params.limit.unwrap_or(96),
                     )?)?
                 } else if params.projection.is_some() {
-                    serde_json::to_value(rovai_core::execution_window::read_block_changes(
+                    serde_json::to_value(loom_core::execution_window::read_block_changes(
                         &mut database,
                         params.camp_id.as_str(),
                         &params.agent_run_id,
@@ -12746,7 +12746,7 @@ impl Core {
                         params.limit.unwrap_or(96),
                     )?)?
                 } else {
-                    serde_json::to_value(rovai_core::execution_window::read_changes(
+                    serde_json::to_value(loom_core::execution_window::read_changes(
                         &mut database,
                         params.camp_id.as_str(),
                         &params.agent_run_id,
@@ -12794,7 +12794,7 @@ impl Core {
                     "Execution blocks and group cursors cannot be combined"
                 );
                 let page = if let Some(group) = params.group_sequence {
-                    serde_json::to_value(rovai_core::execution_window::read_group_page(
+                    serde_json::to_value(loom_core::execution_window::read_group_page(
                         &mut database,
                         params.camp_id.as_str(),
                         &params.agent_run_id,
@@ -12804,7 +12804,7 @@ impl Core {
                         params.limit.unwrap_or(24),
                     )?)?
                 } else if params.projection.is_some() {
-                    serde_json::to_value(rovai_core::execution_window::read_block_page(
+                    serde_json::to_value(loom_core::execution_window::read_block_page(
                         &mut database,
                         params.camp_id.as_str(),
                         &params.agent_run_id,
@@ -12813,7 +12813,7 @@ impl Core {
                         params.limit.unwrap_or(12),
                     )?)?
                 } else {
-                    serde_json::to_value(rovai_core::execution_window::read_range(
+                    serde_json::to_value(loom_core::execution_window::read_range(
                         &mut database,
                         params.camp_id.as_str(),
                         &params.agent_run_id,
@@ -12821,7 +12821,7 @@ impl Core {
                         params.after_sequence,
                         params
                             .limit
-                            .unwrap_or(rovai_core::execution_window::DEFAULT_WINDOW_LIMIT),
+                            .unwrap_or(loom_core::execution_window::DEFAULT_WINDOW_LIMIT),
                     )?)?
                 };
                 let read_ms = read_started_at.elapsed().as_millis();
@@ -12943,13 +12943,13 @@ impl Core {
             }
             "messageQuotes.mutateDraft" => {
                 let mut params: UserCommandParams<
-                    rovai_core::message_quote::MutateQuoteDraftCommand,
+                    loom_core::message_quote::MutateQuoteDraftCommand,
                 > = serde_json::from_value(request.params.clone())?;
                 params.command.draft_client = request.client.clone();
                 let camp_id = params.command.camp_id.clone();
                 let conversation_id = params.command.conversation_id.clone();
                 let mut database = self.database.lock().await;
-                let execution = rovai_core::message_quote::mutate_draft(
+                let execution = loom_core::message_quote::mutate_draft(
                     &mut database,
                     &user_camp_command_envelope(params.command_id, camp_id.clone(), params.command),
                 )?;
@@ -12977,7 +12977,7 @@ impl Core {
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
                 let transaction = database.connection_mut().transaction()?;
-                let quote = rovai_core::message_quote::capture_quote(
+                let quote = loom_core::message_quote::capture_quote(
                     &transaction,
                     params.camp_id.as_str(),
                     None,
@@ -12994,7 +12994,7 @@ impl Core {
                 let (source_ref, legacy_allowed) = {
                     let database = self.database.lock().await;
                     (
-                        rovai_core::local_attachment_source::load_source_attachment_for_client(
+                        loom_core::local_attachment_source::load_source_attachment_for_client(
                             &database,
                             &locator,
                             &request.client,
@@ -13052,7 +13052,7 @@ impl Core {
                 // Creation already prepared this directory. A late attachment
                 // request must not recreate it after Thread deletion.
                 Ok(json!(
-                    rovai_core::storage_layout::resolve_attachment_output_root(
+                    loom_core::storage_layout::resolve_attachment_output_root(
                         database.connection(),
                         params.camp_id.as_str(),
                     )?
@@ -13064,7 +13064,7 @@ impl Core {
                 let database = self.database.lock().await;
                 let store =
                     ThreadAttachmentStore::for_client(&self.data_dir, request.client.clone());
-                Ok(json!(rovai_core::camp_attachment::attachment_location(
+                Ok(json!(loom_core::camp_attachment::attachment_location(
                     &database,
                     &store,
                     &locator,
@@ -13085,7 +13085,7 @@ impl Core {
                     let (source_ref, legacy_allowed) = {
                         let database = self.database.lock().await;
                         (
-                            rovai_core::local_attachment_source::load_source_attachment_for_client(
+                            loom_core::local_attachment_source::load_source_attachment_for_client(
                                 &database,
                                 locator,
                                 &request.client,
@@ -13177,10 +13177,10 @@ impl Core {
                 self.send_user_automation_camp_message_request(params).await
             }
             "webhooks.submit" => {
-                let params: rovai_core::webhook::WebhookSubmitParams =
+                let params: loom_core::webhook::WebhookSubmitParams =
                     serde_json::from_value(request.params.clone())?;
-                rovai_core::webhook::validate_webhook_submit(&params)?;
-                let body = rovai_core::webhook::webhook_body(
+                loom_core::webhook::validate_webhook_submit(&params)?;
+                let body = loom_core::webhook::webhook_body(
                     &params.route_name,
                     &params.instruction,
                     &params.payload,
@@ -13188,7 +13188,7 @@ impl Core {
                 let result = self
                     .send_user_automation_camp_message_request(
                         SendUserAutomationThreadMessageParams {
-                            command_id: rovai_core::webhook::webhook_command_id(
+                            command_id: loom_core::webhook::webhook_command_id(
                                 &params.agent_id,
                                 &params.request_id,
                             ),
@@ -13204,7 +13204,7 @@ impl Core {
                         },
                     )
                     .await?;
-                Ok(rovai_core::webhook::initial_receipt(
+                Ok(loom_core::webhook::initial_receipt(
                     &params.agent_id,
                     &params.request_id,
                     &result["commandResult"],
@@ -13212,12 +13212,12 @@ impl Core {
                 ))
             }
             "webhooks.get" => {
-                let params: rovai_core::webhook::WebhookStatusParams =
+                let params: loom_core::webhook::WebhookStatusParams =
                     serde_json::from_value(request.params.clone())?;
-                rovai_core::webhook::validate_webhook_status(&params)?;
+                loom_core::webhook::validate_webhook_status(&params)?;
                 let database = self.database.lock().await;
                 Ok(
-                    rovai_core::webhook::load_receipt(
+                    loom_core::webhook::load_receipt(
                         &database,
                         &params.agent_id,
                         &params.request_id,
@@ -13267,16 +13267,16 @@ impl Core {
             }
             "pi.modelProvider.get" => {
                 let database = self.database.lock().await;
-                rovai_core::pi_provider_settings::get(database.connection(), &self.data_dir)
+                loom_core::pi_provider_settings::get(database.connection(), &self.data_dir)
             }
             "pi.modelProvider.save" => {
                 // Only the single Pi provider section and its shared key are admitted here.
-                let params: rovai_core::pi_provider_settings::SaveParams = serde_json::from_value(
+                let params: loom_core::pi_provider_settings::SaveParams = serde_json::from_value(
                     request.params.clone(),
                 )
                 .map_err(|_| anyhow::anyhow!("Pi 连接设置输入格式无效。"))?;
                 let mut database = self.database.lock().await;
-                rovai_core::pi_provider_settings::save(&mut database, &self.data_dir, params)
+                loom_core::pi_provider_settings::save(&mut database, &self.data_dir, params)
             }
             "pi.extensionUi.respond" => {
                 let answer: pi::ExtensionUiAnswer = serde_json::from_value(request.params.clone())?;
@@ -13460,10 +13460,10 @@ impl Core {
                 )?)?)
             }
             "executionTrace.export" => {
-                let params: rovai_core::execution_trace::TraceExportParams =
+                let params: loom_core::execution_trace::TraceExportParams =
                     serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                rovai_core::execution_trace::export(&mut database, &params)
+                loom_core::execution_trace::export(&mut database, &params)
             }
             "agentRuns.diagnostic.get" => {
                 let params: AgentRunDiagnosticParams =
@@ -13545,7 +13545,7 @@ impl Core {
                 }
                 let params: Params = serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
-                rovai_core::member_environment::common::get(
+                loom_core::member_environment::common::get(
                     database.connection(),
                     params.runtime_kind,
                 )
@@ -13559,7 +13559,7 @@ impl Core {
                 }
                 let params: Params = serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
-                rovai_core::member_environment::get(
+                loom_core::member_environment::get(
                     database.connection(),
                     &params.member_id,
                     params.adapter_kind,
@@ -13567,7 +13567,7 @@ impl Core {
             }
             "runtime.environmentLegacy.list" => {
                 let database = self.database.lock().await;
-                rovai_core::member_environment::legacy_list(database.connection())
+                loom_core::member_environment::legacy_list(database.connection())
             }
             "runtime.environmentLegacy.get" | "runtime.environmentLegacy.acknowledge" => {
                 #[derive(Deserialize)]
@@ -13579,12 +13579,12 @@ impl Core {
                 let params: Params = serde_json::from_value(request.params.clone())?;
                 let database = self.database.lock().await;
                 if request.method.ends_with(".get") {
-                    rovai_core::member_environment::legacy_get(
+                    loom_core::member_environment::legacy_get(
                         database.connection(),
                         params.runtime_kind,
                     )
                 } else {
-                    rovai_core::member_environment::legacy_acknowledge(
+                    loom_core::member_environment::legacy_acknowledge(
                         database.connection(),
                         params.runtime_kind,
                         params
@@ -13692,7 +13692,7 @@ impl Core {
         }
         let woke = {
             let database = self.database.lock().await;
-            rovai_core::delivery_queue::wake_delivery_scheduler_after_commit(
+            loom_core::delivery_queue::wake_delivery_scheduler_after_commit(
                 &database,
                 &delivery_ids,
             )
@@ -13909,14 +13909,14 @@ impl Core {
 
     async fn deep_probe_candidate(
         &self,
-        adapter_kind: rovai_core::agent_profile::AdapterKind,
+        adapter_kind: loom_core::agent_profile::AdapterKind,
         executable_path: &Path,
         purpose: RuntimeLaunchPurpose,
         fingerprint: Option<&str>,
         known_snapshot: Option<&AdapterCapabilitySnapshot>,
         catalog_requested: bool,
     ) -> Result<RuntimeDeepProbeResult> {
-        rovai_core::runtime_discovery::ensure_runtime_environment_available(adapter_kind)?;
+        loom_core::runtime_discovery::ensure_runtime_environment_available(adapter_kind)?;
         eprintln!(
             "[model-catalog] probe runtime={} mode=full full_probe_count=1",
             adapter_kind.as_str()
@@ -13945,7 +13945,7 @@ impl Core {
         let attempted_at = chrono::Utc::now().to_rfc3339();
         let registry = AgentRuntimeAdapterRegistry::default();
         let (snapshot, failure) = match adapter_kind {
-            rovai_core::agent_profile::AdapterKind::CodexCli => {
+            loom_core::agent_profile::AdapterKind::CodexCli => {
                 let checked = health::codex_capability_probe_at(
                     executable_path,
                     fingerprint,
@@ -13972,7 +13972,7 @@ impl Core {
                     None,
                 )
             }
-            rovai_core::agent_profile::AdapterKind::Pi => {
+            loom_core::agent_profile::AdapterKind::Pi => {
                 let probe =
                     health::pi_capability_probe_at(executable_path, fingerprint, known_version)
                         .await;
@@ -13994,22 +13994,22 @@ impl Core {
                     None,
                 )
             }
-            kind @ (rovai_core::agent_profile::AdapterKind::OpencodeCli
-            | rovai_core::agent_profile::AdapterKind::CopilotCli
-            | rovai_core::agent_profile::AdapterKind::KiroCli
-            | rovai_core::agent_profile::AdapterKind::QoderCli
-            | rovai_core::agent_profile::AdapterKind::CodebuddyCli
-            | rovai_core::agent_profile::AdapterKind::QwenCode
-            | rovai_core::agent_profile::AdapterKind::TraeCnCli
-            | rovai_core::agent_profile::AdapterKind::CursorAgent
-            | rovai_core::agent_profile::AdapterKind::KimiCodeCli
-            | rovai_core::agent_profile::AdapterKind::MinimaxCodeCli
-            | rovai_core::agent_profile::AdapterKind::HermesCli
-            | rovai_core::agent_profile::AdapterKind::GrokBuild
-            | rovai_core::agent_profile::AdapterKind::DeepseekHarness
-            | rovai_core::agent_profile::AdapterKind::CommandCodeCli
-            | rovai_core::agent_profile::AdapterKind::ClineCli
-            | rovai_core::agent_profile::AdapterKind::ZcodeApp) => {
+            kind @ (loom_core::agent_profile::AdapterKind::OpencodeCli
+            | loom_core::agent_profile::AdapterKind::CopilotCli
+            | loom_core::agent_profile::AdapterKind::KiroCli
+            | loom_core::agent_profile::AdapterKind::QoderCli
+            | loom_core::agent_profile::AdapterKind::CodebuddyCli
+            | loom_core::agent_profile::AdapterKind::QwenCode
+            | loom_core::agent_profile::AdapterKind::TraeCnCli
+            | loom_core::agent_profile::AdapterKind::CursorAgent
+            | loom_core::agent_profile::AdapterKind::KimiCodeCli
+            | loom_core::agent_profile::AdapterKind::MinimaxCodeCli
+            | loom_core::agent_profile::AdapterKind::HermesCli
+            | loom_core::agent_profile::AdapterKind::GrokBuild
+            | loom_core::agent_profile::AdapterKind::DeepseekHarness
+            | loom_core::agent_profile::AdapterKind::CommandCodeCli
+            | loom_core::agent_profile::AdapterKind::ClineCli
+            | loom_core::agent_profile::AdapterKind::ZcodeApp) => {
                 let probe = health::acp_capability_probe_at_for_purpose(
                     executable_path,
                     kind,
@@ -14054,7 +14054,7 @@ impl Core {
                     failure,
                 )
             }
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli => {
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli => {
                 let mut probe = health::claude_code_capability_probe_at(
                     executable_path,
                     fingerprint,
@@ -14065,13 +14065,13 @@ impl Core {
                 if probe.result.status == health::AgentRuntimeProbeStatus::AuthenticationRequired {
                     let environments = {
                         let database = self.database.lock().await;
-                        rovai_core::member_environment::claude_probe_launch_environments(
+                        loom_core::member_environment::claude_probe_launch_environments(
                             database.connection(),
                         )
                     };
                     if let Ok(environments) = environments {
                         for environment in environments {
-                            let retry = rovai_core::runtime_discovery::with_launch_environment(
+                            let retry = loom_core::runtime_discovery::with_launch_environment(
                                 Some(environment),
                                 health::claude_code_capability_probe_at(
                                     executable_path,
@@ -14103,7 +14103,7 @@ impl Core {
                     })?;
                 (snapshot, failure)
             }
-            rovai_core::agent_profile::AdapterKind::AntigravityApp => {
+            loom_core::agent_profile::AdapterKind::AntigravityApp => {
                 let probe = health::antigravity_capability_probe_at(
                     executable_path,
                     fingerprint,
@@ -14148,7 +14148,7 @@ impl Core {
             return Ok(serde_json::to_value(blocker)?);
         }
         if installation.installation_class
-            == rovai_core::agent_profile::InstallationClass::ManagedDefault
+            == loom_core::agent_profile::InstallationClass::ManagedDefault
         {
             let outcome = self
                 .await_runtime_check(
@@ -14612,7 +14612,7 @@ impl Core {
 
     async fn collect_delivery_batch_dispatch_candidates(
         self: &Arc<Self>,
-    ) -> Result<Vec<rovai_core::runtime::QueuedAgentRunCandidate>> {
+    ) -> Result<Vec<loom_core::runtime::QueuedAgentRunCandidate>> {
         // Approved LOOM work becomes ordinary Delivery lanes before the existing claim runs, so a
         // handoff reuses this scheduler instead of opening a second execution path. Selection,
         // budget and dedupe happen in one Core transaction; a failure here must not stop the
@@ -14622,7 +14622,7 @@ impl Core {
         }
         let missions = {
             let database = self.database.lock().await;
-            rovai_core::delivery_queue::waiting_mission_batch_workspaces(&database)?
+            loom_core::delivery_queue::waiting_mission_batch_workspaces(&database)?
         };
         // Preparing a Mission can take time. Each Camp owns one short-lived job;
         // ordinary lanes continue through selection and dispatch immediately.
@@ -14637,7 +14637,7 @@ impl Core {
                 let prepared = core
                     .prepare_mission_execution_workspace(
                         &camp_id,
-                        rovai_core::runtime::AgentRunWorkspace::runtime_managed_path(project_path),
+                        loom_core::runtime::AgentRunWorkspace::runtime_managed_path(project_path),
                         None,
                     )
                     .await;
@@ -14658,7 +14658,7 @@ impl Core {
                             fact["branch"] = json!(observation.branch);
                         }
                         let database = core.database.lock().await;
-                        rovai_core::delivery_queue::capture_prepared_batch_workspace(
+                        loom_core::delivery_queue::capture_prepared_batch_workspace(
                             &database, &camp_id, workspace, fact,
                         )
                         .map_err(|error| format!("{error:#}"))
@@ -14685,7 +14685,7 @@ impl Core {
             .filter_map(|(camp_id, value)| {
                 value.as_ref().map(|value| (camp_id.clone(), value.clone()))
             })
-            .collect::<rovai_core::delivery_queue::BatchWorkspaces>();
+            .collect::<loom_core::delivery_queue::BatchWorkspaces>();
         for camp_id in ready.keys() {
             preparations.remove(camp_id);
         }
@@ -14703,13 +14703,13 @@ impl Core {
                         |row| row.get(0),
                     )?;
                     let remote_sources = self.mcp_config().ok().map(|mcp_store| {
-                        rovai_core::delivery_queue::RemoteBundleCaptureContext {
+                        loom_core::delivery_queue::RemoteBundleCaptureContext {
                             data_dir: &self.data_dir,
                             mcp_store,
                         }
                     });
                     let runs =
-                        rovai_core::delivery_queue::claim_waiting_delivery_batches_with_sources(
+                        loom_core::delivery_queue::claim_waiting_delivery_batches_with_sources(
                             &mut database,
                             DELIVERY_BATCH_SCHEDULER_PAGE_LIMIT,
                             &ready,
@@ -14770,10 +14770,10 @@ impl Core {
     /// The same tick also runs the watchdog sweep (reconcile → observe/hold/stop → dispatch), and
     /// every wake below happens *after* the database lock — and therefore the transaction — has been
     /// released: a wake is never inside the write it announces.
-    async fn admit_due_loom_dispatches(&self) -> Result<rovai_core::loom::control::LoomTickOutcome> {
+    async fn admit_due_loom_dispatches(&self) -> Result<loom_core::loom::control::LoomTickOutcome> {
         let outcome = {
             let mut database = self.database.lock().await;
-            rovai_core::loom::control::admit_due_dispatches_at(
+            loom_core::loom::control::admit_due_dispatches_at(
                 &mut database,
                 chrono::Utc::now(),
             )?
@@ -14807,7 +14807,7 @@ impl Core {
     async fn reconcile_loom_completed_run(self: &Arc<Self>, agent_run_id: &str, execution_epoch: i64) {
         let outcome = {
             let mut database = self.database.lock().await;
-            rovai_core::loom::control::reconcile_completed_run_at(
+            loom_core::loom::control::reconcile_completed_run_at(
                 &mut database,
                 agent_run_id,
                 execution_epoch,
@@ -14834,7 +14834,7 @@ impl Core {
     async fn run_delivery_recovery_pass(self: &Arc<Self>) -> (Option<tokio::time::Instant>, bool) {
         let outcome = {
             let mut database = self.database.lock().await;
-            rovai_core::delivery_queue::run_delivery_recovery_pass(
+            loom_core::delivery_queue::run_delivery_recovery_pass(
                 &mut database,
                 DELIVERY_BATCH_SCHEDULER_PAGE_LIMIT,
                 &Default::default(),
@@ -14865,8 +14865,8 @@ impl Core {
                 if pass.due.iter().any(|sweep| {
                     matches!(
                         sweep,
-                        rovai_core::delivery_queue::DeliveryRecoverySweep::Leases
-                            | rovai_core::delivery_queue::DeliveryRecoverySweep::QueuedRuns
+                        loom_core::delivery_queue::DeliveryRecoverySweep::Leases
+                            | loom_core::delivery_queue::DeliveryRecoverySweep::QueuedRuns
                     )
                 }) {
                     self.execution_wake.runs.notify_one();
@@ -14915,7 +14915,7 @@ impl Core {
 
     async fn dispatch_existing_agent_run_candidates(
         self: &Arc<Self>,
-        candidates: Vec<rovai_core::runtime::QueuedAgentRunCandidate>,
+        candidates: Vec<loom_core::runtime::QueuedAgentRunCandidate>,
         output: &mpsc::UnboundedSender<String>,
     ) {
         let mut dispatch_tasks = tokio::task::JoinSet::new();
@@ -15013,7 +15013,7 @@ impl Core {
 
     pub(crate) async fn dispatch_agent_run_candidate(
         self: &Arc<Self>,
-        mut candidate: rovai_core::runtime::QueuedAgentRunCandidate,
+        mut candidate: loom_core::runtime::QueuedAgentRunCandidate,
         output: mpsc::UnboundedSender<String>,
     ) {
         // Keep queued work intact while dependencies initialize or need repair.
@@ -15634,7 +15634,7 @@ impl Core {
 
     async fn validate_dispatch_workspace(
         &self,
-        candidate: &rovai_core::runtime::QueuedAgentRunCandidate,
+        candidate: &loom_core::runtime::QueuedAgentRunCandidate,
     ) -> Result<PathBuf> {
         let requested_path = PathBuf::from(&candidate.project_path);
         let validation_path = requested_path.clone();
@@ -15656,7 +15656,7 @@ impl Core {
     async fn reject_agent_run_dispatch(
         &self,
         output: &mpsc::UnboundedSender<String>,
-        candidate: &rovai_core::runtime::QueuedAgentRunCandidate,
+        candidate: &loom_core::runtime::QueuedAgentRunCandidate,
         error_code: &str,
         error: &anyhow::Error,
     ) {
@@ -16456,7 +16456,7 @@ impl Core {
 
     async fn fail_leased_runtime_delivery(
         &self,
-        candidate: &rovai_core::action::RuntimeDeliveryCandidate,
+        candidate: &loom_core::action::RuntimeDeliveryCandidate,
         payload_digest: &str,
         lease_owner: &str,
         error: &str,
@@ -16911,7 +16911,7 @@ impl Core {
         &self,
         permit: &TerminalSettlementPermit,
         terminal: PlannedShutdownAbortiveTerminal,
-    ) -> Result<rovai_core::runtime::PlannedShutdownTerminalSettlement> {
+    ) -> Result<loom_core::runtime::PlannedShutdownTerminalSettlement> {
         let mut database = self.database.lock().await;
         let settlement = ExecutionRuntimeService::default()
             .settle_planned_shutdown_abortive_terminal(&mut database, permit, &terminal)?;
@@ -17015,7 +17015,7 @@ impl Core {
         let enabled_runs = {
             let database = self.database.lock().await;
             (|| -> Result<HashSet<String>> {
-                if !rovai_core::task_capability::enabled(database.connection())? {
+                if !loom_core::task_capability::enabled(database.connection())? {
                     return Ok(HashSet::new());
                 }
                 Ok(database.connection().prepare("SELECT id FROM agent_run WHERE invocation_kind <> 'single_chat' AND status IN ('queued','running','waiting')")?
@@ -17301,7 +17301,7 @@ impl Core {
         mut runtime: FrozenAgentRuntimeConfig,
     ) -> std::result::Result<FrozenAgentRuntimeConfig, RuntimeDispatchFailure> {
         let original_version = runtime.reported_version.clone();
-        if rovai_core::steer::supports_active_input(runtime.adapter_kind.as_str())
+        if loom_core::steer::supports_active_input(runtime.adapter_kind.as_str())
             && runtime.reported_version.is_none()
         {
             let cached = self
@@ -17319,7 +17319,7 @@ impl Core {
                 cached
             } else {
                 let search = self.runtime_search_environment.read().await.clone();
-                rovai_core::runtime_discovery::read_runtime_version_for_launch(
+                loom_core::runtime_discovery::read_runtime_version_for_launch(
                     runtime.adapter_kind,
                     Path::new(&runtime.executable_path),
                     &search,
@@ -17404,7 +17404,7 @@ impl Core {
 
     async fn prepare_runtime_for_dispatch(
         &self,
-        candidate: &rovai_core::runtime::QueuedAgentRunCandidate,
+        candidate: &loom_core::runtime::QueuedAgentRunCandidate,
         runtime: FrozenAgentRuntimeConfig,
         workspace: &AgentRunWorkspace,
     ) -> std::result::Result<(FrozenAgentRuntimeConfig, i64), RuntimeDispatchFailure> {
@@ -17511,7 +17511,7 @@ impl Core {
 
     async fn refresh_rebind_and_revalidate_runtime(
         &self,
-        candidate: &rovai_core::runtime::QueuedAgentRunCandidate,
+        candidate: &loom_core::runtime::QueuedAgentRunCandidate,
         frozen_runtime: FrozenAgentRuntimeConfig,
         workspace: &AgentRunWorkspace,
         drift_reason: &str,
@@ -17528,7 +17528,7 @@ impl Core {
                     &database,
                     &candidate.agent_id,
                     &frozen_runtime.installation_id,
-                    std::env::var_os(rovai_core::embedded_pi::EMBEDDED_PI_ROOT_ENV).as_deref(),
+                    std::env::var_os(loom_core::embedded_pi::EMBEDDED_PI_ROOT_ENV).as_deref(),
                 )
             }
             .map_err(|error| RuntimeDispatchFailure {
@@ -17659,7 +17659,7 @@ impl Core {
                 let kind = installation.adapter_kind;
                 let saved_path = PathBuf::from(&installation.executable_path);
                 let observation = tokio::task::spawn_blocking(move || {
-                    rovai_core::runtime_discovery::discover_runtime_path_with_manual_candidates(
+                    loom_core::runtime_discovery::discover_runtime_path_with_manual_candidates(
                         kind,
                         &entry_search,
                         [saved_path],
@@ -17735,7 +17735,7 @@ impl Core {
 
     async fn persist_dispatch_runtime_rebind(
         &self,
-        candidate: &rovai_core::runtime::QueuedAgentRunCandidate,
+        candidate: &loom_core::runtime::QueuedAgentRunCandidate,
         effective_runtime: FrozenAgentRuntimeConfig,
         drift_reason: &str,
     ) -> std::result::Result<(FrozenAgentRuntimeConfig, i64), RuntimeDispatchFailure> {
@@ -17918,8 +17918,8 @@ impl Core {
                 )
                 .await;
         }
-        rovai_core::member_environment::with_launch_source(
-            rovai_core::member_environment::LaunchEnvironmentSource {
+        loom_core::member_environment::with_launch_source(
+            loom_core::member_environment::LaunchEnvironmentSource {
                 database: self.database.clone(),
                 member_id: execution.agent_id.clone(),
                 kind: execution.runtime.adapter_kind,
@@ -18012,7 +18012,7 @@ impl Core {
                 }),
             );
         }
-        if execution.runtime.adapter_kind == rovai_core::agent_profile::AdapterKind::AntigravityApp
+        if execution.runtime.adapter_kind == loom_core::agent_profile::AdapterKind::AntigravityApp
         {
             return self
                 .launch_antigravity_agent_run(PreparedRuntimeLaunch {
@@ -18027,7 +18027,7 @@ impl Core {
                 })
                 .await;
         }
-        if execution.runtime.adapter_kind == rovai_core::agent_profile::AdapterKind::ClaudeCodeCli {
+        if execution.runtime.adapter_kind == loom_core::agent_profile::AdapterKind::ClaudeCodeCli {
             return self
                 .launch_claude_code_agent_run(PreparedRuntimeLaunch {
                     execution,
@@ -18918,7 +18918,7 @@ impl Core {
         launch_execution.runtime.environment = if is_remote {
             None
         } else {
-            rovai_core::member_environment::load_for_launch().await?
+            loom_core::member_environment::load_for_launch().await?
         };
         if launch_execution
             .runtime
@@ -18937,7 +18937,7 @@ impl Core {
             .as_ref()
             .map(|env| env.redactor())
             .unwrap_or_else(|| {
-                rovai_core::runtime_custom_api::CredentialRedactor::from_values(Vec::new())
+                loom_core::runtime_custom_api::CredentialRedactor::from_values(Vec::new())
             })
             .extend(
                 execution
@@ -18946,7 +18946,7 @@ impl Core {
                     .as_ref()
                     .and_then(|api| api.redactor().ok())
                     .unwrap_or_else(|| {
-                        rovai_core::runtime_custom_api::CredentialRedactor::from_values(Vec::new())
+                        loom_core::runtime_custom_api::CredentialRedactor::from_values(Vec::new())
                     }),
             );
         let run_request = ClaudeCodeRunRequest {
@@ -19350,7 +19350,7 @@ impl Core {
         output: &mpsc::UnboundedSender<String>,
         managed_output_root: &Path,
         event: &claude::ClaudeCodeRuntimeEvent,
-        output_redactor: &rovai_core::runtime_custom_api::CredentialRedactor,
+        output_redactor: &loom_core::runtime_custom_api::CredentialRedactor,
     ) -> Result<()> {
         if event.event_type == "runtime.fast.initialized" {
             record_runtime_fast_default(
@@ -19743,7 +19743,7 @@ impl Core {
         let (input_ready_sender, mut input_ready_receiver) = mpsc::unbounded_channel();
         let mut launch_execution = execution.clone();
         launch_execution.runtime.environment =
-            rovai_core::member_environment::load_for_launch().await?;
+            loom_core::member_environment::load_for_launch().await?;
         if launch_execution
             .runtime
             .environment
@@ -20988,43 +20988,43 @@ impl Core {
                 .await;
         }
         match execution.runtime.adapter_kind {
-            rovai_core::agent_profile::AdapterKind::CodexCli => {
+            loom_core::agent_profile::AdapterKind::CodexCli => {
                 self.agent_run_cancellation_notify.notify_one();
             }
-            rovai_core::agent_profile::AdapterKind::Pi => {
+            loom_core::agent_profile::AdapterKind::Pi => {
                 self.pi
                     .forget_agent_run(&execution.agent_run_id, execution.execution_epoch)
                     .await;
             }
-            kind @ (rovai_core::agent_profile::AdapterKind::OpencodeCli
-            | rovai_core::agent_profile::AdapterKind::CopilotCli
-            | rovai_core::agent_profile::AdapterKind::KiroCli
-            | rovai_core::agent_profile::AdapterKind::QoderCli
-            | rovai_core::agent_profile::AdapterKind::CodebuddyCli
-            | rovai_core::agent_profile::AdapterKind::QwenCode
-            | rovai_core::agent_profile::AdapterKind::TraeCnCli
-            | rovai_core::agent_profile::AdapterKind::CursorAgent
-            | rovai_core::agent_profile::AdapterKind::KimiCodeCli
-            | rovai_core::agent_profile::AdapterKind::MinimaxCodeCli
-            | rovai_core::agent_profile::AdapterKind::HermesCli
-            | rovai_core::agent_profile::AdapterKind::GrokBuild
-            | rovai_core::agent_profile::AdapterKind::DeepseekHarness
-            | rovai_core::agent_profile::AdapterKind::CommandCodeCli
-            | rovai_core::agent_profile::AdapterKind::ClineCli
-            | rovai_core::agent_profile::AdapterKind::ZcodeApp) => {
+            kind @ (loom_core::agent_profile::AdapterKind::OpencodeCli
+            | loom_core::agent_profile::AdapterKind::CopilotCli
+            | loom_core::agent_profile::AdapterKind::KiroCli
+            | loom_core::agent_profile::AdapterKind::QoderCli
+            | loom_core::agent_profile::AdapterKind::CodebuddyCli
+            | loom_core::agent_profile::AdapterKind::QwenCode
+            | loom_core::agent_profile::AdapterKind::TraeCnCli
+            | loom_core::agent_profile::AdapterKind::CursorAgent
+            | loom_core::agent_profile::AdapterKind::KimiCodeCli
+            | loom_core::agent_profile::AdapterKind::MinimaxCodeCli
+            | loom_core::agent_profile::AdapterKind::HermesCli
+            | loom_core::agent_profile::AdapterKind::GrokBuild
+            | loom_core::agent_profile::AdapterKind::DeepseekHarness
+            | loom_core::agent_profile::AdapterKind::CommandCodeCli
+            | loom_core::agent_profile::AdapterKind::ClineCli
+            | loom_core::agent_profile::AdapterKind::ZcodeApp) => {
                 if let Some(adapter) = self.acp_adapter(kind) {
                     adapter
                         .forget_agent_run(&execution.agent_run_id, execution.execution_epoch)
                         .await;
                 }
             }
-            rovai_core::agent_profile::AdapterKind::AntigravityApp => {
+            loom_core::agent_profile::AdapterKind::AntigravityApp => {
                 let _ = self
                     .antigravity_app
                     .interrupt(&execution.agent_run_id, execution.execution_epoch)
                     .await;
             }
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli => {
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli => {
                 let _ = self
                     .claude_code_cli
                     .interrupt(&execution.agent_run_id, execution.execution_epoch)
@@ -21053,7 +21053,7 @@ impl Core {
     async fn fail_unmaterialized_agent_run(
         &self,
         output: &mpsc::UnboundedSender<String>,
-        candidate: &rovai_core::runtime::QueuedAgentRunCandidate,
+        candidate: &loom_core::runtime::QueuedAgentRunCandidate,
         execution_epoch: i64,
         error: &anyhow::Error,
     ) {
@@ -21759,7 +21759,7 @@ async fn run_core(
         runtime_search_environment
             .as_ref()
             .clone()
-            .with_startup_configurations(rovai_core::runtime_startup::load_all(&database)?),
+            .with_startup_configurations(loom_core::runtime_startup::load_all(&database)?),
     );
     runtime_search_environment.activate_for_runtime_commands();
     // These recoveries fence durable execution/input state. Unlike optional
@@ -21770,18 +21770,18 @@ async fn run_core(
         // An old native tool can outlive Core. Reclaim persisted ownership before
         // readiness, so another Runtime sharing its execution root cannot race it.
         #[cfg(target_os = "macos")]
-        rovai_core::managed_process::ManagedProcess::recover_runtime_descendants(
+        loom_core::managed_process::ManagedProcess::recover_runtime_descendants(
             &data_dir.join("runtime"),
         )?;
         // Retired backend: recover only processes proven owned by the generic
         // kernel-identity ledger. Never launch it or touch persistent history/credentials.
         #[cfg(target_os = "macos")]
-        rovai_core::managed_process::ManagedProcess::recover_runtime_descendants(
+        loom_core::managed_process::ManagedProcess::recover_runtime_descendants(
             &data_dir.join("runtime/cline-hub/hosts"),
         )?;
         ManagedBlobStore::new(&data_dir).recover_gc_state(&mut database)?;
         recover_legacy_pending_cancellations(&mut database)?;
-        rovai_core::single_chat::recover_pending_edit_sessions(&database)?;
+        loom_core::single_chat::recover_pending_edit_sessions(&database)?;
         AutomationService::default().recover_interrupted(&mut database)?;
         let controlled = ExecutionRuntimeService::default()
             .recover_interrupted_controlled_shutdowns(&mut database)?;
@@ -21811,7 +21811,7 @@ async fn run_core(
         // pass is what makes a lost wake, or a lane no Run may take, visible at startup instead of
         // silent. It never fails the boot: the timer is the thing that recovers the work.
         // upstream: Mikka d59c85cb lib/coordinator/wake.ts:retryCoordinatorWakes
-        match rovai_core::delivery_queue::reconcile_pending_delivery_wakes(
+        match loom_core::delivery_queue::reconcile_pending_delivery_wakes(
             &database,
             chrono::Utc::now().timestamp_millis() + 45_000,
         ) {
@@ -21822,7 +21822,7 @@ async fn run_core(
             Ok(_) => {}
             Err(error) => eprintln!("Delivery wake reconciliation unavailable: {error:#}"),
         }
-        rovai_core::runtime::settle_legacy_retry_waits(&mut database)?;
+        loom_core::runtime::settle_legacy_retry_waits(&mut database)?;
         Ok(controlled)
     })();
     if let Err(error) = recovery {
@@ -21937,13 +21937,13 @@ async fn run_core(
         network_recovery_notify: Notify::new(),
         pending_execution_recovery: Mutex::new(()),
         skill_library,
-        native_skill_discovery: Arc::new(rovai_core::native_skills::NativeSkillDiscovery::default()),
+        native_skill_discovery: Arc::new(loom_core::native_skills::NativeSkillDiscovery::default()),
         mcp_config,
         mcp_projection,
         codex_cli: CodexCliRuntimeAdapter::new(codex_tx, runtime_fleet.clone()),
         pi: PiRpcRuntimeAdapter::deferred(&data_dir, pi_tx, runtime_fleet.clone()),
         opencode_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::OpencodeCli,
+            loom_core::agent_profile::AdapterKind::OpencodeCli,
             acp_tx.clone(),
             data_dir.join("runtime/opencode"),
             runtime_fleet.clone(),
@@ -21952,7 +21952,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         copilot_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::CopilotCli,
+            loom_core::agent_profile::AdapterKind::CopilotCli,
             acp_tx.clone(),
             data_dir.join("runtime/copilot"),
             runtime_fleet.clone(),
@@ -21961,7 +21961,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         kiro_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::KiroCli,
+            loom_core::agent_profile::AdapterKind::KiroCli,
             acp_tx.clone(),
             data_dir.join("runtime/kiro"),
             runtime_fleet.clone(),
@@ -21970,7 +21970,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         qoder_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::QoderCli,
+            loom_core::agent_profile::AdapterKind::QoderCli,
             acp_tx.clone(),
             data_dir.join("runtime/qoder"),
             runtime_fleet.clone(),
@@ -21979,7 +21979,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         codebuddy_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::CodebuddyCli,
+            loom_core::agent_profile::AdapterKind::CodebuddyCli,
             acp_tx.clone(),
             data_dir.join("runtime/codebuddy"),
             runtime_fleet.clone(),
@@ -21988,7 +21988,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         qwen_code: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::QwenCode,
+            loom_core::agent_profile::AdapterKind::QwenCode,
             acp_tx.clone(),
             data_dir.join("runtime/qwen"),
             runtime_fleet.clone(),
@@ -21997,21 +21997,21 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         trae_cn_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::TraeCnCli,
+            loom_core::agent_profile::AdapterKind::TraeCnCli,
             acp_tx.clone(),
             data_dir.join("runtime/trae-cn"),
             runtime_fleet.clone(),
             CompactionDetectorPolicy::Disabled,
         ),
         cursor_agent: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::CursorAgent,
+            loom_core::agent_profile::AdapterKind::CursorAgent,
             acp_tx.clone(),
             data_dir.join("runtime/cursor"),
             runtime_fleet.clone(),
             CompactionDetectorPolicy::Disabled,
         ),
         kimi_code_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::KimiCodeCli,
+            loom_core::agent_profile::AdapterKind::KimiCodeCli,
             acp_tx.clone(),
             data_dir.join("runtime/kimi-code"),
             runtime_fleet.clone(),
@@ -22020,7 +22020,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         minimax_code_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::MinimaxCodeCli,
+            loom_core::agent_profile::AdapterKind::MinimaxCodeCli,
             acp_tx.clone(),
             data_dir.join("runtime/minimax-code"),
             runtime_fleet.clone(),
@@ -22029,7 +22029,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         hermes_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::HermesCli,
+            loom_core::agent_profile::AdapterKind::HermesCli,
             acp_tx.clone(),
             data_dir.join("runtime/hermes"),
             runtime_fleet.clone(),
@@ -22038,7 +22038,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         deepseek_harness: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::DeepseekHarness,
+            loom_core::agent_profile::AdapterKind::DeepseekHarness,
             acp_tx.clone(),
             data_dir.join("runtime/deepseek-harness"),
             runtime_fleet.clone(),
@@ -22047,7 +22047,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         command_code_cli: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::CommandCodeCli,
+            loom_core::agent_profile::AdapterKind::CommandCodeCli,
             acp_tx.clone(),
             data_dir.join("runtime/command-code"),
             runtime_fleet.clone(),
@@ -22065,7 +22065,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         grok_build: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::GrokBuild,
+            loom_core::agent_profile::AdapterKind::GrokBuild,
             acp_tx.clone(),
             data_dir.join("runtime/grok-build"),
             runtime_fleet.clone(),
@@ -22074,7 +22074,7 @@ async fn run_core(
                 .unwrap_or(CompactionDetectorPolicy::Disabled),
         ),
         zcode_app: AcpCliRuntimeAdapter::deferred(
-            rovai_core::agent_profile::AdapterKind::ZcodeApp,
+            loom_core::agent_profile::AdapterKind::ZcodeApp,
             acp_tx,
             data_dir.join("runtime/zcode-app"),
             runtime_fleet.clone(),
@@ -22175,7 +22175,7 @@ async fn run_core(
     // file repair. The key itself stays in encrypted shared environment.
     {
         let mut database = core.database.lock().await;
-        if let Err(error) = rovai_core::pi_provider_settings::rotate_retired_managed_model(
+        if let Err(error) = loom_core::pi_provider_settings::rotate_retired_managed_model(
             &mut database,
             &core.data_dir,
         ) {
@@ -23332,7 +23332,7 @@ async fn process_agent_run_pi_message(
     delivery_id: &str,
     sequence: u64,
     message: Value,
-    runtime_route_permit: &mut rovai_core::planned_shutdown::RuntimeRoutePermit,
+    runtime_route_permit: &mut loom_core::planned_shutdown::RuntimeRoutePermit,
 ) -> Result<()> {
     let Some(runtime) = core
         .pi
@@ -23557,7 +23557,7 @@ async fn persist_pi_prompt_completion(
     host_instance_id: &str,
     agent_run_id: &str,
     execution_epoch: i64,
-    runtime_route_permit: &mut rovai_core::planned_shutdown::RuntimeRoutePermit,
+    runtime_route_permit: &mut loom_core::planned_shutdown::RuntimeRoutePermit,
 ) -> Result<()> {
     let (final_message, stop_reason) = runtime.terminal().await;
     let stop_reason = stop_reason.unwrap_or_else(|| "unknown".to_string());
@@ -24416,7 +24416,7 @@ async fn process_acp_events(
 
 async fn acp_runtime_on_host(
     core: &Core,
-    adapter_kind: rovai_core::agent_profile::AdapterKind,
+    adapter_kind: loom_core::agent_profile::AdapterKind,
     host_instance_id: &str,
     agent_run_id: &str,
     execution_epoch: i64,
@@ -24428,7 +24428,7 @@ async fn acp_runtime_on_host(
 
 async fn process_acp_input_accepted(
     core: &Arc<Core>,
-    adapter_kind: rovai_core::agent_profile::AdapterKind,
+    adapter_kind: loom_core::agent_profile::AdapterKind,
     host_instance_id: &str,
     agent_run_id: &str,
     execution_epoch: i64,
@@ -24480,7 +24480,7 @@ async fn process_acp_input_accepted(
 
 async fn process_acp_input_not_accepted(
     core: &Arc<Core>,
-    adapter_kind: rovai_core::agent_profile::AdapterKind,
+    adapter_kind: loom_core::agent_profile::AdapterKind,
     host_instance_id: &str,
     agent_run_id: &str,
     execution_epoch: i64,
@@ -24527,7 +24527,7 @@ async fn process_agent_run_acp_delta_batch(
     agent_run_id: &str,
     execution_epoch: i64,
     messages: Vec<AcpRuntimeDeltaMessage>,
-    runtime_route_permit: &mut rovai_core::planned_shutdown::RuntimeRoutePermit,
+    runtime_route_permit: &mut loom_core::planned_shutdown::RuntimeRoutePermit,
 ) {
     let Some(runtime) = acp_runtime_on_host(
         core,
@@ -24698,7 +24698,7 @@ async fn process_agent_run_acp_delta_batch(
 async fn process_agent_run_acp_message(
     core: &Arc<Core>,
     output: &mpsc::UnboundedSender<String>,
-    adapter_kind: rovai_core::agent_profile::AdapterKind,
+    adapter_kind: loom_core::agent_profile::AdapterKind,
     host_instance_id: &str,
     agent_run_id: &str,
     execution_epoch: i64,
@@ -24707,7 +24707,7 @@ async fn process_agent_run_acp_message(
     delivery_id: &str,
     sequence: u64,
     message: Value,
-    runtime_route_permit: &mut rovai_core::planned_shutdown::RuntimeRoutePermit,
+    runtime_route_permit: &mut loom_core::planned_shutdown::RuntimeRoutePermit,
 ) {
     let Some(runtime) = acp_runtime_on_host(
         core,
@@ -25400,7 +25400,7 @@ async fn record_runtime_fast_default(
             if !active {
                 return Ok(false);
             }
-            rovai_core::camp_fast::record_runtime_default(
+            loom_core::camp_fast::record_runtime_default(
                 database.connection(),
                 &execution.camp_id,
                 &execution.agent_id,
@@ -25532,7 +25532,7 @@ async fn process_runtime_event(
     scope: RuntimeEventScope<'_>,
     event_type: &str,
     payload: &Value,
-    output_redactor: Option<&rovai_core::runtime_custom_api::CredentialRedactor>,
+    output_redactor: Option<&loom_core::runtime_custom_api::CredentialRedactor>,
 ) -> Result<()> {
     let Some(_runtime_route_permit) = core.planned_shutdown.enter_runtime_route().await else {
         return Ok(());
@@ -25540,7 +25540,7 @@ async fn process_runtime_event(
     if scope.adapter_kind == AdapterKind::AntigravityApp
         && event_type == "runtime.antigravity.usage"
     {
-        let usage: rovai_core::monitoring::ParsedRuntimeUsage =
+        let usage: loom_core::monitoring::ParsedRuntimeUsage =
             serde_json::from_value(payload.clone())?;
         let identity = format!(
             "antigravity:{}:{}",
@@ -25707,12 +25707,12 @@ async fn persist_runtime_evidence(
     managed_output_root: Option<&Path>,
     event_type: &str,
     payload: &Value,
-    redactor: Option<&rovai_core::runtime_custom_api::CredentialRedactor>,
-) -> Result<rovai_core::execution_evidence::RuntimeEventRecord> {
+    redactor: Option<&loom_core::runtime_custom_api::CredentialRedactor>,
+) -> Result<loom_core::execution_evidence::RuntimeEventRecord> {
     let observes_phase = crate::runtime_thinking::RuntimeThinking::observes(event_type, payload);
     let durable = ExecutionEvidenceService::is_durable_runtime_evidence_event(event_type);
     if !durable && !observes_phase {
-        return Ok(rovai_core::execution_evidence::RuntimeEventRecord::default());
+        return Ok(loom_core::execution_evidence::RuntimeEventRecord::default());
     }
     let mut database = core.database.lock().await;
     let phase_admitted = observes_phase && database.connection().query_row(
@@ -25780,7 +25780,7 @@ async fn persist_runtime_evidence(
         core.project_agent_run_file_changes_after_terminal(agent_run_id, execution_epoch)
             .await;
     }
-    Ok(rovai_core::execution_evidence::RuntimeEventRecord {
+    Ok(loom_core::execution_evidence::RuntimeEventRecord {
         evidence,
         thought_invalidations,
     })
@@ -25790,7 +25790,7 @@ async fn persist_runtime_evidence(
 /// and the opened Thread re-reads it. Never add the payload here.
 fn emit_thought_block_invalidation(
     output: &mpsc::UnboundedSender<String>,
-    invalidation: &rovai_core::execution_text::ThoughtBlockInvalidation,
+    invalidation: &loom_core::execution_text::ThoughtBlockInvalidation,
 ) {
     emit(output, &invalidation.event_type, invalidation.params());
 }
@@ -26052,11 +26052,11 @@ async fn process_agent_run_acp_approval_request(
         && execution.workspace.access == "read_only"
         && matches!(
             &action_request.input,
-            rovai_core::action::CanonicalActionInput::FileWrite { .. }
-                | rovai_core::action::CanonicalActionInput::FileDelete { .. }
-                | rovai_core::action::CanonicalActionInput::ShellCommand { .. }
-                | rovai_core::action::CanonicalActionInput::GitMutation { .. }
-                | rovai_core::action::CanonicalActionInput::NetworkWrite { .. }
+            loom_core::action::CanonicalActionInput::FileWrite { .. }
+                | loom_core::action::CanonicalActionInput::FileDelete { .. }
+                | loom_core::action::CanonicalActionInput::ShellCommand { .. }
+                | loom_core::action::CanonicalActionInput::GitMutation { .. }
+                | loom_core::action::CanonicalActionInput::NetworkWrite { .. }
         )
     {
         reject_acp_request(
@@ -26071,7 +26071,7 @@ async fn process_agent_run_acp_approval_request(
         .await?;
         return Ok(());
     }
-    if let rovai_core::action::CanonicalActionInput::GitMutation { workspace_path, .. } =
+    if let loom_core::action::CanonicalActionInput::GitMutation { workspace_path, .. } =
         &action_request.input
     {
         let inspection = git::inspect_workspace(
@@ -26212,7 +26212,7 @@ async fn reject_acp_request(
 async fn record_acp_action_completion(
     core: &Arc<Core>,
     output: &mpsc::UnboundedSender<String>,
-    adapter_kind: rovai_core::agent_profile::AdapterKind,
+    adapter_kind: loom_core::agent_profile::AdapterKind,
     agent_run_id: &str,
     execution_epoch: i64,
     completion: acp::CompletedAcpAction,
@@ -26348,12 +26348,12 @@ async fn record_acp_action_completion(
 async fn persist_acp_prompt_completion(
     core: &Arc<Core>,
     output: &mpsc::UnboundedSender<String>,
-    adapter_kind: rovai_core::agent_profile::AdapterKind,
+    adapter_kind: loom_core::agent_profile::AdapterKind,
     runtime: &AcpRuntime,
     agent_run_id: &str,
     execution_epoch: i64,
     params: &Value,
-    runtime_route_permit: &mut rovai_core::planned_shutdown::RuntimeRoutePermit,
+    runtime_route_permit: &mut loom_core::planned_shutdown::RuntimeRoutePermit,
 ) -> Result<()> {
     let prompt_id = params
         .get("promptId")
@@ -26853,7 +26853,7 @@ fn acp_prompt_network_recovery_category(
 async fn process_acp_agent_run_exit(
     core: &Arc<Core>,
     output: &mpsc::UnboundedSender<String>,
-    adapter_kind: rovai_core::agent_profile::AdapterKind,
+    adapter_kind: loom_core::agent_profile::AdapterKind,
     host_instance_id: &str,
     agent_run_id: &str,
     execution_epoch: i64,
@@ -27124,7 +27124,7 @@ async fn process_agent_run_codex_delta_batch(
     agent_run_id: &str,
     execution_epoch: i64,
     messages: Vec<Value>,
-    runtime_route_permit: &mut rovai_core::planned_shutdown::RuntimeRoutePermit,
+    runtime_route_permit: &mut loom_core::planned_shutdown::RuntimeRoutePermit,
 ) {
     let Some(runtime) = core
         .codex_cli
@@ -27292,7 +27292,7 @@ async fn process_agent_run_codex_message(
     agent_run_id: &str,
     execution_epoch: i64,
     message: Value,
-    runtime_route_permit: &mut rovai_core::planned_shutdown::RuntimeRoutePermit,
+    runtime_route_permit: &mut loom_core::planned_shutdown::RuntimeRoutePermit,
 ) {
     if is_codex_command_output_delta_notification(&message) {
         return;
@@ -27358,7 +27358,7 @@ async fn process_agent_run_codex_message(
             && let Some(camp_id) = runtime.camp_id()
         {
             let state = tier
-                .and_then(rovai_core::camp_fast::ObservedFastState::from_tier)
+                .and_then(loom_core::camp_fast::ObservedFastState::from_tier)
                 .unwrap_or_default();
             let _ = process_runtime_event(
                 core,
@@ -27664,7 +27664,7 @@ async fn process_agent_run_codex_message(
     let error_detail = runtime.redact_text(&error_detail);
     let mut public_failure = (planned_outcome == RuntimeTerminalOutcome::Failed).then(|| {
         if completed.status == "failed" {
-            rovai_core::runtime_failure::public_codex_terminal_failure(
+            loom_core::runtime_failure::public_codex_terminal_failure(
                 &base_error_code,
                 completed.error.as_ref(),
                 &[(&core.data_dir, "<data-dir>")],
@@ -28284,7 +28284,7 @@ async fn process_agent_run_exit(
 async fn dispatch_pending_single_chat_inputs(core: &Core) -> Result<()> {
     let candidates = {
         let database = core.database.lock().await;
-        rovai_core::single_chat::ready_pending_inputs(&database)
+        loom_core::single_chat::ready_pending_inputs(&database)
     };
     let candidates = match candidates {
         Ok(candidates) => candidates,
@@ -28309,7 +28309,7 @@ async fn dispatch_pending_single_chat_inputs(core: &Core) -> Result<()> {
         let result = {
             let mut database = core.database.lock().await;
             let remote_sources = core.mcp_config().ok().map(|mcp_store| {
-                rovai_core::delivery_queue::RemoteBundleCaptureContext {
+                loom_core::delivery_queue::RemoteBundleCaptureContext {
                     data_dir: &core.data_dir,
                     mcp_store,
                 }
@@ -28346,7 +28346,7 @@ async fn dispatch_pending_single_chat_inputs(core: &Core) -> Result<()> {
                     .unwrap_or("single_chat.pending_input_send_failed");
                 let record_result = {
                     let database = core.database.lock().await;
-                    rovai_core::single_chat::record_pending_publish_failure(
+                    loom_core::single_chat::record_pending_publish_failure(
                         &database, &command, code,
                     )
                 };
@@ -28401,7 +28401,7 @@ async fn process_agent_run_scheduler(
             scan_delivery_batches = false;
             let inputs = {
                 let database = core.database.lock().await;
-                rovai_core::steer::pending_inputs(database.connection())
+                loom_core::steer::pending_inputs(database.connection())
             };
             match inputs {
                 Ok(inputs) => {
@@ -29064,7 +29064,7 @@ fn agent_run_public_failure(
     sensitive_paths: &[(&Path, &str)],
 ) -> RuntimeFailureView {
     if error_code == "context_payload_too_large" {
-        return rovai_core::runtime_failure::context_payload_too_large_failure(runtime_kind);
+        return loom_core::runtime_failure::context_payload_too_large_failure(runtime_kind);
     }
     let runtime_name = runtime_display_name(runtime_kind);
     let (origin, phase, summary, retryable) = match error_code {
@@ -29144,7 +29144,7 @@ fn availability_environment_failure(
 }
 
 fn dispatch_public_failure(
-    candidate: &rovai_core::runtime::QueuedAgentRunCandidate,
+    candidate: &loom_core::runtime::QueuedAgentRunCandidate,
     error_code: &str,
     error: &anyhow::Error,
 ) -> Option<RuntimeFailureView> {
@@ -29170,7 +29170,7 @@ fn runtime_check_writes_diagnostic(finalization: RuntimeCheckFinalization) -> bo
 
 fn emit(output: &mpsc::UnboundedSender<String>, method: &str, params: Value) {
     let message =
-        json!({"method": rovai_core::thread_compat::public_host_method(method), "params": params});
+        json!({"method": loom_core::thread_compat::public_host_method(method), "params": params});
     if let Ok(serialized) = serde_json::to_string(&message) {
         let _ = output.send(serialized);
     }
@@ -29395,7 +29395,7 @@ async fn handle_builtin_tool_connection(core: Arc<Core>, stream: LocalIpcStream)
             } else if value.as_ref().and_then(|v| v.get("source")).is_some() {
                 let response = match value.and_then(|v| {
                     serde_json::from_value::<
-                        rovai_core::builtin_tool_transport::HermesSessionIpcRequest,
+                        loom_core::builtin_tool_transport::HermesSessionIpcRequest,
                     >(v)
                     .ok()
                 }) {
@@ -29461,7 +29461,7 @@ fn mission_operation_is_read_only(operation: &str) -> bool {
 /// LOOM rejections carry stable `loom.*` codes; they must reach the Agent as operation errors
 /// with recovery guidance, never collapse into an internal error.
 fn map_loom_tool_error(error: anyhow::Error) -> anyhow::Error {
-    if let Some(rejection) = error.downcast_ref::<rovai_core::loom_tool::LoomToolError>() {
+    if let Some(rejection) = error.downcast_ref::<loom_core::loom_tool::LoomToolError>() {
         automation_tool_error(rejection.code(), rejection.message())
     } else {
         error
@@ -29916,8 +29916,8 @@ mod tests {
     #[cfg(all(target_os = "macos", feature = "slow-tests"))]
     fn text_composer_document(text: &str) -> ComposerDocument {
         ComposerDocument {
-            version: rovai_core::camp_content::COMPOSER_DOCUMENT_VERSION,
-            segments: vec![rovai_core::camp_content::ComposerSegment::Text {
+            version: loom_core::camp_content::COMPOSER_DOCUMENT_VERSION,
+            segments: vec![loom_core::camp_content::ComposerSegment::Text {
                 text: text.to_string(),
             }],
         }
@@ -29954,7 +29954,7 @@ mod tests {
             let method = format!("channels.lark.{suffix}");
             assert_eq!(
                 channel_request_host_component(&method).unwrap(),
-                rovai_core::channel::LARK_SPEC.host_component
+                loom_core::channel::LARK_SPEC.host_component
             );
             assert!(validate_lark_request_actor(&method, &json!({"command": {}})).is_ok());
             for payload in [
@@ -30047,7 +30047,7 @@ mod tests {
 
     #[test]
     fn dispatch_failure_uses_current_effective_runtime_adapter() {
-        let candidate = rovai_core::runtime::QueuedAgentRunCandidate {
+        let candidate = loom_core::runtime::QueuedAgentRunCandidate {
             agent_run_id: "run-dispatch-failure".into(),
             camp_id: "camp-dispatch-failure".into(),
             camp_turn_id: String::new(),
@@ -30319,7 +30319,7 @@ mod tests {
         let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
         {
             let database = database.lock().await;
-            rovai_core::camp_attachment::insert_test_camp(&database, camp_id);
+            loom_core::camp_attachment::insert_test_camp(&database, camp_id);
         }
 
         let attached = observe_source_attachment(&source, "source.txt", Some("text/plain"))
@@ -30598,7 +30598,7 @@ mod tests {
             pending_execution_recovery: Mutex::new(()),
             skill_library,
             native_skill_discovery: Arc::new(
-                rovai_core::native_skills::NativeSkillDiscovery::default(),
+                loom_core::native_skills::NativeSkillDiscovery::default(),
             ),
             mcp_config: Ok(mcp_config),
             mcp_projection,
@@ -30764,8 +30764,8 @@ mod tests {
         let data_dir = root.join("data");
         let skill_library_root = root.join("skills");
         let runtime_camp_files_root = root.join("runtime-files");
-        rovai_core::platform::prepare_private_directory(&data_dir)?;
-        rovai_core::platform::prepare_private_directory(&skill_library_root)?;
+        loom_core::platform::prepare_private_directory(&data_dir)?;
+        loom_core::platform::prepare_private_directory(&skill_library_root)?;
         let attachment_views =
             ThreadAttachmentViewStore::for_isolated_test_root(&runtime_camp_files_root)?;
         let database = Database::open_with_runtime_camp_files_root(
@@ -30788,8 +30788,8 @@ mod tests {
             ThreadAttachmentViewStore::for_isolated_test_root(&directory.join("runtime-files"))?;
         let data_dir = directory.join("core-data");
         let skill_library_root = directory.join("core-skills");
-        rovai_core::platform::prepare_private_directory(&data_dir)?;
-        rovai_core::platform::prepare_private_directory(&skill_library_root)?;
+        loom_core::platform::prepare_private_directory(&data_dir)?;
+        loom_core::platform::prepare_private_directory(&skill_library_root)?;
         test_core_from_parts(
             directory,
             data_dir,
@@ -30888,13 +30888,13 @@ mod tests {
             executable_fingerprint: fingerprint_executable(&executable).unwrap(),
             capabilities: vec![],
             protocol_version: "pi-jsonl-rpc-v1".into(),
-            model: rovai_core::agent_profile::ResolvedModelSelection {
+            model: loom_core::agent_profile::ResolvedModelSelection {
                 dsh_source: None,
                 source: "runtime_default".into(),
                 model_id: "default".into(),
                 options: json!({}),
             },
-            permissions: rovai_core::agent_profile::AdapterPermissionConfig {
+            permissions: loom_core::agent_profile::AdapterPermissionConfig {
                 adapter_kind: AdapterKind::Pi,
                 schema_version: 1,
                 values: json!({}),
@@ -30996,7 +30996,7 @@ mod tests {
                         .commit_discovered_managed_installation(
                             &mut database,
                             DiscoveredManagedInstallation {
-                                executable_file_identity: rovai_core::agent_runtime_adapter::observe_executable_file_identity(std::path::Path::new(&(executable.display().to_string()))).ok(),
+                                executable_file_identity: loom_core::agent_runtime_adapter::observe_executable_file_identity(std::path::Path::new(&(executable.display().to_string()))).ok(),
                                 adapter_kind: adapter,
                                 executable_path: executable.display().to_string(),
                                 command_name: adapter.command_name().into(),
@@ -31023,9 +31023,9 @@ mod tests {
                                     adapter_kind: adapter,
                                     environment_update: None,
                                     model:
-                                        rovai_core::agent_profile::ModelSelection::RuntimeDefault,
+                                        loom_core::agent_profile::ModelSelection::RuntimeDefault,
                                     permissions:
-                                        rovai_core::agent_profile::AdapterPermissionConfig {
+                                        loom_core::agent_profile::AdapterPermissionConfig {
                                             adapter_kind: adapter,
                                             schema_version: 1,
                                             values: registry.member_permission_defaults(adapter),
@@ -31207,7 +31207,7 @@ mod tests {
                     &mut database,
                     DiscoveredManagedInstallation {
                         executable_file_identity:
-                            rovai_core::agent_runtime_adapter::observe_executable_file_identity(
+                            loom_core::agent_runtime_adapter::observe_executable_file_identity(
                                 &executable,
                             )
                             .ok(),
@@ -31338,7 +31338,7 @@ mod tests {
                     .into_iter()
                     .next()
                     .expect("the startup database should include a default member");
-                rovai_core::agent_profile::configure_test_runtime(
+                loom_core::agent_profile::configure_test_runtime(
                     &database,
                     &[profile.agent_id.as_str()],
                 );
@@ -31412,7 +31412,7 @@ mod tests {
                 let core = core.clone();
                 async move {
                     core.handle(&Request {
-                        client: rovai_core::draft_client::DraftClient::default(),
+                        client: loom_core::draft_client::DraftClient::default(),
                         id: json!(1),
                         method: method.to_string(),
                         params: json!({
@@ -31462,7 +31462,7 @@ mod tests {
         let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
         let installation = {
             let database = core.database.lock().await;
-            rovai_core::agent_profile::configure_test_runtime(&database, &["agent_1"]);
+            loom_core::agent_profile::configure_test_runtime(&database, &["agent_1"]);
             AgentProfileService::default()
                 .list_installations(&database)
                 .unwrap()
@@ -31506,7 +31506,7 @@ mod tests {
             .await
             .unwrap();
         let mut request = Request {
-            client: rovai_core::draft_client::DraftClient::default(),
+            client: loom_core::draft_client::DraftClient::default(),
             id: json!(1),
             method: "runtime.installations.update".into(),
             params: json!({"commandId":uuid::Uuid::new_v4().to_string(), "command":{
@@ -31631,7 +31631,7 @@ mod tests {
             )
             .unwrap();
         assert!(
-            matches!(&created, rovai_core::mcp::McpMutationResult::Ok { .. }),
+            matches!(&created, loom_core::mcp::McpMutationResult::Ok { .. }),
             "{}",
             serde_json::to_string(&created).unwrap()
         );
@@ -31825,7 +31825,7 @@ mod tests {
             params["serverId"] = json!(server_id);
             let result = core
                 .handle(&Request {
-                    client: rovai_core::draft_client::DraftClient::default(),
+                    client: loom_core::draft_client::DraftClient::default(),
                     id: json!(index),
                     method: method.into(),
                     params,
@@ -31890,7 +31890,7 @@ mod tests {
                 &mut database,
                 DiscoveredManagedInstallation {
                     executable_file_identity:
-                        rovai_core::agent_runtime_adapter::observe_executable_file_identity(
+                        loom_core::agent_runtime_adapter::observe_executable_file_identity(
                             std::path::Path::new(&(executable.to_string_lossy().to_string())),
                         )
                         .ok(),
@@ -31984,7 +31984,7 @@ done
         *core.runtime_search_environment.get_mut() = Arc::new(
             RuntimeSearchEnvironment::for_test_paths(1, Vec::new()).with_startup_configuration(
                 AdapterKind::Pi,
-                rovai_core::runtime_startup::RuntimeStartupConfiguration {
+                loom_core::runtime_startup::RuntimeStartupConfiguration {
                     program_path: Some(executable.to_string_lossy().into_owned()),
                     ..Default::default()
                 },
@@ -32338,11 +32338,11 @@ done
         *core.runtime_search_environment.get_mut() = Arc::new(
             RuntimeSearchEnvironment::for_test_paths(1, Vec::new()).with_startup_configuration(
                 AdapterKind::CodexCli,
-                rovai_core::runtime_startup::RuntimeStartupConfiguration {
+                loom_core::runtime_startup::RuntimeStartupConfiguration {
                     custom_api_snapshot: None,
                     common_environment_unavailable: false,
                     program_path: Some(executable.to_string_lossy().into_owned()),
-                    environment: vec![rovai_core::runtime_startup::RuntimeEnvironmentVariable {
+                    environment: vec![loom_core::runtime_startup::RuntimeEnvironmentVariable {
                         name: "ROVAI_CATALOG_FIXTURE".into(),
                         value: "catalog-snapshot".into(),
                     }],
@@ -32370,7 +32370,7 @@ done
                     VerifiedManagedInstallation {
                         model_catalog_complete: true,
                         executable_file_identity:
-                            rovai_core::agent_runtime_adapter::observe_executable_file_identity(
+                            loom_core::agent_runtime_adapter::observe_executable_file_identity(
                                 std::path::Path::new(&(executable.to_string_lossy().into_owned())),
                             )
                             .ok(),
@@ -32655,7 +32655,7 @@ done
                 let search = RuntimeSearchEnvironment::for_test_paths(1, Vec::new())
                     .with_startup_configuration(
                         AdapterKind::CodexCli,
-                        rovai_core::runtime_startup::RuntimeStartupConfiguration {
+                        loom_core::runtime_startup::RuntimeStartupConfiguration {
                             custom_api_snapshot: None,
                         common_environment_unavailable: false,
                             program_path: Some(executable.to_string_lossy().into_owned()),
@@ -32663,7 +32663,7 @@ done
                         },
                     );
                 let observation =
-                    rovai_core::runtime_discovery::discover_runtime_path_with_manual_candidates(
+                    loom_core::runtime_discovery::discover_runtime_path_with_manual_candidates(
                         AdapterKind::CodexCli,
                         &search,
                         [executable.clone()],
@@ -32784,7 +32784,7 @@ done
                 write_runtime_resolution_executable(&executable, "#!/bin/sh\n# upgraded\nexit 1\n");
                 let search = core.runtime_search_environment.read().await.clone();
                 let (upgraded, verified) =
-                    rovai_core::runtime_discovery::discover_runtime_entry_from_candidates(
+                    loom_core::runtime_discovery::discover_runtime_entry_from_candidates(
                         AdapterKind::CodexCli,
                         &search,
                         search.candidates(AdapterKind::CodexCli, [executable.clone()]),
@@ -32831,7 +32831,7 @@ done
                     if verified {
                         let mut ready = snapshot.clone();
                         ready.probe_status = "ready".into();
-                        ready.models.push(rovai_core::agent_profile::ModelDescriptor {
+                        ready.models.push(loom_core::agent_profile::ModelDescriptor {
                             id: "fixture-model".into(), display_name: "Fixture".into(),
                             description: None, runtime_metadata: None, is_default: true,
                             hidden: false, deprecated: false, options: Vec::new(),
@@ -32857,7 +32857,7 @@ done
                     let found_target = core.runtime_check_installation_target(kind).await.unwrap().map(|target| (target.id, target.version));
                     let found_entry = core.verify_runtime_entry(&upgraded, None).await.unwrap();
                     std::fs::rename(&executable, root.join("temporarily-absent")).unwrap();
-                    let (missing, _) = rovai_core::runtime_discovery::discover_runtime_entry_from_candidates(
+                    let (missing, _) = loom_core::runtime_discovery::discover_runtime_entry_from_candidates(
                         kind, &search, search.candidates(kind, std::iter::empty()), None,
                     );
                     assert_eq!(missing.discovery_status, RuntimeDiscoveryStatus::Missing);
@@ -33067,7 +33067,7 @@ done
         let core = runtime_resolution_test_core(&root).unwrap();
         let search = RuntimeSearchEnvironment::for_test_paths(1, Vec::new());
         let observation =
-            rovai_core::runtime_discovery::discover_runtime_path_with_manual_candidates(
+            loom_core::runtime_discovery::discover_runtime_path_with_manual_candidates(
                 AdapterKind::TraeCnCli,
                 &search,
                 [runtime.clone()],
@@ -33397,11 +33397,11 @@ done
         let pasted_text = format!(" \t\r\n{}\n  ", "😀中".repeat(10_001));
         fs::write(&source, pasted_text.as_bytes()).unwrap();
         // Desktop preparation and local-draft restore submit the original label.
-        let source_attachment = rovai_core::local_attachment_source::LocalAttachmentSourceRef {
+        let source_attachment = loom_core::local_attachment_source::LocalAttachmentSourceRef {
             id: uuid::Uuid::new_v4().to_string(),
             source_path: source.to_str().unwrap().to_string(),
             display_name: "published_14:17:26.txt".to_string(),
-            kind: rovai_core::local_attachment_source::LocalAttachmentKind::File,
+            kind: loom_core::local_attachment_source::LocalAttachmentKind::File,
             media_type: Some("text/plain".to_string()),
             observed_byte_size: Some(pasted_text.len() as u64),
             pasted_text_preview: Some("😀中".repeat(80)),
@@ -33457,7 +33457,7 @@ done
                     "Source Attachment unexpectedly wrote {table}"
                 );
             }
-            rovai_core::local_attachment_source::load_source_attachment(&database, &locator)
+            loom_core::local_attachment_source::load_source_attachment(&database, &locator)
                 .unwrap()
                 .unwrap()
         };
@@ -34407,15 +34407,15 @@ done
             adapter_kind: AdapterKind::CodexCli,
             executable_path: "/opt/homebrew/bin/codex".to_string(),
             command_name: "codex".to_string(),
-            installation_class: rovai_core::agent_profile::InstallationClass::ManagedDefault,
-            source: rovai_core::agent_profile::InstallationSource::InheritedPath,
+            installation_class: loom_core::agent_profile::InstallationClass::ManagedDefault,
+            source: loom_core::agent_profile::InstallationSource::InheritedPath,
             auth_scope: "default".to_string(),
             enabled: true,
             generation: 1,
             path_state: "valid".to_string(),
             version: 1,
             referenced_profile_count: 1,
-            snapshot: Some(rovai_core::agent_profile::AdapterCapabilitySnapshot {
+            snapshot: Some(loom_core::agent_profile::AdapterCapabilitySnapshot {
                 reported_version: Some("1.2.3".to_string()),
                 executable_fingerprint: Some("sha256:test".to_string()),
                 authentication_status: "authenticated".to_string(),
@@ -34433,7 +34433,7 @@ done
                 last_error: None,
                 native_session_compatibility_key: Some("codex-cli:app-server-v2".to_string()),
             }),
-            model_catalog: rovai_core::agent_profile::RuntimeModelCatalogCacheView {
+            model_catalog: loom_core::agent_profile::RuntimeModelCatalogCacheView {
                 status: RuntimeModelCatalogCacheStatus::Fresh,
                 observed_at: Some(last_successful_probe_at.to_string()),
                 revalidate_after: None,
@@ -34441,7 +34441,7 @@ done
             },
             member_runtime_defaults: None,
             last_probe_attempt: retry_after.map(|retry_after| {
-                rovai_core::agent_profile::AdapterProbeAttempt {
+                loom_core::agent_profile::AdapterProbeAttempt {
                     id: "attempt-1".to_string(),
                     installation_id: "managed-codex".to_string(),
                     status: "failed".to_string(),
@@ -34484,7 +34484,7 @@ done
         snapshot.probe_status = "light_ready".to_string();
         snapshot.authentication_status = "unknown".to_string();
         snapshot.last_successful_probe_at = None;
-        light_ready.last_probe_attempt = Some(rovai_core::agent_profile::AdapterProbeAttempt {
+        light_ready.last_probe_attempt = Some(loom_core::agent_profile::AdapterProbeAttempt {
             id: "attempt-authentication-required".to_string(),
             installation_id: light_ready.id.clone(),
             status: "failed".to_string(),
@@ -34549,7 +34549,7 @@ done
         let now = chrono::Utc::now();
         let mut installation = managed_runtime_fixture(&now.to_rfc3339(), None);
         installation.adapter_kind = AdapterKind::TraeCnCli;
-        installation.last_probe_attempt = Some(rovai_core::agent_profile::AdapterProbeAttempt {
+        installation.last_probe_attempt = Some(loom_core::agent_profile::AdapterProbeAttempt {
             id: "current-trae-version-timeout".to_string(),
             installation_id: installation.id.clone(),
             status: "failed".to_string(),
@@ -34596,7 +34596,7 @@ done
     fn later_success_supersedes_an_older_failed_attempt_for_every_runtime() {
         let now = chrono::Utc::now();
         let mut installation = managed_runtime_fixture(&now.to_rfc3339(), None);
-        installation.last_probe_attempt = Some(rovai_core::agent_profile::AdapterProbeAttempt {
+        installation.last_probe_attempt = Some(loom_core::agent_profile::AdapterProbeAttempt {
             id: "attempt-before-success".to_string(),
             installation_id: installation.id.clone(),
             status: "failed".to_string(),
@@ -34735,7 +34735,7 @@ done
             ),
             "found_uninspected"
         );
-        installation.last_probe_attempt = Some(rovai_core::agent_profile::AdapterProbeAttempt {
+        installation.last_probe_attempt = Some(loom_core::agent_profile::AdapterProbeAttempt {
             id: "attempt-light-failed".to_string(),
             installation_id: installation.id.clone(),
             status: "failed".to_string(),
@@ -35181,7 +35181,7 @@ done
         fs::create_dir_all(&workspace_dir).unwrap();
         fs::create_dir_all(&data_dir).unwrap();
         let runtime_camp_files_root =
-            rovai_core::storage_layout::server_runtime_root(&data_dir).unwrap();
+            loom_core::storage_layout::server_runtime_root(&data_dir).unwrap();
         let (camp_ids, repair_camp_id, web_client, pasted_source) = {
             let attachment_views =
                 ThreadAttachmentViewStore::admit(&runtime_camp_files_root, &data_dir, &[]).unwrap();
@@ -35225,10 +35225,10 @@ done
                     [],
                 )
                 .unwrap();
-            let editor = rovai_core::draft_client::resolve_editor(&database, None).unwrap();
+            let editor = loom_core::draft_client::resolve_editor(&database, None).unwrap();
             let web_client =
-                rovai_core::draft_client::DraftClient::verified_web(&editor.client_id).unwrap();
-            let path = rovai_core::storage_layout::camp_attachment_output_root(
+                loom_core::draft_client::DraftClient::verified_web(&editor.client_id).unwrap();
+            let path = loom_core::storage_layout::camp_attachment_output_root(
                 &runtime_camp_files_root,
                 &camp_ids[0],
             )
@@ -35860,7 +35860,7 @@ done
         let data_dir = root.join("data");
         fs::create_dir_all(&data_dir).unwrap();
         let runtime_camp_files_root =
-            rovai_core::storage_layout::server_runtime_root(&data_dir).unwrap();
+            loom_core::storage_layout::server_runtime_root(&data_dir).unwrap();
         let attachment_views =
             ThreadAttachmentViewStore::admit(&runtime_camp_files_root, &data_dir, &[]).unwrap();
         let mut database = Database::open_with_runtime_camp_files_root(
@@ -35876,7 +35876,7 @@ done
             .next()
             .expect("the startup database should include a default member")
             .agent_id;
-        rovai_core::agent_profile::configure_test_runtime(&database, &[agent_id.as_str()]);
+        loom_core::agent_profile::configure_test_runtime(&database, &[agent_id.as_str()]);
         let created = crate::mission::MissionService::default()
             .create(
                 &mut database,
@@ -35933,12 +35933,12 @@ done
                     camp_id: Some(camp_id.clone()),
                     expected_versions: Vec::new(),
                     execution_epoch: None,
-                    payload: rovai_core::collaboration::TestThreadMessageCommand {
+                    payload: loom_core::collaboration::TestThreadMessageCommand {
                         camp_id: camp_id.clone(),
                         draft_revision: None,
                         body: "Create a real execution window".into(),
                         prepared_attachment_ids: Vec::new(),
-                        address: rovai_core::collaboration::TestThreadMessageAddress::Default,
+                        address: loom_core::collaboration::TestThreadMessageAddress::Default,
                         reply_to_camp_message_id: None,
                         execution: Some(ExecutionRequest {
                             task_id: None,
@@ -36466,7 +36466,7 @@ done
                 .next()
                 .expect("the startup database should include a default member")
                 .agent_id;
-            rovai_core::agent_profile::configure_test_runtime(&database, &[agent_id.as_str()]);
+            loom_core::agent_profile::configure_test_runtime(&database, &[agent_id.as_str()]);
             let created = crate::mission::MissionService::default()
                 .create(
                     &mut database,
@@ -36624,7 +36624,7 @@ done
                             expected_version: version,
                             force: true,
                             workspace_disposition:
-                                rovai_core::collaboration::MissionWorkspaceDisposition::Cleanup,
+                                loom_core::collaboration::MissionWorkspaceDisposition::Cleanup,
                         },
                     },
                 )
@@ -36772,7 +36772,7 @@ done
                 .next()
                 .expect("the startup database should include a default member")
                 .agent_id;
-            rovai_core::agent_profile::configure_test_runtime(&database, &[agent_id.as_str()]);
+            loom_core::agent_profile::configure_test_runtime(&database, &[agent_id.as_str()]);
             let created = CollaborationService::default()
                 .create_camp(
                     &mut database,
@@ -36889,13 +36889,13 @@ done
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
-        let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+        let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: root.join("core.sock").to_string_lossy().into_owned(),
         };
         async fn save(core: &Arc<Core>, enabled: bool) {
             let result = core
                 .handle(&Request {
-                    client: rovai_core::draft_client::DraftClient::default(),
+                    client: loom_core::draft_client::DraftClient::default(),
                     id: json!(1),
                     method: "preferences.tasks.set".to_string(),
                     params: json!({"enabled": enabled}),
@@ -36964,7 +36964,7 @@ done
             {
                 let mut database = core.database.lock().await;
                 let tx = database.connection_mut().transaction().unwrap();
-                rovai_core::task_capability::set(&tx, true).unwrap();
+                loom_core::task_capability::set(&tx, true).unwrap();
                 tx.commit().unwrap();
             }
             drop(gate);
@@ -37079,7 +37079,7 @@ done
                         ],
                     )
                     .unwrap();
-                rovai_core::test_support::insert_test_runtime_input(
+                loom_core::test_support::insert_test_runtime_input(
                     &database, &run_id, epoch, "accepted",
                 );
                 if delivered_failure {
@@ -37326,7 +37326,7 @@ done
         record_runtime_fast_default(&core, &output, &obsolete, Some(false)).await;
         let projected = {
             let database = core.database.lock().await;
-            rovai_core::camp_fast::view(&database, &camp_id, &execution.agent_id)
+            loom_core::camp_fast::view(&database, &camp_id, &execution.agent_id)
                 .unwrap()
                 .unwrap()
         };
@@ -37619,7 +37619,7 @@ for line in sys.stdin:
             );
             let mut frozen = execution.runtime.clone();
             frozen.executable_path = executable.to_string_lossy().into_owned();
-            let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+            let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
                 path: root.join("builtin.sock").to_string_lossy().into_owned(),
             };
             let tools = BuiltinToolProcessConfigFactory::new(&executable, &endpoint, &root);
@@ -38140,13 +38140,13 @@ for line in sys.stdin:
             executable_fingerprint: fingerprint_executable(&executable).unwrap(),
             capabilities: vec!["codex.app_server_v2".into()],
             protocol_version: "codex-app-server-v2".into(),
-            model: rovai_core::agent_profile::ResolvedModelSelection {
+            model: loom_core::agent_profile::ResolvedModelSelection {
                 dsh_source: None,
                 source: "runtime_default".into(),
                 model_id: "default".into(),
                 options: json!({}),
             },
-            permissions: rovai_core::agent_profile::AdapterPermissionConfig {
+            permissions: loom_core::agent_profile::AdapterPermissionConfig {
                 adapter_kind: AdapterKind::CodexCli,
                 schema_version: 1,
                 values: json!({}),
@@ -38158,7 +38158,7 @@ for line in sys.stdin:
         };
         let builtin_tools = BuiltinToolProcessConfigFactory::new(
             &executable,
-            &rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+            &loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
                 path: root.join("builtin.sock").to_string_lossy().into_owned(),
             },
             &root,
@@ -38287,7 +38287,7 @@ for line in sys.stdin:
             ("completed", true),
         ] {
             let mut update = json!({"sessionUpdate":"tool_call_update","toolCallId":"command-edit","status":status});
-            rovai_core::command_code_acp::enrich_tool_update(&mut update, Some(&command_initial));
+            loom_core::command_code_acp::enrich_tool_update(&mut update, Some(&command_initial));
             let (_, payload) = normalize_acp_event(
                 AdapterKind::CommandCodeCli,
                 "session/update",
@@ -38306,7 +38306,7 @@ for line in sys.stdin:
         for case in ["unknown-kind", "replace-all", "empty-old"] {
             let mut initial = command_initial.clone();
             let mut update = initial.clone();
-            rovai_core::command_code_acp::enrich_tool_update(&mut update, None);
+            loom_core::command_code_acp::enrich_tool_update(&mut update, None);
             assert_eq!(
                 update["content"],
                 json!([]),
@@ -38318,7 +38318,7 @@ for line in sys.stdin:
                 _ => initial["rawInput"]["old_string"] = json!(""),
             }
             update["status"] = json!("completed");
-            rovai_core::command_code_acp::enrich_tool_update(&mut update, Some(&initial));
+            loom_core::command_code_acp::enrich_tool_update(&mut update, Some(&initial));
             assert!(update.pointer("/_meta/rovaiCommandMutation").is_none());
         }
 
@@ -38756,7 +38756,7 @@ for line in sys.stdin:
     fn acp_agent_message_events_preserve_only_safe_message_identity_metadata() {
         let thought = json!({"sessionUpdate":"agent_thought_chunk",
             "content":{"type":"text","text":"PRIVATE_THOUGHT"}});
-        assert!(rovai_core::runtime::is_root_output(&thought));
+        assert!(loom_core::runtime::is_root_output(&thought));
         for field in ["subagentId", "parent_tool_use_id", "replay", "snapshot"] {
             for path in ["", "/_meta", "/content", "/content/_meta"] {
                 let mut excluded = thought.clone();
@@ -38772,14 +38772,14 @@ for line in sys.stdin:
                     excluded.pointer_mut(path).unwrap()
                 };
                 container[field] = json!(true);
-                assert!(!rovai_core::runtime::is_root_output(&excluded));
+                assert!(!loom_core::runtime::is_root_output(&excluded));
                 let container = if path.is_empty() {
                     &mut excluded
                 } else {
                     excluded.pointer_mut(path).unwrap()
                 };
                 container[field] = Value::Null;
-                assert!(rovai_core::runtime::is_root_output(&excluded));
+                assert!(loom_core::runtime::is_root_output(&excluded));
             }
         }
         let (_, update_identity) = normalize_acp_event(
@@ -38913,21 +38913,21 @@ for line in sys.stdin:
     /// claimed Task whose only stale fact is its persisted progress.
     #[tokio::test]
     async fn the_loom_tick_holds_a_stalled_task_and_wakes_after_the_commit() {
-        use rovai_core::loom::control::{
+        use loom_core::loom::control::{
             LoomControlPolicyInput, LoomReviewerAssignment, configure,
         };
-        use rovai_core::loom::{LoomPlanImportCriterion, LoomPlanImportInput, LoomPlanImportTask};
-        use rovai_core::mission::{CreateMissionCommand, MissionService};
+        use loom_core::loom::{LoomPlanImportCriterion, LoomPlanImportInput, LoomPlanImportTask};
+        use loom_core::mission::{CreateMissionCommand, MissionService};
 
-        let (mut database, root) = rovai_core::test_support::seeded_runtime_database();
+        let (mut database, root) = loom_core::test_support::seeded_runtime_database();
         let workspace = root.join("loom-watchdog-tick");
         std::fs::create_dir_all(&workspace).unwrap();
         let created = MissionService::default()
             .create(
                 &mut database,
-                &rovai_core::command::CommandEnvelope {
+                &loom_core::command::CommandEnvelope {
                     command_id: uuid::Uuid::new_v4().to_string(),
-                    actor: rovai_core::command::ActorRef::User {
+                    actor: loom_core::command::ActorRef::User {
                         user_id: "local_user".into(),
                     },
                     camp_id: None,
@@ -38940,7 +38940,7 @@ for line in sys.stdin:
                         description_content: None,
                         project_path: workspace.to_string_lossy().into_owned(),
                         project_binding_kind:
-                            rovai_core::collaboration::ProjectBindingKind::Directory,
+                            loom_core::collaboration::ProjectBindingKind::Directory,
                         member_agent_ids: vec!["agent_1".into(), "agent_2".into()],
                         default_lead_agent_id: "agent_1".into(),
                         tags: vec![],
@@ -38960,7 +38960,7 @@ for line in sys.stdin:
                 [],
             )
             .unwrap();
-        rovai_core::loom::plan_import(
+        loom_core::loom::plan_import(
             &mut database,
             LoomPlanImportInput {
                 mission_id: mission_id.clone(),
@@ -39131,20 +39131,20 @@ for line in sys.stdin:
     /// commit through the real `succeed_agent_run` — the hook call is the only fixture surface.
     #[tokio::test]
     async fn loom_m6c_completion_hook_is_scoped_and_wakes_after_commit() {
-        use rovai_core::delivery_queue::{
+        use loom_core::delivery_queue::{
             BatchWorkspaces, capture_prepared_batch_workspace,
             claim_waiting_delivery_batches_with_workspaces,
         };
-        use rovai_core::loom::control::{
+        use loom_core::loom::control::{
             LoomControlPolicyInput, LoomReviewerAssignment, configure,
         };
-        use rovai_core::loom::{
+        use loom_core::loom::{
             LoomCandidateRecordInput, LoomPlanImportCriterion, LoomPlanImportInput,
             LoomPlanImportTask,
         };
-        use rovai_core::mission::{CreateMissionCommand, MissionService};
+        use loom_core::mission::{CreateMissionCommand, MissionService};
 
-        let (mut database, root) = rovai_core::test_support::seeded_runtime_database();
+        let (mut database, root) = loom_core::test_support::seeded_runtime_database();
         let workspace = root.join("loom-m6c-completion-hook");
         std::fs::create_dir_all(&workspace).unwrap();
         let created = MissionService::default()
@@ -39164,7 +39164,7 @@ for line in sys.stdin:
                         description: String::new(),
                         description_content: None,
                         project_path: workspace.to_string_lossy().into_owned(),
-                        project_binding_kind: rovai_core::collaboration::ProjectBindingKind::Directory,
+                        project_binding_kind: loom_core::collaboration::ProjectBindingKind::Directory,
                         member_agent_ids: vec!["agent_1".into(), "agent_2".into()],
                         default_lead_agent_id: "agent_1".into(),
                         tags: vec![],
@@ -39181,7 +39181,7 @@ for line in sys.stdin:
                 [],
             )
             .unwrap();
-        rovai_core::loom::plan_import(
+        loom_core::loom::plan_import(
             &mut database,
             LoomPlanImportInput {
                 mission_id: mission_id.clone(),
@@ -39275,7 +39275,7 @@ for line in sys.stdin:
             let prepared = capture_prepared_batch_workspace(
                 &database,
                 &camp_id,
-                rovai_core::runtime::AgentRunWorkspace {
+                loom_core::runtime::AgentRunWorkspace {
                     access: "write".into(),
                     execution_root: project_path.clone(),
                     isolation: "git_worktree".into(),
@@ -39351,7 +39351,7 @@ for line in sys.stdin:
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )
                     .unwrap();
-                rovai_core::loom::candidate_record(
+                loom_core::loom::candidate_record(
                     &mut database,
                     LoomCandidateRecordInput {
                         mission_id: mission_id.clone(),
@@ -39560,7 +39560,7 @@ for line in sys.stdin:
     /// as the pure helper above (read-only, no database or admission fields).
     #[tokio::test]
     async fn runtime_health_payload_surfaces_the_deployment_selection() {
-        let (database, root) = rovai_core::test_support::seeded_runtime_database();
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
         let core = test_core_for_database(&root, database).unwrap();
         let health = core.runtime_health_payload().await.unwrap();
         let selection = health["runtimeDeploymentSelection"]
@@ -39584,7 +39584,7 @@ for line in sys.stdin:
     /// central admission gate refuses to configure or launch them.
     #[test]
     fn enabled_runtimes_selection_hides_and_refuses_unselected_runtimes() {
-        let (database, root) = rovai_core::test_support::seeded_runtime_database();
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
         seed_runtimes_for_selection_tests(&database);
 
         // Unset: every seeded Runtime is listed (the default deployment is unchanged).
@@ -39705,10 +39705,10 @@ for line in sys.stdin:
     // bundle, never a custom/manual installation or another member.
     #[test]
     fn seeded_pi_upgrade_rebind_admits_only_the_verified_managed_bundle() {
-        let (database, root) = rovai_core::test_support::seeded_runtime_database();
+        let (database, root) = loom_core::test_support::seeded_runtime_database();
         let bundle_root = root.join("embedded-pi");
         std::fs::create_dir_all(&bundle_root).unwrap();
-        let _launcher = rovai_core::embedded_pi::write_verified_test_bundle(&bundle_root);
+        let _launcher = loom_core::embedded_pi::write_verified_test_bundle(&bundle_root);
         let installation_id = "pi-managed-upgrade-installation";
         let now = chrono::Utc::now().to_rfc3339();
         database

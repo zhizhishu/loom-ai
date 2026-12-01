@@ -28,7 +28,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use rovai_core::application::CoreService;
+use loom_core::application::CoreService;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

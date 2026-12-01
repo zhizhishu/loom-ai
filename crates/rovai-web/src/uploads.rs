@@ -1,6 +1,6 @@
 use super::*;
 use axum::extract::Multipart;
-use rovai_core::{
+use loom_core::{
     draft_client::DraftClient, local_attachment_source::observe_source_attachment,
     web_upload::UploadIntent,
 };
@@ -111,7 +111,7 @@ impl TemporaryUpload {
             std::fs::DirBuilder::new().mode(0o700).create(&directory)?;
         }
         #[cfg(not(unix))]
-        rovai_core::platform::prepare_private_directory(&directory)?;
+        loom_core::platform::prepare_private_directory(&directory)?;
         Ok(Self {
             directory,
             generated_path: None,
@@ -530,7 +530,7 @@ pub async fn reconcile(
 }
 
 fn project_upload(intent: &UploadIntent, value: serde_json::Value) -> serde_json::Value {
-    use rovai_core::web_upload::UploadTarget;
+    use loom_core::web_upload::UploadTarget;
     let operation = match intent.target {
         UploadTarget::Camp | UploadTarget::PastedText => return value,
         UploadTarget::SingleChat { .. } | UploadTarget::SingleChatPending { .. } => {

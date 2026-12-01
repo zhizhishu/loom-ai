@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use rovai_core::{
+use loom_core::{
     agent_profile::{AdapterKind, ModelDescriptor},
     agent_runtime_adapter::{
         CLAUDE_MODEL_CATALOG_CAPABILITY, GROK_BUILD_MINIMUM_VERSION_LABEL,
@@ -275,13 +275,13 @@ pub async fn acp_capability_probe_at_for_purpose(
     probe
 }
 
-fn probe_redactor(kind: AdapterKind) -> Option<rovai_core::runtime_custom_api::CredentialRedactor> {
-    let environment = rovai_core::member_environment::LaunchEnvironment {
-        values: Some(rovai_core::runtime_discovery::runtime_environment(kind)),
+fn probe_redactor(kind: AdapterKind) -> Option<loom_core::runtime_custom_api::CredentialRedactor> {
+    let environment = loom_core::member_environment::LaunchEnvironment {
+        values: Some(loom_core::runtime_discovery::runtime_environment(kind)),
         overlay: None,
     }
     .redactor();
-    let native = rovai_core::runtime_discovery::custom_api_snapshot(kind)
+    let native = loom_core::runtime_discovery::custom_api_snapshot(kind)
         .ok()
         .flatten()
         .and_then(|api| api.redactor().ok());
@@ -338,7 +338,7 @@ pub async fn antigravity_capability_probe_at(
 /// authentication/handshakes required to read a native catalog still run.
 pub fn catalog_refresh_evidence_current(
     kind: AdapterKind,
-    snapshot: &rovai_core::agent_profile::AdapterCapabilitySnapshot,
+    snapshot: &loom_core::agent_profile::AdapterCapabilitySnapshot,
 ) -> bool {
     let required = match kind {
         AdapterKind::CodexCli => vec!["model.list".into(), "app_server.initialize".into()],
@@ -351,10 +351,10 @@ pub fn catalog_refresh_evidence_current(
         && snapshot.authentication_status == "authenticated"
         && snapshot.stale_at.is_none()
         && snapshot.last_successful_probe_at.is_some()
-        && rovai_core::agent_runtime_adapter::validate_machine_ready_snapshot(kind, snapshot)
+        && loom_core::agent_runtime_adapter::validate_machine_ready_snapshot(kind, snapshot)
             .is_ok()
         && (kind != AdapterKind::ZcodeApp
-            || rovai_core::zcode::supported_version(snapshot.reported_version.as_deref()))
+            || loom_core::zcode::supported_version(snapshot.reported_version.as_deref()))
         && required
             .iter()
             .all(|capability| snapshot.capabilities.contains(capability))
@@ -386,12 +386,12 @@ pub async fn refresh_model_catalog_for_selection(
     let mut dsh_preparation = None;
     let models = match kind {
         AdapterKind::CodexCli => {
-            rovai_core::agent_runtime_adapter::codex_models(&codex_model_catalog(path).await?)
+            loom_core::agent_runtime_adapter::codex_models(&codex_model_catalog(path).await?)
         }
         AdapterKind::ClaudeCodeCli => {
             claude_code_model_catalog(path, Duration::from_secs(30)).await
         }
-        AdapterKind::Pi => rovai_core::agent_runtime_adapter::pi_models(Some(
+        AdapterKind::Pi => loom_core::agent_runtime_adapter::pi_models(Some(
             &crate::pi::model_catalog_probe(path).await?,
         )),
         AdapterKind::AntigravityApp => {
@@ -403,7 +403,7 @@ pub async fn refresh_model_catalog_for_selection(
             if ids.is_empty() {
                 bail!("Antigravity model catalog is empty or malformed");
             }
-            Ok(rovai_core::agent_runtime_adapter::antigravity_models(ids))
+            Ok(loom_core::agent_runtime_adapter::antigravity_models(ids))
         }
         _ => {
             let (_, session) =
@@ -414,7 +414,7 @@ pub async fn refresh_model_catalog_for_selection(
                     .and_then(|session| session.pointer("/_meta/rovaiDshModels"))
                     .cloned();
             }
-            let mut models = rovai_core::agent_runtime_adapter::acp_model_catalog_for_adapter(
+            let mut models = loom_core::agent_runtime_adapter::acp_model_catalog_for_adapter(
                 kind,
                 session
                     .as_ref()
@@ -621,7 +621,7 @@ async fn claude_code_probe_at(
             AdapterKind::ClaudeCodeCli,
             RuntimeFailureOrigin::Rovai,
             RuntimeFailurePhase::Spawn,
-            rovai_core::runtime_platform_admission::RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE,
+            loom_core::runtime_platform_admission::RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE,
             "Claude Code 已按产品决定禁用：只识别，不启动（2026-11-18）",
             &detail,
             path,
@@ -1809,7 +1809,7 @@ async fn acp_probe_at(
         let mut version_command = runtime_command(&canonical, Some(kind));
         if kind == AdapterKind::ZcodeApp {
             // Discovery already validated the bundle; do not execute its UI entrypoint.
-            match rovai_core::zcode::command(&canonical) {
+            match loom_core::zcode::command(&canonical) {
                 Ok(command) => version_command = command,
                 Err(error) => {
                     return AcpCapabilityProbe {
@@ -1876,7 +1876,7 @@ async fn acp_probe_at(
         first_nonempty_line(&version_output.stdout.bytes, &version_output.stderr.bytes)
     };
     if kind == AdapterKind::ZcodeApp
-        && !rovai_core::zcode::supported_version(reported_version.as_deref())
+        && !loom_core::zcode::supported_version(reported_version.as_deref())
     {
         return AcpCapabilityProbe {
             result: agent_probe_result(
@@ -1888,7 +1888,7 @@ async fn acp_probe_at(
                 Vec::new(),
                 vec![format!(
                     "runtime.version>={}",
-                    rovai_core::zcode::MINIMUM_VERSION
+                    loom_core::zcode::MINIMUM_VERSION
                 )],
                 Some("Official ZCode kernel 0.16.5 or later is required.".to_string()),
                 probed_at,
@@ -2097,7 +2097,7 @@ async fn run_acp_probe_with_scope(
         bail!(runtime_launch_disallowed_detail(purpose));
     }
     if kind == AdapterKind::ZcodeApp {
-        return rovai_core::zcode::transport::probe(path, include_session).await;
+        return loom_core::zcode::transport::probe(path, include_session).await;
     }
     let probe_root = env::temp_dir().join(format!("rovai-acp-probe-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&probe_root)?;
@@ -3496,7 +3496,7 @@ async fn probe_schema_capabilities(
             Vec::new(),
             known_capabilities
                 .iter()
-                .any(|capability| capability == rovai_core::camp_fast::CODEX_FAST_TURN_CAPABILITY),
+                .any(|capability| capability == loom_core::camp_fast::CODEX_FAST_TURN_CAPABILITY),
         )
     } else {
         let mut command = runtime_command(path, Some(AdapterKind::CodexCli));
@@ -3537,9 +3537,9 @@ async fn probe_schema_capabilities(
     if supports_fast_turn
         || known_capabilities
             .iter()
-            .any(|capability| capability == rovai_core::camp_fast::CODEX_FAST_TURN_CAPABILITY)
+            .any(|capability| capability == loom_core::camp_fast::CODEX_FAST_TURN_CAPABILITY)
     {
-        capabilities.push(rovai_core::camp_fast::CODEX_FAST_TURN_CAPABILITY.into());
+        capabilities.push(loom_core::camp_fast::CODEX_FAST_TURN_CAPABILITY.into());
     }
     Ok((capabilities, missing))
 }
@@ -3835,9 +3835,9 @@ pub fn find_adapter(kind: AdapterKind) -> Option<PathBuf> {
         AdapterKind::ClineCli => (&["ROVAI_CLINE_BIN"][..], "cline"),
         AdapterKind::CommandCodeCli => (&["ROVAI_COMMAND_CODE_BIN"][..], "command-code"),
         AdapterKind::ZcodeApp => {
-            return rovai_core::zcode::default_executables()
+            return loom_core::zcode::default_executables()
                 .into_iter()
-                .find(|p| rovai_core::zcode::runtime_script(p).is_ok());
+                .find(|p| loom_core::zcode::runtime_script(p).is_ok());
         }
         AdapterKind::AntigravityApp => (
             &[
@@ -3887,7 +3887,7 @@ mod claude_catalog_tests;
 #[cfg(all(test, unix, feature = "extended-tests"))]
 mod tests {
     use super::*;
-    use rovai_core::agent_runtime_adapter::{AcpProbeObservation, AgentRuntimeAdapterRegistry};
+    use loom_core::agent_runtime_adapter::{AcpProbeObservation, AgentRuntimeAdapterRegistry};
     use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
 
     // Owns Codex's combined no-input process boundary, native authentication,
@@ -4022,7 +4022,7 @@ for line in sys.stdin:
                 assert!(!launches.contains("--experimental"));
                 assert_eq!(
                     checked.result.capabilities.iter().any(|capability| {
-                        capability == rovai_core::camp_fast::CODEX_FAST_TURN_CAPABILITY
+                        capability == loom_core::camp_fast::CODEX_FAST_TURN_CAPABILITY
                     }),
                     expected == AgentRuntimeProbeStatus::Ready && schema_has_fast
                 );
@@ -4054,7 +4054,7 @@ for line in sys.stdin:
                     // Existing positive evidence remains valid for the same program,
                     // even when required ordinary schema evidence needs replenishing.
                     fs::write(root.join("launches"), "").unwrap();
-                    let known = vec![rovai_core::camp_fast::CODEX_FAST_TURN_CAPABILITY.into()];
+                    let known = vec![loom_core::camp_fast::CODEX_FAST_TURN_CAPABILITY.into()];
                     let (capabilities, missing) =
                         probe_schema_capabilities(&binary, &known).await.unwrap();
                     assert!(missing.is_empty());
@@ -4161,7 +4161,7 @@ esac
         let light_ms = light_started.elapsed().as_millis();
         assert_eq!(
             models.models,
-            rovai_core::agent_runtime_adapter::antigravity_models(full.models)
+            loom_core::agent_runtime_adapter::antigravity_models(full.models)
         );
         assert_eq!(
             std::fs::read_to_string(root.join("calls")).unwrap(),

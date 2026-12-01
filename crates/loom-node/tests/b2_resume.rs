@@ -16,7 +16,7 @@ use std::{
 
 fn main() {
     if std::env::var("LOOM_B2_ROLE").ok().as_deref() == Some("server") {
-        let code = match rovai_host::run_server() {
+        let code = match loom_host::run_server() {
             Ok(()) => 0,
             Err(error) => {
                 eprintln!("{error:#}");
@@ -670,10 +670,10 @@ fn pair_code(a: &Path) -> Result<String> {
 
 #[cfg(target_os = "linux")]
 fn login(host: &str, data_dir: &Path) -> Result<String> {
-    let admin = rovai_web::stored_administrator_token(data_dir)?
+    let admin = loom_web::stored_administrator_token(data_dir)?
         .context("administrator token was not stored")?;
     let body = serde_json::json!({
-        "protocolVersion": rovai_web::HOST_WEB_PROTOCOL_VERSION,
+        "protocolVersion": loom_web::HOST_WEB_PROTOCOL_VERSION,
         "administratorToken": admin,
     })
     .to_string();

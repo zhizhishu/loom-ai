@@ -5,7 +5,7 @@ mod install;
 mod tests;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::Utc;
-use rovai_web::{UpdateFuture, UpdateHost, UpdateRequest};
+use loom_web::{UpdateFuture, UpdateHost, UpdateRequest};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -227,8 +227,8 @@ impl ServerUpdates {
     async fn download(&self, release: Release) -> Result<()> {
         let target = target().context("unsupported platform")?;
         let name = asset_name(&release.version, target);
-        let directory = self.0.data.join("updates").join(rovai_web::new_token()?);
-        rovai_core::platform::prepare_private_directory(&directory)?;
+        let directory = self.0.data.join("updates").join(loom_web::new_token()?);
+        loom_core::platform::prepare_private_directory(&directory)?;
         let result = async {
             let client = client()?;
             let base = format!("{}/{}", self.0.sources.releases, release.tag);
@@ -305,11 +305,11 @@ impl UpdateHost for ServerUpdates {
             let mut state = self.0.state.lock().unwrap();
             if let UpdateRequest::SetAutoCheck { enabled } = request {
                 let save = || -> Result<()> {
-                    rovai_core::platform::prepare_private_directory(&self.0.data)?;
+                    loom_core::platform::prepare_private_directory(&self.0.data)?;
                     let temporary = self
                         .0
                         .data
-                        .join(format!("update-check-{}.tmp", rovai_web::new_token()?));
+                        .join(format!("update-check-{}.tmp", loom_web::new_token()?));
                     let result = (|| -> Result<()> {
                         let mut options = std::fs::OpenOptions::new();
                         options.write(true).create_new(true);

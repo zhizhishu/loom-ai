@@ -13,6 +13,6 @@ step pnpm-install "pnpm install --frozen-lockfile"
 step cargo-check "cargo check --workspace --all-targets -j 4"
 step cargo-check-warm "cargo check --workspace --all-targets -j 4"
 step docs-decisions "node scripts/check-doc-decisions.mjs"
-step rust-core-lib "cargo test -p rovai-core --lib -j 4"
+step rust-core-lib "cargo test -p loom-core --lib -j 4"
 step cospan-doctor "node /opt/cospan/bin/cospan.mjs doctor --check"
 echo "=== baseline done $(date -Is)" | tee -a $S

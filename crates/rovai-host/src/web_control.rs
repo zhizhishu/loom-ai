@@ -1,7 +1,7 @@
-use rovai_core::application::{
+use loom_core::application::{
     CoreService, HostControl, HostControlError, HostControlFuture, HostWebOperation,
 };
-use rovai_web::{AuthStoreFailure, WebConfig, WebServer, WebSessions};
+use loom_web::{AuthStoreFailure, WebConfig, WebServer, WebSessions};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
@@ -19,7 +19,7 @@ pub struct WebControl {
     core: CoreService,
     data_dir: PathBuf,
     channels: Option<Arc<crate::desktop_channels::DesktopChannels>>,
-    updates: Option<Arc<dyn rovai_web::UpdateHost>>,
+    updates: Option<Arc<dyn loom_web::UpdateHost>>,
     state: Mutex<WebControlState>,
 }
 
@@ -28,7 +28,7 @@ impl WebControl {
         core: CoreService,
         desktop: bool,
         data_dir: PathBuf,
-        updates: Option<Arc<dyn rovai_web::UpdateHost>>,
+        updates: Option<Arc<dyn loom_web::UpdateHost>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             channels: desktop
@@ -54,7 +54,7 @@ impl WebControl {
                 Some(token),
                 self.channels
                     .clone()
-                    .map(|channels| channels as Arc<dyn rovai_web::ChannelHost>),
+                    .map(|channels| channels as Arc<dyn loom_web::ChannelHost>),
                 self.updates.clone(),
             )
             .await
@@ -136,7 +136,7 @@ impl HostControl for WebControl {
                     let config: WebConfig =
                         serde_json::from_value(params).map_err(|_| invalid())?;
                     let mut state = self.state.lock().await;
-                    let mut status = state.start(self.core.clone(), config, &self.data_dir, None, self.channels.clone().map(|channels| channels as Arc<dyn rovai_web::ChannelHost>), self.updates.clone()).await.map_err(|error| credential_failure(&error).unwrap_or(HostControlError { code: "HOST_WEB_START_FAILED", message: "Web 服务未开启。请检查端口是否被占用、WebUI 是否已构建，以及局域网访问是否已明确开启。".into() }))?;
+                    let mut status = state.start(self.core.clone(), config, &self.data_dir, None, self.channels.clone().map(|channels| channels as Arc<dyn loom_web::ChannelHost>), self.updates.clone()).await.map_err(|error| credential_failure(&error).unwrap_or(HostControlError { code: "HOST_WEB_START_FAILED", message: "Web 服务未开启。请检查端口是否被占用、WebUI 是否已构建，以及局域网访问是否已明确开启。".into() }))?;
                     // The closed, parent-owned pipe returns this only to the
                     // local manager. It is absent from status and diagnostics.
                     status["administratorToken"] = json!(
@@ -204,8 +204,8 @@ impl WebControlState {
         config: WebConfig,
         data_dir: &std::path::Path,
         bootstrap: Option<&str>,
-        channels: Option<Arc<dyn rovai_web::ChannelHost>>,
-        updates: Option<Arc<dyn rovai_web::UpdateHost>>,
+        channels: Option<Arc<dyn loom_web::ChannelHost>>,
+        updates: Option<Arc<dyn loom_web::UpdateHost>>,
     ) -> anyhow::Result<Value> {
         anyhow::ensure!(self.server.is_none(), "Web service is already running");
         let sessions = self.credentials(data_dir, bootstrap)?;

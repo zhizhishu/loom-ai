@@ -2,7 +2,7 @@
 //! Session. File transfer uses bounded I/O without further Core queries.
 use super::*;
 use axum::{body::Bytes, http::Method};
-use rovai_core::local_attachment_snapshot::open_resolved_file_without_following;
+use loom_core::local_attachment_snapshot::open_resolved_file_without_following;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,

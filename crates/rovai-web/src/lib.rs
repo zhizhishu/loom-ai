@@ -41,7 +41,7 @@ use axum::{
     },
     routing::{get, post},
 };
-use rovai_core::application::CoreService;
+use loom_core::application::CoreService;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -1164,7 +1164,7 @@ async fn request(
         state.core.request_for_editor_as_owner(
             body.operation.method(),
             body.params,
-            rovai_core::draft_client::DraftClient::verified_web(&session.client_id)
+            loom_core::draft_client::DraftClient::verified_web(&session.client_id)
                 .expect("Host-created editor identity"),
             // The one owner判定 the Host already makes for a Web Session. Only the
             // operations that must know it consult it (`push.config.generateVapid`).
@@ -1239,7 +1239,7 @@ fn invalidation_payload(
     if change["method"] == "preferences.tasks_changed" {
         payload["tasksChanged"] = json!(true);
     }
-    if rovai_core::thread_reference::invalidates_directory(
+    if loom_core::thread_reference::invalidates_directory(
         change["method"].as_str().unwrap_or_default(),
         &change["params"],
     ) {

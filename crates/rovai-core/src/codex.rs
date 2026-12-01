@@ -9,7 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use rovai_core::{
+use loom_core::{
     action::{
         ActionResultOutcome, CanonicalActionInput, RuntimeActionRequestBinding,
         RuntimePermissionOption,
@@ -154,7 +154,7 @@ struct CodexRemoteHostIdentity {
 
 pub(crate) struct CodexHost {
     initialized: tokio::sync::OnceCell<()>,
-    credential_redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+    credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     host_instance_id: String,
     child: Mutex<RuntimeProcess>,
     stdin: Mutex<RuntimeStdin>,
@@ -477,10 +477,10 @@ impl CodexHost {
         cwd: &Path,
         incoming: mpsc::UnboundedSender<CodexIncoming>,
         builtin_tools: Option<BuiltinToolProcessConfig>,
-        custom_api: Option<rovai_core::runtime_custom_api::CustomApiSnapshot>,
-        environment: Option<rovai_core::member_environment::LaunchEnvironment>,
+        custom_api: Option<loom_core::runtime_custom_api::CustomApiSnapshot>,
+        environment: Option<loom_core::member_environment::LaunchEnvironment>,
     ) -> Result<Arc<Self>> {
-        rovai_core::runtime_discovery::with_launch_environment(
+        loom_core::runtime_discovery::with_launch_environment(
             environment.clone(),
             Self::spawn_in_environment(
                 codex_path,
@@ -499,12 +499,12 @@ impl CodexHost {
         cwd: &Path,
         incoming: mpsc::UnboundedSender<CodexIncoming>,
         builtin_tools: Option<BuiltinToolProcessConfig>,
-        custom_api: Option<rovai_core::runtime_custom_api::CustomApiSnapshot>,
-        environment: Option<rovai_core::member_environment::LaunchEnvironment>,
+        custom_api: Option<loom_core::runtime_custom_api::CustomApiSnapshot>,
+        environment: Option<loom_core::member_environment::LaunchEnvironment>,
     ) -> Result<Arc<Self>> {
         let mut command = Command::new(codex_path);
-        rovai_core::runtime_discovery::configure_runtime_command(
-            rovai_core::agent_profile::AdapterKind::CodexCli,
+        loom_core::runtime_discovery::configure_runtime_command(
+            loom_core::agent_profile::AdapterKind::CodexCli,
             &mut command,
         );
         if let Some(environment) = &environment {
@@ -547,14 +547,14 @@ impl CodexHost {
             .as_ref()
             .map(|env| env.redactor())
             .unwrap_or_else(|| {
-                rovai_core::runtime_custom_api::CredentialRedactor::from_values(vec![])
+                loom_core::runtime_custom_api::CredentialRedactor::from_values(vec![])
             })
             .extend(
                 custom_api
                     .as_ref()
                     .and_then(|api| api.redactor().ok())
                     .unwrap_or_else(|| {
-                        rovai_core::runtime_custom_api::CredentialRedactor::from_values(vec![])
+                        loom_core::runtime_custom_api::CredentialRedactor::from_values(vec![])
                     }),
             );
         Self::from_process(
@@ -629,7 +629,7 @@ impl CodexHost {
         executable_path: PathBuf,
         incoming: mpsc::UnboundedSender<CodexIncoming>,
         builtin_tools: Option<BuiltinToolProcessConfig>,
-        credential_redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+        credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
         remote: Option<CodexRemoteHostIdentity>,
     ) -> Result<Arc<Self>> {
         let streams = (child.take_stdin(), child.take_stdout(), child.take_stderr());
@@ -1147,7 +1147,7 @@ struct CodexTurnDiffSnapshot {
     diff: String,
 }
 
-pub(crate) use rovai_core::agent_runtime_adapter::LiveModelValidationError as CodexLiveModelValidationError;
+pub(crate) use loom_core::agent_runtime_adapter::LiveModelValidationError as CodexLiveModelValidationError;
 
 struct CodexThreadStartOptions<'a> {
     developer_instructions: Option<&'a str>,
@@ -1357,7 +1357,7 @@ impl CodexRuntime {
     /// Private reasoning is only stored through the display scrubber this Host owns.
     pub(crate) fn credential_redactor(
         &self,
-    ) -> Option<&rovai_core::runtime_custom_api::CredentialRedactor> {
+    ) -> Option<&loom_core::runtime_custom_api::CredentialRedactor> {
         self.host.credential_redactor.as_ref()
     }
 
@@ -1475,8 +1475,8 @@ impl CodexRuntime {
                         .and_then(Value::as_bool)
                         .unwrap_or(false)
             }) {
-                let catalog = rovai_core::agent_runtime_adapter::codex_models(&response)?;
-                rovai_core::agent_runtime_adapter::validate_live_model_selection(
+                let catalog = loom_core::agent_runtime_adapter::codex_models(&response)?;
+                loom_core::agent_runtime_adapter::validate_live_model_selection(
                     &catalog, model_id, options,
                 )?;
                 return Ok(());
@@ -1558,8 +1558,8 @@ impl CodexRuntime {
         *self.native_fast_default.write().await = result
             .get("serviceTier")
             .and_then(Value::as_str)
-            .and_then(rovai_core::camp_fast::ObservedFastState::from_tier)
-            .and_then(rovai_core::camp_fast::ObservedFastState::fast_default);
+            .and_then(loom_core::camp_fast::ObservedFastState::from_tier)
+            .and_then(loom_core::camp_fast::ObservedFastState::fast_default);
 
         Ok(thread_id)
     }
@@ -2391,7 +2391,7 @@ impl CodexCliRuntimeAdapter {
         // task. Values remain resolved at actual local launch time. A remote
         // request must not inspect A's environment source at all.
         let spawn_environment_source = if remote_launch.is_none() {
-            rovai_core::member_environment::launch_source()
+            loom_core::member_environment::launch_source()
         } else {
             None
         };
@@ -2427,7 +2427,7 @@ impl CodexCliRuntimeAdapter {
                         )
                         .await?
                     } else {
-                        let spawn_environment = rovai_core::member_environment::resolve_for_launch(
+                        let spawn_environment = loom_core::member_environment::resolve_for_launch(
                             spawn_environment_source,
                             spawn_runtime.environment.clone(),
                         )
@@ -3311,13 +3311,13 @@ mod tests {
             executable_fingerprint: "sha256:codex-test".to_string(),
             capabilities: vec!["codex.app_server_v2".to_string()],
             protocol_version: "codex-app-server-v2".to_string(),
-            model: rovai_core::agent_profile::ResolvedModelSelection {
+            model: loom_core::agent_profile::ResolvedModelSelection {
                 dsh_source: None,
                 source: "explicit".to_string(),
                 model_id: "gpt-test".to_string(),
                 options: json!({"reasoning_effort": "medium"}),
             },
-            permissions: rovai_core::agent_profile::AdapterPermissionConfig {
+            permissions: loom_core::agent_profile::AdapterPermissionConfig {
                 adapter_kind: AdapterKind::CodexCli,
                 schema_version: 1,
                 values: json!({}),
@@ -3379,7 +3379,7 @@ mod tests {
         let fleet = Arc::new(AgentRuntimeFleetManager::new(Default::default()));
         let (incoming, _receiver) = mpsc::unbounded_channel();
         let adapter = CodexCliRuntimeAdapter::new(incoming, fleet.clone());
-        let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+        let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: root.join("builtin.sock").to_string_lossy().into_owned(),
         };
         let builtin_tools = BuiltinToolProcessConfigFactory::new(&executable, &endpoint, &root);
@@ -3559,7 +3559,7 @@ for line in sys.stdin:
             let (incoming, mut receiver) = mpsc::unbounded_channel();
             let adapter = CodexCliRuntimeAdapter::new(incoming, fleet.clone());
             let frozen = process_compatibility_runtime(&executable);
-            let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+            let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
                 path: root.join("builtin.sock").to_string_lossy().into_owned(),
             };
             let tools = BuiltinToolProcessConfigFactory::new(&executable, &endpoint, &root);
@@ -3730,7 +3730,7 @@ for line in sys.stdin:
     #[cfg(unix)]
     #[tokio::test]
     async fn warm_host_ignores_unreadable_environment_and_new_process_loads_latest() {
-        use rovai_core::member_environment::{
+        use loom_core::member_environment::{
             EnvironmentEdit, LaunchEnvironmentSource, prepare, with_launch_source,
         };
         async fn save(source: &LaunchEnvironmentSource, revision: i64, value: &str) {
@@ -3739,7 +3739,7 @@ for line in sys.stdin:
                 database.connection(),
                 &source.member_id,
                 source.kind,
-                &rovai_core::agent_profile::ModelSelection::RuntimeDefault,
+                &loom_core::agent_profile::ModelSelection::RuntimeDefault,
                 EnvironmentEdit {
                     inherit_common: None,
                     expected_revision: revision,
@@ -3765,7 +3765,7 @@ for line in sys.stdin:
         let (incoming, _receiver) = mpsc::unbounded_channel();
         let adapter = CodexCliRuntimeAdapter::new(incoming, fleet.clone());
         let frozen = process_compatibility_runtime(&executable);
-        let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+        let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: root.join("builtin.sock").to_string_lossy().into_owned(),
         };
         let builtin_tools = BuiltinToolProcessConfigFactory::new(&executable, &endpoint, &root);
@@ -4181,7 +4181,7 @@ for line in sys.stdin:
                 let fleet = Arc::new(AgentRuntimeFleetManager::new(Default::default()));
                 let adapter = CodexCliRuntimeAdapter::new(incoming, fleet.clone());
                 let frozen = process_compatibility_runtime(&executable);
-                let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+                let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
                     path: root.join("builtin.sock").to_string_lossy().into_owned(),
                 };
                 let tools = BuiltinToolProcessConfigFactory::new(&executable, &endpoint, &root);
@@ -4448,19 +4448,19 @@ for line in sys.stdin:
             executable_path: executable.to_string_lossy().to_string(),
             auth_scope: "local_user".to_string(),
             reported_version: Some("smoke".to_string()),
-            executable_fingerprint: rovai_core::agent_runtime_adapter::executable_fingerprint(
+            executable_fingerprint: loom_core::agent_runtime_adapter::executable_fingerprint(
                 &executable,
             )
             .unwrap(),
             capabilities: vec!["codex.app_server_v2".to_string()],
             protocol_version: "codex-app-server-v2".to_string(),
-            model: rovai_core::agent_profile::ResolvedModelSelection {
+            model: loom_core::agent_profile::ResolvedModelSelection {
                 dsh_source: None,
                 source: "runtime_default".to_string(),
                 model_id: "default".to_string(),
                 options: json!({}),
             },
-            permissions: rovai_core::agent_profile::AdapterPermissionConfig {
+            permissions: loom_core::agent_profile::AdapterPermissionConfig {
                 adapter_kind: AdapterKind::CodexCli,
                 schema_version: 1,
                 values: json!({}),
@@ -4473,7 +4473,7 @@ for line in sys.stdin:
         let fleet = Arc::new(AgentRuntimeFleetManager::new(Default::default()));
         let (incoming, mut receiver) = mpsc::unbounded_channel();
         let adapter = CodexCliRuntimeAdapter::new(incoming, fleet);
-        let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+        let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: directory
                 .join("builtin.sock")
                 .to_string_lossy()

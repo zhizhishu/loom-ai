@@ -5,12 +5,12 @@ use super::*;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Reconcile {
-    #[serde(deserialize_with = "rovai_core::thread_compat::deserialize_host_method")]
+    #[serde(deserialize_with = "loom_core::thread_compat::deserialize_host_method")]
     operation: String,
     params: Value,
 }
 
-fn receipt<C: rovai_core::command::DomainCommand>(
+fn receipt<C: loom_core::command::DomainCommand>(
     database: &Database,
     envelope: CommandEnvelope<C>,
 ) -> Result<Value> {
@@ -23,7 +23,7 @@ fn receipt<C: rovai_core::command::DomainCommand>(
 pub(super) fn reconcile(
     database: &Database,
     data_dir: &Path,
-    client: &rovai_core::draft_client::DraftClient,
+    client: &loom_core::draft_client::DraftClient,
     value: Value,
 ) -> Result<Value> {
     let query: Reconcile = serde_json::from_value(value)?;
@@ -62,8 +62,8 @@ pub(super) fn reconcile(
                 user_command_envelope(params.command_id, params.command),
             )
         }
-        "teams.save" => user!(rovai_core::teams::SaveTeamCommand),
-        "teams.delete" => user!(rovai_core::teams::DeleteTeamCommand),
+        "teams.save" => user!(loom_core::teams::SaveTeamCommand),
+        "teams.delete" => user!(loom_core::teams::DeleteTeamCommand),
         "missions.update" => user!(crate::mission::UpdateMissionCommand),
         "missions.status" => user!(crate::mission::StatusMissionCommand),
         "missions.start" => user!(crate::mission::StartMissionCommand),
@@ -73,7 +73,7 @@ pub(super) fn reconcile(
         "camps.delete" => camp!(DeleteThreadCommand),
         "camps.retryDeletion" => user!(RetryThreadDeletionCommand),
         "camps.discardPending" => camp!(DiscardPendingThreadCommand),
-        "camps.members.fast.set" => camp!(rovai_core::camp_fast::SetThreadMemberFastCommand),
+        "camps.members.fast.set" => camp!(loom_core::camp_fast::SetThreadMemberFastCommand),
         "members.remove" => user!(RemoveMemberCommand),
         "members.reorder" => user!(ReorderAgentProfilesCommand),
         "notifications.preference.update" => user!(UpdateNotificationPreferenceCommand),
@@ -207,7 +207,7 @@ pub(super) fn reconcile(
         "members.runtime.set" => user!(SetMemberRuntimeConfigurationCommand),
         "members.runtime.clear" => user!(ClearMemberRuntimeConfigurationCommand),
         "messageQuotes.mutateDraft" => {
-            let mut params: UserCommandParams<rovai_core::message_quote::MutateQuoteDraftCommand> =
+            let mut params: UserCommandParams<loom_core::message_quote::MutateQuoteDraftCommand> =
                 serde_json::from_value(query.params)?;
             params.command.draft_client = client.clone();
             let value = receipt(

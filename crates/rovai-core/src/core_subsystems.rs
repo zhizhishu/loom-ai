@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fmt, sync::RwLock};
 
 use anyhow::Result;
-use rovai_core::agent_profile::AdapterKind;
+use loom_core::agent_profile::AdapterKind;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -265,7 +265,7 @@ impl super::Core {
         if self.subsystems.begin("skills") {
             let result = async {
                 let started = Instant::now();
-                match rovai_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir) {
+                match loom_core::managed_skills::ManagedSkills::for_data_dir(&self.data_dir) {
                     Ok(managed) => {
                         if let Err(error) = tokio::task::spawn_blocking(move || managed.sync())
                             .await
@@ -337,7 +337,7 @@ impl super::Core {
             );
             initialization.retired_camp_directories.retain(|camp| {
                 let legacy = attachments.remove_camp(camp);
-                let output = rovai_core::storage_layout::remove_camp_attachment_output(
+                let output = loom_core::storage_layout::remove_camp_attachment_output(
                     database.runtime_camp_files_root(),
                     camp,
                 );

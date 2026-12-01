@@ -84,7 +84,7 @@ pub(crate) struct ControlWrite {
 }
 
 pub(crate) struct ClaudeControl {
-    credential_redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+    credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     session_id: String,
     permission_mode: String,
     initialize_id: String,
@@ -129,7 +129,7 @@ impl ClaudeControl {
 
     pub(crate) fn set_credential_redactor(
         &mut self,
-        redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+        redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     ) {
         self.credential_redactor = redactor;
     }
@@ -190,7 +190,7 @@ impl ClaudeControl {
         {
             let mut state = self.state.lock().unwrap();
             if !state.prompt_sent || state.closed || state.closing || state.input_fenced {
-                return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+                return Err(loom_core::steer::ActiveInputNotAccepted.into());
             }
             state.steering.insert(
                 id.clone(),
@@ -566,7 +566,7 @@ impl ClaudeControl {
                 let error = if pending.write_started {
                     anyhow::anyhow!("Claude Code disconnected without this input's receipt")
                 } else {
-                    rovai_core::steer::ActiveInputNotAccepted.into()
+                    loom_core::steer::ActiveInputNotAccepted.into()
                 };
                 let _ = pending.receipt.send(Err(error));
             }
@@ -636,7 +636,7 @@ pub(crate) async fn write_control_stream<W: AsyncWrite + Unpin>(
             {
                 let _ = pending
                     .receipt
-                    .send(Err(rovai_core::steer::ActiveInputNotAccepted.into()));
+                    .send(Err(loom_core::steer::ActiveInputNotAccepted.into()));
             }
             steer_permitted
                 && !state.closed
@@ -666,7 +666,7 @@ pub(crate) async fn write_control_stream<W: AsyncWrite + Unpin>(
                         if let Some(pending) = state.steering.remove(id) {
                             let _ = pending
                                 .receipt
-                                .send(Err(rovai_core::steer::ActiveInputNotAccepted.into()));
+                                .send(Err(loom_core::steer::ActiveInputNotAccepted.into()));
                         }
                         state.input_writer = None;
                         return Poll::Ready(Ok(None));
@@ -851,7 +851,7 @@ mod tests {
         Arc::get_mut(&mut control)
             .unwrap()
             .set_credential_redactor(Some(
-                rovai_core::runtime_custom_api::CredentialRedactor::from_values(vec![
+                loom_core::runtime_custom_api::CredentialRedactor::from_values(vec![
                     "tool-a".into(),
                     "rovai send".into(),
                 ]),
@@ -1054,7 +1054,7 @@ mod tests {
                 .steer("late", "late")
                 .await
                 .unwrap_err()
-                .is::<rovai_core::steer::ActiveInputNotAccepted>()
+                .is::<loom_core::steer::ActiveInputNotAccepted>()
         );
 
         // Native segments may finish before the next input's replay. The Run
@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(queued.await.unwrap(), "queued-b");
         control.disconnect();
         let error = next.await.unwrap_err();
-        assert!(!error.is::<rovai_core::steer::ActiveInputNotAccepted>());
+        assert!(!error.is::<loom_core::steer::ActiveInputNotAccepted>());
         control.observe(&json!({"type":"user","session_id":"queued-session","isReplay":true,"uuid":"queued-c"})).unwrap();
         assert!(control.state.lock().unwrap().steering.is_empty());
 
@@ -1316,7 +1316,7 @@ mod tests {
                     control.disconnect();
                     let error = steering.await.unwrap_err();
                     assert_eq!(
-                        error.is::<rovai_core::steer::ActiveInputNotAccepted>(),
+                        error.is::<loom_core::steer::ActiveInputNotAccepted>(),
                         initial_bytes == 0,
                         "zero-byte cancellation is retryable; partial writes stay unknown"
                     );

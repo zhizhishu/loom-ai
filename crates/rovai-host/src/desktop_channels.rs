@@ -1,8 +1,8 @@
 //! Parent-pipe adapter. Dispatch is acknowledged immediately; the Core queue
 //! must remain free while Desktop's existing service calls Core and persists
 //! publication progress. Losing an HTTP waiter never cancels Desktop work.
-use rovai_core::application::{CoreService, HostControlError};
-use rovai_web::{ChannelFuture, ChannelHost, ChannelRequest};
+use loom_core::application::{CoreService, HostControlError};
+use loom_web::{ChannelFuture, ChannelHost, ChannelRequest};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,

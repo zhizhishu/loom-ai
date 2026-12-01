@@ -14,7 +14,7 @@ use std::{
 
 fn main() {
     if std::env::var("LOOM_B1_ROLE").ok().as_deref() == Some("server") {
-        let code = match rovai_host::run_server() {
+        let code = match loom_host::run_server() {
             Ok(()) => 0,
             Err(error) => {
                 eprintln!("{error:#}");
@@ -260,13 +260,13 @@ fn acceptance_at(root: &Path) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn wait_node_online(origin: &str, data_dir: &Path, limit: Duration) -> Result<String> {
     let admin =
-        rovai_web::stored_administrator_token(data_dir)?.context("administrator token")?;
+        loom_web::stored_administrator_token(data_dir)?.context("administrator token")?;
     let host = origin
         .trim_start_matches("https://")
         .trim_start_matches("http://")
         .to_owned();
     let login = serde_json::json!({
-        "protocolVersion": rovai_web::HOST_WEB_PROTOCOL_VERSION,
+        "protocolVersion": loom_web::HOST_WEB_PROTOCOL_VERSION,
         "administratorToken": admin,
     })
     .to_string();
@@ -591,7 +591,7 @@ fn wait_child(
 
 #[cfg(target_os = "linux")]
 fn reject_administrator_on_node_socket(data_dir: &Path, connect: &str) -> Result<()> {
-    let admin = rovai_web::stored_administrator_token(data_dir)?
+    let admin = loom_web::stored_administrator_token(data_dir)?
         .context("administrator token was not stored")?;
     let (mut socket, _) = tungstenite::connect(connect).context("administrator dial failed")?;
     let hello = serde_json::json!({
@@ -626,7 +626,7 @@ fn reject_node_token_as_login(data_dir: &Path, node_dir: &Path, origin: &str) ->
         .as_str()
         .context("node credential has no token")?;
     let body = serde_json::json!({
-        "protocolVersion": rovai_web::HOST_WEB_PROTOCOL_VERSION,
+        "protocolVersion": loom_web::HOST_WEB_PROTOCOL_VERSION,
         "administratorToken": token,
     })
     .to_string();

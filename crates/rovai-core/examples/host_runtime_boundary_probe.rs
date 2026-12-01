@@ -2,7 +2,7 @@
 //! It tries only disposable sentinel files created by this invocation. Never
 //! point it at actual credentials, a daily instance, or an external process.
 use anyhow::{Context, Result};
-use rovai_core::{
+use loom_core::{
     managed_process::{
         ManagedProcess, ManagedProcessLaunchSpec, ManagedProcessPurpose, ManagedStdinPolicy,
         ManagedWindowsArgvDialect,

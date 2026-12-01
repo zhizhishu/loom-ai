@@ -568,7 +568,7 @@ impl Bridge {
         let result = self.dispatch(method, params).await;
         let failed = result.as_ref().err().is_some_and(|error| {
             error.downcast_ref::<NativeTurnFailure>().is_none()
-                && !error.is::<rovai_core::steer::ActiveInputNotAccepted>()
+                && !error.is::<loom_core::steer::ActiveInputNotAccepted>()
         });
         if let Some(id) = id {
             let response = match result {
@@ -576,7 +576,7 @@ impl Bridge {
                 Err(error) => {
                     // Only dispatch's exact native resume rejection can escape as
                     // a recoverability code. A later subscribe/model failure cannot.
-                    let code = if error.is::<rovai_core::steer::ActiveInputNotAccepted>() {
+                    let code = if error.is::<loom_core::steer::ActiveInputNotAccepted>() {
                         -32015 // Internal facade only: exact pre-write rejection.
                     } else if error.downcast_ref::<crate::runtime::NativeSessionResumeFailure>()
                         == Some(&crate::runtime::NativeSessionResumeFailure::Incompatible)
@@ -857,7 +857,7 @@ impl Bridge {
                         .get_mut(session_id)
                         .context("Unknown ZCode Session")?;
                     if session.cancelled || session.terminal.is_none() {
-                        return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+                        return Err(loom_core::steer::ActiveInputNotAccepted.into());
                     }
                     session.events.begin_steer(expected, input, text)?;
                     session.steering.insert(input.to_string(), tx);

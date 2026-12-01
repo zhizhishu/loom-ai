@@ -9,11 +9,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use rovai_core::builtin_tool_cli_output::{
+use loom_core::builtin_tool_cli_output::{
     outcome_indeterminate_agent_error, output_contract_mismatch_agent_error, project_envelope,
     validate_schema,
 };
-use rovai_core::builtin_tool_transport::{
+use loom_core::builtin_tool_transport::{
     BUILTIN_TOOL_CONTRACT_VERSION, BUILTIN_TOOL_IPC_PROTOCOL_VERSION, BuiltinToolArgument,
     BuiltinToolCliContext, BuiltinToolCliIdentity, BuiltinToolDescription, BuiltinToolIpcRequest,
     BuiltinToolIpcRequestBody, BuiltinToolIpcResponse, COMPACTION_HOOK_IPC_PROTOCOL_VERSION,
@@ -22,17 +22,17 @@ use rovai_core::builtin_tool_transport::{
     LocalIpcEndpoint, ROVAI_BUILTIN_REQUEST_ID_ENV, ROVAI_CLI_CONTEXT_ENV, ROVAI_RUN_TMP_ENV,
     builtin_tool_description, builtin_tool_identity_by_command, is_managed_workflow_operation,
 };
-use rovai_core::camp_message_send_teaching::{
+use loom_core::camp_message_send_teaching::{
     CAMP_MESSAGE_SEND_BODY_HELP, CAMP_MESSAGE_SEND_FILE_HELP, CAMP_MESSAGE_SEND_HELP_EXAMPLES,
     CAMP_MESSAGE_SEND_INPUT_HELP, CAMP_MESSAGE_SEND_PUBLIC_ONLY_HELP, CAMP_MESSAGE_SEND_TO_HELP,
     CAMP_MESSAGE_SEND_TO_PRINCIPAL_HELP,
 };
-use rovai_core::command::canonical_json_digest;
-use rovai_core::member_avatar::{
+use loom_core::command::canonical_json_digest;
+use loom_core::member_avatar::{
     DISPLAY_GIF_CUMULATIVE_PIXELS, DISPLAY_GIF_MAXIMUM_EDGE, MAXIMUM_DECODED_EDGE,
     MAXIMUM_DECODED_PIXELS, MAXIMUM_GIF_FRAMES, SELECTED_FILE_BYTES,
 };
-use rovai_core::platform::local_ipc::LocalIpcClientStream;
+use loom_core::platform::local_ipc::LocalIpcClientStream;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
@@ -62,7 +62,7 @@ fn main() -> ExitCode {
             let [_, key] = args.as_slice() else {
                 bail!("bootstrap preparation requires exactly one instance key");
             };
-            let layout = rovai_core::platform::prepare_windows_bootstrap_root(key)?;
+            let layout = loom_core::platform::prepare_windows_bootstrap_root(key)?;
             println!("{}", serde_json::to_string(&layout)?);
             Ok(())
         })();
@@ -117,7 +117,7 @@ async fn run() -> Result<u8> {
     }
     let tasks_enabled = discover_tasks_enabled();
     if args.first().is_some_and(|value| value == "task") && !tasks_enabled {
-        println!("{}", rovai_core::task_capability::unavailable_result());
+        println!("{}", loom_core::task_capability::unavailable_result());
         return Ok(2);
     }
     if args.as_slice() == ["--help"] || args.is_empty() {
@@ -194,11 +194,11 @@ async fn run() -> Result<u8> {
     };
     let result = if let Some(native_session_id) = hermes_session_source() {
         let endpoint: LocalIpcEndpoint = serde_json::from_slice(&fs::read(
-            rovai_core::builtin_tool_transport::builtin_tool_discovery_path()?,
+            loom_core::builtin_tool_transport::builtin_tool_discovery_path()?,
         )?)?;
         endpoint.validate()?;
-        let request = rovai_core::builtin_tool_transport::HermesSessionIpcRequest {
-            source: rovai_core::builtin_tool_transport::HermesSessionSource::NativeSession,
+        let request = loom_core::builtin_tool_transport::HermesSessionIpcRequest {
+            source: loom_core::builtin_tool_transport::HermesSessionSource::NativeSession,
             native_session_id,
             body,
         };
@@ -445,7 +445,7 @@ async fn send_compaction_hook(
 /// Preserve the ordinary CLI projection. The managed bridge additionally needs the received
 /// correlation metadata, but may see only the same validated/projected business document.
 fn project_cli_envelope(
-    envelope: rovai_core::builtin_tool_transport::BuiltinToolInvocationEnvelope,
+    envelope: loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope,
     managed_workflow_receipt: bool,
 ) -> Result<Value> {
     let mut receipt = json!({
@@ -471,14 +471,14 @@ fn project_cli_envelope(
 }
 
 fn envelope_exit_code(
-    envelope: &rovai_core::builtin_tool_transport::BuiltinToolInvocationEnvelope,
+    envelope: &loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope,
 ) -> u8 {
     if envelope.ok {
         0
     } else if envelope
         .error
         .as_ref()
-        .is_some_and(|error| error.code == rovai_core::task_capability::DISABLED_CODE)
+        .is_some_and(|error| error.code == loom_core::task_capability::DISABLED_CODE)
     {
         2
     } else if envelope
@@ -522,7 +522,7 @@ fn hermes_session_source() -> Option<String> {
     if env::var_os(ROVAI_CLI_CONTEXT_ENV).is_some() {
         return None;
     }
-    rovai_core::hermes::native_session_id(
+    loom_core::hermes::native_session_id(
         env::var("HERMES_SESSION_PLATFORM").ok().as_deref(),
         env::var("HERMES_SESSION_CHAT_ID").ok().as_deref(),
     )
@@ -682,11 +682,11 @@ fn parse_and_validate_operation_input_with_source(
                 .downcast::<CliInputFailure>()
                 .unwrap_or_else(|_| CliInputFailure::generic())
         })?;
-    let input = rovai_core::thread_compat::normalize_builtin_input(&description.name, input)
+    let input = loom_core::thread_compat::normalize_builtin_input(&description.name, input)
         .map_err(|_| CliInputFailure::generic())?;
-    let input = rovai_core::member_studio::normalize_identity_tool_input(&description.name, input)
+    let input = loom_core::member_studio::normalize_identity_tool_input(&description.name, input)
         .map_err(|_| CliInputFailure {
-            message: rovai_core::agent_profile::PROFESSIONAL_RESPONSIBILITIES_TOO_LONG.to_owned(),
+            message: loom_core::agent_profile::PROFESSIONAL_RESPONSIBILITIES_TOO_LONG.to_owned(),
             details: None,
         })?;
     if validate_cli_input_schema(description, &input).is_err() {
@@ -698,7 +698,7 @@ fn parse_and_validate_operation_input_with_source(
 fn validate_cli_input_schema(description: &BuiltinToolDescription, input: &Value) -> Result<()> {
     if description.name == "thread.message.send" {
         // Legacy taskId is accepted without adding it back to public discovery.
-        return rovai_core::team_tool_catalog::validate_builtin_tool_input(
+        return loom_core::team_tool_catalog::validate_builtin_tool_input(
             &description.name,
             input,
         );
@@ -1315,7 +1315,7 @@ fn parse_operation_input_with_source(
             index += 1;
             continue;
         }
-        let canonical_flag = rovai_core::thread_compat::canonical_flag(&description.name, flag);
+        let canonical_flag = loom_core::thread_compat::canonical_flag(&description.name, flag);
         if let Some(previous) = used_flags.insert(canonical_flag.to_string(), flag.to_string())
             && previous != flag
         {
@@ -1354,7 +1354,7 @@ fn parse_operation_input_with_source(
             }
             let input = parse_send_file_input(description, Path::new(&path), direct)?;
             *send_input_file_path = Some(
-                rovai_core::builtin_tool_transport::normalize_send_input_file_path(
+                loom_core::builtin_tool_transport::normalize_send_input_file_path(
                     &std::path::absolute(&path)?,
                 )
                 .context("Send input path cannot be normalized")?,
@@ -1396,7 +1396,7 @@ fn parse_send_file_input(
     let request = serde_json::from_str::<Value>(&text)
         .ok()
         .and_then(|value| {
-            rovai_core::thread_compat::normalize_builtin_input(&description.name, value).ok()
+            loom_core::thread_compat::normalize_builtin_input(&description.name, value).ok()
         })
         .filter(|value| validate_cli_input_schema(description, value).is_ok());
     if let Some(request) = request {
@@ -1489,7 +1489,7 @@ fn insert_direct_value(
 
 async fn send_native_session(
     endpoint: &LocalIpcEndpoint,
-    request: &rovai_core::builtin_tool_transport::HermesSessionIpcRequest,
+    request: &loom_core::builtin_tool_transport::HermesSessionIpcRequest,
 ) -> std::result::Result<BuiltinToolIpcResponse, BuiltinToolIpcFailure> {
     let serialized =
         serde_json::to_vec(request).map_err(|_| BuiltinToolIpcFailure::BeforeDispatch)?;
@@ -2339,10 +2339,10 @@ fn operation_help_examples(operation: &str) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rovai_core::builtin_tool_transport::{BuiltinToolAuth, builtin_tool_description};
-    use rovai_core::camp_message_send_teaching::CAMP_MESSAGE_SEND_SUMMARY;
+    use loom_core::builtin_tool_transport::{BuiltinToolAuth, builtin_tool_description};
+    use loom_core::camp_message_send_teaching::CAMP_MESSAGE_SEND_SUMMARY;
     #[cfg(windows)]
-    use rovai_core::platform::local_ipc::LocalIpcListener;
+    use loom_core::platform::local_ipc::LocalIpcListener;
 
     fn request_for_ipc_test() -> BuiltinToolIpcRequest {
         BuiltinToolIpcRequest {
@@ -3022,7 +3022,7 @@ mod tests {
 
         // Both encodings keep the existing body limit; JSON escaping and outer
         // whitespace do not impose a new limit on the raw request file.
-        let limit = rovai_core::message_delivery::CAMP_MESSAGE_SEND_MAX_BODY_BYTES;
+        let limit = loom_core::message_delivery::CAMP_MESSAGE_SEND_MAX_BODY_BYTES;
         for body in [
             "x".repeat(limit),
             "中".repeat(limit / 3),
@@ -3305,7 +3305,7 @@ mod tests {
         let description = builtin_tool_description("team.create_task", true).unwrap();
         assert_eq!(
             description.summary,
-            rovai_core::team_tool::TASK_CREATE_DESCRIPTION
+            loom_core::team_tool::TASK_CREATE_DESCRIPTION
         );
         assert!(builtin_tool_description("team.create_task", false).is_err());
         let assignee = description
@@ -3387,8 +3387,8 @@ mod tests {
                 std::io::ErrorKind::WouldBlock
             );
         });
-        let request = rovai_core::builtin_tool_transport::HermesSessionIpcRequest {
-            source: rovai_core::builtin_tool_transport::HermesSessionSource::NativeSession,
+        let request = loom_core::builtin_tool_transport::HermesSessionIpcRequest {
+            source: loom_core::builtin_tool_transport::HermesSessionSource::NativeSession,
             native_session_id: "logical-session".into(),
             body: request_for_ipc_test().body,
         };
@@ -3453,7 +3453,7 @@ mod tests {
 
     #[cfg(windows)]
     async fn respond_to_one_windows_request(
-        stream: rovai_core::platform::local_ipc::LocalIpcStream,
+        stream: loom_core::platform::local_ipc::LocalIpcStream,
         response: &[u8],
     ) {
         let (reader, mut writer) = tokio::io::split(stream);
@@ -3543,13 +3543,13 @@ mod tests {
 
     #[test]
     fn authoritative_indeterminate_envelope_uses_exit_three() {
-        let envelope = rovai_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::rejected(
+        let envelope = loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::rejected(
             "thread.message.send",
             &Uuid::new_v4().to_string(),
-            rovai_core::builtin_tool_transport::BuiltinToolError {
+            loom_core::builtin_tool_transport::BuiltinToolError {
                 code: "builtin_tool.outcome_indeterminate".to_string(),
                 message: "The operation may already have committed. Confirm the exact current state before proceeding; do not blindly repeat the mutation. If confirmation is unavailable, report the uncertainty.".to_string(),
-                recovery: rovai_core::builtin_tool_transport::BuiltinToolRecovery::ConfirmOutcome,
+                recovery: loom_core::builtin_tool_transport::BuiltinToolRecovery::ConfirmOutcome,
                 details: None,
             },
         )
@@ -3651,7 +3651,7 @@ mod managed_workflow_request_id_tests {
             "plan": null, "tasks": [],
             "dependencies": [], "claims": [], "evaluatedAt": "2026-11-18T00:00:00Z"
         });
-        let envelope = rovai_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::success(
+        let envelope = loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::success(
             "loom.status", ID, business.clone(),
         ).unwrap();
         assert_eq!(project_cli_envelope(envelope.clone(), false).unwrap(), business);
@@ -3661,15 +3661,15 @@ mod managed_workflow_request_id_tests {
         assert_eq!(receipt["contractVersion"], 2);
         assert_eq!(receipt["ok"], true);
         assert_eq!(receipt["result"], business);
-        let malformed = rovai_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::success(
+        let malformed = loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::success(
             "loom.status", ID, json!({}),
         ).unwrap();
         assert!(project_cli_envelope(malformed, true).is_err());
-        let rejection = rovai_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::rejected(
-            "loom.status", ID, rovai_core::builtin_tool_transport::BuiltinToolError {
+        let rejection = loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::rejected(
+            "loom.status", ID, loom_core::builtin_tool_transport::BuiltinToolError {
                 code: "builtin_tool.outcome_indeterminate".to_string(),
                 message: "private-fixture-diagnostic".to_string(),
-                recovery: rovai_core::builtin_tool_transport::BuiltinToolRecovery::ConfirmOutcome,
+                recovery: loom_core::builtin_tool_transport::BuiltinToolRecovery::ConfirmOutcome,
                 details: Some(json!({"requestId": "private-fixture-identity"})),
             },
         ).unwrap();

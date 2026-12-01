@@ -27,7 +27,7 @@ use std::{
 };
 
 use loom_protocol::process_pipe::{MAX_INPUT_BYTES, PipeStream};
-use rovai_core::remote_process::RemoteProcessError;
+use loom_core::remote_process::RemoteProcessError;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::LivePipe;

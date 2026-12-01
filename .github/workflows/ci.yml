@@ -178,7 +178,7 @@ jobs:
 
       - name: Run LOOM domain tests
         if: steps.changes.outputs.rust == 'true'
-        run: cargo test -p rovai-core --lib loom
+        run: cargo test -p loom-core --lib loom
 
       - name: Run loom-node acceptance tests
         if: steps.changes.outputs.rust == 'true'

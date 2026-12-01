@@ -16,8 +16,8 @@ use std::fs::OpenOptions;
 
 use anyhow::{Context, Result, bail, ensure};
 #[cfg(all(test, unix, feature = "extended-tests"))]
-use rovai_core::agent_runtime_adapter::TRAE_RUNTIME_DEFAULT_MODEL_ID;
-use rovai_core::{
+use loom_core::agent_runtime_adapter::TRAE_RUNTIME_DEFAULT_MODEL_ID;
+use loom_core::{
     action::{
         ActionResultOutcome, CanonicalActionInput, RuntimeActionRequestBinding,
         RuntimePermissionOption,
@@ -77,7 +77,7 @@ pub enum AcpIncoming {
         execution_epoch: i64,
         registration: bool,
         message: Value,
-        redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+        redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     },
     InputAccepted {
         adapter_kind: AdapterKind,
@@ -1425,7 +1425,7 @@ struct QueuedSteeringInput {
 }
 
 pub(crate) struct AcpHost {
-    credential_redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+    credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     adapter_kind: AdapterKind,
     reported_version: Option<String>,
     opencode_program_identity: Option<String>,
@@ -1743,7 +1743,7 @@ async fn verify_codebuddy_restore_target(root: &Path, session_id: &str, cwd: &st
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(anyhow::anyhow!(
             "CodeBuddy native Session history is missing"
         )
-        .context(rovai_core::runtime::NativeSessionResumeFailure::Incompatible)),
+        .context(loom_core::runtime::NativeSessionResumeFailure::Incompatible)),
         Err(error) => Err(error).context("CodeBuddy native Session history cannot be inspected"),
     }
 }
@@ -1797,7 +1797,7 @@ impl AcpHost {
         startup_bootstrap: Option<&str>,
         local_hooks: Option<&crate::local_hook::LocalHookLaunch>,
     ) -> Result<Arc<Self>> {
-        rovai_core::runtime_discovery::with_launch_environment(
+        loom_core::runtime_discovery::with_launch_environment(
             frozen_runtime.environment.clone(),
             Self::spawn_in_environment(
                 cwd,
@@ -1872,7 +1872,7 @@ impl AcpHost {
         } else {
             Command::new(&frozen_runtime.executable_path)
         };
-        rovai_core::runtime_discovery::configure_runtime_command(
+        loom_core::runtime_discovery::configure_runtime_command(
             frozen_runtime.adapter_kind,
             &mut command,
         );
@@ -2701,7 +2701,7 @@ impl AcpHost {
         for (_, input) in self.qwen_steering.lock().await.drain() {
             let _ = input
                 .receipt
-                .send(Err(rovai_core::steer::ActiveInputNotAccepted.into()));
+                .send(Err(loom_core::steer::ActiveInputNotAccepted.into()));
         }
         if self.exit_handled.swap(true, Ordering::AcqRel) {
             return;
@@ -2809,7 +2809,7 @@ impl AcpHost {
                     if let Some(input) = queued.remove(&id) {
                         let _ = input
                             .receipt
-                            .send(Err(rovai_core::steer::ActiveInputNotAccepted.into()));
+                            .send(Err(loom_core::steer::ActiveInputNotAccepted.into()));
                     }
                 }
                 drop(queued);
@@ -4825,12 +4825,12 @@ pub struct AcpRuntime {
     attachment_access_root: Option<PathBuf>,
     workspace_access: String,
     session_permissions: AcpSessionPermissions,
-    dsh_model_source: Option<rovai_core::agent_profile::DshModelSource>,
+    dsh_model_source: Option<loom_core::agent_profile::DshModelSource>,
     active_observation: Mutex<Option<AcpPromptObservation>>,
     native_usage: Arc<Mutex<Option<Arc<std::sync::Mutex<NativeUsageReader>>>>>,
 }
 
-pub(crate) use rovai_core::agent_runtime_adapter::LiveModelValidationError as AcpLiveModelValidationError;
+pub(crate) use loom_core::agent_runtime_adapter::LiveModelValidationError as AcpLiveModelValidationError;
 
 #[derive(Debug)]
 pub(crate) struct AcpSessionRestoreError;
@@ -4970,7 +4970,7 @@ impl AcpRuntime {
     /// Private reasoning is only stored through the display scrubber this Host owns.
     pub(crate) fn credential_redactor(
         &self,
-    ) -> Option<&rovai_core::runtime_custom_api::CredentialRedactor> {
+    ) -> Option<&loom_core::runtime_custom_api::CredentialRedactor> {
         self.host.credential_redactor.as_ref()
     }
 
@@ -4983,7 +4983,7 @@ impl AcpRuntime {
         attachment_access_root: Option<PathBuf>,
         workspace_access: String,
         session_permissions: AcpSessionPermissions,
-        dsh_model_source: Option<rovai_core::agent_profile::DshModelSource>,
+        dsh_model_source: Option<loom_core::agent_profile::DshModelSource>,
     ) -> Arc<Self> {
         Arc::new(Self {
             owner,
@@ -5012,7 +5012,7 @@ impl AcpRuntime {
         attachment_access_root: Option<PathBuf>,
         workspace_access: String,
         session_permissions: AcpSessionPermissions,
-        dsh_model_source: Option<rovai_core::agent_profile::DshModelSource>,
+        dsh_model_source: Option<loom_core::agent_profile::DshModelSource>,
     ) -> Arc<Self> {
         Self::from_host(
             owner,
@@ -5265,7 +5265,7 @@ impl AcpRuntime {
                                 });
                             let error = if method_unavailable || target_unavailable {
                                 error.context(
-                                    rovai_core::runtime::NativeSessionResumeFailure::Incompatible,
+                                    loom_core::runtime::NativeSessionResumeFailure::Incompatible,
                                 )
                             } else {
                                 error
@@ -5344,11 +5344,11 @@ impl AcpRuntime {
                 });
             if current != Some(requested) || !advertised {
                 return Err(anyhow::Error::new(
-                    rovai_core::runtime_failure::RuntimeFailureError::new(
-                        rovai_core::runtime_failure::RuntimeFailureView::new(
+                    loom_core::runtime_failure::RuntimeFailureError::new(
+                        loom_core::runtime_failure::RuntimeFailureView::new(
                             self.host.adapter_kind,
-                            rovai_core::runtime_failure::RuntimeFailureOrigin::Compatibility,
-                            rovai_core::runtime_failure::RuntimeFailurePhase::Execution,
+                            loom_core::runtime_failure::RuntimeFailureOrigin::Compatibility,
+                            loom_core::runtime_failure::RuntimeFailurePhase::Execution,
                             "runtime_permission_incompatible",
                             "Runtime 未确认所选权限模式",
                             Some(format!(
@@ -5422,13 +5422,13 @@ impl AcpRuntime {
                             .to_string(),
                     }));
                 }
-                rovai_core::agent_runtime_adapter::validate_live_model_selection(
+                loom_core::agent_runtime_adapter::validate_live_model_selection(
                     &models,
                     model,
                     &json!({}),
                 )?;
             } else {
-                rovai_core::agent_runtime_adapter::validate_live_model_selection(
+                loom_core::agent_runtime_adapter::validate_live_model_selection(
                     &models,
                     model,
                     model_options,
@@ -5455,7 +5455,7 @@ impl AcpRuntime {
                     .await
                     .clone()
                     .context("MiniMax selected model has no option state")?;
-                rovai_core::agent_runtime_adapter::validate_live_model_selection(
+                loom_core::agent_runtime_adapter::validate_live_model_selection(
                     &acp_model_catalog_for_adapter(self.host.adapter_kind, &selected)?,
                     model,
                     model_options,
@@ -5894,7 +5894,7 @@ impl AcpRuntime {
             route.owner == self.owner && !route.client_terminal_create_cancelled
             && matches!(&route.phase, AcpSessionPhase::PromptActive(p) if p.prompt_id == expected_prompt));
         if !active {
-            return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+            return Err(loom_core::steer::ActiveInputNotAccepted.into());
         }
         if self.adapter_kind() == AdapterKind::QwenCode {
             let (sender, receipt) = oneshot::channel();
@@ -5921,7 +5921,7 @@ impl AcpRuntime {
                         .remove(input_id)
                         .is_some()
                     {
-                        Err(rovai_core::steer::ActiveInputNotAccepted.into())
+                        Err(loom_core::steer::ActiveInputNotAccepted.into())
                     } else {
                         bail!("Qwen input delivery result is unknown");
                     }
@@ -5973,7 +5973,7 @@ impl AcpRuntime {
                     json!({"sessionId":session,"expectedInputId":original_input,"inputId":input_id,"text":text}),
                 )
             }
-            _ => return Err(rovai_core::steer::ActiveInputNotAccepted.into()),
+            _ => return Err(loom_core::steer::ActiveInputNotAccepted.into()),
         };
         let id = self.host.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, response) = oneshot::channel();
@@ -6028,7 +6028,7 @@ impl AcpRuntime {
                             || e.minimax_steer_pre_delivery_rejection
                     }) =>
             {
-                return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+                return Err(loom_core::steer::ActiveInputNotAccepted.into());
             }
             Err(error)
                 if self.adapter_kind() == AdapterKind::TraeCnCli
@@ -6036,7 +6036,7 @@ impl AcpRuntime {
                         .downcast_ref::<AcpRpcError>()
                         .is_some_and(|e| matches!(e.code, Some(-32600 | -32601 | -32002))) =>
             {
-                return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+                return Err(loom_core::steer::ActiveInputNotAccepted.into());
             }
             Err(error)
                 if kiro
@@ -6044,7 +6044,7 @@ impl AcpRuntime {
                         .downcast_ref::<AcpRpcError>()
                         .is_some_and(|e| e.code == Some(-32601)) =>
             {
-                return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+                return Err(loom_core::steer::ActiveInputNotAccepted.into());
             }
             Err(error)
                 if self.adapter_kind() == AdapterKind::ZcodeApp
@@ -6052,7 +6052,7 @@ impl AcpRuntime {
                         .downcast_ref::<AcpRpcError>()
                         .is_some_and(|e| e.code == Some(-32015)) =>
             {
-                return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+                return Err(loom_core::steer::ActiveInputNotAccepted.into());
             }
             result => result?,
         };
@@ -6073,7 +6073,7 @@ impl AcpRuntime {
         {
             // A correlated explicit rejection remains not-accepted even when
             // the original Prompt completes before this response is observed.
-            return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+            return Err(loom_core::steer::ActiveInputNotAccepted.into());
         }
         // Kiro merges queued notification bodies when inputs arrive together.
         // The correlated RPC receipt is per request; notifications are not.
@@ -6675,7 +6675,7 @@ async fn trae_context_model(
 ) -> NativeContextModel {
     use crate::runtime_probe_process::{ProbeCommandLimits, run_bounded_command};
     let mut command = Command::new(executable);
-    rovai_core::runtime_discovery::configure_runtime_command(AdapterKind::TraeCnCli, &mut command);
+    loom_core::runtime_discovery::configure_runtime_command(AdapterKind::TraeCnCli, &mut command);
     command.current_dir(workspace).args([
         "--config",
         "disable_auto_upgrade=true",
@@ -6906,7 +6906,7 @@ impl AcpCliRuntimeAdapter {
         let spawn_execution_root = execution_root.clone();
         let spawn_workspace = workspace.clone();
         let mut spawn_frozen_runtime = frozen_runtime.clone();
-        let spawn_environment_source = rovai_core::member_environment::launch_source();
+        let spawn_environment_source = loom_core::member_environment::launch_source();
         let spawn_builtin_tool_factory = if self.kind == AdapterKind::HermesCli {
             builtin_tool_factory.clone().without_context_file()
         } else {
@@ -6940,7 +6940,7 @@ impl AcpCliRuntimeAdapter {
                 move || async move {
                     spawn_frozen_runtime = prepare_cold(spawn_frozen_runtime).await?;
                     spawn_frozen_runtime.environment =
-                        rovai_core::member_environment::resolve_for_launch(
+                        loom_core::member_environment::resolve_for_launch(
                             spawn_environment_source,
                             spawn_frozen_runtime.environment,
                         )
@@ -7429,7 +7429,7 @@ fn prepare_private_host_config(
         preparing: true,
     };
     prepared.root =
-        rovai_core::platform::private_storage::prepare_private_directory(&prepared.root)
+        loom_core::platform::private_storage::prepare_private_directory(&prepared.root)
             .with_context(|| {
                 format!(
                     "failed to create private ACP Host directory {}",
@@ -7795,7 +7795,7 @@ struct GrokNativeConfiguration {
 }
 
 fn grok_home_path() -> Result<PathBuf> {
-    if let Some(home) = rovai_core::runtime_discovery::runtime_environment_variable(
+    if let Some(home) = loom_core::runtime_discovery::runtime_environment_variable(
         AdapterKind::GrokBuild,
         "GROK_HOME",
     )
@@ -7804,7 +7804,7 @@ fn grok_home_path() -> Result<PathBuf> {
         return Ok(PathBuf::from(home));
     }
     Ok(
-        rovai_core::runtime_discovery::runtime_home_directory(AdapterKind::GrokBuild)
+        loom_core::runtime_discovery::runtime_home_directory(AdapterKind::GrokBuild)
             .context("could not determine the user home directory for Grok Build configuration")?
             .join(".grok"),
     )
@@ -8087,7 +8087,7 @@ fn load_grok_native_configuration() -> Result<GrokNativeConfiguration> {
     // Formal launches read the saved session map, including absence. One-off
     // probes use their scoped check environment through the same accessor.
     let inherited_environment =
-        rovai_core::runtime_discovery::runtime_environment(AdapterKind::GrokBuild);
+        loom_core::runtime_discovery::runtime_environment(AdapterKind::GrokBuild);
     load_grok_native_configuration_from_paths(
         &home,
         &config_path,
@@ -8126,7 +8126,7 @@ fn configure_compaction_detector_command(
     runtime_cwd: &Path,
 ) -> Result<Option<PathBuf>> {
     if adapter_kind == AdapterKind::OpencodeCli {
-        let root = rovai_core::platform::private_storage::prepare_private_directory(
+        let root = loom_core::platform::private_storage::prepare_private_directory(
             &private_runtime_dir
                 .join("compaction-detector")
                 .join(host_instance_id),
@@ -8295,7 +8295,7 @@ fn configure_compaction_detector_command(
                 append_post_compact_hook(&mut settings, &hook_command)?;
                 write_private_json_file(&private_home.join("settings.json"), &settings)?;
                 command.env("QWEN_HOME", &private_home);
-                if rovai_core::runtime_discovery::runtime_environment_variable(
+                if loom_core::runtime_discovery::runtime_environment_variable(
                     AdapterKind::QwenCode,
                     "QWEN_RUNTIME_DIR",
                 )
@@ -8391,7 +8391,7 @@ fn prepare_qwen_private_home(
 ) -> Result<(PathBuf, PathBuf, Value)> {
     use std::os::unix::fs::symlink;
 
-    let source_home = match rovai_core::runtime_discovery::runtime_environment_variable(
+    let source_home = match loom_core::runtime_discovery::runtime_environment_variable(
         AdapterKind::QwenCode,
         "QWEN_HOME",
     ) {
@@ -8401,7 +8401,7 @@ fn prepare_qwen_private_home(
                 configured
             } else if configured == Path::new("~") {
                 PathBuf::from(
-                    rovai_core::runtime_discovery::runtime_environment_variable(
+                    loom_core::runtime_discovery::runtime_environment_variable(
                         AdapterKind::QwenCode,
                         "HOME",
                     )
@@ -8409,7 +8409,7 @@ fn prepare_qwen_private_home(
                 )
             } else if let Ok(relative_to_home) = configured.strip_prefix("~/") {
                 PathBuf::from(
-                    rovai_core::runtime_discovery::runtime_environment_variable(
+                    loom_core::runtime_discovery::runtime_environment_variable(
                         AdapterKind::QwenCode,
                         "HOME",
                     )
@@ -8421,7 +8421,7 @@ fn prepare_qwen_private_home(
             }
         }
         None => PathBuf::from(
-            rovai_core::runtime_discovery::runtime_environment_variable(
+            loom_core::runtime_discovery::runtime_environment_variable(
                 AdapterKind::QwenCode,
                 "HOME",
             )
@@ -8478,7 +8478,7 @@ fn write_private_json_file(path: &Path, value: &Value) -> Result<()> {
 }
 
 fn write_private_text_file(path: &Path, value: &str) -> Result<()> {
-    let mut file = rovai_core::platform::private_storage::create_private_new_file(path)
+    let mut file = loom_core::platform::private_storage::create_private_new_file(path)
         .with_context(|| format!("failed to create {}", path.display()))?;
     file.write_all(value.as_bytes())
         .with_context(|| format!("failed to write {}", path.display()))?;
@@ -10148,18 +10148,18 @@ mod compaction_detector_tests {
             "permission": {"*": "ask"},
             "plugin": ["existing-plugin"]
         });
-        let root = rovai_core::platform::private_storage::prepare_private_directory(
+        let root = loom_core::platform::private_storage::prepare_private_directory(
             &std::env::temp_dir().join(format!("rovai-opencode-{} 空格 #%", uuid::Uuid::new_v4())),
         )
         .unwrap();
         let cli = root.join("Rovai's CLI.exe");
         std::fs::write(&cli, "fixture CLI; not executed").unwrap();
         #[cfg(windows)]
-        let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::WindowsNamedPipe {
+        let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::WindowsNamedPipe {
             name: format!(r"\\.\pipe\rovai-ai-1-{}", uuid::Uuid::new_v4()),
         };
         #[cfg(not(windows))]
-        let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+        let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: root.join("core.sock").to_string_lossy().into_owned(),
         };
         let builtin_tools = BuiltinToolProcessConfig::create(&cli, &endpoint, &root).unwrap();
@@ -10191,7 +10191,7 @@ mod compaction_detector_tests {
         );
         assert!(plugin_url.fragment().is_none());
         let mut plugin = String::new();
-        let mut file = rovai_core::platform::private_storage::open_private_read_file(&plugin_path)
+        let mut file = loom_core::platform::private_storage::open_private_read_file(&plugin_path)
             .expect("observer must be a private regular file");
         std::io::Read::read_to_string(&mut file, &mut plugin).unwrap();
         drop(file);
@@ -10487,7 +10487,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     use crate::runtime_fleet::AgentRuntimeFleetConfig;
-    use rovai_core::agent_profile::{AdapterPermissionConfig, ResolvedModelSelection};
+    use loom_core::agent_profile::{AdapterPermissionConfig, ResolvedModelSelection};
     use std::os::unix::fs::PermissionsExt;
 
     fn make_executable(path: &Path, body: &str) {
@@ -10510,7 +10510,7 @@ mod tests {
     fn exact_builtin_tool_factory(root: &Path) -> BuiltinToolProcessConfigFactory {
         let cli = root.join("rovai");
         make_executable(&cli, "#!/bin/sh\nexit 0\n");
-        let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+        let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: root.join("core.sock").to_string_lossy().into_owned(),
         };
         BuiltinToolProcessConfigFactory::new(&cli, &endpoint, &root.join("runtime"))
@@ -11098,7 +11098,7 @@ while IFS= read -r ignored; do :; done
 
         let mut frozen = frozen_kimi_runtime(&executable);
         frozen.reported_version = Some("0.38.0".to_string());
-        frozen.environment = Some(rovai_core::member_environment::LaunchEnvironment {
+        frozen.environment = Some(loom_core::member_environment::LaunchEnvironment {
             values: Some(BTreeMap::from([
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 ("AUTH_ENABLED".into(), "1".into()),
@@ -12000,14 +12000,14 @@ done
             if let Some(value) = added_key {
                 values.insert("GROK_CODE_XAI_API_KEY".into(), value.into());
             }
-            let snapshot = rovai_core::member_environment::LaunchEnvironment {
+            let snapshot = loom_core::member_environment::LaunchEnvironment {
                 values: Some(values),
                 overlay: None,
             };
-            rovai_core::runtime_discovery::with_launch_environment(Some(snapshot), async {
+            loom_core::runtime_discovery::with_launch_environment(Some(snapshot), async {
                 let mut command = Command::new("/bin/sh");
                 command.args(["-c", "printf '%s\\0%s\\0%s' \"$XAI_API_KEY\" \"${GROK_CODE_XAI_API_KEY-absent}\" \"$MINIMAX_API_KEY\""]);
-                rovai_core::runtime_discovery::configure_runtime_command(AdapterKind::GrokBuild, &mut command);
+                loom_core::runtime_discovery::configure_runtime_command(AdapterKind::GrokBuild, &mut command);
                 configure_grok_native_environment(&mut command).unwrap();
                 let spec = ManagedProcessLaunchSpec::capture(&command, ManagedProcessPurpose::RuntimeOneShot,
                     ManagedStdinPolicy::Null, ManagedWindowsArgvDialect::MicrosoftCrt, "grok-environment-fixture").unwrap();
@@ -13348,7 +13348,7 @@ while IFS= read -r ignored; do :; done
                         .steer("other-turn", "wrong", "NEVER")
                         .await
                         .unwrap_err()
-                        .is::<rovai_core::steer::ActiveInputNotAccepted>()
+                        .is::<loom_core::steer::ActiveInputNotAccepted>()
                 );
                 let future = tokio::spawn({
                     let runtime = runtime.clone();
@@ -13411,20 +13411,20 @@ while IFS= read -r ignored; do :; done
                     assert!(
                         result
                             .unwrap_err()
-                            .is::<rovai_core::steer::ActiveInputNotAccepted>()
+                            .is::<loom_core::steer::ActiveInputNotAccepted>()
                     );
                     host.notify("fixture/finish", json!({})).await.unwrap();
                 } else if bad_owner {
                     assert!(
                         !result
                             .unwrap_err()
-                            .is::<rovai_core::steer::ActiveInputNotAccepted>()
+                            .is::<loom_core::steer::ActiveInputNotAccepted>()
                     );
                     host.notify("fixture/finish", json!({})).await.unwrap();
                 } else if late {
                     let error = result.unwrap_err();
                     assert_eq!(
-                        error.is::<rovai_core::steer::ActiveInputNotAccepted>(),
+                        error.is::<loom_core::steer::ActiveInputNotAccepted>(),
                         kind == AdapterKind::QwenCode,
                         "only an undrained source is proved not sent"
                     );
@@ -13447,7 +13447,7 @@ while IFS= read -r ignored; do :; done
                         .steer(&prompt, "late", "NEVER")
                         .await
                         .unwrap_err()
-                        .is::<rovai_core::steer::ActiveInputNotAccepted>()
+                        .is::<loom_core::steer::ActiveInputNotAccepted>()
                 );
                 assert_eq!(
                     host.retire_after_steer.load(Ordering::Acquire),
@@ -13511,7 +13511,7 @@ while IFS= read -r ignored; do :; done
                             assert!(
                                 !result
                                     .unwrap_err()
-                                    .is::<rovai_core::steer::ActiveInputNotAccepted>(),
+                                    .is::<loom_core::steer::ActiveInputNotAccepted>(),
                                 "a late response cannot prove that the input was never submitted"
                             );
                         }
@@ -14635,7 +14635,7 @@ while IFS= read -r ignored; do :; done
         );
         let cli = root.join("rovai");
         make_executable(&cli, "#!/bin/sh\nexit 0\n");
-        let endpoint = rovai_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
+        let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: root.join("core.sock").to_string_lossy().into_owned(),
         };
         let builtin_tools =

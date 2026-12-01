@@ -39,14 +39,14 @@ use loom_protocol::process_pipe::{
     ProcessOutputBody, ProcessOutputEvent, ProcessPipeCommand, ProcessSessionOwner,
     RemoteProcessKey as WireKey, decode_bounded,
 };
-use rovai_core::builtin_tool_transport::BuiltinToolIpcRequestBody;
-use rovai_core::remote_process::{
+use loom_core::builtin_tool_transport::BuiltinToolIpcRequestBody;
+use loom_core::remote_process::{
     AgentRunOwner, RemoteArgument, RemoteBundleMaterialization, RemoteExitReceipt, RemoteFuture,
     RemoteHostScope, RemoteOwnerReceipt, RemoteProcess, RemoteProcessControl, RemoteProcessError,
     RemoteProcessKey, RemoteProcessLauncher, RemoteProcessState, RemoteTerminationMode,
     RemoteTerminationReceipt, ScopedRemoteLaunch,
 };
-use rovai_core::remote_runtime_services::RemoteBuiltinInvocation;
+use loom_core::remote_runtime_services::RemoteBuiltinInvocation;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 

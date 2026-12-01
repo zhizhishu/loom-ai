@@ -1,5 +1,5 @@
 [package]
-name = "rovai-web"
+name = "loom-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ base64 = "0.22"
 getrandom = "0.3"
 if-addrs = "0.15"
 memchr = "2"
-rovai-core = { path = "../rovai-core" }
+loom-core = { path = "../rovai-core" }
 loom-private-storage = { path = "../rovai-private-storage" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

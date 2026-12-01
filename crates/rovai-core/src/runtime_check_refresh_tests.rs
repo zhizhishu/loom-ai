@@ -2,7 +2,7 @@
 //! The capture seam never reads a developer's PATH, registry, shell or accounts.
 use super::*;
 use crate::application::{RuntimeCheckOutcome, RuntimeCheckTrigger, RuntimeLaunchPurpose};
-use rovai_core::runtime_startup::RuntimeStartupConfiguration;
+use loom_core::runtime_startup::RuntimeStartupConfiguration;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -35,12 +35,12 @@ impl Fixture {
             std::env::temp_dir().join(format!("rovai-check-refresh-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let root =
-            rovai_core::runtime_discovery::runtime_visible_path(root.canonicalize().unwrap());
+            loom_core::runtime_discovery::runtime_visible_path(root.canonicalize().unwrap());
         let paths = Arc::new(StdMutex::new(Vec::new()));
         let captures = Arc::new(AtomicUsize::new(0));
         let mut core = crate::application::tests::runtime_resolution_test_core(&root).unwrap();
         let configurations =
-            rovai_core::runtime_startup::load_all(&*core.database.try_lock().unwrap()).unwrap();
+            loom_core::runtime_startup::load_all(&*core.database.try_lock().unwrap()).unwrap();
         *core.runtime_search_environment.get_mut() = Arc::new(
             core.runtime_search_environment
                 .get_mut()
@@ -139,7 +139,7 @@ impl Fixture {
     }
 
     async fn seed_ready(&self) {
-        use rovai_core::{
+        use loom_core::{
             agent_profile::{AgentProfileService, ModelDescriptor, VerifiedManagedInstallation},
             agent_runtime_adapter::AgentRuntimeAdapterRegistry,
         };
@@ -497,7 +497,7 @@ async fn fresh_formal_and_draft_checks_preserve_program_selection_and_private_st
     fixture.core.run_runtime_discovery().await;
     fixture.check().await;
     fixture.seed_ready().await;
-    let installation_before = rovai_core::agent_profile::AgentProfileService::default()
+    let installation_before = loom_core::agent_profile::AgentProfileService::default()
         .managed_installation(&*fixture.core.database.lock().await, KIND, "default")
         .unwrap()
         .unwrap();
@@ -528,7 +528,7 @@ async fn fresh_formal_and_draft_checks_preserve_program_selection_and_private_st
             .generation()
             > generation_before
     );
-    let installation_after = rovai_core::agent_profile::AgentProfileService::default()
+    let installation_after = loom_core::agent_profile::AgentProfileService::default()
         .managed_installation(&*fixture.core.database.lock().await, KIND, "default")
         .unwrap()
         .unwrap();
@@ -578,8 +578,8 @@ async fn fresh_formal_and_draft_checks_preserve_program_selection_and_private_st
     let startup = configuration(Some(&stalled));
     {
         let mut db = fixture.core.database.lock().await;
-        let before = rovai_core::runtime_startup::load(&db, KIND).unwrap();
-        rovai_core::runtime_startup::save(&mut db, KIND, before.revision, startup, 100).unwrap();
+        let before = loom_core::runtime_startup::load(&db, KIND).unwrap();
+        loom_core::runtime_startup::save(&mut db, KIND, before.revision, startup, 100).unwrap();
     }
     let local = tokio::time::timeout(Duration::from_secs(2), fixture.settings())
         .await
@@ -610,7 +610,7 @@ async fn fresh_formal_and_draft_checks_preserve_program_selection_and_private_st
 // Controlled child/file barriers own the interleaving, not scheduler timing.
 #[tokio::test]
 async fn independent_checks_refresh_unchanged_inputs_and_join_same_target() {
-    use rovai_core::agent_profile::AgentProfileService;
+    use loom_core::agent_profile::AgentProfileService;
     // No health evidence and stale pre-upgrade Ready evidence must both leave
     // the already discovered target stable when a diagnostic begins.
     for upgraded in [false, true] {
@@ -884,7 +884,7 @@ fn supervisor_failure_belongs_only_to_the_captured_installation() {
             use crate::application::{
                 RuntimeCheckActivity, RuntimeCheckAttempt, RuntimeCheckFinalization, finalize_runtime_check,
             };
-            use rovai_core::agent_profile::AgentProfileService;
+            use loom_core::agent_profile::AgentProfileService;
             let fixture = Fixture::new();
             let program = fixture.program("timeout", "1.0.0", false);
             fixture.save(0, &configuration(Some(&program))).await;
@@ -947,7 +947,7 @@ fn supervisor_failure_belongs_only_to_the_captured_installation() {
                         .managed_installation(&*fixture.core.database.lock().await, KIND, "default")
                         .unwrap()
                         .unwrap();
-                    let verified = rovai_core::agent_profile::VerifiedDiscoveredRuntimeEntry::discover(
+                    let verified = loom_core::agent_profile::VerifiedDiscoveredRuntimeEntry::discover(
                         KIND, installation.executable_path.clone(), installation.source,
                         candidate.entrypoint_locator_identity.clone(), None,
                     ).unwrap();
@@ -1114,7 +1114,7 @@ fn supervisor_failure_belongs_only_to_the_captured_installation() {
 #[cfg(unix)]
 #[tokio::test]
 async fn manual_rescan_reuses_versions_and_discards_replaced_version_responses() {
-    use rovai_core::agent_profile::AgentProfileService;
+    use loom_core::agent_profile::AgentProfileService;
     let fixture = Fixture::new();
     let program = fixture.program("versions", "1.0.0", false);
     let log = fixture.root.join("versions/commands");
@@ -1255,7 +1255,7 @@ async fn local_saves_finish_while_environment_capture_is_held_and_never_launch_w
         };
         std::fs::write(&file, initial).unwrap();
         let configuration = configuration(Some(&program));
-        rovai_core::runtime_startup::save(
+        loom_core::runtime_startup::save(
             &mut *fixture.core.database.lock().await,
             kind,
             0,
@@ -1263,7 +1263,7 @@ async fn local_saves_finish_while_environment_capture_is_held_and_never_launch_w
             1,
         )
         .unwrap();
-        let context = rovai_core::runtime_custom_api::native::NativeContext {
+        let context = loom_core::runtime_custom_api::native::NativeContext {
             kind,
             directory: home,
             artifact_root: fixture.root.join("unused-native-artifacts"),
@@ -1271,7 +1271,7 @@ async fn local_saves_finish_while_environment_capture_is_held_and_never_launch_w
             codex_source: None,
             environment: Default::default(),
         };
-        let old = rovai_core::runtime_custom_api::native::read(&context, None)
+        let old = loom_core::runtime_custom_api::native::read(&context, None)
             .unwrap()
             .snapshot(&context, false);
         let original = std::fs::read(&file).unwrap();
@@ -1302,7 +1302,7 @@ async fn local_saves_finish_while_environment_capture_is_held_and_never_launch_w
         let moved = program.with_extension("moved");
         std::fs::rename(&program, &moved).unwrap();
         let before =
-            rovai_core::runtime_startup::load(&*fixture.core.database.lock().await, kind).unwrap();
+            loom_core::runtime_startup::load(&*fixture.core.database.lock().await, kind).unwrap();
         let generation = fixture
             .core
             .runtime_search_environment
@@ -1405,7 +1405,7 @@ async fn failed_environment_reader_cannot_prevent_a_local_save() {
 #[cfg(unix)]
 #[tokio::test]
 async fn minimax_check_and_catalog_keep_their_intent_and_complete_options() {
-    use rovai_core::agent_profile::{AgentProfileService, RuntimeModelCatalogCacheStatus};
+    use loom_core::agent_profile::{AgentProfileService, RuntimeModelCatalogCacheStatus};
     use std::os::unix::fs::PermissionsExt;
     let python = std::process::Command::new("python3")
         .args(["-c", "import sys; print(sys.executable)"])

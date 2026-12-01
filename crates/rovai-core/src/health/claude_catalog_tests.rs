@@ -10,7 +10,7 @@ use std::{fs, os::unix::fs::PermissionsExt};
 #[tokio::test]
 async fn claude_catalog_probe_is_refused_by_policy_before_any_process() {
     assert!(
-        !rovai_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
+        !loom_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
         "这个用例断言默认策略（Claude 已禁用）；LOOM_CLAUDE_RUNTIME_ENABLED=1 是\
          经渠道网关（如 oct）的手工测试开关，不要在测试进程里设置"
     );
@@ -70,9 +70,9 @@ async fn claude_catalog_real_runtime_smoke() {
     // LOOM 自有决定（Claude 禁用，2026-11-18）：这条手工探测只在显式 opt-in
     // （经渠道网关的 Claude 端点）时才有意义，默认策略下必须没有任何 Claude 进程。
     assert!(
-        rovai_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
+        loom_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
         "Claude Code is disabled by product policy; set {}=1 only for the gateway endpoint",
-        rovai_core::runtime_platform_admission::CLAUDE_RUNTIME_ENABLED_ENV
+        loom_core::runtime_platform_admission::CLAUDE_RUNTIME_ENABLED_ENV
     );
     let executable =
         find_adapter(AdapterKind::ClaudeCodeCli).expect("Claude Code must be installed");

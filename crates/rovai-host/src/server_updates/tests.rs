@@ -8,7 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[tokio::test]
 async fn automatic_checks_are_persisted_opt_in_and_live_gated() {
     let data =
-        std::env::temp_dir().join(format!("update-policy-{}", rovai_web::new_token().unwrap()));
+        std::env::temp_dir().join(format!("update-policy-{}", loom_web::new_token().unwrap()));
     std::fs::create_dir_all(&data).unwrap();
     let updates = ServerUpdates::new(&data, vec![]).unwrap();
     assert_eq!(updates.snapshot()["autoCheck"], false);
@@ -90,7 +90,7 @@ async fn update_pipeline_keeps_the_running_program_until_verified_and_durably_se
     use std::os::unix::fs::PermissionsExt;
     let fixture = std::env::temp_dir().join(format!(
         "rovai-update-test-{}",
-        rovai_web::new_token().unwrap()
+        loom_web::new_token().unwrap()
     ));
     fs::create_dir(&fixture).unwrap();
     let root = fixture.join("program");

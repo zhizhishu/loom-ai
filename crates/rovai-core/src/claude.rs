@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rovai_core::{
+use loom_core::{
     agent_profile::FrozenAgentRuntimeConfig,
     agent_runtime_adapter::CLAUDE_CODE_RUNTIME_DEFAULT_MODEL_ID,
     managed_process::{
@@ -81,7 +81,7 @@ struct ClaudeLaunchFile(PathBuf);
 
 impl ClaudeLaunchFile {
     fn write(directory: &Path, contents: &[u8]) -> Result<Self> {
-        use rovai_core::platform::private_storage::{
+        use loom_core::platform::private_storage::{
             create_private_new_file, prepare_private_directory,
         };
         use std::io::Write;
@@ -117,7 +117,7 @@ fn remove_stale_claude_inputs(private_runtime_dir: &Path) {
         return;
     }
     let directory =
-        match rovai_core::platform::private_storage::prepare_private_directory(&directory) {
+        match loom_core::platform::private_storage::prepare_private_directory(&directory) {
             Ok(directory) => directory,
             Err(error) => {
                 eprintln!("Claude Code stale input directory could not be inspected: {error:#}");
@@ -390,13 +390,13 @@ impl ClaudeCodeCliRuntimeAdapter {
         // LOOM 自有决定（Claude 禁用，2026-11-18）：策略门必须在 active 登记与任何
         // tokio::spawn 之前（与 acp.rs 的 AgentExecution 闸门同一个模板），这样被拒的
         // 启动不会留下进程、登记项或启动文件。
-        if !rovai_core::runtime_discovery::runtime_launch_allowed(
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
-            rovai_core::runtime_discovery::RuntimeLaunchPurpose::AgentExecution,
+        if !loom_core::runtime_discovery::runtime_launch_allowed(
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
+            loom_core::runtime_discovery::RuntimeLaunchPurpose::AgentExecution,
         ) {
             anyhow::bail!(
                 "Runtime launch policy rejected Agent execution ({})",
-                rovai_core::runtime_platform_admission::RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE
+                loom_core::runtime_platform_admission::RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE
             );
         }
         let key = (request.agent_run_id.clone(), request.execution_epoch);
@@ -424,7 +424,7 @@ impl ClaudeCodeCliRuntimeAdapter {
         let (result_sender, result_receiver) = oneshot::channel();
         let tracked_control = control.clone();
         let worker = tokio::spawn(async move {
-            let result = rovai_core::runtime_discovery::with_launch_environment(
+            let result = loom_core::runtime_discovery::with_launch_environment(
                 request.runtime.environment.clone(),
                 Self::run_process(
                     &private_runtime_dir,
@@ -722,7 +722,7 @@ impl ClaudeCodeCliRuntimeAdapter {
             }
         }
 
-        rovai_core::camp_fast::merge_claude_inline_settings(&mut inline_settings, fast_override)?;
+        loom_core::camp_fast::merge_claude_inline_settings(&mut inline_settings, fast_override)?;
         // Native settings can override inherited env. Apply managed policy only
         // after the member overlay and all other settings have been merged.
         let env = inline_settings["env"]
@@ -737,17 +737,17 @@ impl ClaudeCodeCliRuntimeAdapter {
         );
         let effort = claude_model_effort(&request.runtime.model.options)?;
         let mut command = Command::new(executable);
-        rovai_core::runtime_discovery::configure_runtime_command(
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+        loom_core::runtime_discovery::configure_runtime_command(
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
             &mut command,
         );
         if let Some(environment) = &request.runtime.environment {
             environment.validate_model_selection(
-                rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+                loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
                 &if request.runtime.model.source == "runtime_default" {
-                    rovai_core::agent_profile::ModelSelection::RuntimeDefault
+                    loom_core::agent_profile::ModelSelection::RuntimeDefault
                 } else {
-                    rovai_core::agent_profile::ModelSelection::Explicit {
+                    loom_core::agent_profile::ModelSelection::Explicit {
                         model_id: request.runtime.model.model_id.clone(),
                         options: request.runtime.model.options.clone(),
                         dsh_source: None,
@@ -961,10 +961,10 @@ impl ClaudeCodeCliRuntimeAdapter {
                 .as_ref()
                 .map(|env| env.redactor())
                 .unwrap_or_else(|| {
-                    rovai_core::runtime_custom_api::CredentialRedactor::from_values(vec![])
+                    loom_core::runtime_custom_api::CredentialRedactor::from_values(vec![])
                 })
                 .extend(redactor.unwrap_or_else(|| {
-                    rovai_core::runtime_custom_api::CredentialRedactor::from_values(vec![])
+                    loom_core::runtime_custom_api::CredentialRedactor::from_values(vec![])
                 })),
         );
         Arc::get_mut(&mut protocol)
@@ -1058,8 +1058,8 @@ impl ClaudeCodeCliRuntimeAdapter {
         if let Some(events) = &request.runtime_events {
             let enabled = initialize
                 .get("fast_mode_state")
-                .and_then(rovai_core::camp_fast::ObservedFastState::from_claude)
-                .and_then(rovai_core::camp_fast::ObservedFastState::fast_default);
+                .and_then(loom_core::camp_fast::ObservedFastState::from_claude)
+                .and_then(loom_core::camp_fast::ObservedFastState::fast_default);
             let _ = events.send(ClaudeCodeRuntimeEvent {
                 event_type: "runtime.fast.initialized",
                 payload: serde_json::json!({ "enabled": enabled }),
@@ -1290,7 +1290,7 @@ fn claude_public_failure(
 ) -> RuntimeFailureView {
     let sensitive_paths = claude_sensitive_paths(request, private_runtime_dir);
     public_runtime_failure_from_output(
-        rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+        loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
         origin,
         phase,
         code,
@@ -1354,7 +1354,7 @@ fn validate_claude_terminal_result(
         None => {
             let internal = anyhow::anyhow!("Claude Code result omitted session_id");
             let failure = public_runtime_failure_from_output(
-                rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+                loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
                 RuntimeFailureOrigin::Compatibility,
                 RuntimeFailurePhase::Terminal,
                 "runtime_session_incompatible",
@@ -1374,7 +1374,7 @@ fn validate_claude_terminal_result(
     };
     if let Err(error) = validate_session_id(observed_session_id) {
         let failure = public_runtime_failure_from_output(
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
             RuntimeFailureOrigin::Compatibility,
             RuntimeFailurePhase::Terminal,
             "runtime_session_incompatible",
@@ -1396,7 +1396,7 @@ fn validate_claude_terminal_result(
             "Claude Code returned a different session than requested (expected {native_session_id}, observed {observed_session_id})"
         );
         let failure = public_runtime_failure_from_output(
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
             RuntimeFailureOrigin::Compatibility,
             RuntimeFailurePhase::Terminal,
             "runtime_session_incompatible",
@@ -1415,7 +1415,7 @@ fn validate_claude_terminal_result(
     }
     if output.is_error || output.subtype.as_deref() != Some("success") {
         let failure = public_runtime_failure_from_output(
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
             RuntimeFailureOrigin::Runtime,
             RuntimeFailurePhase::Terminal,
             "runtime_terminal_failure",
@@ -1440,7 +1440,7 @@ fn validate_claude_terminal_result(
     }
     if unsupported_questionnaire {
         let failure = public_runtime_failure_from_output(
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
             RuntimeFailureOrigin::Compatibility,
             RuntimeFailurePhase::Terminal,
             "runtime_questionnaire_unsupported",
@@ -1461,7 +1461,7 @@ fn validate_claude_terminal_result(
     if final_output.is_empty() {
         let internal = anyhow::anyhow!("Claude Code success result contained no final output");
         let failure = public_runtime_failure_from_output(
-            rovai_core::agent_profile::AdapterKind::ClaudeCodeCli,
+            loom_core::agent_profile::AdapterKind::ClaudeCodeCli,
             RuntimeFailureOrigin::Compatibility,
             RuntimeFailurePhase::Terminal,
             "runtime_missing_final_output",
@@ -1626,7 +1626,7 @@ where
             if oversized_line {
                 continue;
             }
-            if line.len() >= rovai_core::agent_run_image::MAX_IMAGE_EVENT_BYTES {
+            if line.len() >= loom_core::agent_run_image::MAX_IMAGE_EVENT_BYTES {
                 // An oversized image/tool result is optional evidence, not a failed AgentRun.
                 // Drop this frame, then keep reading the independently framed terminal result.
                 line.clear();
@@ -1955,13 +1955,13 @@ fn normalize_claude_runtime_events(
         validate_claude_stream_session(event, expected_session_id)?;
         let fast = event
             .get("fast_mode_state")
-            .and_then(rovai_core::camp_fast::ObservedFastState::from_claude)
+            .and_then(loom_core::camp_fast::ObservedFastState::from_claude)
             .unwrap_or_default();
         let disabled_reason = event
             .get("fast_mode_disabled_reason")
             .and_then(Value::as_str)
             .and_then(|reason| {
-                rovai_core::runtime_failure::sanitize_public_runtime_error(reason, &[])
+                loom_core::runtime_failure::sanitize_public_runtime_error(reason, &[])
             });
         normalized.push(ClaudeCodeRuntimeEvent {
             event_type: "runtime.fast.observed",
@@ -2308,10 +2308,10 @@ fn normalize_claude_runtime_events(
                 }
                 let tool_name = state.tool_names.get(&tool_use_id).cloned();
                 if let Some(images) =
-                    rovai_core::agent_run_image::claude_tool_images(block, tool_name.clone())
+                    loom_core::agent_run_image::claude_tool_images(block, tool_name.clone())
                 {
                     normalized.push(ClaudeCodeRuntimeEvent {
-                        event_type: rovai_core::agent_run_image::IMAGE_EVENT,
+                        event_type: loom_core::agent_run_image::IMAGE_EVENT,
                         payload: serde_json::to_value(images)?,
                     });
                 }
@@ -2944,7 +2944,7 @@ mod tests {
         run_id: &str,
     ) {
         assert!(
-            !rovai_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
+            !loom_core::runtime_platform_admission::claude_runtime_enabled_by_policy_opt_in(),
             "LOOM_CLAUDE_RUNTIME_ENABLED=1 是经渠道网关的手工测试开关，不要在测试进程里设置"
         );
         let error = adapter
@@ -2954,7 +2954,7 @@ mod tests {
         let message = format!("{error:#}");
         assert!(
             message.contains(
-                rovai_core::runtime_platform_admission::RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE
+                loom_core::runtime_platform_admission::RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE
             ),
             "the refusal must name the policy blocker code: {message}"
         );
@@ -3013,7 +3013,7 @@ mod tests {
         agent_run_id: String,
         session_id: &str,
     ) -> ClaudeCodeRunRequest {
-        use rovai_core::agent_profile::{
+        use loom_core::agent_profile::{
             AdapterKind, AdapterPermissionConfig, ResolvedModelSelection,
         };
 
@@ -3034,12 +3034,12 @@ mod tests {
                         "0".into(),
                     )]);
                     let mut values =
-                        rovai_core::runtime_discovery::capture_host_runtime_environment();
+                        loom_core::runtime_discovery::capture_host_runtime_environment();
                     for (name, value) in &overlay {
                         values.retain(|key, _| !key.eq_ignore_ascii_case(name));
                         values.insert(name.clone(), value.clone());
                     }
-                    rovai_core::member_environment::LaunchEnvironment {
+                    loom_core::member_environment::LaunchEnvironment {
                         values: Some(values),
                         overlay: Some(overlay),
                     }
@@ -3092,7 +3092,7 @@ mod tests {
     fn claude_fixture() -> (PathBuf, PathBuf) {
         let root =
             std::env::temp_dir().join(format!("rovai-claude-lifecycle-{}", uuid::Uuid::new_v4()));
-        rovai_core::platform::private_storage::prepare_private_directory(&root).unwrap();
+        loom_core::platform::private_storage::prepare_private_directory(&root).unwrap();
         let workspace = root.join("workspace");
         std::fs::create_dir(&workspace).unwrap();
         (root, workspace)
@@ -3264,14 +3264,14 @@ mod tests {
     fn appends_complete_bootstrap_for_new_and_resumed_sessions() {
         let root =
             std::env::temp_dir().join(format!("rovai-claude-launch-{}", uuid::Uuid::new_v4()));
-        rovai_core::platform::private_storage::prepare_private_directory(&root).unwrap();
+        loom_core::platform::private_storage::prepare_private_directory(&root).unwrap();
         for bootstrap in ["single line", "中文\nline \"two\"", "中文\r\n100% complete"] {
             for resume in [None, Some("resume-id")] {
                 for fast in [None, Some(true), Some(false)] {
                     let bootstrap_file =
                         ClaudeLaunchFile::write(&root, bootstrap.as_bytes()).unwrap();
                     let mut settings = json!({"env": {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}});
-                    rovai_core::camp_fast::merge_claude_inline_settings(&mut settings, fast)
+                    loom_core::camp_fast::merge_claude_inline_settings(&mut settings, fast)
                         .unwrap();
                     let settings_file = Some(
                         ClaudeLaunchFile::write(&root, &serde_json::to_vec(&settings).unwrap())
@@ -3300,7 +3300,7 @@ mod tests {
                     );
                     #[cfg(windows)]
                     {
-                        use rovai_core::windows_runtime_entrypoint::serialize_command_shim_command_line;
+                        use loom_core::windows_runtime_entrypoint::serialize_command_shim_command_line;
                         use std::ffi::{OsStr, OsString};
                         let serialize = |args: Vec<OsString>| {
                             serialize_command_shim_command_line(
@@ -3821,9 +3821,9 @@ mod tests {
     #[tokio::test]
     #[ignore = "LOOM 自有决定（Claude 禁用，2026-11-18）：AgentExecution 在 spawn 之前就被策略拒绝，这个 explicit×fast×resume 的进程级矩阵已不可达；默认策略由 claude_launch_is_refused_by_policy_before_any_process 断言"]
     async fn nonzero_exit_with_empty_stderr_preserves_structured_provider_failure() {
-        use rovai_core::agent_profile::AdapterKind;
-        use rovai_core::runtime_discovery::{RuntimeSearchEnvironment, with_runtime_configuration};
-        use rovai_core::runtime_startup::{
+        use loom_core::agent_profile::AdapterKind;
+        use loom_core::runtime_discovery::{RuntimeSearchEnvironment, with_runtime_configuration};
+        use loom_core::runtime_startup::{
             RuntimeEnvironmentVariable, RuntimeStartupConfiguration,
         };
         use std::os::unix::fs::PermissionsExt;
@@ -3950,12 +3950,12 @@ mod tests {
                 values.insert("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST".into(), "1".into());
                 request.runtime.reported_version = Some("2.1.287".into());
                 request.runtime.environment =
-                    Some(rovai_core::member_environment::LaunchEnvironment {
+                    Some(loom_core::member_environment::LaunchEnvironment {
                         values: Some(values),
                         overlay: Some(overlay),
                     });
             }
-            request.runtime.camp_fast = Some(rovai_core::camp_fast::FrozenThreadMemberFast {
+            request.runtime.camp_fast = Some(loom_core::camp_fast::FrozenThreadMemberFast {
                 runtime_binding_revision: "test-binding".into(),
                 fast_override: fast,
             });
@@ -4799,7 +4799,7 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(
             events[0].event_type,
-            rovai_core::agent_run_image::IMAGE_EVENT
+            loom_core::agent_run_image::IMAGE_EVENT
         );
         assert_eq!(events[0].payload["images"][0]["data"], "aW1hZ2UtYnl0ZXM=");
         assert_eq!(events[1].event_type, "runtime.action");
@@ -4855,7 +4855,7 @@ mod tests {
         assert_eq!(completed.len(), 2);
         assert_eq!(
             completed[0].event_type,
-            rovai_core::agent_run_image::IMAGE_EVENT
+            loom_core::agent_run_image::IMAGE_EVENT
         );
         let public = &completed[1].payload;
         assert_eq!(completed[1].event_type, "runtime.action");
@@ -5045,7 +5045,7 @@ mod tests {
         .unwrap();
         assert_eq!(captured.final_result.unwrap().result, "done");
         let image = receiver.try_recv().unwrap();
-        assert_eq!(image.event_type, rovai_core::agent_run_image::IMAGE_EVENT);
+        assert_eq!(image.event_type, loom_core::agent_run_image::IMAGE_EVENT);
         assert_eq!(
             image.payload["images"][0]["data"].as_str().unwrap().len(),
             data.len()

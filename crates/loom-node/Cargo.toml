@@ -30,8 +30,8 @@ libc = "0.2"
 
 [dev-dependencies]
 anyhow = "1"
-rovai-host = { path = "../rovai-host" }
-rovai-web = { path = "../rovai-web" }
+loom-host = { path = "../rovai-host" }
+loom-web = { path = "../rovai-web" }
 serde_json = "1"
 tungstenite = "0.29"
 

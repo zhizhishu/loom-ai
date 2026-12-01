@@ -29,8 +29,8 @@ use loom_protocol::computer::COMPUTER_VERSION;
 use loom_protocol::{
     CONNECT_PATH, CliReport, ClientMessage, OutputStream, RunReport, ServerMessage,
 };
-use rovai_core::execution_node::launch_digest;
-use rovai_core::execution_node::{
+use loom_core::execution_node::launch_digest;
+use loom_core::execution_node::{
     CliRecord, DispatchRecord, NextAttempt, NodeStore, OutputWrite, RevokeResult, TaskHost,
     WorkspaceRecord,
 };
@@ -278,10 +278,10 @@ struct AttachGate {
 pub struct Hub {
     sessions: RwLock<Arc<Sessions>>,
     pub(crate) store: NodeStore,
-    core: OnceLock<rovai_core::application::CoreService>,
+    core: OnceLock<loom_core::application::CoreService>,
     pipes: OnceLock<Arc<process_pipe::PipeRegistry>>,
     workspace_transport:
-        OnceLock<Arc<dyn rovai_core::workspace_rpc_transport::WorkspaceRpcTransport>>,
+        OnceLock<Arc<dyn loom_core::workspace_rpc_transport::WorkspaceRpcTransport>>,
     runtime_directory: OnceLock<std::path::PathBuf>,
     workspace_prepare: Mutex<()>,
     builtin_jobs: Arc<tokio::sync::Semaphore>,
@@ -3119,15 +3119,15 @@ async fn run_managed(
         .args(args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null());
-    let spec = rovai_core::managed_process::ManagedProcessLaunchSpec::capture(
+    let spec = loom_core::managed_process::ManagedProcessLaunchSpec::capture(
         &command,
-        rovai_core::managed_process::ManagedProcessPurpose::RuntimeOneShot,
-        rovai_core::managed_process::ManagedStdinPolicy::Null,
-        rovai_core::managed_process::ManagedWindowsArgvDialect::MicrosoftCrt,
+        loom_core::managed_process::ManagedProcessPurpose::RuntimeOneShot,
+        loom_core::managed_process::ManagedStdinPolicy::Null,
+        loom_core::managed_process::ManagedWindowsArgvDialect::MicrosoftCrt,
         format!("node-run:{run_id}"),
     )
     .map_err(|_| "node_runtime_unavailable")?;
-    let mut child = rovai_core::managed_process::ManagedProcess::spawn(spec)
+    let mut child = loom_core::managed_process::ManagedProcess::spawn(spec)
         .map_err(|_| "node_runtime_unavailable")?;
     let stdout_pipe = child.take_stdout();
     let stderr_pipe = child.take_stderr();
@@ -3240,7 +3240,7 @@ pub(crate) async fn shim(
 }
 
 async fn read_loom_status(
-    core: &rovai_core::application::CoreService,
+    core: &loom_core::application::CoreService,
     mission_id: &str,
 ) -> Result<String, &'static str> {
     let plan = core_value(core, "loom.plan.get", mission_id).await?;
@@ -3263,7 +3263,7 @@ async fn read_loom_status(
 }
 
 async fn core_value(
-    core: &rovai_core::application::CoreService,
+    core: &loom_core::application::CoreService,
     method: &str,
     mission_id: &str,
 ) -> Result<Value, &'static str> {

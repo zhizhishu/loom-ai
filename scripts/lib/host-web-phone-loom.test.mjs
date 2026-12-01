@@ -38,7 +38,7 @@ test('iPhone 390x844 keeps the phone flows in one column with the home bar respe
   const executable = await reviewChrome()
   for (const [label, path] of [['Host', binary], ['production Web build', join(uiDirectory, 'index.html')], ['Chrome', executable]]) {
     if (path === null || !await access(path).then(() => true, () => false)) {
-      t.skip(`Requires a built ${label}; run pnpm build:web + cargo build -p rovai-host and set ROVAI_REVIEW_CHROME`)
+      t.skip(`Requires a built ${label}; run pnpm build:web + cargo build -p loom-host and set ROVAI_REVIEW_CHROME`)
       return
     }
   }

@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rovai_core::mcp::McpServerDefinition;
+use loom_core::mcp::McpServerDefinition;
 use serde_json::{Map, Value, json};
 
 const COPILOT_CONFIG_PREFIX: &str = "copilot-mcp-";

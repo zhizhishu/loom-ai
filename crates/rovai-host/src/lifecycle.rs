@@ -1,7 +1,7 @@
 use std::{future::Future, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
-use rovai_core::application::{CoreRunner, CoreService};
+use loom_core::application::{CoreRunner, CoreService};
 use serde_json::json;
 use tokio::task::JoinHandle;
 

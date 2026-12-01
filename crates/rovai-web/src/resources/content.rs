@@ -102,7 +102,7 @@ pub(super) async fn read_known(
     super::blocking(permit, move || scan(&path, selection, known.as_deref())).await
 }
 fn scan(path: &Path, selection: Selection, known: Option<&Analysis>) -> Result<Content> {
-    let file = rovai_core::local_attachment_snapshot::open_resolved_file_without_following(path)?;
+    let file = loom_core::local_attachment_snapshot::open_resolved_file_without_following(path)?;
     #[cfg(test)]
     let file = tests::CountedFile(file);
     let mut file = file;

@@ -36,7 +36,7 @@ function run(command, args) {
 const webBuildDirectory = mkdtempSync(join(tmpdir(), 'loom-server-web-'))
 try {
   run('pnpm', ['build:web', '--outDir', webBuildDirectory])
-  run('cargo', ['build', '--locked', '-p', 'rovai-host', '-p', 'rovai-core', '--bin', 'loom-host', '--bin', 'loom-server', '--bin', 'loom', ...(debug ? [] : ['--release'])])
+  run('cargo', ['build', '--locked', '-p', 'loom-host', '-p', 'loom-core', '--bin', 'loom-host', '--bin', 'loom-server', '--bin', 'loom', ...(debug ? [] : ['--release'])])
   if (customOutput) {
     mkdirSync(dirname(destination), { recursive: true })
     mkdirSync(destination) // Refuse a concurrently created installation, too.

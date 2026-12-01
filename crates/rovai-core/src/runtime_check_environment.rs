@@ -72,7 +72,7 @@ impl Core {
         let search = self.read_runtime_check_environment().await?;
         let _update = self.runtime_search_update.lock().await;
         let current = self.runtime_search_environment.read().await.clone();
-        let configurations = rovai_core::runtime_startup::load_all(&*self.database.lock().await)?;
+        let configurations = loom_core::runtime_startup::load_all(&*self.database.lock().await)?;
         let search = search.with_startup_configurations(configurations);
         let changed = !current.same_inputs(&search);
         let generation = if changed {

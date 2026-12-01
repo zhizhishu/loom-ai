@@ -25,7 +25,7 @@ import { join } from 'node:path'
 export const SCRIPT_NAME = 'accept-cross-device-node'
 export const EVIDENCE_VERSION = 1
 
-/** `rovai_web::HOST_WEB_PROTOCOL_VERSION` (crates/rovai-web/src/lib.rs:43). */
+/** `loom_web::HOST_WEB_PROTOCOL_VERSION` (crates/rovai-web/src/lib.rs:43). */
 export const HOST_WEB_PROTOCOL_VERSION = 5
 
 /** The closed four-runtime set (`loom_protocol::v2_domain::RuntimeKind`). */

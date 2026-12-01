@@ -75,7 +75,7 @@ async function authorized(origin, token, path, options = {}) {
 test('paired login devices survive real Host list/revoke/relogin boundaries', { timeout: 180_000 }, async t => {
   const binary = hostBinary()
   if (!await access(binary).then(() => true, () => false)) {
-    t.skip(`Requires a built Host at ${binary}; run cargo build -p rovai-host`)
+    t.skip(`Requires a built Host at ${binary}; run cargo build -p loom-host`)
     return
   }
   const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-paired-http-')))
@@ -158,7 +158,7 @@ test('phone 390x844 sees and revokes a paired login device on the production Web
   const executable = await reviewChrome()
   for (const [label, path] of [['Host', binary], ['production Web build', join(uiDirectory, 'index.html')], ['Chrome', executable]]) {
     if (path === null || !await access(path).then(() => true, () => false)) {
-      t.skip(`Requires a built ${label}; run pnpm build:web + cargo build -p rovai-host and set ROVAI_TEST_CHROME`)
+      t.skip(`Requires a built ${label}; run pnpm build:web + cargo build -p loom-host and set ROVAI_TEST_CHROME`)
       return
     }
   }

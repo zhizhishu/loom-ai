@@ -1127,6 +1127,81 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 
 [[package]]
+name = "loom-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "chrono",
+ "comrak",
+ "croner",
+ "dirs",
+ "dunce",
+ "flate2",
+ "getrandom 0.3.4",
+ "gif",
+ "image",
+ "json5",
+ "libc",
+ "loom-local-ipc",
+ "loom-private-storage",
+ "loom-protocol",
+ "loom-runtime-entrypoint",
+ "plist",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+ "subtle",
+ "tokio",
+ "toml",
+ "toml_edit",
+ "unicode-normalization",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "loom-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "chrono",
+ "clap",
+ "dirs",
+ "libc",
+ "loom-core",
+ "loom-protocol",
+ "loom-web",
+ "os_pipe",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "loom-local-ipc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "loom-private-storage",
+ "serde",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "loom-node"
 version = "0.1.0"
 dependencies = [
@@ -1135,14 +1210,14 @@ dependencies = [
  "clap",
  "futures-util",
  "libc",
- "loom-protocol",
- "reqwest",
- "rovai-host",
+ "loom-host",
  "loom-local-ipc",
  "loom-private-storage",
  "loom-process-boundary",
+ "loom-protocol",
  "loom-runtime-entrypoint",
- "rovai-web",
+ "loom-web",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",
@@ -1158,6 +1233,34 @@ name = "loom-pi-launcher"
 version = "0.1.0"
 
 [[package]]
+name = "loom-private-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "libc",
+ "serde",
+ "serde_json",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "loom-process-boundary"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "loom-private-storage",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "loom-protocol"
 version = "0.1.0"
 dependencies = [
@@ -1165,6 +1268,43 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "loom-runtime-entrypoint"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "loom-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "axum",
+ "base64",
+ "futures-util",
+ "getrandom 0.3.4",
+ "if-addrs",
+ "loom-core",
+ "loom-private-storage",
+ "loom-protocol",
+ "memchr",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+ "subtle",
+ "tokio",
+ "toml",
+ "tower",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -1644,146 +1784,6 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rovai-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64",
- "chrono",
- "comrak",
- "croner",
- "dirs",
- "dunce",
- "flate2",
- "getrandom 0.3.4",
- "gif",
- "image",
- "json5",
- "libc",
- "loom-protocol",
- "plist",
- "reqwest",
- "ring",
- "loom-local-ipc",
- "loom-private-storage",
- "loom-runtime-entrypoint",
- "rusqlite",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2",
- "subtle",
- "tokio",
- "toml",
- "toml_edit",
- "unicode-normalization",
- "url",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rovai-host"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64",
- "chrono",
- "clap",
- "dirs",
- "libc",
- "loom-protocol",
- "os_pipe",
- "reqwest",
- "rovai-core",
- "rovai-web",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "loom-local-ipc"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "loom-private-storage",
- "serde",
- "tokio",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "loom-private-storage"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dirs",
- "libc",
- "serde",
- "serde_json",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "loom-process-boundary"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "loom-private-storage",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "loom-runtime-entrypoint"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rovai-web"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-stream",
- "axum",
- "base64",
- "futures-util",
- "getrandom 0.3.4",
- "if-addrs",
- "loom-protocol",
- "memchr",
- "rovai-core",
- "loom-private-storage",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2",
- "subtle",
- "tokio",
- "toml",
- "tower",
- "url",
- "uuid",
 ]
 
 [[package]]

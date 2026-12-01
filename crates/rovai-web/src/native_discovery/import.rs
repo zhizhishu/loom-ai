@@ -5,7 +5,7 @@
 //! * [`prepare`] is pure. It re-reads the one admitted file, re-verifies the
 //!   digest, extracts **only** the selected server and normalizes it to
 //!   `{"mcpServers":{name:definition}}` — the exact shape
-//!   `rovai_core::mcp::CreateMcpServerParams` accepts. Nothing here calls Core,
+//!   `loom_core::mcp::CreateMcpServerParams` accepts. Nothing here calls Core,
 //!   so a refused consent, a stale digest or a non-MCP source performs zero
 //!   Core work.
 //! * [`project`] turns Core's `McpMutationResult` into browser-safe facts. The
@@ -13,7 +13,7 @@
 //!   an error message or a log line.
 //!
 //! Core `mcp.servers.create` stores the server `enabled: false` with no member
-//! assignment (`rovai_core::mcp` `McpConfigStore::create`), so an import never
+//! assignment (`loom_core::mcp` `McpConfigStore::create`), so an import never
 //! grants a capability by itself.
 
 use super::parse;

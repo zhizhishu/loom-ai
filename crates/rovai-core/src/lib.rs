@@ -16,7 +16,7 @@
 #![allow(clippy::needless_question_mark)]
 #![allow(clippy::empty_line_after_doc_comments)]
 // Runtime adapters share the same domain implementation as external Core consumers.
-extern crate self as rovai_core;
+extern crate self as loom_core;
 
 mod acp;
 mod antigravity;

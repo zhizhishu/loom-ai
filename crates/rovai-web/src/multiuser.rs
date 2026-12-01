@@ -7,7 +7,7 @@
 //! gate and filter here is skipped and the Host behaves exactly as before.
 
 use anyhow::{Context, Result, ensure};
-use rovai_core::platform::{atomic_write_private_bytes, open_private_read_file};
+use loom_core::platform::{atomic_write_private_bytes, open_private_read_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

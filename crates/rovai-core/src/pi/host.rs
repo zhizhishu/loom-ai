@@ -16,7 +16,7 @@ use std::{fs::OpenOptions, io::Write as _};
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use rovai_core::{
+use loom_core::{
     agent_profile::{AdapterKind, FrozenAgentRuntimeConfig, PiPurgeMode, PiPurgeSelection},
     agent_runtime_adapter::{
         AdapterRuntimeProjection, AdapterRuntimeResolutionInput, AgentRuntimeAdapter,
@@ -365,8 +365,8 @@ impl std::fmt::Display for PiRpcCommandRejected {
 impl std::error::Error for PiRpcCommandRejected {}
 
 fn switch_target_is_explicitly_unavailable(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<rovai_core::runtime::NativeSessionResumeFailure>()
-        == Some(&rovai_core::runtime::NativeSessionResumeFailure::Incompatible)
+    error.downcast_ref::<loom_core::runtime::NativeSessionResumeFailure>()
+        == Some(&loom_core::runtime::NativeSessionResumeFailure::Incompatible)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -385,7 +385,7 @@ fn pi_epoch_disposition(existing: i64, requested: i64) -> PiEpochDisposition {
 }
 
 pub(crate) struct PiHost {
-    credential_redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+    credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     host_instance_id: String,
     child: Mutex<ManagedProcess>,
     stdin: Mutex<ManagedChildStdin>,
@@ -418,7 +418,7 @@ pub(crate) struct PiHost {
 }
 
 struct PiHostLaunch<'a> {
-    environment: Option<&'a rovai_core::member_environment::LaunchEnvironment>,
+    environment: Option<&'a loom_core::member_environment::LaunchEnvironment>,
     executable: &'a Path,
     cwd: &'a Path,
     private_runtime_dir: &'a Path,
@@ -660,7 +660,7 @@ fn configure_host_working_directory(command: &mut Command, cwd: &Path) -> Result
 
 impl PiHost {
     async fn spawn(launch: PiHostLaunch<'_>) -> Result<Arc<Self>> {
-        rovai_core::runtime_discovery::with_launch_environment(
+        loom_core::runtime_discovery::with_launch_environment(
             launch.environment.cloned(),
             Self::spawn_in_environment(launch),
         )
@@ -739,7 +739,7 @@ impl PiHost {
         let prepared_purge = stage_pi_purge(&launch, &config_root, file_access.is_some())?;
 
         let mut command = Command::new(launch.executable);
-        rovai_core::runtime_discovery::configure_runtime_command(AdapterKind::Pi, &mut command);
+        loom_core::runtime_discovery::configure_runtime_command(AdapterKind::Pi, &mut command);
         if let Some(environment) = launch.environment {
             environment.apply(&mut command)?;
         }
@@ -1404,9 +1404,9 @@ impl PiHost {
             } else if requested_provider == "loom" {
                 let fallback = catalog_models.into_iter().flatten().find(|model| {
                     model.get("provider").and_then(Value::as_str)
-                        == Some(rovai_core::pi_provider_settings::PROVIDER_ID)
+                        == Some(loom_core::pi_provider_settings::PROVIDER_ID)
                         && model.get("id").and_then(Value::as_str)
-                            == Some(rovai_core::pi_provider_settings::DEFAULT_MODEL_ID)
+                            == Some(loom_core::pi_provider_settings::DEFAULT_MODEL_ID)
                 });
                 let Some(fallback) = fallback else {
                     return Err(activation_failure(
@@ -1421,10 +1421,10 @@ impl PiHost {
                 // selection falls back to the current managed model instead of
                 // bricking the seeded 主助手. Foreign providers keep the strict
                 // explicit-selection failure.
-                effective_model_id = rovai_core::pi_provider_settings::default_model_identity();
+                effective_model_id = loom_core::pi_provider_settings::default_model_identity();
                 (
-                    rovai_core::pi_provider_settings::PROVIDER_ID.to_string(),
-                    rovai_core::pi_provider_settings::DEFAULT_MODEL_ID.to_string(),
+                    loom_core::pi_provider_settings::PROVIDER_ID.to_string(),
+                    loom_core::pi_provider_settings::DEFAULT_MODEL_ID.to_string(),
                     fallback,
                 )
             } else {
@@ -1872,7 +1872,7 @@ impl PiRuntime {
     /// Private reasoning is only stored through the display scrubber Core already owns.
     pub(crate) fn credential_redactor(
         &self,
-    ) -> Option<&rovai_core::runtime_custom_api::CredentialRedactor> {
+    ) -> Option<&loom_core::runtime_custom_api::CredentialRedactor> {
         self.host.credential_redactor.as_ref()
     }
 
@@ -1914,7 +1914,7 @@ impl PiRuntime {
             || !self.host.is_alive()
             || !self.host.streaming.load(Ordering::Acquire)
         {
-            return Err(rovai_core::steer::ActiveInputNotAccepted.into());
+            return Err(loom_core::steer::ActiveInputNotAccepted.into());
         }
         self.host.retire_after_steer.store(true, Ordering::Release);
         let mut fields = json!({"message":text});
@@ -2510,7 +2510,7 @@ impl PiRpcRuntimeAdapter {
         let spawn_incoming = self.incoming.clone();
         let spawn_builtin_tool_factory = request.builtin_tool_factory.clone();
         let spawn_environment = request.frozen_runtime.environment.clone();
-        let spawn_environment_source = rovai_core::member_environment::launch_source();
+        let spawn_environment_source = loom_core::member_environment::launch_source();
         let spawn_mcp = request.mcp.cloned();
         let spawn_purge = request.frozen_runtime.pi_purge.clone();
         let spawn_agent_id = request.agent_id.to_string();
@@ -2569,7 +2569,7 @@ impl PiRpcRuntimeAdapter {
                     ),
                 },
                 move || async move {
-                    let spawn_environment = rovai_core::member_environment::resolve_for_launch(
+                    let spawn_environment = loom_core::member_environment::resolve_for_launch(
                         spawn_environment_source,
                         spawn_environment,
                     )
@@ -3268,7 +3268,7 @@ fn read_session_locator(root: &Path, expected_id: &str, cwd: &Path) -> Result<Pi
         let missing = error.kind() == std::io::ErrorKind::NotFound;
         let error = anyhow::Error::new(error).context("Pi exact-resume locator is unavailable");
         if missing {
-            error.context(rovai_core::runtime::NativeSessionResumeFailure::Incompatible)
+            error.context(loom_core::runtime::NativeSessionResumeFailure::Incompatible)
         } else {
             error
         }
@@ -3311,7 +3311,7 @@ fn validate_native_session_file(path: &Path, id: &str, cwd: &Path, must_exist: b
         .map_err(|error| {
             if must_exist && error.kind() == std::io::ErrorKind::NotFound {
                 anyhow::Error::new(error)
-                    .context(rovai_core::runtime::NativeSessionResumeFailure::Incompatible)
+                    .context(loom_core::runtime::NativeSessionResumeFailure::Incompatible)
             } else {
                 anyhow::Error::new(error)
             }
@@ -3333,7 +3333,7 @@ fn validate_native_session_file(path: &Path, id: &str, cwd: &Path, must_exist: b
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(anyhow::Error::new(error)
                 .context("Pi Session file is unavailable")
-                .context(rovai_core::runtime::NativeSessionResumeFailure::Incompatible));
+                .context(loom_core::runtime::NativeSessionResumeFailure::Incompatible));
         }
         Err(error) => return Err(error).context("Pi Session file is unavailable"),
     };
@@ -3377,7 +3377,7 @@ fn validate_native_session_file(path: &Path, id: &str, cwd: &Path, must_exist: b
 
 #[cfg(windows)]
 fn create_private_directory(path: &Path) -> Result<()> {
-    rovai_core::platform::prepare_private_directory(path)?;
+    loom_core::platform::prepare_private_directory(path)?;
     Ok(())
 }
 
@@ -3457,7 +3457,7 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     // Windows does not support Unix directory fsync. The shared primitive
     // flushes a private sibling and publishes via MOVEFILE_WRITE_THROUGH,
     // including replacement of resident Host binding/locator documents.
-    rovai_core::platform::atomic_write_private_bytes(path, bytes)
+    loom_core::platform::atomic_write_private_bytes(path, bytes)
 }
 
 #[cfg(not(windows))]
@@ -4336,7 +4336,7 @@ done
                 .steer("idle", &[])
                 .await
                 .unwrap_err()
-                .is::<rovai_core::steer::ActiveInputNotAccepted>()
+                .is::<loom_core::steer::ActiveInputNotAccepted>()
         );
         host.streaming.store(true, Ordering::Release);
         let images = [PiPromptImage {
@@ -4412,7 +4412,7 @@ done
                 .steer("AFTER_STOP", &[])
                 .await
                 .unwrap_err()
-                .is::<rovai_core::steer::ActiveInputNotAccepted>()
+                .is::<loom_core::steer::ActiveInputNotAccepted>()
         );
         assert!(host.retire_after_steer.load(Ordering::Acquire));
         assert!(

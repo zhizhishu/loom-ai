@@ -4,7 +4,7 @@ use super::*;
 mod content;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use content::Selection;
-use rovai_core::draft_client::DraftClient;
+use loom_core::draft_client::DraftClient;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Mutex};
 

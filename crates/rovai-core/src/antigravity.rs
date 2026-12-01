@@ -13,7 +13,7 @@ use std::{
 
 use crate::builtin_tool_runtime::BuiltinToolProcessConfig;
 use anyhow::{Context, Result};
-use rovai_core::{
+use loom_core::{
     agent_profile::FrozenAgentRuntimeConfig,
     agent_run_image::{self, RuntimeImageObservation},
     agent_runtime_adapter::ANTIGRAVITY_RUNTIME_DEFAULT_MODEL_ID,
@@ -226,7 +226,7 @@ impl AntigravityAppRuntimeAdapter {
         // Keep process ownership when the caller is cancelled during the input
         // handoff. Cleanup continues through this registered Run, as for Claude.
         tokio::spawn(async move {
-            let result = rovai_core::runtime_discovery::with_launch_environment(
+            let result = loom_core::runtime_discovery::with_launch_environment(
                 request.runtime.environment.clone(),
                 adapter.run_process(&request, interrupted, launch_handoff, &control),
             )
@@ -402,7 +402,7 @@ impl AntigravityAppRuntimeAdapter {
             return Err(internal.context(RuntimeFailureError::new(failure)));
         }
         let verified_identity =
-            rovai_core::agent_runtime_adapter::observe_executable_file_identity(executable)?;
+            loom_core::agent_runtime_adapter::observe_executable_file_identity(executable)?;
         let preflight = tokio::select! {
             biased;
             _ = &mut interrupted => anyhow::bail!("Antigravity was interrupted during initialization"),
@@ -411,7 +411,7 @@ impl AntigravityAppRuntimeAdapter {
         anyhow::ensure!(
             preflight.result.executable_fingerprint.as_deref()
                 == Some(&request.runtime.executable_fingerprint)
-                && rovai_core::agent_runtime_adapter::observe_executable_file_identity(executable)?
+                && loom_core::agent_runtime_adapter::observe_executable_file_identity(executable)?
                     == verified_identity,
             "Antigravity executable changed during initialization; retry with the updated entry"
         );
@@ -425,8 +425,8 @@ impl AntigravityAppRuntimeAdapter {
             );
         }
         if request.runtime.model.source == "explicit" {
-            let models = rovai_core::agent_runtime_adapter::antigravity_models(preflight.models);
-            rovai_core::agent_runtime_adapter::validate_live_model_selection(
+            let models = loom_core::agent_runtime_adapter::antigravity_models(preflight.models);
+            loom_core::agent_runtime_adapter::validate_live_model_selection(
                 &models,
                 &request.runtime.model.model_id,
                 &request.runtime.model.options,
@@ -536,8 +536,8 @@ impl AntigravityAppRuntimeAdapter {
             runtime_args.push(OsString::from(session_id));
         }
         let mut command = Command::new(executable);
-        rovai_core::runtime_discovery::configure_runtime_command(
-            rovai_core::agent_profile::AdapterKind::AntigravityApp,
+        loom_core::runtime_discovery::configure_runtime_command(
+            loom_core::agent_profile::AdapterKind::AntigravityApp,
             &mut command,
         );
         if let Some(environment) = &request.runtime.environment {
@@ -560,7 +560,7 @@ impl AntigravityAppRuntimeAdapter {
             anyhow::bail!("Antigravity was interrupted before input delivery");
         }
         anyhow::ensure!(
-            rovai_core::agent_runtime_adapter::observe_executable_file_identity(executable)?
+            loom_core::agent_runtime_adapter::observe_executable_file_identity(executable)?
                 == verified_identity,
             "Antigravity executable changed before input delivery"
         );
@@ -1125,7 +1125,7 @@ fn antigravity_public_failure(
         )
     });
     public_runtime_failure_from_output(
-        rovai_core::agent_profile::AdapterKind::AntigravityApp,
+        loom_core::agent_profile::AdapterKind::AntigravityApp,
         origin,
         phase,
         code,
@@ -1236,7 +1236,7 @@ enum AntigravityStdoutCapture {
 
 #[derive(Debug, Default)]
 struct AntigravityStreamCapture {
-    credential_redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+    credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     conversation_id: Option<String>,
     final_result: Option<AntigravityJsonResult>,
     model_observation_emitted: bool,
@@ -1264,7 +1264,7 @@ async fn capture_antigravity_stream<R>(
     runtime_events: Option<&mpsc::UnboundedSender<AntigravityRuntimeEvent>>,
     log_path: &Path,
     native_metrics_root: Option<PathBuf>,
-    credential_redactor: Option<rovai_core::runtime_custom_api::CredentialRedactor>,
+    credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
 ) -> Result<AntigravityStreamCapture>
 where
     R: AsyncRead + Unpin,
@@ -1354,7 +1354,7 @@ async fn process_antigravity_stream_line(
             observe_antigravity_conversation(capture, expected_session_id, conversation_id)?;
             if step["step_type"] == "user_input"
                 && step["state"] == "DONE"
-                && rovai_core::runtime::is_root_output(step)
+                && loom_core::runtime::is_root_output(step)
                 && capture.usage_input_step.is_none()
             {
                 capture.usage_input_step = step["step_index"].as_u64();
@@ -2268,7 +2268,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "manual local Runtime smoke"]
     async fn isolated_completion_real_runtime_smoke() {
-        use rovai_core::agent_profile::{
+        use loom_core::agent_profile::{
             AdapterKind, AdapterPermissionConfig, ResolvedModelSelection,
         };
         use serde_json::json;
@@ -2323,7 +2323,7 @@ mod tests {
                     auth_scope: "local_user".to_string(),
                     reported_version: Some("smoke".to_string()),
                     executable_fingerprint:
-                        rovai_core::agent_runtime_adapter::executable_fingerprint(&executable)
+                        loom_core::agent_runtime_adapter::executable_fingerprint(&executable)
                             .expect("Antigravity companion executable should be readable"),
                     capabilities: vec![
                         "cli.print".to_string(),
@@ -2500,7 +2500,7 @@ mod tests {
         executable: &Path,
         agent_run_id: String,
     ) -> AntigravityRunRequest {
-        use rovai_core::agent_profile::{
+        use loom_core::agent_profile::{
             AdapterKind, AdapterPermissionConfig, ResolvedModelSelection,
         };
         use serde_json::json;
@@ -2526,7 +2526,7 @@ mod tests {
                 executable_path: executable.to_string_lossy().to_string(),
                 auth_scope: "test".to_string(),
                 reported_version: Some("test".to_string()),
-                executable_fingerprint: rovai_core::agent_runtime_adapter::executable_fingerprint(
+                executable_fingerprint: loom_core::agent_runtime_adapter::executable_fingerprint(
                     executable,
                 )
                 .unwrap(),
@@ -3093,7 +3093,7 @@ exit 7
     async fn verified_session_without_final_text_is_a_delivered_failure() {
         use std::os::unix::fs::PermissionsExt;
 
-        use rovai_core::agent_profile::{
+        use loom_core::agent_profile::{
             AdapterKind, AdapterPermissionConfig, ResolvedModelSelection,
         };
         use serde_json::json;
@@ -3151,7 +3151,7 @@ echo "Created conversation 0bdd2166-d420-40c6-94be-70b93eb290c5" > "$log_file"
                     auth_scope: "local_user".to_string(),
                     reported_version: Some("test".to_string()),
                     executable_fingerprint:
-                        rovai_core::agent_runtime_adapter::executable_fingerprint(&executable)
+                        loom_core::agent_runtime_adapter::executable_fingerprint(&executable)
                             .unwrap(),
                     capabilities: vec!["cli.print".to_string()],
                     protocol_version: "antigravity-app-cli-v1".to_string(),
@@ -3202,7 +3202,7 @@ echo "Created conversation 0bdd2166-d420-40c6-94be-70b93eb290c5" > "$log_file"
     async fn interrupt_after_acceptance_terminates_process_and_removes_private_logs() {
         use std::os::unix::fs::PermissionsExt;
 
-        use rovai_core::agent_profile::{
+        use loom_core::agent_profile::{
             AdapterKind, AdapterPermissionConfig, ResolvedModelSelection,
         };
         use serde_json::json;
@@ -3265,7 +3265,7 @@ exec sleep 30
                 executable_path: executable.to_string_lossy().to_string(),
                 auth_scope: "test".to_string(),
                 reported_version: Some("test".to_string()),
-                executable_fingerprint: rovai_core::agent_runtime_adapter::executable_fingerprint(
+                executable_fingerprint: loom_core::agent_runtime_adapter::executable_fingerprint(
                     &executable,
                 )
                 .unwrap(),

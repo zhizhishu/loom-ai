@@ -152,7 +152,7 @@ jobs:
       - name: Build Linux server preview
         run: node scripts/build-server.mjs --target-key linux-x64 --debug
       - name: Build Linux LOOM helper binaries
-        run: cargo +1.97.1 build --locked -p rovai-core -p loom-node -p loom-pi-launcher --bins
+        run: cargo +1.97.1 build --locked -p loom-core -p loom-node -p loom-pi-launcher --bins
       # The Linux half of the same E3 node-channel proof: the production Host this job built,
       # the real TLS hop, run natively instead of under Windows.
       # Shape taken from (no code copied): the Windows step

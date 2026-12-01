@@ -10,7 +10,7 @@ use loom_protocol::builtin_pipe::{BuiltinCallV1, BuiltinReplyV1};
 use loom_protocol::computer::COMPUTER_VERSION;
 use loom_protocol::process_pipe::{PROCESS_PIPE_VERSION, ProcessOpenV1, ProcessPipeCommand};
 use loom_protocol::{ClientMessage, ServerMessage};
-use rovai_core::{
+use loom_core::{
     application::CoreService,
     execution_node::{NodeStore, WorkspaceRecord},
     remote_process::ScopedRemoteLaunch,

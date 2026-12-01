@@ -42,7 +42,7 @@ test('a real Core persists one LOOM plan, its Tasks and its dependency edges ins
   const runtimeFilesRoot = runtimeCampFilesRootForDataDirectory(dataDir)
   // A missing binary must fail as an actionable assertion, not as a Core timeout.
   assert.ok(await lstat(binary).then(() => true, () => false),
-    `${coreProgram} is missing at ${binary}; build it first: cargo build -p rovai-core --bin loom-core`)
+    `${coreProgram} is missing at ${binary}; build it first: cargo build -p loom-core --bin loom-core`)
   const contained = path => {
     const offset = relative(fixture, path)
     return offset !== '' && offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)
@@ -341,14 +341,14 @@ test('a real Core carries one LOOM delivery through release, claim, candidate, r
   // Whole seconds, so a coarse filesystem timestamp cannot fail the "just built" assertion.
   const buildStartedAt = Math.floor(Date.now() / 1000) * 1000
   try {
-    execFileSync('cargo', ['build', '-p', 'rovai-core', '--bin', 'loom-core'], {
+    execFileSync('cargo', ['build', '-p', 'loom-core', '--bin', 'loom-core'], {
       cwd: repository,
       env: { ...process.env, CARGO_TARGET_DIR: cargoTargetDir },
       stdio: 'pipe',
       timeout: 600_000
     })
   } catch (error) {
-    assert.fail(`cargo build -p rovai-core --bin loom-core failed against an empty CARGO_TARGET_DIR: ${error.message}`)
+    assert.fail(`cargo build -p loom-core --bin loom-core failed against an empty CARGO_TARGET_DIR: ${error.message}`)
   }
   const built = await lstat(builtBinary)
   assert.ok(built.mtimeMs >= buildStartedAt,
@@ -357,7 +357,7 @@ test('a real Core carries one LOOM delivery through release, claim, candidate, r
   // release build; the freshly built artifact is the default.
   const launchBinary = process.env.ROVAI_CORE_BIN ?? builtBinary
   assert.ok(await lstat(launchBinary).then(() => true, () => false),
-    `${coreProgram} is missing at ${launchBinary}; build it first: cargo build -p rovai-core --bin loom-core`)
+    `${coreProgram} is missing at ${launchBinary}; build it first: cargo build -p loom-core --bin loom-core`)
   const digest = createHash('sha256').update(await readFile(launchBinary)).digest('hex')
   console.log(`LOOM delivery e2e binary ${launchBinary} sha256=${digest} builtAt=${built.mtime.toISOString()}`)
   const dataDir = process.platform === 'win32'

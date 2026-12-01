@@ -107,7 +107,7 @@ jobs:
           set -euo pipefail
           for owner in a_claimed_loom_batch_rechecks_every_dispatch_before_runtime_start loom_dispatch_writes_one_ledger_row_and_one_delivery_across_restarts pi_purge_selection_roundtrips_without_entering_runtime_permissions; do
             log="$RUNNER_TEMP/$owner.log"
-            cargo test --locked -p rovai-core --features extended-tests --lib "$owner" -- --nocapture > "$log" 2>&1 || { tail -100 "$log"; exit 1; }
+            cargo test --locked -p loom-core --features extended-tests --lib "$owner" -- --nocapture > "$log" 2>&1 || { tail -100 "$log"; exit 1; }
             tail -12 "$log"
             grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || { echo 'Required test owner did not execute exactly once'; exit 1; }
           done

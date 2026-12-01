@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
-use rovai_core::{
+use loom_core::{
     agent_profile::AdapterKind, builtin_tool_transport::LocalIpcEndpoint,
     platform::local_ipc::LocalIpcClientStream,
 };
@@ -510,7 +510,7 @@ fn print_command_help(command: &str, action: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn trace_export_params(flags: &Flags) -> Result<rovai_core::execution_trace::TraceExportParams> {
+fn trace_export_params(flags: &Flags) -> Result<loom_core::execution_trace::TraceExportParams> {
     flags.validate(
         &[
             "since",
@@ -523,7 +523,7 @@ fn trace_export_params(flags: &Flags) -> Result<rovai_core::execution_trace::Tra
         &["json"],
     )?;
     flags.required("output")?;
-    let params = rovai_core::execution_trace::TraceExportParams {
+    let params = loom_core::execution_trace::TraceExportParams {
         since: flags.required("since")?.parse().map_err(|_| {
             CliError::new(
                 "automation_invalid_input",
@@ -552,7 +552,7 @@ fn trace_export_params(flags: &Flags) -> Result<rovai_core::execution_trace::Tra
 async fn trace_export(flags: &Flags) -> Result<()> {
     let params = trace_export_params(flags)?;
     let snapshot = invoke("trace.export", serde_json::to_value(params)?).await?;
-    if snapshot["schemaVersion"] != rovai_core::execution_trace::SCHEMA_VERSION {
+    if snapshot["schemaVersion"] != loom_core::execution_trace::SCHEMA_VERSION {
         return Err(CliError::new(
             "automation_contract_upgrade_required",
             "Unsupported Trace export schema",
@@ -1932,7 +1932,7 @@ mod tests {
         launch_result_exit_code, member_create_params, member_runtime_set_params,
         parse_duration_seconds, terminal_exit_code, terminal_status, trace_export_params,
     };
-    use rovai_core::agent_profile::AdapterKind;
+    use loom_core::agent_profile::AdapterKind;
     use serde_json::json;
 
     #[cfg(windows)]

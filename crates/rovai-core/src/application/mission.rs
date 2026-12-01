@@ -66,9 +66,9 @@ struct UpdateMissionWithAttachmentsParams {
 
 async fn observe_mission_source_attachments(
     inputs: Vec<MissionSourceAttachmentPathInput>,
-) -> Result<Vec<rovai_core::local_attachment_source::LocalAttachmentSourceRef>> {
+) -> Result<Vec<loom_core::local_attachment_source::LocalAttachmentSourceRef>> {
     anyhow::ensure!(
-        inputs.len() <= rovai_core::camp_attachment::MAX_PREPARED_ATTACHMENTS,
+        inputs.len() <= loom_core::camp_attachment::MAX_PREPARED_ATTACHMENTS,
         "mission.too_many_attachments"
     );
     tokio::task::spawn_blocking(move || {
@@ -201,8 +201,8 @@ impl Core {
     }
     pub(super) async fn prepare_mission_workspace(
         &self,
-        candidate: &rovai_core::runtime::QueuedAgentRunCandidate,
-    ) -> Result<Option<rovai_core::runtime::AgentRunWorkspace>> {
+        candidate: &loom_core::runtime::QueuedAgentRunCandidate,
+    ) -> Result<Option<loom_core::runtime::AgentRunWorkspace>> {
         self.prepare_mission_execution_workspace(
             &candidate.camp_id,
             candidate.execution_workspace(),
@@ -216,9 +216,9 @@ impl Core {
     pub(super) async fn prepare_mission_execution_workspace(
         &self,
         camp_id: &str,
-        mut execution: rovai_core::runtime::AgentRunWorkspace,
-        candidate: Option<&rovai_core::runtime::QueuedAgentRunCandidate>,
-    ) -> Result<Option<rovai_core::runtime::AgentRunWorkspace>> {
+        mut execution: loom_core::runtime::AgentRunWorkspace,
+        candidate: Option<&loom_core::runtime::QueuedAgentRunCandidate>,
+    ) -> Result<Option<loom_core::runtime::AgentRunWorkspace>> {
         let _preparation = self.mission_workspace_gate.lock().await;
         let (mission, existing, host) = {
             let mut database = self.database.lock().await;

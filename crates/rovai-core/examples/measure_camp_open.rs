@@ -1,7 +1,7 @@
 //! Read-only production Read Side benchmark, never a Core/Runtime startup.
 #[cfg(feature = "slow-tests")]
 fn main() -> anyhow::Result<()> {
-    use rovai_core::{db::Database, read_model::ReadModelService};
+    use loom_core::{db::Database, read_model::ReadModelService};
     use std::{path::Path, time::Instant};
     let args: Vec<_> = std::env::args().collect();
     anyhow::ensure!(
@@ -44,7 +44,7 @@ fn main() -> anyhow::Result<()> {
                 .filter(|run| ["running", "waiting", "queued"].contains(&run.status.as_str()))
             {
                 let start = Instant::now();
-                let page = rovai_core::execution_window::read_page(
+                let page = loom_core::execution_window::read_page(
                     &mut database,
                     &args[2],
                     &run.id,
@@ -56,7 +56,7 @@ fn main() -> anyhow::Result<()> {
                 execution_bytes += serde_json::to_vec(&page)?.len();
                 if page.has_more {
                     let start = Instant::now();
-                    rovai_core::execution_window::read_page(
+                    loom_core::execution_window::read_page(
                         &mut database,
                         &args[2],
                         &run.id,

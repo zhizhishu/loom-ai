@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use rovai_core::agent_profile::AdapterKind;
+use loom_core::agent_profile::AdapterKind;
 use serde::{Deserialize, Serialize};
 #[cfg(all(test, feature = "extended-tests"))]
 use tokio::sync::Notify;
@@ -1042,7 +1042,7 @@ impl RuntimeOwnerRecordStore {
                 }
             },
         };
-        rovai_core::platform::private_storage::atomic_write_private_bytes(
+        loom_core::platform::private_storage::atomic_write_private_bytes(
             &self.record_path(process_id),
             &serde_json::to_vec(&record)?,
         )?;
@@ -1058,7 +1058,7 @@ impl RuntimeOwnerRecordStore {
             record.reaped = true;
             if let Ok(data) = serde_json::to_vec(&record) {
                 let _ =
-                    rovai_core::platform::private_storage::atomic_write_private_bytes(&path, &data);
+                    loom_core::platform::private_storage::atomic_write_private_bytes(&path, &data);
             }
         } else {
             self.remove(process_id);
@@ -1101,7 +1101,7 @@ impl RuntimeOwnerRecordStore {
                 } else {
                     record.run_lease = None;
                     if let Ok(data) = serde_json::to_vec(&record) {
-                        let _ = rovai_core::platform::private_storage::atomic_write_private_bytes(
+                        let _ = loom_core::platform::private_storage::atomic_write_private_bytes(
                             &entry.path(),
                             &data,
                         );
@@ -1215,7 +1215,7 @@ impl RuntimeOwnerRecordStore {
                 if remove_record && _record.run_lease.is_some() {
                     _record.reaped = true;
                     if let Ok(data) = serde_json::to_vec(&_record) {
-                        let _ = rovai_core::platform::private_storage::atomic_write_private_bytes(
+                        let _ = loom_core::platform::private_storage::atomic_write_private_bytes(
                             &path, &data,
                         );
                     }

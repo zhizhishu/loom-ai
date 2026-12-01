@@ -143,7 +143,7 @@ jobs:
           # workspace owns the [bin] declarations that rename src/bin/rovai-server.rs and
           # src/bin/rovai.rs to loom-server/loom; this gate fails closed (never falls back)
           # until those target/debug names exist.
-          cargo build --locked -p rovai-host -p rovai-core -p loom-pi-launcher -p loom-node --bins --jobs 2
+          cargo build --locked -p loom-host -p loom-core -p loom-pi-launcher -p loom-node --bins --jobs 2
           if ($LASTEXITCODE -ne 0) { throw 'Fresh Host/launcher build failed' }
           if (!(Test-Path target/debug/loom-host.exe)) { throw 'Fresh Host binary missing' }
           if (!(Test-Path target/debug/loom-server.exe)) { throw 'Fresh Server binary missing' }
@@ -186,7 +186,7 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'loom-codex-policy-test.log'
-          cargo test --locked -p rovai-core --lib codex::native_policy_tests::effective_sandbox_readback_matches_the_requested_mode_or_fails_closed -- --exact *> $log
+          cargo test --locked -p loom-core --lib codex::native_policy_tests::effective_sandbox_readback_matches_the_requested_mode_or_fails_closed -- --exact *> $log
           $code = $LASTEXITCODE
           Get-Content -LiteralPath $log -Tail 30
           if ($code -ne 0) { throw 'Native Codex policy regression failed to compile or pass' }
@@ -208,7 +208,7 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'loom-core-library-tests.log'
-          cargo test --locked -p rovai-core --lib *> $log
+          cargo test --locked -p loom-core --lib *> $log
           $code = $LASTEXITCODE
           Get-Content -LiteralPath $log -Tail 60
           if ($code -ne 0) { throw 'Core library regression failed' }
@@ -221,19 +221,19 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'loom-computer-safety-tests.log'
-          cargo test --locked -p rovai-web --lib computer_agent::tests:: -- --test-threads=1 *> $log
+          cargo test --locked -p loom-web --lib computer_agent::tests:: -- --test-threads=1 *> $log
           $code = $LASTEXITCODE
           Get-Content -LiteralPath $log -Tail 35
           if ($code -ne 0) { throw 'Assistant computer authorization regression failed' }
           $text = Get-Content -LiteralPath $log -Raw
           if ($text -notmatch 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;') { throw 'Assistant computer tests did not execute' }
-          cargo test --locked -p rovai-web --lib computer::tests:: -- --test-threads=1 *> $log
+          cargo test --locked -p loom-web --lib computer::tests:: -- --test-threads=1 *> $log
           $code = $LASTEXITCODE
           Get-Content -LiteralPath $log -Tail 25
           if ($code -ne 0) { throw 'Manual computer consent or lease regression failed' }
           $text = Get-Content -LiteralPath $log -Raw
           if ($text -notmatch 'test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;') { throw 'Manual computer tests did not execute' }
-          cargo test --locked -p rovai-web --lib nodes::tests:: -- --test-threads=1 *> $log
+          cargo test --locked -p loom-web --lib nodes::tests:: -- --test-threads=1 *> $log
           $code = $LASTEXITCODE
           Get-Content -LiteralPath $log -Tail 25
           if ($code -ne 0) { throw 'Node pairing, workspace, or shim regression failed' }

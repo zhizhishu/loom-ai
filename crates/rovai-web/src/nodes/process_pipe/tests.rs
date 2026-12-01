@@ -21,7 +21,7 @@ use loom_protocol::builtin_pipe::BUILTIN_PIPE_VERSION;
 use loom_protocol::run_bundle::{
     BundleArtifact, BundleFile, RUN_BUNDLE_VERSION, RunBundleV1, bundle_digest,
 };
-use rovai_core::execution_node::NodeStore;
+use loom_core::execution_node::NodeStore;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
 
@@ -739,7 +739,7 @@ fn open_conversion_is_pure_and_refuses_identity_mismatch() {
             logical_session_id: "session-1".into(),
             workspace_id: "work-1".into(),
         },
-        target: rovai_core::remote_process::FrozenRemoteTarget {
+        target: loom_core::remote_process::FrozenRemoteTarget {
             node_id: "node-b".into(),
             node_generation: 7,
             workspace_id: "work-1".into(),
@@ -752,7 +752,7 @@ fn open_conversion_is_pure_and_refuses_identity_mismatch() {
         arguments: vec![RemoteArgument::Literal {
             value: "--print".into(),
         }],
-        environment: rovai_core::remote_process::NonSecretEnvironment::default(),
+        environment: loom_core::remote_process::NonSecretEnvironment::default(),
         bundle: None,
     };
     let open = open_from_launch(&launch, "ctl-test").expect("open");

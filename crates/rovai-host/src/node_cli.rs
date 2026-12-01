@@ -6,7 +6,7 @@
 use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use loom_protocol::CONNECT_PATH;
-use rovai_web::HOST_WEB_PROTOCOL_VERSION;
+use loom_web::HOST_WEB_PROTOCOL_VERSION;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -52,7 +52,7 @@ pub(crate) fn publish_listener(data_dir: &Path, listen: &str) -> Result<()> {
         "origin": format!("http://{listen}"),
         "pid": std::process::id(),
     }))?;
-    rovai_core::platform::atomic_write_private_bytes(&listener_path(data_dir), &body)
+    loom_core::platform::atomic_write_private_bytes(&listener_path(data_dir), &body)
 }
 
 pub(crate) fn remove_listener(data_dir: &Path) {
@@ -350,7 +350,7 @@ fn read_listener(data_dir: &Path) -> Result<ListenerFile> {
 }
 
 fn administrator_token(data_dir: &Path) -> Result<String> {
-    if let Some(token) = rovai_web::stored_administrator_token(data_dir)? {
+    if let Some(token) = loom_web::stored_administrator_token(data_dir)? {
         return Ok(token);
     }
     let path = data_dir.join("server-token");

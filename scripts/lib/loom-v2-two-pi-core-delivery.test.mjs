@@ -128,7 +128,7 @@ test('a real Core holds two concurrent real Pi workers on one Mission and keeps 
   }
   // A missing binary must fail as an actionable assertion, not as a Core startup timeout.
   assert.ok(await lstat(binary).then(() => true, () => false),
-    `Core is missing at ${binary}; build it first: cargo build -p rovai-core --bin loom-core`)
+    `Core is missing at ${binary}; build it first: cargo build -p loom-core --bin loom-core`)
   const binarySha256 = sha256Of(await readFile(binary))
   // The protected root is created by Core itself: a plain `mkdir` would inherit ACLs and be refused.
   const dataDir = JSON.parse(execFileSync(binary, ['--prepare-windows-data-root', join(fixture, 'formal')], { encoding: 'utf8' })).core

@@ -1,11 +1,11 @@
 [package]
-name = "rovai-core"
+name = "loom-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# The crate/package name stays `rovai-core`; only the user-visible program names
-# change to LOOM spelling. Explicit targets keep the existing sources: the
+# The crate/package name is `loom-core`; the user-visible program names also use
+# LOOM spelling. Explicit targets keep the existing sources: the
 # delivered Core stdio executable stays `src/main.rs`, and the bundled Agent CLI
 # helper comes from `src/bin/rovai.rs` (which owns the `rovai/app_cli.rs` module).
 [[bin]]

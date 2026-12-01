@@ -26,7 +26,7 @@ impl ActiveInputRuntime {
 impl Core {
     pub(super) async fn dispatch_active_input(
         &self,
-        pending: rovai_core::steer::PendingInput,
+        pending: loom_core::steer::PendingInput,
     ) -> bool {
         let result = self.deliver_active_input(&pending).await;
         if let Err(error) = result {
@@ -34,7 +34,7 @@ impl Core {
             let mut database = self.database.lock().await;
             let recorded = (|| -> Result<()> {
                 let tx = database.connection_mut().transaction()?;
-                rovai_core::steer::fail_preparation(&tx, &pending.delivery_id)?;
+                loom_core::steer::fail_preparation(&tx, &pending.delivery_id)?;
                 tx.commit()?;
                 Ok(())
             })();
@@ -60,10 +60,10 @@ impl Core {
         true
     }
 
-    async fn deliver_active_input(&self, pending: &rovai_core::steer::PendingInput) -> Result<()> {
+    async fn deliver_active_input(&self, pending: &loom_core::steer::PendingInput) -> Result<()> {
         let execution = {
             let database = self.database.lock().await;
-            let availability = rovai_core::steer::active_input_availability(
+            let availability = loom_core::steer::active_input_availability(
                 database.connection(),
                 &pending.agent_run_id,
                 pending.execution_epoch,
@@ -131,7 +131,7 @@ impl Core {
             let json: String = database.connection().query_row(
                 "SELECT m.source_attachments_json FROM camp_message m JOIN camp_message_delivery d ON d.message_id=m.id WHERE d.id=?1",
                 [&pending.delivery_id], |r|r.get(0))?;
-            rovai_core::local_attachment_source::parse_source_attachments(&json)?
+            loom_core::local_attachment_source::parse_source_attachments(&json)?
         };
         let workspace_root = execution.workspace.execution_root.clone();
         let paths = tokio::task::spawn_blocking(move || {
@@ -144,7 +144,7 @@ impl Core {
         .context("Source Attachment input resolver task failed")??;
         let (context, input) = {
             let mut database = self.database.lock().await;
-            if !rovai_core::steer::active_input_availability(
+            if !loom_core::steer::active_input_availability(
                 database.connection(),
                 &pending.agent_run_id,
                 pending.execution_epoch,
@@ -159,7 +159,7 @@ impl Core {
                     .is_none()
             {
                 let tx = database.connection_mut().transaction()?;
-                rovai_core::steer::return_to_queue(
+                loom_core::steer::return_to_queue(
                     &tx,
                     &pending.delivery_id,
                     &chrono::Utc::now().to_rfc3339(),
@@ -175,7 +175,7 @@ impl Core {
                 &MaterializeContextRequest {
                     agent_run_id: &pending.agent_run_id,
                     execution_epoch: pending.execution_epoch,
-                    charter_delivery_mode: rovai_core::context::charter_delivery_mode_for_adapter(
+                    charter_delivery_mode: loom_core::context::charter_delivery_mode_for_adapter(
                         execution.runtime.adapter_kind,
                     ),
                     max_payload_bytes: runtime_max_context_payload_bytes(&execution.runtime),
@@ -227,7 +227,7 @@ impl Core {
             }
             Err(error)
                 if error
-                    .downcast_ref::<rovai_core::steer::ActiveInputNotAccepted>()
+                    .downcast_ref::<loom_core::steer::ActiveInputNotAccepted>()
                     .is_some()
                     || error
                         .downcast_ref::<codex::CodexResponseError>()
@@ -240,7 +240,7 @@ impl Core {
                     &error.to_string(),
                 )?;
                 let tx = database.connection_mut().transaction()?;
-                rovai_core::steer::return_to_queue(
+                loom_core::steer::return_to_queue(
                     &tx,
                     &pending.delivery_id,
                     &chrono::Utc::now().to_rfc3339(),
@@ -294,7 +294,7 @@ impl Core {
     async fn queue_unsubmitted_input(&self, delivery_id: &str) -> Result<()> {
         let mut database = self.database.lock().await;
         let tx = database.connection_mut().transaction()?;
-        rovai_core::steer::return_to_queue(&tx, delivery_id, &chrono::Utc::now().to_rfc3339())?;
+        loom_core::steer::return_to_queue(&tx, delivery_id, &chrono::Utc::now().to_rfc3339())?;
         tx.commit()?;
         Ok(())
     }

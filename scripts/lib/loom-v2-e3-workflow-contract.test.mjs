@@ -39,7 +39,7 @@ test('V2 E3 CI pins versions and isolates both native Host and managed Pi', () =
   assert.match(workflow, /pnpm@11\.20\.0/)
   assert.match(workflow, /rustup toolchain install 1\.97\.1/)
   assert.match(workflow, /pnpm install --frozen-lockfile/)
-  assert.match(workflow, /cargo build --locked -p rovai-host -p rovai-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
+  assert.match(workflow, /cargo build --locked -p loom-host -p loom-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
   assert.match(workflow, /pnpm build:web/)
   assert.equal(sourcePackage.dependencies['@earendil-works/pi-coding-agent'], '0.85.1')
   assert.match(workflow, /npm ci --prefix \$sourceRoot --ignore-scripts --no-audit --no-fund/)
@@ -319,11 +319,11 @@ test('candidate runs the rovai-web node unit tests fail-closed in the computer s
   assert.match(step, /^ {8}shell: pwsh\r?$/m)
   assert.match(step, /^ {10}\$log = Join-Path \$env:RUNNER_TEMP 'loom-computer-safety-tests\.log'\r?$/m)
   // Exact command: a different package, filter or thread setting is a different gate.
-  const command = 'cargo test --locked -p rovai-web --lib nodes::tests:: -- --test-threads=1 *> $log'
+  const command = 'cargo test --locked -p loom-web --lib nodes::tests:: -- --test-threads=1 *> $log'
   assert.equal(step.split(/\r?\n/).filter(line => line.trim() === command).length, 1,
     'the node unit tests must run exactly once with the exact package, filter and thread setting')
   // The gate belongs to this step and must stay after both existing computer gates.
-  const manualComputer = step.indexOf('cargo test --locked -p rovai-web --lib computer::tests::')
+  const manualComputer = step.indexOf('cargo test --locked -p loom-web --lib computer::tests::')
   const nodeTests = step.indexOf(command)
   assert.ok(manualComputer > 0 && nodeTests > manualComputer,
     'the node unit tests must run after the existing computer gates in the same step')
@@ -382,7 +382,7 @@ test('candidate workflow references only loom-named executables', () => {
   }
   // Unchanged contracts: crate/package names, ROVAI_* environment variables and
   // the Core data paths keep their existing spelling.
-  assert.match(workflow, /cargo build --locked -p rovai-host -p rovai-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
+  assert.match(workflow, /cargo build --locked -p loom-host -p loom-core -p loom-pi-launcher -p loom-node --bins --jobs 2/)
   assert.match(workflow, /\$env:ROVAI_HOST_BIN = /)
   assert.match(workflow, /crates\/rovai-core\/src\/db\.rs/)
   // The personal-preview assembly copies exactly the loom-named executables.

@@ -1,11 +1,11 @@
 [package]
-name = "rovai-host"
+name = "loom-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# The crate/package name stays `rovai-host`; only the user-visible program names
-# change to LOOM spelling. Explicit targets keep source paths stable: the
+# The crate/package name is `loom-host`; the user-visible program names also use
+# LOOM spelling. Explicit targets keep source paths stable: the
 # `loom-host` compatibility entry is `src/main.rs`, the standalone Server entry
 # is `src/bin/rovai-server.rs`.
 [[bin]]
@@ -23,8 +23,8 @@ anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 base64 = "0.22"
 loom-protocol = { path = "../loom-protocol" }
-rovai-core = { path = "../rovai-core" }
-rovai-web = { path = "../rovai-web" }
+loom-core = { path = "../rovai-core" }
+loom-web = { path = "../rovai-web" }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
