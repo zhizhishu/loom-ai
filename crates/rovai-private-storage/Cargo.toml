@@ -1,5 +1,5 @@
 [package]
-name = "rovai-private-storage"
+name = "loom-private-storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,7 +1,7 @@
 use crate::discover::resolve_executable;
 use crate::{CliReport, shim};
 use crate::legacy_run::{Journal, LaunchKey, Phase};
-use rovai_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy};
+use loom_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy};
 use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
@@ -1639,7 +1639,7 @@ fn child_path(
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use rovai_process_boundary::NativeProcess;
+    use loom_process_boundary::NativeProcess;
     use std::{
         fs,
         io::Write,

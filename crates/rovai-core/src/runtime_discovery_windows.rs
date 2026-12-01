@@ -1,5 +1,5 @@
 //! Compatibility re-exports for the shared Windows entrypoint owner.
-pub(crate) use rovai_runtime_entrypoint::*;
+pub(crate) use loom_runtime_entrypoint::*;
 
 #[cfg(test)]
 pub(crate) fn resolve_codex_cmd_shim(shim_path: &std::path::Path) -> Option<std::path::PathBuf> {

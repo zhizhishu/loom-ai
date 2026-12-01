@@ -12,7 +12,7 @@ fn launch(id: &str) -> ProcessOpenV1 {
         owner: AgentRunOwner { agent_run_id: "run-one".into(), execution_epoch: 9 },
         builtin_tasks_enabled: false,
         adapter_kind: "fixture".into(), catalog_generation: 1,
-        program_identity: rovai_process_boundary::inspect_application_identity(&std::env::current_exe().unwrap()).unwrap(),
+        program_identity: loom_process_boundary::inspect_application_identity(&std::env::current_exe().unwrap()).unwrap(),
         program: std::env::current_exe().unwrap().to_string_lossy().into(),
         cwd: std::env::current_dir().unwrap().to_string_lossy().into(),
         args: vec![], environment: vec![], bundle: None,
@@ -23,7 +23,7 @@ fn private_root(name: &str) -> PathBuf {
     #[cfg(unix)]
     { use std::os::unix::fs::DirBuilderExt; std::fs::DirBuilder::new().mode(0o700).create(&path).unwrap(); }
     #[cfg(windows)]
-    { rovai_private_storage::create_private_directory(&path).unwrap(); }
+    { loom_private_storage::create_private_directory(&path).unwrap(); }
     path
 }
 fn spec(root: &Path, mode: &str) -> ProcessSpec {

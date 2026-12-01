@@ -6,7 +6,7 @@ use crate::{
     workspace_authority::WorkspaceAuthority,
 };
 use loom_protocol::process_pipe::ProcessOpenV1;
-use rovai_process_boundary::{ProcessSpec, StdinPolicy};
+use loom_process_boundary::{ProcessSpec, StdinPolicy};
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
 pub(crate) fn prepare(
@@ -131,7 +131,7 @@ pub(crate) fn local_environment_for_adapter(
 
 fn native_temporary_directory(material_root: &Path) -> Result<String, &'static str> {
     let temporary = material_root.join("tmp");
-    rovai_private_storage::prepare_private_directory(&temporary)
+    loom_private_storage::prepare_private_directory(&temporary)
         .map_err(|_| "pipe_private_storage")?;
     let canonical = temporary
         .canonicalize()
@@ -157,7 +157,7 @@ mod tests {
     fn native_windows_temporary_directory_roundtrips_to_private_identity() {
         let parent =
             std::env::temp_dir().join(format!("loom-native-temp-{}", uuid::Uuid::new_v4()));
-        let root = rovai_private_storage::create_private_directory(&parent).unwrap();
+        let root = loom_private_storage::create_private_directory(&parent).unwrap();
         let result = (|| {
             let visible = native_temporary_directory(&root).unwrap();
             assert!(!visible.starts_with(r"\\?\"));
@@ -165,7 +165,7 @@ mod tests {
             let expected = root.join("tmp").canonicalize().unwrap();
             assert!(Path::new(&visible).is_dir());
             assert_eq!(Path::new(&visible).canonicalize().unwrap(), expected);
-            rovai_private_storage::admit_private_directory(&expected).unwrap();
+            loom_private_storage::admit_private_directory(&expected).unwrap();
             std::fs::write(Path::new(&visible).join("same-directory"), b"native-path").unwrap();
             assert_eq!(
                 std::fs::read(expected.join("same-directory")).unwrap(),

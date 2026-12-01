@@ -1,5 +1,5 @@
 [package]
-name = "rovai-local-ipc"
+name = "loom-local-ipc"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,5 +15,5 @@ tokio = { version = "1", features = ["io-util", "macros", "rt", "rt-multi-thread
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-rovai-private-storage = { path = "../rovai-private-storage" }
+loom-private-storage = { path = "../rovai-private-storage" }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security"] }

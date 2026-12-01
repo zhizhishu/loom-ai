@@ -1138,10 +1138,10 @@ dependencies = [
  "loom-protocol",
  "reqwest",
  "rovai-host",
- "rovai-local-ipc",
- "rovai-private-storage",
- "rovai-process-boundary",
- "rovai-runtime-entrypoint",
+ "loom-local-ipc",
+ "loom-private-storage",
+ "loom-process-boundary",
+ "loom-runtime-entrypoint",
  "rovai-web",
  "serde",
  "serde_json",
@@ -1667,9 +1667,9 @@ dependencies = [
  "plist",
  "reqwest",
  "ring",
- "rovai-local-ipc",
- "rovai-private-storage",
- "rovai-runtime-entrypoint",
+ "loom-local-ipc",
+ "loom-private-storage",
+ "loom-runtime-entrypoint",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1710,11 +1710,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "rovai-local-ipc"
+name = "loom-local-ipc"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "rovai-private-storage",
+ "loom-private-storage",
  "serde",
  "tokio",
  "uuid",
@@ -1722,7 +1722,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rovai-private-storage"
+name = "loom-private-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1735,12 +1735,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "rovai-process-boundary"
+name = "loom-process-boundary"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
- "rovai-private-storage",
+ "loom-private-storage",
  "serde",
  "serde_json",
  "sha2",
@@ -1750,7 +1750,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rovai-runtime-entrypoint"
+name = "loom-runtime-entrypoint"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -1773,7 +1773,7 @@ dependencies = [
  "loom-protocol",
  "memchr",
  "rovai-core",
- "rovai-private-storage",
+ "loom-private-storage",
  "serde",
  "serde_json",
  "serde_yaml",

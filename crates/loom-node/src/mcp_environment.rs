@@ -214,7 +214,7 @@ fn unique_binding<'a>(
 fn read_bindings(data_dir: &Path) -> Result<(Bindings, String), &'static str> {
     admit_directory(data_dir)?;
     let path = data_dir.join(BINDINGS_FILE);
-    let file = rovai_private_storage::open_private_read_file(&path)
+    let file = loom_private_storage::open_private_read_file(&path)
         .map_err(|_| "pipe_mcp_reference_bindings")?;
     #[cfg(unix)]
     {
@@ -245,7 +245,7 @@ fn admit_directory(data_dir: &Path) -> Result<(), &'static str> {
     // The file open admits this parent on Windows as well; the explicit form
     // keeps a replaced or permissive directory from being read on either OS.
     #[cfg(windows)]
-    rovai_private_storage::admit_private_directory(data_dir)
+    loom_private_storage::admit_private_directory(data_dir)
         .map_err(|_| "pipe_mcp_reference_bindings")?;
     #[cfg(unix)]
     {
@@ -332,7 +332,7 @@ mod tests {
                 .unwrap();
         }
         #[cfg(windows)]
-        rovai_private_storage::create_private_directory(&path).unwrap();
+        loom_private_storage::create_private_directory(&path).unwrap();
         path
     }
 
@@ -340,7 +340,7 @@ mod tests {
         use std::io::Write as _;
         let path = root.join(BINDINGS_FILE);
         let _ = std::fs::remove_file(&path);
-        let mut file = rovai_private_storage::create_private_new_file(&path).unwrap();
+        let mut file = loom_private_storage::create_private_new_file(&path).unwrap();
         file.write_all(bytes).unwrap();
     }
 
@@ -495,7 +495,7 @@ mod tests {
     }
 
     struct NativeRpc {
-        stdin: rovai_process_boundary::ProcessStdin,
+        stdin: loom_process_boundary::ProcessStdin,
         lines: tokio::sync::mpsc::Receiver<String>,
         sequence: u64,
         notifications: Vec<Value>,
@@ -604,7 +604,7 @@ mod tests {
         python_bin: &std::ffi::OsStr,
         fixture: &Path,
     ) -> bool {
-        use rovai_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy};
+        use loom_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy};
 
         let duration = std::time::Duration::from_secs;
         assert!(

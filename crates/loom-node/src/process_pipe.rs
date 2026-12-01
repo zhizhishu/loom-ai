@@ -11,7 +11,7 @@ use loom_protocol::process_pipe::{
     ProcessControlBody, ProcessControlReply, ProcessInputV1, ProcessOpenV1,
     ProcessOutputBody, ProcessOutputEvent, ProcessSessionOwner, RemoteProcessKey, digest, valid_id,
 };
-use rovai_process_boundary::{NativeProcess, ProcessSpec, ProcessStdin, StdinPolicy};
+use loom_process_boundary::{NativeProcess, ProcessSpec, ProcessStdin, StdinPolicy};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -663,12 +663,12 @@ fn private_directory(path: &Path) -> PipeResult<PathBuf> {
             Err(_) => return Err("pipe_private_directory"),
         }
     }
-    rovai_private_storage::prepare_private_directory(path).map_err(|_| "pipe_private_directory")
+    loom_private_storage::prepare_private_directory(path).map_err(|_| "pipe_private_directory")
 }
 fn create_ledger(path: &Path, ledger: &Ledger) -> PipeResult<()> {
     let bytes = serde_json::to_vec(ledger).map_err(|_| "pipe_journal_encoding")?;
     if bytes.len() > JOURNAL_LIMIT { return Err("pipe_journal_limit"); }
-    let mut file = rovai_private_storage::create_private_new_file(path).map_err(|_| "pipe_journal_create")?;
+    let mut file = loom_private_storage::create_private_new_file(path).map_err(|_| "pipe_journal_create")?;
     file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|_| "pipe_journal_write")?;
     #[cfg(unix)]
     std::fs::File::open(path.parent().ok_or("pipe_journal_parent")?)
@@ -678,10 +678,10 @@ fn create_ledger(path: &Path, ledger: &Ledger) -> PipeResult<()> {
 fn save_ledger(path: &Path, ledger: &Ledger) -> PipeResult<()> {
     let bytes = serde_json::to_vec(ledger).map_err(|_| "pipe_journal_encoding")?;
     if bytes.len() > JOURNAL_LIMIT { return Err("pipe_journal_limit"); }
-    rovai_private_storage::atomic_write_private_bytes(path, &bytes).map_err(|_| "pipe_journal_write")
+    loom_private_storage::atomic_write_private_bytes(path, &bytes).map_err(|_| "pipe_journal_write")
 }
 fn read_ledger(path: &Path) -> PipeResult<Ledger> {
-    let file = rovai_private_storage::open_private_read_file(path).map_err(|_| "pipe_journal_read")?;
+    let file = loom_private_storage::open_private_read_file(path).map_err(|_| "pipe_journal_read")?;
     let mut bytes = Vec::new();
     file.take(JOURNAL_LIMIT as u64 + 1).read_to_end(&mut bytes).map_err(|_| "pipe_journal_read")?;
     if bytes.len() > JOURNAL_LIMIT { return Err("pipe_journal_limit"); }

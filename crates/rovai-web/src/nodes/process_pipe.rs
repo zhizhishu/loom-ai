@@ -1798,7 +1798,7 @@ impl PipeRegistry {
     /// adopted; a corrupt child is preserved and simply not reported.
     pub(crate) fn new(hub: Weak<Hub>, data_dir: &Path) -> Result<Arc<Self>, &'static str> {
         let root = data_dir.join(PIPE_ROOT);
-        rovai_private_storage::prepare_private_directory(&root).map_err(|_| "pipe_storage")?;
+        loom_private_storage::prepare_private_directory(&root).map_err(|_| "pipe_storage")?;
         let controller_id = format!("ctl{}", uuid::Uuid::new_v4().simple());
         let receipts = read_control_log(&root);
         let mut orphans: HashMap<RemoteProcessKey, Arc<OrphanRecord>> = HashMap::new();
@@ -2560,7 +2560,7 @@ impl PipeRegistry {
             return Err(());
         }
         let written = tokio::task::spawn_blocking(move || {
-            rovai_private_storage::atomic_write_private_bytes(&path, &bytes)
+            loom_private_storage::atomic_write_private_bytes(&path, &bytes)
         })
         .await
         .map_err(|_| ())?;
@@ -2575,7 +2575,7 @@ fn read_control_log(root: &Path) -> ControlLog {
     {
         use std::io::Read;
         let path = root.join(CONTROL_RECEIPTS);
-        let Ok(file) = rovai_private_storage::open_private_read_file(&path) else {
+        let Ok(file) = loom_private_storage::open_private_read_file(&path) else {
             return ControlLog::empty();
         };
         let mut bytes = Vec::new();

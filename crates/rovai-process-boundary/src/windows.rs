@@ -55,7 +55,7 @@ use super::{
     ProcessStderr, ProcessStdin, ProcessStdout, ProcessSpec,
     StdinPolicy, WindowsArgvDialect,
 };
-use rovai_private_storage::windows_security::{PrivateObjectKind, PrivateSecurityDescriptor};
+use loom_private_storage::windows_security::{PrivateObjectKind, PrivateSecurityDescriptor};
 
 const WINDOWS_COMMAND_LINE_LIMIT: usize = 32_767;
 const WINDOWS_ENVIRONMENT_BLOCK_LIMIT: usize = 32_767;

@@ -12,8 +12,8 @@ use loom_protocol::{
     process_pipe::{AgentRunOwner, BindProcessOwner, ProcessOpenV1, RemoteProcessKey,
         MAX_SAFE_COUNTER},
 };
-use rovai_local_ipc::{LocalIpcEndpoint, LocalIpcListener, LocalIpcStream};
-use rovai_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy, inspect_application_identity};
+use loom_local_ipc::{LocalIpcEndpoint, LocalIpcListener, LocalIpcStream};
+use loom_process_boundary::{NativeProcess, ProcessSpec, StdinPolicy, inspect_application_identity};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
@@ -289,7 +289,7 @@ fn write_context(process: &ProcessLease, binding: &Binding) -> BuiltinResult<()>
         process_token: process.process_token.clone(), lease: binding.lease.clone(),
         tasks_enabled: binding.owner.is_some() && binding.tasks_enabled };
     let bytes = serde_json::to_vec(&context).map_err(|_| "builtin_context_encoding")?;
-    rovai_private_storage::atomic_write_private_bytes(&process.context_path, &bytes)
+    loom_private_storage::atomic_write_private_bytes(&process.context_path, &bytes)
         .map_err(|_| "builtin_context_write")
 }
 fn private_directory(path: &Path) -> BuiltinResult<PathBuf> {
@@ -307,11 +307,11 @@ fn private_directory(path: &Path) -> BuiltinResult<PathBuf> {
             Err(_) => return Err("builtin_private_directory"),
         }
     }
-    rovai_private_storage::prepare_private_directory(path).map_err(|_| "builtin_private_directory")
+    loom_private_storage::prepare_private_directory(path).map_err(|_| "builtin_private_directory")
 }
 fn admit_existing_private_directory(path: &Path) -> BuiltinResult<PathBuf> {
     #[cfg(windows)]
-    { rovai_private_storage::admit_private_directory(path).map_err(|_| "builtin_private_directory") }
+    { loom_private_storage::admit_private_directory(path).map_err(|_| "builtin_private_directory") }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -332,7 +332,7 @@ fn new_private_directory(path: &Path) -> BuiltinResult<PathBuf> {
         std::fs::canonicalize(path).map_err(|_| "builtin_private_directory")
     }
     #[cfg(windows)]
-    { rovai_private_storage::create_private_directory(path).map_err(|_| "builtin_private_directory") }
+    { loom_private_storage::create_private_directory(path).map_err(|_| "builtin_private_directory") }
     #[cfg(not(any(unix, windows)))]
     { let _ = path; Err("builtin_platform_unsupported") }
 }

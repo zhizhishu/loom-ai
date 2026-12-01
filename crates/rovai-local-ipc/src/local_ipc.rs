@@ -395,7 +395,7 @@ fn create_protected_named_pipe(name: &str, first_instance: bool) -> Result<Named
         Security::SECURITY_ATTRIBUTES,
     };
 
-    use rovai_private_storage::windows_security::{PrivateObjectKind, PrivateSecurityDescriptor};
+    use loom_private_storage::windows_security::{PrivateObjectKind, PrivateSecurityDescriptor};
 
     let descriptor = PrivateSecurityDescriptor::new(PrivateObjectKind::NamedPipe)
         .context("failed to build the Built-in Tool named-pipe DACL")?;

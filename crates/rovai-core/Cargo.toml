@@ -18,14 +18,14 @@ path = "src/bin/rovai.rs"
 
 [features]
 default = []
-extended-tests = ["rovai-private-storage/extended-tests"]
+extended-tests = ["loom-private-storage/extended-tests"]
 slow-tests = ["extended-tests"]
 legacy-migration-tests = ["slow-tests"]
 
 [dependencies]
 loom-protocol = { path = "../loom-protocol" }
-rovai-private-storage = { path = "../rovai-private-storage" }
-rovai-local-ipc = { path = "../rovai-local-ipc" }
+loom-private-storage = { path = "../rovai-private-storage" }
+loom-local-ipc = { path = "../rovai-local-ipc" }
 anyhow = "1"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
@@ -64,5 +64,5 @@ libc = "0.2"
 plist = "1"
 
 [target.'cfg(windows)'.dependencies]
-rovai-runtime-entrypoint = { path = "../rovai-runtime-entrypoint" }
+loom-runtime-entrypoint = { path = "../rovai-runtime-entrypoint" }
 windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }

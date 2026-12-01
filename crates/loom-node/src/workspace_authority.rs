@@ -3,7 +3,7 @@
 //! replacement of a directory or remapping of an id is rejected.
 use std::{collections::BTreeMap,fs::{self,File},io::Read,path::{Path,PathBuf},sync::{Arc,Mutex}};
 use loom_protocol::{PreparedWorktree,workspace_rpc::RpcErrorCode};
-use rovai_private_storage::{prepare_private_directory,create_private_new_file,open_private_read_write_file,
+use loom_private_storage::{prepare_private_directory,create_private_new_file,open_private_read_write_file,
     open_private_read_file,atomic_write_private_bytes};
 use serde::{Serialize,Deserialize};
 

@@ -3,7 +3,7 @@
 //! Node hash, or remote absolute filename is used as local filesystem authority.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use loom_protocol::workspace_rpc::*;
-use rovai_private_storage::{
+use loom_private_storage::{
     create_private_new_file, open_private_read_file, prepare_private_directory,
     publish_private_new_temporary_file,
 };

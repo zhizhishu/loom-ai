@@ -198,7 +198,7 @@ fn materialize_internal(
         }
         let path = prepared.root.join(&file.path);
         private_parents(&prepared.root, path.parent().ok_or("bundle_path")?)?;
-        let mut output = rovai_private_storage::create_private_new_file(&path)
+        let mut output = loom_private_storage::create_private_new_file(&path)
             .map_err(|_| "bundle_private_storage")?;
         output
             .write_all(&bytes)
@@ -478,7 +478,7 @@ pub(crate) fn native_path(path: &Path) -> Result<String, &'static str> {
 fn create_private_directory(path: &Path) -> Result<PathBuf, &'static str> {
     #[cfg(windows)]
     {
-        rovai_private_storage::create_private_directory(path).map_err(|_| "bundle_private_storage")
+        loom_private_storage::create_private_directory(path).map_err(|_| "bundle_private_storage")
     }
     #[cfg(unix)]
     {
@@ -500,7 +500,7 @@ fn create_private_directory(path: &Path) -> Result<PathBuf, &'static str> {
 fn owned_directory(path: &Path) -> Result<(), &'static str> {
     #[cfg(windows)]
     {
-        rovai_private_storage::admit_private_directory(path)
+        loom_private_storage::admit_private_directory(path)
             .map_err(|_| "bundle_private_storage")?;
     }
     #[cfg(unix)]
@@ -627,7 +627,7 @@ mod tests {
         let input = owned.join("bootstrap.txt");
         let bytes = fs::read(&input).unwrap();
         assert_eq!(bytes, decode_file(&bundle.files[0]).unwrap());
-        drop(rovai_private_storage::open_private_read_file(&input).unwrap());
+        drop(loom_private_storage::open_private_read_file(&input).unwrap());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -641,7 +641,7 @@ mod tests {
             );
         }
         #[cfg(windows)]
-        rovai_private_storage::admit_private_directory(&owned).unwrap();
+        loom_private_storage::admit_private_directory(&owned).unwrap();
         drop(prepared);
         assert!(!owned.exists());
         assert_eq!(fs::read(&sibling).unwrap(), b"keep");
@@ -715,7 +715,7 @@ mod tests {
         );
         let selected_file = prepared.root().join("skills/fixture/SKILL.md");
         assert_eq!(fs::read(&selected_file).unwrap(), b"fixture");
-        drop(rovai_private_storage::open_private_read_file(&selected_file).unwrap());
+        drop(loom_private_storage::open_private_read_file(&selected_file).unwrap());
         drop(prepared);
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
         fs::remove_dir_all(parent).unwrap();

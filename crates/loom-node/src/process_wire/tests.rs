@@ -4,8 +4,8 @@
 use super::*;
 use crate::builtin_bridge::BuiltinBridge;
 use loom_protocol::builtin_pipe::{BUILTIN_PIPE_VERSION, BuiltinCallV1, BuiltinReplyV1};
-use rovai_local_ipc::{LocalIpcClientStream, LocalIpcEndpoint};
-use rovai_process_boundary::{ProcessSpec, StdinPolicy};
+use loom_local_ipc::{LocalIpcClientStream, LocalIpcEndpoint};
+use loom_process_boundary::{ProcessSpec, StdinPolicy};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ffi::OsString, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,8 +33,8 @@ impl Fixture {
                 .unwrap();
         }
         #[cfg(windows)]
-        rovai_private_storage::create_private_directory(&path).unwrap();
-        let root = rovai_private_storage::prepare_private_directory(&path).unwrap();
+        loom_private_storage::create_private_directory(&path).unwrap();
+        let root = loom_private_storage::prepare_private_directory(&path).unwrap();
         let helper = ProcessSpec::new(
             std::env::current_exe().unwrap(),
             vec![],
@@ -53,8 +53,8 @@ impl Fixture {
                 .unwrap();
         }
         #[cfg(windows)]
-        rovai_private_storage::create_private_directory(&bridge_root).unwrap();
-        let bridge_root = rovai_private_storage::prepare_private_directory(&bridge_root).unwrap();
+        loom_private_storage::create_private_directory(&bridge_root).unwrap();
+        let bridge_root = loom_private_storage::prepare_private_directory(&bridge_root).unwrap();
         let bridge = BuiltinBridge::from_verified_test_spec(bridge_root, helper).unwrap();
         let mut environment = BTreeMap::new();
         environment.insert(

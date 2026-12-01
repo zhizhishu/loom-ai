@@ -1,7 +1,7 @@
 //! Durable identity for the legacy Start wire. This is deliberately not the
 //! R1 AgentRun protocol. No raw launch input or credential is written here.
 use std::{fs::File, io::{Read, Write}, path::{Path, PathBuf}};
-use rovai_private_storage::{atomic_write_private_json, create_private_new_file,
+use loom_private_storage::{atomic_write_private_json, create_private_new_file,
     open_private_read_file, open_private_read_write_file, prepare_private_directory};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

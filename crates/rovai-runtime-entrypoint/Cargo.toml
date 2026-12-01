@@ -1,5 +1,5 @@
 [package]
-name = "rovai-runtime-entrypoint"
+name = "loom-runtime-entrypoint"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

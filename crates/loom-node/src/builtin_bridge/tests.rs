@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 use loom_protocol::process_pipe::{ProcessSessionOwner, PROCESS_PIPE_VERSION};
-use rovai_local_ipc::LocalIpcClientStream;
+use loom_local_ipc::LocalIpcClientStream;
 
 struct Fixture { root: PathBuf, bridge: BuiltinBridge, launch: ProcessOpenV1 }
 impl Fixture {

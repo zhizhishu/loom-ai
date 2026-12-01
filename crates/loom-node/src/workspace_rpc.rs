@@ -9,9 +9,9 @@ use std::{
 };
 use base64::{Engine as _,engine::general_purpose::STANDARD};
 use loom_protocol::workspace_rpc::*;
-use rovai_private_storage::{prepare_private_directory,create_private_new_file,open_private_read_write_file,
+use loom_private_storage::{prepare_private_directory,create_private_new_file,open_private_read_write_file,
     open_private_read_file,atomic_write_private_bytes};
-use rovai_process_boundary::{NativeProcess,ProcessSpec,StdinPolicy,inspect_application_identity};
+use loom_process_boundary::{NativeProcess,ProcessSpec,StdinPolicy,inspect_application_identity};
 use crate::workspace_authority::TrustedPreparedWorkspace;
 use serde::{Serialize,Deserialize};
 use sha2::{Digest,Sha256};

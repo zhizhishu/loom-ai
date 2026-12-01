@@ -673,7 +673,7 @@ fn new_private_child(path: &Path) -> Result<PathBuf, SpoolError> {
         let directory = {
             #[cfg(windows)]
             {
-                rovai_private_storage::create_private_directory(path)
+                loom_private_storage::create_private_directory(path)
                     .map_err(|_| SpoolError::Storage)?
             }
             #[cfg(unix)]
@@ -702,7 +702,7 @@ fn admit_private_directory(path: &Path) -> Result<(), SpoolError> {
     {
         #[cfg(windows)]
         {
-            rovai_private_storage::admit_private_directory(path)
+            loom_private_storage::admit_private_directory(path)
                 .map(|_| ())
                 .map_err(|_| SpoolError::Storage)
         }
@@ -732,7 +732,7 @@ fn persist_private_journal(path: &Path, journal: &Journal) -> Result<(), SpoolEr
     if bytes.len() > MAX_JOURNAL_BYTES {
         return Err(SpoolError::JournalTooLarge);
     }
-    rovai_private_storage::atomic_write_private_bytes(path, &bytes)
+    loom_private_storage::atomic_write_private_bytes(path, &bytes)
         .map_err(|_| SpoolError::Persist)
 }
 
@@ -740,7 +740,7 @@ fn read_journal(path: &Path) -> Result<Journal, SpoolError> {
     #[cfg(any(unix, windows))]
     {
         use std::io::Read;
-        let file = rovai_private_storage::open_private_read_file(path)
+        let file = loom_private_storage::open_private_read_file(path)
             .map_err(|_| SpoolError::JournalCorrupt)?;
         let mut bytes = Vec::new();
         Read::take(file, MAX_JOURNAL_BYTES as u64 + 1)
@@ -892,7 +892,7 @@ mod tests {
         // one deterministic child (`new_private_child`), so the fixture must supply
         // the admitted root instead of asking production for a recursive mkdir.
         let root = std::env::temp_dir().join(format!("loom-spool-{name}-{}", Uuid::new_v4()));
-        rovai_private_storage::prepare_private_directory(&root).expect("prepare private spool root")
+        loom_private_storage::prepare_private_directory(&root).expect("prepare private spool root")
     }
 
     fn output(event_seq: u64, stream: PipeStream, text: &str) -> ProcessOutputEvent {
@@ -936,7 +936,7 @@ mod tests {
         let mut spool = Spool::create(&root, identity()).unwrap();
         spool.record(output(1, PipeStream::Stdout, "kept")).unwrap();
         let journal_path = spool.journal_path().to_path_buf();
-        drop(rovai_private_storage::open_private_read_file(&journal_path).unwrap());
+        drop(loom_private_storage::open_private_read_file(&journal_path).unwrap());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1317,7 +1317,7 @@ mod tests {
             SpoolError::JournalCorrupt
         );
 
-        rovai_private_storage::atomic_write_private_bytes(&path, &vec![b' '; MAX_JOURNAL_BYTES + 1])
+        loom_private_storage::atomic_write_private_bytes(&path, &vec![b' '; MAX_JOURNAL_BYTES + 1])
             .unwrap();
         assert_eq!(
             inspect_existing(&root, &identity()).unwrap_err(),
@@ -1343,7 +1343,7 @@ mod tests {
         let mut legacy: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         legacy.as_object_mut().unwrap().remove("outputAbandoned");
-        rovai_private_storage::atomic_write_private_bytes(
+        loom_private_storage::atomic_write_private_bytes(
             &path,
             &serde_json::to_vec(&legacy).unwrap(),
         )

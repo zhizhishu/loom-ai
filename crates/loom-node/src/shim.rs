@@ -132,13 +132,13 @@ pub(crate) fn install(
 ) -> Result<Installed> {
     ensure!(token.len() == 64, "shim token is invalid");
     check_run_identity(run_id, attempt)?;
-    let parent = rovai_private_storage::prepare_private_directory(&data_dir.join("runs"))?;
+    let parent = loom_private_storage::prepare_private_directory(&data_dir.join("runs"))?;
     let root = parent.join(format!("{run_id}-{attempt}"));
     create_run_directory(&root)?;
     let bin_dir = root.join("bin");
     // From this point every error owns and cleans only this newly-created root.
     let installed = Installed { root: root.clone(), bin_dir: bin_dir.clone() };
-    rovai_private_storage::prepare_private_directory(&bin_dir)?;
+    loom_private_storage::prepare_private_directory(&bin_dir)?;
     let credential = root.join("credential");
     let body = serde_json::to_vec(&CredentialFile {
         version: 1,
@@ -208,7 +208,7 @@ pub(crate) fn forward(credential_path: &Path, args: &[String]) -> Result<()> {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut file = rovai_private_storage::create_private_new_file(path)?;
+    let mut file = loom_private_storage::create_private_new_file(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
@@ -222,7 +222,7 @@ fn create_run_directory(path: &Path) -> Result<()> {
 }
 #[cfg(windows)]
 fn create_run_directory(path: &Path) -> Result<()> {
-    rovai_private_storage::create_private_directory(path)?;
+    loom_private_storage::create_private_directory(path)?;
     Ok(())
 }
 #[cfg(not(any(unix, windows)))]
@@ -283,7 +283,7 @@ mod tests {
         }
         let credential_path = installed.root.join("credential");
         // Native private-file admission includes Windows DACLs / Unix mode.
-        drop(rovai_private_storage::open_private_read_file(&credential_path).unwrap());
+        drop(loom_private_storage::open_private_read_file(&credential_path).unwrap());
         assert!(install(&root, "run_1", 1, &token,
             "ws://127.0.0.1:8767/api/v1/nodes/connect").is_err(),
             "a second materialization must not overwrite an owned root");

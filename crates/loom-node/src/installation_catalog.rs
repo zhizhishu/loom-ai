@@ -82,7 +82,7 @@ impl InstallationCatalog {
                 reports.push(report);
                 continue;
             };
-            let identity = match rovai_process_boundary::inspect_application_identity(&native) {
+            let identity = match loom_process_boundary::inspect_application_identity(&native) {
                 Ok(identity) if valid_identity(&identity) => identity,
                 _ => {
                     report.path_present = false;
@@ -139,7 +139,7 @@ impl InstallationCatalog {
         if native != expected || requested != expected {
             return Err("pipe_installation_changed");
         }
-        let current = rovai_process_boundary::inspect_application_identity(&native)
+        let current = loom_process_boundary::inspect_application_identity(&native)
             .map_err(|_| "pipe_installation_changed")?;
         if current != identity { return Err("pipe_installation_changed"); }
         Ok(native)
@@ -157,8 +157,8 @@ pub(crate) fn resolve_native_entrypoint(path: &Path, adapter_kind: &str) -> Opti
         }
         if path.extension().is_some_and(|suffix| suffix.eq_ignore_ascii_case("cmd")) {
             return match adapter_kind {
-                "codex-cli" => rovai_runtime_entrypoint::inspect_codex_cmd_shim(path).map(|resolved| resolved.executable),
-                "claude-code" | "claude-code-cli" => rovai_runtime_entrypoint::inspect_claude_cmd_shim(path),
+                "codex-cli" => loom_runtime_entrypoint::inspect_codex_cmd_shim(path).map(|resolved| resolved.executable),
+                "claude-code" | "claude-code-cli" => loom_runtime_entrypoint::inspect_claude_cmd_shim(path),
                 _ => None,
             };
         }
@@ -198,11 +198,11 @@ fn persist(path: &Path, ledger: &Ledger) -> CatalogResult<()> {
     validate_ledger(ledger)?;
     let bytes = serde_json::to_vec(ledger).map_err(|_| "pipe_catalog_encoding")?;
     if bytes.len() > MAX_LEDGER_BYTES { return Err("pipe_catalog_limit"); }
-    rovai_private_storage::atomic_write_private_bytes(path, &bytes)
+    loom_private_storage::atomic_write_private_bytes(path, &bytes)
         .map_err(|_| "pipe_catalog_persist")
 }
 fn read_ledger(path: &Path) -> CatalogResult<Ledger> {
-    let file = rovai_private_storage::open_private_read_file(path).map_err(|_| "pipe_catalog_storage")?;
+    let file = loom_private_storage::open_private_read_file(path).map_err(|_| "pipe_catalog_storage")?;
     let mut bytes = Vec::new();
     file.take(MAX_LEDGER_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|_| "pipe_catalog_storage")?;
     if bytes.len() > MAX_LEDGER_BYTES { return Err("pipe_catalog_limit"); }
@@ -214,9 +214,9 @@ fn private_directory(path: &Path) -> CatalogResult<PathBuf> {
     #[cfg(windows)]
     {
         if path.exists() {
-            rovai_private_storage::admit_private_directory(path).map_err(|_| "pipe_catalog_storage")
+            loom_private_storage::admit_private_directory(path).map_err(|_| "pipe_catalog_storage")
         } else {
-            rovai_private_storage::create_private_directory(path).map_err(|_| "pipe_catalog_storage")
+            loom_private_storage::create_private_directory(path).map_err(|_| "pipe_catalog_storage")
         }
     }
     #[cfg(unix)]
@@ -236,7 +236,7 @@ fn private_directory(path: &Path) -> CatalogResult<PathBuf> {
 }
 fn open_lease(path: &Path) -> CatalogResult<File> {
     #[cfg(windows)]
-    { rovai_private_storage::open_private_read_write_file(path).map_err(|_| "pipe_catalog_storage") }
+    { loom_private_storage::open_private_read_write_file(path).map_err(|_| "pipe_catalog_storage") }
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
