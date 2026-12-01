@@ -74,7 +74,7 @@ JSON、原生选项、请求身份、提交禁用与摘要聚焦语义保留；�
 
 `pnpm typecheck`、`pnpm test`、`pnpm build:desktop`（含 Web）、`pnpm test:rust:pr` 及
 `pnpm test:approval-dock` 已通过。
-[生产组件夹具与截图](../../../scripts/fixtures/approval-dock/README.md)覆盖桌面宽／窄列、双主题、
+生产组件夹具与截图（`scripts/fixtures/approval-dock/README.md`，已于 bb49b56d 退役）覆盖桌面宽／窄列、双主题、
 375/390/430px、844px 横屏和 500px 可视高度，验证 JSON 无损、44px 目标、12 项长选项的用户滚动、
 原生选项回传和安全焦点。`pnpm test:host-web-mobile` 三项通过，覆盖真实 Host 与 Server 的生产手机入口、
 共享管理、草稿、附件和执行展示；运行目录、Skill Library、MCP 与 Chrome profile 均隔离，无真实 Runtime。

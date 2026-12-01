@@ -34,7 +34,7 @@ last_updated: 2026-09-07
 | Rust / Built-in / CLI | `passed` | `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、workspace all-target check、Core library 535 项、CLI 33 项和 Core binary 232 项通过；5 项手工 Runtime smoke ignored，1 项嵌套 macOS sandbox 用例因当前环境限制显式跳过 |
 | TypeScript / Renderer / Desktop build | `passed` | `pnpm typecheck`、162 files / 1653 项 Vitest、222 项 Node 测试（1 项 Windows 平台跳过）与 `pnpm build:desktop` 通过 |
 | Automation UI 原实现审查 | `superseded` | 原先只有源码审查，没有与 v30 实际画面对照；固定 260px 分栏、默认打开详情与模板入口不符合原型，不能作为视觉还原通过的证据 |
-| v30 Renderer 交互与视觉修复 | `passed` | [隔离 Renderer 场景与截图](../../../scripts/fixtures/automation-workspace/README.md)：总览/空列表、筛选搜索、创建、历史分页、保存失败与冲突恢复；Day/Night、1040×700、720×460 等效布局与分隔条键盘操作 |
+| v30 Renderer 交互与视觉修复 | `passed` | 隔离 Renderer 场景与截图（`scripts/fixtures/automation-workspace/README.md`，已于 bb49b56d 退役）：总览/空列表、筛选搜索、创建、历史分页、保存失败与冲突恢复；Day/Night、1040×700、720×460 等效布局与分隔条键盘操作 |
 | Files Changed operation-only 文件预览 | `passed` | Renderer 定向单测覆盖混合/无 Diff 路由与成功/失败；Electron 文件预览夹具覆盖真实点击、普通文件 Tab、无 detail 读取及失败保留当前导航 |
 | 双主题真实 App 视觉与键盘 | `environment-blocked` | 隔离 `pnpm dev` 完成 Core、CLI 和 Renderer 构建后，当前嵌套 macOS 环境以 `sandbox_apply: Operation not permitted` 阻止 Electron/Chromium sandbox 初始化；未声称原生视觉通过 |
 | 文档治理与 diff hygiene | `passed` | `pnpm docs:test`、`pnpm docs:check`、`DOCS_BASE_REF=origin/main pnpm docs:check:ci`、`git diff --check` 与完整 `pnpm test` 通过 |

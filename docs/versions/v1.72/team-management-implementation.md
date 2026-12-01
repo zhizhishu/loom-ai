@@ -68,7 +68,7 @@ General 保留一键创建配置：Team 或 Custom；原偏好保留为 Custom�
 | UI 实测 | 中文日间、英文夜间；4/6/12 人、390×844、空态、下拉选人、设队长、CRUD、未保存提示、Custom 往返保留、Team 只读摘要 |
 
 组件验收入口为 `node scripts/fixtures/team-management/serve.mjs`；用途与限制见
-[fixture 说明](../../../scripts/fixtures/team-management/README.md)。截图为 `team-desktop-day.jpg`、
+fixture 说明（`scripts/fixtures/team-management/README.md`，已于 bb49b56d 退役）。截图为 `team-desktop-day.jpg`、
 `team-mobile-night.jpg`、`team-empty-day.jpg`。这是生产组件的隔离验收，不表示运行或安装了日常 App。
 
 ### 定向真实模型验证

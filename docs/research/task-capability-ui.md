@@ -40,8 +40,8 @@ last_updated: 2026-10-17
 | 表面 | 复用来源 | 核对重点 |
 | --- | --- | --- |
 | 设置导航与页框 | [ThreadNavigation](../../apps/desktop/src/renderer/src/ThreadNavigation.tsx)、[NavigationShell](../../apps/desktop/src/renderer/src/NavigationShell.tsx)、[SettingsPageHeader](../../apps/desktop/src/renderer/src/SettingsPageHeader.tsx) | 现有分组、270px 设置侧栏、返回 App、选中态 |
-| 通用设置 | [GeneralSettings](../../apps/desktop/src/renderer/src/GeneralSettings.tsx) | 完整区段顺序、880px 内容宽度、世界地图所在组、34×20px 开关 |
-| 会话 | [AppHeader](../../apps/desktop/src/renderer/src/AppHeader.tsx)、[ThreadWorkspace](../../apps/desktop/src/renderer/src/ThreadWorkspace.tsx)、[ThreadDetailPopover](../../apps/desktop/src/renderer/src/ThreadDetailPopover.tsx) | 标题栏、消息、输入框、任务卡、任务浮层、执行状态 |
+| 通用设置 | GeneralSettings（`apps/desktop/src/renderer/src/GeneralSettings.tsx`，已于 bb49b56d 退役） | 完整区段顺序、880px 内容宽度、世界地图所在组、34×20px 开关 |
+| 会话 | [AppHeader](../../apps/desktop/src/renderer/src/AppHeader.tsx)、ThreadWorkspace 与 ThreadDetailPopover（`apps/desktop/src/renderer/src/ThreadWorkspace.tsx`、`apps/desktop/src/renderer/src/ThreadDetailPopover.tsx`，已于 bb49b56d 退役） | 标题栏、消息、输入框、任务卡、任务浮层、执行状态 |
 | 提醒 | [NotificationSettings](../../apps/desktop/src/renderer/src/NotificationSettings.tsx) | 提醒总开关、会话/使命/任务布局、状态选择器 |
 | 快捷键 | [ShortcutSettings](../../apps/desktop/src/renderer/src/ShortcutSettings.tsx)、[ShortcutProvider](../../apps/desktop/src/renderer/src/ShortcutProvider.tsx)、[共享目录](../../apps/desktop/src/shared/shortcuts.ts) | 原设置分组、键帽、行内录制、冲突提示和分发器 |
 | 样式与主题 | [styles.css](../../apps/desktop/src/renderer/src/styles.css)、[settings-workspace.css](../../apps/desktop/src/renderer/src/settings-workspace.css)、[theme.css](../../packages/ui/src/theme.css) | 字号、留白、分隔线、黑白开关、日夜配色 |

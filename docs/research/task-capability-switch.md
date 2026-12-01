@@ -676,7 +676,7 @@ Task 通知从当前列表、计数、heads-up 和可操作路由中一起过滤
 事件订阅、客户端缓存与多窗口需要一起失效。离线旧客户端暂时显示旧入口不能构成权限；
 重新连接先读取当前能力，再接受缓存页面。关闭中的请求结果到达时，不得重新填回已隐藏任务缓存。
 
-主要落点是 [ThreadWorkspace.tsx](../../apps/desktop/src/renderer/src/ThreadWorkspace.tsx)、
+主要落点是 ThreadWorkspace.tsx（`apps/desktop/src/renderer/src/ThreadWorkspace.tsx`，已于 bb49b56d 退役）、
 [共享快捷键](../../apps/desktop/src/shared/shortcuts.ts)、
 [通知设置](../../apps/desktop/src/renderer/src/NotificationSettings.tsx)与 Core 通知投影，
 不能只改 Desktop 的一个按钮。

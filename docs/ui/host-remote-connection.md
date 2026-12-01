@@ -18,7 +18,7 @@ last_updated: 2026-11-01
 外层工具栏提供 Desktop/Web、日夜主题、状态与三种宽屏尺寸。工具栏属于评审器，不进入产品。
 菜单中的“通用”“外观”直接挂载当前生产页面，便于同视口对照。
 
-[Renderer 入口](../../scripts/fixtures/remote-connection/renderer.tsx)和
+Renderer 入口（`scripts/fixtures/remote-connection/renderer.tsx`，已于 bb49b56d 退役）和
 [构建脚本](../../scripts/review-remote-connection.mjs)沿用现有 Vite/React fixture 方式。
 开启、关闭、登录只修改该稿的内存。地址、路径、会话数、令牌均为固定示例；
 不连接 Host、不打开监听端口、不读写工作区、不启动 Runtime。复制动作只复制稿中示例。
@@ -41,7 +41,7 @@ last_updated: 2026-11-01
 | 图标与弹窗 | `NavigationIcon`、`AppDialogContent/Header/Body/Footer` | 侧栏沿用原图标，页面不放设备图标；复用现有 Dialog，二维码关闭后焦点回到触发按钮 |
 | 全部配色 | `packages/ui/src/theme.css`、生产 `styles.css` | 同一组件树，全部颜色取语义 token；无按主题分叉的布局 |
 
-[新增 CSS](../../apps/desktop/src/renderer/src/remote-connection.css)只拥有连接状态、地址、目录与令牌行的局部组合，
+新增 CSS（`apps/desktop/src/renderer/src/remote-connection.css`，已于 bb49b56d 退役）只拥有连接状态、地址、目录与令牌行的局部组合，
 不复制侧栏、按钮、开关、Dialog 或主题实现。页面与样式由生产组件拥有，fixture 只注入模拟依赖。
 
 ## 页面与交互

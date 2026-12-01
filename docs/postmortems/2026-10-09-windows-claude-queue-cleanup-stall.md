@@ -89,7 +89,7 @@ Claude 的可信原生终态已经到达，清理失败仍可能使执行路径�
 | 分开业务终态与清理 | 原生成功／失败按可信终态结算；未确认清理另保留精确 Run/epoch 的门禁和 owner | [Claude 执行收尾](../../crates/rovai-core/src/claude.rs)、[Core 结算与清理](../../crates/rovai-core/src/application.rs) |
 | 有界清理与局部重试 | 正常结束、Stop 共用清理机制；Windows 单次总预算五秒，未确认时由既有 worker 重试，ACK 后唤醒后继调度 | [修复提交](https://github.com/murray17/rovai-ai/commit/7429216d6134f65785542df8d1f33038ae3c4c18) |
 | 保留排队请求 | 等待清理期间不丢弃后继请求；临时启动文件删除失败只记诊断，不推翻可信结果 | 同上 |
-| 明确等待原因 | 执行台区分普通排队、等待清理和清理未确认重试 | [ThreadWorkspace](../../apps/desktop/src/renderer/src/ThreadWorkspace.tsx) |
+| 明确等待原因 | 执行台区分普通排队、等待清理和清理未确认重试 | ThreadWorkspace（`apps/desktop/src/renderer/src/ThreadWorkspace.tsx`，已于 bb49b56d 退役） |
 
 这不是以“超时到了”强制认定成功。查询失败、仍有活跃成员或缺少有效 owner 时，仍不能放行。
 跨 Core 恢复所需的精确 Run/epoch 持久清理回执继续保留；当前 Job 查询规则不等于“Job 名称消失即可证明退出”。
