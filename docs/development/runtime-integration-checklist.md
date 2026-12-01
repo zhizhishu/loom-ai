@@ -19,7 +19,7 @@ last_updated: 2026-10-20
 - [Runtime Platform Admission v2](../contracts/runtime-platform-admission-v2.md)
 - [Contracts Index](../contracts/README.md)
 - [Runtime 兼容性清单](../runtime-compatibility.md)
-- [`AdapterKind::ALL`](../../crates/rovai-core/src/agent_profile.rs)
+- [`AdapterKind::ALL`](../../crates/loom-core/src/agent_profile.rs)
 
 ## 原生提问能力检查
 

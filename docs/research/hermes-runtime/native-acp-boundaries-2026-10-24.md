@@ -64,16 +64,16 @@ Rovai 的进程级 CLI 调用上下文带进已有 Gateway 的工具进程。直
 [原生默认名单](https://github.com/NousResearch/hermes-agent/blob/4d04303818b61bf3aa09278af48356315515965b/agent/session_client_env.py#L23)
 也不包含 `ROVAI_*`。
 
-Rovai 当前通过 [BuiltinToolRuntime](../../../crates/rovai-core/src/builtin_tool_runtime.rs)
+Rovai 当前通过 [BuiltinToolRuntime](../../../crates/loom-core/src/builtin_tool_runtime.rs)
 给 ACP 进程注入 CLI 路径和上下文文件位置，真实 CLI 的
-[load_context](../../../crates/rovai-core/src/bin/rovai.rs) 必须读取 `ROVAI_CLI_CONTEXT`。
+[load_context](../../../crates/loom-core/src/bin/rovai.rs) 必须读取 `ROVAI_CLI_CONTEXT`。
 原生 Gateway 没有继承后，工具中偶然能找到同名命令也不能取得当前 Run/成员/Binding/epoch 身份。
 
 官方 [cancel](https://github.com/NousResearch/hermes-agent/blob/4d04303818b61bf3aa09278af48356315515965b/acp_adapter/gateway_server.py#L440)
 定位当前 Session 的 admission；
 [aclose](https://github.com/NousResearch/hermes-agent/blob/4d04303818b61bf3aa09278af48356315515965b/acp_adapter/gateway_server.py#L1165)
 关闭连接与本地观察任务，不停止 Gateway 或等同取消执行。
-Rovai [ManagedProcess](../../../crates/rovai-core/src/managed_process.rs) 当前会捕获并清理后代，
+Rovai [ManagedProcess](../../../crates/loom-core/src/managed_process.rs) 当前会捕获并清理后代，
 所以只依赖原生 Gateway 的独立进程组还不够：未来切换必须明确只拥有 ACP 连接进程。
 本次没有用生产 Fleet 整树清理去杀测试 Gateway；该生产保护仍待实现和回归。
 

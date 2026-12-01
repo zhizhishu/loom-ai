@@ -105,7 +105,7 @@ Pi 提问交互、对话分类和 Skills 安装不在本方案范围。R4 撤回
 专业职责更新仍可触发正常的管理 UI 失效通知；管理界面重读资料与模型重收名单分别判断。
 
 这里的“自然投递一次”来自**删除字段后最终 JSON 变化**，不是 Profile version 增加，也不是新增迁移或
-resume 操作。[当前代码](../../../crates/rovai-core/src/context.rs)对最终投影计算 canonical JSON
+resume 操作。[当前代码](../../../crates/loom-core/src/context.rs)对最终投影计算 canonical JSON
 摘要，并与 Conversation 上次 accepted 的摘要比较。新名单受理后记住新摘要；未受理、unknown 和
 重试继续遵守原 ACK 规则，不能承诺物理发送恰好一次。已有 Session ID、冻结输入和原生历史均不重写。
 
@@ -259,7 +259,7 @@ type MemberGetResult = {
 
 **改动说明：** 例如读到 version 6，更新时携带 expectedVersion 6；如果别人已更新到 7，
 本次返回版本冲突，重新读取后再决定如何修改。实现依据是
-[member_tool.rs](../../../crates/rovai-core/src/member_tool.rs)中的当前资料查询、expectedVersion
+[member_tool.rs](../../../crates/loom-core/src/member_tool.rs)中的当前资料查询、expectedVersion
 检查和原地 UPDATE。
 本次不新增成员版本库、历史回滚或历史 Profile 重算。
 
@@ -290,7 +290,7 @@ workingPrinciples/growthTopic 各 300。
 | update | `{"type":"string","maxLength":300}` | `{"type":"string","maxLength":10000}` | 只增大 maxLength；原本就没有 default |
 
 **改动说明：** 本次没有新增“移除 update default”的操作。
-[现有实现](../../../crates/rovai-core/src/member_tool.rs)复用 create Schema 时已经去掉默认值，
+[现有实现](../../../crates/loom-core/src/member_tool.rs)复用 create Schema 时已经去掉默认值，
 因为 create 初始化新身份，update 则是局部更新。两者省略字段的含义必须区分：
 
 | 调用方式 | 变更前 | 变更后 | 改动说明 |
@@ -319,8 +319,8 @@ workingPrinciples/growthTopic 各 300。
 
 CLI 延续英文。描述只说明命令做什么，以及影响正确使用的目标范围、临时路径有效期。
 成员筛选细则保留在合同与实现中；`verified by Core` 等内部实现说明不进入目标 help。
-以下旧文本来自基线 [Catalog](../../../crates/rovai-core/src/team_tool_catalog.rs) 与
-[CLI help renderer](../../../crates/rovai-core/src/bin/rovai.rs)。每项的完整旧文本与完整新文本紧邻。
+以下旧文本来自基线 [Catalog](../../../crates/loom-core/src/team_tool_catalog.rs) 与
+[CLI help renderer](../../../crates/loom-core/src/bin/rovai.rs)。每项的完整旧文本与完整新文本紧邻。
 
 ### `rovai member list --help`
 
@@ -545,7 +545,7 @@ Runtime 能力声明。
 ### 9.1 共享预算与已确认的局部限制
 
 Core 的组包预算有共享入口，各 Adapter 的 Bootstrap、绑定文件与外部 CLI 限制仍分别存在。
-[共享预算函数](../../../crates/rovai-core/src/context.rs)对所有 Runtime 使用默认值或显式
+[共享预算函数](../../../crates/loom-core/src/context.rs)对所有 Runtime 使用默认值或显式
 maxContextPayloadBytes；Bootstrap 是否计入同一个 payload，则取决于它实际从哪个通道投递。
 
 | 检查点 | 变更前 | 变更后 | 改动说明 |
@@ -568,7 +568,7 @@ FIFO、原子完整消息、可选项优先级保持；提高容量可能让一�
 
 ### 9.2 各 Runtime 的适用边界
 
-下面按[当前投递模式映射](../../../crates/rovai-core/src/context.rs)说明共享规则与独立路径。
+下面按[当前投递模式映射](../../../crates/loom-core/src/context.rs)说明共享规则与独立路径。
 这些是代码静态核对结果，不是 10,000 字符端到端投递通过记录。
 
 | Runtime / 路径 | 变更前 | 变更后 | 改动说明 |
@@ -580,9 +580,9 @@ FIFO、原子完整消息、可选项优先级保持；提高容量可能让一�
 | OpenCode、Copilot、Antigravity、ZCode、Kiro、Qoder、CodeBuddy、Qwen Code、TRAE、Cursor、Kimi（FirstPayload） | Bootstrap 需要投递时与动态内容合包，既有 preflight 预留 32 KiB | 共享默认 256 KiB，既有预留改为 128 KiB 正文加实算 wrapper，按实际同包内容核算 | 这些入口共享组包规则，但各自 CLI/协议/模型上限仍须逐项验收 |
 
 **改动说明：** 共用 Core 预算不代表整条投递链路只有同一个限制。
-Command Code 的检查见 [Rust 绑定](../../../crates/rovai-core/src/command_code_acp.rs)与
-[JS 读取](../../../crates/rovai-core/src/command_code/bootstrap.mjs)；
-Cline 的遗漏依据是 [bind_bootstrap](../../../crates/rovai-core/src/cline.rs)中的 32 KiB 检查。
+Command Code 的检查见 [Rust 绑定](../../../crates/loom-core/src/command_code_acp.rs)与
+[JS 读取](../../../crates/loom-core/src/command_code/bootstrap.mjs)；
+Cline 的遗漏依据是 [bind_bootstrap](../../../crates/loom-core/src/cline.rs)中的 32 KiB 检查。
 Pi / Deepseek 的静态核对覆盖托管绑定读入，但不替代外部 Runtime、IPC 和模型的实际投递验收。
 真实模型上下文仍按各自 Token 窗口限制；本次提高的是 Rovai 内部字节预算。
 

@@ -21,7 +21,7 @@ last_updated: 2026-11-17
 
 基线为 `915ffa1` 中的 Pi 适配器。后续 UI 提交不改变该基线的 Pi 工具实现。真实 Pi UI 03 中，模型调用了正确的操作名，却先后猜测 `path`、`files`、`filePath`、`paths`，没有使用 Core 要求的 `relativePath`；计划、认领及提交没有形成有效任务成果。该失败记录继续保留。
 
-参数唯一来源是 [`loom_tool.rs::tool_definitions`](../../../crates/rovai-core/src/loom_tool.rs)。既有合同见 [LOOM 编排入口](model-context-change-loom-accp.md)、[Built-in Tool Transport v45](../../contracts/builtin-tool-transport-v45.md)；Pi 生命周期遵循 [Runtime Launch and Verification v73](../../contracts/runtime-launch-and-verification-v73.md)。
+参数唯一来源是 [`loom_tool.rs::tool_definitions`](../../../crates/loom-core/src/loom_tool.rs)。既有合同见 [LOOM 编排入口](model-context-change-loom-accp.md)、[Built-in Tool Transport v45](../../contracts/builtin-tool-transport-v45.md)；Pi 生命周期遵循 [Runtime Launch and Verification v73](../../contracts/runtime-launch-and-verification-v73.md)。
 
 完整的模型可见前后正文、JSON Schema、八个 Core inputSchema，以及 MCP 前后执行函数，均保存在随 Git 评审的 [固定对照 JSON](../../../scripts/fixtures/pi-workflow/model-context-before-after.json)。它是本 revision 的评审快照。生产代码直接消费 Core 定义；[Core 输入夹具](../../../scripts/fixtures/pi-workflow/core-input-contract.json)由既有 Rust owner 与实际定义逐值比较。
 

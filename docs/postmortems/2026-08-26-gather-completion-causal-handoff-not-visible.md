@@ -333,7 +333,7 @@ Architecture/Contract/UI 权威确认；本复盘本身不创造产品规范。
 - [Message Delivery v5 合同](../contracts/message-delivery-v5.md)
 - [Camp Message Send v12 合同](../contracts/camp-message-send-v12.md)
 - Gather Item terminal 与 fallback 的历史实现已随 v1.60 Gather clean break 删除；当前只保留上述历史合同与架构说明
-- [Message Delivery Dispatch Pump](../../crates/rovai-core/src/message_delivery.rs)
-- [Camp Read Model](../../crates/rovai-core/src/read_model.rs)
+- [Message Delivery Dispatch Pump](../../crates/loom-core/src/message_delivery.rs)
+- [Camp Read Model](../../crates/loom-core/src/read_model.rs)
 - Camp timeline、A2A 页脚与“统一综合”标签（`apps/desktop/src/renderer/src/ThreadWorkspace.tsx`，已于 bb49b56d 退役）
 - Public A2A footer Renderer 测试（`apps/desktop/src/renderer/src/App.test.ts`，已于 bb49b56d 退役）

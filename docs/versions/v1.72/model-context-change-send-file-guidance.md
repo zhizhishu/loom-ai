@@ -61,9 +61,9 @@ R3 根据消息 11（`a64238d5-017c-4ce4-8966-6f874e833b42`）和消息 13
 ## 变更前
 
 下列块分别是受影响的完整正文帮助、附件帮助、首个示例、Send reference 删除段和渠道后缀。
-源码位置见 [Send teaching](../../../crates/rovai-core/src/camp_message_send_teaching.rs)、
+源码位置见 [Send teaching](../../../crates/loom-core/src/camp_message_send_teaching.rs)、
 [Send reference](../../../skills/cli-operations/references/send.md)、
-[Context](../../../crates/rovai-core/src/context.rs)。
+[Context](../../../crates/loom-core/src/context.rs)。
 
 ### 正文帮助
 

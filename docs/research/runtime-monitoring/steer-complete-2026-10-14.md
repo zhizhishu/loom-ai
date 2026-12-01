@@ -46,7 +46,7 @@ last_updated: 2026-10-14
 
 前六种复用同日已经完成的[Codex 产品验收](steer-2026-10-14.md)和[五种 Runtime 产品验收](steer-five-runtimes-2026-10-14.md)，
 本轮没有重复跑这六种。此前覆盖文字、文本附件及纯附件、多次输入、多队员混合投递和取消，失败记录继续有效。
-目前能力开关仍由 [steer.rs](../../../crates/rovai-core/src/steer.rs) 中的六项名单和
+目前能力开关仍由 [steer.rs](../../../crates/loom-core/src/steer.rs) 中的六项名单和
 [Message Delivery v14](../../contracts/message-delivery-v14.md)拥有。
 
 ## 四条新增正向证据

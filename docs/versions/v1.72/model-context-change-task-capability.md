@@ -93,7 +93,7 @@ Task 开启。开启时 Task 只承担责任记录；消息的派发与继续执
 ```
 
 说明：保留 User 的目标权威和 Lead 的分工职责，删除对 Task 对象的依赖。
-来源：[context.rs](../../../crates/rovai-core/src/context.rs) 的 `build_session_charter`。
+来源：[context.rs](../../../crates/loom-core/src/context.rs) 的 `build_session_charter`。
 
 ### 完整替换后的公开基础 Charter
 
@@ -200,11 +200,11 @@ CLI 投影采用现有原子文件写入，刷新失败只记录诊断，后续�
 
 现有路径至少包括：
 
-- [context/input.rs](../../../crates/rovai-core/src/context/input.rs)：
+- [context/input.rs](../../../crates/loom-core/src/context/input.rs)：
   `DynamicInputContext::prepare`，普通 public 输入与 Steer 共用；
-- [context/claim.rs](../../../crates/rovai-core/src/context/claim.rs)：
+- [context/claim.rs](../../../crates/loom-core/src/context/claim.rs)：
   claim 冻结、FIFO 预算与 `payload_len`；
-- [context.rs](../../../crates/rovai-core/src/context.rs)：
+- [context.rs](../../../crates/loom-core/src/context.rs)：
   非 batch 物化、旧 A2A preflight、Run Facts 与最终 formatter。
 
 在共同选择入口读取 Core 状态，在现有 claim/frozen-context DTO 中携带本次的内部布尔选择结果；
@@ -326,9 +326,9 @@ CLI 投影采用现有原子文件写入，刷新失败只记录诊断，后续�
 
 ### 当前问题及推荐控制位置
 
-[bin/rovai.rs](../../../crates/rovai-core/src/bin/rovai.rs) 目前先处理根 help、Task family help、
+[bin/rovai.rs](../../../crates/loom-core/src/bin/rovai.rs) 目前先处理根 help、Task family help、
 operation help，再调用 `load_context()`。仅在 Router 拒绝操作不会改变这些帮助。
-[工具目录](../../../crates/rovai-core/src/builtin_tool_transport.rs) 的 `OnceLock` 缓存也是全量静态目录。
+[工具目录](../../../crates/loom-core/src/builtin_tool_transport.rs) 的 `OnceLock` 缓存也是全量静态目录。
 
 `BuiltinToolCliContext` 的控制字段对照如下，它不属于发送给模型的 section：
 
@@ -444,7 +444,7 @@ Send CLI 保持现有的 direct flags 或 `--input-file` 正文文件加发送 f
 
 ### C04–C06：Send 的通用教学
 
-来源：[camp_message_send_teaching.rs](../../../crates/rovai-core/src/camp_message_send_teaching.rs)。
+来源：[camp_message_send_teaching.rs](../../../crates/loom-core/src/camp_message_send_teaching.rs)。
 开启/关闭共用以下变更；help 仅替换表中列出的段落，其余段落保持。
 
 | 项目 | 变更前 | 变更后 | 说明 |
@@ -600,7 +600,7 @@ Use `rovai --help` for available operations and exact command help for syntax.
 
 ### 受管文件同步
 
-[managed_skills.rs](../../../crates/rovai-core/src/managed_skills.rs) 的 `sync_directory` 现有复制/覆盖行为
+[managed_skills.rs](../../../crates/loom-core/src/managed_skills.rs) 的 `sync_directory` 现有复制/覆盖行为
 足以发布这份兼容页；不新增删文件、旧内容 hash 识别或开关专用清理流程。打包资源与 `include_str!`
 引用继续指向同一路径，发布新版时正文一起更新。切换 Task 不触发 Skill 同步；发布资源的故障仍使用
 现有诊断与修复路径，不新增 Task 开关的执行门禁。
@@ -620,13 +620,13 @@ UI 和 CLI 的过滤只负责发现与呈现。只有新的 Task CRUD 需要读�
 | 已按旧值执行完成的 Task 命令 | 返回真实结果；准确重试复用已提交回执 | 不因随后关闭改判失败，也不重复副作用 |
 | 成员离队、永久删除 Thread | 继续维护保留数据的外键、assignment 和清理不变量 | 开关不关闭数据生命周期管理 |
 
-Task CRUD 的最终 guard 放到 [collaboration.rs](../../../crates/rovai-core/src/collaboration.rs) 中的
+Task CRUD 的最终 guard 放到 [collaboration.rs](../../../crates/loom-core/src/collaboration.rs) 中的
 业务入口，和设置保存使用同一事务顺序。已认证请求先按原身份与 digest 核对准确回执；有已提交结果就返回
 原结果，没有才按当前设置执行新操作。开关不是撤销历史授权或已提交结果的按钮。
 
-[message_delivery.rs](../../../crates/rovai-core/src/message_delivery.rs) 与 User publication 共用
+[message_delivery.rs](../../../crates/loom-core/src/message_delivery.rs) 与 User publication 共用
 Task 关联兼容规则，不再从旧参数产生新的 Task 关联或触发 Task 校验。
-[run_continuation.rs](../../../crates/rovai-core/src/run_continuation.rs) 的 `eligible_source` 当前还检查
+[run_continuation.rs](../../../crates/loom-core/src/run_continuation.rs) 的 `eligible_source` 当前还检查
 原消息所关联 Task 的状态和 assignee；R3 在两个状态中统一去掉这一前置条件。
 其余来源、内容摘要、成员、撤回与恢复条件保留，不扩大收件人或修改用户消息。
 
@@ -653,7 +653,7 @@ Desktop 与 Web 使用 Host 设置，远程连接切换时重新读取对应实�
 省略；客户端通过能力字段区分“不提供”与“开启但为空”。开启后保持原完整度语义。
 不要返回假的零计数来表示未提供，也不要在前端拿到全部任务后再 CSS 隐藏。
 
-[read_model.rs](../../../crates/rovai-core/src/read_model.rs) 的 `load_events` 还会通过 Task 表归属
+[read_model.rs](../../../crates/loom-core/src/read_model.rs) 的 `load_events` 还会通过 Task 表归属
 历史事件，并把 Task 事件送进 presentation 流。关闭模式的普通 Thread 打开/增量读取应直接排除
 Task presentation 事件与对应关联查询，分页和覆盖范围一起调整；数据库事件和显式历史审计读取仍保留。
 Run/Delivery 的旧关联可作为历史证据保留，不再据此查询实时 Task 详情或生成可操作入口。

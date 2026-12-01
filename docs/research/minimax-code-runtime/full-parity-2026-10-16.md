@@ -32,9 +32,9 @@ compact 完整连续性、原生配置热更新、Skills、真实账号、完整
   [Command 1.74.1/1.79.1 选模](../command-code-runtime/model-selection-2026-10-09.md)、
   [15 Runtime 恢复及修复](../runtime-monitoring/native-session-resume-2026-10-12.md)、
   [Steer 收口](../runtime-monitoring/steer-hardening-2026-10-15.md)。
-- 当前真源：[Context 路由](../../../crates/rovai-core/src/context.rs)、
-  [ACP Host/工具/恢复](../../../crates/rovai-core/src/acp.rs)、
-  [Catalog/权限/MCP/准入](../../../crates/rovai-core/src/agent_runtime_adapter.rs)、
+- 当前真源：[Context 路由](../../../crates/loom-core/src/context.rs)、
+  [ACP Host/工具/恢复](../../../crates/loom-core/src/acp.rs)、
+  [Catalog/权限/MCP/准入](../../../crates/loom-core/src/agent_runtime_adapter.rs)、
   [Activity Registry](../../runtime-activity/registry.md)、
   [File Change v8](../../contracts/runtime-file-change-observation-v8.md)。
 - 数值对照：[15 款 App 验证](../runtime-monitoring/all-runtime-app-verification-2026-10-03.md)、

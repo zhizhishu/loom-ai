@@ -29,13 +29,13 @@ User 在当前 Thread 的 sequence 3（消息 `7d39d211-c9d3-4b16-9888-a01eca836
 ## 1. 问题与范围
 
 新单聊每轮在 `RUN_FACTS.singleChat` 中发送七个常量。它们没有本轮特有值，内容已由专用
-[Charter](../../../crates/rovai-core/resources/charter-rovai-single-chat.md)及
-[Guidance](../../../crates/rovai-core/resources/single-chat-guidance-v3.json)说明。
+[Charter](../../../crates/loom-core/resources/charter-rovai-single-chat.md)及
+[Guidance](../../../crates/loom-core/resources/single-chat-guidance-v3.json)说明。
 
-[Context builder](../../../crates/rovai-core/src/context.rs)只负责生成这份模型投影；
-[SingleChatService](../../../crates/rovai-core/src/single_chat.rs)从持久 AgentRun 读取
+[Context builder](../../../crates/loom-core/src/context.rs)只负责生成这份模型投影；
+[SingleChatService](../../../crates/loom-core/src/single_chat.rs)从持久 AgentRun 读取
 `response_delivery`、`operation_policy` 和 `operation_policy_version` 执行工具授权，
-[Runtime terminal](../../../crates/rovai-core/src/runtime.rs)按冻结目标、epoch、取消状态及会话状态校验私有输出。
+[Runtime terminal](../../../crates/loom-core/src/runtime.rs)按冻结目标、epoch、取消状态及会话状态校验私有输出。
 这些控制路径不读取模型可见的 `singleChat` JSON。
 
 R1 删除模型输入中的整个 `singleChat` 属性及其七个子字段，不增加替代标记。

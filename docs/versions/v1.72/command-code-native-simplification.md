@@ -143,12 +143,12 @@ Diff 仍关联同 ToolCall 的成功终态。单次 edit 用 reported mutation �
 | 模型／权限 RPC | 沿共享 Session 方法应用当前 Run 设置，模型 ID 原样传递。 | 其他 ACP 也应用冻结 Run 的权限和选择。 | 不为省一次 RPC 新增“上次值”缓存；没有额外登录探针。 |
 | env/header 与工具事件 | 一次 wire 转义；工具初始/完成事件沿共享关联 map 补全输入和编辑片段。 | 1.88 会再次展开 env/header；稀疏事件关联与 Cline 共用。 | 均有原生回执或协议缺口依据，不扩展成配置缓存、额外锁或文件扫描。 |
 
-可核对的代码入口：[Command wire 与 Bootstrap](../../../crates/rovai-core/src/command_code_acp.rs)、
-[共享 ACP](../../../crates/rovai-core/src/acp.rs)（`ensure_agent_run_runtime`、`native_usage_selected`、
-`PreparedAcpProcess`）、[共享投影](../../../crates/rovai-core/src/mcp_projection.rs)、
-[Codex Session MCP](../../../crates/rovai-core/src/codex.rs)（`codex_mcp_session_config`）、
-[Cline](../../../crates/rovai-core/src/cline.rs)、[ZCode](../../../crates/rovai-core/src/zcode.rs)、
-[Pi Host](../../../crates/rovai-core/src/pi/managed-host.ts)和[压缩策略](../../../crates/rovai-core/src/compaction.rs)。
+可核对的代码入口：[Command wire 与 Bootstrap](../../../crates/loom-core/src/command_code_acp.rs)、
+[共享 ACP](../../../crates/loom-core/src/acp.rs)（`ensure_agent_run_runtime`、`native_usage_selected`、
+`PreparedAcpProcess`）、[共享投影](../../../crates/loom-core/src/mcp_projection.rs)、
+[Codex Session MCP](../../../crates/loom-core/src/codex.rs)（`codex_mcp_session_config`）、
+[Cline](../../../crates/loom-core/src/cline.rs)、[ZCode](../../../crates/loom-core/src/zcode.rs)、
+[Pi Host](../../../crates/loom-core/src/pi/managed-host.ts)和[压缩策略](../../../crates/loom-core/src/compaction.rs)。
 
 其中共享投影在 Unix 发布新文件时，依次同步文件、临时目录和 rename 后的 Run 父目录；冻结与恢复校验
 仍有消费者。warm Bootstrap 已不读写正文文件，但不能据此声称整轮零 I/O。上述锁与任务结论只限当前接入差异，
@@ -203,8 +203,8 @@ CLI 初始目录设为 `host space`、ACP 目录设为不同的 `session space`�
 | Retry / Queue / Cancel / Cleanup | 公共 accepted-input、epoch、队列与受管进程回收；原生差异保留在协议适配层。 | 共享实现和先回收后清理 owner；本次关闭/进程组清理后记录的 8 个 PID 全部消失。 | 正常清理不代表 in-flight cancel、崩溃、超时或迟到副作用矩阵通过；旧产品故障记录与当前共享测试分别记账，不另建 Command 清理器。 |
 | Ready / Version / Platform | discovery/health 与平台资格分开；普通检查不承担全部生成验收。 | 公共版本解析器、1.88 稳定版下限、一次必需 Mod ready；普通错误保留原生分类。 | 所有平台 NotQualified。macOS arm64 本次原生 smoke 不提升 App、Intel、Windows 或 Linux 资格；不因清单增加 warm 每轮探针。 |
 
-上述实现入口为 [Adapter Registry](../../../crates/rovai-core/src/agent_runtime_adapter.rs)、
-[原生 Skills](../../../crates/rovai-core/src/native_skills.rs)、[用量归一](../../../crates/rovai-core/src/monitoring.rs)
+上述实现入口为 [Adapter Registry](../../../crates/loom-core/src/agent_runtime_adapter.rs)、
+[原生 Skills](../../../crates/loom-core/src/native_skills.rs)、[用量归一](../../../crates/loom-core/src/monitoring.rs)
 与上一节的共享 ACP/Fleet 入口。Checklist 的 process compatibility 可由明确所属身份表达，不等于必须有
 配置摘要；“配置更新生效”按当前合同的显式操作或原生加载规则验收，不恢复外部文件扫描和隐式换 Session。
 

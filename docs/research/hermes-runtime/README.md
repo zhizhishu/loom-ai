@@ -166,11 +166,11 @@ MCP resume 空列表不是已确认撤销。原生 memory/Skills/system 配置�
 | 14. Ready / Version / Platform | 官方 >=0.22.4、正常发现与 ACP 探测；无旧实验快照黑名单；macOS arm64 Preview | Command 最低稳定版 1.88、一次 Mod ready，macOS 两架构、Windows x64 与 Linux x64 已开放 Preview；Hermes 无插件 ready，其余平台未获资格。Preview 均不代表全部能力已验收 |
 
 这次没有为比较其他 Runtime 重跑它们的真实模型。实际检查入口为
-[ACP](../../../crates/rovai-core/src/acp.rs)、[Hermes 局部适配](../../../crates/rovai-core/src/hermes.rs)、
-[规则接受账本](../../../crates/rovai-core/src/context/hermes_rules.rs)、
-[能力目录](../../../crates/rovai-core/src/agent_runtime_adapter.rs)、
-[Core CLI 解析](../../../crates/rovai-core/src/application.rs)、
-[用量映射](../../../crates/rovai-core/src/monitoring.rs)与当前合同。
+[ACP](../../../crates/loom-core/src/acp.rs)、[Hermes 局部适配](../../../crates/loom-core/src/hermes.rs)、
+[规则接受账本](../../../crates/loom-core/src/context/hermes_rules.rs)、
+[能力目录](../../../crates/loom-core/src/agent_runtime_adapter.rs)、
+[Core CLI 解析](../../../crates/loom-core/src/application.rs)、
+[用量映射](../../../crates/loom-core/src/monitoring.rs)与当前合同。
 
 2026-10-26 补齐原生提问分类与共享不支持处理，见[问卷验收](#原生问卷识别2026-10-26)；
 支持的是准确取消和提示，不是让 User 在 Rovai 填写原生问卷，不能用文件审批通过替代问卷验收。

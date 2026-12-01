@@ -16,8 +16,8 @@ R2 使 A 上同一个 agent 会话连续调用 B 的工作区 list、read、run�
 
 - [现有节点 wire](../../../../crates/loom-protocol/src/lib.rs)：ClientMessage 的 Exit / AlreadyRunning、ServerMessage 的 Start；不存在可直接充当 R2 的通用 RPC。
 - [现有文件边界](../../../../crates/loom-protocol/src/workspace.rs)：list_directory/read_file/resolve_inside；R2 在复用前增加严格相对路径校验，根内绝对路径也拒绝。
-- [Hub](../../../../crates/rovai-web/src/nodes.rs)：已认证节点连接、代次、B6 文件等待者、per-run shim；现有 shim 只允许 loom status。
-- [NodeStore](../../../../crates/rovai-core/src/execution_node.rs)：workspace owner 和 run credential；run_grant 当前只返回 member/mission/usable，不能宣称已含完整 Run/Session 身份。
+- [Hub](../../../../crates/loom-web/src/nodes.rs)：已认证节点连接、代次、B6 文件等待者、per-run shim；现有 shim 只允许 loom status。
+- [NodeStore](../../../../crates/loom-core/src/execution_node.rs)：workspace owner 和 run credential；run_grant 当前只返回 member/mission/usable，不能宣称已含完整 Run/Session 身份。
 - [节点执行](../../../../crates/loom-node/src/session.rs)：现有 ChildGroup 只在 Unix 群杀，不能证明 Windows 子孙进程清理。
 
 B7/B8 持有 lib.rs、session.rs、nodes.rs、execution_node.rs 和 migration 229。R2 先新增独立模块；共享 seam 释放后才注册。migration 230 预留，必须检查当时真实数据库版本后注册。

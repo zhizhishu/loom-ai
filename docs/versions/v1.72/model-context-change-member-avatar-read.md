@@ -153,7 +153,7 @@ Member operations 第一段，变更前：
 
 ## 5. 文件保留与实施边界
 
-[当前重新裁切实现](../../../crates/rovai-core/src/member_avatar.rs)仍通过 source 读取生成新的取景资产；旧导入请求重试也会校验原 source。移除 Agent 输出的 portrait 不等于这些内部源文件已经无用。本建议取消它作为独立图片的 Agent 读取入口，不批量清理历史文件。
+[当前重新裁切实现](../../../crates/loom-core/src/member_avatar.rs)仍通过 source 读取生成新的取景资产；旧导入请求重试也会校验原 source。移除 Agent 输出的 portrait 不等于这些内部源文件已经无用。本建议取消它作为独立图片的 Agent 读取入口，不批量清理历史文件。
 
 member list、Member Studio R3、operations.md、Bootstrap、MEMBER_IDENTITY、COLLABORATION_STATE，以及 create/update 的写入授权、版本、幂等和保存边界保持。没有设置工作准则／成长课题时仍按现行规则处理；已经保存的值继续完整返回。
 

@@ -42,7 +42,7 @@ last_updated: 2026-10-14
 | Command Code | — | — | 用户指定排除，未测 | 本轮不作判断 |
 
 这轮新增的可接入结论是 **Kiro 的现有 ACP 扩展**；ZCode 也不需要更换运输通道。
-当前开关仍只有 [steer.rs](../../../crates/rovai-core/src/steer.rs) 中的六种，产品规则由
+当前开关仍只有 [steer.rs](../../../crates/loom-core/src/steer.rs) 中的六种，产品规则由
 [Message Delivery v14](../../contracts/message-delivery-v14.md)拥有。本轮只补核验和清单，没有开放新 Runtime。
 
 ## 两个待接入项的直接证据
@@ -61,7 +61,7 @@ last_updated: 2026-10-14
 不是第三方 ACP 包。探针使用同一官方入口和仓库的 owner 包装；`requestedDelivery=guide` 后出现
 `turn.steerQueued → turn.steerDrained → turn.completed`，只有一次 turn.started，targetTurnId 始终为原 turn。
 最终输出 `STEER_028_成功`。通用命令回执的 delivery 虽为 queue，实际消费由关联事件证明。
-当前 [ZCode 桥接](../../../crates/rovai-core/src/zcode/transport.rs)只发送 `startNow`，并拒绝忙碌 Session 的第二个普通 Prompt。
+当前 [ZCode 桥接](../../../crates/loom-core/src/zcode/transport.rs)只发送 `startNow`，并拒绝忙碌 Session 的第二个普通 Prompt。
 本轮没有将内核探针包装成完整 Rovai 产品验收。
 
 ## 官方资料与实际入口的交叉核对
