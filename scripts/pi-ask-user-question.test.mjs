@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
-import askUserQuestion from '../crates/rovai-core/src/pi/adapted/ask-user-question.mjs'
+import askUserQuestion from '../crates/loom-core/src/pi/adapted/ask-user-question.mjs'
 
 function tool() {
   let definition
@@ -68,7 +68,7 @@ test('allowOther false, blank custom response, partial cancellation and abort pr
 })
 
 test('question guard delegates all other tools and preserves original guard failures', async () => {
-  const source = await readFile(new URL('../crates/rovai-core/src/pi/question-guard.mjs', import.meta.url), 'utf8')
+  const source = await readFile(new URL('../crates/loom-core/src/pi/question-guard.mjs', import.meta.url), 'utf8')
   const registrations = []
   globalThis.__questionGuardFixture = pi => pi.on('tool_call', call => ({ block: true, reason: call.toolName }))
   try {

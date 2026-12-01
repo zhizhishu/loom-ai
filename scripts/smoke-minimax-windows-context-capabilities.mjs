@@ -13,7 +13,7 @@ let error
 try{
   const source=join(f.project,'.minimax/skills/continuity-fixture');await mkdir(source,{recursive:true})
   await writeFile(join(source,'SKILL.md'),`---\nname: continuity-fixture\ndescription: Read the exact synthetic context qualification marker when asked.\n---\nMarker: ${marker}\n`)
-  const fixture=await readFile(join(repository,'crates/rovai-core/tests/fixtures/mcp-smoke-server.mjs'),'utf8')
+  const fixture=await readFile(join(repository,'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs'),'utf8')
   const slow=fixture.replace("if (message.method === 'tools/call') {",`if (message.method === 'tools/call') {\n    if(message.params?.arguments?.text==='hold'){writeFileSync(${JSON.stringify(ready)},String(process.pid));setTimeout(()=>{writeFileSync(${JSON.stringify(late)},'LATE_EFFECT');reply(message.id,{content:[{type:'text',text:'LATE_EFFECT'}]})},20000);return}`)
   const server=join(f.project,'context-mcp.mjs');await writeFile(server,slow)
   await writeFile(join(f.data,'mcp.json'),JSON.stringify({mcpServers:{context_fixture:{command:process.execPath,args:[server],env:{ROVAI_MCP_SMOKE_SOURCE:'CONTEXT_MCP'}}},_rovai:{schemaVersion:2,servers:{context_fixture:{serverId,enabled:true,source:'user',riskLevel:'standard'}},assignments:[{serverId,agentId:'agent_2'}]}}))

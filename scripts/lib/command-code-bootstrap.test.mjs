@@ -7,7 +7,7 @@ import test from 'node:test';
 
 test('Command Mod registers before ready and replaces instructions only after valid control input', () => {
   const root = mkdtempSync(join(tmpdir(), 'rovai-command-bootstrap-'));
-  const module = new URL('../../crates/rovai-core/src/command_code/bootstrap.mjs', import.meta.url).href;
+  const module = new URL('../../crates/loom-core/src/command_code/bootstrap.mjs', import.meta.url).href;
   try {
     for (const registrationFails of [false, true]) {
       rmSync(join(root, 'ready.json'), { force: true });

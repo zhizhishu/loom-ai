@@ -30,7 +30,7 @@ const root = resolve(import.meta.dirname, '..')
 const dist = join(root, 'dist')
 const packageMetadata = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const builtinTransportSource = await readFile(
-  join(root, 'crates', 'rovai-core', 'src', 'builtin_tool_transport.rs'),
+  join(root, 'crates', 'loom-core', 'src', 'builtin_tool_transport.rs'),
   'utf8'
 )
 const builtinToolContractVersion = Number(builtinTransportSource.match(

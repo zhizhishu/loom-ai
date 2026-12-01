@@ -28,7 +28,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import managedHost from '../crates/rovai-core/src/pi/managed-host.ts'
+import managedHost from '../crates/loom-core/src/pi/managed-host.ts'
 
 import {
   ATTACHMENT_OUTPUT_DIR_ENV,
@@ -67,7 +67,7 @@ import {
   workspacePathProblem,
   workspaceWriteDataProblem,
   attachmentFilesProblem,
-} from '../crates/rovai-core/src/pi/managed-workflow-tool.ts'
+} from '../crates/loom-core/src/pi/managed-workflow-tool.ts'
 
 const CORE_CONTRACT = JSON.parse(readFileSync(new URL('./fixtures/pi-workflow/core-input-contract.json', import.meta.url), 'utf8'))
 const CONTRACTS = workflowContracts(CORE_CONTRACT)

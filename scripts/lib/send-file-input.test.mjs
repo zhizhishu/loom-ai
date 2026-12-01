@@ -38,7 +38,7 @@ test('CLI discovery stays local and Send files preserve requests without waiting
   server.listen(socket)
   await once(server, 'listening')
   const contextPath = join(root, 'context.json')
-  const version = Number((await readFile(join(repository, 'crates/rovai-core/src/builtin_tool_transport.rs'), 'utf8'))
+  const version = Number((await readFile(join(repository, 'crates/loom-core/src/builtin_tool_transport.rs'), 'utf8'))
     .match(/BUILTIN_TOOL_CONTRACT_VERSION: u32 = (\d+);/u)[1])
   const context = {
     contractVersion: version, ipcProtocolVersion: 3,

@@ -8,7 +8,7 @@ import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { FILE_GRANT_SCHEMA, REQUEST_ID_ENV, planInvocation, runInvocation, workflowContracts } from '../../crates/rovai-core/src/pi/managed-workflow-tool.ts'
+import { FILE_GRANT_SCHEMA, REQUEST_ID_ENV, planInvocation, runInvocation, workflowContracts } from '../../crates/loom-core/src/pi/managed-workflow-tool.ts'
 
 const enabled = Boolean(process.env.LOOM_MANAGED_WORKFLOW_CLI)
 test('real CLI preserves projected receipts for the native bridge and ordinary CLI projection', {

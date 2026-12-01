@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path'
 test('native main-stack budget is emitted for Windows MSVC and GNU application binaries', { timeout: 60000 }, async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'loom-native-stack-'))
   try {
-    for (const crate of ['rovai-host', 'rovai-core']) {
+    for (const crate of ['loom-host', 'loom-core']) {
       const executable = join(temporary, `${crate}${process.platform === 'win32' ? '.exe' : ''}`)
       execFileSync('rustc', ['--edition=2024', resolve('crates', crate, 'build.rs'), '-o', executable], { timeout: 30000, stdio: 'pipe' })
       for (const [os, environment, expected] of [

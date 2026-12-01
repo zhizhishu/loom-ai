@@ -15,5 +15,5 @@ tokio = { version = "1", features = ["io-util", "macros", "rt", "rt-multi-thread
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-loom-private-storage = { path = "../rovai-private-storage" }
+loom-private-storage = { path = "../loom-private-storage" }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security"] }

@@ -11,9 +11,9 @@ on:
       - apps/desktop/src/renderer/src/**
       - apps/web/**
       - web.vite.config.ts
-      - crates/rovai-host/**
-      - crates/rovai-web/**
-      - crates/rovai-core/**
+      - crates/loom-host/**
+      - crates/loom-web/**
+      - crates/loom-core/**
       - crates/loom-pi-launcher/**
       - crates/loom-protocol/**
       - crates/loom-node/**
@@ -556,7 +556,7 @@ jobs:
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           "schema=1`nversion=$version`ntarget=windows-x64`n" | Set-Content (Join-Path $kit 'package-info') -Encoding ascii
           "[InternetShortcut]`r`nURL=http://127.0.0.1:64852/`r`n" | Set-Content (Join-Path $kit 'Open-Loom.url') -Encoding ascii
-          $databaseSource = Get-Content crates/rovai-core/src/db.rs -Raw
+          $databaseSource = Get-Content crates/loom-core/src/db.rs -Raw
           $contractVersion = [regex]::Match($databaseSource, 'pub\(crate\) const CURRENT_DATA_CONTRACT_VERSION: &str = "([^"]+)";')
           $projectionVersion = [regex]::Match($databaseSource, 'pub\(crate\) const CURRENT_PROJECTION_SCHEMA_VERSION: i64 = ([0-9]+);')
           if (!$contractVersion.Success -or !$projectionVersion.Success) { throw 'Core data compatibility metadata is missing' }

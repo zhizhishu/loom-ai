@@ -4,10 +4,10 @@ import { mkdtempSync, writeFileSync, readdirSync, readFileSync, rmSync, renameSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { apply, readinessService } from '../../crates/rovai-core/src/dsh/bootstrap.mjs'
-import { installLocalHooks, validateLaunch, validatePolicy, rootBinding, rejectKnownSandboxBypass } from '../../crates/rovai-core/src/dsh/local-hooks.mjs'
-import { hookExecutorEnvironment, validateExecutor } from '../../crates/rovai-core/src/dsh/local-hook-executor.mjs'
-import { prepareModels, withResponsesDefaults, observeNativeImport } from '../../crates/rovai-core/src/dsh/models.mjs'
+import { apply, readinessService } from '../../crates/loom-core/src/dsh/bootstrap.mjs'
+import { installLocalHooks, validateLaunch, validatePolicy, rootBinding, rejectKnownSandboxBypass } from '../../crates/loom-core/src/dsh/local-hooks.mjs'
+import { hookExecutorEnvironment, validateExecutor } from '../../crates/loom-core/src/dsh/local-hook-executor.mjs'
+import { prepareModels, withResponsesDefaults, observeNativeImport } from '../../crates/loom-core/src/dsh/models.mjs'
 
 test('DSH Web supplementation preserves whole native routes and localizes unknown sources', () => {
   const route = (url, model = 'same-model') => ({ api: 'openai-responses', baseURL: url,

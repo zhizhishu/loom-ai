@@ -11,8 +11,8 @@ import type { CoreMethod, ThreadMessageAroundParams, ThreadMessageAroundSnapshot
  */
 const ROOT = new URL('../../../', import.meta.url)
 const read = (path: string): string => readFileSync(new URL(path, ROOT), 'utf8')
-const readModel = read('crates/rovai-core/src/read_model.rs')
-const application = read('crates/rovai-core/src/application.rs')
+const readModel = read('crates/loom-core/src/read_model.rs')
+const application = read('crates/loom-core/src/application.rs')
 
 type ExactKeys<Actual extends PropertyKey, Expected extends PropertyKey> =
   [Exclude<Actual, Expected>] extends [never]

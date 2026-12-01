@@ -16,7 +16,7 @@ const { parse } = require('yaml')
 const root = await mkdtemp(join(tmpdir(), 'rovai-dsh-model-config-'))
 const workspace = join(root, 'workspace')
 await mkdir(workspace)
-const plugin = resolve(import.meta.dirname, '../crates/rovai-core/src/dsh/models.mjs')
+const plugin = resolve(import.meta.dirname, '../crates/loom-core/src/dsh/models.mjs')
 const requests = [], results = [], requestEfforts = []
 let wireFailure, sequence = 0
 const server = createServer(async (request, response) => {

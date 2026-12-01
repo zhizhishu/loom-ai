@@ -37,7 +37,7 @@ const crossVersionUpgrade = baselineInstaller.toLocaleLowerCase() !== installer.
 // (`rovai <version> contract-vN ipc-vM`); only that first field is frozen and
 // the two protocol fields follow Core.
 const builtinTransportSource = await readFile(
-  join(root, 'crates', 'rovai-core', 'src', 'builtin_tool_transport.rs'),
+  join(root, 'crates', 'loom-core', 'src', 'builtin_tool_transport.rs'),
   'utf8'
 )
 const builtinToolContractVersion = Number(builtinTransportSource.match(

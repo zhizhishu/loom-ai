@@ -13,7 +13,7 @@ test('Cline official hooks emit only leased, structured observations', async () 
     mkdirSync(join(root, 'bindings'));
     mkdirSync(join(root, 'observations'));
     writeFileSync(join(root, 'model-windows.json'), JSON.stringify({ 'native-provider': { 'native-model': 272000 } }));
-    const { default: plugin } = await import('../../crates/rovai-core/src/cline/observer.js');
+    const { default: plugin } = await import('../../crates/loom-core/src/cline/observer.js');
     // The running Host must retain its own snapshot, not reread changed config.
     writeFileSync(join(root, 'model-windows.json'), JSON.stringify({ 'native-provider': { 'native-model': 872000 } }));
     plugin.setup({}, { session: { sessionId: 'native-session' } });

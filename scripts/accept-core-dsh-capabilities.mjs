@@ -6,17 +6,17 @@
 //     field, no Adapter, no substitute scheduler and no second capability store.
 //   * Only real product seams are used, with shapes taken from the implementation:
 //       - threads.creationPreflight / members.get / members.runtime.set
-//           (crates/rovai-core/src/application/web_commands.rs, scripts/configure-product-runtime.mjs)
+//           (crates/loom-core/src/application/web_commands.rs, scripts/configure-product-runtime.mjs)
 //       - skills.import.inspect {path} / skills.import.commit {commandId, command}
-//           (crates/rovai-core/src/skill.rs::inspect_import / commit_import)
+//           (crates/loom-core/src/skill.rs::inspect_import / commit_import)
 //       - mcp.config.get / mcp.servers.create / mcp.servers.setMembers
 //       - members.capabilityCatalog.get|set|putItem
-//           (crates/rovai-core/src/member_capability.rs; set is deny_unknown_fields with
+//           (crates/loom-core/src/member_capability.rs; set is deny_unknown_fields with
 //            agentId, expectedRevision, acknowledgeHighRisk, selections, reviewedHooks)
 //       - members.runProjection.preview {member} → {bootstrap, skills, rules, hooks}
-//           (crates/rovai-core/src/run_projection.rs; ProjectedCapability = {id,name,body,origin})
+//           (crates/loom-core/src/run_projection.rs; ProjectedCapability = {id,name,body,origin})
 //       - camps.snapshot {threadId} → agentRuns / messages / approvals / actions / contextManifests
-//           (crates/rovai-core/src/read_model.rs:593-640 ContextManifestView, skill_projection.rs:190-193)
+//           (crates/loom-core/src/read_model.rs:593-640 ContextManifestView, skill_projection.rs:190-193)
 //       - threads.create + thread.messages.send via scripts/lib/create-configured-camp.mjs
 //   * members.runProjection.preview is only consulted for its own limitation. DSH is rejected
 //     there (run_projection.rs:272-286 runtime_required, :142-148 runtime_unsupported); that
@@ -37,9 +37,9 @@
 //              payload round-trips into the Run's own message text.
 //       Hook   a unique receipt file appears in this isolated directory AND the adapter
 //              really has a hook transport. DSH has none:
-//              crates/rovai-core/src/remote_run_bundle/source.rs::codex_hook_grant
+//              crates/loom-core/src/remote_run_bundle/source.rs::codex_hook_grant
 //              returns Ok(None) for every adapter other than CodexCli, and
-//              crates/rovai-core/src/member_capability.rs::hook_review::validate_request
+//              crates/loom-core/src/member_capability.rs::hook_review::validate_request
 //              requires a Core-internal definition/scope digest pair this script must not
 //              fabricate. DSH hooks are therefore reported `unsupported`, never "executed".
 //   * Model text alone is never evidence of an execution. A missing receipt is FAIL or
@@ -56,7 +56,7 @@
 //   * Windows uses only the Core-owned native shim locator. This script never parses,
 //     re-wraps or forwards a .cmd/.bat, and never launches cmd.exe/pwsh. It rejects an
 //     entrypoint Core cannot own BEFORE Core starts, then requires the resolver-derived
-//     canonicalInterpreterPath + resolvedTargetPath (crates/rovai-core/src/runtime_discovery.rs:1774-1780)
+//     canonicalInterpreterPath + resolvedTargetPath (crates/loom-core/src/runtime_discovery.rs:1774-1780)
 //     to be present before any Run is allowed. A missing locator is NOT_RUN, not a pass.
 //   * Permission is always `workspace-write` or `read-only`; `danger-full-access` is not
 //     offered by this script at all.
@@ -497,7 +497,7 @@ export function compareModelIdentity (declaredModelId, observedModelId) {
 
 /**
  * The program path handed to Core. On Windows the official entrypoints are .exe/.cmd/.bat
- * (crates/rovai-core/src/runtime_discovery.rs:2014-2020). This script never interprets the
+ * (crates/loom-core/src/runtime_discovery.rs:2014-2020). This script never interprets the
  * shim: an entrypoint Core cannot own is refused BEFORE Core starts, and the shim itself
  * is only ever resolved by Core's own locator.
  */
@@ -572,7 +572,7 @@ export const MAX_OBSERVATIONS = 3
 
 /**
  * The current formal startup save shape is a field edit, not expectedRevision+configuration
- * (crates/rovai-core/src/runtime_startup.rs:256-360, mirrored by
+ * (crates/loom-core/src/runtime_startup.rs:256-360, mirrored by
  * runtime_check_refresh_tests.rs:1283): {runtimeKind, edits:[{path,before,after,label}]}.
  */
 export function startupSaveEdits ({ beforeProgramPath, afterProgramPath, label = 'isolated DSH acceptance' }) {
@@ -1317,7 +1317,7 @@ export async function main (argv = process.argv.slice(2), env = process.env) {
         mcpServers: {
           parity: {
             command: process.execPath,
-            args: [resolve(repoRoot(), 'crates/rovai-core/tests/fixtures/mcp-smoke-server.mjs')],
+            args: [resolve(repoRoot(), 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')],
             env: { ROVAI_MCP_SMOKE_SOURCE: 'accept', ROVAI_MCP_SMOKE_CALL_MARKER: paths.mcpCalls }
           }
         }

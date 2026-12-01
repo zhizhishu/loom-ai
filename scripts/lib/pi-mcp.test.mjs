@@ -14,7 +14,7 @@ import bundleDefault, {
   rejectingRedirectFetch,
   sanitizeFailure,
   serverLabel
-} from "../../crates/rovai-core/src/pi/managed-mcp.bundle.mjs";
+} from "../../crates/loom-core/src/pi/managed-mcp.bundle.mjs";
 import { startFixtureHttpServer } from "../fixtures/pi-mcp/http-server.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -464,7 +464,7 @@ test("the generated bundle really spawns a stdio server itself (dynamic-require 
 
 test("the bundle defines require through node:module and carries no absolute node_modules require", () => {
   const text = readFileSync(
-    fileURLToPath(new URL("../../crates/rovai-core/src/pi/managed-mcp.bundle.mjs", import.meta.url)),
+    fileURLToPath(new URL("../../crates/loom-core/src/pi/managed-mcp.bundle.mjs", import.meta.url)),
     "utf8"
   );
   assert.ok(text.includes('from "node:module"'), "missing node:module import");

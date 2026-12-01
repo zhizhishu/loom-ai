@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 
 const root = resolve(import.meta.dirname, '..')
-const fixture = join(root, 'crates/rovai-core/tests/fixtures/mcp-smoke-server.mjs')
+const fixture = join(root, 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')
 const temporary = await mkdtemp(join(tmpdir(), 'rovai-native-mcp-smoke-'))
 const selected = (process.env.ROVAI_MCP_SMOKE_ADAPTERS
   ?? 'codex-cli,claude-code-cli,opencode-cli,copilot-cli')

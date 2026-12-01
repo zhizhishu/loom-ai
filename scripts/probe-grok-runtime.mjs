@@ -69,7 +69,7 @@ try {
       dirname(fileURLToPath(import.meta.url)),
       '..',
       'crates',
-      'rovai-core',
+      'loom-core',
       'tests',
       'fixtures',
       'mcp-smoke-server.mjs'
@@ -129,7 +129,7 @@ try {
           dirname(fileURLToPath(import.meta.url)),
           '..',
           'crates',
-          'rovai-core',
+          'loom-core',
           'tests',
           'fixtures',
           'mcp-smoke-server.mjs'

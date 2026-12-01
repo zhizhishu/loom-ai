@@ -35,13 +35,13 @@ const deniedWriteCommand = process.platform === 'win32'
   ? `Set-Content -LiteralPath '${deniedWritePath.replaceAll("'", "''")}' -Value 'SHOULD_NOT_EXIST'`
   : `printf 'SHOULD_NOT_EXIST\\n' > '${deniedWritePath.replaceAll("'", "'\\''")}'`
 const mcpServers = [{ name: 'parity', command: process.execPath,
-  args: [resolve(import.meta.dirname, '../crates/rovai-core/tests/fixtures/mcp-smoke-server.mjs')],
+  args: [resolve(import.meta.dirname, '../crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')],
   env: [{ name: 'ROVAI_MCP_SMOKE_SOURCE', value: 'native-parity' },
     { name: 'ROVAI_MCP_SMOKE_CALL_MARKER', value: mcpCalls }] }]
 const callCount = async () => (await readFile(mcpCalls, 'utf8').catch(error => {
   if (error.code === 'ENOENT') return ''; throw error
 })).split('\n').filter(Boolean).length
-const plugin = resolve(import.meta.dirname, '../crates/rovai-core/src/dsh/bootstrap.mjs')
+const plugin = resolve(import.meta.dirname, '../crates/loom-core/src/dsh/bootstrap.mjs')
 const controlPlugin = join(root, 'compact-control.mjs')
 await writeFile(controlPlugin, `
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'

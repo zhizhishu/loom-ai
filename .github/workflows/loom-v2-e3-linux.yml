@@ -5,8 +5,8 @@ on:
   pull_request:
     paths:
       - 'apps/web/**'
-      - 'crates/rovai-core/**'
-      - 'crates/rovai-host/**'
+      - 'crates/loom-core/**'
+      - 'crates/loom-host/**'
       - 'crates/loom-node/**'
       - 'crates/loom-pi-launcher/**'
       - 'resources/computer/**'

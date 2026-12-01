@@ -8,7 +8,7 @@ import { join, toNamespacedPath } from 'node:path'
 
 test('ZCode version metadata succeeds without creating an execution watcher', { skip: process.platform === 'win32' }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'rovai-zcode-version-'))
-  const companion = await readFile(new URL('../crates/rovai-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
+  const companion = await readFile(new URL('../crates/loom-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
   const preload = join(root, 'no-child.cjs'), kernel = join(root, 'kernel.cjs')
   await writeFile(preload, "require('node:child_process').spawn = () => { throw new Error('metadata must not need an execution watcher') }")
   await writeFile(kernel, "if (process.argv[2] !== '--version') process.exit(64); console.log('0.16.5')")
@@ -27,8 +27,8 @@ test('ZCode version metadata succeeds without creating an execution watcher', { 
 // seam checks the real Node prelude's request lease and argv/cwd projection.
 test('Windows ZCode freezes async CLI leases and preserves MCP cwd and arguments', { skip: process.platform !== 'win32' }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'rovai-zcode-windows-'))
-  const companion = await readFile(new URL('../crates/rovai-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
-  const launcher = await readFile(new URL('../crates/rovai-core/src/zcode/mcp-cwd.cjs', import.meta.url), 'utf8')
+  const companion = await readFile(new URL('../crates/loom-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
+  const launcher = await readFile(new URL('../crates/loom-core/src/zcode/mcp-cwd.cjs', import.meta.url), 'utf8')
   const context = join(root, 'context.json')
   const kernel = join(root, 'kernel.cjs')
   const late = join(root, 'late.json')
@@ -85,7 +85,7 @@ test('Windows ZCode freezes async CLI leases and preserves MCP cwd and arguments
 test('ZCode retains closed-shell groups until descendants exit or Host closes', { skip: process.platform === 'win32' }, async () => {
   for (const signalError of ['none', 'after', 'before']) {
     const root = await mkdtemp(join(tmpdir(), 'rovai-zcode-owner-'))
-    const companion = await readFile(new URL('../crates/rovai-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
+    const companion = await readFile(new URL('../crates/loom-core/src/zcode/stdio-owner.cjs', import.meta.url), 'utf8')
     const report = join(root, 'owner-cleanup.json')
     const preload = join(root, 'signal-result.cjs')
     await writeFile(preload, `const kill=process.kill.bind(process);process.kill=(pid,signal)=>{if(pid<0&&signal==='SIGKILL'){if(${JSON.stringify(signalError)}==='after')kill(pid,signal);const e=new Error('Darwin signal result');e.code='EPERM';throw e}return kill(pid,signal)}`)

@@ -12,7 +12,7 @@ import {
 } from './sidecar-targets.mjs'
 
 test('Windows release verification matches the current Core transport versions', () => {
-  const transport = readFileSync(new URL('../../crates/rovai-core/src/builtin_tool_transport.rs', import.meta.url), 'utf8')
+  const transport = readFileSync(new URL('../../crates/loom-core/src/builtin_tool_transport.rs', import.meta.url), 'utf8')
   const verifier = readFileSync(new URL('../verify-windows-release.mjs', import.meta.url), 'utf8')
   const contract = transport.match(/BUILTIN_TOOL_CONTRACT_VERSION: u32 = (\d+);/)?.[1]
   const ipc = transport.match(/BUILTIN_TOOL_IPC_PROTOCOL_VERSION: u32 = (\d+);/)?.[1]

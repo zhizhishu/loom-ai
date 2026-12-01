@@ -21,9 +21,9 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
-const source = path.join(root, "crates/rovai-core/src/pi/managed-mcp.ts");
-const outfile = path.join(root, "crates/rovai-core/src/pi/managed-mcp.bundle.mjs");
-const notices = path.join(root, "crates/rovai-core/src/pi/managed-mcp.bundle.NOTICES.txt");
+const source = path.join(root, "crates/loom-core/src/pi/managed-mcp.ts");
+const outfile = path.join(root, "crates/loom-core/src/pi/managed-mcp.bundle.mjs");
+const notices = path.join(root, "crates/loom-core/src/pi/managed-mcp.bundle.NOTICES.txt");
 
 const REQUIRED_EXPORTS = [
   "createManagedMcpExtension",
@@ -108,7 +108,7 @@ writeFileSync(
 );
 
 writeFileSync(
-  path.join(root, "crates/rovai-core/src/pi/managed-mcp.bundle.sha256"),
+  path.join(root, "crates/loom-core/src/pi/managed-mcp.bundle.sha256"),
   `sha256:${createHash("sha256").update(built).digest("hex")}\n`
 );
 

@@ -286,7 +286,7 @@ console.log('LINUX_CLI_SCRIPT_OK');
   const { run: privateRun, snapshot: privateSnapshot } = await sendPrivate(`Execute exactly node ${JSON.stringify(privateScript)}. Do not publish to the public Thread. Finish with PRIVATE_CLI_OK.`)
   assert.equal(JSON.parse(await readFile(privateResult, 'utf8')).status, 0)
   const privateEvidence = { evidence: privateSnapshot.executionEvidence.filter(entry => entry.agentRunId === privateRun.id) }
-  const catalogSource = await readFile(resolve(import.meta.dirname, '../crates/rovai-core/src/builtin_tool_transport.rs'), 'utf8')
+  const catalogSource = await readFile(resolve(import.meta.dirname, '../crates/loom-core/src/builtin_tool_transport.rs'), 'utf8')
   const identities = catalogSource.match(/pub const BUILTIN_TOOL_CLI_IDENTITIES:[\s\S]*?= \[([\s\S]*?)\n\];/)[1]
   const expected = [...identities.matchAll(/operation: "([^"]+)"/g)].map(value => value[1]).sort()
   const completed = [...evidence.evidence, ...privateEvidence.evidence].filter(entry => entry.payload?.kind === 'builtin_tool_invocation' && entry.payload?.status === 'completed')
@@ -301,7 +301,7 @@ console.log('LINUX_CLI_SCRIPT_OK');
   report.cliOperations = results.map(value => value.args.join(' ')).concat('single-chat history')
 }
 async function qualifyCapabilities() {
-  const fixtureServer = resolve(import.meta.dirname, '../crates/rovai-core/tests/fixtures/mcp-smoke-server.mjs')
+  const fixtureServer = resolve(import.meta.dirname, '../crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')
   const callMarker = join(project, 'mcp-calls.txt')
   const definition = source => ({ command: process.execPath, args: [fixtureServer],
     env: { ROVAI_MCP_SMOKE_SOURCE: source, ROVAI_MCP_SMOKE_CALL_MARKER: callMarker } })
@@ -794,7 +794,7 @@ try {
     await writeFile(join(path, 'SKILL.md'), `---\nname: linux-compact-qualification\ndescription: Compaction continuity qualification.\n---\nReport ${compactionSkillMarker}.\n`)
     const id = randomUUID()
     await writeFile(join(data, 'mcp.json'), JSON.stringify({ mcpServers: { compact_fixture: {
-      command: process.execPath, args: [resolve(import.meta.dirname, '../crates/rovai-core/tests/fixtures/mcp-smoke-server.mjs')], env: { ROVAI_MCP_SMOKE_SOURCE: 'COMPACT_MCP' }
+      command: process.execPath, args: [resolve(import.meta.dirname, '../crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: { ROVAI_MCP_SMOKE_SOURCE: 'COMPACT_MCP' }
     } }, _rovai: { schemaVersion: 2, servers: { compact_fixture: { serverId: id, enabled: true, source: 'user', riskLevel: 'standard' } }, assignments: [{ serverId: id, agentId: 'agent_2' }] } }), { mode: 0o600 })
   }
   await startCore()

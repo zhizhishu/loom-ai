@@ -8,13 +8,13 @@ const DEFAULT_REPOSITORY_ROOT = resolve(import.meta.dirname, '../../..')
 const SOURCES = Object.freeze({
   package: 'package.json',
   cargo: 'Cargo.toml',
-  dataContract: 'crates/rovai-core/src/db.rs',
-  readModel: 'crates/rovai-core/src/read_model.rs',
-  contextContract: 'crates/rovai-core/src/context_contract.rs',
-  contextDelivery: 'crates/rovai-core/src/context_delivery.rs',
-  builtinTransport: 'crates/rovai-core/src/builtin_tool_transport.rs',
-  taskContract: 'crates/rovai-core/src/collaboration.rs',
-  acceptedAck: 'crates/rovai-core/src/context.rs'
+  dataContract: 'crates/loom-core/src/db.rs',
+  readModel: 'crates/loom-core/src/read_model.rs',
+  contextContract: 'crates/loom-core/src/context_contract.rs',
+  contextDelivery: 'crates/loom-core/src/context_delivery.rs',
+  builtinTransport: 'crates/loom-core/src/builtin_tool_transport.rs',
+  taskContract: 'crates/loom-core/src/collaboration.rs',
+  acceptedAck: 'crates/loom-core/src/context.rs'
 })
 
 export async function collectProductContractFingerprint({

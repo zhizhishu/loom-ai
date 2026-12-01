@@ -125,7 +125,7 @@ await writeFile(join(nativeHome, 'config.yaml'), JSON.stringify(config), {mode: 
 await writeFile(join(nativeHome, '.env'), 'PROBE_SENTINEL=unchanged\n', {mode: 0o600})
 const mcpId = randomUUID(), brokenId = randomUUID()
 await writeFile(join(root, 'mcp.json'), JSON.stringify({mcpServers: {
-  hermes_fixture: {command: process.execPath, args: [join(repository, 'crates/rovai-core/tests/fixtures/mcp-smoke-server.mjs')], env: {ROVAI_MCP_SMOKE_SOURCE: 'HERMES_MCP', ROVAI_MCP_SMOKE_CALL_MARKER: join(root, 'mcp-called')}},
+  hermes_fixture: {command: process.execPath, args: [join(repository, 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: {ROVAI_MCP_SMOKE_SOURCE: 'HERMES_MCP', ROVAI_MCP_SMOKE_CALL_MARKER: join(root, 'mcp-called')}},
   broken_fixture: {command: join(root, 'missing-mcp'), args: []}},
   _rovai: {schemaVersion: 2, servers: {hermes_fixture: {serverId: mcpId, enabled: true, source: 'user', riskLevel: 'standard'}, broken_fixture: {serverId: brokenId, enabled: true, source: 'user', riskLevel: 'standard'}}, assignments: [{serverId: mcpId, agentId: 'agent_2'}, {serverId: brokenId, agentId: 'agent_2'}]}}), {mode: 0o600})
 await writeFile(join(root, 'late.py'), `import pathlib,time,subprocess,json\np=pathlib.Path(${JSON.stringify(root)})\nend=time.time()+180\nwhile not (p/'release-old').exists() and time.time()<end: time.sleep(.05)\nif not (p/'release-old').exists(): raise SystemExit(2)\nr=subprocess.run(['rovai','send','--public-only','--body','LATE_A0_AS_A1'],capture_output=True,text=True)\n(p/'late.json').write_text(json.dumps(dict(code=r.returncode,output=r.stdout)))\n`)

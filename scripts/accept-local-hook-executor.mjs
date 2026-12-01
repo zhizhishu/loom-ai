@@ -16,7 +16,7 @@ assert.equal(process.platform,'win32','This acceptance must execute on Windows')
 assert(options.get('--output'),'An explicit evidence output is required')
 const output=resolve(options.get('--output'))
 
-const { runPrivateExecutor }=await import(pathToFileURL(join(source,'crates/rovai-core/src/dsh/local-hook-executor.mjs')))
+const { runPrivateExecutor }=await import(pathToFileURL(join(source,'crates/loom-core/src/dsh/local-hook-executor.mjs')))
 const root=mkdtempSync(join(homedir(),'.loom-hook-ipc-')), workspace=join(root,'workspace')
 mkdirSync(workspace)
 const bundle=resolve(options.get('--bundle')??join(source,'resources/runtime/dsh-hook-executor'))

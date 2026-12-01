@@ -1,15 +1,15 @@
 [workspace]
 members = [
-    "crates/rovai-core",
-    "crates/rovai-host",
-    "crates/rovai-web",
+    "crates/loom-core",
+    "crates/loom-host",
+    "crates/loom-web",
     "crates/loom-protocol",
     "crates/loom-node",
     "crates/loom-pi-launcher",
-    "crates/rovai-private-storage",
-    "crates/rovai-process-boundary",
-    "crates/rovai-runtime-entrypoint",
-    "crates/rovai-local-ipc",
+    "crates/loom-private-storage",
+    "crates/loom-process-boundary",
+    "crates/loom-runtime-entrypoint",
+    "crates/loom-local-ipc",
 ]
 resolver = "3"
 

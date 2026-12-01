@@ -173,7 +173,7 @@ else if(stage==='NONZERO'){console.log('NONZERO_STDOUT');process.exitCode=7}
 else if(stage==='LARGE')process.stdout.write('CONTROL_LARGE_'+'x'.repeat(100000));
 else if(stage!=='EMPTY'){writeFileSync(output,token+'\\n');console.log('CONTROL_STDOUT');console.error('CONTROL_STDERR');const result=spawnSync(process.platform==='win32'?'rovai.exe':'rovai',['send','--public-only','--input-file',output],{stdio:'inherit',windowsHide:true});if(result.error)throw result.error;process.exitCode=result.status??1}
 `)
-  await writeFile(join(data, 'mcp.json'), JSON.stringify({ mcpServers: { minimax_fixture: { command: process.execPath, args: [join(repo, 'crates/rovai-core/tests/fixtures/mcp-smoke-server.mjs')], env: { ROVAI_MCP_SMOKE_SOURCE: 'MINIMAX_MCP', ROVAI_MCP_SMOKE_CALL_MARKER: mcpMarker,
+  await writeFile(join(data, 'mcp.json'), JSON.stringify({ mcpServers: { minimax_fixture: { command: process.execPath, args: [join(repo, 'crates/loom-core/tests/fixtures/mcp-smoke-server.mjs')], env: { ROVAI_MCP_SMOKE_SOURCE: 'MINIMAX_MCP', ROVAI_MCP_SMOKE_CALL_MARKER: mcpMarker,
     ...(mcpOnly ? { ROVAI_MCP_SMOKE_HOLD_READY: join(project, 'mcp-hold.ready'), ROVAI_MCP_SMOKE_HOLD_EFFECT: join(project, 'mcp-late-effect.txt') } : {}) } } }, _rovai: { schemaVersion: 2, servers: { minimax_fixture: { serverId: mcpId, enabled: true, source: 'user', riskLevel: 'standard' } }, assignments: [{ serverId: mcpId, agentId: 'agent_2' }] } }), { mode: 0o600 })
   await start()
   const config = await core.request('runtime.startup.get', { runtimeKind: 'minimax-code-cli' })
