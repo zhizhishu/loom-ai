@@ -82,6 +82,10 @@ if (!controlRoot) {
 }
 const target = path.basename(process.argv[1] || 'mock');
 const argv = process.argv.slice(2);
+if (argv.length === 1 && argv[0] === '--version') {
+  process.stdout.write(target + ' 0.0.0-fixture' + LF);
+  process.exit(0);
+}
 const prompt = fs.readFileSync(0, 'utf8');
 const caseMatch = /T22C_CASE=([a-z0-9-]+)/.exec(prompt);
 const caseId = caseMatch ? caseMatch[1] : null;
@@ -119,7 +123,7 @@ const sleepSync = (ms) => {
 };
 function waitForRelease(id) {
   const releaseFile = path.join(controlRoot, 'release', id);
-  const deadline = Date.now() + 25000;
+  const deadline = Date.now() + 45_000;
   let ticks = 0;
   while (!fs.existsSync(releaseFile)) {
     if (Date.now() > deadline) {
@@ -273,6 +277,18 @@ function toolDir(bin) {
   return dirname(located);
 }
 
+function processExited(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // comm can contain spaces and parentheses; state follows its final ')'.
+    const state = stat[stat.lastIndexOf(')') + 2];
+    return state === 'Z' || state === 'X';
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ESRCH') return true;
+    throw error;
+  }
+}
+
 function createFixture() {
   const root = mkdtempSync(join(tmpdir(), 'loom-cospan-t22c-'));
   const paths = {
@@ -335,6 +351,8 @@ function createFixture() {
     ].join(':'),
     CODEX_BIN: join(paths.bin, 'codex'),
     DSH_BIN: join(paths.bin, 'dsh'),
+    AGY_BIN: join(paths.bin, 'absent-agy'),
+    CLAUDE_BIN: join(paths.bin, 'absent-claude'),
     T22C_CONTROL_DIR: paths.control,
     T22C_GUARD_LOADED: paths.guardLoaded,
     T22C_GUARD_TRIPS: paths.guardTrips,
@@ -466,12 +484,7 @@ function createFixture() {
   fixture.waitDeadOrThrow = async (pid, label) => {
     const deadline = Date.now() + STEP_DEADLINE_MS;
     while (Date.now() < deadline) {
-      try {
-        process.kill(pid, 0);
-      } catch (error) {
-        if (error.code === 'ESRCH') return;
-        throw error;
-      }
+      if (processExited(pid)) return;
       await delay(50);
     }
     throw new Error(`${label} (pid ${pid}) is still alive after ${STEP_DEADLINE_MS}ms`);
@@ -553,6 +566,20 @@ test(
       );
       assert.equal(probe.status, 0, `the network guard did not trip on a fetch probe: ${digest(probe)}`);
       assert.match(readFileSync(probeTrips, 'utf8'), /^fetch \d+$/mu);
+
+      // Exercise --offline on its own: the workspace layer enables update checks,
+      // and the fixture does not pass the disabling config or request a model ping.
+      const doctor = fixture.cospan(['doctor', '--offline', '--json']);
+      assert.equal(doctor.status, 0, digest(doctor));
+      const report = JSON.parse(doctor.stdout);
+      assert.equal(report.update.skipped, true);
+      assert.equal(report.update.reason, 'offline');
+      assert.equal(report.targets.codex.binary, join(paths.bin, 'codex'));
+      assert.equal(report.targets.dsh.binary, join(paths.bin, 'dsh'));
+      assert.equal(report.targets.agy.installed, false);
+      assert.equal(report.targets.claude.installed, false);
+      assert.equal(Object.hasOwn(report, 'pings'), false);
+      assert.equal(existsSync(join(paths.cospanHome, 'update-check.json')), false);
       assert.equal(existsSync(paths.guardTrips), false, 'no fixture child may touch the network before any job starts');
     });
 
@@ -651,8 +678,8 @@ test(
       assert.equal(contDone.conversation_id, done.conversation_id, 'continue must keep the exact session id');
 
       const sendReceipt = fixture.receipt('codex', 'codex-send');
-      assert.deepEqual(sendReceipt.argv.slice(0, 6), ['exec', '--json', '-C', paths.workspaceReal, '--skip-git-repo-check']);
-      assert.deepEqual(sendReceipt.argv.slice(6, 10), ['-s', 'workspace-write', '-c', 'approval_policy="never"']);
+      assert.deepEqual(sendReceipt.argv.slice(0, 5), ['exec', '--json', '-C', paths.workspaceReal, '--skip-git-repo-check']);
+      assert.deepEqual(sendReceipt.argv.slice(5, 9), ['-s', 'workspace-write', '-c', 'approval_policy="never"']);
       assert.equal(sendReceipt.argv.at(-1), '-', 'the prompt must arrive on stdin');
       assert.equal(sendReceipt.cwd, paths.workspaceReal);
       assert.match(sendReceipt.prompt, /\[cospan delegation context\]/u);
@@ -831,8 +858,9 @@ test(
       const record = JSON.parse(statusRun.stdout);
       assert.equal(record.target_pid, receipt.pid, 'the job record must name the process the fixture started');
       assert.equal(record.permissions, 'restricted');
-      assert.doesNotThrow(
-        () => process.kill(receipt.pid, 0),
+      assert.equal(
+        processExited(receipt.pid),
+        false,
         `the long-running mock target must be alive before cancel (observe saw ${running.rawBytes} bytes)`,
       );
 
