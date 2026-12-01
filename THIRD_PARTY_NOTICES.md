@@ -133,7 +133,7 @@ package-verification step for the Electron distribution.
 
 ## 9. Pi Question Extension
 
-`crates/rovai-core/src/pi/adapted/ask-user-question.mjs` adapts the question schema,
+`crates/loom-core/src/pi/adapted/ask-user-question.mjs` adapts the question schema,
 defaults, answer fields and result semantics from `earendil-works/pi` commit
 `f9a26365568127461c47a07a37dcb42c140a3ac5` (v1.5.0),
 `packages/coding-agent/examples/extensions/questionnaire.ts`, under MIT.
@@ -141,7 +141,7 @@ The upstream file SHA-256 is
 `3f1f719d81152ff013f5d36a97cc3976388d43f2d89bff0f19827d3443d903e6`.
 RPC cannot run the example's `ctx.ui.custom()` terminal interface, so this adapter
 registers `ask_user_question` and asks sequentially with `select` and `input`.
-The upstream MIT license is retained in `crates/rovai-core/src/pi/adapted/LICENSE`.
+The upstream MIT license is retained in `crates/loom-core/src/pi/adapted/LICENSE`.
 Existing plugins and Pi Purge are unchanged.
 
 ## 10. PiBot Chat Thinking Reference (MIT)
@@ -193,3 +193,7 @@ Current use is design reference only; no Mikka source file is copied:
   table layout.
 
 Any future verbatim reuse must add `Mikka@250d2451 path:line` to this section.
+
+## 13. cospan (MIT)
+
+`third-party/cospan` includes the unmodified runtime sources (`bin/`, `src/`), package metadata and license of `keli-wen/cospan` v0.1.1. Imported offline from the pinned commit `45ab14d1e44687cecbfa3272029cdd4c176e040b`; the local reference checkout `565db030cdace12b9633aba8358ea329a022abf9` has identical blobs for this selection. The original copyright and license are retained in `third-party/cospan/LICENSE` (SHA-256 `74ca8b51759951999d13c6bc6d3a8131c6d67ad7110d45e94f289539b254e89e`); the upstream `bin/cospan.mjs` SHA-256 is `bb3b0b42f7452774b991de904e685f3fc593692c680d515c45e001c8503abe35`. The LOOM adapter is separate from the upstream copy.

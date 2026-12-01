@@ -1,0 +1,892 @@
+// T22c: dispatch a Run through the real (vendored) cospan job protocol.
+//
+// Owner of the contract: `LOOM-ACCEPTANCE` §4 T22c — "Codex、DSH 各一次 Run 经 cospan
+// worker：observe ≤8 KiB 有进度，result 回收，continue 续同一会话，cancel 能停；改动文件差异
+// 写进 Core 证据". This file owns the device side of that scenario: it drives the exact
+// cospan CLI copy vendored in `third-party/cospan` (MIT, pinned in
+// THIRD_PARTY_NOTICES.md §13) and asserts the job protocol, the native argv it builds
+// for each target, the bounded observe/result payloads, the real working-tree diff and
+// the session-id continuity of `continue`.
+//
+// Boundary — what is real and what is a fixture:
+// * real: the vendored `bin/cospan.mjs` CLI, its detached worker, `state.json`,
+//   `job-store` / `envelope` / `observation` / `process-tree` code paths, `git`, `ps`
+//   and the temp Git workspace;
+// * fixture: the `codex` / `dsh` executables. They are local mock executables that
+//   speak each target's documented NDJSON dialect (`src/drivers/codex.mjs`,
+//   `src/drivers/dsh.mjs`), record the argv/prompt/env they received, and finish only
+//   when the test releases them — the only "live processes" this suite allows.
+// * not proven here: a real model answer, a real `codex`/`dsh` binary, Core-side
+//   evidence reconciliation, macOS/Windows behaviour, and any general 8 KiB bound on
+//   `result` (cospan bounds `observe`, it does not bound the deliverable size).
+//
+// Isolation: private `HOME`, private `COSPAN_HOME`, private `TMPDIR`, a PATH that only
+// contains the fixture bin dir plus the real `git`/`ps`/`node` dirs, no inherited
+// provider credentials, no `NODE_TEST_CONTEXT`/`CI` shortcut, `updateCheck:false` pinned
+// through an explicit `--config`, and a preload guard that trips (and logs) on any
+// `fetch`/`http(s).request`/`net.connect`/`dns.lookup` attempt.
+//
+// Run: node --test scripts/lib/cospan-dispatch-t22c.test.mjs   (linux only)
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+
+const REPOSITORY = resolve(import.meta.dirname, '../..');
+const COSPAN_BIN = join(REPOSITORY, 'third-party', 'cospan', 'bin', 'cospan.mjs');
+const LINUX = process.platform === 'linux';
+// `src/observation.mjs` SNAPSHOT_MAX_BYTES and the T22c acceptance text: observe ≤ 8 KiB.
+const OBSERVE_BUDGET_BYTES = 8192;
+const STEP_DEADLINE_MS = 30_000;
+
+const byteLength = (text) => Buffer.byteLength(String(text ?? ''), 'utf8');
+const tail = (text, limit) => {
+  const value = String(text ?? '');
+  return value.length <= limit ? value : value.slice(value.length - limit);
+};
+const digest = (run) =>
+  (run?.error ? `spawn error: ${run.error.message}\n` : '') +
+  `status=${run?.status}\n--- stdout (tail) ---\n${tail(run?.stdout, 1500)}\n` +
+  `--- stderr (tail) ---\n${tail(run?.stderr, 1500)}`;
+const delay = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// ---------------------------------------------------------------------------
+// mock target executables
+// ---------------------------------------------------------------------------
+
+// Shared preflight: record what the cospan worker actually handed to the native CLI,
+// then expose the release gate. Both mocks finish only after the test drops
+// `<control>/release/<case-id>`, which keeps "job is running" a deterministic state.
+const MOCK_PREFLIGHT = `
+const fs = require('node:fs');
+const path = require('node:path');
+const LF = String.fromCharCode(10);
+const controlRoot = process.env.T22C_CONTROL_DIR;
+if (!controlRoot) {
+  process.stderr.write('t22c mock: T22C_CONTROL_DIR is missing' + LF);
+  process.exit(9);
+}
+const target = path.basename(process.argv[1] || 'mock');
+const argv = process.argv.slice(2);
+const prompt = fs.readFileSync(0, 'utf8');
+const caseMatch = /T22C_CASE=([a-z0-9-]+)/.exec(prompt);
+const caseId = caseMatch ? caseMatch[1] : null;
+const receiptsDir = path.join(controlRoot, 'receipts');
+fs.mkdirSync(receiptsDir, { recursive: true });
+const receipt = {
+  target,
+  argv,
+  cwd: process.cwd(),
+  prompt,
+  case_id: caseId,
+  pid: process.pid,
+  env: {
+    HOME: process.env.HOME || null,
+    COSPAN_HOME: process.env.COSPAN_HOME || null,
+    COSPAN_CONFIG: process.env.COSPAN_CONFIG || null,
+    COSPAN_NO_UPDATE_CHECK: process.env.COSPAN_NO_UPDATE_CHECK || null,
+    NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT || null,
+    CI: process.env.CI || null,
+  },
+};
+fs.writeFileSync(
+  path.join(receiptsDir, target + '-' + process.pid + '.json'),
+  JSON.stringify(receipt, null, 2) + LF
+);
+if (!caseId) {
+  process.stderr.write('t22c mock: prompt carries no T22C_CASE marker' + LF);
+  process.exit(9);
+}
+const emit = (event) => {
+  process.stdout.write(JSON.stringify(event) + LF);
+};
+const sleepSync = (ms) => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+function waitForRelease(id) {
+  const releaseFile = path.join(controlRoot, 'release', id);
+  const deadline = Date.now() + 25000;
+  let ticks = 0;
+  while (!fs.existsSync(releaseFile)) {
+    if (Date.now() > deadline) {
+      process.stderr.write('t22c mock: the test never released ' + id + LF);
+      process.exit(8);
+    }
+    ticks += 1;
+    emit({ type: 'fixture_hold', id: 'hold-' + ticks });
+    sleepSync(250);
+  }
+}
+`;
+
+// Codex dialect: `thread.started` / `item.*` / `turn.completed`
+// (see `third-party/cospan/src/drivers/codex.mjs`).
+const CODEX_MOCK_BODY = `
+const DEFAULT_THREAD = 'thread-t22c-codex-01';
+const resumed = argv.indexOf('resume') >= 0;
+const dashIndex = argv.lastIndexOf('-');
+const inherited = resumed && dashIndex > 0 ? argv[dashIndex - 1] : null;
+const threadId = inherited && inherited !== '-' ? inherited : DEFAULT_THREAD;
+emit({ type: 'thread.started', thread_id: threadId });
+for (let i = 0; i < 40; i += 1) {
+  emit({
+    type: 'item.completed',
+    item: {
+      id: 'progress-' + i,
+      type: 'command_execution',
+      command: 'fixture step ' + i,
+      aggregated_output: 'step ' + i + ' ' + 'x'.repeat(160),
+      exit_code: 0,
+      status: 'completed',
+    },
+  });
+}
+emit({
+  type: 'item.completed',
+  item: {
+    id: 'progress-note',
+    type: 'agent_message',
+    text: 'Status: DONE (progress only) ' + 'y'.repeat(3000),
+    status: 'completed',
+  },
+});
+waitForRelease(caseId);
+const notes = path.join(process.cwd(), 'notes', 'plan.md');
+fs.appendFileSync(notes, 'T22C_CODEX_WRITE ' + caseId + LF);
+emit({
+  type: 'item.completed',
+  item: {
+    id: 'write-1',
+    type: 'file_change',
+    changes: [{ path: 'notes/plan.md', kind: 'update' }],
+    status: 'completed',
+  },
+});
+emit({
+  type: 'item.completed',
+  item: {
+    id: 'final',
+    type: 'agent_message',
+    text: 'Status: DONE: appended the fixture marker to notes/plan.md on session ' + threadId,
+    status: 'completed',
+  },
+});
+emit({ type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 8 } });
+process.exit(0);
+`;
+
+// DeepSeek Harness dialect: `text` / `tool_call` / `tool_result` / `final`
+// (see `third-party/cospan/src/drivers/dsh.mjs`).
+const DSH_MOCK_BODY = `
+const DEFAULT_SESSION = 'sess-t22c-dsh-01';
+const sessionFlag = argv.indexOf('--session-id');
+const explicit = sessionFlag >= 0 ? argv[sessionFlag + 1] : null;
+const sessionId = explicit || DEFAULT_SESSION;
+emit({ type: 'text', sessionId: sessionId, delta: 'Status: starting fixture run ' + caseId });
+for (let i = 0; i < 40; i += 1) {
+  emit({
+    type: 'tool_call',
+    id: 'tool-' + i,
+    name: i % 2 === 0 ? 'read_file' : 'write_file',
+    input: { path: 'notes/plan.md', step: i },
+  });
+  emit({ type: 'tool_result', id: 'tool-' + i, output: 'fixture tool output ' + i + ' ' + 'z'.repeat(120) });
+}
+emit({ type: 'text', sessionId: sessionId, delta: 'Status: DONE (progress only) ' + 'w'.repeat(3000) });
+waitForRelease(caseId);
+const notes = path.join(process.cwd(), 'notes', 'plan.md');
+fs.appendFileSync(notes, 'T22C_DSH_WRITE ' + caseId + LF);
+emit({ type: 'tool_call', id: 'write-final', name: 'write_file', input: { path: 'notes/plan.md' } });
+emit({ type: 'tool_result', id: 'write-final', output: 'appended' });
+emit({
+  type: 'final',
+  sessionId: sessionId,
+  text: 'Status: DONE: appended the fixture marker to notes/plan.md on session ' + sessionId,
+});
+process.exit(0);
+`;
+
+const mockSource = (body) => `#!/usr/bin/env node\n${MOCK_PREFLIGHT}${body}`;
+
+// Preload guard: proves that no child of this fixture ever tried to reach a socket,
+// a resolver or the update-check endpoint. A deliberate probe in the first subtest
+// shows the guard really trips, so an empty trip log is meaningful.
+const NET_GUARD_SOURCE = `
+'use strict';
+const fs = require('node:fs');
+const LF = String.fromCharCode(10);
+const loadedLog = process.env.T22C_GUARD_LOADED;
+const tripsLog = process.env.T22C_GUARD_TRIPS;
+const note = (file, line) => {
+  try {
+    if (file) fs.appendFileSync(file, line + LF);
+  } catch {}
+};
+note(loadedLog, 'loaded ' + process.pid);
+const trip = (kind) => {
+  note(tripsLog, kind + ' ' + process.pid);
+  throw new Error('T22C network guard tripped: ' + kind);
+};
+const patch = (object, key, kind) => {
+  try {
+    object[key] = function () {
+      return trip(kind);
+    };
+  } catch {}
+};
+patch(globalThis, 'fetch', 'fetch');
+const net = require('node:net');
+patch(net, 'connect', 'net.connect');
+patch(net, 'createConnection', 'net.createConnection');
+const http = require('node:http');
+patch(http, 'request', 'http.request');
+patch(http, 'get', 'http.get');
+const https = require('node:https');
+patch(https, 'request', 'https.request');
+patch(https, 'get', 'https.get');
+const dns = require('node:dns');
+patch(dns, 'lookup', 'dns.lookup');
+`;
+
+// ---------------------------------------------------------------------------
+// fixture
+// ---------------------------------------------------------------------------
+
+function toolDir(bin) {
+  const found = spawnSync('sh', ['-c', `command -v ${bin}`], { encoding: 'utf8' });
+  const located = String(found.stdout || '').trim().split('\n')[0];
+  if (found.status !== 0 || !located) throw new Error(`this fixture needs "${bin}" on PATH`);
+  return dirname(located);
+}
+
+function createFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'loom-cospan-t22c-'));
+  const paths = {
+    root,
+    home: join(root, 'home'),
+    cospanHome: join(root, 'cospan-home'),
+    bin: join(root, 'bin'),
+    control: join(root, 'control'),
+    receipts: join(root, 'control', 'receipts'),
+    release: join(root, 'control', 'release'),
+    temp: join(root, 'tmp'),
+    workspace: join(root, 'workspace'),
+    pinned: join(root, 'pinned-config.json'),
+    guard: join(root, 'net-guard.cjs'),
+    guardLoaded: join(root, 'guard-loaded.log'),
+    guardTrips: join(root, 'guard-trips.log'),
+  };
+  for (const dir of [
+    paths.home,
+    paths.cospanHome,
+    paths.bin,
+    paths.receipts,
+    paths.release,
+    paths.temp,
+    paths.workspace,
+    join(paths.workspace, 'notes'),
+    join(paths.workspace, '.cospan'),
+  ]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  paths.workspaceReal = realpathSync(paths.workspace);
+
+  writeFileSync(paths.guard, NET_GUARD_SOURCE);
+  for (const [name, body] of [
+    ['codex', CODEX_MOCK_BODY],
+    ['dsh', DSH_MOCK_BODY],
+  ]) {
+    const file = join(paths.bin, name);
+    writeFileSync(file, mockSource(body));
+    chmodSync(file, 0o755);
+  }
+
+  // Pinned explicit config: the only channel allowed to switch the update check off.
+  // `permissions` is deliberately NOT pinned here, so the negation below is carried by
+  // the `--restricted` CLI flag alone.
+  writeFileSync(paths.pinned, `${JSON.stringify({ updateCheck: false }, null, 2)}\n`);
+
+  const env = {
+    HOME: paths.home,
+    COSPAN_HOME: paths.cospanHome,
+    TMPDIR: paths.temp,
+    PATH: [
+      paths.bin,
+      dirname(process.execPath),
+      toolDir('git'),
+      toolDir('ps'),
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+    ].join(':'),
+    CODEX_BIN: join(paths.bin, 'codex'),
+    DSH_BIN: join(paths.bin, 'dsh'),
+    T22C_CONTROL_DIR: paths.control,
+    T22C_GUARD_LOADED: paths.guardLoaded,
+    T22C_GUARD_TRIPS: paths.guardTrips,
+    NODE_OPTIONS: `--require ${paths.guard}`,
+    LANG: 'C',
+    TZ: 'UTC',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_AUTHOR_NAME: 'LOOM T22c',
+    GIT_AUTHOR_EMAIL: 't22c@example.invalid',
+    GIT_COMMITTER_NAME: 'LOOM T22c',
+    GIT_COMMITTER_EMAIL: 't22c@example.invalid',
+    GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+    GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+  };
+
+  const spawnFor = (command, args, options = {}) =>
+    spawnSync(command, args, {
+      cwd: options.cwd ?? paths.workspace,
+      env: options.env ?? env,
+      encoding: 'utf8',
+      timeout: options.timeout ?? 180_000,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+
+  const fixture = {
+    paths,
+    env,
+    cospan: (args) => spawnFor(process.execPath, [COSPAN_BIN, ...args]),
+    git: (args) => spawnFor('git', args),
+    spawnFor,
+  };
+
+  // Baseline workspace: one tracked file the mocks append to, and `.cospan/` ignored so
+  // the hostile workspace config never shows up as a working-tree change.
+  writeFileSync(join(paths.workspace, 'notes', 'plan.md'), '# T22c plan\n\nbaseline: fixture workspace\n');
+  writeFileSync(join(paths.workspace, 'README.md'), '# T22c fixture workspace\n\nTemporary Git repository.\n');
+  writeFileSync(join(paths.workspace, '.gitignore'), '.cospan/\n');
+  const init = fixture.git(['init', '-q']);
+  assert.equal(init.status, 0, `git init failed: ${digest(init)}`);
+  const add = fixture.git(['add', '-A']);
+  assert.equal(add.status, 0, `git add failed: ${digest(add)}`);
+  const commit = fixture.git(['commit', '-q', '-m', 't22c fixture baseline']);
+  assert.equal(commit.status, 0, `git commit failed: ${digest(commit)}`);
+
+  // Hostile workspace layer: it asks for full access and a live update check. It must
+  // stay visible in the config chain (negative control) and still lose to `--restricted`
+  // and to the pinned `--config` on every job.
+  writeFileSync(
+    join(paths.workspace, '.cospan', 'config.json'),
+    `${JSON.stringify({ permissions: 'unrestricted', updateCheck: true }, null, 2)}\n`,
+  );
+
+  fixture.resetWorkspace = () => {
+    const restore = fixture.git(['checkout', '--', '.']);
+    assert.equal(restore.status, 0, `git checkout failed: ${digest(restore)}`);
+    const clean = fixture.git(['clean', '-fdq']);
+    assert.equal(clean.status, 0, `git clean failed: ${digest(clean)}`);
+  };
+  fixture.release = (caseId) => writeFileSync(join(paths.release, caseId), `${caseId}\n`);
+  fixture.receipts = () =>
+    readdirSync(paths.receipts)
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => JSON.parse(readFileSync(join(paths.receipts, name), 'utf8')));
+  fixture.receipt = (target, caseId) => {
+    const found = fixture.receipts().filter((r) => r.target === target && r.case_id === caseId);
+    assert.equal(
+      found.length,
+      1,
+      `expected exactly one ${target} receipt for ${caseId}, found ${found.length}`,
+    );
+    return found[0];
+  };
+  fixture.workspaceState = () => {
+    const trajectories = join(paths.cospanHome, 'trajectories');
+    const found = readdirSync(trajectories).map((name) => join(trajectories, name));
+    assert.equal(found.length, 1, `expected a single cospan trajectory dir, found ${found.length}`);
+    return JSON.parse(readFileSync(join(found[0], 'state.json'), 'utf8'));
+  };
+  fixture.jobs = (target) =>
+    fixture.workspaceState().jobs.filter((entry) => entry.target === target);
+  fixture.diagnostics = () => {
+    const chunks = [];
+    const trajectories = join(paths.cospanHome, 'trajectories');
+    if (!existsSync(trajectories)) return '(no cospan trajectory dir yet)';
+    for (const name of readdirSync(trajectories)) {
+      const base = join(trajectories, name);
+      const stateFile = join(base, 'state.json');
+      if (existsSync(stateFile)) chunks.push(`--- state.json ---\n${tail(readFileSync(stateFile, 'utf8'), 4000)}`);
+      const jobs = join(base, 'jobs');
+      if (!existsSync(jobs)) continue;
+      for (const log of readdirSync(jobs).filter((file) => file.endsWith('.log'))) {
+        chunks.push(`--- ${log} ---\n${tail(readFileSync(join(jobs, log), 'utf8'), 2000)}`);
+      }
+    }
+    return chunks.join('\n') || '(empty cospan trajectory dir)';
+  };
+  // Deterministic "the job is running" window: the mock holds until the test releases
+  // it, so we can wait for real progress instead of racing a sleep.
+  fixture.observeRunningWithProgress = async (jobId) => {
+    const deadline = Date.now() + STEP_DEADLINE_MS;
+    let last = null;
+    while (Date.now() < deadline) {
+      const run = fixture.cospan(['observe', jobId]);
+      if (run.status !== 2) {
+        throw new Error(
+          `expected job ${jobId} to still be running, but observe exited ${run.status}\n` +
+            `${digest(run)}\n${fixture.diagnostics()}`,
+        );
+      }
+      let snapshot = null;
+      try {
+        snapshot = JSON.parse(run.stdout);
+      } catch {}
+      const rawOutput = snapshot?.details?.raw_output;
+      const rawBytes = rawOutput && existsSync(rawOutput) ? statSync(rawOutput).size : 0;
+      if (snapshot?.status === 'running' && snapshot.recent_activities?.length > 0) {
+        if (rawBytes > OBSERVE_BUDGET_BYTES) return { run, snapshot, rawBytes };
+      }
+      last = { run, snapshot, rawBytes };
+      await delay(50);
+    }
+    throw new Error(
+      `job ${jobId} never published bounded progress within ${STEP_DEADLINE_MS}ms\n` +
+        `${digest(last?.run)}\n${fixture.diagnostics()}`,
+    );
+  };
+  fixture.waitDeadOrThrow = async (pid, label) => {
+    const deadline = Date.now() + STEP_DEADLINE_MS;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        if (error.code === 'ESRCH') return;
+        throw error;
+      }
+      await delay(50);
+    }
+    throw new Error(`${label} (pid ${pid}) is still alive after ${STEP_DEADLINE_MS}ms`);
+  };
+  fixture.dispose = () => {
+    // Only this fixture's own mock processes may still be around; never touch anything
+    // else. Identity is verified against the recorded pid before a signal is sent.
+    for (const receipt of fixture.receipts()) {
+      try {
+        const cmdline = readFileSync(`/proc/${receipt.pid}/cmdline`, 'utf8');
+        if (cmdline.includes(paths.bin)) process.kill(receipt.pid, 'SIGKILL');
+      } catch {}
+    }
+    rmSync(root, { recursive: true, force: true });
+  };
+
+  return fixture;
+}
+
+const taskPrompt = (caseId) =>
+  `T22C_CASE=${caseId}\nAppend one fixture line to notes/plan.md and report Status: DONE.\n`;
+
+// ---------------------------------------------------------------------------
+// the scenario
+// ---------------------------------------------------------------------------
+
+test(
+  'T22c cospan dispatch: codex and dsh runs, bounded observe, real diff, session continuity, cancel',
+  { skip: LINUX ? false : 'the T22c fixture drives POSIX mock executables, git and ps (linux only)' },
+  async (t) => {
+    assert.ok(
+      existsSync(COSPAN_BIN),
+      `the vendored cospan CLI is missing at ${COSPAN_BIN}; T22c must run against the pinned copy`,
+    );
+    const fixture = createFixture();
+    t.after(() => fixture.dispose());
+    const { paths } = fixture;
+
+    await t.test('the fixture is isolated, offline by pinned config, and its hostile config is real', () => {
+      const version = fixture.cospan(['--version']);
+      assert.equal(version.status, 0, digest(version));
+      assert.match(version.stdout.trim(), /^cospan \d+\.\d+\.\d+$/u);
+
+      // Nothing has been written into the private HOME/COSPAN_HOME before the first job.
+      assert.deepEqual(readdirSync(paths.home), []);
+      assert.deepEqual(readdirSync(paths.cospanHome), []);
+      // The hostile workspace layer is ignored by git, so it can never be mistaken for
+      // the run's own evidence.
+      const status = fixture.git(['status', '--porcelain']);
+      assert.equal(status.stdout.trim(), '', `fixture workspace must start clean:\n${digest(status)}`);
+
+      // Negative control: the hostile workspace layer really is part of the config chain
+      // and really asks for full access — resolving it without `--restricted` WOULD
+      // escalate. Only the CLI flag and the pinned explicit layer keep it closed.
+      const configRun = fixture.cospan(['config', '--json', '--config', paths.pinned]);
+      assert.equal(configRun.status, 0, digest(configRun));
+      const payload = JSON.parse(configRun.stdout);
+      assert.equal(payload.home_dir, paths.cospanHome, 'cospan state must live in the fixture home');
+      assert.equal(payload.effective_config.updateCheck, false, 'pinned --config must win over the workspace layer');
+      assert.equal(
+        payload.effective_config.permissions,
+        'unrestricted',
+        'the hostile workspace layer must be genuinely loaded, otherwise this test proves nothing',
+      );
+      const workspaceLayer = payload.sources.find((source) => source.scope === 'workspace');
+      assert.ok(workspaceLayer, 'the hostile workspace config must appear in the resolution chain');
+      assert.deepEqual(workspaceLayer.keys.sort(), ['permissions', 'updateCheck']);
+      assert.equal(payload.overrides.permissions.scope, 'workspace');
+      assert.equal(payload.overrides.updateCheck.scope, 'explicit');
+      assert.equal(payload.overrides.updateCheck.value, false);
+      assert.equal(existsSync(join(paths.cospanHome, 'update-check.json')), false, 'no update check may be cached');
+
+      // The offline guard is not vacuous: a deliberate fetch trips it and is logged.
+      const probeTrips = join(paths.root, 'guard-probe.log');
+      const probe = fixture.spawnFor(
+        process.execPath,
+        ['-e', "let threw = false; try { fetch('http://127.0.0.1:1/') } catch { threw = true } process.exit(threw ? 0 : 4)"],
+        { cwd: paths.root, env: { ...fixture.env, T22C_GUARD_TRIPS: probeTrips } },
+      );
+      assert.equal(probe.status, 0, `the network guard did not trip on a fetch probe: ${digest(probe)}`);
+      assert.match(readFileSync(probeTrips, 'utf8'), /^fetch \d+$/mu);
+      assert.equal(existsSync(paths.guardTrips), false, 'no fixture child may touch the network before any job starts');
+    });
+
+    await t.test('codex: send → observe ≤ 8 KiB with progress → wait → result with a real diff → continue on the same session id', async () => {
+      fixture.resetWorkspace();
+      const send = fixture.cospan([
+        'send',
+        '--to',
+        'codex',
+        '--restricted',
+        '--config',
+        paths.pinned,
+        '--json',
+        '--prompt',
+        taskPrompt('codex-send'),
+      ]);
+      assert.equal(send.status, 0, `codex send failed:\n${digest(send)}\n${fixture.diagnostics()}`);
+      assert.ok(byteLength(send.stdout) <= OBSERVE_BUDGET_BYTES, `send printed ${byteLength(send.stdout)} bytes`);
+      const job = JSON.parse(send.stdout);
+      assert.equal(job.target, 'codex');
+      assert.equal(job.status, 'running');
+      assert.equal(job.readonly, false);
+      assert.equal(job.permissions, 'restricted', 'the hostile workspace layer must not leak into the job record');
+
+      const running = await fixture.observeRunningWithProgress(job.job_id);
+      assert.equal(running.run.status, 2, `observe of a running job must exit 2:\n${digest(running.run)}`);
+      assert.ok(
+        byteLength(running.run.stdout) <= OBSERVE_BUDGET_BYTES,
+        `observe printed ${byteLength(running.run.stdout)} bytes while the raw event stream was ${running.rawBytes} bytes`,
+      );
+      assert.ok(running.snapshot.recent_activities.length > 0, 'observe must carry progress');
+      assert.ok(
+        running.rawBytes > OBSERVE_BUDGET_BYTES,
+        `the fixture must flood far beyond 8 KiB to exercise the bound, saw ${running.rawBytes}`,
+      );
+
+      fixture.release('codex-send');
+      const waited = fixture.cospan(['wait', job.job_id, '--timeout', '90s']);
+      assert.equal(waited.status, 0, `codex wait failed:\n${digest(waited)}\n${fixture.diagnostics()}`);
+      assert.ok(byteLength(waited.stdout) <= OBSERVE_BUDGET_BYTES, `wait printed ${byteLength(waited.stdout)} bytes`);
+      assert.match(waited.stdout, /^# Job /mu);
+      assert.match(waited.stdout, /Status: DONE: appended the fixture marker to notes\/plan\.md/u);
+      assert.match(waited.stdout, /\[cospan workspace delta\]/u);
+      assert.match(waited.stdout, /- M notes\/plan\.md/u);
+
+      const result = fixture.cospan(['result', job.job_id]);
+      assert.equal(result.status, 0, digest(result));
+      assert.ok(byteLength(result.stdout) <= OBSERVE_BUDGET_BYTES, `result printed ${byteLength(result.stdout)} bytes`);
+      assert.match(result.stdout, /\[cospan workspace delta\]/u);
+
+      // Device record vs. actual worktree: the diff is real, not just claimed.
+      const worktreeStatus = fixture.git(['status', '--porcelain']);
+      assert.equal(worktreeStatus.stdout.trim(), 'M notes/plan.md', digest(worktreeStatus));
+      const numstat = fixture.git(['diff', '--numstat']);
+      assert.equal(numstat.stdout.trim(), '1\t0\tnotes/plan.md', `unexpected diff size:\n${digest(numstat)}`);
+      const diff = fixture.git(['diff']);
+      assert.match(diff.stdout, /^\+T22C_CODEX_WRITE codex-send$/mu);
+
+      const done = JSON.parse(fixture.cospan(['status', job.job_id]).stdout);
+      assert.equal(done.status, 'done');
+      assert.equal(done.permissions, 'restricted');
+      assert.equal(done.conversation_id, 'thread-t22c-codex-01');
+
+      // continue: same session id, handed back to the same native CLI.
+      const cont = fixture.cospan([
+        'continue',
+        '--id',
+        job.job_id,
+        '--restricted',
+        '--config',
+        paths.pinned,
+        '--json',
+        '--prompt',
+        taskPrompt('codex-continue'),
+      ]);
+      assert.equal(cont.status, 0, `codex continue failed:\n${digest(cont)}\n${fixture.diagnostics()}`);
+      const contJob = JSON.parse(cont.stdout);
+      assert.equal(contJob.continued_from, job.job_id);
+      assert.equal(contJob.conversation_id, done.conversation_id);
+      assert.equal(contJob.permissions, 'restricted');
+      assert.equal(contJob.target, 'codex');
+
+      const contRunning = await fixture.observeRunningWithProgress(contJob.job_id);
+      assert.equal(contRunning.run.status, 2, digest(contRunning.run));
+      assert.ok(byteLength(contRunning.run.stdout) <= OBSERVE_BUDGET_BYTES);
+
+      fixture.release('codex-continue');
+      const contWaited = fixture.cospan(['wait', contJob.job_id, '--timeout', '90s']);
+      assert.equal(contWaited.status, 0, `codex continue wait failed:\n${digest(contWaited)}\n${fixture.diagnostics()}`);
+      assert.ok(byteLength(contWaited.stdout) <= OBSERVE_BUDGET_BYTES);
+      assert.match(contWaited.stdout, /Status: DONE: appended the fixture marker to notes\/plan\.md/u);
+
+      const contDone = JSON.parse(fixture.cospan(['status', contJob.job_id]).stdout);
+      assert.equal(contDone.status, 'done');
+      assert.equal(contDone.permissions, 'restricted');
+      assert.equal(contDone.conversation_id, done.conversation_id, 'continue must keep the exact session id');
+
+      const sendReceipt = fixture.receipt('codex', 'codex-send');
+      assert.deepEqual(sendReceipt.argv.slice(0, 6), ['exec', '--json', '-C', paths.workspaceReal, '--skip-git-repo-check']);
+      assert.deepEqual(sendReceipt.argv.slice(6, 10), ['-s', 'workspace-write', '-c', 'approval_policy="never"']);
+      assert.equal(sendReceipt.argv.at(-1), '-', 'the prompt must arrive on stdin');
+      assert.equal(sendReceipt.cwd, paths.workspaceReal);
+      assert.match(sendReceipt.prompt, /\[cospan delegation context\]/u);
+      assert.match(sendReceipt.prompt, /- Access mode: WRITABLE/u);
+      assert.equal(sendReceipt.env.HOME, paths.home);
+      assert.equal(sendReceipt.env.COSPAN_HOME, paths.cospanHome);
+      assert.equal(sendReceipt.env.COSPAN_CONFIG, null);
+      assert.equal(sendReceipt.env.COSPAN_NO_UPDATE_CHECK, null, 'offline-ness must come from the pinned config, not the env');
+      assert.equal(sendReceipt.env.NODE_TEST_CONTEXT, null);
+      assert.equal(sendReceipt.env.CI, null);
+
+      const contReceipt = fixture.receipt('codex', 'codex-continue');
+      assert.deepEqual(contReceipt.argv.slice(0, 4), ['exec', 'resume', '--json', '--skip-git-repo-check']);
+      assert.deepEqual(contReceipt.argv.slice(4, 8), ['-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"']);
+      assert.equal(
+        contReceipt.argv[contReceipt.argv.lastIndexOf('-') - 1],
+        done.conversation_id,
+        'the native CLI must be resumed with the exact same session id',
+      );
+      assert.equal(contReceipt.argv.includes('-C'), false, 'codex exec resume rejects -C');
+      assert.equal(contReceipt.argv.includes('-s'), false, 'codex exec resume rejects -s');
+      assert.match(contReceipt.prompt, /\[cospan follow-up \| mode: writable/u);
+
+      // Both completed workers are gone; the job cache lives outside the workspace.
+      const codexJobs = fixture.jobs('codex');
+      assert.equal(codexJobs.length, 2, 'codex must have exactly one send job and one continue job');
+      assert.deepEqual(codexJobs.map((entry) => entry.status), ['done', 'done']);
+      assert.deepEqual(codexJobs.map((entry) => entry.permissions), ['restricted', 'restricted']);
+      assert.equal(existsSync(join(paths.workspace, '.cospan', 'state.json')), false);
+      for (const entry of codexJobs) await fixture.waitDeadOrThrow(entry.pid, `codex worker ${entry.id}`);
+    });
+
+    await t.test('dsh: send → observe ≤ 8 KiB with progress → wait → result with a real diff → continue on the same session id', async () => {
+      fixture.resetWorkspace();
+      const send = fixture.cospan([
+        'send',
+        '--to',
+        'dsh',
+        '--restricted',
+        '--config',
+        paths.pinned,
+        '--json',
+        '--prompt',
+        taskPrompt('dsh-send'),
+      ]);
+      assert.equal(send.status, 0, `dsh send failed:\n${digest(send)}\n${fixture.diagnostics()}`);
+      assert.ok(byteLength(send.stdout) <= OBSERVE_BUDGET_BYTES);
+      const job = JSON.parse(send.stdout);
+      assert.equal(job.target, 'dsh');
+      assert.equal(job.status, 'running');
+      assert.equal(job.permissions, 'restricted');
+
+      const running = await fixture.observeRunningWithProgress(job.job_id);
+      assert.equal(running.run.status, 2, digest(running.run));
+      assert.ok(
+        byteLength(running.run.stdout) <= OBSERVE_BUDGET_BYTES,
+        `observe printed ${byteLength(running.run.stdout)} bytes while the raw event stream was ${running.rawBytes} bytes`,
+      );
+      assert.ok(running.snapshot.recent_activities.length > 0, 'observe must carry progress');
+      assert.ok(running.rawBytes > OBSERVE_BUDGET_BYTES);
+
+      fixture.release('dsh-send');
+      const waited = fixture.cospan(['wait', job.job_id, '--timeout', '90s']);
+      assert.equal(waited.status, 0, `dsh wait failed:\n${digest(waited)}\n${fixture.diagnostics()}`);
+      assert.ok(byteLength(waited.stdout) <= OBSERVE_BUDGET_BYTES);
+      assert.match(waited.stdout, /Status: DONE: appended the fixture marker to notes\/plan\.md/u);
+      assert.match(waited.stdout, /\[cospan workspace delta\]/u);
+      assert.match(waited.stdout, /- M notes\/plan\.md/u);
+
+      const result = fixture.cospan(['result', job.job_id]);
+      assert.equal(result.status, 0, digest(result));
+      assert.ok(byteLength(result.stdout) <= OBSERVE_BUDGET_BYTES);
+      assert.match(result.stdout, /\[cospan workspace delta\]/u);
+
+      const worktreeStatus = fixture.git(['status', '--porcelain']);
+      assert.equal(worktreeStatus.stdout.trim(), 'M notes/plan.md', digest(worktreeStatus));
+      const numstat = fixture.git(['diff', '--numstat']);
+      assert.equal(numstat.stdout.trim(), '1\t0\tnotes/plan.md', `unexpected diff size:\n${digest(numstat)}`);
+      const diff = fixture.git(['diff']);
+      assert.match(diff.stdout, /^\+T22C_DSH_WRITE dsh-send$/mu);
+
+      const done = JSON.parse(fixture.cospan(['status', job.job_id]).stdout);
+      assert.equal(done.status, 'done');
+      assert.equal(done.conversation_id, 'sess-t22c-dsh-01');
+
+      const cont = fixture.cospan([
+        'continue',
+        '--id',
+        job.job_id,
+        '--restricted',
+        '--config',
+        paths.pinned,
+        '--json',
+        '--prompt',
+        taskPrompt('dsh-continue'),
+      ]);
+      assert.equal(cont.status, 0, `dsh continue failed:\n${digest(cont)}\n${fixture.diagnostics()}`);
+      const contJob = JSON.parse(cont.stdout);
+      assert.equal(contJob.continued_from, job.job_id);
+      assert.equal(contJob.conversation_id, done.conversation_id);
+      assert.equal(contJob.permissions, 'restricted');
+
+      const contRunning = await fixture.observeRunningWithProgress(contJob.job_id);
+      assert.equal(contRunning.run.status, 2, digest(contRunning.run));
+      assert.ok(byteLength(contRunning.run.stdout) <= OBSERVE_BUDGET_BYTES);
+
+      fixture.release('dsh-continue');
+      const contWaited = fixture.cospan(['wait', contJob.job_id, '--timeout', '90s']);
+      assert.equal(contWaited.status, 0, `dsh continue wait failed:\n${digest(contWaited)}\n${fixture.diagnostics()}`);
+      assert.ok(byteLength(contWaited.stdout) <= OBSERVE_BUDGET_BYTES);
+      assert.match(contWaited.stdout, /Status: DONE: appended the fixture marker to notes\/plan\.md/u);
+
+      const contDone = JSON.parse(fixture.cospan(['status', contJob.job_id]).stdout);
+      assert.equal(contDone.status, 'done');
+      assert.equal(contDone.conversation_id, done.conversation_id, 'continue must keep the exact session id');
+
+      const sendReceipt = fixture.receipt('dsh', 'dsh-send');
+      assert.deepEqual(sendReceipt.argv, [
+        '--profile',
+        'headless',
+        '--json',
+        '--permission-mode',
+        'workspace-write',
+        '--approval-policy',
+        'never',
+        '-',
+      ]);
+      assert.equal(sendReceipt.cwd, paths.workspaceReal);
+      assert.match(sendReceipt.prompt, /\[cospan delegation context\]/u);
+      assert.equal(sendReceipt.env.HOME, paths.home);
+      assert.equal(sendReceipt.env.COSPAN_HOME, paths.cospanHome);
+
+      const contReceipt = fixture.receipt('dsh', 'dsh-continue');
+      assert.deepEqual(contReceipt.argv, [
+        '--profile',
+        'headless',
+        '--json',
+        '--session-id',
+        done.conversation_id,
+        '--permission-mode',
+        'workspace-write',
+        '--approval-policy',
+        'never',
+        '-',
+      ]);
+      assert.match(contReceipt.prompt, /\[cospan follow-up \| mode: writable/u);
+
+      const dshJobs = fixture.jobs('dsh');
+      assert.equal(dshJobs.length, 2, 'dsh must have exactly one send job and one continue job');
+      assert.deepEqual(dshJobs.map((entry) => entry.status), ['done', 'done']);
+      assert.deepEqual(dshJobs.map((entry) => entry.permissions), ['restricted', 'restricted']);
+      for (const entry of dshJobs) await fixture.waitDeadOrThrow(entry.pid, `dsh worker ${entry.id}`);
+    });
+
+    await t.test('cancel stops a long-running mock target and leaves no live process behind', async () => {
+      fixture.resetWorkspace();
+      const send = fixture.cospan([
+        'send',
+        '--to',
+        'codex',
+        '--restricted',
+        '--config',
+        paths.pinned,
+        '--json',
+        '--prompt',
+        taskPrompt('codex-cancel-hold'),
+      ]);
+      assert.equal(send.status, 0, `cancel-case send failed:\n${digest(send)}\n${fixture.diagnostics()}`);
+      const job = JSON.parse(send.stdout);
+
+      // The mock is still holding: it has recorded a receipt and published progress.
+      const running = await fixture.observeRunningWithProgress(job.job_id);
+      const receipt = fixture.receipt('codex', 'codex-cancel-hold');
+      const statusRun = fixture.cospan(['status', job.job_id]);
+      assert.equal(statusRun.status, 2, digest(statusRun));
+      const record = JSON.parse(statusRun.stdout);
+      assert.equal(record.target_pid, receipt.pid, 'the job record must name the process the fixture started');
+      assert.equal(record.permissions, 'restricted');
+      assert.doesNotThrow(
+        () => process.kill(receipt.pid, 0),
+        `the long-running mock target must be alive before cancel (observe saw ${running.rawBytes} bytes)`,
+      );
+
+      const canceled = fixture.cospan(['cancel', job.job_id]);
+      assert.equal(canceled.status, 0, `cancel failed:\n${digest(canceled)}\n${fixture.diagnostics()}`);
+      assert.ok(canceled.stdout.includes(job.job_id), digest(canceled));
+      assert.match(canceled.stdout, /^Canceled job \S+ \(pid \d+\)\.$/mu);
+
+      await fixture.waitDeadOrThrow(receipt.pid, 'mock target after cancel');
+      await fixture.waitDeadOrThrow(record.pid, 'cospan worker after cancel');
+
+      const finalRun = fixture.cospan(['status', job.job_id]);
+      assert.equal(finalRun.status, 4, `a canceled job must exit 4 from status:\n${digest(finalRun)}`);
+      const finalRecord = JSON.parse(finalRun.stdout);
+      assert.equal(finalRecord.status, 'canceled');
+      assert.equal(finalRecord.permissions, 'restricted');
+
+      const observed = fixture.cospan(['observe', job.job_id]);
+      assert.equal(observed.status, 4, digest(observed));
+      assert.ok(byteLength(observed.stdout) <= OBSERVE_BUDGET_BYTES);
+      assert.equal(JSON.parse(observed.stdout).status, 'canceled');
+
+      const collected = fixture.cospan(['result', job.job_id]);
+      assert.equal(collected.status, 0, digest(collected));
+      assert.match(collected.stdout, /Job failed:/u);
+      assert.match(collected.stdout, /Execution canceled\./u);
+      // Cancellation must not have mutated the workspace.
+      const status = fixture.git(['status', '--porcelain']);
+      assert.equal(status.stdout.trim(), '', `a canceled run must not write:\n${digest(status)}`);
+    });
+
+    await t.test('no run ever carried an escalation flag and nothing outlived the fixture', async () => {
+      const receipts = fixture.receipts();
+      assert.deepEqual(
+        receipts.map((receipt) => `${receipt.target}/${receipt.case_id}`).sort(),
+        ['codex/codex-cancel-hold', 'codex/codex-continue', 'codex/codex-send', 'dsh/dsh-continue', 'dsh/dsh-send'],
+        'every cospan job must have launched exactly one native target process',
+      );
+      for (const receipt of receipts) {
+        const invocation = [receipt.target, ...receipt.argv].join(' ');
+        assert.doesNotMatch(invocation, /dangerously-bypass-approvals-and-sandbox/u, invocation);
+        assert.doesNotMatch(invocation, /danger-full-access/u, invocation);
+        assert.doesNotMatch(invocation, /bypassPermissions|--yolo|--full-access/u, invocation);
+        assert.doesNotMatch(invocation, /approval_policy="(on-request|untrusted|on-failure)"/u, invocation);
+        await fixture.waitDeadOrThrow(receipt.pid, `mock target ${receipt.case_id}`);
+      }
+
+      // The update check never ran: no cache file, no network attempt, and the guard was
+      // provably loaded in every child that could have made one.
+      assert.equal(existsSync(join(paths.cospanHome, 'update-check.json')), false);
+      const trips = existsSync(paths.guardTrips) ? readFileSync(paths.guardTrips, 'utf8') : '';
+      assert.equal(trips, '', `a fixture child touched the network:\n${trips}`);
+      const guardLoads = readFileSync(paths.guardLoaded, 'utf8').trim().split('\n').filter(Boolean);
+      assert.ok(guardLoads.length >= 5, `the network guard must be loaded in the CLI/worker/mock processes, saw ${guardLoads.length}`);
+    });
+  },
+);
