@@ -97,7 +97,7 @@ try {
   const name = `真实 ${desktopEntry ? 'Desktop' : '独立'} Host Web 执行验收`
   const { threadId } = await configureBrowserCamp({ browser, workspace, name,
     read: (operation, params) => {
-      assert.ok(['members.list', 'runtime.installations.list', 'navigation.snapshot'].includes(operation), 'Setup verification is read-only')
+      assert.ok(['members.list', 'runtime.installations.list', 'navigation.snapshot', 'missions.list'].includes(operation), 'Setup verification is read-only')
       return call(operation, params)
     }
   })
@@ -223,7 +223,7 @@ try {
     await browser.wait(`document.querySelector('.web-login-overlay')===null`)
     evidence.checks.webStopPreservesNativeRun = true
   }
-  await browser.click(`document.querySelector('[aria-label="停止当前运行"]')`)
+  await browser.click(`document.querySelector('[data-testid="stop-current-run"]')`)
   for (let i = 0; i < 100; i++) {
     stopRun = (await readCamp()).agentRuns.find(r => r.id === stopRun.id)
     if (stopRun.status === 'cancelled') break

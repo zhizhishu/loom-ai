@@ -238,6 +238,7 @@ export function RunningActivity({ label, className, stopping = false, onStop }: 
       {onStop && <button
         type="button"
         className="ln-action is-danger"
+        data-testid="stop-current-run"
         aria-label={uiAttribute("停止本次运行")}
         disabled={stopping}
         onClick={onStop}

@@ -28,6 +28,14 @@ export async function policyAcceptance(window: BrowserWindow, userData: string, 
   const limited = await snapshot()
   const before = await frame().executeJavaScript(`({timeOrigin:performance.timeOrigin,csp:document.querySelector('meta[http-equiv="Content-Security-Policy"]').content})`)
   await frame().executeJavaScript(`document.getElementById('retained-input').value='诊断受限后保留的输入';document.getElementById('increment').click();scrollTo(0,150)`)
+  // The first scroll request can land before the iframe has completed its initial
+  // scrollable layout. As in the lifecycle acceptance, keep driving the real scroll
+  // position until it is actually applied; the assertion below still requires it to survive.
+  for (let count = 0; count < 40; count++) {
+    if (await frame().executeJavaScript('scrollY === 150')) break
+    await frame().executeJavaScript('scrollTo(0,150)')
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
   // Observe browser CSP events beyond all three former backoffs. Server request
   // counts alone cannot prove this: CSP prevents those requests reaching it.
   await new Promise(resolve => setTimeout(resolve, 8500))

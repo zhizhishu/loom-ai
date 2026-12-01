@@ -1,77 +1,104 @@
 import assert from 'node:assert/strict'
 import { pause } from './host-web-browser.mjs'
 
-// Actual production UI setup. The injected HTTP reader observes durable results;
-// it never creates profiles, sets Runtime permissions or creates the Camp.
+const one = selector => `document.querySelector(${JSON.stringify(selector)})`
+const testId = value => `[data-testid="${value}"]`
+const enabled = selector => `Boolean(${one(selector)} && !${one(selector)}.disabled)`
+
+// Actual production loom-native UI setup. The injected HTTP reader observes
+// durable Core results; it never creates profiles, writes Runtime permissions
+// or creates the work thread directly.
 export async function configureBrowserCamp({ browser, read, workspace, name }) {
   const profiles = await read('members.list')
   const member = profiles.find(profile => profile.presence === 'present')
   assert.ok(member)
   assert.ok(!member.runtimeConfiguration, 'fresh Host must begin without a configured member')
-  await browser.wait(`document.querySelector('.sidebar-settings-main')!==null`)
-  await browser.click(`document.querySelector('.sidebar-settings-main')`)
-  await browser.click(`[...document.querySelectorAll('.settings-sidebar-menu button')].find(e=>e.textContent.trim()==='运行时')`)
-  const runtimeRow = `[...document.querySelectorAll('.runtime-product-row')].find(e=>e.querySelector('strong')?.textContent==='Codex CLI')`
-  await browser.wait(`Boolean(${runtimeRow}?.querySelector('.runtime-product-check:not(:disabled)'))`)
-  // Match the visible check control, not the install/settings affordances.
-  const checkButton = `[...(${runtimeRow}).querySelectorAll('button')].find(e=>['检查状态','重新检测'].includes(e.textContent.trim()))`
-  await browser.wait(`${checkButton} && !(${checkButton}).disabled`)
-  await browser.click(checkButton)
-  await browser.wait(`Boolean((${runtimeRow})?.querySelector('.runtime-product-check:not(:disabled)')) && Boolean((${runtimeRow})?.querySelector('.runtime-guide-feedback'))`, 125_000)
-  const installation = (await read('runtime.installations.list')).find(item => item.adapterKind === 'codex-cli' && item.memberRuntimeDefaults)
+
+  await browser.evaluate(`location.href='/?section=runtime'`)
+  await browser.wait(`${enabled(testId('runtime-check-codex-cli'))}`, 30_000)
+  await browser.click(one(testId('runtime-check-codex-cli')))
+  await browser.wait(`${enabled(testId('runtime-check-start'))}`)
+  await browser.click(one(testId('runtime-check-start')))
+
+  let installation
+  for (let attempt = 0; attempt < 1250; attempt++) {
+    installation = (await read('runtime.installations.list')).find(item => item.adapterKind === 'codex-cli' && item.memberRuntimeDefaults)
+    if (installation) break
+    await pause(100)
+  }
   assert.ok(installation, 'UI Runtime check did not produce usable Codex defaults')
-  await browser.click(`document.querySelector('.settings-sidebar-back')`)
-  await browser.click(`document.querySelector('[data-testid="nav-members"]')`)
-  const memberButton = `[...document.querySelectorAll('.member-sidebar-select')].find(e=>e.getAttribute('aria-label')?.startsWith(${JSON.stringify(member.displayName + '，')}))`
-  await browser.wait(`${memberButton}!==undefined`)
-  await browser.click(memberButton)
-  await browser.click(`document.querySelector('[aria-label="运行配置"]')`)
-  await browser.wait(`document.querySelector('.member-runtime-picker-field button')!==null`)
-  await browser.click(`document.querySelector('.member-runtime-picker-field button')`)
-  await browser.click(`[...document.querySelectorAll('.member-runtime-menu-item')].find(e=>e.textContent.trim()==='Codex CLI')`)
-  for (const [label, value] of [['文件系统访问', 'workspace-write'], ['审批策略', 'on-request']]) {
-    const trigger = `document.querySelector('.member-runtime-parameters button[aria-label^="${label}，"]')`
-    await browser.wait(`${trigger} && !(${trigger}).disabled`)
+  await browser.wait(`!${one(testId('runtime-check-start'))}`, 125_000)
+
+  await browser.evaluate(`location.href='/'`)
+  await browser.wait(`${one('button[data-icon="people"]')}!==null`, 30_000)
+  await browser.click(one('button[data-icon="people"]'))
+  await browser.wait(`${one(testId(`assistant-person-${member.agentId}`))}!==null`)
+  await browser.click(one(testId(`assistant-person-${member.agentId}`)))
+  await browser.wait(`${enabled(testId('assistant-tab-runtime'))}`)
+  await browser.click(one(testId('assistant-tab-runtime')))
+  await browser.wait(`${enabled(testId('assistant-runtime-codex-cli'))}`, 30_000)
+  await browser.click(one(testId('assistant-runtime-codex-cli')))
+
+  for (const [key, value] of [['sandbox_mode', 'workspace-write'], ['approval_policy', 'on-request']]) {
+    const trigger = one(testId(`permission-${key}`))
+    await browser.wait(`Boolean(${trigger} && !${trigger}.disabled)`)
     await browser.click(trigger)
     const option = `[...document.querySelectorAll('[role=menuitemradio]')].find(e=>e.textContent.trim().startsWith(${JSON.stringify(value)}))`
     await browser.wait(`Boolean(${option})`)
     await browser.click(option)
   }
-  await browser.wait(`document.querySelector('[aria-label="保存运行配置"]:not(:disabled)')!==null`)
-  await browser.click(`document.querySelector('[aria-label="保存运行配置"]')`)
+
+  await browser.wait(`${enabled(testId('assistant-save-runtime'))}`)
+  await browser.click(one(testId('assistant-save-runtime')))
+  if (await browser.evaluate(`Boolean(${one(testId('assistant-confirm-save'))})`)) {
+    await browser.click(one(testId('assistant-confirm-save')))
+  }
+
   let configured
   for (let attempt = 0; attempt < 100; attempt++) {
     configured = (await read('members.list')).find(profile => profile.agentId === member.agentId)
-    if (configured.runtimeConfiguration?.adapterKind === 'codex-cli') break
+    if (configured?.runtimeConfiguration?.adapterKind === 'codex-cli') break
     await pause(100)
   }
-  assert.equal(configured.runtimeConfiguration?.adapterKind, 'codex-cli')
+  assert.equal(configured?.runtimeConfiguration?.adapterKind, 'codex-cli')
   assert.equal(configured.runtimeConfiguration.permissions.values.sandbox_mode, 'workspace-write')
   assert.equal(configured.runtimeConfiguration.permissions.values.approval_policy, 'on-request')
-  await browser.wait(`document.querySelector('[aria-label="保存运行配置"]').disabled`)
-  await browser.click(`[...document.querySelectorAll('[aria-label="选择工作目录"]')].find(element=>element.getClientRects().length>0 && !element.disabled)`)
-  await browser.wait(`document.querySelector('[aria-label="输入完整路径"]:not(:disabled)')!==null`)
-  await browser.click(`document.querySelector('[aria-label="输入完整路径"]')`)
-  await browser.wait(`document.querySelector('#host-workspace-path:not(:disabled)')!==null && !document.querySelector('.web-workspace-list[aria-busy=true]')`)
-  await browser.click(`document.querySelector('#host-workspace-path')`)
-  await browser.evaluate(`document.querySelector('#host-workspace-path').select()`)
-  await browser.send('Input.insertText', { text: workspace })
-  await browser.click(`[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='前往')`)
-  await browser.wait(`document.querySelector('[role=dialog] .primary-button:not(:disabled)')!==null`)
-  await browser.click(`document.querySelector('[role=dialog] .primary-button')`)
-  await browser.wait(`document.querySelector('.web-workspace-picker')===null`)
-  await browser.click(`document.querySelector('[data-testid="nav-new-conversation"]')`)
-  await browser.wait(`document.querySelector('[aria-controls="new-camp-optional-panel"]')!==null`)
-  await browser.click(`document.querySelector('[aria-controls="new-camp-optional-panel"]')`)
-  await browser.click(`document.querySelector('#new-camp-name')`)
+  await browser.wait(`${one(testId('assistant-save-runtime'))}?.disabled`)
+  await browser.click(one(testId('surface-dialog-back')))
+
+  await browser.wait(`${one('button[data-icon="plus"]')}!==null`)
+  await browser.click(one('button[data-icon="plus"]'))
+  await browser.wait(`${enabled(testId('room-mode-work'))}`)
+  await browser.click(one(testId('room-mode-work')))
+  await browser.click(one(testId('room-work-name')))
   await browser.send('Input.insertText', { text: name })
-  await browser.wait(`document.querySelector('.new-camp-dialog .compact-primary:not(:disabled)')!==null`)
-  await browser.click(`document.querySelector('.new-camp-dialog .compact-primary')`)
-  await browser.wait(`document.querySelector('[contenteditable=true]')!==null`)
-  const navigation = await read('navigation.snapshot')
-  const candidates = [...navigation.quickChat.recentThreads, ...navigation.projects.flatMap(project => project.recentThreads)]
-  const camp = candidates.find(item => item.title === name)
-  assert.ok(camp, 'UI-created Camp was absent from the navigation projection')
-  assert.equal(camp.projectPath, workspace)
-  return { threadId: camp.id, member: configured }
+  await browser.click(one(testId('room-work-goal')))
+  await browser.send('Input.insertText', { text: `${name}：真实 Host Web 验收工作区与运行证据。` })
+
+  await browser.click(one(testId('room-browse-workspace')))
+  await browser.wait(`${enabled(testId('host-workspace-enter-path'))}`)
+  await browser.click(one(testId('host-workspace-enter-path')))
+  await browser.wait(`${enabled(testId('host-workspace-path-input'))}`)
+  await browser.click(one(testId('host-workspace-path-input')))
+  await browser.evaluate(`${one(testId('host-workspace-path-input'))}.select()`)
+  await browser.send('Input.insertText', { text: workspace })
+  await browser.click(one(testId('host-workspace-path-go')))
+  await browser.wait(`${enabled(testId('host-workspace-use-current'))} && ${one('.ln-workspace-current-path')}?.textContent===${JSON.stringify(workspace)}`)
+  await browser.click(one(testId('host-workspace-use-current')))
+  await browser.wait(`!${one(testId('host-workspace-use-current'))}`)
+  await browser.wait(`document.body.innerText.includes(${JSON.stringify(workspace)})`)
+  await browser.wait(`${enabled(testId('room-submit'))}`)
+  await browser.click(one(testId('room-submit')))
+  await browser.wait(`${one('[contenteditable=true]')}!==null`, 30_000)
+
+  let mission
+  for (let attempt = 0; attempt < 100; attempt++) {
+    mission = (await read('missions.list')).find(item => item.title === name)
+    if (mission) break
+    await pause(100)
+  }
+  assert.ok(mission, 'UI-created work was absent from the Core mission projection')
+  assert.equal(mission.projectPath, workspace)
+  assert.equal(mission.title, name)
+  return { threadId: mission.threadId, member: configured }
 }

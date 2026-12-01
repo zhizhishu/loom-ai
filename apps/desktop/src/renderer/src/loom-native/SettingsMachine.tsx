@@ -264,7 +264,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
           <p>{card?.check.failure?.summary || card?.discovery.diagnosticCode || t('找到程序不等于账号、模型和执行权限已经就绪。')}</p>
         </details>
         {actions && <div className="ln-runtime-actions">
-          <button type="button" className="ln-action" disabled={busy || !detected} title={detected ? undefined : t('主机还没有发现这个引擎的程序；先按官方指南安装。')} onClick={() => { setError(''); setPendingCheck(entry.value) }}>{t('检查可用性')}</button>
+          <button type="button" className="ln-action" data-testid={`runtime-check-${entry.value}`} disabled={busy || !detected} title={detected ? undefined : t('主机还没有发现这个引擎的程序；先按官方指南安装。')} onClick={() => { setError(''); setPendingCheck(entry.value) }}>{t('检查可用性')}</button>
           <button type="button" className="ln-action" aria-label={t('{0} 连接设置', entry.label)} disabled={busy} onClick={() => setConnectionRuntime(entry.value)}>{t('连接设置')}</button>
           <button type="button" className="ln-action" onClick={() => onConnections(entry.value)}>{t('查看能力')}</button>
         </div>}
@@ -288,7 +288,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
         {error && <FormMessage error>{error}</FormMessage>}
         <footer className="ln-form-actions">
           <button type="button" className="ln-action" disabled={busy} onClick={() => setPendingCheck(null)}>{t('取消')}</button>
-          <button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void runCheck() }}>{busy ? t('正在检查…') : t('开始检查')}</button>
+          <button type="button" className="ln-action is-primary" data-testid="runtime-check-start" disabled={busy} onClick={() => { void runCheck() }}>{busy ? t('正在检查…') : t('开始检查')}</button>
         </footer>
       </div>
     </SurfaceDialog>
