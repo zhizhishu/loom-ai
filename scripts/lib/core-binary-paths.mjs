@@ -185,8 +185,17 @@ export function coreGenerationFromName(name) {
  * wins.
  */
 export function cliBesideCore(corePath, { generation } = {}) {
+  return siblingBesideCore(corePath, 'cli', 'cliBesideCore', { generation })
+}
+
+/** The Host from the same generation as the selected Core. */
+export function hostBesideCore(corePath, { generation } = {}) {
+  return siblingBesideCore(corePath, 'host', 'hostBesideCore', { generation })
+}
+
+function siblingBesideCore(corePath, programKey, callerName, { generation } = {}) {
   if (corePath === undefined || corePath === null || String(corePath).trim() === '') {
-    throw new Error('cliBesideCore requires the path of the Core program it runs beside')
+    throw new Error(`${callerName} requires the path of the Core program it runs beside`)
   }
   const program = resolve(String(corePath))
   const file = basename(program)
@@ -195,7 +204,7 @@ export function cliBesideCore(corePath, { generation } = {}) {
     : coreGenerationFromName(file)
   const { generation: resolved } = resolvePackageGeneration({ requested })
   const suffix = file.toLowerCase().endsWith('.exe') ? '.exe' : ''
-  return join(dirname(program), `${PACKAGE_GENERATIONS[resolved].cli}${suffix}`)
+  return join(dirname(program), `${PACKAGE_GENERATIONS[resolved][programKey]}${suffix}`)
 }
 
 /** The debug program names of a generation: the Core and the builtin CLI. */

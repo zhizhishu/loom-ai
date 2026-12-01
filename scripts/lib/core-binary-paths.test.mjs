@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve, sep } from 'node:path'
 import {
   CURRENT_PACKAGE_GENERATION,
   cliBesideCore,
+  hostBesideCore,
   coreGenerationFromName,
   debugCorePath,
   debugProgramPaths,
@@ -207,4 +208,18 @@ test('the builtin CLI beside a selected Core is that Core generation CLI', () =>
   assert.equal(cliBesideCore(chosen('custom-core.exe'), { generation: 'rovai' }), chosen('rovai.exe'))
   assert.throws(() => cliBesideCore(chosen('loom-core.exe'), { generation: 'rupay' }), /unknown package generation/)
   assert.throws(() => cliBesideCore(''), /cliBesideCore requires the path of the Core program/)
+})
+
+test('the adjacent Host follows the selected Core generation and suffix', () => {
+  const chosen = name => resolve('/build', name)
+  for (const generation of ['loom', 'rovai']) {
+    for (const suffix of ['', '.exe']) {
+      assert.equal(hostBesideCore(chosen(`${generation}-core${suffix}`)), chosen(`${generation}-host${suffix}`))
+    }
+  }
+  assert.notEqual(hostBesideCore(chosen('loom-core.exe')), hostBesideCore(chosen('rovai-core.exe')))
+  assert.equal(hostBesideCore(chosen('custom-core')), chosen('loom-host'))
+  assert.equal(hostBesideCore(chosen('custom.exe'), { generation: 'rovai' }), chosen('rovai-host.exe'))
+  assert.throws(() => hostBesideCore(chosen('custom.exe'), { generation: 'other' }), /unknown package generation/)
+  assert.throws(() => hostBesideCore(''), /hostBesideCore requires the path of the Core program/)
 })

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -16,7 +16,26 @@ import {
   configureRuntime, waitForManagedPiInstallation, resolveGitBash,
   createHostRequestGuard
 } from '../accept-loom-live-lead.mjs'
-import { verifyCoreBinary, resolveBuiltinToolHelper, readPiBundleManifest } from '../loom-v2-core-native-pi.mjs'
+import { verifyCoreBinary, readPiBundleManifest } from '../loom-v2-core-native-pi.mjs'
+import { cliBesideCore, hostBesideCore } from './core-binary-paths.mjs'
+
+// Record the CLI Core will actually use; a Host override does not change that CLI.
+export async function resolveLivePiCandidateSiblings({ coreBinaryPath, hostBinaryPath = null }) {
+  async function inspect(path, code) {
+    const stats = await lstat(path).catch(error => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+      throw error
+    })
+    if (!stats?.isFile() || stats.isSymbolicLink()) {
+      throw Object.assign(new Error(`Expected a regular candidate binary at ${path}`), { code, searched: [path] })
+    }
+    const sha256 = createHash('sha256').update(await readFile(path)).digest('hex')
+    return { path, sha256, sizeBytes: stats.size }
+  }
+  const helper = await inspect(cliBesideCore(coreBinaryPath), 'BLOCKED_BUILTIN_HELPER_MISSING')
+  const host = await inspect(resolve(hostBinaryPath ?? hostBesideCore(coreBinaryPath)), 'BLOCKED_HOST_BINARY_MISSING')
+  return { helper, host }
+}
 
 // Preparation timing exists so one failed round can still answer "where did the
 // clock stop". It records monotonic offsets, the Host pid, the isolated database
@@ -91,9 +110,10 @@ export async function prepareLivePiHost({ configPath, providerKey, readyBudgetMs
   assert.match(config.sourceCommit, /^[0-9a-f]{40}$/u, 'source commit must be pinned')
   assert.match(config.hostExpectedSha256, /^[0-9a-f]{64}$/u, 'the same-source Host hash must be explicitly pinned')
   const binary = await verifyCoreBinary({ coreBinaryPath: config.coreBinaryPath, coreExpectedSha256: config.coreExpectedSha256 })
-  const helper = await resolveBuiltinToolHelper({ coreBinaryPath: binary.path })
-  const hostPath = resolve(config.hostBinaryPath ?? join(dirname(binary.path), 'loom-host.exe'))
-  const hostSha256 = createHash('sha256').update(await readFile(hostPath)).digest('hex')
+  const { helper, host: hostBinary } = await resolveLivePiCandidateSiblings({
+    coreBinaryPath: binary.path, hostBinaryPath: config.hostBinaryPath ?? null
+  })
+  const { path: hostPath, sha256: hostSha256 } = hostBinary
   assert.equal(hostSha256, config.hostExpectedSha256, 'Host bytes differ from the verified candidate')
   const uiDirectory = resolve(config.uiDirectory ?? join(dirname(hostPath), 'web-ui'))
   assert.ok(existsSync(join(uiDirectory, 'index.html')), 'the same-source production Web bundle is required')
