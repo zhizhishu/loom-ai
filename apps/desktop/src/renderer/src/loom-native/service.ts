@@ -28,7 +28,6 @@ import { newCommandId } from '../../../shared/command-id'
 import { readErrorMessage } from '../error-message'
 import { extractOfficeDocumentText } from './office-text'
 import { uiAttribute } from '../interface-language'
-import { displayAgentName, displayAgentRole } from '../seed-copy'
 import {
   clearLocalThreadComposerDraft,
   emptyLocalThreadComposerDraft,
@@ -127,7 +126,7 @@ export function navigationThreads(navigation: NavigationSnapshot): NavigationThr
 
 function projectLabel(thread: NavigationThreadItem): string {
   const parts = thread.projectPath.split(/[\\/]/).filter(Boolean)
-  return parts[parts.length - 1] ?? uiAttribute('对话')
+  return parts[parts.length - 1] ?? ''
 }
 
 /**
@@ -145,12 +144,13 @@ export function conversationItems(
   const rows = navigationThreads(navigation)
   const items: ConversationItem[] = rows.map(thread => {
     const mission = missionByThreadId.get(thread.id) ?? null
-    const leadAgent = thread.defaultLead ? agents.find(agent => agent.agentId === thread.defaultLead?.agentId) ?? null : null
-    const leadSubtitle = leadAgent ? displayAgentName(leadAgent) : thread.defaultLead?.displayName
+    // 副标题只留 Core 的原值并标出来源：本地化是渲染期的事（Sidebar），
+    // 数据层落一份翻译就等于把当时的界面语言缓存进了会话列表。
     return {
       id: thread.id,
       title: thread.title,
-      subtitle: mission?.title ?? leadSubtitle ?? projectLabel(thread),
+      subtitle: mission?.title ?? thread.defaultLead?.displayName ?? projectLabel(thread),
+      subtitleOrigin: mission ? 'mission' : thread.defaultLead ? 'lead-name' : 'none',
       agentId: thread.defaultLead?.agentId ?? mission?.defaultLeadAgentId ?? null,
       threadId: thread.id,
       missionId: mission?.missionId ?? null,
@@ -164,7 +164,7 @@ export function conversationItems(
   for (const mission of missions) {
     if (listed.has(mission.threadId)) continue
     items.unshift({ id: mission.threadId, title: mission.title,
-      subtitle: mission.description || '工作对话', agentId: mission.defaultLeadAgentId,
+      subtitle: mission.description || '工作对话', subtitleOrigin: 'mission', agentId: mission.defaultLeadAgentId,
       threadId: mission.threadId, missionId: mission.missionId,
       unread: mission.hasUnread, updatedAt: mission.updatedAt })
     listed.add(mission.threadId)
@@ -176,7 +176,8 @@ export function conversationItems(
     .map(agent => ({
       id: `agent:${agent.agentId}`,
       title: agent.displayName,
-      subtitle: displayAgentRole(agent) || uiAttribute('助手'),
+      subtitle: agent.teamRole,
+      subtitleOrigin: 'lead-role',
       agentId: agent.agentId,
       threadId: null,
       missionId: null,

@@ -33,7 +33,13 @@ export type {
 /** 侧栏一行。`pinned` / `pinOrder` 是 Mikka 侧栏已有的两级（`bot-list.tsx:46-52`）；
  * LOOM 的 Core 导航投影还没下发这两个事实，缺省即「没置顶」，排序退化成
  * 时间 → 名字。等 Core 带上这两列时，前端排序不用再改。 */
-export type ConversationItem = { id: string; title: string; subtitle: string; agentId: string | null; threadId: string | null; missionId: string | null; unread: boolean; updatedAt: string | null; pinned?: boolean; pinOrder?: number | null; /** Optional future/live facts: render only when present; never invent them. */ working?: boolean; waitingCount?: number; connectionLabel?: string }
+export type ConversationItem = { id: string; title: string; subtitle: string; /** 副标题来源（缺省 = 原样显示的用户数据）。 */ subtitleOrigin?: ConversationSubtitleOrigin; agentId: string | null; threadId: string | null; missionId: string | null; unread: boolean; updatedAt: string | null; pinned?: boolean; pinOrder?: number | null; /** Optional future/live facts: render only when present; never invent them. */ working?: boolean; waitingCount?: number; connectionLabel?: string }
+/**
+ * 副标题的显式来源：数据层只交 Core 的原值与来源，不预先翻译。
+ * 只有 `lead-name` / `lead-role` 是内置 Pi 的种子字段，渲染时才按当前界面语言显示；
+ * `mission` 标题与 `none` 都是用户数据，哪怕文字正好等于种子默认值也原样显示。
+ */
+export type ConversationSubtitleOrigin = 'mission' | 'lead-name' | 'lead-role' | 'none'
 export type WorkItem = { task: LoomTask; mission: MissionRecord; candidate: LoomCandidate | null }
 
 /**

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AdapterInstallation, AgentProfile, OnboardingSnapshot, PiModelProviderSettings } from '@contracts'
 import type { BusinessEnvironment } from '../business-environment'
 import { readErrorMessage } from '../error-message'
-import { useInterfaceLanguage, useUiText } from '../interface-language'
+import { uiAttribute, useInterfaceLanguage, useUiText } from '../interface-language'
 import type { ProductRuntimeCheckResult } from '../runtime-check'
 import { provisionFirstRun } from '../onboarding-provisioning'
 import { BUILTIN_PI_PRIMARY_DEFAULT_NAME, displayAgentName } from '../seed-copy'
@@ -34,6 +34,15 @@ function stepIndex(step: Step): number {
 
 export function piRuntimeModelIdentity(modelId: string): string {
   return `pi://model?${new URLSearchParams({ provider: 'loom', id: modelId.trim() }).toString()}`
+}
+
+/**
+ * The first assistant's name for the card: Core's built-in Pi name rendered in the live
+ * interface language, so English → Chinese restores Chinese. A name Core already holds
+ * that is not the seed default is user data and stays exactly as stored.
+ */
+export function firstRunAssistantName(member: AgentProfile | null): string {
+  return member ? displayAgentName(member) : uiAttribute(BUILTIN_PI_PRIMARY_DEFAULT_NAME)
 }
 
 export function piWireBaseUrl(input: string, api: string): string {
@@ -106,11 +115,14 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
   const [apiKey, setApiKey] = useState('')
   const [provider, setProvider] = useState<PiModelProviderSettings | null>(null)
   const [connectionSaved, setConnectionSaved] = useState(Boolean(initialSnapshot.runtimeSelection))
-  const [assistantName, setAssistantName] = useState(() => t(BUILTIN_PI_PRIMARY_DEFAULT_NAME))
-  const [message, setMessage] = useState(() => t(DEFAULT_MESSAGE))
+  const [assistantMember, setAssistantMember] = useState<AgentProfile | null>(null)
+  // 预填的第一条消息跟随当前界面语言；用户改过就保留原话，绝不回写翻译。
+  const [messageDraft, setMessageDraft] = useState<string | null>(null)
   const [busy, setBusy] = useState<'save' | 'assistant' | 'finish' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const sequence = useRef(0)
+  const assistantName = firstRunAssistantName(assistantMember)
+  const message = messageDraft ?? t(DEFAULT_MESSAGE)
 
   useEffect(() => {
     const ticket = ++sequence.current
@@ -124,17 +136,10 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
   }, [client])
 
   useEffect(() => {
-    setAssistantName(current => current === BUILTIN_PI_PRIMARY_DEFAULT_NAME || current === t(BUILTIN_PI_PRIMARY_DEFAULT_NAME)
-      ? t(BUILTIN_PI_PRIMARY_DEFAULT_NAME)
-      : current)
-  }, [language, t])
-
-  useEffect(() => {
     if (step !== 'assistant') return
     void client.request<AgentProfile[]>('members.list').then(members => {
-      const member = members.find(agent => agent.isBuiltinPiPrimary === true)
-      const first = member ? displayAgentName(member) : null
-      if (first) setAssistantName(first)
+      // 只存 Core 的原值：显示名在每次渲染时按当前语言得出，不缓存翻译结果。
+      setAssistantMember(members.find(agent => agent.isBuiltinPiPrimary === true) ?? null)
     }).catch(() => undefined)
   }, [client, step])
 
@@ -284,7 +289,7 @@ export function FirstRunFlow({ environment, initialSnapshot, onComplete }: {
       <h1 id="ln-fr-message-title">{t('把第一句话交给它')}</h1>
       <p className="ln-fr-lead">{t('点击发送后，LOOM 会创建「{0}」，配置助手，并真实发出这条消息。', t(FIRST_RUN_CAMP_TITLE))}</p>
       <label className="ln-fr-message-box">{t('第一条消息')}
-        <textarea value={message} disabled={busy !== null} rows={6} onChange={event => setMessage(event.target.value)}/>
+        <textarea value={message} disabled={busy !== null} rows={6} onChange={event => setMessageDraft(event.target.value)}/>
       </label>
       <div className="ln-fr-actions">
         <button type="button" className="ln-fr-secondary" disabled={busy !== null || Boolean(snapshot.provisioning)} onClick={() => setStep('assistant')}>{t('返回')}</button>

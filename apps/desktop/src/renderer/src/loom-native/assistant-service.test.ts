@@ -29,6 +29,7 @@ import {
   withPiPurgeFileGrant,
   type AssistantRuntimeOption
 } from './assistant-service'
+import { mentionRecipient } from './group-mentions'
 
 const model = {
   id: 'claude-sonnet-4-6',
@@ -522,20 +523,41 @@ describe('assistant identity', () => {
   })
 
 
-  it('shows localized built-in seed defaults but saves the untouched defaults back as stored Chinese', async () => {
+  it('shows localized built-in seed defaults and leaves untouched fields out of the save patch', async () => {
     const seeded = seededProfile()
     await changeInterfaceLanguage(languageTestApi, 'en')
     try {
-      expect(assistantIdentityOf(seeded)).toMatchObject({
+      const shown = assistantIdentityOf(seeded)
+      expect(shown).toMatchObject({
         name: 'Pi primary assistant',
         role: 'Built-in primary assistant',
         purpose: "Breaks user goals into executable member tasks, tracks actual results, and reports truthfully without accepting outcomes on the user's behalf."
       })
+      // 一个字段都没改：补丁为空，Core 里的中文种子一字不改。
+      expect(editedAssistantIdentityPatch(shown, {})).toEqual({})
+    } finally {
+      await changeInterfaceLanguage(languageTestApi, 'zh-CN')
+    }
+  })
+
+  it('keeps an explicitly typed exact English default name or role as a real edit', async () => {
+    const seeded = seededProfile()
+    await changeInterfaceLanguage(languageTestApi, 'en')
+    try {
       const shown = assistantIdentityOf(seeded)
-      const draft = assistantIdentityDraft(seeded, shown)
-      expect(draft.displayName).toBe('Pi 主助手')
-      expect(draft.teamRole).toBe('内置主助手')
-      expect(draft.professionalResponsibilities).toBe('负责把用户目标拆解为可执行的成员任务，跟踪执行结果并如实回报，不代替用户接受成果。')
+      const edited = { ...shown, name: 'Pi primary assistant', role: 'Built-in primary assistant' }
+      const patch = editedAssistantIdentityPatch(edited, { name: true, role: true })
+      const draft = assistantIdentityDraft(seeded, patch)
+      expect(draft.displayName).toBe('Pi primary assistant')
+      expect(draft.teamRole).toBe('Built-in primary assistant')
+      // 路由仍按 Core 的原名，不受本地化显示值影响。
+      expect(mentionRecipient('@Pi 主助手 请继续', [{ agentId: seeded.agentId, displayName: seeded.displayName }])).toBe(seeded.agentId)
+      const readBack: AgentProfile = { ...seeded, displayName: 'Pi primary assistant', teamRole: 'Built-in primary assistant', version: 4 }
+      const request = vi.fn(async (method: string) => (method === 'members.get' ? readBack : applied({ version: 4 })))
+      await saveAssistantIdentity({ client: client(request), agent: seeded, patch })
+      const command = (request.mock.calls[0] as unknown as [string, Record<string, unknown>])[1].command as Record<string, unknown>
+      expect(command.displayName).toBe('Pi primary assistant')
+      expect(command.teamRole).toBe('Built-in primary assistant')
     } finally {
       await changeInterfaceLanguage(languageTestApi, 'zh-CN')
     }

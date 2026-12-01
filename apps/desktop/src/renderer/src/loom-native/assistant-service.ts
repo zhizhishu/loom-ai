@@ -21,14 +21,7 @@ import {
 } from '../member-identity-draft'
 import { assertApplied } from '../member-runtime-commands'
 import { uiAttribute } from '../interface-language'
-import {
-  displayAgentName,
-  displayAgentPurpose,
-  displayAgentRole,
-  storedAgentName,
-  storedAgentPurpose,
-  storedAgentRole
-} from '../seed-copy'
+import { displayAgentName, displayAgentPurpose, displayAgentRole } from '../seed-copy'
 
 /**
  * LOOM assistant service: the single place that reads and writes what the native UI
@@ -438,16 +431,22 @@ export function assistantIdentityOf(agent: AgentProfile): AssistantIdentity {
   }
 }
 
-/** Apply a patch without touching the avatar, growth topic or omitted working principles. */
+/**
+ * Apply a patch without touching the avatar, growth topic or omitted working principles.
+ *
+ * The patch carries **only fields the user actually edited** (`editedAssistantIdentityPatch`),
+ * so every value here is stored verbatim — an explicit edit that happens to equal the
+ * English default is a real rename, not a reason to rewrite the Chinese seed.
+ */
 export function assistantIdentityDraft(
   agent: AgentProfile,
   patch: Partial<AssistantIdentity> = {}
 ): IdentityDraft {
   const base = identityDraftFor(agent)
   return {
-    displayName: patch.name === undefined ? base.displayName : storedAgentName(agent, patch.name),
-    teamRole: patch.role === undefined ? base.teamRole : storedAgentRole(agent, patch.role),
-    professionalResponsibilities: patch.purpose === undefined ? base.professionalResponsibilities : storedAgentPurpose(agent, patch.purpose),
+    displayName: patch.name === undefined ? base.displayName : patch.name,
+    teamRole: patch.role === undefined ? base.teamRole : patch.role,
+    professionalResponsibilities: patch.purpose === undefined ? base.professionalResponsibilities : patch.purpose,
     personalityTraits: patch.style ? [...patch.style] : base.personalityTraits,
     workingPrinciples: patch.instructions ?? base.workingPrinciples,
     growthTopic: base.growthTopic

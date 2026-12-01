@@ -7,7 +7,7 @@ import { sortConversationItems } from './conversation-order'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './EmptyState'
 import { formatThreadTitle } from '../camp-title'
 import { displayAgentName, displayAgentRole } from '../seed-copy'
-import { uiAttribute } from '../interface-language'
+import { uiAttribute, useInterfaceLanguage } from '../interface-language'
 
 
 /** PiBot `ConversationRow` 的时间口径：今天时分、昨天、周内星期、其余月/日。 */
@@ -46,6 +46,8 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
   /** Durable first-run checkpoint id; title text alone is never enough to localize a user room. */
   firstRunThreadId?: string | null
 }) {
+  // 副标题在渲染时才本地化（`uiAttribute` 读实时语言），所以语言切换必须重画这一层。
+  useInterfaceLanguage()
   const [showHidden, setShowHidden] = useState(false)
   // 隐藏 = 从我的列表拿出去（Mikka 群行的 hidden，bot-list.tsx:54-55）：群还在，
   // 只是主列表不再列它，恢复后重新出现。
@@ -74,10 +76,11 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
     : item.title
   const rowTitle = (item: ConversationItem, agent: AgentProfile | undefined): string =>
     item.threadId === null && agent ? displayAgentName(agent) : itemTitle(item)
+  // 只有内置 Pi 的种子字段按当前界面语言显示；`mission` / `none` 是用户数据，
+  // 哪怕文字正好等于种子默认值也原样显示。
   const rowSubtitle = (item: ConversationItem, agent: AgentProfile | undefined): string => {
-    if (item.threadId === null && agent) return displayAgentRole(agent) || uiAttribute('助手')
-    if (agent && item.subtitle === agent.displayName) return displayAgentName(agent)
-    if (agent && item.subtitle === agent.teamRole) return displayAgentRole(agent)
+    if (item.subtitleOrigin === 'lead-name' && agent) return displayAgentName(agent)
+    if (item.subtitleOrigin === 'lead-role' && agent) return displayAgentRole(agent) || uiAttribute('助手')
     return item.subtitle || uiAttribute('开始对话')
   }
 
@@ -89,7 +92,7 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
         <button type="button" className="ln-primary-hero-main" onClick={() => onSelect(primaryItem)} aria-current={selectedId === primaryItem.id ? 'page' : undefined}
           aria-label={`${displayAgentName(primaryAgent)}，${assistantStatus(primaryAgent) || uiAttribute('助手')}${primaryItem.unread ? `，${uiAttribute('有未读消息')}` : ''}`}>
           <Avatar agent={primaryAgent} size={48}/>
-          <span className="ln-primary-copy"><strong>{displayAgentName(primaryAgent)}<em>{uiAttribute('主助手')}</em></strong><span>{displayAgentRole(primaryAgent) || (primaryItem.subtitle === primaryAgent.displayName ? displayAgentName(primaryAgent) : primaryItem.subtitle) || assistantStatus(primaryAgent) || uiAttribute('点击进入对话')}</span></span>
+          <span className="ln-primary-copy"><strong>{displayAgentName(primaryAgent)}<em>{uiAttribute('主助手')}</em></strong><span>{displayAgentRole(primaryAgent) || (primaryItem.subtitleOrigin === 'lead-name' ? displayAgentName(primaryAgent) : primaryItem.subtitle) || assistantStatus(primaryAgent) || uiAttribute('点击进入对话')}</span></span>
           {primaryItem.unread && <i className="ln-unread-dot" aria-label="有未读消息"/>}
         </button>
         {onEditAssistant && <button type="button" className="ln-conversation-edit ln-primary-edit" aria-label={`${uiAttribute('编辑助手')}：${displayAgentName(primaryAgent)}`}

@@ -2,8 +2,9 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { OnboardingSnapshot } from '@contracts'
+import type { AgentProfile } from './types'
 import type { BusinessEnvironment } from '../business-environment'
-import { FirstRunFlow, piRuntimeModelIdentity, piWireBaseUrl } from './FirstRunOnboarding'
+import { FirstRunFlow, firstRunAssistantName, piRuntimeModelIdentity, piWireBaseUrl } from './FirstRunOnboarding'
 import { changeInterfaceLanguage } from '../interface-language'
 import { languageTestApi } from '../interface-language-test-api'
 
@@ -75,5 +76,25 @@ describe('first-run onboarding surface', () => {
     } finally {
       await changeInterfaceLanguage(languageTestApi, 'zh-CN')
     }
+  })
+
+  it('restores the Chinese seeded name after English → 简体中文 and keeps a real Core name', async () => {
+    const render = () => renderToStaticMarkup(createElement(FirstRunFlow, {
+      environment: environment(), initialSnapshot: snapshot('member'), onComplete: () => undefined
+    }))
+    await changeInterfaceLanguage(languageTestApi, 'en')
+    try {
+      expect(render()).toContain('Pi primary assistant')
+      expect(firstRunAssistantName(null)).toBe('Pi primary assistant')
+    } finally {
+      await changeInterfaceLanguage(languageTestApi, 'zh-CN')
+    }
+    // 英文一帧过去后回到中文：显示与手动确认过的种子名都复位为中文，不留在英文上。
+    expect(render()).toContain('Pi 主助手')
+    expect(render()).not.toContain('Pi primary assistant')
+    expect(firstRunAssistantName(null)).toBe('Pi 主助手')
+    // Core 里已经改过的名字是用户数据，任何语言下都原样显示。
+    expect(firstRunAssistantName({ agentId: 'agent_pi', displayName: '我的 Pi', isBuiltinPiPrimary: true } as unknown as AgentProfile)).toBe('我的 Pi')
+    expect(firstRunAssistantName({ agentId: 'agent_pi', displayName: 'Pi 主助手', isBuiltinPiPrimary: false } as unknown as AgentProfile)).toBe('Pi 主助手')
   })
 })

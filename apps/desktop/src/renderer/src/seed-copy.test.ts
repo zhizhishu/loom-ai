@@ -7,10 +7,7 @@ import {
   displayAgentCopy,
   displayAgentName,
   displayAgentPurpose,
-  displayAgentRole,
-  storedAgentName,
-  storedAgentPurpose,
-  storedAgentRole
+  displayAgentRole
 } from './seed-copy'
 import { changeInterfaceLanguage } from './interface-language'
 import { languageTestApi } from './interface-language-test-api'
@@ -73,28 +70,18 @@ describe('built-in Pi primary seed display copy', () => {
     }
   })
 
-  it('maps an untouched English form back to the stored Chinese defaults without overwriting them', async () => {
+  it('keeps display copy render-safe without rewriting the stored record', async () => {
     await changeInterfaceLanguage(languageTestApi, 'en')
     try {
       const seeded = agent()
       const shown = displayAgentCopy(seeded)
-      expect(storedAgentName(seeded, shown.displayName)).toBe(BUILTIN_PI_PRIMARY_DEFAULT_NAME)
-      expect(storedAgentRole(seeded, shown.teamRole)).toBe(BUILTIN_PI_PRIMARY_DEFAULT_ROLE)
-      expect(storedAgentPurpose(seeded, shown.professionalResponsibilities)).toBe(BUILTIN_PI_PRIMARY_DEFAULT_PURPOSE)
-      expect(storedAgentName(seeded, 'User chosen name')).toBe('User chosen name')
+      expect(shown).toMatchObject({ displayName: 'Pi primary assistant', teamRole: 'Built-in primary assistant' })
+      // Core 继续持有中文种子；显示副本只活在这一帧。
+      expect(seeded.displayName).toBe(BUILTIN_PI_PRIMARY_DEFAULT_NAME)
+      expect(seeded.teamRole).toBe(BUILTIN_PI_PRIMARY_DEFAULT_ROLE)
+      expect(seeded.professionalResponsibilities).toBe(BUILTIN_PI_PRIMARY_DEFAULT_PURPOSE)
     } finally {
       await changeInterfaceLanguage(languageTestApi, 'zh-CN')
     }
-  })
-})
-
-describe('cross-language untouched seed form values', () => {
-  it('maps the other language display value back to the stored default field by field', async () => {
-    await changeInterfaceLanguage(languageTestApi, 'zh-CN')
-    const seeded = agent()
-    expect(storedAgentName(seeded, 'Pi primary assistant')).toBe(BUILTIN_PI_PRIMARY_DEFAULT_NAME)
-    expect(storedAgentRole(seeded, 'Built-in primary assistant')).toBe(BUILTIN_PI_PRIMARY_DEFAULT_ROLE)
-    expect(storedAgentPurpose(seeded, "Breaks user goals into executable member tasks, tracks actual results, and reports truthfully without accepting outcomes on the user's behalf.")).toBe(BUILTIN_PI_PRIMARY_DEFAULT_PURPOSE)
-    expect(storedAgentName(seeded, 'Edited while open')).toBe('Edited while open')
   })
 })
