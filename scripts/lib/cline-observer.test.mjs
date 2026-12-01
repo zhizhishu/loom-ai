@@ -59,6 +59,7 @@ test('Cline official hooks emit only leased, structured observations', async () 
     assert.deepEqual(records.map(r => r.kind), ['run_started', ...Array(5).fill('model_completed'), 'compaction', 'compaction', 'run_finished']);
     assert.deepEqual(records.map(r => r.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert.ok(records.every(r => Number.isFinite(Date.parse(r.observedAt))));
+    assert.ok(records.every(r => typeof r.observedAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(r.observedAt)));
     assert.ok(records.every(r => r.leaseId === 'agent-run:2' && r.sessionId === 'native-session' && r.runId === 'native-run'));
     assert.deepEqual(records[1].metrics, { inputTokens: 120, outputTokens: 2, cacheReadTokens: 100 });
     assert.equal(records[1].contextWindow, 272000);
@@ -70,7 +71,8 @@ test('Cline official hooks emit only leased, structured observations', async () 
     assert.equal(records[7].phase, 'completed');
     assert.equal(records[7].tokensAfter, 100);
     assert.equal(records[6].compactionId, records[7].compactionId);
-    assert.doesNotMatch(JSON.stringify(records), /private|secret|9999|999|totalCost/);
+    // UTC millisecond timestamps can legitimately contain the numeric fixture sentinel (e.g. .999Z).
+    assert.doesNotMatch(JSON.stringify(records.map(({ observedAt, ...rest }) => rest)), /private|secret|9999|999|totalCost/);
     rmSync(join(root, 'observations'), { recursive: true });
     assert.doesNotThrow(() => plugin.hooks.beforeRun({ snapshot: { runId: 'unwritable' } }));
     assert.doesNotThrow(() => plugin.hooks.afterRun({ result: { runId: 'unwritable', status: 'completed' } }));
