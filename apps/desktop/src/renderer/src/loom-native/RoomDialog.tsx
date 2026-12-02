@@ -271,10 +271,13 @@ export function cloudPeopleRows(users: readonly CloudUser[], memberUserIds: read
   return users.map(user => ({ user, inCamp: members.has(user.id) }))
 }
 
-/** 人类成员区：与「添加协作助手」分区分文案；成员关系只按服务端返回显示，拉入也由服务端裁决。 */
-export function CloudPeopleSection({ users, memberUserIds, busyUserId, disabled, error, onPullIn }: {
+/** 人类成员区：与「添加协作助手」分区分文案；成员关系只按服务端返回显示，拉入与移出也由服务端裁决。
+ * 「移出」只在调用方真的给出 `onRemove` 时出现，并且从不为所有者留这个入口：谁能动谁由 Host 判，
+ * 前端不提供必然被拒的按钮。 */
+export function CloudPeopleSection({ users, memberUserIds, busyUserId, disabled, error, onPullIn, onRemove }: {
   users: readonly CloudUser[]; memberUserIds: readonly string[]; busyUserId: string | null
   disabled?: boolean; error?: string; onPullIn(userId: string): void
+  onRemove?(userId: string): void
 }) {
   const rows = cloudPeopleRows(users, memberUserIds)
   return <section className="ln-cloud-people" aria-label="人员">
@@ -284,6 +287,7 @@ export function CloudPeopleSection({ users, memberUserIds, busyUserId, disabled,
         <Avatar name={user.displayName} size={28}/>
         <span className="ln-member-copy"><strong>{user.displayName}</strong><small>{inCamp ? '已在群聊' : user.role === 'owner' ? '所有者' : '成员'}</small></span>
         {!inCamp && <button type="button" className="ln-action" disabled={disabled || busyUserId !== null} onClick={() => onPullIn(user.id)}>{busyUserId === user.id ? '拉入中…' : '拉入群聊'}</button>}
+        {inCamp && onRemove && user.role !== 'owner' && <button type="button" className="ln-action" aria-label={`把 ${user.displayName} 移出群聊`} disabled={disabled || busyUserId !== null} onClick={() => onRemove(user.id)}>{busyUserId === user.id ? '移出中…' : '移出群聊'}</button>}
       </div>)}
     </div>
     {error && <FormMessage error>{error}</FormMessage>}
@@ -302,7 +306,6 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
   /** 移出先问一句：它结束的是一条成员关系，不是一次开关。 */
   const [removing, setRemoving] = useState<string | null>(null)
   const [hiding, setHiding] = useState(false)
-  useEffect(() => { setSelected([]); setError(''); setNotice(''); setRemoving(null); setHiding(false) }, [open, snapshot?.thread.id])
   /** 人员区只在 Host 声明当前用户是 owner 且接口可用时出现；拉取失败就静默不显示。 */
   const cloud = environment.cloudPeople ?? null
   const cloudOwner = cloud?.current?.role === 'owner'
@@ -310,7 +313,10 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
   const [cloudMemberIds, setCloudMemberIds] = useState<string[] | null>(null)
   const [cloudBusy, setCloudBusy] = useState<string | null>(null)
   const [cloudError, setCloudError] = useState('')
+  /** 人员移出同样先问一句：账号会留下，结束的只是这个群的成员关系。 */
+  const [cloudRemoving, setCloudRemoving] = useState<string | null>(null)
   const cloudTicket = useRef(0)
+  useEffect(() => { setSelected([]); setError(''); setNotice(''); setRemoving(null); setHiding(false); setCloudRemoving(null) }, [open, snapshot?.thread.id])
   useEffect(() => {
     if (!open || !cloudOwner || !cloud) return
     const generation = ++cloudTicket.current
@@ -371,6 +377,17 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
     catch (cause) { setCloudError(cause instanceof Error ? cause.message : '拉入未完成，请重试。') }
     finally { setCloudBusy(null) }
   }
+  /** Owner 移出人员：与拉入同一条写入互斥，成员列表仍只认 Host 回的整份结果。 */
+  const removeCloudUser = async (userId: string) => {
+    if (!cloud || !snapshot || busy || cloudBusy !== null) return
+    setCloudBusy(userId); setCloudError('')
+    try {
+      setCloudMemberIds(await cloud.removeCampMember(snapshot.thread.id, userId))
+      setCloudRemoving(null)
+    } catch (cause) { setCloudError(cause instanceof Error ? cause.message : '移出未完成，请重试。') }
+    finally { setCloudBusy(null) }
+  }
+  const cloudRemovingName = cloudRemoving === null ? '' : cloudPeople?.find(user => user.id === cloudRemoving)?.displayName || cloudRemoving
   const removingName = removing === null ? '' : active.find(member => member.agentId === removing)?.displayName || removing
   const leadMember = active.find(member => member.agentId === snapshot.thread.defaultLeadAgentId) ?? null
   const collaboratorMembers = active.filter(member => member.agentId !== snapshot.thread.defaultLeadAgentId)
@@ -399,7 +416,8 @@ export function RoomMembersDialog({ open, environment, agents, snapshot, theme =
     <div className="ln-workspace-choice"><Icon name="files" size={22}/><span><strong>当前工作区域</strong><small>{snapshot.thread.projectPath || '主机快速对话目录'}</small></span></div>
     {available.length > 0 && <><div className="ln-panel-title"><h3>添加协作助手</h3><small>不会自动发送消息</small></div><div className="ln-room-people">{available.map(agent => <label className="ln-room-person" key={agent.agentId}><input type="checkbox" checked={selected.includes(agent.agentId)} disabled={busy} onChange={() => setSelected(current => current.includes(agent.agentId) ? current.filter(id => id !== agent.agentId) : [...current, agent.agentId])}/><Avatar agent={agent} size={28}/><span className="ln-member-copy"><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || '助手'}</small><MemberRuntimeLine agent={agent}/></span></label>)}</div></>}
     {available.length === 0 && <Empty className="ln-empty--inline ln-members-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="people" size={18}/></EmptyMedia><EmptyTitle>没有可添加的助手</EmptyTitle><EmptyDescription>团队里的可用助手都已经在这个群聊中。</EmptyDescription></EmptyHeader></Empty>}
-    {cloudOwner && cloudPeople !== null && cloudMemberIds !== null && <CloudPeopleSection users={cloudPeople} memberUserIds={cloudMemberIds} busyUserId={cloudBusy} disabled={busy} error={cloudError} onPullIn={userId => { void pullInCloudUser(userId) }}/>}
+    {cloudOwner && cloudPeople !== null && cloudMemberIds !== null && <CloudPeopleSection users={cloudPeople} memberUserIds={cloudMemberIds} busyUserId={cloudBusy} disabled={busy} error={cloudError} onPullIn={userId => { void pullInCloudUser(userId) }} onRemove={userId => { setCloudError(''); setCloudRemoving(userId) }}/>}
+    {cloudRemoving !== null && <div className="ln-unsaved-notice" role="alertdialog" aria-label="移出人员"><span>把「{cloudRemovingName}」移出群聊？移出后 Ta 不再收到群里的消息，账号仍在；需要时可以重新拉入。</span><button type="button" disabled={busy || cloudBusy !== null} onClick={() => setCloudRemoving(null)}>取消</button><button type="button" disabled={busy || cloudBusy !== null} onClick={() => { void removeCloudUser(cloudRemoving) }}>{cloudBusy === cloudRemoving ? '移出中…' : '确认移出'}</button></div>}
     {removing !== null && <div className="ln-unsaved-notice" role="alertdialog" aria-label="移出成员"><span>把「{removingName}」移出群聊？移出后 Ta 不再收到群里的消息，需要时可以重新邀请。</span><button type="button" disabled={busy} onClick={() => setRemoving(null)}>取消</button><button type="button" disabled={busy} onClick={() => { void remove(removing) }}>确认移出</button></div>}
     {hiding && <div className="ln-unsaved-notice" role="alertdialog" aria-label="隐藏群聊"><span>把「{snapshot.thread.title}」从会话列表隐藏？群里的助手、消息和历史全部保留，可以在「已隐藏」里恢复。</span><button type="button" disabled={busy} onClick={() => setHiding(false)}>取消</button><button type="button" disabled={busy} onClick={() => { void hide() }}>确认隐藏</button></div>}
     {notice && <FormMessage>{notice}</FormMessage>}

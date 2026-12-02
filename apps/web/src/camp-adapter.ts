@@ -239,8 +239,11 @@ export function createThreadAdapter(transport: ConsoleClient, selectWorkspaceDir
   const cloudPeople: CloudPeopleApi = {
     current: transport.cloudUser,
     users: () => transport.cloudUsers(),
+    createUser: input => transport.createCloudUser(input),
+    removeUser: userId => transport.removeCloudUser(userId),
     campMembers: campId => transport.cloudCampMembers(campId),
-    addCampMember: (campId, userId) => transport.addCloudCampMember(campId, userId)
+    addCampMember: (campId, userId) => transport.addCloudCampMember(campId, userId),
+    removeCampMember: (campId, userId) => transport.removeCloudCampMember(campId, userId)
   }
   const environment: BusinessEnvironment = { workbench: transport.workbench, navigationHistory: createBrowserNavigationHistory(transport.editingScope), client, preferences, files, selectWorkspaceDirectory, nodes, cloudPeople, devices: transport.devices,
     serverUpdates: transport.channels === 'desktop' ? undefined : createServerUpdates(transport) }

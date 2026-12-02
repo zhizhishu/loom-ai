@@ -27,7 +27,7 @@ pub use auth::{
 };
 use auth::{
     DeviceClaim, DeviceLoginFailure, DeviceRevokeFailure, LOGIN_TICKET_LIFETIME, LoginFailure,
-    SESSION_LIFETIME, Session, Sessions, TicketGrant,
+    SESSION_LIFETIME, Session, Sessions, TicketGrant, valid_cloud_user_id,
 };
 use axum::{
     Json, Router,
@@ -39,7 +39,7 @@ use axum::{
         IntoResponse, Response, Sse,
         sse::{Event, KeepAlive},
     },
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use loom_core::application::CoreService;
 use serde::Deserialize;
@@ -363,11 +363,10 @@ impl WebServer {
         let cached_assets = Arc::new(load_asset_cache(&assets).await);
         let nodes = nodes::Hub::for_core(&core, sessions.clone(), data_dir)?;
         // Boundary multi-user simulation owns a private sidecar next to the
-        // credentials; a damaged sidecar fails closed instead of guessing.
-        let multiuser = Arc::new(multiuser::Multiuser::open(
-            data_dir,
-            sessions.cloud_users().len(),
-        )?);
+        // credentials; a damaged sidecar fails closed instead of guessing. The
+        // identity count it gates on is live, so adding a cloud user turns the
+        // boundary on and deleting the last one restores personal mode.
+        let multiuser = Arc::new(multiuser::Multiuser::open(data_dir, sessions.clone())?);
         // One process epoch, shared by the SSE wire ids and the event log that
         // validates cursors against it; never persisted.
         let epoch = new_token()?;
@@ -464,7 +463,14 @@ impl Drop for WebServer {
 }
 
 fn routes(state: WebState) -> Router {
-    let api = Router::new()
+    // Host-global capability: the Host's own machine (its screen, input and the
+    // nodes paired to it), Host paths, and the Host's global settings (MCP/skill
+    // discovery, channel bridge, release channel, workspace browsing, Host file
+    // reads). The multi-user sidecar proves which camps and agents a member owns
+    // and never a node, a Host path or a Host setting, so these routes admit the
+    // Owner alone while more than one identity exists. A single-identity Host is
+    // unaffected.
+    let host_global = Router::new()
         .route("/native-discovery", post(native_discovery::catalog))
         .route("/native-discovery/preview", post(native_discovery::preview))
         .route(
@@ -532,15 +538,18 @@ fn routes(state: WebState) -> Router {
             "/computer/nodes/{node_id}/view/stop",
             post(computer::node_stop),
         )
-        .route("/capabilities", get(capabilities))
-        .route("/channels", post(channels::request))
-        .route("/updates", post(updates::request))
-        .route("/request", post(request))
-        .route("/events", get(events))
-        .route("/logout", post(logout))
-        .route("/session", post(resume_session))
-        .route("/session/renew", post(renew_session))
-        .route("/workspaces", post(workspaces::browse))
+        // The node registry itself: pairing mints a code that is this machine's
+        // admission ticket to remote execution, and every other route here
+        // reaches a paired node's filesystem or process. No node has a
+        // per-identity owner row, so a member never reaches any of them.
+        .route("/nodes", get(nodes::list))
+        .route("/nodes/pair", post(nodes::pair))
+        .route("/nodes/exec", post(nodes::exec))
+        .route("/nodes/tasks/exec", post(nodes::task_exec))
+        .route("/nodes/workspaces", post(nodes::prepare_workspace))
+        .route("/nodes/workspaces/files", post(nodes::workspace_files))
+        .route("/nodes/runs/{run_id}/output/{from}", get(nodes::output))
+        .route("/nodes/{node_id}/revoke", post(nodes::revoke))
         .route(
             "/uploads",
             post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_BYTES + 16384)),
@@ -551,22 +560,35 @@ fn routes(state: WebState) -> Router {
             post(avatars::avatar).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
         )
         .route("/downloads", post(downloads::prepare))
+        .route("/attachments", post(resources::attachment))
+        .route("/workspaces", post(workspaces::browse))
         .route("/files", post(resources::files))
         .route("/files/bytes", post(resources::binary))
-        .route("/attachments", post(resources::attachment))
-        .route("/nodes", get(nodes::list))
-        .route("/nodes/pair", post(nodes::pair))
-        .route("/nodes/exec", post(nodes::exec))
-        .route("/nodes/tasks/exec", post(nodes::task_exec))
-        .route("/nodes/workspaces", post(nodes::prepare_workspace))
-        .route("/nodes/workspaces/files", post(nodes::workspace_files))
-        .route("/nodes/runs/{run_id}/output/{from}", get(nodes::output))
-        .route("/nodes/{node_id}/revoke", post(nodes::revoke))
+        .route("/channels", post(channels::request))
+        .route("/updates", post(updates::request))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_owner));
+    let api = Router::new()
+        .route("/capabilities", get(capabilities))
+        .route("/request", post(request))
+        .route("/events", get(events))
+        .route("/logout", post(logout))
+        .route("/session", post(resume_session))
+        .route("/session/renew", post(renew_session))
         .route("/devices", get(login_devices))
         .route("/devices/{device_id}/revoke", post(revoke_login_device))
-        .route("/cloud/users", get(cloud_users))
+        // Boundary multi-user simulation. The roster and one camp's cloud
+        // membership are readable by every identity; creating or deleting an
+        // identity and changing a camp's membership are the Owner's alone, and
+        // no handler reads an owner/role/scope from the caller.
+        .route("/cloud/users", get(cloud_users).post(cloud_create_user))
+        .route("/cloud/users/{user_id}", delete(cloud_delete_user))
         .route("/cloud/camp-members/{camp_id}", get(cloud_camp_members))
         .route("/cloud/camp-members", post(cloud_add_camp_member))
+        .route(
+            "/cloud/camp-members/{camp_id}/{user_id}",
+            delete(cloud_remove_camp_member),
+        )
+        .merge(host_global)
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     Router::new()
         .nest("/api/v1", api)
@@ -723,7 +745,44 @@ async fn authenticate(State(state): State<WebState>, mut req: Request, next: Nex
     let Some(session) = token.and_then(|token| state.sessions.authenticate(token)) else {
         return error(StatusCode::UNAUTHORIZED, "session_required");
     };
+    // A deleted cloud identity loses its Session even before the registry has
+    // revoked it: the boundary never serves an identity it cannot name.
+    if state
+        .sessions
+        .find_cloud_user(&session.cloud_user_id)
+        .is_none()
+    {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
     req.extensions_mut().insert(session);
+    next.run(req).await
+}
+
+/// Host-global routes: the Host's own machine, its filesystem and its global
+/// settings are one shared capability with no per-identity ownership record, so
+/// a member is refused here before the handler — and therefore before any node,
+/// disk or Core call — runs. The check follows the live identity count, so a
+/// single-identity Host keeps its original behavior.
+async fn require_owner(State(state): State<WebState>, req: Request, next: Next) -> Response {
+    // The Session is already in the extensions when the auth layer ran first, and
+    // still in the header otherwise; both resolve through the same registry, so
+    // this gate does not depend on the order the two layers wrap the route.
+    let session = match req.extensions().get::<Arc<Session>>().cloned() {
+        Some(session) => Some(session),
+        None => req
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .and_then(|token| state.sessions.authenticate(token)),
+    };
+    let Some(session) = session else {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    };
+    if !session.is_cloud_owner() {
+        // The same small denial every other boundary refusal uses.
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    }
     next.run(req).await
 }
 
@@ -1039,7 +1098,8 @@ async fn revoke_login_device(
 }
 
 // Boundary multi-user simulation endpoints. The read-only roster never carries
-// tokens; camp membership is managed by the Owner alone.
+// tokens; identity creation is the only place a token is ever shown, exactly
+// once; camp membership and identity deletion are managed by the Owner alone.
 async fn cloud_users(
     State(state): State<WebState>,
     Extension(_session): Extension<Arc<Session>>,
@@ -1101,6 +1161,168 @@ async fn cloud_add_camp_member(
     }
 }
 
+/// `DELETE /api/v1/cloud/camp-members/{campId}/{userId}`: the Owner removes one
+/// cloud user from one camp's cloud membership. The camp's own owner row always
+/// stays, and an unknown camp, a foreign camp owner and a non-member are one
+/// denial.
+async fn cloud_remove_camp_member(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path((camp_id, user_id)): Path<(String, String)>,
+) -> Response {
+    if !session.is_cloud_owner() {
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    }
+    match state
+        .multiuser
+        .remove_camp_member(&camp_id, &session.cloud_user_id, &user_id)
+    {
+        Ok(multiuser::RemoveMember::Removed { member_user_ids }) => Json(json!({
+            "ok": true,
+            "campId": camp_id,
+            "userId": user_id,
+            "memberUserIds": member_user_ids
+        }))
+        .into_response(),
+        Ok(_) => error(StatusCode::NOT_FOUND, "resource_not_found"),
+        Err(_) => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "multiuser_store_unavailable",
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CloudUserCreate {
+    user_id: String,
+    #[serde(default)]
+    display_name: String,
+}
+
+/// `POST /api/v1/cloud/users`: the Owner adds one cloud identity and receives
+/// its one-time login token. Nothing about the identity is taken from the
+/// caller except its id and label — a created identity is always a member — and
+/// the registry, not this boundary, owns the token. Creating the first member is
+/// what turns boundary mode on, so this route works on a personal Host too; only
+/// the Owner may call it.
+async fn cloud_create_user(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    body: std::result::Result<Json<CloudUserCreate>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "invalid_cloud_user");
+    };
+    if !session.is_cloud_owner() {
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    }
+    if !valid_cloud_user_id(&body.user_id) {
+        return error(StatusCode::BAD_REQUEST, "invalid_cloud_user");
+    }
+    let _transition = state.multiuser.identity_transition.write().await;
+    if state.sessions.cloud_users().len() == 1 {
+        for (method,key,camps) in [("camps.list","id",true),("camps.hiddenList","id",true),("members.list","agentId",false)] {
+            let reply = tokio::time::timeout(std::time::Duration::from_secs(10),state.core.request(method,json!({}))).await;
+            let Ok(Ok(reply)) = reply else { return error(StatusCode::SERVICE_UNAVAILABLE,"ownership_inventory_unavailable"); };
+            let Some(rows)=reply.result.as_ref().and_then(Value::as_array).filter(|_| reply.error.is_none()) else { return error(StatusCode::SERVICE_UNAVAILABLE,"ownership_inventory_unavailable"); };
+            if !camps && state.multiuser.backfill_builtin_from_core(rows).is_err() {
+                return error(StatusCode::CONFLICT,"builtin_owner_record_conflict");
+            }
+            if !state.multiuser.inventory_recorded(rows,key,camps) {
+                return error(StatusCode::CONFLICT,"legacy_ownership_unverified_restore_verified_ownership_backup");
+            }
+        }
+    }
+    let display_name = (!body.display_name.is_empty()).then_some(body.display_name.as_str());
+    match state
+        .sessions
+        .create_cloud_member(&session, &body.user_id, display_name)
+    {
+        // The token is shown here and nowhere else, exactly once: the registry
+        // keeps only its digest, and no roster or log ever carries it.
+        Ok(created) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "ok": true,
+                "user": created.user,
+                "token": created.token,
+                "createdAt": created.created_at,
+            })),
+        )
+            .into_response(),
+        Err(failure) => cloud_member_failure(failure),
+    }
+}
+
+/// `DELETE /api/v1/cloud/users/{userId}`: the Owner removes one cloud identity.
+/// The registry's one durable write deletes the account, reserves its id,
+/// revokes the devices it owned and drops its Sessions; this boundary then drops
+/// every grant the sidecar still holds for it, so a camp it owned becomes
+/// invisible instead of outliving its identity. Deleting the last member returns
+/// the Host to personal mode. The acting identity may never delete itself, and
+/// every refusal is the same small denial.
+async fn cloud_delete_user(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(user_id): Path<String>,
+) -> Response {
+    if !session.is_cloud_owner() || user_id == session.cloud_user_id {
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    }
+    if !valid_cloud_user_id(&user_id) {
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    }
+    let _transition = state.multiuser.identity_transition.write().await;
+    let removed = match state.sessions.delete_cloud_member(&session, &user_id) {
+        Ok(removed) => removed,
+        Err(failure) => return cloud_member_failure(failure),
+    };
+    // The identity is gone, so no sidecar record may keep naming it. A failed
+    // cleanup is reported, never swallowed: nothing it leaves behind widens
+    // access, but the Owner is told the boundary store needs attention.
+    if state.multiuser.forget_user(&removed.user_id).is_err() {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "multiuser_store_unavailable",
+        );
+    }
+    Json(json!({
+        "ok": true,
+        "userId": removed.user_id,
+        "revokedAt": removed.revoked_at,
+        "sessionsRemoved": removed.sessions_removed,
+        "devicesRevoked": removed.devices_revoked,
+    }))
+    .into_response()
+}
+
+/// One mapping for the two identity routes. A refusal is the same small denial
+/// the rest of the boundary uses — a non-Owner caller and an unknown id are never
+/// told apart — and the identity codes stay the registry's own stable ones.
+fn cloud_member_failure(failure: auth::CloudMemberFailure) -> Response {
+    let status = match failure {
+        // `Forbidden` is decided before any lookup, so it must stay
+        // indistinguishable from an unknown id.
+        auth::CloudMemberFailure::Forbidden | auth::CloudMemberFailure::NotFound => {
+            StatusCode::NOT_FOUND
+        }
+        auth::CloudMemberFailure::Invalid => StatusCode::BAD_REQUEST,
+        auth::CloudMemberFailure::Fixed
+        | auth::CloudMemberFailure::Duplicate
+        | auth::CloudMemberFailure::Reserved => StatusCode::CONFLICT,
+        // Every live and reserved member slot is taken: the same answer the login
+        // path gives for its own capacity, never a silent success.
+        auth::CloudMemberFailure::Capacity => StatusCode::TOO_MANY_REQUESTS,
+        auth::CloudMemberFailure::Storage(failure) => return storage_failure(failure),
+    };
+    let code = match failure {
+        auth::CloudMemberFailure::Forbidden => "resource_not_found",
+        failure => failure.code(),
+    };
+    error(status, code)
+}
+
 async fn capabilities(State(state): State<WebState>) -> Json<Value> {
     Json(
         json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":true,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}),
@@ -1120,34 +1342,41 @@ async fn request(
     Extension(session): Extension<Arc<Session>>,
     body: std::result::Result<Json<OperationRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let Ok(Json(body)) = body else {
+    let _transition = state.multiuser.identity_transition.read().await;
+    let Ok(Json(mut body)) = body else {
         return error(StatusCode::BAD_REQUEST, "operation_not_admitted");
     };
     let Ok(_permit) = state.requests.clone().try_acquire_owned() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "request_capacity");
     };
-    // This admitted operation is owned by the Host, not by Core: it runs the same
-    // remote workspace prepare as `POST /api/v1/nodes/workspaces` and answers with
-    // that workspace projection. Core has no such method, so it never sees it.
-    if matches!(
-        body.operation,
-        operations::Operation::MissionWorkspacePrepareRemote
-    ) {
-        return nodes::prepare_remote_workspace(&state, body.params).await;
-    }
-    // Boundary multi-user simulation: admission runs before Core sees the
-    // request, and is skipped entirely in single-user mode.
-    if state.multiuser.enabled() {
-        match state
-            .multiuser
-            .gate(&session.cloud_user_id, &body.operation, &body.params)
-        {
+    // Boundary multi-user simulation: admission runs before Core — and before
+    // any Host-owned operation below — sees the request, and is skipped entirely
+    // in single-user mode. `owner` is the Host's own verdict for this Session,
+    // never a scope the caller could have sent.
+    if state.multiuser.enabled() || !session.is_cloud_owner() {
+        match state.multiuser.gate(
+            &session.cloud_user_id,
+            session.is_cloud_owner(),
+            &body.operation,
+            &body.params,
+        ) {
             multiuser::Gate::Allow => {}
             multiuser::Gate::Deny => return error(StatusCode::NOT_FOUND, "resource_not_found"),
             multiuser::Gate::Respond(value) => {
                 return Json(json!({"result": value, "error": null})).into_response();
             }
         }
+    }
+    // This admitted operation is owned by the Host, not by Core: it runs the same
+    // remote workspace prepare as `POST /api/v1/nodes/workspaces` and answers with
+    // that workspace projection. Core has no such method, so it never sees it.
+    // It is reached only after the boundary admitted the request, so a member
+    // never prepares a workspace on one of the Host's nodes.
+    if matches!(
+        body.operation,
+        operations::Operation::MissionWorkspacePrepareRemote
+    ) {
+        return nodes::prepare_remote_workspace(&state, body.params).await;
     }
     let preview_release_camp_id = matches!(
         body.operation,
@@ -1159,6 +1388,14 @@ async fn request(
             .map(str::to_string)
     })
     .flatten();
+    // Core idempotency receipts use one shared user actor. A caller's raw id must
+    // never select another identity's creation receipt at this boundary.
+    if matches!(body.operation, operations::Operation::CampCreate | operations::Operation::MemberCreate) {
+        use sha2::{Digest, Sha256};
+        let Some(id) = body.params["commandId"].as_str().filter(|id| !id.is_empty() && id.len()<=128) else { return error(StatusCode::BAD_REQUEST,"invalid_command_id"); };
+        let digest = Sha256::digest(serde_json::to_vec(&("web-create:v1",&session.cloud_user_id,body.operation.method(),id)).expect("simple command tuple"));
+        body.params["commandId"] = json!(uuid::Uuid::from_bytes(digest[..16].try_into().expect("digest length")).to_string());
+    }
     let result = tokio::time::timeout(
         body.operation.timeout(),
         state.core.request_for_editor_as_owner(
@@ -1180,12 +1417,12 @@ async fn request(
                     .as_ref()
                     .and_then(|value| value.get("status"))
                     .and_then(Value::as_str)
-                    .is_some_and(|status| status != "rejected");
+                    .is_some_and(|status| matches!(status, "applied" | "accepted"));
             if accepted && let Some(camp_id) = preview_release_camp_id.as_deref() {
                 state.files.release_camp(camp_id);
             }
             let mut result = reply.result;
-            if state.multiuser.enabled() {
+            {
                 if accepted {
                     if let Err(failure) = state.multiuser.record_creations(
                         &session.cloud_user_id,
@@ -1201,7 +1438,7 @@ async fn request(
                         );
                     }
                 }
-                if let Some(value) = result.as_mut() {
+                if (state.multiuser.enabled() || !session.is_cloud_owner()) && let Some(value) = result.as_mut() {
                     if !state.multiuser.filter_response(
                         &session.cloud_user_id,
                         &body.operation,

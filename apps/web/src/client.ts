@@ -1,6 +1,6 @@
 // rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
 import type { HostWorkbench, ComputerPort, ComputerFrame, NativeCatalog, NativePreview } from '../../desktop/src/renderer/src/loom-native/host-services'
-import type { CloudUser } from '../../desktop/src/renderer/src/business-environment'
+import type { CloudUser, CloudUserCreation } from '../../desktop/src/renderer/src/business-environment'
 import { TAB_AUTH_KEY, type AuthStorage, type BrowserSession } from './auth-storage'
 import { browserDeviceLabel, browserDeviceStorage, validDeviceId, validDeviceLabel, type DeviceStorage } from './device-storage'
 import { browserEditingRecovery } from './editing-recovery'
@@ -31,7 +31,11 @@ const transferErrors: Record<string, string> = {
   file_unreadable: '服务器暂时无法读取此文件，请检查文件权限后重试。',
   source_not_authorized: '此文件来源已失效或未获授权。',
   not_regular_file: '当前入口只支持下载普通文件。',
-  download_unavailable: '文件暂不可读，请稍后重试。'
+  download_unavailable: '文件暂不可读，请稍后重试。',
+  // 边界云人员的三条写入拒绝：Host 只回 code，人话在这里给，不把错误码抛到界面上。
+  invalid_cloud_user: '账号或显示名不符合 Host 的规则；账号只允许小写字母、数字和 -。',
+  cloud_user_exists: '这个账号名已经存在，换一个再试。',
+  multiuser_store_unavailable: '云端成员记录暂时不可用，请稍后重试。'
 }
 
 export class HttpRequestError extends Error {
@@ -424,6 +428,12 @@ function readCloudUser(value: unknown): CloudUser | null {
   return typeof user.id === 'string' && typeof user.displayName === 'string' && typeof user.role === 'string'
     ? { id: user.id, displayName: user.displayName, role: user.role } : null
 }
+
+/** 边界云人员的固定路由：名册、新建、逐个移除，以及一个群聊的成员增删。
+ * 每一段都只装 Host 自己签发的 id，不允许拼出别的路径。 */
+type CloudRoute = 'cloud/users' | `cloud/users/${string}` | 'cloud/camp-members' | `cloud/camp-members/${string}` | `cloud/camp-members/${string}/${string}`
+/** 两个写入体内的字段；新建与拉人/移人各自只读自己那几个，不共用一个宽对象。 */
+type CloudRouteBody = { campId: string; userId: string } | { userId: string; displayName: string }
 
 /** One Host-registered login device. The id is the durable pairing identity; the
  * label is a display aid and never a physical-device fingerprint. */
@@ -1407,8 +1417,9 @@ export class ConsoleClient {
   }
 
   /** Cloud people live only in the Host's web boundary (simulated tenancy). These
-   * fixed routes share the ordinary Bearer session; the Host stays the sole authority. */
-  async #cloud<T>(path: 'cloud/users' | `cloud/camp-members/${string}` | 'cloud/camp-members', method: 'GET' | 'POST', body?: { campId: string; userId: string }): Promise<T> {
+   * fixed routes share the ordinary Bearer session; the Host stays the sole authority.
+   * The two Owner removals are `DELETE`s with no body; only the two writes carry JSON. */
+  async #cloud<T>(path: CloudRoute, method: 'GET' | 'POST' | 'DELETE', body?: CloudRouteBody): Promise<T> {
     if (!this.#token) throw new SessionRequired()
     this.#assertConnected(true)
     if (this.#localExpiry !== null && this.#localExpiry - this.#now() <= this.#renewalWindow) await this.renewIfNeeded()
@@ -1416,7 +1427,7 @@ export class ConsoleClient {
     try {
       response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
         method, credentials: 'omit', redirect: 'error', cache: 'no-store',
-        headers: { Accept: 'application/json', ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}), Authorization: `Bearer ${this.#token}` },
+        headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), Authorization: `Bearer ${this.#token}` },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: this.#lifetime.signal
       })
@@ -1443,6 +1454,27 @@ export class ConsoleClient {
   async addCloudCampMember(campId: string, userId: string): Promise<string[]> {
     const body = await this.#cloud<{ memberUserIds?: unknown }>('cloud/camp-members', 'POST', { campId, userId })
     return Array.isArray(body.memberUserIds) ? body.memberUserIds.filter((id): id is string => typeof id === 'string') : []
+  }
+
+  /** Owner 把一个人移出这个群聊；成员关系只按 Host 回的列表显示，不在本地推演。 */
+  async removeCloudCampMember(campId: string, userId: string): Promise<string[]> {
+    const body = await this.#cloud<{ memberUserIds?: unknown }>(`cloud/camp-members/${encodeURIComponent(campId)}/${encodeURIComponent(userId)}`, 'DELETE')
+    return Array.isArray(body.memberUserIds) ? body.memberUserIds.filter((id): id is string => typeof id === 'string') : []
+  }
+
+  /** Owner 新建云账号。Host 只在这一个响应里交回口令：本方法把它原样交出去，
+   * 不存进任何本地状态、不写日志、也不拼进错误信息或重试请求。 */
+  async createCloudUser(input: { userId: string; displayName: string }): Promise<CloudUserCreation> {
+    const body = await this.#cloud<{ user?: unknown; token?: unknown }>('cloud/users', 'POST', { userId: input.userId, displayName: input.displayName })
+    const user = readCloudUser(body.user)
+    // 半份回执（有账号没口令，或有口令没账号）不算成功：宁可按失败重来，也不显示一个用不了的口令。
+    if (!user || typeof body.token !== 'string' || body.token.length === 0) throw new HttpRequestError(0, 'invalid_cloud_user', 'Host 没有返回可用的新账号或口令，请重试。')
+    return { user, token: body.token }
+  }
+
+  /** Owner 移除云账号；Host 的裁决与错误码原样交给调用方。 */
+  async removeCloudUser(userId: string): Promise<void> {
+    await this.#cloud<unknown>(`cloud/users/${encodeURIComponent(userId)}`, 'DELETE')
   }
 
   /** Fixed-route Host adapters share the existing authenticated transport. */

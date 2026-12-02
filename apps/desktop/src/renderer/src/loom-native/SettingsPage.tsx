@@ -3,12 +3,17 @@
 // （连接草稿与个人资料草稿）的离开 guard 借给宿主（轨道/会话等离开路径都要先问过）、为每个分区画全页唯一的 h1 并套上
 // 只重载本区的错误边界、把「运行端」里点开的引擎带进「连接」分区。分区内容一律由
 // SettingsPersonal / SettingsMachine 及其引用的业务模块提供，本页不自己读写 Host。
-import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+// 唯一例外是「账户」里的云账号管理（CloudAccountsSection）：桌面端不注入该端口，所以这块
+// 只存在于 Web 边界，只发 Host 已有的三条云路由，一次性口令只在本页状态里活一次。
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { WorkspaceSelection } from '@contracts'
-import type { BusinessEnvironment } from '../business-environment'
+import type { BusinessEnvironment, CloudPeopleApi, CloudUser, CloudUserCreation } from '../business-environment'
 import { uiAttribute, useUiText } from '../interface-language'
 import type { AgentProfile } from './types'
-import { SurfaceDialog } from './Controls'
+import { FormMessage, SurfaceDialog } from './Controls'
+import { Avatar } from './Avatar'
+import { Icon } from './icons'
+import { writeClipboardText } from '../clipboard'
 import { SettingsSidebar } from './SettingsSidebar'
 import { settingsSectionDef, writeStoredSettingsSection, SETTINGS_SECTIONS, type SettingsSectionId } from './settings-sections'
 import {
@@ -212,7 +217,10 @@ type SectionSlot = {
 /** 11 个分区 → 分区组件的一张分派表。每个 case 只做装配，不读页面其余状态。 */
 function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
   switch (section) {
-    case 'account': return <AccountSection {...slot.personal}/>
+    case 'account': return <>
+      <AccountSection {...slot.personal}/>
+      <CloudAccountsSection environment={slot.personal.environment} theme={slot.personal.theme}/>
+    </>
     case 'preferences': return <PreferencesSection {...slot.personal}/>
     case 'notifications': return <NotificationsSection {...slot.personal}/>
     case 'shortcuts': return <ShortcutsSection {...slot.personal}/>
@@ -224,6 +232,220 @@ function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
     case 'connections': return <ConnectionsSection {...slot.machine} initialRuntime={slot.connectionRuntime} onDirtyChange={slot.reportDirty}/>
     case 'devices': return <DeviceSection {...slot.machine}/>
   }
+}
+
+/** 「账户」里的云账号端口：Desktop 不注入 `cloudPeople`，所以这块在桌面版整块不出现。
+ * 读取、新建、移除三个能力缺一个就整块不画——只读名册不叫管理，也不该让人以为能新建。 */
+export function cloudAccountsPort(environment: BusinessEnvironment): CloudPeopleApi | null {
+  const value: unknown = environment.cloudPeople
+  if (!value || typeof value !== 'object') return null
+  const port = value as Partial<CloudPeopleApi>
+  const usable = typeof port.users === 'function' && typeof port.createUser === 'function' && typeof port.removeUser === 'function'
+  // 管理别人的账号是所有者的动作：Host 没这么说，本页就不给入口，而不是画一个点下去必然被拒的按钮。
+  return usable && port.current?.role === 'owner' ? port as CloudPeopleApi : null
+}
+
+/** 账号规则与 Host 的 `valid_cloud_user_id` 同一条（小写字母/数字/`-`，最长 64 字节）；显示名与
+ * Host 的设备标签同一条（trim 后非空、字符数 ≤ 60）。这里只挡住 Host 一定会拒的输入，
+ * 重名、保留字和容量仍由 Host 裁决。 */
+const CLOUD_USER_ID = /^[a-z0-9-]{1,64}$/
+const CLOUD_DISPLAY_NAME_MAX = 60
+export function cloudAccountProblem(draft: { userId: string; displayName: string }): string {
+  if (!CLOUD_USER_ID.test(draft.userId.trim())) return '账号只能用小写字母、数字和 -，最长 64 个字符。'
+  const displayName = draft.displayName.trim()
+  if (!displayName) return '请填写显示名。'
+  if ([...displayName].length > CLOUD_DISPLAY_NAME_MAX) return `显示名最多 ${CLOUD_DISPLAY_NAME_MAX} 个字符。`
+  return ''
+}
+
+/** 读失败的三句人话不经过语言目录：它们要存进状态里跟每次结果一起比较，不是渲染时才拼的文案。 */
+const CLOUD_READ_FAILED = '读取云账号失败。'
+const CLOUD_CREATE_FAILED = '新建账号未完成，请重试。'
+const CLOUD_REMOVE_FAILED = '移除账号未完成，请重试。'
+
+/** `users === null` = 还没有任何 Host 答复落地；第一次读不到与之后的刷新失败是两件事。 */
+type CloudAccountListState = { users: CloudUser[] | null; readError: string; refreshError: string }
+const NO_CLOUD_ACCOUNTS: CloudAccountListState = { users: null, readError: '', refreshError: '' }
+type CloudAccountRead = { ok: true; users: CloudUser[] } | { ok: false; message: string }
+function applyCloudAccountRead(current: CloudAccountListState, result: CloudAccountRead): CloudAccountListState {
+  if (result.ok) return { users: result.users, readError: '', refreshError: '' }
+  if (current.users) return { users: current.users, readError: '', refreshError: result.message }
+  return { users: null, readError: result.message, refreshError: '' }
+}
+
+/**
+ * Owner 的云账号管理：新建（一次性口令）、移除与名册读取。
+ *
+ * 边界：Host 是唯一权威——这里只发三条固定请求，写成功后一律重读 Host 的名册，不在本地
+ * 删行或乐观加行。口令只有一个出口，就是 `issued` 这一个状态：关闭卡片、再建下一个人、
+ * 离开本分区或卸载组件都让它消失；本组件不写 localStorage/sessionStorage、不写 URL、
+ * 不打日志，所以「只显示一次」是这份状态的形状，而不是一句提醒。
+ * 文案：与同属边界云人员的 RoomDialog 人员区一致，这里直接用中文源文。把这段写进
+ * `locales/en.json` 是另一件事（那份目录不在本文件范围），所以这里不调 `t`：
+ * `interface-language-catalog.test.ts` 会要求每个 `t('中文')` 键都有英文条目，
+ * 没有条目时就不应先把键注册进去。
+ */
+export function CloudAccountsSection({ environment, theme }: { environment: BusinessEnvironment; theme: 'day' | 'night' }) {
+  const port = useMemo(() => cloudAccountsPort(environment), [environment])
+  const [list, setList] = useState<CloudAccountListState>(NO_CLOUD_ACCOUNTS)
+  const [draft, setDraft] = useState({ userId: '', displayName: '' })
+  const [formError, setFormError] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [issued, setIssued] = useState<CloudUserCreation | null>(null)
+  const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle')
+  const [confirming, setConfirming] = useState<CloudUser | null>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
+  const [removeError, setRemoveError] = useState('')
+  const alive = useRef(true)
+  // 只有最新一次读取能落回 state；写入成功推进 epoch，把它们之前发出的响应整条作废。
+  const ticket = useRef(0)
+  // 写入互斥：一次只发一条 Host 写入，写的时候也不再发新的读取。
+  const writing = useRef(false)
+
+  const read = useCallback(async () => {
+    if (!port || writing.current) return
+    const mine = ++ticket.current
+    try {
+      const users = await port.users()
+      if (!alive.current || mine !== ticket.current) return
+      setList(current => applyCloudAccountRead(current, { ok: true, users }))
+    } catch (cause) {
+      if (!alive.current || mine !== ticket.current) return
+      const message = cause instanceof Error && cause.message ? cause.message : CLOUD_READ_FAILED
+      setList(current => applyCloudAccountRead(current, { ok: false, message }))
+    }
+  }, [port])
+
+  // StrictMode 的 setup-cleanup-setup 是安全的：每次 setup 把 alive 置回 true，上一轮的
+  // 迟到响应被 alive/ticket 两道判断挡在外面。
+  useEffect(() => {
+    if (!port) return
+    alive.current = true
+    void read()
+    return () => { alive.current = false }
+  }, [port, read])
+
+  const create = useCallback(async () => {
+    if (!port || writing.current) return
+    const problem = cloudAccountProblem(draft)
+    setFormError(problem)
+    if (problem) return
+    writing.current = true
+    setCreating(true)
+    let created: CloudUserCreation | null = null
+    try {
+      created = await port.createUser({ userId: draft.userId.trim(), displayName: draft.displayName.trim() })
+    } catch (cause) {
+      if (alive.current) setFormError(cause instanceof Error && cause.message ? cause.message : CLOUD_CREATE_FAILED)
+    } finally {
+      writing.current = false
+      if (alive.current) setCreating(false)
+    }
+    if (!alive.current || created === null) return
+    // 口令落进唯一持有者 `issued`，随后立刻清空草稿；没有任何路径把它再写回输入框或存储。
+    setIssued(created); setCopied('idle'); setDraft({ userId: '', displayName: '' }); setFormError('')
+    ticket.current++
+    void read()
+  }, [draft, port, read])
+
+  const copy = useCallback(async () => {
+    if (!issued) return
+    const ok = await writeClipboardText(issued.token)
+    if (alive.current) setCopied(ok ? 'done' : 'failed')
+  }, [issued])
+
+  const remove = useCallback(async () => {
+    const target = confirming
+    if (!port || !target || writing.current) return
+    writing.current = true
+    setRemoving(target.id); setRemoveError('')
+    let done = false
+    try {
+      await port.removeUser(target.id)
+      done = true
+    } catch (cause) {
+      // 失败留在确认框里：目标没变，用户看到的不是「成功」，名册也保持上一批真值。
+      if (alive.current) setRemoveError(cause instanceof Error && cause.message ? cause.message : CLOUD_REMOVE_FAILED)
+    } finally {
+      writing.current = false
+      if (alive.current) setRemoving(null)
+    }
+    if (!alive.current || !done) return
+    setConfirming(null)
+    // 移除的正好是刚建出来、还在展示口令的那个账号：卡片连同口令一起消失，不让它变成一张死名单。
+    if (issued?.user.id === target.id) { setIssued(null); setCopied('idle') }
+    ticket.current++
+    void read()
+  }, [confirming, issued, port, read])
+
+  if (!port) return null
+  const users = list.users ?? []
+  const selfId = port.current?.id ?? ''
+  const busy = creating || removing !== null
+  return <section className="ln-settings-block ln-cloud-accounts" aria-label="云账号">
+    <div className="ln-panel-title">
+      <div><h3>云账号</h3><small>只有所有者能新建或移除账号；新建后的一次性口令只显示一次。</small></div>
+      <button type="button" className="ln-action" disabled={busy} onClick={() => { void read() }}>重新读取</button>
+    </div>
+    {list.refreshError && <FormMessage error>刷新失败，保留上次结果。 {list.refreshError}</FormMessage>}
+    {issued && <div className="ln-review-card" data-cloud-issued="">
+      <h3>已新建「{issued.user.displayName}」</h3>
+      <p>这串口令只显示这一次。现在复制给 Ta，关掉这张卡片后 Host 不会再交回它。</p>
+      <pre>{issued.token}</pre>
+      <div className="ln-form-actions">
+        <small aria-live="polite">{copied === 'done' ? '已复制到剪贴板。' : copied === 'failed' ? '复制未成功，请手动选中口令再复制。' : '口令不写进本机存储，也不进日志。'}</small>
+        <button type="button" className="ln-action" onClick={() => { void copy() }}>{copied === 'done' ? '再次复制' : '复制口令'}</button>
+        <button type="button" className="ln-action is-primary" onClick={() => { setIssued(null); setCopied('idle') }}>我已保存，关闭</button>
+      </div>
+    </div>}
+    <div className="ln-field-grid">
+      <label className="ln-field"><span>账号</span><input value={draft.userId} autoComplete="off" spellCheck={false} disabled={busy} aria-label="新账号的账号" placeholder="例如 lin"
+        onChange={event => setDraft(current => ({ ...current, userId: event.target.value }))}/></label>
+      <label className="ln-field"><span>显示名</span><input value={draft.displayName} autoComplete="off" spellCheck={false} disabled={busy} aria-label="新账号的显示名" placeholder="例如 林木"
+        onChange={event => setDraft(current => ({ ...current, displayName: event.target.value }))}/></label>
+    </div>
+    {formError && <FormMessage error>{formError}</FormMessage>}
+    <footer className="ln-form-actions">
+      <small>账号只允许小写字母、数字和 -；重名与容量由 Host 裁决。</small>
+      <button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void create() }}>{creating ? '新建中…' : '新建账号'}</button>
+    </footer>
+    {list.users === null
+      ? list.readError
+        ? <div className="ln-native-empty" role="alert">
+          <Icon name="people" size={28}/>
+          <strong>账号列表读取失败</strong>
+          <p>{list.readError}</p>
+          <button type="button" className="ln-action" onClick={() => { void read() }}>重新读取</button>
+        </div>
+        : <p className="ln-native-help" aria-busy="true">正在读取云账号…</p>
+      : users.map(user => <article className="ln-native-resource" key={user.id} data-cloud-user={user.id}>
+        <span className="ln-native-type"><Avatar name={user.displayName} size={26}/></span>
+        <div className="ln-native-resource-copy">
+          <strong>{user.displayName}</strong>
+          <p>{user.id}{user.role === 'owner' ? ' · 所有者' : ''}</p>
+        </div>
+        {user.id === selfId
+          ? <small>当前登录</small>
+          : <button type="button" className="ln-action" aria-disabled={removing !== null || undefined}
+            onClick={() => { if (removing !== null) return; setRemoveError(''); setConfirming(user) }}>{removing === user.id ? '移除中…' : '移除账号'}</button>}
+      </article>)}
+    <p className="ln-native-help">账号名册来自 Host。移除账号后它不能再登录这台 Host；群里是否还留着它的成员记录由 Host 裁决。</p>
+    <SurfaceDialog open={confirming !== null} title="移除这个云账号？" description="它不能再登录这台 Host，这个操作不能撤销。"
+      theme={theme} className="ln-room-dialog" onClose={() => { if (removing === null) setConfirming(null) }}>
+      <div className="ln-room-content">{confirming && <>
+        <div className="ln-review-card">
+          <h3>{confirming.displayName}</h3>
+          <p>{confirming.id}</p>
+          <small>{confirming.role === 'owner' ? '所有者' : '成员'}</small>
+        </div>
+        {removeError && <FormMessage error>{removeError}</FormMessage>}
+        <footer className="ln-form-actions">
+          <button type="button" className="ln-action" disabled={removing !== null} onClick={() => setConfirming(null)}>取消</button>
+          <button type="button" className="ln-action is-danger" disabled={removing !== null} onClick={() => { void remove() }}>{removing !== null ? '移除中…' : '移除账号'}</button>
+        </footer>
+      </>}</div>
+    </SurfaceDialog>
+  </section>
 }
 
 /** 当前分区只记在本地：@contracts 的 `SettingsSection` 枚举还没有账户/工作目录/设备/连接

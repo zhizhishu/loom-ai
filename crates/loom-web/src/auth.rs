@@ -35,6 +35,13 @@ pub const CLOUD_USERS_ENV: &str = "LOOM_CLOUD_USERS";
 /// The administrator Token is always the fixed Owner identity of this boundary.
 pub const CLOUD_OWNER_ID: &str = "owner";
 const CLOUD_USER_ID_LIMIT: usize = 64;
+/// Durable Owner-created member accounts: live rows plus the tombstones that
+/// reserve deleted ids. A deleted id is reserved permanently, so this bounds the
+/// total lifetime slot count rather than a churning live count: recycling an
+/// identity that a persisted camp membership or agent ownership still references
+/// would silently hand one former member's resources to the next account.
+/// Hitting the bound is an explicit `Capacity` refusal, never silent reuse.
+pub const MAX_CLOUD_MEMBERS: usize = 64;
 
 type Registry = HashMap<[u8; 32], Arc<Session>>;
 // Credentials deliberately have no Debug implementation. Host owns the private
@@ -54,6 +61,7 @@ struct SessionState {
     attempts: VecDeque<Instant>,
     generation: u64,
     ticket: Option<LoginTicket>,
+    /// Configuration members plus the durable (Owner-created) member table.
     cloud_users: CloudUsers,
 }
 #[derive(Serialize, Deserialize)]
@@ -65,6 +73,13 @@ struct StoredAuth {
     /// Present in v2 and omitted by v1 documents.
     #[serde(default)]
     devices: Vec<StoredDevice>,
+    /// Owner-created member accounts. Omitted by every document written before
+    /// dynamic accounts existed; those reopen with no durable member at all.
+    #[serde(default)]
+    members: Vec<StoredMember>,
+    /// Tombstones of deleted members. The id stays reserved across restarts.
+    #[serde(default)]
+    reserved_members: Vec<ReservedMember>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -95,6 +110,55 @@ struct StoredDevice {
     last_used_at: u64,
     #[serde(default)]
     revoked_at: Option<u64>,
+}
+/// One persisted Owner-created member account. Only the Token digest is stored:
+/// the Token is returned once at creation and never written, logged or projected,
+/// so a copied document cannot yield a usable member credential.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredMember {
+    id: String,
+    display_name: String,
+    /// `digest(b"rovai-cloud-user-v1\0", token)`: the same kind `CloudUsers::parse`
+    /// derives, so configuration members and durable members share one Token
+    /// namespace and one persisted digest shape.
+    digest: [u8; 32],
+    created_at: u64,
+}
+impl StoredMember {
+    fn project(&self) -> CloudUser {
+        CloudUser {
+            id: self.id.clone(),
+            display_name: self.display_name.clone(),
+            role: CloudRole::Member,
+        }
+    }
+}
+/// Tombstone of one deleted member. Dropping the digest makes the old Token
+/// unusable; keeping the id reserved keeps a later account from inheriting the
+/// deleted identity's camp memberships, agent ownership and device rows.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReservedMember {
+    id: String,
+    revoked_at: u64,
+}
+/// Durable member state, committed by exactly one private-document write.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct MemberTable {
+    members: Vec<StoredMember>,
+    reserved: Vec<ReservedMember>,
+}
+impl MemberTable {
+    fn slots(&self) -> usize {
+        self.members.len() + self.reserved.len()
+    }
+    fn is_reserved(&self, id: &str) -> bool {
+        self.reserved.iter().any(|member| member.id == id)
+    }
+    fn live(&self, id: &str) -> Option<&StoredMember> {
+        self.members.iter().find(|member| member.id == id)
+    }
 }
 /// Exact v1 shape used only by the explicit downgrade path. `deny_unknown_fields`
 /// keeps the rollback document free of v2-only `devices`/`deviceId` keys.
@@ -211,6 +275,91 @@ pub struct CloudUser {
     pub role: CloudRole,
 }
 
+/// One successfully created Owner-created member account. The Token is a
+/// Host-minted 256-bit bearer credential returned exactly once: it is never
+/// persisted, included in a roster, or logged, and no password is accepted or
+/// invented anywhere in this path. Its `Debug` projection is redacted.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedCloudMember {
+    pub user: CloudUser,
+    pub token: String,
+    pub created_at: u64,
+}
+impl std::fmt::Debug for CreatedCloudMember {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A live credential never reaches a log line, an error chain or a panic
+        // message; only the identity and the timestamp are printable.
+        f.debug_struct("CreatedCloudMember")
+            .field("user", &self.user)
+            .field("token", &"<redacted>")
+            .field("created_at", &self.created_at)
+            .finish()
+    }
+}
+
+/// Receipt of one Owner-authorized member deletion. The two counters report what
+/// the same durable write invalidated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedCloudMember {
+    pub user_id: String,
+    pub revoked_at: u64,
+    pub sessions_removed: usize,
+    pub devices_revoked: usize,
+}
+
+/// Owner-authorized member management failure. `Forbidden` is decided before any
+/// lookup, so a non-Owner caller cannot learn whether an id exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloudMemberFailure {
+    /// The actor is not a live Owner Session.
+    Forbidden,
+    /// The id or the display name is malformed.
+    Invalid,
+    /// The id belongs to the fixed Owner or to a `LOOM_CLOUD_USERS` member.
+    Fixed,
+    /// A live durable member already owns the id.
+    Duplicate,
+    /// The id belongs to a deleted member; its reservation forbids reuse.
+    Reserved,
+    /// No live durable member owns the id.
+    NotFound,
+    /// Every member slot, live plus reserved, is taken.
+    Capacity,
+    Storage(AuthStoreFailure),
+}
+impl CloudMemberFailure {
+    /// Stable machine code for the HTTP boundary; never carries a credential.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Forbidden => "cloud_member_forbidden",
+            Self::Invalid => "invalid_cloud_member",
+            Self::Fixed => "fixed_cloud_identity",
+            Self::Duplicate => "cloud_member_exists",
+            Self::Reserved => "cloud_member_id_reserved",
+            Self::NotFound => "resource_not_found",
+            Self::Capacity => "cloud_member_capacity",
+            Self::Storage(failure) => failure.code(),
+        }
+    }
+}
+impl std::fmt::Display for CloudMemberFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Forbidden => f.write_str("只有 Owner 可以管理云成员账号。"),
+            Self::Invalid => f.write_str("云成员标识或显示名称不合法。"),
+            Self::Fixed => f.write_str("该身份由配置或 Host 固定，无法在运行时创建或删除。"),
+            Self::Duplicate => f.write_str("该云成员标识已存在。"),
+            Self::Reserved => f.write_str("该云成员标识属于已删除账号，不能再次使用。"),
+            Self::NotFound => f.write_str("找不到该云成员账号。"),
+            Self::Capacity => f.write_str("云成员账号数量已达上限。"),
+            Self::Storage(failure) => f.write_str(failure.message()),
+        }
+    }
+}
+impl std::error::Error for CloudMemberFailure {}
+
 pub(crate) fn valid_cloud_user_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= CLOUD_USER_ID_LIMIT
@@ -219,14 +368,17 @@ pub(crate) fn valid_cloud_user_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-/// Fixed cloud identities for boundary multi-user simulation: the Host Token
-/// is the Owner, and `LOOM_CLOUD_USERS` entries (`userId=token,userId=token`)
-/// are additional member Tokens. Malformed or reserved entries are skipped, so
+/// Cloud identities for boundary multi-user simulation: the Host Token is the
+/// Owner, `LOOM_CLOUD_USERS` entries (`userId=token,userId=token`) are configured
+/// member Tokens, and the durable table holds the Owner-created members that
+/// survive a restart. Malformed or reserved configuration entries are skipped, so
 /// a broken specification fails closed instead of admitting strangers.
 #[derive(Debug, Default, Clone)]
 pub struct CloudUsers {
     members: Vec<CloudUser>,
     digests: HashMap<[u8; 32], String>,
+    /// Owner-created members persisted with the private auth document.
+    durable: MemberTable,
 }
 
 impl CloudUsers {
@@ -275,15 +427,59 @@ impl CloudUsers {
             .map(|spec| Self::parse(&spec))
             .unwrap_or_default()
     }
+    /// One Token resolves to exactly one identity: a configured digest first,
+    /// then a durable member.
     fn resolve_token(&self, token: &str) -> Option<CloudUser> {
         if !valid_token(token) {
             return None;
         }
-        let identifier = self.digests.get(&digest(b"rovai-cloud-user-v1\0", token))?;
-        self.find(identifier)
+        let candidate = digest(b"rovai-cloud-user-v1\0", token);
+        if let Some(identifier) = self.digests.get(&candidate) {
+            return self.find(identifier);
+        }
+        let mut resolved = None;
+        for member in &self.durable.members {
+            // One id never owns two Tokens: a durable row shadowed by the same id
+            // in configuration stays inert instead of doubling the identity.
+            if self.is_fixed(&member.id) {
+                continue;
+            }
+            // Constant time per row and no early exit: a miss costs the same scan
+            // as a hit, so timing never distinguishes a near-miss Token.
+            if bool::from(member.digest.ct_eq(&candidate)) && resolved.is_none() {
+                resolved = Some(member);
+            }
+        }
+        resolved.map(StoredMember::project)
     }
     fn find(&self, id: &str) -> Option<CloudUser> {
-        self.members.iter().find(|user| user.id == id).cloned()
+        if let Some(user) = self.members.iter().find(|user| user.id == id) {
+            return Some(user.clone());
+        }
+        self.durable
+            .members
+            .iter()
+            .find(|member| member.id == id)
+            .map(StoredMember::project)
+    }
+    /// Identities the process configuration owns: the Host's fixed Owner and
+    /// every `LOOM_CLOUD_USERS` member. They cannot be created or deleted at
+    /// runtime, and a durable row may never take over their id.
+    fn is_fixed(&self, id: &str) -> bool {
+        id == CLOUD_OWNER_ID || self.members.iter().any(|user| user.id == id)
+    }
+    /// Read-only projection: Owner, configured members, then durable members.
+    fn roster(&self) -> Vec<CloudUser> {
+        let mut users = vec![Self::owner()];
+        users.extend(self.members.iter().cloned());
+        users.extend(
+            self.durable
+                .members
+                .iter()
+                .filter(|member| !self.is_fixed(&member.id))
+                .map(StoredMember::project),
+        );
+        users
     }
 }
 
@@ -503,6 +699,18 @@ fn read_store(path: &Path) -> Result<Option<StoredAuth>> {
                     && device
                         .revoked_at
                         .is_none_or(|revoked_at| revoked_at >= device.paired_at)
+            })
+            && stored.members.len() + stored.reserved_members.len() <= MAX_CLOUD_MEMBERS
+            && stored.members.iter().all(|member| {
+                valid_cloud_user_id(&member.id)
+                    && member.id != CLOUD_OWNER_ID
+                    && normalize_device_label(&member.display_name).is_some()
+                    && member.created_at > 0
+            })
+            && stored.reserved_members.iter().all(|member| {
+                valid_cloud_user_id(&member.id)
+                    && member.id != CLOUD_OWNER_ID
+                    && member.revoked_at > 0
             }),
         AuthStoreFailure::Content
     );
@@ -533,6 +741,23 @@ fn read_store(path: &Path) -> Result<Option<StoredAuth>> {
         }),
         AuthStoreFailure::Content
     );
+    // One id and one Token digest belong to exactly one identity. A reserved id
+    // may never reappear as a live member, and a tombstone is never duplicated.
+    let mut member_ids = std::collections::HashSet::new();
+    let mut member_digests = std::collections::HashSet::new();
+    ensure!(
+        stored.members.iter().all(|member| {
+            member_ids.insert(&member.id) && member_digests.insert(member.digest)
+        }),
+        AuthStoreFailure::Content
+    );
+    let mut reserved_ids = std::collections::HashSet::new();
+    ensure!(
+        stored.reserved_members.iter().all(|member| {
+            !member_ids.contains(&member.id) && reserved_ids.insert(&member.id)
+        }),
+        AuthStoreFailure::Content
+    );
     Ok(Some(stored))
 }
 /// Read-only local Token command. An existing unified document takes precedence
@@ -544,7 +769,10 @@ pub fn stored_administrator_token(data_dir: &Path) -> Result<Option<String>> {
 /// Explicit v2→v1 store rewrite used by the Host/Server rollback commands.
 /// Device rows and per-session device ids are v2-only and are dropped; the
 /// administrator token and stored sessions survive so the old binary can reopen
-/// the document. Returns false when no store exists.
+/// the document. Owner-created member accounts and their id reservations are also
+/// v2-only: an old binary cannot authenticate them at all, so they are dropped and
+/// must be re-created (by configuration or after the upgrade) once LOOM is
+/// forward again. Returns false when no store exists.
 pub fn downgrade_store_to_v1(data_dir: &Path) -> Result<bool> {
     let path = data_dir.join(STORE_FILE);
     let Some(stored) = read_store(&path)? else {
@@ -648,17 +876,29 @@ impl Sessions {
         let mut state = result.state.lock().expect("session registry poisoned");
         if let Some(stored) = stored {
             // A revoked device never revives its persisted credentials, even if
-            // an external writer left stale Session rows behind.
+            // an external writer left stale Session rows behind. A deleted
+            // member's reserved id is the same fence: no Session may reopen
+            // bound to an identity that no longer exists on this boundary.
             let revoked: std::collections::HashSet<String> = stored
                 .devices
                 .iter()
                 .filter(|device| device.revoked_at.is_some())
                 .map(|device| device.id.clone())
                 .collect();
+            let reserved: std::collections::HashSet<String> = stored
+                .reserved_members
+                .iter()
+                .map(|member| member.id.clone())
+                .collect();
             state.devices = stored.devices;
+            state.cloud_users.durable = MemberTable {
+                members: stored.members,
+                reserved: stored.reserved_members,
+            };
             for entry in stored.sessions {
                 if entry.expires_at > result.now()
                     && (entry.device_id.is_empty() || !revoked.contains(&entry.device_id))
+                    && !reserved.contains(&entry.cloud_user_id)
                 {
                     state.sessions.insert(
                         entry.digest,
@@ -677,6 +917,7 @@ impl Sessions {
                 &state.administrator_plaintext,
                 &state.sessions,
                 &state.devices,
+                &state.cloud_users.durable,
                 None,
             )?;
         }
@@ -698,6 +939,7 @@ impl Sessions {
         administrator: &str,
         sessions: &Registry,
         devices: &[StoredDevice],
+        members: &MemberTable,
         renewal: Option<(&Session, u64)>,
     ) -> Result<()> {
         let Some(path) = &self.path else {
@@ -720,6 +962,8 @@ impl Sessions {
                 })
                 .collect(),
             devices: devices.to_vec(),
+            members: members.members.clone(),
+            reserved_members: members.reserved.clone(),
         };
         write_store_file(
             path,
@@ -730,7 +974,8 @@ impl Sessions {
     // revocation use this same mutex, so a late response cannot resurrect a grant.
     fn replace(&self, state: &mut SessionState, token: &str, sessions: Registry) -> Result<()> {
         let devices = state.devices.clone();
-        self.replace_all(state, token, sessions, devices)
+        let members = state.cloud_users.durable.clone();
+        self.replace_all(state, token, sessions, devices, members)
     }
     fn replace_all(
         &self,
@@ -738,8 +983,9 @@ impl Sessions {
         token: &str,
         sessions: Registry,
         devices: Vec<StoredDevice>,
+        members: MemberTable,
     ) -> Result<()> {
-        self.persist(token, &sessions, &devices, None)?;
+        self.persist(token, &sessions, &devices, &members, None)?;
         for (key, old) in &state.sessions {
             if !sessions.get(key).is_some_and(|next| Arc::ptr_eq(next, old)) {
                 old.revoked.send_replace(true);
@@ -747,6 +993,7 @@ impl Sessions {
         }
         state.sessions = sessions;
         state.devices = devices;
+        state.cloud_users.durable = members;
         state.administrator = digest(b"rovai-administrator-v1\0", token);
         state.administrator_plaintext = token.to_owned();
         Ok(())
@@ -755,7 +1002,9 @@ impl Sessions {
     /// One explicit v2→v1 rewrite for binary rollback. The caller must stop
     /// this process before any later write, or the next persist upgrades to v2
     /// again. Device rows and Session device ids are dropped; every stored
-    /// Session (and thus login ability) survives for the old reader.
+    /// Session (and thus login ability) survives for the old reader. Owner-created
+    /// member accounts are v2-only too: the old reader cannot resolve their
+    /// Tokens, so they are dropped and must be re-created after the upgrade.
     pub fn downgrade(&self) -> Result<()> {
         let state = self.state.lock().expect("session registry poisoned");
         let Some(path) = &self.path else {
@@ -1105,7 +1354,9 @@ impl Sessions {
         let token = new_token().map_err(|_| DeviceLoginFailure::Login(LoginFailure::Capacity))?;
         let session = Session::new(client_id, cloud_user_id, device_id, expiry, now);
         next.insert(digest(b"rovai-session-v1\0", &token), session.clone());
-        self.replace_all(state, &state.administrator_plaintext.clone(), next, devices)
+        let administrator = state.administrator_plaintext.clone();
+        let members = state.cloud_users.durable.clone();
+        self.replace_all(state, &administrator, next, devices, members)
             .map_err(|error| {
                 DeviceLoginFailure::Login(LoginFailure::Storage(AuthStoreFailure::saving(error)))
             })?;
@@ -1174,6 +1425,7 @@ impl Sessions {
                 &state.administrator_plaintext,
                 &state.sessions,
                 &state.devices,
+                &state.cloud_users.durable,
                 Some((session, expiry)),
             )
             .map_err(|error| LoginFailure::Storage(AuthStoreFailure::saving(error)))?;
@@ -1189,19 +1441,20 @@ impl Sessions {
             .clone()
     }
 
-    /// Read-only cloud roster: the Owner plus every configured member. Tokens
-    /// are never part of this projection.
+    /// Read-only cloud roster: the Owner, every configured member, then every
+    /// durable (Owner-created) member. Tokens are never part of this projection.
     pub fn cloud_users(&self) -> Vec<CloudUser> {
-        let mut users = vec![CloudUsers::owner()];
-        users.extend(
-            self.state
-                .lock()
-                .expect("session registry poisoned")
-                .cloud_users
-                .members
-                .clone(),
-        );
-        users
+        self.state
+            .lock()
+            .expect("session registry poisoned")
+            .cloud_users
+            .roster()
+    }
+
+    /// A revoked identity must not regain its resources through a personal-mode
+    /// fallback, including after a crash between the registry and sidecar writes.
+    pub(crate) fn has_reserved_cloud_users(&self) -> bool {
+        !self.state.lock().expect("session registry poisoned").cloud_users.durable.reserved.is_empty()
     }
 
     pub fn find_cloud_user(&self, id: &str) -> Option<CloudUser> {
@@ -1230,6 +1483,131 @@ impl Sessions {
                 display_name: session.cloud_user_id.clone(),
                 role: CloudRole::Member,
             })
+    }
+
+    /// Owner-authorized creation of one durable member account.
+    ///
+    /// The Host mints the member Token from the system random source - no
+    /// password is accepted, invented or stored - and returns it exactly once;
+    /// only its digest is persisted, under the same kind configured member
+    /// Tokens use. The id must be a free `valid_cloud_user_id`: the fixed Owner
+    /// and `LOOM_CLOUD_USERS` ids are refused (`Fixed`), a live member is
+    /// `Duplicate`, and a deleted member's reserved id is never reusable
+    /// (`Reserved`). Creation commits through the same private-document write as
+    /// the credential table, so a failed write leaves no member behind.
+    pub fn create_cloud_member(
+        &self,
+        actor: &Session,
+        id: &str,
+        display_name: Option<&str>,
+    ) -> std::result::Result<CreatedCloudMember, CloudMemberFailure> {
+        let mut state = self.state.lock().expect("session registry poisoned");
+        if !actor.is_cloud_owner() || !self.live(&state, actor) {
+            return Err(CloudMemberFailure::Forbidden);
+        }
+        let id = id.trim();
+        if !valid_cloud_user_id(id) {
+            return Err(CloudMemberFailure::Invalid);
+        }
+        let display_name = match display_name {
+            Some(display_name) => {
+                normalize_device_label(display_name).ok_or(CloudMemberFailure::Invalid)?
+            }
+            None => id.to_owned(),
+        };
+        if state.cloud_users.is_fixed(id) {
+            return Err(CloudMemberFailure::Fixed);
+        }
+        let durable = &state.cloud_users.durable;
+        if durable.is_reserved(id) {
+            return Err(CloudMemberFailure::Reserved);
+        }
+        if durable.live(id).is_some() {
+            return Err(CloudMemberFailure::Duplicate);
+        }
+        if durable.slots() >= MAX_CLOUD_MEMBERS {
+            return Err(CloudMemberFailure::Capacity);
+        }
+        let token = new_token().map_err(|_| CloudMemberFailure::Capacity)?;
+        let member = StoredMember {
+            id: id.to_owned(),
+            display_name,
+            digest: digest(b"rovai-cloud-user-v1\0", &token),
+            created_at: self.now(),
+        };
+        let mut members = state.cloud_users.durable.clone();
+        members.members.push(member.clone());
+        let administrator = state.administrator_plaintext.clone();
+        let sessions = state.sessions.clone();
+        let devices = state.devices.clone();
+        self.replace_all(&mut state, &administrator, sessions, devices, members)
+            .map_err(|error| CloudMemberFailure::Storage(AuthStoreFailure::saving(error)))?;
+        Ok(CreatedCloudMember {
+            user: member.project(),
+            token,
+            created_at: member.created_at,
+        })
+    }
+
+    /// Owner-authorized deletion of one durable member account.
+    ///
+    /// One lock and one durable write delete the member row, reserve its id,
+    /// revoke every login device that identity owned and drop every Session bound
+    /// to it; the removed Sessions have their `revoked` watch fired after that
+    /// same commit, so no in-flight stream, fork or renewal can outlive the
+    /// deletion and a reopened document cannot resurrect any of it. A failed write
+    /// leaves the member, its devices and its Sessions exactly as they were.
+    pub fn delete_cloud_member(
+        &self,
+        actor: &Session,
+        id: &str,
+    ) -> std::result::Result<RemovedCloudMember, CloudMemberFailure> {
+        let mut state = self.state.lock().expect("session registry poisoned");
+        if !actor.is_cloud_owner() || !self.live(&state, actor) {
+            return Err(CloudMemberFailure::Forbidden);
+        }
+        let id = id.trim();
+        if !valid_cloud_user_id(id) {
+            return Err(CloudMemberFailure::Invalid);
+        }
+        if state.cloud_users.is_fixed(id) {
+            return Err(CloudMemberFailure::Fixed);
+        }
+        if state.cloud_users.durable.live(id).is_none() {
+            let refusal = if state.cloud_users.durable.is_reserved(id) {
+                CloudMemberFailure::Reserved
+            } else {
+                CloudMemberFailure::NotFound
+            };
+            return Err(refusal);
+        }
+        let revoked_at = self.now();
+        let mut members = state.cloud_users.durable.clone();
+        members.members.retain(|member| member.id != id);
+        members.reserved.push(ReservedMember {
+            id: id.to_owned(),
+            revoked_at,
+        });
+        let mut sessions = state.sessions.clone();
+        sessions.retain(|_, session| session.cloud_user_id != id);
+        let sessions_removed = state.sessions.len() - sessions.len();
+        let mut devices = state.devices.clone();
+        let mut devices_revoked = 0;
+        for device in &mut devices {
+            if device.cloud_user_id == id && device.revoked_at.is_none() {
+                device.revoked_at = Some(revoked_at);
+                devices_revoked += 1;
+            }
+        }
+        let administrator = state.administrator_plaintext.clone();
+        self.replace_all(&mut state, &administrator, sessions, devices, members)
+            .map_err(|error| CloudMemberFailure::Storage(AuthStoreFailure::saving(error)))?;
+        Ok(RemovedCloudMember {
+            user_id: id.to_owned(),
+            revoked_at,
+            sessions_removed,
+            devices_revoked,
+        })
     }
 
     /// Read-only device list. The Owner sees every row; a member sees only its
@@ -1301,7 +1679,8 @@ impl Sessions {
         let mut next = state.sessions.clone();
         next.retain(|_, session| session.device_id != device_id);
         let token = state.administrator_plaintext.clone();
-        self.replace_all(&mut state, &token, next, devices)
+        let members = state.cloud_users.durable.clone();
+        self.replace_all(&mut state, &token, next, devices, members)
             .map_err(|error| DeviceRevokeFailure::Storage(AuthStoreFailure::saving(error)))?;
         Ok(response)
     }
@@ -1602,6 +1981,8 @@ mod tests {
                 administrator_token: "a".repeat(64),
                 sessions: Vec::new(),
                 devices: Vec::new(),
+                members: Vec::new(),
+                reserved_members: Vec::new(),
             })
             .unwrap();
             std::fs::write(&path, &bytes).unwrap();
@@ -1735,6 +2116,8 @@ mod tests {
                 administrator_token: replacement.clone(),
                 sessions: Vec::new(),
                 devices: Vec::new(),
+                members: Vec::new(),
+                reserved_members: Vec::new(),
             })
             .unwrap(),
         ] {
@@ -2561,6 +2944,587 @@ mod tests {
             let error = Sessions::open(&root, None)
                 .err()
                 .expect("invalid v2 content must fail");
+            assert_eq!(
+                error.downcast_ref::<AuthStoreFailure>(),
+                Some(&AuthStoreFailure::Content)
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Owns the Owner-authorized account lifecycle without files: creation mints a
+    // one-time Token, the roster and the login boundary see the account, every
+    // fixed identity is refused, and deletion reserves the id.
+    #[test]
+    fn owner_creates_members_with_one_time_tokens_and_deletes_them() {
+        let administrator = new_token().unwrap();
+        let configured = new_token().unwrap();
+        let cloud = CloudUsers::parse(&format!("carol={configured}"));
+        let registry = Sessions::new_with_cloud_users(&administrator, cloud).unwrap();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
+        let (owner_bearer, owner_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        let carol = registry.authorize_cloud_login(&configured).ok().unwrap();
+        let (carol_bearer, carol_session) = registry
+            .issue_cloud(carol.generation, new_token().unwrap(), &carol.user)
+            .ok()
+            .unwrap();
+
+        // Only a live Owner Session may manage accounts.
+        assert_eq!(
+            registry
+                .create_cloud_member(&carol_session, "dave", Some("Dave"))
+                .unwrap_err(),
+            CloudMemberFailure::Forbidden
+        );
+        assert_eq!(
+            registry
+                .delete_cloud_member(&carol_session, "carol")
+                .unwrap_err(),
+            CloudMemberFailure::Forbidden
+        );
+
+        let created = registry
+            .create_cloud_member(&owner_session, "dave", Some("  Dave  "))
+            .ok()
+            .unwrap();
+        assert_eq!(created.user.id, "dave");
+        assert_eq!(created.user.display_name, "Dave");
+        assert_eq!(created.user.role, CloudRole::Member);
+        assert!(valid_token(&created.token));
+        assert_ne!(created.token, administrator);
+        assert_ne!(created.token, configured);
+        assert!(created.created_at > 0);
+        // The minted Token is the member's login credential; the roster and the
+        // Debug projection never carry it.
+        let dave = registry
+            .authorize_cloud_login(&created.token)
+            .ok()
+            .unwrap();
+        assert_eq!(dave.user.id, "dave");
+        let roster = registry.cloud_users();
+        assert_eq!(
+            roster
+                .iter()
+                .map(|user| user.id.as_str())
+                .collect::<Vec<_>>(),
+            [CLOUD_OWNER_ID, "carol", "dave"]
+        );
+        assert_eq!(
+            registry.find_cloud_user("dave").unwrap().display_name,
+            "Dave"
+        );
+        let projected = serde_json::to_string(&roster).unwrap();
+        assert!(!projected.contains(&created.token));
+        assert!(!format!("{created:?}").contains(&created.token));
+        let (dave_bearer, dave_session) = registry
+            .issue_cloud_with_device(
+                dave.generation,
+                new_token().unwrap(),
+                &dave.user,
+                DeviceClaim {
+                    id: Some(new_token().unwrap()),
+                    label: Some("Dave phone".to_owned()),
+                },
+            )
+            .ok()
+            .unwrap();
+        assert_eq!(registry.cloud_user(&dave_session).display_name, "Dave");
+        assert_eq!(registry.devices(&dave_session).len(), 1);
+        assert!(registry.authenticate(&dave_bearer).is_some());
+
+        // Identities the process configuration owns are never runtime-managed.
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, CLOUD_OWNER_ID, None)
+                .unwrap_err(),
+            CloudMemberFailure::Fixed
+        );
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, "carol", None)
+                .unwrap_err(),
+            CloudMemberFailure::Fixed
+        );
+        // Malformed ids and labels stay small refusals, before any lookup.
+        for invalid in ["", "Dave", "dave dave", &"d".repeat(CLOUD_USER_ID_LIMIT + 1)] {
+            assert_eq!(
+                registry
+                    .create_cloud_member(&owner_session, invalid, None)
+                    .unwrap_err(),
+                CloudMemberFailure::Invalid
+            );
+        }
+        let long_label = "x".repeat(DEVICE_LABEL_MAX + 1);
+        for label in [Some("   "), Some(long_label.as_str())] {
+            assert_eq!(
+                registry
+                    .create_cloud_member(&owner_session, "frank", label)
+                    .unwrap_err(),
+                CloudMemberFailure::Invalid
+            );
+        }
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, "dave", None)
+                .unwrap_err(),
+            CloudMemberFailure::Duplicate
+        );
+
+        // Deletion invalidates the member, its Sessions and its devices only.
+        let removed = registry
+            .delete_cloud_member(&owner_session, "dave")
+            .ok()
+            .unwrap();
+        assert_eq!(removed.user_id, "dave");
+        assert!(removed.revoked_at > 0);
+        assert_eq!(removed.sessions_removed, 1);
+        assert_eq!(removed.devices_revoked, 1);
+        assert!(*dave_session.revoked.borrow());
+        assert!(registry.authenticate(&dave_bearer).is_none());
+        assert!(registry.authorize_cloud_login(&created.token).is_err());
+        assert!(registry.authenticate(&owner_bearer).is_some());
+        assert!(registry.authenticate(&carol_bearer).is_some());
+        assert!(
+            registry
+                .devices(&carol_session)
+                .iter()
+                .all(|device| device.revoked_at.is_none())
+        );
+        assert!(registry.find_cloud_user("dave").is_none());
+        assert_eq!(
+            registry
+                .cloud_users()
+                .iter()
+                .map(|user| user.id.as_str())
+                .collect::<Vec<_>>(),
+            [CLOUD_OWNER_ID, "carol"]
+        );
+        // The reserved id is never handed to another account.
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, "dave", Some("Dave II"))
+                .unwrap_err(),
+            CloudMemberFailure::Reserved
+        );
+        assert_eq!(
+            registry
+                .delete_cloud_member(&owner_session, "dave")
+                .unwrap_err(),
+            CloudMemberFailure::Reserved
+        );
+        assert_eq!(
+            registry
+                .delete_cloud_member(&owner_session, "nobody")
+                .unwrap_err(),
+            CloudMemberFailure::NotFound
+        );
+        assert_eq!(
+            registry
+                .delete_cloud_member(&owner_session, CLOUD_OWNER_ID)
+                .unwrap_err(),
+            CloudMemberFailure::Fixed
+        );
+        assert_eq!(
+            registry
+                .delete_cloud_member(&owner_session, "carol")
+                .unwrap_err(),
+            CloudMemberFailure::Fixed
+        );
+        let next = registry
+            .create_cloud_member(&owner_session, "erin", None)
+            .ok()
+            .unwrap();
+        assert_eq!(next.user.display_name, "erin");
+        assert_ne!(next.token, created.token);
+        // Codes stay machine-readable and credential-free.
+        assert_eq!(
+            CloudMemberFailure::Reserved.code(),
+            "cloud_member_id_reserved"
+        );
+        assert_eq!(CloudMemberFailure::NotFound.code(), "resource_not_found");
+        assert_eq!(CloudMemberFailure::Forbidden.code(), "cloud_member_forbidden");
+        assert_eq!(CloudMemberFailure::Fixed.code(), "fixed_cloud_identity");
+        assert!(!CloudMemberFailure::Duplicate.to_string().contains(&next.token));
+    }
+
+    // Owns the durable deletion transaction: one document write removes the
+    // member, revokes the devices it owned and kills its Sessions, and a reopen
+    // proves that no part of it can be resurrected.
+    #[test]
+    fn deleting_a_member_atomically_revokes_sessions_devices_and_reserves_the_id() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!("rovai-auth-member-delete-{}", new_token().unwrap()));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let now = Arc::new(AtomicU64::new(1_800_000_000_000));
+        let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
+            let now = now.clone();
+            Arc::new(move || now.load(Ordering::SeqCst))
+        };
+        let registry = Sessions::open_with_clock(&root, None, clock.clone()).unwrap();
+        let administrator = registry.administrator_token();
+        let owner = registry
+            .authorize_cloud_login(&administrator)
+            .ok()
+            .unwrap();
+        let (owner_bearer, owner_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        let created = registry
+            .create_cloud_member(&owner_session, "dave", Some("Dave"))
+            .ok()
+            .unwrap();
+        let dave = registry
+            .authorize_cloud_login(&created.token)
+            .ok()
+            .unwrap();
+        let phone = new_token().unwrap();
+        let (phone_bearer, phone_session) = registry
+            .issue_cloud_with_device(
+                dave.generation,
+                new_token().unwrap(),
+                &dave.user,
+                DeviceClaim {
+                    id: Some(phone.clone()),
+                    label: Some("Dave phone".to_owned()),
+                },
+            )
+            .ok()
+            .unwrap();
+        let tablet = new_token().unwrap();
+        let (tablet_bearer, tablet_session) = registry
+            .issue_cloud_with_device(
+                dave.generation,
+                new_token().unwrap(),
+                &dave.user,
+                DeviceClaim {
+                    id: Some(tablet.clone()),
+                    label: Some("Dave tablet".to_owned()),
+                },
+            )
+            .ok()
+            .unwrap();
+        assert_eq!(registry.count(), 3);
+        assert_eq!(registry.devices(&owner_session).len(), 3);
+
+        now.fetch_add(1_000, Ordering::SeqCst);
+        let removed = registry
+            .delete_cloud_member(&owner_session, "dave")
+            .ok()
+            .unwrap();
+        assert_eq!(removed.user_id, "dave");
+        assert_eq!(removed.revoked_at, now.load(Ordering::SeqCst));
+        assert_eq!(removed.sessions_removed, 2);
+        assert_eq!(removed.devices_revoked, 2);
+        // Both of the member's Sessions die before their owners can renew, fork
+        // or stream again; the Owner Session is untouched.
+        assert!(*phone_session.revoked.borrow());
+        assert!(*tablet_session.revoked.borrow());
+        assert!(!*owner_session.revoked.borrow());
+        assert!(registry.authenticate(&phone_bearer).is_none());
+        assert!(registry.authenticate(&tablet_bearer).is_none());
+        assert!(registry.authenticate(&owner_bearer).is_some());
+        assert_eq!(registry.count(), 1);
+        // The device rows stay visible as revoked fences, exactly like a device
+        // revocation; they are never silently deleted or transferred.
+        let dave_devices = registry
+            .devices(&owner_session)
+            .into_iter()
+            .filter(|device| device.cloud_user_id == "dave")
+            .collect::<Vec<_>>();
+        assert_eq!(dave_devices.len(), 2);
+        assert!(
+            dave_devices
+                .iter()
+                .all(|device| device.revoked_at == Some(removed.revoked_at) && !device.online)
+        );
+
+        let path = root.join(STORE_FILE);
+        let document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(document["members"].as_array().unwrap().len(), 0);
+        assert_eq!(document["reservedMembers"].as_array().unwrap().len(), 1);
+        assert_eq!(document["reservedMembers"][0]["id"], "dave");
+        assert_eq!(
+            document["reservedMembers"][0]["revokedAt"],
+            removed.revoked_at
+        );
+        assert_eq!(document["sessions"].as_array().unwrap().len(), 1);
+        assert!(
+            document["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["cloudUserId"] == CLOUD_OWNER_ID)
+        );
+        // No plaintext credential ever reaches the private document.
+        let bytes = std::fs::read_to_string(&path).unwrap();
+        assert!(!bytes.contains(&created.token));
+        assert!(!bytes.contains(&phone_bearer));
+        assert!(!bytes.contains(&tablet_bearer));
+        drop(registry);
+
+        let reopened = Sessions::open_with_clock(&root, None, clock).unwrap();
+        assert!(reopened.authorize_cloud_login(&created.token).is_err());
+        assert!(reopened.authenticate(&phone_bearer).is_none());
+        assert!(reopened.find_cloud_user("dave").is_none());
+        let owner_session = reopened.authenticate(&owner_bearer).unwrap();
+        assert_eq!(
+            reopened
+                .create_cloud_member(&owner_session, "dave", None)
+                .unwrap_err(),
+            CloudMemberFailure::Reserved
+        );
+        let replacement = reopened
+            .create_cloud_member(&owner_session, "dave-2", Some("Dave II"))
+            .ok()
+            .unwrap();
+        assert_eq!(replacement.user.id, "dave-2");
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Owns the durability of dynamic accounts: only the Token digest is written,
+    // under the same kind configured members use, and a reopen without any cloud
+    // configuration keeps the account usable.
+    #[test]
+    fn durable_members_persist_as_digests_and_reopen_without_configuration() {
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!("rovai-auth-member-store-{}", new_token().unwrap()));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let registry =
+            Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
+        let administrator = registry.administrator_token();
+        let owner = registry
+            .authorize_cloud_login(&administrator)
+            .ok()
+            .unwrap();
+        let (_, owner_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        let created = registry
+            .create_cloud_member(&owner_session, "frank", Some("Frank"))
+            .ok()
+            .unwrap();
+        let frank = registry
+            .authorize_cloud_login(&created.token)
+            .ok()
+            .unwrap();
+        let (frank_bearer, _) = registry
+            .issue_cloud(frank.generation, new_token().unwrap(), &frank.user)
+            .ok()
+            .unwrap();
+        drop(registry);
+
+        let path = root.join(STORE_FILE);
+        let document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(document["version"], 2);
+        assert!(document["reservedMembers"].as_array().unwrap().is_empty());
+        let members = document["members"].as_array().unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0]["id"], "frank");
+        assert_eq!(members[0]["displayName"], "Frank");
+        // The persisted digest is the shared cloud-user kind, so configuration and
+        // durable members cannot drift into two Token namespaces.
+        assert_eq!(
+            members[0]["digest"],
+            serde_json::to_value(digest(b"rovai-cloud-user-v1\0", &created.token)).unwrap()
+        );
+        assert!(!std::fs::read_to_string(&path).unwrap().contains(&created.token));
+
+        let reopened =
+            Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
+        let restored = reopened
+            .authorize_cloud_login(&created.token)
+            .ok()
+            .unwrap();
+        assert_eq!(restored.user.id, "frank");
+        assert_eq!(restored.user.display_name, "Frank");
+        assert_eq!(restored.user.role, CloudRole::Member);
+        assert_eq!(reopened.cloud_users().len(), 2);
+        // The Session persisted with the account keeps its member identity.
+        let frank_session = reopened.authenticate(&frank_bearer).unwrap();
+        assert_eq!(frank_session.cloud_user_id, "frank");
+        assert_eq!(reopened.cloud_user(&frank_session).display_name, "Frank");
+        reopened.revoke(&frank_session).unwrap();
+        drop(reopened);
+
+        // A v2 document written before dynamic accounts existed still opens: both
+        // new keys are optional and absent means "no durable member".
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(legacy.as_object_mut().unwrap().remove("members").is_some());
+        assert!(
+            legacy
+                .as_object_mut()
+                .unwrap()
+                .remove("reservedMembers")
+                .is_some()
+        );
+        std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let legacy_opened =
+            Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
+        assert_eq!(legacy_opened.cloud_users(), vec![CloudUsers::owner()]);
+        assert!(legacy_opened.find_cloud_user("frank").is_none());
+        assert!(legacy_opened.authorize_cloud_login(&created.token).is_err());
+        drop(legacy_opened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Owns the bounded slot table: a live row and a reserved tombstone cost the
+    // same slot, so id churn is refused explicitly instead of recycling an
+    // identity that persisted camp memberships still reference.
+    #[test]
+    fn member_slots_are_bounded_and_reserved_ids_never_age_out() {
+        let administrator = new_token().unwrap();
+        let registry = Sessions::new(&administrator).unwrap();
+        let owner = registry
+            .authorize_cloud_login(&administrator)
+            .ok()
+            .unwrap();
+        let (_, owner_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        for index in 0..MAX_CLOUD_MEMBERS {
+            let id = format!("member-{index}");
+            registry
+                .create_cloud_member(&owner_session, &id, None)
+                .ok()
+                .unwrap();
+            if index % 2 == 1 {
+                registry.delete_cloud_member(&owner_session, &id).ok().unwrap();
+            }
+        }
+        let facade = registry.cloud_users();
+        assert_eq!(facade.len(), MAX_CLOUD_MEMBERS / 2 + 1);
+        assert_eq!(facade[0], CloudUsers::owner());
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, "one-more", None)
+                .unwrap_err(),
+            CloudMemberFailure::Capacity
+        );
+        // Deleting a live member frees no slot: its tombstone keeps it reserved.
+        registry
+            .delete_cloud_member(&owner_session, "member-0")
+            .ok()
+            .unwrap();
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, "member-0", None)
+                .unwrap_err(),
+            CloudMemberFailure::Reserved
+        );
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, "member-2", None)
+                .unwrap_err(),
+            CloudMemberFailure::Duplicate
+        );
+        assert_eq!(
+            registry
+                .create_cloud_member(&owner_session, "fresh", None)
+                .unwrap_err(),
+            CloudMemberFailure::Capacity
+        );
+        // Every slot is still taken: 31 live rows and 33 reserved tombstones.
+        assert_eq!(registry.cloud_users().len(), MAX_CLOUD_MEMBERS / 2);
+    }
+
+    // Owns v2 content admission for the durable member table: a reserved id may
+    // not reappear live, ids and digests stay unique, and the slot bound holds.
+    #[test]
+    fn v2_schema_rejects_malformed_member_tables() {
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!("rovai-auth-member-schema-{}", new_token().unwrap()));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let administrator = new_token().unwrap();
+        let now = wall_clock();
+        let member = |id: &str, digest: [u8; 32]| {
+            serde_json::json!({
+                "id": id,
+                "displayName": id,
+                "digest": serde_json::to_value(digest).unwrap(),
+                "createdAt": now,
+            })
+        };
+        let baseline = serde_json::json!({
+            "version": 2,
+            "administratorToken": administrator,
+            "sessions": [],
+            "devices": [],
+            "members": [member("alice", [1u8; 32])],
+            "reservedMembers": [{"id": "bob", "revokedAt": now}],
+        });
+        let path = root.join(STORE_FILE);
+        write_store_file(&path, &serde_json::to_vec(&baseline).unwrap()).unwrap();
+        assert!(Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).is_ok());
+
+        let mut invalid = Vec::new();
+        let mut document = baseline.clone();
+        document["members"]
+            .as_array_mut()
+            .unwrap()
+            .push(member("bob", [2u8; 32]));
+        invalid.push(document);
+        let mut document = baseline.clone();
+        document["members"]
+            .as_array_mut()
+            .unwrap()
+            .push(member("alice", [3u8; 32]));
+        invalid.push(document);
+        let mut document = baseline.clone();
+        document["members"]
+            .as_array_mut()
+            .unwrap()
+            .push(member("carol", [1u8; 32]));
+        invalid.push(document);
+        let mut document = baseline.clone();
+        document["members"]
+            .as_array_mut()
+            .unwrap()
+            .push(member(CLOUD_OWNER_ID, [4u8; 32]));
+        invalid.push(document);
+        let mut document = baseline.clone();
+        document["members"][0]["displayName"] = serde_json::json!("   ");
+        invalid.push(document);
+        let mut document = baseline.clone();
+        document["members"][0]["createdAt"] = serde_json::json!(0);
+        invalid.push(document);
+        let mut document = baseline.clone();
+        document["reservedMembers"][0]["id"] = serde_json::json!(CLOUD_OWNER_ID);
+        invalid.push(document);
+        let mut document = baseline.clone();
+        document["reservedMembers"][0]["revokedAt"] = serde_json::json!(0);
+        invalid.push(document);
+        let mut document = baseline.clone();
+        let copied = document["reservedMembers"][0].clone();
+        document["reservedMembers"]
+            .as_array_mut()
+            .unwrap()
+            .push(copied);
+        invalid.push(document);
+        let mut document = baseline.clone();
+        for index in 0..MAX_CLOUD_MEMBERS {
+            let id = format!("m{index}");
+            document["members"]
+                .as_array_mut()
+                .unwrap()
+                .push(member(&id, [(index + 50) as u8; 32]));
+        }
+        invalid.push(document);
+        for document in invalid {
+            write_store_file(&path, &serde_json::to_vec(&document).unwrap()).unwrap();
+            let error = Sessions::open_with_cloud_users(&root, None, CloudUsers::default())
+                .err()
+                .expect("invalid member content must fail");
             assert_eq!(
                 error.downcast_ref::<AuthStoreFailure>(),
                 Some(&AuthStoreFailure::Content)

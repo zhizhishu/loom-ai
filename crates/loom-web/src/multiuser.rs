@@ -5,19 +5,32 @@
 //! to the credential store, never in Core, and the sidecar deliberately holds
 //! no tokens. When only the Owner identity exists (`enabled() == false`) every
 //! gate and filter here is skipped and the Host behaves exactly as before.
+//!
+//! The identity count is read live from the credential registry on every
+//! decision instead of being remembered from startup: creating a cloud user
+//! turns the boundary on and deleting the last one returns the Host to personal
+//! mode without a restart. Camps and agents created while the Host was personal
+//! carry no row, and stay with the Owner — never with a member — after the first
+//! member is added.
 
 use anyhow::{Context, Result, ensure};
 use loom_core::platform::{atomic_write_private_bytes, open_private_read_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap,HashSet},
     io::Read,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
-use crate::{auth::valid_cloud_user_id, operations::Operation};
+use crate::{
+    auth::{Sessions, valid_cloud_user_id},
+    operations::Operation,
+};
 
 const STORE_FILE: &str = "cloud-multiuser.json";
 const MAX_STORE_BYTES: usize = 1024 * 1024;
@@ -29,10 +42,45 @@ const NOTIFICATION_SCHEMA_VERSION: i64 = 11;
 /// by hand so the empty projection never advertises a different capacity.
 const PUSH_LEDGER_CAPACITY: usize = 256;
 
+/// The live cloud-identity source. The boundary asks on every decision, so a
+/// created or deleted identity takes effect (and reverts to personal mode)
+/// immediately; the count is never a snapshot taken at startup.
+pub trait Identities: Send + Sync {
+    /// How many cloud identities exist right now.
+    fn cloud_identity_count(&self) -> usize;
+    fn was_shared(&self) -> bool { false }
+}
+
+/// A fixed count is the personal Host (`1`) and the only shape tests need.
+impl Identities for usize {
+    fn cloud_identity_count(&self) -> usize {
+        *self
+    }
+}
+
+/// A count a test or embedder can move while the boundary is running.
+impl Identities for AtomicUsize {
+    fn cloud_identity_count(&self) -> usize {
+        self.load(Ordering::Relaxed)
+    }
+}
+
+/// The credential registry is the one authority on which identities exist.
+impl Identities for Sessions {
+    fn was_shared(&self) -> bool { self.has_reserved_cloud_users() }
+    fn cloud_identity_count(&self) -> usize {
+        self.cloud_users().len()
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoredMultiuser {
     version: u32,
+    #[serde(default)]
+    retired_camps: HashSet<String>,
+    #[serde(default)]
+    retired_agents: HashSet<String>,
     #[serde(default)]
     camps: HashMap<String, StoredCampOwnership>,
     #[serde(default)]
@@ -53,20 +101,25 @@ struct StoredAgentOwnership {
     owner_user_id: String,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct MultiuserState {
+    retired_camps: HashSet<String>,
+    retired_agents: HashSet<String>,
     camps: HashMap<String, CampOwnership>,
     agents: HashMap<String, String>,
 }
 
+#[derive(Clone)]
 struct CampOwnership {
     owner_user_id: String,
     member_user_ids: Vec<String>,
 }
 
 pub struct Multiuser {
+    pub(crate) identity_transition: tokio::sync::RwLock<()>,
     path: Option<PathBuf>,
-    user_count: usize,
+    /// Live identity source; never the count this store opened with.
+    identities: Arc<dyn Identities>,
     state: Mutex<MultiuserState>,
 }
 
@@ -86,66 +139,105 @@ pub enum AddMember {
     Added { member_user_ids: Vec<String> },
 }
 
+pub enum RemoveMember {
+    NotFound,
+    Denied,
+    Removed { member_user_ids: Vec<String> },
+}
+
 impl Multiuser {
     /// Opens the sidecar ownership store. A missing file is an empty store; a
     /// damaged file fails closed so the boundary never guesses ownership.
-    pub fn open(data_dir: &Path, user_count: usize) -> Result<Self> {
+    pub fn open(data_dir: &Path, identities: Arc<dyn Identities>) -> Result<Self> {
         let path = data_dir.join(STORE_FILE);
         let state = read_store(&path)?.unwrap_or_default();
         Ok(Self {
+            identity_transition: Default::default(),
             path: Some(path),
-            user_count,
+            identities,
             state: Mutex::new(state),
         })
     }
 
     #[cfg(test)]
-    fn in_memory(user_count: usize) -> Self {
+    fn in_memory(identities: Arc<dyn Identities>) -> Self {
         Self {
+            identity_transition: Default::default(),
             path: None,
-            user_count,
+            identities,
             state: Mutex::new(MultiuserState::default()),
         }
     }
 
-    /// The boundary simulation is active only when more than one cloud
-    /// identity exists; a single-user Host keeps its original behavior.
+    /// The boundary simulation is active while more than one cloud identity
+    /// exists; a single-user Host keeps its original behavior. The count is
+    /// live, so deleting the last member identity restores personal mode.
     pub fn enabled(&self) -> bool {
-        self.user_count > 1
+        let state = self.state.lock().expect("cloud multi-user state poisoned");
+        self.identities.cloud_identity_count() > 1 || self.identities.was_shared() || !state.retired_camps.is_empty() || !state.retired_agents.is_empty() || state.agents.values().any(|owner|owner!="owner") || state.camps.values().any(|camp|camp.owner_user_id!="owner" || camp.member_user_ids.iter().any(|id|id!="owner"))
     }
 
-    /// A camp is visible to its owner and to every member user of the camp.
-    /// An unrecorded camp is visible to no one (fail closed).
+    /// A camp is visible to its owner and to every member user of the camp. A
+    /// camp with no row belongs to the Host Owner alone: it was created while the
+    /// Host was personal, or its owner identity was deleted, so the Owner keeps
+    /// working in it and no member is ever granted an id the boundary never
+    /// recorded.
     pub fn camp_visible(&self, user: &str, camp_id: &str) -> bool {
         let state = self.state.lock().expect("cloud multi-user state poisoned");
-        state.camps.get(camp_id).is_some_and(|camp| {
-            camp.owner_user_id == user || camp.member_user_ids.iter().any(|id| id == user)
-        })
+        match state.camps.get(camp_id) {
+            Some(camp) => {
+                camp.owner_user_id == user || camp.member_user_ids.iter().any(|id| id == user)
+            }
+            None => false,
+        }
     }
 
-    /// An agent is visible to its owning user only; an unrecorded agent is
-    /// visible to no one (fail closed).
+    /// An agent is visible to its owning user only. An agent with no row is the
+    /// Host Owner's, for the same reason an unrecorded camp is: the Owner's
+    /// personal agents keep working after the first member is added, while a
+    /// member never sees an agent the boundary did not record for it.
     pub fn agent_owned(&self, user: &str, agent_id: &str) -> bool {
         let state = self.state.lock().expect("cloud multi-user state poisoned");
-        state
-            .agents
-            .get(agent_id)
-            .is_some_and(|owner| owner == user)
+        match state.agents.get(agent_id) {
+            Some(owner) => owner == user,
+            None => false,
+        }
     }
 
-    /// Member user list of one camp, but only for a user who can see it.
+    /// Member user list of one camp, but only for a user who can see it. An
+    /// unrecorded camp has exactly the Host Owner as its member.
     pub fn visible_camp_members(&self, user: &str, camp_id: &str) -> Option<Vec<String>> {
         let state = self.state.lock().expect("cloud multi-user state poisoned");
-        let camp = state.camps.get(camp_id)?;
+        let Some(camp) = state.camps.get(camp_id) else {
+            return None;
+        };
         (camp.owner_user_id == user || camp.member_user_ids.iter().any(|id| id == user))
             .then(|| camp.member_user_ids.clone())
+    }
+
+    /// The immutable reserved slug is allocated by Core, not settable by a
+    /// profile command. Only a direct members.list reply can provide this bit.
+    pub fn backfill_builtin_from_core(&self, profiles: &[Value]) -> Result<()> {
+        let mut seeds = profiles.iter().filter(|row| row["isBuiltinPiPrimary"].as_bool() == Some(true));
+        let Some(seed) = seeds.next() else {return Ok(());};
+        ensure!(seeds.next().is_none(), "ambiguous builtin identity");
+        let id = seed["agentId"].as_str().context("missing builtin id")?;
+        self.record_agent(id, crate::auth::CLOUD_OWNER_ID)
+    }
+
+    pub fn inventory_recorded(&self, rows:&[Value], key:&str, camps:bool) -> bool {
+        let state=self.state.lock().expect("cloud multi-user state poisoned");
+        rows.iter().all(|row| row[key].as_str().is_some_and(|id| valid_record_id(id) && if camps {state.camps.contains_key(id) || state.retired_camps.contains(id)} else {state.agents.contains_key(id) || state.retired_agents.contains(id)}))
     }
 
     /// Records the owner of a newly created camp. The creator is the owner and
     /// the first (and initially only) member.
     pub fn record_camp(&self, camp_id: &str, owner_user_id: &str) -> Result<()> {
-        let mut state = self.state.lock().expect("cloud multi-user state poisoned");
+        let mut guard = self.state.lock().expect("cloud multi-user state poisoned");
+        let mut state = guard.clone();
+        ensure!(valid_record_id(camp_id) && valid_cloud_user_id(owner_user_id) && !state.retired_camps.contains(camp_id), "invalid or retired camp");
         if state.camps.contains_key(camp_id) {
+            ensure!(state.camps[camp_id].owner_user_id == owner_user_id, "camp owner mismatch");
             return Ok(());
         }
         state.camps.insert(
@@ -155,47 +247,135 @@ impl Multiuser {
                 member_user_ids: vec![owner_user_id.to_owned()],
             },
         );
-        self.persist(&state)
+        self.persist(&state)?;
+        *guard = state;
+        Ok(())
     }
 
     /// Records the owner of a newly created agent.
     pub fn record_agent(&self, agent_id: &str, owner_user_id: &str) -> Result<()> {
-        let mut state = self.state.lock().expect("cloud multi-user state poisoned");
+        let mut guard = self.state.lock().expect("cloud multi-user state poisoned");
+        let mut state = guard.clone();
+        ensure!(valid_record_id(agent_id) && valid_cloud_user_id(owner_user_id) && !state.retired_agents.contains(agent_id), "invalid or retired agent");
         if state.agents.contains_key(agent_id) {
+            ensure!(state.agents[agent_id] == owner_user_id, "agent owner mismatch");
             return Ok(());
         }
         state
             .agents
             .insert(agent_id.to_owned(), owner_user_id.to_owned());
-        self.persist(&state)
+        self.persist(&state)?;
+        *guard = state;
+        Ok(())
     }
 
     /// Adds one cloud user to a camp. Only the camp's owner may add; unknown
     /// camps and foreign actors get small denials instead of distinctions.
-    /// Adding an existing member is idempotent.
+    /// Adding an existing member is idempotent. A camp with no row yet is a
+    /// personal-mode camp: the Host Owner adopts it as she shares it, and that
+    /// adoption is the only grant it ever produces.
     pub fn add_camp_member(
         &self,
         camp_id: &str,
         acting_user: &str,
         member_user_id: &str,
     ) -> Result<AddMember> {
-        let mut state = self.state.lock().expect("cloud multi-user state poisoned");
-        let Some(camp) = state.camps.get_mut(camp_id) else {
-            return Ok(AddMember::NotFound);
+        let mut guard = self.state.lock().expect("cloud multi-user state poisoned");
+        let mut state = guard.clone();
+        let mut changed = false;
+        let outcome = match state.camps.get_mut(camp_id) {
+            None => AddMember::NotFound,
+            Some(camp) if camp.owner_user_id != acting_user => AddMember::Denied,
+            Some(camp) => {
+                if !camp.member_user_ids.iter().any(|id| id == member_user_id) {
+                    camp.member_user_ids.push(member_user_id.to_owned());
+                    changed = true;
+                }
+                AddMember::Added {
+                    member_user_ids: camp.member_user_ids.clone(),
+                }
+            }
         };
-        if camp.owner_user_id != acting_user {
-            return Ok(AddMember::Denied);
-        }
-        if !camp.member_user_ids.iter().any(|id| id == member_user_id) {
-            camp.member_user_ids.push(member_user_id.to_owned());
+        if changed {
             self.persist(&state)?;
+            *guard = state;
         }
-        let member_user_ids = state
-            .camps
-            .get(camp_id)
-            .map(|camp| camp.member_user_ids.clone())
-            .unwrap_or_default();
-        Ok(AddMember::Added { member_user_ids })
+        Ok(outcome)
+    }
+
+    /// Removes one cloud user from a camp. Only the camp's owner may remove, the
+    /// camp's own owner row always stays listed, and unknown camps, foreign
+    /// actors and non-members are one small denial. Removing a user who is not
+    /// a member is idempotent.
+    pub fn remove_camp_member(
+        &self,
+        camp_id: &str,
+        acting_user: &str,
+        member_user_id: &str,
+    ) -> Result<RemoveMember> {
+        let mut guard = self.state.lock().expect("cloud multi-user state poisoned");
+        let mut state = guard.clone();
+        let mut changed = false;
+        let outcome = match state.camps.get_mut(camp_id) {
+            None => RemoveMember::NotFound,
+            // The camp's owner row is its ownership record, not an invitation: it
+            // can be neither removed nor removed by anyone but that owner.
+            Some(camp)
+                if camp.owner_user_id != acting_user || camp.owner_user_id == member_user_id =>
+            {
+                RemoveMember::Denied
+            }
+            Some(camp) => {
+                if let Some(index) = camp
+                    .member_user_ids
+                    .iter()
+                    .position(|id| id == member_user_id)
+                {
+                    camp.member_user_ids.remove(index);
+                    changed = true;
+                }
+                RemoveMember::Removed {
+                    member_user_ids: camp.member_user_ids.clone(),
+                }
+            }
+        };
+        if changed {
+            self.persist(&state)?;
+            *guard = state;
+        }
+        Ok(outcome)
+    }
+
+    /// Drops every grant held by an identity that no longer exists: it leaves the
+    /// member list of every camp, the camps it owned lose their record (so they
+    /// fall back to the Host Owner instead of outliving the identity that made
+    /// them), and its agents lose their owner row, which makes them the Owner's.
+    /// Nothing is written when no record mentions the identity.
+    pub fn forget_user(&self, user_id: &str) -> Result<()> {
+        let mut guard = self.state.lock().expect("cloud multi-user state poisoned");
+        let mut state = guard.clone();
+        let mut changed = false;
+        let camps: Vec<_> = state.camps.iter().filter(|(_,c)| c.owner_user_id == user_id).map(|(id,_)|id.clone()).collect();
+        let agents: Vec<_> = state.agents.iter().filter(|(_,o)| o.as_str() == user_id).map(|(id,_)|id.clone()).collect();
+        state.retired_camps.extend(camps);
+        state.retired_agents.extend(agents);
+        state.camps.retain(|_, camp| {
+            let owned = camp.owner_user_id == user_id;
+            let listed = camp.member_user_ids.len();
+            camp.member_user_ids.retain(|id| id != user_id);
+            changed |= owned || camp.member_user_ids.len() != listed;
+            // An owned camp has no surviving owner, so its record goes with it.
+            !owned
+        });
+        let agents = state.agents.len();
+        state.agents.retain(|_, owner| owner != user_id);
+        changed |= state.agents.len() != agents;
+        if !changed {
+            return Ok(());
+        }
+        self.persist(&state)?;
+        *guard = state;
+        Ok(())
     }
 
     /// Records ownership for the two creation operations of the acceptance
@@ -209,31 +389,50 @@ impl Multiuser {
         let Some(result) = result else {
             return Ok(());
         };
+        if !matches!(result["status"].as_str(),Some("applied"|"accepted")) {return Ok(());}
         let payload = &result["payload"];
         match operation {
             Operation::CampCreate => {
-                if let Some(camp_id) = payload["threadId"].as_str() {
-                    self.record_camp(camp_id, user)?;
-                }
+                self.record_camp(payload["threadId"].as_str().context("creation omitted camp id")?, user)?;
             }
             Operation::MemberCreate => {
                 let agent_id = payload["agentId"]
                     .as_str()
                     .or_else(|| payload["profile"]["agentId"].as_str());
-                if let Some(agent_id) = agent_id {
-                    self.record_agent(agent_id, user)?;
-                }
+                self.record_agent(agent_id.context("creation omitted agent id")?, user)?;
             }
             _ => {}
         }
         Ok(())
     }
 
-    /// Minimal admission for one authenticated operation. Camp-scoped calls
-    /// require a visible camp, agent-scoped calls require an owned agent, and
-    /// Core's single-user notifications are replaced by empty projections.
-    /// Operations outside the acceptance chain stay admitted unchanged.
-    pub fn gate(&self, user: &str, operation: &Operation, params: &Value) -> Gate {
+    /// Minimal admission for one authenticated operation. `owner` is the Host's
+    /// own verdict for this Session, never a field the caller sent. Camp-scoped
+    /// calls require a visible camp, agent-scoped calls require an owned agent,
+    /// and Core's single-user notifications are replaced by empty projections.
+    /// Operations outside the admission table stay admitted unchanged.
+    pub fn gate(&self, user: &str, owner: bool, operation: &Operation, params: &Value) -> Gate {
+        // The Host's machine, its filesystem and its global configuration are one
+        // shared capability with no per-identity ownership record, so a member
+        // never reaches them. This runs before the camp/agent checks: an operation
+        // is either host-global or scoped, and a caller-supplied scope can never
+        // promote one into the other.
+        if !owner && matches!(operation,
+            Operation::MemberRuntime | Operation::MemberClearRuntime | Operation::MemberAvatar |
+            Operation::MemberRemovalPreview | Operation::MemberRemove | Operation::MemberCapabilitySet |
+            Operation::MemberExecutionGet | Operation::MemberExecutionSave | Operation::MemberRunProjection |
+            Operation::MemberEnvironmentGet | Operation::FindMessages | Operation::Replies | Operation::MessagesAround
+        ) { return Gate::Deny; }
+        if !owner && matches!(operation,Operation::CampDelete | Operation::CampRename | Operation::CampSetHidden)
+            && !camp_scope(params).is_some_and(|id| self.state.lock().expect("ownership lock").camps.get(id).is_some_and(|camp| camp.owner_user_id == user)) {return Gate::Deny;}
+        if !owner && matches!(operation,Operation::Send) {
+            if ["execution","steerTargets","replyToThreadMessageId","replyToCampMessageId"].iter().any(|k|!params[*k].is_null())
+                || ["sourceAttachments","quotes"].iter().any(|k|params.get(*k).is_some_and(|v|!v.as_array().is_some_and(Vec::is_empty)))
+                || params.get("content").is_some_and(|v|!v["segments"].as_array().is_some_and(|segments|segments.iter().all(|s|s["kind"] == "text"))) {return Gate::Deny;}
+        }
+        if !owner && host_capability(operation) {
+            return Gate::Deny;
+        }
         match operation {
             Operation::CampOpen
             | Operation::CampEnter
@@ -286,11 +485,8 @@ impl Multiuser {
                 }
             }
             Operation::SingleChatSend => {
-                if camp_scope(params).is_some_and(|camp| self.camp_visible(user, camp)) {
-                    Gate::Allow
-                } else {
-                    Gate::Deny
-                }
+                // A camp alone does not prove ownership of a private conversation.
+                Gate::Deny
             }
             Operation::NotificationInbox => Gate::Respond(json!({
                 "schemaVersion": NOTIFICATION_SCHEMA_VERSION,
@@ -373,7 +569,12 @@ impl Multiuser {
             | Operation::PushConfigSave
             | Operation::PushConfigGenerateVapid
             | Operation::PushTestSend => Gate::Deny,
-            _ => Gate::Allow,
+            Operation::Health | Operation::Members | Operation::MemberCreate | Operation::CampHiddenList => Gate::Allow,
+            Operation::CampCreate if owner || (params["workspace"].is_null() && params["team"].is_null()
+                && params["defaultLeadAgentId"].as_str().is_some_and(|id|self.agent_owned(user,id))
+                && params["memberAgentIds"].as_array().is_some_and(|ids| !ids.is_empty() && ids.iter().all(|id|id.as_str().is_some_and(|id|self.agent_owned(user,id))))) => Gate::Allow,
+            _ if owner => Gate::Allow,
+            _ => Gate::Deny,
         }
     }
 
@@ -499,7 +700,9 @@ impl Multiuser {
             return Ok(());
         };
         let stored = StoredMultiuser {
-            version: 1,
+            version: 2,
+            retired_camps:state.retired_camps.clone(),
+            retired_agents:state.retired_agents.clone(),
             camps: state
                 .camps
                 .iter()
@@ -527,6 +730,7 @@ impl Multiuser {
                 .collect(),
         };
         let bytes = serde_json::to_vec(&stored).context("cloud multi-user store is invalid")?;
+        ensure!(bytes.len() <= MAX_STORE_BYTES, "ownership store is full");
         atomic_write_private_bytes(path, &bytes)
             .map_err(|error| error.context("cloud multi-user store cannot be saved"))
     }
@@ -558,7 +762,7 @@ fn read_store(path: &Path) -> Result<Option<MultiuserState>> {
     let stored: StoredMultiuser =
         serde_json::from_slice(&bytes).context("cloud multi-user store is invalid")?;
     ensure!(
-        stored.version == 1,
+        matches!(stored.version, 1 | 2),
         "cloud multi-user store version is unsupported"
     );
     let mut camps = HashMap::new();
@@ -593,7 +797,8 @@ fn read_store(path: &Path) -> Result<Option<MultiuserState>> {
         );
         agents.insert(agent_id, agent.owner_user_id);
     }
-    Ok(Some(MultiuserState { camps, agents }))
+    ensure!(stored.retired_camps.iter().all(|id|valid_record_id(id) && !camps.contains_key(id)) && stored.retired_agents.iter().all(|id|valid_record_id(id) && !agents.contains_key(id)), "invalid retired resource");
+    Ok(Some(MultiuserState { camps, agents, retired_camps:stored.retired_camps,retired_agents:stored.retired_agents }))
 }
 
 fn valid_record_id(id: &str) -> bool {
@@ -609,16 +814,52 @@ fn id_at<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
 
 /// Camp ids travel at the top of params or inside `command`, under the
 /// `threadId`/`campId` aliases of Core's shared params structs.
-fn camp_scope(params: &Value) -> Option<&str> {
-    id_at(params, &["threadId", "campId"])
-        .or_else(|| id_at(&params["command"], &["threadId", "campId"]))
+fn unique_scope<'a>(params:&'a Value, keys:&[&str]) -> Option<&'a str> {
+    let mut id=None;
+    for object in [params,&params["command"]] { for key in keys { if let Some(value)=object.get(*key) { let candidate=value.as_str()?; if !valid_record_id(candidate) || id.is_some_and(|v|v!=candidate) {return None;} id=Some(candidate); } } }
+    id
 }
+fn camp_scope(params:&Value)->Option<&str>{unique_scope(params,&["threadId","campId"])}
+fn agent_scope(params:&Value)->Option<&str>{unique_scope(params,&["agentId","memberId","member"])}
 
-/// Agent ids travel as `agentId`, `memberId` or `member`, at the top of
-/// params or inside `command`.
-fn agent_scope(params: &Value) -> Option<&str> {
-    id_at(params, &["agentId", "memberId", "member"])
-        .or_else(|| id_at(&params["command"], &["agentId", "memberId", "member"]))
+/// Operations whose capability is the Host machine or its global configuration
+/// rather than a camp or an agent. The sidecar holds no record that would prove
+/// a member owns any of them, so a member never reaches Core or a node with one.
+/// Camp- and agent-scoped operations are decided by the sidecar instead, never by
+/// a scope the caller sent.
+fn host_capability(operation: &Operation) -> bool {
+    matches!(
+        operation,
+        // The Host's executor: a remote workspace is prepared and cleaned on one
+        // of the Host's paired nodes, and a node has no per-identity owner row.
+        Operation::MissionWorkspacePrepareRemote | Operation::MissionWorkspaceCleanup
+        // Paths on the Host filesystem, and run artifacts whose run id alone never
+        // proves which camp they belong to.
+        | Operation::WorkspaceInspect | Operation::WorkspaceValidate
+        | Operation::RunImages | Operation::RunFiles | Operation::RunDiagnostic
+        // Skill library and the source files behind it.
+        | Operation::SkillReconcile | Operation::SkillContent | Operation::SkillImportInspect
+        | Operation::SkillGithubInspect | Operation::SkillImportCommit | Operation::SkillEnable
+        | Operation::SkillMetadataSet | Operation::SkillGroupsSet | Operation::SkillDelete
+        | Operation::Skills | Operation::Skill | Operation::SkillGroups | Operation::SkillCandidates
+        | Operation::NativeSkillsList | Operation::NativeSkillsRead
+        | Operation::ToolboxList | Operation::ToolboxRead | Operation::ToolboxSetMembers
+        // MCP servers: one Host config, and it carries env/headers.
+        | Operation::Mcp | Operation::McpCreate | Operation::McpUpdate | Operation::McpMembers
+        | Operation::McpEnable | Operation::McpDelete | Operation::McpReveal | Operation::McpRepair
+        | Operation::McpScan | Operation::McpImport
+        // Runtime installs, startup environment, subsystems and model catalog.
+        | Operation::RuntimeStartupGet | Operation::RuntimeStartupSave
+        | Operation::RuntimeStartupInspect | Operation::RuntimeStartupCheck
+        | Operation::RuntimeStatus | Operation::Installations | Operation::Subsystems
+        | Operation::SubsystemRetry | Operation::RuntimeEnvironmentGet
+        | Operation::RuntimeEnvironmentLegacyList | Operation::RuntimeEnvironmentLegacyGet
+        | Operation::RuntimeEnvironmentLegacyAcknowledge | Operation::RuntimeEnsure
+        | Operation::RuntimeCheck | Operation::RuntimeCatalog | Operation::RuntimeDiscover
+        // Diagnostics, provider keys and the reconcile sweep.
+        | Operation::DiagnosticsCheck | Operation::DiagnosticsExport
+        | Operation::PiModelProviderGet | Operation::PiModelProviderSave | Operation::Reconcile
+    )
 }
 
 #[cfg(test)]
@@ -630,19 +871,22 @@ mod tests {
     }
 
     // Owns the ownership model: who can see which camp, who owns which agent,
-    // and that only the camp owner may extend the member list.
+    // and that only the camp owner may extend or shrink the member list.
     #[test]
     fn visibility_and_membership_follow_sidecar_ownership() {
-        let store = Multiuser::in_memory(2);
+        let store = Multiuser::in_memory(Arc::new(2usize));
         assert!(store.enabled());
         store.record_camp("camp-a", "owner").unwrap();
         store.record_agent("agent-a", "owner").unwrap();
         assert!(store.camp_visible("owner", "camp-a"));
         assert!(!store.camp_visible("boba", "camp-a"));
+        // A camp with no row is the Owner's own personal camp; no member gets it.
         assert!(!store.camp_visible("owner", "camp-b"));
+        assert!(!store.camp_visible("boba", "camp-b"));
         assert!(store.agent_owned("owner", "agent-a"));
         assert!(!store.agent_owned("boba", "agent-a"));
         assert!(!store.agent_owned("owner", "agent-b"));
+        assert!(!store.agent_owned("boba", "agent-b"));
         // The owner adds boba; membership makes the camp visible to her.
         assert!(matches!(
             store.add_camp_member("camp-a", "owner", "boba").unwrap(),
@@ -654,13 +898,14 @@ mod tests {
             ["owner", "boba"]
         );
         assert!(store.visible_camp_members("boba", "camp-b").is_none());
-        // Only the camp owner may add members; unknown camps stay deniable.
+        // Only the camp owner may add members; a member never creates a row, so an
+        // id no record mentions stays deniable for everyone but the Owner.
         assert!(matches!(
             store.add_camp_member("camp-a", "boba", "owner").unwrap(),
             AddMember::Denied
         ));
         assert!(matches!(
-            store.add_camp_member("camp-b", "owner", "boba").unwrap(),
+            store.add_camp_member("camp-b", "boba", "carol").unwrap(),
             AddMember::NotFound
         ));
         // Adding an existing member is idempotent.
@@ -668,9 +913,87 @@ mod tests {
             store.add_camp_member("camp-a", "owner", "boba").unwrap(),
             AddMember::Added { member_user_ids } if member_user_ids == ["owner", "boba"]
         ));
+        // Removal mirrors admission: the camp owner decides, the camp's own
+        // owner row is never removed, and only a member can be removed.
+        assert!(matches!(
+            store.add_camp_member("camp-a", "owner", "carol").unwrap(),
+            AddMember::Added { member_user_ids } if member_user_ids == ["owner", "boba", "carol"]
+        ));
+        assert!(matches!(
+            store.remove_camp_member("camp-a", "boba", "carol").unwrap(),
+            RemoveMember::Denied
+        ));
+        assert!(matches!(
+            store.remove_camp_member("camp-a", "owner", "owner").unwrap(),
+            RemoveMember::Denied
+        ));
+        assert!(matches!(
+            store.remove_camp_member("camp-b", "boba", "carol").unwrap(),
+            RemoveMember::NotFound
+        ));
+        assert!(matches!(
+            store.remove_camp_member("camp-a", "owner", "carol").unwrap(),
+            RemoveMember::Removed { member_user_ids } if member_user_ids == ["owner", "boba"]
+        ));
+        assert!(!store.camp_visible("carol", "camp-a"));
+        // Removing a user who is not a member is idempotent.
+        assert!(matches!(
+            store.remove_camp_member("camp-a", "owner", "carol").unwrap(),
+            RemoveMember::Removed { member_user_ids } if member_user_ids == ["owner", "boba"]
+        ));
         // A single-user Host never enables the boundary.
-        assert!(!Multiuser::in_memory(1).enabled());
-        assert!(!Multiuser::in_memory(0).enabled());
+        assert!(!Multiuser::in_memory(Arc::new(1usize)).enabled());
+        assert!(!Multiuser::in_memory(Arc::new(0usize)).enabled());
+    }
+
+    // Owns the live identity count: creating an identity turns the boundary on
+    // and deleting the last one restores personal mode without a reopen.
+    #[test]
+    fn live_identity_count_opens_and_closes_the_boundary() {
+        let count = Arc::new(AtomicUsize::new(1));
+        let store = Multiuser::in_memory(count.clone());
+        assert!(!store.enabled());
+        count.store(2, Ordering::Relaxed);
+        assert!(store.enabled());
+        count.store(3, Ordering::Relaxed);
+        assert!(store.enabled());
+        count.store(1, Ordering::Relaxed);
+        assert!(!store.enabled());
+    }
+
+    // Owns the identity lifecycle of the sidecar: a deleted identity keeps no
+    // grant — it leaves every member list, the camps it owned lose their record
+    // and fall back to the Host Owner, and its agents lose their owner row.
+    #[test]
+    fn forget_user_drops_every_grant_of_a_deleted_identity() {
+        let store = Multiuser::in_memory(Arc::new(2usize));
+        store.record_camp("camp-a", "owner").unwrap();
+        store.add_camp_member("camp-a", "owner", "boba").unwrap();
+        store.record_camp("camp-b", "boba").unwrap();
+        store.record_agent("agent-a", "boba").unwrap();
+        store.record_agent("agent-b", "owner").unwrap();
+        store.forget_user("boba").unwrap();
+        // The camp boba only belonged to keeps its owner and loses her row.
+        assert_eq!(
+            store.visible_camp_members("owner", "camp-a").unwrap(),
+            ["owner"]
+        );
+        assert!(!store.camp_visible("boba", "camp-a"));
+        // The camp boba owned has no record left, so it falls back to the Host
+        // Owner — never to a member, and never to nobody who could still open it.
+        assert!(!store.camp_visible("boba", "camp-b"));
+        assert!(!store.camp_visible("owner", "camp-b"));
+        assert!(store.visible_camp_members("owner", "camp-b").is_none());
+        assert!(store.record_camp("camp-b", "owner").is_err());
+        assert!(store.visible_camp_members("boba", "camp-b").is_none());
+        // Her agent's row is gone too, which makes it the Host Owner's rather than
+        // a row some member could still be matched against.
+        assert!(!store.agent_owned("boba", "agent-a"));
+        assert!(!store.agent_owned("owner", "agent-a"));
+        assert!(store.record_agent("agent-a", "owner").is_err());
+        assert!(store.agent_owned("owner", "agent-b"));
+        // An identity no record mentions is a no-op, never an error.
+        store.forget_user("carol").unwrap();
     }
 
     // Owns the sidecar durability: records survive a reopen, a missing file is
@@ -680,13 +1003,13 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("rovai-multiuser-{}", crate::new_token().unwrap()));
         std::fs::create_dir_all(&root).unwrap();
-        let store = Multiuser::open(&root, 2).unwrap();
+        let store = Multiuser::open(&root, Arc::new(2usize)).unwrap();
         store.record_camp("camp-a", "owner").unwrap();
         store.record_agent("agent-a", "boba").unwrap();
         store.add_camp_member("camp-a", "owner", "boba").unwrap();
         drop(store);
-        let reopened = Multiuser::open(&root, 1).unwrap();
-        assert!(!reopened.enabled());
+        let reopened = Multiuser::open(&root, Arc::new(1usize)).unwrap();
+        assert!(reopened.enabled()); // Existing foreign grants survive count changes.
         assert!(reopened.camp_visible("boba", "camp-a"));
         assert!(reopened.agent_owned("boba", "agent-a"));
         assert_eq!(
@@ -700,7 +1023,7 @@ mod tests {
         drop(reopened);
         // A damaged store fails closed instead of reopening empty.
         std::fs::write(root.join(STORE_FILE), b"{broken").unwrap();
-        assert!(Multiuser::open(&root, 2).is_err());
+        assert!(Multiuser::open(&root, Arc::new(2usize)).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -708,13 +1031,14 @@ mod tests {
     // notification projections of multi-user mode.
     #[test]
     fn gate_denies_invisible_scopes_and_redirects_notifications() {
-        let store = Multiuser::in_memory(2);
+        let store = Multiuser::in_memory(Arc::new(2usize));
         store.record_camp("camp-a", "owner").unwrap();
         store.record_agent("agent-a", "owner").unwrap();
         // The owner sees her own camp.
         assert!(matches!(
             store.gate(
                 "owner",
+                true,
                 &operation("camps.open"),
                 &json!({"threadId": "camp-a"})
             ),
@@ -728,7 +1052,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    store.gate("boba", &operation("camps.open"), &params),
+                    store.gate("boba", false, &operation("camps.open"), &params),
                     Gate::Deny
                 ),
                 "{params}"
@@ -738,6 +1062,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("camps.enter"),
                 &json!({"command": {"threadId": "camp-a"}})
             ),
@@ -747,6 +1072,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("camps.enter"),
                 &json!({"command": {"threadId": "camp-a"}})
             ),
@@ -755,6 +1081,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("camp.messages.send"),
                 &json!({"threadId": "camp-a"})
             ),
@@ -764,6 +1091,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "owner",
+                true,
                 &operation("members.get"),
                 &json!({"agentId": "agent-a"})
             ),
@@ -772,6 +1100,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("members.get"),
                 &json!({"agentId": "agent-a"})
             ),
@@ -780,6 +1109,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("members.runtime.set"),
                 &json!({"command": {"agentId": "agent-a"}})
             ),
@@ -788,6 +1118,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "owner",
+                true,
                 &operation("members.executionTarget.get"),
                 &json!({"memberId": "agent-a"})
             ),
@@ -796,6 +1127,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "owner",
+                true,
                 &operation("members.runProjection.preview"),
                 &json!({"member": "agent-a"})
             ),
@@ -805,6 +1137,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("singleChat.open"),
                 &json!({"command": {"threadId": "camp-a", "agentId": "agent-a"}})
             ),
@@ -813,13 +1146,14 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("singleChat.send"),
                 &json!({"command": {"threadId": "camp-a"}})
             ),
-            Gate::Allow
+            Gate::Deny
         ));
         // Notifications answer with empty projections, never Core data.
-        match store.gate("boba", &operation("notifications.inbox"), &json!({})) {
+        match store.gate("boba", false, &operation("notifications.inbox"), &json!({})) {
             Gate::Respond(value) => {
                 assert_eq!(value["items"], json!([]));
                 assert_eq!(value["unreadCount"], 0);
@@ -829,6 +1163,7 @@ mod tests {
         }
         match store.gate(
             "boba",
+            false,
             &operation("notifications.changesSince"),
             &json!({"afterChangeSequence": 7}),
         ) {
@@ -842,6 +1177,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("notifications.threadInterruptions"),
                 &json!({"threadIds": []})
             ),
@@ -850,6 +1186,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("notifications.acknowledge"),
                 &json!({"command": {}})
             ),
@@ -858,6 +1195,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("notifications.preference.get"),
                 &json!({})
             ),
@@ -866,6 +1204,7 @@ mod tests {
         assert!(matches!(
             store.gate(
                 "boba",
+                false,
                 &operation("notifications.preference.update"),
                 &json!({"command": {}})
             ),
@@ -873,16 +1212,16 @@ mod tests {
         ));
         // Unlisted operations keep flowing unchanged.
         assert!(matches!(
-            store.gate("boba", &operation("health.check"), &json!({})),
+            store.gate("boba", false, &operation("health.check"), &json!({})),
             Gate::Allow
         ));
         assert!(matches!(
-            store.gate("boba", &operation("camps.create"), &json!({})),
-            Gate::Allow
+            store.gate("boba", false, &operation("camps.create"), &json!({})),
+            Gate::Deny
         ));
         // Push is process-global: the owner's ledger is never projected to another
         // user, and only the owner may replace the server a banner would use.
-        match store.gate("boba", &operation("push.status.get"), &json!({})) {
+        match store.gate("boba", false, &operation("push.status.get"), &json!({})) {
             Gate::Respond(value) => {
                 assert_eq!(value["subscriptionCount"], 0);
                 assert_eq!(value["thisDeviceSubscribed"], false);
@@ -895,7 +1234,7 @@ mod tests {
             }
             _ => panic!("push.status.get must respond with an empty projection"),
         }
-        match store.gate("boba", &operation("push.ledger.list"), &json!({})) {
+        match store.gate("boba", false, &operation("push.ledger.list"), &json!({})) {
             Gate::Respond(value) => {
                 assert_eq!(value["entries"], json!([]));
                 assert_eq!(value["size"], 0);
@@ -914,7 +1253,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    store.gate("boba", &operation(method), &json!({})),
+                    store.gate("boba", false, &operation(method), &json!({})),
                     Gate::Deny
                 ),
                 "{method} must never reach Core from a non-owner"
@@ -922,12 +1261,176 @@ mod tests {
         }
     }
 
+    // Owns the host-global boundary: the Host's machine, its filesystem and its
+    // global settings stay with the Owner, and the Owner flag is the Host's own
+    // verdict rather than a scope the caller sent.
+    #[test]
+    fn host_capability_is_owner_only_and_scoped_operations_keep_their_proof() {
+        let store = Multiuser::in_memory(Arc::new(2usize));
+        store.record_camp("camp-a", "owner").unwrap();
+        store.record_agent("agent-a", "owner").unwrap();
+        // A node, a Host path and a global setting are refused for a member and
+        // still admitted unchanged for the Owner.
+        for method in [
+            "missions.workspace.prepareRemote",
+            "missions.workspace.cleanup",
+            "workspaces.inspect",
+            "agentRunFileChanges.get",
+            "skills.delete",
+            "skills.content.read",
+            "mcp.config.get",
+            "runtime.environment.get",
+            "pi.modelProvider.get",
+            "diagnostics.export",
+        ] {
+            assert!(
+                matches!(
+                    store.gate("boba", false, &operation(method), &json!({})),
+                    Gate::Deny
+                ),
+                "{method} is a host capability a member must not reach"
+            );
+            assert!(
+                matches!(
+                    store.gate("owner", true, &operation(method), &json!({})),
+                    Gate::Allow
+                ),
+                "{method} must still reach Core for the Owner"
+            );
+        }
+        // A scope the caller sends never promotes a host capability: the same
+        // operation stays denied even while it names a visible camp and an owned
+        // agent.
+        assert!(matches!(
+            store.gate(
+                "owner",
+                false,
+                &operation("missions.workspace.prepareRemote"),
+                &json!({"campId": "camp-a", "agentId": "agent-a"})
+            ),
+            Gate::Deny
+        ));
+        // The Owner flag is not a bypass for a scoped operation either: the camp
+        // must still be visible and the agent still owned.
+        store.add_camp_member("camp-a", "owner", "boba").unwrap();
+        assert!(matches!(
+            store.gate(
+                "boba",
+                false,
+                &operation("camps.open"),
+                &json!({"threadId": "camp-a"})
+            ),
+            Gate::Allow
+        ));
+        // The Owner's own flag never invents a member's grant: an id the boundary
+        // did record belongs to the identity it names.
+        store.record_agent("agent-b", "boba").unwrap();
+        assert!(matches!(
+            store.gate(
+                "owner",
+                true,
+                &operation("members.get"),
+                &json!({"agentId": "agent-b"})
+            ),
+            Gate::Deny
+        ));
+        // ...and an unrecorded camp is only ever the Owner's: the member who names
+        // it is refused, while the Owner keeps the personal camp she already had.
+        assert!(matches!(
+            store.gate(
+                "boba",
+                false,
+                &operation("camps.open"),
+                &json!({"threadId": "camp-b"})
+            ),
+            Gate::Deny
+        ));
+        assert!(matches!(
+            store.gate(
+                "owner",
+                true,
+                &operation("camps.open"),
+                &json!({"threadId": "camp-b"})
+            ),
+            Gate::Deny
+        ));
+    }
+
+    // Owns the personal-mode transition the Owner sees: camps and agents created
+    // before the boundary existed stay hers after the first member is added, and
+    // no unrecorded id is ever granted to a member.
+    #[test]
+    fn personal_resources_stay_with_the_owner_when_the_boundary_turns_on() {
+        // Personal mode: one identity, and the boundary skips every decision, so
+        // nothing was ever recorded for the camps the Owner already had.
+        let count = Arc::new(AtomicUsize::new(1));
+        let store = Multiuser::in_memory(count.clone());
+        assert!(!store.enabled());
+        store.record_camp("personal-camp", "owner").unwrap();
+        store.record_agent("personal-agent", "owner").unwrap();
+        // The first member turns the boundary on.
+        count.store(2, Ordering::Relaxed);
+        assert!(store.enabled());
+        // The Owner keeps her personal camp and agent; the member gets neither.
+        assert!(store.camp_visible("owner", "personal-camp"));
+        assert!(!store.camp_visible("boba", "personal-camp"));
+        assert!(store.agent_owned("owner", "personal-agent"));
+        assert!(!store.agent_owned("boba", "personal-agent"));
+        assert_eq!(
+            store.visible_camp_members("owner", "personal-camp").unwrap(),
+            ["owner"]
+        );
+        assert!(store.visible_camp_members("boba", "personal-camp").is_none());
+        // The Owner keeps working in it, and the member's request for the same id
+        // never reaches Core.
+        assert!(matches!(
+            store.gate(
+                "owner",
+                true,
+                &operation("camps.open"),
+                &json!({"threadId": "personal-camp"})
+            ),
+            Gate::Allow
+        ));
+        assert!(matches!(
+            store.gate(
+                "boba",
+                false,
+                &operation("camps.open"),
+                &json!({"threadId": "personal-camp"})
+            ),
+            Gate::Deny
+        ));
+        // Falling back to the Owner applies to unrecorded ids only: a recorded
+        // camp a member owns is not the Owner's.
+        store.record_camp("boba-camp", "boba").unwrap();
+        assert!(store.camp_visible("boba", "boba-camp"));
+        assert!(!store.camp_visible("owner", "boba-camp"));
+        // Sharing the personal camp is the Owner's first row for it, written in the
+        // same change: a member cannot create that row, and the adoption only ever
+        // lists the Owner she already was plus the member she names.
+        assert!(matches!(
+            store.add_camp_member("personal-camp", "boba", "carol").unwrap(),
+            AddMember::Denied
+        ));
+        assert!(matches!(
+            store.add_camp_member("personal-camp", "owner", "boba").unwrap(),
+            AddMember::Added { member_user_ids } if member_user_ids == ["owner", "boba"]
+        ));
+        assert!(store.camp_visible("boba", "personal-camp"));
+        assert!(!store.camp_visible("carol", "personal-camp"));
+        assert!(!store.agent_owned("boba", "personal-agent"));
+    }
+
     // Owns the response filters and creation recording of the acceptance chain.
     #[test]
     fn response_filters_keep_visible_camps_and_owned_agents() {
-        let store = Multiuser::in_memory(2);
+        let store = Multiuser::in_memory(Arc::new(2usize));
         store.record_camp("camp-a", "owner").unwrap();
         store.record_agent("agent-a", "owner").unwrap();
+        // A recorded row naming another identity is what a projection must drop;
+        // an unrecorded id is the Owner's own personal resource (asserted below).
+        store.record_agent("agent-b", "boba").unwrap();
         // Navigation snapshot: invisible camps vanish and groups recount.
         let mut snapshot = json!({
             "schemaVersion": 3,
@@ -941,7 +1444,8 @@ mod tests {
         assert_eq!(snapshot["quickChat"]["totalCount"], 0);
         assert_eq!(snapshot["projects"][0]["recentThreads"], json!([]));
         assert_eq!(snapshot["projects"][0]["totalCount"], 0);
-        // The owner keeps her own camp; the shrunken group recounts for her too.
+        // The owner keeps her own camp and her unrecorded personal camp, so the
+        // group still counts both: adding a member hides nothing from her.
         let mut owner_snapshot = json!({
             "schemaVersion": 3,
             "quickChat": {"totalCount": 2, "recentThreads": [
@@ -957,7 +1461,7 @@ mod tests {
             json!([{"id": "camp-a"}])
         );
         assert_eq!(owner_snapshot["quickChat"]["totalCount"], 1);
-        // Camp rows keep only visible entries.
+        // Camp rows keep only what the asking identity can see.
         let mut rows = json!({"groupKeys": ["quick-chat"], "threads": [
             {"id": "camp-a"}, {"id": "camp-b"}]});
         store.filter_response("boba", &operation("navigation.camps"), &mut rows);
@@ -965,19 +1469,30 @@ mod tests {
         let mut owner_rows = json!({"groupKeys": ["quick-chat"], "threads": [
             {"id": "camp-a"}, {"id": "camp-b"}]});
         store.filter_response("owner", &operation("navigation.camps"), &mut owner_rows);
-        assert_eq!(owner_rows["threads"], json!([{"id": "camp-a"}]));
-        // A camp page that shrank stops promising a next offset.
+        assert_eq!(
+            owner_rows["threads"],
+            json!([{"id": "camp-a"}])
+        );
+        // A camp page whose entries all survived keeps its next offset, while a
+        // page that lost one stops promising a later page.
         let mut page = json!({"totalCount": 2, "nextOffset": 2, "threads": [
             {"id": "camp-a"}, {"id": "camp-b"}]});
         store.filter_response("owner", &operation("navigation.groupCamps"), &mut page);
         assert_eq!(page["threads"], json!([{"id": "camp-a"}]));
         assert_eq!(page["totalCount"], 1);
-        assert_eq!(page["nextOffset"], json!(null));
+        assert_eq!(page["nextOffset"], Value::Null);
+        let mut boba_page = json!({"totalCount": 2, "nextOffset": 2, "threads": [
+            {"id": "camp-a"}, {"id": "camp-b"}]});
+        store.filter_response("boba", &operation("navigation.groupCamps"), &mut boba_page);
+        assert_eq!(boba_page["threads"], json!([]));
+        assert_eq!(boba_page["totalCount"], 0);
+        assert_eq!(boba_page["nextOffset"], json!(null));
         // Hidden camps keep only visible camps.
-        let mut hidden = json!([{"id": "camp-a"}, {"id": "camp-b"}]);
-        store.filter_response("owner", &operation("camps.hiddenList"), &mut hidden);
-        assert_eq!(hidden, json!([{"id": "camp-a"}]));
-        // The member roster keeps only owned agents (owner-only fallback).
+        let mut hidden = json!([{"id": "camp-a"}]);
+        store.filter_response("boba", &operation("camps.hiddenList"), &mut hidden);
+        assert_eq!(hidden, json!([]));
+        // The member roster keeps only owned agents: the Owner keeps her own and
+        // never the agent recorded to another identity.
         let mut roster = json!([{"agentId": "agent-a"}, {"agentId": "agent-b"}]);
         store.filter_response("owner", &operation("members.list"), &mut roster);
         assert_eq!(roster, json!([{"agentId": "agent-a"}]));

@@ -10,13 +10,25 @@ export interface CloudUser {
   role: string
 }
 
+/** Owner 新建账号的回复：口令只在这一个响应里出现，调用方只显示一次，不保存、不重放。 */
+export interface CloudUserCreation {
+  user: CloudUser
+  token: string
+}
+
 /** Host-owned cloud people access. Only the Web adapter supplies it; Desktop stays single-user. */
 export interface CloudPeopleApi {
   /** The signed-in cloud identity; null on single-user Hosts. */
   readonly current: CloudUser | null
   users(): Promise<CloudUser[]>
+  /** Owner 新建账号；Host 只返回这一次的口令，调用方负责只显示一次且不落盘。 */
+  createUser(input: { userId: string; displayName: string }): Promise<CloudUserCreation>
+  /** Owner 移除账号；成功后它不再出现在名册里，也不再能登录这台 Host。 */
+  removeUser(userId: string): Promise<void>
   campMembers(campId: string): Promise<string[]>
   addCampMember(campId: string, userId: string): Promise<string[]>
+  /** Owner 把某个云用户移出这个群聊；返回 Host 裁决后的成员列表。 */
+  removeCampMember(campId: string, userId: string): Promise<string[]>
 }
 
 /** Only dependencies the production business shell uses; never a replacement window.rovai. */
