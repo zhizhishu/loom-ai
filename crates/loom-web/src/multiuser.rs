@@ -866,6 +866,31 @@ fn host_capability(operation: &Operation) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn fresh_authority_can_activate_first_member_without_adopting_unknown_ids() {
+        use loom_core::{core_data_dir_lock::CoreDataDirLease, database_admission::{AdmissionAssessment, DatabaseAdmission},db::Database,agent_profile::AgentProfileService};
+        let root=std::env::temp_dir().join(format!("loom-first-member-{}",uuid::Uuid::new_v4()));
+        let lease=CoreDataDirLease::acquire(&root).unwrap();
+        let AdmissionAssessment::Initializable(ticket)=DatabaseAdmission::assess(&lease).unwrap() else {panic!("fresh authority expected")};
+        let db=Database::initialize_new(*ticket).unwrap();
+        let profiles=serde_json::to_value(AgentProfileService::default().list_profiles(&db).unwrap()).unwrap();
+        let admin=crate::new_token().unwrap();
+        let sessions=Arc::new(Sessions::new_with_cloud_users(&admin,crate::auth::CloudUsers::parse("")).unwrap());
+        let store=Multiuser::open(&root,sessions.clone()).unwrap();
+        let rows=profiles.as_array().unwrap();
+        assert_eq!(rows.len(),1);
+        store.backfill_builtin_from_core(rows).unwrap();
+        assert!(store.inventory_recorded(rows,"agentId",false));
+        assert!(!store.inventory_recorded(&[json!({"agentId":"unproved"})],"agentId",false));
+        let owner=sessions.authorize_cloud_login(&admin).ok().unwrap();
+        let (_,session)=sessions.issue_cloud(owner.generation,crate::new_token().unwrap(),&owner.user).ok().unwrap();
+        sessions.create_cloud_member(&session,"first",None).ok().unwrap();
+        assert!(store.enabled());
+        assert!(!store.agent_owned("first",rows[0]["agentId"].as_str().unwrap()));
+        drop(db); drop(lease); drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn operation(name: &str) -> Operation {
         serde_json::from_value(json!(name)).unwrap()
     }
