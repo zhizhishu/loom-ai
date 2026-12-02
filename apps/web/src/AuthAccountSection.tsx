@@ -1,0 +1,264 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useUiText } from '../../desktop/src/renderer/src/interface-language'
+import { FormMessage } from '../../desktop/src/renderer/src/loom-native/Controls'
+import { SettingRow, SettingsLoading, SettingsSection } from '../../desktop/src/renderer/src/loom-native/SettingsPrimitives'
+import { formatDeviceTime } from '../../desktop/src/renderer/src/loom-native/PairedDevicesSection'
+
+/* 「我的账号」：身份、登录方式绑定、密码、本机登录设备，以及一句数据可被管理员审阅的实话。
+ *
+ * 边界：本文件是纯受控的展示层——所有 Host 调用都来自注入的 `AuthAccountPort`，本文件不发路由、
+ * 不读凭据、不猜权限。读一次 = `load()`；任何写成功一律重读 Host 自己的答复，不在本地删行或
+ * 乐观加行。密码只存在于本组件的输入状态里：不写 localStorage/sessionStorage、不进 URL、不回显、
+ * 不拼进错误信息；界面永远不显示密码哈希、会话令牌或 OAuth token（端口类型里也没有这些字段）。
+ *
+ * 失败分两种：第一次读不到（没有可保留的值）与之后的刷新失败（保住上一批真值）。两者都只说
+ * 失败本身并给重试，不拿默认值冒充 Host 的答复——与设置页其它分区同一条纪律。
+ */
+
+export type AccountRole = 'owner' | 'member'
+export type AccountStatus = 'active' | 'disabled'
+export type AccountCredentialKind = 'github' | 'google' | 'password'
+
+/** 当前登录者。`userId` 由 Host 生成，界面只展示、不解析。 */
+export type AccountUser = {
+  userId: string
+  /** 登录名：用户名或邮箱（Host 已按 trim + 小写存）。 */
+  account: string
+  displayName: string
+  role: AccountRole
+  status: AccountStatus
+  createdAt?: number
+}
+
+/** 一种登录方式。`identifier` 是 Host 愿意公开的登录名，缺省就不显示；没有哈希、没有 token。 */
+export type AccountCredential = {
+  kind: AccountCredentialKind
+  bound: boolean
+  identifier?: string
+  boundAt?: number
+}
+
+/** 一台已登记的登录设备。`current` 只在 Host 说这台就是本页设备时为 true。 */
+export type AccountDevice = {
+  deviceId: string
+  label: string
+  pairedAt: number
+  lastUsedAt: number
+  revokedAt: number | null
+  current?: boolean
+}
+
+export type AccountSnapshot = {
+  user: AccountUser
+  credentials: AccountCredential[]
+  /** 缺省 = 这个实例没有提供设备列表，本页不画设备块，不画成空表。 */
+  devices?: AccountDevice[]
+}
+
+/** 全部由接线层实现（`/api/v1/auth/*`）。缺哪个方法，对应入口就明确不可用。 */
+export type AuthAccountPort = {
+  load(): Promise<AccountSnapshot>
+  /** 绑定走整页跳转，由接线层发起并处理回调，本组件不等结果。 */
+  beginBind(kind: 'github' | 'google'): void
+  unbind(kind: 'github' | 'google'): Promise<void>
+  /** 第一次设置密码不需要 `currentPassword`；改已有密码需要。 */
+  setPassword(input: { currentPassword?: string; nextPassword: string }): Promise<void>
+  /** 缺省 = 不提供设备撤销，本页只展示设备，并明说这里不能撤销。 */
+  revokeDevice?(deviceId: string): Promise<void>
+}
+
+export type AuthAccountSectionProps = {
+  port: AuthAccountPort
+  /** 覆盖默认的数据可被管理员审阅说明。 */
+  notice?: string
+}
+
+type AccountRead = { ok: true; snapshot: AccountSnapshot } | { ok: false; message: string }
+type AccountState = { snapshot: AccountSnapshot | null; readError: string; refreshError: string }
+type Confirm = { kind: 'unbind'; provider: 'github' | 'google' } | { kind: 'device'; deviceId: string } | null
+
+const NOTHING_READ: AccountState = { snapshot: null, readError: '', refreshError: '' }
+const GITHUB_OR_GOOGLE: ReadonlyArray<'github' | 'google'> = ['github', 'google']
+const DATA_NOTICE = '此实例为私有云端部署，实例管理员可审阅并导出你的空间数据。'
+
+function applyRead(current: AccountState, result: AccountRead): AccountState {
+  if (result.ok) return { snapshot: result.snapshot, readError: '', refreshError: '' }
+  if (current.snapshot) return { snapshot: current.snapshot, readError: '', refreshError: result.message }
+  return { snapshot: null, readError: result.message, refreshError: '' }
+}
+
+function reasonOf(cause: unknown, fallback: string): string {
+  return cause instanceof Error && cause.message ? cause.message : fallback
+}
+
+export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
+  const t = useUiText()
+  const [state, setState] = useState<AccountState>(NOTHING_READ)
+  const [confirm, setConfirm] = useState<Confirm>(null)
+  const [writing, setWriting] = useState<string | null>(null)
+  const [writeError, setWriteError] = useState('')
+  const [editingPassword, setEditingPassword] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [nextPassword, setNextPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const alive = useRef(true)
+  // 只有最新一次读取能落回 state；写入成功推进 epoch，把它们之前发出的响应整条作废。
+  const ticket = useRef(0)
+  // 写入互斥：一次只发一条 Host 写入，写的时候也不再发新的读取。
+  const acting = useRef(false)
+
+  const read = useCallback(async () => {
+    if (acting.current) return
+    const mine = ++ticket.current
+    try {
+      const snapshot = await port.load()
+      if (!alive.current || mine !== ticket.current) return
+      setState(current => applyRead(current, { ok: true, snapshot }))
+    } catch (cause) {
+      if (!alive.current || mine !== ticket.current) return
+      setState(current => applyRead(current, { ok: false, message: reasonOf(cause, '读取账号信息失败。') }))
+    }
+  }, [port])
+
+  useEffect(() => {
+    alive.current = true
+    void read()
+    return () => { alive.current = false }
+  }, [read])
+
+  const run = useCallback(async (label: string, action: () => Promise<void>, fallback: string): Promise<boolean> => {
+    if (acting.current) return false
+    acting.current = true
+    setWriting(label); setWriteError('')
+    let failed = false
+    try { await action() }
+    catch (cause) {
+      failed = true
+      if (alive.current) setWriteError(reasonOf(cause, fallback))
+    } finally {
+      acting.current = false
+      if (alive.current) setWriting(null)
+    }
+    if (failed || !alive.current) return false
+    ticket.current++
+    await read()
+    return true
+  }, [read])
+
+  const submitPassword = async (event: FormEvent): Promise<void> => {
+    event.preventDefault()
+    if (acting.current) return
+    if (!nextPassword) { setPasswordError('请填写新密码。'); return }
+    if (nextPassword !== confirmation) { setPasswordError('两次输入的新密码不一致。'); return }
+    const changing = state.snapshot?.credentials.some(item => item.kind === 'password' && item.bound) === true
+    if (changing && !currentPassword) { setPasswordError('请填写当前密码。'); return }
+    setPasswordError('')
+    const done = await run('password', () => port.setPassword({
+      ...(changing ? { currentPassword } : {}), nextPassword
+    }), '密码没有保存成功，请重试。')
+    if (!done || !alive.current) return
+    // 成功后立刻清掉三份输入；它们从来只在这一个状态里存在。
+    setEditingPassword(false); setCurrentPassword(''); setNextPassword(''); setConfirmation('')
+  }
+
+  const snapshot = state.snapshot
+  const credentials = snapshot?.credentials ?? []
+  const devices = snapshot?.devices ?? null
+  const hasPassword = credentials.some(item => item.kind === 'password' && item.bound)
+  const credentialOf = (kind: AccountCredentialKind): AccountCredential | undefined =>
+    credentials.find(item => item.kind === kind)
+
+  return <>
+    <SettingsSection id="settings-auth-account" title={t('我的账号')} description={t('这台实例上的身份和登录方式；显示名在下面的个人资料里改。')}>
+      {state.readError
+        ? <SettingRow title={t('账号信息读取失败')} description={t(state.readError)}>
+          <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
+        </SettingRow>
+        : !snapshot ? <SettingsLoading label={t('正在读取账号信息…')} rows={3}/>
+          : <>
+            <SettingRow title={t('登录账号')} description={snapshot.user.account}>
+              <span className="ln-settings-value">{snapshot.user.role === 'owner' ? t('管理员') : t('成员')} · {snapshot.user.status === 'active' ? t('正常') : t('已停用')}</span>
+            </SettingRow>
+            {GITHUB_OR_GOOGLE.map(provider => {
+              const credential = credentialOf(provider)
+              const name = provider === 'github' ? 'GitHub' : 'Google'
+              const isBound = credential?.bound === true
+              return <SettingRow key={provider} title={t('绑定 {0}', name)}
+                description={isBound
+                  ? (credential?.identifier ? t('已绑定：{0}', credential.identifier) : t('已绑定'))
+                  : t('未绑定')}>
+                <button type="button" className="ln-action" disabled={writing !== null}
+                  onClick={() => {
+                    if (!isBound) { port.beginBind(provider); return }
+                    setWriteError(''); setConfirm({ kind: 'unbind', provider })
+                  }}>{isBound ? t('解绑') : t('绑定')}</button>
+              </SettingRow>
+            })}
+            <SettingRow title={t('密码')}
+              description={hasPassword ? t('已设置密码；修改需要先填当前密码。') : t('还没有设置密码。')}>
+              <button type="button" className="ln-action" disabled={writing !== null} aria-expanded={editingPassword}
+                onClick={() => { setPasswordError(''); setEditingPassword(value => !value) }}>
+                {editingPassword ? t('收起') : hasPassword ? t('修改密码') : t('设置密码')}</button>
+            </SettingRow>
+            <SettingRow title={t('数据范围')} description={notice ?? t(DATA_NOTICE)}>
+              <span className="ln-settings-value">{snapshot.user.role === 'owner' ? t('管理员') : t('成员')}</span>
+            </SettingRow>
+          </>}
+    </SettingsSection>
+    {editingPassword && <SettingsSection id="settings-auth-password" title={t('设置新密码')} description={t('密码只交给 Host；本页不保存、不回显。')}>
+      <form onSubmit={event => { void submitPassword(event) }}>
+        {hasPassword && <label className="ln-field">
+          <span>{t('当前密码')}</span>
+          <input type="password" autoComplete="current-password" value={currentPassword} disabled={writing !== null}
+            onChange={event => setCurrentPassword(event.target.value)}/>
+        </label>}
+        <label className="ln-field">
+          <span>{t('新密码')}</span>
+          <input type="password" autoComplete="new-password" value={nextPassword} disabled={writing !== null}
+            onChange={event => setNextPassword(event.target.value)}/>
+        </label>
+        <label className="ln-field">
+          <span>{t('再输一次新密码')}</span>
+          <input type="password" autoComplete="new-password" value={confirmation} disabled={writing !== null}
+            onChange={event => setConfirmation(event.target.value)}/>
+        </label>
+        {passwordError && <FormMessage error>{t(passwordError)}</FormMessage>}
+        <footer className="ln-form-actions">
+          <button type="button" className="ln-action" disabled={writing !== null}
+            onClick={() => { setEditingPassword(false); setCurrentPassword(''); setNextPassword(''); setConfirmation(''); setPasswordError('') }}>{t('取消')}</button>
+          <button type="submit" className="ln-action is-primary" disabled={writing !== null}>
+            {writing === 'password' ? t('保存中…') : t('保存密码')}</button>
+        </footer>
+      </form>
+    </SettingsSection>}
+    {devices !== null && <SettingsSection id="settings-auth-devices" title={t('登录设备')}
+      description={port.revokeDevice ? t('这些设备可以打开你的空间；撤销后需要重新登录。') : t('这台实例没有提供设备撤销，这里只展示登录设备。')}>
+      {devices.length === 0
+        ? <SettingRow title={t('还没有登录设备。')}/>
+        : devices.map(device => <SettingRow key={device.deviceId}
+          title={device.label || device.deviceId.slice(-4)}
+          description={<>{device.current ? t('本机') : t('已登记')} · {t('最近使用')} {formatDeviceTime(device.lastUsedAt)}
+            {device.revokedAt !== null && <> · {t('已撤销')}</>}</>}>
+          <button type="button" className="ln-action" disabled={!port.revokeDevice || writing !== null || device.revokedAt !== null}
+            onClick={() => { if (!port.revokeDevice) return; setWriteError(''); setConfirm({ kind: 'device', deviceId: device.deviceId }) }}>
+            {device.revokedAt !== null ? t('已撤销') : t('撤销登录')}</button>
+        </SettingRow>)}
+    </SettingsSection>}
+    {state.refreshError && <FormMessage error>{t('账号信息暂时无法刷新，上次读到的内容还留着。')}</FormMessage>}
+    {writeError && <FormMessage error>{t(writeError)}</FormMessage>}
+    {confirm && <div className="ln-unsaved-notice" role="alertdialog" aria-label={t('确认操作')}>
+      <span>{confirm.kind === 'unbind'
+        ? t('解绑后不能再用这个方式登录；已经绑定的身份不会自动转成别的账号。')
+        : t('撤销后这台设备需要重新登录。')}</span>
+      <button type="button" disabled={writing !== null} onClick={() => setConfirm(null)}>{t('取消')}</button>
+      <button type="button" disabled={writing !== null} onClick={() => {
+        const current = confirm
+        if (!current) return
+        setConfirm(null)
+        if (current.kind === 'unbind') void run('unbind', () => port.unbind(current.provider), '解绑没有完成，请重试。')
+        else if (port.revokeDevice) { const revoke = port.revokeDevice; void run('device', () => revoke(current.deviceId), '撤销没有完成，请重试。') }
+      }}>{t('确认')}</button>
+    </div>}
+  </>
+}

@@ -1,6 +1,9 @@
 // rakazo@51ff52e infra/updater/src/updater-logic.ts:106-119 (default-off interval), structural comparison; PiBot@6741737 web/src/ClientUpdateSection.tsx:105,218 / ClientUpdateProvider.tsx:134,147-155, structural comparison; label 「自动检查更新」: 无参考，按用户定.
 import type { HostWorkbench, ComputerPort, ComputerFrame, NativeCatalog, NativePreview } from '../../desktop/src/renderer/src/loom-native/host-services'
 import type { CloudUser, CloudUserCreation } from '../../desktop/src/renderer/src/business-environment'
+// 账号区 / 管理台的展示类型直接取组件里的那一份：端口的形状只有一处权威，接线层不再抄一套。
+import type { AccountCredential, AccountCredentialKind, AccountDevice, AccountRole, AccountSnapshot, AccountStatus, AccountUser } from './AuthAccountSection'
+import type { AdminAuditEntry, AdminCredentialKind, AdminDownloadTicket, AdminExportKind, AdminInspect, AdminInspectCredential, AdminInspectFile, AdminInvite, AdminInviteCreation, AdminSettings, AdminUser } from './AdminConsole'
 import { TAB_AUTH_KEY, type AuthStorage, type BrowserSession } from './auth-storage'
 import { browserDeviceLabel, browserDeviceStorage, validDeviceId, validDeviceLabel, type DeviceStorage } from './device-storage'
 import { browserEditingRecovery } from './editing-recovery'
@@ -476,6 +479,174 @@ function readPairedDevice(value: unknown): PairedDeviceRecord | null {
     ...(typeof row.online === 'boolean' ? { online: row.online } : {}),
     ...(typeof row.sessionCount === 'number' && Number.isSafeInteger(row.sessionCount) && row.sessionCount >= 0 ? { sessionCount: row.sessionCount } : {})
   }
+}
+
+/** `/api/v1/auth/status` 里登录页要用的可用能力。
+ *
+ * 五项全由 Host 给：`providers` 只报已配置好的第三方登录，`bootstrapLocked` 是“首次认领窗口已关闭”，
+ * `allowMemberLogin` 是闭关总闸。缺一项就不猜——本层抛错，界面按“读不到”画，不拿默认值冒充。 */
+export type WebAuthStatus = {
+  providers: { github: boolean; google: boolean }
+  bootstrapLocked: boolean
+  ownerGithubRequired: boolean
+  ownerGithubBound: boolean
+  allowMemberLogin: boolean
+}
+
+/** 第三方登录意图，与 Host 的 `auth/oauth/{provider}/start` 同名（界面短横线在这里已经转过）。 */
+export type WebOAuthIntent = 'login' | 'claimOwner' | 'bindSelf' | 'redeemInvite'
+
+function booleanOf(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null
+}
+
+function readAuthStatus(value: unknown): WebAuthStatus | null {
+  if (!value || typeof value !== 'object') return null
+  const body = value as { providers?: unknown; bootstrapLocked?: unknown; ownerGithubRequired?: unknown; ownerGithubBound?: unknown; allowMemberLogin?: unknown }
+  const providers = body.providers && typeof body.providers === 'object' ? body.providers as { github?: unknown; google?: unknown } : null
+  const github = booleanOf(providers?.github)
+  const google = booleanOf(providers?.google)
+  const bootstrapLocked = booleanOf(body.bootstrapLocked)
+  const ownerGithubRequired = booleanOf(body.ownerGithubRequired)
+  const ownerGithubBound = booleanOf(body.ownerGithubBound)
+  const allowMemberLogin = booleanOf(body.allowMemberLogin)
+  if (github === null || google === null || bootstrapLocked === null || ownerGithubRequired === null || ownerGithubBound === null || allowMemberLogin === null) return null
+  return { providers: { github, google }, bootstrapLocked, ownerGithubRequired, ownerGithubBound, allowMemberLogin }
+}
+
+/** 当前登录者。Host 的 `me` 用 `userId`/`account`；早期的 `id`/`email` 写法同样认，不猜新字段。 */
+function readAccountUser(value: unknown): AccountUser | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const userId = typeof row.userId === 'string' ? row.userId : typeof row.id === 'string' ? row.id : ''
+  const role: AccountRole | null = row.role === 'owner' ? 'owner' : row.role === 'member' ? 'member' : null
+  const status: AccountStatus | null = row.status === 'active' ? 'active' : row.status === 'disabled' ? 'disabled' : null
+  if (!userId || !role || !status) return null
+  const account = typeof row.account === 'string' ? row.account : typeof row.email === 'string' ? row.email : typeof row.login === 'string' ? row.login : ''
+  const createdAt = typeof row.createdAt === 'number' && Number.isSafeInteger(row.createdAt) ? row.createdAt : undefined
+  return { userId, account, displayName: typeof row.displayName === 'string' ? row.displayName : '', role, status, ...(createdAt !== undefined ? { createdAt } : {}) }
+}
+
+const ACCOUNT_CREDENTIAL_KINDS: readonly AccountCredentialKind[] = ['github', 'google', 'password']
+
+/** 一条登录方式：`bound` 缺省即已绑定（Host 列出来的就是存在的），`identifier` 只取公开原文。 */
+function readAccountCredential(value: unknown): AccountCredential | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const kind = ACCOUNT_CREDENTIAL_KINDS.find(entry => entry === row.kind)
+  if (!kind) return null
+  const identifier = typeof row.identifier === 'string' ? row.identifier
+    : typeof row.loginOrEmail === 'string' ? row.loginOrEmail : typeof row.subject === 'string' ? row.subject : undefined
+  const boundAt = typeof row.boundAt === 'number' ? row.boundAt : typeof row.linkedAt === 'number' ? row.linkedAt : undefined
+  return { kind, bound: typeof row.bound === 'boolean' ? row.bound : true, ...(identifier ? { identifier } : {}), ...(boundAt !== undefined ? { boundAt } : {}) }
+}
+
+function readAccountDevice(value: unknown): AccountDevice | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  if (typeof row.deviceId !== 'string' || !row.deviceId) return null
+  const time = (entry: unknown): number => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0 ? entry : 0
+  return {
+    deviceId: row.deviceId,
+    label: typeof row.label === 'string' ? row.label : '',
+    pairedAt: time(row.pairedAt),
+    lastUsedAt: time(row.lastUsedAt),
+    revokedAt: row.revokedAt === null || row.revokedAt === undefined ? null : time(row.revokedAt),
+    ...(row.current === true ? { current: true } : {})
+  }
+}
+
+/** 总闸：Host 的 `GET /admin/settings` 是 `{settings, lockdownActive}`，写入口也回同一层信封。 */
+function readAdminSettings(value: unknown): AdminSettings {
+  const body = value && typeof value === 'object' ? value as { settings?: unknown; allowMemberLogin?: unknown; updatedAt?: unknown } : null
+  const source = body?.settings && typeof body.settings === 'object'
+    ? body.settings as { allowMemberLogin?: unknown; updatedAt?: unknown }
+    : body
+  if (!source || typeof source.allowMemberLogin !== 'boolean') throw new HttpRequestError(0, 'admin_unavailable', '总闸响应无效，未显示任何默认值。')
+  return { allowMemberLogin: source.allowMemberLogin, ...(typeof source.updatedAt === 'number' && Number.isSafeInteger(source.updatedAt) ? { updatedAt: source.updatedAt } : {}) }
+}
+
+function readAdminInvite(value: unknown): AdminInvite | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const inviteId = typeof row.inviteId === 'string' ? row.inviteId : typeof row.id === 'string' ? row.id : ''
+  if (!inviteId) return null
+  const time = (entry: unknown): number => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0 ? entry : 0
+  const stamp = (entry: unknown): number | null => typeof entry === 'number' && Number.isSafeInteger(entry) && entry > 0 ? entry : null
+  return {
+    inviteId,
+    note: typeof row.note === 'string' ? row.note : '',
+    createdAt: time(row.createdAt),
+    expiresAt: stamp(row.expiresAt),
+    usedAt: stamp(row.usedAt),
+    ...(typeof row.usedByUserId === 'string' ? { usedByUserId: row.usedByUserId } : {})
+  }
+}
+
+/** 用户行：Host 的 `UserRecord` 没有 `account`，登录名在密码凭据里；这里只取它公开的 `email`。 */
+function readAdminUser(value: unknown): AdminUser | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const userId = typeof row.userId === 'string' ? row.userId : typeof row.id === 'string' ? row.id : ''
+  const role = row.role === 'owner' ? 'owner' : row.role === 'member' ? 'member' : null
+  const status = row.status === 'active' ? 'active' : row.status === 'disabled' ? 'disabled' : null
+  if (!userId || !role || !status) return null
+  const account = typeof row.account === 'string' ? row.account : typeof row.email === 'string' ? row.email : ''
+  const lastSeenAt = typeof row.lastSeenAt === 'number' ? row.lastSeenAt : typeof row.lastLoginAt === 'number' ? row.lastLoginAt : undefined
+  return {
+    userId, account, displayName: typeof row.displayName === 'string' ? row.displayName : '', role, status,
+    createdAt: typeof row.createdAt === 'number' ? row.createdAt : 0,
+    ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
+    ...(typeof row.deviceCount === 'number' ? { deviceCount: row.deviceCount } : {})
+  }
+}
+
+function timeOf(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
+/** 业务原文检查：Host 的 `files` 是 `{count, entries:[{path,size,modifiedAt}]}`。
+ *  SQLite 原文导出被 Host 关闭（`export_unavailable`），所以 `tables` 恒为空数组——不编表。 */
+function readAdminInspect(value: unknown): AdminInspect {
+  const body = value && typeof value === 'object' ? value as Record<string, unknown> : null
+  const user = readAdminUser(body?.user)
+  if (!body || !user) throw new HttpRequestError(0, 'admin_unavailable', '检查响应缺少用户信息，未显示部分结果。')
+  const credentials: AdminInspectCredential[] = []
+  if (Array.isArray(body.credentials)) for (const entry of body.credentials) {
+    if (!entry || typeof entry !== 'object') continue
+    const row = entry as Record<string, unknown>
+    const kind: AdminCredentialKind | null = row.kind === 'github' ? 'github' : row.kind === 'google' ? 'google' : row.kind === 'password' ? 'password' : null
+    if (!kind) continue
+    const identifier = typeof row.identifier === 'string' ? row.identifier
+      : typeof row.loginOrEmail === 'string' ? row.loginOrEmail : typeof row.subject === 'string' ? row.subject : undefined
+    const boundAt = typeof row.boundAt === 'number' ? row.boundAt : typeof row.linkedAt === 'number' ? row.linkedAt : undefined
+    const lastUsedAt = typeof row.lastUsedAt === 'number' ? row.lastUsedAt : undefined
+    credentials.push({ kind, ...(identifier ? { identifier } : {}), ...(boundAt !== undefined ? { boundAt } : {}), ...(lastUsedAt !== undefined ? { lastUsedAt } : {}) })
+  }
+  const audit: AdminAuditEntry[] = []
+  if (Array.isArray(body.audit)) for (const entry of body.audit) {
+    if (!entry || typeof entry !== 'object') continue
+    const row = entry as Record<string, unknown>
+    if (typeof row.action !== 'string') continue
+    const at = typeof row.at === 'number' ? row.at : timeOf(row.ts)
+    const detail = row.detail === undefined || row.detail === null ? ''
+      : typeof row.detail === 'string' ? row.detail : JSON.stringify(row.detail)
+    audit.push({ at, action: row.action, actorUserId: typeof row.actorUserId === 'string' ? row.actorUserId : '', ...(detail ? { detail: detail.slice(0, 300) } : {}) })
+  }
+  const manifest = body.files
+  const entries = Array.isArray(manifest) ? manifest
+    : manifest && typeof manifest === 'object' && Array.isArray((manifest as { entries?: unknown }).entries) ? (manifest as { entries: unknown[] }).entries
+      : []
+  const files: AdminInspectFile[] = []
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue
+    const row = entry as Record<string, unknown>
+    if (typeof row.path !== 'string' || !row.path) continue
+    const byteSize = typeof row.byteSize === 'number' ? row.byteSize : timeOf(row.size)
+    const updatedAt = typeof row.updatedAt === 'number' ? row.updatedAt : timeOf(row.modifiedAt)
+    files.push({ path: row.path, byteSize, updatedAt })
+  }
+  return { user, credentials, audit, tables: [], files }
 }
 
 type RemoteComputerPath = `computer/nodes/${string}`
@@ -1375,6 +1546,259 @@ export class ConsoleClient {
     }
     if (!response.ok) throw new HttpRequestError(response.status, payload.error?.code ?? 'devices_unavailable', payload.error?.message || sessionStorageMessage(payload))
     return payload as T
+  }
+
+  // ---------------------------------------------------------------------------
+  // 账号与实例管理（`/api/v1/auth/*`、`/api/v1/admin/*`）
+  //
+  // 与 `devices` 同一条纪律：Bearer 只在 Authorization 头，Cookie 只在 OAuth start
+  // （`credentials:'same-origin'`）上出现。一次性材料（邀请 token、下载地址、密码）只在
+  // 返回值里走一遭：不缓存、不进 URL、不写日志。
+  // ---------------------------------------------------------------------------
+
+  /** 登录页的公开登录能力（无 Bearer）。读不全就抛错，不拿默认值冒充 Host 的答复。 */
+  async authStatus(): Promise<WebAuthStatus> {
+    let response: Response
+    try {
+      response = await this.#fetch(`${this.origin}/api/v1/auth/status`, {
+        method: 'GET', credentials: 'omit', redirect: 'error', cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(10_000)])
+      })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      throw new HttpRequestError(0, 'auth_status_unavailable', '读取登录方式失败，请检查网络后重试。')
+    }
+    const payload = await response.json().catch(() => ({})) as { error?: { code?: string; message?: string } }
+    if (!response.ok) throw new HttpRequestError(response.status, payload.error?.code ?? 'auth_status_unavailable', payload.error?.message)
+    const status = readAuthStatus(payload)
+    if (!status) throw new HttpRequestError(0, 'auth_status_invalid', '这个实例的登录方式响应无效，请确认 Host 版本。')
+    return status
+  }
+
+  /** 账号密码登录：Host 只回一次性 ticket，随后走既有 login-ticket 换会话。 */
+  async loginWithPassword(input: { account: string; password: string }): Promise<void> {
+    await this.loginTicket(await this.#publicTicket('auth/login', { account: input.account, password: input.password }))
+  }
+
+  /** 邀请注册：同一张 ticket 通道；邀请 token 与密码只在这一个请求体里出现。 */
+  async redeemInvite(input: { inviteToken: string; account: string; password: string }): Promise<void> {
+    await this.loginTicket(await this.#publicTicket('auth/invite/redeem', { inviteToken: input.inviteToken, account: input.account, password: input.password }))
+  }
+
+  /** 第三方登录：整页跳转由 Host 的 `redirectUrl` 决定，本页不拼 provider 地址。
+   *  只有这一步带同源 Cookie；`bindSelf` 额外带本次会话的 Bearer（未登录就明说）。 */
+  async startOAuth(provider: 'github' | 'google', intent: WebOAuthIntent, options: { bootstrapCode?: string; inviteToken?: string } = {}): Promise<void> {
+    if (intent === 'bindSelf' && !this.#token) throw new SessionRequired()
+    const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/json' }
+    if (this.#token && intent === 'bindSelf') headers.Authorization = `Bearer ${this.#token}`
+    let response: Response
+    try {
+      response = await this.#fetch(`${this.origin}/api/v1/auth/oauth/${provider}/start`, {
+        method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', headers,
+        body: JSON.stringify({ intent, ...(options.bootstrapCode ? { bootstrapCode: options.bootstrapCode } : {}), ...(options.inviteToken ? { inviteToken: options.inviteToken } : {}) }),
+        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(15_000)])
+      })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      throw new HttpRequestError(0, 'oauth_unavailable', '第三方登录没有开始，请检查网络后重试。')
+    }
+    const payload = await response.json().catch(() => ({})) as { redirectUrl?: unknown; error?: { code?: string; message?: string } }
+    if (!response.ok) throw new HttpRequestError(response.status, payload.error?.code ?? 'oauth_unavailable', payload.error?.message)
+    const redirectUrl = typeof payload.redirectUrl === 'string' ? payload.redirectUrl.trim() : ''
+    let target: URL
+    try { target = new URL(redirectUrl) } catch { throw new HttpRequestError(0, 'oauth_redirect_invalid', '第三方登录地址无效，请重试。') }
+    // 只接受明确的 http(s) 绝对地址，且不得自带账号密码；不向跳转目标附加任何东西。
+    if (!/^https?:$/.test(target.protocol) || target.username || target.password || target.href.length > 4096) throw new HttpRequestError(0, 'oauth_redirect_invalid', '第三方登录地址无效，请重试。')
+    window.location.assign(target.href)
+  }
+
+  /** 当前登录者 + 登录方式 + 本机设备。`me` 的答复是 Owner 标记的唯一来源。 */
+  async accountSnapshot(): Promise<AccountSnapshot> {
+    const body = await this.#accountJson<Record<string, unknown>>('auth/me', 'GET')
+    const user = readAccountUser(body?.user ?? body)
+    if (!user) throw new HttpRequestError(0, 'account_invalid', '这个实例的账号响应无效，请确认 Host 版本。')
+    const credentials: AccountCredential[] = []
+    if (Array.isArray(body.credentials)) for (const entry of body.credentials) {
+      const credential = readAccountCredential(entry)
+      if (credential) credentials.push(credential)
+    }
+    // Host 在 me 里给了设备就用它的；否则退回已有的登录设备路由。两处都没有就不画设备块。
+    const declared = body.devices
+    const rows = Array.isArray(declared) ? declared
+      : declared && typeof declared === 'object' && Array.isArray((declared as { devices?: unknown }).devices) ? (declared as { devices: unknown[] }).devices
+        : null
+    let devices: AccountDevice[] | undefined
+    if (rows) {
+      devices = []
+      for (const entry of rows) {
+        const device = readAccountDevice(entry)
+        if (device) devices.push(device)
+      }
+    } else {
+      try {
+        const current = this.currentDeviceId()
+        devices = (await this.listDevices()).devices.map(device => ({
+          deviceId: device.deviceId, label: device.label, pairedAt: device.pairedAt, lastUsedAt: device.lastUsedAt, revokedAt: device.revokedAt,
+          ...(current !== null && device.deviceId === current ? { current: true } : {})
+        }))
+      } catch (error) {
+        // 老 Host 没有设备路由：不给设备块，而不是画一张空表。
+        if (!(error instanceof HttpRequestError && (error.status === 404 || error.status === 405))) throw error
+      }
+    }
+    return { user, credentials, ...(devices ? { devices } : {}) }
+  }
+
+  /** 解绑第三方登录方式；密码不在这里解绑（它是这个实例的本地登录方式）。 */
+  async unbindCredential(kind: 'github' | 'google'): Promise<void> {
+    await this.#accountJson(`auth/credentials/${kind}`, 'DELETE')
+  }
+
+  /** 设置或修改密码：第一次不需要 currentPassword，改已有密码必须带。 */
+  async setAccountPassword(input: { currentPassword?: string; nextPassword: string }): Promise<void> {
+    await this.#accountJson('auth/password', 'POST', { ...(input.currentPassword ? { currentPassword: input.currentPassword } : {}), nextPassword: input.nextPassword })
+  }
+
+  async adminSettings(): Promise<AdminSettings> {
+    return readAdminSettings(await this.#accountJson('admin/settings', 'GET'))
+  }
+
+  async saveAdminSettings(input: { allowMemberLogin: boolean }): Promise<AdminSettings> {
+    return readAdminSettings(await this.#accountJson('admin/settings', 'PATCH', { allowMemberLogin: input.allowMemberLogin }))
+  }
+
+  async adminInvites(): Promise<AdminInvite[]> {
+    const body = await this.#accountJson<{ invites?: unknown }>('admin/invites', 'GET')
+    const invites: AdminInvite[] = []
+    if (Array.isArray(body.invites)) for (const entry of body.invites) {
+      const invite = readAdminInvite(entry)
+      if (invite) invites.push(invite)
+    }
+    return invites
+  }
+
+  /** Host 的邀请必须有 1..720 小时的有效期；「不过期」在这里无法表达，所以如实拒绝。 */
+  async adminCreateInvite(input: { note: string; expiresInHours: number | null }): Promise<AdminInviteCreation> {
+    if (input.expiresInHours === null) throw new HttpRequestError(0, 'invite_ttl_required', '这个实例的邀请必须填写有效时长（1 到 720 小时）。')
+    const body = await this.#accountJson<{ invite?: unknown; token?: unknown }>('admin/invites', 'POST', { note: input.note, ttlSecs: Math.round(input.expiresInHours * 3600) })
+    const invite = readAdminInvite(body.invite)
+    const inviteToken = typeof body.token === 'string' ? body.token : ''
+    // 半份回执（有邀请没 token，或有 token 没邀请）不算成功。
+    if (!invite || !inviteToken) throw new HttpRequestError(0, 'invite_invalid', 'Host 没有交回完整的邀请，请重试。')
+    return { invite, inviteToken }
+  }
+
+  async adminRevokeInvite(inviteId: string): Promise<void> {
+    await this.#accountJson(`admin/invites/${encodeURIComponent(inviteId)}`, 'DELETE')
+  }
+
+  async adminUsers(): Promise<AdminUser[]> {
+    const body = await this.#accountJson<{ users?: unknown }>('admin/users', 'GET')
+    const users: AdminUser[] = []
+    if (Array.isArray(body.users)) for (const entry of body.users) {
+      const user = readAdminUser(entry)
+      if (user) users.push(user)
+    }
+    return users
+  }
+
+  async adminSetUserStatus(input: { userId: string; status: 'active' | 'disabled' }): Promise<AdminUser> {
+    const body = await this.#accountJson<{ user?: unknown }>(`admin/users/${encodeURIComponent(input.userId)}/status`, 'POST', { status: input.status })
+    const user = readAdminUser(body.user)
+    if (!user) throw new HttpRequestError(0, 'admin_unavailable', '用户状态响应无效。')
+    return user
+  }
+
+  /** 重置密码：管理员**提供**下一次登录用的密码（`identifier` 是该用户的登录名），
+   *  Host 只回 credential 投影，不回任何可打印的临时密码。 */
+  async adminResetPassword(input: { userId: string; identifier: string; nextPassword: string }): Promise<void> {
+    await this.#accountJson(`admin/users/${encodeURIComponent(input.userId)}/reset-password`, 'POST', { identifier: input.identifier, password: input.nextPassword })
+  }
+
+  async adminDeleteUser(input: { userId: string; confirmUserId: string }): Promise<void> {
+    await this.#accountJson(`admin/users/${encodeURIComponent(input.userId)}`, 'DELETE', { confirmUserId: input.confirmUserId })
+  }
+
+  async adminInspect(userId: string): Promise<AdminInspect> {
+    return readAdminInspect(await this.#accountJson(`admin/users/${encodeURIComponent(userId)}/inspect`, 'GET'))
+  }
+
+  /** 原件/导出都经过认证 fetch，再变成只在本文档有效的 blob 地址：
+   *  下载链接里永远没有 Bearer，也不把 Host 的一次性地址交给浏览器历史。 */
+  async adminPrepareFile(input: { userId: string; path: string }): Promise<AdminDownloadTicket> {
+    return await this.#blobTicket(`admin/users/${encodeURIComponent(input.userId)}/inspect/file?path=${encodeURIComponent(input.path)}`, 'attachment.bin', 60_000)
+  }
+
+  async adminPrepareExport(input: { userId: string; kind: AdminExportKind }): Promise<AdminDownloadTicket> {
+    const suffix = input.kind === 'sqlite' ? '/export/sqlite' : '/export'
+    return await this.#blobTicket(`admin/users/${encodeURIComponent(input.userId)}${suffix}`, `${input.userId}.export.json`, 300_000)
+  }
+
+  /** 账号/管理台共用的一条通道。`credentials:'omit'` 与其余请求一致：OAuth start 是唯一例外。 */
+  async #accountResponse(path: `auth/${string}` | `admin/${string}`, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown, timeout = 10_000): Promise<Response> {
+    if (!this.#token) throw new SessionRequired()
+    // 账号与管理台是会话元数据，不是实时协作输入：正在重连的失效流不该扣住它们。
+    if (this.#localExpiry !== null && this.#localExpiry - this.#now() <= this.#renewalWindow) await this.renewIfNeeded()
+    let response: Response
+    try {
+      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+        method, credentials: 'omit', redirect: 'error', cache: 'no-store',
+        headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), Authorization: `Bearer ${this.#token}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(timeout)])
+      })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      throw new HttpRequestError(0, 'account_unavailable', '服务连接已中断，请恢复连接后重试。')
+    }
+    if (response.status === 401) { await this.#forgetAuthentication(); throw new SessionRequired() }
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({})) as { error?: { code?: string; message?: string } }
+      throw new HttpRequestError(response.status, payload.error?.code ?? 'account_unavailable', payload.error?.message || sessionStorageMessage(payload))
+    }
+    return response
+  }
+
+  async #accountJson<T>(path: `auth/${string}` | `admin/${string}`, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
+    const response = await this.#accountResponse(path, method, body)
+    return await response.json().catch(() => ({})) as T
+  }
+
+  /** 把认证 fetch 的字节变成一个只在本文档有效的下载地址；到期即回收，与界面上的有效期一致。 */
+  async #blobTicket(path: `admin/${string}`, fallbackName: string, lifetime: number): Promise<AdminDownloadTicket> {
+    const generation = this.#generation
+    const response = await this.#accountResponse(path, 'GET', undefined, Math.max(lifetime, 10_000))
+    const blob = await this.#readResponse(() => response.blob(), generation, null, false)
+    if (generation !== this.#generation) throw new DOMException('Connection replaced', 'AbortError')
+    const url = URL.createObjectURL(blob)
+    setTimeout(() => URL.revokeObjectURL(url), lifetime)
+    const name = responseFileName(response)
+    return { url, filename: name === 'attachment' ? fallbackName : name, expiresAt: this.#now() + lifetime }
+  }
+
+  /** 登录/注册的票据通道：无 Bearer、无 Cookie，只收一张一次性 ticket。 */
+  async #publicTicket(path: 'auth/login' | 'auth/invite/redeem', body: unknown): Promise<string> {
+    let response: Response
+    try {
+      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+        method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(20_000)])
+      })
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      throw new HttpRequestError(0, 'login_unavailable', '暂时无法连接，请检查网络后重试。')
+    }
+    const payload = await response.json().catch(() => ({})) as { ticket?: unknown; error?: { code?: string; message?: string } }
+    if (!response.ok) {
+      const fallback = response.status === 429 ? '登录暂受限，请稍后再试。'
+        : response.status >= 500 ? '服务暂不可用，请稍后重试。'
+          : '账号、密码或邀请不可用，请检查后重试。'
+      throw new HttpRequestError(response.status, payload.error?.code ?? 'login_failed', payload.error?.message || fallback)
+    }
+    if (typeof payload.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(payload.ticket)) throw new HttpRequestError(0, 'login_ticket_invalid', 'Host 没有交回可用的登录票据，请重试。')
+    return payload.ticket
   }
 
   async workspaceFiles(body: { threadId?: string; missionId?: string; relative?: string; op?: 'list' | 'read' }): Promise<{

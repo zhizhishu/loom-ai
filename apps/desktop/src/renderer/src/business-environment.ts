@@ -37,6 +37,11 @@ export interface BusinessEnvironment {
   workbench?: import('./loom-native/host-services').HostWorkbench
   /** Web boundary simulated tenancy; the Host stays the sole authority. */
   cloudPeople?: CloudPeopleApi
+  /** 「我的账号」端口（`/api/v1/auth/*`）。只有 Web 接线会注入；Desktop 恒为 undefined，
+   *  所以桌面版不出现这一块。类型直接用 Web 侧组件里的那一份，避免再抄一套形状。 */
+  account?: import('../../../../web/src/AuthAccountSection').AuthAccountPort
+  /** 实例管理台端口（`/api/v1/admin/*`）。只有 Web 接线的真实 Owner 才注入；Desktop 恒为 undefined。 */
+  admin?: import('../../../../web/src/AdminConsole').AdminConsolePort
   /** Host-registered login devices; only the authenticated Web client supplies it.
    * `currentDeviceId` is the device id the Host returned for this login (null when
    * signed out); without it no row can claim to be 本机. */

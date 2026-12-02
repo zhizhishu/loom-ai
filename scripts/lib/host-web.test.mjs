@@ -16,6 +16,11 @@ import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from 
 const repository = resolve(import.meta.dirname, '../..')
 const binary = process.env.ROVAI_HOST_BIN ?? join(repository, 'target/debug', process.platform === 'win32' ? 'loom-host.exe' : 'loom-host')
 const uiDirectory = process.env.ROVAI_WEB_UI ?? join(repository, 'out/web')
+// The client's default wait stays exactly 15_000 ms. Naming each step only adds
+// evidence: a HOST_FIXTURE_TIMEOUT then says which stage stalled instead of the
+// anonymous default label, and no assertion or threshold moves with it.
+const FIXTURE_WAIT_MS = 15_000
+const waitFor = (promise, step) => within(promise, FIXTURE_WAIT_MS, `host-web/${step}`)
 
 // Owns the real Desktop pipe + HTTP + unique Core lifetime seam. It uses only
 // isolated directories and public record mutations, never a model or daily data.
@@ -40,7 +45,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
   ], { cwd: repository, env: { ...process.env, TMPDIR: uploadScratch, TMP: uploadScratch, TEMP: uploadScratch, ROVAI_WEB_DOWNLOAD_MAX_BYTES: String(80 * 1024 * 1024) } })
   const controllers = []
   try {
-    await within(host.ready)
+    await waitFor(host.ready, 'host-ready')
     assert.equal((await host.request('host.web.status')).enabled, false)
     const authPath = join(dataDir, 'web-auth.json')
     let inheritedAcl
@@ -393,9 +398,9 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       controller.enqueue(new Uint8Array(64 * 1024))
     } })
     const interruptedUpload = fetch(`${origin}/api/v1/uploads`, { method: 'POST', headers: { Authorization: `Bearer ${first.token}`, 'X-Rovai-Upload-Command-Id': intent.commandId, 'Content-Type': `multipart/form-data; boundary=${boundary}` }, body: partial, duplex: 'half', signal: abort.signal }).catch(() => undefined)
-    await within((async () => { while ((await spools()).length === 0) await pause(10) })())
+    await waitFor((async () => { while ((await spools()).length === 0) await pause(10) })(), 'upload-spool-created')
     abort.abort(); await interruptedUpload
-    await within((async () => { while ((await spools()).length !== 0) await pause(10) })())
+    await waitFor((async () => { while ((await spools()).length !== 0) await pause(10) })(), 'upload-spool-drained')
     assert.equal((await (await authorized(first, 'uploads/reconcile', { method: 'POST', body: JSON.stringify(intent) })).json()).state, 'unbound')
     const upload = new FormData(); upload.append('intent', JSON.stringify(intent)); upload.append('file', new Blob([input]), 'web-source.txt')
     const uploadResponse = await request('uploads', { method: 'POST', headers: { Authorization: `Bearer ${first.token}` }, body: upload })
@@ -533,7 +538,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const stream = await fetch(`${origin}/api/v1/events`, { headers: { Authorization: `Bearer ${first.token}` }, signal: controller.signal })
     assert.equal(stream.status, 200)
     const reader = stream.body.getReader()
-    assert.match(new TextDecoder().decode((await within(reader.read())).value), /event: resync/)
+    assert.match(new TextDecoder().decode((await waitFor(reader.read(), 'sse-first-resync')).value), /event: resync/)
     const eventPreference = await call(first, 'notifications.preference.get')
     await call(first, 'notifications.preference.update', { commandId: crypto.randomUUID(), command: {
       expectedVersion: eventPreference.version, headsUpEnabled: !eventPreference.headsUpEnabled,
@@ -541,7 +546,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
         'turnIncompleteHeadsUpEnabled', 'singleChatHeadsUpEnabled', 'missionNeedsYouHeadsUpEnabled',
         'missionStatusHeadsUpEnabled', 'taskStatusHeadsUpEnabled', 'missionStatuses', 'taskStatuses'].map(key => [key, eventPreference[key]]))
     } })
-    await within((async () => {
+    await waitFor((async () => {
       let frames = ''
       while (!frames.includes('"notificationsChanged":true')) {
         const next = await reader.read()
@@ -550,13 +555,13 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       }
       assert.ok(!frames.includes('"teamsChanged":true'), 'unrelated notification events do not invalidate Teams')
       assert.ok(!frames.includes('"referencesChanged":true'), 'unrelated events do not refresh references')
-    })())
+    })(), 'sse-notifications-changed')
     const savedTeam = await call(first, 'teams.save', { commandId: crypto.randomUUID(), command: {
       teamId: null, expectedVersion: null, name: 'Web SSE Team', guidance: '',
       memberAgentIds: [profiles[0].agentId], defaultLeadAgentId: profiles[0].agentId
     } })
     assert.equal(savedTeam.status, 'applied', JSON.stringify(savedTeam))
-    await within((async () => {
+    await waitFor((async () => {
       let frames = ''
       while (!frames.includes('"teamsChanged":true')) {
         const next = await reader.read()
@@ -564,12 +569,12 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
         frames += new TextDecoder().decode(next.value)
       }
       assert.ok(!frames.includes('Web SSE Team'), 'SSE exposes invalidation, not private Team contents')
-    })())
+    })(), 'sse-teams-changed')
     const referenceSource = (await call(first, 'camps.open', { threadId, traceId: crypto.randomUUID() })).thread
     assert.equal((await call(first, 'camps.rename', { commandId: crypto.randomUUID(), command: {
       threadId, expectedVersion: referenceSource.version, title: 'Reference source renamed'
     } })).status, 'applied')
-    await within((async () => {
+    await waitFor((async () => {
       let frames = ''
       while (!frames.includes('"referencesChanged":true')) {
         const next = await reader.read()
@@ -577,14 +582,14 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
         frames += new TextDecoder().decode(next.value)
       }
       assert.ok(!frames.includes('Reference source renamed') && !frames.includes('camps.rename'), 'SSE carries only the reference invalidation bit')
-    })())
+    })(), 'sse-references-changed')
     const otherReaders = []
     for (const session of [first, second]) {
       const controller = new AbortController(); controllers.push(controller)
       const response = await fetch(`${origin}/api/v1/events`, { headers: { Authorization: `Bearer ${session.token}` }, signal: controller.signal })
       assert.equal(response.status, 200, 'one client filling its quota must not deny another client')
       const reader = response.body.getReader()
-      assert.match(new TextDecoder().decode((await within(reader.read())).value), /event: resync/)
+      assert.match(new TextDecoder().decode((await waitFor(reader.read(), 'sse-quota-reader-resync')).value), /event: resync/)
       otherReaders.push(reader)
     }
     assert.equal((await authorized(first, 'events')).status, 429, 'a third stream must exceed only this session quota')
@@ -603,7 +608,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       return async done => {
         drain()
         while (!done(pending)) {
-          const next = await within(reader.read())
+          const next = await waitFor(reader.read(), 'sse-frame')
           assert.equal(next.done, false, 'an invalidation stream stays open')
           buffered += decoder.decode(next.value, { stream: true })
           drain()
@@ -845,13 +850,13 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.equal((await fetch(origin + slowGrant.url)).status, 429, 'one active GET per ticket')
     assert.equal((await call(first, 'app.info')).name, info.name, 'slow transfer leaves the business queue available')
     slow.destroy()
-    await within((async () => {
+    await waitFor((async () => {
       for (;;) {
         const response = await fetch(origin + slowGrant.url)
         if (response.status === 200) { await response.body.cancel(); return }
         assert.equal(response.status, 429); await pause(10)
       }
-    })())
+    })(), 'download-slow-ticket-released')
     // Appending after admission neither extends Content-Length nor triggers a
     // final version/EOF check. The open response sends its declared byte count.
     const growingGrant = await grant(transferSource)
@@ -875,7 +880,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     let partialLength = 0
     const interrupted = new Promise(resolve => { changing.on('data', bytes => { partialLength += bytes.length }); changing.on('error', () => resolve(true)); changing.on('end', () => resolve(false)) })
     changing.resume()
-    assert.equal(await within(interrupted), true)
+    assert.equal(await waitFor(interrupted, 'download-interrupted-settled'), true)
     assert.ok(partialLength < changingGrant.byteSize)
     // Logout blocks new admissions but does not revoke an already admitted stream.
     // Fork an authenticated Session: including the Windows failed-persistence
@@ -1070,9 +1075,9 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const deletionDatabase = new DatabaseSync(join(dataDir, 'rovai.sqlite'), { readOnly: true })
     try {
       const cleanup = deletionDatabase.prepare("SELECT status, error_code FROM camp_attachment_view_operation WHERE kind = 'camp_delete_cleanup' AND command_id = ?")
-      await within((async () => {
+      await waitFor((async () => {
         while (cleanup.get(deleted.payload.operationId)?.status !== 'completed') await pause(50)
-      })()).catch(error => { throw new Error(`${error.message}: ${JSON.stringify(cleanup.get(deleted.payload.operationId))}\n${host.stderr()}`) })
+      })(), 'camp-delete-cleanup-completed').catch(error => { throw new Error(`${error.message}: ${JSON.stringify(cleanup.get(deleted.payload.operationId))}\n${host.stderr()}`) })
     } finally { deletionDatabase.close() }
     assert.deepEqual(await call(first, 'camps.deletionIssues'), [], 'completed cleanup cannot reappear on refresh')
     const repeatedDelete = await call(first, 'camps.delete', { ...deleteParams, commandId: crypto.randomUUID() })
@@ -1099,7 +1104,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.notEqual(rotated.administratorToken, administrator)
     assert.equal((await authorized(first, 'capabilities')).status, 401)
     assert.equal((await authorized(second, 'capabilities')).status, 401)
-    const expectClosed = reader => within((async () => { for (;;) { if ((await reader.read()).done) return true } })())
+    const expectClosed = reader => waitFor((async () => { for (;;) { if ((await reader.read()).done) return true } })(), 'sse-stream-closed')
     assert.equal(await expectClosed(reader), true, 'rotation must close active SSE after draining prior invalidations')
     reader.releaseLock()
     for (const reader of otherReaders) {
@@ -1204,14 +1209,14 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     fresh.stream.controller.abort()
     const reply = await host.request('core.shutdown', { protocolVersion: 3, deadlineMs: 10_000 })
     assert.equal(reply.controlledShutdownCyclePersisted, true)
-    assert.equal((await within(host.closed)).code, 0)
+    assert.equal((await waitFor(host.closed, 'host-stopped')).code, 0)
     await assert.rejects(fetch(restarted.origin, { signal: AbortSignal.timeout(2000) }))
     assert.equal(host.unmatchedResponses.length, 0, 'Web correlation responses must never leak into Desktop stdout')
     assert.ok(!host.stderr().includes(administrator), 'management credentials must not enter logs')
     assert.ok(!host.stderr().includes(first.token), 'session credentials must not enter logs')
     const reopened = launch([...coreDataDirectoryArguments(dataDir), '--skill-library-root', join(dataDir, 'skills'), '--mcp-config-path', join(dataDir, 'mcp.json')])
     try {
-      await within(reopened.ready)
+      await waitFor(reopened.ready, 'reopened-host-ready')
       const reopenedWeb = await reopened.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: ownedUiDirectory })
       assert.equal(reopenedWeb.administratorToken, restarted.administratorToken)
       const recoveredSession = await fetch(`${reopenedWeb.origin}/api/v1/session`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${beforeExit.token}` }, body: JSON.stringify({ editor: { clientId: beforeExit.clientId, proof: beforeExit.editorProof } }) })
@@ -1230,7 +1235,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     } finally { await reopened.close() }
     const disabled = launch([...coreDataDirectoryArguments(dataDir), '--skill-library-root', join(dataDir, 'skills'), '--mcp-config-path', join(dataDir, 'mcp.json')])
     try {
-      await within(disabled.ready)
+      await waitFor(disabled.ready, 'disabled-session-host-ready')
       // Explicit stop also revokes persisted Sessions before the first listener
       // start in a reopened Desktop Host, where credentials are still lazy.
       await disabled.request('host.web.stop')
@@ -1265,23 +1270,23 @@ test('Host clock consumes scheduled occurrences with Web stopped and in standalo
     child.stdout.on('data', collect); child.stderr.on('data', collect)
     const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))
     standalone = { child, closed }
-    await within((async () => {
+    await waitFor((async () => {
       while (!log.includes('Host Core is ready')) {
         assert.equal(child.exitCode, null, log)
         await pause(50)
       }
-    })())
+    })(), 'standalone-core-ready')
   }
   const stopStandalone = async () => {
     standalone.child.kill('SIGTERM')
     // This owner checks persisted scheduling, including reopening afterward.
     // Node's Windows SIGTERM is forced termination, not a console Ctrl-C event;
     // native controlled shutdown remains a separate, unqualified console seam.
-    assert.deepEqual(await within(standalone.closed), process.platform === 'win32'
+    assert.deepEqual(await waitFor(standalone.closed, 'standalone-stopped'), process.platform === 'win32'
       ? { code: null, signal: 'SIGTERM' } : { code: 0, signal: null })
   }
   try {
-    await within(desktop.ready)
+    await waitFor(desktop.ready, 'scheduler-host-ready')
     const [member] = await desktop.request('members.list')
     // Leave ten seconds of setup margin even just before a minute boundary.
     const firstAt = Math.ceil((Date.now() + 10_000) / 60_000) * 60_000
@@ -1343,7 +1348,7 @@ test('Host clock consumes scheduled occurrences with Web stopped and in standalo
     await waitForOccurrence(desktopId, firstAt)
     const reply = await desktop.request('core.shutdown', { protocolVersion: 3, deadlineMs: 10_000 })
     assert.equal(reply.controlledShutdownCyclePersisted, true)
-    assert.equal((await within(desktop.closed)).code, 0)
+    assert.equal((await waitFor(desktop.closed, 'scheduler-host-stopped')).code, 0)
     await startStandalone()
     await waitForOccurrence(standaloneId, firstAt + 60_000)
     await stopStandalone()

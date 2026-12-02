@@ -21,6 +21,9 @@ import {
   type AccountDraftState, type SettingsPersonalProps
 } from './SettingsPersonal'
 import { ConnectionsSection, DeviceSection, RuntimeSection, WorkspaceDirectorySection, type SettingsMachineProps } from './SettingsMachine'
+// Web 账号区：两个组件由 `apps/web` 提供，Desktop 不注入端口时整块不渲染（见 business-environment.ts）。
+import { AuthAccountSection } from '../../../../../web/src/AuthAccountSection'
+import { AdminConsole } from '../../../../../web/src/AdminConsole'
 import type { ProductRuntimeKind } from './runtime-setup-service'
 import type { SettingsLeaveGuard } from './settings-navigation'
 export type { SettingsLeaveGuard } from './settings-navigation'
@@ -219,7 +222,9 @@ function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
   switch (section) {
     case 'account': return <>
       <AccountSection {...slot.personal}/>
-      <CloudAccountsSection environment={slot.personal.environment} theme={slot.personal.theme}/>
+      {/* Web 账号区（需在 Host 上登录的账号）：Desktop 不注入端口，所以桌面版仍然只有个人资料区。*/}
+      {slot.personal.environment.account && <AuthAccountSection port={slot.personal.environment.account}/>}
+      {slot.personal.environment.admin && <AdminConsole port={slot.personal.environment.admin}/>}
     </>
     case 'preferences': return <PreferencesSection {...slot.personal}/>
     case 'notifications': return <NotificationsSection {...slot.personal}/>
@@ -234,7 +239,11 @@ function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
   }
 }
 
-/** 「账户」里的云账号端口：Desktop 不注入 `cloudPeople`，所以这块在桌面版整块不出现。
+/** 已退役：「发成员 Token」的旧云账号区不再挂载（Web 账号改用 `AuthAccountSection`，
+ * 成员邀请与停用改用 `AdminConsole`，发的是邀请链接而不是可登录口令）。
+ * 下面这组导出保留仅为兼容旧引用。
+ *
+ * 「账户」里的云账号端口：Desktop 不注入 `cloudPeople`，所以这块在桌面版整块不出现。
  * 读取、新建、移除三个能力缺一个就整块不画——只读名册不叫管理，也不该让人以为能新建。 */
 export function cloudAccountsPort(environment: BusinessEnvironment): CloudPeopleApi | null {
   const value: unknown = environment.cloudPeople

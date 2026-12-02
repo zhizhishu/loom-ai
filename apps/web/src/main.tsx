@@ -4,6 +4,10 @@ import { takeLoginTicket } from './login-ticket'
 import { StrictMode, useEffect, useState, useRef } from 'react'
 import { HostWorkspacePicker } from './HostWorkspacePicker'
 import { WebLogin } from './WebLogin'
+import type { AuthProviderKind, AuthStatus, InviteRedeemInput, OAuthIntent, PasswordLoginInput } from './WebLogin'
+import type { AccountUser, AuthAccountPort } from './AuthAccountSection'
+import type { AdminConsolePort } from './AdminConsole'
+import type { BusinessEnvironment } from '../../desktop/src/renderer/src/business-environment'
 import { WebConnectionRecovery } from './WebConnectionRecovery'
 import { browserGeneralPreferences } from './general-preferences'
 import { createLoginLanguagePreferences } from './login-language'
@@ -15,7 +19,7 @@ import { LoomApp } from '../../desktop/src/renderer/src/loom-native/LoomApp'
 import { readSettingsSectionLink, settingsSectionHref, type SettingsSectionId } from '../../desktop/src/renderer/src/loom-native/settings-sections'
 import { ThreadClientProvider } from '../../desktop/src/renderer/src/camp-client'
 import { CurrentUserProfileProvider } from '../../desktop/src/renderer/src/CurrentUserProfile'
-import { ConsoleClient, HttpRequestError, type ConnectionState } from './client'
+import { ConsoleClient, HttpRequestError, type ConnectionState, type WebOAuthIntent } from './client'
 import { registerWorkspaceFileReader, registerWorkspaceTreeLoader, type WorkspaceTreeModel } from '../../desktop/src/renderer/src/WorkspaceProjectTree'
 import { UploadStatus } from './UploadStatus'
 import { createThreadAdapter, browserPlatform } from './camp-adapter'
@@ -78,6 +82,28 @@ function applyLoginTheme(): void {
   document.documentElement.style.colorScheme = loginTheme.matches ? 'dark' : 'light'
 }
 applyLoginTheme()
+
+/**
+ * 邀请链接：`#invite=` 与 `?invite=` 都接受，读到的同时就从地址里抹掉（与扫码票同一纪律：
+ * 一次性材料不进历史记录、不进 state 以外的存储）。其余 hash/query 原样保留，
+ * 所以 Host 的 `#login-ticket=` 回跳与本读取互不覆盖。
+ */
+function takeInviteToken(location: Pick<Location, 'hash' | 'pathname' | 'search'> = window.location,
+  history: Pick<History, 'state' | 'replaceState'> = window.history): string | null {
+  const fragment = new URLSearchParams(location.hash.slice(1))
+  const query = new URLSearchParams(location.search)
+  const fromHash = fragment.get('invite')
+  const fromQuery = query.get('invite')
+  if (fromHash === null && fromQuery === null) return null
+  fragment.delete('invite')
+  query.delete('invite')
+  const search = query.toString()
+  const hash = fragment.toString()
+  history.replaceState(history.state, '', location.pathname + (search ? `?${search}` : '') + (hash ? `#${hash}` : ''))
+  // 只挡空值；格式与有效期由 Host 裁决，本页不提前判死一个邀请。
+  return (fromHash ?? fromQuery ?? '').trim() || null
+}
+const startupInvite = takeInviteToken()
 let startupScanning = false
 let retryStartup: (() => Promise<boolean>) | null = null
 const recovery = (async () => {
@@ -104,6 +130,43 @@ const recovery = (async () => {
 const loginPreferences = createLoginLanguagePreferences(browserGeneralPreferences(null))
 const loginLanguageApi = loginPreferences.api
 
+/**
+ * Web 账号区的两个端口：组件是纯受控展示层，Host 调用全部走 ConsoleClient 的认证通道，
+ * 本函数只做装配，不读写任何凭据。端口只在 Web 接线里注入（Desktop 环境从不经过这里，
+ * `account` / `admin` 在桌面版恒缺省，所以那两块也不出现）。
+ */
+function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleClient,
+  onError: (message: string) => void, identity: AccountUser | null): void {
+  const account: AuthAccountPort = {
+    load: () => transport.accountSnapshot(),
+    // 绑定的整页跳转由接线层发起；失败时只有这里能说清楚。
+    beginBind: kind => { void transport.startOAuth(kind, 'bindSelf').catch(error => onError(error instanceof Error ? error.message : '绑定没有开始，请重试。')) },
+    unbind: kind => transport.unbindCredential(kind),
+    setPassword: input => transport.setAccountPassword(input),
+    revokeDevice: async deviceId => { await transport.revokeDevice(deviceId) }
+  }
+  environment.account = account
+  // 管理台只给 `/auth/me` 明说的 Owner：读不到或角色不符就不挂入口，不拿会话里的角色猜。
+  if (identity?.role !== 'owner') return
+  environment.admin = {
+    viewer: { userId: identity.userId, role: 'owner' },
+    settings: () => transport.adminSettings(),
+    saveSettings: input => transport.saveAdminSettings(input),
+    invites: () => transport.adminInvites(),
+    createInvite: input => transport.adminCreateInvite(input),
+    revokeInvite: inviteId => transport.adminRevokeInvite(inviteId),
+    users: () => transport.adminUsers(),
+    setUserStatus: input => transport.adminSetUserStatus(input),
+    deleteUser: input => transport.adminDeleteUser(input),
+    inspect: userId => transport.adminInspect(userId),
+    prepareFile: input => transport.adminPrepareFile(input),
+    prepareExport: input => transport.adminPrepareExport(input)
+    // `resetPassword` 暂不注入：现版 AdminConsole 只会画 Host 生成的临时密码，而这个 Host 要求
+    // 管理员自己给 identifier + 新密码（client.adminResetPassword 已按该输入契约就位）。
+    // 等 AdminConsole 改成输入式后，在这里补一行 `resetPassword: input => transport.adminResetPassword(input)`。
+  }
+}
+
 function WebEntry() {
   const t = useUiText()
   const [workspaceChoice, setWorkspaceChoice] = useState<{ resolve(value: WorkspaceSelection | null): void } | null>(null)
@@ -119,6 +182,10 @@ function WebEntry() {
   const [restoring, setRestoring] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [connection, setConnection] = useState<ConnectionState>('connecting')
+  // 邀请 token 只在本页状态里活一次：拿到后立刻从地址抹除（`takeInviteToken`），不写存储。
+  const [inviteToken, setInviteToken] = useState<string | null>(startupInvite)
+  // 三种取值刻意分开：null = 已接线但还没读到；undefined = 读不到（退回旧 Token 入口）；对象 = Host 的答复。
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null | undefined>(null)
   const adapterRef = useRef<ReturnType<typeof createThreadAdapter> | null>(null)
   const preparing = useRef<Promise<void> | null>(null)
   const openWorkspace = (): Promise<void> => {
@@ -129,6 +196,9 @@ function WebEntry() {
       // An explicit login-page choice transfers once; passive detection never replaces a saved owner preference.
       try { await loginPreferences.transferTo(next.environment.preferences.generalPreferences) }
       catch { setError('语言偏好未能保存，请重试。') }
+      // `/auth/me` 是 Owner 标记的唯一来源；读不到就只挂账号区、不挂管理台，也不拿会话里的角色猜。
+      const identity = await transport.accountSnapshot().then(snapshot => snapshot.user).catch(() => null)
+      attachWebAccount(next.environment, transport, message => setError(message), identity)
       adapterRef.current = next
       setAdapter(next)
     })().finally(() => { preparing.current = null })
@@ -151,6 +221,18 @@ function WebEntry() {
     if (!authenticated) return
     return transport.subscribe(change => adapter?.invalidate(change), setConnection)
   }, [authenticated, authGeneration, adapter])
+  useEffect(() => {
+    if (authenticated) return
+    let active = true
+    // 先画“正在读取登录方式”，读到才换主入口；读不到就退回旧 Token 入口并说明原因。
+    setAuthStatus(null)
+    void transport.authStatus().then(status => { if (active) setAuthStatus(status) }, error => {
+      if (!active) return
+      setAuthStatus(undefined)
+      setError(error instanceof Error ? error.message : '读取登录方式失败，请重试。')
+    })
+    return () => { active = false }
+  }, [authenticated, authGeneration])
   useEffect(() => {
     let cancelled = false
     void recovery.then(async restored => {
@@ -203,6 +285,9 @@ function WebEntry() {
   useEffect(() => {
     let active = true
     const scanned = (): void => {
+      // 邀请片段先抹除并收进状态；它不参与后面的扫码票解析。
+      const invite = takeInviteToken()
+      if (invite) setInviteToken(invite)
       let ticket: string | null
       try { ticket = takeLoginTicket() } catch (e) { setError(e instanceof Error ? e.message : '扫码登录失败。'); return }
       if (ticket === null) return
@@ -229,6 +314,36 @@ function WebEntry() {
     } catch (e) { setError(e instanceof TypeError ? '暂时无法连接，请检查网络后重试。' : e instanceof Error ? e.message : '登录失败，请重试。') }
     finally { setBusy(false) }
   }
+  /** 账号密码登录：失败原样抛回给登录页，由它就地显示 Host 的话。 */
+  const passwordLogin = async (input: PasswordLoginInput): Promise<void> => {
+    if (busy || restoring) throw new Error('登录正在进行中，请稍候。')
+    setBusy(true); setError(null); retryStartup = null
+    try {
+      await transport.loginWithPassword(input)
+      await openWorkspace()
+      setAuthenticated(true)
+    } finally { setBusy(false) }
+  }
+  /** 邀请注册：同一张 ticket 通道；成功后邀请链接不再有意义，立刻从状态里消掉。 */
+  const redeemInvite = async (input: InviteRedeemInput): Promise<void> => {
+    if (busy || restoring) throw new Error('登录正在进行中，请稍候。')
+    setBusy(true); setError(null); retryStartup = null
+    try {
+      await transport.redeemInvite(input)
+      setInviteToken(null)
+      await openWorkspace()
+      setAuthenticated(true)
+    } finally { setBusy(false) }
+  }
+  /** 第三方登录是整页跳转：成功时浏览器已经离开本页，这里只负责报告没开始的原因。
+   *  带着邀请 token 点登录 = 用这个账号接受邀请（Q6：`login` 映成 `redeemInvite`）。 */
+  const oauthLogin = (provider: AuthProviderKind, intent: OAuthIntent): void => {
+    if (busy || restoring) return
+    const wire: WebOAuthIntent = intent === 'claim-owner' ? 'claimOwner' : inviteToken ? 'redeemInvite' : 'login'
+    setError(null)
+    void transport.startOAuth(provider, wire, inviteToken ? { inviteToken } : {})
+      .catch(error => setError(error instanceof Error ? error.message : '第三方登录没有开始，请重试。'))
+  }
   const current = adapter
   if (readyLanguageApi !== languageApi || (restoring && !current)) return <div className="language-bootstrap" aria-busy="true" />
   return <>
@@ -245,7 +360,9 @@ function WebEntry() {
     </WebConnectionRecovery>
     {!authenticated && <WebLogin languageApi={languageApi} hostKind={hostKind}
       status={scanning ? 'scanning' : restoring ? 'restoring' : busy ? 'submitting' : null}
-      error={error} onLogin={token => { void login(token) }} />}
+      error={error} onLogin={token => { void login(token) }}
+      authStatus={authStatus} inviteToken={inviteToken}
+      onPasswordLogin={passwordLogin} onOAuthLogin={oauthLogin} onRedeemInvite={redeemInvite} />}
   </>
 }
 
