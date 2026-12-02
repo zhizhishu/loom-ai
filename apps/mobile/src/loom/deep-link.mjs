@@ -33,6 +33,12 @@ const SCHEME = /^loom:\/\//i;
 const THREAD_PREFIX = 'thread/';
 const THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
+/** Credentials are handled out-of-band, never by parseLoomDeepLink or router params. */
+export function isAuthCallbackLink(rawUrl) {
+  return typeof rawUrl === 'string' && rawUrl.length <= MAX_INPUT_LENGTH &&
+    (/^loom:\/\/auth-ticket#/i.test(rawUrl) || /^https?:\/\/[^\s]+\/#login-(?:ticket|error)=/.test(rawUrl));
+}
+
 /** The longest thread id a link may carry. */
 export const MAX_THREAD_ID_LENGTH = 128;
 

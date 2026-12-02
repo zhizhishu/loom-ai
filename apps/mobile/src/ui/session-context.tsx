@@ -12,10 +12,10 @@ import {
   useState,
   type ReactNode
 } from 'react'
-import { LoomMobileClient, LoomSessionRequired } from '../loom/client.mjs'
+import { LoomMobileClient, LoomSessionRequired, probeAuthStatus } from '../loom/client.mjs'
 import { createDeviceStore, normalizeDeviceLabel } from '../loom/device-store.mjs'
 import { normalizeApiBase } from '../loom/endpoint.mjs'
-import { parseLoginTicketUrl } from '../loom/login-ticket.mjs'
+import { parseBoundLoginTicket, parseLoginErrorFragment } from '../loom/login-ticket.mjs'
 import { createSavedServersStore } from '../loom/saved-servers.mjs'
 
 /**
@@ -399,6 +399,10 @@ export interface LoomSessionValue {
   /** False until the saved list has been read; an unread list is not an empty one. */
   serversReadable: boolean
   authError: string | null
+  probeServerAuth(apiBase: string): ReturnType<typeof probeAuthStatus>
+  signInWithPassword(apiBase: string, identifier: string, password: string): Promise<string | null>
+  cancelSignIn(): void
+  handleAuthCallback(url: string): Promise<void>
   signInWithToken(originInput: string, token: string): Promise<string | null>
   signInWithTicket(originInput: string, ticketLink: string): Promise<string | null>
   signOut(): Promise<void>
@@ -462,6 +466,25 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
   const unsubscribeRef = useRef<(() => void) | null>(null)
   const pendingRef = useRef<Map<string, PendingEntry>>(new Map())
   const generationRef = useRef(0)
+  const attemptRef = useRef(0)
+  const authTargetRef = useRef<{ origin: string; server: boolean } | null>(null)
+
+  const cancelSignIn = useCallback(() => {
+    attemptRef.current += 1
+    authTargetRef.current = null
+  }, [])
+
+  const probeServerAuth = useCallback(async (apiBase: string) => {
+    cancelSignIn()
+    const attempt = attemptRef.current
+    const normalized = normalizeApiBase(apiBase)
+    if (normalized.ok) authTargetRef.current = { origin: normalized.url as string, server: true }
+    const result = await probeAuthStatus(apiBase, { fetch: expoFetch })
+    if (attemptRef.current === attempt && authTargetRef.current) {
+      authTargetRef.current.server = result.kind === 'server' || result.kind === 'probe_error'
+    }
+    return result
+  }, [cancelSignIn])
 
   const publishPending = useCallback(() => {
     setPendingCommands(
@@ -526,8 +549,9 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
     () => () => {
       unsubscribeRef.current?.()
       unsubscribeRef.current = null
+      cancelSignIn()
     },
-    []
+    [cancelSignIn]
   )
 
   const attach = useCallback((next: LoomMobileClient, nextOrigin: string) => {
@@ -550,16 +574,39 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
     setStatus('signed-in')
   }, [bumpGeneration, dropAllPending])
 
+  const signInWithPassword = useCallback(async (apiBase: string, identifier: string, password: string) => {
+    const normalized = normalizeApiBase(apiBase)
+    if (!normalized.ok) return normalized.error as string
+    const attempt = ++attemptRef.current
+    const startedAt = generationRef.current
+    // Members never inherit an origin-wide Host device/editor identity.
+    const next = new LoomMobileClient(normalized.url as string, { fetch: expoFetch })
+    try {
+      await next.loginWithPassword(identifier, password)
+    } catch (error) {
+      return attemptRef.current !== attempt ? 'Sign-in was superseded.' : describeError(error, 'Server sign-in did not complete.')
+    }
+    if (attemptRef.current !== attempt || generationRef.current !== startedAt) {
+      void next.logout().catch(() => undefined)
+      return 'Sign-in was superseded.'
+    }
+    authTargetRef.current = null
+    attach(next, normalized.url as string)
+    try { await store().record(normalized.url); publishSavedServers() } catch { /* address only */ }
+    return null
+  }, [attach, store, publishSavedServers])
+
   const signInWithToken = useCallback(
     async (originInput: string, token: string) => {
       const normalized = normalizeApiBase(originInput)
       if (!normalized.ok) return normalized.error as string
+      const attempt = ++attemptRef.current
       const startedAt = generationRef.current
+      const authTarget = authTargetRef.current
       const next = new LoomMobileClient(normalized.url as string, {
         fetch: expoFetch,
-        // The pairing this phone already has with this server, if any; the Session
-        // itself is never restored and never stored.
-        deviceStore: deviceStore(),
+        // Only a positively identified personal/legacy Host may resume pairing.
+        deviceStore: authTarget && authTarget.origin === normalized.url && !authTarget.server ? deviceStore() : null,
         deviceLabel: currentDeviceLabel()
       })
       try {
@@ -567,10 +614,11 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         return describeError(error, 'Sign-in did not complete. Check the server address and the token.')
       }
-      if (generationRef.current !== startedAt) {
+      if (attemptRef.current !== attempt || generationRef.current !== startedAt) {
         void next.logout().catch(() => undefined)
         return 'Sign-in was superseded.'
       }
+      authTargetRef.current = null
       attach(next as LoomMobileClient, normalized.url as string)
       try {
         await store().record(normalized.url)
@@ -587,13 +635,17 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
     async (originInput: string, ticketLink: string) => {
       const normalized = normalizeApiBase(originInput)
       if (!normalized.ok) return normalized.error as string
-      // The link must belong to the server the user chose; the ticket is never echoed back.
-      const parsed = parseLoginTicketUrl(ticketLink, normalized.url)
-      if (!parsed.ok) return parsed.error as string
+      // Web callbacks remain bound to the explicitly selected server.
+      const callbackError = parseLoginErrorFragment(ticketLink, normalized.url as string)
+      if (callbackError.ok) return callbackError.message
+      const parsed = parseBoundLoginTicket(ticketLink, normalized.url as string)
+      if (!parsed.ok) return parsed.error
+      const attempt = ++attemptRef.current
       const startedAt = generationRef.current
+      const authTarget = authTargetRef.current
       const next = new LoomMobileClient(normalized.url as string, {
         fetch: expoFetch,
-        deviceStore: deviceStore(),
+        deviceStore: authTarget && authTarget.origin === normalized.url && !authTarget.server ? deviceStore() : null,
         deviceLabel: currentDeviceLabel()
       })
       try {
@@ -601,10 +653,11 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         return describeError(error, 'Scan sign-in did not complete. Generate a new QR code on the Host.')
       }
-      if (generationRef.current !== startedAt) {
+      if (attemptRef.current !== attempt || generationRef.current !== startedAt) {
         void next.logout().catch(() => undefined)
         return 'Sign-in was superseded.'
       }
+      authTargetRef.current = null
       attach(next as LoomMobileClient, normalized.url as string)
       try {
         await store().record(normalized.url)
@@ -617,7 +670,19 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
     [attach, deviceStore, store, publishSavedServers]
   )
 
+  const handleAuthCallback = useCallback(async (url: string) => {
+    const target = authTargetRef.current
+    if (!target || client !== null) {
+      setAuthError('Choose the server on the sign-in screen before opening a login ticket.')
+      return
+    }
+    const attempt = attemptRef.current
+    const failure = await signInWithTicket(target.origin, url)
+    if (failure !== null && authTargetRef.current === target && attemptRef.current <= attempt + 1) setAuthError(failure)
+  }, [client, signInWithTicket])
+
   const signOut = useCallback(async () => {
+    cancelSignIn()
     const active = client
     unsubscribeRef.current?.()
     unsubscribeRef.current = null
@@ -633,9 +698,10 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
       // The Session is already gone from this app; a failed logout is not a user problem.
       await active.logout().catch(() => undefined)
     }
-  }, [client, dropAllPending, bumpGeneration])
+  }, [client, dropAllPending, bumpGeneration, cancelSignIn])
 
   const reportSessionLost = useCallback((message: string) => {
+    cancelSignIn()
     unsubscribeRef.current?.()
     unsubscribeRef.current = null
     dropAllPending()
@@ -646,7 +712,7 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
     setConnectionState('unauthenticated')
     setAuthError(message)
     setStatus('signed-out')
-  }, [bumpGeneration, dropAllPending])
+  }, [bumpGeneration, dropAllPending, cancelSignIn])
 
   useEffect(() => {
     if (client === null) return
@@ -831,6 +897,10 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
       savedServers,
       serversReadable,
       authError,
+      probeServerAuth,
+      signInWithPassword,
+      cancelSignIn,
+      handleAuthCallback,
       signInWithToken,
       signInWithTicket,
       signOut,
@@ -855,6 +925,10 @@ export function LoomSessionProvider({ children }: { children: ReactNode }) {
       savedServers,
       serversReadable,
       authError,
+      probeServerAuth,
+      signInWithPassword,
+      cancelSignIn,
+      handleAuthCallback,
       signInWithToken,
       signInWithTicket,
       signOut,

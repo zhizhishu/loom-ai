@@ -1,6 +1,9 @@
 name: LOOM mobile iOS unsigned IPA (manual)
 
-# Manual-only macOS 15 build of `apps/mobile` that packs an UNSIGNED device IPA.
+# Manual/trial-branch macOS 26 build of `apps/mobile` that packs an UNSIGNED device IPA.
+# LOOM_APP_INTENTS=1 compiles LoomIntents.swift into the app and LoomWidgets.swift into
+# the embedded LoomWidgets.appex extension; both participate in the device build.
+# The app and every embedded extension must remain unsigned with MinimumOSVersion <= 17.0.
 #
 # This is the wired counterpart of `apps/mobile/ci/ios-macos15-build.yml`. That template has
 # to stay in `apps/mobile/ci/` under its own name (`plugins.test.mjs` asserts the same file
@@ -128,9 +131,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The same suites as `node --test apps/mobile/tests apps/mobile/plugins` (88 cases
-          # on Node 24): this test runner takes positional arguments as test files or globs,
-          # not as directories, so both directories are expanded to their `*.test.mjs` files.
+          # The install-free suites include the native iOS gate tests. This test runner
+          # takes positional arguments as test files or globs, not as directories, so
+          # both directories are expanded to their `*.test.mjs` files.
           node --test apps/mobile/tests/*.test.mjs apps/mobile/plugins/*.test.mjs
 
       - name: Type-check the app
@@ -140,23 +143,46 @@ jobs:
           set -euo pipefail
           ./node_modules/.bin/tsc --noEmit -p tsconfig.json
 
-      # `LOOM_APP_INTENTS` is set empty on purpose: with its gate off,
-      # `./plugins/with-app-intents` only guarantees the `loom` URL scheme and never opens
-      # the Xcode project, so this build has no widget or App Intents target.
+      # Enable App Intents wiring: LoomIntents.swift joins the app target, and
+      # LoomWidgets.swift joins LoomWidgets.appex, which is compiled and embedded.
+      # The artifact gate below requires the extension and iOS 17.0 compatibility.
       - name: Generate the iOS project without installing again
         shell: bash
         working-directory: apps/mobile
         env:
-          LOOM_APP_INTENTS: ''
+          LOOM_APP_INTENTS: '1'
         run: |
           set -euo pipefail
           ./node_modules/.bin/expo prebuild --platform ios --no-install
           test -d ios
           test -f ios/Podfile
+          # xcode.addTarget('app_extension', ...) owns the Embed Foundation Extensions
+          # copy phase. Verify its output instead of adding a second embed phase.
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const xcode = require('xcode');
+          const projects = fs.readdirSync('ios').filter(name => name.endsWith('.xcodeproj'));
+          assert.equal(projects.length, 1, 'Expected one generated Xcode project');
+          const project = xcode.project(`ios/${projects[0]}/project.pbxproj`);
+          project.parseSync();
+          const objects = project.hash.project.objects;
+          const targets = Object.values(objects.PBXNativeTarget).filter(value => value?.isa === 'PBXNativeTarget');
+          const widgets = targets.filter(target => target.name.replaceAll('"', '') === 'LoomWidgets');
+          assert.equal(widgets.length, 1, 'Expected exactly one LoomWidgets extension target');
+          const app = targets.find(target => target.productType?.replaceAll('"', '') === 'com.apple.product-type.application');
+          assert.ok(app, 'Expected an app target');
+          const embedPhases = app.buildPhases.map(phase => objects.PBXCopyFilesBuildPhase?.[phase.value])
+            .filter(phase => phase && String(phase.dstSubfolderSpec) === '13');
+          assert.equal(embedPhases.length, 1, 'Expected exactly one Embed Foundation Extensions phase');
+          const embedded = embedPhases[0].files.filter(file =>
+            objects.PBXBuildFile[file.value]?.fileRef === widgets[0].productReference);
+          assert.equal(embedded.length, 1, 'LoomWidgets.appex must be embedded exactly once');
+          JS
 
       # The Xcode names come from `app.json`'s `expo.name` ("LOOM"); `app.config.ts` only
       # supplies that as a fallback (`name: config.name ?? 'LOOM'`) and the config plugin
-      # leaves the project name alone with its gate off. Expo turns the display name into
+      # leaves the app project name alone. Expo turns the display name into
       # the project name, so "LOOM" means ios/LOOM.xcodeproj, LOOM.xcworkspace, scheme
       # LOOM and Release-iphoneos/LOOM.app. This step derives the expectation; the steps
       # after `pod install` and after the build read the generated files back and refuse to
@@ -197,7 +223,13 @@ jobs:
             echo "Selecting $selected"
             sudo xcode-select -s "$selected/Contents/Developer"
           fi
-          xcodebuild -version
+          xcode_version=$(xcodebuild -version)
+          printf '%s\n' "$xcode_version"
+          xcode_major=$(printf '%s\n' "$xcode_version" | sed -nE 's/^Xcode ([0-9]+)(\..*)?$/\1/p')
+          if [[ ! "$xcode_major" =~ ^[0-9]+$ ]] || [ "$xcode_major" -lt 26 ]; then
+            echo "::error title=Xcode 26 required::Cannot confirm xcodebuild major version >= 26."
+            exit 1
+          fi
           swift --version
 
       - name: Install native pods
@@ -308,12 +340,69 @@ jobs:
             exit 1
           fi
           test -f "$app/Info.plist"
+          test -d "$app/PlugIns/LoomWidgets.appex"
+          test -f "$app/PlugIns/LoomWidgets.appex/Info.plist"
+
+          # One read-only validator for the built app and the final ZIP's decompressed
+          # bytes. Never rewrite MinimumOSVersion or remove signatures to make it pass.
+          cat > "$RUNNER_TEMP/loom-native-ios-gate.py" <<'PY'
+          import pathlib
+          import plistlib
+          import re
+          import sys
+          import zipfile
+
+          def minimum_os_version(value):
+              if not isinstance(value, str) or re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", value) is None:
+                  raise ValueError(f"Missing or malformed MinimumOSVersion: {value!r}")
+              version = tuple(int(part) for part in value.split("."))
+              if version > (17, 0):
+                  raise ValueError(f"MinimumOSVersion exceeds 17.0: {value}")
+              return version
+
+          def validate_bundle_files(files, read):
+              required = {"Info.plist", "PlugIns/LoomWidgets.appex/Info.plist"}
+              if not required <= files:
+                  raise ValueError(f"Missing required bundle plist(s): {sorted(required - files)}")
+              if any("_CodeSignature" in pathlib.PurePosixPath(name).parts for name in files):
+                  raise ValueError("App and extensions must not contain _CodeSignature/")
+              extensions = {name.split("/")[1] for name in files
+                            if name.startswith("PlugIns/") and len(name.split("/")) > 1
+                            and name.split("/")[1].endswith(".appex")}
+              plists = ["Info.plist"] + [f"PlugIns/{name}/Info.plist" for name in sorted(extensions)]
+              for name in plists:
+                  if name not in files:
+                      raise ValueError(f"Missing extension Info.plist: {name}")
+                  minimum_os_version(plistlib.loads(read(name)).get("MinimumOSVersion"))
+                  print(f"Validated unsigned iOS <= 17.0 bundle: {name}")
+
+          def validate_artifact(artifact):
+              if artifact.is_dir():
+                  files = {entry.relative_to(artifact).as_posix() for entry in artifact.rglob("*")}
+                  validate_bundle_files(files, lambda name: (artifact / name).read_bytes())
+              else:
+                  with zipfile.ZipFile(artifact) as archive:
+                      prefix = "Payload/LOOM.app/"
+                      if prefix + "Info.plist" not in archive.namelist():
+                          raise ValueError("Missing Payload/LOOM.app/Info.plist")
+                      files = {name[len(prefix):] for name in archive.namelist() if name.startswith(prefix)}
+                      validate_bundle_files(files, lambda name: archive.read(prefix + name))
+
+          if __name__ == "__main__":
+              try:
+                  validate_artifact(pathlib.Path(sys.argv[1]))
+              except Exception as error:
+                  print(f"::error title=Native iOS artifact gate::{error}", file=sys.stderr)
+                  sys.exit(1)
+          PY
+          python3 "$RUNNER_TEMP/loom-native-ios-gate.py" "$app"
 
           rm -rf "$RUNNER_TEMP/loom-ipa"
           mkdir -p "$RUNNER_TEMP/loom-ipa/Payload"
           ditto "$app" "$RUNNER_TEMP/loom-ipa/Payload/$IOS_APP_NAME.app"
           ( cd "$RUNNER_TEMP/loom-ipa" && /usr/bin/zip -qry "$RUNNER_TEMP/LOOM-unsigned.ipa" Payload )
           unzip -tq "$RUNNER_TEMP/LOOM-unsigned.ipa"
+          python3 "$RUNNER_TEMP/loom-native-ios-gate.py" "$RUNNER_TEMP/LOOM-unsigned.ipa"
           ( cd "$RUNNER_TEMP" && shasum -a 256 LOOM-unsigned.ipa | tee SHA256SUMS )
           echo "Unsigned on purpose: not installable on a stock iPhone until a recipient re-signs it with their own identity."
 

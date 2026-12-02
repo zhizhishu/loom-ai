@@ -1,6 +1,6 @@
 import { Redirect, Stack, usePathname, useRouter, useSegments } from 'expo-router'
 import { useEffect, useRef } from 'react'
-import { parseLoomDeepLink } from '../src/loom/deep-link.mjs'
+import { isAuthCallbackLink, parseLoomDeepLink } from '../src/loom/deep-link.mjs'
 import { StatusBar } from 'expo-status-bar'
 import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
@@ -27,6 +27,11 @@ function Gate() {
     let active = true
     const visit = (url: string) => {
       if (!active) return
+      // Consume credentials out-of-band. Never pass the raw URL to the router.
+      if (isAuthCallbackLink(url)) {
+        if (session.status === 'signed-out') void session.handleAuthCallback(url)
+        return
+      }
       const route = parseLoomDeepLink(url)
       if (route.kind === 'invalid') return
       const target = session.status !== 'signed-in' ? '/sign-in'
@@ -45,7 +50,7 @@ function Gate() {
       if (url) visit(url)
     }).catch(() => {})
     return () => { active = false; sub.remove() }
-  }, [router, session.status])
+  }, [router, session.status, session.handleAuthCallback])
 
   if (session.status === 'booting') {
     return (

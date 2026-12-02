@@ -50,6 +50,58 @@ const RENEWAL_WINDOW_SECONDS = 7 * 24 * 60 * 60;
 /** A failed renewal leaves a still-valid Session usable; the caller may ask again later. */
 const RENEWAL_RETRY_MS = 60_000;
 
+/**
+ * @typedef {{ deployment: 'server' | 'personal', publicRegistration: boolean,
+ * lockdownActive: boolean, ownerClaimRequired: boolean, ownerGithubBound: boolean,
+ * allowMemberLogin: boolean, providers: { github: boolean, google: boolean },
+ * ownerLogin: { github: boolean },
+ * memberLogin: { password: boolean, github: boolean, google: boolean, inviteRequired: true } }} AuthStatus
+ * @typedef {{ kind: 'server' | 'personal', status: AuthStatus } | { kind: 'legacy_host' } |
+ * { kind: 'probe_error', message: string }} AuthProbeResult
+ */
+
+/**
+ * An unauthenticated, origin-bound capability probe. Only 404 means old Host.
+ * @param {string} apiBase
+ * @param {{ fetch?: typeof globalThis.fetch, timeoutMs?: number }} [options]
+ * @returns {Promise<AuthProbeResult>}
+ */
+export async function probeAuthStatus(apiBase, options = {}) {
+  const invalid = () => /** @type {AuthProbeResult} */ ({ kind: 'probe_error', message: 'Cannot read server authentication status. Check the address, network and server version.' });
+  const normalized = normalizeApiBase(apiBase);
+  if (!normalized.ok) return invalid();
+  const controller = new AbortController();
+  let timer;
+  try {
+    const timeout = /** @type {Promise<never>} */ (new Promise((_, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Error('timeout')); }, options.timeoutMs ?? 8000);
+    }));
+    return await Promise.race([(async () => {
+      const response = await (options.fetch ?? globalThis.fetch)(`${normalized.url}/api/v1/auth/status`, {
+        headers: { Origin: normalized.url }, redirect: 'manual', credentials: 'omit', cache: 'no-store', signal: controller.signal,
+      });
+      if (response.redirected || (response.status >= 300 && response.status < 400)) return invalid();
+      if (response.status === 404) return /** @type {AuthProbeResult} */ ({ kind: 'legacy_host' });
+      if (response.status !== 200) return invalid();
+      const text = await response.text();
+      if (text.length > MAX_ERROR_BYTES) return invalid();
+      const value = JSON.parse(text);
+      const record = item => item !== null && typeof item === 'object' && !Array.isArray(item);
+      const booleans = (item, keys) => record(item) && keys.every(key => typeof item[key] === 'boolean');
+      if (!record(value) || !['server', 'personal'].includes(value.deployment) ||
+          !booleans(value, ['publicRegistration', 'lockdownActive', 'ownerClaimRequired', 'ownerGithubBound', 'allowMemberLogin']) ||
+          !booleans(value.providers, ['github', 'google']) || !booleans(value.ownerLogin, ['github']) ||
+          !booleans(value.memberLogin, ['password', 'github', 'google']) || value.memberLogin.inviteRequired !== true) return invalid();
+      return /** @type {AuthProbeResult} */ ({ kind: value.deployment, status: value });
+    })(), timeout]);
+  } catch {
+    return invalid();
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
 export class LoomProtocolError extends Error {
   constructor(code, message) {
     super(message);
@@ -209,6 +261,38 @@ export class LoomMobileClient {
   async loginTicket(ticket) {
     if (typeof ticket !== 'string' || !HEX64.test(ticket)) throw new LoomProtocolError('invalid_ticket', 'That login ticket is invalid. Generate a new QR code.');
     return this.#login('login-ticket', { ticket });
+  }
+
+  /** Member credentials are sent exactly once, only to this client's bound origin. */
+  async loginWithPassword(identifier, password) {
+    if (typeof identifier !== 'string' || !identifier.trim() || typeof password !== 'string' || !password) {
+      throw new LoomProtocolError('invalid_credentials', 'Enter your account or email and password.');
+    }
+    try {
+      const response = await this.#fetch(`${this.#origin}/api/v1/auth/login`, {
+        method: 'POST', headers: { Origin: this.#origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password }), redirect: 'manual', credentials: 'omit', cache: 'no-store', signal: this.#lifetime.signal,
+      });
+      if (response.redirected || (response.status >= 300 && response.status < 400)) {
+        throw new LoomProtocolError('auth_redirect', 'Server sign-in refused a redirect. Check the server address.');
+      }
+      if (response.status !== 200) {
+        const message = response.status === 401 ? 'Account or password was not accepted.'
+          : response.status === 403 ? 'Member sign-in is not allowed. Check the invitation or server access policy.'
+          : response.status === 429 ? 'Too many sign-in attempts. Try again later.'
+          : 'Server sign-in did not complete. Try again later.';
+        throw new LoomHttpError(response.status, 'password_login_failed', message);
+      }
+      const body = await this.#readJson(response, MAX_ERROR_BYTES);
+      if (!body || typeof body.ticket !== 'string' || !HEX64.test(body.ticket)) {
+        throw new LoomProtocolError('invalid_ticket', 'The server returned an invalid login ticket.');
+      }
+      return await this.loginTicket(body.ticket);
+    } catch (error) {
+      if (error instanceof LoomHttpError && error.code === 'password_login_failed') throw error;
+      if (error instanceof LoomProtocolError && ['auth_redirect', 'invalid_ticket'].includes(error.code)) throw error;
+      throw new LoomProtocolError('password_login_failed', 'Server sign-in did not complete. Check the network and server version.');
+    }
   }
 
   async #login(path, credential) {

@@ -21,6 +21,45 @@ import { normalizeApiBase } from './endpoint.mjs';
 
 const TICKET = /^[a-f0-9]{64}$/;
 
+/**
+ * A native ticket has no server authority: it is usable only after explicitly
+ * selecting a server. Web links still pass the original origin-bound reader.
+ * @param {string} url
+ * @param {string} expectedOrigin
+ * @returns {{ ok: true, ticket: string } | { ok: false, error: string }}
+ */
+export function parseBoundLoginTicket(url, expectedOrigin) {
+  const origin = normalizeApiBase(expectedOrigin);
+  if (!origin.ok) return { ok: false, error: 'Choose the server this link belongs to first.' };
+  const native = /^loom:\/\/auth-ticket#([a-f0-9]{64})$/i.exec(url);
+  // The scheme is case-insensitive, but the ticket must remain lowercase hex.
+  if (native && native[0] === url && TICKET.test(native[1])) return { ok: true, ticket: native[1] };
+  const result = parseLoginTicketUrl(url, origin.url);
+  if (result.ok && typeof result.ticket === 'string') return { ok: true, ticket: result.ticket };
+  return { ok: false, error: result.error ?? 'That login link is invalid.' };
+}
+
+/**
+ * Read only a same-origin root Web callback, never reflect untrusted error text.
+ * @param {string} url
+ * @param {string} expectedOrigin
+ * @returns {{ ok: true, code: string, message: string } | { ok: false, error: string }}
+ */
+export function parseLoginErrorFragment(url, expectedOrigin) {
+  const refused = { ok: false, error: 'That server login callback is invalid.' };
+  try {
+    const origin = normalizeApiBase(expectedOrigin);
+    if (!origin.ok || typeof url !== 'string' || /[\u0000-\u0020\u007f]/.test(url)) return /** @type {const} */ ({ ok: false, error: refused.error });
+    const parsed = new URL(url);
+    if (parsed.origin !== origin.url || parsed.pathname !== '/' || parsed.search || parsed.username || parsed.password) return /** @type {const} */ ({ ok: false, error: refused.error });
+    const match = /^#login-error=([a-z][a-z0-9_]{0,63})$/.exec(parsed.hash);
+    if (!match) return /** @type {const} */ ({ ok: false, error: refused.error });
+    return { ok: true, code: match[1], message: 'Browser sign-in was not accepted. Check server access or invitation, then try again.' };
+  } catch {
+    return { ok: false, error: refused.error };
+  }
+}
+
 /** `{ ok: true, ticket }` or `{ ok: false, error }`; the error never carries the ticket. */
 export function parseLoginTicketUrl(url, confirmedOrigin) {
   if (typeof url !== 'string' || !url) return { ok: false, error: 'That login link is empty.' };

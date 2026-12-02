@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -12,14 +13,15 @@ import {
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { apiBaseWarning, displaySavedServer, normalizeApiBase } from '../src/loom/endpoint.mjs'
+import type { AuthProbeResult } from '../src/loom/client.mjs'
 import { useLoomSession } from '../src/ui/session-context'
 import { useLoomTheme } from '../src/ui/theme'
 
 /**
  * Sign-in screen.
  *
- * Two ways in, exactly as the transport offers them: the owner token typed here
- * (`login`) or the one-time ticket carried by the Host's QR link (`loginTicket`).
+ * Server members exchange a password for a one-time ticket; personal Hosts keep
+ * their owner-token flow. Browser callbacks and pasted links use `loginTicket`.
  * Neither credential is persisted: the token lives in this screen's state only
  * until the client has exchanged it for a Session, and the ticket is single-use
  * and cleared the moment it is redeemed.
@@ -31,7 +33,41 @@ export default function SignInScreen() {
   const [originInput, setOriginInput] = useState('')
   const [token, setToken] = useState('')
   const [ticketLink, setTicketLink] = useState('')
-  const [busy, setBusy] = useState<'token' | 'ticket' | null>(null)
+  const [busy, setBusy] = useState<'token' | 'ticket' | 'password' | null>(null)
+  const [identifier, setIdentifier] = useState('')
+  const [password, setPassword] = useState('')
+  const [probe, setProbe] = useState<AuthProbeResult | null>(null)
+  const [manualHost, setManualHost] = useState(false)
+  const screenAttempt = useRef(0)
+  const { cancelSignIn, probeServerAuth } = session
+
+  function changeOrigin(value: string) {
+    cancelSignIn()
+    screenAttempt.current += 1
+    setBusy(null)
+    setPassword('')
+    setToken('')
+    setTicketLink('')
+    setIdentifier('')
+    setProbe(null)
+    setManualHost(false)
+    setError(null)
+    setOriginInput(value)
+  }
+
+  useEffect(() => {
+    let active = true
+    const timer = setTimeout(() => {
+      if (!normalizeApiBase(originInput).ok) return
+      const attempt = ++screenAttempt.current
+      void probeServerAuth(originInput).then(result => { if (active && screenAttempt.current === attempt) setProbe(result) })
+    }, 400)
+    return () => { active = false; clearTimeout(timer); cancelSignIn(); screenAttempt.current += 1 }
+  }, [originInput, probeServerAuth, cancelSignIn])
+
+  useEffect(() => {
+    if (session.authError) { setPassword(''); setError(session.authError) }
+  }, [session.authError])
   const [error, setError] = useState<string | null>(session.authError)
   const [prefilled, setPrefilled] = useState(false)
 
@@ -48,6 +84,20 @@ export default function SignInScreen() {
   const warning = normalized.ok ? apiBaseWarning(normalized.url) : null
   const target = normalized.ok ? displaySavedServer(normalized.url) : null
 
+  async function submitPassword() {
+    if (busy !== null) return
+    const attempt = ++screenAttempt.current
+    setBusy('password')
+    setError(null)
+    const credential = password
+    setPassword('')
+    const failure = await session.signInWithPassword(originInput, identifier, credential)
+    if (screenAttempt.current !== attempt) return
+    setPassword('')
+    setBusy(null)
+    if (failure !== null) setError(failure)
+  }
+
   async function submitToken() {
     if (busy !== null) return
     const credential = token.trim()
@@ -55,9 +105,11 @@ export default function SignInScreen() {
       setError('Enter the login token shown by the Host.')
       return
     }
+    const attempt = ++screenAttempt.current
     setBusy('token')
     setError(null)
     const failure = await session.signInWithToken(originInput, credential)
+    if (screenAttempt.current !== attempt) return
     setBusy(null)
     if (failure === null) {
       // The client holds the Session; the typed credential is not kept anywhere.
@@ -75,9 +127,13 @@ export default function SignInScreen() {
       setError('Paste the login link the Host showed you.')
       return
     }
+    const attempt = ++screenAttempt.current
     setBusy('ticket')
     setError(null)
+    setTicketLink('')
     const failure = await session.signInWithTicket(originInput, link)
+    if (screenAttempt.current !== attempt) return
+    setPassword('')
     setBusy(null)
     // A scan ticket is single use; it is dropped whether or not it was accepted.
     setTicketLink('')
@@ -95,7 +151,7 @@ export default function SignInScreen() {
       >
         <Text style={[styles.brand, { color: theme.colors.text, fontSize: theme.text.display }]}>LOOM</Text>
         <Text style={[styles.subtitle, { color: theme.colors.muted, fontSize: theme.text.body }]}>
-          Sign in to your own Host. Nothing here is a hosted account.
+          Sign in to your Host or private cloud server. Credentials stay in memory only.
         </Text>
 
         {session.savedServers.length > 0 ? (
@@ -105,7 +161,7 @@ export default function SignInScreen() {
               <View key={entry.apiBase} style={[styles.savedRow, { borderColor: theme.colors.border }]}>
                 <Pressable
                   style={styles.savedFill}
-                  onPress={() => setOriginInput(entry.apiBase)}
+                  onPress={() => changeOrigin(entry.apiBase)}
                   accessibilityRole="button"
                   accessibilityLabel={`Use server ${displaySavedServer(entry.apiBase)}`}
                 >
@@ -129,7 +185,7 @@ export default function SignInScreen() {
         <Text style={[styles.label, { color: theme.colors.muted, fontSize: theme.text.meta }]}>SERVER ADDRESS</Text>
         <TextInput
           value={originInput}
-          onChangeText={setOriginInput}
+          onChangeText={changeOrigin}
           placeholder="https://host.example:8443"
           placeholderTextColor={theme.colors.muted}
           autoCapitalize="none"
@@ -155,6 +211,52 @@ export default function SignInScreen() {
           <Text style={[styles.warning, { color: theme.colors.muted, fontSize: theme.text.meta }]}>{normalized.error}</Text>
         ) : null}
 
+        <Pressable accessibilityRole="button" disabled={!normalized.ok || busy !== null} onPress={() => {
+          const attempt = ++screenAttempt.current
+          setPassword('')
+          setProbe(null)
+          void probeServerAuth(originInput).then(result => { if (screenAttempt.current === attempt) setProbe(result) })
+        }}><Text style={{ color: theme.colors.accent }}>Check server authentication</Text></Pressable>
+        {normalized.ok && probe === null ? <Text style={{ color: theme.colors.muted }}>Checking server authentication…</Text> : null}
+        {probe?.kind === 'probe_error' ? <Text style={{ color: theme.colors.danger }}>{probe.message}</Text> : null}
+        {probe?.kind === 'personal' || probe?.kind === 'legacy_host' ? <Text style={{ color: theme.colors.muted }}>Personal Host — token or one-time ticket sign-in.</Text> : null}
+        {probe?.kind === 'server' ? (
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: theme.colors.text }}>Private cloud Server</Text>
+            <Text style={{ color: theme.colors.muted }}>
+              {probe.status.lockdownActive ? 'Server lockdown is active. ' : ''}
+              {probe.status.ownerClaimRequired ? 'Owner first binding is required. ' : ''}
+              {probe.status.ownerGithubBound ? 'Owner GitHub is bound. ' : ''}
+              {probe.status.allowMemberLogin ? 'Members need an invitation.' : 'Member login is disabled.'}
+            </Text>
+            {probe.status.allowMemberLogin && probe.status.memberLogin.password ? <>
+              <Text style={{ color: theme.colors.text }}>ACCOUNT / EMAIL</Text>
+              <TextInput value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false}
+                editable={busy === null} placeholder="Account or email" placeholderTextColor={theme.colors.muted}
+                style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border }]} />
+              <Text style={{ color: theme.colors.text }}>PASSWORD</Text>
+              <TextInput value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false}
+                editable={busy === null} placeholder="Password" placeholderTextColor={theme.colors.muted}
+                style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border }]} />
+              <Pressable disabled={busy !== null} onPress={() => { void submitPassword() }} accessibilityRole="button"
+                style={[styles.primary, { backgroundColor: theme.colors.accent, borderRadius: theme.radius.control }]}>
+                <Text style={{ color: theme.colors.onAccent }}>{busy === 'password' ? 'Signing in…' : 'Sign in with password'}</Text>
+              </Pressable>
+            </> : null}
+            <Pressable disabled={busy !== null} accessibilityRole="button" style={styles.secondary} onPress={() => {
+              setPassword('')
+              if (normalized.ok) void Linking.openURL(normalized.url as string).catch(() => setError('Cannot open the server login in your browser.'))
+            }}>
+              <Text style={{ color: theme.colors.text }}>Open server login in browser (GitHub / Google)</Text>
+            </Pressable>
+            <Text style={{ color: theme.colors.muted }}>Complete OAuth, invitation or Owner GitHub login there, then paste the server’s one-time ticket link below. A loom://auth-ticket link uses only the server selected here.</Text>
+          </View>
+        ) : null}
+        {probe?.kind === 'server' || probe?.kind === 'probe_error' ? <Pressable accessibilityRole="button" onPress={() => { setManualHost(value => !value); setPassword('') }}>
+          <Text style={{ color: theme.colors.accent }}>{manualHost ? 'Hide manual Host login' : 'Use manual Host token / ticket instead'}</Text>
+        </Pressable> : null}
+
+        {(probe?.kind === 'personal' || probe?.kind === 'legacy_host' || manualHost) ? <>
         <Text style={[styles.label, { color: theme.colors.muted, fontSize: theme.text.meta }]}>LOGIN TOKEN</Text>
         <TextInput
           value={token}
@@ -196,6 +298,7 @@ export default function SignInScreen() {
           )}
         </Pressable>
 
+        </> : null}
         <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
 
         <Text style={[styles.label, { color: theme.colors.muted, fontSize: theme.text.meta }]}>LOGIN LINK</Text>
@@ -237,6 +340,16 @@ export default function SignInScreen() {
             <Text style={{ color: theme.colors.text, fontSize: theme.text.body }}>Sign in with the link</Text>
           )}
         </Pressable>
+
+        {busy !== null || password !== '' ? <Pressable accessibilityRole="button" onPress={() => {
+          cancelSignIn()
+          screenAttempt.current += 1
+          setBusy(null)
+          setPassword('')
+          setToken('')
+          setTicketLink('')
+          setError('Sign-in cancelled. Check the server address again before opening a browser callback.')
+        }}><Text style={{ color: theme.colors.accent }}>Cancel sign-in</Text></Pressable> : null}
 
         {error !== null ? (
           <View style={[styles.errorBox, { borderColor: theme.colors.danger, borderRadius: theme.radius.control }]}>
