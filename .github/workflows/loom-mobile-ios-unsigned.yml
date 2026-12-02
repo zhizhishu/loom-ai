@@ -1,0 +1,312 @@
+name: LOOM mobile iOS unsigned IPA (manual)
+
+# Manual-only macOS 15 build of `apps/mobile` that packs an UNSIGNED device IPA.
+#
+# This is the wired counterpart of `apps/mobile/ci/ios-macos15-build.yml`. That template has
+# to stay in `apps/mobile/ci/` under its own name (`plugins.test.mjs` asserts the same file
+# is absent from `.github/workflows/`), so it is not copied here; this workflow is its own
+# file with its own name. Triggers are strictly limited to manual `workflow_dispatch` and
+# pushes to the `loom/ios-rakazo-trial` trial branch touching `apps/mobile/**` or this file.
+# Never runs on `main`, pull requests, schedules, or tags.
+#
+# What a green run proves: `apps/mobile` installs from its own committed lockfile
+# (`apps/mobile/package-lock.json`) rather than from the repository-root pnpm workspace, the
+# install-free suites and the type-check pass, `expo prebuild --platform ios` generates the
+# project on a clean runner, `pod install` leaves exactly one workspace, the Release device
+# product is exactly one `LOOM.app`, and that product packs into `LOOM-unsigned.ipa` plus
+# `SHA256SUMS`.
+#
+# What it does not prove: the IPA is unsigned, not notarized and not installable on a stock
+# iPhone as-is; a recipient supplies their own identity and re-signs it. No secret,
+# certificate, provisioning profile, Apple account or publish step is used, the permissions
+# are read-only, and the workflow never names anything under `secrets`.
+#
+# Transport security is whatever `apps/mobile/app.config.ts` ships
+# (`NSAllowsArbitraryLoads: false`, `NSAllowsLocalNetworking: true`); nothing here rewrites
+# a plist.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_simulator:
+        description: Also build the Debug simulator product (slower; off by default)
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - 'loom/ios-rakazo-trial'
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/loom-mobile-ios-unsigned.yml'
+
+permissions:
+  contents: read
+
+env:
+  CI: '1'
+  EXPO_NO_TELEMETRY: '1'
+
+concurrency:
+  group: loom-mobile-ios-unsigned-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unsigned-ipa:
+    name: Unsigned device IPA (macOS 15)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check out the branch being built
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      # Fails closed: no lockfile for `apps/mobile`, no install, and an annotation that says
+      # exactly which file to create. The repository-root `pnpm-lock.yaml` is not a
+      # substitute and is never used by this workflow.
+      - name: Require a lockfile that belongs to apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=""
+          for candidate in apps/mobile/package-lock.json apps/mobile/npm-shrinkwrap.json apps/mobile/pnpm-lock.yaml; do
+            if [ -f "$candidate" ]; then
+              found="$candidate"
+              break
+            fi
+          done
+          if [ -z "$found" ]; then
+            echo "::error title=Missing apps/mobile lockfile::apps/mobile has no standalone lockfile, so this workflow stops before installing anything. Create apps/mobile/package-lock.json from apps/mobile/package.json, commit it, then re-run. The repository-root lockfile is intentionally not used."
+            exit 1
+          fi
+          # Heuristic, not proof of freshness: the file must name the app or its path.
+          if ! grep -qE '@loom/mobile|apps/mobile' "$found"; then
+            echo "::error title=Lockfile does not name apps/mobile::$found does not mention @loom/mobile or apps/mobile, so it is not this app's lockfile."
+            exit 1
+          fi
+          echo "Using $found"
+          printf 'LOCKFILE=%s\n' "$found" >> "$GITHUB_ENV"
+
+      - name: Install from that lockfile only
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$LOCKFILE" in
+            *pnpm-lock.yaml)
+              corepack enable
+              pnpm install --frozen-lockfile --dir apps/mobile
+              ;;
+            *)
+              npm ci --prefix apps/mobile --no-audit --no-fund
+              ;;
+          esac
+          test -x apps/mobile/node_modules/.bin/expo
+          test -x apps/mobile/node_modules/.bin/tsc
+          # The install reads `apps/mobile` only: the repository-root manifest, the root
+          # pnpm lockfile and the app manifest must come out of this step unchanged.
+          if ! git diff --quiet -- package.json pnpm-lock.yaml apps/mobile/package.json; then
+            echo "::error title=Install touched tracked manifests::installing apps/mobile changed package.json or pnpm-lock.yaml at the repository root, which this workflow must never do."
+            git --no-pager diff --stat -- package.json pnpm-lock.yaml apps/mobile/package.json
+            exit 1
+          fi
+          if ! git diff --quiet -- "$LOCKFILE"; then
+            echo "::error title=Lockfile out of date::$LOCKFILE changed during the install, so the committed lockfile does not match apps/mobile/package.json. Regenerate and commit it."
+            git --no-pager diff -- "$LOCKFILE"
+            exit 1
+          fi
+
+      - name: Run the install-free mobile suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The same suites as `node --test apps/mobile/tests apps/mobile/plugins` (88 cases
+          # on Node 24): this test runner takes positional arguments as test files or globs,
+          # not as directories, so both directories are expanded to their `*.test.mjs` files.
+          node --test apps/mobile/tests/*.test.mjs apps/mobile/plugins/*.test.mjs
+
+      - name: Type-check the app
+        shell: bash
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/tsc --noEmit -p tsconfig.json
+
+      # `LOOM_APP_INTENTS` is set empty on purpose: with its gate off,
+      # `./plugins/with-app-intents` only guarantees the `loom` URL scheme and never opens
+      # the Xcode project, so this build has no widget or App Intents target.
+      - name: Generate the iOS project without installing again
+        shell: bash
+        working-directory: apps/mobile
+        env:
+          LOOM_APP_INTENTS: ''
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/expo prebuild --platform ios --no-install
+          test -d ios
+          test -f ios/Podfile
+
+      # The Xcode names come from `app.json`'s `expo.name` ("LOOM"); `app.config.ts` only
+      # supplies that as a fallback (`name: config.name ?? 'LOOM'`) and the config plugin
+      # leaves the project name alone with its gate off. Expo turns the display name into
+      # the project name, so "LOOM" means ios/LOOM.xcodeproj, LOOM.xcworkspace, scheme
+      # LOOM and Release-iphoneos/LOOM.app. This step derives the expectation; the steps
+      # after `pod install` and after the build read the generated files back and refuse to
+      # continue unless they are unambiguous and agree with it.
+      - name: Derive the expected project name from app.json
+        shell: bash
+        working-directory: apps/mobile
+        run: |
+          set -euo pipefail
+          expected=$(node -e '
+            const fs = require("node:fs");
+            const expo = JSON.parse(fs.readFileSync("app.json", "utf8")).expo ?? {};
+            const name = String(expo.name ?? "LOOM");
+            process.stdout.write(name.replace(/[^A-Za-z0-9_]/g, ""));
+          ')
+          if [ -z "$expected" ]; then
+            echo "::error title=No usable app name::app.json expo.name is missing or has no Xcode-safe characters."
+            exit 1
+          fi
+          printf 'IOS_APP_NAME=%s\n' "$expected" >> "$GITHUB_ENV"
+          echo "Expected Xcode project name: $expected"
+          if [ ! -d "ios/$expected.xcodeproj" ]; then
+            echo "::error title=Unexpected prebuild output::expo prebuild did not create ios/$expected.xcodeproj."
+            ls -1 ios
+            exit 1
+          fi
+
+      - name: Install native pods
+        shell: bash
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          pod --version
+          pod install
+
+      # `pod install` is what writes the workspace, so its name is read back rather than
+      # assumed. Exactly one top-level `.xcworkspace` and a scheme that matches the derived
+      # name are both required; anything else stops the job before a build could pick the
+      # wrong target.
+      - name: Assert one workspace and its scheme
+        shell: bash
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          count=0
+          workspace=""
+          for candidate in *.xcworkspace; do
+            if [ -d "$candidate" ]; then
+              count=$((count + 1))
+              workspace="$candidate"
+            fi
+          done
+          if [ "$count" -ne 1 ]; then
+            echo "::error title=Expected exactly one .xcworkspace::pod install left $count top-level .xcworkspace bundles in apps/mobile/ios, so the build target is ambiguous."
+            ls -1d *.xcworkspace 2>/dev/null || true
+            exit 1
+          fi
+          workspace_name=$(basename "$workspace" .xcworkspace)
+          if [ "$workspace_name" != "$IOS_APP_NAME" ]; then
+            echo "::error title=Workspace drifted from the app name::pod install generated $workspace_name.xcworkspace, but app.json derives $IOS_APP_NAME.xcworkspace. Update this workflow and apps/mobile/ci/ios-macos15-build.yml."
+            exit 1
+          fi
+          xcodebuild -list -json -workspace "$workspace" > "$RUNNER_TEMP/loom-xcodebuild-list.json"
+          schemes=$(node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync(process.argv[1], "utf8");
+            const parsed = JSON.parse(raw.slice(raw.indexOf("{")));
+            const section = parsed.workspace ?? parsed.project ?? {};
+            process.stdout.write((section.schemes ?? []).join("\n"));
+          ' "$RUNNER_TEMP/loom-xcodebuild-list.json")
+          echo "Schemes in $workspace_name.xcworkspace:"
+          printf '%s\n' "$schemes"
+          if ! printf '%s\n' "$schemes" | grep -qx "$IOS_APP_NAME"; then
+            echo "::error title=Missing $IOS_APP_NAME scheme::$workspace_name.xcworkspace does not expose a scheme named $IOS_APP_NAME."
+            exit 1
+          fi
+          printf 'IOS_WORKSPACE=%s\n' "$workspace" >> "$GITHUB_ENV"
+
+      - name: Build the Debug simulator product (optional)
+        if: ${{ inputs.run_simulator }}
+        shell: bash
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -workspace "$IOS_WORKSPACE" \
+            -scheme "$IOS_APP_NAME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= \
+            build
+
+      # The device artifact. `Release-iphoneos` is read back and must hold exactly one
+      # `.app` named after the app; the IPA is the pod-less `Payload/<name>.app` zip.
+      - name: Build the unsigned Release app and pack the IPA
+        shell: bash
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -workspace "$IOS_WORKSPACE" \
+            -scheme "$IOS_APP_NAME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/loom-device" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= \
+            build
+
+          products="$RUNNER_TEMP/loom-device/Build/Products/Release-iphoneos"
+          test -d "$products"
+          app_count=0
+          app=""
+          for candidate in "$products"/*.app; do
+            if [ -d "$candidate" ]; then
+              app_count=$((app_count + 1))
+              app="$candidate"
+            fi
+          done
+          if [ "$app_count" -ne 1 ]; then
+            echo "::error title=Expected exactly one .app::$products contains $app_count top-level .app bundles."
+            ls -1d "$products"/*.app 2>/dev/null || true
+            exit 1
+          fi
+          if [ "$(basename "$app")" != "$IOS_APP_NAME.app" ]; then
+            echo "::error title=Product drifted from the app name::the Release build produced $(basename "$app"), not $IOS_APP_NAME.app."
+            exit 1
+          fi
+          test -f "$app/Info.plist"
+
+          rm -rf "$RUNNER_TEMP/loom-ipa"
+          mkdir -p "$RUNNER_TEMP/loom-ipa/Payload"
+          ditto "$app" "$RUNNER_TEMP/loom-ipa/Payload/$IOS_APP_NAME.app"
+          ( cd "$RUNNER_TEMP/loom-ipa" && /usr/bin/zip -qry "$RUNNER_TEMP/LOOM-unsigned.ipa" Payload )
+          unzip -tq "$RUNNER_TEMP/LOOM-unsigned.ipa"
+          ( cd "$RUNNER_TEMP" && shasum -a 256 LOOM-unsigned.ipa | tee SHA256SUMS )
+          echo "Unsigned on purpose: not installable on a stock iPhone until a recipient re-signs it with their own identity."
+
+      - name: Upload the unsigned IPA and its checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: loom-ios-unsigned-ipa
+          path: |
+            ${{ runner.temp }}/LOOM-unsigned.ipa
+            ${{ runner.temp }}/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
