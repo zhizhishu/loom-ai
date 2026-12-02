@@ -2166,8 +2166,13 @@ mod tests {
             &evidence_id,
         )?;
         assert_eq!(payload["status"], "failed");
-        assert_eq!(payload["output"]["reportedStatus"], "cancelled");
-        assert_eq!(payload["output"]["cancelAccepted"], true);
+        let output: Value =
+            serde_json::from_str(payload["output"].as_str().context(
+                "ExecutionEvidenceService persists runtime.action output as JSON text",
+            )?)?;
+        assert_eq!(output["cliExit"], 0);
+        assert_eq!(output["reportedStatus"], "cancelled");
+        assert_eq!(output["cancelAccepted"], true);
         assert_eq!(payload["input"]["reasonCode"], "cospan_recovery_cancel");
         assert_ne!(payload["status"], "completed");
 
