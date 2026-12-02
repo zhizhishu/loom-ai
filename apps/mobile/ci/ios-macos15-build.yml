@@ -1,0 +1,120 @@
+# LOOM mobile: unsigned iOS simulator build — MANUAL TEMPLATE, NOT WIRED.
+#
+# This file lives in `apps/mobile/ci/` on purpose. GitHub only runs workflows from
+# `.github/workflows/`, so nothing here is dispatched by push, pull request, schedule,
+# tag, manual UI click or any other automation. `plugins.test.mjs` asserts it stays out
+# of `.github/workflows/`. A human copies it there, or runs the same commands on a
+# macOS host, only after the prerequisite below is met.
+#
+# PREREQUISITE, unmet today: `apps/mobile` has no standalone lockfile. It is a private
+# package inside the repository's pnpm workspace and the root `pnpm-lock.yaml` does not
+# pin a standalone `apps/mobile` install, so a root `pnpm install --frozen-lockfile`
+# would either fail or install something other than what this app declares. The first
+# job step therefore refuses to continue unless a lockfile that belongs to
+# `apps/mobile` exists and mentions the app, and it names what to create. It does not
+# fall back to the root install.
+#
+# NOTHING HERE HAS BEEN EXECUTED. Steps 3-5 assume a completed install of
+# `apps/mobile`; the last step additionally assumes an `apps/mobile/ios` project that
+# `expo prebuild` generated on that runner, and (once native modules need pods) a
+# CocoaPods install and the generated `ios/LOOM.xcworkspace` instead of the project
+# file. No claim is made that any of them pass.
+#
+# No secret, no signing identity, no publish and no upload: permissions are read-only,
+# the simulator build runs with `CODE_SIGNING_ALLOWED=NO`, and no credential is named.
+#
+# Transport security is whatever `apps/mobile/app.config.ts` ships
+# (`NSAllowsArbitraryLoads: false`, `NSAllowsLocalNetworking: true`); nothing in this
+# template rewrites a plist.
+#
+# Priority: this template is optional and manual. The cross-platform, install-free
+# suites are the primary gate and run on Linux, e.g.
+# `node --test apps/mobile/tests apps/mobile/plugins`.
+
+name: iOS simulator build (manual template)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: '1'
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  simulator:
+    name: Simulator build (macOS 15)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Fails closed: no lockfile for `apps/mobile`, no install, and an annotation that
+      # says exactly which file to create. The repository root lockfile is not a
+      # substitute, and is never used here.
+      - name: Require a lockfile that belongs to apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=""
+          for candidate in apps/mobile/package-lock.json apps/mobile/npm-shrinkwrap.json apps/mobile/pnpm-lock.yaml; do
+            [ -f "$candidate" ] && found="$candidate" && break
+          done
+          if [ -z "$found" ]; then
+            echo "::error title=Missing apps/mobile lockfile::apps/mobile has no standalone lockfile, so this template stops before installing anything. Create apps/mobile/package-lock.json (for npm ci) or apps/mobile/pnpm-lock.yaml (for pnpm install --frozen-lockfile) from apps/mobile/package.json, commit it, then re-run. The repository-root lockfile is intentionally not used."
+            exit 1
+          fi
+          # Heuristic, not proof of freshness: the file must name the app or its path.
+          if ! grep -qE '@loom/mobile|apps/mobile' "$found"; then
+            echo "::error title=Lockfile does not name apps/mobile::$found does not mention @loom/mobile or apps/mobile, so it is not this app's lockfile. Regenerate it from apps/mobile/package.json."
+            exit 1
+          fi
+          echo "Using $found"
+          echo "LOCKFILE=$found" >> "$GITHUB_ENV"
+
+      - name: Install from that lockfile only
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$LOCKFILE" in
+            *pnpm-lock.yaml)
+              corepack enable
+              pnpm install --frozen-lockfile --dir apps/mobile
+              ;;
+            *)
+              npm ci --prefix apps/mobile --no-audit --no-fund
+              ;;
+          esac
+
+      - name: Type-check the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd apps/mobile
+          ./node_modules/.bin/tsc --noEmit -p tsconfig.json
+
+      - name: Generate the iOS project without installing again
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd apps/mobile
+          ./node_modules/.bin/expo prebuild --platform ios --no-install
+
+      - name: Build for the simulator, unsigned
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd apps/mobile/ios
+          xcodebuild \
+            -project LOOM.xcodeproj \
+            -scheme LOOM \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= \
+            build
