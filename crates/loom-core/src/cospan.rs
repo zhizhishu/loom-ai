@@ -1468,6 +1468,68 @@ impl CospanClient {
             target: self.target,
         }
     }
+    /// Cancel only an in-process launch with a matching active receipt. No database is
+    /// borrowed during either subprocess. The caller serializes collection and settlement.
+    pub(crate) fn cancel_owned_detached(
+        &self,
+        h: &CospanJobHandle,
+        reason: &str,
+    ) -> Result<crate::cospan_adapter::CospanDetachedCancel> {
+        ensure!(
+            !reason.is_empty()
+                && reason.len() <= 64
+                && reason
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+            "invalid cancellation reason code"
+        );
+        self.verify(h)?;
+        let live = self.coordinator.live();
+        let launch = live
+            .iter()
+            .find(|(_, id)| id.as_str() == h.id())
+            .context("no live cospan launch authority")?
+            .0;
+        let scope = self.recovery_scope();
+        let receipt = prove_live_job(&self.ledger, &live, &scope, launch, h.id())?;
+        let attempt = self.cancel_with_outcome(h)?;
+        let settlement = attempt
+            .outcome
+            .reported_status
+            .as_deref()
+            .and_then(terminal_settlement);
+        let settled = self.ledger.settle_job(
+            &scope,
+            Some(launch),
+            h.id(),
+            settlement.unwrap_or(CospanReceiptState::Active),
+            Some(attempt.outcome.clone()),
+        );
+        let terminal = settlement.is_some() && matches!(settled, Ok(true));
+        if terminal {
+            self.coordinator.forget(Some(launch), h.id());
+        }
+        let mut payload = runtime_action_payload(&receipt, &attempt.outcome, reason);
+        payload["title"] = json!("cospan cancellation attempt");
+        payload["summary"] = json!(format!(
+            "cospan cancel for job {} exited {}; reported state: {}",
+            h.id(),
+            attempt.outcome.cli_exit,
+            attempt
+                .outcome
+                .reported_status
+                .as_deref()
+                .unwrap_or("unknown")
+        ));
+        Ok(crate::cospan_adapter::CospanDetachedCancel {
+            run: self.run.clone(),
+            epoch: self.epoch.try_into()?,
+            terminal,
+            accepted: attempt.outcome.cli_exit == 0,
+            payload,
+            settlement_failed: !matches!(settled, Ok(true)),
+        })
+    }
     /// Report-only inventory of this client's ledger. It never runs the managed CLI and
     /// never makes a post-restart cancellation claim: an `active` receipt without live
     /// launch authority is reported as `UnconfirmedAfterRestart`, never as actionable.

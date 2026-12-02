@@ -72,6 +72,7 @@ pub mod context_delivery;
 pub mod context_index;
 pub mod core_data_dir_lock;
 pub mod cospan;
+pub mod cospan_adapter;
 pub mod creation_preferences;
 pub mod current_input_skill;
 pub mod current_user;
