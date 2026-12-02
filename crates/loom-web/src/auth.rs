@@ -1984,12 +1984,20 @@ mod tests {
         // expiry, per-identity ticket binding and the authorization-to-commit
         // race, without timeouts.
         let tickets = Arc::new(Sessions::new(&new_token().unwrap()).unwrap());
-        // Tickets are per subject and concurrent: minting one never invalidates an
-        // earlier one, so a member login in flight cannot kill the desktop ticket.
-        // Single use is enforced at redemption instead.
-        let first_ticket = tickets.login_ticket().unwrap();
+        // Refreshing the Desktop QR invalidates both the old QR and any pending
+        // grant for it; the replacement remains usable.
+        let qr = Sessions::new(&new_token().unwrap()).unwrap();
+        let old = qr.login_ticket().unwrap();
+        let stale = qr.authorize_ticket(&old).ok().unwrap();
+        let replacement = qr.login_ticket().unwrap();
+        assert!(qr.authorize_ticket(&old).is_err());
+        assert!(qr.issue_ticket(stale, new_token().unwrap()).is_err());
+        assert!(qr.authorize_ticket(&replacement).is_ok());
+
+        // Verified web logins for the same subject can be in flight together.
+        let first_ticket = tickets.login_ticket_for_user(CLOUD_OWNER_ID).unwrap();
         let first_grant = tickets.authorize_ticket(&first_ticket).ok().unwrap();
-        let ticket = tickets.login_ticket().unwrap();
+        let ticket = tickets.login_ticket_for_user(CLOUD_OWNER_ID).unwrap();
         assert_ne!(first_ticket, ticket);
         // The ticket decides the identity, and the grant exposes it read-only.
         assert_eq!(first_grant.user_id(), CLOUD_OWNER_ID);
