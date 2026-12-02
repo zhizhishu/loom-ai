@@ -7,7 +7,7 @@ use crate::{
     },
     runtime_custom_api::CredentialRedactor,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

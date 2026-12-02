@@ -4,13 +4,20 @@ const MAX_DIRTY_STATUS_LINES = 100;
 const MAX_DIRTY_STATUS_BYTES = 16 * 1024;
 
 export function sh(cmd, args, opts = {}) {
+  const { trim = true, ...spawnOpts } = opts;
   const r = spawnSync(cmd, args, {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
-    ...opts,
+    ...spawnOpts,
   });
-  return { code: r.status ?? -1, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+  const rawOut = r.stdout || '';
+  const rawErr = r.stderr || '';
+  return {
+    code: r.status ?? -1,
+    out: trim ? rawOut.trim() : rawOut.replace(/[\r\n]+$/, ''),
+    err: trim ? rawErr.trim() : rawErr.replace(/[\r\n]+$/, ''),
+  };
 }
 
 // These settings apply only to read-only metadata probes, never to the target CLI.
@@ -20,11 +27,12 @@ function safeGitProbeEnv() {
     GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
     GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
 }
-function gitProbe(cwd, args) {
-  return sh('git', [...SAFE_GIT_PROBE_FLAGS, ...args], { cwd, timeout: 15000, killSignal: 'SIGKILL', env: safeGitProbeEnv() });
+function gitProbe(cwd, args, opts = {}) {
+  return sh('git', [...SAFE_GIT_PROBE_FLAGS, ...args], { ...opts, cwd, timeout: 15000, killSignal: 'SIGKILL', env: safeGitProbeEnv() });
 }
 export function gitPorcelain(cwd) {
-  const r = gitProbe(cwd, ['status', '--porcelain=v1', '-uall']);
+  // The first space of an unstaged change is a status column, not padding.
+  const r = gitProbe(cwd, ['status', '--porcelain=v1', '-uall'], { trim: false });
   return r.code === 0 ? r.out : null;
 }
 
@@ -36,8 +44,8 @@ export function gitBranch(cwd) {
 export function parsePorcelainPaths(porcelain) {
   if (!porcelain) return new Map();
   const map = new Map();
-  for (const line of porcelain.split('\n')) {
-    if (!line.trim()) continue;
+  for (const line of porcelain.split(/\r?\n/)) {
+    if (line.length < 4) continue;
     const status = line.slice(0, 2);
     const rest = line.slice(3).trim();
     const arrow = rest.indexOf(' -> ');

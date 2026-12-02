@@ -197,3 +197,5 @@ Any future verbatim reuse must add `Mikka@250d2451 path:line` to this section.
 ## 13. cospan (MIT)
 
 `third-party/cospan` includes the runtime sources (`bin/`, `src/`), package metadata and license of `keli-wen/cospan` v0.1.1. Imported offline from the pinned commit `45ab14d1e44687cecbfa3272029cdd4c176e040b`; the local reference checkout `565db030cdace12b9633aba8358ea329a022abf9` has identical upstream blobs for this selection. The original copyright and license are retained in `third-party/cospan/LICENSE` (SHA-256 `74ca8b51759951999d13c6bc6d3a8131c6d67ad7110d45e94f289539b254e89e`); the upstream `bin/cospan.mjs` SHA-256 is `bb3b0b42f7452774b991de904e685f3fc593692c680d515c45e001c8503abe35`. LOOM modifies `src/config.mjs` for opt-in, restricted managed configuration (`COSPAN_LOOM_MANAGED=1`) and `src/envelope.mjs` to isolate and time-limit its read-only Git probes. `src/job-worker.mjs` checks supplied permissions with the same resolver before launching the worker.
+
+- The Git status reader preserves the leading status column of `git status --porcelain=v1` so workspace delta reports retain the first character of modified paths.
