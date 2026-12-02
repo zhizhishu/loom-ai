@@ -1559,7 +1559,7 @@ impl CospanClient {
                 cancel_failure: attempt
                     .failure
                     .as_deref()
-                    .map(|failure| self.detail(failure)),
+                    .map(|failure| self.detail(&failure)),
                 settle_failure: None,
                 evidence_failure: None,
             };
