@@ -1363,6 +1363,40 @@ struct OperationRequest {
     params: Value,
 }
 
+fn scope_web_create_command_id(
+    user: &str,
+    op: &operations::Operation,
+    params: &mut Value,
+) -> Option<()> {
+    use sha2::{Digest, Sha256};
+    let id = params
+        .get("commandId")?
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128)?;
+    let digest =
+        Sha256::digest(serde_json::to_vec(&("web-create:v1", user, op.method(), id)).ok()?);
+    params["commandId"] = json!(uuid::Uuid::from_bytes(digest[..16].try_into().ok()?).to_string());
+    Some(())
+}
+
+#[test]
+fn scoped_create_aliases_share_only_the_same_user_receipt() {
+    let scoped = |user: &str, name: &str| {
+        let op = serde_json::from_value(json!(name)).unwrap();
+        let mut p = json!({"commandId":"original"});
+        scope_web_create_command_id(user, &op, &mut p).unwrap();
+        p
+    };
+    assert_eq!(
+        scoped("owner", "threads.create"),
+        scoped("owner", "camps.create")
+    );
+    assert_ne!(
+        scoped("member", "threads.create"),
+        scoped("owner", "camps.create")
+    );
+}
+
 async fn request(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
@@ -1420,25 +1454,28 @@ async fn request(
         body.operation,
         operations::Operation::CampCreate | operations::Operation::MemberCreate
     ) {
-        use sha2::{Digest, Sha256};
-        let Some(id) = body.params["commandId"]
-            .as_str()
-            .filter(|id| !id.is_empty() && id.len() <= 128)
-        else {
+        if scope_web_create_command_id(&session.cloud_user_id, &body.operation, &mut body.params)
+            .is_none()
+        {
             return error(StatusCode::BAD_REQUEST, "invalid_command_id");
-        };
-        let digest = Sha256::digest(
-            serde_json::to_vec(&(
-                "web-create:v1",
-                &session.cloud_user_id,
-                body.operation.method(),
-                id,
-            ))
-            .expect("simple command tuple"),
-        );
-        body.params["commandId"] = json!(
-            uuid::Uuid::from_bytes(digest[..16].try_into().expect("digest length")).to_string()
-        );
+        }
+    } else if matches!(body.operation, operations::Operation::Reconcile) {
+        if let Some(
+            op @ (operations::Operation::CampCreate | operations::Operation::MemberCreate),
+        ) = body
+            .params
+            .get("operation")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+        {
+            if body
+                .params
+                .get_mut("params")
+                .and_then(|p| scope_web_create_command_id(&session.cloud_user_id, &op, p))
+                .is_none()
+            {
+                return error(StatusCode::BAD_REQUEST, "invalid_command_id");
+            }
+        }
     }
     let result = tokio::time::timeout(
         body.operation.timeout(),
