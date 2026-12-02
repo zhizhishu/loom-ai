@@ -4,12 +4,16 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use tokio::process::Command;
 
 use crate::{
-    agent_profile::{AdapterKind, DshModelSource},
+    agent_profile::{AdapterKind, DshModelSource, FrozenAgentRuntimeConfig},
     command::canonical_json_digest,
+    managed_process::ManagedProcessLaunchSpec,
 };
 
 pub const MINIMUM_VERSION: &str = "0.2.0-rc.2";
@@ -481,13 +485,260 @@ pub fn configure_skill_roots(root: &Path, bootstrap: Option<&str>) -> Result<()>
     Ok(())
 }
 
-pub fn configure_host(
-    command: &mut Command,
+/// The private patch this Host's native provider loads.
+const HOST_PATCH_FILE: &str = "rovai.patch.json";
+/// The only transport the managed cospan relay is allowed to speak.
+pub const COSPAN_TRANSPORT: &str = "cospan-dsh-native-stdio:v1";
+/// cospan distribution layout: `<dist>/bin/cospan.mjs` and its sibling relay.
+const COSPAN_DISTRIBUTION_ENTRY: &str = "bin/cospan.mjs";
+const COSPAN_RELAY_SCRIPT: &str = "src/dsh-native-stdio.mjs";
+/// The portable launcher name inside a verified embedded bundle.
+const EMBEDDED_DSH_LAUNCHER: &str = "dsh";
+
+fn frozen_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn staged_sha256(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let mut file = fs::File::open(path)
+        .with_context(|| format!("unreadable relay identity: {}", path.display()))?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+/// Linux execve relay for the embedded DSH ACP Host.
+///
+/// `cospan` starts Node with the frozen argv below, re-verifies every identity
+/// itself, and only then replaces itself with the bundle's own Node and native
+/// entry. Core keeps the ACP stdio transport, process group, RPC admission,
+/// approvals and Session ownership: this adds no scheduler, grant or prompt
+/// wrapper, and a PATH or shebang `dsh` can never stand in for the bundle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DshStdioRelay {
+    node: PathBuf,
+    script: PathBuf,
+    bundle_root: PathBuf,
+    manifest_sha256: String,
+    launcher_sha256: String,
+    node_sha256: String,
+    entry_sha256: String,
+}
+
+impl DshStdioRelay {
+    pub(crate) fn prepare(
+        config: &loom_core::cospan_adapter::CospanRuntimeConfig,
+        runtime: &FrozenAgentRuntimeConfig,
+        workspace: &Path,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            cfg!(target_os = "linux") && runtime.adapter_kind == AdapterKind::DeepseekHarness,
+            "cospan_dsh_native_stdio_unavailable"
+        );
+        Self::admit(config, runtime, workspace)
+    }
+
+    /// Path and bundle admission without the platform gate, so every refusal is
+    /// observable on any host that runs the tests.
+    fn admit(
+        config: &loom_core::cospan_adapter::CospanRuntimeConfig,
+        runtime: &FrozenAgentRuntimeConfig,
+        workspace: &Path,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            runtime.adapter_kind == AdapterKind::DeepseekHarness,
+            "cospan_dsh_native_stdio_unavailable"
+        );
+        let workspace_root = workspace.canonicalize()?;
+        let trusted = |file: &Path| -> Result<PathBuf> {
+            anyhow::ensure!(file.is_absolute(), "relative relay path");
+            let path = file.canonicalize()?;
+            anyhow::ensure!(
+                path.is_file() && !path.starts_with(&workspace_root),
+                "relay path inside workspace or not a file"
+            );
+            Ok(path)
+        };
+        let node = trusted(&config.node)?;
+        let entry = trusted(&config.entry)?;
+        anyhow::ensure!(
+            entry.ends_with(COSPAN_DISTRIBUTION_ENTRY),
+            "invalid cospan distribution layout"
+        );
+        let dist = entry
+            .parent()
+            .and_then(Path::parent)
+            .context("invalid cospan distribution")?;
+        let script_path = dist.join(COSPAN_RELAY_SCRIPT);
+        let script = trusted(&script_path)?;
+        anyhow::ensure!(script == script_path, "redirected cospan relay script");
+        let fingerprint = runtime
+            .executable_fingerprint
+            .strip_prefix("sha256:")
+            .context("unsupported frozen executable fingerprint")?;
+        anyhow::ensure!(frozen_sha256(fingerprint), "invalid executable fingerprint");
+        let launcher = trusted(Path::new(&runtime.executable_path))?;
+        anyhow::ensure!(
+            launcher.file_name() == Some(std::ffi::OsStr::new(EMBEDDED_DSH_LAUNCHER)),
+            "cospan dsh relay requires the verified embedded launcher"
+        );
+        let candidate = launcher
+            .parent()
+            .context("cospan dsh relay requires the verified embedded bundle")?;
+        // A PATH or shebang `dsh` carries no verified manifest. Refuse it here
+        // instead of handing an unverified native Host to the relay.
+        anyhow::ensure!(
+            candidate
+                .join(crate::embedded_dsh::EMBEDDED_DSH_MANIFEST_FILE)
+                .is_file(),
+            "cospan dsh relay requires a verified embedded DSH bundle"
+        );
+        let bundle = crate::embedded_dsh::verify_embedded_dsh(candidate)
+            .context("cospan dsh relay requires a verified embedded DSH bundle")?;
+        anyhow::ensure!(
+            bundle.launcher == launcher,
+            "dsh_launcher_identity_mismatch"
+        );
+        anyhow::ensure!(
+            bundle.entry.ends_with(crate::embedded_dsh::EMBEDDED_DSH_ENTRY),
+            "dsh_entry_identity_mismatch"
+        );
+        let manifest_sha256 = staged_sha256(
+            &bundle
+                .root
+                .join(crate::embedded_dsh::EMBEDDED_DSH_MANIFEST_FILE),
+        )?;
+        let launcher_sha256 = staged_sha256(&bundle.launcher)?;
+        anyhow::ensure!(
+            launcher_sha256 == fingerprint,
+            "dsh_launcher_identity_mismatch"
+        );
+        let node_sha256 = staged_sha256(&bundle.node)?;
+        let entry_sha256 = staged_sha256(&bundle.entry)?;
+        Ok(Self {
+            node,
+            script,
+            bundle_root: bundle.root,
+            manifest_sha256,
+            launcher_sha256,
+            node_sha256,
+            entry_sha256,
+        })
+    }
+
+    pub(crate) fn node(&self) -> &Path {
+        &self.node
+    }
+
+    pub(crate) fn compatibility(&self, native: &str) -> Result<String> {
+        canonical_json_digest(&json!({
+            "transport": COSPAN_TRANSPORT,
+            "node": self.node,
+            "script": self.script,
+            "native": native,
+            "bundle_root": self.bundle_root,
+            "manifest_sha256": self.manifest_sha256,
+            "launcher_sha256": self.launcher_sha256,
+            "node_sha256": self.node_sha256,
+            "entry_sha256": self.entry_sha256,
+        }))
+    }
+
+    /// The single frozen argv the relay accepts. `--profile acp --patch` belongs
+    /// to the bundle launcher, so Node never receives a duplicated copy.
+    pub(crate) fn configure_command(
+        &self,
+        command: &mut Command,
+        patch_path: &Path,
+        patch_sha256: &str,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            patch_path.is_absolute() && frozen_sha256(patch_sha256),
+            "cospan dsh relay patch identity invalid"
+        );
+        command
+            .arg(&self.script)
+            .arg("dsh")
+            .arg(&self.bundle_root)
+            .arg(&self.manifest_sha256)
+            .arg(&self.launcher_sha256)
+            .arg(&self.node_sha256)
+            .arg(&self.entry_sha256)
+            .arg(patch_path)
+            .arg(patch_sha256);
+        Ok(())
+    }
+
+    pub(crate) fn validate_environment(spec: &ManagedProcessLaunchSpec) -> Result<()> {
+        for key in spec.environment().keys() {
+            let name = key.to_string_lossy().to_ascii_uppercase();
+            // Refuse instead of deleting or exposing the value. Inspect the final
+            // captured env after the member overlay and the Core-owned lease paths.
+            anyhow::ensure!(
+                !["NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+                    && !matches!(
+                        name.as_str(),
+                        "GLIBC_TUNABLES"
+                            | "GCONV_PATH"
+                            | "ICU_DATA"
+                            | "SSLKEYLOGFILE"
+                            | "TZDIR"
+                            | "LOCPATH"
+                            | "GETCONF_DIR"
+                            | "HOSTALIASES"
+                            | "RESOLV_HOST_CONF"
+                            | "NLSPATH"
+                    ),
+                "cospan relay refuses native loader or Node startup overrides"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The finalized private Host patch: canonical path plus the digest of the exact
+/// bytes the native provider reads. Skill roots and local Hooks rewrite the same
+/// file after it is first written, so the relay identity is taken last.
+pub(crate) fn host_patch_identity(root: &Path) -> Result<(PathBuf, String)> {
+    let path = root.join(HOST_PATCH_FILE);
+    let metadata = fs::symlink_metadata(&path).context("dsh_host_patch_missing")?;
+    anyhow::ensure!(
+        metadata.is_file() && !metadata.file_type().is_symlink(),
+        "dsh_host_patch_invalid"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        anyhow::ensure!(
+            metadata.permissions().mode() & 0o077 == 0,
+            "dsh_host_patch_not_private"
+        );
+    }
+    let bytes = fs::read(&path)?;
+    Ok((path.canonicalize()?, format!("{:x}", Sha256::digest(&bytes))))
+}
+
+/// Writes the patch this Run's native provider must load. Callers that need the
+/// final bytes (a managed relay) read [`host_patch_identity`] afterwards.
+pub(crate) fn prepare_host_patch(
     root: &Path,
     cwd: &Path,
     permissions: &Value,
     mcp_server_names: &[String],
-) -> Result<()> {
+) -> Result<PathBuf> {
     let sandbox = permissions
         .get("sandbox_mode")
         .and_then(Value::as_str)
@@ -532,9 +783,20 @@ pub fn configure_host(
         .as_array_mut()
         .unwrap()
         .push(model_preparation_patch(root)?);
-    let patch_path = root.join("rovai.patch.json");
+    let patch_path = root.join(HOST_PATCH_FILE);
     fs::write(&patch_path, serde_json::to_vec(&patch)?)?;
     private_file(&patch_path)?;
+    Ok(patch_path)
+}
+
+pub fn configure_host(
+    command: &mut Command,
+    root: &Path,
+    cwd: &Path,
+    permissions: &Value,
+    mcp_server_names: &[String],
+) -> Result<()> {
+    let patch_path = prepare_host_patch(root, cwd, permissions, mcp_server_names)?;
     command
         .args(["--profile", "acp", "--patch"])
         .arg(patch_path);
@@ -1493,5 +1755,266 @@ mod tests {
             }
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A frozen DSH Runtime whose launcher is `executable` under `fingerprint`.
+    fn cospan_dsh_runtime(executable: &Path, fingerprint: &str) -> FrozenAgentRuntimeConfig {
+        FrozenAgentRuntimeConfig {
+            pi_purge: None,
+            environment: None,
+            custom_api: None,
+            camp_fast: None,
+            adapter_kind: AdapterKind::DeepseekHarness,
+            installation_id: "cospan-dsh-installation".to_string(),
+            installation_generation: 1,
+            search_environment_generation: 1,
+            executable_path: executable.to_string_lossy().into_owned(),
+            auth_scope: "local_user".to_string(),
+            reported_version: Some(MINIMUM_VERSION.to_string()),
+            executable_fingerprint: fingerprint.to_string(),
+            capabilities: Vec::new(),
+            protocol_version: "acp-v1".to_string(),
+            model: crate::agent_profile::ResolvedModelSelection {
+                source: "runtime_default".to_string(),
+                model_id: "default".to_string(),
+                options: json!({}),
+                dsh_source: None,
+            },
+            permissions: crate::agent_profile::AdapterPermissionConfig {
+                adapter_kind: AdapterKind::DeepseekHarness,
+                schema_version: 1,
+                values: json!({"sandbox_mode":"workspace-write","approval_policy":"ask"}),
+            },
+            native_session_compatibility_key: None,
+            binding_compatibility_digest: None,
+            host_config_digest: None,
+            config_digest: "sha256:cospan-frozen".to_string(),
+        }
+    }
+
+    /// A cospan distribution and Node runtime beside an isolated workspace.
+    fn cospan_distribution(root: &Path) -> loom_core::cospan_adapter::CospanRuntimeConfig {
+        let dist = root.join("cospan");
+        fs::create_dir_all(dist.join("bin")).unwrap();
+        fs::create_dir_all(dist.join("src")).unwrap();
+        fs::write(dist.join(COSPAN_DISTRIBUTION_ENTRY), "// cospan entry\n").unwrap();
+        fs::write(dist.join(COSPAN_RELAY_SCRIPT), "// frozen relay\n").unwrap();
+        let node = root.join("node");
+        fs::write(&node, "fixture-node-runtime").unwrap();
+        let tool_dirs = root.join("tools");
+        fs::create_dir_all(&tool_dirs).unwrap();
+        loom_core::cospan_adapter::CospanRuntimeConfig {
+            node,
+            entry: dist.join(COSPAN_DISTRIBUTION_ENTRY),
+            tool_dirs: vec![tool_dirs],
+            private_parent: root.join("private"),
+        }
+    }
+
+    #[test]
+    fn cospan_dsh_relay_rejects_unverified_path_launcher() {
+        let root = std::env::temp_dir().join(format!(
+            "rovai-cospan-dsh-launcher-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let workspace = root.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let config = cospan_distribution(&root);
+        // A plain `dsh` script on a PATH-like directory is not a bundle: its
+        // directory carries no verified runtime manifest.
+        let path_bin = root.join("path-bin");
+        fs::create_dir_all(&path_bin).unwrap();
+        let plain = path_bin.join(EMBEDDED_DSH_LAUNCHER);
+        fs::write(&plain, "#!/bin/sh\nexit 0\n").unwrap();
+        let plain_sha256 = format!("{:x}", Sha256::digest(fs::read(&plain).unwrap()));
+        let runtime = cospan_dsh_runtime(&plain, &format!("sha256:{plain_sha256}"));
+        let error = DshStdioRelay::admit(&config, &runtime, &workspace)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("verified embedded DSH bundle"), "{error}");
+        // The same transport is refused for a Runtime it does not serve.
+        let mut other = runtime.clone();
+        other.adapter_kind = AdapterKind::CodexCli;
+        let error = DshStdioRelay::admit(&config, &other, &workspace)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cospan_dsh_native_stdio_unavailable"), "{error}");
+        // The platform gate is explicit: never a silent fallback to native DSH.
+        if !cfg!(target_os = "linux") {
+            let error = DshStdioRelay::prepare(&config, &runtime, &workspace)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("cospan_dsh_native_stdio_unavailable"), "{error}");
+        }
+        // Positive control: only the verified bundle closure is admitted, and
+        // every frozen digest is read from the bundle rather than from a path.
+        #[cfg(unix)]
+        {
+            let bundle_root = root.join("bundle");
+            fs::create_dir_all(&bundle_root).unwrap();
+            let launcher = crate::embedded_dsh::write_verified_test_bundle(&bundle_root);
+            let launcher_sha256 = format!("{:x}", Sha256::digest(fs::read(&launcher).unwrap()));
+            let verified = cospan_dsh_runtime(&launcher, &format!("sha256:{launcher_sha256}"));
+            let relay = DshStdioRelay::admit(&config, &verified, &workspace).unwrap();
+            assert_eq!(relay.bundle_root, bundle_root.canonicalize().unwrap());
+            assert_eq!(relay.launcher_sha256, launcher_sha256);
+            for (frozen, portable) in [
+                (
+                    &relay.manifest_sha256,
+                    crate::embedded_dsh::EMBEDDED_DSH_MANIFEST_FILE,
+                ),
+                (&relay.entry_sha256, crate::embedded_dsh::EMBEDDED_DSH_ENTRY),
+            ] {
+                let bytes = fs::read(bundle_root.join(portable)).unwrap();
+                assert_eq!(*frozen, format!("{:x}", Sha256::digest(&bytes)), "{portable}");
+            }
+            let node = fs::read(bundle_root.join("node").join("node")).unwrap();
+            assert_eq!(relay.node_sha256, format!("{:x}", Sha256::digest(&node)));
+            // A launcher whose bytes disagree with the frozen fingerprint is refused.
+            let stale = cospan_dsh_runtime(&launcher, &format!("sha256:{}", "0".repeat(64)));
+            let error = DshStdioRelay::admit(&config, &stale, &workspace)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("dsh_launcher_identity_mismatch"), "{error}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cospan_dsh_relay_validates_environment_and_compatibility_digest() {
+        use crate::managed_process::{
+            ManagedProcessPurpose, ManagedStdinPolicy, ManagedWindowsArgvDialect,
+        };
+        let relay = DshStdioRelay {
+            node: "/trusted/node".into(),
+            script: "/trusted/cospan/src/dsh-native-stdio.mjs".into(),
+            bundle_root: "/trusted/bundle".into(),
+            manifest_sha256: "a".repeat(64),
+            launcher_sha256: "b".repeat(64),
+            node_sha256: "c".repeat(64),
+            entry_sha256: "d".repeat(64),
+        };
+        let native = "frozen-acp-host-digest";
+        let compatibility = relay.compatibility(native).unwrap();
+        assert_ne!(compatibility, native);
+        assert_eq!(compatibility, relay.compatibility(native).unwrap());
+        // Every frozen identity fences warm-Host reuse; a changed bundle is a
+        // different transport and must never inherit the previous Host.
+        for change in 0..4 {
+            let mut different = relay.clone();
+            match change {
+                0 => different.manifest_sha256 = "e".repeat(64),
+                1 => different.launcher_sha256 = "e".repeat(64),
+                2 => different.node_sha256 = "e".repeat(64),
+                _ => different.entry_sha256 = "e".repeat(64),
+            }
+            assert_ne!(
+                compatibility,
+                different.compatibility(native).unwrap(),
+                "{change}"
+            );
+        }
+        let patch_sha256 = "f".repeat(64);
+        // `temp_dir` is absolute on every host, so the frozen argv contract is
+        // checked with a real private patch path rather than a POSIX literal.
+        let patch_path = std::env::temp_dir().join(HOST_PATCH_FILE);
+        let expected_patch = patch_path.to_string_lossy().into_owned();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        relay
+            .configure_command(&mut command, &patch_path, &patch_sha256)
+            .unwrap();
+        let arguments = command
+            .as_std()
+            .get_args()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            arguments,
+            [
+                "/trusted/cospan/src/dsh-native-stdio.mjs".to_string(),
+                "dsh".to_string(),
+                "/trusted/bundle".to_string(),
+                "a".repeat(64),
+                "b".repeat(64),
+                "c".repeat(64),
+                "d".repeat(64),
+                expected_patch.clone(),
+                patch_sha256.clone(),
+            ]
+        );
+        // The relay never accepts a patch identity it cannot freeze exactly.
+        let executable = std::env::current_exe().unwrap();
+        assert!(
+            relay
+                .configure_command(
+                    &mut Command::new(&executable),
+                    Path::new("rovai.patch.json"),
+                    &patch_sha256
+                )
+                .is_err()
+        );
+        assert!(
+            relay
+                .configure_command(
+                    &mut Command::new(&executable),
+                    &patch_path,
+                    &patch_sha256.to_ascii_uppercase()
+                )
+                .is_err()
+        );
+        let captured = |command: &Command| {
+            ManagedProcessLaunchSpec::capture(
+                command,
+                ManagedProcessPurpose::RuntimeHost,
+                ManagedStdinPolicy::Piped,
+                ManagedWindowsArgvDialect::MicrosoftCrt,
+                "runtime-host:deepseek-harness",
+            )
+            .unwrap()
+        };
+        // Clear ambient overrides so the passing case is the relay's own rule.
+        let scrub = |command: &mut Command| {
+            for (name, _) in std::env::vars_os() {
+                let upper = name.to_string_lossy().to_ascii_uppercase();
+                if ["NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_"]
+                    .iter()
+                    .any(|prefix| upper.starts_with(prefix))
+                    || matches!(
+                        upper.as_str(),
+                        "GLIBC_TUNABLES"
+                            | "GCONV_PATH"
+                            | "ICU_DATA"
+                            | "SSLKEYLOGFILE"
+                            | "TZDIR"
+                            | "LOCPATH"
+                            | "GETCONF_DIR"
+                            | "HOSTALIASES"
+                            | "RESOLV_HOST_CONF"
+                            | "NLSPATH"
+                    )
+                {
+                    command.env_remove(&name);
+                }
+            }
+        };
+        let mut clean = Command::new(&executable);
+        scrub(&mut clean);
+        DshStdioRelay::validate_environment(&captured(&clean)).unwrap();
+        // Node startup and native loader overrides are refused on the exact env
+        // the Core is about to hand the relay.
+        for (name, value) in [
+            ("NODE_OPTIONS", "--require=/tmp/blocked.mjs"),
+            ("NODE_PATH", "/tmp/blocked"),
+            ("LD_PRELOAD", "/tmp/blocked.so"),
+            ("GCONV_PATH", "/tmp/blocked"),
+        ] {
+            let mut blocked = Command::new(&executable);
+            scrub(&mut blocked);
+            blocked.env(name, value);
+            let error = DshStdioRelay::validate_environment(&captured(&blocked))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("loader"), "{name}: {error}");
+        }
     }
 }

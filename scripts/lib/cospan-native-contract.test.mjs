@@ -61,3 +61,173 @@ test('Linux native exec preserves pid/stdio and exact fixed Codex arguments (loc
   const closed=new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject);});const out=[],errors=[];child.stdout.on('data',c=>out.push(c));child.stderr.on('data',c=>errors.push(c));child.stdin.end('native-request\n');
   assert.equal(await closed,0,Buffer.concat(errors).toString());assert.equal(Buffer.concat(out).toString(),`${child.pid} native-response\n`);
 });
+
+// --- DSH (DeepSeek Harness) verified-bundle relay: cospan-dsh-native-stdio:v1 ---
+// Core starts its approved Node with the trusted `src/dsh-native-stdio.mjs` entry, `dsh`, a
+// canonical embedded-bundle root, the digests of the bundle manifest, launcher, node and JS
+// entry, Core's own private `rovai.patch.json` and that file's digest. The relay re-hashes
+// every one of them, requires the manifest ledger to still declare the same three members,
+// refuses any `dsh-purge` row, keeps the verified node descriptor open across the ELF check
+// and replaces itself with the *bundle's* node. PATH, shebangs, workspace-resident bundles
+// and writable patches are never used. Bundle vocabulary is the frozen `loom-dsh-runtime`
+// one (`dsh-runtime-bundle.json`, `node_modules/@deepseek-ai/dsh/lib/bin.js`), never a
+// second spelling.
+const dshBridge = fileURLToPath(new URL('../../third-party/cospan/src/dsh-native-stdio.mjs', import.meta.url));
+// Same convention as the Codex relay above: skip outside Linux, and let a Linux runtime that lost
+// `process.execve` fail the positive case loudly instead of skipping the evidence away.
+const dshSkip = process.platform !== 'linux' ? 'requires Linux /proc/self/fd' : false;
+const dshEntryName = 'node_modules/@deepseek-ai/dsh/lib/bin.js';
+const dshRefusal = { code: 1, stdout: '', stderr: 'managed dsh native stdio launch refused\n' };
+const dshDigest = name => sha256(fs.readFileSync(name));
+// A verified bundle whose manifest is always consistent with the tree on disk, so a refusal
+// can only come from the check a test is aiming at. `node/node` is the running Node binary
+// (a real ELF, no compiler needed) hard-linked into each bundle.
+function dshFixture(t) {
+  const { root, ws } = fixture(t);
+  const privateRoot = path.join(root, 'private');
+  fs.mkdirSync(privateRoot);
+  const patch = path.join(privateRoot, 'rovai.patch.json');
+  fs.writeFileSync(patch, '[{"id":"rovai-model-configuration"}]\n');
+  fs.chmodSync(patch, 0o600);
+  const nodeTemplate = path.join(root, 'node-binary');
+  fs.copyFileSync(process.execPath, nodeTemplate);
+  fs.chmodSync(nodeTemplate, 0o755);
+  const at = (bundleRoot = path.join(root, 'dsh-runtime')) => {
+    const file = name => path.join(bundleRoot, name);
+    fs.mkdirSync(path.dirname(file('node/node')), { recursive: true });
+    fs.mkdirSync(path.dirname(file(dshEntryName)), { recursive: true });
+    fs.linkSync(nodeTemplate, file('node/node'));
+    fs.writeFileSync(file(dshEntryName), '// fixture DSH entry\n');
+    fs.chmodSync(file(dshEntryName), 0o644);
+    fs.writeFileSync(file('dsh'), '#!/bin/sh\nexec "$(dirname -- "$0")/node/node" "$@"\n');
+    fs.chmodSync(file('dsh'), 0o755);
+    const manifestPath = file('dsh-runtime-bundle.json');
+    const ledger = () => [['dsh', file('dsh')], ['node/node', file('node/node')], [dshEntryName, file(dshEntryName)]]
+      .map(([name, target]) => ({ path: name, bytes: fs.statSync(target).size, sha256: dshDigest(target) }));
+    const accept = (overrides = {}) => {
+      fs.writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, kind: 'loom-dsh-runtime',
+        platform: 'linux', arch: 'x86_64', nodeVersion: process.version, rootVersion: '0.2.0-rc.2',
+        closureComplete: true, installScripts: false, launcher: 'dsh', node: 'node/node',
+        entry: dshEntryName, files: ledger(), ...overrides }, null, 2) + '\n');
+      return [bundleRoot, dshDigest(manifestPath), dshDigest(file('dsh')), dshDigest(file('node/node')),
+        dshDigest(file(dshEntryName)), patch, dshDigest(patch)];
+    };
+    return { bundleRoot, manifest: manifestPath, launcher: file('dsh'), node: file('node/node'),
+      entry: file(dshEntryName), ledger, accept };
+  };
+  return { root, ws, patch, nodeTemplate, at, bundle: at() };
+}
+async function dshRun(args, options = {}) {
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, [dshBridge, 'dsh', ...args], { cwd: options.cwd, env: {}, stdio: ['pipe', 'pipe', 'pipe'] });
+  const closed = new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject); });
+  const out = [], errors = [];
+  child.stdout.on('data', chunk => out.push(chunk));
+  child.stderr.on('data', chunk => errors.push(chunk));
+  child.stdin.end(options.input ?? '');
+  return { child, code: await closed, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(errors).toString() };
+}
+// Fail closed, silent on stdout, and never echo one argument back to the caller.
+async function dshRefuses(args, cwd) {
+  const result = await dshRun(args, { cwd });
+  assert.deepEqual({ code: result.code, stdout: result.stdout, stderr: result.stderr }, dshRefusal);
+  return result;
+}
+test('dsh native stdio bridge refuses bad invocations on every platform without echoing arguments', async()=>{
+  const digest = '0'.repeat(64);
+  const good = ['dsh', '/tmp/dsh-bundle', digest, digest, digest, digest, '/tmp/rovai.patch.json', digest];
+  for (const argv of [good, good.slice(0, 7), ['codex', ...good.slice(1)], ['dsh', ...good.slice(2)]]) {
+    await assert.rejects(promisify(execFile)(process.execPath, [dshBridge, ...argv], { env: {} }), e => e.stdout === '' && e.stderr === dshRefusal.stderr);
+  }
+});
+test('Linux dsh relay execs the verified bundle node with exact ACP argv, unchanged pid and passthrough stdio', { skip: dshSkip }, async t => {
+  assert.equal(typeof process.execve, 'function', 'native stdio requires a supported Node execve runtime');
+  const dsh = dshFixture(t);
+  const request = 'dsh-native-request\n';
+  // The bundle entry is a `.js` file in a tree without a `package.json`, so Node parses it as
+  // CommonJS exactly as it would parse the real `lib/bin.js` closure.
+  fs.writeFileSync(dsh.bundle.entry, [
+    "const assert = require('node:assert/strict');",
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    `assert.deepEqual(process.argv.slice(2), ${JSON.stringify(['--profile', 'acp', '--patch', dsh.patch])});`,
+    `assert.equal(path.resolve(process.argv[1]), ${JSON.stringify(dsh.bundle.entry)});`,
+    `assert.equal(fs.readFileSync(0, 'utf8'), ${JSON.stringify(request)});`,
+    "process.stdout.write(process.pid + ' dsh-native-response\\n');",
+    "process.stderr.write('dsh-native-stderr\\n');"
+  ].join('\n'));
+  const result = await dshRun(dsh.bundle.accept(), { cwd: dsh.ws, input: request });
+  assert.equal(result.code, 0, result.stderr);
+  // The printed pid is the pid Core spawned: the relay execs in place, with no wrapper shell
+  // and no second process, and both stdio pipes reach the verified payload untouched.
+  assert.equal(result.stdout, `${result.child.pid} dsh-native-response\n`);
+  assert.equal(result.stderr, 'dsh-native-stderr\n');
+});
+test('Linux dsh relay refuses digest drift in the manifest, launcher, node, entry or patch', { skip: dshSkip }, async t => {
+  const dsh = dshFixture(t);
+  let args = dsh.bundle.accept();
+  // The fixture itself must launch before drift can mean anything: an inert entry exits 0.
+  assert.equal((await dshRun(args, { cwd: dsh.ws })).code, 0, 'the baseline bundle must launch before drift is introduced');
+  for (const position of [1, 2, 3, 4, 6]) {
+    await dshRefuses(args.map((value, index) => index === position ? '0'.repeat(64) : value), dsh.ws);
+  }
+  // The relay hashes the admitted bytes, so a payload rewritten behind unchanged digests is
+  // refused as well: launcher, JS entry, patch and then the manifest itself.
+  fs.appendFileSync(dsh.bundle.launcher, '# drift\n');
+  await dshRefuses(args, dsh.ws);
+  args = dsh.bundle.accept();
+  fs.appendFileSync(dsh.bundle.entry, '// drift\n');
+  await dshRefuses(args, dsh.ws);
+  args = dsh.bundle.accept();
+  fs.writeFileSync(dsh.patch, '[{"id":"drift"}]\n');
+  await dshRefuses(args, dsh.ws);
+  args = dsh.bundle.accept();
+  fs.appendFileSync(dsh.bundle.manifest, '\n');
+  await dshRefuses(args, dsh.ws);
+  dsh.bundle.accept();
+});
+test('Linux dsh relay refuses incomplete or unofficial bundle manifests', { skip: dshSkip }, async t => {
+  const dsh = dshFixture(t);
+  const refusal = overrides => dshRefuses(dsh.bundle.accept(overrides), dsh.ws);
+  // Any ledger row naming the [dsh-purge] sandbox bypass, and every policy field that says
+  // this closure is not the official one.
+  await refusal({ files: [...dsh.bundle.ledger(), { path: 'node_modules/dsh-purge/index.js', bytes: 1, sha256: '0'.repeat(64) }] });
+  await refusal({ closureComplete: false });
+  await refusal({ installScripts: true });
+  await refusal({ kind: 'loom-pi-runtime' });
+  await refusal({ platform: 'windows' });
+  await refusal({ entry: 'node_modules/@deepseek-ai/dsh/bin/dsh.js' });
+  // The launched members must still be exactly the files Core hashed: a ledger that names
+  // another digest, or drops the row, cannot route the exec somewhere else.
+  await refusal({ files: dsh.bundle.ledger().map(row => row.path === 'dsh' ? { ...row, sha256: dshDigest(dsh.bundle.node) } : row) });
+  await refusal({ files: dsh.bundle.ledger().filter(row => row.path !== dshEntryName) });
+});
+test('Linux dsh relay refuses a script node, workspace inputs, redirection and a writable patch', { skip: dshSkip }, async t => {
+  const dsh = dshFixture(t);
+  // A shebang script whose size and digest the manifest already agrees with: only the ELF
+  // check stands between it and an interpreter resolved from PATH.
+  fs.renameSync(dsh.bundle.node, path.join(dsh.root, 'node-swapped'));
+  fs.writeFileSync(dsh.bundle.node, '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(dsh.bundle.node, 0o755);
+  await dshRefuses(dsh.bundle.accept(), dsh.ws);
+  fs.renameSync(path.join(dsh.root, 'node-swapped'), dsh.bundle.node);
+  const args = dsh.bundle.accept();
+  // A bundle inside the workspace is writable by the very agent it would launch.
+  await dshRefuses(dsh.at(path.join(dsh.ws, 'dsh-runtime')).accept(), dsh.ws);
+  // A bundle or patch reached through a symbolic link never becomes the spelling Core pinned.
+  fs.symlinkSync(dsh.bundle.bundleRoot, path.join(dsh.root, 'dsh-link'), 'dir');
+  await dshRefuses([path.join(dsh.root, 'dsh-link'), ...args.slice(1)], dsh.ws);
+  fs.symlinkSync(dsh.patch, path.join(dsh.root, 'patch-link'));
+  await dshRefuses([...args.slice(0, 5), path.join(dsh.root, 'patch-link'), args[6]], dsh.ws);
+  // A workspace patch, and one Core did not make private (0o600): 0o644 exposes the
+  // private patch to group/other readers, and 0o664/0o666 allow sibling accounts to rewrite it.
+  const workspacePatch = path.join(dsh.ws, 'rovai.patch.json');
+  fs.writeFileSync(workspacePatch, '[{"id":"workspace"}]\n');
+  fs.chmodSync(workspacePatch, 0o600);
+  await dshRefuses([...args.slice(0, 5), workspacePatch, dshDigest(workspacePatch)], dsh.ws);
+  for (const mode of [0o644, 0o664, 0o666]) {
+    fs.chmodSync(dsh.patch, mode);
+    await dshRefuses(args, dsh.ws);
+  }
+  fs.chmodSync(dsh.patch, 0o600);
+});

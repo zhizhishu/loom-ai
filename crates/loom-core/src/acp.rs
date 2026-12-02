@@ -57,6 +57,7 @@ use tokio::{
 
 use crate::{
     builtin_tool_runtime::{BuiltinToolProcessConfig, BuiltinToolProcessConfigFactory},
+    dsh::DshStdioRelay,
     health,
     native_usage::{NativeContextModel, NativeUsageObservation, NativeUsageReader},
     runtime_fleet::{
@@ -1778,6 +1779,7 @@ impl AcpHost {
             attachment_access_root,
             startup_bootstrap,
             None,
+            None,
         )
         .await
     }
@@ -1796,6 +1798,7 @@ impl AcpHost {
         attachment_access_root: Option<&Path>,
         startup_bootstrap: Option<&str>,
         local_hooks: Option<&crate::local_hook::LocalHookLaunch>,
+        dsh_relay: Option<DshStdioRelay>,
     ) -> Result<Arc<Self>> {
         loom_core::runtime_discovery::with_launch_environment(
             frozen_runtime.environment.clone(),
@@ -1813,6 +1816,7 @@ impl AcpHost {
                 attachment_access_root,
                 startup_bootstrap,
                 local_hooks,
+                dsh_relay.as_ref(),
             ),
         )
         .await
@@ -1832,6 +1836,7 @@ impl AcpHost {
         attachment_access_root: Option<&Path>,
         startup_bootstrap: Option<&str>,
         local_hooks: Option<&crate::local_hook::LocalHookLaunch>,
+        dsh_relay: Option<&DshStdioRelay>,
     ) -> Result<Arc<Self>> {
         if !runtime_launch_allowed(
             frozen_runtime.adapter_kind,
@@ -1867,7 +1872,11 @@ impl AcpHost {
             .as_ref()
             .map(|c| c.context_windows.clone())
             .unwrap_or_default();
-        let mut command = if frozen_runtime.adapter_kind == AdapterKind::ZcodeApp {
+        let mut command = if let Some(relay) = dsh_relay {
+            // Node is admitted only through the verified cospan relay script and
+            // the frozen bundle identities carried in its argv below.
+            Command::new(relay.node())
+        } else if frozen_runtime.adapter_kind == AdapterKind::ZcodeApp {
             crate::zcode::command(Path::new(&frozen_runtime.executable_path))?
         } else {
             Command::new(&frozen_runtime.executable_path)
@@ -1900,6 +1909,7 @@ impl AcpHost {
             builtin_tools
                 .as_ref()
                 .map(BuiltinToolProcessConfig::run_tmp),
+            dsh_relay,
         )
         .context("failed to configure ACP Runtime command")?;
         if frozen_runtime.adapter_kind == AdapterKind::DeepseekHarness {
@@ -1966,6 +1976,15 @@ impl AcpHost {
             cwd
         };
         let process_working_directory = PathBuf::from(acp_protocol_path(process_working_directory));
+        if let Some(relay) = dsh_relay {
+            // `configure_skill_roots` and `configure_local_hooks` rewrite the same
+            // private patch, so the relay receives the finalized bytes and the
+            // frozen argv exactly once. Node never receives `--profile acp`.
+            let (patch_path, patch_sha256) = crate::dsh::host_patch_identity(
+                private_config_root.context("DSH Host private directory is missing")?,
+            )?;
+            relay.configure_command(&mut command, &patch_path, &patch_sha256)?;
+        }
         command.current_dir(&process_working_directory);
         let spec = ManagedProcessLaunchSpec::capture(
             &command,
@@ -1978,6 +1997,11 @@ impl AcpHost {
             ManagedWindowsArgvDialect::MicrosoftCrt,
             format!("runtime-host:{}", frozen_runtime.adapter_kind.as_str()),
         )?;
+        if dsh_relay.is_some() {
+            // Refuse rather than delete: inspect the exact environment this Core
+            // is about to hand the relay process.
+            DshStdioRelay::validate_environment(&spec)?;
+        }
         let minimax_data_dir = (frozen_runtime.adapter_kind == AdapterKind::MinimaxCodeCli)
             .then(|| minimax_data_dir(&spec))
             .flatten();
@@ -6817,6 +6841,7 @@ impl AcpCliRuntimeAdapter {
             runtime_compatibility_digest,
             startup_bootstrap,
             None,
+            None,
             prepare_cold,
         )
         .await
@@ -6839,6 +6864,7 @@ impl AcpCliRuntimeAdapter {
         runtime_compatibility_digest: &Option<String>,
         startup_bootstrap: Option<&str>,
         local_hooks: Option<crate::local_hook::LocalHookLaunch>,
+        dsh_relay: Option<DshStdioRelay>,
         prepare_cold: F,
     ) -> Result<Arc<AcpRuntime>>
     where
@@ -6917,6 +6943,7 @@ impl AcpCliRuntimeAdapter {
         let spawn_private_runtime_dir = self.private_runtime_dir.clone();
         let spawn_startup_bootstrap = startup_bootstrap.map(str::to_owned);
         let spawn_local_hooks = local_hooks;
+        let spawn_dsh_relay = dsh_relay;
         let spawn_incoming = self.incoming.clone();
         let spawn_compaction_policy = self.compaction_detector_policy;
         if self.kind == AdapterKind::DeepseekHarness {
@@ -6966,6 +6993,7 @@ impl AcpCliRuntimeAdapter {
                         Some(&spawn_attachment_access_root),
                         spawn_startup_bootstrap.as_deref(),
                         spawn_local_hooks.as_ref(),
+                        spawn_dsh_relay.clone(),
                     )
                     .await?;
                     Ok(RuntimeProcessHost::Acp(host))
@@ -7450,6 +7478,7 @@ fn configure_runtime_command(
     private_config_root: Option<&Path>,
     attachment_access_root: Option<&Path>,
     run_tmp: Option<&Path>,
+    dsh_relay: Option<&DshStdioRelay>,
 ) -> Result<Option<EphemeralMcpConfigFile>> {
     let values = runtime
         .permissions
@@ -7728,13 +7757,26 @@ fn configure_runtime_command(
             // provider credentials and model defaults; do not inject an overlay.
         }
         AdapterKind::DeepseekHarness => {
-            crate::dsh::configure_host(
-                command,
-                private_config_root.context("DSH Host private directory is missing")?,
-                Path::new(&workspace.execution_root),
-                &runtime.permissions.values,
-                &external_mcp_servers.keys().cloned().collect::<Vec<_>>(),
-            )?;
+            let root = private_config_root.context("DSH Host private directory is missing")?;
+            if dsh_relay.is_none() {
+                crate::dsh::configure_host(
+                    command,
+                    root,
+                    Path::new(&workspace.execution_root),
+                    &runtime.permissions.values,
+                    &external_mcp_servers.keys().cloned().collect::<Vec<_>>(),
+                )?;
+            } else {
+                // A managed cospan relay appends its own frozen argv once the
+                // Skill and local-Hook rewrites of this patch are final, so Node
+                // never receives a duplicated `--profile acp --patch`.
+                crate::dsh::prepare_host_patch(
+                    root,
+                    Path::new(&workspace.execution_root),
+                    &runtime.permissions.values,
+                    &external_mcp_servers.keys().cloned().collect::<Vec<_>>(),
+                )?;
+            }
         }
         AdapterKind::GrokBuild => {
             let permission_mode = values
@@ -12180,6 +12222,7 @@ done
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
                 assert_eq!(
@@ -12238,6 +12281,7 @@ done
                 None,
                 Some(&attachment_root),
                 Some(&run_tmp),
+                None,
             )
             .unwrap();
             command
@@ -12441,6 +12485,7 @@ while IFS= read -r ignored; do :; done
                 &BTreeMap::new(),
                 &root,
                 Some(&root),
+                None,
                 None,
                 None,
             )
@@ -16290,6 +16335,7 @@ while IFS= read -r ignored; do :; done
                 None,
                 None,
                 None,
+                None,
             )
             .unwrap();
             let args = command.as_std().get_args().collect::<Vec<_>>();
@@ -16342,6 +16388,7 @@ while IFS= read -r ignored; do :; done
                 isolated,
                 &BTreeMap::new(),
                 &root,
+                None,
                 None,
                 None,
                 None,

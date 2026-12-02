@@ -3240,7 +3240,9 @@ struct CospanContractUnavailable;
 
 impl std::fmt::Display for CospanContractUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("The cospan Codex stdio relay requires Linux process replacement; no job was sent")
+        f.write_str(
+            "The cospan native stdio relay requires Linux process replacement; no job was sent",
+        )
     }
 }
 
@@ -3249,10 +3251,30 @@ impl std::error::Error for CospanContractUnavailable {}
 // A cospan job receipt is not a provider turn receipt. Never launch the CLI (or silently
 // launch the native adapter instead) when the selected transport cannot honor this contract.
 fn check_cospan_launch_contract(configured: bool, local: bool, kind: AdapterKind) -> Result<()> {
-    if configured && local && kind == AdapterKind::CodexCli && !cfg!(target_os = "linux") {
+    // Codex's app-server and DSH's ACP Host are both relayed by a Linux execve
+    // step. Pi, Claude Code and every remote Run keep their own transport.
+    if configured
+        && local
+        && matches!(kind, AdapterKind::CodexCli | AdapterKind::DeepseekHarness)
+        && !cfg!(target_os = "linux")
+    {
         return Err(CospanContractUnavailable.into());
     }
     Ok(())
+}
+
+// A warm ACP Host was launched under exactly one transport. Fold the relay's frozen
+// identities into the Host reuse fence, so a managed cospan Run never inherits a Host
+// that was started without it (or with a different bundle).
+fn with_cospan_dsh_relay(
+    digest: Option<String>,
+    relay: Option<&crate::dsh::DshStdioRelay>,
+) -> Result<Option<String>> {
+    match (digest, relay) {
+        (Some(digest), Some(relay)) => Ok(Some(relay.compatibility(&digest)?)),
+        (None, Some(_)) => anyhow::bail!("cospan DSH relay requires a frozen Host digest"),
+        (digest, None) => Ok(digest),
+    }
 }
 
 fn runtime_display_name(kind: AdapterKind) -> &'static str {
@@ -18112,16 +18134,19 @@ impl Core {
         }
         if execution.runtime.adapter_kind.uses_acp() {
             return self
-                .launch_acp_agent_run(PreparedRuntimeLaunch {
-                    execution,
-                    resume_disposition,
-                    skill_exposure: &skill_exposure,
-                    mcp_projection: &mcp_projection,
-                    attachment_admission,
-                    attachment_authorization,
-                    output,
-                    launch_permit,
-                })
+                .launch_acp_agent_run(
+                    local,
+                    PreparedRuntimeLaunch {
+                        execution,
+                        resume_disposition,
+                        skill_exposure: &skill_exposure,
+                        mcp_projection: &mcp_projection,
+                        attachment_admission,
+                        attachment_authorization,
+                        output,
+                        launch_permit,
+                    },
+                )
                 .await;
         }
         if execution.runtime.adapter_kind.as_str() != "codex-cli" {
@@ -20315,6 +20340,7 @@ impl Core {
 
     async fn launch_acp_agent_run(
         self: &Arc<Self>,
+        local: bool,
         launch: PreparedRuntimeLaunch<'_>,
     ) -> Result<()> {
         let PreparedRuntimeLaunch {
@@ -20339,6 +20365,21 @@ impl Core {
                 execution_root.display()
             );
         }
+        check_cospan_launch_contract(self.cospan.is_some(), local, execution.runtime.adapter_kind)?;
+        // A managed DSH Run never falls back to the native launcher: a relay that
+        // cannot be prepared fails this launch instead.
+        let dsh_relay = match &self.cospan {
+            Some(adapter)
+                if local && execution.runtime.adapter_kind == AdapterKind::DeepseekHarness =>
+            {
+                Some(crate::dsh::DshStdioRelay::prepare(
+                    adapter.config(),
+                    &execution.runtime,
+                    &execution_root,
+                )?)
+            }
+            _ => None,
+        };
         let local_hooks = if execution.runtime.adapter_kind == AdapterKind::DeepseekHarness {
             let database = self.database.lock().await;
             crate::local_hook::prepare_launch(
@@ -20359,12 +20400,15 @@ impl Core {
             .prepare_initial_builtin_tool_binding(execution, resume_disposition)
             .await?;
         let builtin_tool_factory = self.builtin_tool_process_config_factory()?;
-        let runtime_compatibility_digest = acp::runtime_compatibility_digest(
-            &execution.runtime,
-            &execution.workspace,
-            execution.permission_semantics,
-            &mcp_projection.servers,
-            attachment_authorization,
+        let runtime_compatibility_digest = with_cospan_dsh_relay(
+            acp::runtime_compatibility_digest(
+                &execution.runtime,
+                &execution.workspace,
+                execution.permission_semantics,
+                &mcp_projection.servers,
+                attachment_authorization,
+            )?,
+            dsh_relay.as_ref(),
         )?;
         let (mut runtime_compatibility_digest, mut startup_bootstrap) = self
             .acp_host_bootstrap(execution, runtime_compatibility_digest)
@@ -20390,6 +20434,7 @@ impl Core {
                 &runtime_compatibility_digest,
                 startup_bootstrap.as_deref(),
                 local_hooks.clone(),
+                dsh_relay.clone(),
                 {
                     let core = self.clone();
                     let workspace = execution.workspace.clone();
@@ -20434,12 +20479,15 @@ impl Core {
                 execution.runtime.adapter_kind,
                 AdapterKind::ClineCli | AdapterKind::MinimaxCodeCli
             ) {
-                let digest = acp::runtime_compatibility_digest(
-                    &execution.runtime,
-                    &execution.workspace,
-                    execution.permission_semantics,
-                    &mcp_projection.servers,
-                    attachment_authorization,
+                let digest = with_cospan_dsh_relay(
+                    acp::runtime_compatibility_digest(
+                        &execution.runtime,
+                        &execution.workspace,
+                        execution.permission_semantics,
+                        &mcp_projection.servers,
+                        attachment_authorization,
+                    )?,
+                    dsh_relay.as_ref(),
                 )?;
                 let (digest, bootstrap) = self.acp_host_bootstrap(execution, digest).await?;
                 startup_bootstrap = bootstrap;
@@ -20469,6 +20517,7 @@ impl Core {
                             &runtime_compatibility_digest,
                             startup_bootstrap.as_deref(),
                             local_hooks.clone(),
+                            dsh_relay.clone(),
                             {
                                 let core = self.clone();
                                 let workspace = execution.workspace.clone();
@@ -20567,12 +20616,15 @@ impl Core {
                     } else {
                         None
                     };
-                runtime_compatibility_digest = acp::runtime_compatibility_digest(
-                    &execution.runtime,
-                    &execution.workspace,
-                    execution.permission_semantics,
-                    &mcp_projection.servers,
-                    attachment_authorization,
+                runtime_compatibility_digest = with_cospan_dsh_relay(
+                    acp::runtime_compatibility_digest(
+                        &execution.runtime,
+                        &execution.workspace,
+                        execution.permission_semantics,
+                        &mcp_projection.servers,
+                        attachment_authorization,
+                    )?,
+                    dsh_relay.as_ref(),
                 )?;
                 (runtime_compatibility_digest, startup_bootstrap) = self
                     .acp_host_bootstrap(execution, runtime_compatibility_digest)
@@ -20599,6 +20651,7 @@ impl Core {
                         &runtime_compatibility_digest,
                         startup_bootstrap.as_deref(),
                         local_hooks.clone(),
+                        dsh_relay.clone(),
                         {
                             let core = self.clone();
                             let workspace = execution.workspace.clone();
@@ -36963,14 +37016,32 @@ done
             for configured in [false, true] {
                 for local in [false, true] {
                     let result = check_cospan_launch_contract(configured, local, kind);
-                    if configured
-                        && local
-                        && kind == AdapterKind::CodexCli && !cfg!(target_os = "linux")
-                    {
+                    let managed =
+                        matches!(kind, AdapterKind::CodexCli | AdapterKind::DeepseekHarness);
+                    if configured && local && managed && !cfg!(target_os = "linux") {
                         assert!(result.unwrap_err().is::<CospanContractUnavailable>());
                     } else {
                         result.unwrap();
                     }
+                }
+            }
+        }
+        // DSH's ACP Host needs the same Linux process replacement as Codex's
+        // app-server, so both managed stdio transports refuse identically.
+        for kind in [AdapterKind::CodexCli, AdapterKind::DeepseekHarness] {
+            assert_eq!(
+                check_cospan_launch_contract(true, true, kind).is_err(),
+                !cfg!(target_os = "linux"),
+                "{kind:?}"
+            );
+            check_cospan_launch_contract(false, true, kind).unwrap();
+            check_cospan_launch_contract(true, false, kind).unwrap();
+        }
+        // Pi and Claude Code keep their own transport: cospan never refuses them.
+        for kind in [AdapterKind::Pi, AdapterKind::ClaudeCodeCli] {
+            for configured in [false, true] {
+                for local in [false, true] {
+                    check_cospan_launch_contract(configured, local, kind).unwrap();
                 }
             }
         }

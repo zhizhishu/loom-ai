@@ -209,7 +209,7 @@ done
 # have no such directory and must remain installable with dispatch disabled.
 if [ -e "$personal/runtime/cospan" ] || [ -L "$personal/runtime/cospan" ]; then
   [ -d "$personal/runtime/cospan" ] && [ ! -L "$personal/runtime/cospan" ] || die 'invalid runtime/cospan directory'
-  for member in bin/cospan.mjs src/native-stdio.mjs package.json LICENSE; do
+  for member in bin/cospan.mjs src/native-stdio.mjs src/dsh-native-stdio.mjs package.json LICENSE; do
     [ -f "$personal/runtime/cospan/$member" ] || die "missing runtime/cospan/$member"
   done
   cp -a -- "$personal/runtime/cospan" "$package/runtime/cospan"

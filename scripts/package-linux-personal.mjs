@@ -12,7 +12,7 @@ const REQUIRED = [
   'loom-host', 'loom-server', 'loom', 'loom-core', 'loom-node',
   'web-ui/index.html', 'skills/cli-operations/SKILL.md', 'LICENSE',
   'Manage-Loom.sh', 'Start-Loom.sh', 'Install-Loom.sh', 'README.md',
-  'runtime/cospan/bin/cospan.mjs', 'runtime/cospan/src/native-stdio.mjs', 'runtime/cospan/package.json', 'runtime/cospan/LICENSE',
+  'runtime/cospan/bin/cospan.mjs', 'runtime/cospan/src/native-stdio.mjs', 'runtime/cospan/src/dsh-native-stdio.mjs', 'runtime/cospan/package.json', 'runtime/cospan/LICENSE',
   'runtime/pi/pi-bundle.json', 'runtime/pi/node/node', 'runtime/pi/pi',
   'runtime/dsh/dsh-runtime-bundle.json', 'runtime/dsh/dsh', 'runtime/dsh/node/node',
   'runtime/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js',
