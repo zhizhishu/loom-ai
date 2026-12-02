@@ -205,6 +205,15 @@ for runtime_item in pi extensions; do
     die "the personal package has no regular runtime/$runtime_item; it is not a complete linux-x64 personal package with the embedded Pi runtime"
   cp -a -- "$personal/runtime/$runtime_item" "$package/runtime/$runtime_item"
 done
+# New Linux candidates carry the opt-in Codex relay. Older personal releases
+# have no such directory and must remain installable with dispatch disabled.
+if [ -e "$personal/runtime/cospan" ] || [ -L "$personal/runtime/cospan" ]; then
+  [ -d "$personal/runtime/cospan" ] && [ ! -L "$personal/runtime/cospan" ] || die 'invalid runtime/cospan directory'
+  for member in bin/cospan.mjs src/native-stdio.mjs package.json LICENSE; do
+    [ -f "$personal/runtime/cospan/$member" ] || die "missing runtime/cospan/$member"
+  done
+  cp -a -- "$personal/runtime/cospan" "$package/runtime/cospan"
+fi
 cp docker/Dockerfile docker/entrypoint.sh docker/healthcheck.sh "$context/"
 # smoke-linux-server.py is only used by the `verify` stage, which is not built
 # here (`--target runtime`), so it stays out of the context.

@@ -4,6 +4,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { hostServerTargetKey, serverTarget } from './lib/sidecar-targets.mjs'
+import { stageCospanRuntime } from './lib/server-cospan-runtime.mjs'
 import { archiveServerPackage } from './lib/server-archive.mjs'
 import { inspectLinuxServerAbi } from './lib/linux-server-abi.mjs'
 import { makeWebUiWorldReadable } from './lib/server-package-permissions.mjs'
@@ -58,6 +59,7 @@ try {
   // Managed Skills are runtime resources, not compile-time embeds. Keep them
   // beside the Server executables so a release works outside this checkout.
   cpSync(join(repository, 'skills'), join(destination, 'skills'), { recursive: true })
+  if (target.platform === 'linux') stageCospanRuntime(repository, destination)
   copyFileSync(join(repository, 'LICENSE'), join(destination, 'LICENSE'))
   const version = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8')).version
   writeFileSync(join(destination, 'package-info'), `schema=1\nversion=${version}\ntarget=${target.key}\n`)

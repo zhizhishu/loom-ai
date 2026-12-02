@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
+import { stageCospanRuntime } from './server-cospan-runtime.mjs'
+
 const repository = resolve(import.meta.dirname, '../..')
 const read = path => readFileSync(join(repository, path), 'utf8')
 
@@ -48,6 +50,17 @@ test('linux computer runtime packages helper bridge and pinned Pillow wheel sele
   assert.match(packager, /mcp_bridge\.py/)
   assert.match(packager, /manylinux_2_28_x86_64/)
   assert.match(packager, /pillow==\$\{LINUX_PILLOW_VERSION\}/)
+})
+
+test('Linux candidate stages the vendored cospan runtime and license', t => {
+  const destination = mkdtempSync(join(tmpdir(), 'loom-cospan-package-'))
+  t.after(() => rmSync(destination, { recursive: true, force: true }))
+  stageCospanRuntime(repository, destination)
+  for (const member of ['bin/cospan.mjs', 'src/native-stdio.mjs', 'src/cli.mjs', 'package.json', 'LICENSE']) {
+    assert.deepEqual(readFileSync(join(destination, 'runtime/cospan', member)), readFileSync(join(repository, 'third-party/cospan', member)))
+  }
+  assert.match(read('scripts/build-server.mjs'), /target\.platform === 'linux'\) stageCospanRuntime/)
+  assert.match(read('scripts/package-linux-personal.mjs'), /'runtime\/cospan\/src\/native-stdio\.mjs'/)
 })
 
 test('linux package manifest requires web frontend, Pi and computer runtime', () => {

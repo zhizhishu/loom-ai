@@ -48,6 +48,26 @@ Server workflow 在四个原生目标与三套 Linux OS 检查通过后创建该
 不得先公开缺少另一端资产的版本。公开资产验证可下载后才晋升 `scripts/server-release-tag.txt`，
 同步官网安装与下载说明；旧 `scripts/server-channel.txt` 固定为 0.4.1，保留到桥接包的入口。
 
+### Linux 候选包：启用本地 Codex 的 cospan stdio 桥
+
+默认关闭。此分支的 Linux 候选包把 cospan 的 CLI、桥接脚本及 MIT 许可证放在 `runtime/cospan/`。普通 Server 包不带 Node；启用桥接需要管理员提供支持 `process.execve` 的 Linux Node（例如 Node 24 LTS），并在 Codex Runtime 中选择原生 ELF 可执行文件，而不是 npm 启动脚本。程序目录、Node 和工具目录须受信任，不在 Agent 工作区内，也不能由工作区修改。无需运行 `npm install`。
+
+以下示例从已解包的候选目录运行；`/usr/bin/node` 与 `/usr/bin` 须替换为本机经核验的路径。`LOOM_COSPAN_TOOL_DIRS` 是由冒号分隔的绝对目录列表。测试使用新的私有数据目录和未占用的本地端口：
+
+```sh
+set -eu
+pkg=$(pwd -P)
+export LOOM_COSPAN_NODE=/usr/bin/node
+export LOOM_COSPAN_ENTRY="$pkg/runtime/cospan/bin/cospan.mjs"
+export LOOM_COSPAN_TOOL_DIRS=/usr/bin
+export LOOM_COSPAN_DISPATCH=1
+"$LOOM_COSPAN_NODE" -p 'typeof process.execve' | grep -qx function
+test -r "$LOOM_COSPAN_ENTRY" && test -r "$pkg/runtime/cospan/src/native-stdio.mjs" || exit 1
+"$pkg/loom-server" --data-dir "$(mktemp -d)" --listen 127.0.0.1:43191
+```
+
+启动成功只说明配置可加载；须另行发起本地 Codex 回合才能验证 stdio 通路。关闭时取消 `LOOM_COSPAN_DISPATCH` 并重启。
+
 ## Linux 的两个验收 Gate
 
 - Gate A：对同一 release profile/source SHA/归档，在三套目标 OS 的普通用户环境完成安装、Web 登录、认证读写、
