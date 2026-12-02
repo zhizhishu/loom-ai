@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import {readRawFinal} from '../managed-contract.mjs';
 import { processIdentity } from '../process-tree.mjs';
 import { DEFAULT_WAIT_TIMEOUT, die, durationToMs, JOB_EXIT_CODES } from '../cli-args.mjs';
 import { renderJobResponse } from '../job-diagnostics.mjs';
@@ -6,6 +8,7 @@ import {
   findJob,
   liveJobStatus,
   loadState,
+  workspaceStateDir,
   refreshJobs,
   repoRoot,
   updateState,
@@ -61,6 +64,10 @@ export function cmdResult(opts) {
       `job ${job.id} is still running — collect with \`cospan wait ${job.id}\` ` +
         `or peek with \`cospan observe ${job.id}\``
     );
+  }
+  if (opts['raw-final']) {
+    process.stdout.write(readRawFinal(path.join(workspaceStateDir(root),'jobs'),job));
+    return;
   }
   if (!fs.existsSync(job.result_file)) {
     die(`job ${job.id} (${job.status}) has no stored result. Log: ${job.log_file}`);

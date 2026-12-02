@@ -153,6 +153,7 @@ struct CodexRemoteHostIdentity {
 }
 
 pub(crate) struct CodexHost {
+    stdio_relay: Option<CodexStdioRelay>,
     initialized: tokio::sync::OnceCell<()>,
     credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     host_instance_id: String,
@@ -471,6 +472,60 @@ pub(crate) fn authentication_available_from_account(account: &Value) -> bool {
         || account.get("requiresOpenaiAuth").and_then(Value::as_bool) == Some(false)
 }
 
+/// Linux execve relay: Core still owns the app-server's stdio, process group, RPC
+/// admission, provider session and turn. No new scheduler, grant or prompt wrapper.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CodexStdioRelay {
+    node: PathBuf,
+    script: PathBuf,
+    executable: PathBuf,
+    digest: String,
+}
+
+impl CodexStdioRelay {
+    pub(crate) fn prepare(config: &loom_core::cospan_adapter::CospanRuntimeConfig, runtime: &FrozenAgentRuntimeConfig, workspace: &Path) -> Result<Self> {
+        anyhow::ensure!(cfg!(target_os = "linux") && runtime.adapter_kind == AdapterKind::CodexCli, "cospan_native_stdio_unavailable");
+        let root = workspace.canonicalize()?;
+        let trusted = |file: &Path| -> Result<PathBuf> {
+            anyhow::ensure!(file.is_absolute(), "relative relay path");
+            let path = file.canonicalize()?;
+            anyhow::ensure!(path.is_file() && !path.starts_with(&root), "relay path inside workspace or not a file");
+            Ok(path)
+        };
+        let entry = trusted(&config.entry)?;
+        anyhow::ensure!(entry.ends_with("bin/cospan.mjs"), "invalid cospan distribution layout");
+        let dist = entry.parent().and_then(Path::parent).context("invalid cospan distribution")?;
+        let script_path = dist.join("src/native-stdio.mjs");
+        let script = trusted(&script_path)?;
+        anyhow::ensure!(script == script_path, "redirected cospan relay script");
+        let digest = runtime.executable_fingerprint.strip_prefix("sha256:").context("unsupported frozen executable fingerprint")?;
+        anyhow::ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "invalid executable fingerprint");
+        Ok(Self { node: trusted(&config.node)?, script, executable: trusted(Path::new(&runtime.executable_path))?, digest: digest.into() })
+    }
+
+    pub(crate) fn compatibility(&self, native: &str) -> Result<String> {
+        canonical_json_digest(&json!({"transport":"cospan-native-stdio:v1","node":self.node,"script":self.script,"native":native,"executable":self.executable,"digest":self.digest}))
+    }
+
+    fn configure(&self, command: &mut Command) {
+        command.arg(&self.script).arg("codex").arg(&self.executable).arg(&self.digest).arg("builtin");
+    }
+
+    fn validate_environment(spec: &ManagedProcessLaunchSpec) -> Result<()> {
+        for key in spec.environment().keys() {
+            let name = key.to_string_lossy().to_ascii_uppercase();
+            // Refuse instead of deleting or exposing the value. Inspect the final
+            // captured env after the member overlay and the Core-owned lease paths.
+            anyhow::ensure!(
+                !["NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_"].iter().any(|prefix| name.starts_with(prefix))
+                    && !matches!(name.as_str(), "GLIBC_TUNABLES" | "GCONV_PATH" | "ICU_DATA" | "SSLKEYLOGFILE" | "TZDIR" | "LOCPATH" | "GETCONF_DIR" | "HOSTALIASES" | "RESOLV_HOST_CONF" | "NLSPATH"),
+                "cospan relay refuses native loader or Node startup overrides"
+            );
+        }
+        Ok(())
+    }
+}
+
 impl CodexHost {
     async fn spawn_uninitialized(
         codex_path: &Path,
@@ -479,6 +534,7 @@ impl CodexHost {
         builtin_tools: Option<BuiltinToolProcessConfig>,
         custom_api: Option<loom_core::runtime_custom_api::CustomApiSnapshot>,
         environment: Option<loom_core::member_environment::LaunchEnvironment>,
+        relay: Option<CodexStdioRelay>,
     ) -> Result<Arc<Self>> {
         loom_core::runtime_discovery::with_launch_environment(
             environment.clone(),
@@ -489,6 +545,7 @@ impl CodexHost {
                 builtin_tools,
                 custom_api,
                 environment,
+                relay,
             ),
         )
         .await
@@ -501,8 +558,9 @@ impl CodexHost {
         builtin_tools: Option<BuiltinToolProcessConfig>,
         custom_api: Option<loom_core::runtime_custom_api::CustomApiSnapshot>,
         environment: Option<loom_core::member_environment::LaunchEnvironment>,
+        relay: Option<CodexStdioRelay>,
     ) -> Result<Arc<Self>> {
-        let mut command = Command::new(codex_path);
+        let mut command = Command::new(relay.as_ref().map_or(codex_path, |r| r.node.as_path()));
         loom_core::runtime_discovery::configure_runtime_command(
             loom_core::agent_profile::AdapterKind::CodexCli,
             &mut command,
@@ -517,10 +575,13 @@ impl CodexHost {
             config.configure_command(&mut command)?;
             // Keep the Host's Run-bound CLI PATH. A second login initialization
             // can put a different installed rovai ahead of this process's CLI.
-            command.args(["-c", "allow_login_shell=false"]);
+            if relay.is_none() { command.args(["-c", "allow_login_shell=false"]); }
         }
-        command
-            .args([
+        if let Some(relay) = &relay {
+            anyhow::ensure!(builtin_tools.is_some(), "managed Codex host requires leased built-ins");
+            relay.configure(&mut command);
+        } else {
+            command.args([
                 "-c",
                 "features.shell_snapshot=false",
                 "-c",
@@ -532,8 +593,9 @@ impl CodexHost {
                 "app-server",
                 "--listen",
                 "stdio://",
-            ])
-            .current_dir(cwd);
+            ]);
+        }
+        command.current_dir(cwd);
         let spec = ManagedProcessLaunchSpec::capture(
             &command,
             ManagedProcessPurpose::RuntimeHost,
@@ -541,6 +603,7 @@ impl CodexHost {
             ManagedWindowsArgvDialect::MicrosoftCrt,
             "runtime-host:codex-cli",
         )?;
+        if relay.is_some() { CodexStdioRelay::validate_environment(&spec)?; }
         let child = RuntimeProcess::spawn(spec)
             .with_context(|| format!("failed to start {} app-server", codex_path.display()))?;
         let redactor = environment
@@ -564,6 +627,7 @@ impl CodexHost {
             builtin_tools,
             Some(redactor),
             None,
+            relay,
         )
         .await
     }
@@ -620,6 +684,7 @@ impl CodexHost {
             Some(builtin_tools),
             None,
             Some(identity),
+            None,
         )
         .await
     }
@@ -631,6 +696,7 @@ impl CodexHost {
         builtin_tools: Option<BuiltinToolProcessConfig>,
         credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
         remote: Option<CodexRemoteHostIdentity>,
+        stdio_relay: Option<CodexStdioRelay>,
     ) -> Result<Arc<Self>> {
         let streams = (child.take_stdin(), child.take_stdout(), child.take_stderr());
         let (Some(stdin), Some(stdout), Some(stderr)) = streams else {
@@ -641,6 +707,7 @@ impl CodexHost {
             bail!("Codex app-server streams were unavailable");
         };
         let host = Arc::new(Self {
+            stdio_relay,
             initialized: tokio::sync::OnceCell::new(),
             credential_redactor,
             host_instance_id: uuid::Uuid::new_v4().to_string(),
@@ -1905,6 +1972,29 @@ mod native_policy_tests {
     use super::verify_effective_sandbox;
     use serde_json::json;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cospan_stdio_host_identity_and_startup_environment() {
+        use super::*;
+        let relay = CodexStdioRelay {
+            node: "/trusted/node".into(), script: "/trusted/native-stdio.mjs".into(),
+            executable: "/trusted/codex".into(), digest: "a".repeat(64),
+        };
+        let native = "frozen-native-identity";
+        assert_ne!(relay.compatibility(native).unwrap(), native);
+        let mut different = relay.clone();
+        different.digest = "b".repeat(64);
+        assert_ne!(relay.compatibility(native).unwrap(), different.compatibility(native).unwrap());
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        relay.configure(&mut command);
+        let args: Vec<_> = command.as_std().get_args().map(|s| s.to_str().unwrap()).collect();
+        assert_eq!(args, ["/trusted/native-stdio.mjs", "codex", "/trusted/codex", relay.digest.as_str(), "builtin"]);
+        command.env("NODE_OPTIONS", "blocked-test-value");
+        let spec = ManagedProcessLaunchSpec::capture(&command, ManagedProcessPurpose::RuntimeHost, ManagedStdinPolicy::Piped, ManagedWindowsArgvDialect::MicrosoftCrt, "test").unwrap();
+        let error = CodexStdioRelay::validate_environment(&spec).unwrap_err().to_string();
+        assert!(!error.contains("blocked-test-value"));
+    }
+
     #[test]
     fn effective_sandbox_readback_matches_the_requested_mode_or_fails_closed() {
         // `None` accepts; otherwise the diagnostic code the case must raise.
@@ -2318,6 +2408,15 @@ impl CodexCliRuntimeAdapter {
         &self,
         request: CodexAgentRunRuntimeRequest<'_>,
     ) -> Result<Arc<CodexRuntime>> {
+        self.ensure_agent_run_runtime_with_relay(request, None).await
+    }
+
+    pub(crate) async fn ensure_agent_run_runtime_with_relay(
+        &self,
+        request: CodexAgentRunRuntimeRequest<'_>,
+        relay: Option<CodexStdioRelay>,
+    ) -> Result<Arc<CodexRuntime>> {
+        anyhow::ensure!(relay.is_none() || request.remote_launch.is_none(), "managed relay is local only");
         let CodexAgentRunRuntimeRequest {
             agent_run_id,
             execution_epoch,
@@ -2371,7 +2470,7 @@ impl CodexCliRuntimeAdapter {
                     Some(remote) => runtime
                         .host
                         .validate_remote_identity(remote, runtime_compatibility_digest)?,
-                    None => anyhow::ensure!(!runtime.host.is_remote(), "local_codex_remote_host"),
+                    None => anyhow::ensure!(!runtime.host.is_remote() && runtime.host.stdio_relay == relay, "local_codex_transport_identity_mismatch"),
                 }
                 return Ok(runtime);
             }
@@ -2450,6 +2549,7 @@ impl CodexCliRuntimeAdapter {
                             ),
                             spawn_custom_api,
                             spawn_environment,
+                            relay,
                         )
                         .await?
                     };

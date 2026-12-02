@@ -54,6 +54,7 @@ const VALUE_FLAGS = new Set([
   '--timeout',
   '--prompt',
   '--prompt-file',
+  '--exec-spec',
   '--host',
   '--config',
 ]);
@@ -64,6 +65,7 @@ const BOOL_FLAGS = new Set([
   '--unrestricted',
   '--full-access',
   '--raw',
+  '--raw-final',
   '--last',
   '--stdin',
   '--json',
@@ -149,6 +151,11 @@ export function parseCliArgs(argv) {
     opts._.push(token);
     i += 1;
   }
+  if (Object.hasOwn(opts, 'exec-spec')) {
+    const allowed = new Set(['_', 'to', 'id', 'config', 'model', 'exec-spec', 'raw', 'timeout', 'json', 'restricted', 'readonly', 'promptFile']);
+    if (process.env.COSPAN_LOOM_MANAGED !== '1' || !['send','continue'].includes(subcmd) || !opts.restricted || !opts.promptFile || opts._.length || Object.keys(opts).some(k=>!allowed.has(k))) die('invalid managed dispatch flags');
+  }
+  if (opts['raw-final'] && (process.env.COSPAN_LOOM_MANAGED !== '1' || subcmd !== 'result' || opts._.length !== 1 || Object.keys(opts).some(k=>!['_','raw-final'].includes(k)))) die('invalid managed raw-final flags');
   return { subcmd, opts };
 }
 

@@ -2,7 +2,10 @@
 //! admission decision or a replacement for the durable Run/epoch fence.
 use crate::{
     agent_profile::AdapterKind,
-    cospan::{CospanClient, CospanJobEvidence, CospanJobHandle, resolve_cospan_target},
+    cospan::{
+        CospanClient, CospanJobEvidence, CospanJobHandle, ManagedNativeAcceptance,
+        ManagedRunContract, resolve_cospan_target,
+    },
     db::Database,
     execution_evidence::ExecutionEvidenceService,
     managed_blob::ManagedBlobStore,
@@ -124,6 +127,8 @@ pub struct CospanRuntimeAdapter {
     live: Arc<Mutex<Registry>>,
 }
 impl CospanRuntimeAdapter {
+    pub fn config(&self) -> &CospanRuntimeConfig { &self.config }
+
     pub fn new(config: CospanRuntimeConfig) -> Self {
         Self {
             config,
@@ -148,6 +153,26 @@ impl CospanRuntimeAdapter {
         &self,
         req: CospanRunStartRequest,
         redactor: CredentialRedactor,
+    ) -> Result<String> {
+        self.start_owned(req, redactor, None)
+    }
+    pub fn start_managed_run(
+        &self,
+        req: CospanRunStartRequest,
+        redactor: CredentialRedactor,
+        contract: ManagedRunContract,
+    ) -> Result<String> {
+        ensure!(
+            req.readonly == contract.readonly,
+            "cospan permission mismatch"
+        );
+        self.start_owned(req, redactor, Some(contract))
+    }
+    fn start_owned(
+        &self,
+        req: CospanRunStartRequest,
+        redactor: CredentialRedactor,
+        contract: Option<ManagedRunContract>,
     ) -> Result<String> {
         let id = &req.agent_run_id;
         let slot = lock(&self.live).reserve(id, req.execution_epoch, req.adapter_kind)?;
@@ -185,12 +210,20 @@ impl CospanRuntimeAdapter {
                 req.adapter_kind,
                 redactor,
             )?);
-            let handle = Arc::new(client.send(
-                &req.prompt,
-                req.model.as_deref(),
-                req.timeout_seconds,
-                req.readonly,
-            )?);
+            let handle = Arc::new(match &contract {
+                Some(contract) => client.send_managed(
+                    &req.prompt,
+                    req.model.as_deref(),
+                    req.timeout_seconds,
+                    contract,
+                )?,
+                None => client.send(
+                    &req.prompt,
+                    req.model.as_deref(),
+                    req.timeout_seconds,
+                    req.readonly,
+                )?,
+            });
             Ok(Job {
                 client,
                 handle,
@@ -231,6 +264,30 @@ impl CospanRuntimeAdapter {
         job.handle = next;
         job.collected = false;
         Ok(job_id)
+    }
+    fn read_job(&self, id: &str, epoch: i64) -> Result<(Arc<CospanClient>, Arc<CospanJobHandle>)> {
+        let slot = self.slot(id, epoch)?;
+        let state = lock(&slot.state);
+        ensure!(!state.stopping, "managed job is stopping");
+        let job = state.job.as_ref().context("no owned job")?;
+        Ok((job.client.clone(), job.handle.clone()))
+    }
+    pub fn managed_acceptance(
+        &self,
+        id: &str,
+        epoch: i64,
+    ) -> Result<Option<ManagedNativeAcceptance>> {
+        let (client, job) = self.read_job(id, epoch)?;
+        client.managed_acceptance(&job)
+    }
+    pub fn managed_final(
+        &self,
+        id: &str,
+        epoch: i64,
+        accepted: &ManagedNativeAcceptance,
+    ) -> Result<String> {
+        let (client, job) = self.read_job(id, epoch)?;
+        client.managed_final(&job, accepted)
     }
     pub fn observe_agent_run(&self, id: &str, epoch: i64) -> Result<String> {
         let slot = self.slot(id, epoch)?;

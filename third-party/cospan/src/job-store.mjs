@@ -77,6 +77,7 @@ function unlinkJobArtifacts(old) {
     old.progress_file,
     old.result_file,
     old.result_file ? `${old.result_file}.status.json` : null,
+    old.final_output_sha256 && old.result_file ? path.join(path.dirname(old.result_file), `${path.basename(old.result_file, '.result.md')}.final`) : null,
     old.log_file,
   ];
   for (const f of artifacts) {

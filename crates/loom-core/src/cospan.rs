@@ -407,6 +407,46 @@ impl Drop for PromptFile {
     }
 }
 
+/// Frozen executable, permission grant and payload digest supplied by Core, not a wire request.
+#[derive(Clone)]
+pub struct ManagedRunContract {
+    pub executable_path: PathBuf,
+    pub executable_sha256: String,
+    pub input_digest: String,
+    pub readonly: bool,
+    pub native_session_id: Option<String>,
+    /// Carry all existing leases or refuse; never omit them to obtain dispatch.
+    pub builtin_tool: Option<ManagedBuiltinToolPaths>,
+    pub attachment_output_root: Option<PathBuf>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedBuiltinToolPaths {
+    pub cli_executable: PathBuf,
+    pub context_path: PathBuf,
+    pub run_tmp: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ManagedNativeAcceptance {
+    pub native_session_id: String,
+    pub native_turn_id: String,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn native_identity(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
+}
+
 /// Handles cannot be deserialized or reconstructed from workspace-provided job IDs.
 pub struct CospanJobHandle {
     owner: Uuid,
@@ -416,6 +456,7 @@ pub struct CospanJobHandle {
     target: CospanTarget,
     id: String,
     readonly: bool,
+    managed: Option<ManagedRunContract>,
     before: GitSnapshot,
 }
 impl std::fmt::Debug for CospanJobHandle {
@@ -1306,6 +1347,7 @@ impl CospanClient {
         model: Option<&str>,
         timeout: u32,
         readonly: bool,
+        managed: Option<&ManagedRunContract>,
     ) -> Result<CospanJobHandle> {
         ensure!(
             !prompt.trim().is_empty()
@@ -1329,6 +1371,59 @@ impl CospanClient {
             );
             a.extend(opts(["--model", m]));
         }
+        // The private file contains no credentials and is created before the receipt. The
+        // dispatcher reads it synchronously; the detached worker re-verifies its pinned copy.
+        let _spec_file = if let Some(contract) = managed {
+            ensure!(
+                matches!(self.target, CospanTarget::Codex | CospanTarget::Dsh),
+                "no attested turn for this target"
+            );
+            ensure!(
+                readonly == contract.readonly
+                    && contract.input_digest == sha256_hex(prompt.as_bytes()),
+                "managed input or grant mismatch"
+            );
+            ensure!(
+                self.epoch <= 9_007_199_254_740_991,
+                "epoch outside wire range"
+            );
+            let exe = pinned_file(&contract.executable_path, &self.workspace)?;
+            ensure!(
+                exe == contract.executable_path
+                    && contract.executable_sha256.len() == 64
+                    && contract
+                        .executable_sha256
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
+                "invalid frozen executable identity"
+            );
+            let mut digest = Sha256::new();
+            io::copy(&mut fs::File::open(&exe)?, &mut digest)?;
+            ensure!(
+                format!("{:x}", digest.finalize()) == contract.executable_sha256,
+                "frozen executable has changed"
+            );
+            let mut spec = json!({"schema":"loom-cospan-exec-spec:v1", "agentRunId":self.run,"executionEpoch":self.epoch,"inputDigest":contract.input_digest,"target":self.target.name(),"executablePath":exe,"executableSha256":contract.executable_sha256});
+            if let Some(paths) = &contract.builtin_tool {
+                spec["builtinTool"] = serde_json::to_value(paths)?;
+            }
+            if let Some(root) = &contract.attachment_output_root {
+                spec["attachmentOutputRoot"] = serde_json::to_value(root)?;
+            }
+            if let Some(session) = contract.native_session_id.as_deref() {
+                ensure!(native_identity(session), "invalid frozen session identity");
+                spec["nativeSessionId"] = json!(session);
+            }
+            let dir = prepare_private_directory(&self.home.join("specs"))?;
+            let file = PromptFile(dir.join(format!("{}.json", Uuid::new_v4())));
+            let mut spec_out = create_private_new_file(&file.0)?;
+            spec_out.write_all(&serde_json::to_vec(&spec)?)?;
+            a.push("--exec-spec".into());
+            a.push(file.0.as_os_str().into());
+            Some(file)
+        } else {
+            None
+        };
         let p = self.home.join("prompts").join(Uuid::new_v4().to_string());
         let mut f = create_private_new_file(&p)?;
         let p = PromptFile(p);
@@ -1383,6 +1478,7 @@ impl CospanClient {
             target: self.target,
             id: id.into(),
             readonly,
+            managed: managed.cloned(),
             before,
         })
     }
@@ -1393,7 +1489,23 @@ impl CospanClient {
         timeout: u32,
         readonly: bool,
     ) -> Result<CospanJobHandle> {
-        self.start(None, prompt, model, timeout, readonly)
+        self.start(None, prompt, model, timeout, readonly, None)
+    }
+    pub fn send_managed(
+        &self,
+        prompt: &str,
+        model: Option<&str>,
+        timeout: u32,
+        contract: &ManagedRunContract,
+    ) -> Result<CospanJobHandle> {
+        self.start(
+            None,
+            prompt,
+            model,
+            timeout,
+            contract.readonly,
+            Some(contract),
+        )
     }
     pub fn continue_job(
         &self,
@@ -1402,7 +1514,110 @@ impl CospanClient {
         model: Option<&str>,
         timeout: u32,
     ) -> Result<CospanJobHandle> {
-        self.start(Some(h), prompt, model, timeout, h.readonly)
+        ensure!(
+            h.managed.is_none(),
+            "managed continuation requires a new frozen contract"
+        );
+        self.start(Some(h), prompt, model, timeout, h.readonly, None)
+    }
+    fn managed_status(&self, h: &CospanJobHandle) -> Result<Value> {
+        self.verify(h)?;
+        ensure!(h.managed.is_some(), "not a managed launch");
+        let out = self.call(
+            opts(["status", &h.id]),
+            &[0, 2, 3, 4, 5],
+            15,
+            OutputMode::Capture,
+        )?;
+        let status: Value = serde_json::from_slice(&out.bytes)?;
+        ensure!(
+            status["id"] == h.id
+                && status["target"] == h.target.name()
+                && status["permissions"] == "restricted"
+                && status["readonly"] == h.readonly,
+            "managed status identity mismatch"
+        );
+        Ok(status)
+    }
+    fn checked_acceptance(
+        h: &CospanJobHandle,
+        status: &Value,
+    ) -> Result<Option<ManagedNativeAcceptance>> {
+        let spec = h.managed.as_ref().context("not a managed launch")?;
+        let accept = &status["input_acceptance"];
+        if accept.is_null() {
+            return Ok(None);
+        }
+        let session = accept["native_session_id"]
+            .as_str()
+            .context("missing native session")?;
+        let turn = accept["native_turn_id"]
+            .as_str()
+            .context("missing native turn")?;
+        ensure!(
+            status["verified_executable_sha256"] == spec.executable_sha256
+                && status["conversation_id"] == session
+                && accept["job_id"] == h.id
+                && accept["agent_run_id"] == h.run
+                && accept["execution_epoch"].as_u64() == Some(h.epoch)
+                && accept["input_digest"] == spec.input_digest
+                && native_identity(session)
+                && accept["turn_id_source"] == "provider"
+                && accept["provider_turn_id"] == turn
+                && accept["adapter_turn_correlation"].is_null()
+                && native_identity(turn)
+                && spec
+                    .native_session_id
+                    .as_deref()
+                    .is_none_or(|s| s == session)
+                && matches!(
+                    (h.target, accept["evidence_event"].as_str()),
+                    (CospanTarget::Codex, Some("turn.started" | "turn.completed"))
+                        | (CospanTarget::Dsh, Some("turn/start" | "turn/end"))
+                ),
+            "managed native receipt identity mismatch"
+        );
+        Ok(Some(ManagedNativeAcceptance {
+            native_session_id: session.into(),
+            native_turn_id: turn.into(),
+        }))
+    }
+    pub fn managed_acceptance(
+        &self,
+        h: &CospanJobHandle,
+    ) -> Result<Option<ManagedNativeAcceptance>> {
+        Self::checked_acceptance(h, &self.managed_status(h)?)
+    }
+    pub fn managed_final(
+        &self,
+        h: &CospanJobHandle,
+        accepted: &ManagedNativeAcceptance,
+    ) -> Result<String> {
+        let status = self.managed_status(h)?;
+        ensure!(
+            status["status"] == "done"
+                && Self::checked_acceptance(h, &status)?.as_ref() == Some(accepted),
+            "no matching accepted terminal turn"
+        );
+        let size = status["final_output_bytes"]
+            .as_u64()
+            .context("missing final byte count")?;
+        ensure!(
+            (1..=OUTPUT_LIMIT as u64).contains(&size),
+            "invalid final size"
+        );
+        let out = self.call(
+            opts(["result", &h.id, "--raw-final"]),
+            &[0],
+            20,
+            OutputMode::Capture,
+        )?;
+        ensure!(
+            out.bytes.len() as u64 == size
+                && status["final_output_sha256"] == sha256_hex(&out.bytes),
+            "managed final body identity mismatch"
+        );
+        Ok(String::from_utf8(out.bytes)?)
     }
     pub fn observe(&self, h: &CospanJobHandle) -> Result<String> {
         self.verify(h)?;
@@ -1683,6 +1898,7 @@ impl CospanClient {
             target: self.target,
             id: job_id,
             readonly: receipt.readonly,
+            managed: None, // Recovery receipts authorize cleanup only, never native settlement.
             // Recovery only cancels; it never collects file-change evidence.
             before: GitSnapshot::new(),
         })
@@ -1825,6 +2041,65 @@ impl CospanClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_acceptance_binds_actual_provider_turn_and_frozen_input() {
+        let contract = ManagedRunContract {
+            executable_path: PathBuf::from("provider"),
+            executable_sha256: "b".repeat(64),
+            input_digest: sha256_hex(b"prepared\n"),
+            readonly: true,
+            native_session_id: Some("session-1".into()),
+            builtin_tool: None,
+            attachment_output_root: None,
+        };
+        let handle = CospanJobHandle {
+            owner: Uuid::new_v4(),
+            run: "run-a".into(),
+            epoch: 1,
+            workspace: PathBuf::new(),
+            target: CospanTarget::Codex,
+            id: "codex-1".into(),
+            readonly: true,
+            before: Default::default(),
+            managed: Some(contract.clone()),
+        };
+        let status = json!({"verified_executable_sha256":contract.executable_sha256, "conversation_id":"session-1", "input_acceptance":{"job_id":"codex-1", "agent_run_id":"run-a", "execution_epoch":1, "input_digest":contract.input_digest, "native_session_id":"session-1", "native_turn_id":"turn-a", "provider_turn_id":"turn-a", "turn_id_source":"provider", "adapter_turn_correlation":null, "evidence_event":"turn.started"}});
+        assert_eq!(
+            CospanClient::checked_acceptance(&handle, &status)
+                .unwrap()
+                .unwrap()
+                .native_turn_id,
+            "turn-a"
+        );
+        assert!(
+            CospanClient::checked_acceptance(&handle, &json!({"job_id":"codex-1"}))
+                .unwrap()
+                .is_none()
+        );
+        for (key, value) in [
+            ("job_id", json!("codex-2")),
+            ("agent_run_id", json!("other")),
+            ("execution_epoch", json!(2)),
+            ("input_digest", json!("x")),
+            ("native_session_id", json!("other")),
+            ("native_turn_id", Value::Null),
+            ("provider_turn_id", Value::Null),
+            ("turn_id_source", json!("job_correlated")),
+            ("adapter_turn_correlation", json!("codex:codex-1")),
+            ("evidence_event", json!("thread.started")),
+        ] {
+            let mut bad = status.clone();
+            bad["input_acceptance"][key] = value;
+            assert!(
+                CospanClient::checked_acceptance(&handle, &bad).is_err(),
+                "{key}"
+            );
+        }
+        let mut bad = status;
+        bad["verified_executable_sha256"] = json!("unverified");
+        assert!(CospanClient::checked_acceptance(&handle, &bad).is_err());
+    }
 
     struct TestRoot(PathBuf);
     impl Drop for TestRoot {

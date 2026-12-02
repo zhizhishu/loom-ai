@@ -1,0 +1,9 @@
+# Core-managed native stdio transport
+
+The Linux Codex bridge is a process launcher, not a cospan job. Core starts its approved Node executable with the trusted `src/native-stdio.mjs` entry, followed by exactly `codex`, a canonical native executable path, its frozen 64-character lowercase SHA-256, and `builtin`. Do not call this endpoint from a workspace request or expose it via MCP. It produces no job receipt or durable state. Legacy `send` / `continue` jobs are a separate transport.
+
+Core is responsible for verifying the Node installation and bridge, disallowing environment-based Node/loader startup hooks before spawning Node, and configuring the original builtin-tool and member environments. No credentials, generic environment map, writable-root list, or free-form arguments belong on the command line. The bridge accepts a regular, executable, non-setid ELF outside the workspace; it checks the hash on an open descriptor and uses Linux `/proc/self/fd` and Node `process.execve` to replace itself with that executable. Older Nodes without this API, missing procfs, script/shim entrypoints, and other platforms are not supported. No fallback resolves a replacement binary on PATH.
+
+The native executable receives Core’s fixed builtin Codex `app-server --listen stdio://` invocation with login shell, shell snapshot, and memories disabled. Core retains the same process identity and stdio pipes. The normal Core handshake, authorization, effective sandbox-policy checks, provider session/turn acceptance, cancellation, and output projection apply unchanged. The bridge does not interpret JSON-RPC frames or attest to provider capabilities.
+
+The native-contract test compiles a harmless Linux executable and checks unchanged PID, fixed argv, bidirectional stdio, and rejection of a stale digest. This checks the transport; it is not a live-provider or credential test.

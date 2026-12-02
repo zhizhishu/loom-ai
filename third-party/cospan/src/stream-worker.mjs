@@ -213,9 +213,10 @@ function createStreamLifecycle({ job, driver, session, procTracker, state }) {
   return { publish, cleanup, stop, abort: () => stop('canceled'), safely };
 }
 
-function wireChildOutputPipes({ child, rawFd, session, procTracker, state, publish, safely }) {
+function wireChildOutputPipes({ child, rawFd, session, procTracker, state, publish, safely, managedProof }) {
   const parser = createParser(
     (event) => {
+      if (managedProof) managedProof.event(event);
       if (session.acceptEvent(event)) procTracker.track();
       if (Date.now() - state.lastPublish >= 100) publish();
       else if (!state.publishTimer) {
@@ -225,7 +226,7 @@ function wireChildOutputPipes({ child, rawFd, session, procTracker, state, publi
         }, 100);
       }
     },
-    session.warn,
+    managedProof ? () => { throw new Error('invalid or oversized managed protocol frame'); } : session.warn,
     64 * 1024 * 1024
   );
   child.stdout.on('data', (chunk) =>
@@ -306,6 +307,7 @@ async function finishChildExecution(opts, ctx, { exited, closed, parser }) {
   await state.stopping;
   await drainChildStreams(state.child, closed, session, driver.displayName);
   safely(() => parser.end());
+  if (opts.managedProof && (state.reason || outcome.exit !== 0)) throw new Error('managed command did not exit successfully');
   const finalized = session.finalize(state.exitCode);
   clearTimeout(state.publishTimer);
   if (isInspectionUnavailable()) {
@@ -330,7 +332,7 @@ export async function runStreaming(opts) {
   const state = createStreamState();
   const procTracker = createDescendantTracker(() => state.child?.pid);
   const life = createStreamLifecycle({ job, driver, session, procTracker, state });
-  const ctx = { state, session, procTracker, ...life };
+  const ctx = { state, session, procTracker, managedProof:opts.managedProof, ...life };
 
   try {
     life.publish();

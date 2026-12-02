@@ -3240,7 +3240,7 @@ struct CospanContractUnavailable;
 
 impl std::fmt::Display for CospanContractUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Cospan cannot yet bind the frozen provider and projected tools or attest native input acceptance; no job was sent")
+        f.write_str("The cospan Codex stdio relay requires Linux process replacement; no job was sent")
     }
 }
 
@@ -3249,7 +3249,7 @@ impl std::error::Error for CospanContractUnavailable {}
 // A cospan job receipt is not a provider turn receipt. Never launch the CLI (or silently
 // launch the native adapter instead) when the selected transport cannot honor this contract.
 fn check_cospan_launch_contract(configured: bool, local: bool, kind: AdapterKind) -> Result<()> {
-    if configured && local && matches!(kind, AdapterKind::CodexCli | AdapterKind::DeepseekHarness) {
+    if configured && local && kind == AdapterKind::CodexCli && !cfg!(target_os = "linux") {
         return Err(CospanContractUnavailable.into());
     }
     Ok(())
@@ -6868,7 +6868,36 @@ impl Core {
         .is_ok()
     }
 
+    // The child CLI is synchronous. Even if the caller's cleanup deadline expires, let
+    // the owned worker finish and record its actual receipt, never invent a process reap.
+    fn cospan_stop_task(&self, adapter: CospanRuntimeAdapter, run: Option<(String, i64)>) -> tokio::task::JoinHandle<bool> {
+        let database = self.database.clone();
+        let data_dir = self.data_dir.clone();
+        tokio::spawn(async move {
+            let outcomes = tokio::task::spawn_blocking(move || match run {
+                Some((id, epoch)) => vec![adapter.cancel_active_job_without_db(&id, epoch, "cancel")],
+                None => adapter.shutdown_all_without_db(),
+            }).await;
+            let Ok(outcomes) = outcomes else { return false; };
+            // No matching job at shutdown needs no cleanup. A reported terminal job
+            // alone is not OS-level reaping evidence and cannot ACK a cleanup fence.
+            let empty = outcomes.is_empty();
+            for outcome in outcomes {
+                if let Ok(Some(receipt)) = outcome {
+                    let mut db = database.lock().await;
+                    if let Err(error) = CospanRuntimeAdapter::record_detached_cancel_evidence(
+                        &mut db, &ManagedBlobStore::new(&data_dir), &receipt,
+                    ) { eprintln!("failed to persist cospan cancellation evidence: {error:#}"); }
+                }
+            }
+            empty
+        })
+    }
+
     async fn shutdown_all_runtimes(&self) {
+        if let Some(adapter) = &self.cospan {
+            let _ = self.cospan_stop_task(adapter.clone(), None).await;
+        }
         tokio::join!(
             self.codex_cli.shutdown_all(),
             self.pi.shutdown_all(),
@@ -6895,6 +6924,7 @@ impl Core {
     }
 
     async fn shutdown_all_runtimes_until(&self, deadline: tokio::time::Instant) -> bool {
+        let cospan_task = self.cospan.as_ref().map(|adapter| self.cospan_stop_task(adapter.clone(), None));
         let adapters_quiesced = tokio::time::timeout_at(deadline, async {
             tokio::join!(
                 self.codex_cli.shutdown_all(),
@@ -6922,7 +6952,11 @@ impl Core {
         .await
         .is_ok();
         let fleet = self.runtime_fleet.shutdown_all_until(deadline).await;
-        adapters_quiesced && fleet.all_reaped() && !fleet.deadline_expired
+        let cospan_quiesced = match cospan_task {
+            Some(task) => matches!(tokio::time::timeout_at(deadline, task).await, Ok(Ok(true))),
+            None => true,
+        };
+        adapters_quiesced && cospan_quiesced && fleet.all_reaped() && !fleet.deadline_expired
     }
 
     fn acp_adapter(
@@ -15980,6 +16014,13 @@ impl Core {
             let flush_deadline = started + Duration::from_millis(1500);
             let key = ActiveExecutionKey::new(agent_run_id, execution_epoch);
             self.planned_shutdown.cancel_active(&key).await;
+            if let Some(adapter) = self.cospan.as_ref().filter(|adapter| {
+                adapter.active_adapter_kind(agent_run_id, execution_epoch)
+                    .is_some_and(|kind| kind.as_str() == adapter_kind)
+            }) {
+                let _ = self.cospan_stop_task(adapter.clone(), Some((agent_run_id.to_owned(), execution_epoch))).await;
+                return RuntimeCancellationIngressFence::Unproven;
+            }
             let mut flushed = false;
             let one_shot = matches!(adapter_kind, "antigravity-app" | "claude-code-cli");
             loop {
@@ -18141,6 +18182,12 @@ impl Core {
                 attachment_authorization,
             )?
         };
+        let relay = if !is_remote && let Some(adapter) = &self.cospan {
+            Some(codex::CodexStdioRelay::prepare(adapter.config(), &execution.runtime, &execution_root)?)
+        } else { None };
+        let runtime_compatibility_digest = if let Some(relay) = &relay {
+            relay.compatibility(&runtime_compatibility_digest)?
+        } else { runtime_compatibility_digest };
         self.persist_runtime_compatibility_digest(execution, &runtime_compatibility_digest)
             .await?;
         let mut remote_launch = if let Some(target) = &remote_target {
@@ -18158,7 +18205,7 @@ impl Core {
         launch_permit.check_cancelled()?;
         let runtime = self
             .codex_cli
-            .ensure_agent_run_runtime(CodexAgentRunRuntimeRequest {
+            .ensure_agent_run_runtime_with_relay(CodexAgentRunRuntimeRequest {
                 agent_run_id: &execution.agent_run_id,
                 execution_epoch: execution.execution_epoch,
                 camp_id: &execution.camp_id,
@@ -18170,7 +18217,7 @@ impl Core {
                 builtin_tool_factory: builtin_tool_factory.as_ref(),
                 remote_launch: remote_launch.clone(),
                 remote_builtin_tools: prepared_remote_builtin.clone(),
-            })
+            }, relay)
             .await?;
         let active_builtin_tools = runtime
             .builtin_tool_process_config()
@@ -36918,7 +36965,7 @@ done
                     let result = check_cospan_launch_contract(configured, local, kind);
                     if configured
                         && local
-                        && matches!(kind, AdapterKind::CodexCli | AdapterKind::DeepseekHarness)
+                        && kind == AdapterKind::CodexCli && !cfg!(target_os = "linux")
                     {
                         assert!(result.unwrap_err().is::<CospanContractUnavailable>());
                     } else {

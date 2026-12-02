@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal } from './managed-contract.mjs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { computePorcelainDelta, gitBranch, gitPorcelain, wrapPrompt } from './envelope.mjs';
@@ -101,22 +102,31 @@ export function launchDetachedJob({
   conversationId = null,
   continuedFrom = null,
   restartedFrom = null,
+  execSpecPath,
   callerHost = null,
   callerSessionId = null,
   cwd = process.cwd(),
 }) {
   const driver = getDriver(target);
-  const binary = resolveTargetBinary(driver.id);
+  const root = repoRoot(cwd);
+  const managed = execSpecPath !== undefined;
+  if (managed && (process.env.COSPAN_LOOM_MANAGED !== '1' || permissions !== 'restricted' || effort !== undefined || (model != null && (typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/.test(model))))) throw new Error('invalid managed dispatch');
+  const frozen = managed ? readExecSpec(execSpecPath, process.env.COSPAN_HOME) : null;
+  // Initial resume authority can only come from the private frozen Core spec. A
+  // continuation must additionally match the previous job's attested live session.
+  if (managed && !continuedFrom) conversationId = frozen?.nativeSessionId ?? null;
+  const execSpec = managed ? verifyExecSpec(frozen, {target:driver.id,permissions,workspace:root,prompt,conversationId}) : null;
+  if (managed && continuedFrom && (prior?.input_acceptance?.native_session_id !== conversationId || prior?.input_acceptance?.agent_run_id !== execSpec.agentRunId || prior?.input_acceptance?.execution_epoch !== execSpec.executionEpoch)) throw new Error('unproven continuation');
+  const binary = execSpec ? execSpec.executablePath : resolveTargetBinary(driver.id);
   if (!binary) {
     const hint = driver.installHint || '';
     die(`target CLI "${driver.id}" is not installed or not found on PATH.\n${hint}`);
   }
-  const root = repoRoot(cwd);
   const { config } = loadEffectiveConfig({ workspaceRoot: root, explicitConfigPath });
   const effectivePermissions = resolveEffectivePermissions(config, driver.id, {
     restricted: permissions === 'restricted', unrestricted: permissions === 'unrestricted',
   });
-  const resolvedCfg = resolveJobModelAndEffort({ driver, model, effort, config, prior });
+  const resolvedCfg = managed ? { model: model ?? null, effort: null } : resolveJobModelAndEffort({ driver, model, effort, config, prior });
   const id = makeJobId(driver.id);
   const paths = buildJobArtifactPaths(path.join(workspaceStateDir(root), 'jobs'), id);
 
@@ -136,6 +146,7 @@ export function launchDetachedJob({
     id,
     target: driver.id,
     binary,
+    ...(managed ? { execSpec } : {}),
     prompt,
     ...baseMeta,
     conversation_id: conversationId,
@@ -144,7 +155,7 @@ export function launchDetachedJob({
     root,
     created_at: new Date().toISOString(),
   };
-  fs.writeFileSync(paths.spec_file, JSON.stringify(spec, null, 2) + '\n');
+  fs.writeFileSync(paths.spec_file, JSON.stringify(spec, null, 2) + '\n', {flag:'wx',mode:0o600});
 
   const child = spawnDetachedWorkerProcess(id, cwd, paths.log_file);
   const record = buildInitialJobRecord({
@@ -313,7 +324,7 @@ export async function cmdWorker(jobId) {
       throw Object.assign(new Error('Execution canceled.'), { reason: 'canceled' });
 
     const beforePorcelain = gitPorcelain(spec.cwd);
-    const wrappedPrompt = wrapPrompt({
+    const wrappedPrompt = spec.execSpec ? spec.prompt : wrapPrompt({
       prompt: spec.prompt,
       cwd: spec.cwd,
       branch: gitBranch(spec.cwd),
@@ -333,9 +344,13 @@ export async function cmdWorker(jobId) {
       permissions: spec.permissions || 'unrestricted',
       conversationId: spec.conversation_id,
     });
-    const spawnCmd = buildSpawnCommand(spec.binary, inv.args);
-    const rememberSession = (convId) => rememberWorkerSession(jobId, driver.id, convId, root);
+    const managed = spec.execSpec ? verifyExecSpec(spec.execSpec,{target:driver.id,permissions:spec.permissions,workspace:root,prompt:inv.stdinText,conversationId:spec.conversation_id}) : null;
+    if (managed && (process.env.COSPAN_LOOM_MANAGED!=='1' || inv.cwd!==spec.root || spec.root!==root || spec.binary!==managed.executablePath)) throw new Error('invalid managed worker spec');
+    const spawnCmd = buildSpawnCommand(managed?.executablePath ?? spec.binary, inv.args);
+    const proof = managed && managedStreamProof(managed,jobId,fields=>updateJob(jobId,fields,root));
+    const rememberSession = (convId) => { if (!managed) rememberWorkerSession(jobId, driver.id, convId, root); };
 
+    if (managed) updateJob(jobId,{verified_executable_sha256:managed.executableSha256},root);
     const runResult = await runStreaming({
       driver,
       binary: spawnCmd.cmd,
@@ -346,6 +361,7 @@ export async function cmdWorker(jobId) {
       budget: durationToMs(spec.timeout) - (Date.now() - started),
       signal: controller.signal,
       update: (fields) => updateJob(jobId, fields, root),
+      managedProof:proof,
       conversation: rememberSession,
     });
     if (runResult.payload?.conversation_id) rememberSession(runResult.payload.conversation_id);
@@ -354,6 +370,12 @@ export async function cmdWorker(jobId) {
         reason: 'canceled',
         native: runResult.native,
       });
+    }
+    if(managed) {
+      if(runResult.exit!==0) throw new Error('managed native command failed');
+      const data=proof.final();
+      const metadata=writeRawFinal(path.dirname(job.spec_file),jobId,data);
+      updateJob(jobId,metadata,root);
     }
     finalizeCompletedWorkerJob({ jobId, spec, driver, started, beforePorcelain, runResult, root });
   } catch (error) {

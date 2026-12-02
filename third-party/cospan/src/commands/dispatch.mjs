@@ -39,6 +39,7 @@ export function cmdSend(opts) {
   });
   maybeEmitUpdateNotice(config);
   const record = launchDetachedJob({
+    execSpecPath: opts['exec-spec'],
     target: opts.to,
     prompt,
     readonly: Boolean(opts.readonly),
@@ -198,6 +199,7 @@ export function cmdContinue(opts) {
   const { config } = loadEffectiveConfig({ workspaceRoot: root, explicitConfigPath: opts.config });
   maybeEmitUpdateNotice(config);
   const record = launchDetachedJob({
+    execSpecPath: opts['exec-spec'],
     target: prev.target,
     prompt,
     readonly: opts.readonly !== undefined ? Boolean(opts.readonly) : Boolean(prev.readonly),
@@ -251,6 +253,7 @@ export function cmdRestart(opts) {
   const spec = JSON.parse(fs.readFileSync(prev.spec_file, 'utf8'));
   const timeout = validateSendTimeout(opts.timeout || spec.timeout);
   const record = launchDetachedJob({
+    execSpecPath: opts['exec-spec'],
     target: spec.target,
     prompt: spec.prompt,
     readonly: spec.readonly,
