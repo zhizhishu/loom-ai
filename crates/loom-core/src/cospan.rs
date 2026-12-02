@@ -2137,10 +2137,10 @@ mod tests {
             "cospan_recovery_cancel",
         )?
         .context("the Run and epoch fence must accept a terminal tool result")?;
-        let (event_type, kind, phase, payload, epoch): (String, String, String, String, i64) =
+        let (evidence_id, event_type, kind, phase, epoch): (String, String, String, String, i64) =
             database.connection().query_row(
                 r#"
-                SELECT event_type, kind, phase, payload_preview_json, execution_epoch
+                SELECT id, event_type, kind, phase, execution_epoch
                 FROM agent_run_execution_evidence
                 WHERE agent_run_id = 'cospan-run-1' AND sequence = ?1
                 "#,
@@ -2159,7 +2159,12 @@ mod tests {
             (event_type.as_str(), kind.as_str(), phase.as_str(), epoch),
             ("runtime.action", "tool_result", "failed", 1)
         );
-        let payload: Value = serde_json::from_str(&payload)?;
+        let payload = ExecutionEvidenceService.read_full_payload(
+            &database,
+            &blob_store,
+            "cospan-camp",
+            &evidence_id,
+        )?;
         assert_eq!(payload["status"], "failed");
         assert_eq!(payload["output"]["reportedStatus"], "cancelled");
         assert_eq!(payload["output"]["cancelAccepted"], true);
