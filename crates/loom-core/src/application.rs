@@ -53,7 +53,11 @@ use codex::{
     CodexAgentRunRuntimeRequest, CodexAgentThreadOptions, CodexCliRuntimeAdapter, CodexIncoming,
     CodexLiveModelValidationError, CodexRuntime,
 };
-use loom_core::cospan_adapter::{CospanRuntimeAdapter, CospanRuntimeConfig};
+use loom_core::cospan::{
+    CleanupStatus, ManagedBuiltinToolPaths, ManagedNativeAcceptance, ManagedRunContract,
+    ManagedTerminal, ToolProjection,
+};
+use loom_core::cospan_adapter::{CospanRunStartRequest, CospanRuntimeAdapter, CospanRuntimeConfig, CospanTransport};
 use core_subsystems::{
     CoreSubsystems, SubsystemInitialization, SubsystemUnavailable, runtime_subsystem_id,
 };
@@ -3264,6 +3268,130 @@ impl std::fmt::Display for CospanContractUnavailable {
 }
 
 impl std::error::Error for CospanContractUnavailable {}
+
+#[derive(Debug)]
+struct CospanDetachedProjectionUnavailable;
+impl std::fmt::Display for CospanDetachedProjectionUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cospan DetachedManaged requires a verified tool/permission projection manifest; no job was sent")
+    }
+}
+impl std::error::Error for CospanDetachedProjectionUnavailable {}
+
+// Core-only input: deliberately not Deserialize and never populated from effective_config.
+// Live Runs still carry builtin/attachment/Charter authority and must use the refusal
+// below until Core has a verified detached sandbox manifest producer.
+#[allow(dead_code)]
+struct DetachedExecInput {
+    request: CospanRunStartRequest,
+    executable_path: PathBuf,
+    executable_sha256: String,
+    native_session_id: Option<String>,
+    builtin_tool: Option<ManagedBuiltinToolPaths>,
+    attachment_output_root: Option<PathBuf>,
+}
+#[allow(dead_code)]
+impl DetachedExecInput {
+    fn contract(&self, tool_projection: ToolProjection) -> Result<ManagedRunContract> {
+        if matches!(&tool_projection, ToolProjection::None)
+            && (self.builtin_tool.is_some() || self.attachment_output_root.is_some())
+        {
+            return Err(CospanDetachedProjectionUnavailable.into());
+        }
+        // The client re-verifies canonical manifest/executable paths and file hashes
+        // before freezing ExecSpec. A caller must already hold Core's boundary proof.
+        tool_projection.sha256()?;
+        use sha2::{Digest, Sha256};
+        Ok(ManagedRunContract {
+            executable_path: self.executable_path.clone(),
+            executable_sha256: self.executable_sha256.clone(),
+            input_digest: format!("{:x}", Sha256::digest(self.request.prompt.as_bytes())),
+            tool_projection,
+            readonly: self.request.readonly,
+            native_session_id: self.native_session_id.clone(),
+            builtin_tool: self.builtin_tool.clone(),
+            attachment_output_root: self.attachment_output_root.clone(),
+        })
+    }
+}
+
+#[derive(Debug)]
+#[allow(dead_code)]
+struct DetachedRunOutput {
+    final_output: Option<String>,
+    error_code: Option<&'static str>,
+    receipt: Value,
+}
+#[allow(dead_code)]
+fn detached_run_output(
+    input: &DetachedExecInput,
+    projection: ToolProjection,
+    acceptance: Option<&ManagedNativeAcceptance>,
+    terminal: Option<&ManagedTerminal>,
+) -> Result<DetachedRunOutput> {
+    let contract = input.contract(projection.clone())?;
+    use sha2::{Digest, Sha256};
+    let mut receipt = json!({
+        "contractVersion": loom_core::cospan::MANAGED_CONTRACT_VERSION,
+        "runId": input.request.agent_run_id, "executionEpoch": input.request.execution_epoch,
+        "toolProjectionSha256": projection.sha256()?,
+        "inputSha256": contract.input_digest, "executableSha256": contract.executable_sha256,
+        "acceptance": acceptance.map(|a| json!({"proven":true,
+            "nativeSessionId":a.native_session_id,"nativeTurnId":a.native_turn_id})),
+    });
+    if let Some(terminal) = terminal {
+        receipt["terminal"] = json!({"exitCode":terminal.exit_code,"signal":terminal.signal,
+            "streamsDrained":terminal.streams_drained,"cleanup":terminal.cleanup_receipt,
+            "finalByteLength":terminal.final_bytes.len(),"finalSha256":terminal.final_sha256,
+            "truncated":terminal.truncated,"errorCode":terminal.error_code});
+    }
+    let failure = match (acceptance, terminal) {
+        (None, _) => Some("cospan_detached_acceptance_unproven"),
+        (Some(_), None) => Some("cospan_detached_terminal_unproven"),
+        (Some(accepted), Some(terminal)) => {
+            if accepted != &terminal.acceptance
+                || input.native_session_id.as_ref().is_some_and(|id| id != &accepted.native_session_id)
+                || accepted.native_session_id.is_empty() || accepted.native_turn_id.is_empty()
+            {
+                Some("cospan_detached_native_binding_mismatch")
+            } else if format!("{:x}", Sha256::digest(&terminal.final_bytes)) != terminal.final_sha256 {
+                Some("cospan_detached_final_digest_mismatch")
+            } else if terminal.ensure_success().is_err() {
+                Some("cospan_detached_terminal_failed")
+            } else if terminal.cleanup != CleanupStatus::Proven
+                || terminal.cleanup_receipt.status != CleanupStatus::Proven
+                || terminal.cleanup_receipt.remaining_descendants.is_some_and(|count| count != 0)
+            {
+                Some("cospan_detached_cleanup_unproven")
+            } else if std::str::from_utf8(&terminal.final_bytes).is_err() {
+                Some("cospan_detached_final_not_utf8")
+            } else { None }
+        }
+    };
+    receipt["failureReason"] = json!(failure);
+    Ok(DetachedRunOutput {
+        final_output: if failure.is_none() {
+            Some(String::from_utf8(terminal.context("missing terminal")?.final_bytes.clone())?)
+        } else { None },
+        error_code: failure,
+        receipt,
+    })
+}
+
+fn check_cospan_transport_contract(
+    transport: Option<CospanTransport>, local: bool, kind: AdapterKind,
+) -> Result<()> {
+    match transport {
+        Some(CospanTransport::DetachedManaged)
+            if local && matches!(kind, AdapterKind::CodexCli | AdapterKind::DeepseekHarness) => {
+                // Existing native skill/MCP snapshots are not evidence of detached
+                // builtin, attachment and permission parity. Never invent that grant.
+                Err(CospanDetachedProjectionUnavailable.into())
+            }
+        Some(CospanTransport::TransparentStdioRelay) => check_cospan_launch_contract(true, local, kind),
+        _ => Ok(()),
+    }
+}
 
 // A cospan job receipt is not a provider turn receipt. Never launch the CLI (or silently
 // launch the native adapter instead) when the selected transport cannot honor this contract.
@@ -15581,7 +15709,9 @@ impl Core {
                             .downcast_ref::<RuntimeFailureError>()
                             .map(|error| error.failure.clone())
                     });
-                let error_code = if error.is::<CospanContractUnavailable>() {
+                let error_code = if error.is::<CospanDetachedProjectionUnavailable>() {
+                    "cospan_detached_projection_unavailable".to_string()
+                } else if error.is::<CospanContractUnavailable>() {
                     "cospan_native_contract_unavailable".to_string()
                 } else if error.downcast_ref::<ContextPayloadTooLarge>().is_some() {
                     "context_payload_too_large".to_string()
@@ -18042,6 +18172,152 @@ impl Core {
         }
     }
 
+    /// Not a live-Run fallback. Only Core callers with an explicit capability-free
+    /// input or a verified manifest boundary may use this entry.
+    #[allow(dead_code)]
+    async fn start_detached_exec(
+        &self,
+        input: DetachedExecInput,
+        projection: ToolProjection,
+        redactor: loom_core::runtime_custom_api::CredentialRedactor,
+    ) -> Result<String> {
+        let adapter = self.cospan.as_ref().context("cospan is not configured")?.clone();
+        anyhow::ensure!(adapter.config().transport == CospanTransport::DetachedManaged,
+            "detached transport not selected");
+        let contract = input.contract(projection)?;
+        tokio::task::spawn_blocking(move || adapter.start_managed_run(input.request, redactor, contract))
+            .await.context("detached dispatch worker failed")?
+    }
+
+    #[allow(dead_code)]
+    async fn collect_detached_exec(
+        &self,
+        execution: &AgentRunExecution,
+        input: &DetachedExecInput,
+        projection: ToolProjection,
+        credential: &BuiltinToolBindingCredential,
+        delivery_id: &str,
+        output: &mpsc::UnboundedSender<String>,
+    ) -> Result<()> {
+        let adapter = self.cospan.as_ref().context("cospan is not configured")?.clone();
+        anyhow::ensure!(adapter.config().transport == CospanTransport::DetachedManaged,
+            "detached transport not selected");
+        let id = execution.agent_run_id.clone();
+        let epoch = execution.execution_epoch;
+        let accepted = tokio::task::spawn_blocking(move || adapter.managed_acceptance(&id, epoch))
+            .await.context("detached acceptance worker failed")??;
+        // Caller invokes this at the terminal boundary, not while input is pending.
+        let terminal = if let Some(accepted) = &accepted {
+            let adapter = self.cospan.as_ref().context("cospan is not configured")?.clone();
+            let id = execution.agent_run_id.clone();
+            let accepted = accepted.clone();
+            Some(tokio::task::spawn_blocking(move || adapter.managed_final(&id, epoch, &accepted))
+                .await.context("detached terminal worker failed")??)
+        } else { None };
+        self.settle_detached_exec(execution, input, projection, credential, delivery_id,
+            accepted.as_ref(), terminal.as_ref(), output).await
+    }
+
+    /// Consume the adapter's checked terminal, preserving raw bytes in managed
+    /// storage. Missing acceptance is a failed Run, never a manufactured native turn.
+    #[allow(dead_code)]
+    async fn settle_detached_exec(
+        &self,
+        execution: &AgentRunExecution,
+        input: &DetachedExecInput,
+        projection: ToolProjection,
+        credential: &BuiltinToolBindingCredential,
+        delivery_id: &str,
+        acceptance: Option<&ManagedNativeAcceptance>,
+        terminal: Option<&ManagedTerminal>,
+        output: &mpsc::UnboundedSender<String>,
+    ) -> Result<()> {
+        anyhow::ensure!(input.request.agent_run_id == execution.agent_run_id
+            && input.request.execution_epoch == execution.execution_epoch
+            && input.request.adapter_kind == execution.runtime.adapter_kind,
+            "detached Run binding mismatch");
+        let mut settled = detached_run_output(input, projection, acceptance, terminal)?;
+        // Only bind and acknowledge a provider identity when it matches the checked
+        // terminal, even if the provider subsequently exits unsuccessfully.
+        if let (Some(accepted), Some(terminal)) = (acceptance, terminal)
+            && accepted == &terminal.acceptance
+            && settled.error_code != Some("cospan_detached_native_binding_mismatch")
+        {
+            self.bind_prepared_native_session(execution, credential, &accepted.native_session_id).await?;
+            self.acknowledge_runtime_input(delivery_id, &accepted.native_turn_id).await?;
+        } else {
+            let mut database = self.database.lock().await;
+            ContextService.mark_input_delivery_unknown(&mut database, delivery_id,
+                "cospan_detached_acceptance_unproven")?;
+        }
+        let ending_git_observation = self.observe_run_git(
+            &execution.project_binding_kind, &execution.project_path).await;
+        let mut database = self.database.lock().await;
+        let blobs = ManagedBlobStore::new(&self.data_dir);
+        if let Some(terminal) = terminal {
+            let mut raw_final = terminal.final_bytes.as_slice();
+            let blob = blobs.put_reader(&mut database, &mut raw_final,
+                "application/octet-stream", "sensitive")?;
+            settled.receipt["finalBlobId"] = json!(blob.id);
+        }
+        ExecutionEvidenceService.record_runtime_event(&mut database, &blobs,
+            &execution.agent_run_id, execution.execution_epoch, "runtime.action",
+            &json!({"toolCallId":format!("cospan-terminal-{}",execution.execution_epoch),
+                "toolName":"cospan.managed_terminal","kind":"cospan_managed_terminal",
+                "status":if settled.error_code.is_none() {"completed"} else {"failed"},
+                "sourceAuthority":"core","authorizationDecision":"core_confirmed_owner",
+                "output":settled.receipt}))?;
+        let current = ExecutionRuntimeService::default().load_agent_run_execution(
+            &database, &execution.agent_run_id, execution.execution_epoch)?
+            .context("detached Run no longer active")?;
+        let cleanup_proven = terminal.is_some_and(|t| t.cleanup == CleanupStatus::Proven
+            && t.cleanup_receipt.status == CleanupStatus::Proven
+            && t.cleanup_receipt.remaining_descendants.is_none_or(|count| count == 0));
+        let service = ExecutionRuntimeService::default();
+        let result = if let Some(final_output) = settled.final_output {
+            service.succeed_agent_run(&mut database, &CommandEnvelope {
+                command_id: format!("cospan-terminal:{}:{}",current.agent_run_id,current.execution_epoch),
+                actor: ActorRef::System { component_id: "runtime-adapter:cospan-detached".into() },
+                camp_id: Some(current.camp_id.clone()), expected_versions: Vec::new(), execution_epoch: None,
+                payload: SucceedAgentRunCommand {
+                    agent_run_id: current.agent_run_id.clone(), expected_version: current.version,
+                    execution_epoch: current.execution_epoch,
+                    native_turn_id: acceptance.context("missing checked acceptance")?.native_turn_id.clone(),
+                    final_output, missing_send_recovery_candidate: None, ending_git_observation,
+                },
+            })?
+        } else {
+            let envelope = CommandEnvelope {
+                command_id: format!("cospan-terminal:{}:{}",current.agent_run_id,current.execution_epoch),
+                actor: ActorRef::System { component_id: "runtime-adapter:cospan-detached".into() },
+                camp_id: Some(current.camp_id.clone()), expected_versions: Vec::new(), execution_epoch: None,
+                payload: FailAgentRunCommand {
+                    agent_run_id: current.agent_run_id.clone(), expected_version: current.version,
+                    execution_epoch: current.execution_epoch,
+                    error_code: settled.error_code.unwrap_or("cospan_detached_terminal_failed").into(),
+                    error_detail: Some(serde_json::to_string(&settled.receipt)?), failure: None,
+                    manual_retry_allowed: true, ending_git_observation,
+                },
+            };
+            if cleanup_proven { service.fail_agent_run(&mut database, &envelope)? }
+            else { service.fail_agent_run_requiring_cleanup(&mut database, &envelope)? }
+        };
+        anyhow::ensure!(result.result.status != CommandResultStatus::Rejected,
+            "detached terminal settlement rejected: {}", result.result.code);
+        drop(database);
+        emit_agent_run_terminal(output, Some(&current.camp_id), json!({
+            "agentRunId":current.agent_run_id,"executionEpoch":current.execution_epoch,
+            "result":result.result,"replayed":result.replayed}));
+        if cleanup_proven && let Some(adapter) = &self.cospan {
+            let adapter = adapter.clone();
+            let id = current.agent_run_id.clone();
+            tokio::task::spawn_blocking(move || adapter.release_completed_run(&id, current.execution_epoch)).await?;
+        }
+        self.delivery_batch_scheduler_notify.notify_one();
+        self.execution_wake.runs.notify_one();
+        Ok(())
+    }
+
     async fn verified_camp_runtime_authorization(
         &self,
         camp_id: &str,
@@ -18105,7 +18381,7 @@ impl Core {
         launch_permit.check_cancelled()?;
         self.require_execution_subsystems(execution.runtime.adapter_kind)?;
         attachment_admission.prove(&execution.camp_id)?;
-        check_cospan_launch_contract(self.cospan.is_some(), local, execution.runtime.adapter_kind)?;
+        check_cospan_transport_contract(self.cospan.as_ref().map(|a| a.config().transport), local, execution.runtime.adapter_kind)?;
         let Some(skill_exposure) = self
             .prepare_agent_run_skill_exposure(execution)
             .await
@@ -18276,7 +18552,8 @@ impl Core {
                 attachment_authorization,
             )?
         };
-        let relay = if !is_remote && let Some(adapter) = &self.cospan {
+        let relay = if !is_remote && let Some(adapter) = self.cospan.as_ref()
+            .filter(|adapter| adapter.config().transport == CospanTransport::TransparentStdioRelay) {
             Some(codex::CodexStdioRelay::prepare(adapter.config(), &execution.runtime, &execution_root)?)
         } else { None };
         let runtime_compatibility_digest = if let Some(relay) = &relay {
@@ -20434,12 +20711,13 @@ impl Core {
                 execution_root.display()
             );
         }
-        check_cospan_launch_contract(self.cospan.is_some(), local, execution.runtime.adapter_kind)?;
+        check_cospan_transport_contract(self.cospan.as_ref().map(|a| a.config().transport), local, execution.runtime.adapter_kind)?;
         // A managed DSH Run never falls back to the native launcher: a relay that
         // cannot be prepared fails this launch instead.
         let dsh_relay = match &self.cospan {
             Some(adapter)
-                if local && execution.runtime.adapter_kind == AdapterKind::DeepseekHarness =>
+                if local && execution.runtime.adapter_kind == AdapterKind::DeepseekHarness
+                    && adapter.config().transport == CospanTransport::TransparentStdioRelay =>
             {
                 Some(crate::dsh::DshStdioRelay::prepare(
                     adapter.config(),
@@ -37088,6 +37366,85 @@ done
         (camp_id, agent_run_id, version, execution_epoch)
     }
 
+    fn detached_text_fixture() -> (DetachedExecInput, ManagedTerminal) {
+        use sha2::{Digest, Sha256};
+        let input = DetachedExecInput {
+            request: CospanRunStartRequest { agent_run_id: "run".into(), execution_epoch: 1,
+                adapter_kind: AdapterKind::CodexCli, workspace: PathBuf::from("workspace"),
+                prompt: "hello".into(), model: None, timeout_seconds: 10, readonly: true },
+            executable_path: PathBuf::from("provider"), executable_sha256: "a".repeat(64),
+            native_session_id: None, builtin_tool: None, attachment_output_root: None,
+        };
+        let terminal = ManagedTerminal { final_bytes: b"complete\nraw answer\n".to_vec(),
+            final_sha256: format!("{:x}",Sha256::digest(b"complete\nraw answer\n")),
+            exit_code: Some(0), signal: None, streams_drained: true, cleanup: CleanupStatus::Proven,
+            cleanup_receipt: loom_core::cospan::ManagedCleanup { status: CleanupStatus::Proven,
+                remaining_descendants: Some(0), ..Default::default() },
+            acceptance: ManagedNativeAcceptance { native_session_id: "session-1".into(), native_turn_id: "turn-1".into() },
+            truncated: false, error_code: None,
+        };
+        (input, terminal)
+    }
+    #[test]
+    fn detached_plain_text_none_projects_complete_checked_output() -> Result<()> {
+        let (input, terminal) = detached_text_fixture();
+        let contract = input.contract(ToolProjection::None)?;
+        assert!(matches!(contract.tool_projection, ToolProjection::None));
+        assert!(contract.builtin_tool.is_none() && contract.attachment_output_root.is_none());
+        let verified = ToolProjection::VerifiedManifest { manifest_path: PathBuf::from("core-only-manifest"),
+            manifest_sha256: "a".repeat(64), permission_profile_sha256: "b".repeat(64) };
+        assert_eq!(input.contract(verified.clone())?.tool_projection, verified);
+        assert_eq!(verified.sha256()?, "4f3d711a48d0ba16f4c274dd755cdcef5683335817096d78a5d8c9b46a77400b");
+        let result = detached_run_output(&input, ToolProjection::None, Some(&terminal.acceptance), Some(&terminal))?;
+        assert_eq!(result.final_output.as_deref(), Some("complete\nraw answer\n"));
+        assert_eq!(result.error_code, None);
+        assert_eq!(result.receipt["terminal"]["finalSha256"], terminal.final_sha256);
+        assert_eq!(result.receipt["acceptance"]["nativeTurnId"], "turn-1");
+        assert_eq!(result.receipt["toolProjectionSha256"],
+            "ccdb153ae09b5eb55ab35fc90fb1a63cb2257da8039ae472e6c484c7d89ce28e");
+        Ok(())
+    }
+    #[test]
+    fn detached_output_never_promotes_unaccepted_failed_or_cancelled_turns() -> Result<()> {
+        let (input, terminal) = detached_text_fixture();
+        let result = detached_run_output(&input, ToolProjection::None, None, Some(&terminal))?;
+        assert_eq!(result.error_code, Some("cospan_detached_acceptance_unproven"));
+        assert!(result.final_output.is_none());
+        for case in 0..7 {
+            let (_, mut terminal) = detached_text_fixture();
+            match case {
+                0 => terminal.exit_code = Some(9),
+                1 => { terminal.exit_code = None; terminal.signal = Some("SIGTERM".into()); },
+                2 => terminal.streams_drained = false,
+                3 => terminal.cleanup = CleanupStatus::Unproven,
+                4 => terminal.final_bytes.push(b'!'),
+                5 => terminal.error_code = Some("CANCELED".into()),
+                _ => terminal.truncated = true,
+            }
+            let result = detached_run_output(&input, ToolProjection::None, Some(&terminal.acceptance), Some(&terminal))?;
+            assert!(result.error_code.is_some() && result.final_output.is_none(), "case {case}");
+            assert!(result.receipt["failureReason"].is_string());
+        }
+        let different = ManagedNativeAcceptance { native_session_id: "other".into(), native_turn_id: "turn-1".into() };
+        assert_eq!(detached_run_output(&input, ToolProjection::None, Some(&different), Some(&terminal))?.error_code,
+            Some("cospan_detached_native_binding_mismatch"));
+        Ok(())
+    }
+    #[test]
+    fn detached_live_builtin_and_attachment_authority_stays_fail_closed() {
+        let (mut input, _) = detached_text_fixture();
+        input.builtin_tool = Some(ManagedBuiltinToolPaths { cli_executable: PathBuf::from("loom"),
+            context_path: PathBuf::from("context"), run_tmp: PathBuf::from("tmp") });
+        assert!(input.contract(ToolProjection::None).err().unwrap().is::<CospanDetachedProjectionUnavailable>());
+        input.builtin_tool = None;
+        input.attachment_output_root = Some(PathBuf::from("attachments"));
+        assert!(input.contract(ToolProjection::None).is_err());
+        for kind in [AdapterKind::CodexCli, AdapterKind::DeepseekHarness] {
+            assert!(check_cospan_transport_contract(Some(CospanTransport::DetachedManaged), true, kind)
+                .unwrap_err().is::<CospanDetachedProjectionUnavailable>());
+            check_cospan_transport_contract(Some(CospanTransport::DetachedManaged), false, kind).unwrap();
+        }
+    }
     #[test]
     fn cospan_contract_refusal_is_local_explicit_and_provider_scoped() {
         for kind in AdapterKind::ALL {
@@ -37134,6 +37491,7 @@ done
         let mut core = runtime_resolution_test_core(&root).unwrap();
         let private_parent = root.join("never-created-job-root");
         core.cospan = Some(CospanRuntimeAdapter::new(CospanRuntimeConfig {
+            transport: CospanTransport::TransparentStdioRelay,
             node: root.join("unusable-node"),
             entry: root.join("unusable-entry"),
             tool_dirs: Vec::new(),

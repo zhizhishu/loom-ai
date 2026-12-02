@@ -31,12 +31,12 @@ test('real-shaped Codex start without a native turn id stays job-correlated',()=
  const seen=[]; const p=managedStreamProof({target:'codex',nativeSessionId:'frozen-session'},'job1',e=>seen.push(e));
  p.event({type:'turn.started'}); assert.equal(seen.length,0);
  p.event({type:'thread.started',thread_id:'frozen-session'}); assert.equal(seen.length,0);
- p.event({type:'turn.started'}); const a=seen[0].input_acceptance;
- assert.equal(a.native_turn_id,null); assert.equal(a.provider_turn_id,null); assert.equal(a.turn_id_source,'job_correlated'); assert.equal(a.adapter_turn_correlation,'codex:job1'); assert.equal(a.native_session_id,'frozen-session');
- p.event({type:'item.completed',item:{id:'item_1',type:'agent_message',text:'actual\n'.trimEnd()}});p.event({type:'turn.completed'});assert.equal(p.final().toString(),'actual');
+ p.event({type:'turn.started'}); assert.equal(seen.length,0);
+ assert.equal(p.acceptance().proven,false);
+ p.event({type:'item.completed',item:{id:'item_1',type:'agent_message',text:'actual\n'.trimEnd()}});p.event({type:'turn.completed'});assert.throws(()=>p.final(),/missing attested final/);
  const mismatch=managedStreamProof({target:'codex',nativeSessionId:'resume'},'job2',()=>{});assert.throws(()=>mismatch.event({type:'thread.started',thread_id:'different'}));
 });
-test('private bounded body round trip, integrity, never truncated',t=>{const {root}=fixture(t);const id='job1',b=Buffer.from('  raw\n\n');const j={id,status:'done',input_acceptance:{job_id:id},...writeRawFinal(root,id,b)};assert.deepEqual(readRawFinal(root,j),b);fs.writeFileSync(path.join(root,id+'.final'),'tampered');assert.throws(()=>readRawFinal(root,j));assert.throws(()=>writeRawFinal(root,'zero',Buffer.alloc(0)));assert.throws(()=>writeRawFinal(root,'huge',Buffer.alloc(FINAL_LIMIT+1)));});
+test('private bounded body round trip, integrity, never truncated',t=>{const {root}=fixture(t);const id='job1',b=Buffer.from('  raw\n\n');const j={id,status:'done',input_acceptance:{job_id:id},...writeRawFinal(root,id,b)};assert.deepEqual(readRawFinal(root,j),b);fs.writeFileSync(path.join(root,id+'.final'),'tampered');assert.throws(()=>readRawFinal(root,j));const zero={id:'zero',status:'done',input_acceptance:{job_id:'zero'},...writeRawFinal(root,'zero',Buffer.alloc(0))};assert.equal(zero.final_output_bytes,0);assert.equal(zero.final_output_sha256,sha256(''));assert.deepEqual(readRawFinal(root,zero),Buffer.alloc(0));assert.throws(()=>writeRawFinal(root,'huge',Buffer.alloc(FINAL_LIMIT+1)));});
 test('real detached worker, synthetic native protocol, no PATH target or model remap',async t=>{
  const {root,ws,home,specs}=fixture(t);execFileSync('git',['init','-q'],{cwd:ws});const cli=fileURLToPath(new URL('../../third-party/cospan/bin/cospan.mjs',import.meta.url));
  const driver=path.join(root,'fixture.mjs'),reply=' summary  \r\n\n';

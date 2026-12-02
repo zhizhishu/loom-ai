@@ -272,8 +272,20 @@ fn read_pipe(_: &mut ChildStdout, _: &mut [u8]) -> io::Result<usize> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+#[derive(Debug)]
+struct CommandTimedOut;
+impl std::fmt::Display for CommandTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cospan subprocess timed out")
+    }
+}
+impl std::error::Error for CommandTimedOut {}
+
 fn run_command(c: &mut Command, seconds: u32, mode: OutputMode) -> Result<CommandOutput> {
-    let deadline = Instant::now() + Duration::from_secs(u64::from(seconds));
+    run_command_for(c, Duration::from_secs(u64::from(seconds)), mode)
+}
+fn run_command_for(c: &mut Command, timeout: Duration, mode: OutputMode) -> Result<CommandOutput> {
+    let deadline = Instant::now() + timeout;
     let mut child = c
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -307,7 +319,7 @@ fn run_command(c: &mut Command, seconds: u32, mode: OutputMode) -> Result<Comman
         let mut clipped = false;
         let mut buf = [0; 8192];
         let code = loop {
-            ensure!(Instant::now() < deadline, "cospan subprocess timed out");
+            if Instant::now() >= deadline { return Err(CommandTimedOut.into()); }
             if let Some(stdout) = &mut pipe {
                 match read_pipe(stdout, &mut buf) {
                     Ok(0) => pipe = None,
@@ -356,7 +368,7 @@ fn run_command(c: &mut Command, seconds: u32, mode: OutputMode) -> Result<Comman
     result
 }
 
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 struct GitStatusEntry {
     path: Vec<u8>,
     xy: [u8; 2],
@@ -413,6 +425,7 @@ pub struct ManagedRunContract {
     pub executable_path: PathBuf,
     pub executable_sha256: String,
     pub input_digest: String,
+    pub tool_projection: ToolProjection,
     pub readonly: bool,
     pub native_session_id: Option<String>,
     /// Carry all existing leases or refuse; never omit them to obtain dispatch.
@@ -428,7 +441,139 @@ pub struct ManagedBuiltinToolPaths {
     pub run_tmp: PathBuf,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+pub const MANAGED_CONTRACT_VERSION: &str = "cospan-managed-detached:v2";
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ToolProjection {
+    None,
+    VerifiedManifest {
+        #[serde(rename = "manifestPath")]
+        manifest_path: PathBuf,
+        #[serde(rename = "manifestSha256")]
+        manifest_sha256: String,
+        #[serde(rename = "permissionProfileSha256")]
+        permission_profile_sha256: String,
+    },
+}
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+impl ToolProjection {
+    pub fn sha256(&self) -> Result<String> {
+        let preimage = match self {
+            Self::None => "cospan-tool-projection:v2\nmode=none\n".to_owned(),
+            Self::VerifiedManifest { manifest_sha256, permission_profile_sha256, .. } => {
+                ensure!(valid_sha256(manifest_sha256) && valid_sha256(permission_profile_sha256),
+                    "invalid frozen projection digest");
+                format!("cospan-tool-projection:v2\nmode=verified_manifest\nmanifest_sha256={manifest_sha256}\npermission_profile_sha256={permission_profile_sha256}\n")
+            }
+        };
+        Ok(sha256_hex(preimage.as_bytes()))
+    }
+    fn verify(&self, workspace: &Path) -> Result<()> {
+        self.sha256()?;
+        if let Self::VerifiedManifest { manifest_path, manifest_sha256, .. } = self {
+            let path = pinned_file(manifest_path, workspace)?;
+            ensure!(path == *manifest_path, "noncanonical projection manifest");
+            let mut digest = Sha256::new();
+            io::copy(&mut fs::File::open(path)?, &mut digest)?;
+            ensure!(format!("{:x}", digest.finalize()) == *manifest_sha256,
+                "frozen tool projection has changed");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupStatus {
+    #[default]
+    Pending,
+    Proven,
+    Unproven,
+}
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedCleanup {
+    pub status: CleanupStatus,
+    pub pid: Option<u32>,
+    pub process_start_time: Option<String>,
+    pub remaining_descendants: Option<u32>,
+    pub detail: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedBinding {
+    run_id: String,
+    execution_epoch: u64,
+    launch_id: String,
+    job_id: Option<String>,
+    native_session_id: Option<String>,
+    native_turn_id: Option<String>,
+    executable_sha256: String,
+    tool_projection_sha256: String,
+}
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedAcceptanceReceipt {
+    proven: bool,
+    reason: Option<String>,
+    native_session_id: Option<String>,
+    native_turn_id: Option<String>,
+    input_sha256: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedTerminalReceipt {
+    exit_code: Option<i32>,
+    signal: Option<String>,
+    streams_drained: bool,
+    final_bytes_path: Option<PathBuf>,
+    final_byte_length: u64,
+    final_sha256: String,
+    truncated: bool,
+    error_code: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ManagedStage { Prepared, Spawned, InputAccepted, Terminal }
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedLifecycleReceipt {
+    contract_version: String,
+    stage: ManagedStage,
+    binding: ManagedBinding,
+    #[serde(default)]
+    acceptance: ManagedAcceptanceReceipt,
+    terminal: Option<ManagedTerminalReceipt>,
+    #[serde(default)]
+    cleanup: ManagedCleanup,
+}
+
+#[derive(Debug)]
+pub struct ManagedTerminal {
+    pub final_bytes: Vec<u8>,
+    pub exit_code: Option<i32>,
+    pub signal: Option<String>,
+    pub streams_drained: bool,
+    pub cleanup: CleanupStatus,
+    pub cleanup_receipt: ManagedCleanup,
+    pub acceptance: ManagedNativeAcceptance,
+    pub final_sha256: String,
+    pub truncated: bool,
+    pub error_code: Option<String>,
+}
+impl ManagedTerminal {
+    pub fn ensure_success(&self) -> Result<()> {
+        ensure!(self.exit_code == Some(0) && self.signal.is_none()
+            && self.streams_drained && !self.truncated && self.error_code.is_none(),
+            "managed process did not produce a successful complete terminal");
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ManagedNativeAcceptance {
     pub native_session_id: String,
     pub native_turn_id: String,
@@ -447,6 +592,28 @@ fn native_identity(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
 }
 
+/// A dispatch was attempted: absence of a reply is not proof of absence of spawn.
+/// The adapter must retain this token and its client until recovery/cleanup succeeds.
+pub(crate) struct ManagedLaunchUncertain {
+    receipt: CospanReceipt,
+    contract: ManagedRunContract,
+    before: GitSnapshot,
+}
+impl ManagedLaunchUncertain {
+    pub(crate) fn launch_id(&self) -> &str { &self.receipt.launch_id }
+}
+impl std::fmt::Debug for ManagedLaunchUncertain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManagedLaunchUncertain").field("launch_id", &self.launch_id()).finish()
+    }
+}
+impl std::fmt::Display for ManagedLaunchUncertain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "managed launch {} requires recovery; spawn is unconfirmed", self.launch_id())
+    }
+}
+impl std::error::Error for ManagedLaunchUncertain {}
+
 /// Handles cannot be deserialized or reconstructed from workspace-provided job IDs.
 pub struct CospanJobHandle {
     owner: Uuid,
@@ -457,6 +624,8 @@ pub struct CospanJobHandle {
     id: String,
     readonly: bool,
     managed: Option<ManagedRunContract>,
+    launch_id: String,
+    terminal_collected: Mutex<bool>,
     before: GitSnapshot,
 }
 impl std::fmt::Debug for CospanJobHandle {
@@ -559,6 +728,11 @@ struct CospanReceipt {
     state: CospanReceiptState,
     job_id: Option<String>,
     cancel: Option<CospanCancelOutcome>,
+    /// v1 entries remain readable, but never authorize v2 managed operations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    managed_receipt_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    managed: Option<ManagedLifecycleReceipt>,
 }
 
 #[derive(Debug)]
@@ -616,6 +790,8 @@ impl CospanReceiptLedger {
             state: CospanReceiptState::Pending,
             job_id: None,
             cancel: None,
+            managed_receipt_path: None,
+            managed: None,
         };
         let mut file = create_private_new_file(&self.path(&receipt.launch_id))?;
         file.write_all(&serde_json::to_vec(&receipt)?)?;
@@ -1371,8 +1547,9 @@ impl CospanClient {
             );
             a.extend(opts(["--model", m]));
         }
-        // The private file contains no credentials and is created before the receipt. The
-        // dispatcher reads it synchronously; the detached worker re-verifies its pinned copy.
+        // Allocate the identity before writing the spec; persist authority before dispatch.
+        let launch_id = Uuid::new_v4().to_string();
+        // The dispatcher reads the spec synchronously; the worker re-verifies its copy.
         let _spec_file = if let Some(contract) = managed {
             ensure!(
                 matches!(self.target, CospanTarget::Codex | CospanTarget::Dsh),
@@ -1403,12 +1580,16 @@ impl CospanClient {
                 format!("{:x}", digest.finalize()) == contract.executable_sha256,
                 "frozen executable has changed"
             );
-            let mut spec = json!({"schema":"loom-cospan-exec-spec:v1", "agentRunId":self.run,"executionEpoch":self.epoch,"inputDigest":contract.input_digest,"target":self.target.name(),"executablePath":exe,"executableSha256":contract.executable_sha256});
+            contract.tool_projection.verify(&self.workspace)?;
+            ensure!(matches!(contract.tool_projection, ToolProjection::VerifiedManifest { .. })
+                || (contract.builtin_tool.is_none() && contract.attachment_output_root.is_none()),
+                "managed tool access requires a verified projection manifest");
+            let mut spec = json!({"contractVersion":MANAGED_CONTRACT_VERSION,"launchId":launch_id,"toolProjection":contract.tool_projection,"runId":self.run,"executionEpoch":self.epoch,"promptSha256":contract.input_digest,"workspace":self.workspace,"model":model,"target":self.target.name(),"executablePath":exe,"executableSha256":contract.executable_sha256});
             if let Some(paths) = &contract.builtin_tool {
-                spec["builtinTool"] = serde_json::to_value(paths)?;
+                spec["builtinTools"] = serde_json::to_value(paths)?;
             }
             if let Some(root) = &contract.attachment_output_root {
-                spec["attachmentOutputRoot"] = serde_json::to_value(root)?;
+                spec["attachments"] = json!({"outputRoot": root});
             }
             if let Some(session) = contract.native_session_id.as_deref() {
                 ensure!(native_identity(session), "invalid frozen session identity");
@@ -1452,34 +1633,131 @@ impl CospanClient {
             readonly,
             prior.map(|h| h.id.as_str()),
         )?;
-        let dispatched = self.invoke(a, &[0], 30, OutputMode::Capture)?;
-        let v: Value = serde_json::from_slice(&dispatched.bytes)?;
-        let id = v["job_id"].as_str().context("missing job id")?;
-        validate_job_id(id)?;
-        ensure!(
-            v["target"] == self.target.name()
-                && v["permissions"] == "restricted"
-                && v["readonly"] == readonly,
-            "unexpected job receipt"
-        );
-        if let Some(h) = prior {
-            ensure!(
-                v["continued_from"] == h.id.as_str(),
-                "unrelated continuation"
-            );
+        if let Some(contract) = managed {
+            let old_path = self.ledger.path(&receipt.launch_id);
+            receipt.launch_id = launch_id.clone();
+            receipt.managed_receipt_path = Some(self.managed_receipt_path(&launch_id));
+            receipt.managed = Some(ManagedLifecycleReceipt {
+                contract_version: MANAGED_CONTRACT_VERSION.into(),
+                stage: ManagedStage::Prepared,
+                binding: ManagedBinding {
+                    run_id: self.run.clone(), execution_epoch: self.epoch,
+                    launch_id: launch_id.clone(), job_id: None,
+                    native_session_id: contract.native_session_id.clone(), native_turn_id: None,
+                    executable_sha256: contract.executable_sha256.clone(),
+                    tool_projection_sha256: contract.tool_projection.sha256()?,
+                },
+                acceptance: Default::default(), terminal: None, cleanup: Default::default(),
+            });
+            self.ledger.write(&receipt)?;
+            fs::remove_file(old_path)?;
         }
-        self.ledger.activate(&mut receipt, id)?;
-        self.coordinator.register(&receipt.launch_id, id);
+        let dispatched = self.invoke(a, &[0], 30, OutputMode::Capture);
+        let reply = dispatched.and_then(|out| {
+            let v: Value = serde_json::from_slice(&out.bytes)?;
+            let id = v["job_id"].as_str().context("missing job id")?;
+            validate_job_id(id)?;
+            ensure!(v["target"] == self.target.name() && v["permissions"] == "restricted"
+                && v["readonly"] == readonly, "unexpected job receipt");
+            if let Some(h) = prior {
+                ensure!(v["continued_from"] == h.id.as_str(), "unrelated continuation");
+            }
+            Ok(id.to_owned())
+        });
+        // Every error after invoke, including malformed/binding-invalid recovery
+        // receipts and ledger activation failures, retains the original launch authority.
+        let activated = (|| -> Result<String> {
+        let id = match reply {
+            Ok(id) => id,
+            Err(error) if managed.is_some() => {
+                // A lost CLI reply is not proof of zero spawn. Keep the prepared ledger
+                // even if recovery times out, with a deterministic recovery point.
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    if let Ok(worker) = self.read_managed_receipt(&receipt.launch_id) {
+                        if let Some(contract) = managed {
+                            Self::check_binding(&worker, &self.run, self.epoch,
+                                &receipt.launch_id, None, contract)?;
+                        }
+                        if let Some(id) = worker.binding.job_id.as_deref() {
+                            validate_job_id(id)?;
+                            receipt.managed = Some(worker.clone());
+                            self.ledger.write(&receipt)?;
+                            break id.to_owned();
+                        }
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(error).context(format!("managed launch {} remains tracked at {}",
+                            receipt.launch_id, self.managed_receipt_path(&receipt.launch_id).display()));
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        self.ledger.activate(&mut receipt, &id)?;
+        Ok(id)
+        })();
+        let id = match activated {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(contract) = managed {
+                    return Err(anyhow::Error::new(ManagedLaunchUncertain {
+                        receipt, contract: contract.clone(), before,
+                    }).context(error));
+                }
+                return Err(error);
+            }
+        };
+        self.coordinator.register(&receipt.launch_id, &id);
         Ok(CospanJobHandle {
             owner: self.owner,
             workspace: self.workspace.clone(),
             run: self.run.clone(),
             epoch: self.epoch,
             target: self.target,
-            id: id.into(),
+            id,
             readonly,
             managed: managed.cloned(),
+            launch_id: receipt.launch_id,
+            terminal_collected: Mutex::new(false),
             before,
+        })
+    }
+    /// Preserve authority if the lifecycle owner cannot be started after dispatch.
+    pub(crate) fn managed_recovery_token(&self, handle: &CospanJobHandle) -> Option<ManagedLaunchUncertain> {
+        let contract = handle.managed.as_ref()?.clone();
+        Some(ManagedLaunchUncertain {
+            receipt: CospanReceipt {
+                schema: COSPAN_RECEIPT_LEDGER_SCHEMA.into(), launch_id: handle.launch_id.clone(),
+                owner: self.owner.to_string(), agent_run_id: self.run.clone(), execution_epoch: self.epoch,
+                target: self.target.name().into(), readonly: handle.readonly, continuation_of: None,
+                state: CospanReceiptState::Active, job_id: Some(handle.id.clone()), cancel: None,
+                managed_receipt_path: Some(self.managed_receipt_path(&handle.launch_id)), managed: None,
+            }, contract, before: handle.before.clone(),
+        })
+    }
+    /// Retry only this in-process launch's deterministic receipt. Missing or invalid
+    /// receipts leave the token untouched and confer no job-id authority.
+    pub(crate) fn recover_managed_launch(
+        &self,
+        pending: &mut ManagedLaunchUncertain,
+    ) -> Result<CospanJobHandle> {
+        let worker = self.read_managed_receipt(pending.launch_id())?;
+        Self::check_binding(&worker, &self.run, self.epoch, pending.launch_id(),
+            pending.receipt.job_id.as_deref(), &pending.contract)?;
+        let id = worker.binding.job_id.as_deref().context("managed launch still has no job id")?;
+        validate_job_id(id)?;
+        pending.receipt.managed = Some(worker.clone());
+        self.ledger.activate(&mut pending.receipt, id)?;
+        self.coordinator.register(pending.launch_id(), id);
+        Ok(CospanJobHandle {
+            owner: self.owner, workspace: self.workspace.clone(), run: self.run.clone(),
+            epoch: self.epoch, target: self.target, id: id.to_owned(),
+            readonly: pending.contract.readonly, managed: Some(pending.contract.clone()),
+            launch_id: pending.launch_id().to_owned(), terminal_collected: Mutex::new(false),
+            // Keep the snapshot in the recovery token if owner-thread creation fails.
+            before: pending.before.clone(),
         })
     }
     pub fn send(
@@ -1520,63 +1798,75 @@ impl CospanClient {
         );
         self.start(Some(h), prompt, model, timeout, h.readonly, None)
     }
+    fn managed_receipt_path(&self, launch: &str) -> PathBuf {
+        self.home.join("launches").join(launch).join("managed-receipt.json")
+    }
+    fn read_managed_receipt(&self, launch: &str) -> Result<ManagedLifecycleReceipt> {
+        validate_launch_id(launch)?;
+        let path = self.managed_receipt_path(launch);
+        let bytes = self.read_managed_file(&path, 64 * 1024)?;
+        let receipt: ManagedLifecycleReceipt = serde_json::from_slice(&bytes)?;
+        ensure!(receipt.contract_version == MANAGED_CONTRACT_VERSION,
+            "legacy receipts grant no v2 authority");
+        ensure!(receipt.cleanup.status != CleanupStatus::Proven
+            || receipt.cleanup.remaining_descendants.is_none_or(|count| count == 0),
+            "cleanup proof reports surviving descendants");
+        Ok(receipt)
+    }
+    fn read_managed_file(&self, path: &Path, max: u64) -> Result<Vec<u8>> {
+        ensure!(path.starts_with(&self.home), "managed file outside private home");
+        let metadata = path.symlink_metadata()?;
+        ensure!(metadata.is_file() && !metadata.file_type().is_symlink()
+            && metadata.len() <= max && path.canonicalize()? == path,
+            "unsafe managed file");
+        let mut bytes = Vec::new();
+        fs::File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= max, "managed file grew beyond limit");
+        Ok(bytes)
+    }
+    fn check_binding(
+        receipt: &ManagedLifecycleReceipt, run: &str, epoch: u64, launch: &str,
+        job: Option<&str>, spec: &ManagedRunContract,
+    ) -> Result<()> {
+        let b = &receipt.binding;
+        ensure!(receipt.contract_version == MANAGED_CONTRACT_VERSION
+            && b.run_id == run && b.execution_epoch == epoch && b.launch_id == launch
+            && job.is_none_or(|job| b.job_id.as_deref() == Some(job))
+            && b.executable_sha256 == spec.executable_sha256
+            && b.tool_projection_sha256 == spec.tool_projection.sha256()?
+            && spec.native_session_id.as_ref().is_none_or(|session|
+                b.native_session_id.as_ref() == Some(session)),
+            "managed receipt binding mismatch (legacy receipts grant no v2 authority)");
+        Ok(())
+    }
     fn managed_status(&self, h: &CospanJobHandle) -> Result<Value> {
         self.verify(h)?;
-        ensure!(h.managed.is_some(), "not a managed launch");
-        let out = self.call(
-            opts(["status", &h.id]),
-            &[0, 2, 3, 4, 5],
-            15,
-            OutputMode::Capture,
-        )?;
-        let status: Value = serde_json::from_slice(&out.bytes)?;
-        ensure!(
-            status["id"] == h.id
-                && status["target"] == h.target.name()
-                && status["permissions"] == "restricted"
-                && status["readonly"] == h.readonly,
-            "managed status identity mismatch"
-        );
-        Ok(status)
+        let spec = h.managed.as_ref().context("not a managed launch")?;
+        let receipt = self.read_managed_receipt(&h.launch_id)?;
+        Self::check_binding(&receipt, &h.run, h.epoch, &h.launch_id, Some(&h.id), spec)?;
+        // Persist the exact cleanup proof before any caller can release a fence.
+        let mut ledger = prove_owned_job(&self.ledger, &self.recovery_scope(), &h.launch_id, &h.id)?;
+        ledger.managed = Some(receipt.clone());
+        self.ledger.write(&ledger)?;
+        Ok(serde_json::to_value(receipt)?)
     }
     fn checked_acceptance(
         h: &CospanJobHandle,
         status: &Value,
     ) -> Result<Option<ManagedNativeAcceptance>> {
         let spec = h.managed.as_ref().context("not a managed launch")?;
-        let accept = &status["input_acceptance"];
-        if accept.is_null() {
-            return Ok(None);
-        }
-        let session = accept["native_session_id"]
-            .as_str()
-            .context("missing native session")?;
-        let turn = accept["native_turn_id"]
-            .as_str()
-            .context("missing native turn")?;
-        ensure!(
-            status["verified_executable_sha256"] == spec.executable_sha256
-                && status["conversation_id"] == session
-                && accept["job_id"] == h.id
-                && accept["agent_run_id"] == h.run
-                && accept["execution_epoch"].as_u64() == Some(h.epoch)
-                && accept["input_digest"] == spec.input_digest
-                && native_identity(session)
-                && accept["turn_id_source"] == "provider"
-                && accept["provider_turn_id"] == turn
-                && accept["adapter_turn_correlation"].is_null()
-                && native_identity(turn)
-                && spec
-                    .native_session_id
-                    .as_deref()
-                    .is_none_or(|s| s == session)
-                && matches!(
-                    (h.target, accept["evidence_event"].as_str()),
-                    (CospanTarget::Codex, Some("turn.started" | "turn.completed"))
-                        | (CospanTarget::Dsh, Some("turn/start" | "turn/end"))
-                ),
-            "managed native receipt identity mismatch"
-        );
+        let receipt: ManagedLifecycleReceipt = serde_json::from_value(status.clone())?;
+        Self::check_binding(&receipt, &h.run, h.epoch, &h.launch_id, Some(&h.id), spec)?;
+        let accept = &receipt.acceptance;
+        if !accept.proven { return Ok(None); }
+        let session = accept.native_session_id.as_deref().context("missing native session")?;
+        let turn = accept.native_turn_id.as_deref().context("missing native turn")?;
+        ensure!(matches!(receipt.stage, ManagedStage::InputAccepted | ManagedStage::Terminal)
+            && receipt.binding.native_session_id.as_deref() == Some(session)
+            && receipt.binding.native_turn_id.as_deref() == Some(turn)
+            && accept.input_sha256.as_deref() == Some(spec.input_digest.as_str())
+            && native_identity(session) && native_identity(turn),
+            "managed native receipt identity mismatch");
         Ok(Some(ManagedNativeAcceptance {
             native_session_id: session.into(),
             native_turn_id: turn.into(),
@@ -1592,32 +1882,51 @@ impl CospanClient {
         &self,
         h: &CospanJobHandle,
         accepted: &ManagedNativeAcceptance,
-    ) -> Result<String> {
+    ) -> Result<ManagedTerminal> {
+        let mut collected = h.terminal_collected.lock().unwrap_or_else(|e| e.into_inner());
+        ensure!(!*collected, "managed terminal already collected");
         let status = self.managed_status(h)?;
-        ensure!(
-            status["status"] == "done"
-                && Self::checked_acceptance(h, &status)?.as_ref() == Some(accepted),
-            "no matching accepted terminal turn"
-        );
-        let size = status["final_output_bytes"]
-            .as_u64()
-            .context("missing final byte count")?;
-        ensure!(
-            (1..=OUTPUT_LIMIT as u64).contains(&size),
-            "invalid final size"
-        );
-        let out = self.call(
-            opts(["result", &h.id, "--raw-final"]),
-            &[0],
-            20,
-            OutputMode::Capture,
-        )?;
-        ensure!(
-            out.bytes.len() as u64 == size
-                && status["final_output_sha256"] == sha256_hex(&out.bytes),
-            "managed final body identity mismatch"
-        );
-        Ok(String::from_utf8(out.bytes)?)
+        ensure!(Self::checked_acceptance(h, &status)?.as_ref() == Some(accepted),
+            "no matching accepted terminal turn");
+        let receipt: ManagedLifecycleReceipt = serde_json::from_value(status)?;
+        ensure!(receipt.stage == ManagedStage::Terminal, "managed job is not terminal");
+        let terminal = receipt.terminal.context("missing managed terminal")?;
+        ensure!(terminal.final_byte_length <= OUTPUT_LIMIT as u64
+            && valid_sha256(&terminal.final_sha256), "invalid final metadata");
+        let path = self.home.join("launches").join(&h.launch_id).join("managed-final.bin");
+        ensure!(terminal.final_bytes_path.as_ref().is_none_or(|p| *p == path),
+            "unexpected managed final path");
+        let bytes = self.read_managed_file(&path, OUTPUT_LIMIT as u64)?;
+        ensure!(bytes.len() as u64 == terminal.final_byte_length
+            && sha256_hex(&bytes) == terminal.final_sha256,
+            "managed final body identity mismatch");
+        *collected = true;
+        Ok(ManagedTerminal {
+            final_bytes: bytes, exit_code: terminal.exit_code, signal: terminal.signal,
+            streams_drained: terminal.streams_drained, cleanup: receipt.cleanup.status,
+            cleanup_receipt: receipt.cleanup, acceptance: accepted.clone(),
+            final_sha256: terminal.final_sha256,
+            truncated: terminal.truncated, error_code: terminal.error_code,
+        })
+    }
+    pub fn managed_cleanup(&self, h: &CospanJobHandle) -> Result<CleanupStatus> {
+        let status = self.managed_status(h)?;
+        let receipt: ManagedLifecycleReceipt = serde_json::from_value(status)?;
+        Ok(receipt.cleanup.status)
+    }
+    /// Lifecycle-owner probe: a slow CLI cannot hold cancellation behind a 20s wait.
+    pub(crate) fn observe_poll(&self, h: &CospanJobHandle) -> Result<Option<String>> {
+        self.verify(h)?;
+        self.verify_workspace_identity()?;
+        match run_command_for(self.cli_command().args(opts(["observe", &h.id])),
+            Duration::from_millis(500), OutputMode::Capture) {
+            Ok(output) => {
+                ensure!([0, 2, 3, 4, 5].contains(&output.code), "cospan observe exited {}", output.code);
+                Ok(Some(bounded_json(&output.bytes, &self.redactor)?))
+            }
+            Err(error) if error.is::<CommandTimedOut>() => Ok(None),
+            Err(error) => Err(error),
+        }
     }
     pub fn observe(&self, h: &CospanJobHandle) -> Result<String> {
         self.verify(h)?;
@@ -1713,18 +2022,27 @@ impl CospanClient {
             .reported_status
             .as_deref()
             .and_then(terminal_settlement);
+        let cleanup = if h.managed.is_some() {
+            self.managed_cleanup(h).unwrap_or(CleanupStatus::Unproven)
+        } else {
+            // Legacy CLI terminal vocabulary is not a descendant-reaping proof.
+            CleanupStatus::Unproven
+        };
         let settled = self.ledger.settle_job(
             &scope,
             Some(launch),
             h.id(),
-            settlement.unwrap_or(CospanReceiptState::Active),
+            if cleanup == CleanupStatus::Proven {
+                settlement.unwrap_or(CospanReceiptState::Active)
+            } else { CospanReceiptState::Active }, 
             Some(attempt.outcome.clone()),
         );
         let terminal = settlement.is_some() && matches!(settled, Ok(true));
-        if terminal {
+        if terminal && cleanup == CleanupStatus::Proven {
             self.coordinator.forget(Some(launch), h.id());
         }
         let mut payload = runtime_action_payload(&receipt, &attempt.outcome, reason);
+        payload["cleanup"] = json!({"status": cleanup});
         payload["title"] = json!("cospan cancellation attempt");
         payload["summary"] = json!(format!(
             "cospan cancel for job {} exited {}; reported state: {}",
@@ -1743,6 +2061,7 @@ impl CospanClient {
             accepted: attempt.outcome.cli_exit == 0,
             payload,
             settlement_failed: !matches!(settled, Ok(true)),
+            cleanup,
         })
     }
     /// Report-only inventory of this client's ledger. It never runs the managed CLI and
@@ -1899,6 +2218,8 @@ impl CospanClient {
             id: job_id,
             readonly: receipt.readonly,
             managed: None, // Recovery receipts authorize cleanup only, never native settlement.
+            launch_id: receipt.launch_id.clone(),
+            terminal_collected: Mutex::new(false),
             // Recovery only cancels; it never collects file-change evidence.
             before: GitSnapshot::new(),
         })
@@ -2048,6 +2369,7 @@ mod tests {
             executable_path: PathBuf::from("provider"),
             executable_sha256: "b".repeat(64),
             input_digest: sha256_hex(b"prepared\n"),
+            tool_projection: ToolProjection::None,
             readonly: true,
             native_session_id: Some("session-1".into()),
             builtin_tool: None,
@@ -2063,8 +2385,15 @@ mod tests {
             readonly: true,
             before: Default::default(),
             managed: Some(contract.clone()),
+            launch_id: "launch-a".into(),
+            terminal_collected: Mutex::new(false),
         };
-        let status = json!({"verified_executable_sha256":contract.executable_sha256, "conversation_id":"session-1", "input_acceptance":{"job_id":"codex-1", "agent_run_id":"run-a", "execution_epoch":1, "input_digest":contract.input_digest, "native_session_id":"session-1", "native_turn_id":"turn-a", "provider_turn_id":"turn-a", "turn_id_source":"provider", "adapter_turn_correlation":null, "evidence_event":"turn.started"}});
+        let status = json!({"contractVersion":MANAGED_CONTRACT_VERSION,"stage":"input_accepted",
+            "binding":{"runId":"run-a","executionEpoch":1,"launchId":"launch-a","jobId":"codex-1",
+                "nativeSessionId":"session-1","nativeTurnId":"turn-a",
+                "executableSha256":contract.executable_sha256,"toolProjectionSha256":contract.tool_projection.sha256().unwrap()},
+            "acceptance":{"proven":true,"nativeSessionId":"session-1","nativeTurnId":"turn-a","inputSha256":contract.input_digest},
+            "cleanup":{"status":"pending"}});
         assert_eq!(
             CospanClient::checked_acceptance(&handle, &status)
                 .unwrap()
@@ -2072,33 +2401,65 @@ mod tests {
                 .native_turn_id,
             "turn-a"
         );
-        assert!(
-            CospanClient::checked_acceptance(&handle, &json!({"job_id":"codex-1"}))
-                .unwrap()
-                .is_none()
-        );
-        for (key, value) in [
-            ("job_id", json!("codex-2")),
-            ("agent_run_id", json!("other")),
-            ("execution_epoch", json!(2)),
-            ("input_digest", json!("x")),
-            ("native_session_id", json!("other")),
-            ("native_turn_id", Value::Null),
-            ("provider_turn_id", Value::Null),
-            ("turn_id_source", json!("job_correlated")),
-            ("adapter_turn_correlation", json!("codex:codex-1")),
-            ("evidence_event", json!("thread.started")),
+        assert!(CospanClient::checked_acceptance(&handle, &json!({"job_id":"codex-1"})).is_err());
+        let mut pending = status.clone();
+        pending["acceptance"]["proven"] = json!(false);
+        assert!(CospanClient::checked_acceptance(&handle, &pending).unwrap().is_none());
+        for (section, key, value) in [
+            ("binding", "jobId", json!("codex-2")),
+            ("binding", "runId", json!("other")),
+            ("binding", "executionEpoch", json!(2)),
+            ("binding", "launchId", json!("other-launch")),
+            ("binding", "executableSha256", json!("x")),
+            ("binding", "toolProjectionSha256", json!("x")),
+            ("binding", "nativeSessionId", json!("other")),
+            ("binding", "nativeTurnId", json!("forged-turn")),
+            ("acceptance", "inputSha256", json!("x")),
+            ("acceptance", "nativeSessionId", json!("other")),
+            ("acceptance", "nativeTurnId", Value::Null),
         ] {
             let mut bad = status.clone();
-            bad["input_acceptance"][key] = value;
-            assert!(
-                CospanClient::checked_acceptance(&handle, &bad).is_err(),
-                "{key}"
-            );
+            bad[section][key] = value;
+            assert!(CospanClient::checked_acceptance(&handle, &bad).is_err(), "{section}.{key}");
         }
-        let mut bad = status;
-        bad["verified_executable_sha256"] = json!("unverified");
-        assert!(CospanClient::checked_acceptance(&handle, &bad).is_err());
+        let mut missing_version = status.clone();
+        missing_version.as_object_mut().unwrap().remove("contractVersion");
+        assert!(CospanClient::checked_acceptance(&handle, &missing_version).is_err());
+        let mut legacy = status;
+        legacy["contractVersion"] = json!("cospan-managed-detached:v1");
+        assert!(CospanClient::checked_acceptance(&handle, &legacy).is_err());
+    }
+
+    #[test]
+    fn tool_projection_v2_frozen_vectors_and_missing_manifest() {
+        assert_eq!(ToolProjection::None.sha256().unwrap(),
+            "ccdb153ae09b5eb55ab35fc90fb1a63cb2257da8039ae472e6c484c7d89ce28e");
+        let projection = ToolProjection::VerifiedManifest {
+            manifest_path: PathBuf::from("missing-manifest"), manifest_sha256: "a".repeat(64),
+            permission_profile_sha256: "b".repeat(64),
+        };
+        assert_eq!(projection.sha256().unwrap(),
+            "4f3d711a48d0ba16f4c274dd755cdcef5683335817096d78a5d8c9b46a77400b");
+        assert!(projection.verify(Path::new("workspace")).is_err());
+        assert!(serde_json::from_value::<ToolProjection>(json!({"mode":"verified_manifest"})).is_err());
+    }
+
+    #[test]
+    fn managed_terminal_never_promotes_incomplete_or_failed_output() {
+        let success = || ManagedTerminal { final_bytes: b"full response".to_vec(), exit_code: Some(0),
+            signal: None, streams_drained: true, cleanup: CleanupStatus::Unproven,
+            cleanup_receipt: ManagedCleanup { status: CleanupStatus::Unproven, ..Default::default() },
+            acceptance: ManagedNativeAcceptance { native_session_id: "session".into(), native_turn_id: "turn".into() },
+            final_sha256: sha256_hex(b"full response"), truncated: false, error_code: None };
+        success().ensure_success().unwrap();
+        let mut cases = vec![success(), success(), success(), success(), success(), success()];
+        cases[0].exit_code = Some(1);
+        cases[1].exit_code = None;
+        cases[2].signal = Some("SIGTERM".into());
+        cases[3].streams_drained = false;
+        cases[4].truncated = true;
+        cases[5].error_code = Some("UNATTESTED_FINAL".into());
+        for terminal in cases { assert!(terminal.ensure_success().is_err()); }
     }
 
     struct TestRoot(PathBuf);
@@ -2365,6 +2726,8 @@ mod tests {
             state: Active,
             job_id: Some("codex-job-1".into()),
             cancel: None,
+            managed_receipt_path: None,
+            managed: None,
         };
         // The CLI refused the cancellation, so the evidence says so.
         let refused = CospanCancelOutcome {
@@ -2461,6 +2824,8 @@ mod tests {
             state: CospanReceiptState::Active,
             job_id: Some("codex-job-1".into()),
             cancel: None,
+            managed_receipt_path: None,
+            managed: None,
         };
         let outcome = CospanCancelOutcome {
             cli_exit: 0,

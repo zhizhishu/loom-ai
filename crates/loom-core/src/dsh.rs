@@ -1804,6 +1804,7 @@ mod tests {
         let tool_dirs = root.join("tools");
         fs::create_dir_all(&tool_dirs).unwrap();
         loom_core::cospan_adapter::CospanRuntimeConfig {
+            transport: loom_core::cospan_adapter::CospanTransport::TransparentStdioRelay,
             node,
             entry: dist.join(COSPAN_DISTRIBUTION_ENTRY),
             tool_dirs: vec![tool_dirs],

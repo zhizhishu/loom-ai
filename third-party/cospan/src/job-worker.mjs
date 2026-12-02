@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal } from './managed-contract.mjs';
+import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal, writeManagedReceipt, managedLaunchDirectory, preparedReceipt, sha256 } from './managed-contract.mjs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { computePorcelainDelta, gitBranch, gitPorcelain, wrapPrompt } from './envelope.mjs';
@@ -41,7 +41,7 @@ function spawnDetachedWorkerProcess(id, cwd, logFile) {
     const child = spawn(process.execPath, [COSPAN_BIN_PATH, '_worker', id], {
       cwd,
       env: process.env,
-      detached: process.platform !== 'win32',
+      detached: true,
       windowsHide: true,
       stdio: ['ignore', logFd, logFd],
     });
@@ -115,8 +115,8 @@ export function launchDetachedJob({
   // Initial resume authority can only come from the private frozen Core spec. A
   // continuation must additionally match the previous job's attested live session.
   if (managed && !continuedFrom) conversationId = frozen?.nativeSessionId ?? null;
-  const execSpec = managed ? verifyExecSpec(frozen, {target:driver.id,permissions,workspace:root,prompt,conversationId}) : null;
-  if (managed && continuedFrom && (prior?.input_acceptance?.native_session_id !== conversationId || prior?.input_acceptance?.agent_run_id !== execSpec.agentRunId || prior?.input_acceptance?.execution_epoch !== execSpec.executionEpoch)) throw new Error('unproven continuation');
+  const execSpec = managed ? verifyExecSpec(frozen, {target:driver.id,permissions,workspace:root,prompt,conversationId,model}) : null;
+  if (managed && continuedFrom && (prior?.input_acceptance?.native_session_id !== conversationId || prior?.input_acceptance?.agent_run_id !== (execSpec.runId??execSpec.agentRunId) || prior?.input_acceptance?.execution_epoch !== execSpec.executionEpoch)) throw new Error('unproven continuation');
   const binary = execSpec ? execSpec.executablePath : resolveTargetBinary(driver.id);
   if (!binary) {
     const hint = driver.installHint || '';
@@ -126,7 +126,7 @@ export function launchDetachedJob({
   const effectivePermissions = resolveEffectivePermissions(config, driver.id, {
     restricted: permissions === 'restricted', unrestricted: permissions === 'unrestricted',
   });
-  const resolvedCfg = managed ? { model: model ?? null, effort: null } : resolveJobModelAndEffort({ driver, model, effort, config, prior });
+  const resolvedCfg = managed ? { model: execSpec.contractVersion==='cospan-managed-detached:v2' ? execSpec.model : model ?? null, effort: null } : resolveJobModelAndEffort({ driver, model, effort, config, prior });
   const id = makeJobId(driver.id);
   const paths = buildJobArtifactPaths(path.join(workspaceStateDir(root), 'jobs'), id);
 
@@ -157,7 +157,25 @@ export function launchDetachedJob({
   };
   fs.writeFileSync(paths.spec_file, JSON.stringify(spec, null, 2) + '\n', {flag:'wx',mode:0o600});
 
-  const child = spawnDetachedWorkerProcess(id, cwd, paths.log_file);
+  // Publish the recovery point before dispatch can launch a worker or lose its
+  // reply. Never overwrite another dispatch's launch identity.
+  const launchDir=execSpec?.contractVersion==='cospan-managed-detached:v2' ? managedLaunchDirectory(process.env.COSPAN_HOME,execSpec) : null;
+  if (managed) {
+    if (launchDir) fs.writeFileSync(path.join(launchDir,'dispatch.claim'),id,{flag:'wx',mode:0o600});
+    writeManagedReceipt(path.dirname(paths.spec_file),id,preparedReceipt(execSpec,id),launchDir);
+  }
+  let child;
+  try { child = spawnDetachedWorkerProcess(id, cwd, paths.log_file); }
+  catch (error) {
+    if (managed) {
+      const receipt=preparedReceipt(execSpec,id);
+      receipt.stage='terminal'; receipt.cleanup={status:'unproven',detail:'worker launch failed; no process identity evidence'};
+      writeRawFinal(path.dirname(paths.spec_file),id,Buffer.alloc(0),launchDir);
+      receipt.terminal={exitCode:null,signal:null,streamsDrained:false,finalBytesPath:path.join(launchDir??path.join(path.dirname(paths.spec_file),id),'managed-final.bin'),finalByteLength:0,finalSha256:sha256(Buffer.alloc(0)),truncated:false,errorCode:'WORKER_SPAWN_ERROR'};
+      writeManagedReceipt(path.dirname(paths.spec_file),id,receipt,launchDir);
+    }
+    throw error;
+  }
   const record = buildInitialJobRecord({
     id,
     driverId: driver.id,
@@ -226,6 +244,7 @@ function recordWorkerFailure(jobId, error, root) {
         ? { status: 'canceled', reason: 'canceled' }
         : { status, reason }),
       ...(error.native ? { native: error.native } : {}),
+      ...(error.terminal ? {terminal:error.terminal,cleanup:error.cleanup} : {}),
     }),
     root
   );
@@ -264,6 +283,7 @@ function finalizeCompletedWorkerJob({
       status: 'done',
       warnings: hasWarnings,
       native: runResult.native,
+      ...(runResult.terminal ? {terminal:runResult.terminal,cleanup:runResult.cleanup} : {}),
       ...(runResult.payload?.usage ? { usage: runResult.payload.usage } : {}),
     },
     root
@@ -287,7 +307,7 @@ function rememberWorkerSession(jobId, driverId, convId, root) {
   }, root);
 }
 
-async function waitForJobRecord(jobId, root, timeoutMs = 2000) {
+async function waitForJobRecord(jobId, root, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   const readRecord = () => (loadState(root).jobs || []).find((j) => j.id === jobId) || null;
   let job = readRecord();
@@ -317,6 +337,23 @@ export async function cmdWorker(jobId) {
   const cancelTimer = setInterval(checkCancel, 100);
 
   updateJob(jobId, { worker_started_at: new Date().toISOString() }, root);
+  const launchDir=spec.execSpec?.contractVersion==='cospan-managed-detached:v2' ? managedLaunchDirectory(process.env.COSPAN_HOME,spec.execSpec) : null;
+  let receipt=spec.execSpec ? preparedReceipt(spec.execSpec,jobId) : null;
+  let proof=null, terminalWritten=false;
+  const persist=()=>writeManagedReceipt(path.dirname(job.spec_file),jobId,receipt,launchDir);
+  const terminalReceipt=(outcome,cleanup,error) => {
+    receipt.stage='terminal';
+    receipt.acceptance=proof?.acceptance()??{proven:false,reason:'missing native acceptance event'};
+    receipt.cleanup=cleanup??{status:'unproven',detail:'execution inspection unavailable'};
+    const bytes=proof?.bytes()??Buffer.alloc(0);
+    const metadata=writeRawFinal(path.dirname(job.spec_file),jobId,bytes,launchDir);
+    receipt.terminal={exitCode:outcome?.exitCode??null,signal:outcome?.signal??null,streamsDrained:outcome?.streamsDrained??false,
+      finalBytesPath:path.join(launchDir??path.join(path.dirname(job.spec_file),jobId),'managed-final.bin'),finalByteLength:bytes.length,finalSha256:sha256(bytes),truncated:error?.code==='FINAL_TOO_LARGE'||outcome?.errorCode==='FINAL_TOO_LARGE',
+      ...(error || outcome?.errorCode ? {errorCode:outcome?.errorCode??error?.code??error?.reason??'UNATTESTED_FINAL'} : {})};
+    persist(); terminalWritten=true;
+    updateJob(jobId,{...metadata,terminal:receipt.terminal,cleanup:receipt.cleanup},root);
+    if (error) { error.terminal=receipt.terminal; error.cleanup=receipt.cleanup; }
+  };
 
   try {
     checkCancel();
@@ -344,10 +381,17 @@ export async function cmdWorker(jobId) {
       permissions: spec.permissions || 'unrestricted',
       conversationId: spec.conversation_id,
     });
-    const managed = spec.execSpec ? verifyExecSpec(spec.execSpec,{target:driver.id,permissions:spec.permissions,workspace:root,prompt:inv.stdinText,conversationId:spec.conversation_id}) : null;
+    const managed = spec.execSpec ? verifyExecSpec(spec.execSpec,{target:driver.id,permissions:spec.permissions,workspace:root,prompt:inv.stdinText,conversationId:spec.conversation_id,model:spec.model}) : null;
     if (managed && (process.env.COSPAN_LOOM_MANAGED!=='1' || inv.cwd!==spec.root || spec.root!==root || spec.binary!==managed.executablePath)) throw new Error('invalid managed worker spec');
     const spawnCmd = buildSpawnCommand(managed?.executablePath ?? spec.binary, inv.args);
-    const proof = managed && managedStreamProof(managed,jobId,fields=>updateJob(jobId,fields,root));
+    proof = managed && managedStreamProof(managed,jobId,fields=>{
+      receipt.stage='input_accepted';
+      receipt.acceptance={proven:true,nativeSessionId:fields.input_acceptance.native_session_id,nativeTurnId:fields.input_acceptance.native_turn_id,inputSha256:fields.input_acceptance.input_digest};
+      receipt.binding.nativeSessionId=receipt.acceptance.nativeSessionId;
+      receipt.binding.nativeTurnId=receipt.acceptance.nativeTurnId;
+      persist();
+      updateJob(jobId,fields,root);
+    });
     const rememberSession = (convId) => { if (!managed) rememberWorkerSession(jobId, driver.id, convId, root); };
 
     if (managed) updateJob(jobId,{verified_executable_sha256:managed.executableSha256},root);
@@ -362,6 +406,13 @@ export async function cmdWorker(jobId) {
       signal: controller.signal,
       update: (fields) => updateJob(jobId, fields, root),
       managedProof:proof,
+      beforeSpawn: managed ? ()=>verifyExecSpec(managed,{target:driver.id,permissions:spec.permissions,workspace:root,prompt:inv.stdinText,conversationId:spec.conversation_id,model:spec.model}) : undefined,
+      onSpawn: managed ? identity=>{
+        receipt.stage='spawned';
+        receipt.cleanup={status:'pending',...(identity ? {pid:identity.pid,processStartTime:identity.born} : {})};
+        persist();
+      } : undefined,
+      onCleanup: managed ? cleanup=>{receipt.cleanup=cleanup;persist();} : undefined,
       conversation: rememberSession,
     });
     if (runResult.payload?.conversation_id) rememberSession(runResult.payload.conversation_id);
@@ -369,16 +420,20 @@ export async function cmdWorker(jobId) {
       throw Object.assign(new Error('Execution canceled.'), {
         reason: 'canceled',
         native: runResult.native,
+        terminal:runResult.terminal,cleanup:runResult.cleanup,
       });
     }
     if(managed) {
-      if(runResult.exit!==0) throw new Error('managed native command failed');
-      const data=proof.final();
-      const metadata=writeRawFinal(path.dirname(job.spec_file),jobId,data);
-      updateJob(jobId,metadata,root);
+      proof.final();
+      terminalReceipt(runResult.terminal,runResult.cleanup);
+      runResult.terminal=receipt.terminal;
     }
     finalizeCompletedWorkerJob({ jobId, spec, driver, started, beforePorcelain, runResult, root });
   } catch (error) {
+    if (receipt && !terminalWritten) {
+      try { terminalReceipt(error.terminal,error.cleanup,error); }
+      catch (receiptError) { process.stderr.write(`managed terminal receipt persistence failed: ${receiptError.message}\n`); }
+    }
     recordWorkerFailure(jobId, error, root);
   } finally {
     clearInterval(cancelTimer);

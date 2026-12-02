@@ -28,15 +28,44 @@ export function atomicJSON(file, value) {
   replaceFile(tmp, file);
 }
 
+// Linux starttime (field 22) is the kernel identity, not ps's second-resolution
+// display timestamp. A failed/partial inspection must never prove reclamation.
+export function inspectExecutionProcesses() {
+  if (process.platform!=='linux') return processTable();
+  try {
+    const rows=[];
+    for (const name of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        const stat=fs.readFileSync(`/proc/${name}/stat`,'utf8');
+        const fields=stat.slice(stat.lastIndexOf(')')+2).trim().split(/\s+/);
+        if (!fields[19]) return null;
+        rows.push({pid:Number(name),parent:Number(fields[1]),group:Number(fields[2]),born:fields[19],state:fields[0]});
+      } catch (error) { if (!['ENOENT','ESRCH'].includes(error.code)) return null; }
+    }
+    return rows;
+  } catch { return null; }
+}
+
+export function cleanupReceipt(root, known, rows) {
+  const binding=root ? {pid:root.pid,processStartTime:root.born} : {};
+  if (!root || !root.born || root.born==='unknown' || !rows || known.some(row=>!row.born || row.born==='unknown'))
+    return {...binding,status:'unproven',detail:'process identity or inspection unavailable'};
+  const identities=[root,...known];
+  const reused=rows.some(row=>row.pid===root.pid && row.born!==root.born);
+  const remaining=rows.filter(row=>!['Z','X'].includes(row.state) && (
+    identities.some(old=>old.pid===row.pid && old.born===row.born) || (!reused && row.group===root.pid)
+  ));
+  return {...binding,status:remaining.length ? 'unproven' : 'proven',remainingDescendants:remaining.filter(row=>row.pid!==root.pid).length,
+    detail:remaining.length ? 'recorded process or process-group member remains' : 'recorded identities and process group absent or exited'};
+}
+
 function createDescendantTracker(getChildPid) {
   let root = null;
   const tracked = new Map();
   const track = () => {
-    const rows = processTable();
+    const rows = inspectExecutionProcesses();
     if (!rows) return;
-    for (const [pid, old] of tracked) {
-      if (!rows.some((row) => row.pid === pid && row.born === old.born)) tracked.delete(pid);
-    }
     const childPid = getChildPid();
     if (!root && childPid) root = rows.find((row) => row.pid === childPid) || null;
     if (matchesProcessIdentity(rows, root)) {
@@ -55,7 +84,7 @@ function createDescendantTracker(getChildPid) {
   };
 }
 
-async function drainChildStreams(child, closed, session, displayName) {
+export async function drainChildStreams(child, closed, session, displayName) {
   let drainTimer;
   const drained = await Promise.race([
     closed.then(() => true),
@@ -71,6 +100,7 @@ async function drainChildStreams(child, closed, session, displayName) {
     child.stdout.destroy();
     child.stderr.destroy();
   }
+  return drained;
 }
 
 function buildMissingResultError({ driver, job, outcome, stdoutTail, stderr, native }) {
@@ -174,7 +204,7 @@ function spawnTargetChild(binary, args, { cwd, env, stdinText }) {
   return child;
 }
 
-function createStreamLifecycle({ job, driver, session, procTracker, state }) {
+export function createStreamLifecycle({ job, driver, session, procTracker, state, onCleanup:optsCleanup=()=>{} }) {
   const publish = () => {
     state.lastPublish = Date.now();
     atomicJSON(
@@ -190,9 +220,17 @@ function createStreamLifecycle({ job, driver, session, procTracker, state }) {
     ) {
       state.child.kill('SIGTERM');
     }
-    await stopExecution(procTracker.getRoot(), procTracker.getKnown());
+    await stopExecution(procTracker.getRoot(), procTracker.getKnown(), inspectExecutionProcesses);
     if (state.child?.exitCode === null && state.child.signalCode === null)
       state.child.kill('SIGKILL');
+    const deadline=Date.now()+500;
+    do {
+      state.cleanup=cleanupReceipt(procTracker.getRoot(),procTracker.getKnown(),inspectExecutionProcesses());
+      if (state.cleanup.status==='proven') break;
+      await new Promise(resolve=>setTimeout(resolve,25));
+    } while (Date.now()<deadline);
+    optsCleanup(state.cleanup);
+    return state.cleanup;
   };
   const stop = (why) => {
     if (why === 'canceled') state.reason = why;
@@ -260,6 +298,8 @@ function createStreamState() {
     reason: null,
     spawnError: null,
     streamError: null,
+    cleanup: {status:'pending'},
+    terminal: null,
   };
 }
 
@@ -278,10 +318,12 @@ function observeChildLifecycle(child, state) {
 function startChildTracking(opts, ctx, hardDeadline) {
   const { binary, args, stdinText = null, cwd, env = process.env, update, signal } = opts;
   const { state, procTracker, abort, stop } = ctx;
+  opts.beforeSpawn?.();
   state.child = spawnTargetChild(binary, args, { cwd, env, stdinText });
   const lifecycle = observeChildLifecycle(state.child, state);
   procTracker.track();
-  state.trackingTimer = setInterval(procTracker.track, process.platform === 'win32' ? 5000 : 1000);
+  opts.onSpawn?.(procTracker.getRoot()??(state.child.pid ? {pid:state.child.pid} : null));
+  state.trackingTimer = setInterval(procTracker.track, process.platform === 'win32' ? 5000 : 50);
   update({
     target_pid: state.child.pid,
     execution_started_at: new Date().toISOString(),
@@ -293,21 +335,35 @@ function startChildTracking(opts, ctx, hardDeadline) {
   return lifecycle;
 }
 
-async function finishChildExecution(opts, ctx, { exited, closed, parser }) {
+export async function finishChildExecution(opts, ctx, { exited, closed, parser }) {
   const { driver, binary, job } = opts;
   const { state, session, procTracker, publish, cleanup, safely } = ctx;
   const outcome = await exited;
   state.exitCode = outcome.exit;
   clearTimeout(state.deadline);
   clearInterval(state.trackingTimer);
+  const drained=drainChildStreams(state.child, closed, session, driver.displayName);
   if (!state.stopping) {
     procTracker.track();
     state.stopping = cleanup();
   }
   await state.stopping;
-  await drainChildStreams(state.child, closed, session, driver.displayName);
+  const streamsDrained=await drained;
   safely(() => parser.end());
-  if (opts.managedProof && (state.reason || outcome.exit !== 0)) throw new Error('managed command did not exit successfully');
+  state.terminal={exitCode:outcome.exit,signal:outcome.killedSignal,streamsDrained};
+  if (opts.managedProof) {
+    const errorCode=state.streamError?.code || (state.streamError ? 'STREAM_ERROR' : state.spawnError ? 'SPAWN_ERROR' : state.reason ? state.reason.toUpperCase() : !streamsDrained ? 'STREAM_DRAIN_TIMEOUT' : outcome.killedSignal ? 'SIGNALED' : outcome.exit!==0 ? 'NONZERO_EXIT' : undefined);
+    if (errorCode) {
+      state.terminal.errorCode=errorCode;
+      throw Object.assign(new Error(`managed command failed: ${errorCode}`),{reason:state.reason??'target_error'});
+    }
+    // The managed proof, not the driver's display-text heuristics, attests final
+    // output (including a legitimate empty message).
+    const bytes=opts.managedProof.final();
+    clearTimeout(state.publishTimer);
+    publish();
+    return {payload:{response:bytes.toString('utf8')},exit:outcome.exit,...state.terminal,terminal:state.terminal,cleanup:state.cleanup,observationWarnings:session.snapshot().warnings};
+  }
   const finalized = session.finalize(state.exitCode);
   clearTimeout(state.publishTimer);
   if (isInspectionUnavailable()) {
@@ -317,7 +373,7 @@ async function finishChildExecution(opts, ctx, { exited, closed, parser }) {
     );
   }
   publish();
-  return evaluateFinalizedStream({ ...state, driver, binary, job, session, finalized, outcome });
+  return {...evaluateFinalizedStream({ ...state, driver, binary, job, session, finalized, outcome }),...state.terminal,terminal:state.terminal,cleanup:state.cleanup};
 }
 
 /**
@@ -331,7 +387,7 @@ export async function runStreaming(opts) {
   const session = driver.createStreamSession({ onConversation: conversation });
   const state = createStreamState();
   const procTracker = createDescendantTracker(() => state.child?.pid);
-  const life = createStreamLifecycle({ job, driver, session, procTracker, state });
+  const life = createStreamLifecycle({ job, driver, session, procTracker, state, onCleanup:opts.onCleanup });
   const ctx = { state, session, procTracker, managedProof:opts.managedProof, ...life };
 
   try {
@@ -341,6 +397,10 @@ export async function runStreaming(opts) {
     return await finishChildExecution(opts, ctx, { exited, closed, parser });
   } catch (error) {
     if (!state.stopping && state.child?.pid) await life.cleanup();
+    else if (state.stopping) await state.stopping;
+    error.terminal=state.terminal ?? {exitCode:state.child?.exitCode??null,signal:state.child?.signalCode??null,streamsDrained:false,errorCode:error.code??'EXECUTION_ERROR'};
+    if (state.cleanup.status==='pending') state.cleanup={status:'unproven',detail:'no process identity or completed cleanup inspection'};
+    error.cleanup=state.cleanup;
     if (!error.native) {
       try {
         error.native = session.finalize(state.exitCode).native;

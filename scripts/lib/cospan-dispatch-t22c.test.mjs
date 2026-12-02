@@ -29,7 +29,13 @@
 // Run: node --test scripts/lib/cospan-dispatch-t22c.test.mjs   (linux only)
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn, execFile } from 'node:child_process';
+import fs from 'node:fs';
+import { promisify } from 'node:util';
+import { PassThrough } from 'node:stream';
+import { randomUUID } from 'node:crypto';
+import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal, readRawFinal, sha256, FINAL_LIMIT, toolProjectionSha256, managedLaunchDirectory } from '../../third-party/cospan/src/managed-contract.mjs';
+import { runStreaming, drainChildStreams, inspectExecutionProcesses, cleanupReceipt } from '../../third-party/cospan/src/stream-worker.mjs';
 import {
   chmodSync,
   existsSync,
@@ -503,6 +509,217 @@ function createFixture() {
 
   return fixture;
 }
+
+// Portable offline v2 contract fixtures; the original Linux T22c scenario below
+// remains unchanged, including all assertions and its transparent native dialects.
+function detachedFixture(t) {
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'cospan-v2-')));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const workspace=join(root,'repo'), home=join(root,'home'), exe=join(root,'fixture.mjs');
+  mkdirSync(workspace); mkdirSync(join(home,'specs'),{recursive:true}); writeFileSync(exe,'// frozen fixture\n');
+  const prompt='  输入\r\n☀\n';
+  const spec={contractVersion:'cospan-managed-detached:v2',runId:'run-v2',executionEpoch:3,launchId:randomUUID(),target:'codex',workspace,promptSha256:sha256(prompt),model:'literal-model',executablePath:exe,executableSha256:sha256(readFileSync(exe)),toolProjection:{mode:'none'}};
+  return {root,workspace,home,exe,prompt,spec,options:{target:'codex',permissions:'restricted',workspace,prompt,model:spec.model}};
+}
+
+test('v2 frozen projection cross-language LF test vectors',()=>{
+  assert.equal(toolProjectionSha256({mode:'none'}),'ccdb153ae09b5eb55ab35fc90fb1a63cb2257da8039ae472e6c484c7d89ce28e');
+  assert.equal(toolProjectionSha256({mode:'verified_manifest',manifestSha256:'a'.repeat(64),permissionProfileSha256:'b'.repeat(64)}),'4f3d711a48d0ba16f4c274dd755cdcef5683335817096d78a5d8c9b46a77400b');
+  assert.throws(()=>toolProjectionSha256({mode:'verified_manifest',manifestSha256:'A'.repeat(64),permissionProfileSha256:'b'.repeat(64)}));
+});
+
+test('v2 private frozen executable, workspace, model and manifest drift fail closed',t=>{
+  const f=detachedFixture(t), file=join(f.home,'specs',randomUUID()+'.json');
+  writeFileSync(file,JSON.stringify(f.spec));
+  assert.deepEqual(verifyExecSpec(readExecSpec(file,f.home),f.options),f.spec);
+  for (const patch of [{launchId:'bad/slash'},{launchId:'..'},{workspace:f.root},{model:'changed'},{promptSha256:'0'.repeat(64)},{target:'claude'}])
+    assert.throws(()=>verifyExecSpec({...f.spec,...patch},f.options));
+  for (const key of ['builtinTools','attachments']) {
+    assert.throws(()=>verifyExecSpec({...f.spec,[key]:[]},f.options),/verified manifest required/);
+    assert.throws(()=>verifyExecSpec(f.spec,{...f.options,[key]:[]}),/verified manifest required/);
+  }
+  const manifest=join(f.root,'projection.json');writeFileSync(manifest,'{"tools":[]}\n');
+  const projection={mode:'verified_manifest',manifestPath:manifest,manifestSha256:sha256(readFileSync(manifest)),permissionProfileSha256:'b'.repeat(64)};
+  const projected={...f.spec,builtinTools:[],attachments:[],toolProjection:projection};
+  assert.deepEqual(verifyExecSpec(projected,f.options),projected);
+  assert.throws(()=>verifyExecSpec({...projected,toolProjection:{...projection,permissionProfileSha256:'bad'}},f.options));
+  writeFileSync(manifest,'tampered');assert.throws(()=>verifyExecSpec(projected,f.options),/manifest hash mismatch/);
+  fs.unlinkSync(manifest);assert.throws(()=>verifyExecSpec(projected,f.options));
+  fs.appendFileSync(f.exe,'tampered');assert.throws(()=>verifyExecSpec(f.spec,f.options),/executable hash mismatch/);
+});
+
+test('v2 rejects symlink projection artifacts', {skip:!LINUX && process.platform!=='darwin' ? 'symlink creation requires privileges on Windows' : false},t=>{
+  const f=detachedFixture(t), manifest=join(f.root,'manifest'), link=join(f.root,'link');
+  writeFileSync(manifest,'{}');fs.symlinkSync(manifest,link);
+  assert.throws(()=>verifyExecSpec({...f.spec,toolProjection:{mode:'verified_manifest',manifestPath:link,manifestSha256:sha256('{}'),permissionProfileSha256:'b'.repeat(64)}},f.options),/noncanonical file/);
+});
+
+test('only a typed native start with session and turn can attest input and final',()=>{
+  for (const target of ['codex','dsh']) {
+    const spec={target,runId:'run',executionEpoch:1,promptSha256:sha256('input')}, seen=[];
+    const p=managedStreamProof(spec,'job',e=>seen.push(e));
+    for (const e of [{type:'thread.started',thread_id:'s'},{type:'turn.started',turn_id:'fake-turn',turn_id_source:'job_correlated'},{type:'turn/start',sessionId:'s'}, {type:'log',text:'accepted input',turnId:'t'}, {type:'job_correlated',nativeSessionId:'s',nativeTurnId:'t'}, {type:'item.completed',item:{type:'agent_message',text:'not attested'}},{type:'turn.completed',turn_id:'t'}, {type:'final',text:'not attested'}]) p.event(e);
+    assert.equal(seen.length,0);assert.equal(p.acceptance().proven,false);assert.throws(()=>p.final());
+    p.event(target==='codex' ? {type:'turn.started',thread_id:'s',turn_id:'t'} : {type:'turn/start',sessionId:'s',turnId:'t'});
+    assert.deepEqual(p.acceptance(),{proven:true,nativeSessionId:'s',nativeTurnId:'t',inputSha256:spec.promptSha256});
+    assert.equal(seen[0].input_acceptance.turn_id_source,'provider');
+    assert.throws(()=>p.final(),/missing attested final/);
+    p.event(target==='codex' ? {type:'item.completed',item:{type:'agent_message',text:''}} : {type:'final',sessionId:'s',text:''});
+    if (target==='codex') p.event({type:'turn.completed',turn_id:'t'});
+    assert.deepEqual(p.final(),Buffer.alloc(0));
+    assert.throws(()=>p.event(target==='codex' ? {type:'turn.started',turn_id:'t',inputSha256:sha256('other')} : {type:'turn/start',sessionId:'s',turnId:'t',inputSha256:sha256('other')}),/digest mismatch/);
+  }
+});
+
+test('full UTF-8 bytes and legal empty final round trip; tampering and oversize are rejected',t=>{
+  const f=detachedFixture(t);
+  for (const [id,text] of [['utf8','  多字节 ☀\r\n\n'],['empty','']]) {
+    const p=managedStreamProof({...f.spec},id,()=>{});
+    p.event({type:'thread.started',thread_id:'s'});p.event({type:'turn.started',turn_id:'t'});
+    p.event({type:'item.completed',item:{type:'agent_message',text}});p.event({type:'turn.completed',turn_id:'t'});
+    const bytes=p.final(), metadata=writeRawFinal(f.root,id,bytes), job={id,status:'done',input_acceptance:{job_id:id},...metadata};
+    assert.deepEqual(readRawFinal(f.root,job),Buffer.from(text));assert.equal(metadata.final_output_sha256,sha256(Buffer.from(text)));
+    assert.throws(()=>readRawFinal(f.root,{...job,input_acceptance:{job_id:id,turn_id_source:'job_correlated'}}));
+    writeFileSync(join(f.root,id+'.final'),'tampered');assert.throws(()=>readRawFinal(f.root,job));
+  }
+  assert.equal(sha256(''),'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  assert.throws(()=>writeRawFinal(f.root,'huge',Buffer.alloc(FINAL_LIMIT+1)),{code:'FINAL_TOO_LARGE'});
+  assert.equal(existsSync(join(f.root,'huge.final')),false);
+  const p=managedStreamProof(f.spec,'oversize',()=>{});
+  assert.throws(()=>p.event({type:'item.completed',item:{type:'agent_message',text:'界'.repeat(Math.floor(FINAL_LIMIT/3)+1)}}),{code:'FINAL_TOO_LARGE'});
+});
+
+const protocolSource=text=>`for (const e of [{type:'thread.started',thread_id:'native-s'},{type:'turn.started',turn_id:'native-t'},{type:'item.completed',item:{type:'agent_message',text:${JSON.stringify(text)}}},{type:'turn.completed',turn_id:'native-t'}]) console.log(JSON.stringify(e));`;
+const fixtureDriver={id:'codex',displayName:'fixture',createStreamSession:()=>({acceptEvent:()=>false,warn:()=>{},writeStderr:()=>{},snapshot:()=>({warnings:[]}),finalize:()=>({payload:{response:'fixture'},native:{}})})};
+async function streamFixture(f,source,extra={}) {
+  const job={id:randomUUID(),events_file:join(f.root,randomUUID()+'.events'),progress_file:join(f.root,randomUUID()+'.progress')};
+  const controller=extra.controller??new AbortController();
+  return runStreaming({driver:fixtureDriver,binary:process.execPath,args:['-e',source],stdinText:f.prompt,cwd:f.workspace,job,budget:10000,signal:controller.signal,update:()=>{},managedProof:managedStreamProof(f.spec,job.id,()=>{}),...extra});
+}
+
+test('spawn-time hash recheck prevents execution after freeze drift',async t=>{
+  const f=detachedFixture(t), marker=join(f.root,'spawned');writeFileSync(f.exe,'changed');
+  await assert.rejects(streamFixture(f,`require('fs').writeFileSync(${JSON.stringify(marker)},'spawned')`,{beforeSpawn:()=>verifyExecSpec(f.spec,f.options)}),/executable hash mismatch/);
+  assert.equal(existsSync(marker),false);
+});
+
+test('nonzero exit and absent acceptance preserve actual terminal and cleanup',async t=>{
+  const f=detachedFixture(t);
+  await assert.rejects(streamFixture(f,protocolSource('reply')+'process.exitCode=7;'),e=>{
+    assert.equal(e.terminal.exitCode,7);assert.equal(e.terminal.signal,null);assert.equal(e.terminal.streamsDrained,true);assert.equal(e.terminal.errorCode,'NONZERO_EXIT');assert.ok(['proven','unproven'].includes(e.cleanup.status));return true;
+  });
+  await assert.rejects(streamFixture(f,"console.log(JSON.stringify({type:'turn.started'}));"),e=>{
+    assert.match(e.message,/missing attested final/);assert.equal(e.terminal.exitCode,0);assert.equal(e.terminal.streamsDrained,true);return true;
+  });
+});
+
+test('signals and cancel retain signal terminal and prove real Linux reclamation', {skip:!LINUX ? 'Linux process identity/group fixture' : false},async t=>{
+  const f=detachedFixture(t);
+  await assert.rejects(streamFixture(f,protocolSource('reply')+"process.kill(process.pid,'SIGTERM');"),e=>{
+    assert.equal(e.terminal.exitCode,null);assert.equal(e.terminal.signal,'SIGTERM');assert.equal(e.cleanup.status,'proven');return true;
+  });
+  const controller=new AbortController();
+  await assert.rejects(streamFixture(f,"setInterval(()=>{},1000);",{controller,onSpawn:()=>setTimeout(()=>controller.abort(),200)}),e=>{
+    assert.equal(e.reason,'canceled');assert.equal(e.terminal.exitCode,null);assert.ok(['SIGTERM','SIGKILL'].includes(e.terminal.signal));assert.equal(e.cleanup.status,'proven');assert.match(e.cleanup.processStartTime,/^\d+$/);return true;
+  });
+});
+
+test('cleanup cannot be proven from terminal, unknown inspection, or a remaining process',()=>{
+  assert.equal(cleanupReceipt(null,[],[]).status,'unproven');
+  const root={pid:42,born:'100',group:42};
+  assert.equal(cleanupReceipt(root,[],null).status,'unproven');
+  assert.equal(cleanupReceipt({...root,born:'unknown'},[],[]).status,'unproven');
+  assert.equal(cleanupReceipt(root,[],[root]).status,'unproven');
+  assert.deepEqual(cleanupReceipt(root,[],[{pid:43,born:'101',group:42}]).remainingDescendants,1);
+  assert.equal(cleanupReceipt(root,[{pid:43,born:'101'}],[{pid:43,born:'101',group:43}]).status,'unproven');
+  // A reused PID is not the original process and must never be targeted as such.
+  assert.equal(cleanupReceipt(root,[],[{pid:42,born:'200',group:42}]).status,'proven');
+});
+
+test('Linux cleanup receipt detects a real live leftover, then its actual exit', {skip:!LINUX ? 'Linux /proc starttime evidence' : false},async t=>{
+  const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});
+  const closed=new Promise(resolve=>child.once('close',resolve));
+  t.after(()=>{try {child.kill('SIGKILL');} catch {}});
+  const root=inspectExecutionProcesses()?.find(row=>row.pid===child.pid);
+  assert.ok(root);assert.match(root.born,/^\d+$/);
+  assert.equal(cleanupReceipt(root,[],inspectExecutionProcesses()).status,'unproven');
+  child.kill('SIGKILL');await closed;
+  assert.equal(cleanupReceipt(root,[],inspectExecutionProcesses()).status,'proven');
+});
+
+test('500ms undrained pipe contract is portable and explicitly incomplete',async()=>{
+  const child={stdout:new PassThrough(),stderr:new PassThrough()}, warnings=[],start=Date.now();
+  assert.equal(await drainChildStreams(child,new Promise(()=>{}),{warn:w=>warnings.push(w)},'fixture'),false);
+  assert.ok(Date.now()-start>=450);assert.equal(child.stdout.destroyed,true);assert.equal(child.stderr.destroyed,true);assert.equal(warnings.length,1);
+});
+
+test('500ms inherited output-pipe timeout reports undrained, never complete',{skip:!LINUX ? 'POSIX inherited descriptor fixture; portable timer contract tested separately' : false},async t=>{
+  const f=detachedFixture(t), pidFile=join(f.root,'holder.pid');
+  const source=`const {spawn}=require('node:child_process');const fs=require('fs');const c=spawn(process.execPath,['-e','setTimeout(()=>{},3000)'],{stdio:['ignore',1,2],detached:process.platform!=='win32'});fs.writeFileSync(${JSON.stringify(pidFile)},String(c.pid));c.unref();`;
+  const child=spawn(process.execPath,['-e',source],{stdio:['ignore','pipe','pipe']});
+  t.after(()=>{try { process.kill(Number(readFileSync(pidFile,'utf8')),'SIGKILL'); } catch {}});
+  const closed=new Promise(resolve=>child.once('close',resolve));
+  await new Promise((resolve,reject)=>{child.once('exit',resolve);child.once('error',reject);});
+  const warnings=[],started=Date.now();
+  assert.equal(await drainChildStreams(child,closed,{warn:text=>warnings.push(text)},'fixture'),false);
+  assert.ok(Date.now()-started>=450);assert.equal(warnings.length,1);
+});
+
+test('Linux streaming terminal marks escaped inherited pipes incomplete', {skip:!LINUX ? 'Linux inherited-pipe/process-group fixture' : false},async t=>{
+  const f=detachedFixture(t), pidFile=join(f.root,'escaped.pid');
+  const source=protocolSource('reply')+`const {spawn}=require('node:child_process');const fs=require('fs');const c=spawn(process.execPath,['-e','setTimeout(()=>{},10000)'],{stdio:['ignore',1,2],detached:true});fs.writeFileSync(${JSON.stringify(pidFile)},String(c.pid));c.unref();`;
+  t.after(()=>{try {process.kill(Number(readFileSync(pidFile,'utf8')),'SIGKILL');} catch {}});
+  await assert.rejects(streamFixture(f,source),e=>{
+    assert.equal(e.terminal.exitCode,0);assert.equal(e.terminal.streamsDrained,false);assert.equal(e.terminal.errorCode,'STREAM_DRAIN_TIMEOUT');return true;
+  });
+});
+
+test('v2 detached worker deterministic launch recovery receipt and exact final bytes (including empty)',async t=>{
+  const f=detachedFixture(t), config=join(f.home,'config.json');
+  writeFileSync(config,JSON.stringify({permissions:'restricted',updateCheck:false}));
+  const env={PATH:process.env.PATH,HOME:f.home,USERPROFILE:f.home,COSPAN_HOME:f.home,COSPAN_CONFIG:config,COSPAN_LOOM_MANAGED:'1',...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot,ComSpec:process.env.ComSpec}: {})};
+  const run=async (...args)=>(await promisify(execFile)(process.execPath,[COSPAN_BIN,...args],{cwd:f.workspace,env,encoding:'utf8',timeout:30000})).stdout;
+  const promptFile=join(f.home,'prompt');writeFileSync(promptFile,f.prompt);
+  for (const text of ['  真实 ☀\r\n\n','']) {
+    writeFileSync(f.exe,protocolSource(text));
+    const spec={...f.spec,launchId:randomUUID(),executableSha256:sha256(readFileSync(f.exe))}, file=join(f.home,'specs',randomUUID()+'.json');writeFileSync(file,JSON.stringify(spec));
+    // We can locate the authority before receiving any dispatch reply.
+    const launchDir=managedLaunchDirectory(f.home,spec), authority=join(launchDir,'managed-receipt.json');
+    const sent=JSON.parse(await run('send','--to','codex','--restricted','--model',spec.model,'--timeout','20s','--exec-spec',file,'--config',config,'--prompt-file',promptFile,'--json'));
+    assert.ok(existsSync(authority));
+    try { await run('wait',sent.job_id,'--timeout','20s'); }
+    catch(error) {
+      const status=JSON.parse(await run('status',sent.job_id).catch(e=>e.stdout||'{}'));
+      assert.fail(`${error.stdout??error.message}\nreceipt: ${readFileSync(authority,'utf8')}\nlog: ${status.log_file && existsSync(status.log_file) ? readFileSync(status.log_file,'utf8') : '(unavailable)'}`);
+    }
+    const receipt=JSON.parse(readFileSync(authority,'utf8'));
+    assert.equal(receipt.contractVersion,'cospan-managed-detached:v2');
+    assert.equal(receipt.stage,'terminal');assert.deepEqual(receipt.binding,{runId:spec.runId,executionEpoch:spec.executionEpoch,launchId:spec.launchId,jobId:sent.job_id,nativeSessionId:'native-s',nativeTurnId:'native-t',executableSha256:spec.executableSha256,toolProjectionSha256:toolProjectionSha256(spec.toolProjection)});
+    assert.deepEqual(receipt.acceptance,{proven:true,nativeSessionId:'native-s',nativeTurnId:'native-t',inputSha256:spec.promptSha256});
+    assert.equal(receipt.terminal.exitCode,0);assert.equal(receipt.terminal.signal,null);assert.equal(receipt.terminal.streamsDrained,true);assert.equal(receipt.terminal.truncated,false);assert.equal(receipt.terminal.finalByteLength,Buffer.byteLength(text));assert.equal(receipt.terminal.finalSha256,sha256(text));assert.equal(receipt.terminal.finalBytesPath,join(launchDir,'managed-final.bin'));
+    assert.deepEqual(readFileSync(receipt.terminal.finalBytesPath),Buffer.from(text));
+    assert.ok(['proven','unproven'].includes(receipt.cleanup.status));if(LINUX) assert.equal(receipt.cleanup.status,'proven');
+    assert.equal(await run('result',sent.job_id,'--raw-final'),text);
+  }
+  for (const [label,source,expected] of [
+    ['nonzero',protocolSource('failed raw reply')+'process.exitCode=7;','NONZERO_EXIT'],
+    ['unaccepted',"console.log(JSON.stringify({type:'thread.started',thread_id:'s'})); console.log(JSON.stringify({type:'turn.started'})); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'unaccepted'}})); console.log(JSON.stringify({type:'turn.completed'}));",'UNATTESTED_FINAL'],
+    ['oversize',"console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'x'.repeat(16*1024*1024+1)}}));",'FINAL_TOO_LARGE'],
+  ]) {
+    writeFileSync(f.exe,source);
+    const spec={...f.spec,launchId:randomUUID(),executableSha256:sha256(readFileSync(f.exe))}, file=join(f.home,'specs',randomUUID()+'.json');writeFileSync(file,JSON.stringify(spec));
+    const sent=JSON.parse(await run('send','--to','codex','--restricted','--model',spec.model,'--timeout','20s','--exec-spec',file,'--config',config,'--prompt-file',promptFile,'--json'));
+    await assert.rejects(run('wait',sent.job_id,'--timeout','20s'));
+    const authority=join(f.home,'launches',spec.launchId,'managed-receipt.json'), receipt=JSON.parse(readFileSync(authority,'utf8'));
+    assert.equal(receipt.contractVersion,'cospan-managed-detached:v2');
+    assert.equal(receipt.stage,'terminal',label);assert.equal(receipt.terminal.errorCode,expected,label);
+    assert.equal(receipt.terminal.truncated,label==='oversize');
+    assert.equal(receipt.acceptance.proven,label==='nonzero');
+    assert.equal(receipt.terminal.exitCode,label==='nonzero' ? 7 : label==='unaccepted' ? 0 : receipt.terminal.exitCode);
+    assert.ok(['proven','unproven'].includes(receipt.cleanup.status));
+    assert.equal(sha256(readFileSync(receipt.terminal.finalBytesPath)),receipt.terminal.finalSha256);
+  }
+});
 
 const taskPrompt = (caseId) =>
   `T22C_CASE=${caseId}\nAppend one fixture line to notes/plan.md and report Status: DONE.\n`;
