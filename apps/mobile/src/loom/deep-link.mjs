@@ -43,6 +43,9 @@ export const INVALID_DEEP_LINK_REASON = 'Not a Loom app link.';
  * `{ kind: 'home' }`, `{ kind: 'sign-in' }`, `{ kind: 'thread', threadId }`, or
  * `{ kind: 'invalid', reason }` with `reason` always `INVALID_DEEP_LINK_REASON`.
  * Never throws, and never returns anything else.
+ *
+ * @param {unknown} rawUrl
+ * @returns {{ kind: 'home' } | { kind: 'sign-in' } | { kind: 'thread', threadId: string } | { kind: 'invalid', reason: string }}
  */
 export function parseLoomDeepLink(rawUrl) {
   const refused = { kind: 'invalid', reason: INVALID_DEEP_LINK_REASON };
