@@ -610,8 +610,7 @@ impl std::error::Error for AuthStoreFailure {}
 
 fn open_store_file(path: &Path) -> Result<std::fs::File> {
     #[cfg(windows)]
-    let opened =
-        loom_core::platform::open_web_auth_read_file(path.parent().expect("store parent"));
+    let opened = loom_core::platform::open_web_auth_read_file(path.parent().expect("store parent"));
     #[cfg(not(windows))]
     let opened = open_private_read_file(path);
     opened.map_err(|error| {
@@ -753,9 +752,10 @@ fn read_store(path: &Path) -> Result<Option<StoredAuth>> {
     );
     let mut reserved_ids = std::collections::HashSet::new();
     ensure!(
-        stored.reserved_members.iter().all(|member| {
-            !member_ids.contains(&member.id) && reserved_ids.insert(&member.id)
-        }),
+        stored
+            .reserved_members
+            .iter()
+            .all(|member| { !member_ids.contains(&member.id) && reserved_ids.insert(&member.id) }),
         AuthStoreFailure::Content
     );
     Ok(Some(stored))
@@ -1454,7 +1454,14 @@ impl Sessions {
     /// A revoked identity must not regain its resources through a personal-mode
     /// fallback, including after a crash between the registry and sidecar writes.
     pub(crate) fn has_reserved_cloud_users(&self) -> bool {
-        !self.state.lock().expect("session registry poisoned").cloud_users.durable.reserved.is_empty()
+        !self
+            .state
+            .lock()
+            .expect("session registry poisoned")
+            .cloud_users
+            .durable
+            .reserved
+            .is_empty()
     }
 
     pub fn find_cloud_user(&self, id: &str) -> Option<CloudUser> {
@@ -2999,10 +3006,7 @@ mod tests {
         assert!(created.created_at > 0);
         // The minted Token is the member's login credential; the roster and the
         // Debug projection never carry it.
-        let dave = registry
-            .authorize_cloud_login(&created.token)
-            .ok()
-            .unwrap();
+        let dave = registry.authorize_cloud_login(&created.token).ok().unwrap();
         assert_eq!(dave.user.id, "dave");
         let roster = registry.cloud_users();
         assert_eq!(
@@ -3049,7 +3053,12 @@ mod tests {
             CloudMemberFailure::Fixed
         );
         // Malformed ids and labels stay small refusals, before any lookup.
-        for invalid in ["", "Dave", "dave dave", &"d".repeat(CLOUD_USER_ID_LIMIT + 1)] {
+        for invalid in [
+            "",
+            "Dave",
+            "dave dave",
+            &"d".repeat(CLOUD_USER_ID_LIMIT + 1),
+        ] {
             assert_eq!(
                 registry
                     .create_cloud_member(&owner_session, invalid, None)
@@ -3145,9 +3154,16 @@ mod tests {
             "cloud_member_id_reserved"
         );
         assert_eq!(CloudMemberFailure::NotFound.code(), "resource_not_found");
-        assert_eq!(CloudMemberFailure::Forbidden.code(), "cloud_member_forbidden");
+        assert_eq!(
+            CloudMemberFailure::Forbidden.code(),
+            "cloud_member_forbidden"
+        );
         assert_eq!(CloudMemberFailure::Fixed.code(), "fixed_cloud_identity");
-        assert!(!CloudMemberFailure::Duplicate.to_string().contains(&next.token));
+        assert!(
+            !CloudMemberFailure::Duplicate
+                .to_string()
+                .contains(&next.token)
+        );
     }
 
     // Owns the durable deletion transaction: one document write removes the
@@ -3166,10 +3182,7 @@ mod tests {
         };
         let registry = Sessions::open_with_clock(&root, None, clock.clone()).unwrap();
         let administrator = registry.administrator_token();
-        let owner = registry
-            .authorize_cloud_login(&administrator)
-            .ok()
-            .unwrap();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
         let (owner_bearer, owner_session) = registry
             .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
             .ok()
@@ -3178,10 +3191,7 @@ mod tests {
             .create_cloud_member(&owner_session, "dave", Some("Dave"))
             .ok()
             .unwrap();
-        let dave = registry
-            .authorize_cloud_login(&created.token)
-            .ok()
-            .unwrap();
+        let dave = registry.authorize_cloud_login(&created.token).ok().unwrap();
         let phone = new_token().unwrap();
         let (phone_bearer, phone_session) = registry
             .issue_cloud_with_device(
@@ -3296,13 +3306,9 @@ mod tests {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-member-store-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
-        let registry =
-            Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
+        let registry = Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
         let administrator = registry.administrator_token();
-        let owner = registry
-            .authorize_cloud_login(&administrator)
-            .ok()
-            .unwrap();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
         let (_, owner_session) = registry
             .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
             .ok()
@@ -3311,10 +3317,7 @@ mod tests {
             .create_cloud_member(&owner_session, "frank", Some("Frank"))
             .ok()
             .unwrap();
-        let frank = registry
-            .authorize_cloud_login(&created.token)
-            .ok()
-            .unwrap();
+        let frank = registry.authorize_cloud_login(&created.token).ok().unwrap();
         let (frank_bearer, _) = registry
             .issue_cloud(frank.generation, new_token().unwrap(), &frank.user)
             .ok()
@@ -3336,14 +3339,14 @@ mod tests {
             members[0]["digest"],
             serde_json::to_value(digest(b"rovai-cloud-user-v1\0", &created.token)).unwrap()
         );
-        assert!(!std::fs::read_to_string(&path).unwrap().contains(&created.token));
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains(&created.token)
+        );
 
-        let reopened =
-            Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
-        let restored = reopened
-            .authorize_cloud_login(&created.token)
-            .ok()
-            .unwrap();
+        let reopened = Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
+        let restored = reopened.authorize_cloud_login(&created.token).ok().unwrap();
         assert_eq!(restored.user.id, "frank");
         assert_eq!(restored.user.display_name, "Frank");
         assert_eq!(restored.user.role, CloudRole::Member);
@@ -3384,10 +3387,7 @@ mod tests {
     fn member_slots_are_bounded_and_reserved_ids_never_age_out() {
         let administrator = new_token().unwrap();
         let registry = Sessions::new(&administrator).unwrap();
-        let owner = registry
-            .authorize_cloud_login(&administrator)
-            .ok()
-            .unwrap();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
         let (_, owner_session) = registry
             .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
             .ok()
@@ -3399,7 +3399,10 @@ mod tests {
                 .ok()
                 .unwrap();
             if index % 2 == 1 {
-                registry.delete_cloud_member(&owner_session, &id).ok().unwrap();
+                registry
+                    .delete_cloud_member(&owner_session, &id)
+                    .ok()
+                    .unwrap();
             }
         }
         let facade = registry.cloud_users();

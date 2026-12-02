@@ -1222,15 +1222,41 @@ async fn cloud_create_user(
     }
     let _transition = state.multiuser.identity_transition.write().await;
     if state.sessions.cloud_users().len() == 1 {
-        for (method,key,camps) in [("camps.list","id",true),("camps.hiddenList","id",true),("members.list","agentId",false)] {
-            let reply = tokio::time::timeout(std::time::Duration::from_secs(10),state.core.request(method,json!({}))).await;
-            let Ok(Ok(reply)) = reply else { return error(StatusCode::SERVICE_UNAVAILABLE,"ownership_inventory_unavailable"); };
-            let Some(rows)=reply.result.as_ref().and_then(Value::as_array).filter(|_| reply.error.is_none()) else { return error(StatusCode::SERVICE_UNAVAILABLE,"ownership_inventory_unavailable"); };
+        for (method, key, camps) in [
+            ("camps.list", "id", true),
+            ("camps.hiddenList", "id", true),
+            ("members.list", "agentId", false),
+        ] {
+            let reply = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                state.core.request(method, json!({})),
+            )
+            .await;
+            let Ok(Ok(reply)) = reply else {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ownership_inventory_unavailable",
+                );
+            };
+            let Some(rows) = reply
+                .result
+                .as_ref()
+                .and_then(Value::as_array)
+                .filter(|_| reply.error.is_none())
+            else {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ownership_inventory_unavailable",
+                );
+            };
             if !camps && state.multiuser.backfill_builtin_from_core(rows).is_err() {
-                return error(StatusCode::CONFLICT,"builtin_owner_record_conflict");
+                return error(StatusCode::CONFLICT, "builtin_owner_record_conflict");
             }
-            if !state.multiuser.inventory_recorded(rows,key,camps) {
-                return error(StatusCode::CONFLICT,"legacy_ownership_unverified_restore_verified_ownership_backup");
+            if !state.multiuser.inventory_recorded(rows, key, camps) {
+                return error(
+                    StatusCode::CONFLICT,
+                    "legacy_ownership_unverified_restore_verified_ownership_backup",
+                );
             }
         }
     }
@@ -1390,11 +1416,29 @@ async fn request(
     .flatten();
     // Core idempotency receipts use one shared user actor. A caller's raw id must
     // never select another identity's creation receipt at this boundary.
-    if matches!(body.operation, operations::Operation::CampCreate | operations::Operation::MemberCreate) {
+    if matches!(
+        body.operation,
+        operations::Operation::CampCreate | operations::Operation::MemberCreate
+    ) {
         use sha2::{Digest, Sha256};
-        let Some(id) = body.params["commandId"].as_str().filter(|id| !id.is_empty() && id.len()<=128) else { return error(StatusCode::BAD_REQUEST,"invalid_command_id"); };
-        let digest = Sha256::digest(serde_json::to_vec(&("web-create:v1",&session.cloud_user_id,body.operation.method(),id)).expect("simple command tuple"));
-        body.params["commandId"] = json!(uuid::Uuid::from_bytes(digest[..16].try_into().expect("digest length")).to_string());
+        let Some(id) = body.params["commandId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 128)
+        else {
+            return error(StatusCode::BAD_REQUEST, "invalid_command_id");
+        };
+        let digest = Sha256::digest(
+            serde_json::to_vec(&(
+                "web-create:v1",
+                &session.cloud_user_id,
+                body.operation.method(),
+                id,
+            ))
+            .expect("simple command tuple"),
+        );
+        body.params["commandId"] = json!(
+            uuid::Uuid::from_bytes(digest[..16].try_into().expect("digest length")).to_string()
+        );
     }
     let result = tokio::time::timeout(
         body.operation.timeout(),
@@ -1438,7 +1482,9 @@ async fn request(
                         );
                     }
                 }
-                if (state.multiuser.enabled() || !session.is_cloud_owner()) && let Some(value) = result.as_mut() {
+                if (state.multiuser.enabled() || !session.is_cloud_owner())
+                    && let Some(value) = result.as_mut()
+                {
                     if !state.multiuser.filter_response(
                         &session.cloud_user_id,
                         &body.operation,
