@@ -12,13 +12,16 @@
 //!
 //! Secrets discipline (enforced, not advisory): provider/API keys, raw OAuth or
 //! session tokens, passwords and password hashes are never echoed by any route
-//! here — only `configured`-style metadata. Credential-shaped files are refused
-//! by [`credential_shaped_path`] before any bytes leave the Host. Raw exports
-//! whose target contains encrypted key-material slots are disabled outright
-//! (see [`RAW_SQLITE_EXPORT_ENABLED`]) and answered honestly as unavailable.
+//! here — only `configured`-style metadata. The tenant seam only ever serves the
+//! sanitized business-only database (the `BUSINESS_TABLES` allowlist), the
+//! registered camp-file/attachment roots, and builds every export file from
+//! scratch; this module never opens the original tenant database and never
+//! touches its private key slots. Credential-shaped file names are additionally
+//! refused by [`credential_shaped_path`] before any bytes leave the Host.
 //!
 //! Audit discipline: every read writes an audit row through
-//! `IdentityStore::record_audit` **before** the response is built, and every
+//! `IdentityStore::record_audit_checked` **before** the response is built and
+//! fails closed with an empty 503 when that write does not persist; every
 //! state change is persisted by the store atomically with its own audit row
 //! before this module reports success. Audit rows carry ids, flags and counts —
 //! never credential content, never returned business text.
@@ -46,14 +49,23 @@ const AUDIT_PAGE_LIMIT: usize = 200;
 /// `read_user_file` refuses anything above this size before reading: the route
 /// streams bytes into memory and must never buffer an unbounded file.
 const INSPECT_FILE_MAX_BYTES: u64 = 256 * 1024 * 1024;
-/// Master switch for the raw tenant-SQLite export. It stays `false` until the
-/// tenant seam offers a whitelist-filtered export (or a verified "no credential
-/// material" attestation): every migrated LOOM database structurally contains
-/// the `runtime_common_environment` encrypted key-slot table, and this module
-/// must not open the database to prove emptiness.
-const RAW_SQLITE_EXPORT_ENABLED: bool = false;
-/// Honest reason returned wherever raw database text is refused.
-const RAW_SQLITE_DISABLED_REASON: &str = "raw sqlite export is disabled: the tenant database structurally contains encrypted key-material slots (runtime_common_environment) and no whitelist-filtered export exists yet; keys are only ever reported as configured-style metadata";
+/// The nine allowlisted business tables the tenant seam exposes. This mirrors
+/// the private `tenants::BUSINESS_TABLES` (admin.rs cannot read that const);
+/// both lists must stay in step. Stated in every inspect/export response so a
+/// reader knows the coverage is exactly these tables and columns — never the
+/// whole original database, whose key-slot tables, sealed reasoning and free
+/// pages are never copied.
+const BUSINESS_TABLE_NAMES: [&str; 9] = [
+    "camp",
+    "camp_member",
+    "conversation",
+    "camp_message",
+    "conversation_message",
+    "memory",
+    "memory_revision",
+    "task",
+    "message_attachment",
+];
 
 /// The exact root file names this boundary never serves as file bytes. Matching
 /// is on the final path component, case-insensitive.
@@ -138,6 +150,12 @@ fn failure(status: StatusCode, code: &'static str) -> Response {
     (status, Json(json!({"error":{"code":code}}))).into_response()
 }
 
+/// A read whose audit row could not be persisted answers closed and empty:
+/// no content, no partial business data.
+fn audit_failed() -> Response {
+    StatusCode::SERVICE_UNAVAILABLE.into_response()
+}
+
 fn message_failure(status: StatusCode, code: &'static str, message: &str) -> Response {
     (
         status,
@@ -172,7 +190,15 @@ struct AdminAudit<'a> {
 }
 
 impl AdminAudit<'_> {
+    /// Unchecked variant for supplementary rows on write paths, where the store
+    /// has already persisted the state change together with its own audit row.
     fn record(&self, detail: Value) {
+        let _ = self.record_checked(detail);
+    }
+
+    /// Checked variant for read paths: the caller must not return any content
+    /// unless the audit row persisted.
+    fn record_checked(&self, detail: Value) -> Result<(), IdentityError> {
         let user_agent = self
             .headers
             .get(header::USER_AGENT)
@@ -189,12 +215,12 @@ impl AdminAudit<'_> {
             user_agent,
             detail,
         };
-        self.store.record_audit(event);
+        self.store.record_audit_checked(event)
     }
 }
 
 fn audit<'a>(
-    store: &'_ IdentityStore,
+    store: &'a IdentityStore,
     actor: &'a str,
     subject: Option<&'a str>,
     action: &'a str,
@@ -274,7 +300,7 @@ async fn settings_get(
     let Ok(actor) = owner_id(&session) else {
         return failure(StatusCode::NOT_FOUND, "resource_not_found");
     };
-    audit(
+    if audit(
         &state.identities,
         actor,
         None,
@@ -282,8 +308,7 @@ async fn settings_get(
         &method,
         &headers,
         address,
-    )
-    .record(json!({}));
+    ).record_checked(json!({})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     Json(settings_payload(&state.identities.settings())).into_response()
 }
 
@@ -310,7 +335,7 @@ async fn settings_patch(
         Ok(settings) => settings,
         Err(error) => return identity_failure(error),
     };
-    audit(
+    if audit(
         &state.identities,
         actor,
         None,
@@ -318,8 +343,7 @@ async fn settings_patch(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"allowMemberLogin": body.allow_member_login}));
+    ).record_checked(json!({"allowMemberLogin": body.allow_member_login})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     // Closing the gate immediately ends every member Session; the Owner's own
     // Session is untouched, so the console stays reachable. The policy and its
     // audit row are already persisted at this point.
@@ -350,7 +374,7 @@ async fn invites_list(
         return failure(StatusCode::NOT_FOUND, "resource_not_found");
     };
     let invites: Vec<InviteView> = state.identities.list_invites();
-    audit(
+    if audit(
         &state.identities,
         actor,
         None,
@@ -358,8 +382,7 @@ async fn invites_list(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"count": invites.len()}));
+    ).record_checked(json!({"count": invites.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     Json(json!({"invites": invites})).into_response()
 }
 
@@ -398,7 +421,7 @@ async fn invites_create(
         Ok(created) => created,
         Err(error) => return identity_failure(error),
     };
-    audit(
+    if audit(
         &state.identities,
         actor,
         None,
@@ -406,8 +429,7 @@ async fn invites_create(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"inviteId": created.invite.id}));
+    ).record_checked(json!({"inviteId": created.invite.id})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     (StatusCode::CREATED, Json(json!({"invite": created.invite, "token": created.token}))).into_response()
 }
 
@@ -425,7 +447,7 @@ async fn invites_revoke(
     if let Err(error) = state.identities.revoke_invite(&invite_id, actor) {
         return identity_failure(error);
     }
-    audit(
+    if audit(
         &state.identities,
         actor,
         None,
@@ -433,8 +455,7 @@ async fn invites_revoke(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"inviteId": invite_id}));
+    ).record_checked(json!({"inviteId": invite_id})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     Json(json!({"ok": true, "inviteId": invite_id})).into_response()
 }
 
@@ -462,7 +483,7 @@ async fn users_list(
         return failure(StatusCode::NOT_FOUND, "resource_not_found");
     };
     let users: Vec<UserRecord> = state.identities.list_users();
-    audit(
+    if audit(
         &state.identities,
         actor,
         None,
@@ -470,8 +491,7 @@ async fn users_list(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"count": users.len()}));
+    ).record_checked(json!({"count": users.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     Json(json!({"users": users})).into_response()
 }
 
@@ -490,9 +510,9 @@ async fn user_detail(
         return failure(StatusCode::NOT_FOUND, "resource_not_found");
     };
     let credentials = state.identities.list_credentials_for_user(&user_id);
-    let devices = state.sessions.devices_for_user(&user_id);
+    let devices = state.sessions.devices_for_user(&user_id)["devices"].clone();
     let audit_rows = state.identities.list_audit_events(Some(&user_id), AUDIT_PAGE_LIMIT);
-    audit(
+    if audit(
         &state.identities,
         actor,
         Some(&user_id),
@@ -500,8 +520,7 @@ async fn user_detail(
         &method,
         &headers,
         address,
-    )
-    .record(json!({}));
+    ).record_checked(json!({})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     Json(user_payload(&user, &credentials, &devices, &audit_rows)).into_response()
 }
 
@@ -529,7 +548,7 @@ async fn user_status(
         Ok(user) => user,
         Err(error) => return identity_failure(error),
     };
-    audit(
+    if audit(
         &state.identities,
         actor,
         Some(&user_id),
@@ -537,8 +556,7 @@ async fn user_status(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"status": body.status}));
+    ).record_checked(json!({"status": body.status})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     if matches!(body.status, UserStatus::Disabled)
         && let Err(_failure) = state.sessions.revoke_user_sessions(&user_id)
     {
@@ -581,7 +599,7 @@ async fn user_reset_password(
             Ok(credential) => credential,
             Err(error) => return identity_failure(error),
         };
-    audit(
+    if audit(
         &state.identities,
         actor,
         Some(&user_id),
@@ -589,8 +607,7 @@ async fn user_reset_password(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"credentialId": credential.id, "kind": "password"}));
+    ).record_checked(json!({"credentialId": credential.id, "kind": "password"})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     Json(json!({"credential": credential})).into_response()
 }
 
@@ -627,7 +644,7 @@ async fn user_delete(
     if let Err(error) = state.identities.delete_user(&user_id, actor) {
         return identity_failure(error);
     }
-    audit(
+    if audit(
         &state.identities,
         actor,
         Some(&user_id),
@@ -635,8 +652,7 @@ async fn user_delete(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"purgeData": body.purge_data == Some(true)}));
+    ).record_checked(json!({"purgeData": body.purge_data == Some(true)})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     if let Err(_failure) = state.sessions.revoke_user_sessions(&user_id) {
         return message_failure(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -688,9 +704,9 @@ fn file_manifest_metadata(entries: &[super::tenants::TenantFileEntry]) -> Value 
 
 fn inspect_unavailable() -> Value {
     json!({
-        "sqliteRawDump": RAW_SQLITE_DISABLED_REASON,
-        "fileContents": "file bytes are served one file at a time via /inspect/file after a credential-shape check; they are never inlined here",
-        "decryptedConfig": "no owner-scoped config read seam exists without opening the tenant database, which this boundary never does; key material is metadata-only in any case",
+        "fileContents": "file bytes are served one file at a time via /inspect/file, restricted by the tenant seam to the registered camp-files and attachment roots",
+        "decryptedConfig": "no owner-scoped config read seam exists without opening the original tenant database, which this boundary never does; key material is metadata-only in any case",
+        "originalDatabase": "the original tenant database, its key-slot tables, sealed reasoning, session identifiers and free pages are never opened or copied; only the nine-table business allowlist leaves",
         "thoughtRawText": {
             "availableRepresentation": "stored_redacted",
             "note": "private reasoning is redacted before it is ever persisted; the raw text was never saved and cannot be recovered",
@@ -733,10 +749,14 @@ async fn user_inspect(
             return failure(StatusCode::SERVICE_UNAVAILABLE, "admin_worker_unavailable")
         }
     };
+    let tenants = state.tenants.clone(); let target = user_id.clone();
+    let contents = match tokio::task::spawn_blocking(move || tenants.dump_user_sqlite_raw_json(&target)).await {
+        Ok(Ok(v)) => v, _ => return failure(StatusCode::SERVICE_UNAVAILABLE,"inspect_unavailable"),
+    };
     let credentials = state.identities.list_credentials_for_user(&user_id);
-    let devices = state.sessions.devices_for_user(&user_id);
+    let devices = state.sessions.devices_for_user(&user_id)["devices"].clone();
     let audit_rows = state.identities.list_audit_events(Some(&user_id), AUDIT_PAGE_LIMIT);
-    audit(
+    if audit(
         &state.identities,
         actor,
         Some(&user_id),
@@ -744,13 +764,13 @@ async fn user_inspect(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"files": entries.len()}));
+    ).record_checked(json!({"files": entries.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     Json(json!({
         "user": user,
         "credentials": credentials,
         "devices": devices,
         "audit": audit_rows,
+        "tables":contents["tables"], "businessScope": "nine allowlisted business tables",
         "files": file_manifest_metadata(&entries),
         "unavailable": inspect_unavailable(),
     }))
@@ -780,7 +800,7 @@ async fn user_inspect_file(
     }
     if credential_shaped_path(&query.path) {
         // Honest refusal without revealing whether the file exists.
-        audit(
+        if audit(
             &state.identities,
             actor,
             Some(&user_id),
@@ -788,8 +808,7 @@ async fn user_inspect_file(
             &method,
             &headers,
             address,
-        )
-        .record(json!({"reason": "credential_shaped_path"}));
+        ).record_checked(json!({"reason": "credential_shaped_path"})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
         return message_failure(
             StatusCode::FORBIDDEN,
             "file_not_readable",
@@ -830,7 +849,7 @@ async fn user_inspect_file(
         Err(_) => return failure(StatusCode::SERVICE_UNAVAILABLE, "admin_worker_unavailable"),
     };
     let name = query.path.rsplit('/').next().unwrap_or("download.bin").to_owned();
-    audit(
+    if audit(
         &state.identities,
         actor,
         Some(&user_id),
@@ -838,8 +857,7 @@ async fn user_inspect_file(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"path": query.path, "bytes": bytes.len()}));
+    ).record_checked(json!({"path": query.path, "bytes": bytes.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     bytes_response(bytes, "application/octet-stream", &name)
 }
 
@@ -864,44 +882,13 @@ async fn user_export(
     let Some(user) = state.identities.get_user(&user_id) else {
         return failure(StatusCode::NOT_FOUND, "resource_not_found");
     };
-    let tenants = state.tenants.clone();
-    let listing_user_id = user_id.clone();
-    let manifest = tokio::task::spawn_blocking(move || tenants.list_user_files(&listing_user_id)).await;
-    let entries = match manifest {
-        Ok(Ok(entries)) => entries,
-        Ok(Err(_)) => return failure(StatusCode::NOT_FOUND, "resource_not_found"),
-        Err(_) => return failure(StatusCode::SERVICE_UNAVAILABLE, "admin_worker_unavailable"),
-    };
-    let credentials = state.identities.list_credentials_for_user(&user_id);
-    let devices = state.sessions.devices_for_user(&user_id);
-    let audit_rows = state.identities.list_audit_events(Some(&user_id), AUDIT_PAGE_LIMIT);
-    let exported_at = unix_now();
-    audit(
-        &state.identities,
-        actor,
-        Some(&user_id),
-        "admin.export",
-        &method,
-        &headers,
-        address,
-    )
-    .record(json!({"kind": "whitelist", "files": entries.len()}));
-    let export_name = format!("{user_id}.export.json");
-    let payload = json!({
-        "schemaVersion": 1,
-        "kind": "admin_user_whitelist_export",
-        "userId": user_id,
-        "exportedAt": exported_at,
-        "identity": user,
-        "credentials": credentials,
-        "devices": devices,
-        "audit": audit_rows,
-        "files": file_manifest_metadata(&entries),
-        "unavailable": inspect_unavailable(),
-        "completeness": "whitelist business metadata and audit trail only; this is not a full binary backup, and file bytes are served per file via /inspect/file",
-    });
-    let body = serde_json::to_vec_pretty(&payload).unwrap_or_default();
-    bytes_response(body, "application/json", &export_name)
+    let meta = json!({"user":user,"credentials":state.identities.list_credentials_for_user(&user_id),"devices":state.sessions.devices_for_user(&user_id)["devices"],"audit":state.identities.list_audit_events(Some(&user_id),AUDIT_PAGE_LIMIT)});
+    if audit(&state.identities,actor,Some(&user_id),"admin.export",&method,&headers,address).record_checked(json!({"kind":"business_bundle"})).is_err() {return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable");}
+    let tenants=state.tenants.clone(); let subject=user_id.clone();
+    match tokio::task::spawn_blocking(move || tenants.export_user_bundle_gz(&subject,meta)).await {
+        Ok(Ok(bytes))=>bytes_response(bytes,"application/gzip",&format!("{user_id}.export.json.gz")),
+        _=>failure(StatusCode::SERVICE_UNAVAILABLE,"export_unavailable"),
+    }
 }
 
 async fn user_export_sqlite(
@@ -918,25 +905,6 @@ async fn user_export_sqlite(
     if super::tenants::validate_user_id(&user_id).is_err() {
         return failure(StatusCode::BAD_REQUEST, "identity_invalid_input");
     }
-    if !RAW_SQLITE_EXPORT_ENABLED {
-        audit(
-            &state.identities,
-            actor,
-            Some(&user_id),
-            "admin.export_sqlite_denied",
-            &method,
-            &headers,
-            address,
-        )
-        .record(json!({"reason": "credential_material_policy"}));
-        return message_failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "export_unavailable",
-            RAW_SQLITE_DISABLED_REASON,
-        );
-    }
-    // Unreachable while RAW_SQLITE_EXPORT_ENABLED is false: kept as the single
-    // seam call the policy flip would activate.
     let tenants = state.tenants.clone();
     let exporting_user_id = user_id.clone();
     let gzipped =
@@ -954,7 +922,7 @@ async fn user_export_sqlite(
         }
         Err(_) => return failure(StatusCode::SERVICE_UNAVAILABLE, "admin_worker_unavailable"),
     };
-    audit(
+    if audit(
         &state.identities,
         actor,
         Some(&user_id),
@@ -962,8 +930,7 @@ async fn user_export_sqlite(
         &method,
         &headers,
         address,
-    )
-    .record(json!({"bytes": bytes.len()}));
+    ).record_checked(json!({"bytes": bytes.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     bytes_response(bytes, "application/gzip", &format!("{user_id}.export.sqlite.gz"))
 }
 

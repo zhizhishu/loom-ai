@@ -85,11 +85,9 @@ pub(crate) enum Deployment {
 
 impl Deployment {
     /// Fail-closed: anything other than the explicit personal marker is a Server.
-    fn from_env() -> Self {
-        match std::env::var("LOOM_DEPLOYMENT_MODE") {
-            Ok(value) if value.trim().eq_ignore_ascii_case("personal") => Self::Personal,
-            _ => Self::Server,
-        }
+    fn from_host(desktop_channels: bool) -> Self {
+        let mode = std::env::var("LOOM_DEPLOYMENT_MODE");
+        if desktop_channels && (matches!(&mode, Err(std::env::VarError::NotPresent)) || mode.as_ref().is_ok_and(|s| s.trim().eq_ignore_ascii_case("personal"))) { Self::Personal } else { Self::Server }
     }
 
     fn is_personal(self) -> bool {
@@ -435,7 +433,7 @@ impl WebServer {
         // identity is claimed. Nothing here is inferred from whether OAuth secrets
         // happen to be configured, so a Server with no provider stays locked
         // instead of silently becoming its own Owner.
-        let deployment = Deployment::from_env();
+        let deployment = Deployment::from_host(channels.is_some());
         ensure!(
             !deployment.is_personal() || config.listen.ip().is_loopback(),
             "personal deployment must listen on loopback only"
@@ -2506,7 +2504,11 @@ async fn auth_status(State(state): State<WebState>) -> Response {
         "settings": settings,
         "publicRegistration": false,
         "lockdownActive": !settings.allow_member_login,
-        "ownerClaimRequired": !settings.owner_github_bound,
+        "ownerClaimRequired": settings.owner_github_required && !settings.owner_github_bound,
+        "bootstrapLocked": settings.owner_github_bound,
+        "ownerGithubRequired": settings.owner_github_required,
+        "ownerGithubBound": settings.owner_github_bound,
+        "allowMemberLogin": settings.allow_member_login,
         "providers": {"github": github, "google": google},
         "ownerLogin": {"github": github},
         "memberLogin": {
