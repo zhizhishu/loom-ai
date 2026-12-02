@@ -2,9 +2,12 @@
 #![allow(clippy::collapsible_if)]
 #![allow(clippy::io_other_error)]
 
+mod admin;
 mod auth;
 mod identity_store;
+mod oauth;
 mod password;
+mod tenants;
 mod channels;
 mod computer;
 mod computer_agent;
@@ -21,6 +24,10 @@ mod updates;
 mod uploads;
 mod workspaces;
 pub use updates::{UpdateFuture, UpdateHost, UpdateRequest};
+/// Host CLI recovery step: forget the bound Owner GitHub identity so a fresh
+/// one-time claim code is minted on the next start. Delegates to the identity
+/// store's single recovery path; nothing else may rewrite the anchor.
+pub use identity_store::reset_owner_github;
 
 use anyhow::{Context, Result, ensure};
 pub use auth::{
@@ -31,6 +38,10 @@ use auth::{
     DeviceClaim, DeviceLoginFailure, DeviceRevokeFailure, LOGIN_TICKET_LIFETIME, LoginFailure,
     SESSION_LIFETIME, Session, Sessions, TicketGrant, valid_cloud_user_id,
 };
+use identity_store::{CredentialKind, IdentityError, IdentityStore, UserRole};
+use loom_core::draft_client::DraftClient;
+use oauth::{OAuthConfig, OAuthIntent, OAuthManager, OAuthProvider};
+use tenants::TenantManager;
 use axum::{
     Json, Router,
     body::Body,
@@ -57,6 +68,41 @@ use tokio::{
 };
 
 pub const HOST_WEB_PROTOCOL_VERSION: u32 = 5;
+
+/// How this Web boundary was deployed.
+///
+/// The mode is an explicit operator fact (`LOOM_DEPLOYMENT_MODE=personal`), never
+/// inferred from whether OAuth secrets happen to be configured: a Server that has
+/// not claimed its GitHub Owner stays locked even with no provider configured, and
+/// the legacy Desktop Token/ticket door exists only for a `personal` install.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Deployment {
+    /// The Desktop's own machine: the local Owner keeps the Host Token identity.
+    Personal,
+    /// A hosted Server: exactly one GitHub Owner claim, real identities after it.
+    Server,
+}
+
+impl Deployment {
+    /// Fail-closed: anything other than the explicit personal marker is a Server.
+    fn from_env() -> Self {
+        match std::env::var("LOOM_DEPLOYMENT_MODE") {
+            Ok(value) if value.trim().eq_ignore_ascii_case("personal") => Self::Personal,
+            _ => Self::Server,
+        }
+    }
+
+    fn is_personal(self) -> bool {
+        matches!(self, Self::Personal)
+    }
+}
+
+fn nonempty_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -263,29 +309,36 @@ fn start_event_hub(core: &CoreService, events: Arc<EventLog>) -> JoinHandle<()> 
 }
 
 #[derive(Clone)]
-struct WebState {
-    agents: Arc<computer_agent::AgentGrants>,
-    computer: Arc<computer::Computer>,
+pub(crate) struct WebState {
+    pub(crate) agents: Arc<computer_agent::AgentGrants>,
+    pub(crate) computer: Arc<computer::Computer>,
     /// Per-node computer ports. Empty until a paired node advertises the
     /// transport; the local `computer` above stays the default device.
-    node_computers: Arc<computer::NodeComputers>,
-    native_discovery: Arc<native_discovery::NativeDiscovery>,
-    core: CoreService,
-    channels: Option<Arc<dyn ChannelHost>>,
-    updates: Option<Arc<dyn UpdateHost>>,
-    sessions: Arc<Sessions>,
-    network: Arc<network::Network>,
-    assets: PathBuf,
-    cached_assets: Arc<std::collections::HashMap<String, String>>,
-    epoch: String,
-    requests: Arc<Semaphore>,
-    uploads: Arc<Semaphore>,
-    upload_attempts: Arc<uploads::Attempts>,
-    files: Arc<resources::Handles>,
-    downloads: Arc<downloads::Downloads>,
-    nodes: Arc<nodes::Hub>,
-    multiuser: Arc<multiuser::Multiuser>,
-    events: Arc<EventLog>,
+    pub(crate) node_computers: Arc<computer::NodeComputers>,
+    pub(crate) native_discovery: Arc<native_discovery::NativeDiscovery>,
+    pub(crate) core: CoreService,
+    pub(crate) channels: Option<Arc<dyn ChannelHost>>,
+    pub(crate) updates: Option<Arc<dyn UpdateHost>>,
+    pub(crate) sessions: Arc<Sessions>,
+    pub(crate) network: Arc<network::Network>,
+    pub(crate) assets: PathBuf,
+    pub(crate) cached_assets: Arc<std::collections::HashMap<String, String>>,
+    pub(crate) epoch: String,
+    pub(crate) requests: Arc<Semaphore>,
+    pub(crate) uploads: Arc<Semaphore>,
+    pub(crate) upload_attempts: Arc<uploads::Attempts>,
+    pub(crate) files: Arc<resources::Handles>,
+    pub(crate) downloads: Arc<downloads::Downloads>,
+    pub(crate) nodes: Arc<nodes::Hub>,
+    pub(crate) multiuser: Arc<multiuser::Multiuser>,
+    pub(crate) events: Arc<EventLog>,
+    /// The one identity authority. Every Session decision is re-checked here.
+    pub(crate) identities: Arc<IdentityStore>,
+    /// Provider code exchange. Only verified profile data leaves it.
+    pub(crate) oauth: Arc<OAuthManager>,
+    /// Per-User Core children. A member's business never runs on the Owner's Core.
+    pub(crate) tenants: Arc<TenantManager>,
+    pub(crate) deployment: Deployment,
 }
 
 /// Owns only a network listener and its credentials. Stopping or dropping it
@@ -293,6 +346,7 @@ struct WebState {
 pub struct WebServer {
     network: Arc<network::Network>,
     sessions: Arc<Sessions>,
+    deployment: Deployment,
     shutdown: Option<oneshot::Sender<()>>,
     task: JoinHandle<std::io::Result<()>>,
 }
@@ -372,6 +426,51 @@ impl WebServer {
         // One process epoch, shared by the SSE wire ids and the event log that
         // validates cursors against it; never persisted.
         let epoch = new_token()?;
+        // The Owner's log is built before the tenant manager: it is the manager's
+        // owner-side handle, never a copy.
+        let events = EventLog::new(epoch.clone());
+        // Deployment is an explicit operator fact. A `personal` install is the
+        // Desktop's own machine and keeps the legacy Token/ticket door; anything
+        // else is a Server, which stays locked until its single Owner GitHub
+        // identity is claimed. Nothing here is inferred from whether OAuth secrets
+        // happen to be configured, so a Server with no provider stays locked
+        // instead of silently becoming its own Owner.
+        let deployment = Deployment::from_env();
+        ensure!(
+            !deployment.is_personal() || config.listen.ip().is_loopback(),
+            "personal deployment must listen on loopback only"
+        );
+        let (identities, bootstrap_code) = IdentityStore::open(
+            data_dir,
+            // A Server requires the one-time claim code for the first GitHub claim;
+            // a personal install may claim from its own loopback Host without it.
+            !deployment.is_personal(),
+            nonempty_env("LOOM_OWNER_GITHUB_ID"),
+            nonempty_env("LOOM_OWNER_GITHUB_LOGIN"),
+        )
+        .context("Web identity store is unavailable")?;
+        if let Some(code) = bootstrap_code.as_deref() {
+            // The one-time code is the only way to become Owner on an unclaimed
+            // Server. It is printed once to the Host's own stderr and never stored
+            // in clear, echoed by any route, or returned to a browser.
+            eprintln!("loom-web: one-time Owner GitHub claim code: {code}");
+        }
+        let identities = Arc::new(identities);
+        let oauth = Arc::new(OAuthManager::new(OAuthConfig::from_env()));
+        // Tenant children are the only runtime a member ever reaches. The Host's
+        // `tenant-core` entry point refuses the Desktop editor and an owner claim,
+        // so the seam is armed against that adapter; `get_or_open` still fails
+        // closed per member if a child cannot be started.
+        let tenants = Arc::new(
+            TenantManager::new(
+                core.clone(),
+                events.clone(),
+                data_dir.to_owned(),
+                std::env::current_exe().context("tenant core executable is unavailable")?,
+                epoch.clone(),
+            )
+            .with_verified_editor_identity(true),
+        );
         let state = WebState {
             agents: computer_agent::AgentGrants::with_core(data_dir, address.port(), core.clone()),
             computer: Arc::new(computer::Computer::from_env()),
@@ -392,7 +491,11 @@ impl WebServer {
             downloads: Arc::new(downloads::Downloads::new()?),
             nodes,
             multiuser,
-            events: EventLog::new(epoch),
+            events,
+            identities,
+            oauth,
+            tenants,
+            deployment,
         };
         // The hub must be running before the listener admits any `/events`, so a
         // stream never starts from an id no one is assigning.
@@ -413,6 +516,7 @@ impl WebServer {
         Ok(Self {
             network,
             sessions,
+            deployment,
             shutdown: Some(shutdown),
             task,
         })
@@ -436,6 +540,14 @@ impl WebServer {
     }
     pub fn login_ticket(&self) -> Result<Value> {
         ensure!(!self.task.is_finished(), "Web service is disabled");
+        // The Desktop Owner ticket is a local single-user convenience. On a Server
+        // the only way to an Owner Session is the verified GitHub claim plus a
+        // per-identity ticket, so this lease is refused outright rather than
+        // becoming a second, unverified door.
+        ensure!(
+            self.deployment.is_personal(),
+            "the desktop login ticket exists only in personal deployment; claim the Owner with GitHub instead"
+        );
         Ok(
             json!({"ticket":self.sessions.login_ticket()?,"expiresInSeconds":LOGIN_TICKET_LIFETIME.as_secs()}),
         )
@@ -569,7 +681,39 @@ fn routes(state: WebState) -> Router {
         .route("/channels", post(channels::request))
         .route("/updates", post(updates::request))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_owner));
-    let api = Router::new()
+    // The identity surface that must work before any Session exists: the login
+    // screen reads the policy, an invite link is validated, and the provider
+    // redirect starts and completes. No handler here can act on an account
+    // without the identity store's own decision.
+    let auth_public: Router<WebState> = Router::new()
+        .route("/status", get(auth_status))
+        .route("/login", post(auth_login))
+        .route("/invite/validate", post(auth_invite_validate))
+        .route("/invite/redeem", post(auth_invite_redeem))
+        .route("/oauth/{provider}/start", post(auth_oauth_start))
+        .route("/oauth/{provider}/callback", get(auth_oauth_callback));
+    // Self-service identity. Every handler reads the identity from the verified
+    // Session in the request extensions, never from the body, so a bound caller
+    // can only ever act on its own account.
+    let auth_self: Router<WebState> = Router::new()
+        .route("/me", get(auth_me))
+        .route("/me/password", post(auth_me_password))
+        .route(
+            "/me/credentials/{credential_id}",
+            delete(auth_me_credential_delete),
+        )
+        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+    let auth: Router<WebState> = Router::new().merge(auth_public).merge(auth_self);
+    // The Owner console owns identity, invites, status and business inspection. Its
+    // handlers prove Owner-ness themselves; the wiring additionally requires a live
+    // Session and the Owner role before any handler runs.
+    let admin: Router<WebState> = admin::routes()
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_owner,
+        ))
+        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+    let authenticated: Router<WebState> = Router::new()
         .route("/capabilities", get(capabilities))
         .route("/request", post(request))
         .route("/events", get(events))
@@ -578,20 +722,31 @@ fn routes(state: WebState) -> Router {
         .route("/session/renew", post(renew_session))
         .route("/devices", get(login_devices))
         .route("/devices/{device_id}/revoke", post(revoke_login_device))
-        // Boundary multi-user simulation. The roster and one camp's cloud
-        // membership are readable by every identity; creating or deleting an
-        // identity and changing a camp's membership are the Owner's alone, and
-        // no handler reads an owner/role/scope from the caller.
-        .route("/cloud/users", get(cloud_users).post(cloud_create_user))
-        .route("/cloud/users/{user_id}", delete(cloud_delete_user))
-        .route("/cloud/camp-members/{camp_id}", get(cloud_camp_members))
-        .route("/cloud/camp-members", post(cloud_add_camp_member))
-        .route(
-            "/cloud/camp-members/{camp_id}/{user_id}",
-            delete(cloud_remove_camp_member),
-        )
         .merge(host_global)
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+    // The pre-identity multi-user simulation (`/cloud/*`) rehearses a shared Host
+    // inside one installation: its roster and membership writes are exactly the
+    // global identity surface a real Server must not expose. A Server never mounts
+    // it; the identity store and `/admin` own that ground there.
+    let cloud: Router<WebState> = if state.deployment.is_personal() {
+        Router::new()
+            .route("/cloud/users", get(cloud_users).post(cloud_create_user))
+            .route("/cloud/users/{user_id}", delete(cloud_delete_user))
+            .route("/cloud/camp-members/{camp_id}", get(cloud_camp_members))
+            .route("/cloud/camp-members", post(cloud_add_camp_member))
+            .route(
+                "/cloud/camp-members/{camp_id}/{user_id}",
+                delete(cloud_remove_camp_member),
+            )
+            .route_layer(middleware::from_fn_with_state(state.clone(), authenticate))
+    } else {
+        Router::new()
+    };
+    let api: Router<WebState> = Router::new()
+        .merge(authenticated)
+        .merge(cloud)
+        .nest("/auth", auth)
+        .nest("/admin", admin);
     Router::new()
         .nest("/api/v1", api)
         .route("/api/v1/computer-agent/rpc", post(computer_agent::rpc))
@@ -656,6 +811,13 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
     // is still refused below.
     let settings_query = req.uri().query().unwrap_or_default();
     let settings_link = is_settings_deep_link(req.method(), req.uri().path(), settings_query);
+    // The provider redirect is the one address-bar GET that carries a query; it is
+    // admitted only with the bounded provider keys (see `is_oauth_callback`).
+    let oauth_callback = is_oauth_callback(req.method(), req.uri().path(), settings_query);
+    // The Owner console's single file-read route carries one bounded `path` and
+    // nothing else (see `is_admin_inspect_file`). Auth, the Owner gate and the
+    // tenant's own registered-file listing still decide the response.
+    let admin_inspect_file = is_admin_inspect_file(req.method(), req.uri().path(), settings_query);
     let checked_origin = if preview_asset && origin.is_some_and(|v| v == "null") {
         None
     } else {
@@ -665,7 +827,12 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
         || origin.is_some_and(|value| value.to_str().is_err())
     {
         error(StatusCode::FORBIDDEN, "origin_not_allowed")
-    } else if req.uri().query().is_some() && !preview_asset && !settings_link {
+    } else if req.uri().query().is_some()
+        && !preview_asset
+        && !settings_link
+        && !oauth_callback
+        && !admin_inspect_file
+    {
         // Ordinary credentials and API parameters have no query representation.
         // Download capabilities use a separate, short-lived token route. The one
         // exception is the bounded settings link admitted above.
@@ -738,6 +905,141 @@ fn is_settings_deep_link(method: &Method, path: &str, query: &str) -> bool {
         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
+/// The provider redirect is the second and last query the boundary admits: `GET
+/// /api/v1/auth/oauth/{github|google}/callback` with at most a handful of bounded
+/// provider keys. Anything else — an unknown key, an empty value, a raw delimiter —
+/// stays `query_not_allowed`, and the OAuth module re-checks the `state`/`code`
+/// shape after decoding.
+fn is_oauth_callback(method: &Method, path: &str, query: &str) -> bool {
+    if !matches!(*method, Method::GET) {
+        return false;
+    }
+    let Some(provider) = path
+        .strip_prefix("/api/v1/auth/oauth/")
+        .and_then(|rest| rest.strip_suffix("/callback"))
+    else {
+        return false;
+    };
+    if !matches!(provider, "github" | "google") {
+        return false;
+    }
+    if query.is_empty() || query.len() > 4096 {
+        return false;
+    }
+    let mut pairs = 0usize;
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            return false;
+        };
+        if !matches!(
+            key,
+            "code" | "state" | "error" | "error_description" | "error_uri" | "scope" | "prompt"
+        ) {
+            return false;
+        }
+        if value.is_empty() || value.len() > 2048 {
+            return false;
+        }
+        // Printable ASCII only: a provider code legitimately carries `/`, `.`, `-`
+        // and `_`, so those stay legal, but a control byte, a space or a non-ASCII
+        // run is never part of a provider redirect and is refused before decoding.
+        if !value.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return false;
+        }
+        pairs += 1;
+    }
+    pairs <= 8
+}
+
+/// Live identity decision for one Session, re-checked on every request and every
+/// SSE frame instead of trusted from the Session row.
+///
+/// `None` means "serve nothing": the identity is unknown or disabled, the Server
+/// has not claimed its Owner, the member door is closed, or the row's role and the
+/// Session's id disagree about Owner-ness.
+fn identity_role(state: &WebState, user_id: &str) -> Option<UserRole> {
+    live_role(&state.identities, state.deployment, user_id)
+}
+
+/// [`identity_role`] against the handles a long-lived stream may own: the identity
+/// store and the deployment mode, nothing else of the Web state.
+fn live_role(
+    identities: &IdentityStore,
+    deployment: Deployment,
+    user_id: &str,
+) -> Option<UserRole> {
+    let personal = deployment.is_personal();
+    // Personal Desktop compatibility is exactly this: the one local Owner keeps the
+    // Host Token identity without a claimed GitHub account, and without an identity
+    // store row at all.
+    if personal && user_id == auth::CLOUD_OWNER_ID {
+        return Some(UserRole::Owner);
+    }
+    let settings = identities.settings();
+    // An unclaimed Server serves nobody. This is what makes an old Desktop Token, an
+    // old Owner ticket and a stale persisted Session dead on a Server.
+    if !personal && !settings.owner_github_bound {
+        return None;
+    }
+    match identities.is_user_active_for_session(user_id).ok()? {
+        UserRole::Owner => Some(UserRole::Owner),
+        UserRole::Member if settings.allow_member_login => Some(UserRole::Member),
+        UserRole::Member => None,
+    }
+}
+
+/// The Session-level form of [`identity_role`]: the fixed Owner id is the only
+/// Owner Session, and no other id is ever served as the Owner.
+fn session_role(state: &WebState, session: &Session) -> Option<UserRole> {
+    let role = identity_role(state, &session.cloud_user_id)?;
+    ((role == UserRole::Owner) == session.is_cloud_owner()).then_some(role)
+}
+
+fn bearer_session(state: &WebState, headers: &HeaderMap) -> Option<Arc<Session>> {
+    let token = headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")?;
+    let session = state.sessions.authenticate(token)?;
+    session_role(state, &session).map(|_| session)
+}
+
+/// The Owner console's one file-read GET is the third and last query the boundary
+/// admits: `GET /api/v1/admin/users/{id}/inspect/file?path=…` with a structurally
+/// valid user id and exactly one bounded `path` key.
+///
+/// This only decides that the query *shape* is admissible. Admission to the file
+/// itself stays where it belongs: the route lives under `/admin` (so a live
+/// Session and the Owner role are required) and the handler serves only a path its
+/// own tenant listing returned, after the credential-shape refusal.
+fn is_admin_inspect_file(method: &Method, path: &str, query: &str) -> bool {
+    if !matches!(*method, Method::GET) {
+        return false;
+    }
+    let Some(rest) = path.strip_prefix("/api/v1/admin/users/") else {
+        return false;
+    };
+    let Some(user_id) = rest.strip_suffix("/inspect/file") else {
+        return false;
+    };
+    if tenants::validate_user_id(user_id).is_err() {
+        return false;
+    }
+    if query.is_empty() || query.len() > 4096 {
+        return false;
+    }
+    // Exactly one key: `path=` with a non-empty printable-ASCII value. A second
+    // `&`-separated pair, a bare key or any other name is refused here.
+    let Some(value) = query.strip_prefix("path=") else {
+        return false;
+    };
+    if value.is_empty() || value.contains('&') {
+        return false;
+    }
+    value.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
 async fn authenticate(State(state): State<WebState>, mut req: Request, next: Next) -> Response {
     let token = req
         .headers()
@@ -747,13 +1049,10 @@ async fn authenticate(State(state): State<WebState>, mut req: Request, next: Nex
     let Some(session) = token.and_then(|token| state.sessions.authenticate(token)) else {
         return error(StatusCode::UNAUTHORIZED, "session_required");
     };
-    // A deleted cloud identity loses its Session even before the registry has
-    // revoked it: the boundary never serves an identity it cannot name.
-    if state
-        .sessions
-        .find_cloud_user(&session.cloud_user_id)
-        .is_none()
-    {
+    // The identity store, not the Session row, decides whether this Session may be
+    // served: a deleted, disabled or unclaimed identity loses its Session on the
+    // very next request — including one whose registry row has not been revoked yet.
+    if session_role(&state, &session).is_none() {
         return error(StatusCode::UNAUTHORIZED, "session_required");
     }
     req.extensions_mut().insert(session);
@@ -763,8 +1062,8 @@ async fn authenticate(State(state): State<WebState>, mut req: Request, next: Nex
 /// Host-global routes: the Host's own machine, its filesystem and its global
 /// settings are one shared capability with no per-identity ownership record, so
 /// a member is refused here before the handler — and therefore before any node,
-/// disk or Core call — runs. The check follows the live identity count, so a
-/// single-identity Host keeps its original behavior.
+/// disk or Core call — runs. Owner-ness is the identity store's live verdict, so
+/// closing or disabling an identity closes this surface on the next request.
 async fn require_owner(State(state): State<WebState>, req: Request, next: Next) -> Response {
     // The Session is already in the extensions when the auth layer ran first, and
     // still in the header otherwise; both resolve through the same registry, so
@@ -781,7 +1080,7 @@ async fn require_owner(State(state): State<WebState>, req: Request, next: Next) 
     let Some(session) = session else {
         return error(StatusCode::UNAUTHORIZED, "session_required");
     };
-    if !session.is_cloud_owner() {
+    if session_role(&state, &session) != Some(UserRole::Owner) {
         // The same small denial every other boundary refusal uses.
         return error(StatusCode::NOT_FOUND, "resource_not_found");
     }
@@ -815,6 +1114,12 @@ async fn login(
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "invalid_login");
     };
+    // The Host Token is the Desktop's own local convenience and exists only in
+    // personal deployment. A Server never admits it, whatever its value, so an
+    // unclaimed Server cannot be taken over with the old administrator Token.
+    if !state.deployment.is_personal() {
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    }
     if body.protocol_version != HOST_WEB_PROTOCOL_VERSION {
         return error(StatusCode::CONFLICT, "protocol_incompatible");
     }
@@ -869,6 +1174,13 @@ async fn redeem_login_ticket(
         Ok(grant) => grant,
         Err(failure) => return ticket_failure(failure),
     };
+    // The ticket only names a subject; the identity store decides whether that
+    // subject may become a Session at all. An old Desktop Owner ticket therefore
+    // stops working on a Server the moment the Server is not personal - and stays
+    // dead there while the Owner claim is outstanding.
+    if identity_role(&state, grant.user_id()).is_none() {
+        return error(StatusCode::UNAUTHORIZED, "login_ticket_invalid");
+    }
     finish_login(
         state,
         body.editor,
@@ -887,35 +1199,78 @@ async fn finish_login(
     grant: LoginGrant,
     device: DeviceClaim,
 ) -> Response {
-    let identity = match state
-        .core
-        .request("host.editor.resolve", json!(editor))
-        .await
-    {
-        Ok(reply) if reply.error.is_none() => reply.result.unwrap_or(Value::Null),
-        _ => return error(StatusCode::UNAUTHORIZED, "editor_resume_denied"),
+    let user_id = match &grant {
+        LoginGrant::Password(login) => login.user.id.clone(),
+        LoginGrant::Ticket(grant) => grant.user_id().to_owned(),
     };
-    let Some(client_id) = identity["clientId"].as_str() else {
-        return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable");
+    // The Session identity is decided here by the live identity store, never by
+    // the ticket table or the Host Token alone: unknown, disabled, unclaimed or
+    // member-gate-closed identities cannot become a Session.
+    let Some(role) = identity_role(&state, &user_id) else {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    };
+    // Strict Owner agreement: the fixed Owner id is the only Owner Session, and a
+    // member row can never be served as one.
+    if (role == UserRole::Owner) != (user_id == auth::CLOUD_OWNER_ID) {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
+    let member = role == UserRole::Member;
+    // A member's editor belongs to the member's own Core. No Owner draft, editor
+    // proof or data directory is involved in admitting a member: the Session gets a
+    // Host-minted client id and the tenant child derives its own non-Desktop editor
+    // from its own epoch and user id.
+    let (client_id, identity) = if member {
+        match new_token() {
+            Ok(client_id) => (client_id, Value::Null),
+            Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable"),
+        }
+    } else {
+        let identity = match state
+            .core
+            .request("host.editor.resolve", json!(editor))
+            .await
+        {
+            Ok(reply) if reply.error.is_none() => reply.result.unwrap_or(Value::Null),
+            _ => return error(StatusCode::UNAUTHORIZED, "editor_resume_denied"),
+        };
+        let Some(client_id) = identity["clientId"].as_str().map(str::to_owned) else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable");
+        };
+        (client_id, identity)
     };
     let ticket = matches!(grant, LoginGrant::Ticket(_));
     let result = match grant {
-        LoginGrant::Password(login) => state.sessions.issue_cloud_with_device(
-            login.generation,
-            client_id.to_owned(),
-            &login.user,
-            device,
-        ),
+        LoginGrant::Password(login) => {
+            state
+                .sessions
+                .issue_cloud_with_device(login.generation, client_id, &login.user, device)
+        }
         LoginGrant::Ticket(grant) => {
             state
                 .sessions
-                .issue_ticket_with_device(grant, client_id.to_owned(), device)
+                .issue_ticket_with_device(grant, client_id, device)
         }
     };
     match result {
         Ok((token, session)) => {
+            let mut body = json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"token":token,"clientId":session.client_id,"cloudUser":state.sessions.cloud_user(&session),"deviceId":session.device_id,"epoch":state.epoch,"channels":if !member && state.channels.is_some() { "desktop" } else { "unsupported" }});
+            // A member has no Host file transfers, Host channels or Owner editor: the
+            // tenant surface is a separate, currently unavailable seam, and claiming
+            // otherwise would invite uploads this boundary cannot place safely.
+            body["fileTransfers"] = if member {
+                json!({"enabled": false, "reason": "tenant_file_transfers_unavailable"})
+            } else {
+                downloads::capabilities(&state)
+            };
+            if !member {
+                body["editorProof"] = identity["proof"].clone();
+                body["ownerId"] = identity["ownerId"].clone();
+            }
             let mut response = state.sessions.timing(&session);
-            response.as_object_mut().expect("session timing").extend(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"token":token,"clientId":session.client_id,"cloudUser":state.sessions.cloud_user(&session),"deviceId":session.device_id,"editorProof":identity["proof"],"ownerId":identity["ownerId"],"epoch":state.epoch,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}).as_object().expect("session response").clone());
+            response
+                .as_object_mut()
+                .expect("session timing")
+                .extend(body.as_object().expect("session response").clone());
             Json(response).into_response()
         }
         Err(DeviceLoginFailure::Revoked) => error(StatusCode::UNAUTHORIZED, "device_revoked"),
@@ -948,6 +1303,48 @@ async fn resume_session(
     Extension(session): Extension<Arc<Session>>,
     Json(body): Json<SessionResume>,
 ) -> Response {
+    // A member has no Owner editor and no Owner draft registry: resume answers from the
+    // Session and the identity store alone, and never asks the Owner's Core for an
+    // editor on the member's behalf.
+    match session_role(&state, &session) {
+        Some(UserRole::Member) => {
+            if body.fork {
+                return error(StatusCode::CONFLICT, "fork_unavailable");
+            }
+            if body
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.client_id != session.client_id)
+            {
+                return error(StatusCode::UNAUTHORIZED, "editor_resume_denied");
+            }
+            if !state.sessions.is_live(&session) {
+                return error(StatusCode::UNAUTHORIZED, "session_required");
+            }
+            let mut identity = json!({
+                "protocolVersion": HOST_WEB_PROTOCOL_VERSION,
+                "clientId": session.client_id,
+                "cloudUser": state.sessions.cloud_user(&session),
+                "deviceId": session.device_id,
+                "fileTransfers": {"enabled": false, "reason": "tenant_file_transfers_unavailable"},
+                "channels": "unsupported",
+            });
+            identity
+                .as_object_mut()
+                .expect("member identity")
+                .extend(
+                    state
+                        .sessions
+                        .timing(&session)
+                        .as_object()
+                        .expect("session timing")
+                        .clone(),
+                );
+            return Json(identity).into_response();
+        }
+        Some(UserRole::Owner) => {}
+        None => return error(StatusCode::UNAUTHORIZED, "session_required"),
+    }
     // A browser reopened without a tab editor uses its persisted ordinary
     // Bearer only to create a fresh editor. Restoring an existing editor always
     // requires its Core proof; a caller cannot select another tab's drafts.
@@ -1351,10 +1748,19 @@ fn cloud_member_failure(failure: auth::CloudMemberFailure) -> Response {
     error(status, code)
 }
 
-async fn capabilities(State(state): State<WebState>) -> Json<Value> {
-    Json(
-        json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":true,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}),
-    )
+async fn capabilities(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+) -> Json<Value> {
+    // A member is told the truth about its own surface: Host uploads, Host downloads,
+    // the Host channel bridge and the approval UI all belong to the Owner's machine
+    // and its nodes, and the tenant file-transfer seam does not exist yet.
+    match session_role(&state, &session) {
+        Some(UserRole::Member) => Json(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":false,"approval":false,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":{"enabled":false,"reason":"tenant_file_transfers_unavailable"},"channels":"unsupported"})),
+        _ => Json(
+            json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":true,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}),
+        ),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1408,9 +1814,23 @@ async fn request(
     let Ok(Json(mut body)) = body else {
         return error(StatusCode::BAD_REQUEST, "operation_not_admitted");
     };
-    let Ok(_permit) = state.requests.clone().try_acquire_owned() else {
-        return error(StatusCode::TOO_MANY_REQUESTS, "request_capacity");
+    let _permit = match state.requests.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => return error(StatusCode::TOO_MANY_REQUESTS, "request_capacity"),
     };
+    // Which runtime serves this request is decided by the live identity, not by the
+    // Session row alone: a member runs on its own tenant child and never on the
+    // Owner's Core, the Owner's event log, a Host node or a Host path.
+    let role = match session_role(&state, &session) {
+        Some(role) => role,
+        None => return error(StatusCode::UNAUTHORIZED, "session_required"),
+    };
+    if role == UserRole::Member {
+        // The Owner-side transition gate is not taken for a member: the tenant
+        // boundary owns that work, and the guard must not outlive the move below.
+        drop(_transition);
+        return member_request(state, session, body).await;
+    }
     // Boundary multi-user simulation: admission runs before Core — and before
     // any Host-owned operation below — sees the request, and is skipped entirely
     // in single-user mode. `owner` is the Host's own verdict for this Session,
@@ -1540,24 +1960,108 @@ async fn request(
     }
 }
 
+/// A member request never reaches the Owner's Core, the Owner's event log, the Host's
+/// nodes, the Host's filesystem, the Host's channels or its update feed. It runs on
+/// the member's own tenant child with `is_owner = false`, and a tenant that cannot be
+/// opened fails closed with no fallback to any Owner path.
+async fn member_request(
+    state: WebState,
+    session: Arc<Session>,
+    mut body: OperationRequest,
+) -> Response {
+    // Core idempotency receipts are namespaced per identity on the Owner path; the
+    // member keeps the same rule so a replayed command id can never collide across
+    // accounts inside one installation.
+    if matches!(
+        body.operation,
+        operations::Operation::CampCreate | operations::Operation::MemberCreate
+    ) {
+        if scope_web_create_command_id(&session.cloud_user_id, &body.operation, &mut body.params)
+            .is_none()
+        {
+            return error(StatusCode::BAD_REQUEST, "invalid_command_id");
+        }
+    } else if matches!(body.operation, operations::Operation::Reconcile) {
+        if let Some(
+            op @ (operations::Operation::CampCreate | operations::Operation::MemberCreate),
+        ) = body
+            .params
+            .get("operation")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+        {
+            if body
+                .params
+                .get_mut("params")
+                .and_then(|p| scope_web_create_command_id(&session.cloud_user_id, &op, p))
+                .is_none()
+            {
+                return error(StatusCode::BAD_REQUEST, "invalid_command_id");
+            }
+        }
+    }
+    let tenant = match state.tenants.get_or_open(&session.cloud_user_id).await {
+        Ok(tenant) => tenant,
+        Err(failure) => {
+            // The Host's own log keeps the typed reason; the browser gets one small
+            // refusal. There is no Owner-Core fallback on this path.
+            eprintln!(
+                "loom-web: member tenant unavailable for {}: {failure:#}",
+                session.cloud_user_id
+            );
+            return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable");
+        }
+    };
+    // The editor is a Host-verified Web identity, the tenant child derives its own
+    // non-Desktop editor from it, and `is_owner` is hard `false`.
+    let Ok(editor) = DraftClient::verified_web(&session.client_id) else {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    };
+    let result = tokio::time::timeout(
+        body.operation.timeout(),
+        tenant.core.request_for_editor_as_owner(
+            body.operation.method(),
+            body.params,
+            editor,
+            false,
+        ),
+    )
+    .await;
+    match result {
+        Ok(Ok(reply)) => Json(
+            json!({"result":reply.result.map(|value| body.operation.project(value)),"error":reply.error}),
+        )
+        .into_response(),
+        Ok(Err(failure)) => {
+            eprintln!(
+                "loom-web: member core refused {}: {failure:#}",
+                session.cloud_user_id
+            );
+            error(StatusCode::SERVICE_UNAVAILABLE, "core_unavailable")
+        }
+        Err(_) => error(StatusCode::GATEWAY_TIMEOUT, "result_unavailable"),
+    }
+}
+
 /// The snapshot marker. It carries no event id: it tells the client to take a
 /// new authorized snapshot instead of continuing a sequence.
-fn resync_frame(state: &WebState) -> Event {
+fn resync_frame(epoch: &str) -> Event {
     Event::default()
         .event("resync")
-        .data(json!({"epoch":state.epoch,"revision":0}).to_string())
+        .data(json!({"epoch":epoch,"revision":0}).to_string())
 }
 
 /// The one place an invalidation payload is built, shared by replayed and live
-/// frames so they are indistinguishable. `revision` is the process-wide id, not
-/// a per-connection counter, and the multi-user boundary is applied to both.
+/// frames so they are indistinguishable. `revision` is the log's own id, not a
+/// per-connection counter. `visible` is the Owner's multi-user simulation view
+/// (`None` for a tenant stream, which is already private to one identity and
+/// must never be filtered by the Owner's shared-state rules).
 fn invalidation_payload(
-    state: &WebState,
-    session: &Session,
+    epoch: &str,
+    visible: Option<(&multiuser::Multiuser, &str)>,
     change: &Value,
     revision: u64,
 ) -> Value {
-    let mut payload = json!({"epoch":state.epoch,"revision":revision});
+    let mut payload = json!({"epoch":epoch,"revision":revision});
     if change["method"] == "preferences.tasks_changed" {
         payload["tasksChanged"] = json!(true);
     }
@@ -1589,16 +2093,14 @@ fn invalidation_payload(
                     .map(|ids| ids.iter().filter_map(|id| id.as_str()).collect::<Vec<_>>()).unwrap_or_default()}]);
         }
     }
-    // Multi-user boundary: drop message invalidations for camps this user cannot
-    // see; the thread id never leaks.
-    if state.multiuser.enabled() {
+    // Multi-user boundary (Owner simulation only): drop message invalidations for
+    // camps this user cannot see; the thread id never leaks.
+    if let Some((multiuser, user)) = visible && multiuser.enabled() {
         if let Some(messages) = payload.get_mut("messages").and_then(Value::as_array_mut) {
             messages.retain(|message| {
-                message["threadId"].as_str().is_some_and(|thread_id| {
-                    state
-                        .multiuser
-                        .camp_visible(&session.cloud_user_id, thread_id)
-                })
+                message["threadId"]
+                    .as_str()
+                    .is_some_and(|thread_id| multiuser.camp_visible(user, thread_id))
             });
             if messages.is_empty() {
                 payload
@@ -1616,6 +2118,13 @@ async fn events(
     Extension(session): Extension<Arc<Session>>,
     headers: HeaderMap,
 ) -> Response {
+    // Streams are identity-checked at open and on every frame below, so disabling or
+    // deleting an identity also ends its long-lived connection.
+    match session_role(&state, &session) {
+        Some(UserRole::Member) => return member_events(state, session, headers).await,
+        Some(UserRole::Owner) => {}
+        None => return error(StatusCode::UNAUTHORIZED, "session_required"),
+    }
     let Ok(permit) = session.streams.clone().try_acquire_owned() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "subscription_capacity");
     };
@@ -1633,10 +2142,10 @@ async fn events(
         // that cannot continue from the client's id starts with an authorized
         // snapshot before showing live.
         if replay.resync {
-            yield Ok::<_, Infallible>(resync_frame(&state));
+            yield Ok::<_, Infallible>(resync_frame(&state.epoch));
         }
         for (seq, change) in replay.frames {
-            let payload = invalidation_payload(&state, &session, &change, seq);
+            let payload = invalidation_payload(&state.epoch, Some((state.multiuser.as_ref(), session.cloud_user_id.as_str())), &change, seq);
             yield Ok::<_, Infallible>(Event::default().id(event_id(&state.epoch, seq)).event("invalidate").data(payload.to_string()));
             // Bound browser refresh work during Runtime output bursts.
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1655,7 +2164,7 @@ async fn events(
                             // Already covered by the snapshot or by the replay above.
                             if seq <= watermark { continue; }
                             watermark = seq;
-                            let payload = invalidation_payload(&state, &session, &change, seq);
+                            let payload = invalidation_payload(&state.epoch, Some((state.multiuser.as_ref(), session.cloud_user_id.as_str())), &change, seq);
                             yield Ok::<_, Infallible>(Event::default().id(event_id(&state.epoch, seq)).event("invalidate").data(payload.to_string()));
                             // Bound browser refresh work during Runtime output bursts.
                             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1663,10 +2172,87 @@ async fn events(
                         // The hub and this stream publish the same contract: a
                         // dropped invalidation always ends in a snapshot.
                         Ok(HubEvent::Resync) => {
-                            yield Ok::<_, Infallible>(resync_frame(&state));
+                            yield Ok::<_, Infallible>(resync_frame(&state.epoch));
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
-                            yield Ok::<_, Infallible>(resync_frame(&state));
+                            yield Ok::<_, Infallible>(resync_frame(&state.epoch));
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            }
+        }
+    };
+    Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
+        .into_response()
+}
+
+/// The member invalidation stream. It subscribes to the member's **own** tenant
+/// event log (own epoch, own ids) and never to the Owner's log, and it re-checks the
+/// identity on every tick so a disabled or deleted account loses its long-lived
+/// connection instead of streaming until the Session expires.
+async fn member_events(state: WebState, session: Arc<Session>, headers: HeaderMap) -> Response {
+    let Ok(permit) = session.streams.clone().try_acquire_owned() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "subscription_capacity");
+    };
+    let tenant = match state.tenants.get_or_open(&session.cloud_user_id).await {
+        Ok(tenant) => tenant,
+        Err(failure) => {
+            eprintln!(
+                "loom-web: member stream has no tenant for {}: {failure:#}",
+                session.cloud_user_id
+            );
+            return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable");
+        }
+    };
+    let log = tenant.events.clone();
+    let epoch = log.epoch.clone();
+    let mut live = log.subscribe();
+    let cursor = last_event_id(&headers);
+    let replay = log.replay(cursor.as_ref());
+    let sessions = state.sessions.clone();
+    let identities = state.identities.clone();
+    let deployment = state.deployment;
+    let user_id = session.cloud_user_id.clone();
+    let mut revoked = session.revoked.subscribe();
+    let mut expiry = session.expires_at.subscribe();
+    let stream = async_stream::stream! {
+        let _permit = permit;
+        let mut watermark = replay.watermark;
+        if replay.resync {
+            yield Ok::<_, Infallible>(resync_frame(&epoch));
+        }
+        for (seq, change) in replay.frames {
+            let payload = invalidation_payload(&epoch, None, &change, seq);
+            yield Ok::<_, Infallible>(Event::default().id(event_id(&epoch, seq)).event("invalidate").data(payload.to_string()));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        loop {
+            // The identity store, not the Session row, decides whether this stream
+            // may continue: a disabled member or a closed member door ends it now.
+            let live_identity = live_role(&identities, deployment, &user_id).is_some();
+            if !live_identity || !sessions.is_live(&session) { break; }
+            let remaining = Duration::from_millis((*expiry.borrow_and_update()).saturating_sub(sessions.now()));
+            tokio::select! {
+                biased;
+                _ = revoked.changed() => break,
+                _ = expiry.changed() => continue,
+                _ = tokio::time::sleep(remaining.min(Duration::from_secs(60))) => continue,
+                frame = live.recv() => {
+                    match frame {
+                        Ok(HubEvent::Invalidate { seq, change }) => {
+                            if seq <= watermark { continue; }
+                            watermark = seq;
+                            let payload = invalidation_payload(&epoch, None, &change, seq);
+                            yield Ok::<_, Infallible>(Event::default().id(event_id(&epoch, seq)).event("invalidate").data(payload.to_string()));
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                        Ok(HubEvent::Resync) => {
+                            yield Ok::<_, Infallible>(resync_frame(&epoch));
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            yield Ok::<_, Infallible>(resync_frame(&epoch));
                         }
                         Err(broadcast::error::RecvError::Closed) => break,
                     }
@@ -1839,6 +2425,490 @@ async fn load_asset_cache(root: &std::path::Path) -> std::collections::HashMap<S
             && digest.bytes().all(|b| b.is_ascii_hexdigit())
     });
     entries
+}
+
+// ---------------------------------------------------------------------------
+// Identity HTTP surface (`/api/v1/auth/*`)
+//
+// Every handler is a thin admission decision over the identity store. None of them
+// reads a role, an owner flag or a user id from the request body: the account a
+// handler acts on is either the one the store just verified, the one the invite
+// admitted, or the one bound to the verified Session.
+// ---------------------------------------------------------------------------
+
+fn identity_failure(failure: IdentityError) -> Response {
+    let status = match &failure {
+        IdentityError::Storage(_) => StatusCode::SERVICE_UNAVAILABLE,
+        IdentityError::UserNotFound => StatusCode::NOT_FOUND,
+        IdentityError::InvalidCredentials
+        | IdentityError::UserDisabled
+        | IdentityError::InvalidBootstrapCode
+        | IdentityError::InviteInvalid => StatusCode::UNAUTHORIZED,
+        IdentityError::MemberLoginDisabled
+        | IdentityError::PublicRegistrationDisabled
+        | IdentityError::BootstrapLocked
+        | IdentityError::OwnerAlreadyBound
+        | IdentityError::OwnerMismatch => StatusCode::FORBIDDEN,
+        IdentityError::CredentialAlreadyBound | IdentityError::CannotModifyOwner => {
+            StatusCode::CONFLICT
+        }
+        IdentityError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+    };
+    error(status, failure.code())
+}
+
+fn oauth_failure(failure: oauth::OAuthError) -> Response {
+    let status = match failure.code() {
+        "oauth_provider_disabled" | "oauth_client_unavailable" => StatusCode::NOT_IMPLEMENTED,
+        "oauth_capacity" | "oauth_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
+        "oauth_https_required" | "oauth_invalid_origin" => StatusCode::CONFLICT,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    error(status, failure.code())
+}
+
+/// One redirect with no body. The Web entry is a single document app, so the only
+/// thing a browser may be sent to is a same-origin fragment: a ticket lands in
+/// `/#login-ticket=…`, a refusal in `/#login-error=…`, and a successful bind in
+/// `/?section=account`.
+fn redirect(location: &str) -> Response {
+    let mut response = StatusCode::FOUND.into_response();
+    match HeaderValue::from_str(location) {
+        Ok(value) => {
+            response.headers_mut().insert(header::LOCATION, value);
+        }
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "redirect_invalid"),
+    }
+    response
+}
+
+fn oauth_redirect_error(code: &str) -> Response {
+    let bounded: String = code
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+        .take(64)
+        .collect();
+    let code = if bounded.is_empty() {
+        "oauth_failed".to_owned()
+    } else {
+        bounded
+    };
+    redirect(&format!("/#login-error={code}"))
+}
+
+/// The public policy projection. It carries no credential, hash, invite token or
+/// Session, and it is what the login screen needs before any identity exists.
+async fn auth_status(State(state): State<WebState>) -> Response {
+    let settings = state.identities.settings();
+    let (github, google) = state.oauth.providers_enabled();
+    Json(json!({
+        "deployment": if state.deployment.is_personal() { "personal" } else { "server" },
+        "settings": settings,
+        "publicRegistration": false,
+        "lockdownActive": !settings.allow_member_login,
+        "ownerClaimRequired": !settings.owner_github_bound,
+        "providers": {"github": github, "google": google},
+        "ownerLogin": {"github": github},
+        "memberLogin": {
+            "password": settings.allow_member_login,
+            "github": settings.allow_member_login && github,
+            "google": settings.allow_member_login && google,
+            "inviteRequired": true,
+        },
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PasswordLogin {
+    identifier: String,
+    password: String,
+}
+
+/// Password login: the store verifies the secret, the policy and the account
+/// status, then this handler mints one per-identity ticket. The Session itself is
+/// issued at redemption, where the identity is re-checked a third time.
+async fn auth_login(
+    State(state): State<WebState>,
+    body: std::result::Result<Json<PasswordLogin>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    let user = match state
+        .identities
+        .authenticate_password(&body.identifier, &body.password, None)
+    {
+        Ok(user) => user,
+        Err(failure) => return identity_failure(failure),
+    };
+    let ticket = match state.sessions.login_ticket_for_user(&user.id) {
+        Ok(ticket) => ticket,
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "session_storage_unavailable"),
+    };
+    Json(json!({"ticket": ticket, "user": user})).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InviteToken {
+    token: String,
+}
+
+async fn auth_invite_validate(
+    State(state): State<WebState>,
+    body: std::result::Result<Json<InviteToken>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    match state.identities.validate_invite(&body.token) {
+        Ok(invite) => Json(json!({"invite": invite})).into_response(),
+        Err(failure) => identity_failure(failure),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InviteRedeem {
+    token: String,
+    display_name: String,
+    identifier: String,
+    password: String,
+}
+
+/// Invite redemption with a password. Public registration stays closed for good:
+/// an account exists only because an Owner-issued invite admitted it.
+async fn auth_invite_redeem(
+    State(state): State<WebState>,
+    body: std::result::Result<Json<InviteRedeem>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    let user = match state.identities.redeem_invite_with_password(
+        &body.token,
+        &body.display_name,
+        &body.identifier,
+        &body.password,
+    ) {
+        Ok(user) => user,
+        Err(failure) => return identity_failure(failure),
+    };
+    let ticket = match state.sessions.login_ticket_for_user(&user.id) {
+        Ok(ticket) => ticket,
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "session_storage_unavailable"),
+    };
+    Json(json!({"ticket": ticket, "user": user})).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OAuthStart {
+    #[serde(default)]
+    intent: Option<String>,
+    #[serde(default)]
+    bootstrap_code: Option<String>,
+    #[serde(default)]
+    invite_token: Option<String>,
+}
+
+/// The callback origin the provider is told to return to. An operator-declared
+/// public origin wins; otherwise the request's own Host header is used, which the
+/// boundary middleware has already matched against a real interface.
+fn callback_origin(state: &WebState, headers: &HeaderMap) -> Option<String> {
+    if let Some(origin) = state.network.public_origin() {
+        return Some(origin.to_owned());
+    }
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    Some(format!("http://{host}"))
+}
+
+/// Start a provider round trip. `bind` is the one intent that needs an existing
+/// identity, and it takes that identity from the verified Session — never from the
+/// body — after checking the Bearer here, before a redirect exists at all.
+async fn auth_oauth_start(
+    State(state): State<WebState>,
+    Path(provider): Path<String>,
+    headers: HeaderMap,
+    body: std::result::Result<Json<OAuthStart>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(provider) = OAuthProvider::parse(&provider) else {
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    };
+    // An empty body is the plain login intent, which keeps the route usable from a
+    // plain link while still demanding JSON when anything is supplied.
+    let body = match body {
+        Ok(Json(body)) => body,
+        Err(_) => OAuthStart {
+            intent: None,
+            bootstrap_code: None,
+            invite_token: None,
+        },
+    };
+    let intent = match body.intent.as_deref().unwrap_or("login") {
+        "login" => OAuthIntent::Login,
+        "claimOwner" => OAuthIntent::ClaimOwner {
+            bootstrap_code: body.bootstrap_code,
+        },
+        "bind" => {
+            let Some(session) = bearer_session(&state, &headers) else {
+                return error(StatusCode::UNAUTHORIZED, "session_required");
+            };
+            OAuthIntent::BindSelf {
+                user_id: session.cloud_user_id.clone(),
+            }
+        }
+        "invite" => {
+            let Some(token) = body.invite_token else {
+                return error(StatusCode::BAD_REQUEST, "identity_invite_invalid");
+            };
+            // Validated now so an expired or spent invite never starts a provider
+            // round trip; redemption re-checks it after the provider answers.
+            if state.identities.validate_invite(&token).is_err() {
+                return error(StatusCode::BAD_REQUEST, "identity_invite_invalid");
+            }
+            OAuthIntent::RedeemInvite { invite_token: token }
+        }
+        _ => return error(StatusCode::BAD_REQUEST, "identity_invalid_input"),
+    };
+    if matches!(&intent, OAuthIntent::ClaimOwner { .. })
+        && state.identities.settings().owner_github_bound
+    {
+        return error(StatusCode::CONFLICT, "identity_owner_already_bound");
+    }
+    let Some(origin) = callback_origin(&state, &headers) else {
+        return error(StatusCode::CONFLICT, "oauth_invalid_origin");
+    };
+    let secure_cookie = origin.starts_with("https://");
+    let started = match state.oauth.start(provider, intent, &origin, secure_cookie) {
+        Ok(started) => started,
+        Err(failure) => return oauth_failure(failure),
+    };
+    let mut response = Json(json!({"redirectUrl": started.redirect_url})).into_response();
+    match HeaderValue::from_str(&started.set_cookie) {
+        Ok(value) => {
+            response.headers_mut().insert(header::SET_COOKIE, value);
+        }
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "oauth_unavailable"),
+    }
+    response
+}
+
+/// What one completed provider round trip authorizes.
+enum OAuthOutcome {
+    /// A verified identity that now holds a fresh per-identity ticket.
+    Ticket(String),
+    /// A credential linked to an account that was already signed in.
+    Bound,
+}
+
+fn percent_decode(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' => {
+                let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                index += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn query_value(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name == key).then(|| percent_decode(value)).flatten()
+    })
+}
+
+fn provider_kind(provider: OAuthProvider) -> CredentialKind {
+    match provider {
+        OAuthProvider::Github => CredentialKind::Github,
+        OAuthProvider::Google => CredentialKind::Google,
+    }
+}
+
+/// The provider redirect. The browser arriving here carries only the provider's
+/// own bounded keys and the state cookie the start call set, so this handler never
+/// trusts an identity from the URL: the pending record decides the intent and the
+/// store decides whether that intent may succeed.
+async fn auth_oauth_callback(
+    State(state): State<WebState>,
+    Path(provider): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let Some(provider) = OAuthProvider::parse(&provider) else {
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    };
+    let query = uri.query().unwrap_or_default();
+    if query_value(query, "error").is_some() {
+        // The provider refused or the user cancelled: one bounded code, never the
+        // provider's free-text description.
+        return oauth_redirect_error("oauth_provider_rejected");
+    }
+    let Some(code) = query_value(query, "code") else {
+        return oauth_redirect_error("oauth_invalid_state");
+    };
+    let Some(pending_state) = query_value(query, "state") else {
+        return oauth_redirect_error("oauth_invalid_state");
+    };
+    let cookie = headers.get(header::COOKIE).and_then(|value| value.to_str().ok());
+    let (intent, identity) = match state
+        .oauth
+        .complete(provider, &code, &pending_state, cookie)
+        .await
+    {
+        Ok(done) => done,
+        Err(failure) => return oauth_redirect_error(failure.code()),
+    };
+    let kind = provider_kind(identity.provider);
+    let login_or_email = identity.login.clone().or_else(|| identity.email.clone());
+    let outcome = match intent {
+        OAuthIntent::ClaimOwner { bootstrap_code } => {
+            // The Owner anchor is always a GitHub numeric id; the store enforces the
+            // pin, the one-time code and uniqueness, and refuses once bound.
+            if identity.provider != OAuthProvider::Github {
+                return oauth_redirect_error("owner_requires_github");
+            }
+            let Some(login) = identity.login.as_deref() else {
+                return oauth_redirect_error("oauth_invalid_profile");
+            };
+            state
+                .identities
+                .claim_owner_github(
+                    &identity.subject,
+                    login,
+                    identity.email.as_deref(),
+                    identity.avatar_url.as_deref(),
+                    bootstrap_code.as_deref(),
+                )
+                .map(|user| OAuthOutcome::Ticket(user.id))
+        }
+        OAuthIntent::Login => state
+            .identities
+            .authenticate_oauth(kind, &identity.subject, None)
+            .map(|user| OAuthOutcome::Ticket(user.id)),
+        OAuthIntent::BindSelf { user_id } => {
+            // The account must still be the one the start call proved and must still
+            // be live: disabling it between start and callback kills the bind.
+            if identity_role(&state, &user_id).is_none() {
+                return oauth_redirect_error("identity_user_disabled");
+            }
+            state
+                .identities
+                .bind_oauth_credential(
+                    &user_id,
+                    kind,
+                    &identity.subject,
+                    login_or_email.as_deref(),
+                    Some(identity.email_verified),
+                )
+                .map(|_| OAuthOutcome::Bound)
+        }
+        OAuthIntent::RedeemInvite { invite_token } => state
+            .identities
+            .redeem_invite_with_oauth(
+                &invite_token,
+                kind,
+                &identity.subject,
+                &identity.display_name,
+                login_or_email.as_deref(),
+                Some(identity.email_verified),
+                identity.avatar_url.as_deref(),
+            )
+            .map(|user| OAuthOutcome::Ticket(user.id)),
+    };
+    match outcome {
+        Ok(OAuthOutcome::Bound) => redirect("/?section=account"),
+        Ok(OAuthOutcome::Ticket(user_id)) => {
+            match state.sessions.login_ticket_for_user(&user_id) {
+                Ok(ticket) => redirect(&format!("/#login-ticket={ticket}")),
+                Err(_) => oauth_redirect_error("session_storage_unavailable"),
+            }
+        }
+        Err(failure) => oauth_redirect_error(failure.code()),
+    }
+}
+
+/// The caller's own account. It is read from the verified Session and nowhere else,
+/// so one identity can never inspect another through this route.
+async fn auth_me(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+) -> Response {
+    let Some(user) = state.identities.get_user(&session.cloud_user_id) else {
+        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    };
+    let (github, google) = state.oauth.providers_enabled();
+    Json(json!({
+        "user": user,
+        "credentials": state.identities.list_credentials_for_user(&session.cloud_user_id),
+        "cloudUser": state.sessions.cloud_user(&session),
+        "deviceId": session.device_id,
+        "deployment": if state.deployment.is_personal() { "personal" } else { "server" },
+        "providers": {"github": github, "google": google},
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SelfPassword {
+    identifier: String,
+    password: String,
+}
+
+/// Setting or replacing the caller's own password. The actor is the Session's own
+/// identity, so this can only ever touch one account; the store still enforces the
+/// policy, the length and the hash.
+async fn auth_me_password(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    body: std::result::Result<Json<SelfPassword>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    let user_id = session.cloud_user_id.clone();
+    match state
+        .identities
+        .set_password_credential(&user_id, &body.identifier, &body.password, &user_id)
+    {
+        Ok(credential) => Json(json!({"credential": credential})).into_response(),
+        Err(failure) => identity_failure(failure),
+    }
+}
+
+/// Removing one of the caller's own credentials. The store refuses the Owner's
+/// GitHub anchor and any account's last credential, so this cannot lock an identity
+/// out of itself.
+async fn auth_me_credential_delete(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(credential_id): Path<String>,
+) -> Response {
+    match state
+        .identities
+        .unbind_credential(&session.cloud_user_id, &credential_id)
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(failure) => identity_failure(failure),
+    }
 }
 
 #[cfg(test)]

@@ -37,6 +37,8 @@ enum Command {
     Run(RunArgs),
     /// Private parent-pipe adapter for one isolated member Core.
     TenantCore(TenantCoreArgs),
+    /// Offline recovery on a stopped Host; never expose this over HTTP.
+    AuthResetOwner { #[arg(long)] data_dir: PathBuf },
     /// Generate a management token for an operator. Treat stdout as a secret.
     Token,
     /// Prepare only the explicitly selected private directory and print path arguments.
@@ -183,9 +185,7 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
                 if envelope.method == "core.shutdown" { shutdown_id = Some(envelope.id); break; }
                 // Defense in depth: even the private member transport cannot
                 // invoke the Host's global controls.
-                if ["push.", "mcp.", "runtime.startup.", "runtime.environment.", "runtime.environmentLegacy.", "diagnostics.", "missions.workspace.", "missions.cleanup.", "channels.", "updates.", "skills.import."]
-                    .iter().any(|prefix| envelope.method.starts_with(prefix))
-                    || matches!(envelope.method.as_str(), "skills.reconcile" | "skills.delete") {
+                if !member_operation_allowed(&envelope.method, &envelope.params) {
                     tenant_frame(&output, json!({"id":envelope.id,"error":{"code":"owner_only"}})).await?;
                     continue;
                 }
@@ -225,6 +225,27 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
     result
 }
 
+// Exact methods only: newly added Core operations must not gain member access
+// by inheriting a namespace. Native agent execution remains off for members.
+fn member_operation_allowed(method: &str, params: &serde_json::Value) -> bool {
+    match method {
+        "threads.create" | "camps.create" => params.as_object().is_some_and(|p| {
+            ["workspace", "projectPath", "projectRoot", "cwd", "directory", "runtime"].iter()
+                .all(|key| p.get(*key).is_none_or(serde_json::Value::is_null))
+            && p.get("projectBindingKind").is_none_or(|v| v.is_null() || v.as_str() == Some("quick_chat"))
+        }),
+        "state.snapshot" | "bootstrap.get" | "camps.list" | "camps.get" | "threads.list" |
+        "threads.open" | "threads.rename" | "threads.setHidden" | "threads.hiddenList" |
+        "members.list" | "messages.list" | "commands.reconcile" | "navigation.findThread" |
+        "agentRunExecution.page" | "agentRunExecution.changes" | "tasks.list" | "tasks.get" |
+        "memory.export" | "memory.create" | "memory.revise" | "memory.retire" | "memory.reactivate" |
+        "memory.forget" | "notifications.inbox" | "notifications.changesSince" |
+        "notifications.preference.get" | "notifications.preference.update" |
+        "notifications.acknowledge" | "singleChat.list" | "singleChat.get" => true,
+        _ => false,
+    }
+}
+
 pub fn run_host() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     // Desktop keeps its existing explicit path/config arguments and parent pipe.
@@ -244,6 +265,15 @@ pub fn run_host() -> Result<()> {
     } else {
         match Cli::parse().command {
             Command::TenantCore(args) => return run_tenant_core(args),
+            Command::AuthResetOwner { data_dir } => {
+                anyhow::ensure!(data_dir.is_absolute() && data_dir.is_dir(), "an existing absolute data directory is required");
+                let _lease = loom_core::core_data_dir_lock::CoreDataDirLease::acquire(&data_dir)?;
+                let credentials = loom_web::WebSessions::open(&data_dir, None)?;
+                credentials.close()?;
+                let changed = loom_web::reset_owner_github(&data_dir)?;
+                println!("{}", serde_json::json!({"ownerBindingCleared": changed}));
+                return Ok(());
+            }
             Command::Token => {
                 println!("{}", loom_web::new_token()?);
                 return Ok(());

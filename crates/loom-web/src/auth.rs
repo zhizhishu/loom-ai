@@ -20,6 +20,12 @@ pub const SESSION_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const RENEWAL_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const LOGIN_TICKET_LIFETIME: Duration = Duration::from_secs(120);
 const MAX_SESSIONS: usize = 32;
+/// Concurrent login tickets. A ticket is one-time, short-lived and bound to one
+/// exact cloud identity, so several can be outstanding at once: the desktop Owner
+/// ticket plus one per member login the Web gateway mints after verifying the
+/// identity store. Aging is explicit (expired rows first, then the oldest), so a
+/// burst of logins can never lock the boundary out.
+const MAX_LOGIN_TICKETS: usize = 32;
 /// Login-device registry bound for the private v2 document. Aging is explicit:
 /// revoked rows are eviction candidates before live-capable rows, so repeated
 /// revocation cannot permanently consume every login slot.
@@ -30,7 +36,9 @@ const LOGIN_ATTEMPTS: usize = 12;
 const LOGIN_WINDOW: Duration = Duration::from_secs(60);
 const STORE_FILE: &str = "web-auth.json";
 /// Additional fixed member identities for boundary multi-user simulation are
-/// read from this environment variable as `userId=token,userId=token`.
+/// read from this environment variable as `userId=token,userId=token`. The token
+/// text only bounds and de-duplicates the configured rows: a configured Token is
+/// no longer a login credential, and only the roster projection survives.
 pub const CLOUD_USERS_ENV: &str = "LOOM_CLOUD_USERS";
 /// The administrator Token is always the fixed Owner identity of this boundary.
 pub const CLOUD_OWNER_ID: &str = "owner";
@@ -60,7 +68,9 @@ struct SessionState {
     devices: Vec<StoredDevice>,
     attempts: VecDeque<Instant>,
     generation: u64,
-    ticket: Option<LoginTicket>,
+    /// Outstanding one-time login tickets, each bound to the exact identity it may
+    /// issue. Memory-only: a restart, `rotate`, `close` or `suspend` drops them.
+    tickets: Vec<LoginTicket>,
     /// Configuration members plus the durable (Owner-created) member table.
     cloud_users: CloudUsers,
 }
@@ -111,17 +121,18 @@ struct StoredDevice {
     #[serde(default)]
     revoked_at: Option<u64>,
 }
-/// One persisted Owner-created member account. Only the Token digest is stored:
-/// the Token is returned once at creation and never written, logged or projected,
-/// so a copied document cannot yield a usable member credential.
+/// One persisted Owner-created member account. The row keeps its historical
+/// shape - one unique 32-byte digest per member - but that digest no longer
+/// authenticates anything: the value hashed into it is discarded at creation, so
+/// no credential exists that could ever match it. A copied document therefore
+/// yields no usable member credential.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoredMember {
     id: String,
     display_name: String,
-    /// `digest(b"rovai-cloud-user-v1\0", token)`: the same kind `CloudUsers::parse`
-    /// derives, so configuration members and durable members share one Token
-    /// namespace and one persisted digest shape.
+    /// Opaque, unique 32-byte value kept only for the historical row shape and its
+    /// uniqueness invariant. Reading it authenticates nothing.
     digest: [u8; 32],
     created_at: u64,
 }
@@ -253,10 +264,26 @@ pub enum DeviceRevokeFailure {
 struct LoginTicket {
     digest: [u8; 32],
     expires_at: Instant,
+    /// The exact identity this ticket may issue. Stored verbatim and compared
+    /// verbatim, never normalized or re-derived: a member ticket can only ever
+    /// produce a member Session, and only an explicit `owner` ticket can produce
+    /// an Owner Session.
+    cloud_user_id: String,
 }
+/// Opaque, single-use admission to one identity. The identity is carried so the
+/// HTTP boundary can re-check the identity store before redemption, and so the
+/// redeemed ticket itself decides which Session identity is created.
 pub struct TicketGrant {
     generation: u64,
     digest: [u8; 32],
+    cloud_user_id: String,
+}
+impl TicketGrant {
+    /// Read-only identity of this grant: what the HTTP boundary re-checks against
+    /// the identity store, and what redemption binds. It cannot be retargeted.
+    pub fn user_id(&self) -> &str {
+        &self.cloud_user_id
+    }
 }
 /// Role of a fixed cloud identity on this Web boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -275,14 +302,17 @@ pub struct CloudUser {
     pub role: CloudRole,
 }
 
-/// One successfully created Owner-created member account. The Token is a
-/// Host-minted 256-bit bearer credential returned exactly once: it is never
-/// persisted, included in a roster, or logged, and no password is accepted or
-/// invented anywhere in this path. Its `Debug` projection is redacted.
+/// One successfully created Owner-created member account. Creation no longer
+/// hands out a credential: `token` is always empty. Member login is owned by the
+/// Web gateway's identity store (verified in real time) plus a per-user login
+/// ticket, so an Owner-issued 64-hex member Token would only be a second, weaker
+/// door. No password is accepted or invented anywhere in this path.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedCloudMember {
     pub user: CloudUser,
+    /// Always empty. Kept so the route response shape stays additive while the
+    /// Host-side issuance route is decommissioned; never a usable credential.
     pub token: String,
     pub created_at: u64,
 }
@@ -360,23 +390,36 @@ impl std::fmt::Display for CloudMemberFailure {
 }
 impl std::error::Error for CloudMemberFailure {}
 
+/// One identity id: bounded, lowercase ASCII letters, digits, `-` and `_` only.
+///
+/// `_` is admitted because the identity store mints internal ids such as
+/// `usr_0000000000000001`, and that store reuses this check for its own rows
+/// (`identity_store.rs`), so the shape rule must never refuse an id the store
+/// considers legal. Owner-ness is never derived from this check: it is exact
+/// equality with [`CLOUD_OWNER_ID`] on a string that no normalization, trimming
+/// or prefix stripping can rewrite, so accepting `_` cannot turn a member id into
+/// the Owner (`usr_owner` is a member, `owner` is the Owner).
 pub(crate) fn valid_cloud_user_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= CLOUD_USER_ID_LIMIT
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
+        })
 }
 
 /// Cloud identities for boundary multi-user simulation: the Host Token is the
 /// Owner, `LOOM_CLOUD_USERS` entries (`userId=token,userId=token`) are configured
-/// member Tokens, and the durable table holds the Owner-created members that
+/// member rows, and the durable table holds the Owner-created members that
 /// survive a restart. Malformed or reserved configuration entries are skipped, so
 /// a broken specification fails closed instead of admitting strangers.
+///
+/// This table is a *roster*: it names identities and supplies display names. It
+/// resolves no Token. A configured or durable member row is never a login
+/// credential, whatever its digest; member login enters through the identity
+/// store at the Web gateway and a per-user login ticket.
 #[derive(Debug, Default, Clone)]
 pub struct CloudUsers {
     members: Vec<CloudUser>,
-    digests: HashMap<[u8; 32], String>,
     /// Owner-created members persisted with the private auth document.
     durable: MemberTable,
 }
@@ -409,11 +452,9 @@ impl CloudUsers {
             {
                 continue;
             }
-            let digest = digest(b"rovai-cloud-user-v1\0", token);
-            if !digests.insert(digest) {
+            if !digests.insert(digest(b"rovai-cloud-user-v1\0", token)) {
                 continue;
             }
-            users.digests.insert(digest, identifier.to_owned());
             users.members.push(CloudUser {
                 id: identifier.to_owned(),
                 display_name: identifier.to_owned(),
@@ -426,31 +467,6 @@ impl CloudUsers {
         std::env::var(CLOUD_USERS_ENV)
             .map(|spec| Self::parse(&spec))
             .unwrap_or_default()
-    }
-    /// One Token resolves to exactly one identity: a configured digest first,
-    /// then a durable member.
-    fn resolve_token(&self, token: &str) -> Option<CloudUser> {
-        if !valid_token(token) {
-            return None;
-        }
-        let candidate = digest(b"rovai-cloud-user-v1\0", token);
-        if let Some(identifier) = self.digests.get(&candidate) {
-            return self.find(identifier);
-        }
-        let mut resolved = None;
-        for member in &self.durable.members {
-            // One id never owns two Tokens: a durable row shadowed by the same id
-            // in configuration stays inert instead of doubling the identity.
-            if self.is_fixed(&member.id) {
-                continue;
-            }
-            // Constant time per row and no early exit: a miss costs the same scan
-            // as a hit, so timing never distinguishes a near-miss Token.
-            if bool::from(member.digest.ct_eq(&candidate)) && resolved.is_none() {
-                resolved = Some(member);
-            }
-        }
-        resolved.map(StoredMember::project)
     }
     fn find(&self, id: &str) -> Option<CloudUser> {
         if let Some(user) = self.members.iter().find(|user| user.id == id) {
@@ -821,7 +837,7 @@ impl Sessions {
                 devices: Vec::new(),
                 attempts: VecDeque::new(),
                 generation: 0,
-                ticket: None,
+                tickets: Vec::new(),
                 cloud_users,
             }),
             path: None,
@@ -1047,9 +1063,14 @@ impl Sessions {
         }
         Ok(state.generation)
     }
-    /// One login Token resolves to exactly one cloud identity: the Host Token
-    /// to the fixed Owner, a configured `LOOM_CLOUD_USERS` Token to its member.
-    /// Any other Token is unauthorized.
+    /// The Host Token is the only password-shaped credential this boundary still
+    /// admits, and it resolves to the fixed Owner alone.
+    ///
+    /// Member Tokens are retired: neither a configured `LOOM_CLOUD_USERS` entry
+    /// nor a durable member row can log in here, whatever its digest. Member
+    /// login belongs to the Web gateway, which verifies the identity store in real
+    /// time and then asks for a per-user login ticket. Keeping a second, weaker
+    /// digest door here would let a stale Token outlive its identity.
     pub fn authorize_cloud_login(
         &self,
         token: &str,
@@ -1057,17 +1078,12 @@ impl Sessions {
         let mut state = self.state.lock().expect("session registry poisoned");
         Self::admit_login(&mut state, Instant::now())?;
         let candidate = digest(b"rovai-administrator-v1\0", token);
-        let user = if valid_token(token) && bool::from(state.administrator.ct_eq(&candidate)) {
-            CloudUsers::owner()
-        } else {
-            state
-                .cloud_users
-                .resolve_token(token)
-                .ok_or(LoginFailure::Unauthorized)?
-        };
+        if !valid_token(token) || !bool::from(state.administrator.ct_eq(&candidate)) {
+            return Err(LoginFailure::Unauthorized);
+        }
         Ok(CloudLogin {
             generation: state.generation,
-            user,
+            user: CloudUsers::owner(),
         })
     }
     fn admit_login(
@@ -1090,31 +1106,75 @@ impl Sessions {
         state.attempts.push_back(now);
         Ok(())
     }
-    pub fn login_ticket(&self) -> Result<String> {
+    /// Mints one short-lived, single-use login ticket for an exact identity.
+    ///
+    /// Tickets are per subject and several can be outstanding at once: the
+    /// desktop Owner ticket plus one per member login the Web gateway mints after
+    /// it has verified the identity store. The id is stored verbatim and compared
+    /// verbatim at redemption, so no ticket can be reinterpreted as another
+    /// identity: a member ticket can never produce an Owner Session, and `owner`
+    /// is reachable only by explicitly asking for `owner` here. A caller that has
+    /// not verified the identity itself cannot widen anything with this call, and
+    /// redemption still needs the 256-bit secret.
+    pub fn login_ticket_for_user(&self, user_id: &str) -> Result<String> {
+        ensure!(
+            valid_cloud_user_id(user_id),
+            "login ticket subject must be a valid cloud identity id"
+        );
         let token = new_token()?;
         let mut state = self.state.lock().expect("session registry poisoned");
         ensure!(state.enabled, "Web service is disabled");
-        state.ticket = Some(LoginTicket {
+        let now = Instant::now();
+        // Expired rows are dropped first, so the bound counts live tickets only.
+        state.tickets.retain(|ticket| ticket.expires_at > now);
+        if state.tickets.len() >= MAX_LOGIN_TICKETS {
+            // Like the device registry: age out the oldest row instead of refusing
+            // forever. A dropped ticket is only a failed login attempt - the
+            // secret is never guessable - so this cannot widen access.
+            let oldest = state
+                .tickets
+                .iter()
+                .enumerate()
+                .min_by_key(|(index, ticket)| (ticket.expires_at, *index))
+                .map(|(index, _)| index)
+                .expect("a full ticket table has a row to age out");
+            state.tickets.remove(oldest);
+        }
+        state.tickets.push(LoginTicket {
             digest: digest(b"rovai-login-ticket-v1\0", &token),
-            expires_at: Instant::now() + LOGIN_TICKET_LIFETIME,
+            expires_at: now + LOGIN_TICKET_LIFETIME,
+            cloud_user_id: user_id.to_owned(),
         });
         Ok(token)
+    }
+    /// The desktop Owner ticket. Same shape, lifetime and one-time rule as before;
+    /// it is simply one row in the shared ticket table, so a member login in
+    /// flight can no longer invalidate it.
+    pub fn login_ticket(&self) -> Result<String> {
+        self.login_ticket_for_user(CLOUD_OWNER_ID)
     }
     pub fn authorize_ticket(&self, ticket: &str) -> std::result::Result<TicketGrant, LoginFailure> {
         let mut state = self.state.lock().expect("session registry poisoned");
         let now = Instant::now();
         Self::admit_login(&mut state, now)?;
-        let candidate = digest(b"rovai-login-ticket-v1\0", ticket);
-        if !valid_token(ticket)
-            || !state.ticket.as_ref().is_some_and(|stored| {
-                stored.expires_at > now && bool::from(stored.digest.ct_eq(&candidate))
-            })
-        {
+        // Drop expired rows on the way in; the grant below must come from a live
+        // ticket, and an expired ticket is indistinguishable from an unknown one.
+        state.tickets.retain(|stored| stored.expires_at > now);
+        if !valid_token(ticket) {
             return Err(LoginFailure::Unauthorized);
         }
+        let candidate = digest(b"rovai-login-ticket-v1\0", ticket);
+        let Some(stored) = state
+            .tickets
+            .iter()
+            .find(|stored| bool::from(stored.digest.ct_eq(&candidate)))
+        else {
+            return Err(LoginFailure::Unauthorized);
+        };
         Ok(TicketGrant {
             generation: state.generation,
             digest: candidate,
+            cloud_user_id: stored.cloud_user_id.clone(),
         })
     }
     pub fn issue_ticket(
@@ -1125,8 +1185,14 @@ impl Sessions {
         self.issue_ticket_with_device(grant, client_id, DeviceClaim::default())
             .map_err(DeviceLoginFailure::into_login)
     }
-    /// Ticket login stays the fixed Owner identity and binds the requested
-    /// device row in the same lock/replace as Session issuance.
+    /// Redeems one ticket for exactly the identity it was issued to, binding the
+    /// requested device row in the same lock/replace as Session issuance.
+    ///
+    /// The redeemed ticket decides the Session identity, and that identity is
+    /// re-compared with the grant before issuance, so a member ticket can never
+    /// become an Owner Session and an Owner ticket can never become a member one.
+    /// Only a successful issuance consumes the ticket: a refused device leaves it
+    /// redeemable, exactly as before.
     pub fn issue_ticket_with_device(
         &self,
         grant: TicketGrant,
@@ -1134,19 +1200,25 @@ impl Sessions {
         claim: DeviceClaim,
     ) -> std::result::Result<(String, Arc<Session>), DeviceLoginFailure> {
         let mut state = self.state.lock().expect("session registry poisoned");
-        if !state.ticket.as_ref().is_some_and(|stored| {
-            stored.expires_at > Instant::now() && bool::from(stored.digest.ct_eq(&grant.digest))
-        }) {
+        let now = Instant::now();
+        let Some(index) = state.tickets.iter().position(|stored| {
+            stored.expires_at > now && bool::from(stored.digest.ct_eq(&grant.digest))
+        }) else {
+            return Err(DeviceLoginFailure::Login(LoginFailure::Unauthorized));
+        };
+        if state.tickets[index].cloud_user_id != grant.cloud_user_id {
             return Err(DeviceLoginFailure::Login(LoginFailure::Unauthorized));
         }
+        let cloud_user_id = state.tickets[index].cloud_user_id.clone();
         let result = self.issue_locked_with_device(
             &mut state,
             grant.generation,
             client_id,
-            CLOUD_OWNER_ID.to_owned(),
+            cloud_user_id,
             claim,
         )?;
-        state.ticket = None;
+        // Only after the durable commit: a failed write leaves the ticket in place.
+        state.tickets.remove(index);
         Ok(result)
     }
     pub fn issue(
@@ -1187,6 +1259,11 @@ impl Sessions {
     /// Cloud issuance with an optional client device id/label. A live id owned
     /// by the same identity is reused and refreshed; another identity's id is
     /// never adopted; a revoked id fails with `DeviceLoginFailure::Revoked`.
+    ///
+    /// The projection must agree with its own id: a `Member`-role identity can
+    /// never be minted under the fixed Owner id, and the Owner id is the only way
+    /// to obtain an Owner Session. This is the last fence for "a member is never
+    /// mistaken for the Owner" on the issuance path.
     pub fn issue_cloud_with_device(
         &self,
         generation: u64,
@@ -1194,6 +1271,10 @@ impl Sessions {
         user: &CloudUser,
         claim: DeviceClaim,
     ) -> std::result::Result<(String, Arc<Session>), DeviceLoginFailure> {
+        let role_consistent = (user.id == CLOUD_OWNER_ID) == (user.role == CloudRole::Owner);
+        if !role_consistent || !valid_cloud_user_id(&user.id) {
+            return Err(DeviceLoginFailure::Login(LoginFailure::Unauthorized));
+        }
         let mut state = self.state.lock().expect("session registry poisoned");
         self.issue_locked_with_device(&mut state, generation, client_id, user.id.clone(), claim)
     }
@@ -1494,14 +1575,17 @@ impl Sessions {
 
     /// Owner-authorized creation of one durable member account.
     ///
-    /// The Host mints the member Token from the system random source - no
-    /// password is accepted, invented or stored - and returns it exactly once;
-    /// only its digest is persisted, under the same kind configured member
-    /// Tokens use. The id must be a free `valid_cloud_user_id`: the fixed Owner
-    /// and `LOOM_CLOUD_USERS` ids are refused (`Fixed`), a live member is
-    /// `Duplicate`, and a deleted member's reserved id is never reusable
-    /// (`Reserved`). Creation commits through the same private-document write as
-    /// the credential table, so a failed write leaves no member behind.
+    /// Creation registers an identity, it does not arm a door: no Token is minted
+    /// and the returned `token` is always empty. The row keeps its historical
+    /// shape (one unique digest) but the value behind that digest is discarded, so
+    /// nothing can ever authenticate against it. Login for the account happens at
+    /// the Web gateway's identity store plus a per-user ticket; the retired
+    /// 64-hex member Token is a decommissioning step on the Host route side. The id
+    /// must be a free `valid_cloud_user_id`: the fixed Owner and `LOOM_CLOUD_USERS`
+    /// ids are refused (`Fixed`), a live member is `Duplicate`, and a deleted
+    /// member's reserved id is never reusable (`Reserved`). Creation commits
+    /// through the same private-document write as the credential table, so a
+    /// failed write leaves no member behind.
     pub fn create_cloud_member(
         &self,
         actor: &Session,
@@ -1535,11 +1619,15 @@ impl Sessions {
         if durable.slots() >= MAX_CLOUD_MEMBERS {
             return Err(CloudMemberFailure::Capacity);
         }
-        let token = new_token().map_err(|_| CloudMemberFailure::Capacity)?;
+        // The account row keeps its historical shape (one unique 32-byte digest per
+        // member), but no Token is handed out any more: the value hashed here is
+        // discarded immediately, so no credential exists that could match this
+        // digest. Members log in through the identity store and a per-user ticket.
+        let salt = new_token().map_err(|_| CloudMemberFailure::Capacity)?;
         let member = StoredMember {
             id: id.to_owned(),
             display_name,
-            digest: digest(b"rovai-cloud-user-v1\0", &token),
+            digest: digest(b"rovai-cloud-user-v1\0", &salt),
             created_at: self.now(),
         };
         let mut members = state.cloud_users.durable.clone();
@@ -1551,7 +1639,7 @@ impl Sessions {
             .map_err(|error| CloudMemberFailure::Storage(AuthStoreFailure::saving(error)))?;
         Ok(CreatedCloudMember {
             user: member.project(),
-            token,
+            token: String::new(),
             created_at: member.created_at,
         })
     }
@@ -1626,28 +1714,64 @@ impl Sessions {
             .devices
             .iter()
             .filter(|device| actor.is_cloud_owner() || device.cloud_user_id == actor.cloud_user_id)
-            .map(|device| {
-                let mut last_used_at = device.last_used_at;
-                let mut online = false;
-                for session in state
-                    .sessions
-                    .values()
-                    .filter(|session| session.device_id == device.id)
-                {
-                    last_used_at = last_used_at.max(session.last_used_at.load(Ordering::Relaxed));
-                    online |= self.live_at(&state, session, now);
-                }
-                LoginDevice {
-                    id: device.id.clone(),
-                    label: device.label.clone(),
-                    cloud_user_id: device.cloud_user_id.clone(),
-                    paired_at: device.paired_at,
-                    last_used_at,
-                    revoked_at: device.revoked_at,
-                    online,
-                }
-            })
+            .map(|device| self.login_device(&state, device, now))
             .collect()
+    }
+
+    /// Read-only device projection for one identity, Owner or member.
+    ///
+    /// There is no actor gate here: the caller is the Host-side boundary, which
+    /// passes an identity it has already authorized. The keys match the HTTP device
+    /// contract (`lib.rs` projects the same field names). An unknown or malformed
+    /// id yields an empty list instead of an error, so this projection never
+    /// reveals whether an account exists.
+    pub fn devices_for_user(&self, user_id: &str) -> serde_json::Value {
+        let state = self.state.lock().expect("session registry poisoned");
+        let now = self.now();
+        let devices = state
+            .devices
+            .iter()
+            .filter(|device| device.cloud_user_id == user_id)
+            .map(|device| {
+                let row = self.login_device(&state, device, now);
+                serde_json::json!({
+                    "deviceId": row.id,
+                    "label": row.label,
+                    "cloudUserId": row.cloud_user_id,
+                    "pairedAt": row.paired_at,
+                    "lastUsedAt": row.last_used_at,
+                    "revokedAt": row.revoked_at,
+                    "online": row.online,
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({"userId": user_id, "devices": devices})
+    }
+
+    /// One device row plus the two values derived from live Sessions only:
+    /// `lastUsedAt` (persisted activity plus live Session activity) and `online`
+    /// (an unrevoked, unexpired, still-registered Session). Shared by every read
+    /// projection so the two rules can never drift apart.
+    fn login_device(&self, state: &SessionState, device: &StoredDevice, now: u64) -> LoginDevice {
+        let mut last_used_at = device.last_used_at;
+        let mut online = false;
+        for session in state
+            .sessions
+            .values()
+            .filter(|session| session.device_id == device.id)
+        {
+            last_used_at = last_used_at.max(session.last_used_at.load(Ordering::Relaxed));
+            online |= self.live_at(state, session, now);
+        }
+        LoginDevice {
+            id: device.id.clone(),
+            label: device.label.clone(),
+            cloud_user_id: device.cloud_user_id.clone(),
+            paired_at: device.paired_at,
+            last_used_at,
+            revoked_at: device.revoked_at,
+            online,
+        }
     }
 
     /// Credential-level device revocation adapted from Mikka
@@ -1692,6 +1816,72 @@ impl Sessions {
         Ok(response)
     }
 
+    /// Revokes every credential of one non-Owner identity: its Sessions, its
+    /// login devices and its outstanding login tickets.
+    ///
+    /// The fixed Owner identity is refused before anything is read or written, so
+    /// this can never evict the Owner from its own boundary. Device rows stay
+    /// visible with `revokedAt` set, exactly like a single device revocation; the
+    /// identity row itself and any reserved tombstone are untouched, so no data is
+    /// deleted. One lock and one private-document write commit the whole change:
+    /// a failed write returns the error with memory, disk and every Session exactly
+    /// as they were, so a caller can never be told a kick happened when it did not.
+    /// `generation` is deliberately not bumped - that would also invalidate every
+    /// other identity's grants for a change that concerns only one of them.
+    pub fn revoke_user_sessions(&self, user_id: &str) -> Result<()> {
+        ensure!(
+            valid_cloud_user_id(user_id),
+            "revocation subject must be a valid cloud identity id"
+        );
+        ensure!(
+            user_id != CLOUD_OWNER_ID,
+            "the fixed Owner identity can never be mass-revoked"
+        );
+        let mut state = self.state.lock().expect("session registry poisoned");
+        let revoked_at = self.now();
+        let mut sessions = state.sessions.clone();
+        sessions.retain(|_, session| session.cloud_user_id != user_id);
+        let mut devices = state.devices.clone();
+        for device in &mut devices {
+            if device.cloud_user_id == user_id && device.revoked_at.is_none() {
+                device.revoked_at = Some(revoked_at);
+            }
+        }
+        let administrator = state.administrator_plaintext.clone();
+        let members = state.cloud_users.durable.clone();
+        self.replace_all(&mut state, &administrator, sessions, devices, members)?;
+        // Only after the durable commit: a ticket left behind could mint a fresh
+        // Session for the identity that was just revoked.
+        state.tickets.retain(|ticket| ticket.cloud_user_id != user_id);
+        Ok(())
+    }
+
+    /// Revokes every member credential at once and never touches the Owner.
+    ///
+    /// Same single-lock, write-before-publish transaction as
+    /// [`Self::revoke_user_sessions`]. Owner Sessions, Owner devices and Owner
+    /// tickets are never in the affected set, so a wholesale member reset can
+    /// never lock the Owner out, and a failed write changes nothing.
+    pub fn revoke_member_sessions(&self) -> Result<()> {
+        let mut state = self.state.lock().expect("session registry poisoned");
+        let revoked_at = self.now();
+        let mut sessions = state.sessions.clone();
+        sessions.retain(|_, session| session.cloud_user_id == CLOUD_OWNER_ID);
+        let mut devices = state.devices.clone();
+        for device in &mut devices {
+            if device.cloud_user_id != CLOUD_OWNER_ID && device.revoked_at.is_none() {
+                device.revoked_at = Some(revoked_at);
+            }
+        }
+        let administrator = state.administrator_plaintext.clone();
+        let members = state.cloud_users.durable.clone();
+        self.replace_all(&mut state, &administrator, sessions, devices, members)?;
+        state
+            .tickets
+            .retain(|ticket| ticket.cloud_user_id == CLOUD_OWNER_ID);
+        Ok(())
+    }
+
     /// Constant-time check that does not record a login attempt.
     ///
     /// The node channel uses this to reject the administrator token without
@@ -1728,7 +1918,7 @@ impl Sessions {
         self.replace(&mut state, administrator, HashMap::new())?;
         state.generation += 1;
         state.attempts.clear();
-        state.ticket = None;
+        state.tickets.clear();
         Ok(())
     }
     /// Explicit Web disable revokes all Sessions durably but retains the Token.
@@ -1738,7 +1928,7 @@ impl Sessions {
         self.replace(&mut state, &token, HashMap::new())?;
         state.enabled = false;
         state.generation += 1;
-        state.ticket = None;
+        state.tickets.clear();
         Ok(())
     }
     /// Ordinary process shutdown ends streams/tickets, without altering disk.
@@ -1746,7 +1936,7 @@ impl Sessions {
         let mut state = self.state.lock().expect("session registry poisoned");
         state.enabled = false;
         state.generation += 1;
-        state.ticket = None;
+        state.tickets.clear();
         for session in state.sessions.values() {
             session.revoked.send_replace(true);
         }
@@ -1788,17 +1978,26 @@ mod tests {
     #[test]
     fn sessions_are_independent_revocable_expiring_and_do_not_survive_listener_close() {
         // The existing credential lifecycle owner also covers one-time ticket
-        // expiry, replacement and the authorization-to-commit race, without timeouts.
+        // expiry, per-identity ticket binding and the authorization-to-commit
+        // race, without timeouts.
         let tickets = Arc::new(Sessions::new(&new_token().unwrap()).unwrap());
-        let old_ticket = tickets.login_ticket().unwrap();
-        let old_grant = tickets.authorize_ticket(&old_ticket).ok().unwrap();
+        // Tickets are per subject and concurrent: minting one never invalidates an
+        // earlier one, so a member login in flight cannot kill the desktop ticket.
+        // Single use is enforced at redemption instead.
+        let first_ticket = tickets.login_ticket().unwrap();
+        let first_grant = tickets.authorize_ticket(&first_ticket).ok().unwrap();
         let ticket = tickets.login_ticket().unwrap();
-        assert!(tickets.authorize_ticket(&old_ticket).is_err());
-        assert!(
-            tickets
-                .issue_ticket(old_grant, new_token().unwrap())
-                .is_err()
-        );
+        assert_ne!(first_ticket, ticket);
+        // The ticket decides the identity, and the grant exposes it read-only.
+        assert_eq!(first_grant.user_id(), CLOUD_OWNER_ID);
+        let (_, first_session) = tickets
+            .issue_ticket(first_grant, new_token().unwrap())
+            .ok()
+            .unwrap();
+        assert!(first_session.is_cloud_owner());
+        // The redeemed ticket is gone for good; its sibling stays redeemable.
+        assert!(tickets.authorize_ticket(&first_ticket).is_err());
+        assert!(tickets.authorize_ticket(&ticket).is_ok());
         let left = tickets.authorize_ticket(&ticket).ok().unwrap();
         let right = tickets.authorize_ticket(&ticket).ok().unwrap();
         let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -1820,7 +2019,7 @@ mod tests {
                 .sum::<usize>(),
             1
         );
-        assert_eq!(tickets.count(), 1);
+        assert_eq!(tickets.count(), 2);
         assert!(tickets.authorize_ticket(&ticket).is_err());
         let expired = tickets.login_ticket().unwrap();
         let grant = tickets.authorize_ticket(&expired).ok().unwrap();
@@ -1828,9 +2027,9 @@ mod tests {
             .state
             .lock()
             .unwrap()
-            .ticket
-            .as_mut()
-            .unwrap()
+            .tickets
+            .last_mut()
+            .expect("the ticket just minted is the newest row")
             .expires_at = Instant::now();
         assert!(tickets.authorize_ticket(&expired).is_err());
         assert!(tickets.issue_ticket(grant, new_token().unwrap()).is_err());
@@ -2231,8 +2430,8 @@ mod tests {
         assert!(sessions.authenticate(&replacement_token).is_some());
     }
 
-    // Owns the fixed cloud roster admission: only bounded, distinct member
-    // entries from the LOOM_CLOUD_USERS shape are ever usable.
+    // Owns the fixed cloud roster admission: only bounded, distinct member rows
+    // from the LOOM_CLOUD_USERS shape are ever visible.
     #[test]
     fn cloud_users_parse_admits_only_bounded_member_entries() {
         let token = "c".repeat(64);
@@ -2244,13 +2443,8 @@ mod tests {
         assert_eq!(users.members[0].id, "boba");
         assert_eq!(users.members[0].display_name, "boba");
         assert_eq!(users.members[0].role, CloudRole::Member);
-        assert!(
-            users
-                .resolve_token(&token)
-                .is_some_and(|user| user.id == "boba")
-        );
-        assert!(users.resolve_token(&new_token().unwrap()).is_none());
-        assert!(users.resolve_token(&"z".repeat(63)).is_none());
+        // The configured Token text grants nothing any more: it only bounded and
+        // de-duplicated the row, and no method resolves it to an identity.
         assert!(users.find("boba").is_some());
         assert!(users.find(CLOUD_OWNER_ID).is_none());
         // Duplicate identifiers keep the first entry; the roster stays small.
@@ -2259,23 +2453,29 @@ mod tests {
         assert_eq!(CloudUsers::parse("").members.len(), 0);
     }
 
-    // Owns the Token-to-identity mapping of the login boundary.
+    // Owns the identity of the login boundary: only the Host Token is a password
+    // credential, and a Session keeps the identity it was issued for.
     #[test]
-    fn cloud_login_maps_tokens_to_identities_and_forks_preserve_them() {
+    fn cloud_login_admits_only_the_host_token_and_forks_preserve_identity() {
         let administrator = new_token().unwrap();
         let member_token = new_token().unwrap();
         let cloud = CloudUsers::parse(&format!("boba={member_token}"));
         let sessions = Sessions::new_with_cloud_users(&administrator, cloud).unwrap();
         let owner = sessions.authorize_cloud_login(&administrator).ok().unwrap();
         assert_eq!(owner.user, CloudUsers::owner());
-        let member = sessions.authorize_cloud_login(&member_token).ok().unwrap();
-        assert_eq!(member.user.id, "boba");
-        assert_eq!(member.user.role, CloudRole::Member);
+        // A configured member Token is retired: it names a roster row and nothing
+        // else, so the old environment token can no longer log in at all.
+        assert!(sessions.authorize_cloud_login(&member_token).is_err());
         assert!(
             sessions
                 .authorize_cloud_login(&new_token().unwrap())
                 .is_err()
         );
+        // The gateway passes the identity it verified; issuance binds it verbatim.
+        let member = sessions
+            .find_cloud_user("boba")
+            .expect("configured member row");
+        assert_eq!(member.role, CloudRole::Member);
         let (_, owner_session) = sessions
             .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
             .ok()
@@ -2283,7 +2483,7 @@ mod tests {
         assert_eq!(owner_session.cloud_user_id, CLOUD_OWNER_ID);
         assert!(owner_session.is_cloud_owner());
         let (member_bearer, member_session) = sessions
-            .issue_cloud(member.generation, new_token().unwrap(), &member.user)
+            .issue_cloud(owner.generation, new_token().unwrap(), &member)
             .ok()
             .unwrap();
         assert_eq!(member_session.cloud_user_id, "boba");
@@ -2322,9 +2522,19 @@ mod tests {
         let registry = Sessions::open_with_cloud_users(&root, None, cloud.clone()).unwrap();
         let administrator = registry.administrator_token();
         let (owner_bearer, _) = registry.login(&administrator).ok().unwrap();
-        let member = registry.authorize_cloud_login(&member_token).ok().unwrap();
+        let generation = registry
+            .authorize_cloud_login(&administrator)
+            .ok()
+            .unwrap()
+            .generation;
+        // The configured member Token no longer logs in; the gateway's verified
+        // identity is what issuance binds.
+        assert!(registry.authorize_cloud_login(&member_token).is_err());
+        let member = registry
+            .find_cloud_user("boba")
+            .expect("configured member row");
         let (member_bearer, _) = registry
-            .issue_cloud(member.generation, new_token().unwrap(), &member.user)
+            .issue_cloud(generation, new_token().unwrap(), &member)
             .ok()
             .unwrap();
         drop(registry);
@@ -2703,7 +2913,12 @@ mod tests {
         let cloud = CloudUsers::parse(&format!("alice={member_token}"));
         let registry = Sessions::new_with_cloud_users(&administrator, cloud).unwrap();
         let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
-        let member = registry.authorize_cloud_login(&member_token).ok().unwrap();
+        // The configured member Token no longer logs in; its identity is a roster
+        // row the gateway hands to issuance.
+        assert!(registry.authorize_cloud_login(&member_token).is_err());
+        let member = registry
+            .find_cloud_user("alice")
+            .expect("configured member row");
         let owner_device = new_token().unwrap();
         let (owner_token, owner_session) = registry
             .issue_cloud_with_device(
@@ -2721,9 +2936,9 @@ mod tests {
         let member_other = new_token().unwrap();
         let (member_token_one, member_session) = registry
             .issue_cloud_with_device(
-                member.generation,
+                owner.generation,
                 new_token().unwrap(),
-                &member.user,
+                &member,
                 DeviceClaim {
                     id: Some(member_device.clone()),
                     label: Some("Alice phone".to_owned()),
@@ -2733,9 +2948,9 @@ mod tests {
             .unwrap();
         let (member_token_two, _) = registry
             .issue_cloud_with_device(
-                member.generation,
+                owner.generation,
                 new_token().unwrap(),
-                &member.user,
+                &member,
                 DeviceClaim {
                     id: Some(member_other.clone()),
                     label: Some("Alice tablet".to_owned()),
@@ -2959,11 +3174,11 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    // Owns the Owner-authorized account lifecycle without files: creation mints a
-    // one-time Token, the roster and the login boundary see the account, every
-    // fixed identity is refused, and deletion reserves the id.
+    // Owns the Owner-authorized account lifecycle without files: creation
+    // registers an identity but hands out no credential, the roster and issuance
+    // see the account, every fixed identity is refused, and deletion reserves it.
     #[test]
-    fn owner_creates_members_with_one_time_tokens_and_deletes_them() {
+    fn owner_creates_members_without_credentials_and_deletes_them() {
         let administrator = new_token().unwrap();
         let configured = new_token().unwrap();
         let cloud = CloudUsers::parse(&format!("carol={configured}"));
@@ -2973,9 +3188,14 @@ mod tests {
             .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
             .ok()
             .unwrap();
-        let carol = registry.authorize_cloud_login(&configured).ok().unwrap();
+        // A configured Token is not a login credential any more; the roster row is
+        // the identity, and the gateway passes it to issuance after verification.
+        assert!(registry.authorize_cloud_login(&configured).is_err());
+        let carol = registry
+            .find_cloud_user("carol")
+            .expect("configured member row");
         let (carol_bearer, carol_session) = registry
-            .issue_cloud(carol.generation, new_token().unwrap(), &carol.user)
+            .issue_cloud(owner.generation, new_token().unwrap(), &carol)
             .ok()
             .unwrap();
 
@@ -3000,14 +3220,15 @@ mod tests {
         assert_eq!(created.user.id, "dave");
         assert_eq!(created.user.display_name, "Dave");
         assert_eq!(created.user.role, CloudRole::Member);
-        assert!(valid_token(&created.token));
-        assert_ne!(created.token, administrator);
-        assert_ne!(created.token, configured);
+        // Creation mints nothing: no value comes back that could be replayed as a
+        // credential, and no login path resolves one.
+        assert!(created.token.is_empty());
+        assert!(!valid_token(&created.token));
         assert!(created.created_at > 0);
-        // The minted Token is the member's login credential; the roster and the
-        // Debug projection never carry it.
-        let dave = registry.authorize_cloud_login(&created.token).ok().unwrap();
-        assert_eq!(dave.user.id, "dave");
+        let dave = registry
+            .find_cloud_user("dave")
+            .expect("created member row");
+        assert_eq!(dave.role, CloudRole::Member);
         let roster = registry.cloud_users();
         assert_eq!(
             roster
@@ -3021,13 +3242,16 @@ mod tests {
             "Dave"
         );
         let projected = serde_json::to_string(&roster).unwrap();
-        assert!(!projected.contains(&created.token));
-        assert!(!format!("{created:?}").contains(&created.token));
+        // Neither the Host Token nor the retired configured Token can leak through
+        // a roster projection, and the creation receipt stays redacted.
+        assert!(!projected.contains(&configured));
+        assert!(!projected.contains(&administrator));
+        assert!(format!("{created:?}").contains("<redacted>"));
         let (dave_bearer, dave_session) = registry
             .issue_cloud_with_device(
-                dave.generation,
+                owner.generation,
                 new_token().unwrap(),
-                &dave.user,
+                &dave,
                 DeviceClaim {
                     id: Some(new_token().unwrap()),
                     label: Some("Dave phone".to_owned()),
@@ -3147,8 +3371,9 @@ mod tests {
             .ok()
             .unwrap();
         assert_eq!(next.user.display_name, "erin");
-        assert_ne!(next.token, created.token);
-        // Codes stay machine-readable and credential-free.
+        assert!(next.token.is_empty());
+        // Codes stay machine-readable and credential-free. There is no member
+        // credential left to leak into one.
         assert_eq!(
             CloudMemberFailure::Reserved.code(),
             "cloud_member_id_reserved"
@@ -3159,11 +3384,9 @@ mod tests {
             "cloud_member_forbidden"
         );
         assert_eq!(CloudMemberFailure::Fixed.code(), "fixed_cloud_identity");
-        assert!(
-            !CloudMemberFailure::Duplicate
-                .to_string()
-                .contains(&next.token)
-        );
+        // No credential-shaped value can appear in a refusal message. Member
+        // credentials no longer exist, so the Host Token is the value to check.
+        assert!(!CloudMemberFailure::Duplicate.to_string().contains(&administrator));
     }
 
     // Owns the durable deletion transaction: one document write removes the
@@ -3191,13 +3414,16 @@ mod tests {
             .create_cloud_member(&owner_session, "dave", Some("Dave"))
             .ok()
             .unwrap();
-        let dave = registry.authorize_cloud_login(&created.token).ok().unwrap();
+        assert!(created.token.is_empty());
+        let dave = registry
+            .find_cloud_user("dave")
+            .expect("created member row");
         let phone = new_token().unwrap();
         let (phone_bearer, phone_session) = registry
             .issue_cloud_with_device(
-                dave.generation,
+                owner.generation,
                 new_token().unwrap(),
-                &dave.user,
+                &dave,
                 DeviceClaim {
                     id: Some(phone.clone()),
                     label: Some("Dave phone".to_owned()),
@@ -3208,9 +3434,9 @@ mod tests {
         let tablet = new_token().unwrap();
         let (tablet_bearer, tablet_session) = registry
             .issue_cloud_with_device(
-                dave.generation,
+                owner.generation,
                 new_token().unwrap(),
-                &dave.user,
+                &dave,
                 DeviceClaim {
                     id: Some(tablet.clone()),
                     label: Some("Dave tablet".to_owned()),
@@ -3271,9 +3497,10 @@ mod tests {
                 .iter()
                 .all(|entry| entry["cloudUserId"] == CLOUD_OWNER_ID)
         );
-        // No plaintext credential ever reaches the private document.
+        // No plaintext credential ever reaches the private document. There is no
+        // member Token to look for at all - creation mints none - so the only
+        // secret-shaped values in play are the Session bearers.
         let bytes = std::fs::read_to_string(&path).unwrap();
-        assert!(!bytes.contains(&created.token));
         assert!(!bytes.contains(&phone_bearer));
         assert!(!bytes.contains(&tablet_bearer));
         drop(registry);
@@ -3298,11 +3525,12 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    // Owns the durability of dynamic accounts: only the Token digest is written,
-    // under the same kind configured members use, and a reopen without any cloud
-    // configuration keeps the account usable.
+    // Owns the durability of dynamic accounts: only an opaque digest is written,
+    // the row keeps its historical shape, and a reopen without any cloud
+    // configuration keeps the identity visible - while its retired Token door has
+    // no way to work.
     #[test]
-    fn durable_members_persist_as_digests_and_reopen_without_configuration() {
+    fn durable_members_persist_as_opaque_rows_and_reopen_without_configuration() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         let root = parent.join(format!("rovai-auth-member-store-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
@@ -3317,9 +3545,12 @@ mod tests {
             .create_cloud_member(&owner_session, "frank", Some("Frank"))
             .ok()
             .unwrap();
-        let frank = registry.authorize_cloud_login(&created.token).ok().unwrap();
+        assert!(created.token.is_empty());
+        let frank = registry
+            .find_cloud_user("frank")
+            .expect("created member row");
         let (frank_bearer, _) = registry
-            .issue_cloud(frank.generation, new_token().unwrap(), &frank.user)
+            .issue_cloud(owner.generation, new_token().unwrap(), &frank)
             .ok()
             .unwrap();
         drop(registry);
@@ -3333,23 +3564,21 @@ mod tests {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0]["id"], "frank");
         assert_eq!(members[0]["displayName"], "Frank");
-        // The persisted digest is the shared cloud-user kind, so configuration and
-        // durable members cannot drift into two Token namespaces.
-        assert_eq!(
-            members[0]["digest"],
-            serde_json::to_value(digest(b"rovai-cloud-user-v1\0", &created.token)).unwrap()
-        );
-        assert!(
-            !std::fs::read_to_string(&path)
-                .unwrap()
-                .contains(&created.token)
-        );
+        // The row keeps one opaque 32-byte digest for the historical schema, but no
+        // credential exists that could ever match it: the value behind it was
+        // discarded at creation, so a copied document yields nothing usable.
+        assert_eq!(members[0]["digest"].as_array().unwrap().len(), 32);
+        assert!(created.token.is_empty());
 
         let reopened = Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
-        let restored = reopened.authorize_cloud_login(&created.token).ok().unwrap();
-        assert_eq!(restored.user.id, "frank");
-        assert_eq!(restored.user.display_name, "Frank");
-        assert_eq!(restored.user.role, CloudRole::Member);
+        // The account reopens as a roster row; its retired Token door stays shut.
+        assert!(reopened.authorize_cloud_login(&created.token).is_err());
+        let restored = reopened
+            .find_cloud_user("frank")
+            .expect("durable member row");
+        assert_eq!(restored.id, "frank");
+        assert_eq!(restored.display_name, "Frank");
+        assert_eq!(restored.role, CloudRole::Member);
         assert_eq!(reopened.cloud_users().len(), 2);
         // The Session persisted with the account keeps its member identity.
         let frank_session = reopened.authenticate(&frank_bearer).unwrap();
@@ -3534,5 +3763,337 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Owns the per-identity ticket contract: concurrent tickets, exact identity
+    // binding, single use, and the two fences that keep a member out of the Owner
+    // seat (verbatim ids, role/id agreement at issuance).
+    #[test]
+    fn login_tickets_are_bound_to_exact_identities_and_never_escalate() {
+        let administrator = new_token().unwrap();
+        let registry = Sessions::new(&administrator).unwrap();
+        let owner_ticket = registry.login_ticket().unwrap();
+        // An identity-store id shape: the internal `usr_` prefix must be admitted by
+        // the shared id rule, or the gateway could not mint a member ticket at all.
+        let member_id = "usr_0000000000000001";
+        let member_ticket = registry.login_ticket_for_user(member_id).unwrap();
+        assert_ne!(owner_ticket, member_ticket);
+        // Both are outstanding at the same time, and each grant reports its subject.
+        let owner_grant = registry.authorize_ticket(&owner_ticket).ok().unwrap();
+        let member_grant = registry.authorize_ticket(&member_ticket).ok().unwrap();
+        assert_eq!(owner_grant.user_id(), CLOUD_OWNER_ID);
+        assert_eq!(member_grant.user_id(), member_id);
+        // Redemption keeps the ticket's identity: the caller never chooses it.
+        let (_, member) = registry
+            .issue_ticket(member_grant, new_token().unwrap())
+            .ok()
+            .unwrap();
+        assert_eq!(member.cloud_user_id, member_id);
+        assert!(!member.is_cloud_owner());
+        // Single use: a redeemed ticket is gone for good.
+        assert!(registry.authorize_ticket(&member_ticket).is_err());
+        let (_, owner) = registry
+            .issue_ticket(owner_grant, new_token().unwrap())
+            .ok()
+            .unwrap();
+        assert!(owner.is_cloud_owner());
+        assert!(registry.authorize_ticket(&owner_ticket).is_err());
+        // `usr_owner` is a member id, not the Owner: no prefix, case or underscore
+        // trick can make a member ticket land on the fixed Owner identity.
+        let lookalike = registry.login_ticket_for_user("usr_owner").unwrap();
+        let grant = registry.authorize_ticket(&lookalike).ok().unwrap();
+        assert_eq!(grant.user_id(), "usr_owner");
+        let (_, session) = registry
+            .issue_ticket(grant, new_token().unwrap())
+            .ok()
+            .unwrap();
+        assert_eq!(session.cloud_user_id, "usr_owner");
+        assert!(!session.is_cloud_owner());
+        // Malformed subjects are refused at issuance, never coerced.
+        for invalid in [
+            "",
+            "OWNER",
+            "usr owner",
+            &"u".repeat(CLOUD_USER_ID_LIMIT + 1),
+        ] {
+            assert!(registry.login_ticket_for_user(invalid).is_err());
+        }
+        // The desktop Owner ticket stays available and is still an Owner ticket.
+        let desktop = registry.login_ticket().unwrap();
+        let grant = registry.authorize_ticket(&desktop).ok().unwrap();
+        assert_eq!(grant.user_id(), CLOUD_OWNER_ID);
+        // An identity projection that disagrees with its own id can never mint a
+        // Session under the Owner id.
+        let impostor = CloudUser {
+            id: CLOUD_OWNER_ID.to_owned(),
+            display_name: "Owner".to_owned(),
+            role: CloudRole::Member,
+        };
+        assert!(matches!(
+            registry.issue_cloud(0, new_token().unwrap(), &impostor),
+            Err(LoginFailure::Unauthorized)
+        ));
+        assert_eq!(registry.count(), 3);
+    }
+
+    // Owns the targeted revocation transaction: one identity loses its Sessions,
+    // devices and tickets in one durable write, the Owner is refused, and a failed
+    // write never claims a kick.
+    #[test]
+    fn revoking_one_identity_is_atomic_and_never_touches_the_owner() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!("rovai-auth-user-revoke-{}", new_token().unwrap()));
+        loom_core::platform::prepare_private_directory(&root).unwrap();
+        let now = Arc::new(AtomicU64::new(1_800_000_000_000));
+        let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
+            let now = now.clone();
+            Arc::new(move || now.load(Ordering::SeqCst))
+        };
+        let registry = Sessions::open_with_clock(&root, None, clock.clone()).unwrap();
+        let administrator = registry.administrator_token();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
+        let (owner_bearer, owner_session) = registry
+            .issue_cloud(owner.generation, new_token().unwrap(), &owner.user)
+            .ok()
+            .unwrap();
+        let created = registry
+            .create_cloud_member(&owner_session, "dave", Some("Dave"))
+            .ok()
+            .unwrap();
+        assert!(created.token.is_empty());
+        let dave = registry.find_cloud_user("dave").expect("member row");
+        let phone = new_token().unwrap();
+        let (dave_bearer, dave_session) = registry
+            .issue_cloud_with_device(
+                owner.generation,
+                new_token().unwrap(),
+                &dave,
+                DeviceClaim {
+                    id: Some(phone.clone()),
+                    label: Some("Dave phone".to_owned()),
+                },
+            )
+            .ok()
+            .unwrap();
+        let dave_ticket = registry.login_ticket_for_user("dave").unwrap();
+        let dave_grant = registry.authorize_ticket(&dave_ticket).ok().unwrap();
+        let owner_ticket = registry.login_ticket().unwrap();
+
+        // The fixed Owner is refused before anything is read or written.
+        assert!(registry.revoke_user_sessions(CLOUD_OWNER_ID).is_err());
+        assert!(registry.revoke_user_sessions("").is_err());
+        assert!(registry.authenticate(&owner_bearer).is_some());
+        assert!(registry.authenticate(&dave_bearer).is_some());
+
+        // A failed durable write claims nothing: the Session stays live and the
+        // ticket stays redeemable, so no caller can be told a kick happened.
+        let path = root.join(STORE_FILE);
+        let backup = root.join("saved-auth");
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(registry.revoke_user_sessions("dave").is_err());
+        assert!(registry.authenticate(&dave_bearer).is_some());
+        assert!(!*dave_session.revoked.borrow());
+        assert!(registry.authorize_ticket(&dave_ticket).is_ok());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+
+        // One identity only, in one transaction.
+        now.fetch_add(1_000, Ordering::SeqCst);
+        registry.revoke_user_sessions("dave").unwrap();
+        assert!(registry.authenticate(&dave_bearer).is_none());
+        assert!(*dave_session.revoked.borrow());
+        assert!(!*owner_session.revoked.borrow());
+        assert!(registry.authenticate(&owner_bearer).is_some());
+        // Its tickets are gone, including the grant that was already authorized.
+        assert!(registry.authorize_ticket(&dave_ticket).is_err());
+        assert!(
+            registry
+                .issue_ticket(dave_grant, new_token().unwrap())
+                .is_err()
+        );
+        // The Owner's ticket is untouched: no generation bump, no collateral kick.
+        assert!(registry.authorize_ticket(&owner_ticket).is_ok());
+        // Device rows stay visible as revoked fences, and the identity row survives:
+        // revocation ends credentials, it never deletes data.
+        let rows = registry.devices_for_user("dave");
+        assert_eq!(rows["userId"], "dave");
+        let listed = rows["devices"].as_array().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["deviceId"], phone.as_str());
+        assert_eq!(listed[0]["revokedAt"], now.load(Ordering::SeqCst));
+        assert_eq!(listed[0]["online"], false);
+        assert!(registry.find_cloud_user("dave").is_some());
+        assert!(
+            registry.devices_for_user(CLOUD_OWNER_ID)["devices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["revokedAt"].is_null())
+        );
+        drop(registry);
+
+        // Durable: a reopen agrees with every bit of it.
+        let reopened = Sessions::open_with_clock(&root, None, clock).unwrap();
+        assert!(reopened.authenticate(&dave_bearer).is_none());
+        assert!(reopened.authenticate(&owner_bearer).is_some());
+        assert!(reopened.find_cloud_user("dave").is_some());
+        // Revocation ends credentials, not the account: the gateway can mint a
+        // fresh ticket for the same identity once it has verified it again.
+        assert!(reopened.login_ticket_for_user("dave").is_ok());
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Owns the wholesale member reset: every member credential dies and the Owner
+    // keeps its Session, its device and its ticket.
+    #[test]
+    fn revoking_every_member_keeps_the_owner_signed_in() {
+        let administrator = new_token().unwrap();
+        let registry = Sessions::new(&administrator).unwrap();
+        let owner = registry.authorize_cloud_login(&administrator).ok().unwrap();
+        let (owner_bearer, owner_session) = registry
+            .issue_cloud_with_device(
+                owner.generation,
+                new_token().unwrap(),
+                &owner.user,
+                DeviceClaim {
+                    id: Some(new_token().unwrap()),
+                    label: Some("Owner desktop".to_owned()),
+                },
+            )
+            .ok()
+            .unwrap();
+        let owner_ticket = registry.login_ticket().unwrap();
+        let mut members = Vec::new();
+        for id in ["dave", "erin"] {
+            let created = registry
+                .create_cloud_member(&owner_session, id, None)
+                .ok()
+                .unwrap();
+            assert!(created.token.is_empty());
+            let user = registry.find_cloud_user(id).expect("member row");
+            let device = new_token().unwrap();
+            let (bearer, session) = registry
+                .issue_cloud_with_device(
+                    owner.generation,
+                    new_token().unwrap(),
+                    &user,
+                    DeviceClaim {
+                        id: Some(device),
+                        label: Some(format!("{id} phone")),
+                    },
+                )
+                .ok()
+                .unwrap();
+            let ticket = registry.login_ticket_for_user(id).unwrap();
+            members.push((id.to_owned(), bearer, session, ticket));
+        }
+        assert_eq!(registry.count(), 3);
+
+        registry.revoke_member_sessions().unwrap();
+        assert_eq!(registry.count(), 1);
+        assert!(registry.authenticate(&owner_bearer).is_some());
+        assert!(!*owner_session.revoked.borrow());
+        assert!(registry.authorize_ticket(&owner_ticket).is_ok());
+        for (id, bearer, session, ticket) in members {
+            assert!(registry.authenticate(&bearer).is_none());
+            assert!(*session.revoked.borrow());
+            assert!(registry.authorize_ticket(&ticket).is_err());
+            assert!(
+                registry.devices_for_user(&id)["devices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| !row["revokedAt"].is_null() && row["online"] == false)
+            );
+        }
+        // The Owner's own device row is still live, and the account rows survive:
+        // a reset ends credentials, not identities.
+        assert!(
+            registry.devices_for_user(CLOUD_OWNER_ID)["devices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["revokedAt"].is_null() && row["online"] == true)
+        );
+        assert!(registry.find_cloud_user("dave").is_some());
+        assert_eq!(
+            registry
+                .cloud_users()
+                .iter()
+                .map(|user| user.id.as_str())
+                .collect::<Vec<_>>(),
+            [CLOUD_OWNER_ID, "dave", "erin"]
+        );
+    }
+
+    // Owns the per-identity device projection: the same keys as the HTTP contract,
+    // one identity's rows only, and an empty list for an unknown id.
+    #[test]
+    fn devices_for_user_projects_only_one_identity() {
+        let administrator = new_token().unwrap();
+        let registry = Sessions::new(&administrator).unwrap();
+        let owner_device = new_token().unwrap();
+        let (owner_bearer, _) = registry
+            .issue_with_device(
+                0,
+                new_token().unwrap(),
+                DeviceClaim {
+                    id: Some(owner_device.clone()),
+                    label: Some("Owner desktop".to_owned()),
+                },
+            )
+            .ok()
+            .unwrap();
+        let alice = CloudUser {
+            id: "usr_0000000000000001".to_owned(),
+            display_name: "Alice".to_owned(),
+            role: CloudRole::Member,
+        };
+        let alice_device = new_token().unwrap();
+        let (alice_bearer, _) = registry
+            .issue_cloud_with_device(
+                0,
+                new_token().unwrap(),
+                &alice,
+                DeviceClaim {
+                    id: Some(alice_device.clone()),
+                    label: Some("Alice phone".to_owned()),
+                },
+            )
+            .ok()
+            .unwrap();
+        let rows = registry.devices_for_user(&alice.id);
+        assert_eq!(rows["userId"], alice.id);
+        let listed = rows["devices"].as_array().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["deviceId"], alice_device.as_str());
+        assert_eq!(listed[0]["label"], "Alice phone");
+        assert_eq!(listed[0]["cloudUserId"], alice.id);
+        assert_eq!(listed[0]["online"], true);
+        assert!(listed[0]["pairedAt"].as_u64().unwrap() > 0);
+        assert!(listed[0]["revokedAt"].is_null());
+        // The Owner's rows never appear in a member projection, and an unknown id
+        // is an empty list rather than an error or an existence leak.
+        assert!(
+            !listed
+                .iter()
+                .any(|row| row["deviceId"] == owner_device.as_str())
+        );
+        assert_eq!(
+            registry.devices_for_user("ghost")["devices"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        let owner_document = registry.devices_for_user(CLOUD_OWNER_ID)["devices"].clone();
+        let owner_rows = owner_document.as_array().unwrap();
+        assert_eq!(owner_rows.len(), 1);
+        assert_eq!(owner_rows[0]["deviceId"], owner_device.as_str());
+        assert!(registry.authenticate(&owner_bearer).is_some());
+        assert!(registry.authenticate(&alice_bearer).is_some());
     }
 }

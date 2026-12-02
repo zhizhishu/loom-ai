@@ -1529,6 +1529,10 @@ impl IdentityStore {
     /// before the row is stored, and a failed write simply leaves the trail
     /// unchanged — the signature has no way to report it.
     pub fn record_audit(&self, event: AuditEvent) {
+        let _ = self.record_audit_checked(event);
+    }
+
+    pub fn record_audit_checked(&self, event: AuditEvent) -> Result<(), IdentityError> {
         let mut guard = self.state.lock().expect("identity store poisoned");
         let mut next = guard.clone();
         // An empty action would fail document validation and silently drop the
@@ -1552,7 +1556,7 @@ impl IdentityStore {
             detail: sanitize_detail(event.detail),
         };
         push_event(&mut next, normalized);
-        let _ = self.commit(&mut guard, next);
+        self.commit(&mut guard, next)
     }
 
     /// Newest-first audit rows, optionally filtered to one identity's own rows.
