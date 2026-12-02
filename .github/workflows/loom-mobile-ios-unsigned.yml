@@ -53,8 +53,8 @@ concurrency:
 
 jobs:
   unsigned-ipa:
-    name: Unsigned device IPA (macOS 15)
-    runs-on: macos-15
+    name: Unsigned device IPA (macOS 26 / Xcode 26)
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: Check out the branch being built
@@ -183,6 +183,22 @@ jobs:
             ls -1 ios
             exit 1
           fi
+
+      - name: Select Xcode 26 (Swift 6.2+ for Expo 58)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -1d /Applications/Xcode*.app || true
+          selected=""
+          for candidate in $(ls -1d /Applications/Xcode_26*.app 2>/dev/null | sort -V); do
+            selected="$candidate"
+          done
+          if [ -n "$selected" ]; then
+            echo "Selecting $selected"
+            sudo xcode-select -s "$selected/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
 
       - name: Install native pods
         shell: bash
