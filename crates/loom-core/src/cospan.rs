@@ -2,6 +2,9 @@
 //! before constructing a client. This is not a public RPC, a scheduler or a grant.
 use crate::{
     agent_profile::AdapterKind,
+    db::Database,
+    execution_evidence::ExecutionEvidenceService,
+    managed_blob::ManagedBlobStore,
     platform::private_storage::{
         atomic_write_private_bytes, create_private_new_file, prepare_private_directory,
     },
@@ -12,23 +15,27 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{ChildStdout, Command, Stdio},
+    sync::{Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
 
 pub const COSPAN_JOB_EVIDENCE_SCHEMA: &str = "cospan-job:v1";
+pub const COSPAN_RECEIPT_LEDGER_SCHEMA: &str = "cospan-receipt-ledger:v1";
 pub const COSPAN_OBSERVATION_MAX_BYTES: usize = 8192;
 pub const COSPAN_PROMPT_MAX_BYTES: usize = 512 * 1024;
 pub const COSPAN_MAX_TIMEOUT_SECONDS: u32 = 7200;
 const OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
 const RESULT_SCAN_BYTES: usize = 4096;
+const COSPAN_RECEIPT_MAX_BYTES: u64 = 4096;
+const RECOVERY_DETAIL_MAX_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CospanTarget {
@@ -445,6 +452,516 @@ impl CospanJobEvidence {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CospanReceiptState {
+    Pending,
+    Active,
+    Canceled,
+    Finished,
+    Failed,
+}
+impl CospanReceiptState {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Active => "active",
+            Self::Canceled => "canceled",
+            Self::Finished => "finished",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// What the managed CLI actually reported about a cancellation. A cancelled job is
+/// recorded as `failed`; nothing here is upgraded to a completed job.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CospanCancelOutcome {
+    /// Exit code the managed CLI returned for `cancel`; 0 only when it accepted it.
+    cli_exit: i32,
+    /// Status the CLI reported right after cancellation, verbatim. `None` means the
+    /// follow-up probe failed, so unknown stays unknown instead of being invented.
+    reported_status: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CospanReceipt {
+    schema: String,
+    launch_id: String,
+    owner: String,
+    agent_run_id: String,
+    execution_epoch: u64,
+    target: String,
+    readonly: bool,
+    continuation_of: Option<String>,
+    state: CospanReceiptState,
+    job_id: Option<String>,
+    cancel: Option<CospanCancelOutcome>,
+}
+
+#[derive(Debug)]
+enum CospanLedgerError {
+    Untrusted(String),
+    Corrupt(String),
+}
+
+#[derive(Debug)]
+struct CospanLedgerEntry {
+    launch_file: String,
+    receipt: std::result::Result<CospanReceipt, CospanLedgerError>,
+}
+
+/// Receipt ledger for one client. It lives inside the client's private home, never in
+/// the workspace, and it is the only thing a recovery may act on. Records carry no path
+/// and no process id: both are attacker-controlled inputs, not ownership proof.
+struct CospanReceiptLedger {
+    dir: PathBuf,
+    owner: Uuid,
+}
+impl CospanReceiptLedger {
+    fn new(home: &Path, owner: Uuid) -> Result<Self> {
+        Ok(Self {
+            dir: prepare_private_directory(&home.join("ledger"))?,
+            owner,
+        })
+    }
+    fn path(&self, launch_id: &str) -> PathBuf {
+        self.dir.join(format!("{launch_id}.json"))
+    }
+    /// Written before dispatch, so a crash between spawn and receipt leaves a
+    /// discoverable `pending` record instead of an invisible orphan job.
+    fn begin(
+        &self,
+        run: &str,
+        epoch: u64,
+        target: CospanTarget,
+        readonly: bool,
+        continuation_of: Option<&str>,
+    ) -> Result<CospanReceipt> {
+        let receipt = CospanReceipt {
+            schema: COSPAN_RECEIPT_LEDGER_SCHEMA.into(),
+            launch_id: Uuid::new_v4().to_string(),
+            owner: self.owner.to_string(),
+            agent_run_id: run.into(),
+            execution_epoch: epoch,
+            target: target.name().into(),
+            readonly,
+            continuation_of: continuation_of.map(Into::into),
+            state: CospanReceiptState::Pending,
+            job_id: None,
+            cancel: None,
+        };
+        let mut file = create_private_new_file(&self.path(&receipt.launch_id))?;
+        file.write_all(&serde_json::to_vec(&receipt)?)?;
+        file.sync_all()?;
+        Ok(receipt)
+    }
+    fn write(&self, receipt: &CospanReceipt) -> Result<()> {
+        atomic_write_private_bytes(
+            &self.path(&receipt.launch_id),
+            &serde_json::to_vec(receipt)?,
+        )
+    }
+    /// Promotes a receipt only once the dispatch reply proved its job id.
+    fn activate(&self, receipt: &mut CospanReceipt, job_id: &str) -> Result<()> {
+        receipt.state = CospanReceiptState::Active;
+        receipt.job_id = Some(job_id.into());
+        self.write(receipt)
+    }
+    fn scan(&self) -> Result<Vec<CospanLedgerEntry>> {
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            entries.push(CospanLedgerEntry {
+                launch_file: path
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+                receipt: read_receipt(&path),
+            });
+        }
+        entries.sort_by(|a, b| a.launch_file.cmp(&b.launch_file));
+        Ok(entries)
+    }
+    /// Settles the receipt that carries `job_id` when this client's scope matches, and
+    /// reports whether one was found. A missing receipt is not an error.
+    fn settle_job(
+        &self,
+        scope: &CospanRecoveryScope<'_>,
+        job_id: &str,
+        state: CospanReceiptState,
+        cancel: Option<CospanCancelOutcome>,
+    ) -> Result<bool> {
+        let mut settled = false;
+        for entry in self.scan()? {
+            let Ok(mut receipt) = entry.receipt else {
+                continue;
+            };
+            if receipt.job_id.as_deref() != Some(job_id) || !scope.matches(&receipt) {
+                continue;
+            }
+            receipt.state = state;
+            receipt.cancel = cancel.clone();
+            self.write(&receipt)?;
+            settled = true;
+        }
+        Ok(settled)
+    }
+}
+
+fn read_receipt(path: &Path) -> std::result::Result<CospanReceipt, CospanLedgerError> {
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| CospanLedgerError::Untrusted("ledger entry name is not text".into()))?;
+    if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+        return Err(CospanLedgerError::Untrusted(
+            "ledger entry is not a json file".into(),
+        ));
+    }
+    let launch_id = Uuid::parse_str(stem)
+        .map_err(|_| CospanLedgerError::Untrusted("ledger entry is not a launch id".into()))?;
+    let meta = fs::symlink_metadata(path).map_err(|error| {
+        CospanLedgerError::Untrusted(format!("ledger entry stat failed: {error}"))
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(CospanLedgerError::Untrusted(
+            "ledger entry is not a plain file".into(),
+        ));
+    }
+    if meta.len() > COSPAN_RECEIPT_MAX_BYTES {
+        return Err(CospanLedgerError::Corrupt("ledger entry too large".into()));
+    }
+    let canonical = path.canonicalize().map_err(|error| {
+        CospanLedgerError::Untrusted(format!("ledger entry resolve failed: {error}"))
+    })?;
+    if canonical.as_path() != path {
+        return Err(CospanLedgerError::Untrusted(
+            "ledger entry is not canonical".into(),
+        ));
+    }
+    let bytes = fs::read(path)
+        .map_err(|error| CospanLedgerError::Corrupt(format!("ledger entry unreadable: {error}")))?;
+    let receipt: CospanReceipt = serde_json::from_slice(&bytes)
+        .map_err(|error| CospanLedgerError::Corrupt(format!("ledger receipt invalid: {error}")))?;
+    if receipt.schema != COSPAN_RECEIPT_LEDGER_SCHEMA {
+        return Err(CospanLedgerError::Corrupt(
+            "unexpected ledger schema".into(),
+        ));
+    }
+    if receipt.launch_id != launch_id.to_string() {
+        return Err(CospanLedgerError::Corrupt(
+            "ledger launch id mismatch".into(),
+        ));
+    }
+    Ok(receipt)
+}
+
+/// The Core-owned bindings a receipt must match before anything is considered owned.
+#[derive(Clone, Copy)]
+struct CospanRecoveryScope<'a> {
+    owner: Uuid,
+    run: &'a str,
+    epoch: u64,
+    target: CospanTarget,
+}
+impl CospanRecoveryScope<'_> {
+    fn matches(&self, receipt: &CospanReceipt) -> bool {
+        receipt.owner == self.owner.to_string()
+            && receipt.agent_run_id == self.run
+            && receipt.execution_epoch == self.epoch
+            && receipt.target == self.target.name()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CospanRecoveryDisposition {
+    /// Proven to be this Run and epoch's job: the only disposition recovery may act on.
+    ConfirmedOwned,
+    /// Dispatched, but no validated job id was ever recorded.
+    PendingLaunch,
+    /// Already settled; nothing left to recover.
+    Settled,
+    /// This owner's receipt, but not this Run, epoch and target.
+    Uncertain,
+    /// A receipt belonging to a different owner.
+    Foreign,
+    /// A receipt that does not parse or breaks the ledger schema.
+    Corrupt,
+    /// An entry whose path or file type cannot be trusted.
+    Untrusted,
+}
+
+#[derive(Clone, Debug)]
+pub struct CospanRecoveryEntry {
+    pub launch_file: String,
+    pub launch_id: Option<String>,
+    pub job_id: Option<String>,
+    pub state: Option<&'static str>,
+    pub disposition: CospanRecoveryDisposition,
+    pub detail: String,
+}
+impl CospanRecoveryEntry {
+    pub fn report_only(&self) -> bool {
+        self.disposition != CospanRecoveryDisposition::ConfirmedOwned
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CospanRecoveryReport {
+    pub entries: Vec<CospanRecoveryEntry>,
+}
+impl CospanRecoveryReport {
+    pub fn confirmed_owned(&self) -> impl Iterator<Item = &CospanRecoveryEntry> + '_ {
+        self.entries.iter().filter(|entry| !entry.report_only())
+    }
+    pub fn report_only(&self) -> impl Iterator<Item = &CospanRecoveryEntry> + '_ {
+        self.entries.iter().filter(|entry| entry.report_only())
+    }
+}
+
+fn recovery_entry(
+    launch_file: String,
+    receipt: Option<&CospanReceipt>,
+    disposition: CospanRecoveryDisposition,
+    detail: &str,
+    redactor: &CredentialRedactor,
+) -> CospanRecoveryEntry {
+    CospanRecoveryEntry {
+        launch_file: redact(&launch_file, redactor, RECOVERY_DETAIL_MAX_BYTES),
+        launch_id: receipt.map(|receipt| receipt.launch_id.clone()),
+        job_id: receipt.and_then(|receipt| receipt.job_id.clone()),
+        state: receipt.map(|receipt| receipt.state.name()),
+        disposition,
+        detail: redact(detail, redactor, RECOVERY_DETAIL_MAX_BYTES),
+    }
+}
+
+fn classify_receipt(
+    scope: &CospanRecoveryScope<'_>,
+    entry: CospanLedgerEntry,
+    redactor: &CredentialRedactor,
+) -> CospanRecoveryEntry {
+    let CospanLedgerEntry {
+        launch_file,
+        receipt,
+    } = entry;
+    let receipt = match receipt {
+        Ok(receipt) => receipt,
+        Err(CospanLedgerError::Untrusted(detail)) => {
+            return recovery_entry(
+                launch_file,
+                None,
+                CospanRecoveryDisposition::Untrusted,
+                &detail,
+                redactor,
+            );
+        }
+        Err(CospanLedgerError::Corrupt(detail)) => {
+            return recovery_entry(
+                launch_file,
+                None,
+                CospanRecoveryDisposition::Corrupt,
+                &detail,
+                redactor,
+            );
+        }
+    };
+    let (disposition, detail) = if receipt.owner != scope.owner.to_string() {
+        (
+            CospanRecoveryDisposition::Foreign,
+            "receipt owned by another client",
+        )
+    } else if !scope.matches(&receipt) {
+        (
+            CospanRecoveryDisposition::Uncertain,
+            "receipt is not this Run, epoch and target",
+        )
+    } else {
+        match (receipt.state, receipt.job_id.as_deref()) {
+            (CospanReceiptState::Active, Some(job_id)) if validate_job_id(job_id).is_ok() => (
+                CospanRecoveryDisposition::ConfirmedOwned,
+                "confirmed owned job",
+            ),
+            (CospanReceiptState::Active, Some(_)) => (
+                CospanRecoveryDisposition::Corrupt,
+                "active receipt carries an invalid job id",
+            ),
+            (CospanReceiptState::Active, None) | (CospanReceiptState::Pending, _) => (
+                CospanRecoveryDisposition::PendingLaunch,
+                "launch never received a validated job id",
+            ),
+            _ => (
+                CospanRecoveryDisposition::Settled,
+                "receipt already settled",
+            ),
+        }
+    };
+    recovery_entry(launch_file, Some(&receipt), disposition, detail, redactor)
+}
+
+/// The only authorization a recovery has: the receipt is inside this client's ledger,
+/// it parsed, and it is bound to this owner, Run, epoch and target. Untrusted paths and
+/// process ids never enter this decision.
+fn prove_owned_job(
+    ledger: &CospanReceiptLedger,
+    scope: &CospanRecoveryScope<'_>,
+    job_id: &str,
+) -> Result<CospanReceipt> {
+    validate_job_id(job_id)?;
+    let mut proven: Option<CospanReceipt> = None;
+    for entry in ledger.scan()? {
+        let Ok(receipt) = entry.receipt else {
+            continue;
+        };
+        if receipt.job_id.as_deref() == Some(job_id)
+            && receipt.state == CospanReceiptState::Active
+            && scope.matches(&receipt)
+        {
+            ensure!(proven.is_none(), "ambiguous cospan receipts");
+            proven = Some(receipt);
+        }
+    }
+    proven.context("no confirmed cospan receipt")
+}
+
+fn runtime_action_payload(
+    receipt: &CospanReceipt,
+    outcome: &CospanCancelOutcome,
+    reason_code: &str,
+) -> Value {
+    let job_id = receipt.job_id.clone().unwrap_or_default();
+    let launch_id = receipt.launch_id.clone();
+    let target = receipt.target.clone();
+    let reported = outcome.reported_status.as_deref().unwrap_or("unknown");
+    let summary =
+        format!("cospan job {job_id} cancelled after launch; the CLI reported status {reported}");
+    json!({
+        "toolCallId": format!("cospan-cancel-{job_id}"),
+        "status": "failed",
+        "kind": "cospan_cancel",
+        "toolName": "cospan.cancel",
+        "title": "cospan job cancelled after launch",
+        "sourceAuthority": "core",
+        "authorizationDecision": "core_confirmed_owner",
+        "locationCount": 0,
+        "input": {
+            "schema": COSPAN_RECEIPT_LEDGER_SCHEMA,
+            "launchId": launch_id.clone(),
+            "jobId": job_id,
+            "target": target,
+            "reasonCode": reason_code,
+        },
+        "output": {
+            "cliExit": outcome.cli_exit,
+            "reportedStatus": outcome.reported_status,
+            "cancelAccepted": outcome.cli_exit == 0,
+        },
+        "errorCode": reason_code,
+        "receiptId": launch_id,
+        "summary": summary,
+    })
+}
+
+/// Records the real cancellation result through the existing evidence fence and returns
+/// the persisted sequence, or `None` when that fence refused the record. `None` is
+/// reported as not written, never assumed written.
+fn record_cancel_runtime_action(
+    database: &mut Database,
+    blob_store: &ManagedBlobStore,
+    receipt: &CospanReceipt,
+    outcome: &CospanCancelOutcome,
+    reason_code: &str,
+) -> Result<Option<i64>> {
+    let epoch = i64::try_from(receipt.execution_epoch).context("cospan epoch out of range")?;
+    let payload = runtime_action_payload(receipt, outcome, reason_code);
+    Ok(ExecutionEvidenceService
+        .record_runtime_event(
+            database,
+            blob_store,
+            &receipt.agent_run_id,
+            epoch,
+            "runtime.action",
+            &payload,
+        )?
+        .map(|recorded| recorded.sequence))
+}
+
+/// Cancellation coordinator bound to exactly one (Run, epoch). It remembers only job ids
+/// this client received from a validated receipt, so a caller cannot name a job it did
+/// not create.
+struct CospanCancelCoordinator {
+    run: String,
+    epoch: u64,
+    issued: Mutex<BTreeMap<String, CospanIssuedJob>>,
+}
+struct CospanIssuedJob {
+    run: String,
+    epoch: u64,
+    job_id: String,
+}
+impl CospanCancelCoordinator {
+    fn new(run: &str, epoch: u64) -> Self {
+        Self {
+            run: run.into(),
+            epoch,
+            issued: Mutex::new(BTreeMap::new()),
+        }
+    }
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, CospanIssuedJob>> {
+        self.issued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn register(&self, launch_id: &str, job_id: &str) {
+        self.lock().insert(
+            launch_id.into(),
+            CospanIssuedJob {
+                run: self.run.clone(),
+                epoch: self.epoch,
+                job_id: job_id.into(),
+            },
+        );
+    }
+    fn snapshot(&self) -> Vec<String> {
+        let mut job_ids: Vec<_> = self
+            .lock()
+            .values()
+            .filter(|issued| issued.run == self.run && issued.epoch == self.epoch)
+            .map(|issued| issued.job_id.clone())
+            .collect();
+        job_ids.sort();
+        job_ids.dedup();
+        job_ids
+    }
+    fn forget(&self, job_id: &str) {
+        self.lock().retain(|_, issued| issued.job_id != job_id);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CospanCancellation {
+    pub launch_id: String,
+    pub job_id: String,
+    /// Status the managed CLI reported after `cancel`, verbatim.
+    pub reported_status: Option<String>,
+    /// `Some(sequence)` only when the existing Core fence persisted the `runtime.action`.
+    pub runtime_action_sequence: Option<i64>,
+    /// Set when `cancel` itself failed; nothing is claimed cancelled then.
+    pub failure: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CospanCancellationReport {
+    /// Jobs whose `cancel` the managed CLI accepted.
+    pub canceled: Vec<CospanCancellation>,
+    /// Proven jobs whose cancellation failed.
+    pub failed: Vec<CospanCancellation>,
+    /// Records that were never acted on: pending, foreign, corrupt, unproven or settled.
+    pub report_only: Vec<CospanRecoveryEntry>,
+}
+
 pub struct CospanClient {
     node: PathBuf,
     entry: PathBuf,
@@ -458,6 +975,8 @@ pub struct CospanClient {
     epoch: u64,
     target: CospanTarget,
     redactor: CredentialRedactor,
+    ledger: CospanReceiptLedger,
+    coordinator: CospanCancelCoordinator,
 }
 impl CospanClient {
     /// `private_parent`, tool paths and target selection must come from trusted Core state,
@@ -516,6 +1035,7 @@ impl CospanClient {
         }
         let config = home.join("config.json");
         atomic_write_private_bytes(&config, &serde_json::to_vec(&restricted_config())?)?;
+        let ledger = CospanReceiptLedger::new(&home, owner)?;
         let c = Self {
             node,
             entry,
@@ -529,6 +1049,8 @@ impl CospanClient {
             epoch,
             target,
             redactor,
+            ledger,
+            coordinator: CospanCancelCoordinator::new(run, epoch),
         };
         c.check_workspace()?;
         Ok(c)
@@ -733,8 +1255,17 @@ impl CospanClient {
         a.push(p.0.clone().into_os_string());
         self.check_workspace()?;
         let before = self.git_snapshot()?;
-        let receipt = self.invoke(a, &[0], 30, OutputMode::Capture)?;
-        let v: Value = serde_json::from_slice(&receipt.bytes)?;
+        // Written before dispatch: a crash between spawn and receipt then leaves a
+        // `pending` record, and no job id is trusted before the receipt proves it.
+        let mut receipt = self.ledger.begin(
+            &self.run,
+            self.epoch,
+            self.target,
+            readonly,
+            prior.map(|h| h.id.as_str()),
+        )?;
+        let dispatched = self.invoke(a, &[0], 30, OutputMode::Capture)?;
+        let v: Value = serde_json::from_slice(&dispatched.bytes)?;
         let id = v["job_id"].as_str().context("missing job id")?;
         validate_job_id(id)?;
         ensure!(
@@ -749,6 +1280,8 @@ impl CospanClient {
                 "unrelated continuation"
             );
         }
+        self.ledger.activate(&mut receipt, id)?;
+        self.coordinator.register(&receipt.launch_id, id);
         Ok(CospanJobHandle {
             owner: self.owner,
             workspace: self.workspace.clone(),
@@ -807,6 +1340,168 @@ impl CospanClient {
         self.verify(h)?;
         self.call(opts(["cancel", &h.id]), &[0], 30, OutputMode::Discard)?;
         Ok(())
+    }
+    fn recovery_scope(&self) -> CospanRecoveryScope<'_> {
+        CospanRecoveryScope {
+            owner: self.owner,
+            run: &self.run,
+            epoch: self.epoch,
+            target: self.target,
+        }
+    }
+    /// Report-only inventory of this client's ledger. It never runs the managed CLI and
+    /// never acts on a record; `cancel_run` acts on the entries marked confirmed-owned.
+    pub fn recover(&self) -> Result<CospanRecoveryReport> {
+        let scope = self.recovery_scope();
+        Ok(CospanRecoveryReport {
+            entries: self
+                .ledger
+                .scan()?
+                .into_iter()
+                .map(|entry| classify_receipt(&scope, entry, &self.redactor))
+                .collect(),
+        })
+    }
+    /// Cancels every job this launch proved it owns: jobs this process registered plus
+    /// `active` receipts of this Run and epoch. Pending, foreign, corrupt or unproven
+    /// records are reported and never cancelled, and the `runtime.action` record states
+    /// the observed cancellation outcome instead of a completion.
+    pub fn cancel_run(
+        &self,
+        database: &mut Database,
+        blob_store: &ManagedBlobStore,
+        reason_code: &str,
+    ) -> Result<CospanCancellationReport> {
+        ensure!(
+            !reason_code.is_empty()
+                && reason_code.len() <= 64
+                && reason_code
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+            "invalid cancellation reason code"
+        );
+        let scope = self.recovery_scope();
+        let recovery = self.recover()?;
+        let mut report = CospanCancellationReport {
+            report_only: recovery.report_only().cloned().collect(),
+            ..CospanCancellationReport::default()
+        };
+        let mut job_ids = self.coordinator.snapshot();
+        for entry in recovery.confirmed_owned() {
+            if let Some(job_id) = &entry.job_id
+                && !job_ids.contains(job_id)
+            {
+                job_ids.push(job_id.clone());
+            }
+        }
+        for job_id in job_ids {
+            let receipt = match prove_owned_job(&self.ledger, &scope, &job_id) {
+                Ok(receipt) => receipt,
+                Err(error) => {
+                    report
+                        .report_only
+                        .push(self.unproven_entry(&job_id, &error));
+                    continue;
+                }
+            };
+            let handle = self.proven_handle(&receipt)?;
+            let outcome = match self.cancel_with_outcome(&handle) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    report.failed.push(CospanCancellation {
+                        launch_id: receipt.launch_id.clone(),
+                        job_id,
+                        reported_status: None,
+                        runtime_action_sequence: None,
+                        failure: Some(redact(
+                            &error.to_string(),
+                            &self.redactor,
+                            RECOVERY_DETAIL_MAX_BYTES,
+                        )),
+                    });
+                    continue;
+                }
+            };
+            self.ledger.settle_job(
+                &scope,
+                &job_id,
+                CospanReceiptState::Canceled,
+                Some(outcome.clone()),
+            )?;
+            let runtime_action_sequence = record_cancel_runtime_action(
+                database,
+                blob_store,
+                &receipt,
+                &outcome,
+                reason_code,
+            )?;
+            self.coordinator.forget(&job_id);
+            report.canceled.push(CospanCancellation {
+                launch_id: receipt.launch_id.clone(),
+                job_id,
+                reported_status: outcome.reported_status,
+                runtime_action_sequence,
+                failure: None,
+            });
+        }
+        Ok(report)
+    }
+    /// Builds a handle only from a proven ledger receipt. It never deserializes a handle
+    /// and never reads a workspace-provided id; every binding is re-checked here.
+    fn proven_handle(&self, receipt: &CospanReceipt) -> Result<CospanJobHandle> {
+        let job_id = receipt.job_id.clone().context("receipt has no job id")?;
+        validate_job_id(&job_id)?;
+        ensure!(
+            self.recovery_scope().matches(receipt),
+            "cospan receipt mismatch"
+        );
+        Ok(CospanJobHandle {
+            owner: self.owner,
+            run: self.run.clone(),
+            epoch: self.epoch,
+            workspace: self.workspace.clone(),
+            target: self.target,
+            id: job_id,
+            readonly: receipt.readonly,
+            // Recovery only cancels; it never collects file-change evidence.
+            before: GitSnapshot::new(),
+        })
+    }
+    /// Cancels one proven handle and returns what the CLI actually reported. The status
+    /// probe accepts non-terminal states because cancellation is asynchronous.
+    fn cancel_with_outcome(&self, h: &CospanJobHandle) -> Result<CospanCancelOutcome> {
+        self.verify(h)?;
+        let cancel = self.call(opts(["cancel", &h.id]), &[0], 30, OutputMode::Discard)?;
+        let reported = match self.call(
+            opts(["status", &h.id]),
+            &[0, 3, 4, 5],
+            15,
+            OutputMode::Capture,
+        ) {
+            Ok(output) => serde_json::from_slice::<Value>(&output.bytes)
+                .ok()
+                .filter(|value| value["id"] == h.id.as_str())
+                .and_then(|value| value["status"].as_str().map(|state| bound(state, 64))),
+            Err(_) => None,
+        };
+        Ok(CospanCancelOutcome {
+            cli_exit: cancel.code,
+            reported_status: reported,
+        })
+    }
+    fn unproven_entry(&self, job_id: &str, error: &anyhow::Error) -> CospanRecoveryEntry {
+        CospanRecoveryEntry {
+            launch_file: String::new(),
+            launch_id: None,
+            job_id: Some(redact(job_id, &self.redactor, 64)),
+            state: None,
+            disposition: CospanRecoveryDisposition::Uncertain,
+            detail: redact(
+                &error.to_string(),
+                &self.redactor,
+                RECOVERY_DETAIL_MAX_BYTES,
+            ),
+        }
     }
     pub fn doctor(&self) -> Result<String> {
         self.check_workspace()?;
@@ -867,7 +1562,7 @@ impl CospanClient {
             20,
             OutputMode::Digest,
         )?;
-        Ok(CospanJobEvidence {
+        let evidence = CospanJobEvidence {
             schema: COSPAN_JOB_EVIDENCE_SCHEMA,
             agent_run_id: h.run.clone(),
             execution_epoch: h.epoch,
@@ -882,13 +1577,278 @@ impl CospanClient {
             diff_stat: bound(&diff_stat, 4096),
             result_sha256: body.sha256.context("missing result digest")?,
             result_excerpt: redact(&String::from_utf8_lossy(&body.bytes), &self.redactor, 1024),
-        })
+        };
+        self.ledger.settle_job(
+            &self.recovery_scope(),
+            h.id(),
+            CospanReceiptState::Finished,
+            None,
+        )?;
+        Ok(evidence)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestRoot(PathBuf);
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn test_root(label: &str) -> Result<TestRoot> {
+        let root = std::env::temp_dir().join(format!("loom-cospan-{label}-{}", Uuid::new_v4()));
+        fs::create_dir(&root)?;
+        Ok(TestRoot(root.canonicalize()?))
+    }
+
+    #[test]
+    fn receipt_ledger_never_authorizes_unproven_records() -> Result<()> {
+        let root = test_root("ledger")?;
+        let owner = Uuid::new_v4();
+        let ledger = CospanReceiptLedger::new(&root.0, owner)?;
+        let scope = CospanRecoveryScope {
+            owner,
+            run: "run-a",
+            epoch: 1,
+            target: CospanTarget::Codex,
+        };
+        let redactor = CredentialRedactor::from_values(vec![]);
+        let pending = ledger.begin("run-a", 1, CospanTarget::Codex, false, None)?;
+        let mut active = ledger.begin("run-a", 1, CospanTarget::Codex, true, Some("prior-job"))?;
+        ledger.activate(&mut active, "codex-job-1")?;
+        let mut foreign_owner = ledger.begin("run-a", 1, CospanTarget::Codex, false, None)?;
+        foreign_owner.owner = Uuid::new_v4().to_string();
+        ledger.activate(&mut foreign_owner, "codex-job-9")?;
+        let other_run = ledger.begin("run-b", 1, CospanTarget::Codex, false, None)?;
+        let other_epoch = ledger.begin("run-a", 2, CospanTarget::Codex, false, None)?;
+        let mut other_target = ledger.begin("run-a", 1, CospanTarget::Claude, false, None)?;
+        ledger.activate(&mut other_target, "claude-job-1")?;
+        fs::write(ledger.path(&Uuid::new_v4().to_string()), br#"{"schema":"#)?;
+        fs::write(ledger.dir.join("notes.json"), b"{}")?;
+        fs::create_dir(ledger.dir.join(format!("{}.json", Uuid::new_v4())))?;
+
+        let entries: Vec<_> = ledger
+            .scan()?
+            .into_iter()
+            .map(|entry| classify_receipt(&scope, entry, &redactor))
+            .collect();
+        let disposition = |receipt: &CospanReceipt| {
+            entries
+                .iter()
+                .find(|entry| entry.launch_id.as_deref() == Some(receipt.launch_id.as_str()))
+                .map(|entry| entry.disposition)
+        };
+        assert_eq!(
+            disposition(&pending),
+            Some(CospanRecoveryDisposition::PendingLaunch)
+        );
+        assert_eq!(
+            disposition(&active),
+            Some(CospanRecoveryDisposition::ConfirmedOwned)
+        );
+        assert_eq!(
+            disposition(&foreign_owner),
+            Some(CospanRecoveryDisposition::Foreign)
+        );
+        for uncertain in [&other_run, &other_epoch, &other_target] {
+            assert_eq!(
+                disposition(uncertain),
+                Some(CospanRecoveryDisposition::Uncertain)
+            );
+        }
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.disposition == CospanRecoveryDisposition::Corrupt)
+                .count(),
+            1
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.disposition == CospanRecoveryDisposition::Untrusted)
+                .count(),
+            2
+        );
+
+        assert!(prove_owned_job(&ledger, &scope, "codex-job-1").is_ok());
+        for unproven in [
+            "codex-job-2",
+            "codex-job-404",
+            "../codex-job-1",
+            "codex-job-9",
+        ] {
+            assert!(
+                prove_owned_job(&ledger, &scope, unproven).is_err(),
+                "{unproven} must not be provable"
+            );
+        }
+        assert!(
+            prove_owned_job(
+                &ledger,
+                &CospanRecoveryScope {
+                    owner: Uuid::new_v4(),
+                    ..scope
+                },
+                "codex-job-1"
+            )
+            .is_err()
+        );
+
+        let coordinator = CospanCancelCoordinator::new("run-a", 1);
+        coordinator.register("launch-a", "codex-job-1");
+        coordinator.register("launch-b", "codex-job-2");
+        coordinator.register("launch-c", "codex-job-1");
+        assert_eq!(coordinator.snapshot(), ["codex-job-1", "codex-job-2"]);
+        coordinator.forget("codex-job-1");
+        assert_eq!(coordinator.snapshot(), ["codex-job-2"]);
+
+        assert!(ledger.settle_job(&scope, "codex-job-1", CospanReceiptState::Finished, None)?);
+        assert!(!ledger.settle_job(&scope, "codex-job-404", CospanReceiptState::Finished, None)?);
+        let settled = ledger
+            .scan()?
+            .into_iter()
+            .map(|entry| classify_receipt(&scope, entry, &redactor))
+            .find(|entry| entry.launch_id.as_deref() == Some(active.launch_id.as_str()))
+            .context("a settled receipt must still be reported")?;
+        assert_eq!(settled.disposition, CospanRecoveryDisposition::Settled);
+        assert!(prove_owned_job(&ledger, &scope, "codex-job-1").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_evidence_passes_the_real_fence_and_reads_back() -> Result<()> {
+        use rusqlite::params;
+        let (mut database, directory) = crate::test_support::seeded_runtime_database_fast();
+        let now = "2026-02-01T00:00:00Z";
+        database.connection().execute(
+            r#"
+            INSERT INTO conversation(id, camp_id, agent_id, created_at, updated_at)
+            VALUES ('cospan-conversation', 'cospan-camp', 'agent_1', ?1, ?1)
+            "#,
+            [now],
+        )?;
+        database.connection().execute(
+            r#"
+            INSERT INTO camp_turn(
+                id, camp_id, trigger_type, trigger_id, status, created_at, updated_at
+            ) VALUES (
+                'cospan-turn', 'cospan-camp', 'system_event',
+                'cospan-trigger', 'running', ?1, ?1
+            )
+            "#,
+            [now],
+        )?;
+        database.connection().execute(
+            r#"
+            INSERT INTO agent_run(
+                id, camp_turn_id, conversation_id,
+                initial_camp_context_through_sequence,
+                initial_conversation_context_through_sequence,
+                responsibility_key, start_reason, purpose,
+                completion_role, effective_config_json, workspace_json,
+                status, idempotency_key, runtime_adapter_kind, execution_epoch,
+                created_at, started_at, updated_at
+            ) VALUES (
+                'cospan-run-1', 'cospan-turn', 'cospan-conversation', 0, 0,
+                'cospan-recovery', 'initial', 'cospan cancellation evidence', 'required',
+                '{"runtimeAdapter":"codex-cli"}', '{}',
+                'running', 'cospan-run-1', 'codex-cli', 1, ?1, ?1, ?1
+            )
+            "#,
+            [now],
+        )?;
+        let blob_store = ManagedBlobStore::new(&directory);
+        let mut receipt = CospanReceipt {
+            schema: COSPAN_RECEIPT_LEDGER_SCHEMA.into(),
+            launch_id: Uuid::new_v4().to_string(),
+            owner: Uuid::new_v4().to_string(),
+            agent_run_id: "cospan-run-1".into(),
+            execution_epoch: 1,
+            target: "codex".into(),
+            readonly: false,
+            continuation_of: None,
+            state: CospanReceiptState::Active,
+            job_id: Some("codex-job-1".into()),
+            cancel: None,
+        };
+        let outcome = CospanCancelOutcome {
+            cli_exit: 0,
+            reported_status: Some("cancelled".into()),
+        };
+        let sequence = record_cancel_runtime_action(
+            &mut database,
+            &blob_store,
+            &receipt,
+            &outcome,
+            "cospan_recovery_cancel",
+        )?
+        .context("the Run and epoch fence must accept a terminal tool result")?;
+        let (event_type, kind, phase, payload, epoch): (String, String, String, String, i64) =
+            database.connection().query_row(
+                r#"
+                SELECT event_type, kind, phase, payload_preview_json, execution_epoch
+                FROM agent_run_execution_evidence
+                WHERE agent_run_id = 'cospan-run-1' AND sequence = ?1
+                "#,
+                params![sequence],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )?;
+        assert_eq!(
+            (event_type.as_str(), kind.as_str(), phase.as_str(), epoch),
+            ("runtime.action", "tool_result", "failed", 1)
+        );
+        let payload: Value = serde_json::from_str(&payload)?;
+        assert_eq!(payload["status"], "failed");
+        assert_eq!(payload["output"]["reportedStatus"], "cancelled");
+        assert_eq!(payload["output"]["cancelAccepted"], true);
+        assert_eq!(payload["input"]["reasonCode"], "cospan_recovery_cancel");
+        assert_ne!(payload["status"], "completed");
+
+        // The unchanged fence refuses a stale epoch, and a Run that already recorded a
+        // cancel request keeps its evidence closed. Both are reported as not written.
+        receipt.execution_epoch = 2;
+        assert!(
+            record_cancel_runtime_action(
+                &mut database,
+                &blob_store,
+                &receipt,
+                &outcome,
+                "cospan_recovery_cancel"
+            )?
+            .is_none()
+        );
+        receipt.execution_epoch = 1;
+        database.connection().execute(
+            "UPDATE agent_run SET cancel_requested_at = ?1 WHERE id = 'cospan-run-1'",
+            [now],
+        )?;
+        assert!(
+            record_cancel_runtime_action(
+                &mut database,
+                &blob_store,
+                &receipt,
+                &outcome,
+                "cospan_recovery_cancel"
+            )?
+            .is_none()
+        );
+        drop(database);
+        fs::remove_dir_all(&directory)?;
+        Ok(())
+    }
+
     #[test]
     fn scope_and_ids() {
         use AdapterKind::*;
