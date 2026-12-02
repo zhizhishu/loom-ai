@@ -50,19 +50,43 @@ CURRENT_SERVER_GENERATION = 'loom'
 
 
 def detect_server_layout(package):
-    """Read one complete generation from the package directory that exists."""
-    found = [name for name, layout in SERVER_GENERATIONS.items()
-             if (package / layout['server']).is_file()]
-    if not found:
-        names = ', '.join(layout['server'] for layout in SERVER_GENERATIONS.values())
-        raise AssertionError(f'no Server entry program in {package}; expected one of {names}')
-    if len(found) > 1:
-        raise AssertionError(f'package carries more than one Server generation: {found}')
-    generation = found[0]
+    """Recognize one native generation, never execute a legacy alias to identify it."""
+    roles = ('server', 'host', 'cli')  # build-server packages these three, not core
+    present = {}
+    for name, layout in SERVER_GENERATIONS.items():
+        present[name] = set()
+        for role in (*roles, 'core'):
+            path = package / layout[role]
+            if path.is_symlink():
+                raise AssertionError(f'linked program: {path.name}')
+            if path.exists():
+                if not path.is_file() or not os.access(path, os.X_OK):
+                    raise AssertionError(f'not a regular executable: {path.name}')
+                present[name].add(role)
+    generation = 'loom' if present['loom'] else 'rovai'
     layout = SERVER_GENERATIONS[generation]
-    for name in ('server', 'host'):
-        if not (package / layout[name]).is_file():
-            raise AssertionError(f'{generation} Server package is incomplete, missing {layout[name]}')
+    if not set(roles) <= present[generation]:
+        raise AssertionError(f'incomplete {generation} program set')
+    for role in present[generation]:
+        with (package / layout[role]).open('rb') as binary:
+            if binary.read(4) != b'\x7fELF':
+                raise AssertionError(f'expected a native executable: {layout[role]}')
+    if generation == 'loom' and present['rovai']:
+        if present['rovai'] != set(roles):
+            raise AssertionError('partial or mixed legacy program set')
+        for role in roles:
+            current = layout[role]
+            legacy = SERVER_GENERATIONS['rovai'][role]
+            # Exact Unix bytes emitted by scripts/lib/server-compat-programs.mjs.
+            rewrite = 'cat' if role == 'cli' else f"sed 's/^{current} /{legacy} /'"
+            wrapper = (f'#!/bin/sh\nself=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
+                       'if [ "${1-}" = --version ]; then\n'
+                       f'  output=$("$self/{current}" --version) || exit $?\n'
+                       f'  printf \'%s\\n\' "$output" | {rewrite}\nelse\n'
+                       f'  exec "$self/{current}" "$@"\nfi\n').encode('ascii')
+            with (package / legacy).open('rb') as alias:
+                if alias.read(len(wrapper) + 1) != wrapper:
+                    raise AssertionError(f'unrecognized legacy executable: {legacy}')
     return generation, layout
 
 
