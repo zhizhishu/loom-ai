@@ -156,6 +156,10 @@ test('Packaged WebUI is normalized to world-readable modes for the runtime ident
     for (const file of ['index.html', 'assets/app.js']) chmodSync(join(build, file), 0o600)
     const destination = join(fixture, 'server')
     cpSync(build, join(destination, 'web-ui'), { recursive: true })
+    // cpSync's source-mode preservation is not contractual across Node versions,
+    // so pin the copy to what the Vite mkdtemp build tree actually is.
+    for (const relative of ['web-ui', 'web-ui/assets', 'web-ui/assets/nested']) chmodSync(join(destination, relative), 0o700)
+    for (const relative of ['web-ui/index.html', 'web-ui/assets/app.js']) chmodSync(join(destination, relative), 0o600)
     assert.equal(mode(join(destination, 'web-ui')), 0o700, 'the fixture must start exactly as the Vite mkdtemp leaves it')
     makeWebUiWorldReadable(join(destination, 'web-ui'))
     const directories = ['web-ui', 'web-ui/assets', 'web-ui/assets/nested']
