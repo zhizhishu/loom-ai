@@ -44,7 +44,11 @@ test('packaged Host: owner grants and revokes camp membership, then deletes the 
     const rpc = (token, operation, params, status=200) => api('request',status,{method:'POST',token,body:{operation,params}})
     stage='packaged web index'
     const page=await fetch(origin+'/',{redirect:'error',signal:AbortSignal.timeout(15000)})
-    assert.ok(page.ok && (await page.text()) === index)
+    assert.ok(page.status === 200 && page.headers.get('content-type') === 'text/html; charset=utf-8')
+    // The Host substitutes only its public presentation kind in the package entry.
+    // Pipe-host fixtures may have desktop channels; headless hosts use server.
+    const served = await page.text()
+    assert.ok(['desktop','server'].some(kind => served === index.replaceAll('__ROVAI_HOST_KIND__', kind)))
     stage='owner login'; const owner=await login(web.administratorToken)
     stage='select seeded camp agent'; const agents=await host.request('members.list')
     const agent=agents[0]?.agentId; assert.ok(typeof agent==='string')
