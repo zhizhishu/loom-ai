@@ -25,7 +25,7 @@ impl UploadContext {
             tenant.core.request_for_editor_as_owner(method, params, client, false).await
         } else {
             self.owner.as_ref().context("tenant_unavailable")?
-                .request_for_editor(method, params, client).await
+                .request_for_editor_as_owner(method, params, client, true).await
         }
     }
 }

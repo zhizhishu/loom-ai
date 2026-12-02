@@ -1106,7 +1106,7 @@ impl CoreMcp {
             .map_err(|_| "computer_agent_core_unavailable")?;
         let reply = tokio::time::timeout(
             CORE_DEADLINE,
-            self.core.request_for_editor(method, params, client),
+            self.core.request_for_editor_as_owner(method, params, client, true),
         )
         .await
         .map_err(|_| "computer_agent_core_unavailable")?

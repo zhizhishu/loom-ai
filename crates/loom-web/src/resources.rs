@@ -80,9 +80,11 @@ async fn core_value(
     method: &str,
     params: Value,
 ) -> Result<Value> {
+    // Callers are strictly Owner-only (`download_source` routes members to
+    // `member_attachment_source`; `file_operation` enforces `is_cloud_owner()`).
     let reply = state
         .core
-        .request_for_editor(method, params, client.clone())
+        .request_for_editor_as_owner(method, params, client.clone(), true)
         .await?;
     if let Some(error) = reply.error {
         anyhow::bail!(match error["code"].as_str() {
@@ -701,6 +703,7 @@ async fn file_operation(
     body: FileRequest,
     permit: Arc<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<Value> {
+    ensure!(session.is_cloud_owner(), "source_not_authorized");
     let mut request = body.request;
     normalize_thread_scope(&mut request)?;
     if request["kind"] == "attachment" {
