@@ -872,13 +872,23 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     // Truncation causes a short read and an incomplete response, never JSON
     // appended to the body. Downloads do not validate a snapshot or digest.
     const changingGrant = await grant(transferSource)
+    let partialLength = 0
+    let resolveInterrupted
+    const interrupted = new Promise(resolve => { resolveInterrupted = resolve })
     const changing = await new Promise((resolve, reject) => {
-      const req = httpRequest(origin + changingGrant.url, { agent: false }, response => { response.pause(); resolve(response) })
+      const req = httpRequest(origin + changingGrant.url, { agent: false }, response => {
+        response.pause()
+        response.on('aborted', () => resolveInterrupted(true))
+        response.on('error', () => resolveInterrupted(true))
+        response.on('close', () => { if (!response.complete) resolveInterrupted(true) })
+        resolve(response)
+      })
       req.on('error', reject); req.end()
     })
     await writeFile(transferPath, 'changed during transmission')
-    let partialLength = 0
-    const interrupted = new Promise(resolve => { changing.on('data', bytes => { partialLength += bytes.length }); changing.on('error', () => resolve(true)); changing.on('end', () => resolve(false)) })
+    changing.on('data', bytes => { partialLength += bytes.length })
+    changing.on('end', () => resolveInterrupted(false))
+    if (changing.aborted || changing.errored || (changing.destroyed && !changing.complete)) resolveInterrupted(true)
     changing.resume()
     assert.equal(await waitFor(interrupted, 'download-interrupted-settled'), true)
     assert.ok(partialLength < changingGrant.byteSize)

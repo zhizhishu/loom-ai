@@ -120,12 +120,12 @@ const BUSINESS_TABLES: &[BusinessTable] = &[
             "id",
             "project_path",
             "default_lead_agent_id",
-            "status",
+            "activation_state",
             "last_message_sequence",
             "version",
             "created_at",
             "updated_at",
-            "archived_at",
+            "list_hidden_at",
         ],
     },
     BusinessTable {
@@ -217,25 +217,31 @@ const BUSINESS_TABLES: &[BusinessTable] = &[
             "cleared_at",
         ],
     },
-    // Tasks.
+    // Tasks. `source_agent_run_id` and `closed_by_agent_run_id` are excluded.
     BusinessTable {
         table: "task",
         columns: &[
             "id",
-            "project_id",
-            "owner_agent_id",
+            "camp_id",
             "title",
-            "goal",
+            "description",
+            "acceptance_criteria_json",
             "status",
-            "execution_root",
-            "start_branch",
-            "base_revision",
+            "assignee_agent_id",
+            "blocked_reason",
+            "completion_summary",
+            "cancel_reason",
+            "created_by_type",
+            "created_by_id",
+            "closed_by_type",
+            "closed_by_id",
             "created_at",
             "updated_at",
-            "completed_at",
+            "closed_at",
         ],
     },
-    // The attachment register: which blobs belong to this tenant.
+    // The attachment register: which attachments belong to this tenant.
+    // `storage_path` is excluded so host paths do not leave the boundary.
     BusinessTable {
         table: "message_attachment",
         columns: &[
@@ -243,10 +249,12 @@ const BUSINESS_TABLES: &[BusinessTable] = &[
             "camp_id",
             "camp_message_id",
             "conversation_message_id",
-            "blob_id",
+            "position",
             "display_name",
             "media_type",
             "byte_size",
+            "content_digest",
+            "preview_kind",
             "created_by_type",
             "created_by_id",
             "created_at",
@@ -798,8 +806,8 @@ impl TenantManager {
                     .unwrap_or_default()
                     .to_owned();
                 ensure!(!attachment_id.is_empty(), "tenant attachment id is empty");
-                let digest = self.attachment_digest(user_id, &attachment_id)?;
-                let bytes = read_verified_file(&blob_path(&root, &digest)?, u64::MAX)?;
+                let (path, digest) = self.attachment_location(user_id, &attachment_id)?;
+                let bytes = read_verified_file(&path, u64::MAX)?;
                 let actual = sha256_hex(&bytes);
                 ensure!(
                     actual == digest,
@@ -1003,30 +1011,69 @@ impl TenantManager {
         if !exists {
             return Ok(Vec::new());
         }
-        let mut statement = connection.prepare(
-            "SELECT a.id, a.display_name, a.media_type, b.sha256
-             FROM message_attachment a JOIN managed_blob b ON b.id = a.blob_id
-             ORDER BY a.id",
-        )?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let cols = table_column_names(&connection, "message_attachment")?;
+        let rows: Vec<(String, String, String, String, PathBuf)> =
+            if cols.iter().any(|c| c == "content_digest")
+                && cols.iter().any(|c| c == "storage_path")
+            {
+                let mut statement = connection.prepare(
+                    "SELECT id, display_name, media_type, content_digest, storage_path
+                     FROM message_attachment
+                     ORDER BY id",
+                )?;
+                let raw = statement
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, String>(4)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let mut resolved = Vec::with_capacity(raw.len());
+                for (id, display_name, media_type, digest, storage_path) in raw {
+                    let path = resolve_tenant_attachment_path(&root, &storage_path)?;
+                    resolved.push((id, display_name, media_type, digest, path));
+                }
+                resolved
+            } else if cols.iter().any(|c| c == "blob_id") {
+                let mut statement = connection.prepare(
+                    "SELECT a.id, a.display_name, a.media_type, b.sha256
+                     FROM message_attachment a JOIN managed_blob b ON b.id = a.blob_id
+                     ORDER BY a.id",
+                )?;
+                let raw = statement
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let mut resolved = Vec::with_capacity(raw.len());
+                for (id, display_name, media_type, digest) in raw {
+                    let path = blob_path(&root, &digest)?;
+                    resolved.push((id, display_name, media_type, digest, path));
+                }
+                resolved
+            } else {
+                return Err(TenantError::AttachmentUnverified(
+                    "message_attachment schema lacks supported storage columns".into(),
+                )
+                .into());
+            };
         let mut entries = Vec::new();
-        for (attachment_id, display_name, media_type, digest) in rows {
+        for (attachment_id, display_name, media_type, digest, path) in rows {
             if !valid_digest(&digest) {
                 return Err(TenantError::AttachmentUnverified(format!(
                     "attachment {attachment_id} has an invalid digest"
                 ))
                 .into());
             }
-            let path = blob_path(&root, &digest)?;
             // The registered digests are checked here; a missing file is reported, never
             // silently skipped.
             let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
@@ -1053,7 +1100,7 @@ impl TenantManager {
         Ok(entries)
     }
 
-    fn attachment_digest(&self, user_id: &str, attachment_id: &str) -> Result<String> {
+    fn attachment_location(&self, user_id: &str, attachment_id: &str) -> Result<(PathBuf, String)> {
         let root = self.user_root_dir(user_id)?;
         let Some(database) = admit_tenant_database(&root)? else {
             return Err(TenantError::NotAuthorized(format!(
@@ -1062,15 +1109,43 @@ impl TenantManager {
             .into());
         };
         let connection = open_readonly(&database)?;
-        let digest: Option<String> = connection
-            .query_row(
-                "SELECT b.sha256 FROM message_attachment a JOIN managed_blob b ON b.id = a.blob_id
-                 WHERE a.id = ?1",
-                [attachment_id],
-                |row| row.get(0),
+        let cols = table_column_names(&connection, "message_attachment")?;
+        let found: Option<(PathBuf, String)> = if cols.iter().any(|c| c == "content_digest")
+            && cols.iter().any(|c| c == "storage_path")
+        {
+            let row: Option<(String, String)> = connection
+                .query_row(
+                    "SELECT storage_path, content_digest FROM message_attachment WHERE id = ?1",
+                    [attachment_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            match row {
+                Some((storage_path, digest)) => {
+                    Some((resolve_tenant_attachment_path(&root, &storage_path)?, digest))
+                }
+                None => None,
+            }
+        } else if cols.iter().any(|c| c == "blob_id") {
+            let digest: Option<String> = connection
+                .query_row(
+                    "SELECT b.sha256 FROM message_attachment a JOIN managed_blob b ON b.id = a.blob_id
+                     WHERE a.id = ?1",
+                    [attachment_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match digest {
+                Some(digest) => Some((blob_path(&root, &digest)?, digest)),
+                None => None,
+            }
+        } else {
+            return Err(TenantError::AttachmentUnverified(
+                "message_attachment schema lacks supported storage columns".into(),
             )
-            .optional()?;
-        let digest = digest.ok_or_else(|| {
+            .into());
+        };
+        let (path, digest) = found.ok_or_else(|| {
             TenantError::NotAuthorized(format!(
                 "attachment {attachment_id} is not registered to tenant {user_id}"
             ))
@@ -1081,7 +1156,7 @@ impl TenantManager {
                 "attachment {attachment_id} has an invalid digest"
             ))
         );
-        Ok(digest)
+        Ok((path, digest))
     }
 
     // -- lifecycle --------------------------------------------------------------
@@ -1206,6 +1281,28 @@ fn open_readonly(path: &Path) -> Result<rusqlite::Connection> {
         .with_context(|| format!("failed to open {} read-only", path.display()))
 }
 
+fn table_column_names(connection: &rusqlite::Connection, table_name: &str) -> Result<Vec<String>> {
+    let mut statement = connection.prepare(&format!("PRAGMA table_info(\"{table_name}\")"))?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+fn resolve_tenant_attachment_path(root: &Path, storage_path: &str) -> Result<PathBuf> {
+    let attachments_root = root.join("core").join("camp-attachments");
+    let raw = Path::new(storage_path);
+    let relative = raw.strip_prefix(&attachments_root).map_err(|_| {
+        TenantError::PathEscape(format!(
+            "attachment path is outside tenant camp-attachments root"
+        ))
+    })?;
+    let relative_str = relative.to_str().ok_or_else(|| {
+        TenantError::PathEscape("attachment path contains non-UTF-8 component".into())
+    })?;
+    resolve_relative(&attachments_root, relative_str)
+}
+
 type BusinessRows = BTreeMap<&'static str, Vec<Vec<rusqlite::types::Value>>>;
 
 /// Reads the allowlisted tables inside one read-only, consistent transaction.
@@ -1227,6 +1324,15 @@ fn read_business_tables(database: &Path) -> Result<BusinessRows> {
             )?;
             if !exists {
                 continue;
+            }
+            let actual_columns = table_column_names(&connection, table.table)?;
+            for column in table.columns {
+                ensure!(
+                    actual_columns.iter().any(|actual| actual == column),
+                    "tenant business allowlist column {}.{} does not exist in schema",
+                    table.table,
+                    column
+                );
             }
             // Identifiers come only from the constants above, never from input.
             let columns = table
