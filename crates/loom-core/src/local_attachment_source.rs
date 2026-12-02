@@ -25,7 +25,16 @@ impl AttachmentSourcePolicy {
         if is_owner {
             Self::UnrestrictedOwner
         } else {
-            Self::ConfinedRoots(vec![data_dir.join("uploads"), runtime_camp_files_root.to_path_buf()])
+            let mut roots = vec![data_dir.join("uploads"), runtime_camp_files_root.to_path_buf()];
+            // `storage_layout::camp_attachment_output_root` stores long-text pastes
+            // in `<instance_or_tenant_root>/attachments/<camp_id>`. Admit it only
+            // when that parent belongs to the same tenant or data_dir layout.
+            if let Some(parent) = runtime_camp_files_root.parent()
+                && (data_dir.parent() == Some(parent) || parent.starts_with(data_dir))
+            {
+                roots.push(parent.join("attachments"));
+            }
+            Self::ConfinedRoots(roots)
         }
     }
 
@@ -1070,7 +1079,10 @@ mod tests {
         fs::write(&upload, b"upload").unwrap();
         let artifact = camp_files.join("artifact.txt");
         fs::write(&artifact, b"artifact").unwrap();
-        let refs = [upload, artifact].map(|path| observe_source_attachment(&path, "file", None).unwrap());
+        let pasted = root.join("users/alice/attachments/camp-1/paste.txt");
+        fs::create_dir_all(pasted.parent().unwrap()).unwrap();
+        fs::write(&pasted, b"pasted").unwrap();
+        let refs = [upload, artifact, pasted].map(|path| observe_source_attachment(&path, "file", None).unwrap());
         let policy = AttachmentSourcePolicy::for_request(false, &data, &camp_files);
         validate_source_attachments_with_policy(&refs, &policy).unwrap();
         fs::remove_dir_all(root).unwrap();
@@ -1089,6 +1101,7 @@ mod tests {
         for path in [
             PathBuf::from("/etc/passwd"),
             root.join("users/bob/core/uploads/source"),
+            root.join("users/bob/attachments/camp-1/paste.txt"),
             root.join("owner-secret"),
             data.join("uploads-evil/x"),
             uploads.join("../uploads/source"),

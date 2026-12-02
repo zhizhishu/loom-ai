@@ -510,7 +510,13 @@ async fn read_stdio_request(
             continue;
         }
         match serde_json::from_str::<Request>(&line) {
-            Ok(request) => return Ok(Some(request)),
+            Ok(mut request) => {
+                // `CoreInput::Desktop` / `CoreInput::Stdio` serve only the local
+                // Owner process; `tenant-core` runs through `CoreInput::Embedded`
+                // with explicit `is_owner = false`.
+                request.is_owner = true;
+                return Ok(Some(request));
+            }
             Err(error) => eprintln!("invalid request: {error}"),
         }
     }
