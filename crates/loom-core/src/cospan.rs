@@ -2191,7 +2191,7 @@ mod tests {
         );
         receipt.execution_epoch = 1;
         database.connection().execute(
-            "UPDATE agent_run SET cancel_requested_at = ?1 WHERE id = 'cospan-run-1'",
+            "UPDATE agent_run SET cancel_requested_at = ?1, cancel_reason_code = 'cospan_recovery_cancel' WHERE id = 'cospan-run-1'",
             [now],
         )?;
         assert!(
