@@ -53,6 +53,7 @@ use codex::{
     CodexAgentRunRuntimeRequest, CodexAgentThreadOptions, CodexCliRuntimeAdapter, CodexIncoming,
     CodexLiveModelValidationError, CodexRuntime,
 };
+use loom_core::cospan_adapter::{CospanRuntimeAdapter, CospanRuntimeConfig};
 use core_subsystems::{
     CoreSubsystems, SubsystemInitialization, SubsystemUnavailable, runtime_subsystem_id,
 };
@@ -2875,6 +2876,7 @@ struct Core {
     native_skill_discovery: Arc<loom_core::native_skills::NativeSkillDiscovery>,
     mcp_config: Result<McpConfigStore>,
     mcp_projection: McpProjectionService,
+    cospan: Option<CospanRuntimeAdapter>,
     codex_cli: CodexCliRuntimeAdapter,
     pi: PiRpcRuntimeAdapter,
     opencode_cli: AcpCliRuntimeAdapter,
@@ -3231,6 +3233,26 @@ fn runtime_diagnostic_checks(
             check
         })
         .collect()
+}
+
+#[derive(Debug)]
+struct CospanContractUnavailable;
+
+impl std::fmt::Display for CospanContractUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Cospan cannot yet bind the frozen provider and projected tools or attest native input acceptance; no job was sent")
+    }
+}
+
+impl std::error::Error for CospanContractUnavailable {}
+
+// A cospan job receipt is not a provider turn receipt. Never launch the CLI (or silently
+// launch the native adapter instead) when the selected transport cannot honor this contract.
+fn check_cospan_launch_contract(configured: bool, local: bool, kind: AdapterKind) -> Result<()> {
+    if configured && local && matches!(kind, AdapterKind::CodexCli | AdapterKind::DeepseekHarness) {
+        return Err(CospanContractUnavailable.into());
+    }
+    Ok(())
 }
 
 fn runtime_display_name(kind: AdapterKind) -> &'static str {
@@ -15434,7 +15456,9 @@ impl Core {
                             .downcast_ref::<RuntimeFailureError>()
                             .map(|error| error.failure.clone())
                     });
-                let error_code = if error.downcast_ref::<ContextPayloadTooLarge>().is_some() {
+                let error_code = if error.is::<CospanContractUnavailable>() {
+                    "cospan_native_contract_unavailable".to_string()
+                } else if error.downcast_ref::<ContextPayloadTooLarge>().is_some() {
                     "context_payload_too_large".to_string()
                 } else if let Some(model_error) =
                     error.downcast_ref::<AcpLiveModelValidationError>()
@@ -17910,6 +17934,7 @@ impl Core {
         {
             return self
                 .launch_agent_run_in_environment(
+                    false,
                     execution,
                     attachment_admission,
                     attachment_authorization,
@@ -17925,6 +17950,7 @@ impl Core {
                 kind: execution.runtime.adapter_kind,
             },
             self.launch_agent_run_in_environment(
+                true,
                 execution,
                 attachment_admission,
                 attachment_authorization,
@@ -17937,6 +17963,7 @@ impl Core {
 
     async fn launch_agent_run_in_environment(
         self: &Arc<Self>,
+        local: bool,
         execution: &AgentRunExecution,
         attachment_admission: &ThreadAttachmentReadAdmission,
         attachment_authorization: &ThreadOutputDirectory,
@@ -17946,6 +17973,7 @@ impl Core {
         launch_permit.check_cancelled()?;
         self.require_execution_subsystems(execution.runtime.adapter_kind)?;
         attachment_admission.prove(&execution.camp_id)?;
+        check_cospan_launch_contract(self.cospan.is_some(), local, execution.runtime.adapter_kind)?;
         let Some(skill_exposure) = self
             .prepare_agent_run_skill_exposure(execution)
             .await
@@ -21861,6 +21889,8 @@ async fn run_core(
     let (output_tx, output_rx) = mpsc::unbounded_channel();
     database.message_changes = Some(output_tx.clone());
     let (output_control_tx, output_control_rx) = mpsc::channel(1);
+    let cospan =
+        CospanRuntimeConfig::from_env_for_data_dir(&data_dir)?.map(CospanRuntimeAdapter::new);
     let (runtime_check_tx, runtime_check_rx) = mpsc::unbounded_channel();
     let (attachment_projection_tx, attachment_projection_rx) = mpsc::unbounded_channel();
     let output_handle = tokio::spawn(write_output(
@@ -21940,6 +21970,7 @@ async fn run_core(
         native_skill_discovery: Arc::new(loom_core::native_skills::NativeSkillDiscovery::default()),
         mcp_config,
         mcp_projection,
+        cospan,
         codex_cli: CodexCliRuntimeAdapter::new(codex_tx, runtime_fleet.clone()),
         pi: PiRpcRuntimeAdapter::deferred(&data_dir, pi_tx, runtime_fleet.clone()),
         opencode_cli: AcpCliRuntimeAdapter::deferred(
@@ -30602,6 +30633,7 @@ mod tests {
             ),
             mcp_config: Ok(mcp_config),
             mcp_projection,
+            cospan: None,
             codex_cli: CodexCliRuntimeAdapter::new(codex_tx, runtime_fleet.clone()),
             pi: PiRpcRuntimeAdapter::deferred(&data_dir, pi_tx, runtime_fleet.clone()),
             opencode_cli: AcpCliRuntimeAdapter::new(
@@ -36876,6 +36908,78 @@ done
             )
         };
         (camp_id, agent_run_id, version, execution_epoch)
+    }
+
+    #[test]
+    fn cospan_contract_refusal_is_local_explicit_and_provider_scoped() {
+        for kind in AdapterKind::ALL {
+            for configured in [false, true] {
+                for local in [false, true] {
+                    let result = check_cospan_launch_contract(configured, local, kind);
+                    if configured
+                        && local
+                        && matches!(kind, AdapterKind::CodexCli | AdapterKind::DeepseekHarness)
+                    {
+                        assert!(result.unwrap_err().is::<CospanContractUnavailable>());
+                    } else {
+                        result.unwrap();
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "slow-tests"))]
+    #[tokio::test]
+    async fn cospan_claimed_local_launch_refuses_before_creating_a_job() {
+        let root = std::env::temp_dir().join(format!("loom-cospan-{}", uuid::Uuid::new_v4()));
+        let workspace = root.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let mut core = runtime_resolution_test_core(&root).unwrap();
+        let private_parent = root.join("never-created-job-root");
+        core.cospan = Some(CospanRuntimeAdapter::new(CospanRuntimeConfig {
+            node: root.join("unusable-node"),
+            entry: root.join("unusable-entry"),
+            tool_dirs: Vec::new(),
+            private_parent: private_parent.clone(),
+        }));
+        let core = Arc::new(core);
+        let (camp, run, _, epoch) = claimed_runtime_cleanup_test_run(&core, &workspace).await;
+        let execution = {
+            let db = core.database.lock().await;
+            ExecutionRuntimeService::default()
+                .load_agent_run_execution(&db, &run, epoch)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(execution.runtime.adapter_kind, AdapterKind::CodexCli);
+        let (admission, authorization) = core
+            .verified_camp_attachment_admission(&camp, &workspace)
+            .await
+            .unwrap();
+        let mut permit = core.planned_shutdown.enter_launch().await.unwrap();
+        let error = core
+            .launch_agent_run(
+                &execution,
+                &admission,
+                &authorization,
+                &core.output,
+                &mut permit,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.is::<CospanContractUnavailable>(), "{error:#}");
+        assert!(!private_parent.exists());
+        drop(permit);
+        drop(admission);
+        ThreadAttachmentStore::new(&core.data_dir).remove_camp(&camp).unwrap();
+        let view = core.attachment_views.root().join("camps").join(&camp);
+        drop(core);
+        use std::os::unix::fs::PermissionsExt;
+        for path in [&view, view.parent().unwrap(), view.parent().unwrap().parent().unwrap()] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     // Owns the preference transaction -> invocation gate -> CLI projection seam.
