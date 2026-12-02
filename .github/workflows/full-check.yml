@@ -368,6 +368,12 @@ jobs:
           ROVAI_SERVER_RELEASE_DIR: ${{ github.workspace }}/out/server/releases/${{ matrix.target }}
           ROVAI_WEB_UI: ${{ github.workspace }}/out/server/${{ matrix.target }}/web-ui
         run: node --test scripts/lib/host-lifecycle.test.mjs scripts/lib/host-web.test.mjs scripts/lib/host-web-channels.test.mjs scripts/lib/server-entry.test.mjs scripts/lib/server-install.test.mjs
+      - name: Verify packaged Linux cloud identities and tenant isolation
+        if: matrix.target == 'linux-x64'
+        env:
+          ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-host
+          ROVAI_WEB_UI: ${{ github.workspace }}/out/server/linux-x64/web-ui
+        run: node --test scripts/lib/cloud-member-lifecycle.test.mjs
       - name: Upload checksummed native archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

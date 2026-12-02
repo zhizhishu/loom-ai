@@ -22,6 +22,7 @@ export type AuthStatus = {
   providers?: Partial<Record<AuthProviderKind, boolean>>
   /** 首次认领窗口已关闭（实例已经有管理员）。 */
   bootstrapLocked: boolean
+  hasBootstrapCode?: boolean
   /** 实例要求管理员必须绑定 GitHub。 */
   ownerGithubRequired: boolean
   /** 实例的管理员是否已经完成 GitHub 绑定。 */
@@ -47,7 +48,7 @@ export type WebLoginProps = {
   inviteToken?: string | null
   onPasswordLogin?(input: PasswordLoginInput): Promise<void>
   /** 整页跳转由接线层发起：本组件只报告 provider 与意图，不等回调结果。 */
-  onOAuthLogin?(provider: AuthProviderKind, intent: OAuthIntent): void
+  onOAuthLogin?(provider: AuthProviderKind, intent: OAuthIntent, bootstrapCode?: string): void
   onRedeemInvite?(input: InviteRedeemInput): Promise<void>
 }
 
@@ -100,6 +101,7 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
   // 账号密码 / 邀请注册：失败时保留用户已键入的内容，只清空从不保存到别处。
   const [mode, setMode] = useState<'signin' | 'register'>(inviteToken?.trim() ? 'register' : 'signin')
   const [account, setAccount] = useState('')
+  const [claimCode, setClaimCode] = useState('')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [passwordShown, setPasswordShown] = useState(false)
@@ -213,9 +215,10 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
           {claimOwner && <>
             <p className="web-login-label">{t('首次认领：把 GitHub 绑定为实例管理员')}</p>
             <p className="web-login-help" id="web-login-claim-help">{t('这个实例还没有管理员。用 GitHub 登录会把当前 GitHub 账号绑定为管理员；绑定之后只有管理员能打开管理台，普通成员不能。')}</p>
-            <button type="button" className="web-login-submit" disabled={busy || !githubReady || !onOAuthLogin}
+            {configured?.hasBootstrapCode && <label className="web-login-label">{t('首次绑定码（来自服务器终端）')}<input type="password" autoComplete="off" value={claimCode} onChange={e => setClaimCode(e.target.value)}/></label>}
+            <button type="button" className="web-login-submit" disabled={busy || !githubReady || !onOAuthLogin || (!!configured?.hasBootstrapCode && !claimCode.trim())}
               aria-describedby={githubReady ? 'web-login-claim-help' : 'web-login-claim-help web-login-claim-blocked'}
-              onClick={() => onOAuthLogin?.('github', 'claim-owner')}>{t('使用 GitHub 认领并绑定管理员')}</button>
+              onClick={() => {onOAuthLogin?.('github', 'claim-owner', claimCode.trim() || undefined); setClaimCode('')}}>{t('使用 GitHub 认领并绑定管理员')}</button>
             {!githubReady && <p className="web-login-help" id="web-login-claim-blocked">{t('管理员还没有配置 GitHub 登录，首次认领暂时无法完成，请联系部署者。')}</p>}
           </>}
           {!claimOwner && <>

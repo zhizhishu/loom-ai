@@ -6356,5 +6356,6 @@
   "删除没有完成，请重试。": "The deletion did not finish. Try again.",
   "邀请没有撤销成功，请重试。": "The invite was not revoked. Try again.",
   "为「{0}」设置新的登录密码。旧密码将失效。": "Set a new login password for {0}. The old password will stop working.",
-  "删除「{0}」的账号会撤销其登录权限，业务数据保留。输入用户 ID 以确认。": "Deleting the account for {0} revokes access but retains its business data. Enter the user ID to confirm."
+  "删除「{0}」的账号会撤销其登录权限，业务数据保留。输入用户 ID 以确认。": "Deleting the account for {0} revokes access but retains its business data. Enter the user ID to confirm.",
+  "首次绑定码（来自服务器终端）": "Initial claim code (from the server terminal)"
 }

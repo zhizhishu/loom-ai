@@ -185,7 +185,7 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
                 if envelope.method == "core.shutdown" { shutdown_id = Some(envelope.id); break; }
                 // Defense in depth: even the private member transport cannot
                 // invoke the Host's global controls.
-                if !member_operation_allowed(&envelope.method, &envelope.params) {
+                if !loom_web::member_operation_allowed(&envelope.method, &envelope.params) {
                     tenant_frame(&output, json!({"id":envelope.id,"error":{"code":"owner_only"}})).await?;
                     continue;
                 }
@@ -223,27 +223,6 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
     });
     runtime.shutdown_timeout(Duration::from_millis(250));
     result
-}
-
-// Exact methods only: newly added Core operations must not gain member access
-// by inheriting a namespace. Native agent execution remains off for members.
-fn member_operation_allowed(method: &str, params: &serde_json::Value) -> bool {
-    match method {
-        "threads.create" | "camps.create" => params.as_object().is_some_and(|p| {
-            ["workspace", "projectPath", "projectRoot", "cwd", "directory", "runtime"].iter()
-                .all(|key| p.get(*key).is_none_or(serde_json::Value::is_null))
-            && p.get("projectBindingKind").is_none_or(|v| v.is_null() || v.as_str() == Some("quick_chat"))
-        }),
-        "state.snapshot" | "bootstrap.get" | "camps.list" | "camps.get" | "threads.list" |
-        "threads.open" | "threads.rename" | "threads.setHidden" | "threads.hiddenList" |
-        "members.list" | "messages.list" | "commands.reconcile" | "navigation.findThread" |
-        "agentRunExecution.page" | "agentRunExecution.changes" | "tasks.list" | "tasks.get" |
-        "memory.export" | "memory.create" | "memory.revise" | "memory.retire" | "memory.reactivate" |
-        "memory.forget" | "notifications.inbox" | "notifications.changesSince" |
-        "notifications.preference.get" | "notifications.preference.update" |
-        "notifications.acknowledge" | "singleChat.list" | "singleChat.get" => true,
-        _ => false,
-    }
 }
 
 pub fn run_host() -> Result<()> {

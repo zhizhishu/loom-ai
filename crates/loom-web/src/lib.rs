@@ -345,6 +345,8 @@ pub struct WebServer {
     network: Arc<network::Network>,
     sessions: Arc<Sessions>,
     deployment: Deployment,
+    tenants: Arc<TenantManager>,
+    reaper: JoinHandle<()>,
     shutdown: Option<oneshot::Sender<()>>,
     task: JoinHandle<std::io::Result<()>>,
 }
@@ -499,6 +501,14 @@ impl WebServer {
         // stream never starts from an id no one is assigning.
         start_event_hub(&state.core, state.events.clone());
         sessions.enable();
+        let tenants = state.tenants.clone();
+        let idle_tenants = tenants.clone();
+        let reaper = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                idle_tenants.evict_idle(Duration::from_secs(15 * 60)).await;
+            }
+        });
         let app = routes(state);
         let (shutdown, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
@@ -515,6 +525,8 @@ impl WebServer {
             network,
             sessions,
             deployment,
+            tenants,
+            reaper,
             shutdown: Some(shutdown),
             task,
         })
@@ -555,6 +567,8 @@ impl WebServer {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
         }
+        self.reaper.abort();
+        self.tenants.shutdown_all().await;
         if tokio::time::timeout(Duration::from_secs(1), &mut self.task)
             .await
             .is_err()
@@ -566,6 +580,7 @@ impl WebServer {
 
 impl Drop for WebServer {
     fn drop(&mut self) {
+        self.reaper.abort();
         self.sessions.suspend();
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
@@ -1962,11 +1977,39 @@ async fn request(
 /// nodes, the Host's filesystem, the Host's channels or its update feed. It runs on
 /// the member's own tenant child with `is_owner = false`, and a tenant that cannot be
 /// opened fails closed with no fallback to any Owner path.
+// Exact methods only: newly added Core operations must not gain member access
+// by inheriting a namespace. Native agent execution remains off for members.
+pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> bool {
+    match method {
+        "camp.messages.send" => params.as_object().is_some_and(|p| {
+            p.keys().all(|k|matches!(k.as_str(), "commandId"|"threadId"|"content"|"sourceAttachments"|"quotes"|"replyToThreadMessageId"|"execution"))
+            && ["sourceAttachments", "quotes"].iter().all(|k|p.get(*k).is_none_or(|v|v.as_array().is_some_and(Vec::is_empty)))
+            && p.get("execution").is_none_or(serde_json::Value::is_null)
+            && p.get("content").and_then(|v|v.get("segments")).and_then(serde_json::Value::as_array).is_some_and(|v| !v.is_empty() && v.iter().all(|seg|seg.as_object().is_some_and(|o|o.len()==2 && o.get("kind").and_then(|v|v.as_str())==Some("text") && o.get("text").is_some_and(serde_json::Value::is_string))))
+        }),
+        "threads.create" | "camps.create" => params.as_object().is_some_and(|p| {
+            ["workspace", "projectPath", "projectRoot", "cwd", "directory", "runtime"].iter()
+                .all(|key| p.get(*key).is_none_or(serde_json::Value::is_null))
+            && p.get("projectBindingKind").is_none_or(|v| v.is_null() || v.as_str() == Some("quick_chat"))
+        }),
+        "state.snapshot" | "bootstrap.get" | "camps.list" | "camps.get" | "camps.open" | "threads.list" |
+        "threads.open" | "threads.rename" | "threads.setHidden" | "threads.hiddenList" |
+        "members.list" | "messages.list" | "commands.reconcile" | "navigation.findThread" |
+        "agentRunExecution.page" | "agentRunExecution.changes" | "tasks.list" | "tasks.get" |
+        "memory.export" | "memory.create" | "memory.revise" | "memory.retire" | "memory.reactivate" |
+        "memory.forget" | "notifications.inbox" | "notifications.changesSince" |
+        "notifications.preference.get" | "notifications.preference.update" |
+        "notifications.acknowledge" | "singleChat.list" | "singleChat.get" => true,
+        _ => false,
+    }
+}
+
 async fn member_request(
     state: WebState,
     session: Arc<Session>,
     mut body: OperationRequest,
 ) -> Response {
+    if !member_operation_allowed(body.operation.method(), &body.params) { return error(StatusCode::FORBIDDEN, "owner_only"); }
     // Core idempotency receipts are namespaced per identity on the Owner path; the
     // member keeps the same rule so a replayed command id can never collide across
     // accounts inside one installation.
@@ -2506,6 +2549,7 @@ async fn auth_status(State(state): State<WebState>) -> Response {
         "lockdownActive": !settings.allow_member_login,
         "ownerClaimRequired": settings.owner_github_required && !settings.owner_github_bound,
         "bootstrapLocked": settings.owner_github_bound,
+        "hasBootstrapCode": settings.has_bootstrap_code,
         "ownerGithubRequired": settings.owner_github_required,
         "ownerGithubBound": settings.owner_github_bound,
         "allowMemberLogin": settings.allow_member_login,

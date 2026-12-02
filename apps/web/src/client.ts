@@ -487,6 +487,7 @@ function readPairedDevice(value: unknown): PairedDeviceRecord | null {
  * `allowMemberLogin` 是闭关总闸。缺一项就不猜——本层抛错，界面按“读不到”画，不拿默认值冒充。 */
 export type WebAuthStatus = {
   providers: { github: boolean; google: boolean }
+  hasBootstrapCode?: boolean
   bootstrapLocked: boolean
   ownerGithubRequired: boolean
   ownerGithubBound: boolean
@@ -511,7 +512,7 @@ function readAuthStatus(value: unknown): WebAuthStatus | null {
   const ownerGithubBound = booleanOf(body.ownerGithubBound)
   const allowMemberLogin = booleanOf(body.allowMemberLogin)
   if (github === null || google === null || bootstrapLocked === null || ownerGithubRequired === null || ownerGithubBound === null || allowMemberLogin === null) return null
-  return { providers: { github, google }, bootstrapLocked, ownerGithubRequired, ownerGithubBound, allowMemberLogin }
+  return { providers: { github, google }, hasBootstrapCode: 'hasBootstrapCode' in body && body.hasBootstrapCode === true, bootstrapLocked, ownerGithubRequired, ownerGithubBound, allowMemberLogin }
 }
 
 /** 当前登录者。Host 的 `me` 用 `userId`/`account`；早期的 `id`/`email` 写法同样认，不猜新字段。 */

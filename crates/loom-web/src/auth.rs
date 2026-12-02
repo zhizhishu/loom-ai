@@ -1117,6 +1117,9 @@ impl Sessions {
     /// not verified the identity itself cannot widen anything with this call, and
     /// redemption still needs the 256-bit secret.
     pub fn login_ticket_for_user(&self, user_id: &str) -> Result<String> {
+        self.mint_login_ticket(user_id, false)
+    }
+    fn mint_login_ticket(&self, user_id: &str, rotate_subject: bool) -> Result<String> {
         ensure!(
             valid_cloud_user_id(user_id),
             "login ticket subject must be a valid cloud identity id"
@@ -1126,7 +1129,7 @@ impl Sessions {
         ensure!(state.enabled, "Web service is disabled");
         let now = Instant::now();
         // Expired rows are dropped first, so the bound counts live tickets only.
-        state.tickets.retain(|ticket| ticket.expires_at > now);
+        state.tickets.retain(|ticket| ticket.expires_at > now && (!rotate_subject || ticket.cloud_user_id != user_id));
         if state.tickets.len() >= MAX_LOGIN_TICKETS {
             // Like the device registry: age out the oldest row instead of refusing
             // forever. A dropped ticket is only a failed login attempt - the
@@ -1151,7 +1154,7 @@ impl Sessions {
     /// it is simply one row in the shared ticket table, so a member login in
     /// flight can no longer invalidate it.
     pub fn login_ticket(&self) -> Result<String> {
-        self.login_ticket_for_user(CLOUD_OWNER_ID)
+        self.mint_login_ticket(CLOUD_OWNER_ID, true)
     }
     pub fn authorize_ticket(&self, ticket: &str) -> std::result::Result<TicketGrant, LoginFailure> {
         let mut state = self.state.lock().expect("session registry poisoned");

@@ -3,8 +3,8 @@
 // （连接草稿与个人资料草稿）的离开 guard 借给宿主（轨道/会话等离开路径都要先问过）、为每个分区画全页唯一的 h1 并套上
 // 只重载本区的错误边界、把「运行端」里点开的引擎带进「连接」分区。分区内容一律由
 // SettingsPersonal / SettingsMachine 及其引用的业务模块提供，本页不自己读写 Host。
-// 唯一例外是「账户」里的云账号管理（CloudAccountsSection）：桌面端不注入该端口，所以这块
-// 只存在于 Web 边界，只发 Host 已有的三条云路由，一次性口令只在本页状态里活一次。
+// 「账户」里额外挂两块 Web 专属区（我的账号 / 实例管理台）：它们只在 Web 接线注入
+// `account` / `admin` 端口时出现，桌面端不注入就整块不渲染；旧的云账号区（发成员 Token）已退役、不再挂载。
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { WorkspaceSelection } from '@contracts'
 import type { BusinessEnvironment, CloudPeopleApi, CloudUser, CloudUserCreation } from '../business-environment'

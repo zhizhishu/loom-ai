@@ -160,10 +160,8 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
     deleteUser: input => transport.adminDeleteUser(input),
     inspect: userId => transport.adminInspect(userId),
     prepareFile: input => transport.adminPrepareFile(input),
-    prepareExport: input => transport.adminPrepareExport(input)
-    // `resetPassword` 暂不注入：现版 AdminConsole 只会画 Host 生成的临时密码，而这个 Host 要求
-    // 管理员自己给 identifier + 新密码（client.adminResetPassword 已按该输入契约就位）。
-    // 等 AdminConsole 改成输入式后，在这里补一行 `resetPassword: input => transport.adminResetPassword(input)`。
+    prepareExport: input => transport.adminPrepareExport(input),
+    resetPassword: input => transport.adminResetPassword({userId: input.userId, identifier: input.identifier, nextPassword: input.password}),
   }
 }
 
@@ -337,11 +335,11 @@ function WebEntry() {
   }
   /** 第三方登录是整页跳转：成功时浏览器已经离开本页，这里只负责报告没开始的原因。
    *  带着邀请 token 点登录 = 用这个账号接受邀请（Q6：`login` 映成 `redeemInvite`）。 */
-  const oauthLogin = (provider: AuthProviderKind, intent: OAuthIntent): void => {
+  const oauthLogin = (provider: AuthProviderKind, intent: OAuthIntent, bootstrapCode?: string): void => {
     if (busy || restoring) return
     const wire: WebOAuthIntent = intent === 'claim-owner' ? 'claimOwner' : inviteToken ? 'redeemInvite' : 'login'
     setError(null)
-    void transport.startOAuth(provider, wire, inviteToken ? { inviteToken } : {})
+    void transport.startOAuth(provider, wire, { ...(inviteToken ? { inviteToken } : {}), ...(bootstrapCode ? { bootstrapCode } : {}) })
       .catch(error => setError(error instanceof Error ? error.message : '第三方登录没有开始，请重试。'))
   }
   const current = adapter

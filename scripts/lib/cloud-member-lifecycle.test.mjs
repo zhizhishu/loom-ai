@@ -12,6 +12,7 @@ import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { setTimeout as pause } from 'node:timers/promises'
 import { launchHost, within } from './host-test-client.mjs'
 import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs'
@@ -36,8 +37,15 @@ const PROFILES = {
   outsider: { provider: 'google', profile: { sub: 'google-fixture-outsider', email: 'outsider@fixture.test', email_verified: true, name: 'Fixture Outsider', picture: null } }
 }
 const MEMBER_C_PASSWORD = 'fixture-member-c-password'
-const ATTACHMENT_TEXT = 'fixture attachment body registered by member A\n'
+const ATTACHMENT_TEXT = 'controlled fixture business file placed in the tenant camp-files root\n'
 const ATTACHMENT_NAME = 'fixture-attachment.txt'
+const BUSINESS_TEXT = 'Fixture business text from member A'
+const ROOM_NAME = 'Member A private camp'
+// The shipped nine-table business allowlist, in `crates/loom-web/src/tenants.rs`
+// order. A table outside it is refused by construction, never merely absent.
+const BUSINESS_TABLES = ['camp', 'camp_member', 'conversation', 'camp_message', 'conversation_message', 'memory', 'memory_revision', 'task', 'message_attachment']
+// System and credential shapes that must never leave a tenant export.
+const SYSTEM_TABLE_MARKERS = ['runtime_common_environment', 'web_auth', 'web-identities', 'administrator_token', 'password_hash']
 
 function routeOf(pathname) {
   for (const name of Object.keys(PROVIDER_PATHS)) {
@@ -120,18 +128,16 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
   const uiDirectory = await realpath(process.env.ROVAI_WEB_UI)
   const index = await readFile(join(uiDirectory, 'index.html'), 'utf8')
   const root = await realpath(await mkdtemp(join(tmpdir(), 'loom-member-lifecycle-')))
-  const home = join(root, 'home'), data = join(root, 'core'), scratch = join(root, 'scratch')
+  const home = join(root, 'home'), data = join(root, 'core')
   let host, provider, stage = 'fixture setup'
   const status = (reply, wanted) => {
     if (reply.status !== wanted) throw new Error(`unexpected HTTP status ${reply.status}, wanted ${wanted}`)
     return reply
   }
   try {
-    for (const dir of [data, home, scratch]) await mkdir(dir, { mode: 0o700 })
+    for (const dir of [data, home]) await mkdir(dir, { mode: 0o700 })
     provider = await startProviderFixture()
     stage = 'fixture setup'
-    const attachmentPath = join(scratch, ATTACHMENT_NAME)
-    await writeFile(attachmentPath, ATTACHMENT_TEXT)
     host = launchHost(binary, [...coreDataDirectoryArguments(data, { homeDirectory: home }),
       '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')], {
       cwd: root,
@@ -182,6 +188,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
       ...(cookie ? { headers: { Cookie: `${cookie.name}=${cookie.value}` } } : {})
     })
     const cookieOf = header => {
+      assert.ok(header, 'the start response must set the state cookie')
       const [pair, ...attributes] = header.split(';').map(part => part.trim())
       const [name, value] = pair.split('=')
       return { name, value, attributes }
@@ -208,6 +215,16 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
       }
     }
     const signIn = ticket => call('login-ticket', { method: 'POST', body: { protocolVersion: 5, ticket } })
+    // Binary archive reads: `export` and `export/sqlite` answer gzip bytes.
+    const download = async (route, token) => {
+      const reply = await fetch(`${origin}/api/v1/${route}`, {
+        redirect: 'manual', signal: AbortSignal.timeout(30_000),
+        headers: { Origin: origin, Authorization: `Bearer ${token}` }
+      })
+      return { status: reply.status, headers: reply.headers, bytes: Buffer.from(await reply.arrayBuffer()) }
+    }
+    // One successful provider round trip always ends in the single-use fragment.
+    const ticketOf = done => { assert.match(done.location, /^\/#login-ticket=[0-9a-f]{64}$/); return done.ticket }
     const capable = token => call('capabilities', { token })
     const request = (token, operation, params) => call('request', { method: 'POST', token, body: { operation, params } })
 
@@ -290,7 +307,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const ownerDone = await complete('github', ownerGrant, ownerStart.cookie)
     assert.equal(ownerDone.error, undefined)
     assert.match(ownerDone.location, /^\/#login-ticket=[0-9a-f]{64}$/)
-    const ownerLogin = status(await signIn(ownerDone.ticket), 200)
+    const ownerLogin = status(await signIn(ticketOf(ownerDone)), 200)
     const ownerToken = ownerLogin.json.token
     assert.ok(typeof ownerToken === 'string' && ownerToken.length > 0)
     assert.equal(ownerLogin.json.cloudUser.id, 'owner')
@@ -326,7 +343,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const closedInviteGrant = await authorize(closedInviteStart.redirect, 'a')
     const closedInviteDone = await complete('github', closedInviteGrant, closedInviteStart.cookie)
     assert.equal(closedInviteDone.error, undefined, 'the invitation itself is admitted while the gate is closed')
-    const closedRedemption = await signIn(closedInviteDone.ticket)
+    const closedRedemption = await signIn(ticketOf(closedInviteDone))
     status(closedRedemption, 401)
     assert.equal(closedRedemption.json.error.code, 'login_ticket_invalid')
 
@@ -358,7 +375,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const aGrant = await authorize(aStart.redirect, 'a')
     const aDone = await complete('github', aGrant, aStart.cookie)
     assert.equal(aDone.error, undefined)
-    const aLogin = status(await signIn(aDone.ticket), 200)
+    const aLogin = status(await signIn(ticketOf(aDone)), 200)
     const aToken = aLogin.json.token
     assert.equal(aLogin.json.cloudUser.role, 'member')
     assert.deepEqual(aLogin.json.fileTransfers, { enabled: false, reason: 'tenant_file_transfers_unavailable' })
@@ -375,7 +392,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const bGrant = await authorize(bStart.redirect, 'b')
     const bDone = await complete('google', bGrant, bStart.cookie)
     assert.equal(bDone.error, undefined)
-    const bLogin = status(await signIn(bDone.ticket), 200)
+    const bLogin = status(await signIn(ticketOf(bDone)), 200)
     const bToken = bLogin.json.token
     assert.equal(bLogin.json.cloudUser.role, 'member')
 
@@ -420,7 +437,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.ok(roster.result.length >= 1, 'the tenant owns at least one agent')
     const agentId = roster.result[0].agentId
     const campCreated = status(await request(aToken, 'camps.create', {
-      commandId: randomUUID(), name: 'Member A private camp', workspace: null,
+      commandId: randomUUID(), name: ROOM_NAME, workspace: null,
       memberAgentIds: [agentId], defaultLeadAgentId: agentId, collaborationMode: 'peer'
     }), 200).json
     assert.equal(campCreated.error, null)
@@ -433,6 +450,10 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.equal(aOpen.error, null)
     assert.ok(aOpen.result.thread, 'the tenant returns its own camp projection')
     assert.ok(Number.isSafeInteger(aOpen.result.thread.version) && aOpen.result.thread.version >= 1)
+    // `camp.title` is deliberately not in the nine-column allowlist, so the room
+    // name is verified here, at the room projection, and the exports below are
+    // checked for the room row and its business text instead.
+    assert.equal(aOpen.result.thread.title, ROOM_NAME, 'the room keeps the name its creator gave it')
 
     stage = 'member B cannot open member A camp'
     const bOpen = status(await request(bToken, 'camps.open', { threadId: campId, traceId: randomUUID() }), 200).json
@@ -444,43 +465,98 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.equal(ownerOpen.result, null)
     assert.ok(ownerOpen.error, 'the owner business never runs on a member tenant')
 
-    stage = 'member A registers an attachment in its tenant'
-    const attachment = { id: randomUUID(), sourcePath: attachmentPath, displayName: ATTACHMENT_NAME, kind: 'file', mediaType: 'text/plain', observedByteSize: Buffer.byteLength(ATTACHMENT_TEXT) }
+    stage = 'member A sends business text in its own room'
     const sent = status(await request(aToken, 'camp.messages.send', {
       commandId: randomUUID(), threadId: campId,
-      content: { version: 2, segments: [{ kind: 'text', text: 'Fixture business text from member A' }] },
-      sourceAttachments: [attachment], quotes: [], replyToThreadMessageId: null, execution: null
+      content: { version: 2, segments: [{ kind: 'text', text: BUSINESS_TEXT }] },
+      sourceAttachments: [], quotes: [], replyToThreadMessageId: null, execution: null
     }), 200).json
     assert.equal(sent.error, null)
     assert.notEqual(sent.result.commandResult.status, 'rejected')
 
-    stage = 'owner inspects member A business read-only'
+    stage = 'member uploads and host attachments are refused'
+    // A member never hands Host bytes, or a Host-absolute source path, to a chat
+    // RPC: uploads, attachments and files belong to the Owner's own machine.
+    for (const route of ['uploads', 'attachments', 'files']) {
+      const refused = await call(route, { method: 'POST', token: aToken })
+      status(refused, 404)
+      assert.equal(refused.json.error.code, 'resource_not_found', `${route} stays Owner-only`)
+    }
+
+    stage = 'owner console lists member A'
     const userIdA = (await status(await call('admin/users', { token: ownerToken }), 200).json).users.find(user => user.displayName === 'Fixture A')
     assert.ok(userIdA, 'member A is listed by display name')
+
+    stage = 'a controlled business file is pre-placed in the tenant camp-files root'
+    // Fixture pre-placement, NOT an upload: no request carried these bytes, and
+    // the member surface above proves it cannot. The file is written straight
+    // into member A's own tenant business root so the Owner console's read-only
+    // seam can be exercised without inventing an upload path that must not exist.
+    const tenantCampFiles = join(data, 'users', userIdA.id, 'camp-files')
+    await mkdir(tenantCampFiles, { recursive: true, mode: 0o700 })
+    await writeFile(join(tenantCampFiles, ATTACHMENT_NAME), ATTACHMENT_TEXT)
+
+    stage = 'owner inspects member A business read-only'
     const inspect = status(await call(`admin/users/${userIdA.id}/inspect`, { token: ownerToken }), 200).json
     assert.equal(inspect.user.id, userIdA.id)
     assert.equal(inspect.user.role, 'member')
     assert.ok(Array.isArray(inspect.credentials) && inspect.credentials.some(credential => credential.kind === 'github'))
-    assert.equal(typeof inspect.devices.userId, 'string')
-    assert.ok(Array.isArray(inspect.devices.devices))
+    assert.ok(Array.isArray(inspect.devices), 'the device projection is an array')
     assert.ok(Array.isArray(inspect.audit) && inspect.audit.some(row => row.action === 'auth.login'))
-    assert.ok(inspect.files.count >= 1, 'the registered attachment is in the manifest')
+    assert.equal(inspect.businessScope, 'nine allowlisted business tables')
+    const inspectTables = inspect.tables.map(table => table.table)
+    assert.ok(inspectTables.length > 0 && inspectTables.length <= BUSINESS_TABLES.length, 'the snapshot never exceeds the nine tables')
+    assert.deepEqual(inspectTables.filter(name => !BUSINESS_TABLES.includes(name)), [], 'no table outside the nine-table allowlist')
+    for (const required of ['camp', 'camp_member', 'camp_message']) assert.ok(inspectTables.includes(required), `${required} is part of the business snapshot`)
+    assert.ok(inspect.tables.find(table => table.table === 'camp').rows.some(row => row.id === campId), 'the room exists in the business snapshot')
+    assert.ok(inspect.tables.find(table => table.table === 'camp_message').rows.some(row => row.body === BUSINESS_TEXT), 'raw business text survives unmodified')
+    assert.ok(inspect.files.count >= 1, 'the controlled business file is in the manifest')
     const filesBeforeDisable = inspect.files.count
-    const registered = inspect.files.entries.find(entry => entry.path.endsWith(`/${ATTACHMENT_NAME}`))
-    assert.ok(registered, 'the attachment register names the file that was sent')
-    assert.match(registered.path, /^attachments\/[A-Za-z0-9_-]+\/fixture-attachment\.txt$/)
+    const registered = inspect.files.entries.find(entry => entry.path === `camp-files/${ATTACHMENT_NAME}`)
+    assert.ok(registered, 'the tenant listing names the file that was placed')
     assert.equal(registered.size, Buffer.byteLength(ATTACHMENT_TEXT))
-    assert.match(inspect.unavailable.sqliteRawDump, /^raw sqlite export is disabled/)
+    assert.deepEqual(Object.keys(inspect.unavailable).sort(), ['decryptedConfig', 'fileContents', 'originalDatabase', 'thoughtRawText'])
 
-    stage = 'raw database export is refused'
-    const rawExport = await call(`admin/users/${userIdA.id}/export/sqlite`, { token: ownerToken })
-    status(rawExport, 503)
-    assert.equal(rawExport.json.error.code, 'export_unavailable')
-    const whitelist = status(await call(`admin/users/${userIdA.id}/export`, { token: ownerToken }), 200)
-    assert.equal(whitelist.json.kind, 'admin_user_whitelist_export')
-    assert.equal(whitelist.json.schemaVersion, 1)
-    assert.equal(whitelist.json.userId, userIdA.id)
-    assert.equal(whitelist.json.files.count, filesBeforeDisable)
+    stage = 'owner reads the registered business file'
+    const bytes = await call(`admin/users/${userIdA.id}/inspect/file?path=camp-files/${ATTACHMENT_NAME}`, { token: ownerToken })
+    status(bytes, 200)
+    assert.equal(bytes.headers.get('content-type'), 'application/octet-stream')
+    assert.equal(bytes.headers.get('content-disposition'), `attachment; filename="${ATTACHMENT_NAME}"`)
+    assert.equal(bytes.text, ATTACHMENT_TEXT, 'the owner reads the original bytes')
+
+    stage = 'the gzipped business export carries only the nine tables'
+    const bundleReply = await download(`admin/users/${userIdA.id}/export`, ownerToken)
+    status(bundleReply, 200)
+    assert.equal(bundleReply.headers.get('content-type'), 'application/gzip')
+    const bundle = JSON.parse(gunzipSync(bundleReply.bytes).toString('utf8'))
+    assert.equal(bundle.kind, 'tenant_bundle')
+    assert.equal(bundle.schemaVersion, 1)
+    assert.equal(bundle.userId, userIdA.id)
+    assert.deepEqual(bundle.businessTables.map(table => table.table), BUSINESS_TABLES)
+    const bundleTables = bundle.sqlite.tables.map(table => table.table)
+    assert.deepEqual(bundleTables.filter(name => !BUSINESS_TABLES.includes(name)), [], 'the bundle carries no table outside the allowlist')
+    assert.deepEqual([...bundleTables].sort(), [...inspectTables].sort(), 'the bundle snapshot matches the inspected one')
+    assert.ok(bundle.sqlite.tables.find(table => table.table === 'camp').rows.some(row => row.id === campId))
+    assert.ok(bundle.sqlite.tables.find(table => table.table === 'camp_message').rows.some(row => row.body === BUSINESS_TEXT))
+    const bundleText = JSON.stringify(bundle)
+    for (const marker of SYSTEM_TABLE_MARKERS) assert.equal(bundleText.includes(marker), false, `${marker} never leaves a tenant export`)
+    const exported = bundle.files.find(entry => entry.path === `camp-files/${ATTACHMENT_NAME}`)
+    assert.ok(exported, 'the exported file list carries the controlled business file')
+    assert.equal(Buffer.from(exported.inlineBase64, 'base64').toString('utf8'), ATTACHMENT_TEXT)
+
+    stage = 'the gzipped sqlite export holds only the nine business tables'
+    const sqliteReply = await download(`admin/users/${userIdA.id}/export/sqlite`, ownerToken)
+    status(sqliteReply, 200)
+    assert.equal(sqliteReply.headers.get('content-type'), 'application/gzip')
+    const sqlite = gunzipSync(sqliteReply.bytes)
+    assert.equal(sqlite.subarray(0, 16).toString('latin1'), 'SQLite format 3\u0000', 'the export is a real SQLite database')
+    const sqliteText = sqlite.toString('latin1')
+    const declared = [...sqliteText.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map(match => match[1])
+    assert.deepEqual([...new Set(declared)].filter(name => !BUSINESS_TABLES.includes(name)), [], 'the fresh database declares no table outside the allowlist')
+    assert.deepEqual([...new Set(declared)].sort(), [...inspectTables].sort(), 'the exported database declares exactly the inspected business tables')
+    for (const marker of SYSTEM_TABLE_MARKERS) assert.equal(sqliteText.includes(marker), false, `${marker} is absent from the exported database`)
+    assert.equal(sqliteText.includes(campId), true, 'the room row is in the exported database')
+    assert.equal(sqliteText.includes(BUSINESS_TEXT), true, 'the business text is in the exported database')
 
     stage = 'members are refused host and owner routes'
     const memberNodes = await call('nodes', { token: aToken })
@@ -492,7 +568,6 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const memberUsers = await call('admin/users', { token: aToken })
     status(memberUsers, 404)
     assert.equal(memberUsers.json.error.code, 'resource_not_found')
-    assert.equal((await call('uploads', { method: 'POST', token: aToken })).status, 404, 'member uploads stay closed')
     assert.equal((await call('nodes')).status, 401, 'an anonymous caller never reaches a Host route')
     status(await call('nodes', { token: ownerToken }), 200)
 
@@ -517,7 +592,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const againGrant = await authorize(againStart.redirect, 'a')
     const againDone = await complete('github', againGrant, againStart.cookie)
     assert.equal(againDone.error, undefined)
-    const againLogin = status(await signIn(againDone.ticket), 200)
+    const againLogin = status(await signIn(ticketOf(againDone)), 200)
     const againToken = againLogin.json.token
     assert.equal(againLogin.json.cloudUser.id, userIdA.id)
     const retainedAgain = status(await request(againToken, 'camps.open', { threadId: campId, traceId: randomUUID() }), 200).json
@@ -533,12 +608,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.equal((await call('capabilities', { token: cToken })).status, 401)
     status(await capable(ownerToken), 200)
 
-    stage = 'owner reads the registered attachment'
-    const bytes = await call(`admin/users/${userIdA.id}/inspect/file?path=${encodeURIComponent(registered.path)}`, { token: ownerToken })
-    status(bytes, 200)
-    assert.equal(bytes.headers.get('content-type'), 'application/octet-stream')
-    assert.equal(bytes.headers.get('content-disposition'), `attachment; filename="${ATTACHMENT_NAME}"`)
-    assert.equal(bytes.text, ATTACHMENT_TEXT)
+    stage = 'provider fixture counters'
     assert.ok(provider.seen.tokenExchanges >= 4)
     assert.ok(provider.seen.profiles >= 4)
   } catch (error) {
