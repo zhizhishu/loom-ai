@@ -1488,6 +1488,18 @@ fn collect_business_files(
             TenantError::PathEscape(format!("unexpected entry name {name}"))
         );
         if metadata.is_dir() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                // Core's `ThreadAttachmentViewStore` sets `camp-files/camps` traverse-only
+                // (`0o100`, no owner read bit) so listings cannot enumerate sibling camps;
+                // authoritative attachments come from `registered_attachments`. Skip
+                // owner-unreadable subdirectories so non-root Server inspection does not
+                // fail with EACCES.
+                if metadata.permissions().mode() & 0o400 == 0 {
+                    continue;
+                }
+            }
             collect_business_files(&entry.path(), &format!("{prefix}/{name}"), entries)?;
             continue;
         }
@@ -2021,6 +2033,31 @@ mod tests {
         assert_eq!(id, tenant_editor_for("epoch-1", "user-1").unwrap().id());
         assert_ne!(id, tenant_editor_for("epoch-1", "user-2").unwrap().id());
         assert_ne!(id, tenant_editor_for("epoch-2", "user-1").unwrap().id());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_business_files_skips_traverse_only_subdirectories() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!(
+            "loom-tenant-traverse-only-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let camps = root.join("camps");
+        std::fs::create_dir_all(&camps).unwrap();
+        std::fs::write(root.join("note.txt"), b"hello").unwrap();
+        std::fs::set_permissions(&camps, std::fs::Permissions::from_mode(0o100)).unwrap();
+
+        let mut entries = Vec::new();
+        let result = collect_business_files(&root, "camp-files", &mut entries);
+
+        let _ = std::fs::set_permissions(&camps, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::remove_dir_all(&root);
+
+        result.expect("traverse-only subdirectory must not fail business file collection");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "camp-files/note.txt");
     }
 
     #[test]

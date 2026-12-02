@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
@@ -619,6 +619,21 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     await host?.close()
     await provider?.close()
     await removeEphemeralRuntimeCampFilesRoot(data, { homeDirectory: home })
+    // Tenant Core sets `users/<id>/camp-files/camps` to 0o100 (traverse-only);
+    // restore owner-rwx without following symlinks before rm so non-root cleanup succeeds.
+    const relaxTree = async (dir) => {
+      let entries
+      try {
+        const st = await lstat(dir)
+        if (st.isSymbolicLink() || !st.isDirectory()) return
+        await chmod(dir, 0o700)
+        entries = await readdir(dir)
+      } catch {
+        return
+      }
+      for (const name of entries) await relaxTree(join(dir, name))
+    }
+    await relaxTree(join(data, 'users'))
     await rm(root, { recursive: true, force: true })
   }
 })
