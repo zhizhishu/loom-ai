@@ -35,6 +35,8 @@ struct Cli {
 enum Command {
     /// Start one Core owner, optionally with the shared Web module.
     Run(RunArgs),
+    /// Private parent-pipe adapter for one isolated member Core.
+    TenantCore(TenantCoreArgs),
     /// Generate a management token for an operator. Treat stdout as a secret.
     Token,
     /// Prepare only the explicitly selected private directory and print path arguments.
@@ -84,6 +86,145 @@ struct RunArgs {
     web_token_stdin: bool,
 }
 
+#[derive(Args)]
+struct TenantCoreArgs {
+    #[arg(long)]
+    data_dir: PathBuf,
+    #[arg(long)]
+    skill_library_root: PathBuf,
+    #[arg(long)]
+    runtime_camp_files_root: PathBuf,
+    #[arg(long)]
+    mcp_config_path: PathBuf,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TenantEnvelope {
+    id: String,
+    method: String,
+    #[serde(default)]
+    params: serde_json::Value,
+    editor_client_id: String,
+}
+
+type TenantOutput = Arc<tokio::sync::Mutex<tokio::io::BufWriter<tokio::io::Stdout>>>;
+
+async fn tenant_frame(output: &TenantOutput, value: serde_json::Value) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut bytes = serde_json::to_vec(&value)?;
+    bytes.push(b'\n');
+    let mut output = output.lock().await;
+    output.write_all(&bytes).await?;
+    output.flush().await?;
+    Ok(())
+}
+
+/// An owned pipe, not the legacy desktop stdio protocol. No request can select
+/// Desktop identity or elevate itself to the Host owner.
+fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+    use serde_json::json;
+    let environment = Arc::new(RuntimeSearchEnvironment::capture_initial());
+    let config = CoreConfig {
+        data_dir: args.data_dir,
+        skill_library_root: args.skill_library_root,
+        runtime_camp_files_root: args.runtime_camp_files_root,
+        mcp_config_path: Some(args.mcp_config_path),
+        require_existing_authority: false,
+        automation_scheduler_control: None,
+        removed_skill_project_roots: Default::default(),
+    };
+    let (core, runner) = embedded(config, environment)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let result = runtime.block_on(async {
+        let output = Arc::new(tokio::sync::Mutex::new(tokio::io::BufWriter::new(tokio::io::stdout())));
+        let mut events = core.subscribe();
+        let mut runner = tokio::spawn(runner.run());
+        let startup = tokio::time::timeout(Duration::from_secs(120), core.wait_ready()).await;
+        if !matches!(startup, Ok(Ok(_))) {
+            let _ = tenant_frame(&output, json!({"kind":"core_startup","status":"failed","error":"tenant_startup_failed"})).await;
+            runner.abort();
+            let _ = runner.await;
+            anyhow::bail!("tenant Core failed readiness");
+        }
+        tenant_frame(&output, json!({"kind":"core_startup","status":"ready"})).await?;
+        let event_output = output.clone();
+        let event_task = tokio::spawn(async move {
+            loop {
+                let frame = match events.recv().await {
+                    Ok(change) => json!({"kind":"event","change":change}),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => json!({"kind":"event","change":{"kind":"resync"}}),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
+                if tenant_frame(&event_output, frame).await.is_err() { break; }
+            }
+        });
+        let mut input = tokio::io::BufReader::new(tokio::io::stdin());
+        let permits = Arc::new(tokio::sync::Semaphore::new(32));
+        let mut requests = tokio::task::JoinSet::new();
+        let mut shutdown_id = None;
+        let read_result: Result<()> = async {
+            loop {
+                const MAX_FRAME: u64 = 4 * 1024 * 1024;
+                let mut line = Vec::new();
+                let size = (&mut input).take(MAX_FRAME + 1).read_until(b'\n', &mut line).await?;
+                if size == 0 { break; }
+                anyhow::ensure!(size as u64 <= MAX_FRAME, "tenant frame exceeds limit");
+                let envelope: TenantEnvelope = match serde_json::from_slice(&line) {
+                    Ok(value) => value,
+                    Err(_) => { tenant_frame(&output, json!({"error":{"code":"invalid_tenant_frame"}})).await?; continue; }
+                };
+                anyhow::ensure!(envelope.id.len() <= 128 && envelope.method.len() <= 256, "tenant envelope exceeds limit");
+                let client = match loom_core::draft_client::DraftClient::verified_web(&envelope.editor_client_id) {
+                    Ok(client) => client,
+                    Err(_) => { tenant_frame(&output, json!({"id":envelope.id,"error":{"code":"invalid_editor_identity"}})).await?; continue; }
+                };
+                if envelope.method == "core.shutdown" { shutdown_id = Some(envelope.id); break; }
+                // Defense in depth: even the private member transport cannot
+                // invoke the Host's global controls.
+                if ["push.", "mcp.", "runtime.startup.", "runtime.environment.", "runtime.environmentLegacy.", "diagnostics.", "missions.workspace.", "missions.cleanup.", "channels.", "updates.", "skills.import."]
+                    .iter().any(|prefix| envelope.method.starts_with(prefix))
+                    || matches!(envelope.method.as_str(), "skills.reconcile" | "skills.delete") {
+                    tenant_frame(&output, json!({"id":envelope.id,"error":{"code":"owner_only"}})).await?;
+                    continue;
+                }
+                while requests.try_join_next().is_some() {}
+                let permit = permits.clone().acquire_owned().await?;
+                let service = core.clone();
+                let reply_output = output.clone();
+                requests.spawn(async move {
+                    let _permit = permit;
+                    let response = match service.request_for_editor_as_owner(&envelope.method, envelope.params, client, false).await {
+                        Ok(reply) => json!({"id":envelope.id,"result":reply.result,"error":reply.error}),
+                        Err(_) => json!({"id":envelope.id,"error":{"code":"tenant_core_unavailable"}}),
+                    };
+                    let _ = tenant_frame(&reply_output, response).await;
+                });
+            }
+            Ok(())
+        }.await;
+        let shutdown = tokio::time::timeout(Duration::from_secs(10), async {
+            let reply = core.request("core.shutdown", json!({"protocolVersion":3,"deadlineMs":9000})).await?;
+            if let Some(id) = shutdown_id {
+                tenant_frame(&output, json!({"id":id,"result":reply.result,"error":reply.error})).await?;
+            }
+            (&mut runner).await.context("tenant runner failed")??;
+            Ok::<_, anyhow::Error>(())
+        }).await;
+        requests.abort_all();
+        while requests.join_next().await.is_some() {}
+        event_task.abort();
+        let _ = event_task.await;
+        if !runner.is_finished() { runner.abort(); let _ = runner.await; }
+        read_result?;
+        shutdown.context("tenant shutdown exceeded deadline")??;
+        Ok(())
+    });
+    runtime.shutdown_timeout(Duration::from_millis(250));
+    result
+}
+
 pub fn run_host() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     // Desktop keeps its existing explicit path/config arguments and parent pipe.
@@ -102,6 +243,7 @@ pub fn run_host() -> Result<()> {
         CoreConfig::from_legacy_args(arguments)?
     } else {
         match Cli::parse().command {
+            Command::TenantCore(args) => return run_tenant_core(args),
             Command::Token => {
                 println!("{}", loom_web::new_token()?);
                 return Ok(());

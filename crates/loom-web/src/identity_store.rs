@@ -1,0 +1,2585 @@
+//! The Web identity store: the one authority for *who* may log in to this Web
+//! boundary, on *which* credentials, and under *which* status.
+//!
+//! # What this document owns
+//!
+//! `web-identities.json` owns users, their credentials, one-time invites, the
+//! bootstrap code digest, tombstones and the audit trail. `web-auth.json`
+//! (`crate::auth`) still owns the Host Token, Sessions and login devices: this
+//! store never mints, reads or revokes a Session, and it never stores a session
+//! token, an OAuth token or a plaintext password.
+//!
+//! # Invariants
+//!
+//! - **Exactly one owner.** The owner row always uses the fixed
+//!   [`OWNER_USER_ID`] (`"owner"`) so `crate::auth::Session` identity and
+//!   `is_cloud_owner` stay coherent. The owner exists only after
+//!   [`IdentityStore::claim_owner_github`] binds a *verified* GitHub numeric id;
+//!   it can never be re-claimed, disabled, deleted or unbound from that anchor,
+//!   and a pinned id is enforced so a bootstrap can never overwrite it.
+//! - **Closed by default.** `public_registration` is a constant `false` and no
+//!   method creates an account from a login attempt: members appear only through
+//!   an invite. `allow_member_login` defaults to `false`, so even an invited
+//!   member cannot log in until the owner opens it.
+//! - **One subject, one account.** A `(kind, subject)` pair is unique across all
+//!   users and permanently reserved by a tombstone once its user is deleted.
+//!   An address is a *key*, never a join: nothing here merges accounts that
+//!   share an email, and an invite restricted to an address cannot be redeemed
+//!   through a self-asserted password identifier.
+//! - **Write before publish.** Every mutation builds the next document, writes
+//!   it atomically (private file: `0600` on POSIX, private DACL on Windows), and
+//!   only then swaps it into memory. A failed write leaves memory and disk
+//!   unchanged.
+//! - **Bounded.** Users, credentials, invites, tombstones and audit rows all
+//!   have hard caps; hitting one is an explicit refusal, never a silent
+//!   eviction. Audit is the only ring buffer (oldest entries drop first).
+//! - **No secret leaves.** Password material exists only as the PHC string
+//!   produced by [`crate::password`]; `AuditEvent::detail` is scrubbed of
+//!   secret-shaped keys before it is stored; `CreatedInvite` redacts its token
+//!   in `Debug`; no function here logs or prints.
+//!
+//! # Integration contract (what callers must do themselves)
+//!
+//! - **Gate the reads.** `settings` is the only projection safe before login.
+//!   `list_users`, `get_user`, `list_credentials_for_user`, `list_invites` and
+//!   `list_audit_events` have no actor parameter by design; the transport calls
+//!   them only for the Owner.
+//! - **Pass the authenticated identity.** Every `actor` argument is the user id
+//!   of the live Session. This store re-checks it: an unknown actor and a
+//!   non-owner actor return the same error, so a member cannot probe for ids.
+//!   `bind_oauth_credential` and `unbind_credential` carry no actor, so their
+//!   transport must confirm the Session's user id equals `user_id` first.
+//! - **Revoke Sessions elsewhere.** Disabling or deleting a user does not touch
+//!   Sessions; the auth owner drops them after this call returns, and the auth
+//!   path should consult [`IdentityStore::is_user_active_for_session`] so a
+//!   crash between the two cannot leave a usable Session.
+//! - **Rate-limit elsewhere.** No method throttles. The existing login throttle
+//!   in `crate::auth` stays the only attempt limiter.
+//! - **Verify provider evidence elsewhere.** `subject` values for GitHub and
+//!   Google must already be server-verified by the OAuth exchange; this store
+//!   only checks their shape and uniqueness.
+
+use crate::{
+    auth::{CLOUD_OWNER_ID, valid_cloud_user_id},
+    password::{MAX_PASSWORD_BYTES, hash_password, normalize_identifier, verify_password},
+};
+use anyhow::{Context, bail, ensure};
+use loom_core::platform::{atomic_write_private_bytes, open_private_read_file};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use subtle::ConstantTimeEq;
+
+/// One private JSON document next to the credential store.
+const STORE_FILE: &str = "web-identities.json";
+const STORE_VERSION: u32 = 1;
+/// Whole-document bound. The store is replaced atomically, so this also bounds
+/// one write.
+const MAX_STORE_BYTES: usize = 4 * 1024 * 1024;
+/// The owner row's fixed id, shared with `crate::auth` so Session identity and
+/// the roster cannot disagree.
+const OWNER_USER_ID: &str = CLOUD_OWNER_ID;
+const MAX_USERS: usize = 256;
+const MAX_CREDENTIALS: usize = 1024;
+const MAX_CREDENTIALS_PER_USER: usize = 8;
+const MAX_INVITES: usize = 128;
+const MAX_LIVE_INVITES: usize = 32;
+const MAX_TOMBSTONES: usize = 1024;
+const MAX_AUDIT_EVENTS: usize = 2048;
+const MAX_DISPLAY_NAME_CHARS: usize = 60;
+const MAX_NOTE_CHARS: usize = 200;
+const MAX_IP_CHARS: usize = 45;
+const MAX_USER_AGENT_CHARS: usize = 256;
+const MAX_AVATAR_URL_BYTES: usize = 512;
+const MAX_DETAIL_BYTES: usize = 2048;
+const MAX_DETAIL_DEPTH: usize = 4;
+const MAX_DETAIL_KEYS: usize = 32;
+const MAX_DETAIL_ITEMS: usize = 32;
+const MAX_DETAIL_STRING_CHARS: usize = 256;
+/// Minimum password length enforced here (not in `crate::password`, which only
+/// bounds the structural shape).
+const MIN_PASSWORD_CHARS: usize = 12;
+const MIN_INVITE_TTL_SECS: u64 = 60;
+const MAX_INVITE_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+const BOOTSTRAP_DIGEST_DOMAIN: &[u8] = b"loom-web-owner-bootstrap-v1\0";
+const INVITE_DIGEST_DOMAIN: &[u8] = b"loom-web-identity-invite-v1\0";
+const ID_PREFIX_USER: &str = "u-";
+const ID_PREFIX_CREDENTIAL: &str = "c-";
+const ID_PREFIX_INVITE: &str = "i-";
+const ID_PREFIX_AUDIT: &str = "a-";
+
+/// Role of one Web identity. Only [`UserRole::Owner`] may administer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UserRole {
+    Owner,
+    Member,
+}
+
+/// Login status of one Web identity. A `Disabled` row keeps its credentials and
+/// its resources; it loses login ability only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UserStatus {
+    Active,
+    Disabled,
+}
+
+/// Kind of one credential. `Password` is the only kind that carries a hash;
+/// `Github` and `Google` carry a provider-verified subject (GitHub numeric id /
+/// Google `sub`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CredentialKind {
+    Github,
+    Google,
+    Password,
+}
+
+impl CredentialKind {
+    fn audit_name(self) -> &'static str {
+        match self {
+            Self::Github => "github",
+            Self::Google => "google",
+            Self::Password => "password",
+        }
+    }
+}
+
+/// Public authentication policy. `public_registration` is always `false` and is
+/// reported for the login surface; `has_bootstrap_code` means a one-time owner
+/// claim code is outstanding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthSettings {
+    pub public_registration: bool,
+    pub allow_member_login: bool,
+    pub owner_github_required: bool,
+    pub owner_github_bound: bool,
+    pub owner_github_id: Option<String>,
+    pub owner_github_login: Option<String>,
+    pub has_bootstrap_code: bool,
+}
+
+/// One Web identity as the boundary may project it. Contains no credential, no
+/// hash and no token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserRecord {
+    pub id: String,
+    pub role: UserRole,
+    pub status: UserStatus,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub email: Option<String>,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub last_login_at: Option<u64>,
+    pub last_login_ip: Option<String>,
+}
+
+/// One credential as the boundary may project it. Never carries the password
+/// hash; `subject` is the provider subject or the normalized login identifier
+/// and must only be shown to the owner or to the credential's own user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicCredential {
+    pub id: String,
+    pub user_id: String,
+    pub kind: CredentialKind,
+    pub subject: String,
+    pub login_or_email: Option<String>,
+    pub email_verified: Option<bool>,
+    pub linked_at: u64,
+}
+
+/// One invite as the boundary may project it. The token itself is never stored,
+/// so it cannot appear here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteView {
+    pub id: String,
+    pub note: String,
+    pub created_by: String,
+    pub created_at: u64,
+    pub expires_at: u64,
+    pub used_at: Option<u64>,
+    pub used_by_user_id: Option<String>,
+    pub revoked_at: Option<u64>,
+    pub allowed_email: Option<String>,
+    pub allowed_github_login: Option<String>,
+}
+
+/// One freshly minted invite. The token is returned exactly once and its `Debug`
+/// projection is redacted.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedInvite {
+    pub invite: InviteView,
+    pub token: String,
+}
+
+impl std::fmt::Debug for CreatedInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatedInvite")
+            .field("invite", &self.invite)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+/// One audit row. `detail` is scrubbed of secret-shaped keys before it is
+/// stored; `id` is always assigned by the store.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEvent {
+    pub id: String,
+    pub ts: u64,
+    pub user_id: Option<String>,
+    pub actor_user_id: Option<String>,
+    pub action: String,
+    pub method: Option<String>,
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
+    pub detail: Value,
+}
+
+/// One refused identity decision. `Storage` carries a bounded internal
+/// diagnostic for the Host's own logs: it never contains password material or a
+/// token, and it must not be returned verbatim to a browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdentityError {
+    BootstrapLocked,
+    OwnerAlreadyBound,
+    OwnerMismatch,
+    InvalidBootstrapCode,
+    MemberLoginDisabled,
+    PublicRegistrationDisabled,
+    UserDisabled,
+    InvalidCredentials,
+    InviteInvalid,
+    CredentialAlreadyBound,
+    UserNotFound,
+    CannotModifyOwner,
+    InvalidInput(String),
+    Storage(String),
+}
+
+impl IdentityError {
+    /// Stable machine code for the HTTP boundary. Safe to return: it never
+    /// carries input or storage detail.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::BootstrapLocked => "identity_bootstrap_locked",
+            Self::OwnerAlreadyBound => "identity_owner_already_bound",
+            Self::OwnerMismatch => "identity_owner_mismatch",
+            Self::InvalidBootstrapCode => "identity_invalid_bootstrap_code",
+            Self::MemberLoginDisabled => "identity_member_login_disabled",
+            Self::PublicRegistrationDisabled => "identity_public_registration_disabled",
+            Self::UserDisabled => "identity_user_disabled",
+            Self::InvalidCredentials => "identity_invalid_credentials",
+            Self::InviteInvalid => "identity_invite_invalid",
+            Self::CredentialAlreadyBound => "identity_credential_already_bound",
+            Self::UserNotFound => "resource_not_found",
+            Self::CannotModifyOwner => "identity_cannot_modify_owner",
+            Self::InvalidInput(_) => "identity_invalid_input",
+            Self::Storage(_) => "identity_storage_unavailable",
+        }
+    }
+}
+
+impl std::fmt::Display for IdentityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BootstrapLocked => f.write_str("所有者已绑定 GitHub，引导码已失效。"),
+            Self::OwnerAlreadyBound => f.write_str("所有者已绑定，无法再次绑定。"),
+            Self::OwnerMismatch => f.write_str("该 GitHub 账号与固定的所有者不一致。"),
+            Self::InvalidBootstrapCode => f.write_str("引导码无效。"),
+            Self::MemberLoginDisabled => f.write_str("普通成员登录当前未开放。"),
+            Self::PublicRegistrationDisabled => f.write_str("不允许公开注册。"),
+            Self::UserDisabled => f.write_str("该账号已停用。"),
+            Self::InvalidCredentials => f.write_str("凭据无效。"),
+            Self::InviteInvalid => f.write_str("邀请无效或已失效。"),
+            Self::CredentialAlreadyBound => f.write_str("该凭据已绑定到其他账号。"),
+            Self::UserNotFound => f.write_str("找不到该账号。"),
+            Self::CannotModifyOwner => f.write_str("不能修改唯一所有者的锚定身份。"),
+            Self::InvalidInput(message) => write!(f, "输入不合法：{message}"),
+            Self::Storage(message) => write!(f, "身份存储不可用：{message}"),
+        }
+    }
+}
+
+impl std::error::Error for IdentityError {}
+
+/// One persisted credential. The password hash lives here and nowhere else; this
+/// type has no `Debug` so a hash cannot reach a log line or a panic message.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredCredential {
+    id: String,
+    user_id: String,
+    kind: CredentialKind,
+    subject: String,
+    #[serde(default)]
+    login_or_email: Option<String>,
+    #[serde(default)]
+    email_verified: Option<bool>,
+    linked_at: u64,
+    /// PHC string from `crate::password`; only `Password` rows carry one.
+    #[serde(default)]
+    password_hash: Option<String>,
+    /// Bumped on every secret change so a verification that started before a
+    /// concurrent reset cannot commit a login afterwards.
+    #[serde(default)]
+    secret_version: u64,
+}
+
+impl StoredCredential {
+    fn project(&self) -> PublicCredential {
+        PublicCredential {
+            id: self.id.clone(),
+            user_id: self.user_id.clone(),
+            kind: self.kind,
+            subject: self.subject.clone(),
+            login_or_email: self.login_or_email.clone(),
+            email_verified: self.email_verified,
+            linked_at: self.linked_at,
+        }
+    }
+}
+
+/// One persisted invite. Only the token digest is stored.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredInvite {
+    id: String,
+    digest: [u8; 32],
+    note: String,
+    created_by: String,
+    created_at: u64,
+    expires_at: u64,
+    #[serde(default)]
+    used_at: Option<u64>,
+    #[serde(default)]
+    used_by_user_id: Option<String>,
+    #[serde(default)]
+    revoked_at: Option<u64>,
+    #[serde(default)]
+    allowed_email: Option<String>,
+    #[serde(default)]
+    allowed_github_login: Option<String>,
+}
+
+impl StoredInvite {
+    fn project(&self) -> InviteView {
+        InviteView {
+            id: self.id.clone(),
+            note: self.note.clone(),
+            created_by: self.created_by.clone(),
+            created_at: self.created_at,
+            expires_at: self.expires_at,
+            used_at: self.used_at,
+            used_by_user_id: self.used_by_user_id.clone(),
+            revoked_at: self.revoked_at,
+            allowed_email: self.allowed_email.clone(),
+            allowed_github_login: self.allowed_github_login.clone(),
+        }
+    }
+}
+
+/// One subject permanently reserved by a deleted account.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReservedSubject {
+    kind: CredentialKind,
+    subject: String,
+}
+
+/// Tombstone of one deleted account: the user id and every credential subject it
+/// held stay reserved so no later account can inherit them.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredTombstone {
+    user_id: String,
+    deleted_at: u64,
+    #[serde(default)]
+    credentials: Vec<ReservedSubject>,
+}
+
+/// The whole private document, exactly as it is persisted.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredIdentityDocument {
+    version: u32,
+    #[serde(default)]
+    owner_github_id: Option<String>,
+    #[serde(default)]
+    owner_github_login: Option<String>,
+    #[serde(default)]
+    allow_member_login: bool,
+    #[serde(default)]
+    bootstrap_code_digest: Option<[u8; 32]>,
+    #[serde(default)]
+    users: Vec<UserRecord>,
+    #[serde(default)]
+    credentials: Vec<StoredCredential>,
+    #[serde(default)]
+    invites: Vec<StoredInvite>,
+    #[serde(default)]
+    tombstones: Vec<StoredTombstone>,
+    #[serde(default)]
+    audit: Vec<AuditEvent>,
+    #[serde(default)]
+    next_sequence: u64,
+}
+
+impl StoredIdentityDocument {
+    fn empty() -> Self {
+        Self {
+            version: STORE_VERSION,
+            owner_github_id: None,
+            owner_github_login: None,
+            allow_member_login: false,
+            bootstrap_code_digest: None,
+            users: Vec::new(),
+            credentials: Vec::new(),
+            invites: Vec::new(),
+            tombstones: Vec::new(),
+            audit: Vec::new(),
+            next_sequence: 0,
+        }
+    }
+}
+
+/// Durable, process-local Web identity store.
+///
+/// One mutex serializes every decision; PBKDF2 work and store writes are the only
+/// operations that dominate a call, and password verification runs outside the
+/// lock on a snapshot that is re-checked before anything is committed.
+pub struct IdentityStore {
+    path: Option<PathBuf>,
+    owner_github_required: bool,
+    pinned_owner_github_id: Option<String>,
+    pinned_owner_github_login: Option<String>,
+    /// Fixed-cost verification target for unknown identifiers, built on first
+    /// use so an unknown account costs the same PBKDF2 as a wrong password.
+    dummy_hash: OnceLock<String>,
+    state: Mutex<StoredIdentityDocument>,
+}
+
+impl IdentityStore {
+    /// Opens the sidecar next to the credential store, or starts a new one.
+    ///
+    /// While no owner is bound a fresh one-time bootstrap code is minted on
+    /// every open, persisted as a digest, and returned exactly once — so an
+    /// operator always holds a usable code and a stale code from a previous
+    /// start can never be replayed after the claim either. Once the owner is
+    /// bound no code exists and `None` is returned.
+    ///
+    /// A damaged, oversized, future-version or link-shaped document fails closed
+    /// instead of being treated as empty. A pinned owner id that disagrees with
+    /// the stored owner is a hard open error: a bootstrap must never overwrite a
+    /// mismatched id. Use [`reset_owner_github`] as the explicit recovery step.
+    pub fn open(
+        data_dir: &Path,
+        owner_github_required: bool,
+        pinned_owner_github_id: Option<String>,
+        pinned_owner_github_login: Option<String>,
+    ) -> anyhow::Result<(Self, Option<String>)> {
+        let pinned_owner_github_id = match pinned_owner_github_id {
+            Some(id) => Some(normalize_github_id(&id).context("pinned owner GitHub id is invalid")?),
+            None => None,
+        };
+        let pinned_owner_github_login = match pinned_owner_github_login {
+            Some(login) => {
+                Some(normalize_github_login(&login).context("pinned owner GitHub login is invalid")?)
+            }
+            None => None,
+        };
+        let path = data_dir.join(STORE_FILE);
+        let mut document = read_document(&path)?.unwrap_or_else(StoredIdentityDocument::empty);
+        if let (Some(pinned), Some(bound)) = (&pinned_owner_github_id, &document.owner_github_id) {
+            ensure!(
+                pinned == bound,
+                "the stored owner GitHub id does not match the pinned id; run the owner reset before starting Web"
+            );
+        }
+        let bootstrap = if document.owner_github_id.is_none() {
+            let code = new_code()?;
+            document.bootstrap_code_digest = Some(digest(BOOTSTRAP_DIGEST_DOMAIN, &code));
+            write_document(&path, &document)?;
+            Some(code)
+        } else if document.bootstrap_code_digest.take().is_some() {
+            write_document(&path, &document)?;
+            None
+        } else {
+            None
+        };
+        Ok((
+            Self {
+                path: Some(path),
+                owner_github_required,
+                pinned_owner_github_id,
+                pinned_owner_github_login,
+                dummy_hash: OnceLock::new(),
+                state: Mutex::new(document),
+            },
+            bootstrap,
+        ))
+    }
+
+    /// Public authentication policy. Safe to read before login: it exposes the
+    /// owner's own GitHub identity and no other account.
+    pub fn settings(&self) -> AuthSettings {
+        let document = self.state.lock().expect("identity store poisoned");
+        AuthSettings {
+            // Closed for good: no method anywhere accepts a self-registration.
+            public_registration: false,
+            allow_member_login: document.allow_member_login,
+            owner_github_required: self.owner_github_required,
+            owner_github_bound: document.owner_github_id.is_some(),
+            owner_github_id: document.owner_github_id.clone(),
+            owner_github_login: document.owner_github_login.clone(),
+            has_bootstrap_code: document.owner_github_id.is_none()
+                && document.bootstrap_code_digest.is_some(),
+        }
+    }
+
+    /// Owner-only toggle for member login. Registration cannot be opened.
+    pub fn update_settings(
+        &self,
+        allow_member_login: bool,
+        actor: &str,
+    ) -> std::result::Result<AuthSettings, IdentityError> {
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        authorize_owner(&next, actor)?;
+        if next.allow_member_login != allow_member_login {
+            next.allow_member_login = allow_member_login;
+            push_audit(
+                &mut next,
+                AuditDraft {
+                    action: "settings.member_login",
+                    actor: Some(actor),
+                    user_id: None,
+                    method: None,
+                    ip: None,
+                    detail: json!({ "allowMemberLogin": allow_member_login }),
+                },
+            );
+            self.commit(&mut guard, next)?;
+        }
+        drop(guard);
+        Ok(self.settings())
+    }
+
+    /// Every identity. Transport must gate this to the Owner.
+    pub fn list_users(&self) -> Vec<UserRecord> {
+        self.state
+            .lock()
+            .expect("identity store poisoned")
+            .users
+            .clone()
+    }
+
+    /// One identity. Transport must gate this to the Owner or the same user.
+    pub fn get_user(&self, user_id: &str) -> Option<UserRecord> {
+        self.state
+            .lock()
+            .expect("identity store poisoned")
+            .users
+            .iter()
+            .find(|user| user.id == user_id)
+            .cloned()
+    }
+
+    /// Credentials of one identity, never including a password hash. Transport
+    /// must gate this to the Owner or the same user.
+    pub fn list_credentials_for_user(&self, user_id: &str) -> Vec<PublicCredential> {
+        self.state
+            .lock()
+            .expect("identity store poisoned")
+            .credentials
+            .iter()
+            .filter(|credential| credential.user_id == user_id)
+            .map(StoredCredential::project)
+            .collect()
+    }
+
+    /// Re-check for the auth path: a live Session must belong to an `Active`
+    /// identity. Unknown and tombstoned ids are the same refusal.
+    pub fn is_user_active_for_session(
+        &self,
+        user_id: &str,
+    ) -> std::result::Result<UserRole, IdentityError> {
+        let document = self.state.lock().expect("identity store poisoned");
+        let user = document
+            .users
+            .iter()
+            .find(|user| user.id == user_id)
+            .ok_or(IdentityError::UserNotFound)?;
+        if user.status != UserStatus::Active {
+            return Err(IdentityError::UserDisabled);
+        }
+        Ok(user.role)
+    }
+
+    /// Checks the one-time owner bootstrap code without consuming it.
+    ///
+    /// Once the owner is bound the code is gone for good, so a leaked old value
+    /// reports [`IdentityError::BootstrapLocked`] rather than working again.
+    pub fn verify_bootstrap_code(&self, code: &str) -> std::result::Result<(), IdentityError> {
+        let document = self.state.lock().expect("identity store poisoned");
+        if document.owner_github_id.is_some() {
+            return Err(IdentityError::BootstrapLocked);
+        }
+        let Some(stored) = document.bootstrap_code_digest else {
+            return Err(IdentityError::InvalidBootstrapCode);
+        };
+        let candidate = digest(BOOTSTRAP_DIGEST_DOMAIN, code);
+        if bool::from(stored.ct_eq(&candidate)) {
+            Ok(())
+        } else {
+            Err(IdentityError::InvalidBootstrapCode)
+        }
+    }
+
+    /// Establishes the single owner by binding a verified GitHub numeric id.
+    ///
+    /// `github_id` must already be server-verified; this store only validates
+    /// its shape, uniqueness and the pinned-id match. When
+    /// `owner_github_required` is set (the default) the bootstrap code is
+    /// mandatory; a deployment that opts out may claim from a trusted loopback
+    /// Host without it, which is documented as a deliberate weakening.
+    pub fn claim_owner_github(
+        &self,
+        github_id: &str,
+        login: &str,
+        email: Option<&str>,
+        avatar_url: Option<&str>,
+        bootstrap_code: Option<&str>,
+    ) -> std::result::Result<UserRecord, IdentityError> {
+        let github_id = normalize_github_id(github_id)
+            .map_err(|_| IdentityError::InvalidInput(String::from("GitHub 数字 id 不合法。")))?;
+        let login = normalize_github_login(login)
+            .map_err(|_| IdentityError::InvalidInput(String::from("GitHub 账号不合法。")))?;
+        let email = normalize_optional_email(email)?;
+        let avatar_url = normalize_optional_url(avatar_url)?;
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        if next.owner_github_id.is_some() {
+            return Err(IdentityError::OwnerAlreadyBound);
+        }
+        if let Some(pinned) = &self.pinned_owner_github_id
+            && pinned != &github_id
+        {
+            return Err(IdentityError::OwnerMismatch);
+        }
+        match (next.bootstrap_code_digest, bootstrap_code) {
+            (Some(stored), Some(code)) => {
+                if !bool::from(stored.ct_eq(&digest(BOOTSTRAP_DIGEST_DOMAIN, code))) {
+                    return Err(IdentityError::InvalidBootstrapCode);
+                }
+            }
+            (None, _) if self.owner_github_required => {
+                return Err(IdentityError::InvalidBootstrapCode);
+            }
+            _ if self.owner_github_required => return Err(IdentityError::InvalidBootstrapCode),
+            _ => {}
+        }
+        ensure_capacity_for_new_user(&next)?;
+        let now = wall_clock();
+        let user = UserRecord {
+            id: OWNER_USER_ID.to_owned(),
+            role: UserRole::Owner,
+            status: UserStatus::Active,
+            display_name: login.clone(),
+            avatar_url,
+            email,
+            created_at: now,
+            updated_at: now,
+            last_login_at: Some(now),
+            last_login_ip: None,
+        };
+        next.users.retain(|existing| existing.id != OWNER_USER_ID);
+        next.credentials
+            .retain(|credential| credential.user_id != OWNER_USER_ID);
+        // A stale reservation on the fixed id would make this claim invalid at
+        // the load-time check; the owner id is never a reserved identity.
+        next.tombstones
+            .retain(|tombstone| tombstone.user_id != OWNER_USER_ID);
+        next.users.push(user.clone());
+        let anchor = StoredCredential {
+            id: mint(&mut next, ID_PREFIX_CREDENTIAL),
+            user_id: OWNER_USER_ID.to_owned(),
+            kind: CredentialKind::Github,
+            subject: github_id.clone(),
+            login_or_email: Some(login.clone()),
+            email_verified: None,
+            linked_at: now,
+            password_hash: None,
+            secret_version: 0,
+        };
+        next.credentials.push(anchor);
+        next.owner_github_id = Some(github_id.clone());
+        next.owner_github_login = Some(login);
+        next.bootstrap_code_digest = None;
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "owner.claimed",
+                actor: Some(OWNER_USER_ID),
+                user_id: Some(OWNER_USER_ID),
+                method: Some("github"),
+                ip: None,
+                detail: json!({ "githubId": github_id }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(user)
+    }
+
+    /// Logs one provider-verified identity in. Never provisions: an unknown
+    /// subject is [`IdentityError::InvalidCredentials`], so a public visitor can
+    /// not create an account by presenting a provider identity.
+    pub fn authenticate_oauth(
+        &self,
+        provider: CredentialKind,
+        subject: &str,
+        ip: Option<&str>,
+    ) -> std::result::Result<UserRecord, IdentityError> {
+        let (kind, subject) = normalize_external(provider, subject)?;
+        let ip = normalize_ip(ip);
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        let credential = next
+            .credentials
+            .iter()
+            .find(|credential| credential.kind == kind && credential.subject == subject)
+            .cloned()
+            .ok_or(IdentityError::InvalidCredentials)?;
+        let position =
+            user_position(&next, &credential.user_id).ok_or(IdentityError::InvalidCredentials)?;
+        if next.users[position].status != UserStatus::Active {
+            return Err(IdentityError::UserDisabled);
+        }
+        if next.users[position].role == UserRole::Member && !next.allow_member_login {
+            return Err(IdentityError::MemberLoginDisabled);
+        }
+        let now = wall_clock();
+        next.users[position].last_login_at = Some(now);
+        next.users[position].last_login_ip = ip.clone();
+        next.users[position].updated_at = now;
+        let user = next.users[position].clone();
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "auth.login",
+                actor: Some(user.id.as_str()),
+                user_id: Some(user.id.as_str()),
+                method: Some(kind.audit_name()),
+                ip: ip.as_deref(),
+                detail: json!({ "provider": kind.audit_name() }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(user)
+    }
+
+    /// Logs one username-or-email password identity in.
+    ///
+    /// The PBKDF2 verification runs outside the lock against a snapshot, then
+    /// the credential's `secret_version`, subject and owner are re-checked under
+    /// the lock before anything is committed, so a concurrent password reset can
+    /// never let the old password mint a login. An unknown identifier still pays
+    /// one full PBKDF2, and a disabled or closed account reports the same
+    /// refusal after verifying, so the answer does not reveal which accounts
+    /// exist.
+    pub fn authenticate_password(
+        &self,
+        identifier: &str,
+        password: &str,
+        ip: Option<&str>,
+    ) -> std::result::Result<UserRecord, IdentityError> {
+        let normalized = match normalize_identifier(identifier) {
+            Ok(normalized) => normalized,
+            Err(_) => {
+                let _ = verify_password(password, self.dummy_password_hash());
+                return Err(IdentityError::InvalidCredentials);
+            }
+        };
+        let ip = normalize_ip(ip);
+        let snapshot = {
+            let document = self.state.lock().expect("identity store poisoned");
+            document
+                .credentials
+                .iter()
+                .find(|credential| {
+                    credential.kind == CredentialKind::Password
+                        && credential.subject == normalized
+                })
+                .and_then(|credential| {
+                    credential.password_hash.as_ref().map(|hash| {
+                        (
+                            credential.id.clone(),
+                            credential.user_id.clone(),
+                            hash.clone(),
+                            credential.secret_version,
+                        )
+                    })
+                })
+        };
+        let Some((credential_id, user_id, encoded_hash, secret_version)) = snapshot else {
+            let _ = verify_password(password, self.dummy_password_hash());
+            return Err(IdentityError::InvalidCredentials);
+        };
+        if !verify_password(password, &encoded_hash) {
+            return Err(IdentityError::InvalidCredentials);
+        }
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        let current = next
+            .credentials
+            .iter()
+            .find(|credential| credential.id == credential_id)
+            .ok_or(IdentityError::InvalidCredentials)?;
+        if current.user_id != user_id
+            || current.secret_version != secret_version
+            || current.subject != normalized
+        {
+            return Err(IdentityError::InvalidCredentials);
+        }
+        let position = user_position(&next, &user_id).ok_or(IdentityError::InvalidCredentials)?;
+        if next.users[position].status != UserStatus::Active {
+            return Err(IdentityError::UserDisabled);
+        }
+        if next.users[position].role == UserRole::Member && !next.allow_member_login {
+            return Err(IdentityError::MemberLoginDisabled);
+        }
+        let now = wall_clock();
+        next.users[position].last_login_at = Some(now);
+        next.users[position].last_login_ip = ip.clone();
+        next.users[position].updated_at = now;
+        let user = next.users[position].clone();
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "auth.login",
+                actor: Some(user.id.as_str()),
+                user_id: Some(user.id.as_str()),
+                method: Some("password"),
+                ip: ip.as_deref(),
+                detail: json!({ "provider": "password" }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(user)
+    }
+
+    /// Links one provider-verified credential to an existing account.
+    ///
+    /// The transport must prove the caller *is* `user_id` before calling: this
+    /// signature carries no actor, so the store cannot re-check it. Linking never
+    /// merges accounts — a subject that is already bound is a hard conflict, and
+    /// a matching email is never used to find a target.
+    pub fn bind_oauth_credential(
+        &self,
+        user_id: &str,
+        provider: CredentialKind,
+        subject: &str,
+        login_or_email: Option<&str>,
+        email_verified: Option<bool>,
+    ) -> std::result::Result<PublicCredential, IdentityError> {
+        let (kind, subject) = normalize_external(provider, subject)?;
+        let login_or_email = match login_or_email {
+            Some(value) => Some(normalize_identifier(value).map_err(|_| {
+                IdentityError::InvalidInput(String::from("外部登录标识不合法。"))
+            })?),
+            None => None,
+        };
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
+        if next.users[position].role == UserRole::Owner && kind == CredentialKind::Github {
+            let anchor = next
+                .owner_github_id
+                .clone()
+                .ok_or(IdentityError::OwnerMismatch)?;
+            if anchor != subject {
+                return Err(IdentityError::OwnerMismatch);
+            }
+        }
+        if subject_taken(&next, kind, &subject) {
+            return Err(IdentityError::CredentialAlreadyBound);
+        }
+        let owned = next
+            .credentials
+            .iter()
+            .filter(|credential| credential.user_id == user_id)
+            .count();
+        if owned >= MAX_CREDENTIALS_PER_USER {
+            return Err(IdentityError::InvalidInput(String::from(
+                "该账号的凭据数量已达上限。",
+            )));
+        }
+        if next.credentials.len() >= MAX_CREDENTIALS {
+            return Err(IdentityError::InvalidInput(String::from(
+                "身份存储的凭据数量已达上限。",
+            )));
+        }
+        let now = wall_clock();
+        let credential = StoredCredential {
+            id: mint(&mut next, ID_PREFIX_CREDENTIAL),
+            user_id: user_id.to_owned(),
+            kind,
+            subject: subject.clone(),
+            login_or_email,
+            email_verified,
+            linked_at: now,
+            password_hash: None,
+            secret_version: 0,
+        };
+        let projection = credential.project();
+        next.credentials.push(credential);
+        next.users[position].updated_at = now;
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "credential.linked",
+                actor: Some(user_id),
+                user_id: Some(user_id),
+                method: Some(kind.audit_name()),
+                ip: None,
+                detail: json!({ "provider": kind.audit_name() }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(projection)
+    }
+
+    /// Creates or replaces the one password credential of an account.
+    ///
+    /// Authorized for the Owner (administrative reset) or the account itself;
+    /// every other actor is reported as unknown. The identifier is normalized
+    /// here, never treated as a verified address, and never used to merge
+    /// accounts. The PBKDF2 hash is produced before the lock is taken.
+    pub fn set_password_credential(
+        &self,
+        user_id: &str,
+        identifier: &str,
+        password: &str,
+        actor: &str,
+    ) -> std::result::Result<PublicCredential, IdentityError> {
+        let identifier = normalize_identifier(identifier)
+            .map_err(|_| IdentityError::InvalidInput(String::from("标识符不合法。")))?;
+        validate_password_policy(password)?;
+        let hash = hash_password(password).map_err(|error| storage_error("密码无法哈希", &error))?;
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        authorize_self_or_owner(&next, actor, user_id)?;
+        let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
+        if subject_taken(&next, CredentialKind::Password, &identifier) {
+            let owned = next.credentials.iter().any(|credential| {
+                credential.kind == CredentialKind::Password
+                    && credential.subject == identifier
+                    && credential.user_id == user_id
+            });
+            if !owned {
+                return Err(IdentityError::CredentialAlreadyBound);
+            }
+        }
+        let existing = next.credentials.iter().position(|credential| {
+            credential.kind == CredentialKind::Password && credential.user_id == user_id
+        });
+        let now = wall_clock();
+        let projection = match existing {
+            Some(index) => {
+                next.credentials[index].subject = identifier;
+                next.credentials[index].login_or_email = None;
+                next.credentials[index].email_verified = None;
+                next.credentials[index].password_hash = Some(hash);
+                next.credentials[index].secret_version = next.credentials[index]
+                    .secret_version
+                    .saturating_add(1);
+                next.credentials[index].project()
+            }
+            None => {
+                let owned = next
+                    .credentials
+                    .iter()
+                    .filter(|credential| credential.user_id == user_id)
+                    .count();
+                if owned >= MAX_CREDENTIALS_PER_USER {
+                    return Err(IdentityError::InvalidInput(String::from(
+                        "该账号的凭据数量已达上限。",
+                    )));
+                }
+                if next.credentials.len() >= MAX_CREDENTIALS {
+                    return Err(IdentityError::InvalidInput(String::from(
+                        "身份存储的凭据数量已达上限。",
+                    )));
+                }
+                let credential = StoredCredential {
+                    id: mint(&mut next, ID_PREFIX_CREDENTIAL),
+                    user_id: user_id.to_owned(),
+                    kind: CredentialKind::Password,
+                    subject: identifier,
+                    login_or_email: None,
+                    email_verified: None,
+                    linked_at: now,
+                    password_hash: Some(hash),
+                    secret_version: 1,
+                };
+                let projection = credential.project();
+                next.credentials.push(credential);
+                projection
+            }
+        };
+        next.users[position].updated_at = now;
+        let replaced = existing.is_some();
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "credential.password_set",
+                actor: Some(actor),
+                user_id: Some(user_id),
+                method: Some("password"),
+                ip: None,
+                detail: json!({ "replaced": replaced }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(projection)
+    }
+
+    /// Removes one credential from one account.
+    ///
+    /// The owner's GitHub anchor and any account's last credential are refused,
+    /// so a single call can never lock an identity out. The transport must prove
+    /// the caller is `user_id` or the Owner; this signature carries no actor.
+    pub fn unbind_credential(
+        &self,
+        user_id: &str,
+        credential_id: &str,
+    ) -> std::result::Result<(), IdentityError> {
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        let position = next
+            .credentials
+            .iter()
+            .position(|credential| credential.id == credential_id && credential.user_id == user_id)
+            .ok_or(IdentityError::UserNotFound)?;
+        let user = next
+            .users
+            .iter()
+            .find(|user| user.id == user_id)
+            .cloned()
+            .ok_or(IdentityError::UserNotFound)?;
+        if user.role == UserRole::Owner
+            && next.credentials[position].kind == CredentialKind::Github
+            && next.owner_github_id.as_deref() == Some(next.credentials[position].subject.as_str())
+        {
+            return Err(IdentityError::CannotModifyOwner);
+        }
+        let owned = next
+            .credentials
+            .iter()
+            .filter(|credential| credential.user_id == user_id)
+            .count();
+        if owned <= 1 {
+            return Err(if user.role == UserRole::Owner {
+                IdentityError::CannotModifyOwner
+            } else {
+                IdentityError::InvalidInput(String::from("不能解绑账号的最后一个凭据。"))
+            });
+        }
+        let removed = next.credentials.remove(position);
+        if let Some(user) = next.users.iter_mut().find(|user| user.id == user_id) {
+            user.updated_at = wall_clock();
+        }
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "credential.unlinked",
+                actor: Some(user_id),
+                user_id: Some(user_id),
+                method: Some(removed.kind.audit_name()),
+                ip: None,
+                detail: json!({ "provider": removed.kind.audit_name() }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(())
+    }
+
+    /// Owner-issued one-time invite. The token is returned once; only its digest
+    /// is persisted, and redemption consumes it exactly once.
+    pub fn create_invite(
+        &self,
+        created_by: &str,
+        note: String,
+        ttl_secs: u64,
+        allowed_email: Option<String>,
+        allowed_github_login: Option<String>,
+    ) -> std::result::Result<CreatedInvite, IdentityError> {
+        if note.chars().count() > MAX_NOTE_CHARS || note.chars().any(char::is_control) {
+            return Err(IdentityError::InvalidInput(String::from("邀请备注不合法。")));
+        }
+        if !(MIN_INVITE_TTL_SECS..=MAX_INVITE_TTL_SECS).contains(&ttl_secs) {
+            return Err(IdentityError::InvalidInput(String::from(
+                "邀请有效期超出允许范围。",
+            )));
+        }
+        let allowed_email = match allowed_email {
+            Some(value) => {
+                let normalized = normalize_identifier(&value).map_err(|_| {
+                    IdentityError::InvalidInput(String::from("限制邮箱不合法。"))
+                })?;
+                if !normalized.contains('@') {
+                    return Err(IdentityError::InvalidInput(String::from("限制邮箱不合法。")));
+                }
+                Some(normalized)
+            }
+            None => None,
+        };
+        let allowed_github_login = match allowed_github_login {
+            Some(value) => Some(normalize_github_login(&value).map_err(|_| {
+                IdentityError::InvalidInput(String::from("限制 GitHub 账号不合法。"))
+            })?),
+            None => None,
+        };
+        if allowed_email.is_some() && allowed_github_login.is_some() {
+            return Err(IdentityError::InvalidInput(String::from(
+                "邀请不能同时限制邮箱与 GitHub 账号。",
+            )));
+        }
+        let token = new_code().map_err(|error| storage_error("邀请令牌无法生成", &error))?;
+        let token_digest = digest(INVITE_DIGEST_DOMAIN, &token);
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        authorize_owner(&next, created_by)?;
+        let live = next
+            .invites
+            .iter()
+            .filter(|invite| invite.used_at.is_none() && invite.revoked_at.is_none())
+            .count();
+        if live >= MAX_LIVE_INVITES || next.invites.len() >= MAX_INVITES {
+            return Err(IdentityError::InvalidInput(String::from(
+                "未使用或历史邀请数量已达上限。",
+            )));
+        }
+        let now = wall_clock();
+        let invite = StoredInvite {
+            id: mint(&mut next, ID_PREFIX_INVITE),
+            digest: token_digest,
+            note,
+            created_by: created_by.to_owned(),
+            created_at: now,
+            expires_at: now.saturating_add(ttl_secs.saturating_mul(1000)),
+            used_at: None,
+            used_by_user_id: None,
+            revoked_at: None,
+            allowed_email,
+            allowed_github_login,
+        };
+        let projection = invite.project();
+        let invite_id = invite.id.clone();
+        next.invites.push(invite);
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "invite.created",
+                actor: Some(created_by),
+                user_id: None,
+                method: None,
+                ip: None,
+                detail: json!({ "inviteId": invite_id }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(CreatedInvite {
+            invite: projection,
+            token,
+        })
+    }
+
+    /// Every invite, oldest first. Transport must gate this to the Owner.
+    pub fn list_invites(&self) -> Vec<InviteView> {
+        self.state
+            .lock()
+            .expect("identity store poisoned")
+            .invites
+            .iter()
+            .map(StoredInvite::project)
+            .collect()
+    }
+
+    /// Owner-only revocation of an outstanding invite. Revoking twice is a no-op.
+    pub fn revoke_invite(
+        &self,
+        invite_id: &str,
+        actor: &str,
+    ) -> std::result::Result<(), IdentityError> {
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        authorize_owner(&next, actor)?;
+        let position = next
+            .invites
+            .iter()
+            .position(|invite| invite.id == invite_id)
+            .ok_or(IdentityError::InviteInvalid)?;
+        if next.invites[position].used_at.is_some() {
+            return Err(IdentityError::InviteInvalid);
+        }
+        if next.invites[position].revoked_at.is_some() {
+            return Ok(());
+        }
+        next.invites[position].revoked_at = Some(wall_clock());
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "invite.revoked",
+                actor: Some(actor),
+                user_id: None,
+                method: None,
+                ip: None,
+                detail: json!({ "inviteId": invite_id }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(())
+    }
+
+    /// Reports whether one raw token is still redeemable, without consuming it.
+    /// Unknown, used, revoked and expired tokens are one refusal.
+    pub fn validate_invite(
+        &self,
+        raw_token: &str,
+    ) -> std::result::Result<InviteView, IdentityError> {
+        let token_digest = digest(INVITE_DIGEST_DOMAIN, raw_token);
+        let document = self.state.lock().expect("identity store poisoned");
+        let position = live_invite_position(&document, &token_digest)?;
+        Ok(document.invites[position].project())
+    }
+
+    /// Redeems one invite with a username-or-email password credential and
+    /// creates the invited member account.
+    ///
+    /// An invite restricted to an address or a GitHub account is refused here:
+    /// a password identifier is self-asserted, so it can never prove the
+    /// restriction, and pretending otherwise would let anyone who knows the
+    /// token claim a restricted seat. The account's `email` stays empty for the
+    /// same reason — the store never records an unverified address as an email.
+    pub fn redeem_invite_with_password(
+        &self,
+        raw_token: &str,
+        display_name: &str,
+        identifier: &str,
+        password: &str,
+    ) -> std::result::Result<UserRecord, IdentityError> {
+        let display_name = normalize_display_name(display_name)?;
+        let identifier = normalize_identifier(identifier)
+            .map_err(|_| IdentityError::InvalidInput(String::from("标识符不合法。")))?;
+        validate_password_policy(password)?;
+        let hash = hash_password(password).map_err(|error| storage_error("密码无法哈希", &error))?;
+        let token_digest = digest(INVITE_DIGEST_DOMAIN, raw_token);
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        let position = live_invite_position(&next, &token_digest)?;
+        let invite = next.invites[position].clone();
+        if invite.allowed_email.is_some() || invite.allowed_github_login.is_some() {
+            return Err(IdentityError::InviteInvalid);
+        }
+        ensure_capacity_for_new_user(&next)?;
+        if subject_taken(&next, CredentialKind::Password, &identifier) {
+            return Err(IdentityError::CredentialAlreadyBound);
+        }
+        let now = wall_clock();
+        let user = UserRecord {
+            id: mint(&mut next, ID_PREFIX_USER),
+            role: UserRole::Member,
+            status: UserStatus::Active,
+            display_name,
+            avatar_url: None,
+            email: None,
+            created_at: now,
+            updated_at: now,
+            last_login_at: Some(now),
+            last_login_ip: None,
+        };
+        next.users.push(user.clone());
+        let credential = StoredCredential {
+            id: mint(&mut next, ID_PREFIX_CREDENTIAL),
+            user_id: user.id.clone(),
+            kind: CredentialKind::Password,
+            subject: identifier,
+            login_or_email: None,
+            email_verified: None,
+            linked_at: now,
+            password_hash: Some(hash),
+            secret_version: 1,
+        };
+        next.credentials.push(credential);
+        next.invites[position].used_at = Some(now);
+        next.invites[position].used_by_user_id = Some(user.id.clone());
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "invite.redeemed",
+                actor: Some(user.id.as_str()),
+                user_id: Some(user.id.as_str()),
+                method: Some("password"),
+                ip: None,
+                detail: json!({ "inviteId": invite.id }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(user)
+    }
+
+    /// Redeems one invite with a provider-verified credential.
+    ///
+    /// A GitHub-restricted invite needs the matching GitHub login; an
+    /// address-restricted invite needs a Google identity whose address is
+    /// verified (`email_verified == Some(true)`) and equal to the restriction.
+    /// Nothing else admits the invite.
+    #[allow(clippy::too_many_arguments)]
+    pub fn redeem_invite_with_oauth(
+        &self,
+        raw_token: &str,
+        provider: CredentialKind,
+        subject: &str,
+        display_name: &str,
+        login_or_email: Option<&str>,
+        email_verified: Option<bool>,
+        avatar_url: Option<&str>,
+    ) -> std::result::Result<UserRecord, IdentityError> {
+        let (kind, subject) = normalize_external(provider, subject)?;
+        let display_name = normalize_display_name(display_name)?;
+        let login_or_email = match login_or_email {
+            Some(value) => Some(normalize_identifier(value).map_err(|_| {
+                IdentityError::InvalidInput(String::from("外部登录标识不合法。"))
+            })?),
+            None => None,
+        };
+        let avatar_url = normalize_optional_url(avatar_url)?;
+        let token_digest = digest(INVITE_DIGEST_DOMAIN, raw_token);
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        let position = live_invite_position(&next, &token_digest)?;
+        let invite = next.invites[position].clone();
+        if !invite_admits(
+            &invite,
+            kind,
+            login_or_email.as_deref(),
+            email_verified,
+        ) {
+            return Err(IdentityError::InviteInvalid);
+        }
+        ensure_capacity_for_new_user(&next)?;
+        if subject_taken(&next, kind, &subject) {
+            return Err(IdentityError::CredentialAlreadyBound);
+        }
+        let now = wall_clock();
+        let email = match kind {
+            CredentialKind::Google if email_verified == Some(true) => login_or_email.clone(),
+            _ => None,
+        };
+        let user = UserRecord {
+            id: mint(&mut next, ID_PREFIX_USER),
+            role: UserRole::Member,
+            status: UserStatus::Active,
+            display_name,
+            avatar_url,
+            email,
+            created_at: now,
+            updated_at: now,
+            last_login_at: Some(now),
+            last_login_ip: None,
+        };
+        next.users.push(user.clone());
+        let credential = StoredCredential {
+            id: mint(&mut next, ID_PREFIX_CREDENTIAL),
+            user_id: user.id.clone(),
+            kind,
+            subject,
+            login_or_email,
+            email_verified,
+            linked_at: now,
+            password_hash: None,
+            secret_version: 0,
+        };
+        next.credentials.push(credential);
+        next.invites[position].used_at = Some(now);
+        next.invites[position].used_by_user_id = Some(user.id.clone());
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "invite.redeemed",
+                actor: Some(user.id.as_str()),
+                user_id: Some(user.id.as_str()),
+                method: Some(kind.audit_name()),
+                ip: None,
+                detail: json!({ "inviteId": invite.id }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(user)
+    }
+
+    /// Owner-only status change. The owner row itself can never be disabled.
+    pub fn set_user_status(
+        &self,
+        user_id: &str,
+        status: UserStatus,
+        actor: &str,
+    ) -> std::result::Result<UserRecord, IdentityError> {
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        authorize_owner(&next, actor)?;
+        let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
+        if next.users[position].role == UserRole::Owner {
+            return Err(IdentityError::CannotModifyOwner);
+        }
+        if next.users[position].status == status {
+            return Ok(next.users[position].clone());
+        }
+        let now = wall_clock();
+        next.users[position].status = status;
+        next.users[position].updated_at = now;
+        let user = next.users[position].clone();
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "user.status",
+                actor: Some(actor),
+                user_id: Some(user_id),
+                method: None,
+                ip: None,
+                detail: json!({ "status": status }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(user)
+    }
+
+    /// Owner-only deletion. The account and its credentials disappear, and one
+    /// tombstone reserves the user id and every subject it held so a later
+    /// account can never inherit them. The caller must drop that identity's
+    /// Sessions separately.
+    pub fn delete_user(
+        &self,
+        user_id: &str,
+        actor: &str,
+    ) -> std::result::Result<(), IdentityError> {
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        authorize_owner(&next, actor)?;
+        let position = user_position(&next, user_id).ok_or(IdentityError::UserNotFound)?;
+        if next.users[position].role == UserRole::Owner {
+            return Err(IdentityError::CannotModifyOwner);
+        }
+        if next.tombstones.len() >= MAX_TOMBSTONES {
+            return Err(IdentityError::InvalidInput(String::from(
+                "墓碑数量已达上限。",
+            )));
+        }
+        let removed = next.users.remove(position);
+        let reserved: Vec<ReservedSubject> = next
+            .credentials
+            .iter()
+            .filter(|credential| credential.user_id == removed.id)
+            .map(|credential| ReservedSubject {
+                kind: credential.kind,
+                subject: credential.subject.clone(),
+            })
+            .collect();
+        next.credentials
+            .retain(|credential| credential.user_id != removed.id);
+        next.tombstones.push(StoredTombstone {
+            user_id: removed.id.clone(),
+            deleted_at: wall_clock(),
+            credentials: reserved,
+        });
+        push_audit(
+            &mut next,
+            AuditDraft {
+                action: "user.deleted",
+                actor: Some(actor),
+                user_id: Some(removed.id.as_str()),
+                method: None,
+                ip: None,
+                detail: json!({ "reserved": true }),
+            },
+        );
+        self.commit(&mut guard, next)?;
+        Ok(())
+    }
+
+    /// Appends one audit row supplied by the transport (HTTP method, address,
+    /// user agent). `id` is always assigned here; a caller-supplied `ts` of `0`
+    /// is replaced by the wall clock. Secret-shaped `detail` keys are dropped
+    /// before the row is stored, and a failed write simply leaves the trail
+    /// unchanged — the signature has no way to report it.
+    pub fn record_audit(&self, event: AuditEvent) {
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        // An empty action would fail document validation and silently drop the
+        // row; name it instead so the trail never loses an entry.
+        let action = bounded_text(&event.action, 64);
+        let normalized = AuditEvent {
+            id: mint(&mut next, ID_PREFIX_AUDIT),
+            ts: if event.ts > 0 { event.ts } else { wall_clock() },
+            user_id: event.user_id.map(|id| bounded_text(&id, 64)),
+            actor_user_id: event.actor_user_id.map(|id| bounded_text(&id, 64)),
+            action: if action.is_empty() {
+                String::from("unknown")
+            } else {
+                action
+            },
+            method: event.method.map(|method| bounded_text(&method, 32)),
+            ip: normalize_ip(event.ip.as_deref()),
+            user_agent: event
+                .user_agent
+                .map(|agent| bounded_text(&agent, MAX_USER_AGENT_CHARS)),
+            detail: sanitize_detail(event.detail),
+        };
+        push_event(&mut next, normalized);
+        let _ = self.commit(&mut guard, next);
+    }
+
+    /// Newest-first audit rows, optionally filtered to one identity's own rows.
+    /// Transport must gate this to the Owner.
+    pub fn list_audit_events(&self, user_id: Option<&str>, limit: usize) -> Vec<AuditEvent> {
+        let limit = limit.min(MAX_AUDIT_EVENTS);
+        let document = self.state.lock().expect("identity store poisoned");
+        document
+            .audit
+            .iter()
+            .rev()
+            .filter(|event| match user_id {
+                None => true,
+                Some(id) => {
+                    event.user_id.as_deref() == Some(id)
+                        || event.actor_user_id.as_deref() == Some(id)
+                }
+            })
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    fn dummy_password_hash(&self) -> &str {
+        self.dummy_hash
+            .get_or_init(|| hash_password("loom-identity-dummy-password-v1").unwrap_or_default())
+            .as_str()
+    }
+
+    /// Persist first, publish second: a failed write leaves the live document
+    /// exactly as it was.
+    fn commit(
+        &self,
+        guard: &mut MutexGuard<'_, StoredIdentityDocument>,
+        next: StoredIdentityDocument,
+    ) -> std::result::Result<(), IdentityError> {
+        if let Some(path) = &self.path {
+            write_document(path, &next).map_err(|error| storage_error("身份存储无法保存", &error))?;
+        }
+        **guard = next;
+        Ok(())
+    }
+}
+
+/// Explicit owner recovery. Removes the owner binding, the owner row and its
+/// credentials, drops any "owner" tombstone so the fixed id is claimable again,
+/// and clears the bootstrap digest; the next [`IdentityStore::open`] mints a new
+/// one-time code.
+///
+/// The Host must stop the running store before calling this: it rewrites the
+/// document without an in-memory partner. Returns `false` when no store or no
+/// owner exists.
+pub fn reset_owner_github(data_dir: &Path) -> anyhow::Result<bool> {
+    let path = data_dir.join(STORE_FILE);
+    let Some(mut document) = read_document(&path)? else {
+        return Ok(false);
+    };
+    let owner_present = document.owner_github_id.is_some()
+        || document
+            .users
+            .iter()
+            .any(|user| user.role == UserRole::Owner);
+    if !owner_present {
+        return Ok(false);
+    }
+    document.users.retain(|user| user.role != UserRole::Owner);
+    document
+        .credentials
+        .retain(|credential| credential.user_id != OWNER_USER_ID);
+    document
+        .tombstones
+        .retain(|tombstone| tombstone.user_id != OWNER_USER_ID);
+    document.owner_github_id = None;
+    document.owner_github_login = None;
+    document.bootstrap_code_digest = None;
+    push_audit(
+        &mut document,
+        AuditDraft {
+            action: "owner.reset",
+            actor: None,
+            user_id: None,
+            method: None,
+            ip: None,
+            detail: json!({ "reset": true }),
+        },
+    );
+    write_document(&path, &document)?;
+    Ok(true)
+}
+
+/// One audit row under construction, so every call site names its fields.
+struct AuditDraft<'a> {
+    action: &'a str,
+    actor: Option<&'a str>,
+    user_id: Option<&'a str>,
+    method: Option<&'a str>,
+    ip: Option<&'a str>,
+    detail: Value,
+}
+
+fn push_audit(document: &mut StoredIdentityDocument, draft: AuditDraft<'_>) {
+    let event = AuditEvent {
+        id: mint(document, ID_PREFIX_AUDIT),
+        ts: wall_clock(),
+        user_id: draft.user_id.map(str::to_owned),
+        actor_user_id: draft.actor.map(str::to_owned),
+        action: bounded_text(draft.action, 64),
+        method: draft.method.map(|method| bounded_text(method, 32)),
+        ip: normalize_ip(draft.ip),
+        user_agent: None,
+        detail: sanitize_detail(draft.detail),
+    };
+    push_event(document, event);
+}
+
+fn push_event(document: &mut StoredIdentityDocument, event: AuditEvent) {
+    document.audit.push(event);
+    if document.audit.len() > MAX_AUDIT_EVENTS {
+        let excess = document.audit.len() - MAX_AUDIT_EVENTS;
+        document.audit.drain(0..excess);
+    }
+}
+
+/// Reads one private document with the same admission policy as the credential
+/// store: a link or a non-regular object is never treated as an empty store, an
+/// oversized file is refused before parsing, and a damaged document fails closed.
+fn read_document(path: &Path) -> anyhow::Result<Option<StoredIdentityDocument>> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(anyhow::Error::from(error).context("identity store is unavailable"));
+        }
+        Ok(metadata) => ensure!(
+            metadata.is_file() && !metadata.file_type().is_symlink(),
+            "identity store path is invalid"
+        ),
+    }
+    let mut bytes = Vec::new();
+    open_private_read_file(path)
+        .context("identity store is unavailable")?
+        .take(MAX_STORE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .context("identity store is unavailable")?;
+    ensure!(
+        bytes.len() <= MAX_STORE_BYTES,
+        "identity store exceeds the size limit"
+    );
+    let document: StoredIdentityDocument =
+        serde_json::from_slice(&bytes).context("identity store is invalid")?;
+    validate_document(&document).context("identity store is invalid")?;
+    Ok(Some(document))
+}
+
+/// Atomic private publication: `0600` on POSIX, private DACL on Windows, a fresh
+/// sibling temporary and a same-directory replace.
+fn write_document(path: &Path, document: &StoredIdentityDocument) -> anyhow::Result<()> {
+    validate_document(document).context("identity store is invalid")?;
+    let bytes = serde_json::to_vec(document).context("identity store is invalid")?;
+    ensure!(bytes.len() <= MAX_STORE_BYTES, "identity store is full");
+    atomic_write_private_bytes(path, &bytes).context("identity store cannot be saved")
+}
+
+/// Every load-time invariant. Anything that a write path could not have produced
+/// is a content error, so a hand-edited or truncated document never half-loads.
+fn validate_document(document: &StoredIdentityDocument) -> anyhow::Result<()> {
+    ensure!(
+        document.version == STORE_VERSION,
+        "identity store version is unsupported"
+    );
+    ensure!(document.users.len() <= MAX_USERS, "too many users");
+    ensure!(
+        document.credentials.len() <= MAX_CREDENTIALS,
+        "too many credentials"
+    );
+    ensure!(document.invites.len() <= MAX_INVITES, "too many invites");
+    ensure!(document.tombstones.len() <= MAX_TOMBSTONES, "too many tombstones");
+    ensure!(
+        document.audit.len() <= MAX_AUDIT_EVENTS,
+        "too many audit events"
+    );
+
+    let mut user_ids: HashSet<&str> = HashSet::new();
+    for user in &document.users {
+        ensure!(valid_cloud_user_id(&user.id), "invalid user id");
+        ensure!(user_ids.insert(user.id.as_str()), "duplicate user id");
+        ensure!(
+            !user.display_name.trim().is_empty()
+                && user.display_name.chars().count() <= MAX_DISPLAY_NAME_CHARS,
+            "invalid display name"
+        );
+        ensure!(
+            user.created_at > 0 && user.updated_at >= user.created_at,
+            "invalid user timestamp"
+        );
+        if let Some(ip) = &user.last_login_ip {
+            ensure!(ip.len() <= MAX_IP_CHARS, "invalid login address");
+        }
+        if let Some(at) = user.last_login_at {
+            ensure!(at > 0, "invalid login timestamp");
+        }
+        if let Some(url) = &user.avatar_url {
+            ensure!(
+                url.len() <= MAX_AVATAR_URL_BYTES && url.starts_with("https://"),
+                "invalid avatar address"
+            );
+        }
+        if let Some(email) = &user.email {
+            ensure!(
+                email.contains('@') && normalize_identifier(email).is_ok(),
+                "invalid email"
+            );
+        }
+        ensure!(
+            user.role != UserRole::Owner || user.id == OWNER_USER_ID,
+            "an owner row must use the fixed id"
+        );
+    }
+    let owners = document
+        .users
+        .iter()
+        .filter(|user| user.role == UserRole::Owner)
+        .count();
+    ensure!(owners <= 1, "more than one owner");
+    ensure!(
+        document.owner_github_id.is_some() == (owners == 1),
+        "owner binding disagrees with the owner row"
+    );
+    if let Some(id) = &document.owner_github_id {
+        ensure!(valid_github_id(id), "invalid owner GitHub id");
+    }
+    if let Some(login) = &document.owner_github_login {
+        ensure!(valid_github_login(login), "invalid owner GitHub login");
+    }
+    ensure!(
+        !(document.bootstrap_code_digest.is_some() && document.owner_github_id.is_some()),
+        "a bootstrap code survives the owner claim"
+    );
+
+    let mut credential_ids: HashSet<&str> = HashSet::new();
+    let mut live_subjects: HashSet<(CredentialKind, &str)> = HashSet::new();
+    for credential in &document.credentials {
+        ensure!(
+            valid_prefixed_id(&credential.id, ID_PREFIX_CREDENTIAL),
+            "invalid credential id"
+        );
+        ensure!(
+            credential_ids.insert(credential.id.as_str()),
+            "duplicate credential id"
+        );
+        ensure!(
+            user_ids.contains(credential.user_id.as_str()),
+            "credential bound to an unknown user"
+        );
+        ensure!(
+            valid_subject(credential.kind, &credential.subject),
+            "invalid credential subject"
+        );
+        ensure!(
+            live_subjects.insert((credential.kind, credential.subject.as_str())),
+            "one subject bound twice"
+        );
+        ensure!(credential.linked_at > 0, "invalid credential timestamp");
+        match credential.kind {
+            CredentialKind::Password => {
+                let Some(hash) = &credential.password_hash else {
+                    bail!("password credential without a hash");
+                };
+                ensure!(
+                    hash.starts_with("$pbkdf2-sha256$i=") && hash.len() <= 256,
+                    "invalid password hash"
+                );
+            }
+            CredentialKind::Github | CredentialKind::Google => {
+                ensure!(
+                    credential.password_hash.is_none(),
+                    "external credential with a password hash"
+                );
+            }
+        }
+        if let Some(value) = &credential.login_or_email {
+            ensure!(
+                normalize_identifier(value).is_ok(),
+                "invalid credential label"
+            );
+        }
+    }
+    for user in &document.users {
+        let owned = document
+            .credentials
+            .iter()
+            .filter(|credential| credential.user_id == user.id)
+            .count();
+        ensure!(
+            owned <= MAX_CREDENTIALS_PER_USER,
+            "too many credentials for one user"
+        );
+    }
+
+    let mut tombstone_ids: HashSet<&str> = HashSet::new();
+    let mut reserved_subjects: HashSet<(CredentialKind, &str)> = HashSet::new();
+    for tombstone in &document.tombstones {
+        ensure!(
+            valid_cloud_user_id(&tombstone.user_id),
+            "invalid tombstone id"
+        );
+        ensure!(
+            tombstone_ids.insert(tombstone.user_id.as_str()),
+            "duplicate tombstone"
+        );
+        ensure!(
+            !user_ids.contains(tombstone.user_id.as_str()),
+            "a tombstone names a live user"
+        );
+        ensure!(tombstone.deleted_at > 0, "invalid tombstone timestamp");
+        for reserved in &tombstone.credentials {
+            ensure!(
+                valid_subject(reserved.kind, &reserved.subject),
+                "invalid reserved subject"
+            );
+            ensure!(
+                reserved_subjects.insert((reserved.kind, reserved.subject.as_str())),
+                "one subject reserved twice"
+            );
+            ensure!(
+                !live_subjects.contains(&(reserved.kind, reserved.subject.as_str())),
+                "a tombstoned subject is live again"
+            );
+        }
+    }
+
+    let mut invite_ids: HashSet<&str> = HashSet::new();
+    let mut invite_digests: HashSet<&[u8]> = HashSet::new();
+    for invite in &document.invites {
+        ensure!(
+            valid_prefixed_id(&invite.id, ID_PREFIX_INVITE),
+            "invalid invite id"
+        );
+        ensure!(invite_ids.insert(invite.id.as_str()), "duplicate invite id");
+        ensure!(
+            invite_digests.insert(invite.digest.as_slice()),
+            "duplicate invite token"
+        );
+        ensure!(
+            invite.created_at > 0 && invite.expires_at > invite.created_at,
+            "invalid invite window"
+        );
+        ensure!(
+            invite.note.chars().count() <= MAX_NOTE_CHARS,
+            "invalid invite note"
+        );
+        ensure!(
+            !(invite.used_at.is_some() && invite.revoked_at.is_some()),
+            "one invite is both used and revoked"
+        );
+        if let Some(by) = &invite.used_by_user_id {
+            ensure!(
+                user_ids.contains(by.as_str()) || tombstone_ids.contains(by.as_str()),
+                "an invite was redeemed into an unknown account"
+            );
+        }
+        if let Some(email) = &invite.allowed_email {
+            ensure!(
+                email.contains('@') && normalize_identifier(email).is_ok(),
+                "invalid invite email restriction"
+            );
+        }
+        if let Some(login) = &invite.allowed_github_login {
+            ensure!(valid_github_login(login), "invalid invite GitHub restriction");
+        }
+        ensure!(
+            !(invite.allowed_email.is_some() && invite.allowed_github_login.is_some()),
+            "one invite carries two restrictions"
+        );
+    }
+
+    for event in &document.audit {
+        ensure!(
+            valid_prefixed_id(&event.id, ID_PREFIX_AUDIT),
+            "invalid audit id"
+        );
+        ensure!(event.ts > 0, "invalid audit timestamp");
+        ensure!(
+            !event.action.trim().is_empty() && event.action.len() <= 64,
+            "invalid audit action"
+        );
+    }
+    Ok(())
+}
+
+fn authorize_owner(
+    document: &StoredIdentityDocument,
+    actor: &str,
+) -> std::result::Result<(), IdentityError> {
+    let actor_user = document
+        .users
+        .iter()
+        .find(|user| user.id == actor)
+        .ok_or(IdentityError::UserNotFound)?;
+    if actor_user.role != UserRole::Owner || actor_user.status != UserStatus::Active {
+        // A member actor is deliberately indistinguishable from an unknown one.
+        return Err(IdentityError::UserNotFound);
+    }
+    Ok(())
+}
+
+fn authorize_self_or_owner(
+    document: &StoredIdentityDocument,
+    actor: &str,
+    user_id: &str,
+) -> std::result::Result<(), IdentityError> {
+    let actor_user = document
+        .users
+        .iter()
+        .find(|user| user.id == actor)
+        .ok_or(IdentityError::UserNotFound)?;
+    if actor_user.status != UserStatus::Active {
+        return Err(IdentityError::UserDisabled);
+    }
+    if actor_user.role == UserRole::Owner || actor == user_id {
+        return Ok(());
+    }
+    Err(IdentityError::UserNotFound)
+}
+
+fn user_position(document: &StoredIdentityDocument, user_id: &str) -> Option<usize> {
+    document.users.iter().position(|user| user.id == user_id)
+}
+
+fn ensure_capacity_for_new_user(
+    document: &StoredIdentityDocument,
+) -> std::result::Result<(), IdentityError> {
+    if document.users.len() >= MAX_USERS {
+        return Err(IdentityError::InvalidInput(String::from(
+            "账号数量已达上限。",
+        )));
+    }
+    if document.credentials.len() >= MAX_CREDENTIALS {
+        return Err(IdentityError::InvalidInput(String::from(
+            "凭据数量已达上限。",
+        )));
+    }
+    Ok(())
+}
+
+/// Whether this `(kind, subject)` pair is already bound or permanently reserved.
+fn subject_taken(document: &StoredIdentityDocument, kind: CredentialKind, subject: &str) -> bool {
+    document
+        .credentials
+        .iter()
+        .any(|credential| credential.kind == kind && credential.subject == subject)
+        || document.tombstones.iter().any(|tombstone| {
+            tombstone
+                .credentials
+                .iter()
+                .any(|reserved| reserved.kind == kind && reserved.subject == subject)
+        })
+}
+
+fn live_invite_position(
+    document: &StoredIdentityDocument,
+    token_digest: &[u8; 32],
+) -> std::result::Result<usize, IdentityError> {
+    let now = wall_clock();
+    for (index, invite) in document.invites.iter().enumerate() {
+        // Constant-time digest compare and no early exit on the comparison: a
+        // near-miss token costs the same scan as a hit.
+        let matched = bool::from(invite.digest.ct_eq(token_digest));
+        if matched
+            && invite.revoked_at.is_none()
+            && invite.used_at.is_none()
+            && invite.expires_at > now
+        {
+            return Ok(index);
+        }
+    }
+    Err(IdentityError::InviteInvalid)
+}
+
+/// Whether one invite admits this provider evidence. A self-asserted value never
+/// does: `email_verified` must be exactly `true` for an address restriction.
+fn invite_admits(
+    invite: &StoredInvite,
+    kind: CredentialKind,
+    login_or_email: Option<&str>,
+    email_verified: Option<bool>,
+) -> bool {
+    if let Some(allowed) = &invite.allowed_github_login {
+        return kind == CredentialKind::Github && login_or_email == Some(allowed.as_str());
+    }
+    if let Some(allowed) = &invite.allowed_email {
+        return kind == CredentialKind::Google
+            && email_verified == Some(true)
+            && login_or_email == Some(allowed.as_str());
+    }
+    matches!(kind, CredentialKind::Github | CredentialKind::Google)
+}
+
+fn normalize_external(
+    provider: CredentialKind,
+    subject: &str,
+) -> std::result::Result<(CredentialKind, String), IdentityError> {
+    match provider {
+        CredentialKind::Github => normalize_github_id(subject)
+            .map(|subject| (CredentialKind::Github, subject))
+            .map_err(|_| IdentityError::InvalidInput(String::from("GitHub 数字 id 不合法。"))),
+        CredentialKind::Google => normalize_opaque_subject(subject)
+            .map(|subject| (CredentialKind::Google, subject))
+            .map_err(|_| IdentityError::InvalidInput(String::from("Google sub 不合法。"))),
+        CredentialKind::Password => Err(IdentityError::InvalidInput(String::from(
+            "外部登录只接受 GitHub 或 Google 凭据。",
+        ))),
+    }
+}
+
+fn normalize_github_id(id: &str) -> anyhow::Result<String> {
+    let trimmed = id.trim();
+    ensure!(valid_github_id(trimmed), "GitHub numeric id is invalid");
+    Ok(trimmed.to_owned())
+}
+
+fn valid_github_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 20
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && (value.len() == 1 || !value.starts_with('0'))
+}
+
+fn normalize_github_login(login: &str) -> anyhow::Result<String> {
+    let trimmed = login.trim().to_ascii_lowercase();
+    ensure!(valid_github_login(&trimmed), "GitHub login is invalid");
+    Ok(trimmed)
+}
+
+fn valid_github_login(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 39
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+        && !value.contains("--")
+}
+
+fn normalize_opaque_subject(subject: &str) -> anyhow::Result<String> {
+    let trimmed = subject.trim();
+    ensure!(valid_opaque_subject(trimmed), "provider subject is invalid");
+    Ok(trimmed.to_owned())
+}
+
+fn valid_opaque_subject(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 255
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn valid_subject(kind: CredentialKind, subject: &str) -> bool {
+    match kind {
+        CredentialKind::Github => valid_github_id(subject),
+        CredentialKind::Google => valid_opaque_subject(subject),
+        // Reuse the single normalizer so the persisted form cannot drift from the
+        // lookup form.
+        CredentialKind::Password => normalize_identifier(subject)
+            .map(|normalized| normalized == subject)
+            .unwrap_or(false),
+    }
+}
+
+fn valid_prefixed_id(id: &str, prefix: &str) -> bool {
+    id.len() > prefix.len()
+        && id.len() <= 64
+        && id.starts_with(prefix)
+        && id[prefix.len()..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn normalize_display_name(name: &str) -> std::result::Result<String, IdentityError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_DISPLAY_NAME_CHARS
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(IdentityError::InvalidInput(String::from(
+            "显示名称不合法。",
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn normalize_optional_email(
+    email: Option<&str>,
+) -> std::result::Result<Option<String>, IdentityError> {
+    match email {
+        None => Ok(None),
+        Some(email) => {
+            let normalized = normalize_identifier(email)
+                .map_err(|_| IdentityError::InvalidInput(String::from("邮箱不合法。")))?;
+            if !normalized.contains('@') {
+                return Err(IdentityError::InvalidInput(String::from("邮箱不合法。")));
+            }
+            Ok(Some(normalized))
+        }
+    }
+}
+
+fn normalize_optional_url(
+    url: Option<&str>,
+) -> std::result::Result<Option<String>, IdentityError> {
+    match url {
+        None => Ok(None),
+        Some(url) => {
+            let trimmed = url.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            if trimmed.len() > MAX_AVATAR_URL_BYTES
+                || !trimmed.starts_with("https://")
+                || trimmed
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(IdentityError::InvalidInput(String::from(
+                    "头像地址不合法。",
+                )));
+            }
+            Ok(Some(trimmed.to_owned()))
+        }
+    }
+}
+
+fn normalize_ip(ip: Option<&str>) -> Option<String> {
+    let ip = ip?.trim();
+    if ip.is_empty() || ip.len() > MAX_IP_CHARS {
+        return None;
+    }
+    if !ip
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit() || matches!(byte, b'.' | b':' | b'[' | b']' | b'%'))
+    {
+        return None;
+    }
+    Some(ip.to_owned())
+}
+
+fn validate_password_policy(password: &str) -> std::result::Result<(), IdentityError> {
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(IdentityError::InvalidInput(format!(
+            "密码至少需要 {} 个字符。",
+            MIN_PASSWORD_CHARS
+        )));
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(IdentityError::InvalidInput(String::from("密码过长。")));
+    }
+    if password.chars().any(char::is_control) {
+        return Err(IdentityError::InvalidInput(String::from(
+            "密码不能包含控制字符。",
+        )));
+    }
+    Ok(())
+}
+
+fn wall_clock() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn new_code() -> anyhow::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("system random source unavailable"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn digest(kind: &[u8], value: &str) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(kind);
+    hash.update(value.as_bytes());
+    hash.finalize().into()
+}
+
+fn mint(document: &mut StoredIdentityDocument, prefix: &str) -> String {
+    document.next_sequence = document.next_sequence.saturating_add(1);
+    format!("{prefix}{:016x}", document.next_sequence)
+}
+
+fn truncate_chars(value: &str, limit: usize) -> String {
+    value.chars().take(limit).collect()
+}
+
+fn bounded_text(value: &str, limit: usize) -> String {
+    truncate_chars(value.trim(), limit)
+}
+
+fn storage_error(context: &str, error: &anyhow::Error) -> IdentityError {
+    IdentityError::Storage(bounded_text(&format!("{context}: {error:#}"), 512))
+}
+
+/// Drops secret-shaped keys and bounds size so no caller can turn the audit trail
+/// into a credential dump.
+fn sanitize_detail(value: Value) -> Value {
+    let sanitized = sanitize_value(value, 0);
+    match serde_json::to_vec(&sanitized) {
+        Ok(bytes) if bytes.len() <= MAX_DETAIL_BYTES => sanitized,
+        _ => Value::Null,
+    }
+}
+
+fn sanitize_value(value: Value, depth: usize) -> Value {
+    if depth > MAX_DETAIL_DEPTH {
+        return Value::Null;
+    }
+    match value {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, value) in map {
+                if out.len() >= MAX_DETAIL_KEYS {
+                    break;
+                }
+                if is_sensitive_detail_key(&key) {
+                    continue;
+                }
+                out.insert(key, sanitize_value(value, depth + 1));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .take(MAX_DETAIL_ITEMS)
+                .map(|item| sanitize_value(item, depth + 1))
+                .collect(),
+        ),
+        Value::String(text) => {
+            Value::String(truncate_chars(&text, MAX_DETAIL_STRING_CHARS))
+        }
+        other => other,
+    }
+}
+
+fn is_sensitive_detail_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    const NEEDLES: [&str; 8] = [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "authorization",
+        "cookie",
+        "api_key",
+        "apikey",
+    ];
+    if NEEDLES.iter().any(|needle| key.contains(needle)) {
+        return true;
+    }
+    key == "hash" || key.ends_with("hash") || key.ends_with("digest")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_store() -> (IdentityStore, String) {
+        let code = new_code().unwrap();
+        let mut document = StoredIdentityDocument::empty();
+        document.bootstrap_code_digest = Some(digest(BOOTSTRAP_DIGEST_DOMAIN, &code));
+        let store = IdentityStore {
+            path: None,
+            owner_github_required: true,
+            pinned_owner_github_id: None,
+            pinned_owner_github_login: None,
+            dummy_hash: OnceLock::new(),
+            state: Mutex::new(document),
+        };
+        (store, code)
+    }
+
+    fn claimed_store() -> IdentityStore {
+        let (store, code) = test_store();
+        store
+            .claim_owner_github("42", "echo", None, None, Some(&code))
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn owner_claim_needs_the_bootstrap_code_and_is_never_overwritten() {
+        let (store, code) = test_store();
+        assert_eq!(
+            store.claim_owner_github("42", "echo", None, None, Some("00")),
+            Err(IdentityError::InvalidBootstrapCode)
+        );
+        let owner = store
+            .claim_owner_github("42", "Echo", None, None, Some(&code))
+            .unwrap();
+        assert_eq!(owner.role, UserRole::Owner);
+        assert_eq!(owner.id, OWNER_USER_ID);
+        assert_eq!(
+            store.claim_owner_github("42", "echo", None, None, Some(&code)),
+            Err(IdentityError::OwnerAlreadyBound)
+        );
+        assert_eq!(
+            store.verify_bootstrap_code(&code),
+            Err(IdentityError::BootstrapLocked)
+        );
+        let settings = store.settings();
+        assert!(settings.owner_github_bound);
+        assert!(!settings.has_bootstrap_code);
+        assert!(!settings.public_registration);
+        assert_eq!(settings.owner_github_id.as_deref(), Some("42"));
+        assert_eq!(settings.owner_github_login.as_deref(), Some("echo"));
+    }
+
+    #[test]
+    fn member_login_stays_closed_until_the_owner_opens_it() {
+        let store = claimed_store();
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::from("guest"), 3600, None, None)
+            .unwrap();
+        let member = store
+            .redeem_invite_with_password(
+                &invite.token,
+                "Guest",
+                "guest@example.com",
+                "correct horse battery",
+            )
+            .unwrap();
+        assert_eq!(member.role, UserRole::Member);
+        assert_eq!(
+            store.authenticate_password("guest@example.com", "correct horse battery", None),
+            Err(IdentityError::MemberLoginDisabled)
+        );
+        store.update_settings(true, OWNER_USER_ID).unwrap();
+        let logged_in = store
+            .authenticate_password("  Guest@Example.com ", "correct horse battery", None)
+            .unwrap();
+        assert_eq!(logged_in.id, member.id);
+        // A member can never change policy.
+        assert_eq!(
+            store.update_settings(false, &member.id),
+            Err(IdentityError::UserNotFound)
+        );
+    }
+
+    #[test]
+    fn restricted_invites_refuse_password_redemption_and_tokens_are_single_use() {
+        let store = claimed_store();
+        let restricted = store
+            .create_invite(
+                OWNER_USER_ID,
+                String::new(),
+                3600,
+                Some(String::from("guest@example.com")),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            store.redeem_invite_with_password(
+                &restricted.token,
+                "Guest",
+                "guest@example.com",
+                "correct horse battery"
+            ),
+            Err(IdentityError::InviteInvalid)
+        );
+        let open = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        store
+            .redeem_invite_with_password(&open.token, "Guest", "guest", "correct horse battery")
+            .unwrap();
+        assert_eq!(
+            store.redeem_invite_with_password(
+                &open.token,
+                "Other",
+                "other",
+                "correct horse battery"
+            ),
+            Err(IdentityError::InviteInvalid)
+        );
+        assert_eq!(
+            store.validate_invite(&open.token),
+            Err(IdentityError::InviteInvalid)
+        );
+    }
+
+    #[test]
+    fn one_identifier_never_merges_two_accounts() {
+        let store = claimed_store();
+        let first = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        let a = store
+            .redeem_invite_with_password(
+                &first.token,
+                "A",
+                "shared@example.com",
+                "correct horse battery",
+            )
+            .unwrap();
+        let second = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        assert_eq!(
+            store.redeem_invite_with_password(
+                &second.token,
+                "B",
+                "SHARED@example.com",
+                "correct horse battery"
+            ),
+            Err(IdentityError::CredentialAlreadyBound)
+        );
+        assert_eq!(store.list_credentials_for_user(&a.id).len(), 1);
+        assert_eq!(
+            store.authenticate_password("shared@example.com", "wrong password!", None),
+            Err(IdentityError::InvalidCredentials)
+        );
+    }
+
+    #[test]
+    fn the_owner_anchor_and_the_last_credential_cannot_be_unbound() {
+        let store = claimed_store();
+        let anchor = store.list_credentials_for_user(OWNER_USER_ID);
+        assert_eq!(anchor.len(), 1);
+        assert_eq!(
+            store.unbind_credential(OWNER_USER_ID, &anchor[0].id),
+            Err(IdentityError::CannotModifyOwner)
+        );
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        let member = store
+            .redeem_invite_with_password(&invite.token, "Guest", "guest", "correct horse battery")
+            .unwrap();
+        let credentials = store.list_credentials_for_user(&member.id);
+        assert_eq!(credentials.len(), 1);
+        assert_eq!(
+            store.unbind_credential(&member.id, &credentials[0].id),
+            Err(IdentityError::InvalidInput(String::from(
+                "不能解绑账号的最后一个凭据。"
+            )))
+        );
+    }
+
+    #[test]
+    fn deleting_an_account_reserves_its_id_and_its_subjects() {
+        let store = claimed_store();
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        let member = store
+            .redeem_invite_with_password(&invite.token, "Guest", "guest", "correct horse battery")
+            .unwrap();
+        store.delete_user(&member.id, OWNER_USER_ID).unwrap();
+        assert!(store.get_user(&member.id).is_none());
+        assert_eq!(
+            store.set_user_status(&member.id, UserStatus::Active, OWNER_USER_ID),
+            Err(IdentityError::UserNotFound)
+        );
+        let next = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        assert_eq!(
+            store.redeem_invite_with_password(
+                &next.token,
+                "Guest",
+                "guest",
+                "correct horse battery"
+            ),
+            Err(IdentityError::CredentialAlreadyBound)
+        );
+        assert_eq!(
+            store.delete_user(OWNER_USER_ID, OWNER_USER_ID),
+            Err(IdentityError::CannotModifyOwner)
+        );
+    }
+
+    #[test]
+    fn audit_detail_drops_secret_shaped_keys() {
+        let store = claimed_store();
+        store.record_audit(AuditEvent {
+            id: String::new(),
+            ts: 0,
+            user_id: None,
+            actor_user_id: Some(OWNER_USER_ID.to_owned()),
+            action: String::from("auth.failed"),
+            method: Some(String::from("password")),
+            ip: Some(String::from("127.0.0.1")),
+            user_agent: None,
+            detail: json!({
+                "password": "hunter2",
+                "sessionToken": "abc",
+                "passwordHash": "deadbeef",
+                "keep": "ok"
+            }),
+        });
+        let events = store.list_audit_events(None, 1);
+        assert_eq!(events.len(), 1);
+        assert!(!events[0].id.is_empty());
+        assert!(events[0].ts > 0);
+        let detail = &events[0].detail;
+        assert!(detail.get("password").is_none());
+        assert!(detail.get("sessionToken").is_none());
+        assert!(detail.get("passwordHash").is_none());
+        assert_eq!(detail.get("keep").and_then(Value::as_str), Some("ok"));
+        assert!(!serde_json::to_string(detail).unwrap().contains("hunter2"));
+    }
+
+    #[test]
+    fn the_document_round_trips_through_the_loader() {
+        let store = claimed_store();
+        let invite = store
+            .create_invite(OWNER_USER_ID, String::new(), 3600, None, None)
+            .unwrap();
+        store
+            .redeem_invite_with_password(&invite.token, "Guest", "guest", "correct horse battery")
+            .unwrap();
+        let document = store.state.lock().unwrap().clone();
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let loaded: StoredIdentityDocument = serde_json::from_slice(&bytes).unwrap();
+        validate_document(&loaded).unwrap();
+        assert_eq!(loaded.users.len(), 2);
+        assert_eq!(loaded.credentials.len(), 2);
+        assert!(!String::from_utf8(bytes).unwrap().contains("correct horse battery"));
+    }
+}

@@ -20,7 +20,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 subtle = "2"
-tokio = { version = "1", features = ["fs", "macros", "net", "rt", "sync", "time"] }
+ring = "0.17"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+flate2 = "1"
+rusqlite = { version = "0.40.2", features = ["backup", "bundled", "functions"] }
+tokio = { version = "1", features = ["fs", "macros", "net", "rt", "sync", "time", "process", "io-util"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 

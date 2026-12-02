@@ -3,6 +3,8 @@
 #![allow(clippy::io_other_error)]
 
 mod auth;
+mod identity_store;
+mod password;
 mod channels;
 mod computer;
 mod computer_agent;
