@@ -118,6 +118,7 @@ const BUSINESS_TABLES: &[BusinessTable] = &[
         table: "camp",
         columns: &[
             "id",
+            "title",
             "project_path",
             "default_lead_agent_id",
             "activation_state",
@@ -1975,6 +1976,11 @@ mod tests {
                 );
             }
         }
+        let camp = BUSINESS_TABLES
+            .iter()
+            .find(|table| table.table == "camp")
+            .unwrap();
+        assert!(camp.columns.contains(&"title"));
         // Conversation summaries must not carry the native session id.
         let conversation = BUSINESS_TABLES
             .iter()

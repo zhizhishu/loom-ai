@@ -565,7 +565,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.ok(inspectTables.length > 0 && inspectTables.length <= BUSINESS_TABLES.length, 'the snapshot never exceeds the nine tables')
     assert.deepEqual(inspectTables.filter(name => !BUSINESS_TABLES.includes(name)), [], 'no table outside the nine-table allowlist')
     for (const required of ['camp', 'camp_member', 'camp_message']) assert.ok(inspectTables.includes(required), `${required} is part of the business snapshot`)
-    assert.ok(inspect.tables.find(table => table.table === 'camp').rows.some(row => row.id === campId), 'the room exists in the business snapshot')
+    assert.ok(inspect.tables.find(table => table.table === 'camp').rows.some(row => row.id === campId && row.title === ROOM_NAME), 'the room and its title exist in the business snapshot')
     assert.ok(inspect.tables.find(table => table.table === 'camp_message').rows.some(row => row.body === BUSINESS_TEXT), 'raw business text survives unmodified')
     assert.ok(inspect.files.count >= 2, 'the controlled file and sent upload are in the manifest')
     const sentUpload = inspect.files.entries.find(entry => entry.path.startsWith('attachments/') && entry.path.endsWith(`/${uploadIntent.displayName}`))
@@ -597,7 +597,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const bundleTables = bundle.sqlite.tables.map(table => table.table)
     assert.deepEqual(bundleTables.filter(name => !BUSINESS_TABLES.includes(name)), [], 'the bundle carries no table outside the allowlist')
     assert.deepEqual([...bundleTables].sort(), [...inspectTables].sort(), 'the bundle snapshot matches the inspected one')
-    assert.ok(bundle.sqlite.tables.find(table => table.table === 'camp').rows.some(row => row.id === campId))
+    assert.ok(bundle.sqlite.tables.find(table => table.table === 'camp').rows.some(row => row.id === campId && row.title === ROOM_NAME))
     assert.ok(bundle.sqlite.tables.find(table => table.table === 'camp_message').rows.some(row => row.body === BUSINESS_TEXT))
     const bundleText = JSON.stringify(bundle)
     for (const marker of SYSTEM_TABLE_MARKERS) assert.equal(bundleText.includes(marker), false, `${marker} never leaves a tenant export`)
@@ -621,6 +621,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.deepEqual([...new Set(declared)].sort(), [...inspectTables].sort(), 'the exported database declares exactly the inspected business tables')
     for (const marker of SYSTEM_TABLE_MARKERS) assert.equal(sqliteText.includes(marker), false, `${marker} is absent from the exported database`)
     assert.equal(sqliteText.includes(campId), true, 'the room row is in the exported database')
+    assert.equal(sqliteText.includes(ROOM_NAME), true, 'the room title is in the exported database')
     assert.equal(sqliteText.includes(BUSINESS_TEXT), true, 'the business text is in the exported database')
 
     stage = 'members are refused host and owner routes'

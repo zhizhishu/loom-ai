@@ -2034,7 +2034,9 @@ impl CospanClient {
             h.id(),
             if cleanup == CleanupStatus::Proven {
                 settlement.unwrap_or(CospanReceiptState::Active)
-            } else { CospanReceiptState::Active }, 
+            } else {
+                CospanReceiptState::Active
+            },
             Some(attempt.outcome.clone()),
         );
         let terminal = settlement.is_some() && matches!(settled, Ok(true));
