@@ -13,6 +13,7 @@ import {
   View
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { mergeThreadMessages } from '../../src/loom/thread-state.mjs'
 import { LoomCommandUnconfirmed, approvalParams, newCommandId, sendMessageParams } from '../../src/loom/client.mjs'
 import {
   describeError,
@@ -417,9 +418,12 @@ export default function ThreadScreen() {
         setNote(page.error)
         return
       }
-      const known = new Set(view.messages.map(message => message.id))
-      const older = page.value.messages.filter(message => !known.has(message.id))
-      setView({ ...view, messages: [...older, ...view.messages], throughGlobalSequence: page.value.throughGlobalSequence })
+      // A page belongs to the snapshot that requested it. A refresh wins the race.
+      setView(current => current !== view ? current : {
+        ...current,
+        messages: mergeThreadMessages(page.value.messages, current.messages) as ThreadView['messages'],
+        throughGlobalSequence: page.value.throughGlobalSequence
+      })
       setOlderAvailable(page.value.hasMore)
     } catch (failure) {
       if (generationRef.current !== startedAt) return

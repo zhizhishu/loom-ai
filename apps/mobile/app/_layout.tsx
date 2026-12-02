@@ -1,6 +1,8 @@
-import { Redirect, Stack, useSegments } from 'expo-router'
+import { Redirect, Stack, usePathname, useRouter, useSegments } from 'expo-router'
+import { useEffect, useRef } from 'react'
+import { parseLoomDeepLink } from '../src/loom/deep-link.mjs'
 import { StatusBar } from 'expo-status-bar'
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { LoomSessionProvider, useLoomSession } from '../src/ui/session-context'
 import { useLoomTheme } from '../src/ui/theme'
@@ -15,6 +17,35 @@ function Gate() {
   const segments = useSegments()
   const theme = useLoomTheme()
   const onSignIn = segments[0] === 'sign-in'
+  const router = useRouter()
+  const pathname = usePathname()
+  const location = useRef(pathname)
+  location.current = pathname
+  const consumedInitial = useRef(false)
+  useEffect(() => {
+    if (session.status === 'booting') return
+    let active = true
+    const visit = (url: string) => {
+      if (!active) return
+      const route = parseLoomDeepLink(url)
+      if (route.kind === 'invalid') return
+      const target = session.status !== 'signed-in' ? '/sign-in'
+        : route.kind === 'thread' ? `/thread/${route.threadId}` as const : '/'
+      if (location.current !== target) {
+        location.current = target
+        if (session.status === 'signed-in' && route.kind === 'thread' && route.threadId) {
+          router.replace({ pathname: '/thread/[id]', params: { id: route.threadId } })
+        } else router.replace(target === '/sign-in' ? '/sign-in' : '/')
+      }
+    }
+    const sub = Linking.addEventListener('url', ({ url }) => { consumedInitial.current = true; visit(url) })
+    if (!consumedInitial.current) void Linking.getInitialURL().then(url => {
+      if (!active || consumedInitial.current) return
+      consumedInitial.current = true
+      if (url) visit(url)
+    }).catch(() => {})
+    return () => { active = false; sub.remove() }
+  }, [router, session.status])
 
   if (session.status === 'booting') {
     return (

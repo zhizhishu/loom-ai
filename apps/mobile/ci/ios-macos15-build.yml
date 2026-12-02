@@ -103,13 +103,17 @@ jobs:
           cd apps/mobile
           ./node_modules/.bin/expo prebuild --platform ios --no-install
 
+      - name: Install native pods
+        working-directory: apps/mobile/ios
+        run: pod install
+
       - name: Build for the simulator, unsigned
         shell: bash
         run: |
           set -euo pipefail
           cd apps/mobile/ios
           xcodebuild \
-            -project LOOM.xcodeproj \
+            -workspace LOOM.xcworkspace \
             -scheme LOOM \
             -configuration Debug \
             -sdk iphonesimulator \
@@ -118,3 +122,22 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             DEVELOPMENT_TEAM= \
             build
+
+      # Device archive for recipients who supply their own signing/install process.
+      # This unsigned IPA is not directly installable on an ordinary stock iPhone.
+      - name: Build unsigned device IPA
+        working-directory: apps/mobile/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -workspace LOOM.xcworkspace -scheme LOOM -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/loom-device" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build
+          app="$RUNNER_TEMP/loom-device/Build/Products/Release-iphoneos/LOOM.app"
+          test -f "$app/Info.plist"
+          mkdir -p "$RUNNER_TEMP/loom-ipa/Payload"
+          ditto "$app" "$RUNNER_TEMP/loom-ipa/Payload/LOOM.app"
+          cd "$RUNNER_TEMP/loom-ipa"
+          /usr/bin/zip -qry "$RUNNER_TEMP/LOOM-unsigned.ipa" Payload
+          unzip -tq "$RUNNER_TEMP/LOOM-unsigned.ipa"
