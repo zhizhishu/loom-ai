@@ -444,10 +444,10 @@ test('with-app-intents: gate on copies the real inputs into a stub project', () 
     assert.ok(stub.references['REF-INFO'])
     assert.ok(Object.keys(stub.references).some((key) => key.startsWith('UUID-') && key.endsWith('_comment')))
 
-    // Sources join the right target groups.
+    // Sources join the right target groups (LoomWidgets group sets `path = LoomWidgets`).
     assert.equal(sink.sourceFiles[0].filepath, 'LOOM/LoomIntents.swift')
     assert.equal(sink.sourceFiles[0].groupName, 'LOOM')
-    assert.equal(sink.sourceFiles[1].filepath, 'LoomWidgets/LoomWidgets.swift')
+    assert.equal(sink.sourceFiles[1].filepath, 'LoomWidgets.swift')
     assert.equal(sink.sourceFiles[1].groupName, 'LoomWidgets')
     assert.equal(sink.sourceFiles[1].targetUuid, Object.values(stub.nativeTargets)[0].uuid)
 

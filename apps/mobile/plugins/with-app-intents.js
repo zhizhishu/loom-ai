@@ -207,10 +207,12 @@ function withLoomAppIntents(config) {
     if (!project.pbxTargetByName(WIDGET_TARGET)) addWidgetTarget(config, project)
 
     // Also on an existing project, so a source added since its prebuild joins the widget.
+    // The LoomWidgets PBXGroup already sets `path = LoomWidgets`, so source paths are
+    // relative to that group (unlike the app's root group, which omits `path`).
     const widget = widgetTargetUuid(project)
     for (const file of WIDGET_TARGET_SOURCES) {
       IOSConfig.XcodeUtils.addBuildSourceFileToGroup({
-        filepath: `${WIDGET_TARGET}/${file}`,
+        filepath: file,
         groupName: WIDGET_TARGET,
         project,
         targetUuid: widget,
