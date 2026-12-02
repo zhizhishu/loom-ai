@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile, readdir, symlink } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import test from 'node:test'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { launchHost } from './host-test-client.mjs'
 
@@ -12,6 +13,76 @@ const root = resolve(import.meta.dirname, '../..')
 const executable = process.platform === 'win32' ? 'loom-server.exe' : 'loom-server'
 const binary = process.env.ROVAI_SERVER_BIN ?? join(root, 'target/debug', executable)
 const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version
+
+// Exact provider paths `crates/loom-web/src/oauth.rs` joins onto the base URL.
+const GITHUB_PATHS = { authorize: '/login/oauth/authorize', token: '/login/oauth/access_token', profile: '/user' }
+const GITHUB_CLIENT = { id: 'fixture-github-client', secret: 'fixture-github-secret' }
+// One fixed GitHub id is pinned as the Server Owner, so a first bind can only
+// ever become that one identity.
+const OWNER_GITHUB_ID = 4242
+const OWNER_GITHUB_LOGIN = 'fixture-owner'
+
+/** Loopback GitHub. The token exchange checks the real S256 PKCE verifier. */
+async function startGithubProvider() {
+  const pending = new Map()
+  const tokens = new Map()
+  const seen = { authorize: 0, tokenExchanges: 0, profiles: 0 }
+  const profile = { id: OWNER_GITHUB_ID, login: OWNER_GITHUB_LOGIN, name: 'Fixture Owner', email: 'owner@fixture.test', avatar_url: null }
+  const handle = async (request, response) => {
+    const send = (status, headers = {}, body = '') => {
+      response.writeHead(status, { 'cache-control': 'no-store', ...headers })
+      response.end(body)
+    }
+    const url = new URL(request.url ?? '/', 'http://fixture.invalid')
+    if (url.pathname === GITHUB_PATHS.authorize) {
+      if (request.method !== 'GET') return send(405)
+      const params = url.searchParams
+      if (params.get('response_type') !== 'code' || params.get('client_id') !== GITHUB_CLIENT.id) return send(400)
+      // A code is only issued for a real S256 challenge and a bound redirect.
+      if (params.get('code_challenge_method') !== 'S256' || (params.get('code_challenge') ?? '').length !== 43) return send(400)
+      const redirect = params.get('redirect_uri')
+      const state = params.get('state')
+      if (!redirect || !state) return send(400)
+      const code = randomUUID().replaceAll('-', '')
+      pending.set(code, { challenge: params.get('code_challenge'), redirect })
+      seen.authorize += 1
+      return send(302, { location: `${redirect}?code=${code}&state=${encodeURIComponent(state)}` })
+    }
+    if (url.pathname === GITHUB_PATHS.token) {
+      if (request.method !== 'POST') return send(405)
+      let raw = ''
+      for await (const chunk of request) raw += chunk
+      const form = new URLSearchParams(raw)
+      const json = (status, value) => send(status, { 'content-type': 'application/json' }, JSON.stringify(value))
+      const record = pending.get(form.get('code'))
+      if (form.get('grant_type') !== 'authorization_code' || !record) return json(400, { error: 'invalid_grant' })
+      if (form.get('client_id') !== GITHUB_CLIENT.id || form.get('client_secret') !== GITHUB_CLIENT.secret) return json(401, { error: 'invalid_client' })
+      if (form.get('redirect_uri') !== record.redirect) return json(400, { error: 'invalid_grant' })
+      // PKCE is enforced, not described: a wrong verifier cannot exchange the code.
+      if (createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url') !== record.challenge) return json(400, { error: 'invalid_grant' })
+      pending.delete(form.get('code'))
+      const token = randomUUID().replaceAll('-', '')
+      tokens.set(token, profile)
+      seen.tokenExchanges += 1
+      return json(200, { access_token: token, token_type: 'bearer' })
+    }
+    if (url.pathname !== GITHUB_PATHS.profile) return send(404)
+    if (request.method !== 'GET') return send(405)
+    const entry = tokens.get((request.headers.authorization ?? '').replace(/^Bearer /, ''))
+    if (!entry) return send(401)
+    seen.profiles += 1
+    return send(200, { 'content-type': 'application/json' }, JSON.stringify(entry))
+  }
+  const server = createServer((request, response) => {
+    void handle(request, response).catch(() => { try { response.writeHead(500); response.end() } catch { /* the peer already closed */ } })
+  })
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    seen,
+    close: () => new Promise(resolve => { server.closeAllConnections?.(); server.close(() => resolve()) })
+  }
+}
 
 test('Server default root is account scoped and independent of working directory', async () => {
   const fixture = await realpath(await mkdtemp(join(tmpdir(), 'rovai-server-paths-')))
@@ -53,9 +124,24 @@ test('Native Server default and custom roots retain data and token, reject anoth
   const desktopPaths = JSON.parse(execFileSync(hostBinary, ['prepare', '--data-dir', join(fixture, 'desktop-data')], { env: isolatedEnvironment, encoding: 'utf8' }))
   console.log(JSON.stringify({ channel: 'automatic_acceptance', name: 'parallel-desktop-host', dataDir: desktopPaths.dataDir, skillLibraryRoot: join(desktop, 'skills'), mcpConfigPath: join(desktop, 'mcp.json'), runtime: false }))
   const desktopHost = launchHost(hostBinary, ['--data-dir', desktopPaths.dataDir, '--skill-library-root', join(desktop, 'skills'), '--mcp-config-path', join(desktop, 'mcp.json'), '--runtime-camp-files-root', desktopPaths.runtimeCampFilesRoot], { cwd: fixture, env: isolatedEnvironment })
+  // The standalone Server keeps no administrator Token door, so its single
+  // pinned Owner can only be admitted through this loopback S256 PKCE provider.
+  // A wrong verifier cannot mint a Session; every value is a fixture.
+  const provider = await startGithubProvider()
   const processes = []
+  const serverEnvironment = {
+    ...process.env, HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    LOOM_DEPLOYMENT_MODE: 'server',
+    LOOM_OAUTH_ALLOW_TEST_ENDPOINTS: '1',
+    LOOM_OWNER_GITHUB_ID: String(OWNER_GITHUB_ID),
+    LOOM_OWNER_GITHUB_LOGIN: OWNER_GITHUB_LOGIN,
+    LOOM_GITHUB_CLIENT_ID: GITHUB_CLIENT.id,
+    LOOM_GITHUB_CLIENT_SECRET: GITHUB_CLIENT.secret,
+    LOOM_GITHUB_OAUTH_BASE_URL: provider.origin,
+    LOOM_GITHUB_API_BASE_URL: provider.origin
+  }
   const start = args => {
-    const child = spawn(installedBinary, [...args, '--listen', '127.0.0.1:0'], { cwd: fixture, env: { ...process.env, HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(installedBinary, [...args, '--listen', '127.0.0.1:0'], { cwd: fixture, env: serverEnvironment, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = ''; let resolveReady, rejectReady
     const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject }); void ready.catch(() => {})
     const collect = chunk => { output += chunk; if (output.includes('· Ready')) resolveReady() }
@@ -65,17 +151,81 @@ test('Native Server default and custom roots retain data and token, reject anoth
     processes.push(host); return host
   }
   const wait = promise => Promise.race([promise, new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('Server entry step timed out')), 20000); timer.unref() })])
-  const call = async (host, token, operation, params = {}) => {
-    const login = await fetch(`${host.origin()}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: token }) })
-    assert.equal(login.status, 200)
-    const session = await login.json()
+  const request = async (host, bearer, operation, params = {}) => {
     const deadline = Date.now() + 15_000
     for (;;) {
-      const response = await fetch(`${host.origin()}/api/v1/request`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` }, body: JSON.stringify({ operation, params }) })
+      const response = await fetch(`${host.origin()}/api/v1/request`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) }, body: JSON.stringify({ operation, params }) })
       const result = await response.json(); assert.equal(response.status, 200)
       if (result.error?.code === 'subsystem_unavailable' && result.error?.details?.state === 'initializing' && Date.now() < deadline) { await delay(50); continue }
       assert.equal(result.error, null, JSON.stringify(result.error)); return result.result
     }
+  }
+  // The personal Desktop Host keeps the legacy administrator Token door.
+  const call = async (host, token, operation, params = {}) => {
+    const login = await loginWithAdministratorToken(host, token)
+    assert.equal(login.status, 200)
+    const session = await login.json()
+    return request(host, session.token, operation, params)
+  }
+  // A standalone Server admits the Owner's own OAuth Session and nothing else.
+  const sessionCall = (host, session, operation, params = {}) => request(host, session.token, operation, params)
+  const loginWithAdministratorToken = (host, token) => fetch(`${host.origin()}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: token }) })
+  // The one-time Owner claim code is printed once to the Server's own stderr, so
+  // it reaches that instance's diagnostics log. It is read here, never echoed.
+  const ownerClaimCode = async (host, data) => {
+    const deadline = Date.now() + 15_000
+    for (;;) {
+      const log = await readFile(join(data, 'logs/server.log'), 'utf8').catch(() => '')
+      const match = /loom-web: one-time Owner GitHub claim code: ([A-Za-z0-9_-]{16,128})/.exec(`${log}\n${host.output()}`)
+      if (match) return match[1]
+      if (Date.now() >= deadline) throw new Error('the Owner claim code was never issued')
+      await delay(50)
+    }
+  }
+  // Owner first bind, exactly as a browser performs it: start (same Origin) ->
+  // provider authorize -> callback with its state cookie -> single-use
+  // #login-ticket -> login-ticket Session. No administrator Token is involved.
+  const ownerSession = async (host, data) => {
+    const begin = await fetch(`${host.origin()}/api/v1/auth/oauth/github/start`, { method: 'POST', headers: { Origin: host.origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ intent: 'claimOwner', bootstrapCode: await ownerClaimCode(host, data) }) })
+    assert.equal(begin.status, 200)
+    const redirectUrl = (await begin.json()).redirectUrl
+    const redirect = new URL(redirectUrl)
+    assert.equal(redirect.origin, provider.origin)
+    assert.equal(redirect.pathname, GITHUB_PATHS.authorize)
+    const query = redirect.searchParams
+    assert.equal(query.get('response_type'), 'code')
+    assert.equal(query.get('client_id'), GITHUB_CLIENT.id)
+    assert.equal(query.get('code_challenge_method'), 'S256')
+    assert.match(query.get('code_challenge'), /^[A-Za-z0-9_-]{43}$/)
+    const [pair, ...attributes] = (begin.headers.get('set-cookie') ?? '').split(';').map(part => part.trim())
+    const [cookie, value] = pair.split('=')
+    assert.match(cookie, /^loom_oauth_[A-Za-z0-9_-]{43}$/)
+    assert.match(value, /^[A-Za-z0-9_-]{43}$/)
+    assert.ok(attributes.includes('HttpOnly') && attributes.includes('Path=/api/v1/auth/oauth'), 'the state cookie stays on the OAuth callback path')
+    const grant = await fetch(redirect, { redirect: 'manual' })
+    assert.equal(grant.status, 302)
+    const granted = new URL(grant.headers.get('location'))
+    const code = granted.searchParams.get('code')
+    const state = granted.searchParams.get('state')
+    assert.match(code, /^[0-9a-f]{32}$/)
+    assert.match(state, /^[A-Za-z0-9_-]{43}$/)
+    // A browser navigation carries no Origin; the callback is admitted by its own
+    // bounded query allowlist plus the state cookie set by the start response.
+    const callback = await fetch(`${host.origin()}/api/v1/auth/oauth/github/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`, { redirect: 'manual', headers: { Cookie: `${cookie}=${value}` } })
+    assert.equal(callback.status, 302)
+    const ticket = /^\/#login-ticket=([0-9a-f]{64})$/.exec(callback.headers.get('location') ?? '')?.[1]
+    assert.ok(ticket, 'a complete provider round trip yields the single-use login ticket')
+    const login = await fetch(`${host.origin()}/api/v1/login-ticket`, { method: 'POST', headers: { Origin: host.origin(), 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, ticket }) })
+    assert.equal(login.status, 200)
+    const session = await login.json()
+    assert.ok(session.token && session.clientId && session.editorProof, 'the Session carries its own Bearer, client id and editor proof')
+    assert.ok(Number.isSafeInteger(session.expiresAt))
+    assert.equal(session.cloudUser.role, 'owner')
+    const policy = await (await fetch(`${host.origin()}/api/v1/auth/status`)).json()
+    assert.equal(policy.settings.ownerGithubBound, true)
+    assert.equal(policy.settings.ownerGithubId, String(OWNER_GITHUB_ID))
+    assert.equal(policy.settings.ownerGithubLogin, OWNER_GITHUB_LOGIN)
+    return session
   }
   const desktopCall = async (operation, params = {}) => {
     const deadline = Date.now() + 15_000
@@ -111,19 +261,25 @@ test('Native Server default and custom roots retain data and token, reject anoth
       assert.equal(first.output().includes('Host Core is ready'), false)
       assert.equal(first.output().includes('\x1b['), false)
       assert.ok((await fetch(first.origin())).status === 200)
-      const config = await call(first, token, 'mcp.config.get')
+      // The retained Token still opens nothing on a Server, whatever its value.
+      const closedDoor = await loginWithAdministratorToken(first, token)
+      assert.equal(closedDoor.status, 404)
+      assert.equal((await closedDoor.json()).error.code, 'resource_not_found')
+      // The only door is the pinned Owner's own loopback GitHub first bind.
+      const session = await ownerSession(first, data)
+      const config = await sessionCall(first, session, 'mcp.config.get')
       assert.equal(config.servers.some(server => server.name === 'desktop-only'), false)
-      const created = await call(first, token, 'mcp.servers.create', { expectedConfigDigest: config.configDigest, definitionJson: JSON.stringify({ mcpServers: { 'server-only': { command: 'not-executed-fixture', args: [] } } }) })
+      const created = await sessionCall(first, session, 'mcp.servers.create', { expectedConfigDigest: config.configDigest, definitionJson: JSON.stringify({ mcpServers: { 'server-only': { command: 'not-executed-fixture', args: [] } } }) })
       assert.equal(created.status, 'ok')
       const source = join(fixture, `${name}-skill`); await mkdir(source)
       await writeFile(join(source, 'SKILL.md'), `---\nname: ${name}-skill\ndescription: Isolated Server storage acceptance.\n---\nThis skill is stored, never executed.\n`)
-      const inspected = await call(first, token, 'skills.import.inspect', { path: source })
+      const inspected = await sessionCall(first, session, 'skills.import.inspect', { path: source })
       assert.equal(inspected.candidates.length, 1)
-      const imported = await call(first, token, 'skills.import.commit', { commandId: randomUUID(), command: { stagingToken: inspected.stagingToken, candidateName: inspected.candidates[0].name, expectedDigest: inspected.candidates[0].contentDigest, expectedSkillVersion: null, confirmUpdate: false } })
+      const imported = await sessionCall(first, session, 'skills.import.commit', { commandId: randomUUID(), command: { stagingToken: inspected.stagingToken, candidateName: inspected.candidates[0].name, expectedDigest: inspected.candidates[0].contentDigest, expectedSkillVersion: null, confirmUpdate: false } })
       assert.equal(imported.status, 'applied', JSON.stringify(imported))
-      const skills = await call(first, token, 'skills.list'); assert.ok(skills.some(skill => skill.name === `${name}-skill`))
+      const skills = await sessionCall(first, session, 'skills.list'); assert.ok(skills.some(skill => skill.name === `${name}-skill`))
       if (process.env.ROVAI_SERVER_RELEASE_DIR) {
-        const toolbox = await call(first, token, 'toolbox.list')
+        const toolbox = await sessionCall(first, session, 'toolbox.list')
         assert.equal(toolbox.length, 5)
         assert.ok(toolbox.every(skill => skill.sourceError === null), JSON.stringify(toolbox))
       }
@@ -134,21 +290,25 @@ test('Native Server default and custom roots retain data and token, reject anoth
       await access(join(data, 'rovai.sqlite')); await access(join(data, 'mcp.json')); await access(join(data, 'skills')); await access(join(data, 'logs/server.log'))
       const instances = await readdir(join(data, 'instances')); assert.equal(instances.length, 1)
       await access(join(data, 'instances', instances[0], 'runtime-files/.runtime-camp-files-root.json'))
-      const loginBeforeExit = await fetch(`${first.origin()}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ protocolVersion: 5, administratorToken: token }) })
-      assert.equal(loginBeforeExit.status, 200)
-      const durableSession = await loginBeforeExit.json()
-      const before = await call(first, token, 'navigation.snapshot')
+      // The durable credential is the Owner's own OAuth Session: a Server never
+      // reopens the administrator Token door, not even for its own Token file.
+      const loginBeforeExit = await loginWithAdministratorToken(first, token)
+      assert.equal(loginBeforeExit.status, 404)
+      const durableSession = session
+      const before = await sessionCall(first, session, 'navigation.snapshot')
       const second = start(args); assert.equal((await wait(second.closed)).code, 1); assert.match(second.output(), /owned_by_active_core/)
       first.child.kill('SIGTERM'); assert.deepEqual(await wait(first.closed), { code: 0, signal: null }, first.output())
       const reopened = start(args); await wait(reopened.ready)
       assert.equal(await readFile(join(data, 'server-token'), 'utf8'), token)
       assert.equal(execFileSync(installedBinary, [...args, 'token'], { env: isolatedEnvironment, encoding: 'utf8' }).trim(), token)
+      const closedAfterRestart = await loginWithAdministratorToken(reopened, token)
+      assert.equal(closedAfterRestart.status, 404)
       const restoredSession = await fetch(`${reopened.origin()}/api/v1/session`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${durableSession.token}` }, body: JSON.stringify({ editor: { clientId: durableSession.clientId, proof: durableSession.editorProof } }) })
       assert.equal(restoredSession.status, 200)
       assert.equal((await restoredSession.json()).expiresAt, durableSession.expiresAt)
-      assert.deepEqual(await call(reopened, token, 'navigation.snapshot'), before)
-      assert.equal((await call(reopened, token, 'mcp.config.get')).configDigest, created.config.configDigest)
-      assert.deepEqual(await call(reopened, token, 'skills.list'), skills)
+      assert.deepEqual(await sessionCall(reopened, durableSession, 'navigation.snapshot'), before)
+      assert.equal((await sessionCall(reopened, durableSession, 'mcp.config.get')).configDigest, created.config.configDigest)
+      assert.deepEqual(await sessionCall(reopened, durableSession, 'skills.list'), skills)
       reopened.child.kill(name === 'default' ? 'SIGHUP' : 'SIGINT'); assert.deepEqual(await wait(reopened.closed), { code: 0, signal: null }, reopened.output())
       assert.match(await readFile(join(data, 'logs/server.log'), 'utf8'), /Host Core stopped after durable settlement/)
       assert.equal((await readFile(join(data, 'logs/server.log'), 'utf8')).includes(token), false)
@@ -157,6 +317,10 @@ test('Native Server default and custom roots retain data and token, reject anoth
       const lostDatabase = start(args); assert.equal((await wait(lostDatabase.closed)).code, 1)
       await assert.rejects(access(join(data, 'rovai.sqlite')), { code: 'ENOENT' })
     }
+    // Two independent Servers, two real PKCE exchanges, and no Session ever came
+    // from an administrator Token.
+    assert.equal(provider.seen.tokenExchanges, 2, JSON.stringify(provider.seen))
+    assert.ok(provider.seen.profiles >= 2)
     assert.equal(await readFile(join(desktop, 'mcp.json'), 'utf8'), desktopBaseline.mcp)
     assert.deepEqual(await desktopCall('skills.list'), desktopBaseline.skills)
     assert.deepEqual(await readdir(join(desktop, 'instances')), desktopBaseline.instances)
@@ -178,6 +342,7 @@ test('Native Server default and custom roots retain data and token, reject anoth
   } finally {
     await desktopHost.close()
     for (const host of processes) { if (host.child.exitCode === null && host.child.signalCode === null) host.child.kill('SIGKILL'); await wait(host.closed).catch(() => {}) }
+    await provider.close()
     await rm(fixture, { recursive: true, force: true })
   }
 })
