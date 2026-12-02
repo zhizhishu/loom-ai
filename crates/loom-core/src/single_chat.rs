@@ -24,7 +24,7 @@ use crate::{
     local_attachment_source::{
         LocalAttachmentAvailability, LocalAttachmentHistoryView, LocalAttachmentSourceRef,
         LocalAttachmentSourceView, parse_source_attachments, serialize_source_attachments,
-        validate_source_attachments,
+        validate_source_attachments_with_policy, AttachmentSourcePolicy,
     },
     read_model::{AgentRunExecutionEvidenceView, public_execution_evidence_for_agent_run},
     runtime::{recompute_camp_turn, settle_abortive_agent_run_in_tx},
@@ -313,9 +313,19 @@ impl DomainCommand for PublishSingleChatPendingInput {
 pub struct SingleChatService {
     client: DraftClient,
     gateway: DomainCommandGateway,
+    source_policy: AttachmentSourcePolicy,
 }
 
 impl SingleChatService {
+    pub fn with_source_policy(mut self, policy: AttachmentSourcePolicy) -> Self {
+        self.source_policy = policy;
+        self
+    }
+
+    pub fn with_source_policy_for_request(self, is_owner: bool, database: &Database) -> Self {
+        self.with_source_policy(AttachmentSourcePolicy::for_database_request(is_owner, database))
+    }
+
     pub fn for_client(client: DraftClient) -> Self {
         Self {
             client,
@@ -664,7 +674,7 @@ impl SingleChatService {
             if source_attachments.len() > MAX_PREPARED_ATTACHMENTS {
                 anyhow::bail!("Single Chat Source Attachment count exceeds the shared limit");
             }
-            if let Err(error) = validate_source_attachments(&source_attachments) {
+            if let Err(error) = validate_source_attachments_with_policy(&source_attachments, &self.source_policy) {
                 return Ok(CommandHandlerResult::rejected(
                     error.code().as_str(),
                     json!({ "message": error.to_string() }),
@@ -964,7 +974,7 @@ impl SingleChatService {
         expected_draft_revision: i64,
         source_ref: LocalAttachmentSourceRef,
     ) -> Result<()> {
-        validate_source_attachments(std::slice::from_ref(&source_ref))
+        validate_source_attachments_with_policy(std::slice::from_ref(&source_ref), &self.source_policy)
             .map_err(anyhow::Error::new)?;
         anyhow::ensure!(
             load_active_target(transaction, conversation_id)?.is_some(),
@@ -1036,7 +1046,7 @@ impl SingleChatService {
         edit_token: &str,
         source_ref: LocalAttachmentSourceRef,
     ) -> Result<SingleChatSnapshot> {
-        validate_source_attachments(std::slice::from_ref(&source_ref))
+        validate_source_attachments_with_policy(std::slice::from_ref(&source_ref), &self.source_policy)
             .map_err(anyhow::Error::new)?;
         let transaction = database
             .connection_mut()
@@ -1065,6 +1075,10 @@ impl SingleChatService {
         edit_token: &str,
         source_ref: LocalAttachmentSourceRef,
     ) -> Result<()> {
+        if matches!(&self.source_policy, AttachmentSourcePolicy::ConfinedRoots(_)) {
+            validate_source_attachments_with_policy(std::slice::from_ref(&source_ref), &self.source_policy)
+                .map_err(anyhow::Error::new)?;
+        }
         let target =
             load_active_target(transaction, conversation_id)?.context("single_chat.not_active")?;
         anyhow::ensure!(target.camp_id == camp_id, "single_chat.camp_mismatch");
@@ -1524,7 +1538,7 @@ impl SingleChatService {
                     "Single Chat queue head is not ready to send",
                 ));
             }
-            validate_source_attachments(&pending.source_attachments).map_err(anyhow::Error::new)?;
+            validate_source_attachments_with_policy(&pending.source_attachments, &self.source_policy).map_err(anyhow::Error::new)?;
             let remote_admission = remote::prepare(
                 transaction,
                 &target,

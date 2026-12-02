@@ -1,4 +1,4 @@
-use std::{error::Error, fmt, fs, io::Read, path::Path};
+use std::{error::Error, fmt, fs, io::Read, path::{Component, Path, PathBuf}};
 
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
@@ -12,6 +12,78 @@ use crate::{
 };
 
 pub const EMPTY_SOURCE_ATTACHMENTS_JSON: &str = "[]";
+
+#[derive(Debug, Clone, Default)]
+pub enum AttachmentSourcePolicy {
+    #[default]
+    UnrestrictedOwner,
+    ConfinedRoots(Vec<PathBuf>),
+}
+
+impl AttachmentSourcePolicy {
+    pub fn for_request(is_owner: bool, data_dir: &Path, runtime_camp_files_root: &Path) -> Self {
+        if is_owner {
+            Self::UnrestrictedOwner
+        } else {
+            Self::ConfinedRoots(vec![data_dir.join("uploads"), runtime_camp_files_root.to_path_buf()])
+        }
+    }
+
+    pub fn for_database_request(is_owner: bool, database: &Database) -> Self {
+        let data_dir = database.path().parent().unwrap_or_else(|| Path::new(""));
+        Self::for_request(is_owner, data_dir, database.runtime_camp_files_root())
+    }
+
+    /// Resolve only trusted roots, never canonicalize an untrusted target.
+    pub fn validate_path(&self, path: &Path) -> Result<()> {
+        let Self::ConfinedRoots(roots) = self else { return Ok(()) };
+        anyhow::ensure!(path.is_absolute(), "attachment source must be absolute");
+        anyhow::ensure!(
+            !path.components().any(|part| matches!(part, Component::ParentDir)),
+            "attachment source traversal is forbidden"
+        );
+        for root in roots {
+            // A missing uploads root grants no access, including to external paths.
+            let Ok(resolved_root) = fs::canonicalize(root) else { continue };
+            let relative = path.strip_prefix(root).or_else(|_| path.strip_prefix(&resolved_root));
+            let Ok(relative) = relative else { continue };
+            let mut checked = resolved_root.clone();
+            for part in std::iter::once(None).chain(relative.components().map(Some)) {
+                if let Some(part) = part { checked.push(part.as_os_str()); }
+                let metadata = fs::symlink_metadata(&checked)?;
+                #[cfg(windows)]
+                let is_link = {
+                    use std::os::windows::fs::MetadataExt;
+                    metadata.file_attributes() & 0x400 != 0
+                };
+                #[cfg(not(windows))]
+                let is_link = metadata.file_type().is_symlink();
+                anyhow::ensure!(!is_link, "attachment source contains a symlink or reparse point");
+            }
+            // Native handle-relative traversal also fences replacement races at parents.
+            let file = crate::local_attachment_snapshot::open_resolved_file_without_following(
+                &resolved_root.join(relative),
+            )?;
+            let metadata = file.metadata()?;
+            anyhow::ensure!(metadata.is_file(), "attachment source is not a regular file");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                anyhow::ensure!(metadata.nlink() == 1, "hard-linked attachment source is forbidden");
+            }
+            #[cfg(windows)]
+            {
+                let node = crate::platform::windows_file_tree::inspect_node(&file)?;
+                anyhow::ensure!(
+                    node.number_of_links == 1,
+                    "hard-linked attachment source is forbidden"
+                );
+            }
+            return Ok(());
+        }
+        anyhow::bail!("attachment source is outside tenant roots")
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -530,8 +602,15 @@ pub fn reuse_camp_source_attachment_ids(
 pub fn validate_source_attachments(
     refs: &[LocalAttachmentSourceRef],
 ) -> std::result::Result<(), LocalAttachmentFailure> {
+    validate_source_attachments_with_policy(refs, &AttachmentSourcePolicy::UnrestrictedOwner)
+}
+
+pub fn validate_source_attachments_with_policy(
+    refs: &[LocalAttachmentSourceRef],
+    policy: &AttachmentSourcePolicy,
+) -> std::result::Result<(), LocalAttachmentFailure> {
     for source_ref in refs {
-        validate_source_attachment(source_ref)?;
+        validate_source_attachment_with_policy(source_ref, policy)?;
     }
     Ok(())
 }
@@ -539,7 +618,25 @@ pub fn validate_source_attachments(
 pub fn validate_source_attachment(
     source_ref: &LocalAttachmentSourceRef,
 ) -> std::result::Result<(), LocalAttachmentFailure> {
+    validate_source_attachment_with_policy(source_ref, &AttachmentSourcePolicy::UnrestrictedOwner)
+}
+
+pub fn validate_source_attachment_with_policy(
+    source_ref: &LocalAttachmentSourceRef,
+    policy: &AttachmentSourcePolicy,
+) -> std::result::Result<(), LocalAttachmentFailure> {
     let path = Path::new(&source_ref.source_path);
+    if matches!(policy, AttachmentSourcePolicy::ConfinedRoots(_)) {
+        policy.validate_path(path).map_err(|error| LocalAttachmentFailure::io(
+            &source_ref.id,
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.to_string()),
+        ))?;
+        return if source_ref.kind == LocalAttachmentKind::File {
+            Ok(())
+        } else {
+            Err(LocalAttachmentFailure::kind_changed(&source_ref.id))
+        };
+    }
     let metadata =
         fs::metadata(path).map_err(|error| LocalAttachmentFailure::io(&source_ref.id, error))?;
     let actual_kind = if metadata.is_file() {
@@ -960,6 +1057,110 @@ mod tests {
         let mut malformed = serde_json::to_value([source_ref]).unwrap();
         malformed[0]["unexpected"] = serde_json::json!(true);
         assert!(parse_source_attachments(&malformed.to_string()).is_err());
+    }
+
+    #[test]
+    fn confined_roots_allow_tenant_uploads_and_camp_files() {
+        let root = std::env::temp_dir().join(format!("tenant-sources-{}", Uuid::new_v4()));
+        let data = root.join("users/alice/core");
+        let camp_files = root.join("users/alice/camp-files");
+        let upload = data.join("uploads/attempt/source");
+        fs::create_dir_all(upload.parent().unwrap()).unwrap();
+        fs::create_dir_all(&camp_files).unwrap();
+        fs::write(&upload, b"upload").unwrap();
+        let artifact = camp_files.join("artifact.txt");
+        fs::write(&artifact, b"artifact").unwrap();
+        let refs = [upload, artifact].map(|path| observe_source_attachment(&path, "file", None).unwrap());
+        let policy = AttachmentSourcePolicy::for_request(false, &data, &camp_files);
+        validate_source_attachments_with_policy(&refs, &policy).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn confined_roots_reject_external_sibling_collision_traversal_and_non_files() {
+        let root = std::env::temp_dir().join(format!("tenant-reject-{}", Uuid::new_v4()));
+        let data = root.join("users/alice/core");
+        let uploads = data.join("uploads");
+        fs::create_dir_all(&uploads).unwrap();
+        let seed = uploads.join("source");
+        fs::write(&seed, b"safe").unwrap();
+        let reference = observe_source_attachment(&seed, "file", None).unwrap();
+        let policy = AttachmentSourcePolicy::for_request(false, &data, &root.join("users/alice/camp-files"));
+        for path in [
+            PathBuf::from("/etc/passwd"),
+            root.join("users/bob/core/uploads/source"),
+            root.join("owner-secret"),
+            data.join("uploads-evil/x"),
+            uploads.join("../uploads/source"),
+            PathBuf::from("uploads/source"),
+            uploads.clone(),
+        ] {
+            let mut source = reference.clone();
+            source.source_path = path.to_string_lossy().into_owned();
+            assert!(validate_source_attachment_with_policy(&source, &policy).is_err(), "{}", path.display());
+        }
+        let missing_root = AttachmentSourcePolicy::ConfinedRoots(vec![data.join("not-created")]);
+        assert!(validate_source_attachment_with_policy(&reference, &missing_root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn confined_roots_reject_symlink_parents_leaf_hardlinks_and_special_nodes() {
+        use std::os::unix::{fs::symlink, net::UnixListener};
+        let root = PathBuf::from("/tmp").join(format!("ts-{}", Uuid::new_v4()));
+        let uploads = root.join("uploads");
+        let outside = root.join("outside");
+        fs::create_dir_all(&uploads).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("secret");
+        fs::write(&target, b"secret").unwrap();
+        symlink(&target, uploads.join("leaf")).unwrap();
+        symlink(&outside, uploads.join("parent")).unwrap();
+        fs::hard_link(&target, uploads.join("hardlink")).unwrap();
+        let socket = UnixListener::bind(uploads.join("socket")).unwrap();
+        let policy = AttachmentSourcePolicy::ConfinedRoots(vec![uploads.clone()]);
+        let reference = observe_source_attachment(&target, "file", None).unwrap();
+        for leaf in ["leaf", "parent/secret", "hardlink", "socket"] {
+            let mut source = reference.clone();
+            source.source_path = uploads.join(leaf).to_string_lossy().into_owned();
+            assert!(validate_source_attachment_with_policy(&source, &policy).is_err(), "{leaf}");
+        }
+        drop(socket);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unrestricted_owner_preserves_files_and_directories_outside_roots() {
+        let root = std::env::temp_dir().join(format!("owner-sources-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("source");
+        fs::write(&file, b"owner").unwrap();
+        let refs = [
+            observe_source_attachment(&file, "file", None).unwrap(),
+            observe_source_attachment(&root, "directory", None).unwrap(),
+        ];
+        validate_source_attachments(&refs).unwrap();
+        validate_source_attachments_with_policy(&refs, &AttachmentSourcePolicy::UnrestrictedOwner).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unrestricted_owner_preserves_symlinks_and_hardlinks() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("owner-links-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let target = root.join("target");
+        fs::write(&target, b"owner").unwrap();
+        symlink(&target, root.join("symlink")).unwrap();
+        fs::hard_link(&target, root.join("hardlink")).unwrap();
+        for leaf in ["symlink", "hardlink"] {
+            let source = observe_source_attachment(&root.join(leaf), "file", None).unwrap();
+            validate_source_attachment(&source).unwrap();
+            validate_source_attachment_with_policy(&source, &AttachmentSourcePolicy::UnrestrictedOwner).unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

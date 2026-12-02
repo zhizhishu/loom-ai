@@ -31,6 +31,7 @@ pub(super) struct Downloads {
 struct Ticket {
     session: Weak<Session>,
     target: resources::DownloadTarget,
+    tenant_root_guard: Option<PathBuf>,
     expires: Instant,
     active: Arc<Semaphore>,
     completed: AtomicBool,
@@ -195,12 +196,13 @@ pub(super) async fn prepare(
         if target.name.is_empty() || matches!(target.name.as_str(), "." | "..") {
             target.name = "attachment".to_owned();
         }
-        let (_, size) = open(&target.path, permit).await?;
+        let (_, size) = open(&target.path, target.tenant_root_guard.as_deref(), permit).await?;
         state.downloads.check_size(size)?;
         ensure!(state.sessions.is_live(&session), "session_required");
         let token = new_token()?;
         let ticket = Arc::new(Ticket {
             session: Arc::downgrade(&session),
+            tenant_root_guard: target.tenant_root_guard.clone(),
             target,
             expires: Instant::now() + ADMISSION_WINDOW,
             active: Arc::new(Semaphore::new(1)),
@@ -229,12 +231,17 @@ pub(super) async fn prepare(
 }
 
 /// Keep capacity in the blocking task itself, even if its HTTP future is dropped.
-async fn open(
+pub(super) async fn open(
     path: &std::path::Path,
+    tenant_root_guard: Option<&std::path::Path>,
     capacity: impl Send + 'static,
 ) -> Result<(std::fs::File, u64)> {
     let path = path.to_owned();
+    let guard = tenant_root_guard.map(std::path::Path::to_owned);
     resources::blocking(capacity, move || {
+        if let Some(root) = &guard {
+            resources::check_tenant_path(root, &path)?;
+        }
         let file = open_resolved_file_without_following(&path).map_err(|error| {
             let code = if error.to_string() == "resolved file is not regular" {
                 "not_regular_file"
@@ -250,6 +257,9 @@ async fn open(
             };
             error.context(code)
         })?;
+        if let Some(root) = &guard {
+            resources::check_tenant_path(root, &path)?;
+        }
         let size = file.metadata().context("file_unreadable")?.len();
         Ok((file, size))
     })
@@ -284,13 +294,18 @@ pub(super) async fn file(
     State(state): State<WebState>,
     Path(token): Path<String>,
     method: Method,
+    headers: HeaderMap,
 ) -> Response {
     let result = async {
         let ticket = state.downloads.lookup(&token)?;
         let session = ticket.session.upgrade().context("session_required")?;
         ensure!(state.sessions.is_live(&session), "session_required");
+        if ticket.tenant_root_guard.is_some() && headers.contains_key(header::AUTHORIZATION) {
+            let caller = bearer_session(&state, &headers).context("session_required")?;
+            check_ticket_session(&session, &caller)?;
+        }
         let prepare = state.downloads.preparing.clone().try_acquire_owned().context("download_capacity")?;
-        let (file, size) = open(&ticket.target.path, prepare).await?;
+        let (file, size) = open(&ticket.target.path, ticket.tenant_root_guard.as_deref(), prepare).await?;
         state.downloads.check_size(size)?;
         ensure!(state.sessions.is_live(&session), "session_required");
         let body = if method == Method::HEAD || size == 0 {
@@ -348,6 +363,56 @@ pub(super) async fn file(
             .body(body)?)
     }.await;
     result.unwrap_or_else(failure)
+}
+
+fn check_ticket_session(bound: &Arc<Session>, caller: &Arc<Session>) -> Result<()> {
+    ensure!(Arc::ptr_eq(bound, caller), "source_not_authorized");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn member_ticket_cannot_be_used_by_another_session() {
+        let administrator = new_token().unwrap();
+        let roster = auth::CloudUsers::parse(&format!("member-a={},member-b={}", new_token().unwrap(), new_token().unwrap()));
+        let sessions = Sessions::new_with_cloud_users(&administrator, roster).unwrap();
+        let grant = sessions.authorize_cloud_login(&administrator).ok().unwrap();
+        let a = sessions.find_cloud_user("member-a").unwrap();
+        let b = sessions.find_cloud_user("member-b").unwrap();
+        let (_, a) = sessions.issue_cloud(grant.generation, new_token().unwrap(), &a).ok().unwrap();
+        let (_, b) = sessions.issue_cloud(grant.generation, new_token().unwrap(), &b).ok().unwrap();
+        assert!(check_ticket_session(&a, &a).is_ok());
+        assert!(check_ticket_session(&a, &b).is_err());
+        sessions.revoke(&a).unwrap();
+        assert!(!sessions.is_live(&a));
+        assert!(sessions.is_live(&b));
+    }
+
+    #[tokio::test]
+    async fn guarded_open_rechecks_tenant_and_rejects_a_swapped_link() {
+        let base = std::env::temp_dir().join(format!("download-guard-{}", uuid::Uuid::new_v4()));
+        let a = base.join("a");
+        let b = base.join("b");
+        let path = a.join("core/uploads/attempt/source");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(b.join("core/uploads")).unwrap();
+        std::fs::write(&path, b"member-a").unwrap();
+        assert_eq!(open(&path, Some(&a), ()).await.unwrap().1, 8);
+        assert!(open(&path, Some(&b), ()).await.is_err());
+        #[cfg(unix)]
+        {
+            let foreign = b.join("core/uploads/source");
+            std::fs::write(&foreign, b"member-b").unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&foreign, &path).unwrap();
+            assert!(open(&path, Some(&a), ()).await.is_err());
+            std::fs::remove_file(&path).unwrap();
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }
 
 async fn pump(file: std::fs::File, size: u64, tx: &mpsc::Sender<Option<Bytes>>) -> Result<()> {

@@ -678,16 +678,9 @@ fn routes(state: WebState) -> Router {
         .route("/nodes/runs/{run_id}/output/{from}", get(nodes::output))
         .route("/nodes/{node_id}/revoke", post(nodes::revoke))
         .route(
-            "/uploads",
-            post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_BYTES + 16384)),
-        )
-        .route("/uploads/reconcile", post(uploads::reconcile))
-        .route(
             "/avatars",
             post(avatars::avatar).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
         )
-        .route("/downloads", post(downloads::prepare))
-        .route("/attachments", post(resources::attachment))
         .route("/workspaces", post(workspaces::browse))
         .route("/files", post(resources::files))
         .route("/files/bytes", post(resources::binary))
@@ -727,6 +720,13 @@ fn routes(state: WebState) -> Router {
         ))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     let authenticated: Router<WebState> = Router::new()
+        .route(
+            "/uploads",
+            post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_BYTES + 16384)),
+        )
+        .route("/uploads/reconcile", post(uploads::reconcile))
+        .route("/downloads", post(downloads::prepare))
+        .route("/attachments", post(resources::attachment))
         .route("/capabilities", get(capabilities))
         .route("/request", post(request))
         .route("/events", get(events))
@@ -1093,11 +1093,15 @@ async fn require_owner(State(state): State<WebState>, req: Request, next: Next) 
     let Some(session) = session else {
         return error(StatusCode::UNAUTHORIZED, "session_required");
     };
-    if session_role(&state, &session) != Some(UserRole::Owner) {
-        // The same small denial every other boundary refusal uses.
-        return error(StatusCode::NOT_FOUND, "resource_not_found");
+    if let Some(denial) = owner_route_denial(session_role(&state, &session)) {
+        return denial;
     }
     next.run(req).await
+}
+
+fn owner_route_denial(role: Option<UserRole>) -> Option<Response> {
+    (role != Some(UserRole::Owner))
+        .then(|| error(StatusCode::NOT_FOUND, "resource_not_found"))
 }
 
 #[derive(Deserialize)]
@@ -1267,14 +1271,9 @@ async fn finish_login(
     match result {
         Ok((token, session)) => {
             let mut body = json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"token":token,"clientId":session.client_id,"cloudUser":state.sessions.cloud_user(&session),"deviceId":session.device_id,"epoch":state.epoch,"channels":if !member && state.channels.is_some() { "desktop" } else { "unsupported" }});
-            // A member has no Host file transfers, Host channels or Owner editor: the
-            // tenant surface is a separate, currently unavailable seam, and claiming
-            // otherwise would invite uploads this boundary cannot place safely.
-            body["fileTransfers"] = if member {
-                json!({"enabled": false, "reason": "tenant_file_transfers_unavailable"})
-            } else {
-                downloads::capabilities(&state)
-            };
+            // Tenant uploads and downloads are resolved from the proved Session;
+            // Host channels and Owner editor proofs remain unavailable to members.
+            body["fileTransfers"] = downloads::capabilities(&state);
             if !member {
                 body["editorProof"] = identity["proof"].clone();
                 body["ownerId"] = identity["ownerId"].clone();
@@ -1339,7 +1338,7 @@ async fn resume_session(
                 "clientId": session.client_id,
                 "cloudUser": state.sessions.cloud_user(&session),
                 "deviceId": session.device_id,
-                "fileTransfers": {"enabled": false, "reason": "tenant_file_transfers_unavailable"},
+                "fileTransfers": downloads::capabilities(&state),
                 "channels": "unsupported",
             });
             identity
@@ -1765,11 +1764,9 @@ async fn capabilities(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
 ) -> Json<Value> {
-    // A member is told the truth about its own surface: Host uploads, Host downloads,
-    // the Host channel bridge and the approval UI all belong to the Owner's machine
-    // and its nodes, and the tenant file-transfer seam does not exist yet.
+    // Members transfer only their own tenant attachments, never Host files.
     match session_role(&state, &session) {
-        Some(UserRole::Member) => Json(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":false,"approval":false,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":{"enabled":false,"reason":"tenant_file_transfers_unavailable"},"channels":"unsupported"})),
+        Some(UserRole::Member) => Json(json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":false,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":"unsupported","workspaces":false,"nodes":false,"updates":false})),
         _ => Json(
             json!({"protocolVersion":HOST_WEB_PROTOCOL_VERSION,"epoch":state.epoch,"read":true,"composer":true,"uploads":true,"approval":true,"nativeFilePicker":false,"desktopWindow":false,"releaseQualified":false,"fileTransfers":downloads::capabilities(&state),"channels":if state.channels.is_some() { "desktop" } else { "unsupported" }}),
         ),
@@ -1983,9 +1980,10 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
     match method {
         "camp.messages.send" => params.as_object().is_some_and(|p| {
             p.keys().all(|k|matches!(k.as_str(), "commandId"|"threadId"|"content"|"sourceAttachments"|"quotes"|"replyToThreadMessageId"|"execution"))
-            && ["sourceAttachments", "quotes"].iter().all(|k|p.get(*k).is_none_or(|v|v.as_array().is_some_and(Vec::is_empty)))
+            && p.get("quotes").is_none_or(|v|v.as_array().is_some_and(Vec::is_empty))
+            && p.get("sourceAttachments").is_none_or(|v| v.as_array().is_some_and(|sources| sources.len() <= 10 && sources.iter().all(|source| serde_json::from_value::<loom_core::local_attachment_source::LocalAttachmentSourceRef>(source.clone()).is_ok())))
             && p.get("execution").is_none_or(serde_json::Value::is_null)
-            && p.get("content").and_then(|v|v.get("segments")).and_then(serde_json::Value::as_array).is_some_and(|v| !v.is_empty() && v.iter().all(|seg|seg.as_object().is_some_and(|o|o.len()==2 && o.get("kind").and_then(|v|v.as_str())==Some("text") && o.get("text").is_some_and(serde_json::Value::is_string))))
+            && p.get("content").and_then(|v|v.get("segments")).and_then(serde_json::Value::as_array).is_some_and(|v| (!v.is_empty() || p.get("sourceAttachments").and_then(Value::as_array).is_some_and(|sources| !sources.is_empty())) && v.iter().all(|seg|seg.as_object().is_some_and(|o|o.len()==2 && o.get("kind").and_then(|v|v.as_str())==Some("text") && o.get("text").is_some_and(serde_json::Value::is_string))))
         }),
         "threads.create" | "camps.create" => params.as_object().is_some_and(|p| {
             ["workspace", "projectPath", "projectRoot", "cwd", "directory", "runtime"].iter()
@@ -2002,6 +2000,51 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
         "notifications.acknowledge" | "singleChat.list" | "singleChat.get" => true,
         _ => false,
     }
+}
+
+/// Private Host-to-tenant-child stdin gate: admits member operations plus the
+/// exact Host-owned upload/attachment internal RPCs. Browser `/api/v1/request`
+/// NEVER calls this — it remains on [`member_operation_allowed`].
+pub fn tenant_core_operation_allowed(method: &str, params: &serde_json::Value) -> bool {
+    member_operation_allowed(method, params)
+        || matches!(
+            method,
+            "host.upload.bind"
+                | "host.upload.reconcile"
+                | "host.upload.pastedTextRoot"
+                | "host.upload.removePastedText"
+                | "host.upload.discardPastedText"
+                | "host.upload.restore"
+                | "host.attachment.resolve"
+        )
+}
+
+/// A tenant path alone is not a capability: require the same editor's upload
+/// receipt in this room, then compare every filesystem-bearing source field.
+async fn authorize_member_source(
+    state: &WebState,
+    session: &Session,
+    tenant: &tenants::TenantHandle,
+    thread_id: &Value,
+    source: &Value,
+) -> Result<()> {
+    let source: loom_core::local_attachment_source::LocalAttachmentSourceRef = serde_json::from_value(source.clone())?;
+    let root = state.tenants.user_root_dir(&session.cloud_user_id)?;
+    resources::check_tenant_path(&root, std::path::Path::new(&source.source_path))?;
+    let reply = tenant.core.request_for_editor_as_owner(
+        "host.upload.restore",
+        json!({"threadId":thread_id,"attachmentRefIds":[source.id]}),
+        DraftClient::verified_web(&session.client_id)?, false,
+    ).await?;
+    ensure!(reply.error.is_none(), "source_not_authorized");
+    let views = reply.result.context("source_not_authorized")?;
+    let view = &views[0];
+    ensure!(view["id"] == source.id && view["sourcePath"] == source.source_path
+        && view["displayName"] == source.display_name && view["kind"] == "file"
+        && source.kind == loom_core::local_attachment_source::LocalAttachmentKind::File
+        && view["mediaType"] == json!(source.media_type)
+        && view["byteSize"] == json!(source.observed_byte_size), "source_not_authorized");
+    Ok(())
 }
 
 async fn member_request(
@@ -2057,6 +2100,15 @@ async fn member_request(
     let Ok(editor) = DraftClient::verified_web(&session.client_id) else {
         return error(StatusCode::UNAUTHORIZED, "session_required");
     };
+    if body.operation.method() == "camp.messages.send" {
+        if let Some(sources) = body.params["sourceAttachments"].as_array() {
+            for source in sources {
+                if authorize_member_source(&state, &session, &tenant, &body.params["threadId"], source).await.is_err() {
+                    return error(StatusCode::FORBIDDEN, "source_not_authorized");
+                }
+            }
+        }
+    }
     let result = tokio::time::timeout(
         body.operation.timeout(),
         tenant.core.request_for_editor_as_owner(
@@ -2964,6 +3016,59 @@ mod tests {
         is_settings_deep_link, json, last_event_id, parse_cursor,
     };
     use axum::http::{HeaderMap, HeaderValue};
+
+    #[tokio::test]
+    async fn member_host_routes_keep_the_not_found_owner_gate() {
+        let source = include_str!("lib.rs");
+        let host_routes = source.split("let host_global = Router::new()").nth(1).unwrap()
+            .split("let auth_public:").next().unwrap();
+        for route in ["/files", "/files/bytes", "/nodes"] {
+            assert!(host_routes.contains(format!(".route(\"{route}\"").as_str()));
+        }
+        assert!(host_routes.contains("require_owner"));
+        let admin_routes = source.split("let admin: Router<WebState>").nth(1).unwrap()
+            .split("let authenticated:").next().unwrap();
+        assert!(admin_routes.contains("require_owner"));
+        let denial = super::owner_route_denial(Some(super::UserRole::Member)).unwrap();
+        assert_eq!(denial.status(), axum::http::StatusCode::NOT_FOUND);
+        let bytes = axum::body::to_bytes(denial.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["error"]["code"], "resource_not_found");
+        assert!(super::owner_route_denial(Some(super::UserRole::Owner)).is_none());
+    }
+
+    #[test]
+    fn member_send_keeps_execution_and_workspace_restrictions() {
+        let mut params = json!({"commandId":"fixture", "threadId":"fixture",
+            "content":{"version":2,"segments":[{"kind":"text","text":"hello"}]},
+            "sourceAttachments":[],"quotes":[],"execution":null});
+        assert!(super::member_operation_allowed("camp.messages.send", &params));
+        params["sourceAttachments"] = json!([{"sourcePath":"/etc/passwd"}]);
+        assert!(!super::member_operation_allowed("camp.messages.send", &params));
+        params["sourceAttachments"] = json!([{"id":uuid::Uuid::new_v4().to_string(),
+            "sourcePath":"/tenant/core/uploads/attempt/source", "displayName":"own.txt",
+            "kind":"file", "mediaType":null,"observedByteSize":8}]);
+        assert!(super::member_operation_allowed("camp.messages.send", &params));
+        params["content"]["segments"] = json!([]);
+        assert!(super::member_operation_allowed("camp.messages.send", &params));
+        params["execution"] = json!({"nodeId":"host"});
+        assert!(!super::member_operation_allowed("camp.messages.send", &params));
+        assert!(!super::member_operation_allowed("camps.create", &json!({"workspace":"/host"})));
+        assert!(!super::member_operation_allowed("nodes.list", &json!({})));
+        for internal in [
+            "host.upload.bind",
+            "host.upload.reconcile",
+            "host.upload.pastedTextRoot",
+            "host.upload.removePastedText",
+            "host.upload.discardPastedText",
+            "host.upload.restore",
+            "host.attachment.resolve",
+        ] {
+            assert!(!super::member_operation_allowed(internal, &json!({})), "{internal} must remain closed to browser /request");
+            assert!(super::tenant_core_operation_allowed(internal, &json!({})), "{internal} must be admitted on private tenant-core pipe");
+        }
+        assert!(!super::tenant_core_operation_allowed("host.editor.resolve", &json!({})));
+        assert!(!super::tenant_core_operation_allowed("nodes.list", &json!({})));
+    }
 
     /// The epoch of the process under test. Cursors from any other value belong
     /// to another process epoch, which is every restart.

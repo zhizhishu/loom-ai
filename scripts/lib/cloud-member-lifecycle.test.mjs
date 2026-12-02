@@ -378,10 +378,13 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const aLogin = status(await signIn(ticketOf(aDone)), 200)
     const aToken = aLogin.json.token
     assert.equal(aLogin.json.cloudUser.role, 'member')
-    assert.deepEqual(aLogin.json.fileTransfers, { enabled: false, reason: 'tenant_file_transfers_unavailable' })
+    assert.equal(aLogin.json.fileTransfers.nativeDownload, true)
+    assert.equal(aLogin.json.fileTransfers.uploadMaxBytes, 30 * 1024 * 1024)
     const aCaps = status(await capable(aToken), 200).json
-    assert.equal(aCaps.uploads, false)
-    assert.equal(aCaps.fileTransfers.enabled, false)
+    assert.equal(aCaps.uploads, true)
+    assert.equal(aCaps.fileTransfers.nativeDownload, true)
+    for (const capability of ['workspaces', 'nodes', 'updates']) assert.equal(aCaps[capability], false)
+    assert.equal(aCaps.channels, 'unsupported')
 
     stage = 'invite B admits its verified Google address'
     const inviteB = status(await call('admin/invites', { method: 'POST', token: ownerToken, body: { note: 'Fixture member B', ttlSecs: 600, allowedEmail: 'b@fixture.test' } }), 201).json
@@ -465,19 +468,75 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.equal(ownerOpen.result, null)
     assert.ok(ownerOpen.error, 'the owner business never runs on a member tenant')
 
-    stage = 'member A sends business text in its own room'
+    stage = 'member A uploads real multipart bytes into its own tenant'
+    const uploadCommand = randomUUID()
+    const uploadIntent = { commandId: uploadCommand, threadId: campId, expectedRevision: 0,
+      displayName: 'uploaded-member-a.txt', byteSize: Buffer.byteLength(ATTACHMENT_TEXT),
+      sha256: createHash('sha256').update(ATTACHMENT_TEXT).digest('hex') }
+    const multipart = new FormData()
+    multipart.append('intent', JSON.stringify(uploadIntent))
+    multipart.append('file', new Blob([ATTACHMENT_TEXT], { type: 'text/plain' }), uploadIntent.displayName)
+    const uploaded = status(await fetch(`${origin}/api/v1/uploads`, {
+      method: 'POST', headers: { Origin: origin, Authorization: `Bearer ${aToken}`, 'x-rovai-upload-command-id': uploadCommand },
+      body: multipart, signal: AbortSignal.timeout(30_000)
+    }), 200)
+    const uploadedSource = (await uploaded.json()).draft
+    assert.equal(uploadedSource.id, uploadCommand)
+    const userIdFromLogin = aLogin.json.cloudUser.id
+    const tenantUploads = join(data, 'users', userIdFromLogin, 'core', 'uploads')
+    assert.equal(uploadedSource.sourcePath.startsWith(`${tenantUploads}/`), true)
+    assert.equal((await lstat(tenantUploads)).mode & 0o777, 0o700)
+    assert.equal(await readFile(uploadedSource.sourcePath, 'utf8'), ATTACHMENT_TEXT)
+
+    stage = 'only A reconciles and downloads its uploaded attachment'
+    assert.equal(status(await call('uploads/reconcile', { method: 'POST', token: aToken, body: uploadIntent }), 200).json.draft.id, uploadCommand)
+    const bReconcile = status(await call('uploads/reconcile', { method: 'POST', token: bToken, body: uploadIntent }), 200).json
+    assert.equal(bReconcile.draft, undefined)
+    const attachmentSource = { kind: 'attachment', threadId: campId,
+      locator: { owner: 'composer', threadId: campId, attachmentRefId: uploadCommand } }
+    const prepareAttachment = token => call('downloads', { method: 'POST', token, body: { kind: 'source', source: attachmentSource } })
+    const aTicket = status(await prepareAttachment(aToken), 200).json
+    const ticketRoute = aTicket.url.replace('/api/v1/', '')
+    assert.equal(status(await download(ticketRoute, aToken), 200).bytes.toString('utf8'), ATTACHMENT_TEXT)
+    // Native browser `<a href>` downloads carry no Authorization header and rely on the live-session ticket.
+    const nativeBrowserGet = await fetch(`${origin}${aTicket.url}`, { redirect: 'manual', signal: AbortSignal.timeout(30_000) })
+    assert.equal(nativeBrowserGet.status, 200)
+    assert.equal(await nativeBrowserGet.text(), ATTACHMENT_TEXT)
+    status(await fetch(`${origin}${aTicket.url}`, { method: 'HEAD', headers: { Origin: origin, Authorization: `Bearer ${aToken}` } }), 200)
+    status(await prepareAttachment(bToken), 403)
+    status(await download(ticketRoute, bToken), 403)
+    status(await call('attachments', { method: 'POST', token: bToken, body: attachmentSource.locator }), 404)
+    assert.equal(status(await call('attachments', { method: 'POST', token: aToken, body: attachmentSource.locator }), 200).text, ATTACHMENT_TEXT)
+    for (const source of [{ kind: 'child_of_handle', parentHandleId: 'foreign', rawReference: '/etc/passwd' }, { kind: 'camp_workspace', threadId: campId, rawReference: '/etc/passwd' }]) {
+      status(await call('downloads', { method: 'POST', token: aToken, body: { kind: 'source', source } }), 403)
+    }
+    status(await call('downloads', { method: 'POST', token: aToken, body: { kind: 'preview', handleId: 'foreign' } }), 403)
+
+    stage = 'members cannot submit a host absolute path as a source'
+    const forged = await request(aToken, 'camp.messages.send', {
+      commandId: randomUUID(), threadId: campId,
+      content: { version: 2, segments: [{ kind: 'text', text: 'forged host path' }] },
+      sourceAttachments: [{ ...uploadedSource, sourcePath: join(data, 'mcp.json') }], quotes: [], execution: null
+    })
+    status(forged, 403)
+    assert.equal(forged.json.error.code, 'source_not_authorized')
+    status(await request(bToken, 'camp.messages.send', {
+      commandId: randomUUID(), threadId: campId,
+      content: { version: 2, segments: [{ kind: 'text', text: 'foreign source' }] },
+      sourceAttachments: [uploadedSource], quotes: [], execution: null
+    }), 403)
+
+    stage = 'member A sends business text with its uploaded source in its own room'
     const sent = status(await request(aToken, 'camp.messages.send', {
       commandId: randomUUID(), threadId: campId,
       content: { version: 2, segments: [{ kind: 'text', text: BUSINESS_TEXT }] },
-      sourceAttachments: [], quotes: [], replyToThreadMessageId: null, execution: null
+      sourceAttachments: [uploadedSource], quotes: [], replyToThreadMessageId: null, execution: null
     }), 200).json
     assert.equal(sent.error, null)
     assert.notEqual(sent.result.commandResult.status, 'rejected')
 
-    stage = 'member uploads and host attachments are refused'
-    // A member never hands Host bytes, or a Host-absolute source path, to a chat
-    // RPC: uploads, attachments and files belong to the Owner's own machine.
-    for (const route of ['uploads', 'attachments', 'files']) {
+    stage = 'host files remain refused to members'
+    for (const route of ['files', 'files/bytes']) {
       const refused = await call(route, { method: 'POST', token: aToken })
       status(refused, 404)
       assert.equal(refused.json.error.code, 'resource_not_found', `${route} stays Owner-only`)
@@ -488,10 +547,8 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.ok(userIdA, 'member A is listed by display name')
 
     stage = 'a controlled business file is pre-placed in the tenant camp-files root'
-    // Fixture pre-placement, NOT an upload: no request carried these bytes, and
-    // the member surface above proves it cannot. The file is written straight
-    // into member A's own tenant business root so the Owner console's read-only
-    // seam can be exercised without inventing an upload path that must not exist.
+    // Keep the original camp-files read/export fixture as well as the actual
+    // multipart upload above; neither expands the business export roots.
     const tenantCampFiles = join(data, 'users', userIdA.id, 'camp-files')
     await mkdir(tenantCampFiles, { recursive: true, mode: 0o700 })
     await writeFile(join(tenantCampFiles, ATTACHMENT_NAME), ATTACHMENT_TEXT)
@@ -510,7 +567,10 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     for (const required of ['camp', 'camp_member', 'camp_message']) assert.ok(inspectTables.includes(required), `${required} is part of the business snapshot`)
     assert.ok(inspect.tables.find(table => table.table === 'camp').rows.some(row => row.id === campId), 'the room exists in the business snapshot')
     assert.ok(inspect.tables.find(table => table.table === 'camp_message').rows.some(row => row.body === BUSINESS_TEXT), 'raw business text survives unmodified')
-    assert.ok(inspect.files.count >= 1, 'the controlled business file is in the manifest')
+    assert.ok(inspect.files.count >= 2, 'the controlled file and sent upload are in the manifest')
+    const sentUpload = inspect.files.entries.find(entry => entry.path.startsWith('attachments/') && entry.path.endsWith(`/${uploadIntent.displayName}`))
+    assert.ok(sentUpload, 'the sent upload is exported through camp_message source attachment registration')
+    assert.equal(sentUpload.size, uploadIntent.byteSize)
     const filesBeforeDisable = inspect.files.count
     const registered = inspect.files.entries.find(entry => entry.path === `camp-files/${ATTACHMENT_NAME}`)
     assert.ok(registered, 'the tenant listing names the file that was placed')
@@ -523,6 +583,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     assert.equal(bytes.headers.get('content-type'), 'application/octet-stream')
     assert.equal(bytes.headers.get('content-disposition'), `attachment; filename="${ATTACHMENT_NAME}"`)
     assert.equal(bytes.text, ATTACHMENT_TEXT, 'the owner reads the original bytes')
+    assert.equal(status(await call(`admin/users/${userIdA.id}/inspect/file?path=${encodeURIComponent(sentUpload.path)}`, { token: ownerToken }), 200).text, ATTACHMENT_TEXT)
 
     stage = 'the gzipped business export carries only the nine tables'
     const bundleReply = await download(`admin/users/${userIdA.id}/export`, ownerToken)
@@ -543,6 +604,10 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const exported = bundle.files.find(entry => entry.path === `camp-files/${ATTACHMENT_NAME}`)
     assert.ok(exported, 'the exported file list carries the controlled business file')
     assert.equal(Buffer.from(exported.inlineBase64, 'base64').toString('utf8'), ATTACHMENT_TEXT)
+    const uploadedExport = bundle.files.find(entry => entry.path === sentUpload.path)
+    assert.ok(uploadedExport)
+    assert.equal(uploadedExport.sha256, uploadIntent.sha256)
+    assert.equal(Buffer.from(uploadedExport.inlineBase64, 'base64').toString('utf8'), ATTACHMENT_TEXT)
 
     stage = 'the gzipped sqlite export holds only the nine business tables'
     const sqliteReply = await download(`admin/users/${userIdA.id}/export/sqlite`, ownerToken)
@@ -578,6 +643,7 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     status(aAfterDisable, 401)
     assert.equal(aAfterDisable.json.error.code, 'session_required')
     assert.equal((await request(aToken, 'members.list', {})).status, 401)
+    status(await download(ticketRoute, aToken), 401)
     status(await capable(bToken), 200)
 
     stage = 'disabled member data stays inspectable'
@@ -595,8 +661,19 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     const againLogin = status(await signIn(ticketOf(againDone)), 200)
     const againToken = againLogin.json.token
     assert.equal(againLogin.json.cloudUser.id, userIdA.id)
+    status(await download(ticketRoute, againToken), 401)
     const retainedAgain = status(await request(againToken, 'camps.open', { threadId: campId, traceId: randomUUID() }), 200).json
     assert.equal(retainedAgain.error, null, 'the retained tenant camp reopens for its own member')
+
+    stage = 'retained message attachments download after relogin but not after logout'
+    const sentMessage = inspect.tables.find(table => table.table === 'camp_message').rows.find(row => row.body === BUSINESS_TEXT)
+    const retainedTicket = status(await call('downloads', { method: 'POST', token: againToken,
+      body: { kind: 'source', source: { kind: 'attachment', threadId: campId,
+        locator: { owner: 'message', threadId: campId, messageId: sentMessage.id, attachmentRefId: uploadCommand } } } }), 200).json
+    const retainedRoute = retainedTicket.url.replace('/api/v1/', '')
+    assert.equal(status(await download(retainedRoute, againToken), 200).bytes.toString('utf8'), ATTACHMENT_TEXT)
+    status(await call('logout', { method: 'POST', token: againToken }), 204)
+    status(await download(retainedRoute, againToken), 401)
 
     stage = 'closing the gate ends member sessions'
     const closed = status(await call('admin/settings', { method: 'PATCH', token: ownerToken, body: { allowMemberLogin: false } }), 200).json

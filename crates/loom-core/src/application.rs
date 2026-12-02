@@ -114,8 +114,7 @@ use loom_core::{
         builtin_tool_description, recovery_for_operation_error,
     },
     camp_attachment::{
-        ThreadAttachmentStore, desktop_target_for_source_attachment,
-        legacy_attachment_belongs_to_owner, preview_source_attachment,
+        ThreadAttachmentStore, legacy_attachment_belongs_to_owner,
     },
     camp_attachment_publication::unresolved_publication_camp_ids,
     camp_attachment_view::{PreparedThreadAttachmentCleanup, ThreadAttachmentViewStore},
@@ -2121,11 +2120,19 @@ struct AddSingleChatPendingSourceAttachmentFromPathParams {
     media_type: Option<String>,
 }
 
-async fn add_single_chat_source_attachment_from_path(
+async fn add_single_chat_source_attachment_from_path_for_request(
     database: &Mutex<Database>,
     output: &mpsc::UnboundedSender<String>,
     params: AddSingleChatSourceAttachmentFromPathParams,
+    is_owner: bool,
 ) -> Result<Value> {
+    let policy = {
+        let database = database.lock().await;
+        loom_core::local_attachment_source::AttachmentSourcePolicy::for_database_request(
+            is_owner, &database,
+        )
+    };
+    policy.validate_path(Path::new(&params.source_path))?;
     let source_path = params.source_path.clone();
     let display_name = params.display_name.clone();
     let media_type = params.media_type.clone();
@@ -2140,7 +2147,7 @@ async fn add_single_chat_source_attachment_from_path(
     .context("Single Chat Source Attachment observation task failed")??;
     let snapshot = {
         let mut database = database.lock().await;
-        SingleChatService::default().add_source_attachment(
+        SingleChatService::default().with_source_policy(policy).add_source_attachment(
             &mut database,
             &params.conversation_id,
             params.expected_draft_revision,
@@ -2158,11 +2165,19 @@ async fn add_single_chat_source_attachment_from_path(
     Ok(serde_json::to_value(snapshot)?)
 }
 
-async fn add_single_chat_pending_source_attachment_from_path(
+async fn add_single_chat_pending_source_attachment_from_path_for_request(
     database: &Mutex<Database>,
     output: &mpsc::UnboundedSender<String>,
     params: AddSingleChatPendingSourceAttachmentFromPathParams,
+    is_owner: bool,
 ) -> Result<Value> {
+    let policy = {
+        let database = database.lock().await;
+        loom_core::local_attachment_source::AttachmentSourcePolicy::for_database_request(
+            is_owner, &database,
+        )
+    };
+    policy.validate_path(Path::new(&params.source_path))?;
     let source_path = params.source_path.clone();
     let display_name = params.display_name.clone();
     let media_type = params.media_type.clone();
@@ -2177,7 +2192,7 @@ async fn add_single_chat_pending_source_attachment_from_path(
     .context("Single Chat pending Source Attachment observation task failed")??;
     let snapshot = {
         let mut database = database.lock().await;
-        SingleChatService::default().add_pending_source_attachment(
+        SingleChatService::default().with_source_policy(policy).add_pending_source_attachment(
             &mut database,
             params.camp_id.as_str(),
             &params.conversation_id,
@@ -2827,6 +2842,8 @@ struct Core {
     database: Arc<Mutex<Database>>,
     // Always acquire before database; pure-text publication bypasses this guard.
     pasted_text_operations: Mutex<()>,
+    // Trusted transport identity only: once confined, this instance never widens again.
+    tenant_confined_attachment_policy: std::sync::atomic::AtomicBool,
     notification_interruption_reader: Mutex<NotificationInterruptionReader>,
     subsystems: CoreSubsystems,
     subsystem_initialization: Mutex<SubsystemInitialization>,
@@ -3353,6 +3370,23 @@ impl AgentRunRuntime {
 }
 
 impl Core {
+    fn latch_attachment_source_policy(&self, request: &Request) {
+        if !request.is_owner {
+            self.tenant_confined_attachment_policy.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn background_attachment_source_policy(
+        &self,
+        database: &Database,
+    ) -> loom_core::local_attachment_source::AttachmentSourcePolicy {
+        loom_core::local_attachment_source::AttachmentSourcePolicy::for_request(
+            !self.tenant_confined_attachment_policy.load(std::sync::atomic::Ordering::SeqCst),
+            &self.data_dir,
+            database.runtime_camp_files_root(),
+        )
+    }
+
     async fn attachment_view_gate(&self, camp_id: &str) -> Arc<RwLock<()>> {
         let mut gates = self.attachment_view_gates.lock().await;
         gates
@@ -8814,6 +8848,7 @@ impl Core {
     }
 
     async fn handle(self: &Arc<Self>, request: &Request) -> Result<Value> {
+        self.latch_attachment_source_policy(request);
         validate_lark_request_actor(&request.method, &request.params)?;
         if request.method.starts_with("skills.") {
             self.subsystems.require("skills")?;
@@ -8934,13 +8969,19 @@ impl Core {
                         })
                         .collect::<Result<Vec<_>>>()?
                 };
+                let policy = {
+                    let database = self.database.lock().await;
+                    loom_core::local_attachment_source::AttachmentSourcePolicy::for_request(
+                        request.is_owner, &self.data_dir, database.runtime_camp_files_root(),
+                    )
+                };
                 tokio::task::spawn_blocking(move || {
                     sources
                         .iter()
                         .map(|(source, generated)| match source {
                             Some(source) => {
                                 let mut view =
-                                    loom_core::web_upload::composer_source_view(source)?;
+                                    loom_core::web_upload::composer_source_view_with_policy(source, &policy)?;
                                 if *generated {
                                     view["generatedBy"] = json!("long_text_paste");
                                 }
@@ -8962,12 +9003,13 @@ impl Core {
                 }
                 let params: Bind = serde_json::from_value(request.params.clone())?;
                 let mut database = self.database.lock().await;
-                let execution = loom_core::web_upload::bind(
+                let execution = loom_core::web_upload::bind_for_request(
                     &mut database,
                     &self.data_dir,
                     &request.client,
                     params.intent.clone(),
                     params.source,
+                    request.is_owner,
                 )?;
                 Ok(
                     json!({"receipt":execution.result, "replayed":execution.replayed, "draft":loom_core::web_upload::snapshot(&database, &self.data_dir, &request.client, &params.intent)?}),
@@ -12152,8 +12194,9 @@ impl Core {
             "singleChat.sourceAttachments.addFromPath" => {
                 let params: AddSingleChatSourceAttachmentFromPathParams =
                     serde_json::from_value(request.params.clone())?;
-                add_single_chat_source_attachment_from_path(&self.database, &self.output, params)
-                    .await
+                add_single_chat_source_attachment_from_path_for_request(
+                    &self.database, &self.output, params, request.is_owner,
+                ).await
             }
             "singleChat.composerDraft.removeAttachment" => {
                 let params: RemoveSingleChatSourceAttachmentParams =
@@ -12180,10 +12223,11 @@ impl Core {
             "singleChat.pendingInputs.addSourceAttachmentFromPath" => {
                 let params: AddSingleChatPendingSourceAttachmentFromPathParams =
                     serde_json::from_value(request.params.clone())?;
-                add_single_chat_pending_source_attachment_from_path(
+                add_single_chat_pending_source_attachment_from_path_for_request(
                     &self.database,
                     &self.output,
                     params,
+                    request.is_owner,
                 )
                 .await
             }
@@ -12251,6 +12295,7 @@ impl Core {
                     }
                 });
                 let execution = SingleChatService::for_client(request.client.clone())
+                    .with_source_policy_for_request(request.is_owner, &database)
                     .send_with_remote_sources(
                         &mut database,
                         &user_camp_command_envelope(
@@ -13082,7 +13127,15 @@ impl Core {
                     )
                 };
                 let source = if let Some(source_ref) = source_ref {
-                    tokio::task::spawn_blocking(move || preview_source_attachment(&source_ref))
+                    let policy = {
+                        let database = self.database.lock().await;
+                        loom_core::local_attachment_source::AttachmentSourcePolicy::for_request(
+                            request.is_owner, &self.data_dir, database.runtime_camp_files_root(),
+                        )
+                    };
+                    tokio::task::spawn_blocking(move || {
+                        loom_core::camp_attachment::preview_source_attachment_with_policy(&source_ref, &policy)
+                    })
                         .await
                         .context("Source Attachment preview verification task failed")??
                 } else if legacy_allowed {
@@ -13177,8 +13230,14 @@ impl Core {
                         )
                     };
                     if let Some(source_ref) = source_ref {
+                        let policy = {
+                            let database = self.database.lock().await;
+                            loom_core::local_attachment_source::AttachmentSourcePolicy::for_request(
+                                request.is_owner, &self.data_dir, database.runtime_camp_files_root(),
+                            )
+                        };
                         let target = tokio::task::spawn_blocking(move || {
-                            desktop_target_for_source_attachment(&source_ref)
+                            loom_core::camp_attachment::desktop_target_for_source_attachment_with_policy(&source_ref, &policy)
                         })
                         .await
                         .context("Source Attachment target verification task failed")??;
@@ -13228,7 +13287,7 @@ impl Core {
             "camp.messages.send" => {
                 let params: SendThreadMessageParams =
                     serde_json::from_value(request.params.clone())?;
-                self.send_test_camp_message_request(params).await
+                self.send_camp_message_request_for_owner(params, request.is_owner).await
             }
             "runtimeInputs.reconcile" => {
                 let delivery_id = request
@@ -13784,6 +13843,14 @@ impl Core {
         &self,
         params: SendThreadMessageParams,
     ) -> Result<Value> {
+        self.send_camp_message_request_for_owner(params, true).await
+    }
+
+    async fn send_camp_message_request_for_owner(
+        &self,
+        params: SendThreadMessageParams,
+        is_owner: bool,
+    ) -> Result<Value> {
         let envelope = params.envelope();
         if let Some(replay) = {
             let database = self.database.lock().await;
@@ -13807,7 +13874,9 @@ impl Core {
                 Some(self.pasted_text_operations.lock().await)
             };
             let mut database = self.database.lock().await;
-            CollaborationService::default().send_user_camp_message(&mut database, &envelope)?
+            CollaborationService::default()
+                .with_source_policy_for_request(is_owner, &database)
+                .send_user_camp_message(&mut database, &envelope)?
         };
         if execution.result.status != CommandResultStatus::Rejected {
             emit_navigation_invalidated(
@@ -21571,6 +21640,7 @@ pub fn run_stdio() -> Result<()> {
         OutputTarget::Stdio,
         None,
         Arc::new(crate::remote_runtime_services::RemoteRuntimeServices::default()),
+        false,
     ));
     runtime.shutdown_timeout(Duration::from_millis(250));
     result
@@ -21648,6 +21718,7 @@ async fn run_core(
     output_target: OutputTarget,
     host_control: Option<Arc<dyn HostControl>>,
     remote_runtime_services: Arc<crate::remote_runtime_services::RemoteRuntimeServices>,
+    confine_attachment_sources: bool,
 ) -> Result<()> {
     config.validate()?;
     let CoreConfig {
@@ -22009,6 +22080,9 @@ async fn run_core(
     )?);
     let planned_shutdown = PlannedShutdownCoordinator::new(uuid::Uuid::new_v4().to_string());
     let core = Arc::new(Core {
+        tenant_confined_attachment_policy: std::sync::atomic::AtomicBool::new(
+            confine_attachment_sources,
+        ),
         execution_wake: database.execution_wake.clone(),
         delivery_batch_scheduler_notify: database.execution_wake.delivery.clone(),
         agent_run_cancellation_notify: database.execution_wake.cancellation.clone(),
@@ -22377,6 +22451,7 @@ async fn run_core(
             None
         }
     } {
+        core.latch_attachment_source_policy(&request);
         let received_at = Instant::now();
         log_read_request_stage(&request, "request_arrived", None);
         while let Some(result) = background_requests.try_join_next() {
@@ -28445,11 +28520,13 @@ async fn dispatch_pending_single_chat_inputs(core: &Core) -> Result<()> {
                     mcp_store,
                 }
             });
-            SingleChatService::default().publish_pending_input_with_remote_sources(
-                &mut database,
-                &envelope,
-                remote_sources.as_ref(),
-            )
+            SingleChatService::default()
+                .with_source_policy(core.background_attachment_source_policy(&database))
+                .publish_pending_input_with_remote_sources(
+                    &mut database,
+                    &envelope,
+                    remote_sources.as_ref(),
+                )
         };
         match result {
             Ok(execution) if execution.result.status != CommandResultStatus::Rejected => emit(
@@ -30682,6 +30759,7 @@ mod tests {
         )?);
 
         Ok(Core {
+            tenant_confined_attachment_policy: std::sync::atomic::AtomicBool::new(false),
             execution_wake: database.execution_wake.clone(),
             delivery_batch_scheduler_notify: database.execution_wake.delivery.clone(),
             agent_run_cancellation_notify: database.execution_wake.cancellation.clone(),

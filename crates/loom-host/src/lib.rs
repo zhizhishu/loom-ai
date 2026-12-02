@@ -138,6 +138,7 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
         removed_skill_project_roots: Default::default(),
     };
     let (core, runner) = embedded(config, environment)?;
+    let runner = runner.with_confined_attachment_sources(true);
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let result = runtime.block_on(async {
         let output = Arc::new(tokio::sync::Mutex::new(tokio::io::BufWriter::new(tokio::io::stdout())));
@@ -184,8 +185,9 @@ fn run_tenant_core(args: TenantCoreArgs) -> Result<()> {
                 };
                 if envelope.method == "core.shutdown" { shutdown_id = Some(envelope.id); break; }
                 // Defense in depth: even the private member transport cannot
-                // invoke the Host's global controls.
-                if !loom_web::member_operation_allowed(&envelope.method, &envelope.params) {
+                // invoke the Host's global controls, only member ops plus the
+                // Host-owned upload/attachment internal RPCs.
+                if !loom_web::tenant_core_operation_allowed(&envelope.method, &envelope.params) {
                     tenant_frame(&output, json!({"id":envelope.id,"error":{"code":"owner_only"}})).await?;
                     continue;
                 }

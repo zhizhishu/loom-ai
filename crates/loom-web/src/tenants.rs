@@ -549,6 +549,10 @@ pub struct TenantHandle {
 }
 
 impl TenantHandle {
+    pub fn uploads_dir(&self) -> PathBuf {
+        self.data_dir.join("uploads")
+    }
+
     /// Marks the tenant as recently used, for idle eviction.
     pub fn touch(&self) {
         if let TenantCore::Subprocess(core) = &self.core {
@@ -660,6 +664,7 @@ impl TenantManager {
 
     async fn spawn_tenant(&self, user_id: &str, root: &Path) -> Result<TenantHandle> {
         let data_dir = root.join("core");
+        let uploads_dir = data_dir.join("uploads");
         let skill_library_root = root.join("skills");
         let runtime_camp_files_root = root.join("camp-files");
         let mcp_config_path = root.join("mcp.json");
@@ -667,6 +672,15 @@ impl TenantManager {
             std::fs::create_dir_all(dir)
                 .with_context(|| format!("failed to create tenant directory {}", dir.display()))?;
             ensure_within(root, dir)?;
+        }
+
+        ensure_within(root, &uploads_dir)?;
+        loom_core::platform::prepare_private_directory(&uploads_dir)?;
+        ensure_within(root, &uploads_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&uploads_dir, std::fs::Permissions::from_mode(0o700))?;
         }
 
         let mut command = tokio::process::Command::new(&self.core_executable);
@@ -1066,6 +1080,7 @@ impl TenantManager {
                 )
                 .into());
             };
+        let mut seen_ids = std::collections::BTreeSet::new();
         let mut entries = Vec::new();
         for (attachment_id, display_name, media_type, digest, path) in rows {
             if !valid_digest(&digest) {
@@ -1087,6 +1102,7 @@ impl TenantManager {
                     "attachment {attachment_id} blob is not a plain file"
                 ))
             );
+            seen_ids.insert(attachment_id.clone());
             entries.push(TenantFileEntry {
                 // The display name is data, not a path: the attachment id is the key.
                 path: format!("{}/{attachment_id}/{display_name}", BUSINESS_FILE_ROOTS[1]),
@@ -1095,6 +1111,21 @@ impl TenantManager {
                 sha256: Some(digest),
                 inline_base64: None,
                 inline_omitted_reason: Some(format!("media_type={media_type}")),
+            });
+        }
+        for (attachment_id, display_name, media_type, _path, digest, size, mtime) in
+            sent_camp_source_attachments(&connection, &root)?
+        {
+            if !seen_ids.insert(attachment_id.clone()) {
+                continue;
+            }
+            entries.push(TenantFileEntry {
+                path: format!("{}/{attachment_id}/{display_name}", BUSINESS_FILE_ROOTS[1]),
+                size,
+                modified_at: mtime,
+                sha256: Some(digest),
+                inline_base64: None,
+                inline_omitted_reason: media_type.map(|m| format!("media_type={m}")),
             });
         }
         Ok(entries)
@@ -1144,6 +1175,13 @@ impl TenantManager {
                 "message_attachment schema lacks supported storage columns".into(),
             )
             .into());
+        };
+        let found = match found {
+            Some(pair) => Some(pair),
+            None => sent_camp_source_attachments(&connection, &root)?
+                .into_iter()
+                .find(|(id, ..)| id == attachment_id)
+                .map(|(_, _, _, path, digest, _, _)| (path, digest)),
         };
         let (path, digest) = found.ok_or_else(|| {
             TenantError::NotAuthorized(format!(
@@ -1301,6 +1339,116 @@ fn resolve_tenant_attachment_path(root: &Path, storage_path: &str) -> Result<Pat
         TenantError::PathEscape("attachment path contains non-UTF-8 component".into())
     })?;
     resolve_relative(&attachments_root, relative_str)
+}
+
+fn resolve_tenant_upload_path(root: &Path, source_path: &str) -> Result<PathBuf> {
+    let uploads_root = root.join("core").join("uploads");
+    let raw = Path::new(source_path);
+    let relative = raw.strip_prefix(&uploads_root).map_err(|_| {
+        TenantError::PathEscape(
+            "sent source attachment path is outside tenant core/uploads root".into(),
+        )
+    })?;
+    let relative_str = relative.to_str().ok_or_else(|| {
+        TenantError::PathEscape("sent source attachment path contains non-UTF-8 component".into())
+    })?;
+    resolve_relative(&uploads_root, relative_str)
+}
+
+fn sanitize_attachment_export_name(display_name: &str) -> String {
+    let cleaned: String = display_name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if cleaned.is_empty() || matches!(cleaned.as_str(), "." | "..") {
+        "attachment".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+/// Sent `camp_message.source_attachments_json` entries backed by files strictly
+/// inside this tenant's `core/uploads` directory. Unsent uploads are never listed.
+fn sent_camp_source_attachments(
+    connection: &rusqlite::Connection,
+    root: &Path,
+) -> Result<Vec<(String, String, Option<String>, PathBuf, String, u64, u64)>> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='camp_message')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(Vec::new());
+    }
+    let cols = table_column_names(connection, "camp_message")?;
+    if !cols.iter().any(|c| c == "source_attachments_json") {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare(
+        "SELECT source_attachments_json FROM camp_message
+         WHERE source_attachments_json IS NOT NULL AND source_attachments_json != '[]'
+         ORDER BY sequence, id",
+    )?;
+    let payloads = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for raw_json in payloads {
+        let Ok(sources) =
+            serde_json::from_str::<Vec<loom_core::local_attachment_source::LocalAttachmentSourceRef>>(
+                &raw_json,
+            )
+        else {
+            continue;
+        };
+        for source in sources {
+            if source.kind != loom_core::local_attachment_source::LocalAttachmentKind::File {
+                continue;
+            }
+            if source.id.is_empty()
+                || source.id.contains(['/', '\\', ':', '\0'])
+                || !seen.insert(source.id.clone())
+            {
+                continue;
+            }
+            let Ok(path) = resolve_tenant_upload_path(root, &source.source_path) else {
+                continue;
+            };
+            let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
+                TenantError::AttachmentUnverified(format!(
+                    "sent upload {} is unavailable: {error}",
+                    source.id
+                ))
+            })?;
+            ensure!(
+                metadata.is_file() && !rejects_link(&metadata),
+                TenantError::AttachmentUnverified(format!(
+                    "sent upload {} is not a plain file",
+                    source.id
+                ))
+            );
+            let bytes = read_verified_file(&path, u64::MAX)?;
+            let digest = sha256_hex(&bytes);
+            out.push((
+                source.id,
+                sanitize_attachment_export_name(&source.display_name),
+                source.media_type,
+                path,
+                digest,
+                bytes.len() as u64,
+                modified_at(&metadata),
+            ));
+        }
+    }
+    Ok(out)
 }
 
 type BusinessRows = BTreeMap<&'static str, Vec<Vec<rusqlite::types::Value>>>;

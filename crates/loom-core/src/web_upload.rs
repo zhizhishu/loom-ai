@@ -2,7 +2,8 @@
 //! keep their source lifetime; generated paste files have deletion eligibility.
 use crate::{
     command::*, db::Database, draft_client::DraftClient,
-    local_attachment_source::LocalAttachmentSourceRef,
+    local_attachment_source::{LocalAttachmentSourceRef, AttachmentSourcePolicy,
+        validate_source_attachment_with_policy},
 };
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, params};
@@ -183,10 +184,21 @@ pub fn load_composer_source(
 }
 
 pub fn composer_source_view(source: &LocalAttachmentSourceRef) -> Result<serde_json::Value> {
+    composer_source_view_with_policy(source, &AttachmentSourcePolicy::UnrestrictedOwner)
+}
+
+pub fn composer_source_view_with_policy(
+    source: &LocalAttachmentSourceRef,
+    policy: &AttachmentSourcePolicy,
+) -> Result<serde_json::Value> {
     use crate::local_attachment_source::{
-        LocalAttachmentAvailability, LocalAttachmentFailureCode, validate_source_attachment,
+        LocalAttachmentAvailability, LocalAttachmentFailureCode,
     };
-    let availability = match validate_source_attachment(source) {
+    // A forbidden tenant path is an authorization failure, not a missing preview.
+    if matches!(policy, AttachmentSourcePolicy::ConfinedRoots(_)) {
+        validate_source_attachment_with_policy(source, policy).map_err(anyhow::Error::new)?;
+    }
+    let availability = match validate_source_attachment_with_policy(source, policy) {
         Ok(()) => LocalAttachmentAvailability::Available,
         Err(error) => match error.code() {
             LocalAttachmentFailureCode::Missing => LocalAttachmentAvailability::Missing,
@@ -204,11 +216,28 @@ pub fn composer_source_view(source: &LocalAttachmentSourceRef) -> Result<serde_j
 
 pub fn bind(
     database: &mut Database,
-    _data_dir: &std::path::Path,
+    data_dir: &std::path::Path,
     client: &DraftClient,
     intent: UploadIntent,
     source: LocalAttachmentSourceRef,
 ) -> Result<CommandExecution> {
+    bind_for_request(database, data_dir, client, intent, source, true)
+}
+
+pub fn bind_for_request(
+    database: &mut Database,
+    data_dir: &std::path::Path,
+    client: &DraftClient,
+    intent: UploadIntent,
+    source: LocalAttachmentSourceRef,
+    is_owner: bool,
+) -> Result<CommandExecution> {
+    let policy = AttachmentSourcePolicy::for_request(
+        is_owner, data_dir, database.runtime_camp_files_root(),
+    );
+    if !is_owner {
+        validate_source_attachment_with_policy(&source, &policy).map_err(anyhow::Error::new)?;
+    }
     let envelope = envelope(client, intent)?;
     ensure!(
         source.id == envelope.payload.intent.command_id,
@@ -245,9 +274,9 @@ pub fn bind(
             }
             UploadTarget::SingleChat { conversation_id } => {
                 ensure!(transaction.query_row("SELECT EXISTS(SELECT 1 FROM conversation WHERE id=?1 AND camp_id=?2 AND kind='single_chat' AND ended_at IS NULL)", rusqlite::params![conversation_id,intent.camp_id], |r| r.get::<_, bool>(0))?, "single_chat.camp_mismatch");
-                crate::single_chat::SingleChatService::for_client(client.clone()).commit_source_attachment_in_transaction(transaction, conversation_id, intent.expected_revision, source.clone())?;
+                crate::single_chat::SingleChatService::for_client(client.clone()).with_source_policy(policy.clone()).commit_source_attachment_in_transaction(transaction, conversation_id, intent.expected_revision, source.clone())?;
             }
-            UploadTarget::SingleChatPending { conversation_id, pending_input_id, edit_token } => crate::single_chat::SingleChatService::for_client(client.clone()).commit_pending_source_attachment_in_transaction(transaction, &intent.camp_id, conversation_id, pending_input_id, intent.expected_revision, edit_token, source.clone())?,
+            UploadTarget::SingleChatPending { conversation_id, pending_input_id, edit_token } => crate::single_chat::SingleChatService::for_client(client.clone()).with_source_policy(policy.clone()).commit_pending_source_attachment_in_transaction(transaction, &intent.camp_id, conversation_id, pending_input_id, intent.expected_revision, edit_token, source.clone())?,
         }
         if intent.target.is_pasted_text() {
             transaction.execute("INSERT INTO web_pasted_text_attachment(attachment_id,camp_id,client_id,source_path) VALUES(?1,?2,?3,?4)", params![source.id,intent.camp_id,client.id(),source.source_path])?;

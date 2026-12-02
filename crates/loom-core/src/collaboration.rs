@@ -41,7 +41,7 @@ use crate::{
     },
     local_attachment_source::{
         LocalAttachmentSourceRef, parse_source_attachments, serialize_source_attachments,
-        validate_source_attachments,
+        validate_source_attachments_with_policy, AttachmentSourcePolicy,
     },
     managed_attachment::{
         CommitManagedAttachmentIngest, ManagedAttachmentIngestSource, ManagedAttachmentService,
@@ -626,9 +626,15 @@ struct TaskListRow {
 #[derive(Debug, Default)]
 pub struct CollaborationService {
     gateway: DomainCommandGateway,
+    source_policy: AttachmentSourcePolicy,
 }
 
 impl CollaborationService {
+    pub fn with_source_policy_for_request(mut self, is_owner: bool, database: &Database) -> Self {
+        self.source_policy = AttachmentSourcePolicy::for_database_request(is_owner, database);
+        self
+    }
+
     pub fn validate_send_message_input(command: &SendUserThreadDraftCommand) -> Result<()> {
         validate_camp_message_input(command)
     }
@@ -3160,7 +3166,7 @@ impl CollaborationService {
             let prepared = match prepared {
                 Ok(submission) => {
                     if let Err(failure) =
-                        validate_source_attachments(&submission.source_attachments)
+                        validate_source_attachments_with_policy(&submission.source_attachments, &self.source_policy)
                     {
                         Err(rejected(
                             failure.code().as_str(),

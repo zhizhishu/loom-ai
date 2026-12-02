@@ -8,6 +8,43 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Mutex, time::Instant};
 use tokio::io::AsyncWriteExt;
 
+/// Resolved once per request; a member never has an Owner-Core fallback.
+pub(super) struct UploadContext {
+    owner: Option<CoreService>,
+    tenant: Option<tenants::TenantHandle>,
+    pub tenant_root: Option<PathBuf>,
+}
+impl UploadContext {
+    pub async fn request(
+        &self,
+        method: &str,
+        params: Value,
+        client: DraftClient,
+    ) -> Result<loom_core::application::CoreReply> {
+        if let Some(tenant) = &self.tenant {
+            tenant.core.request_for_editor_as_owner(method, params, client, false).await
+        } else {
+            self.owner.as_ref().context("tenant_unavailable")?
+                .request_for_editor(method, params, client).await
+        }
+    }
+}
+pub(super) async fn resolve_upload_context(state: &WebState, session: &Session) -> Result<UploadContext> {
+    if session.is_cloud_owner() {
+        return Ok(UploadContext { owner: Some(state.core.clone()), tenant: None, tenant_root: None });
+    }
+    let tenant = state.tenants.get_or_open(&session.cloud_user_id).await?;
+    let root = state.tenants.user_root_dir(&session.cloud_user_id)?;
+    Ok(UploadContext { owner: None, tenant: Some(tenant), tenant_root: Some(root) })
+}
+fn attempt_client(session: &Session) -> String {
+    attempt_namespace(&session.cloud_user_id, &session.client_id)
+}
+fn attempt_namespace(user: &str, client: &str) -> String {
+    // Length framing also prevents delimiter collisions in future identity formats.
+    format!("{}:{user}:{client}", user.len())
+}
+
 pub const MAX_BYTES: usize = 30 * 1024 * 1024;
 const MAX_PASTED_TEXT_BYTES: usize = 25 * 1024 * 1024;
 const RECEIVE_IDLE: Duration = Duration::from_secs(60);
@@ -103,8 +140,14 @@ struct TemporaryUpload {
     retain: bool,
 }
 impl TemporaryUpload {
-    fn create() -> Result<Self> {
-        let directory = std::env::temp_dir().join(format!("rovai-web-upload-{}", new_token()?));
+    fn create(context: &UploadContext) -> Result<Self> {
+        let directory = if let Some(tenant) = &context.tenant {
+            let directory = tenant.uploads_dir().join(new_token()?);
+            resources::check_tenant_path(context.tenant_root.as_ref().context("tenant_unavailable")?, &tenant.uploads_dir())?;
+            directory
+        } else {
+            std::env::temp_dir().join(format!("rovai-web-upload-{}", new_token()?))
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -124,13 +167,12 @@ impl TemporaryUpload {
             .unwrap_or_else(|| self.directory.join("source"))
     }
     async fn pasted_text(
-        state: &WebState,
+        context: &UploadContext,
         session: &Session,
         intent: &UploadIntent,
     ) -> Result<Self> {
-        let reply = state
-            .core
-            .request_for_editor(
+        let reply = context
+            .request(
                 "host.upload.pastedTextRoot",
                 json!(intent),
                 DraftClient::verified_web(&session.client_id)?,
@@ -141,6 +183,9 @@ impl TemporaryUpload {
             .result
             .and_then(|v| v.as_str().map(PathBuf::from))
             .context("invalid_upload")?;
+        if let Some(guard) = &context.tenant_root {
+            resources::check_tenant_path(guard, &root)?;
+        }
         // Core authorizes the destination; Host never recreates a deleted Thread.
         for ancestor in root.ancestors() {
             ensure!(
@@ -187,12 +232,13 @@ async fn receive(
     state: &WebState,
     session: &Arc<Session>,
     intent: Option<&UploadIntent>,
+    context: &UploadContext,
 ) -> Result<ReceivedUpload> {
     let pasted = intent.is_some_and(|intent| intent.target.is_pasted_text());
     let temporary = if pasted {
-        TemporaryUpload::pasted_text(state, session, intent.unwrap()).await?
+        TemporaryUpload::pasted_text(context, session, intent.unwrap()).await?
     } else {
-        TemporaryUpload::create()?
+        TemporaryUpload::create(context)?
     };
     let mut options = tokio::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -309,11 +355,16 @@ pub async fn upload(
     let Ok(_permit) = state.uploads.clone().try_acquire_owned() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "upload_capacity");
     };
+    let context = match resolve_upload_context(&state, &session).await {
+        Ok(context) => context,
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"),
+    };
+    let attempt_client = attempt_client(&session);
     let command = headers
         .get("x-rovai-upload-command-id")
         .and_then(|value| value.to_str().ok());
     let mut attempt = match command
-        .map(|id| Attempt::begin(&state.upload_attempts, &session.client_id, id))
+        .map(|id| Attempt::begin(&state.upload_attempts, &attempt_client, id))
         .transpose()
     {
         Ok(attempt) => attempt,
@@ -344,7 +395,7 @@ pub async fn upload(
                 }
             }
             Some("file") if contents.is_none() => {
-                contents = match receive(field, &state, &session, intent.as_ref()).await {
+                contents = match receive(field, &state, &session, intent.as_ref(), &context).await {
                     Ok(upload) => Some(upload),
                     Err(failure) => {
                         return match failure.to_string().as_str() {
@@ -379,9 +430,8 @@ pub async fn upload(
     }
     let client = DraftClient::verified_web(&session.client_id).expect("Host editor identity");
     // A replay discards its unbound spool through the guard; it never rebinds it.
-    if let Ok(reply) = state
-        .core
-        .request_for_editor("host.upload.reconcile", json!(intent), client.clone())
+    if let Ok(reply) = context
+        .request("host.upload.reconcile", json!(intent), client.clone())
         .await
     {
         if reply.error.is_some() {
@@ -392,7 +442,7 @@ pub async fn upload(
             .as_ref()
             .is_some_and(|result| !result["receipt"].is_null())
         {
-            return upload_draft(&state, &intent, &client).await;
+            return upload_draft(&context, &intent, &client).await;
         }
     } else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "core_unavailable");
@@ -417,6 +467,9 @@ pub async fn upload(
             } else {
                 None
             };
+            if let Some(root) = &context.tenant_root {
+                resources::check_tenant_path(root, &path)?;
+            }
             let mut source = observe_source_attachment(&path, &intent.display_name, media)?;
             source.id = intent.command_id.clone();
             source.pasted_text_preview = contents.pasted_preview;
@@ -424,9 +477,8 @@ pub async fn upload(
                 attempt.may_bind = true;
             }
             temporary.retain = true;
-            let reply = state
-                .core
-                .request_for_editor(
+            let reply = context
+                .request(
                     "host.upload.bind",
                     json!({"intent":intent,"source":source}),
                     client.clone(),
@@ -448,9 +500,8 @@ pub async fn upload(
                 Ok(_) => {
                     // Core can report a post-commit error. Consult the canonical
                     // receipt before deciding whether the file is still unbound.
-                    if let Ok(receipt) = state
-                        .core
-                        .request_for_editor("host.upload.reconcile", json!(intent), client.clone())
+                    if let Ok(receipt) = context
+                        .request("host.upload.reconcile", json!(intent), client.clone())
                         .await
                     {
                         if receipt.error.is_none()
@@ -466,7 +517,7 @@ pub async fn upload(
                             return Ok(error(StatusCode::CONFLICT, "draft_changed"));
                         }
                         if receipt.error.is_none() {
-                            return Ok(upload_draft(&state, &intent, &client).await);
+                            return Ok(upload_draft(&context, &intent, &client).await);
                         }
                     }
                     Ok(error(
@@ -488,10 +539,9 @@ pub async fn upload(
     }
 }
 
-async fn upload_draft(state: &WebState, intent: &UploadIntent, client: &DraftClient) -> Response {
-    match state
-        .core
-        .request_for_editor(
+async fn upload_draft(context: &UploadContext, intent: &UploadIntent, client: &DraftClient) -> Response {
+    match context
+        .request(
             "host.upload.reconcile",
             json!(intent),
             client.clone(),
@@ -508,10 +558,13 @@ pub async fn reconcile(
     Extension(session): Extension<Arc<Session>>,
     Json(intent): Json<UploadIntent>,
 ) -> Response {
+    let context = match resolve_upload_context(&state, &session).await {
+        Ok(context) => context,
+        Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"),
+    };
     let client = DraftClient::verified_web(&session.client_id).expect("Host editor identity");
-    match state
-        .core
-        .request_for_editor("host.upload.reconcile", json!(intent), client.clone())
+    match context
+        .request("host.upload.reconcile", json!(intent), client.clone())
         .await
     {
         Ok(reply) if reply.error.is_none() => {
@@ -520,12 +573,33 @@ pub async fn reconcile(
                 .as_ref()
                 .is_some_and(|value| !value["receipt"].is_null())
             {
-                upload_draft(&state, &intent, &client).await
+                upload_draft(&context, &intent, &client).await
             } else {
-                Json(json!({"state":if state.upload_attempts.unbound(&session.client_id, &intent.command_id) { "unbound" } else { "unknown" }})).into_response()
+                Json(json!({"state":if state.upload_attempts.unbound(&attempt_client(&session), &intent.command_id) { "unbound" } else { "unknown" }})).into_response()
             }
         }
         _ => error(StatusCode::CONFLICT, "upload_conflict"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn member_attempts_and_reconciliation_are_tenant_scoped() {
+        let attempts = Arc::new(Attempts::default());
+        let command = uuid::Uuid::new_v4().to_string();
+        let a = attempt_namespace("member-a", "same-editor");
+        let b = attempt_namespace("member-b", "same-editor");
+        let attempt = Attempt::begin(&attempts, &a, &command).unwrap();
+        assert!(Attempt::begin(&attempts, &a, &command).is_err());
+        assert!(!attempts.unbound(&b, &command));
+        drop(attempt);
+        assert!(attempts.unbound(&a, &command));
+        assert!(!attempts.unbound(&b, &command));
+        assert!(Attempt::begin(&attempts, &b, &command).is_ok());
+        assert_ne!(attempt_namespace("a:b", "c"), attempt_namespace("a", "b:c"));
     }
 }
 

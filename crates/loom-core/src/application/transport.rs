@@ -317,6 +317,7 @@ pub struct CoreRunner {
     output: Arc<EmbeddedOutput>,
     completion: RunnerCompletion,
     desktop_stdio: bool,
+    confine_attachment_sources: bool,
     host_control: Option<Arc<dyn HostControl>>,
     remote_runtime_services: Arc<crate::remote_runtime_services::RemoteRuntimeServices>,
 }
@@ -339,6 +340,13 @@ impl CoreRunner {
     pub fn with_desktop_stdio(mut self, control: Arc<dyn HostControl>) -> Self {
         self.desktop_stdio = true;
         self.host_control = Some(control);
+        self
+    }
+
+    /// Confines attachment sources (including background Single Chat publishing)
+    /// to this instance's own `uploads` and `runtime_camp_files_root` from startup.
+    pub fn with_confined_attachment_sources(mut self, confined: bool) -> Self {
+        self.confine_attachment_sources = confined;
         self
     }
 
@@ -371,6 +379,7 @@ impl CoreRunner {
             output,
             self.host_control,
             self.remote_runtime_services,
+            self.confine_attachment_sources,
         )
         .await
     }
@@ -416,6 +425,7 @@ pub fn embedded(
             },
             output,
             desktop_stdio: false,
+            confine_attachment_sources: false,
             host_control: None,
             remote_runtime_services,
         },

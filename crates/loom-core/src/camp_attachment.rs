@@ -48,7 +48,7 @@ use crate::{
     local_attachment_source::{
         LocalAttachmentAvailability, LocalAttachmentKind, LocalAttachmentOwnerLocator,
         LocalAttachmentSourceRef, LocalAttachmentSourceView, parse_source_attachments,
-        serialize_source_attachments, validate_source_attachment,
+        serialize_source_attachments, validate_source_attachment_with_policy, AttachmentSourcePolicy,
     },
 };
 
@@ -363,7 +363,14 @@ pub fn attachment_location(
 pub fn preview_source_attachment(
     source_ref: &LocalAttachmentSourceRef,
 ) -> Result<Option<AttachmentPreviewSource>> {
-    validate_source_attachment(source_ref).map_err(anyhow::Error::new)?;
+    preview_source_attachment_with_policy(source_ref, &AttachmentSourcePolicy::UnrestrictedOwner)
+}
+
+pub fn preview_source_attachment_with_policy(
+    source_ref: &LocalAttachmentSourceRef,
+    policy: &AttachmentSourcePolicy,
+) -> Result<Option<AttachmentPreviewSource>> {
+    validate_source_attachment_with_policy(source_ref, policy).map_err(anyhow::Error::new)?;
     if source_ref.kind != LocalAttachmentKind::File
         || !source_ref
             .media_type
@@ -387,7 +394,14 @@ pub fn preview_source_attachment(
 pub fn desktop_target_for_source_attachment(
     source_ref: &LocalAttachmentSourceRef,
 ) -> Result<DesktopAttachmentTarget> {
-    validate_source_attachment(source_ref).map_err(anyhow::Error::new)?;
+    desktop_target_for_source_attachment_with_policy(source_ref, &AttachmentSourcePolicy::UnrestrictedOwner)
+}
+
+pub fn desktop_target_for_source_attachment_with_policy(
+    source_ref: &LocalAttachmentSourceRef,
+    policy: &AttachmentSourcePolicy,
+) -> Result<DesktopAttachmentTarget> {
+    validate_source_attachment_with_policy(source_ref, policy).map_err(anyhow::Error::new)?;
     let path = PathBuf::from(&source_ref.source_path);
     let inspected_path = fs::canonicalize(&path)?;
     let kind = source_ref.kind.as_str().to_string();
@@ -460,6 +474,7 @@ pub fn legacy_attachment_belongs_to_owner(
 pub struct ThreadAttachmentStore {
     root: PathBuf,
     client: DraftClient,
+    source_policy: AttachmentSourcePolicy,
 }
 
 impl ThreadAttachmentStore {
@@ -467,6 +482,7 @@ impl ThreadAttachmentStore {
         Self {
             root: data_dir.join("camp-attachments"),
             client: DraftClient::default(),
+            source_policy: AttachmentSourcePolicy::UnrestrictedOwner,
         }
     }
 
@@ -474,7 +490,13 @@ impl ThreadAttachmentStore {
         Self {
             root: data_dir.join("camp-attachments"),
             client,
+            source_policy: AttachmentSourcePolicy::UnrestrictedOwner,
         }
+    }
+
+    pub fn with_source_policy_for_request(mut self, is_owner: bool, database: &Database) -> Self {
+        self.source_policy = AttachmentSourcePolicy::for_database_request(is_owner, database);
+        self
     }
 
     pub fn camp_root(&self, camp_id: &str) -> Result<PathBuf> {
@@ -1383,6 +1405,7 @@ impl ThreadAttachmentStore {
         &self,
         plan: ComposerAttachmentPreparePlan,
     ) -> Result<PreparedComposerAttachment> {
+        self.source_policy.validate_path(&plan.source_path)?;
         let gate = self.authority_ingress_gate(&plan.camp_id)?;
         let admission = lock_unpoisoned(&gate);
         let camp_root = self.camp_root_with_admission(&plan.camp_id, &admission)?;
@@ -3594,6 +3617,104 @@ pub fn insert_test_camp(database: &Database, camp_id: &str) {
 #[cfg(test)]
 mod agent_source_tests {
     use super::*;
+
+    #[test]
+    fn tenant_upload_bind_then_camp_send_persists_source_in_tenant_database() {
+        use crate::{
+            camp_content::{ComposerDocument, ComposerSegment},
+            collaboration::{CollaborationService, SendUserThreadMessageCommand},
+            command::{ActorRef, CommandEnvelope, CommandResultStatus},
+            local_attachment_source::observe_source_attachment,
+            web_upload::{UploadIntent, UploadTarget, bind_for_request, load_composer_source},
+        };
+        use sha2::{Digest, Sha256};
+
+        let root = std::env::temp_dir().join(format!("tenant-upload-send-{}", Uuid::new_v4()));
+        let data = root.join("users/alice/core");
+        let mut database = Database::open(&data).unwrap();
+        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        insert_test_camp(&database, camp_id);
+        let client = DraftClient::verified_web(&"a".repeat(64)).unwrap();
+        let upload_id = Uuid::new_v4().to_string();
+        let path = data.join("uploads").join(&upload_id).join("source");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let bytes = b"tenant-private upload";
+        fs::write(&path, bytes).unwrap();
+        let mut source = observe_source_attachment(&path, "notes.txt", Some("text/plain")).unwrap();
+        source.id = upload_id.clone();
+        let intent = UploadIntent {
+            target: UploadTarget::Camp,
+            command_id: upload_id.clone(),
+            camp_id: camp_id.into(),
+            expected_revision: 0,
+            display_name: source.display_name.clone(),
+            byte_size: bytes.len() as u64,
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+        };
+        let bound = bind_for_request(
+            &mut database, &data, &client, intent.clone(), source.clone(), false,
+        ).unwrap();
+        assert_eq!(bound.result.status, CommandResultStatus::Applied);
+        let restored = load_composer_source(&database, &client, camp_id, &upload_id)
+            .unwrap().unwrap();
+        assert_eq!(restored, source);
+        let service = CollaborationService::default()
+            .with_source_policy_for_request(false, &database);
+        let envelope = CommandEnvelope {
+            command_id: Uuid::new_v4().to_string(),
+            actor: ActorRef::User { user_id: crate::current_user::CURRENT_USER_ID.into() },
+            camp_id: Some(camp_id.into()),
+            expected_versions: Vec::new(),
+            execution_epoch: None,
+            payload: SendUserThreadMessageCommand {
+                delivery_mode: Default::default(),
+                steer_targets: None,
+                camp_id: camp_id.into(),
+                content: ComposerDocument {
+                    version: 2,
+                    segments: vec![ComposerSegment::Text { text: "tenant message".into() }],
+                },
+                source_attachments: vec![restored],
+                quotes: Vec::new(),
+                reply_to_camp_message_id: None,
+                execution: None,
+            },
+        };
+        let sent = service.send_user_camp_message(&mut database, &envelope).unwrap();
+        assert_eq!(sent.result.status, CommandResultStatus::Applied);
+        let message_id = sent.result.payload["threadMessageId"].as_str().unwrap();
+        let stored: String = database.connection().query_row(
+            "SELECT source_attachments_json FROM camp_message WHERE id=?1 AND camp_id=?2",
+            params![message_id, camp_id], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(parse_source_attachments(&stored).unwrap(), vec![source.clone()]);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        // Both binding and sending reject a real sibling tenant file, not merely a missing path.
+        let outside = root.join("users/bob/core/uploads/attempt/source");
+        fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        fs::write(&outside, bytes).unwrap();
+        let mut forbidden = source;
+        forbidden.id = Uuid::new_v4().to_string();
+        forbidden.source_path = outside.to_string_lossy().into_owned();
+        let mut forbidden_intent = intent;
+        forbidden_intent.command_id = forbidden.id.clone();
+        assert!(bind_for_request(
+            &mut database, &data, &client, forbidden_intent, forbidden.clone(), false,
+        ).is_err());
+        assert!(load_composer_source(&database, &client, camp_id, &forbidden.id).unwrap().is_none());
+        let mut forbidden_send = envelope;
+        forbidden_send.command_id = Uuid::new_v4().to_string();
+        forbidden_send.payload.source_attachments = vec![forbidden];
+        let rejected = service.send_user_camp_message(&mut database, &forbidden_send).unwrap();
+        assert_eq!(rejected.result.status, CommandResultStatus::Rejected);
+        let count: i64 = database.connection().query_row(
+            "SELECT COUNT(*) FROM camp_message WHERE camp_id=?1", [camp_id], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(count, 1);
+        drop(database);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn source_attachment_desktop_target_allows_path_after_source_validation() {

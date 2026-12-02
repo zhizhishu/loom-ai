@@ -109,6 +109,49 @@ struct ResolvedSource {
 pub(super) struct DownloadTarget {
     pub path: PathBuf,
     pub name: String,
+    pub tenant_root_guard: Option<PathBuf>,
+}
+
+/// Check the lexical boundary BEFORE inspecting links. Never canonicalize a
+/// member path: that would erase evidence of a symlink in the authorized path.
+pub(super) fn check_tenant_path(root: &std::path::Path, path: &std::path::Path) -> Result<()> {
+    let relative = path.strip_prefix(root).context("source_not_authorized")?;
+    ensure!(root.is_absolute() && path.is_absolute(), "source_not_authorized");
+    ensure!(relative.components().all(|part| matches!(part, std::path::Component::Normal(_))), "source_not_authorized");
+    ensure!([
+        root.join("core/uploads"), root.join("core/camp-attachments"), root.join("camp-files"),
+    ].iter().any(|allowed| path.starts_with(allowed)), "source_not_authorized");
+    for ancestor in path.ancestors() {
+        let metadata = std::fs::symlink_metadata(ancestor).context("source_not_authorized")?;
+        ensure!(!metadata.file_type().is_symlink(), "source_not_authorized");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(metadata.file_attributes() & 0x400 == 0, "source_not_authorized");
+        }
+    }
+    Ok(())
+}
+
+async fn member_attachment_source(state: &WebState, session: &Session, source: &Value) -> Result<DownloadTarget> {
+    ensure!(source["kind"] == "attachment" && source["threadId"] == source["locator"]["threadId"], "source_not_authorized");
+    // The typed locator is a closed schema: paths and workspace references have
+    // no representation here. Core still authorizes its exact owner/editor.
+    let _: loom_core::local_attachment_source::LocalAttachmentOwnerLocator =
+        serde_json::from_value(source["locator"].clone()).context("source_not_authorized")?;
+    let context = uploads::resolve_upload_context(state, session).await?;
+    let root = context.tenant_root.as_ref().context("source_not_authorized")?;
+    let reply = context.request("host.attachment.resolve", source["locator"].clone(),
+        DraftClient::verified_web(&session.client_id)?).await?;
+    ensure!(reply.error.is_none(), "source_not_authorized");
+    let target = reply
+        .result
+        .filter(|value| !value.is_null())
+        .context("source_not_authorized")?;
+    ensure!(target["kind"] == "file", "not_regular_file");
+    let path = PathBuf::from(target["path"].as_str().context("source_not_authorized")?);
+    check_tenant_path(root, &path)?;
+    Ok(DownloadTarget { path, name: target["displayName"].as_str().context("source_not_authorized")?.to_owned(), tenant_root_guard: Some(root.clone()) })
 }
 
 pub(super) async fn download_source(
@@ -119,6 +162,9 @@ pub(super) async fn download_source(
     normalize_thread_scope(&mut source)?;
     if let Some(locator) = source.get_mut("locator") {
         normalize_thread_scope(locator)?;
+    }
+    if !session.is_cloud_owner() {
+        return member_attachment_source(state, session, &source).await;
     }
     let client = DraftClient::verified_web(&session.client_id)?;
     if source["kind"] == "child_of_handle" {
@@ -151,12 +197,13 @@ pub(super) async fn download_source(
             .and_then(|s| s.to_str())
             .context("source_not_authorized")?
             .to_owned();
-        return Ok(DownloadTarget { path, name });
+        return Ok(DownloadTarget { path, name, tenant_root_guard: None });
     }
     let resolved = resolve(state, &client, &source).await?;
     Ok(DownloadTarget {
         path: resolved.path,
         name: resolved.name,
+        tenant_root_guard: None,
     })
 }
 
@@ -165,6 +212,7 @@ pub(super) async fn download_preview(
     session: &Arc<Session>,
     id: &str,
 ) -> Result<DownloadTarget> {
+    ensure!(session.is_cloud_owner(), "source_not_authorized");
     let client = DraftClient::verified_web(&session.client_id)?;
     let handle = state
         .files
@@ -181,6 +229,7 @@ pub(super) async fn download_preview(
     Ok(DownloadTarget {
         path: handle.path,
         name: handle.name,
+        tenant_root_guard: None,
     })
 }
 
@@ -1090,13 +1139,30 @@ pub async fn attachment(
     Extension(session): Extension<Arc<Session>>,
     Json(mut locator): Json<Value>,
 ) -> Response {
-    let client = DraftClient::verified_web(&session.client_id).expect("Host editor identity");
     let result = async {
         normalize_thread_scope(&mut locator)?;
         let source = json!({"kind":"attachment","threadId":locator["threadId"],"locator":locator});
-        let resolved = resolve(&state, &client, &source).await?;
-        let (bytes, _, _) = content(&resolved.path, None).await?;
-        let name = resolved.name;
+        let target = download_source(&state, &session, source).await?;
+        let (bytes, _, _) = if let Some(root) = &target.tenant_root_guard {
+            check_tenant_path(root, &target.path)?;
+            let (file, _) = downloads::open(&target.path, Some(root), ()).await?;
+            // Retain the preview read limit for the legacy byte endpoint.
+            let bytes = blocking((), move || {
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+                file.take((MAX_ATTACHMENT_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+                ensure!(bytes.len() <= MAX_ATTACHMENT_BYTES, "file_too_large");
+                Ok(bytes)
+            }).await?;
+            (bytes, Value::Null, String::new())
+        } else {
+            content(&target.path, None).await?
+        };
+        if target.tenant_root_guard.is_some() {
+            ensure!(state.sessions.is_live(&session), "session_required");
+        }
+        let name = target.name;
         // Encode every UTF-8 byte: no source name can inject a response header or
         // silently lose its original extension in a browser download.
         let disposition = disposition(&name);
@@ -1215,6 +1281,32 @@ pub async fn preview_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_paths_reject_foreign_tenants_host_files_and_dot_segments() {
+        let base = std::env::temp_dir().join(format!("tenant-boundary-{}", uuid::Uuid::new_v4()));
+        let a = base.join("a");
+        let b = base.join("b");
+        for root in [&a, &b] {
+            std::fs::create_dir_all(root.join("core/uploads/attempt")).unwrap();
+            std::fs::write(root.join("core/uploads/attempt/source"), b"private").unwrap();
+        }
+        let own = a.join("core/uploads/attempt/source");
+        assert!(check_tenant_path(&a, &own).is_ok());
+        assert!(check_tenant_path(&b, &own).is_err());
+        assert!(check_tenant_path(&a, &b.join("core/uploads/attempt/source")).is_err());
+        assert!(check_tenant_path(&a, &a.join("core/uploads/../secret")).is_err());
+        std::fs::write(a.join("core/secret"), b"secret").unwrap();
+        assert!(check_tenant_path(&a, &a.join("core/secret")).is_err());
+        #[cfg(unix)]
+        {
+            let link = a.join("core/uploads/link");
+            std::os::unix::fs::symlink(b.join("core/uploads/attempt"), &link).unwrap();
+            assert!(check_tenant_path(&a, &link.join("source")).is_err());
+            std::fs::remove_file(link).unwrap();
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn remote_preview_identity_cannot_select_a_filesystem_root() {
