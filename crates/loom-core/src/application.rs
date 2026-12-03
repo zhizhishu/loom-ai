@@ -18444,6 +18444,14 @@ impl Core {
         let mut database = self.database.lock().await;
         let service = ExecutionRuntimeService::default();
         let result = if let Some(final_output) = settled.final_output {
+            let recovery_boundary = match current.runtime.adapter_kind {
+                AdapterKind::CodexCli => Some(MissingSendRecoveryBoundary::CodexCompletedTurn),
+                AdapterKind::DeepseekHarness => Some(MissingSendRecoveryBoundary::AcpEndTurnAssistantSuffix),
+                _ => None,
+            };
+            let missing_send_recovery_candidate = recovery_boundary.map(|boundary| {
+                MissingSendRecoveryCandidate::new(boundary, final_output.clone())
+            });
             let envelope = CommandEnvelope {
                 command_id: format!("cospan-terminal:{}:{}",current.agent_run_id,current.execution_epoch),
                 actor: ActorRef::System { component_id: "runtime-adapter:cospan-detached".into() },
@@ -18452,7 +18460,7 @@ impl Core {
                     agent_run_id: current.agent_run_id.clone(), expected_version: current.version,
                     execution_epoch: current.execution_epoch,
                     native_turn_id: acceptance.context("missing checked acceptance")?.native_turn_id.clone(),
-                    final_output, missing_send_recovery_candidate: None, ending_git_observation,
+                    final_output, missing_send_recovery_candidate, ending_git_observation,
                 },
             };
             match terminal_admission.planned_permit() {
@@ -37659,8 +37667,22 @@ done
                 execution.native_session_id = None;
                 // Persist the same frozen fixture runtime the official entrance consumes.
                 execution.effective_config["runtime"] = serde_json::to_value(&execution.runtime)?;
-                db.connection().execute("UPDATE agent_run SET effective_config_json=?2, runtime_adapter_kind=?3 WHERE id=?1",
-                    rusqlite::params![run, serde_json::to_string(&execution.effective_config)?, kind.as_str()])?;
+                db.connection().execute(
+                    "UPDATE agent_run SET effective_config_json=?2, runtime_adapter_kind=?3, \
+                     runtime_executable_path=?4, runtime_reported_version=?5, \
+                     runtime_executable_fingerprint=?6, runtime_model_selection_json=?7, \
+                     runtime_permission_config_json=?8 WHERE id=?1",
+                    rusqlite::params![
+                        run,
+                        serde_json::to_string(&execution.effective_config)?,
+                        kind.as_str(),
+                        execution.runtime.executable_path,
+                        execution.runtime.reported_version,
+                        execution.runtime.executable_fingerprint,
+                        serde_json::to_string(&execution.runtime.model)?,
+                        serde_json::to_string(&execution.runtime.permissions)?,
+                    ],
+                )?;
                 db.connection().execute("UPDATE adapter_installation SET adapter_kind=?2 WHERE id=?1",
                     rusqlite::params![execution.runtime.installation_id, kind.as_str()])?;
                 execution
