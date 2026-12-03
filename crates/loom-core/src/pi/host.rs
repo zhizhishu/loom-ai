@@ -2633,14 +2633,11 @@ impl PiRuntime {
                         self.host.await_remote_grant_ack(&refresh.patch, REMOTE_GRANT_REFRESH_BUDGET).await,
                     )
                 }).await;
-                if matches!(&outcome, Ok(Ok(true))) {
-                    self.host.set_active_remote_grant(refresh.applied);
-                    return Ok(false);
-                }
-                // Every non-verified outcome is UNKNOWN (delivery error, ack missing, budget
-                // exhausted): a control prompt may be queued — never consume it. Stop and confirm
-                // the remote tree explicitly, settle the Run through the standard exit path, Err.
-                let detail = match &outcome {
+                let detail = match outcome {
+                    Ok(Ok(true)) => {
+                        self.host.set_active_remote_grant(refresh.applied);
+                        return Ok(false);
+                    }
                     Ok(Err(error)) => format!("grant refresh delivery failed; remote tree stopped: {error:#}"),
                     Ok(Ok(false)) => "grant refresh unverified (ack missing); remote tree stopped to quarantine a possible queued control prompt".to_string(),
                     Err(_) => "grant refresh exceeded the bounded budget; remote tree stopped to quarantine a possible queued control prompt".to_string(),

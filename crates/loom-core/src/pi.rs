@@ -1320,7 +1320,7 @@ mod remote_grant_refresh_tests {
         )
         .unwrap()
         .unwrap();
-        let patch = patch.as_object().unwrap();
+        let patch = patch.patch.as_object().unwrap();
         assert_eq!(patch.len(), 10);
         assert_eq!(patch["claimId"], json!("claim-1"));
         assert_eq!(patch["fenceGeneration"], json!(3));
