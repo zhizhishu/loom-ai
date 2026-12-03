@@ -182,7 +182,7 @@ contributors. The exact `LICENSE` copy from that snapshot is retained at
 `legal/licenses/mikka/LICENSE` with SHA-256
 `b49c13150b75367c4251bba3fd779b86dfb4836cee2cfbcbbe22cd64de5dc97b`.
 
-Current use is design reference only; no Mikka source file is copied:
+Earlier use was design reference only:
 
 - The assistant-creation flow in `apps/desktop/src/renderer/src/loom-native/`
   (name first, every other setting optional and configurable later) was
@@ -192,7 +192,35 @@ Current use is design reference only; no Mikka source file is copied:
   form and its server-side creation (`lib/bot-create.ts`) writes Mikka's own
   table layout.
 
-Any future verbatim reuse must add `Mikka@250d2451 path:line` to this section.
+Wave 3 B/X adapts the account-export authorization flow from the local
+`mikka-current` snapshot at commit `1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`:
+
+- `lib/account/export-files.ts:74-130` →
+  `crates/loom-web/src/downloads.rs`: recheck authorization while transferring,
+  refuse queued bytes after revocation, and interrupt instead of completing.
+- `lib/account/export.ts:13-127` → the member self-export interface: bind the
+  request to the authenticated person and reuse LOOM's explicit business-data
+  allowlist. LOOM uses its existing authenticated download channel rather than
+  Mikka's email reservation and PostgreSQL export-token table.
+
+Copyright (c) 2026 Aspectly Labs and Mikka contributors. The MIT text remains
+in `legal/licenses/mikka/LICENSE`, unchanged from this local snapshot.
+The snapshot's original NOTICE is retained here verbatim:
+
+```text
+Mikka
+Copyright © 2026 Aspectly Labs
+
+This local copy is licensed under the MIT License (see LICENSE). Code and design
+are free to copy, modify, integrate and distribute without additional conditions.
+
+Contributions are accepted on the terms in CONTRIBUTING.md, section "License".
+
+Third-party components keep their own licenses and notices; see
+packages/daemon/THIRD_PARTY_NOTICES.md.
+```
+
+Future reuse must record its exact snapshot commit and source path:line here.
 
 ## 13. cospan (MIT)
 

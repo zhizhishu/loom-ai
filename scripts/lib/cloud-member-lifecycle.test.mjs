@@ -512,6 +512,47 @@ test('packaged Host: claim, invite gate, three member logins, tenant isolation a
     }
     status(await call('downloads', { method: 'POST', token: aToken, body: { kind: 'preview', handleId: 'foreign' } }), 403)
 
+    stage = 'member A creates a real long-text paste attachment of at least 20000 characters'
+    // Follow the existing host-web-pasted-text.mjs multipart path, not an ordinary upload.
+    const pastedText = 'Member A paste 中文 😀\r\n'.repeat(1200)
+    assert.ok(Array.from(pastedText).length >= 20_000)
+    const pastedBytes = Buffer.from(pastedText)
+    const pasteCommand = randomUUID()
+    const pasteIntent = { commandId: pasteCommand, threadId: campId, expectedRevision: 0,
+      displayName: 'member-a-long-paste.txt', byteSize: pastedBytes.length,
+      sha256: createHash('sha256').update(pastedBytes).digest('hex'), target: { kind: 'pasted_text' } }
+    const pasteMultipart = new FormData()
+    pasteMultipart.append('intent', JSON.stringify(pasteIntent))
+    pasteMultipart.append('file', new Blob([pastedBytes], { type: 'text/plain;charset=utf-8' }), pasteIntent.displayName)
+    const pasted = await fetch(`${origin}/api/v1/uploads`, {
+      method: 'POST', headers: { Origin: origin, Authorization: `Bearer ${aToken}`, 'x-rovai-upload-command-id': pasteCommand },
+      body: pasteMultipart, signal: AbortSignal.timeout(30_000)
+    })
+    if (pasted.status !== 200) console.error('long-text paste upload failed:', await pasted.clone().text())
+    status(pasted, 200)
+    const pastedSource = (await pasted.json()).draft
+    assert.equal(pastedSource.id, pasteCommand)
+    assert.equal(pastedSource.generatedBy, 'long_text_paste')
+    const tenantPasteRoot = join(data, 'users', userIdFromLogin, 'attachments', campId)
+    assert.equal(pastedSource.sourcePath.startsWith(`${tenantPasteRoot}/`), true, 'Core chooses A own Thread output directory')
+    assert.match(pastedSource.sourcePath.slice(tenantPasteRoot.length), /^\/[0-9a-f-]{36}\.txt$/)
+    assert.deepEqual(await readFile(pastedSource.sourcePath), pastedBytes, 'the generated file preserves every UTF-8 byte')
+    assert.equal(status(await call('uploads/reconcile', { method: 'POST', token: aToken, body: pasteIntent }), 200).json.draft.id, pasteCommand)
+    assert.equal(status(await call('uploads/reconcile', { method: 'POST', token: bToken, body: pasteIntent }), 200).json.draft, undefined)
+
+    stage = 'only member A reads and downloads its generated long-text paste'
+    const pasteLocator = { owner: 'composer', threadId: campId, attachmentRefId: pasteCommand }
+    const preparePaste = token => call('downloads', { method: 'POST', token,
+      body: { kind: 'source', source: { kind: 'attachment', threadId: campId, locator: pasteLocator } } })
+    const pasteTicket = status(await preparePaste(aToken), 200).json
+    const pasteRoute = pasteTicket.url.replace('/api/v1/', '')
+    assert.deepEqual(status(await download(pasteRoute, aToken), 200).bytes, pastedBytes)
+    assert.equal(status(await call('attachments', { method: 'POST', token: aToken, body: pasteLocator }), 200).text, pastedText)
+    status(await capable(bToken), 200)
+    status(await preparePaste(bToken), 403)
+    status(await download(pasteRoute, bToken), 403)
+    status(await call('attachments', { method: 'POST', token: bToken, body: pasteLocator }), 404)
+
     stage = 'members cannot submit a host absolute path as a source'
     const forged = await request(aToken, 'camp.messages.send', {
       commandId: randomUUID(), threadId: campId,

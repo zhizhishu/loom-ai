@@ -122,6 +122,7 @@ pub(super) fn check_tenant_path(root: &std::path::Path, path: &std::path::Path) 
     ensure!(relative.components().all(|part| matches!(part, std::path::Component::Normal(_))), "source_not_authorized");
     ensure!([
         root.join("core/uploads"), root.join("core/camp-attachments"), root.join("camp-files"),
+        root.join("attachments"),
     ].iter().any(|allowed| path.starts_with(allowed)), "source_not_authorized");
     for ancestor in path.ancestors() {
         let metadata = std::fs::symlink_metadata(ancestor).context("source_not_authorized")?;

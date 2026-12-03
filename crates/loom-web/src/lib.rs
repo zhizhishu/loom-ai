@@ -5,6 +5,7 @@
 mod admin;
 mod auth;
 mod identity_store;
+mod member_export;
 mod oauth;
 mod password;
 mod tenants;
@@ -726,6 +727,7 @@ fn routes(state: WebState) -> Router {
         )
         .route("/uploads/reconcile", post(uploads::reconcile))
         .route("/downloads", post(downloads::prepare))
+        .route("/auth/me/export", get(member_export::export))
         .route("/attachments", post(resources::attachment))
         .route("/capabilities", get(capabilities))
         .route("/request", post(request))
@@ -1233,14 +1235,30 @@ async fn finish_login(
     }
     let member = role == UserRole::Member;
     // A member's editor belongs to the member's own Core. No Owner draft, editor
-    // proof or data directory is involved in admitting a member: the Session gets a
-    // Host-minted client id and the tenant child derives its own non-Desktop editor
-    // from its own epoch and user id.
+    // proof or data directory is involved. The temporary transport identity only
+    // bootstraps Core's registered editor; only the returned id enters the Session.
     let (client_id, identity) = if member {
-        match new_token() {
-            Ok(client_id) => (client_id, Value::Null),
+        let tenant = match state.tenants.get_or_open(&user_id).await {
+            Ok(tenant) => tenant,
+            Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "tenant_unavailable"),
+        };
+        let bootstrap = match new_token().and_then(|id| DraftClient::verified_web(&id)) {
+            Ok(client) => client,
             Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable"),
+        };
+        let identity = match tenant.core.request_for_editor_as_owner(
+            "host.editor.resolve", Value::Null, bootstrap, false,
+        ).await {
+            Ok(reply) if reply.error.is_none() => reply.result.unwrap_or(Value::Null),
+            _ => return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable"),
+        };
+        let Some(client_id) = identity["clientId"].as_str().map(str::to_owned) else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable");
+        };
+        if DraftClient::verified_web(&client_id).is_err() {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "editor_unavailable");
         }
+        (client_id, Value::Null)
     } else {
         let identity = match state
             .core
@@ -2007,6 +2025,7 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
 /// NEVER calls this — it remains on [`member_operation_allowed`].
 pub fn tenant_core_operation_allowed(method: &str, params: &serde_json::Value) -> bool {
     member_operation_allowed(method, params)
+        || (method == "host.editor.resolve" && params.is_null())
         || matches!(
             method,
             "host.upload.bind"
@@ -3066,7 +3085,11 @@ mod tests {
             assert!(!super::member_operation_allowed(internal, &json!({})), "{internal} must remain closed to browser /request");
             assert!(super::tenant_core_operation_allowed(internal, &json!({})), "{internal} must be admitted on private tenant-core pipe");
         }
+        assert!(super::tenant_core_operation_allowed("host.editor.resolve", &json!(null)));
+        assert!(!super::member_operation_allowed("host.editor.resolve", &json!(null)));
         assert!(!super::tenant_core_operation_allowed("host.editor.resolve", &json!({})));
+        assert!(!super::tenant_core_operation_allowed("host.editor.resolve", &json!({"clientId":"a".repeat(64),"proof":"b".repeat(64)})));
+        assert!(!super::member_operation_allowed("host.editor.resolve", &json!({"clientId":"a".repeat(64),"proof":"b".repeat(64)})));
         assert!(!super::tenant_core_operation_allowed("nodes.list", &json!({})));
     }
 

@@ -1736,6 +1736,10 @@ export class ConsoleClient {
     return await this.#blobTicket(`admin/users/${encodeURIComponent(input.userId)}${suffix}`, `${input.userId}.export.json`, 300_000)
   }
 
+  async prepareMyExport(): Promise<AdminDownloadTicket> {
+    return await this.#blobTicket('auth/me/export', 'my-data.export.json.gz', 300_000)
+  }
+
   /** 账号/管理台共用的一条通道。`credentials:'omit'` 与其余请求一致：OAuth start 是唯一例外。 */
   async #accountResponse(path: `auth/${string}` | `admin/${string}`, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown, timeout = 10_000): Promise<Response> {
     if (!this.#token) throw new SessionRequired()
@@ -1767,7 +1771,7 @@ export class ConsoleClient {
   }
 
   /** 把认证 fetch 的字节变成一个只在本文档有效的下载地址；到期即回收，与界面上的有效期一致。 */
-  async #blobTicket(path: `admin/${string}`, fallbackName: string, lifetime: number): Promise<AdminDownloadTicket> {
+  async #blobTicket(path: `admin/${string}` | 'auth/me/export', fallbackName: string, lifetime: number): Promise<AdminDownloadTicket> {
     const generation = this.#generation
     const response = await this.#accountResponse(path, 'GET', undefined, Math.max(lifetime, 10_000))
     const blob = await this.#readResponse(() => response.blob(), generation, null, false)

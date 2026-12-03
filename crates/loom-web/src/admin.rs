@@ -548,15 +548,7 @@ async fn user_status(
         Ok(user) => user,
         Err(error) => return identity_failure(error),
     };
-    if audit(
-        &state.identities,
-        actor,
-        Some(&user_id),
-        "admin.users.status",
-        &method,
-        &headers,
-        address,
-    ).record_checked(json!({"status": body.status})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
+    // Supplementary audit failure must not leave a disabled user's Sessions live.
     if matches!(body.status, UserStatus::Disabled)
         && let Err(_failure) = state.sessions.revoke_user_sessions(&user_id)
     {
@@ -566,6 +558,15 @@ async fn user_status(
             "停用已持久化，该用户会话撤销未完成；请重试同一操作以再次撤销。",
         );
     }
+    if audit(
+        &state.identities,
+        actor,
+        Some(&user_id),
+        "admin.users.status",
+        &method,
+        &headers,
+        address,
+    ).record_checked(json!({"status": body.status})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     Json(json!({"user": user})).into_response()
 }
 

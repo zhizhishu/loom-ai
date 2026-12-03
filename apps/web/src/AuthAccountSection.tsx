@@ -65,6 +65,8 @@ export type AuthAccountPort = {
   setPassword(input: { currentPassword?: string; nextPassword: string }): Promise<void>
   /** 缺省 = 不提供设备撤销，本页只展示设备，并明说这里不能撤销。 */
   revokeDevice?(deviceId: string): Promise<void>
+  /** 认证下载由接线层完成；无目标用户参数，组件只收到本文档的短期 blob 地址。 */
+  prepareMyExport?(): Promise<{ url: string; filename: string; expiresAt: number }>
 }
 
 export type AuthAccountSectionProps = {
@@ -97,6 +99,7 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [writing, setWriting] = useState<string | null>(null)
   const [writeError, setWriteError] = useState('')
+  const [download, setDownload] = useState<{ url: string; filename: string; expiresAt: number } | null>(null)
   const [editingPassword, setEditingPassword] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [nextPassword, setNextPassword] = useState('')
@@ -145,6 +148,21 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
     await read()
     return true
   }, [read])
+
+  const prepareExport = async (): Promise<void> => {
+    if (!port.prepareMyExport || acting.current) return
+    acting.current = true
+    setWriting('export'); setWriteError(''); setDownload(null)
+    try {
+      const result = await port.prepareMyExport()
+      if (alive.current) setDownload(result)
+    } catch (cause) {
+      if (alive.current) setWriteError(reasonOf(cause, '导出没有准备好，请重试。'))
+    } finally {
+      acting.current = false
+      if (alive.current) setWriting(null)
+    }
+  }
 
   const submitPassword = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
@@ -204,6 +222,18 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
             <SettingRow title={t('数据范围')} description={notice ?? t(DATA_NOTICE)}>
               <span className="ln-settings-value">{snapshot.user.role === 'owner' ? t('管理员') : t('成员')}</span>
             </SettingRow>
+            {snapshot.user.role === 'member' && <SettingRow title={t('导出我的数据')}
+              description={port.prepareMyExport
+                ? t('导出范围与管理员的成员导出一致：9 张业务表和文件清单。超过 4 MiB 的文件不内联，这不是完整文件备份。')
+                : t('此页面尚未接通数据导出。')}>
+              <button type="button" className="ln-action" disabled={!port.prepareMyExport || writing !== null}
+                onClick={() => { void prepareExport() }}>
+                {writing === 'export' ? t('正在准备导出…') : t('导出我的数据')}</button>
+            </SettingRow>}
+            {download && <SettingRow title={download.filename}
+              description={t('下载地址在 {0} 前有效。', formatDeviceTime(download.expiresAt))}>
+              <a className="ln-action" href={download.url} download={download.filename}>{t('下载 {0}', download.filename)}</a>
+            </SettingRow>}
           </>}
     </SettingsSection>
     {editingPassword && <SettingsSection id="settings-auth-password" title={t('设置新密码')} description={t('密码只交给 Host；本页不保存、不回显。')}>

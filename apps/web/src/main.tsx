@@ -143,7 +143,8 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
     beginBind: kind => { void transport.startOAuth(kind, 'bindSelf').catch(error => onError(error instanceof Error ? error.message : '绑定没有开始，请重试。')) },
     unbind: kind => transport.unbindCredential(kind),
     setPassword: input => transport.setAccountPassword(input),
-    revokeDevice: async deviceId => { await transport.revokeDevice(deviceId) }
+    revokeDevice: async deviceId => { await transport.revokeDevice(deviceId) },
+    prepareMyExport: () => transport.prepareMyExport()
   }
   environment.account = account
   // 管理台只给 `/auth/me` 明说的 Owner：读不到或角色不符就不挂入口，不拿会话里的角色猜。

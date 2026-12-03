@@ -1,5 +1,9 @@
 //! Short-lived downloads authorized at preparation and admitted by ticket and
-//! Session. File transfer uses bounded I/O without further Core queries.
+//! Session. File transfer uses bounded I/O and rechecks the live Session per chunk.
+//!
+//! Adapted from Mikka lib/account/export-files.ts:74-130 (MIT).
+//! Copyright (c) 2026 Aspectly Labs and Mikka contributors
+//! Copyright © 2026 Aspectly Labs; see THIRD_PARTY_NOTICES.md.
 use super::*;
 use axum::{body::Bytes, http::Method};
 use loom_core::local_attachment_snapshot::open_resolved_file_without_following;
@@ -278,8 +282,51 @@ struct Transfer {
     task: JoinHandle<()>,
     lease: Arc<Lease>,
     progress: Arc<Progress>,
-    // Retain the active Session against idle eviction, without watching revocation.
-    _session: Arc<Session>,
+    // Retain the active Session against idle eviction; the body rechecks revocation.
+    session: Arc<Session>,
+}
+impl Transfer {
+    fn body(
+        self,
+        ticket: Arc<Ticket>,
+        sessions: Arc<Sessions>,
+        mut rx: mpsc::Receiver<Option<Bytes>>,
+        size: u64,
+    ) -> Body {
+        Body::from_stream(async_stream::stream! {
+            let transfer = self;
+            loop {
+                if !sessions.is_live(&transfer.session) {
+                    transfer.progress.interrupted(&anyhow::anyhow!("session_required"));
+                    rx.close();
+                    drop(transfer);
+                    yield Err(std::io::Error::other("download interrupted"));
+                    break;
+                }
+                let next = rx.recv().await;
+                // Recheck after dequeue: the reader may have queued bytes before
+                // revocation, including the final chunk. Never emit or complete them.
+                if !sessions.is_live(&transfer.session) {
+                    transfer.progress.interrupted(&anyhow::anyhow!("session_required"));
+                    rx.close();
+                    drop(transfer);
+                    yield Err(std::io::Error::other("download interrupted"));
+                    break;
+                }
+                match next {
+                    Some(Some(bytes)) => {
+                        if transfer.progress.emitted.fetch_add(bytes.len() as u64, Ordering::AcqRel) + bytes.len() as u64 == size {
+                            transfer.progress.settled.store(true, Ordering::Release);
+                            ticket.completed.store(true, Ordering::Release);
+                        }
+                        yield Ok(bytes);
+                    }
+                    Some(None) => break,
+                    None => { yield Err(std::io::Error::other("download interrupted")); break; }
+                }
+            }
+        })
+    }
 }
 impl Drop for Transfer {
     fn drop(&mut self) {
@@ -317,14 +364,16 @@ pub(super) async fn file(
                 ticket.active.clone().try_acquire_owned().context("download_capacity")?];
             let lease = Arc::new(Lease(Mutex::new(Some(permits))));
             let worker_lease = lease.clone();
-            let (tx, mut rx) = mpsc::channel::<Option<Bytes>>(1);
+            let (tx, rx) = mpsc::channel::<Option<Bytes>>(1);
             let progress = Progress::new();
             let worker_progress = progress.clone();
+            let worker_sessions = state.sessions.clone();
+            let worker_session = session.clone();
             let task = tokio::spawn(async move {
                 let result = tokio::select! {
                     _ = tx.closed() => Err(anyhow::anyhow!("client_disconnected")),
                     result = async {
-                        pump(file, size, &tx).await?;
+                        pump(file, size, &tx, &worker_sessions, &worker_session).await?;
                         tokio::time::timeout(IDLE_TIMEOUT, tx.send(None)).await.context("send")?.context("client_disconnected")?;
                         tokio::time::timeout(IDLE_TIMEOUT, tx.closed()).await.context("send")?;
                         Ok::<_, anyhow::Error>(())
@@ -335,24 +384,8 @@ pub(super) async fn file(
                     worker_lease.release();
                 }
             });
-            let transfer = Transfer { task, lease, progress: progress.clone(), _session: session };
-            let body_ticket = ticket.clone();
-            Body::from_stream(async_stream::stream! {
-                let _transfer = transfer;
-                loop {
-                    match rx.recv().await {
-                        Some(Some(bytes)) => {
-                            if progress.emitted.fetch_add(bytes.len() as u64, Ordering::AcqRel) + bytes.len() as u64 == size {
-                                progress.settled.store(true, Ordering::Release);
-                                body_ticket.completed.store(true, Ordering::Release);
-                            }
-                            yield Ok(bytes);
-                        }
-                        Some(None) => break,
-                        None => { yield Err(std::io::Error::other("download interrupted")); break; }
-                    }
-                }
-            })
+            let transfer = Transfer { task, lease, progress, session };
+            transfer.body(ticket.clone(), state.sessions.clone(), rx, size)
         };
         Ok::<_, anyhow::Error>(Response::builder().status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -374,11 +407,13 @@ fn check_ticket_session(bound: &Arc<Session>, caller: &Arc<Session>) -> Result<(
 mod tests {
     use super::*;
 
-    #[test]
-    fn member_ticket_cannot_be_used_by_another_session() {
+    #[tokio::test]
+    async fn member_ticket_cannot_be_used_by_another_session() {
+        use futures_util::StreamExt;
+
         let administrator = new_token().unwrap();
         let roster = auth::CloudUsers::parse(&format!("member-a={},member-b={}", new_token().unwrap(), new_token().unwrap()));
-        let sessions = Sessions::new_with_cloud_users(&administrator, roster).unwrap();
+        let sessions = Arc::new(Sessions::new_with_cloud_users(&administrator, roster).unwrap());
         let grant = sessions.authorize_cloud_login(&administrator).ok().unwrap();
         let a = sessions.find_cloud_user("member-a").unwrap();
         let b = sessions.find_cloud_user("member-b").unwrap();
@@ -386,9 +421,66 @@ mod tests {
         let (_, b) = sessions.issue_cloud(grant.generation, new_token().unwrap(), &b).ok().unwrap();
         assert!(check_ticket_session(&a, &a).is_ok());
         assert!(check_ticket_session(&a, &b).is_err());
-        sessions.revoke(&a).unwrap();
+        let transfer_body = |session: Arc<Session>, size| {
+            let ticket = Arc::new(Ticket {
+                session: Arc::downgrade(&session),
+                target: resources::DownloadTarget {
+                    path: PathBuf::new(),
+                    name: "test".to_owned(),
+                    tenant_root_guard: None,
+                },
+                tenant_root_guard: None,
+                expires: Instant::now() + ADMISSION_WINDOW,
+                active: Arc::new(Semaphore::new(1)),
+                completed: AtomicBool::new(false),
+            });
+            let lease = Arc::new(Lease(Mutex::new(Some(vec![
+                ticket.active.clone().try_acquire_owned().unwrap(),
+            ]))));
+            let progress = Progress::new();
+            let transfer = Transfer {
+                task: tokio::spawn(std::future::pending::<()>()),
+                lease,
+                progress: progress.clone(),
+                session,
+            };
+            let (tx, rx) = mpsc::channel(1);
+            let body = transfer.body(ticket.clone(), sessions.clone(), rx, size);
+            (tx, body.into_data_stream(), ticket, progress)
+        };
+        let (tx, mut body, ticket, progress) = transfer_body(a.clone(), 2);
+        tx.send(Some(Bytes::from_static(b"a"))).await.unwrap();
+        assert_eq!(body.next().await.unwrap().unwrap(), Bytes::from_static(b"a"));
+        assert!(!ticket.completed.load(Ordering::Acquire));
+        // The final byte is already queued when admin-style revocation happens.
+        tx.send(Some(Bytes::from_static(b"b"))).await.unwrap();
+        sessions.revoke_user_sessions("member-a").unwrap();
+        assert!(body.next().await.unwrap().is_err());
+        assert_eq!(progress.emitted.load(Ordering::Acquire), 1);
+        assert!(!ticket.completed.load(Ordering::Acquire));
+        assert_eq!(ticket.active.available_permits(), 1);
+        assert!(tx.is_closed());
         assert!(!sessions.is_live(&a));
         assert!(sessions.is_live(&b));
+
+        let (tx, mut body, ticket, _) = transfer_body(b.clone(), 1);
+        tx.send(Some(Bytes::from_static(b"b"))).await.unwrap();
+        assert_eq!(body.next().await.unwrap().unwrap(), Bytes::from_static(b"b"));
+        assert!(ticket.completed.load(Ordering::Acquire));
+
+        // Also revoke while the body is awaiting its first chunk.
+        let (tx, mut body, ticket, progress) = transfer_body(b.clone(), 1);
+        std::future::poll_fn(|cx| {
+            assert!(futures_util::Stream::poll_next(std::pin::Pin::new(&mut body), cx).is_pending());
+            std::task::Poll::Ready(())
+        }).await;
+        sessions.revoke(&b).unwrap();
+        tx.send(Some(Bytes::from_static(b"b"))).await.unwrap();
+        assert!(body.next().await.unwrap().is_err());
+        assert_eq!(progress.emitted.load(Ordering::Acquire), 0);
+        assert!(!ticket.completed.load(Ordering::Acquire));
+        assert_eq!(ticket.active.available_permits(), 1);
+        assert!(!sessions.is_live(&b));
     }
 
     #[tokio::test]
@@ -415,16 +507,24 @@ mod tests {
     }
 }
 
-async fn pump(file: std::fs::File, size: u64, tx: &mpsc::Sender<Option<Bytes>>) -> Result<()> {
+async fn pump(
+    file: std::fs::File,
+    size: u64,
+    tx: &mpsc::Sender<Option<Bytes>>,
+    sessions: &Sessions,
+    session: &Session,
+) -> Result<()> {
     let mut reader = tokio::fs::File::from_std(file);
     let mut remaining = size;
     while remaining > 0 {
+        ensure!(sessions.is_live(session), "session_required");
         let mut bytes = vec![0; remaining.min(CHUNK as u64) as usize];
         tokio::time::timeout(IDLE_TIMEOUT, reader.read_exact(&mut bytes))
             .await
             .context("read")?
             .context("read")?;
         remaining -= bytes.len() as u64;
+        ensure!(sessions.is_live(session), "session_required");
         tokio::time::timeout(IDLE_TIMEOUT, tx.send(Some(Bytes::from(bytes))))
             .await
             .context("send")?
