@@ -309,7 +309,7 @@ class HostAcceptance(unittest.TestCase):
                         "unexpected fixture authentication policy")
         return invite
 
-    def api(self, route, expected, body=None, bearer=None):
+    def api(self, route, expected, body=None, bearer=None, timeout=10):
         headers = {"Origin": self.origin}
         if bearer:
             headers["Authorization"] = "Bearer " + bearer
@@ -318,7 +318,7 @@ class HostAcceptance(unittest.TestCase):
         request = Request(self.origin + "/api/v1/" + route, headers=headers,
                           data=None if body is None else json.dumps(body).encode())
         try:
-            response = self.opener.open(request, timeout=10)
+            response = self.opener.open(request, timeout=timeout)
         except HTTPError as error:
             response = error
         with response:
@@ -349,7 +349,8 @@ class HostAcceptance(unittest.TestCase):
         self.fail("authentication mail deadline exceeded; accepted/unconfirmed is not delivery")
 
     def redeem(self, ticket):
-        reply = self.api("login-ticket", 200, {"protocolVersion": 5, "ticket": ticket})
+        # First member login on an unoptimized debug loom-host boots the cold tenant-core (~12-15s).
+        reply = self.api("login-ticket", 200, {"protocolVersion": 5, "ticket": ticket}, timeout=60)
         self.assertTrue(isinstance(reply.get("token"), str) and len(reply["token"]) == 64,
                         "missing real session token")
         return reply["token"]
