@@ -280,7 +280,7 @@ export async function saveCapabilitySelections(
 /** 只读检查一个文件夹。用户给的路径原样上行，不改写、不猜默认目录。 */
 export function inspectSkill(rpc: CapabilityRpc, sourcePath: string): Promise<SkillImportInspection> {
   const path = sourcePath.trim()
-  if (!path) return Promise.reject(localError('local.inspection_mismatch', '先填写这份 Core 能读到的文件夹路径。'))
+  if (!path) return Promise.reject(localError('local.inspection_mismatch', '先填写 LOOM 服务能读到的文件夹路径。'))
   return rpc.request<SkillImportInspection>('skills.import.inspect', { path })
     .catch((error: unknown) => { throw asCapabilityError(error) })
 }

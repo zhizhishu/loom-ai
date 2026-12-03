@@ -77,7 +77,7 @@ function asSetupError(error: unknown): RuntimeSetupError {
   const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
     ? error.code
     : ''
-  return new RuntimeSetupError(code, readErrorMessage(error, code || uiAttribute('Runtime 请求失败')))
+  return new RuntimeSetupError(code, readErrorMessage(error, code || uiAttribute('AI 引擎请求失败')))
 }
 
 /** 显式动作只有两种结局：Core 接受了，或它拒绝了。没有「大概成功」。 */
@@ -229,7 +229,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function productRuntimeKind(runtimeKind: AdapterKind): ProductRuntimeKind {
   const kind = ASSISTANT_RUNTIME_KINDS.find((candidate) => candidate === runtimeKind)
   if (!kind) {
-    throw setupError('local.runtime_kind_unsupported', '这个 Runtime 不属于本工作面支持的四种。')
+    throw setupError('local.runtime_kind_unsupported', '这个 AI 引擎不属于本工作面支持的四种。')
   }
   return kind
 }
@@ -240,39 +240,39 @@ function productRuntimeKind(runtimeKind: AdapterKind): ProductRuntimeKind {
  */
 function checkedStatus(payload: unknown): RuntimeStatus {
   if (!isRecord(payload)) {
-    throw setupError('local.runtime_status_unreadable', 'Runtime 状态读取结果不可用，请重试。')
+    throw setupError('local.runtime_status_unreadable', 'AI 引擎状态读取结果不可用，请重试。')
   }
   const availability = payload.runtimeAvailability
   const admissions = payload.runtimePlatformAdmission
   const deploymentSelection = payload.runtimeDeploymentSelection
   if (!Array.isArray(availability) || !Array.isArray(admissions)) {
-    throw setupError('local.runtime_status_schema_unsupported', 'Runtime 状态缺少可识别的字段，请更新后再试。')
+    throw setupError('local.runtime_status_schema_unsupported', 'AI 引擎状态缺少可识别的字段，请更新后再试。')
   }
   // 新字段可选：旧 Core 不返回时仍按 availability 兼容。一旦返回就必须是布尔映射，
   // 不把空对象、数组或字符串猜成「已选择/未选择」。
   if (deploymentSelection !== undefined) {
     if (!isRecord(deploymentSelection) || Array.isArray(deploymentSelection)) {
-      throw setupError('local.runtime_status_schema_unsupported', 'Runtime 部署选择字段无法识别，请更新后再试。')
+      throw setupError('local.runtime_status_schema_unsupported', 'AI 引擎部署选择字段无法识别，请更新后再试。')
     }
     for (const selected of Object.values(deploymentSelection)) {
       if (typeof selected !== 'boolean') {
-        throw setupError('local.runtime_status_schema_unsupported', 'Runtime 部署选择字段无法识别，请更新后再试。')
+        throw setupError('local.runtime_status_schema_unsupported', 'AI 引擎部署选择字段无法识别，请更新后再试。')
       }
     }
   }
   for (const entry of availability) {
     if (!isRecord(entry) || typeof entry.runtimeKind !== 'string') {
-      throw setupError('local.runtime_status_schema_unsupported', 'Runtime 状态条目无法识别，请更新后再试。')
+      throw setupError('local.runtime_status_schema_unsupported', 'AI 引擎状态条目无法识别，请更新后再试。')
     }
     const status = entry.status
     if (typeof status !== 'string' || !KNOWN_AVAILABILITY_STATUS.includes(status as ProductRuntimeAvailabilityStatus)) {
-      throw setupError('local.runtime_status_schema_unsupported', 'Core 报告了当前不认识的 Runtime 状态。')
+      throw setupError('local.runtime_status_schema_unsupported', 'LOOM 服务报告了当前不认识的 AI 引擎状态。')
     }
   }
   for (const entry of admissions) {
     if (!isRecord(entry) || typeof entry.status !== 'string'
       || !KNOWN_ADMISSION_STATUS.includes(entry.status as RuntimePlatformAdmissionStatus)) {
-      throw setupError('local.runtime_status_schema_unsupported', 'Core 报告了当前不认识的平台准入状态。')
+      throw setupError('local.runtime_status_schema_unsupported', 'LOOM 服务报告了当前不认识的平台准入状态。')
     }
   }
   return payload as unknown as RuntimeStatus
@@ -280,11 +280,11 @@ function checkedStatus(payload: unknown): RuntimeStatus {
 
 function checkedInstallations(payload: unknown): AdapterInstallation[] {
   if (!Array.isArray(payload)) {
-    throw setupError('local.runtime_installations_unreadable', 'Runtime 安装列表读取结果不可用，请重试。')
+    throw setupError('local.runtime_installations_unreadable', 'AI 引擎安装列表读取结果不可用，请重试。')
   }
   for (const entry of payload) {
     if (!isRecord(entry) || typeof entry.adapterKind !== 'string' || typeof entry.id !== 'string') {
-      throw setupError('local.runtime_installations_unreadable', 'Runtime 安装条目无法识别，请重试。')
+      throw setupError('local.runtime_installations_unreadable', 'AI 引擎安装条目无法识别，请重试。')
     }
   }
   return payload as AdapterInstallation[]
@@ -560,7 +560,7 @@ export function ensureProductRuntime(
       runtimeKind: kind
     })
     if (!isRecord(result) || typeof result.scheduled !== 'boolean') {
-      throw setupError('local.runtime_status_schema_unsupported', 'Core 没有返回可识别的排期结果。')
+      throw setupError('local.runtime_status_schema_unsupported', 'LOOM 服务没有返回可识别的排期结果。')
     }
     return { scheduled: result.scheduled, runtimeKind: result.runtimeKind ?? kind }
   })
@@ -583,7 +583,7 @@ export function probeProductRuntime(
       runtimeKind: kind
     })
     if (!isRecord(result) || typeof result.ready !== 'boolean' || typeof result.status !== 'string') {
-      throw setupError('local.runtime_status_schema_unsupported', 'Core 没有返回可识别的检查结果。')
+      throw setupError('local.runtime_status_schema_unsupported', 'LOOM 服务没有返回可识别的检查结果。')
     }
     return result
   })
@@ -615,7 +615,7 @@ export function openRuntimeModelCatalog(
       ...(kind === 'deepseek-harness' && options.target ? options.target : {})
     })
     if (!isRecord(view) || view.runtimeKind !== kind || !Array.isArray(view.models)) {
-      throw setupError('local.runtime_model_catalog_mismatch', '模型目录不属于这个 Runtime，请重新读取。')
+      throw setupError('local.runtime_model_catalog_mismatch', '模型目录不属于这个 AI 引擎，请重新读取。')
     }
     return view
   })

@@ -169,3 +169,89 @@
 尚未完成：第二阶段与范围外页面文案迁移、旧全局翻译键清理、真机视觉与交互验收。前端命令已在本机完成，本轮无新增必须转交 Colab 的编译命令。
 
 工具过程记录：向已结束的文档工兵发送最终检查数据时，steer 返回 `unknown, foreign or expired child`；未重发，已收取其报告并由队长在本表补记上述实际结果。
+
+## 第二阶段记录 · `L/en.json` 英文旧值清零与补新键（w3-u 工兵，2026-12-03）
+
+本节只记录本轮改动与实测结果；上文第一阶段记录保持为历史，本轮不改写它，也不把历史结论当成本轮结果。本轮只写 `apps/desktop/src/renderer/src/locales/en.json` 与本表，未改扫描脚本、词表、`diagnosticAllowlist` 和任何源码中文键。
+
+- **术语口径**（英文只改值）：运行端 / 执行引擎 → AI engine（助手运行端 Assistant AI engine；运行与权限 AI engines & permissions）；Core / 这份 Core → LOOM service；Host / 主机 / 宿主 → computer（当前连接的电脑 connected computer，远程主机 remote computer）；节点 → device（执行设备 execution device）；Pi Purge → Assistant personality；追加（Append）→ Add to existing instructions；导出数据库快照 → Export data backup；业务原文检查 → View member content；按工作项只读投影 → View by task。
+- **旧英文值**：改前 `L/en.json` 313 次命中、281 行；本轮 281 行全部改写为新值，`{0}`…`{3}` 插值逐字保留，JSON 键与结构不变，没有删除仍被引用的键（`运行端`、`Pi Purge` 这类旧中文键仍留着，只是语义已被新键接替）。
+- **新增键**：Desktop 工兵把中文源改成“AI 引擎 / LOOM 服务 / 当前连接的 LOOM”后，本表按同一口径补了 30 个新中文键的英文（追加在 `L/en.json` 末尾块，`git -C <w3-u 路径> diff` 可见）；补键前 `interface-language-catalog.test.ts` 报 30 个 missing，补键后转绿。
+- **三处偏差（为满足 0 命中，代码标识本身没有改名）**：① `scripts/provision-remote-runtimes.sh` 文件名含禁词 `runtimes`，英文值写成“the provisioning script in scripts/”，完整路径仍留在中文键；② `pi_purge_requires_file_grant` 属于禁词，英文值只说“保存会被拒绝”的人话，原错误码仍在中文键与诊断详情；③ 二进制名 `loom-node` 含禁词 `Node`，英文值写成“the LOOM device agent”，中文键仍写 `loom-node`。
+- **按语境判断，没有机械替换**：`选中的图节点`（`N/FactGraph.tsx:88`）是事实图里任务/候选/成果的选中项，不是被控电脑，英文用“Selected graph item”；同区的 `关闭节点详情` 用“Close details”，不写成设备详情。`宿主 Desktop 管理`、`渠道宿主` 这类渠道页说法按 computer 写，不暗示屏控对象。
+- **实测（就在 w3-u，本轮实跑）**：`node scripts/acceptance/wave3/ui-term-scan.mjs` 改前 371 命中、退出 1；改后 7 命中、退出 1，其中 `L/en.json` 命中数 **0**。剩余 7 次全部在 Web 文件：`W/AdminConsole.tsx`（检查业务原文、业务原文检查 ×2、业务表原文、导出业务原文、导出数据库快照）与 `W/AuthAccountSection.tsx:262`（Host）；那是 Web 工兵范围，本轮不替它改，也不称全仓清零。
+- **`pnpm exec vitest run apps/desktop/src/renderer/src/interface-language-catalog.test.ts`**：2/2 通过，退出 0。`pnpm typecheck`：退出 0。`git -C <w3-u 路径> diff --check`：退出 0。改后 `grep -o '^  "[^"]*":' L/en.json | sort | uniq -d` 无重复键。
+- 本轮未跑 cargo、服务、真机 UI，未联网取参考，无新增依赖、锁文件或 git 提交。`L/en.json` 现在 6614 行（原 6584 行 + 30 个新键）。
+- 仍未完成：Web 两文件的中文文案迁移、真机视觉验收、旧全局键的最终去留判断（本轮按规矩只改值不删键）。
+
+### 第 1 轮返工（2026-12-03，w3-u 词库工兵）
+
+上一节是首轮记录，保持为历史；本节只记本轮返工的实际改动，不声称最终验收。审查只读意见里的四处结果性翻译已原位改：
+
+- `L/en.json:5281,5397,6032`：“运行范围”原文译成 AI engine scope 把范围说小了（真实范围含成员、设备、工作区、引擎，见 `apps/desktop/src/renderer/src/member-catalog-model.ts:5-15`），三处改回 **run scope**（“Review the actual text and run scope.” / “Applies only to the listed content and run scope” / “Review the body and run scope of this hook first.”）。
+- 同页复数漏改造成说法不一致：`L/en.json:4391,4393,4395,4397,4410,4412,4430` remote hosts → **remote computers**（`{0}` 保留），`4426,4432,4479` nodes → **devices**，`4825,4828,4835` execution nodes → **execution devices**，`5250` Nodes → **devices**。`4603` / `4826` 的 hosts/hosting 是动词、以及 self-hosted 一类说法本轮不动。
+- `L/en.json:5300`：“不改写宿主提示词”里的“宿主”指 Pi 原始 system prompt，不是电脑，英文改为 **without rewriting it**。
+- `L/en.json:6177`：运行环境改用 **operating environments**，不再用 deployment environments 把运行环境说成部署环境。
+
+新键方面：Desktop 只改源码，`L/en.json` 的新增键全部由本工兵写入（本表只核对它们没有禁词、值无汉字、占位符一致）；catalog 测试抓不到的盲区 `N/SetupChecklist.tsx:50` 的 `t(ITEM_LABELS[item])` 里 `给助手配置 AI 引擎` 同样由本工兵人工补为 “Configure an AI engine for the assistant”。
+
+Web 不在 `interface-language-catalog.test.ts` 的扫描目录里，本轮人工读 `git diff` 逐个查 `t()` 与动态错误（Web 的错误都是 `t(msg)` 渲染），补了 36 个新键：`W/AdminConsole.tsx` 11 个（查看成员内容、内容明细、导出成员数据、导出数据备份、两份范围说明、3 条错误），`W/AuthAccountSection.tsx` 6 个（登录账号为空、改了账号后验证失效、密码只交给这台 LOOM 服务、已设置密码、无解绑入口、新密码长度规则），`W/client.ts` 18 个（`transferErrors` 的 identity_*/resource_not_found/inspect_unavailable/audit_unavailable、内容明细响应无效、版本不一致、下载与邀请/分享/票据/口令的回退句），`W/camp-adapter.ts` 1 个（选择文件所在工作目录）。已有同义键 `登录账号`（Sign-in account）与 `两次输入的密码不一致。`（The two passwords do not match.）直接复用，不另造。
+
+另用同一道人工扫描（`grep -rho "t('[^']*')" apps/web/src`）发现 Web 旧页面本来就有 21 个 `t()` 文案没有英文（`EmailRequestPage`、`ResetPasswordPage`、`WebLogin` 与成员数据导出页的忘记密码/验证邮箱/邮件服务/导出我的数据等），不在本次 diff 里。本轮按“只增不删”一并补成英文（单列在这里，若队长认为越界可整块回退，不影响别的键）。
+
+Web 第二次落盘后又出现 4 个键，已当轮补上：`导出覆盖这个成员的内容、文件清单和可内联的附件；超过 4 MiB 的文件只列在清单里。`（“The export covers this member's content, the file list, and attachments that can be inlined; files over 4 MiB are listed only.”）、`数据备份不含附件。`（“The data backup does not include attachments.”）、`请联系管理员重置密码`（与 `W/auth-mail-copy.ts:8` 自己那份英文对齐：“Contact your administrator to reset your password”）、`上次读到的内容还留着。`（“The last content that loaded is still here.”）。同轮还核了 `t(变量)` 类盲区常量（`N/SetupChecklist.tsx` 的 `ITEM_LABELS`、`my-shares` 的 `KIND_LABELS`、`SettingsMachine` 的 `KIND_LABEL`/`OFFICIAL_CONFLICT_MESSAGE`、`WebLink` 的 `WEB_LINK_COPY_FAILED`、`camp-title.ts` 的 `FIRST_RUN_CAMP_TITLE`、`FirstRunOnboarding` 的 `DEFAULT_MESSAGE`、`BotBoard` 的列名与状态、`collaboration-board.ts`、`execution-step-language.ts`），除 SetupChecklist 那一条外都已在表里。
+
+本轮实跑（就在 w3-u）：`node scripts/acceptance/wave3/ui-term-scan.mjs` **0 命中、退出 0**（首次全仓 0）；`pnpm exec vitest run apps/desktop/src/renderer/src/interface-language-catalog.test.ts` **2/2 通过、退出 0**；`pnpm typecheck` 退出 0；`git -C <w3-u 路径> diff --check` 退出 0；`grep -o '^  "[^"]*":' L/en.json | sort | uniq -d` 无输出（无重复键，返工中曾误插 3 行重复键，已当轮改回）。
+
+**未最终**：Web 仍在施工，上面 36 个键是对当前落盘状态的覆盖；Web 再改文案或新增动态错误时还会出现新键，需在源码全部收工后重跑上述两条命令再补一轮。扫描器与词表本轮未改，`diagnosticAllowlist` 未扩大，也未跑 cargo、服务或真机 UI。
+
+### 同一第 1 轮返工收尾：源码最终落盘（2026-12-03，w3-u 词库工兵）
+
+上一段写的“Web 仍在施工”是中途状态，保留为历史；收尾时点的事实如下。
+
+- **源码落盘状态**：Web 已全部落盘（`W/AdminConsole.tsx`、`W/AuthAccountSection.tsx`、`W/client.ts`、`W/camp-adapter.ts`、`W/main.tsx`，另新增未跟踪的 `W/error-notice.ts` 与三份测试）；Desktop 也已最终落盘（19 个 `N/` 源码/测试 + 本表）。当前 `git status` 共 **31 个改动（27 个已跟踪 + 4 个未跟踪）**，逐文件一句话原因见文末附表。
+- **本轮再补 8 个键**：指定的 3 个——`导出的成员数据与完整文件清单是同一个归档；…它不是包含全部附件的完整备份。`、`服务暂时没法处理这次管理请求，请稍后重试。`、`这次导出没有生成，请稍后重试。`；另 5 个是同一轮落盘的动态错误回退句——`Token 无效，请检查后重试。`、`扫码登录未完成…或使用登录 Token 登录。`、`服务暂不可用，请稍后重试。`、`登录暂受限，请稍后再试。`、`云端成员记录暂时不可用，请稍后重试。`（后两个由 `W/client.ts` 的 `transferErrors`/状态码回退提供，经 `t(错误正文)` render，所以必须入表）。
+- **成员导出那句的事实口径**：export 会把可内联的附件一起打包，只有 `sqlite` 数据备份才不带附件，所以英文写成 `It is not a complete backup that includes every attachment.`，不写成“不含附件”。
+- **只剩 6 条中文没入表，且不是 `en.json` 能修的**（需源码接 `t()`/`uiAttribute`，属 Desktop/Web 工兵）：`N/AssistantCapabilityPicker.tsx:127` 的裸 JSX `库内`、`此 Hook 属于另一运行方式，需要重新确认范围。`、`请先打开这个助手的对话，确认工作目录后再启用。`；`N/ConversationView.tsx:130` 的裸 JSX `持续授权仅限此原生会话，具体范围见选项。`；`N/SettingsPage.tsx:445` 的裸属性 `title="移除这个云账号？"`；`N/AssistantCapabilityPicker.tsx:127` 里拼出来的 `item.name+'的可见范围'`（动态拼串，不是静态键）。这些位置没有翻译调用，往表里加键也不会生效，所以本表不造无效键。
+- **本工兵实跑（收尾时点，就在 w3-u）**：`node scripts/acceptance/wave3/ui-term-scan.mjs` **0 命中、退出 0**；`pnpm exec vitest run apps/desktop/src/renderer/src/interface-language-catalog.test.ts` **2/2、退出 0**；`pnpm typecheck` 退出 0；`git -C <w3-u 路径> diff --check` 退出 0；重复键扫描无输出。本轮未跑全量 vitest。
+- **队长亲跑的历史快照（不是我跑的，照押不冒充）**：指定 vitest 两文件 **11/11 退出 0**；指定 node 三文件 **33/33 退出 0**；全量 vitest 首跑 312 files / 3 failed（作为历史保留）；**最新一次全量：314 files，`1 failed | 313 passed`；3603 tests，`1 failed | 3585 passed | 17 skipped`，`ALL_VITEST_EXIT=1`**，唯一失败是 `apps/desktop/src/shared/execution-presentation/builtin-tools.test.ts:55`（预期 46、实际 49，Rust 工具数）；`startup-shell` 与 `bot-board` 已绿（后者由工兵第 2 轮修并复审绿）。这条失败在本次授权范围外，没有改、也不冒充全绿，需主管另派。
+- **参考与许可**：本轮只按 Mikka 文案原则（同一动作同一词、状态/影响/下一步、结果不确定不写成功/失败）改字，没有新增复制代码，因此 `THIRD_PARTY_NOTICES.md` 不变。
+- **不声称验收**：以上是执行记录；扫描器、词表、`diagnosticAllowlist`、脚本本轮均未改，最终结论仍由总指挥与只读复审给出。
+
+## 第二阶段附表 · 当前 31 个改动文件（每个文件一句原因）
+
+本表只记收尾时点的 `git status`（27 个已跟踪 + 4 个未跟踪），不改上方旧表与历史结论；`L/`=`apps/desktop/src/renderer/src/locales/`，`N/`=`apps/desktop/src/renderer/src/loom-native/`，`W/`=`apps/web/src/`。未跟踪文件标“新增”。
+
+| 当前文件 | 一句话原因 |
+| --- | --- |
+| `L/en.json` | 禁词清零与双语补齐：281 行旧值改写，新增键全部由本工兵写入（含 Web 动态错误），另四处结果性翻译与 14 行复数一致原位修；当前 6699 个键、HEAD 6582，净增 117。 |
+| `N/AssistantCapabilityEditor.tsx` | 配置预览提示由运行端改 AI 引擎（`当前 AI 引擎不提供统一配置预览…`），未新增诊断内容。 |
+| `N/AssistantCapabilityPicker.tsx` | 原生发现失败句与创建时的 hook 校验提示由运行端改 AI 引擎，并接入 `uiAttribute`。 |
+| `N/CapabilityLibrary.tsx` | Hook 帮助句把运行端改 AI 引擎（`分配前仍需审阅正文、工作区和 AI 引擎`），同文件其他标签未改。 |
+| `N/CapabilityPanel.tsx` | 配置预览不可用提示由运行端改 AI 引擎（`当前 AI 引擎不支持配置预览…`）。 |
+| `N/ConversationView.tsx` | 运行失败原因、引导句、状态词与按钮改 AI 引擎；另授权范围一句（`本次请求按 AI 引擎提供的范围授权。`）改口径，那句裸 JSX 仍未接线。 |
+| `N/ExecutionPanel.tsx` | 引擎选择、设备状态与模型占位的 8 处文案改 AI 引擎（含“在线且已报告”“未报告所需”“留空沿用远程默认”）。 |
+| `N/Inspector.tsx` | 恢复确认句把 Core 改 LOOM 服务（`…LOOM 服务不会自动重放这次接力`），同面板其他文案未改。 |
+| `N/McpConnections.tsx` | 仅 stdio 连接方式描述一句由运行端改 AI 引擎（`由 AI 引擎启动指定程序`）。 |
+| `N/RoomDialog.tsx` | “未配置引擎”控件、引擎标签插值（`AI 引擎：{0}`）与项目读取失败说明改 AI 引擎/当前连接的电脑。 |
+| `N/RunningActivity.test.tsx` | 同步运行失败与引导文案断言（“去配置 AI 引擎”“尚未配置 AI 引擎”）。 |
+| `N/RuntimeConnectionSettings.tsx` | “返回 AI 引擎”与“AI 引擎状态暂时无法读取”两句。 |
+| `N/SettingsPage.tsx` | 口令一次性、账号规则、账号名册与“不能再登录”四处说明由 Host 改 LOOM 服务并接入 `uiAttribute`；同文件裸 `title` 仍未接线。 |
+| `N/SettingsPersonal.tsx` | 本机执行说明改“当前连接的 LOOM”、退出说明改 AI 引擎配置两句。 |
+| `N/SetupChecklist.tsx` | 首启清单一项由“给助手配置运行端”改“给助手配置 AI 引擎”（catalog 抽取盲区键的来源）。 |
+| `N/WorkspaceManager.tsx` | 多根工作区、移除说明、取消收藏与默认运行根描述四处改 AI 引擎（Runtime）口径。 |
+| `N/bot-board.test.ts` | 看板只读说明改新文案后的断言（工兵测试，已复审绿）。 |
+| `N/capability-service.ts` | 空目录校验句由“这份 Core”改“LOOM 服务”（`先填写 LOOM 服务能读到的文件夹路径。`）。 |
+| `N/host-services.ts` | 电脑工具不支持的拒绝句由运行端改 AI 引擎（`这个助手的 AI 引擎暂不支持电脑操作…`）。 |
+| `N/runtime-setup-service.ts` | 15 条用户可见错误文案把 Runtime/Core 改成 AI 引擎/LOOM 服务；错误码与分类未改，未新增诊断内容。 |
+| `W/AdminConsole.tsx` | 查看成员内容/内容明细/导出成员数据/导出数据备份与两份范围说明，并接入 `error-notice`（诊断详情折叠）。 |
+| `W/AuthAccountSection.tsx` | 登录账号/新密码规则/按凭据 id 解绑，接入 `error-notice` 与刷新失败兜底。 |
+| `W/camp-adapter.ts` | 选目录失败提示去掉 Host（`请选择文件所在的工作目录后重试。`）。 |
+| `W/client.ts` | `transferErrors`/状态码回退句改人话、按凭据 id 解绑、成员内容明细表读取。 |
+| `W/client.test.ts` | 上面 client 行为的测试同步（Web 工兵）。 |
+| `W/main.tsx` | 解绑参数改 `credentialId`，跟随端口签名。 |
+| `W/error-notice.ts`（新增） | 管理台/账号页共用“原因+下一步+诊断详情”，复用桌面 `readErrorMessage`/`presentErrorMessage`。 |
+| `W/error-notice.test.ts`（新增） | 上面映射与诊断边界的测试。 |
+| `W/AdminConsole.test.tsx`（新增） | 管理台新文案与诊断详情测试。 |
+| `W/AuthAccountSection.test.tsx`（新增） | 账号页表单/解绑/错误展示测试。 |
+| `docs/loom/ui-glossary.md` | 第二阶段记录与 31 文件附表（本工兵）。 |

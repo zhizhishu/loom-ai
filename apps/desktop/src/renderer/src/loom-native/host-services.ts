@@ -98,7 +98,7 @@ export function hostFeatureError(error: unknown): string {
   const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
   const messages: Record<string, string> = {
     computer_agent_unsupported: '当前主机还没有启用助手电脑工具。',
-    computer_agent_runtime_unsupported: '这个助手的运行端还未接入电脑工具，请先选择已支持的运行端。',
+    computer_agent_runtime_unsupported: '这个助手的 AI 引擎暂不支持电脑操作，请选择已支持的 AI 引擎。',
     computer_agent_target_unsupported: '助手目前不在这台主机执行，不能授予这台电脑的控制。',
     computer_agent_digest_mismatch: '工具配置已经变化，请重新检查后授权。',
     computer_agent_grant_conflict: '已有同范围授权，请查看并先撤销旧授权。',

@@ -14,7 +14,7 @@ import {
 
 const ITEM_LABELS: Record<SetupChecklistItem, string> = {
   assistant: '建立一位助手',
-  runtime: '给助手配置运行端',
+  runtime: '给助手配置 AI 引擎',
   mcp: '连接一个 MCP 工具',
   workspace: '选择默认工作目录'
 }

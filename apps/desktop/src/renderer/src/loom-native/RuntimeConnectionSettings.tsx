@@ -36,9 +36,9 @@ export function RuntimeConnectionSettings({ environment, runtimeKind, theme, onC
   }
   return <SurfaceDialog open title={t('{0} 连接设置', ASSISTANT_RUNTIME_REGISTRY[runtimeKind].label)} description={runtimeKind === 'pi' ? t('配置 Pi 的模型服务和连接信息。') : t('设置程序路径和供助手共用的连接变量。')} theme={theme} onClose={() => { void close() }} className="ln-runtime-settings">
     <div className="ln-room-content">
-      {readError && <FormMessage error>{t('暂时无法读取运行端状态，仍可查看连接设置。')}</FormMessage>}
+      {readError && <FormMessage error>{t('暂时无法读取 AI 引擎状态，仍可查看连接设置。')}</FormMessage>}
       <ThreadClientProvider client={environment.client}>
-        <RuntimeStartupSettings key={runtimeKind} runtimeKind={runtimeKind} health={health} nativeTheme={theme} backLabel={t('返回运行端')} onBack={onClose} onLeaveGuardChange={registerGuard}/>
+        <RuntimeStartupSettings key={runtimeKind} runtimeKind={runtimeKind} health={health} nativeTheme={theme} backLabel={t('返回 AI 引擎')} onBack={onClose} onLeaveGuardChange={registerGuard}/>
       </ThreadClientProvider>
     </div>
   </SurfaceDialog>

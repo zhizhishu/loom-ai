@@ -159,7 +159,7 @@ export function CapabilityPanel({ client, agent, threadId, theme = 'day', compac
       {!rows.length && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name={category.icon} size={18}/></EmptyMedia><EmptyTitle>{query ? '没有匹配的能力' : kind === 'skill' ? '尚未添加 Skills' : kind === 'mcp' ? '尚未配置工具连接' : kind === 'rule' ? '尚未添加规则' : '尚未添加 Hooks'}</EmptyTitle><EmptyDescription>{query ? '换一个关键词，或清除搜索查看全部能力。' : category.help}</EmptyDescription></EmptyHeader><EmptyContent>{query ? <button type="button" className="ln-action" onClick={() => setQuery('')}>{<UiText zh={"清除搜索"} />}</button> : onLibrary ? <button type="button" className="ln-action" onClick={onLibrary}>{<UiText zh={"打开能力库"} />}</button> : null}</EmptyContent></Empty>}
       <div className={`ln-cap-state ${saved && !dirty ? 'is-saved' : ''}`}><Icon name={dirty ? 'clock' : 'check'} size={13}/><span>{dirty ? '修改尚未保存' : saved ? '已保存，下次运行采用新选择' : `已选 ${total} 项`}</span></div>
       {preview === 'ready' && <FormMessage>{<UiText zh={"已生成下次运行的配置。"} />}</FormMessage>}
-      {preview === 'unsupported' && <FormMessage>{<UiText zh={"当前运行端不支持配置预览，已保存的选择会保留。"} />}</FormMessage>}
+      {preview === 'unsupported' && <FormMessage>{<UiText zh={"当前 AI 引擎不支持配置预览，已保存的选择会保留。"} />}</FormMessage>}
       {preview === 'error' && <FormMessage error>{<UiText zh={"运行配置预览失败，已保存的选择不受影响。"} />}</FormMessage>}
       <footer className="ln-form-actions"><button type="button" className="ln-action" disabled={saving || dirty || preview === 'reading'} onClick={() => { void inspectNextRun() }}>{preview === 'reading' ? '检查中…' : '检查下次配置'}</button>
         <button type="button" className="ln-action is-primary" disabled={!dirty || saving} onClick={requestSave}>{saving ? '保存中…' : '保存选择'}</button></footer>

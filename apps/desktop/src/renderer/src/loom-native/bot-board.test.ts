@@ -162,7 +162,7 @@ it('renders exactly three work-item columns, collapsed idle rows, and an honest 
 
 it('uses the shared empty pattern for a confirmed empty board and never for a read failure', () => {
   const html = render()
-  for (const label of ['还没有工作项', '看板按要你处理、工作中、待查看投影工作项', '新建助手']) expect(html).toContain(label)
+  for (const label of ['还没有工作项', '看板只读展示要你处理、工作中、待查看的工作项；先创建一个工作项，或新建一位助手开始协作。', '新建助手']) expect(html).toContain(label)
   expect(html).toContain('data-slot="empty"'); expect(html).toContain('data-slot="empty-title"'); expect(html).toContain('data-slot="empty-icon"')
   const failed = render({ error: 'offline' })
   expect(failed).toContain('状态未确认：offline')

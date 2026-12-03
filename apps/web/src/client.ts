@@ -3,7 +3,7 @@ import type { HostWorkbench, ComputerPort, ComputerFrame, NativeCatalog, NativeP
 import type { CloudUser, CloudUserCreation } from '../../desktop/src/renderer/src/business-environment'
 // 账号区 / 管理台的展示类型直接取组件里的那一份：端口的形状只有一处权威，接线层不再抄一套。
 import type { AccountCredential, AccountCredentialKind, AccountDevice, AccountRole, AccountSnapshot, AccountStatus, AccountUser } from './AuthAccountSection'
-import type { AdminAuditEntry, AdminCredentialKind, AdminDownloadTicket, AdminExportKind, AdminInspect, AdminInspectCredential, AdminInspectFile, AdminInvite, AdminInviteCreation, AdminSettings, AdminUser } from './AdminConsole'
+import type { AdminAuditEntry, AdminCredentialKind, AdminDownloadTicket, AdminExportKind, AdminInspect, AdminInspectCredential, AdminInspectFile, AdminInspectTable, AdminInvite, AdminInviteCreation, AdminSettings, AdminUser } from './AdminConsole'
 import { TAB_AUTH_KEY, type AuthStorage, type BrowserSession } from './auth-storage'
 import { browserDeviceLabel, browserDeviceStorage, validDeviceId, validDeviceLabel, type DeviceStorage } from './device-storage'
 import { browserEditingRecovery } from './editing-recovery'
@@ -36,10 +36,20 @@ const transferErrors: Record<string, string> = {
   source_not_authorized: '此文件来源已失效或未获授权。',
   not_regular_file: '当前入口只支持下载普通文件。',
   download_unavailable: '文件暂不可读，请稍后重试。',
-  // 边界云人员的三条写入拒绝：Host 只回 code，人话在这里给，不把错误码抛到界面上。
-  invalid_cloud_user: '账号或显示名不符合 Host 的规则；账号只允许小写字母、数字和 -。',
+  // 边界云人员的三条写入拒绝：服务只回 code，人话在这里给，不把错误码抛到界面上。
+  invalid_cloud_user: '账号或显示名不符合这台 LOOM 服务的规则；账号只允许小写字母、数字和 -。',
   cloud_user_exists: '这个账号名已经存在，换一个再试。',
-  multiuser_store_unavailable: '云端成员记录暂时不可用，请稍后重试。'
+  multiuser_store_unavailable: '云端成员记录暂时不可用，请稍后重试。',
+  // 自有账号的拒绝：服务只回 code，原始码留在 error.code，界面只给人话原因和下一步。
+  identity_credential_already_bound: '这个登录账号已被其他账号使用，请换一个。',
+  identity_cannot_modify_owner: '这个账号的登录方式不能在这里解绑。',
+  identity_invalid_input: '输入无效，请检查后重试。',
+  identity_storage_unavailable: '身份记录暂时不可用，请稍后重试。',
+  resource_not_found: '这个条目不存在或已被移除，页面会重新读取。',
+  inspect_unavailable: '这个成员的内容明细暂时读不到，请稍后重试。',
+  audit_unavailable: '审计记录没有写成，这次读取已取消，请稍后重试。',
+  admin_worker_unavailable: '服务暂时没法处理这次管理请求，请稍后重试。',
+  export_unavailable: '这次导出没有生成，请稍后重试。'
 }
 
 export class HttpRequestError extends Error {
@@ -540,16 +550,18 @@ function readAccountUser(value: unknown): AccountUser | null {
 
 const ACCOUNT_CREDENTIAL_KINDS: readonly AccountCredentialKind[] = ['github', 'google', 'password']
 
-/** 一条登录方式：`bound` 缺省即已绑定（Host 列出来的就是存在的），`identifier` 只取公开原文。 */
+/** 一条登录方式：`bound` 缺省即已绑定（服务列出来的就是存在的），`identifier` 只取公开原文；
+ *  `id` 是服务签发的凭据身份，解绑只认它（`DELETE /auth/me/credentials/{id}`），不再按 kind 猜。 */
 function readAccountCredential(value: unknown): AccountCredential | null {
   if (!value || typeof value !== 'object') return null
   const row = value as Record<string, unknown>
   const kind = ACCOUNT_CREDENTIAL_KINDS.find(entry => entry === row.kind)
   if (!kind) return null
+  const id = typeof row.id === 'string' && row.id ? row.id : undefined
   const identifier = typeof row.identifier === 'string' ? row.identifier
     : typeof row.loginOrEmail === 'string' ? row.loginOrEmail : typeof row.subject === 'string' ? row.subject : undefined
   const boundAt = typeof row.boundAt === 'number' ? row.boundAt : typeof row.linkedAt === 'number' ? row.linkedAt : undefined
-  return { kind, bound: typeof row.bound === 'boolean' ? row.bound : true, ...(identifier ? { identifier } : {}), ...(boundAt !== undefined ? { boundAt } : {}) }
+  return { kind, ...(id ? { id } : {}), bound: typeof row.bound === 'boolean' ? row.bound : true, ...(identifier ? { identifier } : {}), ...(boundAt !== undefined ? { boundAt } : {}) }
 }
 
 function readAccountDevice(value: unknown): AccountDevice | null {
@@ -616,8 +628,30 @@ function timeOf(value: unknown): number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
 }
 
-/** 业务原文检查：Host 的 `files` 是 `{count, entries:[{path,size,modifiedAt}]}`。
- *  SQLite 原文导出被 Host 关闭（`export_unavailable`），所以 `tables` 恒为空数组——不编表。 */
+/** 成员内容明细：服务只放行 9 张业务表，`tables` 是 `[{table, columns, rows:[{列:值}]}]`（`tenants::BUSINESS_TABLES`）。
+ *  没有租户数据库时服务给 `null`；形状不对就整次读取失败——不画成一张空表，也不在前端另存一份表名白名单。 */
+function readAdminInspectTables(value: unknown): AdminInspectTable[] {
+  if (value === undefined || value === null) return []
+  const malformed = (): HttpRequestError => new HttpRequestError(0, 'admin_unavailable', '内容明细响应无效，未显示部分结果。')
+  if (!Array.isArray(value)) throw malformed()
+  const tables: AdminInspectTable[] = []
+  for (const entry of value as unknown[]) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw malformed()
+    const row = entry as Record<string, unknown>
+    const name = row.table
+    const lines = row.rows
+    if (typeof name !== 'string' || !name || !Array.isArray(lines)) throw malformed()
+    const rows: Array<Record<string, unknown>> = []
+    for (const line of lines as unknown[]) {
+      if (!line || typeof line !== 'object' || Array.isArray(line)) throw malformed()
+      rows.push(line as Record<string, unknown>)
+    }
+    tables.push({ name, rowCount: rows.length, rows })
+  }
+  return tables
+}
+
+/** 成员内容：`files` 是 `{count, entries:[{path,size,modifiedAt}]}`；`tables` 是服务放行的 9 张业务表。 */
 function readAdminInspect(value: unknown): AdminInspect {
   const body = value && typeof value === 'object' ? value as Record<string, unknown> : null
   const user = readAdminUser(body?.user)
@@ -657,7 +691,7 @@ function readAdminInspect(value: unknown): AdminInspect {
     const updatedAt = typeof row.updatedAt === 'number' ? row.updatedAt : timeOf(row.modifiedAt)
     files.push({ path: row.path, byteSize, updatedAt })
   }
-  return { user, credentials, audit, tables: [], files }
+  return { user, credentials, audit, tables: readAdminInspectTables(body.tables), files }
 }
 
 /** 账号、管理台与分享共用 `/api/v1` 下的同一条鉴权通道（线 S 的 `shares` 路由挂同一前缀）。 */
@@ -872,7 +906,7 @@ export class ConsoleClient {
         editorForked = true
         response = await resume(true)
       }
-      if (response.ownerId !== source.ownerId || (!editorForked && response.clientId !== saved?.editor.clientId)) throw new Error('Host 或编辑归属已变化，无法恢复当前页面。')
+      if (response.ownerId !== source.ownerId || (!editorForked && response.clientId !== saved?.editor.clientId)) throw new Error('服务或编辑归属已变化，无法恢复当前页面。')
       this.#acceptSession({ ...response, token: editorForked ? response.token : source.token })
       await this.#rememberDevice(response.deviceId)
       await this.#saveAuthentication(source.token)
@@ -953,7 +987,7 @@ export class ConsoleClient {
           if (!retriedRevokedDevice) { retriedRevokedDevice = true; continue }
           throw new Error('此设备的登录权限已被撤销。请重新登录；扫码配对会登记为新设备。')
         }
-        throw new Error(sessionStorageMessage(body) || (response.status === 409 ? 'Web 与 Host 协议不兼容，请使用同一版本。' : response.status === 429 ? '登录暂受限，请稍后再试。' : response.status >= 500 ? '服务暂不可用，请稍后重试。' : path === 'login-ticket' ? '扫码登录未完成，二维码可能已过期或已使用。请在运行服务的 Desktop 重新生成，或使用登录 Token 登录。' : 'Token 无效，请检查后重试。'))
+        throw new Error(sessionStorageMessage(body) || (response.status === 409 ? '网页端与服务的版本不一致，请使用同一版本。' : response.status === 429 ? '登录暂受限，请稍后再试。' : response.status >= 500 ? '服务暂不可用，请稍后重试。' : path === 'login-ticket' ? '扫码登录未完成，二维码可能已过期或已使用。请在运行服务的 Desktop 重新生成，或使用登录 Token 登录。' : 'Token 无效，请检查后重试。'))
       }
       break
     }
@@ -970,7 +1004,7 @@ export class ConsoleClient {
   }
 
   #acceptSession(session: SessionResponse): void {
-    if (session.protocolVersion !== HOST_WEB_PROTOCOL_VERSION) throw new Error('Web 与 Host 协议不兼容，请使用同一版本。')
+    if (session.protocolVersion !== HOST_WEB_PROTOCOL_VERSION) throw new Error('网页端与服务的版本不一致，请使用同一版本。')
     if (typeof session.token !== 'string' || !/^[a-f0-9]{64}$/.test(session.token)) throw new Error('会话响应无效。')
     if (typeof session.clientId !== 'string' || !/^[a-f0-9]{64}$/.test(session.clientId)
       || typeof session.editorProof !== 'string' || !/^[a-f0-9]{64}$/.test(session.editorProof)
@@ -1414,7 +1448,7 @@ export class ConsoleClient {
     return value
   }
   async download(request: { kind: 'source'; source: unknown } | { kind: 'preview'; handleId: string; expectedGeneration: string }): Promise<void> {
-    if (!this.#nativeDownload) throw new Error('此 Host 尚不支持独立下载，请升级 Host 后重试。')
+    if (!this.#nativeDownload) throw new Error('当前服务还不支持单独下载，请升级后再试。')
     const generation = this.#generation
     const result = await this.#json<{ url: string; name: string }>('downloads', { method: 'POST', body: JSON.stringify(request) })
     // A short-lived capability is never persisted, logged, or passed to an
@@ -1588,7 +1622,7 @@ export class ConsoleClient {
     const payload = await response.json().catch(() => ({})) as { error?: { code?: string; message?: string } }
     if (!response.ok) throw new HttpRequestError(response.status, payload.error?.code ?? 'auth_status_unavailable', payload.error?.message)
     const status = readAuthStatus(payload)
-    if (!status) throw new HttpRequestError(0, 'auth_status_invalid', '这个实例的登录方式响应无效，请确认 Host 版本。')
+    if (!status) throw new HttpRequestError(0, 'auth_status_invalid', '登录方式响应无效，请确认服务版本。')
     return status
   }
 
@@ -1688,7 +1722,7 @@ export class ConsoleClient {
   async accountSnapshot(): Promise<AccountSnapshot> {
     const body = await this.#accountJson<Record<string, unknown>>('auth/me', 'GET')
     const user = readAccountUser(body?.user ?? body)
-    if (!user) throw new HttpRequestError(0, 'account_invalid', '这个实例的账号响应无效，请确认 Host 版本。')
+    if (!user) throw new HttpRequestError(0, 'account_invalid', '账号响应无效，请确认服务版本。')
     const credentials: AccountCredential[] = []
     if (Array.isArray(body.credentials)) for (const entry of body.credentials) {
       const credential = readAccountCredential(entry)
@@ -1728,14 +1762,16 @@ export class ConsoleClient {
     return { user, credentials, ...(devices ? { devices } : {}), ...(emailVerification ? { emailVerification } : {}) }
   }
 
-  /** 解绑第三方登录方式；密码不在这里解绑（它是这个实例的本地登录方式）。 */
-  async unbindCredential(kind: 'github' | 'google'): Promise<void> {
-    await this.#accountJson(`auth/credentials/${kind}`, 'DELETE')
+  /** 解绑第三方登录方式：服务按凭据 id 删（`DELETE /auth/me/credentials/{credential_id}`），不再按 kind 拼路径。
+   *  密码不在这里解绑（它是这个实例的本地登录方式，界面也不给入口）。 */
+  async unbindCredential(credentialId: string): Promise<void> {
+    await this.#accountJson(`auth/me/credentials/${encodeURIComponent(credentialId)}`, 'DELETE')
   }
 
-  /** 设置或修改密码：第一次不需要 currentPassword，改已有密码必须带。 */
-  async setAccountPassword(input: { currentPassword?: string; nextPassword: string }): Promise<void> {
-    await this.#accountJson('auth/password', 'POST', { ...(input.currentPassword ? { currentPassword: input.currentPassword } : {}), nextPassword: input.nextPassword })
+  /** 设置或修改密码：`POST /auth/me/password` 只收 `{identifier, password}`（`deny_unknown_fields`），
+   *  旧密码不由这个接口校验——会话身份就是授权，所以不送 `currentPassword` 这类服务端不认的字段。 */
+  async setAccountPassword(input: { identifier: string; password: string }): Promise<void> {
+    await this.#accountJson('auth/me/password', 'POST', { identifier: input.identifier, password: input.password })
   }
 
   async adminSettings(): Promise<AdminSettings> {
@@ -1763,7 +1799,7 @@ export class ConsoleClient {
     const invite = readAdminInvite(body.invite)
     const inviteToken = typeof body.token === 'string' ? body.token : ''
     // 半份回执（有邀请没 token，或有 token 没邀请）不算成功。
-    if (!invite || !inviteToken) throw new HttpRequestError(0, 'invite_invalid', 'Host 没有交回完整的邀请，请重试。')
+    if (!invite || !inviteToken) throw new HttpRequestError(0, 'invite_invalid', '服务没有交回完整的邀请，请重试。')
     return { invite, inviteToken }
   }
 
@@ -1824,7 +1860,7 @@ export class ConsoleClient {
 
   #requireShareCreation(body: unknown): ShareCreation {
     const creation = readShareCreation(body)
-    if (creation === null) throw new HttpRequestError(0, 'share_invalid', 'Host 没有交回完整的分享链接，请重试。')
+    if (creation === null) throw new HttpRequestError(0, 'share_invalid', '服务没有交回完整的分享链接，请重试。')
     return creation
   }
 
@@ -1909,7 +1945,7 @@ export class ConsoleClient {
           : '账号、密码或邀请不可用，请检查后重试。'
       throw new HttpRequestError(response.status, payload.error?.code ?? 'login_failed', payload.error?.message || fallback)
     }
-    if (typeof payload.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(payload.ticket)) throw new HttpRequestError(0, 'login_ticket_invalid', 'Host 没有交回可用的登录票据，请重试。')
+    if (typeof payload.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(payload.ticket)) throw new HttpRequestError(0, 'login_ticket_invalid', '服务没有交回可用的登录票据，请重试。')
     return payload.ticket
   }
 
@@ -2004,7 +2040,7 @@ export class ConsoleClient {
     const body = await this.#cloud<{ user?: unknown; token?: unknown }>('cloud/users', 'POST', { userId: input.userId, displayName: input.displayName })
     const user = readCloudUser(body.user)
     // 半份回执（有账号没口令，或有口令没账号）不算成功：宁可按失败重来，也不显示一个用不了的口令。
-    if (!user || typeof body.token !== 'string' || body.token.length === 0) throw new HttpRequestError(0, 'invalid_cloud_user', 'Host 没有返回可用的新账号或口令，请重试。')
+    if (!user || typeof body.token !== 'string' || body.token.length === 0) throw new HttpRequestError(0, 'invalid_cloud_user', '服务没有返回可用的新账号或口令，请重试。')
     return { user, token: body.token }
   }
 

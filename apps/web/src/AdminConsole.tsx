@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { authMailError, useAuthMailText } from './auth-mail-copy'
+import { errorNotice, type ErrorNotice } from './error-notice'
 import { useUiText } from '../../desktop/src/renderer/src/interface-language'
 import { FormMessage } from '../../desktop/src/renderer/src/loom-native/Controls'
 import { Icon } from '../../desktop/src/renderer/src/loom-native/icons'
 import { SettingRow, SettingsLoading, SettingsSection } from '../../desktop/src/renderer/src/loom-native/SettingsPrimitives'
 import { formatDeviceTime } from '../../desktop/src/renderer/src/loom-native/PairedDevicesSection'
 
-/* 实例管理台（Owner 专用）：总闸、邀请、用户、业务原文检查与导出。
+/* 实例管理台（Owner 专用）：总闸、邀请、用户、成员内容与导出。
  *
  * 两条边界是这个文件的全部纪律：
  *   1. 读与写都只走注入的 `AdminConsolePort`（`/api/v1/admin/*`）。本文件不发路由、不拼凭据、
- *      不猜权限；非 owner 时整块不渲染，但那只是少画入口——每个动作的后端校验由 Host 负责，
+ *      不猜权限；非 owner 时整块不渲染，但那只是少画入口——每个动作的后端校验由服务负责，
  *      403/404 一律当失败说清楚，不改成“空列表”糊过去。
- *   2. 显示的都是 Host 的投影：不显示登录密码哈希、会话令牌、OAuth token（端口类型里根本没有
+ *   2. 显示的都是服务的投影：不显示登录密码哈希、会话令牌、OAuth token（端口类型里根本没有
  *      这些字段），检查面板只画公开原文；表格 JSON 与文件正文一律按文本渲染，不使用
  *      `dangerouslySetInnerHTML`，用户的 HTML 只会作为字面字符出现，不会被浏览器执行。
  *
@@ -62,7 +63,7 @@ export type AdminInspectCredential = {
 
 export type AdminAuditEntry = { at: number; action: string; actorUserId: string; detail?: string }
 
-/** SQLite 的业务表原文：表名、行数与这一页的行。行是任意 JSON，按文本渲染。 */
+/** 内容明细：服务只放行 9 张业务表，每张是表名、行数与这一页的行。行是任意 JSON，按文本渲染。 */
 export type AdminInspectTable = { name: string; rowCount: number; rows: Array<Record<string, unknown>> }
 
 export type AdminInspectFile = { path: string; byteSize: number; updatedAt: number }
@@ -76,7 +77,7 @@ export type AdminInspect = {
   files: AdminInspectFile[]
 }
 
-/** `export` = 业务原文 `.export.json.gz`；`sqlite` = 一致性快照 `.sqlite.gz`。 */
+/** `export` = 成员数据 `.export.json.gz`；`sqlite` = 数据备份 `.sqlite.gz`。 */
 export type AdminExportKind = 'export' | 'sqlite'
 
 /** Host 签发的短期下载票据：界面不自己拼路径，也不缓存 url。 */
@@ -116,13 +117,9 @@ type Confirm =
   | { kind: 'invite'; invite: AdminInvite }
   | null
 
-const DATA_ACCESS = '这个实例是私有云端部署；管理员可以审阅成员的业务原文、下载原件并导出归档。审阅是只读的，停用会保留数据。'
-const EXPORT_SCOPE = '导出的业务原文与完整文件清单是同一个归档；小文件直接内联，大文件只列清单、需要另外下载原件。它不是包含全部附件的完整备份。'
+const DATA_ACCESS = '这个实例是私有云端部署；管理员可以查看成员内容、下载原件并导出成员数据。查看是只读的，停用会保留数据。'
+const EXPORT_SCOPE = '导出的成员数据与完整文件清单是同一个归档；小文件直接内联，大文件只列清单、需要另外下载原件。它不是包含全部附件的完整备份。'
 const HOUR_LIMIT = 8760
-
-function reasonOf(cause: unknown, fallback: string): string {
-  return cause instanceof Error && cause.message ? cause.message : fallback
-}
 
 function inviteProblem(note: string, hours: string, emptyNote: string, badHours: string): string {
   if (!note.trim()) return emptyNote
@@ -139,8 +136,8 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const [settings, setSettings] = useState<AdminSettings | null>(null)
   const [invites, setInvites] = useState<AdminInvite[] | null>(null)
   const [users, setUsers] = useState<AdminUser[] | null>(null)
-  const [readError, setReadError] = useState('')
-  const [actionError, setActionError] = useState('')
+  const [readError, setReadError] = useState<ErrorNotice | null>(null)
+  const [actionError, setActionError] = useState<ErrorNotice | null>(null)
   const [writing, setWriting] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [typed, setTyped] = useState('')
@@ -170,13 +167,13 @@ export function AdminConsole({ port }: AdminConsoleProps) {
         port.users ? port.users() : Promise.resolve(null)
       ])
       if (!alive.current || mine !== ticket.current) return
-      setReadError('')
+      setReadError(null)
       if (nextSettings) setSettings(nextSettings)
       if (nextInvites) setInvites(nextInvites)
       if (nextUsers) setUsers(nextUsers)
     } catch (cause) {
       if (!alive.current || mine !== ticket.current) return
-      setReadError(reasonOf(cause, '读取管理数据失败。'))
+      setReadError(errorNotice(cause, '读取管理数据失败。'))
     }
   }, [owner, port])
 
@@ -190,13 +187,13 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const perform = useCallback(async <T,>(label: string, action: () => Promise<T>, fallback: string): Promise<Attempt<T>> => {
     if (acting.current) return { ok: false }
     acting.current = true
-    setWriting(label); setActionError('')
+    setWriting(label); setActionError(null)
     try {
       const value = await action()
       if (alive.current) ticket.current++
       return { ok: true, value }
     } catch (cause) {
-      if (alive.current) setActionError(reasonOf(cause, fallback))
+      if (alive.current) setActionError(errorNotice(cause, fallback))
       return { ok: false }
     } finally {
       acting.current = false
@@ -230,7 +227,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const inspect = async (user: AdminUser): Promise<void> => {
     if (!port.inspect) return
     setDownload(null)
-    const result = await perform('inspect', () => port.inspect!(user.userId), '读取这个用户的业务原文失败。')
+    const result = await perform('inspect', () => port.inspect!(user.userId), '读取这个成员的内容失败。')
     if (!result.ok || !alive.current) return
     setInspected(result.value)
   }
@@ -246,7 +243,8 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   return <>
     <SettingsSection id="settings-admin-scope" title={t('实例管理台')} description={t(DATA_ACCESS)}>
       {readError
-        ? <SettingRow title={t('管理数据读取失败')} description={t(readError)}>
+        ? <SettingRow title={t('管理数据读取失败')}
+          description={<>{t(readError.text)}{readError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{readError.diagnostic}</pre></details>}</>}>
           <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
         </SettingRow>
         : <>
@@ -255,7 +253,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
               : closed ? t('现在是闭关状态：普通成员不能登录，管理员仍可登录。') : t('成员可以用邀请注册的账号登录。')}>
             {port.saveSettings
               ? <button type="button" className="ln-action" disabled={writing !== null || closed === null}
-                onClick={() => { setTyped(''); setActionError(''); setConfirm({ kind: 'gate' }) }}>
+                onClick={() => { setTyped(''); setActionError(null); setConfirm({ kind: 'gate' }) }}>
                 {closed ? t('开启成员登录') : t('关闭成员登录')}</button>
               : <span className="ln-settings-value">{t('这个实例没有提供总闸开关')}</span>}
           </SettingRow>
@@ -344,7 +342,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
               <small>{t('创建于')} {formatDeviceTime(user.createdAt)}</small>
             </div>
             <button type="button" className="ln-action" disabled={!port.inspect || writing !== null}
-              onClick={() => { void inspect(user) }}>{t('检查业务原文')}</button>
+              onClick={() => { void inspect(user) }}>{t('查看成员内容')}</button>
             {user.role !== 'owner' && <>
               <button type="button" className="ln-action" disabled={!port.setUserStatus || writing !== null}
                 onClick={() => { setTyped(''); setConfirm({ kind: 'status', user }) }}>
@@ -356,9 +354,9 @@ export function AdminConsole({ port }: AdminConsoleProps) {
             </>}
           </article>)}
     </section>
-    {inspected && <section className="ln-settings-block" aria-label={t('业务原文检查')}>
+    {inspected && <section className="ln-settings-block" aria-label={t('查看成员内容')}>
       <div className="ln-panel-title">
-        <div><h3>{t('业务原文检查')}</h3><small>{t('只读；这里没有登录密码哈希、会话令牌或第三方 token。')}</small></div>
+        <div><h3>{t('查看成员内容')}</h3><small>{t('只读；这里没有登录密码哈希、会话令牌或第三方 token。')}</small></div>
         <button type="button" className="ln-action" onClick={() => { setInspected(null); setDownload(null) }}>{t('关闭检查')}</button>
       </div>
       <div className="ln-review-card">
@@ -381,10 +379,10 @@ export function AdminConsole({ port }: AdminConsoleProps) {
             title={entry.action}
             description={<>{formatDeviceTime(entry.at)} · {entry.actorUserId}{entry.detail ? ` · ${entry.detail}` : ''}</>}/>)}
       </SettingsSection>
-      <SettingsSection id="settings-admin-tables" title={t('业务表原文')}
-        description={t('这些是 SQLite 里该用户相关表的原始行，按文本显示。')}>
+      <SettingsSection id="settings-admin-tables" title={t('内容明细')}
+        description={t('只包含这个成员的 9 张业务表原始行，按文本显示；不包含登录凭据、登录会话和推理原文。')}>
         {inspected.tables.length === 0
-          ? <SettingRow title={t('没有可显示的业务表。')}/>
+          ? <SettingRow title={t('没有可显示的内容明细。')}/>
           : inspected.tables.map(table => <details className="ln-review-card" key={table.name}>
             <summary>{table.name} · {t('{0} 行', table.rowCount)}</summary>
             <pre>{JSON.stringify(table.rows, null, 2)}</pre>
@@ -405,19 +403,20 @@ export function AdminConsole({ port }: AdminConsoleProps) {
           </SettingRow>)}
       </SettingsSection>
       <footer className="ln-form-actions">
-        <small>{t('导出覆盖这个用户的业务原文与完整文件清单。')}</small>
+        <small>{t('导出覆盖这个成员的内容、文件清单和可内联的附件；超过 4 MiB 的文件只列在清单里。')}</small>
         <button type="button" className="ln-action" disabled={!port.prepareExport || writing !== null}
           onClick={() => {
             if (!port.prepareExport || !inspected) return
             const userId = inspected.user.userId
             void ticketFor('export', () => port.prepareExport!({ userId, kind: 'export' }), '导出没有准备好，请重试。')
-          }}>{t('导出业务原文')}</button>
+          }}>{t('导出成员数据')}</button>
+        <small>{t('数据备份不含附件。')}</small>
         <button type="button" className="ln-action" disabled={!port.prepareExport || writing !== null}
           onClick={() => {
             if (!port.prepareExport || !inspected) return
             const userId = inspected.user.userId
-            void ticketFor('sqlite', () => port.prepareExport!({ userId, kind: 'sqlite' }), '数据库快照没有准备好，请重试。')
-          }}>{t('导出数据库快照')}</button>
+            void ticketFor('sqlite', () => port.prepareExport!({ userId, kind: 'sqlite' }), '数据备份没有准备好，请重试。')
+          }}>{t('导出数据备份')}</button>
       </footer>
       {download && <div className="ln-review-card">
         <h3>{download.filename}</h3>
@@ -425,7 +424,10 @@ export function AdminConsole({ port }: AdminConsoleProps) {
         <a className="ln-action" href={download.url} download={download.filename}>{t('下载 {0}', download.filename)}</a>
       </div>}
     </section>}
-    {actionError && <FormMessage error>{t(actionError)}</FormMessage>}
+    {actionError && <>
+      <FormMessage error>{t(actionError.text)}</FormMessage>
+      {actionError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{actionError.diagnostic}</pre></details>}
+    </>}
     {confirm && <div className="ln-unsaved-notice" role="alertdialog" aria-label={t('确认管理操作')}>
       <span>{confirm.kind === 'gate'
         ? t('关闭后普通成员立刻不能登录；管理员不受影响。已登录的成员会话由后端按总闸裁决。')
