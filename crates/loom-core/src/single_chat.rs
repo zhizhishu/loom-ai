@@ -2708,7 +2708,10 @@ pub fn authorize_builtin_operation(
     {
         anyhow::bail!("Single Chat AgentRun has an invalid frozen operation policy");
     }
-    let allowed = single_chat_operation_is_allowed(policy_version, operation);
+    let workspace_control = matches!(operation, "loom.workspace.run" | "loom.workspace.poll" | "loom.workspace.cancel");
+    let allowed = single_chat_operation_is_allowed(policy_version, operation)
+        || (policy_version == 2 && workspace_control
+            && single_chat_workspace_run_authority(database, agent_run_id, execution_epoch, operation, input)?);
     if !allowed {
         return Ok(Some(CommandHandlerResult::rejected(
             "single_chat.operation_denied",
@@ -2747,6 +2750,57 @@ pub fn authorize_builtin_operation(
         )));
     }
     Ok(None)
+}
+
+/// V2 adds no ambient permissions: only the seeded primary's frozen Pi workflow
+/// Run may reach these controls. Mutable profile permission values are never consulted.
+fn single_chat_workspace_run_authority(
+    database: &Database, run: &str, epoch: i64, operation: &str, input: &Value,
+) -> Result<bool> {
+    let row: Option<(String,String,String)> = database.connection().query_row(
+        "SELECT c.agent_id,c.camp_id,r.runtime_permission_config_json FROM agent_run r
+         JOIN conversation c ON c.id=r.conversation_id
+         JOIN agent_profile p ON p.id=c.agent_id
+         JOIN camp_member cm ON cm.camp_id=c.camp_id AND cm.agent_id=c.agent_id
+         WHERE r.id=?1 AND r.execution_epoch=?2 AND r.invocation_kind='single_chat'
+           AND r.runtime_adapter_kind='pi' AND p.slug=?3
+           AND r.status IN ('running','waiting') AND r.cancel_requested_at IS NULL
+           AND cm.status='active' AND cm.leave_requested_at IS NULL",
+        params![run,epoch,crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG],
+        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+    ).optional()?;
+    let Some((agent_id,camp_id,permissions))=row else {return Ok(false)};
+    let permissions: crate::agent_profile::AdapterPermissionConfig = serde_json::from_str(&permissions)?;
+    if permissions.adapter_kind != crate::agent_profile::AdapterKind::Pi
+        || crate::pi::mode_from_permissions(&permissions.values)? != crate::pi::PiFileAccessMode::WorkspaceWorkflow {
+        return Ok(false);
+    }
+    let authenticated=crate::team_tool::AuthenticatedTeamToolRun {
+        agent_id,camp_id,agent_run_id:run.into(),execution_epoch:epoch,
+    };
+    let workspace = if operation == "loom.workspace.run" {
+        match input.get("workspaceId") {
+            Some(Value::String(id)) if !id.is_empty()=>id.clone(),
+            Some(_)=>return Ok(false),
+            None=>crate::workspace_rpc_authority::resolve_mission_remote_workspace(database.connection(),&authenticated)?,
+        }
+    } else {
+        let Some(id)=input.get("requestId").and_then(Value::as_str) else {return Ok(false)};
+        if let Some((request,_))=crate::action::ActionSafetyService::default()
+            .workspace_run_status(database,&authenticated,id)? {
+            request.workspace_id
+        } else {
+            let status=match crate::workspace_rpc::WorkspaceRpcStore::trusted_status(database.connection(),id) {
+                Ok(status)=>status,Err(_)=>return Ok(false),
+            };
+            if status.dispatch.scope.run_id != run || i64::from(status.dispatch.scope.attempt) != epoch
+                || status.dispatch.scope.member_id != authenticated.agent_id {return Ok(false);}
+            status.dispatch.request.workspace_id
+        }
+    };
+    let (_,grant)=crate::workspace_rpc_authority::resolve_workspace_authority(database.connection(),&authenticated,&workspace,None)?;
+    Ok(database.connection().query_row("SELECT role='remote' FROM execution_node WHERE node_id=?1",
+        [grant.owner_node_id],|row|row.get(0))?)
 }
 
 fn load_single_chat_history_target(
@@ -4208,6 +4262,55 @@ mod tests {
             0,
             "private work never admits a public round"
         );
+    }
+
+    #[test]
+    fn primary_workspace_controls_require_frozen_pi_workflow_and_owned_remote_mission() {
+        let (mut database,camp_id)=fixture();
+        let service=SingleChatService::default();
+        let (conversation,_)=open(&service,&mut database,&camp_id,"workspace-policy-open");
+        let sent=send(&service,&mut database,&camp_id,&conversation,"workspace-policy-send");
+        let run=sent.result.payload["agentRunId"].as_str().unwrap().to_owned();
+        sc_seed_remote_target(&mut database,&camp_id,"agent_1");
+        database.connection().execute("UPDATE agent_profile SET slug=id WHERE slug=?1",
+            [crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG]).unwrap();
+        database.connection().execute("UPDATE agent_profile SET slug=?1 WHERE id='agent_1'",
+            [crate::agent_profile::LOOM_BUILTIN_PI_PRIMARY_SLUG]).unwrap();
+        let permission=|mode:&str|json!({"adapterKind":"pi","schemaVersion":1,"values":{"loom_file_access":mode}}).to_string();
+        database.connection().execute("UPDATE agent_run SET status='running',execution_epoch=1,runtime_adapter_kind='pi',runtime_permission_config_json=?2 WHERE id=?1",
+            params![run,permission("workspace_workflow")]).unwrap();
+        let input=json!({"workspaceId":"ws-sc","toolId":"shell.command","args":["echo ready"]});
+        assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_none());
+        let auth=crate::team_tool::AuthenticatedTeamToolRun {camp_id:camp_id.clone(),agent_id:"agent_1".into(),agent_run_id:run.clone(),execution_epoch:1};
+        let request_id=format!("wrpc_{}","a".repeat(64));
+        crate::action::ActionSafetyService::default().prepare_workspace_run(&mut database,&auth,
+            loom_protocol::workspace_rpc::WorkspaceRequest {version:loom_protocol::workspace_rpc::RPC_VERSION,
+                request_id:request_id.clone(),workspace_id:"ws-sc".into(),timeout_ms:30000,
+                operation:loom_protocol::workspace_rpc::WorkspaceOperation::Run {tool_id:"shell.command".into(),args:vec!["echo ready".into()],cwd:String::new()},
+            }).unwrap();
+        for operation in ["loom.workspace.poll","loom.workspace.cancel"] {
+            assert!(authorize_builtin_operation(&database,&run,1,operation,&json!({"requestId":request_id})).unwrap().is_none());
+            assert!(authorize_builtin_operation(&database,&run,1,operation,&json!({"requestId":format!("wrpc_{}","b".repeat(64))})).unwrap().is_some());
+        }
+        // The prepared remote workspace is mandatory; it is never inferred from A's cwd.
+        // Pointing the workspace at the existing local execution_node must be refused.
+        let local_node_id: String = database.connection().query_row(
+            "SELECT node_id FROM execution_node WHERE role='local' LIMIT 1", [], |r| r.get(0)
+        ).unwrap();
+        database.connection().execute("UPDATE mission_workspace SET execution_host_id=?1 WHERE id='ws-sc'", [&local_node_id]).unwrap();
+        assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_some());
+        database.connection().execute("UPDATE mission_workspace SET execution_host_id='node-sc' WHERE id='ws-sc'", []).unwrap();
+        for mode in ["native","workspace_read_only","workspace_read_write"] {
+            database.connection().execute("UPDATE agent_run SET runtime_permission_config_json=?2 WHERE id=?1",params![run,permission(mode)]).unwrap();
+            assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_some());
+        }
+        database.connection().execute("UPDATE agent_run SET runtime_permission_config_json=?2,runtime_adapter_kind='claude-code-cli' WHERE id=?1",params![run,permission("workspace_workflow")]).unwrap();
+        assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_some());
+        database.connection().execute("UPDATE agent_run SET runtime_adapter_kind='pi' WHERE id=?1",[&run]).unwrap();
+        database.connection().execute("UPDATE agent_profile SET default_permission_config_json=?1 WHERE id='agent_1'",[permission("native")]).unwrap();
+        assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_none());
+        database.connection().execute("UPDATE agent_profile SET slug='ordinary-pi' WHERE id='agent_1'",[]).unwrap();
+        assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_some());
     }
 
     #[test]

@@ -25,6 +25,62 @@ fn spec(mode: &str, stdin: StdinPolicy) -> ProcessSpec {
         "--nocapture".into()], artifact_root(), child_env(mode), stdin).unwrap()
 }
 
+#[tokio::test]
+async fn node_script_identity_binds_all_members_and_refuses_script_mutation_before_spawn() {
+    let root = artifact_root().join(format!("node-script-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let script = root.join("cli.js");
+    let package = root.join("package.json");
+    let shim = root.join("pi.cmd");
+    std::fs::write(&script, b"// fixture script\n").unwrap();
+    std::fs::write(&package, b"{}\n").unwrap();
+    std::fs::write(&shim, b"fixture shim\n").unwrap();
+    let program = root.join("node.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    let frozen = ProcessSpec::new_node_script(program.clone(), script.clone(), package.clone(), shim.clone(),
+        vec!["--mode".into(), "rpc".into()], root.clone(), child_env("io"), StdinPolicy::Null).unwrap();
+    assert_eq!(frozen.arguments()[0].as_os_str(), script.as_os_str());
+    assert_eq!(frozen.application_identity_digest(), inspect_node_script_identity(&program, &script, &package, &shim).unwrap());
+    assert_ne!(frozen.application_identity_digest(), inspect_application_identity(&program).unwrap());
+    for member in [&script, &package, &shim] {
+        let frozen = ProcessSpec::new_node_script(program.clone(), script.clone(), package.clone(), shim.clone(),
+            Vec::new(), root.clone(), child_env("io"), StdinPolicy::Null).unwrap();
+        let original = std::fs::read(member).unwrap();
+        let mut changed = original.clone(); changed.extend_from_slice(b"changed");
+        std::fs::write(member, changed).unwrap();
+        assert!(NativeProcess::spawn(&frozen).is_err(), "changed Node member was launched");
+        std::fs::write(member, original).unwrap();
+    }
+    // libtest accepts multiple filters: the fixed script-prefix path matches
+    // nothing, while the second exact filter selects our existing child fixture.
+    let pinned = ProcessSpec::new_node_script(program, script.clone(), package.clone(), shim.clone(),
+        vec!["--exact".into(), "tests::boundary_process_fixture".into(), "--ignored".into(), "--nocapture".into()],
+        root.clone(), child_env("node-script-lock"), StdinPolicy::Piped).unwrap();
+    let mut process = NativeProcess::spawn(&pinned).unwrap();
+    let running = windows::TestProcess::open(process.id()).unwrap();
+    let mut lines = BufReader::new(process.take_stdout().unwrap()).lines();
+    let ready = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.contains("NODE_SCRIPT_LOCK_READY") { return true; }
+        }
+        false
+    }).await.unwrap_or(false);
+    let live_before = running.is_running().unwrap();
+    let locked = [&script, &package, &shim].map(|member|
+        std::fs::OpenOptions::new().write(true).open(member).is_err());
+    let live_after = running.is_running().unwrap();
+    // Closing stdin releases the fixture's read; always stop/join before asserts
+    // so a broken handshake cannot strand a test child or its installation locks.
+    drop(process.take_stdin());
+    process.terminate_tree().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), process.wait()).await.unwrap().unwrap();
+    drop(process);
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(ready && live_before && live_after, "fixture was not live during lock checks");
+    assert!(locked.into_iter().all(|locked| locked),
+        "Node member lost its non-write-share lock after CreateProcess");
+}
+
 /// The only child entry point. It is ignored during the ordinary test run and
 /// enters no production service. Child and grandchild remain in the launch Job.
 #[test]
@@ -35,7 +91,11 @@ fn boundary_process_fixture() {
         std::thread::sleep(Duration::from_secs(30));
         return;
     }
-    if mode == "io" {
+    if mode == "io" || mode == "node-script-lock" {
+        if mode == "node-script-lock" {
+            println!("NODE_SCRIPT_LOCK_READY");
+            std::io::stdout().flush().unwrap();
+        }
         let mut input=String::new(); std::io::stdin().read_to_string(&mut input).unwrap();
         println!("PROOF:{}", serde_json::json!({
             "stdin":input, "environment":std::env::vars().map(|(k,_)|k).collect::<Vec<_>>()

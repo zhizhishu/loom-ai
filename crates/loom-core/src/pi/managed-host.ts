@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 // The managed workflow bridge is the single canonical source of the one Core business tool the
 // `workspace_workflow` policy adds. It has no import side effects (crypto/fs/path only) and grants
@@ -11,6 +11,7 @@ import {
   LOOM_TOOL_NAME,
   WORKFLOW_CONTRACT_FILE,
   applyReadbackForCall,
+  awaitWorkspaceRun,
   loomToolDescription,
   loomToolParameters,
   piToolResult,
@@ -77,6 +78,11 @@ const FILE_GRANT_KEYS = [
 // guard refuses `write`/`edit` without a live claim exactly when it is `true`.
 const FILE_GRANT_CLAIM_KEYS = ["claimId", "fenceGeneration", "leaseExpiresAtEpochMs", "requiresClaim"];
 const FILE_GRANT_ALL_KEYS = [...FILE_GRANT_KEYS, ...FILE_GRANT_CLAIM_KEYS];
+// Identity keys a Core-issued re-issue patch must echo byte for byte. `workspaceReal`/`logPath` are
+// B-native paths that never cross A: they stay whatever the current file says.
+const FILE_GRANT_PATCH_IDENTITY_KEYS = ["schema", "runId", "botId", "executionEpoch", "allowedTools", "expiresAtEpochMs"];
+// The Core-controlled refresh command registered by this extension (see reissueGrant).
+const ROVAI_GRANT_REISSUE_COMMAND = "rovai_grant_reissue";
 
 /**
  * Read the Core-written grant. `null` means the legacy native policy: no guard, no restriction.
@@ -231,7 +237,7 @@ function validateFileAccess(binding: any): void {
  * started with*; the executed guard writes its own `guard_ready`/`guard_selftest` lines into
  * `runGrant.logPath`, and Core must require BOTH before it sends a prompt.
  */
-function publishGuardState(ctx: any, binding: any): void {
+function publishGuardState(ctx: any, binding: any, nativeReceipt?: any): void {
   const grant = readRunGrant();
   if (grant === null) return;
   ctx.ui.setStatus(
@@ -252,11 +258,12 @@ function publishGuardState(ctx: any, binding: any): void {
       fenceGeneration: grant.fenceGeneration,
       leaseExpiresAtEpochMs: grant.leaseExpiresAtEpochMs,
       requiresClaim: grant.requiresClaim,
+      ...(nativeReceipt ? { nativeReceipt } : {}),
     }),
   );
 }
 
-function publishManagedSessionState(ctx: any, current: any): void {
+function publishManagedSessionState(ctx: any, current: any, native?: any): void {
   const sessionFile = ctx.sessionManager.getSessionFile();
   const sessionId = ctx.sessionManager.getSessionId();
   const cwd = ctx.sessionManager.getCwd();
@@ -273,8 +280,75 @@ function publishManagedSessionState(ctx: any, current: any): void {
       sessionId,
       sessionFile,
       cwd,
+      ...(native ?? {}),
     }),
   );
+}
+
+function readNativeRecords(file: string, limit: number): any[] {
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > limit) throw new Error("native_receipt_invalid");
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+}
+
+async function publishRemoteNativeState(ctx: any, binding: any): Promise<void> {
+  const id = ctx.sessionManager.getSessionId();
+  const cwd = ctx.sessionManager.getCwd();
+  const file = ctx.sessionManager.getSessionFile();
+  const header = ctx.sessionManager.getHeader();
+  if (!header || header.id !== id || realpathSync(header.cwd) !== realpathSync(cwd)
+    || (binding.expectedNativeSessionId !== null && binding.expectedNativeSessionId !== id)) {
+    throw new Error("native_session_identity_invalid");
+  }
+  // A fresh native session may not have flushed yet; exact resume must have a real header on disk.
+  if (existsSync(file) || binding.expectedNativeSessionId !== null) {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("native_session_file_invalid");
+    if (stat.size > 0 || binding.expectedNativeSessionId !== null) {
+      const fd = openSync(file, "r");
+      const buffer = Buffer.alloc(64 * 1024);
+      let bytes;
+      try { bytes = readSync(fd, buffer, 0, buffer.length, 0); } finally { closeSync(fd); }
+      const newline = buffer.subarray(0, bytes).indexOf(10);
+      if (newline < 0) throw new Error("native_session_header_missing");
+      const disk = JSON.parse(buffer.subarray(0, newline).toString("utf8"));
+      if (disk?.type !== "session" || disk.id !== id || realpathSync(disk.cwd) !== realpathSync(cwd)) {
+        throw new Error("native_session_header_invalid");
+      }
+    }
+  }
+  const grant = readRunGrant();
+  const purgePath = process.env.LOOM_PI_PURGE_BINDING_FILE;
+  const purge = purgePath ? JSON.parse(readFileSync(purgePath, "utf8")) : null;
+  const until = Date.now() + 8000;
+  for (;;) {
+    let nativeReceipt, purgeReceipt;
+    try {
+      if (grant) {
+        const records = readNativeRecords(grant.logPath, 128 * 1024);
+        const guardReady = records.findLast(record => record.t === "guard_ready" && record.runId === grant.runId);
+        const guardSelftest = records.findLast(record => record.t === "guard_selftest");
+        if (guardReady && guardSelftest?.failures === 0) nativeReceipt = { guardReady, guardSelftest };
+      }
+      if (purge) {
+        purgeReceipt = readNativeRecords(purge.receiptPath, 128 * 1024).findLast(record => record.hook === "session_start"
+          && record.runId === binding.agentRunId && record.executionEpoch === binding.executionEpoch);
+      }
+    } catch (error: any) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    if ((!grant || nativeReceipt) && (!purge || purgeReceipt)) {
+      publishGuardState(ctx, binding, nativeReceipt);
+      publishManagedSessionState(ctx, binding, {
+        nativeSessionVerified: { sessionId: id, cwd },
+        bootstrapPayloadDigest: binding.bootstrapPayloadDigest,
+        ...(purgeReceipt ? { purgeReceipt } : {}),
+      });
+      return;
+    }
+    if (Date.now() >= until) throw new Error("native_receipt_timeout");
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
 }
 
 function publishFailure(ctx: any, binding: any, phase: string, error: unknown): void {  const message = error instanceof Error ? error.message : String(error);
@@ -365,7 +439,7 @@ function loomRegistration(pi: any): void {
     name: LOOM_TOOL_NAME,
     label: "LOOM workflow",
     description: loomToolDescription(contracts),
-    promptSnippet: "rovai_loom — record delivery evidence, submit a claimed task, move real workspace bytes and attach them (14 managed operations only)",
+    promptSnippet: "rovai_loom — record delivery evidence, submit a claimed task, move real workspace bytes and attach them (17 managed operations; remote commands require Core approval)",
     parameters: loomToolParameters(contracts),
     async execute(toolCallId: string, params: any, signal?: AbortSignal) {
       let binding: any;
@@ -400,11 +474,28 @@ function loomRegistration(pi: any): void {
       } catch {
         return toolFailure("LOOM tool refused: loom_spawn_unavailable");
       }
-      const result = await runInvocation({
+      let result = await runInvocation({
         spawn: spawnFn as any,
         plan: planned.plan,
+        // The runner checks pre-launch abort after lazy import, then preserves a launched
+        // run until its durable request id is known so cancellation can reach B.
         signal,
       });
+      if (planned.plan.operation === "loom.workspace.run") {
+        result = await awaitWorkspaceRun({ initial: result, signal,
+          invoke: async (operation, input, sequence, controlSignal) => {
+            const live = loadBinding()
+            const control = planInvocation({
+              toolCallId: `${toolCallId}:workspace-control:${sequence}`,
+              params: { operation, input }, contracts, grant: readRunGrant(),
+              binding: { agentRunId: live.agentRunId, executionEpoch: live.executionEpoch },
+              nowMs: Date.now(), cliPath, baseEnv: process.env,
+            })
+            if (!control.ok) return { isError: true, code: control.code, text: "Workspace control refused.", indeterminate: true }
+            return runInvocation({ spawn: spawnFn as any, plan: control.plan, signal: controlSignal })
+          },
+        })
+      }
       // A whole-file read is the one result whose bytes must become a durable local file: Pi's own
       // `write` is text-only, so only this bridge can hand the model a real `.docx` to attach. It
       // writes under this Run's attachment output root (never run-tmp, which is retired with the Run)
@@ -503,6 +594,76 @@ function shareRegistration(pi: any): void {
   });
 }
 
+// --------------------------------------------------------------------------
+// Core-controlled grant re-issue (dynamic claim refresh)
+// --------------------------------------------------------------------------
+
+/**
+ * Apply a Core-issued claim patch to the grant file the shared guard re-reads.
+ *
+ * This is the controlled native refresh for a remote Host: Core cannot write B's filesystem, but
+ * it owns the RPC stdin, and Pi intercepts `/` commands in the prompt preflight BEFORE the
+ * streaming queue — so delivery can never queue a business prompt, and the model has no tool that
+ * sends prompts, so the model cannot invoke this. The patch carries the identity Core knows plus
+ * the four movable claim fields; everything is re-validated against the live binding and the
+ * current file before an atomic rename publishes it to the guard. `workspaceReal`/`logPath` never
+ * cross A: they are merged from the current file.
+ */
+function reissueGrant(args: string, ctx: any): void {
+  const binding = loadBinding();
+  const current = readRunGrant();
+  if (current === null) throw new Error("grant_reissue_requires_guarded_host");
+  let patch: any;
+  try { patch = JSON.parse(args); } catch { throw new Error("grant_reissue_document_invalid"); }
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+    throw new Error("grant_reissue_document_invalid");
+  }
+  // Identity is byte-identical to the current file; only the claim triple + requirement may move.
+  // Paths stay local: the patch deliberately omits `workspaceReal`/`logPath` and the current
+  // values are preserved untouched by the spread below.
+  const merged: any = { ...current };
+  for (const key of FILE_GRANT_PATCH_IDENTITY_KEYS) {
+    if (!Object.hasOwn(patch, key) || JSON.stringify(patch[key]) !== JSON.stringify(current[key])) {
+      throw new Error("grant_reissue_identity_immutable");
+    }
+  }
+  if ("workspaceReal" in patch || "logPath" in patch) {
+    throw new Error("grant_reissue_identity_immutable");
+  }
+  const claimId = patch.claimId;
+  const fence = patch.fenceGeneration;
+  const lease = patch.leaseExpiresAtEpochMs;
+  const requires = patch.requiresClaim;
+  if (typeof claimId !== "string" || !Number.isSafeInteger(fence) || fence < 0
+    || !Number.isSafeInteger(lease) || lease < 0 || typeof requires !== "boolean") {
+    throw new Error("grant_reissue_document_invalid");
+  }
+  if (claimId === "") {
+    if (fence !== 0 || lease !== 0) throw new Error("grant_reissue_claim_inconsistent");
+  } else {
+    if (fence < 1 || lease <= Date.now()) throw new Error("grant_reissue_claim_not_live");
+    if (requires !== true) throw new Error("grant_reissue_claim_inconsistent");
+  }
+  if (current.requiresClaim === true && requires !== true) {
+    throw new Error("grant_reissue_requirement_monotonic");
+  }
+  merged.claimId = claimId;
+  merged.fenceGeneration = fence;
+  merged.leaseExpiresAtEpochMs = lease;
+  merged.requiresClaim = requires;
+  const grantPath = process.env[FILE_GRANT_FILE_ENV] as string;
+  const temporary = `${grantPath}.reissue-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(temporary, JSON.stringify(merged), { flag: "wx", mode: 0o600 });
+    renameSync(temporary, grantPath);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch {}
+    throw error;
+  }
+  // The acknowledgement now echoes the live file; Core verifies the readback.
+  publishGuardState(ctx, binding);
+}
+
 function toolFailure(text: string): never {
   throw new Error(text);
 }
@@ -522,6 +683,17 @@ function writeLoadDiagnostic(code: string): void {
 }
 
 export default function (pi: any) {
+  // Registered before anything else and on every API that supports it: a `/rovai_grant_reissue`
+  // message must always be intercepted by this handler — if it ever fell through, Pi would queue
+  // it as steering input instead. Without a guarded Host the handler refuses; it never queues.
+  if (typeof pi.registerCommand === "function") {
+    pi.registerCommand(ROVAI_GRANT_REISSUE_COMMAND, {
+      description: "Core-controlled file-grant re-issue (internal; args are a Core-issued claim patch)",
+      handler: async (args: string, ctx: any) => {
+        reissueGrant(args, ctx);
+      },
+    });
+  }
   // Register at load time, before any session state or prompt exists.
   loomRegistration(pi);
   shareRegistration(pi);
@@ -530,6 +702,12 @@ export default function (pi: any) {
   pi.on("session_start", async (_event: any, ctx: any) => {
     try {
       const binding = loadBinding();
+      if (process.env.ROVAI_PI_REMOTE_HOST === "1") {
+        // Run after all native session_start handlers, including guard/Purge, can publish evidence.
+        setTimeout(() => { void publishRemoteNativeState(ctx, binding).catch(error =>
+          publishFailure(ctx, binding, "remote_session_start", error)); }, 0);
+        return;
+      }
       publishManagedSessionState(ctx, binding);
       // Binding-side guard ACK: proves this Host was started with the Run's grant. The executed guard
       // writes its own guard_ready/guard_selftest lines; Core requires both before prompting.

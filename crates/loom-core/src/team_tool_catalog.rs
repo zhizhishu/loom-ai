@@ -64,6 +64,14 @@ pub fn validate_builtin_tool_input(canonical_name: &str, input: &Value) -> Resul
     if canonical_name == MEMBER_UPDATE_TOOL_NAME {
         return serde_json::from_value::<MemberUpdateInput>(input.clone())?.validate();
     }
+    if canonical_name=="loom.workspace.run" {
+        let args=input.get("args").and_then(Value::as_array);
+        anyhow::ensure!(match input["toolId"].as_str() {
+            Some("git.status")=>args.is_none_or(|args|args.is_empty()),
+            Some("shell.command")=>args.is_some_and(|args|args.len()==1 && args[0].as_str().is_some_and(|text|!text.trim().is_empty() && !text.contains('\0'))),
+            _=>false,
+        },"workspace command arguments are invalid");
+    }
     let valid = match canonical_name {
         "loom.workspace.list"
         | "loom.workspace.read"
@@ -1266,14 +1274,19 @@ fn workspace_rpc_definitions() -> Vec<Value> {
         "requestId":{"type":"string","format":"uuid","minLength":36,"maxLength":36,"description":"Optional UUID for an explicit retry. Reuse with identical arguments within the same Run; Core retains the original deadline and never executes it twice."},
         "timeoutMs":{"type":"integer","minimum":1,"maximum":300_000,"default":30_000}
     });
-    let output = workspace_rpc_success_schema();
+    let output = json!({"oneOf":[workspace_rpc_success_schema(),workspace_rpc_object(
+        &["requestId","state"],json!({
+            "requestId":{"type":"string","minLength":69,"maxLength":69,"pattern":"^wrpc_[0-9a-f]{64}$"},
+            "state":{"type":"string","enum":["awaitingApproval","awaitingExecution","expired","denied","cancelled","unknown"]},
+            "approvalId":{"type":["string","null"]}
+        }))]});
     [
         // `workspaceId` stays available but is no longer required: Core resolves the one
         // ready remote workspace of this Run's Mission, and two candidates must be named.
         ("list","List a remote workspace","List bounded entries in a prepared workspace. The active Run and workspace owner determine access. Omit workspaceId to use this Mission's only ready remote workspace; with more than one, name it.",vec![]),
         ("read","Read a remote workspace file","Read at most 1 MiB. A whole, untruncated read from offset zero receives a Core-verified archive receipt. Omit workspaceId to use this Mission's only ready remote workspace; with more than one, name it.",vec!["path"]),
         ("write","Write a remote workspace file","Write one contained file with complete base64 bytes, at most 1 MiB decoded. The path is relative to the prepared workspace, no directory is created, and nothing is deleted. Omit workspaceId to use this Mission's only ready remote workspace; with more than one, name it.",vec!["path","data"]),
-        ("run","Run an allowed remote workspace tool","Run the fixed git.status tool. No shell program or environment can be supplied. Retry by request ID to observe the same execution. Omit workspaceId to use this Mission's only ready remote workspace; with more than one, name it.",vec!["toolId"]),
+        ("run","Run an allowed remote workspace tool","Run git.status with no args or shell.command with exactly one command-text arg on the workspace owner Node. Shell execution defaults to user approval; cwd is workspace-relative, not an OS sandbox. No program, environment or approval can be supplied. Retry by request ID to observe the same execution. Omit workspaceId to use this Mission's only ready remote workspace; with more than one, name it.",vec!["toolId"]),
         ("poll","Poll a workspace request","Read a bounded event page for an existing request owned by this Run. Unknown outcomes stay unknown until actual Node evidence resolves them.",vec!["requestId"]),
         ("cancel","Cancel a workspace request","Request cancellation of one request. Cancellation becomes final only after the Node confirms its process boundary stopped.",vec!["requestId"]),
     ].into_iter().map(|(action,title,description,required)|{
@@ -1290,8 +1303,8 @@ fn workspace_rpc_definitions() -> Vec<Value> {
             "write"=>{properties["path"]=relative.clone();properties["path"]["minLength"]=json!(1);
                 properties["data"]=json!({"type":"string","maxLength":1_398_104,
                     "description":"Standard padded base64 of the complete new file bytes, at most 1 MiB decoded. The owner replaces that contained regular file in place; no directory is created and nothing is deleted."});},
-            "run"=>{properties["toolId"]=json!({"type":"string","enum":["git.status"]});
-                properties["args"]=json!({"type":"array","maxItems":0,"items":{"type":"string","maxLength":8192},"default":[]});
+            "run"=>{properties["toolId"]=json!({"type":"string","enum":["git.status","shell.command"]});
+                properties["args"]=json!({"type":"array","maxItems":1,"items":{"type":"string","maxLength":8192},"default":[]});
                 properties["cwd"]=relative.clone();},
             "poll"=>{properties["afterSeq"]=json!({"type":"integer","minimum":0,"maximum":u64::MAX,"default":0});
                 properties["limit"]=json!({"type":"integer","minimum":1,"maximum":256,"default":256});},
@@ -2232,6 +2245,10 @@ mod workspace_rpc_contract_tests {
         .unwrap();
         validate_builtin_tool_input("loom.workspace.run", &json!({"toolId":"git.status"}))
             .unwrap();
+        validate_builtin_tool_input("loom.workspace.run", &json!({"toolId":"shell.command","args":["echo ready"]})).unwrap();
+        for args in [json!([]),json!([""]),json!(["one","two"]),json!(["bad\0command"])] {
+            assert!(validate_builtin_tool_input("loom.workspace.run", &json!({"toolId":"shell.command","args":args})).is_err());
+        }
         validate_builtin_tool_input("loom.workspace.list", &json!({"workspaceId":"ws_1"}))
             .unwrap();
         assert!(validate_builtin_tool_input("loom.workspace.read", &json!({})).is_err());

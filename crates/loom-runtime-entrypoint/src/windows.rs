@@ -45,6 +45,16 @@ pub struct ResolvedCodexCmdShim {
     pub package_manager: PackageManagerShimKind,
 }
 
+/// A closed official npm/pnpm Node CLI layout. The shim is data, never a process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedNodeCmdShim {
+    pub interpreter: PathBuf,
+    pub script: PathBuf,
+    pub package_json: PathBuf,
+    pub shim: PathBuf,
+    pub package_manager: PackageManagerShimKind,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WindowsRegistryPathValues {
     pub user: Option<OsString>,
@@ -177,6 +187,69 @@ pub fn classify_package_manager_cmd_shim(
         .replace('\r', "\n");
     let target = unique_node_entrypoint_target(&shim)?;
     known_package_manager_shim_template(&shim, &target)
+}
+
+/// Resolve only the two managed Node CLI families. No batch text is executed,
+/// no relative PATH search and no arbitrary package/bin mapping is accepted.
+pub fn inspect_node_cmd_shim(shim_path: &Path, adapter: &str) -> Option<ResolvedNodeCmdShim> {
+    let (command, package_name, relative_entry) = match adapter {
+        "pi" => ("pi", "@earendil-works/pi-coding-agent", "dist/cli.js"),
+        "deepseek-harness" => ("dsh", "@deepseek-ai/dsh", "lib/bin.js"),
+        _ => return None,
+    };
+    if !os_strings_equal(shim_path.file_name()?, OsStr::new(&format!("{command}.cmd"))) {
+        return None;
+    }
+    let root = shim_path.parent()?.canonicalize().ok()?;
+    let shim = regular_node_member(shim_path)?;
+    let text = read_bounded_utf8(&shim, MAX_CODEX_SHIM_BYTES)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text)
+        .replace("\r\n", "\n").replace('\r', "\n");
+    let target = unique_node_entrypoint_target(&text)?;
+    let package_manager = known_package_manager_shim_template(&text, &target)?;
+    let script = regular_node_member(&resolve_shim_entrypoint(&root, &target)?)?;
+    if !path_is_within(&script, &root) { return None; }
+    let mut package_root = script.clone();
+    for _ in Path::new(relative_entry).components() { package_root.pop(); }
+    // Derive the package from the admitted target, as Codex does, rather than
+    // assuming npm's shallow placement. pnpm global targets live under
+    // global/<n>/.pnpm/<package>@<version>/node_modules/<official-package>.
+    let suffix = Path::new("node_modules").join(package_name);
+    if !path_is_within(&package_root, &root) || !package_root.ends_with(&suffix) {
+        return None;
+    }
+    let expected_script = regular_node_member(&package_root.join(relative_entry))?;
+    if !paths_equal(&script, &expected_script) { return None; }
+    let package_json = regular_node_member(&package_root.join("package.json"))?;
+    let package: serde_json::Value = read_json_bounded(&package_json, MAX_PACKAGE_JSON_BYTES)?;
+    if package.get("name")?.as_str()? != package_name
+        || package.get("version")?.as_str()?.is_empty()
+        || package.get("bin")?.get(command)?.as_str()? != relative_entry {
+        return None;
+    }
+    let adjacent = root.join("node.exe");
+    let interpreter = if adjacent.exists() {
+        regular_node_member(&adjacent)?
+    } else {
+        let path = env::var_os("PATH")?;
+        env::split_paths(&path).filter(|directory| directory.is_absolute())
+            .find_map(|directory| regular_node_member(&directory.join("node.exe")))?
+    };
+    Some(ResolvedNodeCmdShim { interpreter, script, package_json, shim, package_manager })
+}
+
+fn regular_node_member(path: &Path) -> Option<PathBuf> {
+    let canonical = path.canonicalize().ok()?;
+    // Reject redirects in the full admitted path, not merely the last filename.
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component);
+        if matches!(component, Component::Normal(_)) {
+            let metadata = fs::symlink_metadata(&current).ok()?;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return None; }
+        }
+    }
+    fs::metadata(&canonical).ok()?.is_file().then_some(canonical)
 }
 
 fn read_registry_string(root: HKEY, subkey: &str, value_name: &str) -> Option<OsString> {
@@ -721,6 +794,69 @@ mod tests {
             ),
             target = target
         )
+    }
+
+    #[test]
+    fn official_pi_dsh_node_shims_bind_package_bin_without_executing_batch() {
+        for (adapter, command, package, entry) in [
+            ("pi", "pi", "@earendil-works/pi-coding-agent", "dist/cli.js"),
+            ("deepseek-harness", "dsh", "@deepseek-ai/dsh", "lib/bin.js"),
+        ] {
+            let root = temporary_directory("node-cli-shim");
+            let package_root = root.join("node_modules").join(package);
+            let script = package_root.join(entry);
+            fs::create_dir_all(script.parent().unwrap()).unwrap();
+            fs::write(&script, b"// never executed\n").unwrap();
+            fs::write(root.join("node.exe"), b"interpreter fixture").unwrap();
+            let package_json = package_root.join("package.json");
+            let manifest = json!({"name":package,"version":"1.0.0","bin":{(command):entry}});
+            fs::write(&package_json, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let shim = root.join(format!("{command}.cmd"));
+            let target = format!(r"%dp0%\node_modules\{}\{}", package.replace('/', "\\"), entry.replace('/', "\\"));
+            for text in [npm_shim(&target), npm_current_shim(&target), pnpm_shim(&target.replace("%dp0%", "%~dp0"))] {
+                fs::write(&shim, &text).unwrap();
+                let resolved = inspect_node_cmd_shim(&shim, adapter).unwrap();
+                assert_eq!(resolved.script, script.canonicalize().unwrap());
+                assert_eq!(resolved.interpreter, root.join("node.exe").canonicalize().unwrap());
+                fs::write(&shim, format!("{text}\necho injected\n")).unwrap();
+                assert!(inspect_node_cmd_shim(&shim, adapter).is_none());
+            }
+            fs::write(&shim, npm_shim(&target)).unwrap();
+            let mut wrong = manifest.clone(); wrong["bin"][command] = json!("outside.js");
+            fs::write(&package_json, serde_json::to_vec(&wrong).unwrap()).unwrap();
+            assert!(inspect_node_cmd_shim(&shim, adapter).is_none());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn pnpm_global_pi_dsh_shims_resolve_store_package_entrypoints() {
+        for (adapter, command, package, entry, store) in [
+            ("pi", "pi", "@earendil-works/pi-coding-agent", "dist/cli.js", "@earendil-works+pi-coding-agent@0.85.1"),
+            ("deepseek-harness", "dsh", "@deepseek-ai/dsh", "lib/bin.js", "@deepseek-ai+dsh@0.2.2-rc.5"),
+        ] {
+            let root = temporary_directory("pnpm-node-cli-shim");
+            let package_root = root.join("global/5/.pnpm").join(store)
+                .join("node_modules").join(package);
+            let script = package_root.join(entry);
+            fs::create_dir_all(script.parent().unwrap()).unwrap();
+            fs::write(&script, b"// never executed\n").unwrap();
+            fs::write(root.join("node.exe"), b"interpreter fixture").unwrap();
+            let package_json = package_root.join("package.json");
+            let manifest = json!({"name":package,"version":"1.0.0","bin":{(command):entry}});
+            fs::write(&package_json, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            let shim = root.join(format!("{command}.cmd"));
+            let target = format!(r"%~dp0\{}", windows_relative(script.strip_prefix(&root).unwrap()));
+            fs::write(&shim, pnpm_shim(&target)).unwrap();
+            let resolved = inspect_node_cmd_shim(&shim, adapter).unwrap();
+            assert_eq!(resolved.package_manager, PackageManagerShimKind::Pnpm);
+            assert_eq!(resolved.script, script.canonicalize().unwrap());
+            assert_eq!(resolved.package_json, package_json.canonicalize().unwrap());
+            let mut wrong = manifest.clone(); wrong["name"] = json!("unofficial-package");
+            fs::write(&package_json, serde_json::to_vec(&wrong).unwrap()).unwrap();
+            assert!(inspect_node_cmd_shim(&shim, adapter).is_none());
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

@@ -319,12 +319,47 @@ impl Core {
             )?,
         };
         let attempt = u32::try_from(next).context("remote_bundle_attempt_overflow")?;
-        let frozen = source.bind_real_run(
+        let mut frozen = source.bind_real_run(
             &execution.agent_run_id,
             owner.execution_epoch,
             attempt,
             bootstrap,
         )?;
+        if execution.runtime.adapter_kind == AdapterKind::Pi {
+            let binding = crate::loom::loom_binding_for_run(&tx, &execution.agent_run_id, chrono::Utc::now())?;
+            let mut settings = crate::pi::remote_launch_settings(
+                &frozen.bundle, credential, &execution.runtime, execution.execution_epoch,
+                binding.claim.as_ref(), binding.requires_claim,
+            )?;
+            if previous.is_some() {
+                let json: String = tx.query_row(
+                    "SELECT bundle_json FROM agent_run_remote_process WHERE node_id=?1 AND process_id=?2 AND process_epoch=?3 AND agent_run_id=?4 AND execution_epoch=?5",
+                    rusqlite::params![key.node_id,key.process_id,i64::try_from(key.process_epoch)?,owner.agent_run_id,execution.execution_epoch], |row| row.get(0),
+                )?;
+                let prior: loom_protocol::run_bundle::RunBundleV1 = serde_json::from_str(&json)?;
+                let original = loom_protocol::run_bundle::pi_remote_settings(&prior)?.context("remote_pi_original_settings_missing")?;
+                settings.binding.host_instance_id = original.binding.host_instance_id;
+                // The native binding acquires its Session ID after activation. Reconnecting the
+                // same process must retain its original immutable Open, not change resume argv.
+                settings.binding.expected_native_session_id = original.binding.expected_native_session_id;
+                if let (Some(current), Some(old)) = (&mut settings.file_grant, original.file_grant) {
+                    current.expires_at_epoch_ms = old.expires_at_epoch_ms;
+                }
+            }
+            loom_protocol::run_bundle::attach_pi_remote_settings(&mut frozen.bundle, &settings)?;
+        }
+        if execution.runtime.adapter_kind == AdapterKind::DeepseekHarness {
+            let mut credential = credential.clone();
+            if previous.is_some() {
+                let json: String = tx.query_row(
+                    "SELECT bundle_json FROM agent_run_remote_process WHERE node_id=?1 AND process_id=?2 AND process_epoch=?3 AND agent_run_id=?4 AND execution_epoch=?5",
+                    rusqlite::params![key.node_id,key.process_id,i64::try_from(key.process_epoch)?,owner.agent_run_id,execution.execution_epoch], |row| row.get(0),
+                )?;
+                let prior: loom_protocol::run_bundle::RunBundleV1 = serde_json::from_str(&json)?;
+                credential.native_session_id = crate::dsh::remote_settings(&prior)?.expected_native_session_id;
+            }
+            crate::dsh::attach_remote_settings(&mut frozen.bundle, &credential, &execution.runtime, execution.execution_epoch)?;
+        }
         if let Some((_, digest)) = &previous {
             anyhow::ensure!(
                 *digest == frozen.bundle.digest,

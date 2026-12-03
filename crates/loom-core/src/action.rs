@@ -40,6 +40,12 @@ impl ActionControlMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CanonicalActionInput {
+    /// A remote request identity, not a Core-local shell invocation.
+    WorkspaceRun {
+        request: loom_protocol::workspace_rpc::WorkspaceRequest,
+        owner_node_id: String,
+        policy_revision: u64,
+    },
     ShellCommand {
         argv: Vec<String>,
         cwd: String,
@@ -114,6 +120,7 @@ pub enum ShellCommandTransport {
 impl CanonicalActionInput {
     fn action_kind(&self) -> &'static str {
         match self {
+            Self::WorkspaceRun { .. } => "workspace_run",
             Self::ShellCommand { .. } => "shell_command",
             Self::FileWrite { .. } => "file_write",
             Self::FileDelete { .. } => "file_delete",
@@ -129,6 +136,22 @@ impl CanonicalActionInput {
 
     fn summary(&self) -> String {
         match self {
+            Self::WorkspaceRun { request, owner_node_id, .. } => {
+                let loom_protocol::workspace_rpc::WorkspaceOperation::Run { tool_id, args, cwd } =
+                    &request.operation
+                else {
+                    return "Invalid workspace execution".to_string();
+                };
+                let command = if tool_id == "shell.command" {
+                    args.first().map(String::as_str).unwrap_or("")
+                } else {
+                    tool_id.as_str()
+                };
+                format!(
+                    "Run {command} on {owner_node_id} in workspace {} cwd {cwd}",
+                    request.workspace_id
+                )
+            }
             Self::ShellCommand {
                 argv,
                 cwd,
@@ -196,6 +219,28 @@ impl CanonicalActionInput {
 
     fn validate(&self) -> Result<()> {
         match self {
+            Self::WorkspaceRun { request, owner_node_id, policy_revision } => {
+                request.validate().map_err(|_| {
+                    anyhow::anyhow!("Invalid workspace execution request")
+                })?;
+                anyhow::ensure!(
+                    !owner_node_id.is_empty()
+                        && owner_node_id.len() <= loom_protocol::workspace_rpc::MAX_ID_BYTES
+                        && owner_node_id.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-')
+                        })
+                        && *policy_revision > 0,
+                    "Invalid workspace execution owner or revision"
+                );
+                match &request.operation {
+                    loom_protocol::workspace_rpc::WorkspaceOperation::Run { tool_id, args, .. }
+                        if (tool_id == "git.status" && args.is_empty())
+                            || (tool_id == "shell.command"
+                                && args.len() == 1
+                                && !args[0].trim().is_empty()) => {}
+                    _ => anyhow::bail!("Workspace action requires a supported run request"),
+                }
+            }
             Self::ShellCommand {
                 argv,
                 cwd,
@@ -640,7 +685,255 @@ impl ActionSafetyService {
         database: &mut Database,
         envelope: &CommandEnvelope<PrepareActionCommand>,
     ) -> Result<CommandExecution> {
+        anyhow::ensure!(
+            !matches!(&envelope.payload.input, CanonicalActionInput::WorkspaceRun { .. }),
+            "Workspace execution requires the workspace-owned approval entry"
+        );
+        self.prepare_action_inner(database, envelope, false)
+    }
+
+    /// Only the authenticated Workspace RPC adapter may prepare this remote action.
+    /// It remains mediated by Core, but never enters a Core-local shell executor.
+    pub(crate) fn prepare_workspace_run(
+        &self,
+        database: &mut Database,
+        authenticated: &crate::team_tool::AuthenticatedTeamToolRun,
+        request: loom_protocol::workspace_rpc::WorkspaceRequest,
+    ) -> Result<CommandExecution> {
+        use loom_protocol::workspace_rpc::WorkspaceOperation;
+        anyhow::ensure!(matches!(&request.operation, WorkspaceOperation::Run { tool_id, .. } if tool_id == "shell.command"), "Expected workspace command");
+        let (_, grant) = crate::workspace_rpc_authority::resolve_workspace_authority(
+            database.connection(), authenticated, &request.workspace_id, None,
+        )?;
+        let action_id = format!("action_{}", request.request_id);
+        let input = CanonicalActionInput::WorkspaceRun {
+            request, owner_node_id: grant.owner_node_id, policy_revision: grant.policy_revision,
+        };
+        input.validate()?;
+        // The shared command gateway replays by command identity, not payload. Check the
+        // saved action BEFORE entering it so a changed request cannot replay old approval.
+        let saved: Option<(String, String, String, i64, Option<String>)> = database.connection().query_row(
+            "SELECT canonical_input_json,action_digest,agent_run_id,source_agent_run_execution_epoch,
+                    execute_before FROM action_execution WHERE id=?1",
+            [&action_id],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+        ).optional()?;
+        let execute_before = if let Some((canonical, digest, run_id, epoch, deadline)) = saved {
+            let saved_input: CanonicalActionInput = serde_json::from_str(&canonical)?;
+            anyhow::ensure!(
+                saved_input == input
+                    && digest == canonical_json_digest(&serde_json::to_value(&input)?)?
+                    && run_id == authenticated.agent_run_id
+                    && epoch == authenticated.execution_epoch,
+                "Workspace action identity or canonical input conflict"
+            );
+            deadline.context("Workspace action execution deadline is missing")?
+        } else {
+            (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339()
+        };
+        self.prepare_action_inner(database, &CommandEnvelope {
+            command_id: format!("prepare_{action_id}"),
+            actor: ActorRef::Agent {
+                agent_id: authenticated.agent_id.clone(),
+                source_agent_run_id: authenticated.agent_run_id.clone(),
+            },
+            camp_id: Some(authenticated.camp_id.clone()),
+            expected_versions: Vec::new(),
+            execution_epoch: Some(authenticated.execution_epoch),
+            payload: PrepareActionCommand {
+                action_id,
+                input,
+                control_mode: ActionControlMode::Mediated,
+                native_action_id: None, runtime_request: None,
+                reason: None,
+                execute_before: Some(execute_before),
+                requested_for_user_id: crate::current_user::CURRENT_USER_ID.into(),
+            },
+        }, true)
+    }
+
+    /// Read this Run/epoch's saved request, settling unclaimed expiry/revocation atomically.
+    /// No approval decision comes from input.
+    pub(crate) fn workspace_run_status(
+        &self,
+        database: &Database,
+        authenticated: &crate::team_tool::AuthenticatedTeamToolRun,
+        request_id: &str,
+    ) -> Result<Option<(loom_protocol::workspace_rpc::WorkspaceRequest, Value)>> {
+        let tx = Transaction::new_unchecked(database.connection(), rusqlite::TransactionBehavior::Immediate)?;
+        let row: Option<(String, String, Option<String>, Option<String>, Option<String>)> = tx.query_row(
+            "SELECT a.canonical_input_json,a.status,a.execute_before,p.id,p.status
+             FROM action_execution a JOIN agent_run r ON r.id=a.agent_run_id
+             JOIN conversation c ON c.id=r.conversation_id
+             LEFT JOIN approval p ON p.action_id=a.id
+             WHERE a.id=?1 AND a.action_kind='workspace_run' AND r.id=?2
+               AND a.source_agent_run_execution_epoch=?3 AND r.execution_epoch=?3
+               AND c.agent_id=?4 AND c.camp_id=?5
+               AND r.status IN ('running','waiting') AND r.cancel_requested_at IS NULL",
+            params![format!("action_{request_id}"), authenticated.agent_run_id, authenticated.execution_epoch,
+                authenticated.agent_id, authenticated.camp_id],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+        ).optional()?;
+        let Some((canonical,mut status,execute_before,approval_id,mut approval_status)) = row else { return Ok(None) };
+        let CanonicalActionInput::WorkspaceRun { request, owner_node_id, policy_revision } = serde_json::from_str(&canonical)? else {
+            anyhow::bail!("Invalid workspace action record");
+        };
+        anyhow::ensure!(request.request_id == request_id, "Workspace action identity mismatch");
+        let (_, grant) = crate::workspace_rpc_authority::resolve_workspace_authority(
+            &tx, authenticated, &request.workspace_id, None,
+        )?;
+        anyhow::ensure!(grant.owner_node_id == owner_node_id && grant.policy_revision == policy_revision,
+            "Workspace action owner or revision changed");
+        let expired = execute_before.as_deref().and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+            .is_none_or(|deadline| deadline <= chrono::Utc::now());
+        if status == "prepared" {
+            let denied = crate::creation_preferences::workspace_run_permission(&tx)? == "deny";
+            if expired || denied {
+                let terminal = if expired { "expired" } else { "denied" };
+                let reason = if expired { "approval_expired" } else { "policy_denied" };
+                let now = chrono::Utc::now().to_rfc3339();
+                let changed = tx.execute(
+                    "UPDATE action_execution SET status='not_executed',not_executed_reason=?2,
+                     effect_disposition='none',ended_at=?3,updated_at=?3,version=version+1
+                     WHERE id=?1 AND status='prepared'",
+                    params![format!("action_{request_id}"),reason,now],
+                )?;
+                if changed == 1 {
+                    tx.execute(
+                        "UPDATE approval SET status=?2,resolution_code=?3,decision_json=?4,
+                         resolved_by_type='system',resolved_by_id='workspace-rpc',resolved_at=?5,
+                         updated_at=?5,version=version+1
+                         WHERE action_id=?1 AND status IN ('pending','approved')",
+                        params![format!("action_{request_id}"),terminal,reason,
+                            serde_json::to_string(&json!({"decision":terminal}))?,now],
+                    )?;
+                    resume_agent_run_if_unblocked(&tx,&authenticated.agent_run_id,&now)?;
+                    status = "not_executed".into();
+                    approval_status = Some(terminal.into());
+                }
+            }
+        }
+        let state = match (status.as_str(), approval_status.as_deref()) {
+            ("not_executed", Some("expired")) => "expired",
+            ("not_executed", Some("cancelled")) => "cancelled",
+            ("not_executed", _) => "denied",
+            ("cancelled", _) => "cancelled",
+            ("prepared", Some("pending")) => "awaitingApproval",
+            // Approval is not an execution receipt; only the workspace adapter may claim it.
+            ("prepared", Some("approved")) => "awaitingExecution",
+            ("executing", _) => "running",
+            ("succeeded", _) => "completed",
+            ("failed", _) => "failed",
+            ("prepared", _) => "denied",
+            _ => "unknown",
+        };
+        let result = json!({"requestId":request_id,"state":state,"approvalId":approval_id});
+        tx.commit()?;
+        Ok(Some((request, result)))
+    }
+
+    pub(crate) fn cancel_workspace_run(
+        &self,
+        database: &mut Database,
+        authenticated: &crate::team_tool::AuthenticatedTeamToolRun,
+        request_id: &str,
+    ) -> Result<()> {
+        anyhow::ensure!(self.workspace_run_status(database, authenticated, request_id)?.is_some(), "Workspace request is not owned by this Run");
+        let tx = database.connection_mut().transaction()?;
+        let action_id = format!("action_{request_id}");
+        let now = chrono::Utc::now().to_rfc3339();
+        let changed = tx.execute(
+            "UPDATE action_execution SET status='not_executed',not_executed_reason='user_cancelled',
+             effect_disposition='none',ended_at=?2,updated_at=?2,version=version+1
+             WHERE id=?1 AND status='prepared'", params![action_id,now],
+        )?;
+        if changed == 1 {
+            tx.execute("UPDATE approval SET status='cancelled',resolution_code='user_cancelled',
+                decision_json='{\"decision\":\"cancelled\"}',resolved_by_type='system',
+                resolved_by_id='workspace-rpc',resolved_at=?2,updated_at=?2,version=version+1
+                WHERE action_id=?1 AND status IN ('pending','approved')", params![action_id,now])?;
+        }
+        if changed == 1 {
+            resume_agent_run_if_unblocked(&tx,&authenticated.agent_run_id,&now)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Claim once through the existing Action lease before Workspace admission.
+    /// A claimed action without a journal row after a crash stays unknown; it is never reclaimed.
+    pub(crate) fn claim_workspace_run(
+        &self, database: &mut Database, authenticated: &crate::team_tool::AuthenticatedTeamToolRun,
+        request_id: &str,
+    ) -> Result<Option<(loom_protocol::workspace_rpc::WorkspaceRequest, loom_protocol::workspace_rpc::WorkspaceExecutionAuthorization)>> {
+        let Some((request, state)) = self.workspace_run_status(database, authenticated, request_id)? else { return Ok(None) };
+        if state["state"] != "awaitingExecution" { return Ok(None); }
+        let action_id = format!("action_{request_id}");
+        let (version,digest,deadline): (i64,String,String) = database.connection().query_row(
+            "SELECT version,action_digest,execute_before FROM action_execution WHERE id=?1", [&action_id],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+        )?;
+        let deadline = chrono::DateTime::parse_from_rfc3339(&deadline)?.timestamp_millis().max(0) as u64;
+        let system = ActorRef::System {component_id: "action-executor".into()};
+        let claimed = self.claim_action(database, &CommandEnvelope {
+            command_id: format!("claim_{action_id}"), actor: system.clone(), camp_id: Some(authenticated.camp_id.clone()),
+            expected_versions: vec![], execution_epoch: None,
+            payload: ClaimActionCommand {action_id: action_id.clone(), expected_version: version,
+                lease_owner: "workspace-rpc".into(), lease_seconds: 360,
+                authorization_delivery_id: None, authorization_delivery_lease_owner: None},
+        })?;
+        anyhow::ensure!(claimed.result.status == crate::command::CommandResultStatus::Accepted, "Workspace action claim rejected");
+        let attempt = claimed.result.payload["attemptId"].as_str().context("Missing workspace attempt")?;
+        let epoch = claimed.result.payload["actionExecutionEpoch"].as_i64().context("Missing workspace action epoch")?;
+        let marked = self.mark_dispatch_started(database, &CommandEnvelope {
+            command_id: format!("mark_{action_id}"), actor: system, camp_id: Some(authenticated.camp_id.clone()),
+            expected_versions: vec![], execution_epoch: None,
+            payload: MarkActionDispatchStartedCommand {action_id: action_id.clone(), attempt_id: attempt.into(),
+                action_execution_epoch: epoch, lease_owner: "workspace-rpc".into()},
+        })?;
+        anyhow::ensure!(marked.result.status == crate::command::CommandResultStatus::Applied, "Workspace dispatch marker rejected");
+        let loom_protocol::workspace_rpc::WorkspaceOperation::Run {cwd,..} = &request.operation else { unreachable!() };
+        let authorization = loom_protocol::workspace_rpc::WorkspaceExecutionAuthorization {
+            action_id, action_digest: digest, cwd_prefix: cwd.clone(), expires_at_unix_ms: deadline,
+        };
+        Ok(Some((request,authorization)))
+    }
+
+    pub(crate) fn settle_workspace_run(
+        &self, database: &mut Database, authenticated: &crate::team_tool::AuthenticatedTeamToolRun,
+        request_id: &str, outcome: ActionResultOutcome, result_data: Value,
+    ) -> Result<()> {
+        let action_id = format!("action_{request_id}");
+        let row: Option<(Option<String>,i64,String)> = database.connection().query_row(
+            "SELECT active_attempt_id,action_execution_epoch,status FROM action_execution
+             WHERE id=?1 AND action_kind='workspace_run' AND agent_run_id=?2 AND source_agent_run_execution_epoch=?3",
+            params![action_id,authenticated.agent_run_id,authenticated.execution_epoch],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+        ).optional()?;
+        let Some((attempt,epoch,status)) = row else { return Ok(()) };
+        if !matches!(status.as_str(),"executing"|"unknown") { return Ok(()) }
+        let attempt=attempt.context("Workspace executing action has no attempt")?;
+        let tag = match outcome {ActionResultOutcome::Succeeded=>"succeeded",ActionResultOutcome::Failed=>"failed",ActionResultOutcome::Unknown=>"unknown"};
+        let result = self.record_result(database, &CommandEnvelope {
+            command_id: format!("result_{action_id}_{tag}"),
+            actor: ActorRef::System {component_id:"action-reconciler".into()}, camp_id:Some(authenticated.camp_id.clone()),
+            expected_versions:vec![],execution_epoch:None,
+            payload:RecordActionResultCommand {action_id,attempt_id:attempt,action_execution_epoch:epoch,outcome,
+                result_code:format!("workspace_{tag}"),result_summary:format!("Workspace request {tag}"),
+                result_data,effect_disposition:if tag=="succeeded" {"complete"} else {"unknown"}.into()},
+        })?;
+        anyhow::ensure!(result.result.status == crate::command::CommandResultStatus::Applied, "Workspace result rejected");
+        Ok(())
+    }
+
+    fn prepare_action_inner(
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<PrepareActionCommand>,
+        workspace_run: bool,
+    ) -> Result<CommandExecution> {
         envelope.payload.input.validate()?;
+        anyhow::ensure!(workspace_run == matches!(&envelope.payload.input, CanonicalActionInput::WorkspaceRun { .. }), "Workspace action entry mismatch");
         validate_prepare_action(&envelope.payload)?;
         self.gateway.execute(database, envelope, |transaction| {
             let camp_id = match envelope.camp_id.as_deref() {
@@ -674,7 +967,7 @@ impl ActionSafetyService {
             let runtime_managed_request = context.permission_semantics
                 == PermissionSemantics::RuntimeManagedV2
                 && envelope.payload.control_mode == ActionControlMode::Intercepted;
-            if !runtime_managed_request
+            if !workspace_run && !runtime_managed_request
                 && !has_capability(&context.effective_config, "action.request")
             {
                 return Ok(rejected(
@@ -682,7 +975,7 @@ impl ActionSafetyService {
                     "AgentRun lacks action.request",
                 ));
             }
-            if context.permission_semantics == PermissionSemantics::CoreEnforcedV1
+            if !workspace_run && context.permission_semantics == PermissionSemantics::CoreEnforcedV1
                 && let Err(message) =
                     validate_workspace_scope(&envelope.payload.input, context.workspace.as_ref())
             {
@@ -790,9 +1083,11 @@ impl ActionSafetyService {
             else {
                 unreachable!("agent_action_context rejects non-agent Actors")
             };
-            let bot_full = envelope.payload.control_mode != ActionControlMode::Observed
+            let bot_full = !workspace_run && envelope.payload.control_mode != ActionControlMode::Observed
                 && bot_full_permission(transaction, actor_agent_id)?;
-            let owner_decision = if envelope.payload.control_mode == ActionControlMode::Observed {
+            let owner_decision = if workspace_run {
+                Some(crate::creation_preferences::workspace_run_permission(transaction)?)
+            } else if envelope.payload.control_mode == ActionControlMode::Observed {
                 None
             } else if bot_full {
                 Some("ask")
@@ -933,6 +1228,11 @@ impl ActionSafetyService {
                 let id = Uuid::new_v4().to_string();
                 let approval_options = match runtime_request {
                     Some(binding) => binding.options.clone(),
+                    None if workspace_run => vec![
+                        RuntimePermissionOption::from_native("workspace.deny", "deny", "拒绝", "不在远程电脑执行。", Value::Null, false)?,
+                        RuntimePermissionOption::from_native("workspace.allow_once", "allow_once", "允许一次", "仅允许此请求执行一次。", Value::Null, true)?,
+                        RuntimePermissionOption::from_native("workspace.allow_cwd_15m", "allow_session", "当前目录及子目录放行15分钟", "仅限制启动 cwd，不是文件系统沙箱。", Value::Null, true)?,
+                    ],
                     None => vec![
                         RuntimePermissionOption::from_native(
                             "core.deny",
@@ -992,6 +1292,23 @@ impl ActionSafetyService {
                         serde_json::to_string(&approval_options)?,
                     ],
                 )?;
+                if workspace_run {
+                    if let CanonicalActionInput::WorkspaceRun {request,owner_node_id,policy_revision}=&envelope.payload.input {
+                        if let Some((source,expires))=workspace_scoped_grant(transaction,actor_agent_id,
+                            &envelope.payload.requested_for_user_id,request,owner_node_id,*policy_revision)? {
+                            let deadline=envelope.payload.execute_before.as_deref().context("Missing workspace deadline")?;
+                            let capped=if chrono::DateTime::parse_from_rfc3339(deadline)? < expires {deadline.to_owned()} else {expires.to_rfc3339()};
+                            transaction.execute("UPDATE action_execution SET execute_before=?2 WHERE id=?1",
+                                params![envelope.payload.action_id,capped])?;
+                            transaction.execute("UPDATE approval SET status='approved',decision_json=?2,
+                                resolved_by_type='user',resolved_by_id=?3,resolution_code='scoped_workspace_grant',
+                                resolved_at=?4,updated_at=?4,version=version+1 WHERE id=?1",
+                                params![id,serde_json::to_string(&json!({"decision":"approved","optionId":"workspace.allow_once","sourceApprovalId":source}))?,
+                                    envelope.payload.requested_for_user_id,now])?;
+                            approval_auto_approved=true;
+                        }
+                    }
+                }
                 if bot_full
                     && let Some(selected_option) = approval_options
                         .iter()
@@ -1062,6 +1379,7 @@ impl ActionSafetyService {
             }
 
             let wait_reason = match policy.decision {
+                "deny" if workspace_run => None,
                 "ask" if approval_auto_approved && envelope.payload.control_mode == ActionControlMode::Intercepted => Some("runtime_delivery"),
                 "ask" if approval_auto_approved => Some("action_execution"),
                 "ask" => Some("approval"),
@@ -1078,7 +1396,7 @@ impl ActionSafetyService {
             if let Some(wait_reason) = wait_reason {
                 mark_agent_run_waiting(transaction, source_agent_run_id, wait_reason, &now)?;
             }
-            if policy.decision == "deny" {
+            if policy.decision == "deny" && !workspace_run {
                 let (delivery_kind, payload) =
                     if envelope.payload.control_mode == ActionControlMode::Intercepted {
                         (
@@ -1557,7 +1875,7 @@ impl ActionSafetyService {
                     "approval_expired",
                     &now_text,
                 )?;
-                if run_accepts_new_effects {
+                if run_accepts_new_effects && action_kind != "workspace_run" {
                     create_runtime_delivery(
                         transaction,
                         &agent_run_id,
@@ -1579,6 +1897,9 @@ impl ActionSafetyService {
                         }),
                     )?;
                 }
+                if action_kind == "workspace_run" {
+                    resume_agent_run_if_unblocked(transaction,&agent_run_id,&now_text)?;
+                }
                 return Ok(CommandHandlerResult::applied(
                     "approval.expired",
                     json!({ "approvalId": envelope.payload.approval_id, "actionId": action_id }),
@@ -1592,6 +1913,17 @@ impl ActionSafetyService {
                 _ if selected_option.allows_action => ("approved", "user_selected_allow"),
                 _ => ("denied", "user_selected_deny"),
             };
+            let mut decision = json!({
+                "decision": approval_status,
+                "optionId": selected_option.option_id,
+                "kind": selected_option.kind,
+                "label": selected_option.label,
+                "consequence": selected_option.consequence,
+                "nativeResponseDigest": selected_option.native_response_digest,
+            });
+            if action_kind == "workspace_run" && selected_option.option_id == "workspace.allow_cwd_15m" {
+                decision["workspaceGrantExpiresAt"] = json!((now + chrono::Duration::minutes(15)).to_rfc3339());
+            }
             let approval_updated = transaction.execute(
                 r#"
                 UPDATE approval
@@ -1617,14 +1949,7 @@ impl ActionSafetyService {
                 params![
                     envelope.payload.approval_id,
                     approval_status,
-                    serde_json::to_string(&json!({
-                        "decision": approval_status,
-                        "optionId": selected_option.option_id,
-                        "kind": selected_option.kind,
-                        "label": selected_option.label,
-                        "consequence": selected_option.consequence,
-                        "nativeResponseDigest": selected_option.native_response_digest,
-                    }))?,
+                    serde_json::to_string(&decision)?,
                     user_id,
                     resolution_code,
                     envelope.payload.reason,
@@ -1648,7 +1973,7 @@ impl ActionSafetyService {
                     &now_text,
                 )?;
             }
-            if run_accepts_new_effects
+            if run_accepts_new_effects && action_kind != "workspace_run"
                 && (control_mode == "intercepted" || !selected_option.allows_action)
             {
                 create_runtime_delivery(
@@ -1674,6 +1999,8 @@ impl ActionSafetyService {
                 mark_agent_run_waiting(transaction, &agent_run_id, "runtime_delivery", &now_text)?;
             } else if selected_option.allows_action {
                 mark_agent_run_waiting(transaction, &agent_run_id, "action_execution", &now_text)?;
+            } else if action_kind == "workspace_run" {
+                resume_agent_run_if_unblocked(transaction,&agent_run_id,&now_text)?;
             }
             append_domain_event(
                 transaction,
@@ -2046,6 +2373,16 @@ impl ActionSafetyService {
     ) -> Result<CommandExecution> {
         validate_action_result(&envelope.payload)?;
         self.gateway.execute(database, envelope, |transaction| {
+            self.record_result_in_tx(transaction, envelope)
+        })
+    }
+
+    fn record_result_in_tx(
+        &self,
+        transaction: &Transaction<'_>,
+        envelope: &CommandEnvelope<RecordActionResultCommand>,
+    ) -> Result<CommandHandlerResult> {
+            validate_action_result(&envelope.payload)?;
             if !matches!(&envelope.actor, ActorRef::System { .. }) {
                 return Ok(rejected("action.system_required", "Action result requires a System Actor"));
             }
@@ -2204,7 +2541,9 @@ impl ActionSafetyService {
             )?;
             if outcome == "unknown" {
                 mark_agent_run_waiting(transaction, &agent_run_id, "unknown_action_outcome", &now)?;
-            } else if control_mode == "mediated" {
+            } else if control_mode == "mediated" && !transaction.query_row(
+                "SELECT action_kind='workspace_run' FROM action_execution WHERE id=?1", [&envelope.payload.action_id], |row| row.get::<_,bool>(0),
+            )? {
                 create_runtime_delivery(
                     transaction,
                     &agent_run_id,
@@ -2247,7 +2586,48 @@ impl ActionSafetyService {
                 }),
                 Some(entity_ref("action_execution", &envelope.payload.action_id)),
             ))
-        })
+    }
+
+    /// Called inside Workspace journal ingestion/cancellation: receipt and Action outcome
+    /// commit together even when the original caller never polls again.
+    pub(crate) fn reconcile_workspace_receipt(
+        &self,
+        transaction: &Transaction<'_>,
+        dispatch: &loom_protocol::workspace_rpc::WorkspaceDispatch,
+        body: &loom_protocol::workspace_rpc::WorkspaceEventBody,
+    ) -> Result<()> {
+        use loom_protocol::workspace_rpc::{WorkspaceEventBody, WorkspaceResult};
+        let Some(authorization)=&dispatch.execution_authorization else { return Ok(()) };
+        let outcome=match body {
+            WorkspaceEventBody::Completed {result:WorkspaceResult::Run {exit_code:0,..}} => ActionResultOutcome::Succeeded,
+            WorkspaceEventBody::Completed {..} | WorkspaceEventBody::Failed {..} | WorkspaceEventBody::Cancelled {..} => ActionResultOutcome::Failed,
+            WorkspaceEventBody::Unknown {..} => ActionResultOutcome::Unknown,
+            _ => return Ok(()),
+        };
+        let row: Option<(Option<String>,i64,String)> = transaction.query_row(
+            "SELECT active_attempt_id,action_execution_epoch,status FROM action_execution
+             WHERE id=?1 AND action_kind='workspace_run' AND agent_run_id=?2
+               AND source_agent_run_execution_epoch=?3 AND action_digest=?4",
+            params![authorization.action_id,dispatch.scope.run_id,i64::from(dispatch.scope.attempt),authorization.action_digest],
+            |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+        ).optional()?;
+        let (attempt,epoch,status)=row.context("Workspace receipt has no matching Action")?;
+        if !matches!(status.as_str(),"executing"|"unknown") {return Ok(());}
+        let camp_id:String=transaction.query_row("SELECT camp_id FROM conversation WHERE id=?1 AND agent_id=?2",
+            params![dispatch.scope.session_id,dispatch.scope.member_id],|row|row.get(0))?;
+        let result=self.record_result_in_tx(transaction,&CommandEnvelope {
+            command_id:format!("receipt_{}",dispatch.request.request_id),
+            actor:ActorRef::System {component_id:"action-reconciler".into()},camp_id:Some(camp_id),
+            expected_versions:vec![],execution_epoch:None,
+            payload:RecordActionResultCommand {
+                action_id:authorization.action_id.clone(),attempt_id:attempt.context("Workspace Action has no attempt")?,
+                action_execution_epoch:epoch,outcome,result_code:"workspace_receipt".into(),
+                result_summary:"Durable workspace receipt".into(),result_data:serde_json::to_value(body)?,
+                effect_disposition:if matches!(outcome,ActionResultOutcome::Succeeded) {"complete"} else {"unknown"}.into(),
+            },
+        })?;
+        anyhow::ensure!(result.status==crate::command::CommandResultStatus::Applied,"Workspace receipt settlement rejected");
+        Ok(())
     }
 
     pub fn acquire_runtime_delivery(
@@ -3559,6 +3939,44 @@ fn bot_full_permission(transaction: &rusqlite::Transaction<'_>, agent_id: &str) 
         == Some("full"))
 }
 
+/// Reuse only the original user-approved cwd grant, never another automatic approval.
+pub(crate) fn workspace_scoped_grant(
+    conn:&rusqlite::Connection, member:&str, user:&str,
+    request:&loom_protocol::workspace_rpc::WorkspaceRequest, node:&str, revision:u64,
+) -> Result<Option<(String,chrono::DateTime<chrono::FixedOffset>)>> {
+    workspace_scoped_grant_source(conn,member,user,request,node,revision,None)
+}
+
+pub(crate) fn workspace_scoped_grant_source(
+    conn:&rusqlite::Connection, member:&str, user:&str,
+    request:&loom_protocol::workspace_rpc::WorkspaceRequest, node:&str, revision:u64,
+    source:Option<&str>,
+) -> Result<Option<(String,chrono::DateTime<chrono::FixedOffset>)>> {
+    let loom_protocol::workspace_rpc::WorkspaceOperation::Run {cwd,..}=&request.operation else {return Ok(None)};
+    let mut statement=conn.prepare("SELECT p.id,p.decision_json,a.canonical_input_json
+        FROM approval p JOIN action_execution a ON a.id=p.action_id
+        JOIN agent_run r ON r.id=a.agent_run_id JOIN conversation c ON c.id=r.conversation_id
+        WHERE a.action_kind='workspace_run' AND c.agent_id=?1 AND p.status='approved'
+          AND p.resolved_by_type='user' AND p.resolved_by_id=?2 AND p.requested_for_user_id=?2
+          AND (?3 IS NULL OR p.id=?3)
+        ORDER BY p.resolved_at DESC")?;
+    let rows=statement.query_map(params![member,user,source],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?;
+    for row in rows {
+        let (id,decision,canonical)=row?;
+        let decision:Value=serde_json::from_str(&decision)?;
+        if decision["optionId"]!="workspace.allow_cwd_15m" {continue;}
+        let Some(expiry)=decision["workspaceGrantExpiresAt"].as_str().and_then(|value|chrono::DateTime::parse_from_rfc3339(value).ok()) else {continue};
+        if expiry<=chrono::Utc::now() {continue;}
+        let CanonicalActionInput::WorkspaceRun {request:source,owner_node_id,policy_revision}=serde_json::from_str(&canonical)? else {continue};
+        let loom_protocol::workspace_rpc::WorkspaceOperation::Run {cwd:prefix,..}=source.operation else {continue};
+        if source.workspace_id==request.workspace_id && owner_node_id==node && policy_revision==revision
+            && (prefix.is_empty() || cwd==&prefix || cwd.strip_prefix(prefix.as_str()).is_some_and(|suffix|suffix.starts_with('/'))) {
+            return Ok(Some((id,expiry)));
+        }
+    }
+    Ok(None)
+}
+
 fn owner_permission_key(input: &CanonicalActionInput) -> Option<&'static str> {
     match input {
         CanonicalActionInput::ShellCommand { argv, .. } => {
@@ -3873,7 +4291,8 @@ fn resume_agent_run_if_unblocked(
              JOIN action_execution ON action_execution.id = approval.action_id
              WHERE action_execution.agent_run_id = ?1 AND approval.status = 'pending')
           + (SELECT COUNT(*) FROM action_execution
-             WHERE agent_run_id = ?1 AND status = 'unknown' AND unknown_disposition = 'active')
+             WHERE agent_run_id = ?1 AND (status IN ('prepared','executing')
+                 OR (status = 'unknown' AND unknown_disposition = 'active')))
           + (SELECT COUNT(*) FROM runtime_delivery_checkpoint
              WHERE agent_run_id = ?1 AND status IN ('pending', 'delivering', 'failed'))
         "#,
@@ -3894,7 +4313,7 @@ fn resume_agent_run_if_unblocked(
                 END,
                 version = version + 1, updated_at = ?2
             WHERE id = ?1 AND status = 'waiting'
-              AND wait_reason IN ('approval', 'action_execution', 'runtime_delivery')
+              AND wait_reason IN ('approval', 'action_execution', 'runtime_delivery', 'unknown_action_outcome')
             "#,
             params![agent_run_id, now],
         )?;
@@ -4030,6 +4449,86 @@ mod tests {
         },
         command::CommandResultStatus,
     };
+
+    fn workspace_action() -> CanonicalActionInput {
+        CanonicalActionInput::WorkspaceRun {
+            request: loom_protocol::workspace_rpc::WorkspaceRequest {
+                version: loom_protocol::workspace_rpc::RPC_VERSION,
+                request_id: "wrpc_fixture".into(), workspace_id: "workspace-b".into(), timeout_ms: 30_000,
+                operation: loom_protocol::workspace_rpc::WorkspaceOperation::Run {
+                    tool_id: "shell.command".into(), args: vec!["printf hello".into()], cwd: "src".into(),
+                },
+            },
+            owner_node_id: "node-b".into(), policy_revision: 1,
+        }
+    }
+
+    #[test]
+    fn workspace_action_preserves_full_identity_and_rejects_invalid_commands() {
+        let action = workspace_action();
+        action.validate().unwrap();
+        assert_eq!(action.action_kind(), "workspace_run");
+        assert!(action.summary().contains("printf hello on node-b"));
+        let value = serde_json::to_value(&action).unwrap();
+        assert_eq!(value["kind"], "workspace_run");
+        let decoded: CanonicalActionInput = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(decoded, action);
+        let digest = canonical_json_digest(&value).unwrap();
+        for (field, replacement) in [
+            ("owner_node_id", json!("node-c")), ("policy_revision", json!(2)),
+        ] {
+            let mut changed = value.clone();
+            changed[field] = replacement;
+            assert_ne!(canonical_json_digest(&changed).unwrap(), digest);
+        }
+        for (field, replacement) in [
+            ("workspaceId", json!("workspace-c")), ("requestId", json!("wrpc_other")),
+            ("timeoutMs", json!(1)),
+        ] {
+            let mut changed = value.clone();
+            changed["request"][field] = replacement;
+            assert_ne!(canonical_json_digest(&changed).unwrap(), digest);
+        }
+        for (field, replacement) in [("args", json!(["echo changed"])), ("cwd", json!("other"))] {
+            let mut changed = value.clone();
+            changed["request"]["operation"][field] = replacement;
+            assert_ne!(canonical_json_digest(&changed).unwrap(), digest);
+        }
+        for (owner, revision) in [("", 1), ("bad/node", 1), ("node-b", 0)] {
+            let mut invalid = action.clone();
+            if let CanonicalActionInput::WorkspaceRun { owner_node_id, policy_revision, .. } = &mut invalid {
+                *owner_node_id = owner.into();
+                *policy_revision = revision;
+            }
+            assert!(invalid.validate().is_err());
+        }
+        for args in [vec![], vec![" ".to_string()], vec!["echo".into(), "extra".into()], vec!["bad\0command".into()]] {
+            let mut invalid = action.clone();
+            if let CanonicalActionInput::WorkspaceRun { request, .. } = &mut invalid {
+                if let loom_protocol::workspace_rpc::WorkspaceOperation::Run { args: actual, .. } = &mut request.operation {
+                    *actual = args;
+                }
+            }
+            assert!(invalid.validate().is_err());
+        }
+        let mut git = action.clone();
+        if let CanonicalActionInput::WorkspaceRun { request, .. } = &mut git {
+            request.operation = loom_protocol::workspace_rpc::WorkspaceOperation::Run {
+                tool_id: "git.status".into(), args: vec![], cwd: String::new(),
+            };
+        }
+        git.validate().unwrap();
+        if let CanonicalActionInput::WorkspaceRun { request, .. } = &mut git {
+            request.operation = loom_protocol::workspace_rpc::WorkspaceOperation::List { path: String::new(), limit: 1 };
+        }
+        assert!(git.validate().is_err());
+        let legacy = CanonicalActionInput::ShellCommand {
+            argv: vec!["echo".into()], cwd: "/workspace".into(), environment_refs: vec![], command_transport: None,
+        };
+        assert_eq!(serde_json::to_value(legacy).unwrap(), json!({
+            "kind":"shell_command", "argv":["echo"], "cwd":"/workspace", "environment_refs":[]
+        }));
+    }
 
     struct Fixture {
         database: Database,
@@ -4215,6 +4714,304 @@ mod tests {
                 requested_for_user_id: "local_user".to_string(),
             },
         }
+    }
+
+    #[test]
+    fn workspace_approval_defaults_to_ask_denies_full_bypass_and_checks_ownership() {
+        let mut fixture = fixture("allow");
+        let now = chrono::Utc::now().to_rfc3339();
+        fixture.database.connection().execute(
+            "INSERT INTO execution_node(node_id,display_name,role,os,arch,token_digest,paired_at)
+             VALUES('workspace-node','B','remote','linux','x86_64',?1,?2)",
+            params!["a".repeat(64),now],
+        ).unwrap();
+        fixture.database.connection().execute(
+            "INSERT INTO mission(id,number,camp_id,title,description,status,created_at,updated_at)
+             VALUES('workspace-mission',9001,?1,'Workspace approval','','in_progress',?2,?2)",
+            params![fixture.camp_id,now],
+        ).unwrap();
+        fixture.database.connection().execute(
+            "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,
+             repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,
+             base_sha,preparation_token,generation,state,created_at,updated_at)
+             VALUES('workspace-b','workspace-mission',?1,'workspace-node','/b/src','/b/src','/b/src/.git',
+             '/b/work','/b/work','main','approval-test','base','prepared',1,'ready',?2,?2)",
+            params![fixture.camp_id,now],
+        ).unwrap();
+        let auth = crate::team_tool::AuthenticatedTeamToolRun {
+            camp_id: fixture.camp_id.clone(), agent_id: "agent_2".into(),
+            agent_run_id: fixture.agent_run_id.clone(), execution_epoch: 1,
+        };
+        let mut snapshot = crate::creation_preferences::Snapshot::default();
+        snapshot.bot_control_modes.insert("agent_2".into(), "full".into());
+        fixture.database.connection().execute(
+            "INSERT INTO creation_preferences(singleton,state_json) VALUES(1,?1)
+             ON CONFLICT(singleton) DO UPDATE SET state_json=excluded.state_json",
+            [serde_json::to_string(&snapshot).unwrap()],
+        ).unwrap();
+        let CanonicalActionInput::WorkspaceRun { request, .. } = workspace_action() else { unreachable!() };
+        let service = ActionSafetyService::default();
+        service.prepare_workspace_run(&mut fixture.database, &auth, request.clone()).unwrap();
+        let (_, status) = service.workspace_run_status(&fixture.database, &auth, &request.request_id).unwrap().unwrap();
+        assert_eq!(status["state"], "awaitingApproval");
+        let approval_id = status["approvalId"].as_str().unwrap().to_owned();
+        let deadline: String = fixture.database.connection().query_row(
+            "SELECT execute_before FROM action_execution WHERE id=?1", [format!("action_{}",request.request_id)], |row| row.get(0),
+        ).unwrap();
+        let retry = service.prepare_workspace_run(&mut fixture.database, &auth, request.clone()).unwrap();
+        assert!(retry.replayed);
+        let retained_deadline: String = fixture.database.connection().query_row(
+            "SELECT execute_before FROM action_execution WHERE id=?1", [format!("action_{}",request.request_id)], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(deadline, retained_deadline);
+        let approvals: i64 = fixture.database.connection().query_row(
+            "SELECT COUNT(*) FROM approval WHERE action_id=?1", [format!("action_{}",request.request_id)], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(approvals, 1);
+        let mut changed = request.clone();
+        changed.timeout_ms = 1;
+        assert!(service.prepare_workspace_run(&mut fixture.database, &auth, changed).is_err());
+        for operation in [
+            loom_protocol::workspace_rpc::WorkspaceOperation::Run { tool_id: "shell.command".into(), args: vec!["echo changed".into()], cwd: "src".into() },
+            loom_protocol::workspace_rpc::WorkspaceOperation::Run { tool_id: "shell.command".into(), args: vec!["printf hello".into()], cwd: "other".into() },
+        ] {
+            let mut changed = request.clone();
+            changed.operation = operation;
+            assert!(service.prepare_workspace_run(&mut fixture.database, &auth, changed).is_err());
+        }
+        // Authority accepts the new live epoch, but it must not replay an earlier epoch's action.
+        fixture.database.connection().execute("UPDATE agent_run SET execution_epoch=2 WHERE id=?1", [&auth.agent_run_id]).unwrap();
+        let mut next_epoch = auth.clone();
+        next_epoch.execution_epoch = 2;
+        assert!(service.prepare_workspace_run(&mut fixture.database, &next_epoch, request.clone()).is_err());
+        fixture.database.connection().execute("UPDATE agent_run SET execution_epoch=1 WHERE id=?1", [&auth.agent_run_id]).unwrap();
+        let mut foreign_epoch = auth.clone();
+        foreign_epoch.execution_epoch = 2;
+        assert!(service.workspace_run_status(&fixture.database, &foreign_epoch, &request.request_id).unwrap().is_none());
+        let mut foreign = auth.clone();
+        foreign.agent_run_id = "other-run".into();
+        assert!(service.workspace_run_status(&fixture.database, &foreign, &request.request_id).unwrap().is_none());
+        assert!(service.cancel_workspace_run(&mut fixture.database, &foreign, &request.request_id).is_err());
+        let mut blocker=request.clone();
+        blocker.request_id="other_pending_request".into();
+        service.prepare_workspace_run(&mut fixture.database,&auth,blocker.clone()).unwrap();
+        service.cancel_workspace_run(&mut fixture.database, &auth, &request.request_id).unwrap();
+        let waiting:String=fixture.database.connection().query_row("SELECT status FROM agent_run WHERE id=?1",
+            [&auth.agent_run_id],|row|row.get(0)).unwrap();
+        assert_eq!(waiting,"waiting");
+        service.cancel_workspace_run(&mut fixture.database,&auth,&blocker.request_id).unwrap();
+        assert_eq!(service.workspace_run_status(&fixture.database, &auth, &request.request_id).unwrap().unwrap().1["state"], "cancelled");
+        let run_state:(String,Option<String>)=fixture.database.connection().query_row(
+            "SELECT status,wait_reason FROM agent_run WHERE id=?1",[&auth.agent_run_id],|row|Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(run_state,("running".into(),None));
+        let late = service.resolve_approval(&mut fixture.database, &user_envelope(
+            "late-workspace-approval", Some(&fixture.camp_id), ResolveActionApprovalCommand {
+                approval_id, option_id: "workspace.allow_once".into(), expected_version: 1, reason: None,
+            },
+        )).unwrap();
+        assert_eq!(late.result.status, CommandResultStatus::Rejected);
+        let pending: i64 = fixture.database.connection().query_row("SELECT COUNT(*) FROM approval WHERE status='pending'", [], |row| row.get(0)).unwrap();
+        assert_eq!(pending, 0);
+        let mut rejected = request.clone();
+        rejected.request_id = "user_denied_request".into();
+        service.prepare_workspace_run(&mut fixture.database, &auth, rejected.clone()).unwrap();
+        let rejected_status = service.workspace_run_status(&fixture.database, &auth, &rejected.request_id).unwrap().unwrap().1;
+        let denied_by_user = service.resolve_approval(&mut fixture.database, &user_envelope(
+            "deny-workspace", Some(&fixture.camp_id), ResolveActionApprovalCommand {
+                approval_id: rejected_status["approvalId"].as_str().unwrap().into(),
+                option_id: "workspace.deny".into(), expected_version: 1, reason: None,
+            },
+        )).unwrap();
+        assert_eq!(denied_by_user.result.status, CommandResultStatus::Applied);
+        assert_eq!(service.workspace_run_status(&fixture.database, &auth, &rejected.request_id).unwrap().unwrap().1["state"], "denied");
+        let run_state:(String,Option<String>)=fixture.database.connection().query_row(
+            "SELECT status,wait_reason FROM agent_run WHERE id=?1",[&auth.agent_run_id],|row|Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(run_state,("running".into(),None));
+        let mut expired = request.clone();
+        expired.request_id = "expired_request".into();
+        service.prepare_workspace_run(&mut fixture.database, &auth, expired.clone()).unwrap();
+        let expired_status = service.workspace_run_status(&fixture.database, &auth, &expired.request_id).unwrap().unwrap().1;
+        fixture.database.connection().execute(
+            "UPDATE approval SET decision_expires_at='2000-01-01T00:00:00Z' WHERE action_id=?1",
+            [format!("action_{}",expired.request_id)],
+        ).unwrap();
+        let late_expired = service.resolve_approval(&mut fixture.database, &user_envelope(
+            "late-expired-workspace", Some(&fixture.camp_id), ResolveActionApprovalCommand {
+                approval_id: expired_status["approvalId"].as_str().unwrap().into(),
+                option_id: "workspace.allow_once".into(), expected_version: 1, reason: None,
+            },
+        )).unwrap();
+        assert_eq!(late_expired.result.code, "approval.expired");
+        let run_state:(String,Option<String>)=fixture.database.connection().query_row(
+            "SELECT status,wait_reason FROM agent_run WHERE id=?1",[&auth.agent_run_id],|row|Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(run_state,("running".into(),None));
+        for _ in 0..2 {
+            assert_eq!(service.workspace_run_status(&fixture.database, &auth, &expired.request_id).unwrap().unwrap().1["state"], "expired");
+        }
+        let mut approved = request.clone();
+        approved.request_id = "approved_request".into();
+        service.prepare_workspace_run(&mut fixture.database, &auth, approved.clone()).unwrap();
+        let approved_status = service.workspace_run_status(&fixture.database, &auth, &approved.request_id).unwrap().unwrap().1;
+        let resolved = service.resolve_approval(&mut fixture.database, &user_envelope(
+            "approve-workspace-cwd", Some(&fixture.camp_id), ResolveActionApprovalCommand {
+                approval_id: approved_status["approvalId"].as_str().unwrap().into(),
+                option_id: "workspace.allow_cwd_15m".into(), expected_version: 1, reason: None,
+            },
+        )).unwrap();
+        assert_eq!(resolved.result.status, CommandResultStatus::Applied);
+        assert_eq!(service.workspace_run_status(&fixture.database, &auth, &approved.request_id).unwrap().unwrap().1["state"], "awaitingExecution");
+        let decision: String = fixture.database.connection().query_row(
+            "SELECT decision_json FROM approval WHERE action_id=?1", [format!("action_{}",approved.request_id)], |row| row.get(0),
+        ).unwrap();
+        let decision: Value = serde_json::from_str(&decision).unwrap();
+        assert!(chrono::DateTime::parse_from_rfc3339(decision["workspaceGrantExpiresAt"].as_str().unwrap()).is_ok());
+        let mut reused=request.clone();
+        reused.request_id="scoped_reuse".into();
+        if let loom_protocol::workspace_rpc::WorkspaceOperation::Run {cwd,..}=&mut reused.operation {*cwd="src/child".into();}
+        assert!(workspace_scoped_grant(fixture.database.connection(),"agent_2","other-user",&reused,"workspace-node",1).unwrap().is_none());
+        assert!(workspace_scoped_grant(fixture.database.connection(),"agent_1","local_user",&reused,"workspace-node",1).unwrap().is_none());
+        assert!(workspace_scoped_grant(fixture.database.connection(),"agent_2","local_user",&reused,"other-node",1).unwrap().is_none());
+        assert!(workspace_scoped_grant(fixture.database.connection(),"agent_2","local_user",&reused,"workspace-node",2).unwrap().is_none());
+        let mut sibling=reused.clone();
+        if let loom_protocol::workspace_rpc::WorkspaceOperation::Run {cwd,..}=&mut sibling.operation {*cwd="src-other".into();}
+        assert!(workspace_scoped_grant(fixture.database.connection(),"agent_2","local_user",&sibling,"workspace-node",1).unwrap().is_none());
+        service.prepare_workspace_run(&mut fixture.database,&auth,reused.clone()).unwrap();
+        assert_eq!(service.workspace_run_status(&fixture.database,&auth,&reused.request_id).unwrap().unwrap().1["state"],"awaitingExecution");
+        let reused_decision:String=fixture.database.connection().query_row("SELECT decision_json FROM approval WHERE action_id=?1",
+            [format!("action_{}",reused.request_id)],|row|row.get(0)).unwrap();
+        let source=serde_json::from_str::<Value>(&reused_decision).unwrap()["sourceApprovalId"].as_str().unwrap().to_owned();
+        // A later overlapping user grant must not invalidate the recorded original source.
+        fixture.database.connection().execute("UPDATE approval SET decision_json=?2,resolved_at='2099-01-01T00:00:00Z' WHERE action_id=?1",
+            params![format!("action_{}",reused.request_id),serde_json::to_string(&json!({
+                "optionId":"workspace.allow_cwd_15m","workspaceGrantExpiresAt":decision["workspaceGrantExpiresAt"]
+            })).unwrap()]).unwrap();
+        assert_ne!(workspace_scoped_grant(fixture.database.connection(),"agent_2","local_user",&reused,"workspace-node",1).unwrap().unwrap().0,source);
+        assert_eq!(workspace_scoped_grant_source(fixture.database.connection(),"agent_2","local_user",&reused,"workspace-node",1,Some(&source)).unwrap().unwrap().0,source);
+        assert!(workspace_scoped_grant_source(fixture.database.connection(),"agent_2","other-user",&reused,"workspace-node",1,Some(&source)).unwrap().is_none());
+        fixture.database.connection().execute("UPDATE approval SET decision_json=?2 WHERE action_id=?1",
+            params![format!("action_{}",reused.request_id),reused_decision]).unwrap();
+        service.cancel_workspace_run(&mut fixture.database,&auth,&reused.request_id).unwrap();
+        fixture.database.connection().execute("UPDATE approval SET decision_json=json_set(decision_json,'$.workspaceGrantExpiresAt','2000-01-01T00:00:00Z') WHERE action_id=?1",
+            [format!("action_{}",approved.request_id)]).unwrap();
+        assert!(workspace_scoped_grant(fixture.database.connection(),"agent_2","local_user",&reused,"workspace-node",1).unwrap().is_none());
+        fixture.database.connection().execute(
+            "UPDATE action_execution SET execute_before='2000-01-01T00:00:00Z' WHERE id=?1",
+            [format!("action_{}",approved.request_id)],
+        ).unwrap();
+        assert_eq!(service.workspace_run_status(&fixture.database, &auth, &approved.request_id).unwrap().unwrap().1["state"], "expired");
+        assert!(service.claim_workspace_run(&mut fixture.database,&auth,&approved.request_id).unwrap().is_none());
+        let durable:(String,String,String,Option<String>)=fixture.database.connection().query_row(
+            "SELECT a.status,p.status,r.status,r.wait_reason FROM action_execution a
+             JOIN approval p ON p.action_id=a.id JOIN agent_run r ON r.id=a.agent_run_id WHERE a.id=?1",
+            [format!("action_{}",approved.request_id)],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+        ).unwrap();
+        assert_eq!(durable,("not_executed".into(),"expired".into(),"running".into(),None));
+        // Policy revocation must also close a previously approved, unclaimed action.
+        let mut revoked=request.clone();
+        revoked.request_id="revoked_request".into();
+        service.prepare_workspace_run(&mut fixture.database,&auth,revoked.clone()).unwrap();
+        let state=service.workspace_run_status(&fixture.database,&auth,&revoked.request_id).unwrap().unwrap().1;
+        service.resolve_approval(&mut fixture.database,&user_envelope("allow-revoked",Some(&fixture.camp_id),ResolveActionApprovalCommand {
+            approval_id:state["approvalId"].as_str().unwrap().into(),option_id:"workspace.allow_once".into(),expected_version:1,reason:None,
+        })).unwrap();
+        snapshot.owner_permissions.insert("workspace_run".into(),"deny".into());
+        fixture.database.connection().execute("UPDATE creation_preferences SET state_json=?1",[serde_json::to_string(&snapshot).unwrap()]).unwrap();
+        assert_eq!(service.workspace_run_status(&fixture.database,&auth,&revoked.request_id).unwrap().unwrap().1["state"],"denied");
+        let durable:(String,String,String,Option<String>)=fixture.database.connection().query_row(
+            "SELECT a.status,p.status,r.status,r.wait_reason FROM action_execution a
+             JOIN approval p ON p.action_id=a.id JOIN agent_run r ON r.id=a.agent_run_id WHERE a.id=?1",
+            [format!("action_{}",revoked.request_id)],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+        ).unwrap();
+        assert_eq!(durable,("not_executed".into(),"denied".into(),"running".into(),None));
+        assert!(service.claim_workspace_run(&mut fixture.database,&auth,&revoked.request_id).unwrap().is_none());
+        snapshot.owner_permissions.insert("workspace_run".into(),"ask".into());
+        fixture.database.connection().execute("UPDATE creation_preferences SET state_json=?1",[serde_json::to_string(&snapshot).unwrap()]).unwrap();
+        assert_eq!(service.workspace_run_status(&fixture.database,&auth,&revoked.request_id).unwrap().unwrap().1["state"],"denied");
+        let mut executing = approved.clone();
+        executing.request_id = "executing_request".into();
+        service.prepare_workspace_run(&mut fixture.database,&auth,executing.clone()).unwrap();
+        let state=service.workspace_run_status(&fixture.database,&auth,&executing.request_id).unwrap().unwrap().1;
+        service.resolve_approval(&mut fixture.database,&user_envelope("allow-execution",Some(&fixture.camp_id),ResolveActionApprovalCommand {
+            approval_id:state["approvalId"].as_str().unwrap().into(),option_id:"workspace.allow_once".into(),expected_version:1,reason:None,
+        })).unwrap();
+        let claimed=service.claim_workspace_run(&mut fixture.database,&auth,&executing.request_id).unwrap().unwrap();
+        assert_eq!(claimed.0,executing);
+        let (principal,grant)=crate::workspace_rpc_authority::resolve_workspace_authority(
+            fixture.database.connection(),&auth,&executing.workspace_id,Some(1),
+        ).unwrap();
+        let admission=crate::workspace_rpc::WorkspaceRpcStore::admit_authorized(
+            fixture.database.connection_mut(),&principal,&grant,claimed.0.clone(),
+            chrono::Utc::now().timestamp_millis() as u64,Some(claimed.1.clone()),
+        ).unwrap();
+        let crate::workspace_rpc::Admission::Dispatch(dispatch)=admission else {panic!("first admission must dispatch")};
+        crate::workspace_rpc_authority::revalidate_dispatch(fixture.database.connection(),&dispatch).unwrap();
+        let replay=crate::workspace_rpc::WorkspaceRpcStore::admit_authorized(
+            fixture.database.connection_mut(),&principal,&grant,claimed.0,
+            chrono::Utc::now().timestamp_millis() as u64,Some(claimed.1),
+        ).unwrap();
+        assert!(matches!(replay,crate::workspace_rpc::Admission::Replay(_)));
+        assert!(service.claim_workspace_run(&mut fixture.database,&auth,&executing.request_id).unwrap().is_none());
+        let now=chrono::Utc::now().timestamp_millis() as u64;
+        crate::workspace_rpc::WorkspaceRpcStore::mark_dispatched(fixture.database.connection_mut(),&executing.request_id,1,now).unwrap();
+        let receipt=|seq,body|loom_protocol::workspace_rpc::WorkspaceEvent {
+            version:loom_protocol::workspace_rpc::RPC_VERSION,request_id:dispatch.request.request_id.clone(),
+            run_id:dispatch.scope.run_id.clone(),attempt:dispatch.scope.attempt,owner_node_id:dispatch.owner_node_id.clone(),
+            request_digest:dispatch.request_digest.clone(),seq,body,
+        };
+        use loom_protocol::workspace_rpc::{WorkspaceEventBody,WorkspaceResult,RpcErrorCode};
+        crate::workspace_rpc::WorkspaceRpcStore::append_event(fixture.database.connection_mut(),"workspace-node",1,
+            &receipt(1,WorkspaceEventBody::Accepted),now).unwrap();
+        crate::workspace_rpc::WorkspaceRpcStore::append_event(fixture.database.connection_mut(),"workspace-node",1,
+            &receipt(2,WorkspaceEventBody::Unknown {code:RpcErrorCode::NodeOffline}),now).unwrap();
+        let unknown:(String,String)=fixture.database.connection().query_row(
+            "SELECT a.status,r.wait_reason FROM action_execution a JOIN agent_run r ON r.id=a.agent_run_id WHERE a.id=?1",
+            [format!("action_{}",executing.request_id)],|row|Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(unknown,("unknown".into(),"unknown_action_outcome".into()));
+        // No workspace poll: durable receipt ingestion itself must settle and unblock.
+        let terminal=receipt(3,WorkspaceEventBody::Completed {result:WorkspaceResult::Run {exit_code:0,output_bytes:0,omitted_bytes:0}});
+        crate::workspace_rpc::WorkspaceRpcStore::append_event(fixture.database.connection_mut(),"workspace-node",1,&terminal,now).unwrap();
+        crate::workspace_rpc::WorkspaceRpcStore::append_event(fixture.database.connection_mut(),"workspace-node",1,&terminal,now).unwrap();
+        let completed:(String,String,Option<String>)=fixture.database.connection().query_row(
+            "SELECT a.status,r.status,r.wait_reason FROM action_execution a JOIN agent_run r ON r.id=a.agent_run_id WHERE a.id=?1",
+            [format!("action_{}",executing.request_id)],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+        ).unwrap();
+        assert_eq!(completed,("succeeded".into(),"running".into(),None));
+        let mut unsent=executing.clone();
+        unsent.request_id="unsent_request".into();
+        service.prepare_workspace_run(&mut fixture.database,&auth,unsent.clone()).unwrap();
+        let state=service.workspace_run_status(&fixture.database,&auth,&unsent.request_id).unwrap().unwrap().1;
+        service.resolve_approval(&mut fixture.database,&user_envelope("allow-unsent",Some(&fixture.camp_id),ResolveActionApprovalCommand {
+            approval_id:state["approvalId"].as_str().unwrap().into(),option_id:"workspace.allow_once".into(),expected_version:1,reason:None,
+        })).unwrap();
+        let (saved,authorization)=service.claim_workspace_run(&mut fixture.database,&auth,&unsent.request_id).unwrap().unwrap();
+        // Admission time is the current clock, as every production caller reads it: the action's
+        // 15-minute execute_before (prepare_workspace_run) bounds the grant window from dispatch,
+        // so reusing the earlier `now` snapshot would make remaining exceed the fixed window and
+        // the protocol guard must refuse it.
+        crate::workspace_rpc::WorkspaceRpcStore::admit_authorized(fixture.database.connection_mut(),&principal,&grant,saved,chrono::Utc::now().timestamp_millis() as u64,Some(authorization)).unwrap();
+        // A submit failure while still Queued is positively unsent, not Unknown.
+        crate::workspace_rpc::WorkspaceRpcStore::cancel(fixture.database.connection_mut(),&principal,&unsent.request_id,
+            loom_protocol::workspace_rpc::CancelCause::User,now).unwrap();
+        let status=crate::workspace_rpc::WorkspaceRpcStore::trusted_status(fixture.database.connection(),&unsent.request_id).unwrap();
+        assert_eq!(status.state,crate::workspace_rpc::RequestState::Cancelled);
+        let action_status:String=fixture.database.connection().query_row("SELECT status FROM action_execution WHERE id=?1",
+            [format!("action_{}",unsent.request_id)],|row|row.get(0)).unwrap();
+        assert_eq!(action_status,"failed");
+        snapshot.owner_permissions.insert("workspace_run".into(), "deny".into());
+        fixture.database.connection().execute("UPDATE creation_preferences SET state_json=?1", [serde_json::to_string(&snapshot).unwrap()]).unwrap();
+        let mut denied = request;
+        denied.request_id = "denied_request".into();
+        service.prepare_workspace_run(&mut fixture.database, &auth, denied.clone()).unwrap();
+        assert_eq!(service.workspace_run_status(&fixture.database, &auth, &denied.request_id).unwrap().unwrap().1["state"], "denied");
+        let deliveries: i64 = fixture.database.connection().query_row(
+            "SELECT COUNT(*) FROM runtime_delivery_checkpoint d JOIN action_execution a ON a.id=d.action_id WHERE a.action_kind='workspace_run'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(deliveries, 0);
     }
 
     fn intercepted_prepare_envelope(

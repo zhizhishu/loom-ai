@@ -251,7 +251,9 @@ impl WorkspaceRpcExecutor {
         }
         if state.live.len()>=MAX_LIVE {return Err(RpcErrorCode::Busy);}
         tokio::runtime::Handle::try_current().map_err(|_|RpcErrorCode::UnsupportedPlatform)?;
-        let prepared=prepare(&policy,&dispatch.request)?;
+        let prepared=if matches!(&dispatch.request.operation,WorkspaceOperation::Run{tool_id,..} if tool_id=="shell.command") {
+            prepare_command(&policy,&dispatch)?
+        } else {prepare(&policy,&dispatch.request)?};
         let mut record=Record{dispatch:dispatch.clone(),events:Vec::new(),finished:false,
             output_bytes:0,omitted_bytes:0,cancel_cause:None};
         record.push(WorkspaceEventBody::Accepted)?;
@@ -341,8 +343,24 @@ impl WorkspaceRpcExecutor {
             }
         }
     }
-    async fn run(&self,dispatch:&WorkspaceDispatch,spec:ProcessSpec,mut cancel:watch::Receiver<Option<CancelCause>>)->RpcResult<()> {
+    async fn run(&self,dispatch:&WorkspaceDispatch,mut spec:ProcessSpec,mut cancel:watch::Receiver<Option<CancelCause>>)->RpcResult<()> {
         let id=&dispatch.request.request_id;
+        if let Some(authorization)=&dispatch.execution_authorization {
+            if now_ms()>=authorization.expires_at_unix_ms {
+                return self.emit(id,WorkspaceEventBody::Failed{code:RpcErrorCode::DeadlineExceeded});
+            }
+            let policy=self.inner.policies.lock().map_err(|_|RpcErrorCode::StorageUnavailable)?
+                .get(&dispatch.request.workspace_id).cloned().ok_or(RpcErrorCode::Unauthorized)?;
+            // Re-resolve after queueing: a directory or symlink swap must not change the granted cwd.
+            if let Some(authority)=&policy.prepared {authority.revalidate()?;}
+            let Prepared::Run(current)=prepare_command(&policy,dispatch)? else {return Err(RpcErrorCode::ToolDenied)};
+            spec=current;
+        }
+        if let Some(cause)=*cancel.borrow() {return self.emit(id,WorkspaceEventBody::Cancelled{cause});}
+        if now_ms()>=dispatch.deadline_unix_ms {return self.emit(id,WorkspaceEventBody::Cancelled{cause:CancelCause::Deadline});}
+        if dispatch.execution_authorization.as_ref().is_some_and(|auth|now_ms()>=auth.expires_at_unix_ms) {
+            return self.emit(id,WorkspaceEventBody::Failed{code:RpcErrorCode::DeadlineExceeded});
+        }
         let mut process=match NativeProcess::spawn(&spec) {
             Ok(process)=>process,
             // A Unix ownership-capture failure can happen after spawn. A
@@ -406,6 +424,36 @@ enum Prepared {
     Write{root:PathBuf,path:String,bytes:Vec<u8>,authority:Option<TrustedPreparedWorkspace>},
     Run(ProcessSpec),
 }
+/// The authenticated Core dispatch, not public input, authorizes this one native shell call.
+fn prepare_command(policy:&WorkspacePolicy,dispatch:&WorkspaceDispatch)->RpcResult<Prepared> {
+    let authorization=dispatch.execution_authorization.as_ref().ok_or(RpcErrorCode::ToolDenied)?;
+    let WorkspaceOperation::Run{tool_id,args,cwd}=&dispatch.request.operation else{return Err(RpcErrorCode::ToolDenied)};
+    if tool_id!="shell.command" || args.len()!=1 || args[0].trim().is_empty() {return Err(RpcErrorCode::ToolDenied);}
+    if now_ms()>=authorization.expires_at_unix_ms {return Err(RpcErrorCode::DeadlineExceeded);}
+    let cwd=resolve(&policy.root,cwd)?;
+    let prefix=resolve(&policy.root,&authorization.cwd_prefix)?;
+    if !cwd.is_dir() || !prefix.is_dir() || !cwd.starts_with(&prefix) {return Err(RpcErrorCode::PathRejected);}
+    #[cfg(unix)]
+    let (program,argv)=(PathBuf::from("/bin/sh"),vec![OsString::from("-c"),OsString::from(&args[0])]);
+    #[cfg(windows)]
+    let (program,argv)={
+        let root=std::env::var_os("SystemRoot").map(PathBuf::from).filter(|path|path.is_absolute())
+            .ok_or(RpcErrorCode::UnsupportedPlatform)?;
+        (root.join("System32").join("cmd.exe"),vec!["/D".into(),"/S".into(),"/C".into(),OsString::from(&args[0])])
+    };
+    #[cfg(not(any(unix,windows)))]
+    return Err(RpcErrorCode::UnsupportedPlatform);
+    #[cfg(any(unix,windows))]
+    {
+        let mut environment=BTreeMap::new();
+        for key in ["PATH","SystemRoot","WINDIR","TEMP","TMP","HOME","LANG"] {
+            if let Some(value)=std::env::var_os(key) {environment.insert(OsString::from(key),value);}
+        }
+        let spec=ProcessSpec::new(program,argv,cwd,environment,StdinPolicy::Null).map_err(|_|RpcErrorCode::ToolDenied)?;
+        Ok(Prepared::Run(spec))
+    }
+}
+
 fn prepare(policy:&WorkspacePolicy,request:&WorkspaceRequest)->RpcResult<Prepared> {
     match &request.operation {
         WorkspaceOperation::List{path,limit} if policy.allow_list=>Ok(Prepared::List{root:policy.root.clone(),path:path.clone(),limit:*limit,authority:policy.prepared.clone()}),

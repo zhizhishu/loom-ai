@@ -52,11 +52,13 @@ const GUARD_TOOLS = Object.freeze(['read', 'write', 'edit'])
 // names local attachment sources, which Core resolves again in `camp_attachment` (workspace or
 // ROVAI_RUN_TMP only, symlinks refused), so this guard does not need to re-implement that policy.
 const LOOM_TOOL_NAME = 'rovai_loom'
+const SHARE_PAGE_TOOL_NAME = 'rovai_share_page'
 const LOOM_OPERATIONS = Object.freeze([
   'loom.status', 'loom.skill_suggest', 'loom.plan', 'loom.release', 'loom.claim',
   'loom.claim_heartbeat',
   'loom.evidence', 'loom.submit', 'loom.inspect', 'loom.stage-review',
   'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write',
+  'loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel',
   'thread.message.send',
 ])
 // P0 step 3: the tools that MUTATE the workspace. When the grant says `requiresClaim`, every one of
@@ -66,13 +68,14 @@ const LOOM_OPERATIONS = Object.freeze([
 // requiring a claim to call it would deadlock the gate it opens.
 const CLAIM_GATE_TOOLS = Object.freeze(['write', 'edit'])
 // Tools this guard knows at all. Anything outside it is blocked before any policy is consulted.
-const GRANT_TOOL_UNIVERSE = Object.freeze([...GUARD_TOOLS, LOOM_TOOL_NAME])
-// The exact tool sets a Core-written grant may carry, compared in order. The business tool is never
-// grantable on its own or beside a different file policy.
+const GRANT_TOOL_UNIVERSE = Object.freeze([...GUARD_TOOLS, LOOM_TOOL_NAME, SHARE_PAGE_TOOL_NAME])
+// The exact tool sets a Core-written grant may carry, compared in order. The business tools are never
+// grantable on their own or beside a different file policy.
 const GRANT_TOOL_SETS = Object.freeze([
   Object.freeze(['read']),
   Object.freeze(['read', 'write', 'edit']),
-  Object.freeze(['read', 'write', 'edit', LOOM_TOOL_NAME])
+  Object.freeze(['read', 'write', 'edit', LOOM_TOOL_NAME]),
+  Object.freeze(['read', 'write', 'edit', LOOM_TOOL_NAME, SHARE_PAGE_TOOL_NAME])
 ])
 
 // MCP is not part of the file grant itself. When Core deliberately projects MCP into a workflow
@@ -568,7 +571,7 @@ export default async function loomRuntimeFileGuard(pi) {
     // sensitive path text. Preserve correlation by digest, not by logging it.
     // Existing native file-tool receipt identities remain unchanged.
     const rawCallId = typeof event?.toolCallId === 'string' ? event.toolCallId : null
-    const toolCallId = toolName === LOOM_TOOL_NAME && rawCallId !== null
+    const toolCallId = (toolName === LOOM_TOOL_NAME || toolName === SHARE_PAGE_TOOL_NAME) && rawCallId !== null
       ? `sha256:${sha256(rawCallId)}`
       : rawCallId
     const rawPath = event?.input?.path
@@ -631,6 +634,19 @@ export default async function loomRuntimeFileGuard(pi) {
         if (outcome.decision === 'block') {
           return { block: true, reason: `LOOM guard blocked ${toolName}: ${outcome.reasonCode}` }
         }
+        return undefined
+      }
+
+      if (toolName === SHARE_PAGE_TOOL_NAME) {
+        const input = event?.input
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+          return block('share_page_input_invalid')
+        }
+        const allowedLogged = log({
+          t: 'decision', at, toolCallId, toolName, decision: 'allow',
+          reasonCode: 'share_page_granted', relPath: null, pathSha256: sha256('')
+        })
+        if (!allowedLogged) return block('guard_log_write_failed', { supersededDecision: 'allow' })
         return undefined
       }
 

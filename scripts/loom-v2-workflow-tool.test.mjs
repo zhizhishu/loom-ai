@@ -34,6 +34,7 @@ import {
   ATTACHMENT_OUTPUT_DIR_ENV,
   CLI_ENV,
   applyReadbackForCall,
+  awaitWorkspaceRun,
   ENVELOPE_VERSION,
   EXIT_CODES,
   FILE_GRANT_SCHEMA,
@@ -149,12 +150,100 @@ test('Core input contracts replace guessed fields and reject incomplete operatio
     process.env.ROVAI_PI_FILE_GRANT_FILE = grantFile
     process.env[CLI_ENV] = current.cliPath
     const registered = []
-    managedHost({ registerTool: definition => registered.push(definition), on() {} })
+    const commands = {}
+    managedHost({ registerTool: definition => registered.push(definition), on() {},
+      registerCommand: (name, options) => { commands[name] = options.handler } })
     assert.equal(registered.length, 1)
+    assert.equal(typeof commands.rovai_grant_reissue, 'function')
     assert.equal(registered[0].name, LOOM_TOOL_NAME)
     assert.deepEqual(registered[0].parameters, loomToolParameters())
     assert.equal(registered[0].description, help)
     await assert.rejects(() => registered[0].execute('empty-plan', { operation: 'loom.plan', input: {} }), /loom_input_required:goal,criteria,tasks/u)
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await rm(current.root, { recursive: true, force: true })
+  }
+})
+
+test('core-controlled grant reissue executes the handler ack and refuses foreign identity', async () => {
+  const current = fixture()
+  const previous = Object.fromEntries(['ROVAI_PI_HOST_BINDING_FILE', 'ROVAI_PI_FILE_GRANT_FILE', CLI_ENV]
+    .map(key => [key, process.env[key]]))
+  const bootstrap = 'synthetic managed extension binding'
+  const bindingFile = join(current.root, 'binding.json')
+  const grantFile = join(current.root, 'grant.json')
+  writeFileSync(bindingFile, JSON.stringify({
+    schemaVersion: 3, extensionVersion: 'rovai-pi-host-v13', hostInstanceId: 'fixture-host',
+    hostBindingGeneration: 1, agentRunId: current.grant.runId, executionEpoch: current.grant.executionEpoch,
+    nativeBindingId: 'fixture-binding', nativeBindingGeneration: 1, expectedNativeSessionId: null,
+    bootstrap, bootstrapPayloadDigest: createHash('sha256').update(bootstrap).digest('hex')
+  }), { mode: 0o600 })
+  writeFileSync(grantFile, JSON.stringify(current.grant))
+  // The workflow policy loads the adjacent Core schema sidecar next to the binding (same seam the
+  // load-path test exercises); the reissue path needs the extension to load cleanly first.
+  writeFileSync(join(current.root, 'loom-workflow-contract.json'), JSON.stringify(CORE_CONTRACT))
+  try {
+    process.env.ROVAI_PI_HOST_BINDING_FILE = bindingFile
+    process.env.ROVAI_PI_FILE_GRANT_FILE = grantFile
+    process.env[CLI_ENV] = current.cliPath
+    const commands = {}
+    managedHost({ registerTool: () => {}, on() {}, registerCommand: (name, options) => { commands[name] = options.handler } })
+    const handler = commands.rovai_grant_reissue
+    assert.equal(typeof handler, 'function')
+    // The extension claims exactly one slash command: the reserved name is consumed from the
+    // business namespace, and the Rust side refuses it on every business send path.
+    assert.deepEqual(Object.keys(commands), ['rovai_grant_reissue'])
+    const statuses = []
+    const ctx = { ui: { setStatus: (key, value) => statuses.push({ key, value }) } }
+    const before = JSON.parse(readFileSync(grantFile, 'utf8'))
+
+    // Foreign identity is refused before anything is written: the file stays byte-identical and
+    // no guard acknowledgement is republished.
+    await assert.rejects(
+      () => handler(JSON.stringify({ ...before, runId: 'run-other', claimId: 'claim-2', fenceGeneration: 2,
+        leaseExpiresAtEpochMs: Date.now() + 90_000, requiresClaim: true }), ctx),
+      /grant_reissue_identity_immutable/u,
+    )
+    assert.deepEqual(JSON.parse(readFileSync(grantFile, 'utf8')), before)
+    assert.equal(statuses.length, 0)
+
+    // A live claim patch moves ONLY the claim fields: the local paths and the rest of the
+    // identity are preserved, and the guard acknowledgement is republished from the rewritten file.
+    const patch = {
+      schema: before.schema, runId: before.runId, botId: before.botId,
+      executionEpoch: before.executionEpoch, allowedTools: before.allowedTools,
+      expiresAtEpochMs: before.expiresAtEpochMs,
+      claimId: 'claim-takeover-2', fenceGeneration: 3,
+      leaseExpiresAtEpochMs: Date.now() + 120_000, requiresClaim: true,
+    }
+    await handler(JSON.stringify(patch), ctx)
+    const after = JSON.parse(readFileSync(grantFile, 'utf8'))
+    assert.equal(after.claimId, 'claim-takeover-2')
+    assert.equal(after.fenceGeneration, 3)
+    assert.equal(after.leaseExpiresAtEpochMs, patch.leaseExpiresAtEpochMs)
+    assert.equal(after.requiresClaim, true)
+    for (const key of ['schema', 'runId', 'botId', 'executionEpoch', 'allowedTools', 'expiresAtEpochMs', 'workspaceReal', 'logPath']) {
+      assert.deepEqual(after[key], before[key], key)
+    }
+    assert.equal(statuses.length, 1)
+    assert.equal(statuses[0].key, 'rovai-managed-guard-state')
+    const ack = JSON.parse(statuses[0].value)
+    assert.equal(ack.claimId, 'claim-takeover-2')
+    assert.equal(ack.fenceGeneration, 3)
+    assert.equal(ack.leaseExpiresAtEpochMs, patch.leaseExpiresAtEpochMs)
+    assert.equal(ack.requiresClaim, true)
+    assert.equal(ack.workspaceReal, before.workspaceReal)
+
+    // The requirement is monotone: switching the claim gate off is refused, file untouched.
+    await assert.rejects(
+      () => handler(JSON.stringify({ ...patch, claimId: '', fenceGeneration: 0, leaseExpiresAtEpochMs: 0, requiresClaim: false }), ctx),
+      /grant_reissue_requirement_monotonic/u,
+    )
+    assert.equal(JSON.parse(readFileSync(grantFile, 'utf8')).claimId, 'claim-takeover-2')
+    assert.equal(statuses.length, 1)
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]
@@ -240,6 +329,65 @@ test('Pi 0.85 SDK distinguishes a returned error flag from a thrown Core rejecti
   assert.match(emptyPlan.content[0].text, /loom_input_required:goal,criteria,tasks/u)
 })
 
+test('R4 pre-aborted run never spawns, including abort during the import gap', async () => {
+  const current = fixture()
+  try {
+    const planned = plan(current, { operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo forbidden'] } })
+    assert.equal(planned.ok, true)
+    let spawned = 0
+    const spawn = () => { spawned++; throw new Error('must not spawn') }
+    const already = new AbortController()
+    already.abort()
+    const before = await runInvocation({ spawn, plan: planned.plan, signal: already.signal })
+    assert.equal(before.isError, true); assert.equal(before.indeterminate, false)
+    const importing = new AbortController()
+    // Same order as managed-host: a plan exists, lazy loading yields, abort arrives, runner starts.
+    await Promise.resolve().then(() => importing.abort())
+    const during = await runInvocation({ spawn, plan: planned.plan, signal: importing.signal })
+    assert.equal(during.isError, true); assert.equal(during.indeterminate, false)
+    assert.equal(spawned, 0)
+  } finally { await rm(current.root, { recursive: true, force: true }) }
+})
+
+test('R4 remote command controls keep request identity and abort does not claim termination', async () => {
+  const requestId = 'wrpc_' + 'a'.repeat(64)
+  const page = (state, events = []) => ({ isError: false, code: '', indeterminate: false, text: JSON.stringify({ requestId, state, events }) })
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo ok'] } }).ok, true)
+  for (const args of [[], [''], ['a', 'b'], ['a\0b']]) {
+    assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args } }).ok, false)
+  }
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.poll', input: { requestId } }).ok, true)
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.poll', input: { requestId: 'invented' } }).ok, false)
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo'], requestId } }).code, 'loom_identity_not_allowed:requestId')
+  const calls = []
+  const result = await awaitWorkspaceRun({ initial: page('awaitingApproval'), invoke: async (operation, input, sequence) => {
+    calls.push({ operation, input, sequence })
+    return calls.length === 1 ? page('running') : page('completed', [{ body: { kind: 'completed', result: { kind: 'run', exitCode: 0 } } }])
+  } })
+  assert.equal(result.isError, false)
+  const first = { seq: 1, body: { kind: 'output', stream: 'stdout', encoding: 'utf8', text: 'first page' } }
+  const second = { seq: 2, body: { kind: 'completed', result: { kind: 'run', exitCode: 0 } } }
+  const paged = await awaitWorkspaceRun({ initial: { ...page('completed', [first]), text: JSON.stringify({ requestId, state: 'completed', events: [first], hasMore: true, nextAfterSeq: 1 }) },
+    invoke: async (operation, input) => {
+      assert.equal(operation, 'loom.workspace.poll'); assert.equal(input.afterSeq, 1)
+      return page('completed', [second])
+    } })
+  assert.equal(paged.isError, false)
+  assert.deepEqual(JSON.parse(paged.text).events, [first, second])
+  assert.deepEqual(calls.map(call => call.operation), ['loom.workspace.poll', 'loom.workspace.poll'])
+  assert.deepEqual(calls.map(call => call.sequence), [1, 2])
+  assert.ok(calls.every(call => call.input.requestId === requestId))
+  const controller = new AbortController()
+  controller.abort()
+  let cancels = 0
+  const cancelled = await awaitWorkspaceRun({ initial: page('running'), signal: controller.signal, invoke: async operation => {
+    assert.equal(operation, 'loom.workspace.cancel'); cancels++; return page('cancelRequested')
+  } })
+  assert.equal(cancels, 1)
+  assert.equal(cancelled.indeterminate, true)
+  assert.equal(cancelled.isError, true)
+})
+
 const LOOM_OPERATION_NAMES = [
   'loom.status',
   'loom.skill_suggest',
@@ -254,6 +402,9 @@ const LOOM_OPERATION_NAMES = [
   'loom.workspace.list',
   'loom.workspace.read',
   'loom.workspace.write',
+  'loom.workspace.run',
+  'loom.workspace.poll',
+  'loom.workspace.cancel',
   'thread.message.send',
 ]
 
@@ -272,6 +423,9 @@ const EXPECTED_ARGV = {
   'loom.workspace.list': ['workspace', 'list'],
   'loom.workspace.read': ['workspace', 'read'],
   'loom.workspace.write': ['workspace', 'write'],
+  'loom.workspace.run': ['workspace', 'run'],
+  'loom.workspace.poll': ['workspace', 'poll'],
+  'loom.workspace.cancel': ['workspace', 'cancel'],
   'thread.message.send': ['send'],
 }
 
@@ -373,7 +527,7 @@ test('1 · the tool reaches exactly the managed operations through fixed argv wo
     assert.ok(LOOM_INPUT_KEYS[operation], `${operation} must declare its closed input keys`)
   }
   // Anything outside the managed set has no argv and no input keys.
-  for (const operation of ['loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel', 'bash', 'thread.list', '']) {
+  for (const operation of ['bash', 'thread.list', '']) {
     assert.equal(LOOM_OPERATION_ARGV[operation], undefined)
     assert.equal(LOOM_INPUT_KEYS[operation], undefined)
   }
@@ -1328,7 +1482,8 @@ test('17b · shallow workspace schemas are a provider-compatibility projection, 
   assert.deepEqual(
     WORKSPACE_PROVIDER_KEYS.map(key => [key, fields.properties[key].type]),
     [['workspaceId', 'string'], ['path', 'string'], ['limit', 'integer'], ['offset', 'integer'],
-      ['maxBytes', 'integer'], ['data', 'string'], ['requestId', 'string'], ['timeoutMs', 'integer']],
+      ['maxBytes', 'integer'], ['data', 'string'], ['requestId', 'string'], ['timeoutMs', 'integer'],
+      ['toolId', 'string'], ['cwd', 'string'], ['afterSeq', 'integer']],
   )
   // The projection is presentation only: Core's catalog metadata and the closed host checks stand.
   assert.equal(CONTRACTS['loom.workspace.read'].properties.offset.maximum, 18_446_744_073_709_551_616)

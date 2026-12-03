@@ -230,6 +230,7 @@ enum PipeFault {
     SequenceConflict,
     OpenDigest,
     ControlIdentity,
+    ProcessNotLive,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1574,9 +1575,9 @@ impl LivePipe {
             }
             ProcessControlBody::Refused {
                 request_id,
-                code: _,
+                code,
             } => {
-                {
+                let not_live_after_open = {
                     // Stable code only; no payload is kept or formatted. A refusal
                     // of an original write leaves it unresolved and fenced.
                     let mut state = self.state();
@@ -1585,8 +1586,15 @@ impl LivePipe {
                             entry.state = InputState::Unknown;
                         }
                     }
+                    code == "pipe_process_not_live" && state.opened_pid.is_some()
+                };
+                if not_live_after_open {
+                    // Node restarted or lost the live child after `Opened`; converge
+                    // waiters to `UnknownOutcome` without resending input or authorizing cleanup.
+                    self.fault(PipeFault::ProcessNotLive);
+                } else {
+                    self.bump();
                 }
-                self.bump();
                 false
             }
         }

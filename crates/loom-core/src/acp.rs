@@ -32,7 +32,7 @@ use loom_core::{
     command::canonical_json_digest,
     compaction::{CompactionDetectorPolicy, CompactionObserverLease},
     managed_process::{
-        ManagedChildStderr, ManagedProcess, ManagedProcessLaunchSpec, ManagedProcessPurpose,
+        ManagedProcess, ManagedProcessLaunchSpec, ManagedProcessPurpose,
         ManagedStdinPolicy, ManagedWindowsArgvDialect,
     },
     mcp::McpServerDefinition,
@@ -48,6 +48,7 @@ use loom_core::{
     storage_layout::ThreadOutputDirectory,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::Command,
@@ -69,6 +70,7 @@ use crate::{
         write_ephemeral_additive_mcp_config, write_ephemeral_copilot_config,
         write_ephemeral_grok_mcp_plugin,
     },
+    runtime_process::{RemoteRuntimeLaunch, RuntimeProcess, RuntimeStderr, RuntimeStdin, RuntimeStdout},
 };
 
 #[derive(Debug)]
@@ -1433,8 +1435,8 @@ pub(crate) struct AcpHost {
     client_terminal_mode: AcpClientTerminalMode,
     client_terminal_bridge: Option<AcpClientTerminalBridge>,
     host_instance_id: String,
-    child: Mutex<ManagedProcess>,
-    stdin: Mutex<Box<dyn AsyncWrite + Unpin + Send>>,
+    child: Mutex<RuntimeProcess>,
+    stdin: Mutex<RuntimeStdin>,
     pending: Mutex<HashMap<u64, PendingRpc>>,
     next_id: AtomicU64,
     next_compaction_observation_sequence: AtomicU64,
@@ -1470,6 +1472,7 @@ pub(crate) struct AcpHost {
     grok_context_windows: BTreeMap<String, i64>,
     codebuddy_config_dir: Option<PathBuf>,
     minimax_data_dir: Option<PathBuf>,
+    remote_dsh: Option<crate::dsh::DshRemoteSettingsV1>,
 }
 
 fn enrich_paired_tool_message(
@@ -2050,10 +2053,9 @@ impl AcpHost {
         let stdin = child.take_stdin().context("ACP stdin was unavailable")?;
         let stdout = child.take_stdout().context("ACP stdout was unavailable")?;
         let stderr = child.take_stderr().context("ACP stderr was unavailable")?;
-        let (stdin, stdout): (
-            Box<dyn AsyncWrite + Unpin + Send>,
-            Box<dyn AsyncRead + Unpin + Send>,
-        ) = if frozen_runtime.adapter_kind == AdapterKind::ZcodeApp {
+        let (stdin, stdout): (RuntimeStdin, RuntimeStdout) = if frozen_runtime.adapter_kind
+            == AdapterKind::ZcodeApp
+        {
             let mode = if permission_semantics == PermissionSemantics::CoreEnforcedV1
                 && workspace.access == "read_only"
             {
@@ -2100,7 +2102,7 @@ impl AcpHost {
             minimax_data_dir,
             client_terminal_bridge,
             host_instance_id,
-            child: Mutex::new(startup.child.take().expect("Host takes startup child")),
+            child: Mutex::new(startup.child.take().expect("Host takes startup child").into()),
             stdin: Mutex::new(stdin),
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -2148,10 +2150,11 @@ impl AcpHost {
             executable_path: PathBuf::from(&frozen_runtime.executable_path),
             builtin_tools,
             grok_context_windows,
+            remote_dsh: None,
         });
         Self::spawn_exit_watcher(&host);
         Self::spawn_stdout_reader(host.clone(), stdout);
-        Self::spawn_stderr_reader(host.clone(), stderr);
+        Self::spawn_stderr_reader(host.clone(), Box::new(stderr));
         if host.adapter_kind == AdapterKind::DeepseekHarness {
             let root = host
                 .private_config_root
@@ -2262,7 +2265,10 @@ impl AcpHost {
                                 &command_bootstrap_nonce
                                     .take()
                                     .context("Command initialize nonce missing")?,
-                                |pid| child.owns_process_id(pid),
+                                |pid| match &*child {
+                                    RuntimeProcess::Local(child) => child.owns_process_id(pid),
+                                    RuntimeProcess::Remote(_) => false,
+                                },
                             )
                         })()
                     };
@@ -2372,6 +2378,13 @@ impl AcpHost {
                                 continue;
                             }
                         };
+                        if let Some(settings) = &host.remote_dsh {
+                            if crate::dsh::enrich_remote_message(settings, &mut message).is_err() {
+                                host.send_host_diagnostic("Remote DSH structured observation failed".into());
+                                host.protocol_violated.store(true, Ordering::Release);
+                                break;
+                            }
+                        }
                         if host.adapter_kind == AdapterKind::DeepseekHarness
                             && let Some(root) = host.private_config_root.as_deref()
                             && let Err(error) = crate::dsh::enrich_message(root, &mut message)
@@ -2684,6 +2697,74 @@ impl AcpHost {
         });
     }
 
+    async fn spawn_remote_dsh(remote: RemoteRuntimeLaunch, runtime: &FrozenAgentRuntimeConfig,
+        incoming: mpsc::UnboundedSender<AcpIncoming>) -> Result<Arc<Self>> {
+        anyhow::ensure!(runtime.adapter_kind == AdapterKind::DeepseekHarness
+            && runtime.environment.is_none() && runtime.custom_api.is_none(), "remote_dsh_A_environment_refused");
+        let bundle = remote.frozen.bundle.as_ref().context("remote_dsh_bundle_missing")?;
+        let mut settings = crate::dsh::remote_settings(bundle)?;
+        anyhow::ensure!(settings.execution_epoch as u64 == remote.frozen.initial_owner.execution_epoch,
+            "remote_dsh_epoch_mismatch");
+        let mut child = remote.spawn(Vec::new(), Default::default()).await?;
+        let prepared = (|| -> Result<()> {
+            let root = child.bundle_materialization().context("remote_dsh_materialization_missing")?;
+            let bootstrap = bundle.files.iter().find(|file| file.artifact == loom_protocol::run_bundle::BundleArtifact::BootstrapPrompt)
+                .context("remote_dsh_bootstrap_missing")?;
+            let text = String::from_utf8(loom_protocol::run_bundle::decode_file(bootstrap)?)?;
+            let text = loom_protocol::run_bundle::relocate_skill_roots(&text, bundle.source_skill_root.as_deref(), &root.skill_root, bundle)
+                .map_err(anyhow::Error::msg)?;
+            settings.bootstrap_payload_digest = format!("{:x}", Sha256::digest(text.as_bytes()));
+            Ok(())
+        })();
+        if let Err(error) = prepared {
+            child.confirm_remote_cleanup(Duration::from_secs(5)).await?;
+            return Err(error);
+        }
+        let streams = (child.take_stdin(), child.take_stdout(), child.take_stderr());
+        let (Some(stdin),Some(stdout),Some(stderr)) = streams else {
+            child.confirm_remote_cleanup(Duration::from_secs(5)).await?;
+            bail!("remote_dsh_streams_missing");
+        };
+        let host = Arc::new(Self {
+            credential_redactor:None, adapter_kind:AdapterKind::DeepseekHarness,
+            reported_version:runtime.reported_version.clone(), opencode_program_identity:None,
+            client_terminal_mode:AcpClientTerminalMode::Disabled, client_terminal_bridge:None,
+            host_instance_id:uuid::Uuid::new_v4().to_string(), child:Mutex::new(child), stdin:Mutex::new(stdin),
+            pending:Mutex::new(HashMap::new()), next_id:AtomicU64::new(1), next_compaction_observation_sequence:AtomicU64::new(1),
+            grok_acceptance_auto_compact_armed:AtomicBool::new(false), retire_after_steer:AtomicBool::new(false), has_local_hooks:false,
+            qwen_steering:Mutex::new(HashMap::new()), routes:RwLock::new(HashMap::new()), late_context_owners:RwLock::new(HashMap::new()),
+            ingress_fence:Mutex::new(()), compaction_observers:RwLock::new(HashMap::new()), known_sessions:RwLock::new(HashSet::new()),
+            opencode_open_children:Mutex::new(HashSet::new()), zcode_background:std::sync::Mutex::new(HashMap::new()),
+            paired_tools:Mutex::new(HashMap::new()), cline_observed_sequences:Mutex::new(HashMap::new()),
+            zcode_detached_prompts:RwLock::new(HashMap::new()), zcode_cleanup_confirmed:AtomicBool::new(false),
+            session_results:RwLock::new(HashMap::new()), incoming, alive:AtomicBool::new(true), exit_handled:AtomicBool::new(false),
+            stdout_finished:Notify::new(), protocol_violated:AtomicBool::new(false), initialize_result:RwLock::new(None),
+            trae_permission_mode:None, startup_diagnostics:Mutex::new(String::new()), private_config_root:None, detector_config_root:None,
+            ephemeral_config:Mutex::new(None), executable_path:PathBuf::from(&remote.frozen.target.program),
+            builtin_tools:Some(remote.builtin.clone()), grok_context_windows:BTreeMap::new(), codebuddy_config_dir:None,
+            minimax_data_dir:None, remote_dsh:Some(settings),
+        });
+        Self::spawn_exit_watcher(&host);
+        Self::spawn_stdout_reader(host.clone(), stdout);
+        Self::spawn_stderr_reader(host.clone(), stderr);
+        let initialized = host.rpc_with_timeout("initialize", json!({"protocolVersion":1,
+            "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},
+            "clientInfo":{"name":"loom","version":env!("CARGO_PKG_VERSION")}}), Duration::from_secs(45)).await;
+        let verified = initialized.and_then(|result| {
+            anyhow::ensure!(result["protocolVersion"] == 1, "remote_dsh_protocol_mismatch");
+            crate::dsh::validate_remote_receipt(&result["_meta"]["loomDsh"], host.remote_dsh.as_ref().unwrap())?;
+            anyhow::ensure!(result["_meta"]["loomDsh"]["readiness"]["mcp"] == true
+                && result["_meta"]["loomDsh"]["readiness"]["hooks"] == "not_requested"
+                && matches!(result["_meta"]["loomDsh"]["modelPreparation"]["status"].as_str(),Some("ready"|"native_only")),
+                "remote_dsh_readiness_missing");
+            Ok(result)
+        });
+        match verified {
+            Ok(result) => { *host.initialize_result.write().await = Some(result); Ok(host) },
+            Err(error) => { host.shutdown_and_reap().await; Err(error) },
+        }
+    }
+
     fn spawn_exit_watcher(host: &Arc<Self>) {
         let host = Arc::downgrade(host);
         tokio::spawn(async move {
@@ -2702,7 +2783,15 @@ impl AcpHost {
                     // Record descendants while their ancestry is available, including
                     // SDK subprocesses that may vanish with the native leader.
                     host.capture_native_descendants(&mut child)
-                        .and_then(|()| child.try_wait())
+                        .and_then(|()| match &mut *child {
+                            RuntimeProcess::Local(child) => {
+                                child.try_wait().map(|status| status.map(|_| ()))
+                            }
+                            RuntimeProcess::Remote(child) => Ok(match child.state() {
+                                crate::remote_process::RemoteProcessState::Exited(_) => Some(()),
+                                _ => None,
+                            }),
+                        })
                 };
                 match exited {
                     Ok(None) => continue,
@@ -3149,7 +3238,7 @@ impl AcpHost {
         }
     }
 
-    fn spawn_stderr_reader(host: Arc<Self>, stderr: ManagedChildStderr) {
+    fn spawn_stderr_reader(host: Arc<Self>, stderr: RuntimeStderr) {
         tokio::spawn(async move {
             if matches!(
                 host.adapter_kind,
@@ -4153,7 +4242,30 @@ impl AcpHost {
         host_reaped && terminals_reaped && native_groups_reaped
     }
 
-    async fn confirm_native_cleanup(
+    fn confirm_native_cleanup<'a>(
+        &'a self,
+        child: &'a RuntimeProcess,
+        deadline: tokio::time::Instant,
+    ) -> impl std::future::Future<Output = bool> + Send + 'a {
+        // Narrow the local borrow or extract owned remote control before the future
+        // is built: RuntimeProcess's single-owner IO is Send, not Sync.
+        let (local, remote) = match child {
+            RuntimeProcess::Local(child) => (Some(child), None),
+            RuntimeProcess::Remote(_) => (None, Some(child.confirm_remote_cleanup(
+                deadline.saturating_duration_since(tokio::time::Instant::now()),
+            ))),
+        };
+        async move {
+            if let Some(pending) = remote {
+                return pending.await.is_ok();
+            }
+            self.confirm_local_cleanup(
+                local.expect("local cleanup retains the native process"), deadline,
+            ).await
+        }
+    }
+
+    async fn confirm_local_cleanup(
         &self,
         child: &ManagedProcess,
         deadline: tokio::time::Instant,
@@ -4265,21 +4377,48 @@ impl AcpHost {
     pub(crate) async fn shutdown_and_reap(&self) {
         self.alive.store(false, Ordering::Release);
         self.release_all_client_terminals().await;
-        let mut child = self.child.lock().await;
-        let ownership_captured = self.capture_native_descendants(&mut child).is_ok();
-        let _ = child.request_graceful_termination();
-        if timeout(Duration::from_secs(3), child.wait()).await.is_err() {
+        let is_remote = matches!(&*self.child.lock().await, RuntimeProcess::Remote(_));
+        if is_remote {
+            // Remote R08: the ≤5s cancel budget covers ONE bounded teardown — straight to force,
+            // no staged graceful wait, and the receipt confirmation never holds the child mutex.
+            let pending = {
+                let mut child = self.child.lock().await;
+                let _ = child.force_terminate_tree();
+                child.confirm_remote_cleanup(Duration::from_secs(5))
+            };
+            // The receipt proves the remote tree stopped; remote hosts keep no config roots.
+            let _ = pending.await.is_ok();
+            if let Some(root) = self.detector_config_root.as_ref() {
+                let _ = std::fs::remove_dir_all(root);
+            }
+            return;
+        }
+        let (ownership_captured, reaped_gracefully) = {
+            let mut child = self.child.lock().await;
+            let ownership_captured = self.capture_native_descendants(&mut child).is_ok();
+            let _ = child.request_graceful_termination();
+            let reaped_gracefully = timeout(Duration::from_secs(3), child.wait()).await.is_ok();
+            (ownership_captured, reaped_gracefully)
+        };
+        if !reaped_gracefully {
+            let mut child = self.child.lock().await;
             let _ = child.force_terminate_tree();
             let _ = timeout(Duration::from_secs(1), child.wait()).await;
         }
-        let _ = child.force_terminate_tree();
+        {
+            let mut child = self.child.lock().await;
+            let _ = child.force_terminate_tree();
+        }
+        // The local tree-empty reap keeps its own scoped borrow; bounded at 2.5s.
         let groups_reaped = ownership_captured
-            && self
-                .confirm_native_cleanup(
+            && {
+                let child = self.child.lock().await;
+                self.confirm_native_cleanup(
                     &child,
                     tokio::time::Instant::now() + Duration::from_millis(2500),
                 )
-                .await;
+                .await
+            };
         if groups_reaped && let Some(root) = self.private_config_root.as_ref() {
             let _ = std::fs::remove_dir_all(root);
         }
@@ -4288,7 +4427,10 @@ impl AcpHost {
         }
     }
 
-    fn capture_native_descendants(&self, _child: &mut ManagedProcess) -> std::io::Result<()> {
+    fn capture_native_descendants(&self, child: &mut RuntimeProcess) -> std::io::Result<()> {
+        let RuntimeProcess::Local(_child) = child else {
+            return Ok(());
+        };
         // On Linux explicit teardown uses pinned descendant identities, including
         // ZCode's watcher. The watcher still handles unexpected native EOF; its
         // group report is not the proof for an explicit pidfd-backed teardown.
@@ -5090,6 +5232,12 @@ impl AcpRuntime {
         if self.host.adapter_kind != AdapterKind::DeepseekHarness {
             bail!("DSH Bootstrap requires the DSH Adapter");
         }
+        if let Some(settings) = &self.host.remote_dsh {
+            let result = self.host.session_results.read().await.get(session_id).cloned().context("remote_dsh_session_result_missing")?;
+            crate::dsh::validate_remote_receipt(&result["_meta"]["loomDsh"], settings)?;
+            anyhow::ensure!(result["_meta"]["loomDsh"]["sessionId"] == session_id, "remote_dsh_binding_session_mismatch");
+            return Ok(());
+        }
         crate::dsh::bind_bootstrap(
             self.host
                 .private_config_root
@@ -5153,7 +5301,7 @@ impl AcpRuntime {
             .session_continuation(existing_session_id, capabilities)
             .await;
         let cwd = acp_protocol_path(&self.execution_root);
-        let additional_directories = if continuation == AcpSessionContinuation::ReuseSameHost {
+        let additional_directories = if self.host.remote_dsh.is_some() || continuation == AcpSessionContinuation::ReuseSameHost {
             Vec::new()
         } else {
             let run_tmp = self
@@ -5194,7 +5342,10 @@ impl AcpRuntime {
             // additive configuration channel rather than ACP session fields.
             Vec::new()
         };
-        if self.host.adapter_kind == AdapterKind::DeepseekHarness {
+        if self.host.remote_dsh.is_some() {
+            anyhow::ensure!(mcp_servers.is_empty(), "remote_dsh_session_mcp_must_be_B_prepared");
+        }
+        if self.host.adapter_kind == AdapterKind::DeepseekHarness && self.host.remote_dsh.is_none() {
             for server in &mut mcp_servers {
                 crate::dsh::resolve_mcp_command(server, &self.execution_root)?;
             }
@@ -5334,6 +5485,15 @@ impl AcpRuntime {
             *self.session_result.write().await = Some(result);
         }
         let session_result = self.session_result.read().await.clone();
+        if let Some(settings) = &self.host.remote_dsh {
+            let result = match session_result.as_ref() {
+                Some(result) => result.clone(),
+                None => self.host.session_result(&session_id).await.context("remote_dsh_session_result_missing")?,
+            };
+            let receipt = &result["_meta"]["loomDsh"];
+            crate::dsh::validate_remote_receipt(receipt, settings)?;
+            anyhow::ensure!(receipt["sessionId"] == session_id && receipt["cwd"] == cwd, "remote_dsh_session_receipt_invalid");
+        }
         self.host
             .remember_session(&session_id, session_result.as_ref())
             .await;
@@ -5402,12 +5562,13 @@ impl AcpRuntime {
             }
         } else if model_source == "explicit" {
             if self.host.adapter_kind == AdapterKind::DeepseekHarness {
-                let root = self
-                    .host
-                    .private_config_root
-                    .as_deref()
-                    .context("DSH private configuration missing")?;
-                let prepared = crate::dsh::await_model_preparation(root).await?;
+                let prepared = if self.host.remote_dsh.is_some() {
+                    self.host.initialize_result.read().await.as_ref().context("remote_dsh_initialize_missing")?
+                        ["_meta"]["loomDsh"]["modelPreparation"].clone()
+                } else {
+                    let root = self.host.private_config_root.as_deref().context("DSH private configuration missing")?;
+                    crate::dsh::await_model_preparation(root).await?
+                };
                 if !crate::dsh::selected_route_available(&prepared, model, self.dsh_model_source) {
                     return Err(anyhow::Error::new(AcpLiveModelValidationError {
                         code: "runtime_model_unavailable",
@@ -6842,6 +7003,7 @@ impl AcpCliRuntimeAdapter {
             startup_bootstrap,
             None,
             None,
+            None,
             prepare_cold,
         )
         .await
@@ -6865,6 +7027,7 @@ impl AcpCliRuntimeAdapter {
         startup_bootstrap: Option<&str>,
         local_hooks: Option<crate::local_hook::LocalHookLaunch>,
         dsh_relay: Option<DshStdioRelay>,
+        remote_launch: Option<RemoteRuntimeLaunch>,
         prepare_cold: F,
     ) -> Result<Arc<AcpRuntime>>
     where
@@ -6877,6 +7040,31 @@ impl AcpCliRuntimeAdapter {
         // Native mode/config RPCs are reapplied for each frozen Run even when
         // Fleet reuses a Host launched under a previous member configuration.
         let session_permissions = AcpSessionPermissions::from_frozen(frozen_runtime)?;
+        if let Some(remote) = remote_launch {
+            anyhow::ensure!(self.kind == AdapterKind::DeepseekHarness && local_hooks.is_none()
+                && external_mcp_servers.is_empty(), "remote_dsh_unsupported_material");
+            if let Some(existing) = self.get_agent_run(agent_run_id, execution_epoch).await {
+                anyhow::ensure!(existing.host.is_alive(), "remote_dsh_dead_host_requires_explicit_recovery");
+                let child = existing.host.child.lock().await;
+                anyhow::ensure!(child.remote_key() == Some(&remote.frozen.key), "remote_dsh_process_conflict");
+                drop(child);
+                return Ok(existing);
+            }
+            let digest = format!("{}:{}:{}",runtime_compatibility_digest.as_deref().context("remote_dsh_compatibility_missing")?,agent_run_id,execution_epoch);
+            let compatibility = RuntimeCompatibilityKey::member_session(camp_id,agent_id,Some(native_binding_id),&digest);
+            let frozen = frozen_runtime.clone();
+            let incoming = self.incoming.clone();
+            let lease = self.fleet.acquire(FleetAcquireRequest { agent_run_id:agent_run_id.into(), execution_epoch,
+                adapter_kind:self.kind, compatibility:compatibility.clone() }, move || async move {
+                Ok(RuntimeProcessHost::Acp(AcpHost::spawn_remote_dsh(remote,&frozen,incoming).await?))
+            }).await?;
+            let runtime = AcpRuntime::from_host(AcpRuntimeOwner {agent_run_id:agent_run_id.into(),execution_epoch},
+                lease.host.into_acp()?,compatibility,Some(mcp_projection_digest.into()),PathBuf::from(&workspace.execution_root),
+                None, if permission_semantics == PermissionSemantics::CoreEnforcedV1 {workspace.access.clone()} else {"runtime_managed".into()},
+                session_permissions,frozen_runtime.model.dsh_source);
+            self.runtimes.lock().await.insert(agent_run_id.into(),runtime.clone());
+            return Ok(runtime);
+        }
         let execution_root = PathBuf::from(&workspace.execution_root).canonicalize()?;
         let (compatibility, mcp_projection_digest) = if matches!(
             self.kind,

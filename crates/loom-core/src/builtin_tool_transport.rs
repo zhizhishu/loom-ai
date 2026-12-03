@@ -35,9 +35,9 @@ pub const ROVAI_BUILTIN_REQUEST_ID_ENV: &str = "ROVAI_BUILTIN_REQUEST_ID";
 /// The complete operation set the managed workflow tool may reach: the ten LOOM business
 /// operations the CLI already ships, plus the three workspace RPC operations a managed Run needs
 /// to move real bytes into and out of its authorized workspace, plus the one ordinary group send
-/// that turns those bytes into an attachment. `bash`, MCP, `loom.workspace.run` and every other
-/// operation stay outside it.
-pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 14] = [
+/// that turns those bytes into an attachment, plus approved workspace run/poll/cancel.
+/// Native `bash`, MCP and every other operation stay outside it.
+pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 17] = [
     "loom.status",
     "loom.skill_suggest",
     "loom.plan",
@@ -51,6 +51,9 @@ pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 14] = [
     "loom.workspace.list",
     "loom.workspace.read",
     "loom.workspace.write",
+    "loom.workspace.run",
+    "loom.workspace.poll",
+    "loom.workspace.cancel",
     "thread.message.send",
 ];
 
@@ -1388,7 +1391,7 @@ mod tests {
 
     #[test]
     fn managed_workflow_operations_are_the_loom_business_operations_plus_workspace_and_send() {
-        assert_eq!(MANAGED_WORKFLOW_OPERATIONS.len(), 14);
+        assert_eq!(MANAGED_WORKFLOW_OPERATIONS.len(), 17);
         for operation in MANAGED_WORKFLOW_OPERATIONS {
             assert!(is_managed_workflow_operation(operation));
             // Every one of them is a CLI operation the transport already ships.
@@ -1401,9 +1404,6 @@ mod tests {
         }
         // `run`, the poll/cancel controls, bash and every other operation stay outside the managed set.
         for operation in [
-            "loom.workspace.run",
-            "loom.workspace.poll",
-            "loom.workspace.cancel",
             "thread.list",
             "thread.read",
             "memory.write",

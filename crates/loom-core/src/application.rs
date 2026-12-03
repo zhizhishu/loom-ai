@@ -19171,7 +19171,8 @@ impl Core {
         }
         .prove(execution)?;
         let execution_root = PathBuf::from(&execution.workspace.execution_root);
-        if !execution_root.is_dir() {
+        let remote_target = self.remote_run_target(&execution.agent_run_id).await?;
+        if remote_target.is_none() && !execution_root.is_dir() {
             anyhow::bail!(
                 "AgentRun execution directory no longer exists: {}",
                 execution_root.display()
@@ -19209,12 +19210,15 @@ impl Core {
             let digest = pi::managed_mcp_document_digest(&document)?;
             Some(pi::PiMcpProjection { document, digest })
         };
-        let runtime_compatibility_digest = pi::runtime_compatibility_digest_with_mcp(
-            &execution.runtime,
-            &execution_root,
-            attachment_authorization,
-            managed_mcp.as_ref().map(|mcp| &mcp.document),
-        )?;
+        let runtime_compatibility_digest = if let Some(target) = &remote_target {
+            canonical_json_digest(&json!({"runtime":execution.runtime,"target":target.target,
+                "source":target.bundle_source_digest,"run":execution.agent_run_id,"epoch":execution.execution_epoch}))?
+        } else {
+            pi::runtime_compatibility_digest_with_mcp(
+                &execution.runtime, &execution_root, attachment_authorization,
+                managed_mcp.as_ref().map(|mcp| &mcp.document),
+            )?
+        };
         self.persist_runtime_compatibility_digest(execution, &runtime_compatibility_digest)
             .await?;
         let builtin_tool_factory = self.builtin_tool_process_config_factory()?;
@@ -19233,9 +19237,33 @@ impl Core {
                 chrono::Utc::now(),
             )?
         };
+        if remote_target.is_some()
+            && self.pi.reissue_file_grant(&execution.agent_run_id, execution.execution_epoch,
+                loom_binding.claim.as_ref(), loom_binding.requires_claim).await?
+        {
+            // Controlled dynamic-claim refresh: B's grant file is immutable per attempt, so a moved
+            // claim, a moved requirement or an expired grant is answered BETWEEN turns, never by
+            // stopping a live Host mid-turn. Retire the idle Host (bounded remote cleanup), then
+            // the launch below prepares a fresh attempt whose bundle carries the current claim and
+            // resumes the exact native Session through the stored binding credential.
+            self.pi.forget_agent_run(&execution.agent_run_id, execution.execution_epoch).await;
+        }
+        let mut prepared_remote_builtin = None;
+        let runtime_result = async {
+        let remote_launch = if let Some(target) = &remote_target {
+            let builtin = match self.pi.get_agent_run(&execution.agent_run_id, execution.execution_epoch).await {
+                Some(runtime) => runtime.builtin_tool_process_config().cloned().context("remote_pi_builtin_missing")?,
+                None => {
+                    let builtin = self.prepare_remote_builtin_process(&target.target.node_id)?;
+                    prepared_remote_builtin = Some(builtin.clone());
+                    builtin
+                }
+            };
+            self.bind_builtin_tool_runtime(&builtin, execution, &binding_credential).await?;
+            Some(self.prepare_remote_run_launch(execution, &builtin, &binding_credential, &session_bootstrap.payload).await?)
+        } else { None };
         launch_permit.check_cancelled()?;
-        let runtime_result = self
-            .pi
+        self.pi
             .ensure_agent_run_runtime(PiAgentRunRuntimeRequest {
                 agent_run_id: &execution.agent_run_id,
                 execution_epoch: execution.execution_epoch,
@@ -19250,6 +19278,7 @@ impl Core {
                 native_binding_id: &binding_credential.native_binding_id,
                 native_binding_generation: binding_credential.native_binding_generation,
                 bootstrap: &session_bootstrap,
+                remote_launch: remote_launch.clone(),
                 builtin_tool_factory: &builtin_tool_factory,
                 mcp: managed_mcp.as_ref(),
                 live_claim: loom_binding.claim.as_ref(),
@@ -19259,11 +19288,17 @@ impl Core {
                 // process-private run-tmp tree, which is retired when this Run ends.
                 attachment_output_root: &attachment_authorization.output_root,
             })
-            .await;
+            .await
+        }.await;
+        if runtime_result.is_err() {
+            if let Some(prepared) = &prepared_remote_builtin {
+                self.builtin_tool_leases.unregister(prepared.process_id()).await;
+            }
+        }
         let runtime = match runtime_result {
             Ok(runtime) => runtime,
             Err(error)
-                if exact_resume
+                if remote_target.is_none() && exact_resume
                     && pi::activation_failure_kind(&error)
                         == Some(pi::PiActivationFailureKind::ResumeContinuityLost) =>
             {
@@ -19327,6 +19362,7 @@ impl Core {
                         native_binding_id: &replacement_binding.native_binding_id,
                         native_binding_generation: replacement_binding.native_binding_generation,
                         bootstrap: &replacement_bootstrap,
+                        remote_launch: None,
                         builtin_tool_factory: &builtin_tool_factory,
                 mcp: managed_mcp.as_ref(),
                         live_claim: loom_binding.claim.as_ref(),
@@ -20934,7 +20970,8 @@ impl Core {
         };
         let attachment_access_root = &attachment_authorization.output_root;
         let execution_root = PathBuf::from(&execution.workspace.execution_root);
-        if !execution_root.is_dir() {
+        let remote_target = self.remote_run_target(&execution.agent_run_id).await?;
+        if remote_target.is_none() && !execution_root.is_dir() {
             anyhow::bail!(
                 "AgentRun execution directory no longer exists: {}",
                 execution_root.display()
@@ -20976,7 +21013,10 @@ impl Core {
             .prepare_initial_builtin_tool_binding(execution, resume_disposition)
             .await?;
         let builtin_tool_factory = self.builtin_tool_process_config_factory()?;
-        let runtime_compatibility_digest = with_cospan_dsh_relay(
+        let runtime_compatibility_digest = if let Some(target) = &remote_target {
+            Some(canonical_json_digest(&json!({"runtime":execution.runtime,"target":target.target,
+                "source":target.bundle_source_digest,"run":execution.agent_run_id,"epoch":execution.execution_epoch}))?)
+        } else { with_cospan_dsh_relay(
             acp::runtime_compatibility_digest(
                 &execution.runtime,
                 &execution.workspace,
@@ -20985,16 +21025,39 @@ impl Core {
                 attachment_authorization,
             )?,
             dsh_relay.as_ref(),
-        )?;
-        let (mut runtime_compatibility_digest, mut startup_bootstrap) = self
-            .acp_host_bootstrap(execution, runtime_compatibility_digest)
-            .await?;
+        )? };
+        let (mut runtime_compatibility_digest, mut startup_bootstrap) = if remote_target.is_some() {
+            (runtime_compatibility_digest, None)
+        } else {
+            self.acp_host_bootstrap(execution, runtime_compatibility_digest).await?
+        };
         if let Some(digest) = &runtime_compatibility_digest {
             self.persist_runtime_compatibility_digest(execution, digest)
                 .await?;
         }
-        let runtime_result = adapter
-            .ensure_agent_run_runtime_with_local_hooks(
+        let mut prepared_remote_builtin = None;
+        let runtime_result = async {
+        let remote_launch = if let Some(target) = &remote_target {
+            anyhow::ensure!(execution.runtime.adapter_kind == AdapterKind::DeepseekHarness && local_hooks.is_none()
+                && mcp_projection.servers.is_empty(), "remote_dsh_unsupported_material");
+            let bootstrap = {
+                let mut database = self.database.lock().await;
+                ContextService.prepare_session_bootstrap(&mut database, &ManagedBlobStore::new(&self.data_dir),
+                    &execution.agent_run_id, execution.execution_epoch, CharterDeliveryMode::ManagedSystemPrompt)?
+            };
+            let builtin = match adapter.get_agent_run(&execution.agent_run_id, execution.execution_epoch).await {
+                Some(runtime) => runtime.builtin_tool_process_config().cloned().context("remote_dsh_builtin_missing")?,
+                None => {
+                    let builtin = self.prepare_remote_builtin_process(&target.target.node_id)?;
+                    prepared_remote_builtin = Some(builtin.clone());
+                    builtin
+                }
+            };
+            self.bind_builtin_tool_runtime(&builtin, execution, &initial_binding).await?;
+            Some(self.prepare_remote_run_launch(execution, &builtin, &initial_binding, &bootstrap.payload).await?)
+        } else { None };
+        launch_permit.check_cancelled()?;
+        adapter.ensure_agent_run_runtime_with_local_hooks(
                 &execution.agent_run_id,
                 execution.execution_epoch,
                 &execution.camp_id,
@@ -21011,6 +21074,7 @@ impl Core {
                 startup_bootstrap.as_deref(),
                 local_hooks.clone(),
                 dsh_relay.clone(),
+                remote_launch,
                 {
                     let core = self.clone();
                     let workspace = execution.workspace.clone();
@@ -21021,7 +21085,11 @@ impl Core {
                     }
                 },
             )
-            .await;
+            .await
+        }.await;
+        if runtime_result.is_err() {
+            if let Some(builtin) = &prepared_remote_builtin { self.builtin_tool_leases.unregister(builtin.process_id()).await; }
+        }
         let mut runtime = runtime_result?;
         let session_capabilities = runtime.session_capabilities().await;
         let mut binding_credential = initial_binding;
@@ -21031,6 +21099,10 @@ impl Core {
                 session_capabilities,
             )
             .await;
+        if remote_target.is_some() {
+            anyhow::ensure!(binding_credential.native_session_id.is_none()
+                || session_continuation != acp::AcpSessionContinuation::New, "remote_dsh_exact_resume_unavailable");
+        }
         if binding_credential.native_session_id.is_some()
             && session_continuation == acp::AcpSessionContinuation::New
         {
@@ -21094,6 +21166,7 @@ impl Core {
                             startup_bootstrap.as_deref(),
                             local_hooks.clone(),
                             dsh_relay.clone(),
+                            None,
                             {
                                 let core = self.clone();
                                 let workspace = execution.workspace.clone();
@@ -21144,7 +21217,7 @@ impl Core {
         let session_id = match session {
             Ok(session_id) => session_id,
             Err(error)
-                if resumable_session_id.is_some()
+                if remote_target.is_none() && resumable_session_id.is_some()
                     && execution.runtime.adapter_kind != AdapterKind::HermesCli
                     && native_resume_failure(&error)
                         == NativeSessionResumeFailure::Incompatible =>
@@ -21228,6 +21301,7 @@ impl Core {
                         startup_bootstrap.as_deref(),
                         local_hooks.clone(),
                         dsh_relay.clone(),
+                        None,
                         {
                             let core = self.clone();
                             let workspace = execution.workspace.clone();

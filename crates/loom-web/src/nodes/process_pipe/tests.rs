@@ -1544,3 +1544,30 @@ async fn queued_old_socket_output_cannot_be_rebranded_by_reconnect() {
     );
     assert!(abandon_pipe.state().fault.is_none());
 }
+
+#[tokio::test]
+async fn refused_process_not_live_after_open_faults_to_unknown_outcome() {
+    let mut fixture = Fixture::new("not-live").await;
+    let open = open_for(&fixture.key, fixture.registry.controller_id());
+    let pipe = fixture.start(open).await;
+    let wait = {
+        let pipe = Arc::clone(&pipe);
+        tokio::spawn(async move { pipe.wait_exit().await })
+    };
+    fixture
+        .reply(ProcessControlBody::Refused {
+            request_id: None,
+            code: "pipe_process_not_live".into(),
+        })
+        .await;
+    assert_eq!(pipe.state().fault, Some(PipeFault::ProcessNotLive));
+    assert_eq!(pipe.cached_state(), super::RemoteProcessState::Unknown);
+    assert_eq!(
+        wait.await.unwrap(),
+        Err(RemoteProcessError::UnknownOutcome)
+    );
+    assert!(
+        quiet_command(&mut fixture).await.is_none(),
+        "not-live refusal neither resends prompts nor authorizes cleanup"
+    );
+}

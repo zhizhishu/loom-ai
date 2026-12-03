@@ -357,6 +357,47 @@ pub struct WorkspaceDispatch {
     pub accepted_at_unix_ms: u64,
     pub deadline_unix_ms: u64,
     pub request_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_authorization: Option<WorkspaceExecutionAuthorization>,
+}
+
+/// Core-created approval evidence on the existing authenticated dispatch channel.
+/// `cwd_prefix` is workspace-relative; the Node must additionally check canonical containment
+/// and the clock immediately before a new launch. This is not a filesystem sandbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceExecutionAuthorization {
+    pub action_id: String,
+    pub action_digest: String,
+    pub cwd_prefix: String,
+    pub expires_at_unix_ms: u64,
+}
+
+impl WorkspaceExecutionAuthorization {
+    fn validate_for(&self, request: &WorkspaceRequest, accepted_at: u64) -> Result<(), RpcErrorCode> {
+        validate_id(&self.action_id)?;
+        if self.action_digest.len() != 64
+            || !self.action_digest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(RpcErrorCode::InvalidRequest);
+        }
+        validate_relative_path(&self.cwd_prefix, true)?;
+        let WorkspaceOperation::Run { cwd, .. } = &request.operation else {
+            return Err(RpcErrorCode::InvalidRequest);
+        };
+        if !self.cwd_prefix.is_empty()
+            && cwd != &self.cwd_prefix
+            && !cwd.strip_prefix(self.cwd_prefix.as_str()).is_some_and(|suffix| suffix.starts_with('/'))
+        {
+            return Err(RpcErrorCode::PathRejected);
+        }
+        if self.expires_at_unix_ms.checked_sub(accepted_at)
+            .is_none_or(|remaining| remaining == 0 || remaining > 15 * 60 * 1000)
+        {
+            return Err(RpcErrorCode::InvalidRequest);
+        }
+        Ok(())
+    }
 }
 
 impl WorkspaceDispatch {
@@ -388,6 +429,7 @@ impl WorkspaceDispatch {
             policy_revision,
             accepted_at_unix_ms,
             deadline_unix_ms,
+            None,
         )?;
         let dispatch = Self {
             version: RPC_VERSION,
@@ -398,9 +440,23 @@ impl WorkspaceDispatch {
             accepted_at_unix_ms,
             deadline_unix_ms,
             request_digest,
+            execution_authorization: None,
         };
         dispatch.validate()?;
         Ok(dispatch)
+    }
+
+    /// Attach Core approval evidence before journaling; never use this on an already sent request.
+    pub fn with_execution_authorization(mut self, authorization: WorkspaceExecutionAuthorization) -> Result<Self, RpcErrorCode> {
+        self.validate()?;
+        authorization.validate_for(&self.request, self.accepted_at_unix_ms)?;
+        self.execution_authorization = Some(authorization);
+        self.request_digest = dispatch_digest_hex(
+            &self.request, &self.scope, &self.owner_node_id, self.policy_revision,
+            self.accepted_at_unix_ms, self.deadline_unix_ms, self.execution_authorization.as_ref(),
+        )?;
+        self.validate()?;
+        Ok(self)
     }
 
     /// Re-verify a dispatch that may have been decoded or mutated in memory.
@@ -428,6 +484,9 @@ impl WorkspaceDispatch {
         if span != self.request.timeout_ms || span > MAX_TIMEOUT_MS {
             return Err(RpcErrorCode::RequestConflict);
         }
+        if let Some(authorization) = &self.execution_authorization {
+            authorization.validate_for(&self.request, self.accepted_at_unix_ms)?;
+        }
         let expected = dispatch_digest_hex(
             &self.request,
             &self.scope,
@@ -435,6 +494,7 @@ impl WorkspaceDispatch {
             self.policy_revision,
             self.accepted_at_unix_ms,
             self.deadline_unix_ms,
+            self.execution_authorization.as_ref(),
         )?;
         if expected != self.request_digest {
             return Err(RpcErrorCode::RequestConflict);
@@ -452,6 +512,8 @@ struct DispatchDigestInput<'a> {
     policy_revision: u64,
     accepted_at_unix_ms: u64,
     deadline_unix_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    execution_authorization: Option<&'a WorkspaceExecutionAuthorization>,
 }
 
 // ---------------------------------------------------------------------------
@@ -871,6 +933,7 @@ fn dispatch_digest_hex(
     policy_revision: u64,
     accepted_at_unix_ms: u64,
     deadline_unix_ms: u64,
+    execution_authorization: Option<&WorkspaceExecutionAuthorization>,
 ) -> Result<String, RpcErrorCode> {
     digest_hex(&DispatchDigestInput {
         domain: DISPATCH_DIGEST_DOMAIN,
@@ -880,6 +943,7 @@ fn dispatch_digest_hex(
         policy_revision,
         accepted_at_unix_ms,
         deadline_unix_ms,
+        execution_authorization,
     })
 }
 
@@ -1050,6 +1114,78 @@ mod tests {
             1_700_000_000_000,
         )
         .expect("the fixture dispatch is valid")
+    }
+
+    #[test]
+    fn optional_execution_authorization_preserves_legacy_bytes_and_binds_approval() {
+        let mut request = run_request(vec![]);
+        request.operation = WorkspaceOperation::Run { tool_id: "git.status".into(), args: vec![], cwd: "src/sub".into() };
+        let legacy = WorkspaceDispatch::new(request, scope(), "node_b".into(), 7, 1000).unwrap();
+        let old_json = serde_json::json!({
+            "version": legacy.version, "request": legacy.request, "scope": legacy.scope,
+            "ownerNodeId": legacy.owner_node_id, "policyRevision": legacy.policy_revision,
+            "acceptedAtUnixMs": legacy.accepted_at_unix_ms, "deadlineUnixMs": legacy.deadline_unix_ms,
+            "requestDigest": legacy.request_digest,
+        });
+        let encoded = serde_json::to_value(&legacy).unwrap();
+        assert_eq!(encoded, old_json);
+        let decoded: WorkspaceDispatch = serde_json::from_value(old_json).unwrap();
+        assert_eq!(decoded, legacy);
+        // This is the exact pre-authorization digest input, including its field order.
+        let old_digest_input = format!(
+            "{{\"domain\":{},\"request\":{},\"scope\":{},\"owner_node_id\":{},\"policy_revision\":{},\"accepted_at_unix_ms\":{},\"deadline_unix_ms\":{}}}",
+            serde_json::to_string(DISPATCH_DIGEST_DOMAIN).unwrap(), serde_json::to_string(&legacy.request).unwrap(),
+            serde_json::to_string(&legacy.scope).unwrap(), serde_json::to_string(&legacy.owner_node_id).unwrap(),
+            legacy.policy_revision, legacy.accepted_at_unix_ms, legacy.deadline_unix_ms,
+        );
+        assert_eq!(legacy.request_digest, sha256_hex(old_digest_input.as_bytes()));
+        let authorization = WorkspaceExecutionAuthorization {
+            action_id: "workspace_action_1".into(), action_digest: "a".repeat(64),
+            cwd_prefix: "src".into(), expires_at_unix_ms: 1000 + 15 * 60 * 1000,
+        };
+        let approved = legacy.clone().with_execution_authorization(authorization.clone()).unwrap();
+        assert_ne!(approved.request_digest, legacy.request_digest);
+        assert_eq!(serde_json::from_str::<WorkspaceDispatch>(&serde_json::to_string(&approved).unwrap()).unwrap(), approved);
+        for field in ["actionId", "actionDigest", "cwdPrefix", "expiresAtUnixMs"] {
+            let mut tampered = serde_json::to_value(&approved).unwrap();
+            tampered["executionAuthorization"][field] = match field {
+                "actionId" => serde_json::json!("other_action"),
+                "actionDigest" => serde_json::json!("b".repeat(64)),
+                "cwdPrefix" => serde_json::json!(""),
+                _ => serde_json::json!(1001),
+            };
+            let tampered: WorkspaceDispatch = serde_json::from_value(tampered).unwrap();
+            assert_eq!(tampered.validate(), Err(RpcErrorCode::RequestConflict));
+        }
+        let mut stripped = approved.clone();
+        stripped.execution_authorization = None;
+        assert_eq!(stripped.validate(), Err(RpcErrorCode::RequestConflict));
+        // Expiry gates a new launch, not the already running process deadline.
+        let mut short = authorization.clone();
+        short.expires_at_unix_ms = 1001;
+        legacy.clone().with_execution_authorization(short).unwrap();
+        let mut sibling = legacy.clone();
+        if let WorkspaceOperation::Run { cwd, .. } = &mut sibling.request.operation {
+            *cwd = "src-other".into();
+        }
+        assert_eq!(authorization.validate_for(&sibling.request, 1000), Err(RpcErrorCode::PathRejected));
+        for prefix in ["src/submarine", "../src", "/src"] {
+            let mut invalid = authorization.clone();
+            invalid.cwd_prefix = prefix.into();
+            assert!(legacy.clone().with_execution_authorization(invalid).is_err());
+        }
+        for expiry in [999, 1000, 1000 + 15 * 60 * 1000 + 1] {
+            let mut invalid = authorization.clone();
+            invalid.expires_at_unix_ms = expiry;
+            assert!(legacy.clone().with_execution_authorization(invalid).is_err());
+        }
+        let mut invalid = authorization.clone();
+        invalid.action_digest = "G".repeat(64);
+        assert!(legacy.clone().with_execution_authorization(invalid).is_err());
+        let mut invalid = authorization.clone();
+        invalid.action_id = "bad/action".into();
+        assert!(legacy.clone().with_execution_authorization(invalid).is_err());
+        assert!(dispatch().with_execution_authorization(authorization).is_err());
     }
 
     fn event(

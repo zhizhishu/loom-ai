@@ -5260,6 +5260,93 @@ fn remote_installation_present(connection: &Connection, installation_id: &str) -
     crate::remote_execution::is_remote_installation(connection, installation_id)
 }
 
+/// The member's Pi Purge preference. The member's SAVED column stores the
+/// preference at the column ROOT (`permissions_with_pi_purge` inserts it there;
+/// `saved_pi_purge` reads that shape) — the typed permission document cannot
+/// carry that root key across the wire, so a remote selection may nest it
+/// inside `values` as the explicit remote override, and the freeze falls back
+/// to the member's saved column for a plain selection. Stripping happens only
+/// for permission-descriptor checking; the validated selection itself freezes
+/// separately, never a new table or field.
+fn remote_selection_pi_purge(
+    permissions: &AdapterPermissionConfig,
+) -> Result<(Option<PiPurgeSelection>, AdapterPermissionConfig)> {
+    let Some(raw) = permissions.values.get("piPurge") else {
+        return Ok((None, permissions.clone()));
+    };
+    let mut stripped = permissions.clone();
+    if let Some(values) = stripped.values.as_object_mut() {
+        values.remove("piPurge");
+    }
+    if raw.is_null() {
+        return Ok((None, stripped));
+    }
+    let selection: PiPurgeSelection = serde_json::from_value(raw.clone()).map_err(|_| {
+        anyhow::anyhow!("remote_target_runtime_configuration_invalid")
+    })?;
+    Ok((Some(selection), stripped))
+}
+
+/// The member's saved Pi Purge preference from the existing permission column
+/// (`default_permission_config_json` — the same root-key document the local
+/// path reads). A plain remote selection preserves it. Absent row and a NULL
+/// column are both a clean absent preference (a common unconfigured member is
+/// not an error); a corrupt column is a bare input rejection, never storage
+/// noise. `row.get::<_, Option<String>>` because the column is nullable — a
+/// bare `row.get(0)` would turn NULL into InvalidColumnType.
+fn member_saved_pi_purge(
+    transaction: &Connection,
+    member_id: &str,
+) -> Result<Option<PiPurgeSelection>> {
+    let column: Option<Option<String>> = transaction
+        .query_row(
+            "SELECT default_permission_config_json FROM agent_profile WHERE id=?1",
+            [member_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    match column.flatten() {
+        Some(json) => saved_pi_purge(&json)
+            .map_err(|_| anyhow::anyhow!("remote_target_runtime_configuration_invalid")),
+        None => Ok(None),
+    }
+}
+
+/// The exact member-configuration Pi Purge rules (AgentProfile save path),
+/// applied to a remote selection before any freeze: Pi-only, bounded persona,
+/// and Append only under a guarded workspace policy. Blockers carry the same
+/// codes the local save path rejects with.
+fn validate_remote_pi_purge(
+    adapter_kind: AdapterKind,
+    permissions: &AdapterPermissionConfig,
+    selection: &Option<PiPurgeSelection>,
+) -> Result<Option<RuntimeConfigurationBlocker>> {
+    let Some(selection) = selection else {
+        return Ok(None);
+    };
+    if adapter_kind != AdapterKind::Pi
+        || selection.persona.len() > PI_PURGE_PERSONA_MAX_BYTES
+        || selection.persona.contains('\0')
+        || (selection.mode == PiPurgeMode::Append && selection.persona.trim().is_empty())
+        || selection
+            .source
+            .as_ref()
+            .is_some_and(|source| !valid_pi_purge_persona_source(source))
+    {
+        return Ok(Some(runtime_blocker(
+            "pi_purge_configuration_invalid",
+            json!({ "adapterKind": adapter_kind.as_str() }),
+        )));
+    }
+    if pi_purge_append_without_file_grant(Some(selection), permissions) {
+        return Ok(Some(runtime_blocker(
+            "pi_purge_requires_file_grant",
+            json!({ "adapterKind": adapter_kind.as_str() }),
+        )));
+    }
+    Ok(None)
+}
+
 /// Pure shipped adapter validation for a remote selection; no installation,
 /// filesystem, runtime probe or inherited environment is needed.
 pub(crate) fn validate_remote_member_configuration(
@@ -5267,12 +5354,16 @@ pub(crate) fn validate_remote_member_configuration(
     model: &ModelSelection,
     permissions: &AdapterPermissionConfig,
 ) -> Result<Option<RuntimeConfigurationBlocker>> {
+    let (pi_purge, permissions) = remote_selection_pi_purge(permissions)?;
+    if let Some(blocker) = validate_remote_pi_purge(adapter_kind, &permissions, &pi_purge)? {
+        return Ok(Some(blocker));
+    }
     let descriptors = AgentRuntimeAdapterRegistry::default().permission_options(adapter_kind);
     let binding = ResolvedRuntimeBinding {
         adapter_kind,
         installation_id: "remote-selection".into(),
         model: ModelSelection::RuntimeDefault,
-        permissions: permissions.clone(),
+        permissions,
     };
     if let Some(issue) =
         runtime_configuration_issue("[]", 1, &serde_json::to_string(&descriptors)?, &binding)?
@@ -5303,12 +5394,34 @@ pub(crate) fn resolve_remote_frozen_runtime(
     let adapter_kind = target.selection.adapter_kind;
     if !matches!(
         adapter_kind,
-        AdapterKind::ClaudeCodeCli | AdapterKind::CodexCli
+        AdapterKind::ClaudeCodeCli
+            | AdapterKind::CodexCli
+            | AdapterKind::Pi
+            | AdapterKind::DeepseekHarness
     ) {
         return Ok(Err(runtime_blocker(
             "remote_runtime_adapter_unsupported",
             json!({ "adapterKind": adapter_kind }),
         )));
+    }
+    // The member's Pi Purge preference: an explicit nested override wins; a
+    // plain Pi selection preserves the member's saved preference from the
+    // existing agent_profile column (the same document the local path reads).
+    // Both shapes validate identically, and the frozen config digest covers the
+    // frozen persona, so provenance identity carries it.
+    let (nested, selection_permissions) =
+        remote_selection_pi_purge(&target.selection.permissions)?;
+    let pi_purge = match nested {
+        Some(selection) => Some(selection),
+        None if adapter_kind == AdapterKind::Pi => {
+            member_saved_pi_purge(transaction, &target.member_id)?
+        }
+        None => None,
+    };
+    if let Some(blocker) =
+        validate_remote_pi_purge(adapter_kind, &selection_permissions, &pi_purge)?
+    {
+        return Ok(Err(blocker));
     }
     let remote = transaction
         .query_row(
@@ -5374,7 +5487,7 @@ pub(crate) fn resolve_remote_frozen_runtime(
         adapter_kind,
         installation_id: installation_id.clone(),
         model: target.selection.model.clone(),
-        permissions: target.selection.permissions.clone(),
+        permissions: selection_permissions.clone(),
     };
     // The installed model catalog is a Node fact, so only the permission and
     // adapter portions of the binding are validated against today's registry.
@@ -5417,7 +5530,7 @@ pub(crate) fn resolve_remote_frozen_runtime(
             executable_fingerprint: &installation_identity,
             protocols: &protocols,
             native_session_compatibility_key: Some(native_session_compatibility_key.as_str()),
-            permissions: &target.selection.permissions,
+            permissions: &selection_permissions,
             permission_descriptors: &permission_descriptors,
         },
     ) {
@@ -5454,8 +5567,8 @@ pub(crate) fn resolve_remote_frozen_runtime(
         capabilities: Vec::new(),
         protocol_version: projection.protocol_version,
         model,
-        permissions: target.selection.permissions.clone(),
-        pi_purge: None,
+        permissions: selection_permissions.clone(),
+        pi_purge,
         native_session_compatibility_key: Some(native_session_compatibility_key),
         binding_compatibility_digest: remote_compatible_digest(
             projection.binding_compatibility_digest,
@@ -6674,6 +6787,317 @@ fn pi_purge_selection_roundtrips_without_entering_runtime_permissions() {
         // Off and an absent selection keep their saved meaning under every policy.
         assert!(!pi_purge_append_without_file_grant(Some(&off), &candidate));
         assert!(!pi_purge_append_without_file_grant(None, &candidate));
+    }
+}
+
+/// Focused owner for the remote-selection Pi Purge convention: the nested
+/// `values.piPurge` key parses with the existing helper shapes, descriptor
+/// checking uses the stripped document, and only the exact validated persona
+/// for the chosen permission mode freezes.
+#[cfg(test)]
+mod remote_selection_pi_purge_tests {
+    use super::*;
+
+    fn purge_values(mode: &str, persona: &str) -> Value {
+        json!({
+            "loom_file_access": "workspace_read_write",
+            "piPurge": {"mode": mode, "persona": persona},
+        })
+    }
+
+    #[test]
+    fn nested_values_pi_purge_parses_and_strips_only_for_checking() {
+        let mut permissions = member_runtime_defaults(AdapterKind::Pi).permissions;
+        permissions.values = purge_values("append", "Use concise responses");
+        let (selection, stripped) = remote_selection_pi_purge(&permissions).unwrap();
+        let selection = selection.expect("nested selection parses");
+        assert_eq!(selection.mode, PiPurgeMode::Append);
+        assert_eq!(selection.persona, "Use concise responses");
+        // The stripped document keeps every other permission value; only the
+        // purge key moves into the frozen selection.
+        assert!(stripped.values.get("piPurge").is_none());
+        assert_eq!(
+            stripped.values.get("loom_file_access"),
+            Some(&Value::String("workspace_read_write".into()))
+        );
+        assert_eq!(stripped.adapter_kind, AdapterKind::Pi);
+        // Absent and explicit-null keys keep the old shape unchanged.
+        let plain = member_runtime_defaults(AdapterKind::Pi).permissions;
+        let (none, unchanged) = remote_selection_pi_purge(&plain).unwrap();
+        assert!(none.is_none());
+        assert_eq!(unchanged, plain);
+        let mut nulled = plain.clone();
+        nulled.values = json!({"piPurge": Value::Null});
+        let (none, unchanged) = remote_selection_pi_purge(&nulled).unwrap();
+        assert!(none.is_none());
+        assert_eq!(unchanged, plain);
+    }
+
+    #[test]
+    fn remote_configuration_accepts_validated_purge_and_refuses_inconsistent_modes() {
+        let model = ModelSelection::RuntimeDefault;
+        let mut guarded = member_runtime_defaults(AdapterKind::Pi).permissions;
+        guarded.values = purge_values("append", "Use concise responses");
+        assert_eq!(
+            validate_remote_member_configuration(AdapterKind::Pi, &model, &guarded).unwrap(),
+            None
+        );
+
+        // Append is Pi-only, bounded, and needs a guarded workspace policy.
+        let cases = [
+            (
+                AdapterKind::CodexCli,
+                purge_values("append", "Use concise responses"),
+                "pi_purge_configuration_invalid",
+            ),
+            (
+                AdapterKind::Pi,
+                json!({"loom_file_access": "native", "piPurge":
+                    {"mode": "append", "persona": "Use concise responses"}}),
+                "pi_purge_requires_file_grant",
+            ),
+            (
+                AdapterKind::Pi,
+                json!({"loom_file_access": "workspace_read_write", "piPurge":
+                    {"mode": "append", "persona": "\u{0}"}}),
+                "pi_purge_configuration_invalid",
+            ),
+            (
+                AdapterKind::Pi,
+                json!({"loom_file_access": "workspace_read_write", "piPurge":
+                    {"mode": "append", "persona": "x".repeat(PI_PURGE_PERSONA_MAX_BYTES + 1)}}),
+                "pi_purge_configuration_invalid",
+            ),
+            (
+                AdapterKind::Pi,
+                json!({"loom_file_access": "workspace_read_write", "piPurge":
+                    {"mode": "append", "persona": "   "}}),
+                "pi_purge_configuration_invalid",
+            ),
+        ];
+        for (adapter_kind, values, expected) in cases {
+            let mut permissions = member_runtime_defaults(adapter_kind).permissions;
+            permissions.values = values;
+            let blocker = validate_remote_member_configuration(adapter_kind, &model, &permissions)
+                .unwrap()
+                .expect("refusal");
+            assert_eq!(blocker.code, expected);
+        }
+        // A malformed nested selection is a typed parse refusal, never a silent skip.
+        let mut malformed = member_runtime_defaults(AdapterKind::Pi).permissions;
+        malformed.values = json!({"piPurge": {"mode": "unknown", "persona": "x"}});
+        assert!(validate_remote_member_configuration(AdapterKind::Pi, &model, &malformed).is_err());
+    }
+
+    fn frozen_pi_target(
+        values: Value,
+        member_column: Option<Option<&str>>,
+    ) -> (Connection, crate::remote_execution::FrozenRunTarget) {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(
+            "CREATE TABLE agent_profile(
+                 id TEXT PRIMARY KEY, default_permission_config_json TEXT);
+             CREATE TABLE remote_runtime_installation(
+                 installation_id TEXT PRIMARY KEY, node_id TEXT NOT NULL, adapter_kind TEXT NOT NULL,
+                 program TEXT NOT NULL, installation_identity TEXT NOT NULL,
+                 installation_generation INTEGER NOT NULL, reported_version TEXT);
+             CREATE TABLE adapter_installation(
+                 id TEXT PRIMARY KEY, adapter_kind TEXT NOT NULL, executable_path TEXT NOT NULL,
+                 generation INTEGER NOT NULL, enabled INTEGER NOT NULL, source TEXT NOT NULL,
+                 auth_scope TEXT NOT NULL);
+             INSERT INTO remote_runtime_installation VALUES(
+                 'remote_fixture','node_fixture','pi','rovai-remote://node_fixture/pi',
+                 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,'0.73.1');
+             INSERT INTO adapter_installation VALUES(
+                 'remote_fixture','pi','rovai-remote://node_fixture/pi',1,0,'custom','remote_node:node_fixture');",
+        ).unwrap();
+        // Some(None) = the member row exists with a NULL saved column (the
+        // common unconfigured member); None = no member row at all. The two are
+        // distinct inputs and both must be a clean absent preference.
+        if let Some(column) = member_column {
+            connection.execute(
+                "INSERT INTO agent_profile(id, default_permission_config_json) VALUES('member_fixture', ?1)",
+                params![column],
+            ).unwrap();
+        }
+        let mut permissions = member_runtime_defaults(AdapterKind::Pi).permissions;
+        permissions.values = values;
+        let selection = crate::remote_execution::RemoteMemberSelection {
+            node_id: "node_fixture".into(),
+            workspace_id: "workspace_fixture".into(),
+            workspace_root: "C:/node/workspace".into(),
+            adapter_kind: AdapterKind::Pi,
+            model: ModelSelection::RuntimeDefault,
+            permissions,
+        };
+        let target = crate::remote_execution::FrozenRunTarget {
+            member_id: "member_fixture".into(),
+            conversation_id: "conversation_fixture".into(),
+            camp_id: "camp_fixture".into(),
+            selection_revision: 7,
+            workspace_generation: 1,
+            workspace_token_digest: "sha256:token".into(),
+            bundle_source_digest: "sha256:source".into(),
+            installation_id: "remote_fixture".into(),
+            selection: selection.clone(),
+            target: crate::remote_process::FrozenRemoteTarget {
+                node_id: "node_fixture".into(),
+                node_generation: 1,
+                workspace_id: "workspace_fixture".into(),
+                workspace_root: "C:/node/workspace".into(),
+                adapter_kind: "pi".into(),
+                program: "rovai-remote://node_fixture/pi".into(),
+                program_identity: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+                configuration_digest: "sha256:configuration".into(),
+            },
+        };
+        (connection, target)
+    }
+
+    #[test]
+    fn remote_frozen_runtime_freezes_the_validated_purge_for_pi() {
+        let (connection, target) =
+            frozen_pi_target(purge_values("append", "Use concise responses"), None);
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("Pi freezes on the virtual remote installation");
+        assert_eq!(runtime.adapter_kind, AdapterKind::Pi);
+        let purge = runtime.pi_purge.expect("validated persona freezes");
+        assert_eq!(purge.mode, PiPurgeMode::Append);
+        assert_eq!(purge.persona, "Use concise responses");
+        // The frozen permission document is the stripped one: the nested key
+        // never leaks into launch policy, only into the frozen selection.
+        assert!(runtime.permissions.values.get("piPurge").is_none());
+        assert_eq!(
+            runtime.permissions.values.get("loom_file_access"),
+            Some(&Value::String("workspace_read_write".into()))
+        );
+        // The native-mode + purge combination is refused before any freeze.
+        let (connection, target) = frozen_pi_target(json!({
+            "loom_file_access": "native",
+            "piPurge": {"mode": "append", "persona": "Use concise responses"},
+        }), None);
+        let blocker = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect_err("native mode cannot satisfy a purge");
+        assert_eq!(blocker.code, "pi_purge_requires_file_grant");
+    }
+
+    // B4 owner: a plain remote selection preserves the member's saved persona
+    // from the existing agent_profile column (the same root-key document the
+    // local path reads); the nested key is the explicit override that wins.
+    #[test]
+    fn plain_selection_preserves_the_member_saved_pi_purge_from_the_profile_column() {
+        let saved = serde_json::json!({
+            "adapterKind": "pi", "schemaVersion": 1,
+            "values": {"loom_file_access": "workspace_read_write"},
+            "piPurge": {"mode": "append", "persona": "Member persona"},
+        }).to_string();
+        // No nested override: the saved column persona is honored, and the
+        // frozen permission document stays stripped.
+        let (connection, target) =
+            frozen_pi_target(json!({"loom_file_access": "workspace_read_write"}), Some(Some(saved.as_str())));
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("Pi freezes with the member's saved persona");
+        let purge = runtime.pi_purge.expect("saved member persona is preserved");
+        assert_eq!(purge.mode, PiPurgeMode::Append);
+        assert_eq!(purge.persona, "Member persona");
+        assert!(runtime.permissions.values.get("piPurge").is_none());
+
+        // The explicit nested override wins over the saved column.
+        let (connection, target) =
+            frozen_pi_target(purge_values("append", "Remote persona"), Some(Some(saved.as_str())));
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("nested override wins");
+        assert_eq!(runtime.pi_purge.expect("override").persona, "Remote persona");
+
+        // No member row at all and no nested override freezes no persona.
+        let (connection, target) =
+            frozen_pi_target(json!({"loom_file_access": "workspace_read_write"}), None);
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("plain selection without a persona");
+        assert!(runtime.pi_purge.is_none());
+
+        // A member row whose saved column is NULL — the common unconfigured
+        // member — is equally a clean absent preference, not a storage error:
+        // a bare row.get(0) would turn NULL into InvalidColumnType and fail
+        // every plain selection for an unconfigured member.
+        let (connection, target) =
+            frozen_pi_target(json!({"loom_file_access": "workspace_read_write"}), Some(None));
+        let runtime = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect("NULL saved column is a clean absent preference");
+        assert!(runtime.pi_purge.is_none());
+
+        // A saved persona still refuses under an unguarded remote mode.
+        let (connection, target) =
+            frozen_pi_target(json!({"loom_file_access": "native"}), Some(Some(saved.as_str())));
+        let blocker = resolve_remote_frozen_runtime(&connection, &target)
+            .unwrap()
+            .expect_err("unguarded remote mode cannot satisfy the saved persona");
+        assert_eq!(blocker.code, "pi_purge_requires_file_grant");
+
+        // A corrupt saved column is a bare input rejection, never storage noise.
+        let (connection, target) =
+            frozen_pi_target(json!({}), Some(Some("{\"piPurge\": {\"mode\": \"unknown\"}}")));
+        let error = resolve_remote_frozen_runtime(&connection, &target).unwrap_err();
+        assert_eq!(error.to_string(), "remote_target_runtime_configuration_invalid");
+    }
+
+    // B1 owner: exact error mapping on the production save boundary. Both
+    // refusal shapes (parse error and mode blocker) leave
+    // RemoteMemberSelection::validate as the bare recognized message, which
+    // RemoteTargetError::from_error answers as input rejection — not as
+    // remote_target_storage_unavailable.
+    #[test]
+    fn malformed_pi_purge_maps_to_input_rejection_not_storage_unavailable() {
+        let base = member_runtime_defaults(AdapterKind::Pi);
+        let parse_error_selection = crate::remote_execution::RemoteMemberSelection {
+            node_id: "node_fixture".into(),
+            workspace_id: "workspace_fixture".into(),
+            workspace_root: "/fixture/workspace".into(),
+            adapter_kind: AdapterKind::Pi,
+            model: ModelSelection::RuntimeDefault,
+            permissions: {
+                let mut permissions = base.permissions.clone();
+                permissions.values = json!({"piPurge": {"mode": "unknown", "persona": "x"}});
+                permissions
+            },
+        };
+        let error = parse_error_selection.validate().unwrap_err();
+        assert_eq!(error.to_string(), "remote_target_runtime_configuration_invalid");
+        assert_eq!(
+            crate::remote_execution::RemoteTargetError::from_error(error).code(),
+            "remote_target_runtime_configuration_invalid"
+        );
+
+        let mode_blocker_selection = crate::remote_execution::RemoteMemberSelection {
+            permissions: {
+                let mut permissions = base.permissions.clone();
+                permissions.values = json!({
+                    "loom_file_access": "native",
+                    "piPurge": {"mode": "append", "persona": "persona"},
+                });
+                permissions
+            },
+            ..parse_error_selection
+        };
+        let error = mode_blocker_selection.validate().unwrap_err();
+        assert_eq!(error.to_string(), "remote_target_runtime_configuration_invalid");
+        assert_eq!(
+            crate::remote_execution::RemoteTargetError::from_error(error).code(),
+            "remote_target_runtime_configuration_invalid"
+        );
+
+        // Contrast: a genuinely unknown message stays storage-unavailable, so
+        // this regression is exact, not a broadened catch-all.
+        assert_eq!(
+            crate::remote_execution::RemoteTargetError::from_error(anyhow::anyhow!("something else")).code(),
+            "remote_target_storage_unavailable"
+        );
     }
 }
 

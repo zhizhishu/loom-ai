@@ -538,6 +538,34 @@
       }
     },
     {
+      "operation": "loom.workspace.run",
+      "inputSchema": {
+        "type": "object", "additionalProperties": false, "required": ["toolId"],
+        "properties": {
+          "workspaceId": {"type":"string","minLength":1,"maxLength":128,"description":"Optional prepared workspace ID. Omit it and Core uses this Mission's only ready remote workspace; when the Mission has more than one, name the one to use."},
+          "requestId": {"type":"string","format":"uuid","minLength":36,"maxLength":36,"description":"Optional UUID for an explicit retry. Reuse with identical arguments within the same Run; Core retains the original deadline and never executes it twice."},
+          "timeoutMs": {"type":"integer","minimum":1,"maximum":300000,"default":30000},
+          "toolId": {"type":"string","enum":["git.status","shell.command"]},
+          "args": {"type":"array","maxItems":1,"items":{"type":"string","maxLength":8192},"default":[]},
+          "cwd": {"type":"string","maxLength":4096,"description":"Path relative to the prepared workspace; absolute paths and traversal are refused."}
+        }
+      }
+    },
+    {
+      "operation": "loom.workspace.poll",
+      "inputSchema": {"type":"object","additionalProperties":false,"required":["requestId"],"properties":{
+        "requestId":{"type":"string","minLength":69,"maxLength":69,"pattern":"^wrpc_[0-9a-f]{64}$"},
+        "afterSeq":{"type":"integer","minimum":0,"maximum":18446744073709551615,"default":0},
+        "limit":{"type":"integer","minimum":1,"maximum":256,"default":256}
+      }}
+    },
+    {
+      "operation": "loom.workspace.cancel",
+      "inputSchema": {"type":"object","additionalProperties":false,"required":["requestId"],"properties":{
+        "requestId":{"type":"string","minLength":69,"maxLength":69,"pattern":"^wrpc_[0-9a-f]{64}$"}
+      }}
+    },
+    {
       "operation": "thread.message.send",
       "inputSchema": {
         "type": "object",

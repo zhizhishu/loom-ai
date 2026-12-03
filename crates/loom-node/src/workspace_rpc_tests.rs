@@ -25,6 +25,48 @@ fn executor(root:&Path,mode:&str)->WorkspaceRpcExecutor {
     let policy=WorkspacePolicy::new("workspace-1".into(),"mission-1".into(),"node-b".into(),1,root.join("workspace"),true,true,true,tools).unwrap();
     WorkspaceRpcExecutor::open("node-b".into(),root.join("journal"),vec![policy]).unwrap()
 }
+#[tokio::test]
+async fn approved_native_shell_launch_is_durable_and_never_repeats() {
+    let root=fixture_root();
+    let engine=executor(&root,"unused");
+    let command=if cfg!(windows) {"echo once>>marker.txt"} else {"printf once >> marker.txt"};
+    let request=dispatch("approved-shell",WorkspaceOperation::Run{tool_id:"shell.command".into(),args:vec![command.into()],cwd:String::new()},30000);
+    assert!(matches!(engine.submit_trusted(request.clone()),Err(RpcErrorCode::ToolDenied)));
+    let authorization=WorkspaceExecutionAuthorization{action_id:"action_shell".into(),action_digest:"a".repeat(64),
+        cwd_prefix:String::new(),expires_at_unix_ms:now_ms()+30000};
+    let approved=request.with_execution_authorization(authorization).unwrap();
+    let events=complete(engine.submit_trusted(approved.clone()).unwrap()).await;
+    assert!(matches!(events.last().unwrap().body,WorkspaceEventBody::Completed{result:WorkspaceResult::Run{exit_code:0,..}}));
+    drained(&engine).await;
+    complete(engine.submit_trusted(approved.clone()).unwrap()).await;
+    assert_eq!(fs::read_to_string(root.join("workspace/marker.txt")).unwrap().trim(),"once");
+    let expired=dispatch("expired-shell",WorkspaceOperation::Run{tool_id:"shell.command".into(),args:vec![command.into()],cwd:String::new()},30000);
+    // Construct with the original past acceptance so expiry is valid wire data but not launch authority.
+    let expired=WorkspaceDispatch::new(expired.request,scope(),"node-b".into(),1,now_ms()-2000).unwrap()
+        .with_execution_authorization(WorkspaceExecutionAuthorization{action_id:"expired_action".into(),action_digest:"b".repeat(64),cwd_prefix:String::new(),expires_at_unix_ms:now_ms()-1000}).unwrap();
+    assert!(matches!(engine.submit_trusted(expired),Err(RpcErrorCode::DeadlineExceeded)));
+    assert_eq!(fs::read_to_string(root.join("workspace/marker.txt")).unwrap().trim(),"once");
+    fs::create_dir_all(root.join("workspace/granted")).unwrap();
+    fs::create_dir_all(root.join("workspace/outside")).unwrap();
+    let escaped=dispatch("wrong-cwd",WorkspaceOperation::Run{tool_id:"shell.command".into(),args:vec![command.into()],cwd:"outside".into()},30000);
+    let authorization=WorkspaceExecutionAuthorization{action_id:"cwd_action".into(),action_digest:"c".repeat(64),cwd_prefix:"granted".into(),expires_at_unix_ms:now_ms()+30000};
+    assert!(escaped.with_execution_authorization(authorization).is_err());
+    #[cfg(unix)]
+    {
+        let long=dispatch("cancel-shell",WorkspaceOperation::Run{tool_id:"shell.command".into(),args:vec!["sleep 30".into()],cwd:String::new()},60000)
+            .with_execution_authorization(WorkspaceExecutionAuthorization{action_id:"cancel_action".into(),action_digest:"d".repeat(64),cwd_prefix:String::new(),expires_at_unix_ms:now_ms()+30000}).unwrap();
+        let submission=engine.submit_trusted(long.clone()).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        engine.cancel_trusted(&WorkspaceCancel{version:RPC_VERSION,request_id:long.request.request_id.clone(),run_id:long.scope.run_id.clone(),
+            attempt:long.scope.attempt,request_digest:long.request_digest.clone(),cause:CancelCause::User}).unwrap();
+        let events=complete(submission).await;
+        assert!(matches!(events.last().unwrap().body,WorkspaceEventBody::Cancelled{..}));
+        drained(&engine).await;
+    }
+    drop(engine);
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn run_operation()->WorkspaceOperation {WorkspaceOperation::Run{tool_id:"fixture".into(),args:command_args(),cwd:String::new()}}
 async fn complete(mut submission:Submission)->Vec<WorkspaceEvent> {
     let mut events=submission.replay;
