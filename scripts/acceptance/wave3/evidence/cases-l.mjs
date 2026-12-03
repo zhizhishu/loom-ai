@@ -1298,9 +1298,7 @@ export async function L13(c) {
         LOOM_GOOGLE_CLIENT_ID: provider.clients.google.id, LOOM_GOOGLE_CLIENT_SECRET: provider.clients.google.secret,
         LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin
       } }
-      const args = web
-        ? [...coreDataDirectoryArguments(data, { homeDirectory: home }), '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')]
-        : ['run', '--data-dir', data]
+      const args = [...coreDataDirectoryArguments(data, { homeDirectory: home }), '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')]
       const child = launchHost(binary, args, options)
       return withLaunchCleanup(child, async () => {
         await within(child.ready, 90000, 'L13 Host readiness')

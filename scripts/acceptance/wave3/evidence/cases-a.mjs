@@ -568,8 +568,10 @@ export async function A04c(c) {
   await c.receipt('auto-fallback', { smtpFailurePresented: true, smtpRoundDelivered: 0, httpDelivered: true, transport: httpMail.transport })
 }
 async function presentedNotice(c) {
-  await c.browser.wait(`!!document.querySelector('[role=alert], [role=status], [role=alertdialog]')`, 30000)
-  return c.browser.evaluate(`(document.querySelector('[role=alert], [role=status], [role=alertdialog]') || {}).textContent?.trim() || ''`)
+  await c.browser.wait(`!document.querySelector('section[aria-labelledby=settings-admin-mail] form[aria-busy=true]')`, 30000)
+  const selector = `[role=alert]:not([data-loading-placeholder]), section[aria-labelledby=settings-admin-mail] [role=status]:not([data-loading-placeholder]), [role=status]:not([data-loading-placeholder]), [role=alertdialog]`
+  await c.browser.wait(`!!document.querySelector(${quoted(selector)})`, 30000)
+  return c.browser.evaluate(`(document.querySelector('[role=alert]:not([data-loading-placeholder])') || document.querySelector('section[aria-labelledby=settings-admin-mail] [role=status]:not([data-loading-placeholder])') || document.querySelector('[role=status]:not([data-loading-placeholder]), [role=alertdialog]') || {}).textContent?.trim() || ''`)
 }
 
 // A05：点链接 → 设新密码 → 新密码登录成功（截图为进入工作台）→ 旧密码被拒。

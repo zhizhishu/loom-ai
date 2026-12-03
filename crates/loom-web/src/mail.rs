@@ -4,7 +4,7 @@ use std::{fmt, time::Duration};
 
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-    message::{Mailbox, header::ContentType},
+    message::{Mailbox, SinglePart},
     transport::smtp::{authentication::Credentials, client::{Certificate, Tls, TlsParameters}},
 };
 
@@ -111,8 +111,8 @@ async fn deliver(config: &Config, message: MailMessage<'_>) -> Result<(), MailEr
     if !header_safe(message.to) || !header_safe(message.subject) { return Err(MailError::Failed); }
     let to: Mailbox = message.to.parse().map_err(|_| MailError::Failed)?;
     let email = Message::builder().from(config.from.clone()).to(to.clone())
-        .subject(message.subject).header(ContentType::TEXT_PLAIN)
-        .body(message.text.to_owned()).map_err(|_| MailError::Failed)?;
+        .subject(message.subject)
+        .singlepart(SinglePart::plain(message.text.to_owned())).map_err(|_| MailError::Failed)?;
     let ca = extra_ca()?;
     if config.mode != Mode::Http {
         if let Some(smtp) = &config.smtp {

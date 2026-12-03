@@ -868,6 +868,8 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
     } else {
         origin.and_then(|v| v.to_str().ok())
     };
+    let member_export_query = *req.method() == axum::http::Method::GET
+        && req.uri().path() == "/api/v1/auth/me/export";
     let mut response = if !state.network.allows(host, checked_origin)
         || origin.is_some_and(|value| value.to_str().is_err())
     {
@@ -877,6 +879,7 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
         && !settings_link
         && !oauth_callback
         && !admin_inspect_file
+        && !member_export_query
     {
         // Ordinary credentials and API parameters have no query representation.
         // Download capabilities use a separate, short-lived token route. The one

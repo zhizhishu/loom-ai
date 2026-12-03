@@ -381,6 +381,7 @@ export async function createBrowser(options, dependencies = {}) {
     return {
       send, evaluate, wait, waitForStable, screenshot, close,
       on: (method, listener) => events.on(method, listener),
+      getResponseBody: requestId => events.send('Network.getResponseBody', { requestId }),
       click: expression => launcher.click(expression),
       setFiles: (selector, files) => launcher.setFiles(selector, files),
       key: key => launcher.key(key),

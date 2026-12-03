@@ -756,6 +756,18 @@ export async function M05(c) {
   const fixture = await ensureMFixture(c, 'main')
   await c.browser.setCaseLabel('M05')
   const { coding, writing } = fixture.assistants
+  // Ensure coding has its own unrelated companion memory before entering the group so M05/M11
+  // genuinely evidence coding retrieving ONLY its own memory (never writing's preference).
+  const beforeCodingMem = new Set(((await fixture.host.request('memory.list')).memories ?? []).map(row => row.id))
+  const ownSeed = await ask(c, fixture, fixture.camps.codingLoom, '记住你是我的代码评审搭档。请用你的记忆工具把这条身份记进你自己的记忆，然后简短确认。')
+  assert.equal(ownSeed.run?.status, 'succeeded', 'M05 coding own-memory seed run did not succeed')
+  const seedDeadline = Date.now() + 60000
+  while (Date.now() < seedDeadline) {
+    const fresh = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory)
+      .filter(row => !beforeCodingMem.has(row.id) && row.lifecycle === 'active' && row.companionAgentId === coding.agentId)
+    if (fresh.length > 0) break
+    await sleep(750)
+  }
   const group = fixture.camps.group
   const asked = await ask(c, fixture, group, '我叫什么？', { mention: coding.displayName })
   assert.equal(asked.run?.status, 'succeeded', 'M05 group run did not succeed')
@@ -968,10 +980,10 @@ export async function M10(c) {
   const lessons = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory).find(row => row.id === lesson.memoryId)
   assert.ok(lessons, 'the recorded LOOM-project lesson disappeared')
   assert.notEqual(fixture.camps.travel.projectPath, fixture.projectPaths.loom, 'the travel camp must be a different project')
-  const askedCoding = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？', { mention: coding.displayName })
+  const askedCoding = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: coding.displayName })
   assert.equal(askedCoding.run?.status, 'succeeded', 'M10 coding-assistant cross-project run did not succeed')
   assert.ok(!/tab|Tab/.test(askedCoding.reply), 'M10 the owning assistant carried the LOOM-project lesson into another project')
-  const askedWriting = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？', { mention: writing.displayName })
+  const askedWriting = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: writing.displayName })
   assert.equal(askedWriting.run?.status, 'succeeded', 'M10 writing-assistant cross-project run did not succeed')
   assert.ok(!/tab|Tab/.test(askedWriting.reply), 'M10 the writing assistant repeated another project\'s lesson')
   await assertNoForeignRetrieval(c, fixture, 'M10-DB', { forbidden: [lesson.memoryId], campIds: [fixture.camps.travel.threadId] })

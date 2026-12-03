@@ -643,7 +643,9 @@ export async function R11(c) {
   assert.ok(typeof b2.nodeId === 'string' && b2.nodeId && typeof b2.workRoot === 'string' && b2.workRoot &&
     typeof b2.workspaceId === 'string' && b2.workspaceId && typeof b2.workspaceRoot === 'string' && b2.workspaceRoot,
     'R11 b2 fixture missing (nodeId/workRoot/workspaceId/workspaceRoot)')
-  const main = topology.fixture.main ?? {}
+  const main = (typeof b2.threadId === 'string' && b2.threadId && typeof b2.title === 'string' && b2.title)
+    ? { threadId: b2.threadId, title: b2.title }
+    : (topology.fixture.main ?? {})
   assert.ok(typeof main.threadId === 'string' && main.threadId && typeof main.title === 'string' && main.title, 'R11 requires the main-assistant thread fixture (threadId/title)')
   await openRoom(c, main.title)
   // Baseline BEFORE any send; independent nonce artifacts are planted on loom-b2 first,

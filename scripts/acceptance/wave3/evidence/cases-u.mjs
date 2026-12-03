@@ -321,6 +321,10 @@ export async function U04(c) {
       }
     }
     await browser.navigate(external.origin + page.path)
+    if (!page.role && await browser.evaluate(`!!document.querySelector('input[name="web-login-language"][value="en"]')`).catch(() => false)) {
+      await browser.click(`document.querySelector('input[name="web-login-language"][value="en"]')`)
+      await browser.wait(`!!document.querySelector('input[name="web-login-language"][value="en"]:checked')`, 15000)
+    }
     await browser.wait(`(document.body.innerText || '').includes(${quoted(page.expectEn)})`, 20000)
     const hits = findForbiddenTerms(await browser.evaluate('document.body.innerText'), terms, termPattern)
     assert.deepEqual(hits.map(hit => hit.term), [], `English page ${page.name} still presents forbidden terms`)

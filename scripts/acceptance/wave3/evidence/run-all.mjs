@@ -160,12 +160,31 @@ export async function run(options, dependencies = {}) {
     await configureLocale(browser) // Before any product navigation or Chinese mask/selector.
     browser.downloadObservation = { source: null, url: null }
     if(typeof browser.on!=='function'){await browser.close();throw blocked('Browser Network event subscription required')}
-    browser.on('Network.requestWillBeSent', ({request})=>{
+    const downloadReqIds = new Set()
+    const recordDownloadUrl = rawUrl => {
+      try {
+        const parsed = new URL(rawUrl, 'http://127.0.0.1')
+        if (/^\/api\/v1\/downloads\/[a-f0-9]{64}$/.test(parsed.pathname)) browser.downloadObservation.url = parsed.pathname
+      } catch {}
+    }
+    browser.on('Network.requestWillBeSent', ({requestId, request})=>{
       const url=new URL(request.url)
       if(url.pathname==='/api/v1/downloads' && request.postData) {
+        if (requestId) downloadReqIds.add(requestId)
         try {browser.downloadObservation.source=JSON.parse(request.postData)}catch{}
       }
-      if(/^\/api\/v1\/downloads\/[a-f0-9]{64}$/.test(url.pathname))browser.downloadObservation.url=url.pathname
+      recordDownloadUrl(request.url)
+    })
+    browser.on('Page.downloadWillBegin', ({url}) => { if (url) recordDownloadUrl(url) })
+    browser.on('Browser.downloadWillBegin', ({url}) => { if (url) recordDownloadUrl(url) })
+    browser.on('Network.loadingFinished', ({requestId}) => {
+      if (!requestId || !downloadReqIds.delete(requestId) || typeof browser.getResponseBody !== 'function') return
+      browser.getResponseBody(requestId).then(res => {
+        if (!res?.body) return
+        const text = res.base64Encoded ? Buffer.from(res.body, 'base64').toString('utf8') : res.body
+        const parsed = JSON.parse(text)
+        if (typeof parsed?.url === 'string') recordDownloadUrl(parsed.url)
+      }).catch(() => {})
     })
     return browser
   }

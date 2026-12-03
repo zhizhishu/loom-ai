@@ -41,6 +41,7 @@ async function loginA(c) {
   if (await c.browser.evaluate('!!document.querySelector(".web-login")')) c.identity = null
   if (c.identity === 'a') return
   if (c.identity) await logout(c)
+  await c.browser.wait('!!document.querySelector("#web-login-account")', 15000)
   await fill(c, '#web-login-account', c.aAccount); await fill(c, '#web-login-password', c.aPassword)
   await c.browser.click('document.querySelector(".web-login form button[type=submit]")')
   await identity(c, 'member'); c.identity = 'a'
