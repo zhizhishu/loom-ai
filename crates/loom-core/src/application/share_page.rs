@@ -445,7 +445,12 @@ fn share_tool_public_reason(code: &str) -> &'static str {
 /// path, canonical containment inside the root, and no symlink anywhere along
 /// the way (the same discipline the download paths apply).
 fn authorized_camp_path(base_path: &str, root_path: &str, raw_reference: &str) -> Result<PathBuf> {
-    let relative = share_snapshot::validated_relative_path(raw_reference)
+    let expects_directory = raw_reference.ends_with('/');
+    let normalized = raw_reference
+        .strip_suffix('/')
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw_reference);
+    let relative = share_snapshot::validated_relative_path(normalized)
         .context("the copy reference must be a relative workspace path")?;
     let base = PathBuf::from(base_path);
     let root = PathBuf::from(root_path);
@@ -462,5 +467,11 @@ fn authorized_camp_path(base_path: &str, root_path: &str, raw_reference: &str) -
         canonical_candidate.starts_with(&canonical_root),
         "the copy source escapes the workspace root"
     );
+    if expects_directory {
+        ensure!(
+            canonical_candidate.is_dir(),
+            "the copy directory reference must resolve to a directory"
+        );
+    }
     Ok(canonical_candidate)
 }

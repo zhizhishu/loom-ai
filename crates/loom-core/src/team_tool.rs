@@ -384,6 +384,38 @@ impl TeamToolService {
         })
     }
 
+    pub fn authenticate_workspace_control_binding(
+        &self,
+        database: &Database,
+        native_binding_id: &str,
+        binding_credential: &str,
+        runtime_tool_call_id: &str,
+        attested_run: Option<(&str, i64)>,
+    ) -> Result<AuthenticatedTeamToolRun> {
+        if let Some((agent_run_id, execution_epoch)) = attested_run
+            && (agent_run_id.trim().is_empty() || execution_epoch <= 0)
+        {
+            return Err(invocation_error(
+                "team_tool.invalid_attested_run",
+                "Attested AgentRun identity is incomplete",
+            ));
+        }
+        validate_invocation_identity(native_binding_id, binding_credential, runtime_tool_call_id)?;
+        let identity = resolve_sender_identity_by_digest(
+            database.connection(),
+            native_binding_id,
+            &credential_digest(binding_credential),
+            attested_run,
+            true,
+        )?;
+        Ok(AuthenticatedTeamToolRun {
+            camp_id: identity.camp_id,
+            agent_id: identity.agent_id,
+            agent_run_id: identity.agent_run_id,
+            execution_epoch: identity.execution_epoch,
+        })
+    }
+
     pub fn authenticate_public_message_binding_or_recorded_scope(
         &self,
         database: &Database,
@@ -1175,6 +1207,7 @@ impl TeamToolService {
                 &envelope.payload.native_binding_id,
                 &envelope.payload.credential_digest,
                 attested_run,
+                false,
             ) {
                 Ok(current) => current,
                 Err(error) if error.downcast_ref::<TeamToolInvocationError>().is_some() => {
@@ -1565,6 +1598,7 @@ fn resolve_sender_identity(
         native_binding_id,
         credential_digest,
         attested_run,
+        false,
     )
 }
 
@@ -1573,6 +1607,7 @@ fn resolve_sender_identity_by_digest(
     native_binding_id: &str,
     credential_digest: &str,
     attested_run: Option<(&str, i64)>,
+    allow_waiting: bool,
 ) -> Result<SenderIdentity> {
     let identity = connection
         .query_row(
@@ -1597,7 +1632,11 @@ fn resolve_sender_identity_by_digest(
                     (?3 IS NULL AND conversation.native_session_id IS NOT NULL)
                  OR (?3 IS NOT NULL AND agent_run.id = ?3 AND agent_run.execution_epoch = ?4)
               )
-              AND agent_run.status = 'running'
+              AND (
+                    agent_run.status = 'running'
+                 OR (?5 != 0 AND agent_run.status = 'waiting'
+                     AND agent_run.wait_reason IN ('approval', 'action_execution'))
+              )
               AND agent_run.cancel_requested_at IS NULL
               AND (
                     agent_run.camp_turn_id IS NULL
@@ -1618,6 +1657,7 @@ fn resolve_sender_identity_by_digest(
                 credential_digest,
                 attested_run.map(|value| value.0),
                 attested_run.map(|value| value.1),
+                i64::from(allow_waiting),
             ],
             |row| {
                 Ok((

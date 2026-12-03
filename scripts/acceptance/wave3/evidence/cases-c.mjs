@@ -7,7 +7,7 @@
 // The four-way reconciliation takes values from the existing contract fields (receipt,
 // executionEvidence, exec spec, on-disk manifest/binary) and is correlated per launchId.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync } from 'node:fs'
 import { appendFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
@@ -210,9 +210,21 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
     const value = process.env[name]
     if (value !== undefined) { passedEnv[name] = value; c.secrets.push(value) }
   }
+  const detachedAmbientHidden = new Set(['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL'])
+  const hostPassedEnv = detached
+    ? (mockCodex ? {} : Object.fromEntries(Object.entries(passedEnv).filter(([k]) => !detachedAmbientHidden.has(k))))
+    : passedEnv
+  const detachedOverlay = {}
+  if (detached && !mockCodex) {
+    for (const k of ['OCT_API_KEY', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'DEEPSEEK_API_KEY', 'DEEPSEEK_BASE_URL']) {
+      if (typeof passedEnv[k] === 'string' && passedEnv[k].length > 0) detachedOverlay[k] = passedEnv[k]
+    }
+    if (process.env.CODEX_HOME) detachedOverlay.CODEX_HOME = process.env.CODEX_HOME
+    detachedOverlay.DSH_HOME = process.env.DSH_HOME || join(data, 'runtime-home', 'dsh')
+  }
   const provider = await startProviderFixture()
   let closed = false
-  const fixture = { label, config, root, home, data, bin, host: null, provider, origin: null, claimCode: null, launchArgs: null, env: null, close: null }
+  const fixture = { label, config, root, home, data, bin, host: null, provider, origin: null, claimCode: null, launchArgs: null, env: null, detachedOverlay, close: null }
   const close = async () => {
     if (closed) return
     closed = true
@@ -235,14 +247,14 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
     LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin,
     LANG: 'C', TZ: 'UTC',
     PI_CODING_AGENT_DIR: join(data, 'runtime-home', 'pi'),
-    DSH_HOME: process.env.DSH_HOME || join(data, 'runtime-home', 'dsh'),
-    ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
+    DSH_HOME: (!mockCodex && process.env.DSH_HOME) || join(data, 'runtime-home', 'dsh'),
+    ...(!detached && process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
     ...(detached ? { LOOM_COSPAN_DISPATCH: '1', LOOM_COSPAN_TRANSPORT: config.cospanTransport, LOOM_COSPAN_NODE: config.cospanNode, LOOM_COSPAN_ENTRY: config.cospanEntry, LOOM_COSPAN_TOOL_DIRS: config.cospanToolDirs } : {}),
     ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}),
     ...(config.dshRuntimeRoot && !mockCodex ? { ROVAI_EMBEDDED_DSH_ROOT: config.dshRuntimeRoot } : {}),
     ...((mockCodex || config.codexCli) ? { ROVAI_CODEX_BIN: codexPath, CODEX_BIN: codexPath } : {}),
     ...(config.dshCli && !mockCodex ? { ROVAI_DSH_BIN: config.dshCli, DSH_BIN: config.dshCli } : {}),
-    ...passedEnv
+    ...hostPassedEnv
   }
   const launchArgs = [...coreDataDirectoryArguments(data, { homeDirectory: home }), '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')]
   fixture.env = env
@@ -354,6 +366,12 @@ async function provisionRoom(c, fixture, kind, label) {
   if (c.cProvision[fixture.label][label]) return c.cProvision[fixture.label][label]
   const workspace = join(fixture.root, `ws-${label.toLowerCase()}`)
   await mkdir(workspace, { recursive: true })
+  if (!(await stat(join(workspace, '.git')).catch(() => null))) {
+    await writeFile(join(workspace, 'README.md'), `seed ${label}\n`)
+    execFileSync('git', ['-C', workspace, 'init', '-b', 'main'], { stdio: 'ignore' })
+    execFileSync('git', ['-C', workspace, 'add', 'README.md'], { stdio: 'ignore' })
+    execFileSync('git', ['-C', workspace, '-c', 'user.name=LOOM', '-c', 'user.email=loom@invalid', 'commit', '-m', 'init'], { stdio: 'ignore' })
+  }
   const created = await fixture.host.request('members.create', { commandId: randomUUID(), command: {
     displayName: `${label} 助手`, teamRole: 'Builder', professionalResponsibilities: 'Wave3 C-segment evidence.',
     personalityTraits: ['Careful'], workingPrinciples: 'Keep complete evidence.', growthTopic: '' } })
@@ -365,13 +383,7 @@ async function provisionRoom(c, fixture, kind, label) {
     await fixture.host.request('pi.modelProvider.save', { baseUrl: 'https://oct.agent-ai.vip/v1', modelId: MODEL, api: 'openai-completions', keyRevision: snap.keyRevision ?? 0 })
   }
   const detachedModel = fixture.label !== 'c' && kind !== 'pi'
-  const overlay = {}
-  if (detachedModel && fixture.label !== 'c-mock') {
-    for (const k of ['OCT_API_KEY', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'DEEPSEEK_API_KEY', 'DEEPSEEK_BASE_URL', 'CODEX_HOME', 'DSH_HOME']) {
-      const v = fixture.env?.[k]
-      if (typeof v === 'string' && v.length > 0) overlay[k] = v
-    }
-  }
+  const overlay = (detachedModel && fixture.label !== 'c-mock') ? { ...(fixture.detachedOverlay ?? {}) } : {}
   const configured = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
     agentId, expectedVersion: profile.version, adapterKind: kind,
     model: detachedModel ? { mode: 'runtime_default', options: {} } : { mode: 'explicit', modelId: kind === 'pi' ? `pi://model?provider=loom&id=${MODEL}` : MODEL, options: {} },

@@ -301,27 +301,28 @@ export async function W14(c) {
   const previousFiles = new Set(await readdir(dir))
   c.browser.downloadObservation.url=null
   await c.browser.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: 1024 * 1024, uploadThroughput: -1 })
-  await c.browser.click(`[...document.querySelectorAll('.ln-file-card')].find(e=>e.textContent.includes(${quoted(name)}))`)
-  if (await c.browser.wait('document.querySelector(".file-download-action:not(:disabled)")', 1500).then(() => true).catch(() => false)) {
-    await click(c, '下载文件')
-  }
-  for(let i=0;i<100 && !c.browser.downloadObservation.url;i++)await new Promise(resolve=>setTimeout(resolve,100))
-  const oldTicket = requireValue(c.browser.downloadObservation.url, 'Actual native download request not observed')
-  let partial
-  for(let i=0;i<100;i++) {
-    partial=(await readdir(dir)).find(n=>!previousFiles.has(n) && n.endsWith('.crdownload'))
-    if(partial && (await stat(join(dir,partial))).size > 0) break
-    await new Promise(resolve=>setTimeout(resolve,100))
-  }
-  assert.ok(partial, 'Must prove an active partial download before disabling')
-  const beforeBytes = (await stat(join(dir,partial))).size
-  assert.ok(beforeBytes > 0 && beforeBytes < (await stat(c.options.largeFile)).size)
-  const aToken = await session(c), a = c.browser, previous = c.identity
-  assert.ok(typeof aToken === 'string' && aToken.length > 0)
-  c.secrets.push(aToken)
-  const admin = await c.newBrowser('disable-admin'); c.browser = admin; c.identity = null
-  try { await disableMemberA(c) } finally { c.browser = a; c.identity = previous }
+  c.fixture?.setServerToClientBps?.(2 * 1024 * 1024)
   try {
+    await c.browser.click(`[...document.querySelectorAll('.ln-file-card')].find(e=>e.textContent.includes(${quoted(name)}))`)
+    if (!c.browser.downloadObservation.url && await c.browser.wait('document.querySelector(".file-download-action:not(:disabled)")', 1500).then(() => true).catch(() => false)) {
+      await click(c, '下载文件')
+    }
+    for(let i=0;i<100 && !c.browser.downloadObservation.url;i++)await new Promise(resolve=>setTimeout(resolve,100))
+    const oldTicket = requireValue(c.browser.downloadObservation.url, 'Actual native download request not observed')
+    let partial
+    for(let i=0;i<100;i++) {
+      partial=(await readdir(dir)).find(n=>!previousFiles.has(n) && n.endsWith('.crdownload'))
+      if(partial && (await stat(join(dir,partial))).size > 0) break
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+    assert.ok(partial, 'Must prove an active partial download before disabling')
+    const beforeBytes = (await stat(join(dir,partial))).size
+    assert.ok(beforeBytes > 0 && beforeBytes < (await stat(c.options.largeFile)).size)
+    const aToken = await session(c), a = c.browser, previous = c.identity
+    assert.ok(typeof aToken === 'string' && aToken.length > 0)
+    c.secrets.push(aToken)
+    const admin = await c.newBrowser('disable-admin'); c.browser = admin; c.identity = null
+    try { await disableMemberA(c) } finally { c.browser = a; c.identity = previous }
     await a.wait('document.querySelector(".web-login")', 15000)
     await c.shots('disabled-download-interrupted')
     await new Promise(resolve=>setTimeout(resolve,2000))
@@ -331,7 +332,10 @@ export async function W14(c) {
     assert.equal(completed.length, 0, 'Revoked download must not complete')
     await c.receipt('download-interruption', { beforeBytes, partialRemoved: true, completed: false })
     await statusEvidence(c, 'old-ticket', (await api(c, oldTicket.replace('/api/v1/', ''), { token: aToken })).status, 401)
-  } finally { await a.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }) }
+  } finally {
+    c.fixture?.setServerToClientBps?.(0)
+    await c.browser.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }).catch(() => {})
+  }
   c.identity = null
   await owner(c); await inspectA(c); await text(c, 'user.status', 'document.querySelector("#settings-admin-audit")')
 }

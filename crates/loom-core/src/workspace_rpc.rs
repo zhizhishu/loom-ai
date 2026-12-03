@@ -860,6 +860,16 @@ impl WorkspaceRpcStore {
         Ok(count)
     }
 
+    /// Internal Core adapter existence probe for pending Action handoff.
+    /// Does not expose status or payload; external callers still go through
+    /// `trusted_status` / authenticated `replay`.
+    pub fn has_request(
+        conn: &Connection,
+        request_id: &str,
+    ) -> Result<bool, RpcErrorCode> {
+        Ok(load_request(conn, request_id)?.is_some())
+    }
+
     /// Internal Core adapter lookup. Never serialize this result before
     /// resolving the current authenticated caller and exact scope.
     pub fn trusted_status(

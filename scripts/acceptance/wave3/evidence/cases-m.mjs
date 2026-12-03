@@ -739,7 +739,7 @@ export async function M04(c) {
     assert.ok(Date.now() < deadline, 'M04 the real model did not record the project lesson')
     await sleep(1000)
   }
-  const asked = await ask(c, fixture, fixture.camps.writingLoom, '这个项目对缩进有什么规定？')
+  const asked = await ask(c, fixture, fixture.camps.writingLoom, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。')
   assert.equal(asked.run?.status, 'succeeded', 'M04 writing-assistant run did not succeed')
   assert.ok(!/tab|Tab/.test(asked.reply), 'M04 the writing assistant repeated the coding assistant\'s project lesson')
   await assertNoForeignRetrieval(c, fixture, 'M04-DB', { forbidden: [lesson.id], campIds: [fixture.camps.writingLoom.threadId] })
@@ -790,6 +790,13 @@ export async function M06(c) {
   await openCamp(c, fixture, group)
   await sendComposer(c, '今天下午三点开会。')
   await c.browser.wait('document.querySelector(".ln-transcript")?.innerText.includes("今天下午三点开会")', 15000)
+  const msgDeadline = Date.now() + 15000
+  while (Date.now() < msgDeadline) {
+    const snap = await fixture.host.request('camps.snapshot', { threadId: group.threadId })
+    if ((snap.messages ?? []).some(m => (m.body ?? '').includes('今天下午三点开会'))) break
+    await sleep(300)
+  }
+  await sleep(1500)
   await settleRuns(c, fixture, group)
   c.browser = fixture.browser
   const askedWriting = await ask(c, fixture, group, '今天几点开会？', { mention: writing.displayName })

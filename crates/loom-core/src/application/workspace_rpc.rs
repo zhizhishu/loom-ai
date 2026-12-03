@@ -516,10 +516,8 @@ impl Core {
         // Once journaled, ordinary poll/cancel below owns replay and Node cancellation.
         {
             let database = self.database.lock().await;
-            match WorkspaceRpcStore::trusted_status(database.connection(), request_id) {
-                Ok(_) => return Ok(None),
-                Err(RpcErrorCode::NotFound) => {},
-                Err(code) => return Err(code),
+            if WorkspaceRpcStore::has_request(database.connection(), request_id)? {
+                return Ok(None);
             }
         }
         if cancel && result["state"] == "running" {
@@ -528,10 +526,8 @@ impl Core {
         if cancel {
             let mut database = self.database.lock().await;
             // A concurrent poll may have claimed and journaled since the first lookup.
-            match WorkspaceRpcStore::trusted_status(database.connection(), request_id) {
-                Ok(_) => return Ok(None),
-                Err(RpcErrorCode::NotFound) => {},
-                Err(code) => return Err(code),
+            if WorkspaceRpcStore::has_request(database.connection(), request_id)? {
+                return Ok(None);
             }
             service.cancel_workspace_run(&mut database, authenticated, request_id).map_err(|_| RpcErrorCode::Unauthorized)?;
             return service.workspace_run_status(&database, authenticated, request_id)

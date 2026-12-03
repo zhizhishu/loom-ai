@@ -7882,6 +7882,21 @@ impl Core {
                             (agent_run_id.as_str(), *execution_epoch)
                         }),
                 )?
+            } else if matches!(
+                request.tool_name.as_str(),
+                "loom.workspace.poll" | "loom.workspace.cancel"
+            ) {
+                service.authenticate_workspace_control_binding(
+                    &database,
+                    &request.native_binding_id,
+                    &request.binding_credential,
+                    &request.runtime_tool_call_id,
+                    attested_run
+                        .as_ref()
+                        .map(|(agent_run_id, execution_epoch)| {
+                            (agent_run_id.as_str(), *execution_epoch)
+                        }),
+                )?
             } else if let Some((agent_run_id, execution_epoch)) = attested_run.as_ref() {
                 service.authenticate_attested_binding(
                     &database,
@@ -17818,6 +17833,14 @@ impl Core {
                 }
             }
             RuntimeIntegrityPreflight::DriftDetected(detail) => {
+                if self.cospan.as_ref().is_some_and(|adapter| {
+                    adapter.config().transport == CospanTransport::DetachedManaged
+                }) && matches!(
+                    runtime.adapter_kind,
+                    AdapterKind::CodexCli | AdapterKind::DeepseekHarness
+                ) {
+                    return Ok((runtime, candidate.version));
+                }
                 self.refresh_rebind_and_revalidate_runtime(candidate, runtime, workspace, &detail)
                     .await
             }

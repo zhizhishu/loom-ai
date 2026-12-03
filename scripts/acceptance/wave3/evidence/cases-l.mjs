@@ -821,6 +821,8 @@ export async function L05(c) {
   if (!c.secrets.includes(share.token)) c.secrets.push(share.token)
   const marker = `LOOM-L05-${randomUUID()}`
   const result = await withGuest(c, 'l05-guest', async guest => {
+    await guest.navigate(endpoint + share.path)
+    await guest.wait('document.querySelector("[data-testid=public-share]")', 25000)
     const before = await publicMetadata(guest, endpoint, share.token)
     assert.equal(before.status, 200)
     assert.ok(typeof before.body?.markdown === 'string', 'L05 needs a text artifact whose latest body is inline')
@@ -884,6 +886,8 @@ export async function L06(c) {
   assert.match(String(row?.snapshotDigest ?? ''), /^[a-f0-9]{64}$/, 'copy share must expose the frozen manifest digest')
   assert.ok(Number(row?.fileCount ?? 0) >= 1, 'copy share must freeze at least one file')
   const frozen = await withGuest(c, 'l06-guest', async guest => {
+    await guest.navigate(endpoint + share.path)
+    await guest.wait('document.querySelector("[data-testid=public-share]")', 25000)
     const metadata = await publicMetadata(guest, endpoint, share.token)
     assert.equal(metadata.status, 200)
     const entries = metadata.body?.entries ?? []

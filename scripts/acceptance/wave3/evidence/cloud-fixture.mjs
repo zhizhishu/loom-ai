@@ -2,7 +2,7 @@
 // OAuth alone is simulated. All business/auth decisions are made by the packaged Host.
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
-import { createServer as createNetServer } from 'node:net'
+import { connect as connectNet, createServer as createNetServer } from 'node:net'
 import { chmod, lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises'
 import { join, relative, resolve, isAbsolute } from 'node:path'
 import { launchHost, within } from '../../../lib/host-test-client.mjs'
@@ -84,13 +84,50 @@ export async function freeLoopbackPort() {
   })
 }
 
+async function startLoopbackShaper(targetPort) {
+  let serverToClientBps = 0
+  const sockets = new Set()
+  const server = createNetServer(client => {
+    const upstream = connectNet(targetPort, '127.0.0.1')
+    sockets.add(client); sockets.add(upstream)
+    let sent = 0
+    const cleanup = () => { sockets.delete(client); sockets.delete(upstream); client.destroy(); upstream.destroy() }
+    client.on('error', cleanup); upstream.on('error', cleanup)
+    client.on('close', () => { sockets.delete(client); upstream.end() })
+    upstream.on('close', () => { sockets.delete(upstream); client.end() })
+    client.pipe(upstream)
+    upstream.on('data', chunk => {
+      if (client.destroyed) return
+      sent += chunk.length
+      const bps = serverToClientBps
+      if (bps > 0 && sent > 1024 * 1024) {
+        upstream.pause()
+        const delayMs = Math.max(1, Math.round((chunk.length / bps) * 1000))
+        const written = client.write(chunk)
+        const resume = () => { if (!upstream.destroyed) upstream.resume() }
+        if (written) setTimeout(resume, delayMs)
+        else client.once('drain', () => setTimeout(resume, delayMs))
+      } else if (!client.write(chunk)) {
+        upstream.pause()
+        client.once('drain', () => { if (!upstream.destroyed) upstream.resume() })
+      }
+    })
+  })
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    setServerToClientBps(bps) { serverToClientBps = Number.isFinite(bps) && bps > 0 ? bps : 0 },
+    close: () => new Promise(resolve => { for (const s of sockets) s.destroy(); server.close(() => resolve()) })
+  }
+}
+
 export async function startCloudFixture({ out, binary, uiDirectory, uploadMaxBytes, mailSink }) {
   if (process.platform !== 'linux' || !binary || !uiDirectory) throw Object.assign(Error('Linux packaged Host and UI required'), { blocked: true })
   binary = await realpath(binary); uiDirectory = await realpath(uiDirectory)
   const root = inside(out, join(out, 'repo')), home = join(root, 'home'), data = join(root, 'core')
   await mkdir(home, { recursive: true, mode: 0o700 }); await mkdir(data, { mode: 0o700 })
-  let provider, host
-  const close = async () => { try { await host?.close() } finally { try { await provider?.close() } finally { await cleanupFixture(root) } } }
+  let provider, host, shaper
+  const close = async () => { try { await shaper?.close() } finally { try { await host?.close() } finally { try { await provider?.close() } finally { await cleanupFixture(root) } } } }
   try {
     provider = await startProviderFixture()
     const mailEnv = mailSink?.origin ? { LOOM_MAIL_FROM: 'loom-acceptance@fixture.test', LOOM_MAIL_TRANSPORT: 'http', LOOM_MAIL_API_URL: `${mailSink.origin}/emails`, LOOM_MAIL_API_KEY: 'disposable-test-key' } : {}
@@ -106,18 +143,15 @@ export async function startCloudFixture({ out, binary, uiDirectory, uploadMaxByt
         ...(Number.isSafeInteger(uploadMaxBytes) && uploadMaxBytes > 0 ? { ROVAI_WEB_UPLOAD_MAX_BYTES: String(uploadMaxBytes) } : {}) }
     })
     await within(host.ready, 90000, 'Host readiness')
-    let webParams = { listen: '127.0.0.1:0', uiDirectory }
-    if (mailSink?.origin) {
-      const port = await freeLoopbackPort()
-      webParams = { listen: `127.0.0.1:${port}`, publicOrigin: `http://127.0.0.1:${port}`, uiDirectory }
-    }
-    const web = await host.request('host.web.start', webParams)
+    const webPort = await freeLoopbackPort()
+    shaper = await startLoopbackShaper(webPort)
+    const web = await host.request('host.web.start', { listen: `127.0.0.1:${webPort}`, publicOrigin: shaper.origin, uiDirectory })
     if (new URL(web.origin).hostname !== '127.0.0.1') throw Error('Non-loopback Host refused')
     const claimCode = await within((async () => { const deadline = Date.now() + 29000; while (Date.now() < deadline) {
       const match = /one-time Owner GitHub claim code: ([A-Za-z0-9_-]{16,128})/.exec(host.stderr())
       if (match) return match[1]
       await new Promise(resolve => setTimeout(resolve, 25))
     } throw Error('Claim code unavailable') })(), 30000, 'claim readiness')
-    return { root, home, data, origin: web.origin, claimCode, legacyToken: web.administratorToken, provider, close }
+    return { root, home, data, origin: shaper.origin, claimCode, legacyToken: web.administratorToken, provider, setServerToClientBps: shaper.setServerToClientBps, close }
   } catch { await close(); throw Error('Cloud fixture startup failed (raw diagnostics suppressed)') }
 }
