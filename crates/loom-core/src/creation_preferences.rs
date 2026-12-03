@@ -124,9 +124,51 @@ pub fn owner_permission(data_dir: &Path, key: &str) -> Option<String> {
 pub(crate) fn valid_owner_permission(key: &str, value: &str) -> bool {
     match key {
         "install_dependency" | "network" => matches!(value, "allow" | "ask" | "deny"),
-        "write_outside_repo" => matches!(value, "ask" | "deny"),
+        "write_outside_repo" | "workspace_run" => matches!(value, "ask" | "deny"),
         "computer_use" | "git_push" => matches!(value, "allow" | "deny"),
         _ => false,
+    }
+}
+
+/// Workspace execution never inherits the legacy Bot `full` override.
+/// A missing preference asks; malformed persisted authority fails closed.
+pub(crate) fn workspace_run_permission(connection: &Connection) -> Result<&'static str> {
+    let saved = read(connection)?;
+    match saved.as_ref().and_then(|snapshot| snapshot.owner_permissions.get("workspace_run")) {
+        None => Ok("ask"),
+        Some(mode) if mode == "ask" => Ok("ask"),
+        Some(mode) if mode == "deny" => Ok("deny"),
+        Some(_) => anyhow::bail!("Invalid workspace execution permission"),
+    }
+}
+
+#[cfg(test)]
+mod workspace_run_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_execution_defaults_to_ask_and_never_accepts_unbounded_allow() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch("CREATE TABLE creation_preferences(singleton INTEGER PRIMARY KEY, state_json TEXT NOT NULL)").unwrap();
+        assert_eq!(workspace_run_permission(&connection).unwrap(), "ask");
+        for mode in ["ask", "deny"] {
+            assert!(valid_owner_permission("workspace_run", mode));
+            let mut snapshot = Snapshot::default();
+            snapshot.owner_permissions.insert("workspace_run".into(), mode.into());
+            snapshot.validate().unwrap();
+            write(&connection, &snapshot).unwrap();
+            assert_eq!(workspace_run_permission(&connection).unwrap(), mode);
+        }
+        for mode in ["allow", "full", "", "scoped"] {
+            assert!(!valid_owner_permission("workspace_run", mode));
+            let mut snapshot = Snapshot::default();
+            snapshot.owner_permissions.insert("workspace_run".into(), mode.into());
+            assert!(snapshot.validate().is_err());
+            write(&connection, &snapshot).unwrap();
+            assert!(workspace_run_permission(&connection).is_err());
+        }
+        connection.execute("UPDATE creation_preferences SET state_json='{bad'", []).unwrap();
+        assert!(workspace_run_permission(&connection).is_err());
     }
 }
 

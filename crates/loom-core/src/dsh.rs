@@ -17,6 +17,65 @@ use crate::{
 };
 
 pub const MINIMUM_VERSION: &str = "0.2.0-rc.2";
+pub(crate) const REMOTE_ACP_PLUGIN: &str = include_str!("dsh/remote-acp.mjs");
+
+pub(crate) use loom_protocol::run_bundle::DshRemoteSettingsV1;
+
+pub(crate) fn attach_remote_settings(
+    bundle: &mut loom_protocol::run_bundle::RunBundleV1,
+    credential: &crate::team_tool::BuiltinToolBindingCredential,
+    runtime: &FrozenAgentRuntimeConfig,
+    epoch: i64,
+) -> Result<()> {
+    use loom_protocol::run_bundle::{self, BundleArtifact};
+    anyhow::ensure!(runtime.adapter_kind == AdapterKind::DeepseekHarness, "remote_dsh_adapter");
+    let bootstrap = bundle.files.iter().find(|file| file.artifact == BundleArtifact::BootstrapPrompt)
+        .context("remote_dsh_bootstrap_missing")?;
+    let settings = DshRemoteSettingsV1 {
+        schema_version:1, adapter_kind:"deepseek-harness".into(), agent_run_id:bundle.run_id.clone(), execution_epoch:epoch,
+        native_binding_id:credential.native_binding_id.clone(), native_binding_generation:credential.native_binding_generation,
+        expected_native_session_id:credential.native_session_id.clone(),
+        bootstrap_payload_digest:format!("{:x}", Sha256::digest(run_bundle::decode_file(bootstrap)?)),
+        permissions:serde_json::from_value(runtime.permissions.values.clone())?,
+        model:serde_json::from_value(json!({"source":runtime.model.source,"modelId":runtime.model.model_id,"options":runtime.model.options,"dshSource":runtime.model.dsh_source}))?,
+        local_hook:None,
+    };
+    loom_protocol::run_bundle::attach_dsh_remote_settings(bundle, &settings)?;
+    Ok(())
+}
+
+pub(crate) fn remote_settings(bundle: &loom_protocol::run_bundle::RunBundleV1) -> Result<DshRemoteSettingsV1> {
+    loom_protocol::run_bundle::dsh_remote_settings(bundle)?.context("remote_dsh_settings_missing")
+}
+
+pub(crate) fn validate_remote_receipt(receipt: &Value, settings: &DshRemoteSettingsV1) -> Result<()> {
+    anyhow::ensure!(receipt["schemaVersion"] == 1 && receipt["agentRunId"] == settings.agent_run_id
+        && receipt["executionEpoch"] == settings.execution_epoch && receipt["nativeBindingId"] == settings.native_binding_id
+        && receipt["nativeBindingGeneration"] == settings.native_binding_generation
+        && receipt["bootstrapPayloadDigest"] == settings.bootstrap_payload_digest, "remote_dsh_receipt_mismatch");
+    Ok(())
+}
+
+pub(crate) fn enrich_remote_message(settings: &DshRemoteSettingsV1, message: &mut Value) -> Result<()> {
+    if message["method"] != "session/update" { return Ok(()); }
+    let params = message.get_mut("params").context("remote_dsh_params_missing")?;
+    let session = params["sessionId"].as_str().context("remote_dsh_session_missing")?.to_string();
+    let update = &mut params["update"];
+    if !matches!(update["sessionUpdate"].as_str(), Some("tool_call"|"tool_call_update"|"usage_update")) { return Ok(()); }
+    validate_remote_receipt(&update["_meta"]["loomDsh"], settings)?;
+    anyhow::ensure!(update["_meta"]["loomDsh"]["sessionId"] == session, "remote_dsh_update_session_mismatch");
+    if update["sessionUpdate"] == "tool_call" {
+        if let Some(kind) = tool_kind(update["title"].as_str().unwrap_or_default()) { update["kind"] = json!(kind); }
+    } else if update["sessionUpdate"] == "tool_call_update" && matches!(update["status"].as_str(),Some("completed"|"failed")) {
+        let observation = update["_meta"]["loomDshObservation"].clone();
+        apply_tool_observation(&session, update, &observation)?;
+    } else if update["sessionUpdate"] == "usage_update" {
+        let rows = update["_meta"]["dshUsage"].as_array().context("remote_dsh_usage_missing")?;
+        anyhow::ensure!(rows.len() <= 1024 && rows.iter().all(|row| row["schemaVersion"] == 1
+            && row["sessionId"] == session && row["seq"].is_u64() && row["turn"].is_u64()), "remote_dsh_usage_invalid");
+    }
+    Ok(())
+}
 /// The private Hook executor keeps its own upstream dependency closure. It is
 /// not the embedded DSH runtime version and must not follow it.
 const LOCAL_HOOK_DSH_VERSION: &str = "0.1.5-rc.2";
@@ -879,9 +938,15 @@ pub fn enrich_message(root: &Path, message: &mut Value) -> Result<()> {
     {
         bail!("dsh_tool_observation_mismatch");
     }
-    let tool = observation["tool"]
-        .as_str()
-        .context("dsh_tool_name_missing")?;
+    apply_tool_observation(&session_id, update, &observation)?;
+    fs::remove_file(path)?;
+    Ok(())
+}
+
+fn apply_tool_observation(session_id: &str, update: &mut Value, observation: &Value) -> Result<()> {
+    anyhow::ensure!(observation["schemaVersion"] == 1 && observation["sessionId"] == session_id
+        && observation["callId"] == update["toolCallId"] && observation["isError"].is_boolean(), "dsh_tool_observation_mismatch");
+    let tool = observation["tool"].as_str().context("dsh_tool_name_missing")?;
     if let Some(kind) = tool_kind(tool) {
         update["kind"] = json!(kind);
     }
@@ -905,7 +970,6 @@ pub fn enrich_message(root: &Path, message: &mut Value) -> Result<()> {
             update["status"] = json!("failed");
         }
     }
-    fs::remove_file(path)?;
     Ok(())
 }
 
@@ -1281,6 +1345,26 @@ fn private_file(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_observation_reuses_native_exit_facts_and_rejects_wrong_scope() {
+        let settings: DshRemoteSettingsV1 = serde_json::from_value(json!({"schemaVersion":1,
+            "adapterKind":"deepseek-harness","agentRunId":"run","executionEpoch":1,
+            "nativeBindingId":"binding","nativeBindingGeneration":1,"expectedNativeSessionId":null,
+            "bootstrapPayloadDigest":"digest","permissions":{"sandbox_mode":"workspace-write","approval_policy":"never"},
+            "model":{"source":"runtime_default","modelId":"deepseek-harness://runtime-default","options":{},"dshSource":null},"localHook":null})).unwrap();
+        let receipt = json!({"schemaVersion":1,"agentRunId":"run","executionEpoch":1,
+            "nativeBindingId":"binding","nativeBindingGeneration":1,"bootstrapPayloadDigest":"digest","sessionId":"session"});
+        let mut message = json!({"method":"session/update","params":{"sessionId":"session","update":{
+            "sessionUpdate":"tool_call_update","toolCallId":"call","status":"completed","_meta":{
+                "loomDsh":receipt,"loomDshObservation":{"schemaVersion":1,"sessionId":"session","callId":"call",
+                    "tool":"bash","isError":false,"exitCode":7,"signal":null,"timedOut":false,"aborted":false}}}}});
+        enrich_remote_message(&settings,&mut message).unwrap();
+        assert_eq!(message["params"]["update"]["status"],"failed");
+        assert_eq!(message["params"]["update"]["rawOutput"]["exitCode"],7);
+        message["params"]["update"]["_meta"]["loomDsh"]["executionEpoch"] = json!(2);
+        assert!(enrich_remote_message(&settings,&mut message).is_err());
+    }
 
     #[tokio::test]
     async fn dsh_native_configuration_fences_profile_and_credentials() {

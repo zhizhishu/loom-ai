@@ -48,6 +48,8 @@ pub struct ProcessSpec {
     stdin: StdinPolicy,
     #[cfg(windows)]
     application_identity: windows::WindowsApplicationIdentity,
+    #[cfg(windows)]
+    node_script: Option<windows::NodeScriptIdentity>,
     #[cfg(unix)]
     application_identity: application_identity::UnixApplicationIdentity,
 }
@@ -83,12 +85,35 @@ impl ProcessSpec {
         #[cfg(unix)]
         let application_identity = application_identity::capture(&program)?;
         Ok(Self { program, args, cwd, environment, stdin,
-            #[cfg(any(windows,unix))] application_identity })
+            #[cfg(any(windows,unix))] application_identity,
+            #[cfg(windows)] node_script: None })
     }
     pub fn application_identity_digest(&self)->String {
-        #[cfg(windows)] { self.application_identity.digest() }
+        #[cfg(windows)] {
+            match &self.node_script {
+                Some(script) => script.digest(&self.application_identity),
+                None => self.application_identity.digest(),
+            }
+        }
         #[cfg(unix)] { self.application_identity.digest.clone() }
         #[cfg(not(any(windows,unix)))] { unreachable!("unsupported platform cannot admit a process") }
+    }
+    /// The caller has already admitted one official Node package. Script argv is
+    /// fixed here; this is not a general interpreter or arbitrary prefix API.
+    #[cfg(windows)]
+    pub fn new_node_script(program: PathBuf, script: PathBuf, package_json: PathBuf, shim: PathBuf,
+        args: Vec<OsString>, cwd: PathBuf, environment: BTreeMap<OsString, OsString>,
+        stdin: StdinPolicy) -> Result<Self> {
+        if program.file_name().is_none_or(|name| !name.eq_ignore_ascii_case(std::ffi::OsStr::new("node.exe"))) {
+            bail!("process_boundary.invalid_node_interpreter");
+        }
+        let script = script.canonicalize()?;
+        let identity = windows::capture_node_script(&script, &package_json, &shim)?;
+        let mut prefix = vec![script.into_os_string()];
+        prefix.extend(args);
+        let mut spec = Self::new(program, prefix, cwd, environment, stdin)?;
+        spec.node_script = Some(identity);
+        Ok(spec)
     }
     pub fn application(&self) -> &Path { &self.program }
     pub fn arguments(&self) -> &[OsString] { &self.args }
@@ -107,6 +132,12 @@ pub fn inspect_application_identity(path:&Path)->Result<String> {
     #[cfg(windows)] {Ok(windows::capture_application_identity(path)?.digest())}
     #[cfg(unix)] {Ok(application_identity::capture(path)?.digest)}
     #[cfg(not(any(windows,unix)))] {let _=path;bail!("process_boundary.unsupported_platform")}
+}
+
+#[cfg(windows)]
+pub fn inspect_node_script_identity(program: &Path, script: &Path, package_json: &Path, shim: &Path) -> Result<String> {
+    let native = windows::capture_application_identity(program)?;
+    Ok(windows::capture_node_script(script, package_json, shim)?.digest(&native))
 }
 
 /// A successful termination receipt requires both the exact leader handle to

@@ -34,6 +34,7 @@ import {
   ATTACHMENT_OUTPUT_DIR_ENV,
   CLI_ENV,
   applyReadbackForCall,
+  awaitWorkspaceRun,
   ENVELOPE_VERSION,
   EXIT_CODES,
   FILE_GRANT_SCHEMA,
@@ -240,6 +241,65 @@ test('Pi 0.85 SDK distinguishes a returned error flag from a thrown Core rejecti
   assert.match(emptyPlan.content[0].text, /loom_input_required:goal,criteria,tasks/u)
 })
 
+test('R4 pre-aborted run never spawns, including abort during the import gap', async () => {
+  const current = fixture()
+  try {
+    const planned = plan(current, { operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo forbidden'] } })
+    assert.equal(planned.ok, true)
+    let spawned = 0
+    const spawn = () => { spawned++; throw new Error('must not spawn') }
+    const already = new AbortController()
+    already.abort()
+    const before = await runInvocation({ spawn, plan: planned.plan, signal: already.signal })
+    assert.equal(before.isError, true); assert.equal(before.indeterminate, false)
+    const importing = new AbortController()
+    // Same order as managed-host: a plan exists, lazy loading yields, abort arrives, runner starts.
+    await Promise.resolve().then(() => importing.abort())
+    const during = await runInvocation({ spawn, plan: planned.plan, signal: importing.signal })
+    assert.equal(during.isError, true); assert.equal(during.indeterminate, false)
+    assert.equal(spawned, 0)
+  } finally { await rm(current.root, { recursive: true, force: true }) }
+})
+
+test('R4 remote command controls keep request identity and abort does not claim termination', async () => {
+  const requestId = 'wrpc_' + 'a'.repeat(64)
+  const page = (state, events = []) => ({ isError: false, code: '', indeterminate: false, text: JSON.stringify({ requestId, state, events }) })
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo ok'] } }).ok, true)
+  for (const args of [[], [''], ['a', 'b'], ['a\0b']]) {
+    assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args } }).ok, false)
+  }
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.poll', input: { requestId } }).ok, true)
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.poll', input: { requestId: 'invented' } }).ok, false)
+  assert.equal(validateLoomParams({ operation: 'loom.workspace.run', input: { toolId: 'shell.command', args: ['echo'], requestId } }).code, 'loom_identity_not_allowed:requestId')
+  const calls = []
+  const result = await awaitWorkspaceRun({ initial: page('awaitingApproval'), invoke: async (operation, input, sequence) => {
+    calls.push({ operation, input, sequence })
+    return calls.length === 1 ? page('running') : page('completed', [{ body: { kind: 'completed', result: { kind: 'run', exitCode: 0 } } }])
+  } })
+  assert.equal(result.isError, false)
+  const first = { seq: 1, body: { kind: 'output', stream: 'stdout', encoding: 'utf8', text: 'first page' } }
+  const second = { seq: 2, body: { kind: 'completed', result: { kind: 'run', exitCode: 0 } } }
+  const paged = await awaitWorkspaceRun({ initial: { ...page('completed', [first]), text: JSON.stringify({ requestId, state: 'completed', events: [first], hasMore: true, nextAfterSeq: 1 }) },
+    invoke: async (operation, input) => {
+      assert.equal(operation, 'loom.workspace.poll'); assert.equal(input.afterSeq, 1)
+      return page('completed', [second])
+    } })
+  assert.equal(paged.isError, false)
+  assert.deepEqual(JSON.parse(paged.text).events, [first, second])
+  assert.deepEqual(calls.map(call => call.operation), ['loom.workspace.poll', 'loom.workspace.poll'])
+  assert.deepEqual(calls.map(call => call.sequence), [1, 2])
+  assert.ok(calls.every(call => call.input.requestId === requestId))
+  const controller = new AbortController()
+  controller.abort()
+  let cancels = 0
+  const cancelled = await awaitWorkspaceRun({ initial: page('running'), signal: controller.signal, invoke: async operation => {
+    assert.equal(operation, 'loom.workspace.cancel'); cancels++; return page('cancelRequested')
+  } })
+  assert.equal(cancels, 1)
+  assert.equal(cancelled.indeterminate, true)
+  assert.equal(cancelled.isError, true)
+})
+
 const LOOM_OPERATION_NAMES = [
   'loom.status',
   'loom.skill_suggest',
@@ -254,6 +314,9 @@ const LOOM_OPERATION_NAMES = [
   'loom.workspace.list',
   'loom.workspace.read',
   'loom.workspace.write',
+  'loom.workspace.run',
+  'loom.workspace.poll',
+  'loom.workspace.cancel',
   'thread.message.send',
 ]
 
@@ -272,6 +335,9 @@ const EXPECTED_ARGV = {
   'loom.workspace.list': ['workspace', 'list'],
   'loom.workspace.read': ['workspace', 'read'],
   'loom.workspace.write': ['workspace', 'write'],
+  'loom.workspace.run': ['workspace', 'run'],
+  'loom.workspace.poll': ['workspace', 'poll'],
+  'loom.workspace.cancel': ['workspace', 'cancel'],
   'thread.message.send': ['send'],
 }
 
@@ -373,7 +439,7 @@ test('1 · the tool reaches exactly the managed operations through fixed argv wo
     assert.ok(LOOM_INPUT_KEYS[operation], `${operation} must declare its closed input keys`)
   }
   // Anything outside the managed set has no argv and no input keys.
-  for (const operation of ['loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel', 'bash', 'thread.list', '']) {
+  for (const operation of ['bash', 'thread.list', '']) {
     assert.equal(LOOM_OPERATION_ARGV[operation], undefined)
     assert.equal(LOOM_INPUT_KEYS[operation], undefined)
   }
@@ -1328,7 +1394,8 @@ test('17b · shallow workspace schemas are a provider-compatibility projection, 
   assert.deepEqual(
     WORKSPACE_PROVIDER_KEYS.map(key => [key, fields.properties[key].type]),
     [['workspaceId', 'string'], ['path', 'string'], ['limit', 'integer'], ['offset', 'integer'],
-      ['maxBytes', 'integer'], ['data', 'string'], ['requestId', 'string'], ['timeoutMs', 'integer']],
+      ['maxBytes', 'integer'], ['data', 'string'], ['requestId', 'string'], ['timeoutMs', 'integer'],
+      ['toolId', 'string'], ['cwd', 'string'], ['afterSeq', 'integer']],
   )
   // The projection is presentation only: Core's catalog metadata and the closed host checks stand.
   assert.equal(CONTRACTS['loom.workspace.read'].properties.offset.maximum, 18_446_744_073_709_551_616)

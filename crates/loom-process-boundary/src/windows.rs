@@ -10,7 +10,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::ExitStatusExt,
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitStatus,
     ptr::{null, null_mut},
     time::Duration,
@@ -75,10 +75,65 @@ pub(super) struct WindowsApplicationIdentity {
     content_sha256: [u8;32],
 }
 
+#[derive(Clone)]
+pub(super) struct NodeScriptIdentity {
+    members: Vec<(PathBuf, WindowsApplicationIdentity)>,
+}
+
+impl NodeScriptIdentity {
+    pub(super) fn digest(&self, interpreter: &WindowsApplicationIdentity) -> String {
+        let mut hash = Sha256::new();
+        hash.update(b"loom.node-script-installation.v1\0");
+        hash.update(interpreter.digest().as_bytes());
+        for (path, identity) in &self.members {
+            let path = path.to_string_lossy();
+            hash.update((path.len() as u64).to_le_bytes()); hash.update(path.as_bytes());
+            hash.update(identity.digest().as_bytes());
+        }
+        format!("sha256:{:x}", hash.finalize())
+    }
+    fn lock(&self) -> Result<Vec<OwnedHandle>> {
+        self.members.iter().map(|(path, expected)| {
+            let lock = open_application_for_launch(&wide_nul(path.as_os_str(), "node script")?)?;
+            if &application_identity_from_handle(raw_handle(&lock))? != expected {
+                bail!("process_boundary.node_script_changed");
+            }
+            Ok(lock)
+        }).collect()
+    }
+}
+
+pub(super) fn capture_node_script(script: &Path, package_json: &Path, shim: &Path) -> Result<NodeScriptIdentity> {
+    let mut members = Vec::new();
+    for path in [script, package_json, shim] {
+        if !path.is_absolute() { bail!("process_boundary.invalid_node_script"); }
+        let canonical = path.canonicalize()?;
+        use std::os::windows::fs::MetadataExt;
+        let mut current = PathBuf::new();
+        for component in path.components() {
+            current.push(component);
+            if matches!(component, std::path::Component::Normal(_))
+                && std::fs::symlink_metadata(&current)?.file_attributes() & 0x400 != 0 {
+                bail!("process_boundary.invalid_node_script");
+            }
+        }
+        let metadata = std::fs::symlink_metadata(path)?;
+        if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 {
+            bail!("process_boundary.invalid_node_script");
+        }
+        let lock = open_application_for_launch(&wide_nul(canonical.as_os_str(), "node script")?)?;
+        members.push((canonical, application_identity_from_handle(raw_handle(&lock))?));
+    }
+    Ok(NodeScriptIdentity { members })
+}
+
 pub(super) struct WindowsManagedProcess {
     process: OwnedHandle,
     job: OwnedHandle,
     job_name: String,
+    // Node reads the script after CreateProcess returns; keep non-write/delete
+    // share handles until the owned process is released, not just until spawn.
+    _node_script_locks: Vec<OwnedHandle>,
     pid: u32,
     stdin: Option<ProcessStdin>,
     stdout: Option<ProcessStdout>,
@@ -114,6 +169,10 @@ impl WindowsManagedProcess {
                 "process_boundary.invalid_application: application identity changed before launch"
             );
         }
+        let node_script_locks = match &spec.node_script {
+            Some(script) => script.lock()?,
+            None => Vec::new(),
+        };
         let job_name = format!("{RUNTIME_JOB_NAME_PREFIX}{}", uuid::Uuid::new_v4());
         let job = create_kill_on_close_job(&job_name)?;
         let (child_stdin, parent_stdin) = child_read_pipe()?;
@@ -187,6 +246,7 @@ impl WindowsManagedProcess {
             process,
             job,
             job_name,
+            _node_script_locks: node_script_locks,
             pid: process_information.dwProcessId,
             stdin: parent_stdin.map(tokio_file),
             stdout: Some(tokio_file(parent_stdout)),

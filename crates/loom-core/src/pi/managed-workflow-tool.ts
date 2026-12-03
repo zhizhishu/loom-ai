@@ -60,7 +60,7 @@ export const CLI_ENV = "ROVAI_AGENT_CLI"
 /**
  * The only operations this tool may reach, in Core's catalog order: the ten `loom.*` business
  * operations, the three workspace RPC operations a managed delivery needs, and the one ordinary
- * group send. `loom.workspace.run`, the poll/cancel controls, `bash` and MCP stay outside it.
+ * group send plus approved remote run/poll/cancel. Native `bash` and MCP stay outside it.
  */
 export const LOOM_OPERATIONS = Object.freeze([
   "loom.status",
@@ -76,6 +76,9 @@ export const LOOM_OPERATIONS = Object.freeze([
   "loom.workspace.list",
   "loom.workspace.read",
   "loom.workspace.write",
+  "loom.workspace.run",
+  "loom.workspace.poll",
+  "loom.workspace.cancel",
   "thread.message.send",
 ])
 
@@ -94,6 +97,9 @@ export const LOOM_OPERATION_ARGV: Readonly<Record<string, readonly string[]>> = 
   "loom.workspace.list": ["workspace", "list"],
   "loom.workspace.read": ["workspace", "read"],
   "loom.workspace.write": ["workspace", "write"],
+  "loom.workspace.run": ["workspace", "run"],
+  "loom.workspace.poll": ["workspace", "poll"],
+  "loom.workspace.cancel": ["workspace", "cancel"],
   // The one operation outside the `rovai loom` family: the ordinary group send whose `files` names
   // the local copy this bridge materialized under ROVAI_ATTACHMENT_OUTPUT_DIR.
   "thread.message.send": ["send"],
@@ -134,6 +140,9 @@ export const LOOM_INPUT_KEYS: Readonly<Record<string, readonly string[]>> = Obje
   "loom.workspace.list": ["workspaceId", "path", "limit", "requestId", "timeoutMs"],
   "loom.workspace.read": ["workspaceId", "path", "offset", "maxBytes", "requestId", "timeoutMs"],
   "loom.workspace.write": ["workspaceId", "path", "data", "requestId", "timeoutMs"],
+  "loom.workspace.run": ["workspaceId", "toolId", "args", "cwd", "requestId", "timeoutMs"],
+  "loom.workspace.poll": ["requestId", "afterSeq", "limit"],
+  "loom.workspace.cancel": ["requestId"],
   // `thread.message.send` declares exactly five keys in Core's catalog schema. `taskId` is a legacy
   // input alias the Core validator tolerates, not a schema key, so it is not offered here.
   "thread.message.send": ["body", "to", "mentionUser", "publicOnly", "files"],
@@ -156,6 +165,9 @@ export const WORKSPACE_PROVIDER_KEYS = Object.freeze([
   "data",
   "requestId",
   "timeoutMs",
+  "toolId",
+  "cwd",
+  "afterSeq",
 ])
 
 /**
@@ -446,8 +458,20 @@ export function validateLoomParams(
   if (!isRecord(rawInput)) return { ok: false, code: "loom_input_not_object" }
   const allowed = LOOM_INPUT_KEYS[operation] ?? []
   for (const key of Object.keys(rawInput)) {
-    if (FORBIDDEN_INPUT_KEYS.includes(key)) return { ok: false, code: `loom_identity_not_allowed:${key}` }
+    const controlId = key === "requestId" && (operation === "loom.workspace.poll" || operation === "loom.workspace.cancel")
+    if (FORBIDDEN_INPUT_KEYS.includes(key) && !controlId) return { ok: false, code: `loom_identity_not_allowed:${key}` }
     if (!allowed.includes(key)) return { ok: false, code: `loom_input_not_allowed:${key}` }
+  }
+  if (operation === "loom.workspace.poll" || operation === "loom.workspace.cancel") {
+    if (typeof rawInput.requestId !== "string" || !/^wrpc_[0-9a-f]{64}$/.test(rawInput.requestId)) return { ok: false, code: "loom_request_id_invalid" }
+  }
+  if (operation === "loom.workspace.run") {
+    const args = rawInput.args ?? []
+    if (!Array.isArray(args) || (rawInput.toolId === "git.status" ? args.length !== 0
+      : rawInput.toolId !== "shell.command" || args.length !== 1 || typeof args[0] !== "string" || !args[0].trim() || args[0].includes("\0") || Buffer.byteLength(args[0], "utf8") > 8192)) {
+      return { ok: false, code: "loom_command_invalid" }
+    }
+    if (rawInput.cwd !== undefined && rawInput.cwd !== "" && workspacePathProblem(rawInput.cwd, { write: false })) return { ok: false, code: "loom_workspace_cwd_invalid" }
   }
   const schema = contracts?.[operation]
   if (!schema) return { ok: false, code: "loom_contract_missing" }
@@ -650,6 +674,9 @@ export function loomToolDescription(contracts: WorkflowContracts): string {
     "loom.workspace.list": { workspaceId: "mission-workspace-id" },
     "loom.workspace.read": { workspaceId: "mission-workspace-id", path: "deliverables/report.docx" },
     "loom.workspace.write": { workspaceId: "mission-workspace-id", path: "deliverables/report.md", data: "IyBSZXBvcnQ=" },
+    "loom.workspace.run": { toolId: "shell.command", args: ["echo ready"] },
+    "loom.workspace.poll": { requestId: "wrpc_" + "0".repeat(64) },
+    "loom.workspace.cancel": { requestId: "wrpc_" + "0".repeat(64) },
     "thread.message.send": { body: "Delivery attached.", files: ["<localFile path returned by loom.workspace.read>"] },
   }
   const lines = [
@@ -659,6 +686,7 @@ export function loomToolDescription(contracts: WorkflowContracts): string {
     "Examples show JSON shape. Replace example task, member, candidate and artifact identifiers with actual current values. relativePath is a file path relative to the Mission workspace.",
     "A workspace path is always relative to the prepared Mission workspace: no absolute path, no `..`, no backslash and no `.git` component. `loom.workspace.write` stores exactly one file from complete base64 `data` (at most 1 MiB decoded); it cannot create a directory, delete a file, or run anything.",
     "To deliver real bytes (for example a .docx) into the group: call loom.workspace.read with offset 0 and a maxBytes large enough for the whole file. When the read is not truncated this bridge writes one run-private copy and returns its absolute `localFile` path. Pass exactly that path in thread.message.send files; never invent an output path and never paste binary content into body. If the read reports truncated, re-read with a larger maxBytes; there is no local copy for a partial file.",
+    "Remote commands run only on the selected workspace Node. shell.command takes one command text; default is user approval. Directory grants constrain cwd only, not filesystem access. Poll/cancel refer to the observed request, not a new execution. Unknown never means retry the command.",
     "thread.message.send files accepts only a path relative to the Mission workspace or that returned run-private `localFile` path; any other absolute host path is refused.",
   ]
   for (const operation of LOOM_OPERATIONS) {
@@ -1046,6 +1074,69 @@ export type ChildProcess = {
 }
 export type SpawnFn = (command: string, args: readonly string[], options: Record<string, unknown>) => ChildProcess
 
+// Keep one tool invocation alive across approval and Node execution. Every control call has
+// its own CLI identity; only the observed wrpc target is shared. Never retry the run itself.
+export async function awaitWorkspaceRun(options: {
+  initial: RunResult
+  invoke: (operation: string, input: Record<string, unknown>, sequence: number, signal?: AbortSignal) => Promise<RunResult>
+  signal?: AbortSignal
+}): Promise<RunResult> {
+  let result = options.initial
+  let requestId: string | null = null
+  let sequence = 0
+  const events: any[] = []
+  const seen = new Set<number>()
+  let eventBytes = 0
+  while (!result.isError) {
+    let page: any
+    try { page = JSON.parse(result.text) } catch { return failure("loom_workspace_unreadable", "Workspace outcome unknown.", true) }
+    if (typeof page.requestId !== "string" || !/^wrpc_[0-9a-f]{64}$/.test(page.requestId)) return failure("loom_request_id_invalid", "Workspace outcome unknown.", true)
+    if (requestId !== null && requestId !== page.requestId) return failure("loom_request_id_invalid", "Workspace request changed.", true)
+    requestId = page.requestId
+    for (const event of Array.isArray(page.events) ? page.events : []) {
+      if (Number.isSafeInteger(event.seq) && seen.has(event.seq)) continue
+      const bytes = Buffer.byteLength(JSON.stringify(event), "utf8")
+      if (eventBytes + bytes > MAX_ENVELOPE_BYTES) {
+        return failure("loom_workspace_output_limit", JSON.stringify({ requestId, state: page.state,
+          recovery: "Output exceeds the bridge budget. Read workspace poll pages from afterSeq=0; do not rerun the command.",
+          afterSeq: 0, nextAfterSeq: page.nextAfterSeq }), false)
+      }
+      events.push(event)
+      eventBytes += bytes
+      if (Number.isSafeInteger(event.seq)) seen.add(event.seq)
+    }
+    if (options.signal?.aborted) {
+      const cancelled = await options.invoke("loom.workspace.cancel", { requestId }, ++sequence)
+      return cancelled.isError ? cancelled : failure("loom_cancel_requested", "Cancellation requested; poll for Node termination evidence.", true)
+    }
+    if (["completed", "failed", "cancelled", "expired", "denied", "unknown"].includes(page.state)) {
+      if (page.state !== "completed") return failure(`loom_workspace_${page.state}`, JSON.stringify({ ...page, events }), page.state === "unknown")
+      if (page.hasMore) {
+        const next = await options.invoke("loom.workspace.poll", { requestId, afterSeq: page.nextAfterSeq }, ++sequence, options.signal)
+        result = next
+        continue
+      }
+      const terminal = events.find((event: any) => event.body?.kind === "completed")?.body?.result
+      const complete = { ...result, text: JSON.stringify({ ...page, events }) }
+      return terminal?.exitCode === 0 ? complete : failure("loom_workspace_command_failed", complete.text, false)
+    }
+    if (!["awaitingApproval", "awaitingExecution", "queued", "dispatched", "running", "cancelRequested"].includes(page.state)) return failure("loom_workspace_unknown", result.text, true)
+    await new Promise<void>(resolve => {
+      const done = () => { clearTimeout(timer); options.signal?.removeEventListener("abort", done); resolve() }
+      const timer = setTimeout(done, 300)
+      options.signal?.addEventListener("abort", done, { once: true })
+      if (options.signal?.aborted) done()
+    })
+    if (options.signal?.aborted) continue
+    result = await options.invoke("loom.workspace.poll", { requestId, afterSeq: 0 }, ++sequence, options.signal)
+    if (result.isError && options.signal?.aborted) {
+      await options.invoke("loom.workspace.cancel", { requestId }, ++sequence)
+      return failure("loom_cancel_requested", "Cancellation requested; outcome unknown until Node confirms.", true)
+    }
+  }
+  return result
+}
+
 export type RunResult = {
   isError: boolean
   code: string
@@ -1104,11 +1195,14 @@ export async function runInvocation(options: {
   killConfirmMs?: number
 }): Promise<RunResult> {
   const { spawn, plan } = options
+  // Initial remote run must obtain its durable id once launched, but a cancellation
+  // already observed before spawn must never start a command. Controls stay abortable.
+  if (options.signal?.aborted) return failure("loom_cancelled", "LOOM tool call was cancelled before launch.", false)
+  const signal = plan.operation === "loom.workspace.run" ? undefined : options.signal
   const timeoutMs =
     typeof options.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS
   const killConfirmMs =
     typeof options.killConfirmMs === "number" && options.killConfirmMs > 0 ? options.killConfirmMs : KILL_CONFIRM_MS
-  if (options.signal?.aborted) return failure("loom_cancelled", "LOOM tool call was cancelled.", false)
 
   return await new Promise<RunResult>((settle) => {
     let settled = false
@@ -1126,7 +1220,7 @@ export async function runInvocation(options: {
     const detach = (): void => {
       if (timer) clearTimeout(timer)
       if (killTimer) clearTimeout(killTimer)
-      options.signal?.removeEventListener?.("abort", onAbort)
+      signal?.removeEventListener?.("abort", onAbort)
     }
     const finish = (result: RunResult): void => {
       if (settled) return
@@ -1166,14 +1260,19 @@ export async function runInvocation(options: {
       stop("loom_cancelled", "LOOM tool call was cancelled.")
     }
 
-    if (options.signal) {
-      options.signal.addEventListener?.("abort", onAbort, { once: true })
+    if (signal) {
+      signal.addEventListener?.("abort", onAbort, { once: true })
     }
     timer = setTimeout(() => {
       stop("loom_timed_out", "LOOM tool call did not finish in time.")
     }, Math.min(timeoutMs, 10 * 60_000))
 
     try {
+      // Recheck at the actual spawn boundary too, after any lazy setup above.
+      if (options.signal?.aborted) {
+        finish(failure("loom_cancelled", "LOOM tool call was cancelled before launch.", false))
+        return
+      }
       child = spawn(plan.cliPath, plan.argv, {
         // Never a shell: the argv is fixed and stdin carries the parameters.
         shell: false,

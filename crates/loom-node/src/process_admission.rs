@@ -6,7 +6,7 @@ use crate::{
     workspace_authority::WorkspaceAuthority,
 };
 use loom_protocol::process_pipe::ProcessOpenV1;
-use loom_process_boundary::{ProcessSpec, StdinPolicy};
+use loom_process_boundary::ProcessSpec;
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
 pub(crate) fn prepare(
@@ -30,8 +30,14 @@ pub(crate) fn prepare(
         &launch.program_identity,
         launch.catalog_generation,
     )?;
-    let materials = run_bundle::materialize_pipe(data_dir, launch)?;
+    let dsh_modules = if launch.adapter_kind == loom_protocol::run_bundle::ADAPTER_DEEPSEEK_HARNESS {
+        Some(program.dsh_modules()?)
+    } else { None };
+    let materials = run_bundle::materialize_pipe_with_dsh(data_dir, launch, dsh_modules.as_ref())?;
     let mut environment = local_environment(launch, materials.root())?;
+    // Only Node's closed materializer can supply these private native paths.
+    // They are never ProcessOpen environment overrides from A.
+    environment.extend(materials.environment().iter().map(|(name, value)| (name.into(), value.into())));
     if builtin_environment.len() != 3
         || builtin_environment.keys().any(|key| {
             !["ROVAI_AGENT_CLI", "ROVAI_CLI_CONTEXT", "ROVAI_RUN_TMP"]
@@ -48,14 +54,11 @@ pub(crate) fn prepare(
     let referenced = crate::mcp_environment::resolve_launch_environment(data_dir, launch, &local)?;
     referenced.apply(&mut environment);
     let args = materials.args().iter().map(OsString::from).collect();
-    let spec = ProcessSpec::new(
-        program,
+    let spec = program.process_spec(
         args,
         workspace.working_directory().to_path_buf(),
         environment,
-        StdinPolicy::Piped,
-    )
-    .map_err(|_| "pipe_process_spec")?;
+    )?;
     if spec.application_identity_digest() != launch.program_identity {
         return Err("pipe_installation_changed");
     }
@@ -101,6 +104,8 @@ pub(crate) fn local_environment_for_adapter(
         "HOME",
         "USERPROFILE",
         "CODEX_HOME",
+        "PI_CODING_AGENT_DIR",
+        "DSH_HOME",
         "APPDATA",
         "LOCALAPPDATA",
         "XDG_CONFIG_HOME",
@@ -112,7 +117,10 @@ pub(crate) fn local_environment_for_adapter(
     ] {
         // This native configuration directory is chosen by B's Node operator.
         // The controller's closed ProcessOpen environment cannot supply it.
-        if name == "CODEX_HOME" && adapter_kind != "codex-cli" {
+        if (name == "CODEX_HOME" && adapter_kind != "codex-cli")
+            || (name == "PI_CODING_AGENT_DIR" && adapter_kind != "pi")
+            || (name == "DSH_HOME" && adapter_kind != "deepseek-harness")
+        {
             continue;
         }
         if let Some(value) = std::env::var_os(name) {

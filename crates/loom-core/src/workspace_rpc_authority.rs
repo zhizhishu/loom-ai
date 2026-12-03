@@ -179,10 +179,53 @@ pub fn revalidate_dispatch(
         WorkspaceOperation::List { .. } => grant.allow_list,
         WorkspaceOperation::Read { .. } => grant.allow_read,
         WorkspaceOperation::Write { .. } => grant.allow_write,
+        WorkspaceOperation::Run { tool_id, .. } if tool_id == "shell.command" => {
+            validate_execution_authorization(conn, dispatch)?;
+            true
+        }
         WorkspaceOperation::Run { tool_id, .. } => grant.allowed_tools.contains(tool_id),
     };
     if !allowed {
         return Err(RpcErrorCode::ToolDenied);
+    }
+    Ok(())
+}
+
+/// Recheck the persisted Action and current policy in the dispatch transaction.
+/// Possessing a dispatch-shaped JSON object is never sufficient to mint approval.
+pub(crate) fn validate_execution_authorization(conn: &Connection, dispatch: &WorkspaceDispatch) -> Result<(), RpcErrorCode> {
+    let authorization = dispatch.execution_authorization.as_ref().ok_or(RpcErrorCode::ToolDenied)?;
+    if crate::creation_preferences::workspace_run_permission(conn).map_err(|_| RpcErrorCode::ToolDenied)? == "deny" {
+        return Err(RpcErrorCode::ToolDenied);
+    }
+    let saved: Option<(String,String,String,i64,String,Option<String>)> = conn.query_row(
+        "SELECT canonical_input_json,action_digest,agent_run_id,source_agent_run_execution_epoch,status,execute_before
+         FROM action_execution WHERE id=?1 AND action_kind='workspace_run'",
+        [&authorization.action_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
+    ).optional().map_err(|_| RpcErrorCode::StorageUnavailable)?;
+    let (canonical,digest,run,epoch,status,deadline) = saved.ok_or(RpcErrorCode::Unauthorized)?;
+    let input: crate::action::CanonicalActionInput = serde_json::from_str(&canonical).map_err(|_| RpcErrorCode::StorageUnavailable)?;
+    let crate::action::CanonicalActionInput::WorkspaceRun {request,owner_node_id,policy_revision} = input else { return Err(RpcErrorCode::Unauthorized) };
+    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    let deadline = deadline.and_then(|text| chrono::DateTime::parse_from_rfc3339(&text).ok())
+        .map(|date| date.timestamp_millis().max(0) as u64).ok_or(RpcErrorCode::Unauthorized)?;
+    let approval: Option<(String,String)> = conn.query_row("SELECT decision_json,resolved_by_id FROM approval
+        WHERE action_id=?1 AND status='approved' AND resolved_by_type='user' AND resolved_by_id=requested_for_user_id",
+        [&authorization.action_id], |row| Ok((row.get(0)?,row.get(1)?))).optional().map_err(|_| RpcErrorCode::StorageUnavailable)?;
+    let mut approved=approval.is_some();
+    if let Some((decision,user))=approval {
+        let decision:serde_json::Value=serde_json::from_str(&decision).map_err(|_|RpcErrorCode::StorageUnavailable)?;
+        if let Some(source)=decision["sourceApprovalId"].as_str() {
+            let grant=crate::action::workspace_scoped_grant_source(conn,&dispatch.scope.member_id,&user,&request,&owner_node_id,policy_revision,Some(source))
+                .map_err(|_|RpcErrorCode::StorageUnavailable)?;
+            approved=grant.is_some_and(|(id,expiry)|id==source && authorization.expires_at_unix_ms<=expiry.timestamp_millis().max(0) as u64);
+        }
+    }
+    if request != dispatch.request || owner_node_id != dispatch.owner_node_id || policy_revision != dispatch.policy_revision
+        || digest != authorization.action_digest || run != dispatch.scope.run_id || epoch != i64::from(dispatch.scope.attempt)
+        || status != "executing" || !approved || authorization.expires_at_unix_ms > deadline
+        || now >= deadline || now >= authorization.expires_at_unix_ms {
+        return Err(RpcErrorCode::Unauthorized);
     }
     Ok(())
 }

@@ -103,6 +103,8 @@ pub(crate) fn capture_in_existing_transaction(
     let adapter = match params.runtime.as_str() {
         "codex-cli" => AdapterKind::CodexCli,
         "claude-code" | "claude-code-cli" => AdapterKind::ClaudeCodeCli,
+        "pi" => AdapterKind::Pi,
+        "deepseek-harness" => AdapterKind::DeepseekHarness,
         _ => {
             return Err(BundleSourceError::error(
                 "bundle_runtime_unsupported",
@@ -172,9 +174,12 @@ pub(crate) fn capture_in_existing_transaction(
             .cloned()
             .ok_or_else(|| BundleSourceError::error("bundle_selected_mcp_unavailable", name))?;
         if let McpServerDefinition::Stdio { cwd, .. } = &mut definition {
-            // No A absolute path is meaningful on B. The initial portable
-            // contract supports only inheritance from the chosen node workspace.
-            if cwd.as_deref().is_some_and(|value| value != ".") {
+            // Pi/DSH require absent cwd, including refusing explicit dot before
+            // normalization. Preserve legacy Codex/Claude dot inheritance.
+            if cwd.is_some()
+                && (matches!(adapter, AdapterKind::Pi | AdapterKind::DeepseekHarness)
+                    || cwd.as_deref() != Some("."))
+            {
                 return Err(BundleSourceError::error(
                     "bundle_mcp_cwd_not_portable",
                     name,
@@ -188,7 +193,25 @@ pub(crate) fn capture_in_existing_transaction(
     // interpolate A's environment into an exported packet.
     validate_mcp_servers(&servers)?;
     let reference_servers = super::selected_mcp_has_references(&servers);
-    if reference_servers {
+    if matches!(adapter, AdapterKind::Pi | AdapterKind::DeepseekHarness) {
+        // Capture only raw, reference-free native declarations. The regular
+        // projector resolves A's environment and paths, neither of which owns B.
+        for (name, definition) in &servers {
+            if reference_servers {
+                return Err(BundleSourceError::error(
+                    "bundle_mcp_reference_runtime_unsupported", name,
+                ));
+            }
+            if let McpServerDefinition::Stdio { command, .. } = definition {
+                if command.contains(['/', '\\', ':']) {
+                    return Err(BundleSourceError::error("bundle_mcp_command_not_portable", name));
+                }
+            }
+            crate::mcp_projection::mcp_projection_transport_supported(
+                adapter, params.reported_runtime_version.as_deref(), definition.transport_name(),
+            ).map_err(|_| BundleSourceError::error("bundle_selected_mcp_unavailable", name))?;
+        }
+    } else if reference_servers {
         // The projector resolves A's own environment, so it must not see a
         // reference at all: a missing A value would silently drop the server.
         // Only the pure capability check applies here; the value is resolved on
@@ -1071,6 +1094,112 @@ mod tests {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use loom_protocol::run_bundle::BundleArtifact;
 
+    #[test]
+    fn native_selected_mcp_capture_preserves_raw_declarations_and_refuses_cwd_and_references() {
+        use crate::mcp::{
+            CreateMcpServerParams, McpConfigView, McpMutationResult, SetMcpMembersParams,
+            UpdateMcpServerParams,
+        };
+        fn config(result: McpMutationResult) -> McpConfigView {
+            match result {
+                McpMutationResult::Ok { config, .. } => *config,
+                _ => panic!("selected MCP fixture mutation was refused"),
+            }
+        }
+        let directory = std::env::temp_dir()
+            .join(format!("loom-native-mcp-source-{}", uuid::Uuid::new_v4()));
+        let directory = crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
+        let database = Database::open(&directory).unwrap();
+        crate::test_support::seed_test_members(&database).unwrap();
+        let member = AgentProfileService::default().list_profiles(&database).unwrap()[0].agent_id.clone();
+        let known = AgentProfileService::default().all_profile_ids(&database).unwrap();
+        let store = McpConfigStore::new(directory.join("mcp.json"));
+        let definitions = [
+            ("docs", json!({"command":"only-on-b-mcp","args":[],"env":{}})),
+            ("web", json!({"url":"https://example.test/mcp","headers":{}})),
+        ];
+        for (name, definition) in &definitions {
+            let created = config(store.create(CreateMcpServerParams {
+                expected_config_digest: store.get(&known).unwrap().config_digest,
+                definition_json: json!({"mcpServers":{(*name):definition}}).to_string(),
+            }, &known).unwrap());
+            let id = created.servers.iter().find(|server| server.name == *name).unwrap().server_id.clone();
+            config(store.set_members(SetMcpMembersParams {
+                expected_config_digest: created.config_digest,
+                server_id: id, agent_ids: vec![member.clone()], acknowledge_high_risk: true,
+            }, &known).unwrap());
+        }
+        let (_, raw) = store.get_with_raw_readonly(&known).unwrap();
+        let expected = raw.unwrap().mcp_servers;
+        for (runtime, adapter) in [("pi", AdapterKind::Pi), ("deepseek-harness", AdapterKind::DeepseekHarness)] {
+            let params = FreezeMemberBundleParams {
+                member_id: member.clone(), runtime: runtime.into(), reported_runtime_version: None,
+            };
+            let captured = capture_member_bundle_source(&database, &directory, &store, &params).unwrap();
+            assert_eq!(captured.source.servers, expected);
+            let frozen = freeze_member_bundle(&database, &directory, &store, &params).unwrap();
+            assert!(frozen.bundle.files.iter().any(|file| file.artifact == BundleArtifact::McpConfig));
+            // A projector would insert A's execution_root as cwd. The source above
+            // keeps None and a B-only command name without probing that executable.
+            let projected = materialize_member_servers(&store, &McpProjectionRequest {
+                agent_run_id: "run_snapshot", execution_epoch: 1, agent_id: &member,
+                adapter_kind: adapter, reported_runtime_version: None, execution_root: &directory,
+            }, false).unwrap();
+            assert!(matches!(&projected["docs"], McpServerDefinition::Stdio { cwd: Some(_), .. }));
+            for (name, original) in &definitions {
+                let id = store.get(&known).unwrap().servers.iter()
+                    .find(|server| server.name == *name).unwrap().server_id.clone();
+                let mut cases = Vec::new();
+                if *name == "docs" {
+                    for cwd in [".", "subdir", "/a/private/cwd"] {
+                        let mut value = original.clone();
+                        value["cwd"] = json!(cwd);
+                        cases.push((value, "bundle_mcp_cwd_not_portable"));
+                    }
+                    let mut value = original.clone();
+                    value["command"] = json!("/a/private/mcp");
+                    cases.push((value, "bundle_mcp_command_not_portable"));
+                }
+                let mut reference = original.clone();
+                reference[if *name == "docs" { "env" } else { "headers" }] =
+                    json!({"TOKEN":"${NATIVE_SOURCE_TEST_TOKEN}"});
+                cases.push((reference, "bundle_mcp_reference_runtime_unsupported"));
+                for (definition, code) in cases {
+                    config(store.update(UpdateMcpServerParams {
+                        expected_config_digest: store.get(&known).unwrap().config_digest,
+                        server_id: id.clone(),
+                        definition_json: json!({"mcpServers":{(*name):definition}}).to_string(),
+                    }, &known).unwrap());
+                    let error = capture_member_bundle_source(&database, &directory, &store, &params)
+                        .err().expect("native selected MCP capture should refuse this declaration");
+                    assert_eq!(error.downcast_ref::<BundleSourceError>().unwrap().code(), code);
+                    config(store.update(UpdateMcpServerParams {
+                        expected_config_digest: store.get(&known).unwrap().config_digest,
+                        server_id: id.clone(),
+                        definition_json: json!({"mcpServers":{(*name):original}}).to_string(),
+                    }, &known).unwrap());
+                }
+            }
+        }
+        // Legacy adapters still normalize explicit dot cwd to workspace inheritance.
+        let id = store.get(&known).unwrap().servers.iter()
+            .find(|server| server.name == "docs").unwrap().server_id.clone();
+        let mut dot = definitions[0].1.clone();
+        dot["cwd"] = json!(".");
+        config(store.update(UpdateMcpServerParams {
+            expected_config_digest: store.get(&known).unwrap().config_digest, server_id: id,
+            definition_json: json!({"mcpServers":{"docs":dot}}).to_string(),
+        }, &known).unwrap());
+        for runtime in ["codex-cli", "claude-code"] {
+            let captured = capture_member_bundle_source(&database, &directory, &store,
+                &FreezeMemberBundleParams { member_id: member.clone(), runtime: runtime.into(),
+                    reported_runtime_version: None }).unwrap();
+            assert!(matches!(&captured.source.servers["docs"], McpServerDefinition::Stdio { cwd: None, .. }));
+        }
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     // This owner exercises real catalog selection plus real managed Skill
     // source capture. Pure builder fixtures cannot catch accidental inclusion
     // of an unselected catalog entry, stale source reads or preview reuse.
@@ -1253,6 +1382,18 @@ mod tests {
                 .count(),
             2
         );
+        // Both native runtimes now reach the real frozen-source owner without
+        // consulting A's MCP environment/path projector. Launch admission stays closed.
+        for runtime in ["pi", "deepseek-harness"] {
+            let native = FreezeMemberBundleParams {
+                member_id: member.clone(), runtime: runtime.into(),
+                reported_runtime_version: None,
+            };
+            let first = freeze_member_bundle(&database, &directory, &store, &native).unwrap();
+            let again = freeze_member_bundle(&database, &directory, &store, &native).unwrap();
+            assert_eq!(first.bundle.adapter_kind, runtime);
+            assert_eq!(first.bundle, again.bundle);
+        }
         // Exact consent becomes immutable Run source evidence. A later save
         // cannot authorize an older unreviewed snapshot or rewrite a reviewed one.
         use crate::member_capability::{

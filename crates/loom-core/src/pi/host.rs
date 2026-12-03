@@ -26,7 +26,6 @@ use loom_core::{
     command::canonical_json_digest,
     context::PreparedSessionBootstrap,
     managed_process::{
-        ManagedChildStderr, ManagedChildStdin, ManagedChildStdout, ManagedProcess,
         ManagedProcessLaunchSpec, ManagedProcessPurpose, ManagedStdinPolicy,
         ManagedWindowsArgvDialect,
     },
@@ -51,6 +50,7 @@ use crate::{
         AgentRuntimeFleetManager, FleetAcquireRequest, FleetReleaseDisposition,
         RuntimeCompatibilityKey, RuntimeProcessHost,
     },
+    runtime_process::{RemoteRuntimeLaunch, RuntimeProcess, RuntimeStderr, RuntimeStdin, RuntimeStdout},
 };
 
 use super::{
@@ -200,6 +200,12 @@ struct PiManagedSessionState {
     session_id: String,
     session_file: String,
     cwd: String,
+    #[serde(default)]
+    native_session_verified: Option<Value>,
+    #[serde(default)]
+    purge_receipt: Option<Value>,
+    #[serde(default)]
+    bootstrap_payload_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -224,6 +230,8 @@ struct PiManagedGuardState {
     /// P0 step 3: whether the grant refuses `write`/`edit` without a live claim. Echoed for the same
     /// reason as the triple: a Host that acknowledges a different requirement is not this Run's guard.
     requires_claim: bool,
+    #[serde(default)]
+    native_receipt: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -387,8 +395,8 @@ fn pi_epoch_disposition(existing: i64, requested: i64) -> PiEpochDisposition {
 pub(crate) struct PiHost {
     credential_redactor: Option<loom_core::runtime_custom_api::CredentialRedactor>,
     host_instance_id: String,
-    child: Mutex<ManagedProcess>,
-    stdin: Mutex<ManagedChildStdin>,
+    child: Mutex<RuntimeProcess>,
+    stdin: Mutex<RuntimeStdin>,
     pending: Mutex<HashMap<String, PendingPiCommand>>,
     next_id: AtomicU64,
     owner: RwLock<Option<PiRuntimeOwner>>,
@@ -415,6 +423,7 @@ pub(crate) struct PiHost {
     session_file: RwLock<PathBuf>,
     model_identity: RwLock<Option<(String, String, String)>>,
     cwd: PathBuf,
+    remote_settings: Option<loom_protocol::run_bundle::PiRemoteSettingsV1>,
 }
 
 struct PiHostLaunch<'a> {
@@ -782,7 +791,7 @@ impl PiHost {
             ManagedWindowsArgvDialect::MicrosoftCrt,
             "runtime-host:pi",
         )?;
-        let mut child = ManagedProcess::spawn(spec).context("failed to start Pi RPC Host")?;
+        let mut child = RuntimeProcess::spawn(spec).context("failed to start Pi RPC Host")?;
         let stdin = child.take_stdin().context("Pi RPC stdin was unavailable")?;
         let stdout = child
             .take_stdout()
@@ -819,6 +828,7 @@ impl PiHost {
             session_file: RwLock::new(PathBuf::new()),
             model_identity: RwLock::new(None),
             cwd: launch.cwd.to_path_buf(),
+            remote_settings: None,
         });
         Self::spawn_stdout_reader(host.clone(), stdout);
         Self::spawn_stderr_reader(host.clone(), stderr);
@@ -829,7 +839,65 @@ impl PiHost {
         Ok(host)
     }
 
-    fn spawn_stdout_reader(host: Arc<Self>, stdout: ManagedChildStdout) {
+    async fn spawn_remote(
+        remote: RemoteRuntimeLaunch,
+        incoming: mpsc::UnboundedSender<PiIncoming>,
+    ) -> Result<Arc<Self>> {
+        let bundle = remote.frozen.bundle.as_ref().context("remote_pi_bundle_required")?;
+        let mut settings = loom_protocol::run_bundle::pi_remote_settings(bundle)?
+            .context("remote_pi_settings_required")?;
+        anyhow::ensure!(settings.binding.execution_epoch as u64 == remote.frozen.initial_owner.execution_epoch
+            && settings.binding.agent_run_id == remote.frozen.initial_owner.agent_run_id,
+            "remote_pi_owner_mismatch");
+        let mut child = remote.spawn(Vec::new(), Default::default()).await?;
+        let relocated = (|| -> Result<String> {
+            let materialization = child.bundle_materialization().context("remote_pi_materialization_required")?;
+            loom_protocol::run_bundle::relocate_skill_roots(
+                &settings.binding.bootstrap, bundle.source_skill_root.as_deref(),
+                &materialization.skill_root, bundle,
+            ).map_err(anyhow::Error::msg)
+        })();
+        let relocated = match relocated {
+            Ok(value) => value,
+            Err(error) => {
+                child.confirm_remote_cleanup(Duration::from_secs(5)).await?;
+                return Err(error);
+            }
+        };
+        settings.binding.bootstrap_payload_digest = format!("{:x}", Sha256::digest(relocated.as_bytes()));
+        settings.binding.bootstrap = relocated;
+        let streams = (child.take_stdin(), child.take_stdout(), child.take_stderr());
+        let (Some(stdin), Some(stdout), Some(stderr)) = streams else {
+            child.confirm_remote_cleanup(Duration::from_secs(5)).await?;
+            bail!("remote_pi_streams_missing");
+        };
+        let document: PiHostBindingDocument = serde_json::from_value(serde_json::to_value(&settings.binding)?)?;
+        let host = Arc::new(Self {
+            credential_redactor: None,
+            host_instance_id: document.host_instance_id.clone(),
+            child: Mutex::new(child), stdin: Mutex::new(stdin),
+            pending: Mutex::new(HashMap::new()), next_id: AtomicU64::new(1),
+            owner: RwLock::new(None), incoming,
+            alive: AtomicBool::new(true), poisoned: AtomicBool::new(false),
+            provider_registration_failed: AtomicBool::new(false), streaming: AtomicBool::new(false),
+            retire_after_steer: AtomicBool::new(false), sequence: AtomicU64::new(0),
+            executable_path: PathBuf::from(&remote.frozen.target.program),
+            builtin_tools: Some(remote.builtin.clone()),
+            config_root: PathBuf::new(), binding_path: PathBuf::new(),
+            binding_generation: AtomicU64::new(1),
+            binding_document: RwLock::new(Some(document)),
+            managed_session_state: RwLock::new(None), file_grant: None,
+            purge_receipt_path: None, guard_state: RwLock::new(None),
+            session_id: RwLock::new(String::new()), session_file: RwLock::new(PathBuf::new()),
+            model_identity: RwLock::new(None), cwd: PathBuf::from(&remote.frozen.target.workspace_root),
+            remote_settings: Some(settings),
+        });
+        Self::spawn_stdout_reader(host.clone(), stdout);
+        Self::spawn_stderr_reader(host.clone(), stderr);
+        Ok(host)
+    }
+
+    fn spawn_stdout_reader(host: Arc<Self>, stdout: RuntimeStdout) {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
             let mut protocol_started = false;
@@ -981,7 +1049,7 @@ impl PiHost {
         });
     }
 
-    fn spawn_stderr_reader(host: Arc<Self>, stderr: ManagedChildStderr) {
+    fn spawn_stderr_reader(host: Arc<Self>, stderr: RuntimeStderr) {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             loop {
@@ -1159,8 +1227,8 @@ impl PiHost {
             || state.host_instance_id != self.host_instance_id
             || state.host_binding_generation != binding.host_binding_generation
             || state.session_id.trim().is_empty()
-            || !Path::new(&state.session_file).is_absolute()
-            || !Path::new(&state.cwd).is_absolute()
+            || (self.remote_settings.is_none() && (!Path::new(&state.session_file).is_absolute()
+                || !Path::new(&state.cwd).is_absolute()))
         {
             bail!("Pi managed Session state failed Host/Binding validation");
         }
@@ -1247,6 +1315,9 @@ impl PiHost {
                 PiActivationFailureKind::ActivationFailed,
                 "Pi Host is not quiescent for Session activation",
             ));
+        }
+        if self.remote_settings.is_some() {
+            return self.activate_remote(seed, frozen_runtime).await;
         }
         let generation = self.binding_generation.fetch_add(1, Ordering::AcqRel) + 1;
         // A guarded Host is bound to exactly one Run: its guard, its grant file and its log were all
@@ -1437,15 +1508,7 @@ impl PiHost {
             };
             available_thinking_levels =
                 crate::agent_runtime_adapter::pi_thinking_levels(selected_model);
-            if activated_state
-                .pointer("/data/model/provider")
-                .and_then(Value::as_str)
-                != Some(provider.as_str())
-                || activated_state
-                    .pointer("/data/model/id")
-                    .and_then(Value::as_str)
-                    != Some(model_id.as_str())
-            {
+            if !host_model_matches(&activated_state, &provider, &model_id) {
                 self.command(
                     "set_model",
                     json!({"provider": provider, "modelId": model_id}),
@@ -1551,6 +1614,96 @@ impl PiHost {
         })
     }
 
+    async fn activate_remote(
+        &self, seed: &PiBindingSeed, runtime: &FrozenAgentRuntimeConfig,
+    ) -> Result<ActivatedPiSession> {
+        let settings = self.remote_settings.as_ref().context("remote_pi_settings_required")?;
+        let binding = &settings.binding;
+        anyhow::ensure!(binding.agent_run_id == seed.agent_run_id
+            && binding.execution_epoch == seed.execution_epoch
+            && binding.native_binding_id == seed.native_binding_id
+            && binding.native_binding_generation == seed.native_binding_generation
+            && binding.expected_native_session_id == seed.expected_native_session_id,
+            "remote_pi_binding_mismatch");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if self.managed_session_state.read().await.is_some()
+                && (settings.file_grant.is_none() || self.guard_state.read().await.is_some()) { break; }
+            anyhow::ensure!(self.is_alive() && tokio::time::Instant::now() < deadline,
+                "remote_pi_native_receipt_missing");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let state = self.command("get_state", json!({})).await?;
+        let session = self.managed_session_state.read().await.clone().context("remote_pi_session_missing")?;
+        let id = state.pointer("/data/sessionId").and_then(Value::as_str).context("remote_pi_session_missing")?;
+        let file = state.pointer("/data/sessionFile").and_then(Value::as_str).context("remote_pi_session_file_missing")?;
+        anyhow::ensure!(uuid::Uuid::parse_str(id)?.hyphenated().to_string() == id
+            && binding.expected_native_session_id.as_deref().is_none_or(|expected| expected == id)
+            && session.schema_version == 3 && session.extension_version == PI_HOST_EXTENSION_VERSION
+            && session.host_instance_id == self.host_instance_id && session.host_binding_generation == 1
+            && session.session_id == id && session.session_file == file
+            && session.cwd == self.cwd.to_string_lossy()
+            && session.native_session_verified == Some(json!({"sessionId":id,"cwd":session.cwd}))
+            && session.bootstrap_payload_digest.as_deref() == Some(binding.bootstrap_payload_digest.as_str()),
+            "remote_pi_session_evidence_mismatch");
+        if let Some(grant) = &settings.file_grant {
+            let observed = self.guard_state.read().await.clone().context("remote_pi_guard_missing")?;
+            anyhow::ensure!(observed.schema_version == super::PI_MANAGED_GUARD_SCHEMA_VERSION
+                && observed.extension_version == PI_HOST_EXTENSION_VERSION
+                && observed.host_instance_id == self.host_instance_id && observed.host_binding_generation == 1
+                && observed.run_id == grant.run_id && observed.bot_id == grant.bot_id
+                && observed.execution_epoch == grant.execution_epoch && observed.allowed_tools == grant.allowed_tools
+                && observed.workspace_real == session.cwd && observed.expires_at_epoch_ms == grant.expires_at_epoch_ms
+                && observed.claim_id == grant.claim_id && observed.fence_generation == grant.fence_generation
+                && observed.lease_expires_at_epoch_ms == grant.lease_expires_at_epoch_ms
+                && observed.requires_claim == grant.requires_claim && now_epoch_ms() < grant.expires_at_epoch_ms,
+                "remote_pi_guard_mismatch");
+            let receipt = observed.native_receipt.context("remote_pi_guard_receipt_missing")?;
+            let ready = &receipt["guardReady"];
+            anyhow::ensure!(ready["t"] == "guard_ready" && ready["runId"] == grant.run_id
+                && ready["botId"] == grant.bot_id && ready["workspaceReal"] == observed.workspace_real
+                && ready["expiresAtEpochMs"] == grant.expires_at_epoch_ms
+                && receipt["guardSelftest"]["t"] == "guard_selftest"
+                && receipt["guardSelftest"]["failures"] == 0, "remote_pi_guard_not_ready");
+        }
+        if settings.pi_purge.is_some() {
+            let receipt = session.purge_receipt.as_ref().context("remote_pi_purge_receipt_missing")?;
+            anyhow::ensure!(receipt["schema"] == "loom.pi-purge.receipt.v1"
+                && receipt["runtimeEvidence"] == "native_extension_local" && receipt["hook"] == "session_start"
+                && receipt["runId"] == seed.agent_run_id && receipt["botId"] == settings.file_grant.as_ref().context("remote_pi_purge_grant_missing")?.bot_id
+                && receipt["executionEpoch"] == seed.execution_epoch && receipt["mode"] == "append"
+                && receipt["activated"] == true && receipt["providerPromptSeen"] == false,
+                "remote_pi_purge_refused");
+        }
+        anyhow::ensure!(runtime.model.options.as_object().is_some_and(|options| options.keys().all(|key| key == "thinking_level")), "remote_pi_model_options_invalid");
+        self.configure_remote_model(&state, runtime).await?;
+        let final_state = self.command("get_state", json!({})).await?;
+        anyhow::ensure!(final_state.pointer("/data/sessionId").and_then(Value::as_str) == Some(id)
+            && final_state.pointer("/data/sessionFile").and_then(Value::as_str) == Some(file), "remote_pi_session_changed");
+        let (provider, model, thinking, images) = validate_host_model_state(&final_state, &runtime.model.model_id)?;
+        anyhow::ensure!(runtime.model.options.get("thinking_level").and_then(Value::as_str).is_none_or(|level| level == thinking), "remote_pi_thinking_mismatch");
+        *self.session_id.write().await = id.to_string();
+        *self.session_file.write().await = PathBuf::from(file);
+        *self.model_identity.write().await = Some((provider.clone(), model.clone(), thinking.clone()));
+        Ok(ActivatedPiSession { session_id:id.to_string(), session_file:PathBuf::from(file),
+            model_fingerprint:short_digest(format!("{provider}\0{model}\0{thinking}").as_bytes()), model_supports_images:images })
+    }
+
+    async fn configure_remote_model(&self, state: &Value, runtime: &FrozenAgentRuntimeConfig) -> Result<()> {
+        if runtime.model.model_id != PI_RUNTIME_DEFAULT_MODEL_ID {
+            let (provider, model) = parse_explicit_model_id(&runtime.model.model_id)?;
+            // set_model resets native thinking, even for the already selected model.
+            if !host_model_matches(state, &provider, &model) {
+                self.command("set_model", json!({"provider":provider,"modelId":model})).await?;
+            }
+        }
+        if let Some(level) = runtime.model.options.get("thinking_level") {
+            anyhow::ensure!(level.is_string(), "remote_pi_thinking_invalid");
+            self.command("set_thinking_level", json!({"level":level})).await?;
+        }
+        Ok(())
+    }
+
     async fn await_purge_receipt(&self, seed: &PiBindingSeed, previous_size: u64) -> Result<()> {
         let path = self.purge_receipt_path.as_ref()
             .context("pi_purge_not_staged")?;
@@ -1619,8 +1772,12 @@ impl PiHost {
         {
             bail!("Pi Host binding changed before cleanup");
         }
-        std::fs::remove_file(&self.binding_path)
-            .context("failed to clear the private Pi Host binding")?;
+        if self.remote_settings.is_some() {
+            self.child.lock().await.confirm_remote_cleanup(Duration::from_secs(5)).await?;
+        } else {
+            std::fs::remove_file(&self.binding_path)
+                .context("failed to clear the private Pi Host binding")?;
+        }
         *self.binding_document.write().await = None;
         *current = None;
         Ok(())
@@ -1681,6 +1838,9 @@ impl PiHost {
             tokio::time::timeout_at(deadline, child.wait()).await,
             Ok(Ok(_))
         );
+        if self.remote_settings.is_some() {
+            return child.confirm_remote_cleanup(deadline.saturating_duration_since(tokio::time::Instant::now())).await.is_ok();
+        }
         let _ = std::fs::remove_dir_all(&self.config_root);
         reaped
     }
@@ -1698,6 +1858,9 @@ impl PiHost {
             let _ = timeout(Duration::from_secs(1), child.wait()).await;
         }
         let _ = child.force_terminate_tree();
+        if self.remote_settings.is_some() {
+            return child.confirm_remote_cleanup(Duration::from_secs(5)).await.is_ok();
+        }
         let _ = std::fs::remove_dir_all(&self.config_root);
         reaped_gracefully
     }
@@ -1976,6 +2139,9 @@ impl PiRuntime {
         *self.final_stop_reason.write().await = None;
         self.active_tool_executions.lock().await.clear();
         self.validate_images(images)?;
+        if let Some(settings) = &self.host.remote_settings {
+            anyhow::ensure!(settings.file_grant.as_ref().is_none_or(|grant| now_epoch_ms() < grant.expires_at_epoch_ms), "remote_pi_grant_expired");
+        }
         if let Some(grant) = self.host.file_grant.as_ref() {
             self.host.await_guard_ready(grant).await?;
         }
@@ -2269,12 +2435,35 @@ impl PiRuntime {
     ///
     /// See [`PiHost::reissue_guard_grant`]. `Ok(false)` means nothing moved (no guarded grant, or the
     /// document already carries this claim), which is the common case for an ordinary chat Run.
-    pub(crate) fn reissue_file_grant(
+    pub(crate) async fn reissue_file_grant(
         &self,
         claim: Option<&LiveClaim>,
         requires_claim: bool,
         now_ms: i64,
     ) -> Result<bool> {
+        if let Some(settings) = &self.host.remote_settings {
+            let changed = match &settings.file_grant {
+                Some(grant) => {
+                    let initial = PiFileGrant {
+                        schema:grant.schema.clone(), run_id:grant.run_id.clone(), bot_id:grant.bot_id.clone(),
+                        execution_epoch:grant.execution_epoch, workspace_real:String::new(),
+                        allowed_tools:grant.allowed_tools.clone(), expires_at_epoch_ms:grant.expires_at_epoch_ms,
+                        log_path:String::new(), claim_id:grant.claim_id.clone(), fence_generation:grant.fence_generation,
+                        lease_expires_at_epoch_ms:grant.lease_expires_at_epoch_ms, requires_claim:grant.requires_claim,
+                    };
+                    initial.reissued_for_claim(claim, requires_claim, now_ms)
+                        .map_or(true, |updated| updated != initial) || initial.is_expired(now_ms)
+                }
+                None => claim.is_some() || requires_claim,
+            };
+            if changed {
+                self.stopping.store(true, Ordering::Release);
+                self.host.poisoned.store(true, Ordering::Release);
+                self.host.child.lock().await.confirm_remote_cleanup(Duration::from_secs(5)).await?;
+                bail!("remote_pi_dynamic_grant_refresh_unsupported_host_stopped");
+            }
+            return Ok(false);
+        }
         self.host.reissue_guard_grant(claim, requires_claim, now_ms)
     }
 
@@ -2285,12 +2474,9 @@ impl PiRuntime {
     async fn cleanup_for_release(&self) -> Result<()> {
         self.stopping.store(true, Ordering::Release);
         self.pending_ui.lock().await.clear();
-        let session_result = validate_native_session_file(
-            &self.session_file,
-            &self.session_id,
-            &self.host.cwd,
-            true,
-        );
+        let session_result = if self.host.remote_settings.is_some() { Ok(()) } else {
+            validate_native_session_file(&self.session_file, &self.session_id, &self.host.cwd, true)
+        };
         if session_result.is_err() {
             self.mark_failed_closed();
         }
@@ -2404,6 +2590,7 @@ pub struct PiAgentRunRuntimeRequest<'a> {
     /// attachment's `sourcePath` dangling. It is handed to the Host as one environment value; it is
     /// not a new grant, a new record field or a wire change.
     pub attachment_output_root: &'a Path,
+    pub(crate) remote_launch: Option<RemoteRuntimeLaunch>,
 }
 
 impl PiRpcRuntimeAdapter {
@@ -2431,6 +2618,9 @@ impl PiRpcRuntimeAdapter {
     ) -> Result<Arc<PiRuntime>> {
         if request.frozen_runtime.adapter_kind != AdapterKind::Pi {
             bail!("Pi Runtime received a non-Pi AgentRun");
+        }
+        if request.remote_launch.is_some() {
+            return self.ensure_remote_agent_run_runtime(request).await;
         }
         let creation_key = (request.agent_run_id.to_string(), request.execution_epoch);
         let creation_gate = {
@@ -2468,7 +2658,7 @@ impl PiRpcRuntimeAdapter {
                         request.live_claim,
                         request.requires_claim,
                         now_epoch_ms(),
-                    )?;
+                    ).await?;
                     return Ok(existing);
                 }
                 PiEpochDisposition::ReuseOrRetireSame | PiEpochDisposition::ReplaceOlder => {}
@@ -2681,6 +2871,72 @@ impl PiRpcRuntimeAdapter {
         Ok(runtime)
     }
 
+    async fn ensure_remote_agent_run_runtime(
+        &self, request: PiAgentRunRuntimeRequest<'_>,
+    ) -> Result<Arc<PiRuntime>> {
+        anyhow::ensure!(request.frozen_runtime.environment.is_none() && request.frozen_runtime.custom_api.is_none(),
+            "remote_pi_A_environment_refused");
+        let remote = request.remote_launch.clone().context("remote_pi_launch_required")?;
+        let bundle = remote.frozen.bundle.as_ref().context("remote_pi_bundle_required")?;
+        let settings = loom_protocol::run_bundle::pi_remote_settings(bundle)?.context("remote_pi_settings_required")?;
+        let creation_key = (request.agent_run_id.to_string(), request.execution_epoch);
+        let gate = {
+            let mut gates = self.runtime_creation.lock().map_err(|_| anyhow::anyhow!("Pi creation gate poisoned"))?;
+            gates.retain(|_, gate| gate.strong_count() > 0);
+            let gate = gates.get(&creation_key).and_then(Weak::upgrade).unwrap_or_else(|| Arc::new(Mutex::new(())));
+            gates.insert(creation_key, Arc::downgrade(&gate));
+            gate
+        };
+        let _creation = gate.lock().await;
+        if let Some(existing) = self.active.lock().await.get(request.agent_run_id).cloned() {
+            anyhow::ensure!(existing.agent_run_epoch() == request.execution_epoch, "remote_pi_epoch_conflict");
+            if existing.host.is_alive() {
+                let child = existing.host.child.lock().await;
+                anyhow::ensure!(child.remote_key() == Some(&remote.frozen.key), "remote_pi_process_conflict");
+                drop(child);
+                let original = existing.host.remote_settings.as_ref().context("remote_pi_local_host_conflict")?;
+                anyhow::ensure!(original.binding.native_binding_id == settings.binding.native_binding_id
+                    && original.binding.native_binding_generation == settings.binding.native_binding_generation,
+                    "remote_pi_native_binding_conflict");
+                existing.reissue_file_grant(request.live_claim, request.requires_claim, now_epoch_ms()).await?;
+                return Ok(existing);
+            }
+            bail!("remote_pi_dead_host_requires_explicit_recovery");
+        }
+        let seed = PiBindingSeed {
+            agent_run_id:request.agent_run_id.to_string(), execution_epoch:request.execution_epoch,
+            native_binding_id:request.native_binding_id.to_string(), native_binding_generation:request.native_binding_generation,
+            expected_native_session_id:request.native_session_id.map(str::to_string),
+            bootstrap:settings.binding.bootstrap.clone(), bootstrap_payload_digest:settings.binding.bootstrap_payload_digest.clone(),
+        };
+        let compatibility = format!("{}:{}:{}", request.runtime_compatibility_digest, request.agent_run_id, request.execution_epoch);
+        let incoming = self.incoming.clone();
+        let lease = self.fleet.acquire(FleetAcquireRequest {
+            agent_run_id:request.agent_run_id.to_string(), execution_epoch:request.execution_epoch,
+            adapter_kind:AdapterKind::Pi,
+            compatibility:RuntimeCompatibilityKey::member_session(request.camp_id, request.agent_id, Some(request.native_binding_id), &compatibility),
+        }, move || async move {
+            Ok(RuntimeProcessHost::Pi(PiHost::spawn_remote(remote, incoming).await?))
+        }).await?;
+        let host = lease.host.into_pi()?;
+        let activation = match host.activate_remote(&seed, request.frozen_runtime).await {
+            Ok(value) => value,
+            Err(error) => {
+                self.fleet.release(request.agent_run_id, request.execution_epoch, FleetReleaseDisposition::Stop).await;
+                return Err(error);
+            }
+        };
+        let owner = PiRuntimeOwner { agent_run_id:request.agent_run_id.to_string(), execution_epoch:request.execution_epoch,
+            native_prompt_id:request.native_prompt_id.to_string(), delivery_id:request.delivery_id.to_string() };
+        if let Err(error) = host.bind(owner.clone()).await {
+            self.fleet.release(request.agent_run_id, request.execution_epoch, FleetReleaseDisposition::Stop).await;
+            return Err(error);
+        }
+        let runtime = PiRuntime::from_host(owner, request.camp_id.to_string(), host, activation);
+        self.active.lock().await.insert(request.agent_run_id.to_string(), runtime.clone());
+        Ok(runtime)
+    }
+
     pub async fn get_agent_run(
         &self,
         agent_run_id: &str,
@@ -2709,7 +2965,7 @@ impl PiRpcRuntimeAdapter {
         let Some(runtime) = self.get_agent_run(agent_run_id, execution_epoch).await else {
             return Ok(false);
         };
-        runtime.reissue_file_grant(claim, requires_claim, now_epoch_ms())
+        runtime.reissue_file_grant(claim, requires_claim, now_epoch_ms()).await
     }
 
     pub(crate) async fn pending_ui(&self, thread_id: Option<&str>) -> Vec<Value> {
@@ -3164,6 +3420,11 @@ fn validate_host_session_state(
         }
     }
     Ok((session_id, session_file))
+}
+
+fn host_model_matches(state: &Value, provider: &str, model: &str) -> bool {
+    state.pointer("/data/model/provider").and_then(Value::as_str) == Some(provider)
+        && state.pointer("/data/model/id").and_then(Value::as_str) == Some(model)
 }
 
 fn validate_host_model_state(
@@ -4123,6 +4384,20 @@ done
                 usize::from(!restore)
             );
             assert!(!commands.iter().any(|command| command == "prompt"));
+
+            // Exercise the remote consumer's exact model-RPC seam against the same
+            // native fixture, not a cached identity or only a pure predicate.
+            host.command("switch_session", json!({"sessionPath":session_file})).await.unwrap();
+            let restored = host.command("get_state", json!({})).await.unwrap();
+            std::fs::write(root.join("requests.jsonl"), "").unwrap();
+            host.configure_remote_model(&restored, &frozen).await.unwrap();
+            let remote_state = host.command("get_state", json!({})).await.unwrap();
+            assert_eq!(remote_state["data"]["thinkingLevel"], observed);
+            let requests = std::fs::read_to_string(root.join("requests.jsonl")).unwrap();
+            let commands = requests.lines().map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .map(|message| message["type"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+            assert_eq!(commands.iter().filter(|command| *command == "set_model").count(), switches);
+            assert_eq!(commands.iter().filter(|command| *command == "set_thinking_level").count(), usize::from(requested.is_some()));
         }
         host.shutdown_and_reap().await;
         std::fs::remove_dir_all(root).unwrap();

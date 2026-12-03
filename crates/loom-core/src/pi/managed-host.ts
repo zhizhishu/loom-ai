@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
 // The managed workflow bridge is the single canonical source of the one Core business tool the
 // `workspace_workflow` policy adds. It has no import side effects (crypto/fs/path only) and grants
@@ -11,6 +11,7 @@ import {
   LOOM_TOOL_NAME,
   WORKFLOW_CONTRACT_FILE,
   applyReadbackForCall,
+  awaitWorkspaceRun,
   loomToolDescription,
   loomToolParameters,
   piToolResult,
@@ -220,7 +221,7 @@ function validateFileAccess(binding: any): void {
  * started with*; the executed guard writes its own `guard_ready`/`guard_selftest` lines into
  * `runGrant.logPath`, and Core must require BOTH before it sends a prompt.
  */
-function publishGuardState(ctx: any, binding: any): void {
+function publishGuardState(ctx: any, binding: any, nativeReceipt?: any): void {
   const grant = readRunGrant();
   if (grant === null) return;
   ctx.ui.setStatus(
@@ -241,11 +242,12 @@ function publishGuardState(ctx: any, binding: any): void {
       fenceGeneration: grant.fenceGeneration,
       leaseExpiresAtEpochMs: grant.leaseExpiresAtEpochMs,
       requiresClaim: grant.requiresClaim,
+      ...(nativeReceipt ? { nativeReceipt } : {}),
     }),
   );
 }
 
-function publishManagedSessionState(ctx: any, current: any): void {
+function publishManagedSessionState(ctx: any, current: any, native?: any): void {
   const sessionFile = ctx.sessionManager.getSessionFile();
   const sessionId = ctx.sessionManager.getSessionId();
   const cwd = ctx.sessionManager.getCwd();
@@ -262,8 +264,75 @@ function publishManagedSessionState(ctx: any, current: any): void {
       sessionId,
       sessionFile,
       cwd,
+      ...(native ?? {}),
     }),
   );
+}
+
+function readNativeRecords(file: string, limit: number): any[] {
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > limit) throw new Error("native_receipt_invalid");
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+}
+
+async function publishRemoteNativeState(ctx: any, binding: any): Promise<void> {
+  const id = ctx.sessionManager.getSessionId();
+  const cwd = ctx.sessionManager.getCwd();
+  const file = ctx.sessionManager.getSessionFile();
+  const header = ctx.sessionManager.getHeader();
+  if (!header || header.id !== id || realpathSync(header.cwd) !== realpathSync(cwd)
+    || (binding.expectedNativeSessionId !== null && binding.expectedNativeSessionId !== id)) {
+    throw new Error("native_session_identity_invalid");
+  }
+  // A fresh native session may not have flushed yet; exact resume must have a real header on disk.
+  if (existsSync(file) || binding.expectedNativeSessionId !== null) {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("native_session_file_invalid");
+    if (stat.size > 0 || binding.expectedNativeSessionId !== null) {
+      const fd = openSync(file, "r");
+      const buffer = Buffer.alloc(64 * 1024);
+      let bytes;
+      try { bytes = readSync(fd, buffer, 0, buffer.length, 0); } finally { closeSync(fd); }
+      const newline = buffer.subarray(0, bytes).indexOf(10);
+      if (newline < 0) throw new Error("native_session_header_missing");
+      const disk = JSON.parse(buffer.subarray(0, newline).toString("utf8"));
+      if (disk?.type !== "session" || disk.id !== id || realpathSync(disk.cwd) !== realpathSync(cwd)) {
+        throw new Error("native_session_header_invalid");
+      }
+    }
+  }
+  const grant = readRunGrant();
+  const purgePath = process.env.LOOM_PI_PURGE_BINDING_FILE;
+  const purge = purgePath ? JSON.parse(readFileSync(purgePath, "utf8")) : null;
+  const until = Date.now() + 8000;
+  for (;;) {
+    let nativeReceipt, purgeReceipt;
+    try {
+      if (grant) {
+        const records = readNativeRecords(grant.logPath, 128 * 1024);
+        const guardReady = records.findLast(record => record.t === "guard_ready" && record.runId === grant.runId);
+        const guardSelftest = records.findLast(record => record.t === "guard_selftest");
+        if (guardReady && guardSelftest?.failures === 0) nativeReceipt = { guardReady, guardSelftest };
+      }
+      if (purge) {
+        purgeReceipt = readNativeRecords(purge.receiptPath, 128 * 1024).findLast(record => record.hook === "session_start"
+          && record.runId === binding.agentRunId && record.executionEpoch === binding.executionEpoch);
+      }
+    } catch (error: any) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    if ((!grant || nativeReceipt) && (!purge || purgeReceipt)) {
+      publishGuardState(ctx, binding, nativeReceipt);
+      publishManagedSessionState(ctx, binding, {
+        nativeSessionVerified: { sessionId: id, cwd },
+        bootstrapPayloadDigest: binding.bootstrapPayloadDigest,
+        ...(purgeReceipt ? { purgeReceipt } : {}),
+      });
+      return;
+    }
+    if (Date.now() >= until) throw new Error("native_receipt_timeout");
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
 }
 
 function publishFailure(ctx: any, binding: any, phase: string, error: unknown): void {  const message = error instanceof Error ? error.message : String(error);
@@ -354,7 +423,7 @@ function loomRegistration(pi: any): void {
     name: LOOM_TOOL_NAME,
     label: "LOOM workflow",
     description: loomToolDescription(contracts),
-    promptSnippet: "rovai_loom — record delivery evidence, submit a claimed task, move real workspace bytes and attach them (14 managed operations only)",
+    promptSnippet: "rovai_loom — record delivery evidence, submit a claimed task, move real workspace bytes and attach them (17 managed operations; remote commands require Core approval)",
     parameters: loomToolParameters(contracts),
     async execute(toolCallId: string, params: any, signal?: AbortSignal) {
       let binding: any;
@@ -389,11 +458,28 @@ function loomRegistration(pi: any): void {
       } catch {
         return toolFailure("LOOM tool refused: loom_spawn_unavailable");
       }
-      const result = await runInvocation({
+      let result = await runInvocation({
         spawn: spawnFn as any,
         plan: planned.plan,
+        // The runner checks pre-launch abort after lazy import, then preserves a launched
+        // run until its durable request id is known so cancellation can reach B.
         signal,
       });
+      if (planned.plan.operation === "loom.workspace.run") {
+        result = await awaitWorkspaceRun({ initial: result, signal,
+          invoke: async (operation, input, sequence, controlSignal) => {
+            const live = loadBinding()
+            const control = planInvocation({
+              toolCallId: `${toolCallId}:workspace-control:${sequence}`,
+              params: { operation, input }, contracts, grant: readRunGrant(),
+              binding: { agentRunId: live.agentRunId, executionEpoch: live.executionEpoch },
+              nowMs: Date.now(), cliPath, baseEnv: process.env,
+            })
+            if (!control.ok) return { isError: true, code: control.code, text: "Workspace control refused.", indeterminate: true }
+            return runInvocation({ spawn: spawnFn as any, plan: control.plan, signal: controlSignal })
+          },
+        })
+      }
       // A whole-file read is the one result whose bytes must become a durable local file: Pi's own
       // `write` is text-only, so only this bridge can hand the model a real `.docx` to attach. It
       // writes under this Run's attachment output root (never run-tmp, which is retired with the Run)
@@ -438,6 +524,12 @@ export default function (pi: any) {
   pi.on("session_start", async (_event: any, ctx: any) => {
     try {
       const binding = loadBinding();
+      if (process.env.ROVAI_PI_REMOTE_HOST === "1") {
+        // Run after all native session_start handlers, including guard/Purge, can publish evidence.
+        setTimeout(() => { void publishRemoteNativeState(ctx, binding).catch(error =>
+          publishFailure(ctx, binding, "remote_session_start", error)); }, 0);
+        return;
+      }
       publishManagedSessionState(ctx, binding);
       // Binding-side guard ACK: proves this Host was started with the Run's grant. The executed guard
       // writes its own guard_ready/guard_selftest lines; Core requires both before prompting.

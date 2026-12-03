@@ -412,6 +412,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn native_literal_consumers_cannot_mistake_placeholders_for_resolved_credentials() {
+        use loom_protocol::run_bundle::{ADAPTER_DEEPSEEK_HARNESS, ADAPTER_PI};
+        for adapter in [ADAPTER_PI, ADAPTER_DEEPSEEK_HARNESS] {
+            for value in ["${DOCS_TOKEN}", "literal-secret"] {
+                let server = if adapter == ADAPTER_PI {
+                    json!({"name":"docs","transport":"stdio","command":"docs-mcp",
+                        "args":[],"env":{"TOKEN":value}})
+                } else {
+                    json!({"name":"docs","command":"docs-mcp","args":[],
+                        "env":[{"name":"TOKEN","value":value}]})
+                };
+                let document = if adapter == ADAPTER_PI {
+                    let body = json!({"schemaVersion":1,"servers":[server]});
+                    let digest = format!("sha256:{:x}", Sha256::digest(serde_json::to_vec(&body).unwrap()));
+                    json!({"schemaVersion":1,"configDigest":digest,"servers":body["servers"]})
+                } else {
+                    json!([server])
+                };
+                let mut launch = make_launch(mcp_bundle(adapter, &document));
+                launch.adapter_kind = adapter.into();
+                // No bindings file or source variable may be consulted on refusal.
+                let missing = Path::new("missing-native-mcp-bindings");
+                assert_eq!(resolve_with(missing, &launch, &BTreeMap::new(), &|_| {
+                    panic!("refused native declaration read a credential")
+                }).err(), Some("bundle_content"));
+            }
+        }
+    }
+
     fn github_digest(bundle: &RunBundleV1) -> String {
         mcp_environment_references(bundle).unwrap()[0]
             .config_digest

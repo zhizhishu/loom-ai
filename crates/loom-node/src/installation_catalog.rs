@@ -29,6 +29,120 @@ struct Ledger {
     version: u32,
     installations: BTreeMap<String, Installation>,
 }
+#[cfg(windows)]
+fn node_installation(path: &Path, adapter: &str) -> Option<loom_runtime_entrypoint::ResolvedNodeCmdShim> {
+    loom_runtime_entrypoint::inspect_node_cmd_shim(path, adapter)
+}
+
+#[derive(Debug)]
+pub(crate) struct DshNativeModules {
+    pub(crate) root: PathBuf,
+    pub(crate) official: PathBuf,
+    pub(crate) sdk: PathBuf,
+}
+
+impl DshNativeModules {
+    pub(crate) fn validate(&self) -> CatalogResult<()> {
+        if admitted_dsh_module(&self.root, &self.official, "@deepseek-ai/dsh-acp")? != self.official
+            || admitted_dsh_module(&self.root, &self.sdk, "@agentclientprotocol/sdk")? != self.sdk {
+            return Err("dsh_native_module_path");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct AdmittedInstallation {
+    pub(crate) program: PathBuf,
+    #[cfg(windows)]
+    script: Option<loom_runtime_entrypoint::ResolvedNodeCmdShim>,
+}
+impl AdmittedInstallation {
+    /// Only modules placed under the admitted DSH package/installation tree.
+    /// Never resolve from the selected workspace, A config, or ambient NODE_PATH.
+    pub(crate) fn dsh_modules(&self) -> CatalogResult<DshNativeModules> {
+        #[cfg(windows)]
+        let script = self.script.as_ref().map(|entry| entry.script.as_path()).unwrap_or(self.program.as_path());
+        #[cfg(not(windows))]
+        let script = self.program.as_path();
+        // npm entry: <package>/lib/bin.js; packaged launcher: <bundle>/dsh.
+        // Never widen a standalone launcher's trust root to its grandparent.
+        let (root, anchor) = if script.ends_with(Path::new("lib/bin.js")) {
+            let package = script.parent().and_then(Path::parent).ok_or("dsh_native_modules_unavailable")?;
+            let manifest: serde_json::Value = serde_json::from_slice(&fs::read(package.join("package.json"))
+                .map_err(|_| "dsh_native_modules_unavailable")?).map_err(|_| "dsh_native_modules_unavailable")?;
+            if manifest["name"] != "@deepseek-ai/dsh" { return Err("dsh_native_modules_unavailable"); }
+            // <anchor>/node_modules/@deepseek-ai/dsh: dependencies may be
+            // hoisted siblings, but resolution never climbs past this anchor.
+            let modules = package.parent().and_then(Path::parent).ok_or("dsh_native_modules_unavailable")?;
+            if modules.file_name().and_then(|name| name.to_str()) != Some("node_modules") {
+                return Err("dsh_native_modules_unavailable");
+            }
+            (package, modules.parent().ok_or("dsh_native_modules_unavailable")?)
+        } else {
+            let root = self.program.parent().ok_or("dsh_native_modules_unavailable")?;
+            (root, root)
+        };
+        let anchor = anchor.canonicalize().map_err(|_| "dsh_native_modules_unavailable")?;
+        for root in [root.to_path_buf(), anchor.clone()] {
+            let root = root.canonicalize().map_err(|_| "dsh_native_modules_unavailable")?;
+            for modules in [root.join("node_modules"), root.clone()] {
+                let official = modules.join("@deepseek-ai/dsh-acp/lib/index.js");
+                let sdk = modules.join("@agentclientprotocol/sdk/dist/esm/acp.js");
+                if !official.is_file() || !sdk.is_file() { continue; }
+                let official = admitted_dsh_module(&anchor, &official, "@deepseek-ai/dsh-acp")?;
+                let sdk = admitted_dsh_module(&anchor, &sdk, "@agentclientprotocol/sdk")?;
+                return Ok(DshNativeModules { root:anchor, official, sdk });
+            }
+        }
+        Err("dsh_native_modules_unavailable")
+    }
+
+    pub(crate) fn process_spec(self, args: Vec<std::ffi::OsString>, cwd: PathBuf,
+        environment: BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+    ) -> CatalogResult<loom_process_boundary::ProcessSpec> {
+        use loom_process_boundary::{ProcessSpec, StdinPolicy};
+        #[cfg(windows)]
+        if let Some(script) = self.script {
+            return ProcessSpec::new_node_script(self.program, script.script, script.package_json,
+                script.shim, args, cwd, environment, StdinPolicy::Piped).map_err(|_| "pipe_process_spec");
+        }
+        ProcessSpec::new(self.program, args, cwd, environment, StdinPolicy::Piped)
+            .map_err(|_| "pipe_process_spec")
+    }
+}
+
+fn admitted_dsh_module(root: &Path, path: &Path, package: &str) -> CatalogResult<PathBuf> {
+    let relative = path.strip_prefix(root).map_err(|_| "dsh_native_module_path")?;
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        if !matches!(component, std::path::Component::Normal(_)) { return Err("dsh_native_module_path"); }
+        current.push(component);
+        let metadata = fs::symlink_metadata(&current).map_err(|_| "dsh_native_module_path")?;
+        if metadata.file_type().is_symlink() { return Err("dsh_native_module_path"); }
+        #[cfg(windows)] {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 { return Err("dsh_native_module_path"); }
+        }
+    }
+    let canonical = path.canonicalize().map_err(|_| "dsh_native_module_path")?;
+    if !canonical.starts_with(root) { return Err("dsh_native_module_path"); }
+    let mut package_root = canonical.parent();
+    while let Some(directory) = package_root {
+        if !directory.starts_with(root) { break; }
+        let manifest = directory.join("package.json");
+        if manifest.is_file() {
+            let metadata = fs::symlink_metadata(&manifest).map_err(|_| "dsh_native_module_package")?;
+            if metadata.file_type().is_symlink() || metadata.len() > 64 * 1024 { return Err("dsh_native_module_package"); }
+            let value: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).map_err(|_| "dsh_native_module_package")?)
+                .map_err(|_| "dsh_native_module_package")?;
+            if value["name"].as_str() == Some(package) { return Ok(canonical); }
+        }
+        package_root = directory.parent();
+    }
+    Err("dsh_native_module_package")
+}
+
 pub(crate) struct Candidate {
     pub(crate) report: CliReport,
     pub(crate) source_path: PathBuf,
@@ -76,13 +190,31 @@ impl InstallationCatalog {
                 || !seen.insert(report.adapter_kind.clone()) {
                 return Err("pipe_catalog_invalid");
             }
-            let Some(native) = resolve_native_entrypoint(&candidate.source_path, &report.adapter_kind) else {
+            #[cfg(windows)]
+            let script = node_installation(&candidate.source_path, &report.adapter_kind);
+            #[cfg(windows)]
+            let resolved = script.as_ref().map(|entry| entry.interpreter.clone())
+                .or_else(|| resolve_native_entrypoint(&candidate.source_path, &report.adapter_kind));
+            #[cfg(not(windows))]
+            let resolved = resolve_native_entrypoint(&candidate.source_path, &report.adapter_kind);
+            let Some(native) = resolved else {
                 report.path_present = false;
                 report.version = None;
                 reports.push(report);
                 continue;
             };
-            let identity = match loom_process_boundary::inspect_application_identity(&native) {
+            #[cfg(windows)]
+            let inspected = match &script {
+                Some(entry) => {
+                    // Discovery must not report node --version as Pi/DSH's version.
+                    report.version = None;
+                    loom_process_boundary::inspect_node_script_identity(&native, &entry.script, &entry.package_json, &entry.shim)
+                }
+                None => loom_process_boundary::inspect_application_identity(&native),
+            };
+            #[cfg(not(windows))]
+            let inspected = loom_process_boundary::inspect_application_identity(&native);
+            let identity = match inspected {
                 Ok(identity) if valid_identity(&identity) => identity,
                 _ => {
                     report.path_present = false;
@@ -127,28 +259,40 @@ impl InstallationCatalog {
     /// ProcessSpec then captures that same identity and checks it again at spawn.
     pub(crate) fn admit(
         &self, adapter_kind: &str, program: &str, identity: &str, generation: u64,
-    ) -> CatalogResult<PathBuf> {
+    ) -> CatalogResult<AdmittedInstallation> {
         let entry = self.ledger.installations.get(adapter_kind).ok_or("pipe_cli_unreported")?;
         if !valid_identity(identity) || identity != entry.identity || generation != entry.generation {
             return Err("pipe_installation_changed");
         }
-        let native = resolve_native_entrypoint(Path::new(&entry.source_path), adapter_kind)
-            .ok_or("pipe_entrypoint_changed")?;
+        #[cfg(windows)]
+        let script = node_installation(Path::new(&entry.source_path), adapter_kind);
+        #[cfg(windows)]
+        let resolved = script.as_ref().map(|entry| entry.interpreter.clone())
+            .or_else(|| resolve_native_entrypoint(Path::new(&entry.source_path), adapter_kind));
+        #[cfg(not(windows))]
+        let resolved = resolve_native_entrypoint(Path::new(&entry.source_path), adapter_kind);
+        let native = resolved.ok_or("pipe_entrypoint_changed")?;
         let expected = Path::new(&entry.native_path).canonicalize().map_err(|_| "pipe_installation_changed")?;
         let requested = Path::new(program).canonicalize().map_err(|_| "pipe_installation_changed")?;
         if native != expected || requested != expected {
             return Err("pipe_installation_changed");
         }
-        let current = loom_process_boundary::inspect_application_identity(&native)
-            .map_err(|_| "pipe_installation_changed")?;
+        #[cfg(windows)]
+        let inspected = match &script {
+            Some(entry) => loom_process_boundary::inspect_node_script_identity(&native, &entry.script, &entry.package_json, &entry.shim),
+            None => loom_process_boundary::inspect_application_identity(&native),
+        };
+        #[cfg(not(windows))]
+        let inspected = loom_process_boundary::inspect_application_identity(&native);
+        let current = inspected.map_err(|_| "pipe_installation_changed")?;
         if current != identity { return Err("pipe_installation_changed"); }
-        Ok(native)
+        Ok(AdmittedInstallation { program: native, #[cfg(windows)] script })
     }
 }
 
 /// An unknown Windows batch file is metadata only; it is never executed to probe
-/// a version or to launch an R1 process. Only the existing closed official
-/// Codex layout and the explicit native Claude npm layout are recognized.
+/// a version or to launch an R1 process. Native Codex/Claude resolution stays
+/// separate from the catalog's identity-bound Pi/DSH interpreter+script path.
 pub(crate) fn resolve_native_entrypoint(path: &Path, adapter_kind: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -257,6 +401,86 @@ mod tests {
             version: None, path_present: true, installation_identity: None, installation_generation: None,
         }}
     }
+    #[test]
+    fn dsh_modules_resolve_only_under_admitted_installation_with_package_identity() {
+        let root = std::env::temp_dir().join(format!("loom-dsh-modules-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let launcher = root.join("dsh"); fs::write(&launcher, b"launcher").unwrap();
+        for (name, entry) in [("@deepseek-ai/dsh-acp", "lib/index.js"), ("@agentclientprotocol/sdk", "dist/esm/acp.js")] {
+            let package = root.join("node_modules").join(name);
+            let file = package.join(entry); fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, b"// module fixture").unwrap();
+            fs::write(package.join("package.json"), serde_json::json!({"name":name,"version":"1.0.0"}).to_string()).unwrap();
+        }
+        let installation = AdmittedInstallation { program:launcher, #[cfg(windows)] script:None };
+        let modules = installation.dsh_modules().unwrap();
+        assert!(modules.official.starts_with(&root)); assert!(modules.sdk.starts_with(&root));
+        // Actual packaged/npm layout: CLI under node_modules/@deepseek-ai/dsh,
+        // with ACP and SDK hoisted beside it, not nested below that package.
+        let package = root.join("node_modules/@deepseek-ai/dsh");
+        let script = package.join("lib/bin.js");
+        fs::create_dir_all(script.parent().unwrap()).unwrap(); fs::write(&script, b"// dsh CLI").unwrap();
+        fs::write(package.join("package.json"), b"{\"name\":\"@deepseek-ai/dsh\"}").unwrap();
+        #[cfg(windows)]
+        let npm_script = Some(loom_runtime_entrypoint::ResolvedNodeCmdShim {
+            interpreter:root.join("node.exe"), script:script.clone(),
+            package_json:package.join("package.json"), shim:root.join("dsh.cmd"),
+            package_manager:loom_runtime_entrypoint::PackageManagerShimKind::Npm,
+        });
+        let npm = AdmittedInstallation { program:script, #[cfg(windows)] script:npm_script };
+        let hoisted = npm.dsh_modules().unwrap();
+        assert_eq!(hoisted.official, modules.official); assert_eq!(hoisted.sdk, modules.sdk);
+        assert_eq!(hoisted.root, root);
+        fs::write(root.join("node_modules/@deepseek-ai/dsh-acp/package.json"), b"{\"name\":\"unofficial\"}").unwrap();
+        assert!(installation.dsh_modules().is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn node_script_catalog_generation_and_spec_bind_script_not_only_interpreter() {
+        for (adapter, command, package, entry) in [
+            ("pi", "pi", "@earendil-works/pi-coding-agent", "dist/cli.js"),
+            ("deepseek-harness", "dsh", "@deepseek-ai/dsh", "lib/bin.js"),
+        ] {
+            let root = std::env::temp_dir().join(format!("loom-node-script-catalog-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&root).unwrap();
+            let package_root = root.join("node_modules").join(package);
+            let script = package_root.join(entry);
+            fs::create_dir_all(script.parent().unwrap()).unwrap();
+            fs::write(&script, b"// original script\n").unwrap();
+            fs::write(package_root.join("package.json"), serde_json::json!({
+                "name":package,"version":"1.0.0","bin":{(command):entry},
+            }).to_string()).unwrap();
+            fs::copy(std::env::current_exe().unwrap(), root.join("node.exe")).unwrap();
+            let shim = root.join(format!("{command}.cmd"));
+            let target = format!(r"%~dp0\node_modules\{}\{}", package.replace('/', "\\"), entry.replace('/', "\\"));
+            fs::write(&shim, format!(concat!(
+                "@SETLOCAL\n@IF EXIST \"%~dp0\\node.exe\" (\n",
+                "  \"%~dp0\\node.exe\"  \"{target}\" %*\n) ELSE (\n",
+                "  @SET PATHEXT=%PATHEXT:;.JS;=;%\n  node  \"{target}\" %*\n)\n"
+            ), target=target)).unwrap();
+            let make = || { let mut candidate = candidate(&shim);
+                candidate.report.adapter_kind = adapter.into(); candidate };
+            let mut catalog = InstallationCatalog::open(&root).unwrap();
+            let first = catalog.publish(vec![make()]).unwrap().remove(0);
+            assert!(first.path_present); assert_eq!(first.version, None);
+            assert_eq!(first.installation_generation, Some(1));
+            let admitted = catalog.admit(adapter, &first.path, first.installation_identity.as_deref().unwrap(), 1).unwrap();
+            let spec = admitted.process_spec(vec!["--mode".into(), "rpc".into()], root.canonicalize().unwrap(), BTreeMap::new()).unwrap();
+            assert_eq!(spec.application_identity_digest(), first.installation_identity.clone().unwrap());
+            assert_eq!(spec.arguments()[0].as_os_str(), script.canonicalize().unwrap().as_os_str());
+            fs::write(&script, b"// changed script\n").unwrap();
+            assert!(catalog.admit(adapter, &first.path, first.installation_identity.as_deref().unwrap(), 1).is_err());
+            let next = catalog.publish(vec![make()]).unwrap().remove(0);
+            assert_eq!(next.installation_generation, Some(2));
+            assert_ne!(next.installation_identity, first.installation_identity);
+            drop(catalog);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn installation_generation_survives_reopen_and_changes_with_native_binding() {
         let root = std::env::temp_dir().join(format!("loom-catalog-owner-{}", uuid::Uuid::new_v4()));

@@ -57,6 +57,7 @@ const LOOM_OPERATIONS = Object.freeze([
   'loom.claim_heartbeat',
   'loom.evidence', 'loom.submit', 'loom.inspect', 'loom.stage-review',
   'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write',
+  'loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel',
   'thread.message.send',
 ])
 // P0 step 3: the tools that MUTATE the workspace. When the grant says `requiresClaim`, every one of

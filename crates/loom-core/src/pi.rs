@@ -33,6 +33,48 @@ pub(crate) use host::{
 };
 pub use host::{PiAgentRunRuntimeRequest, PiMcpProjection, PiRpcRuntimeAdapter, PiRuntime};
 
+pub(crate) fn remote_launch_settings(
+    bundle: &loom_protocol::run_bundle::RunBundleV1,
+    credential: &crate::team_tool::BuiltinToolBindingCredential,
+    runtime: &FrozenAgentRuntimeConfig,
+    execution_epoch: i64,
+    claim: Option<&crate::loom::LiveClaim>,
+    requires_claim: bool,
+) -> Result<loom_protocol::run_bundle::PiRemoteSettingsV1> {
+    use loom_protocol::run_bundle::{self, PiRemoteBindingV1, PiRemoteFileGrantV1, PiRemotePurgeV1, PiRemoteSettingsV1};
+    let bootstrap = bundle.files.iter().find(|file| file.artifact == run_bundle::BundleArtifact::BootstrapPrompt)
+        .context("remote_pi_bootstrap_required")?;
+    let bootstrap = String::from_utf8(run_bundle::decode_file(bootstrap)?)?;
+    let mode = mode_from_permissions(&runtime.permissions.values)?;
+    // Build only path-free intent on A; canonicalization belongs to Node.
+    let file_grant = if mode.guarded() {
+        let initial = PiFileGrant {
+            schema:file_grant::PI_FILE_GRANT_SCHEMA.to_string(), run_id:bundle.run_id.clone(), bot_id:bundle.agent_id.clone(),
+            execution_epoch, workspace_real:String::new(), allowed_tools:mode.granted_tools().iter().map(|value| value.to_string()).collect(),
+            expires_at_epoch_ms:now_epoch_ms().checked_add(file_grant::PI_FILE_GRANT_TTL_MS).context("remote_pi_expiry_overflow")?,
+            log_path:String::new(), claim_id:String::new(), fence_generation:0, lease_expires_at_epoch_ms:0, requires_claim,
+        }.reissued_for_claim(claim, requires_claim, now_epoch_ms())?;
+        Some(PiRemoteFileGrantV1 {
+            schema:initial.schema, run_id:initial.run_id, bot_id:initial.bot_id, execution_epoch:initial.execution_epoch,
+            allowed_tools:initial.allowed_tools, expires_at_epoch_ms:initial.expires_at_epoch_ms,
+            claim_id:initial.claim_id, fence_generation:initial.fence_generation,
+            lease_expires_at_epoch_ms:initial.lease_expires_at_epoch_ms, requires_claim:initial.requires_claim,
+        })
+    } else { None };
+    let pi_purge = runtime.pi_purge.as_ref().filter(|selection| selection.mode != loom_core::agent_profile::PiPurgeMode::Off)
+        .map(|selection| PiRemotePurgeV1 { mode:"append".into(), persona:selection.persona.clone(),
+            persona_sha256:format!("{:x}", Sha256::digest(selection.persona.as_bytes())) });
+    Ok(PiRemoteSettingsV1 { schema_version:1, adapter_kind:"pi".into(),
+        binding:PiRemoteBindingV1 {
+            schema_version:3, extension_version:PI_HOST_EXTENSION_VERSION.into(),
+            host_instance_id:uuid::Uuid::new_v4().to_string(), host_binding_generation:1,
+            agent_run_id:bundle.run_id.clone(), execution_epoch,
+            native_binding_id:credential.native_binding_id.clone(), native_binding_generation:credential.native_binding_generation,
+            expected_native_session_id:credential.native_session_id.clone(),
+            bootstrap_payload_digest:format!("{:x}", Sha256::digest(bootstrap.as_bytes())), bootstrap,
+        }, file_grant, pi_purge })
+}
+
 pub(crate) const PI_PROTOCOL_VERSION: &str = "pi-jsonl-rpc-v1";
 pub(crate) const PI_HOST_EXTENSION_VERSION: &str = "rovai-pi-host-v12";
 /// The schema version of the `rovai-managed-guard-state` acknowledgement (the grant receipt).
@@ -1106,7 +1148,7 @@ mod managed_workflow_source_tests {
             fixture["operations"].as_array().unwrap().len(),
             crate::builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS.len()
         );
-        assert_eq!(fixture["operations"].as_array().unwrap().len(), 14);
+        assert_eq!(fixture["operations"].as_array().unwrap().len(), 17);
         // The name and the operation set live in three places that MUST agree: the Rust contract
         // (file_grant.rs / builtin_tool_transport.rs), the managed Host extension that registers the
         // tool, and the shared guard that re-checks every call. A drift here is a silent policy hole,

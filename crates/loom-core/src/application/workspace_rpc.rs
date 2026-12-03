@@ -297,6 +297,9 @@ impl Core {
             "loom.workspace.poll" => {
                 let input: PollInput = decode(input)?;
                 validate_control_id(&input.request_id)?;
+                if let Some(result) = self.workspace_action_control(authenticated, &input.request_id, false).await? {
+                    return Ok(result);
+                }
                 let first = self
                     .workspace_rpc_page(
                         authenticated,
@@ -343,6 +346,9 @@ impl Core {
             "loom.workspace.cancel" => {
                 let input: CancelInput = decode(input)?;
                 validate_control_id(&input.request_id)?;
+                if let Some(result) = self.workspace_action_control(authenticated, &input.request_id, true).await? {
+                    return Ok(result);
+                }
                 let first = self
                     .workspace_rpc_page(authenticated, &input.request_id, 0, 256)
                     .await?;
@@ -400,6 +406,17 @@ impl Core {
             "loom.workspace.list" | "loom.workspace.read" | "loom.workspace.write"
             | "loom.workspace.run" => {
                 let request = build_request(authenticated, operation, input, call_id)?;
+                if matches!(&request.operation, WorkspaceOperation::Run { tool_id, .. } if tool_id == "shell.command") {
+                    let mut database = self.database.lock().await;
+                    let service = crate::action::ActionSafetyService::default();
+                    service.prepare_workspace_run(&mut database, authenticated, request.clone())
+                        .map_err(|_| RpcErrorCode::Unauthorized)?;
+                    drop(database);
+                    if let Some(result)=self.workspace_action_control(authenticated, &request.request_id, false).await? {
+                        return Ok(result);
+                    }
+                    return self.workspace_rpc_wait(authenticated,&request.request_id,0,256,Duration::from_secs(2)).await;
+                }
                 let owner = {
                     let database = self.database.lock().await;
                     resolve_workspace_authority(
@@ -478,6 +495,91 @@ impl Core {
             }
             _ => Err(RpcErrorCode::InvalidRequest),
         }
+    }
+
+    /// Pending actions live in the existing Action journal, not a second RPC request table.
+    /// The public shell catalog stays closed until approved execution is integrated on both hosts.
+    async fn workspace_action_control(
+        &self,
+        authenticated: &AuthenticatedTeamToolRun,
+        request_id: &str,
+        cancel: bool,
+    ) -> Result<Option<Value>, RpcErrorCode> {
+        let service = crate::action::ActionSafetyService::default();
+        let (request,result) = {
+            let database = self.database.lock().await;
+            let saved = service.workspace_run_status(&database, authenticated, request_id)
+                .map_err(|_| RpcErrorCode::Unauthorized)?;
+            let Some(saved) = saved else { return Ok(None) };
+            saved
+        };
+        // Once journaled, ordinary poll/cancel below owns replay and Node cancellation.
+        {
+            let database = self.database.lock().await;
+            match WorkspaceRpcStore::trusted_status(database.connection(), request_id) {
+                Ok(_) => return Ok(None),
+                Err(RpcErrorCode::NotFound) => {},
+                Err(code) => return Err(code),
+            }
+        }
+        if cancel && result["state"] == "running" {
+            return Ok(Some(json!({"requestId":request_id,"state":"unknown"})));
+        }
+        if cancel {
+            let mut database = self.database.lock().await;
+            // A concurrent poll may have claimed and journaled since the first lookup.
+            match WorkspaceRpcStore::trusted_status(database.connection(), request_id) {
+                Ok(_) => return Ok(None),
+                Err(RpcErrorCode::NotFound) => {},
+                Err(code) => return Err(code),
+            }
+            service.cancel_workspace_run(&mut database, authenticated, request_id).map_err(|_| RpcErrorCode::Unauthorized)?;
+            return service.workspace_run_status(&database, authenticated, request_id)
+                .map_err(|_| RpcErrorCode::Unauthorized).map(|saved| saved.map(|(_,value)|value));
+        }
+        if result["state"] == "running" {
+            // Claim was durable but admission was interrupted. Never reclaim or invent a launch.
+            return Ok(Some(json!({"requestId":request_id,"state":"unknown"})));
+        }
+        if result["state"] != "awaitingExecution" { return Ok(Some(result)); }
+        let transport = self.remote_runtime_services.workspace_transport().map_err(|_| RpcErrorCode::NodeOffline)?;
+        let owner = {
+            let database = self.database.lock().await;
+            resolve_workspace_authority(database.connection(),authenticated,&request.workspace_id,None)?.1.owner_node_id
+        };
+        let generation = transport.connection_generation(owner).await?.ok_or(RpcErrorCode::NodeOffline)?;
+        let admission = {
+            let mut database = self.database.lock().await;
+            let Some((request,authorization)) = service.claim_workspace_run(&mut database,authenticated,request_id)
+                .map_err(|_| RpcErrorCode::Unauthorized)? else { return Ok(Some(json!({"requestId":request_id,"state":"unknown"}))) };
+            let (principal,grant) = resolve_workspace_authority(database.connection(),authenticated,&request.workspace_id,Some(generation))?;
+            WorkspaceRpcStore::admit_authorized(database.connection_mut(),&principal,&grant,request,now_ms(),Some(authorization))?
+        };
+        if let Admission::Dispatch(dispatch) = admission {
+            if let Err(code) = transport.submit(dispatch.clone(),generation).await {
+                let mut indeterminate=false;
+                {
+                    let mut database=self.database.lock().await;
+                    let status=WorkspaceRpcStore::trusted_status(database.connection(),request_id)?;
+                    if status.state==RequestState::Queued {
+                        // Same known-unsent rule as ordinary workspace submit: close locally,
+                        // atomically settling the Action through the journal cancel hook.
+                        WorkspaceRpcStore::cancel(database.connection_mut(),&TrustedPrincipal::AgentRun(dispatch.scope),
+                            request_id,CancelCause::User,now_ms())?;
+                    } else if !settled(status.state) {
+                        indeterminate=true;
+                        service.settle_workspace_run(&mut database,authenticated,request_id,
+                            crate::action::ActionResultOutcome::Unknown,json!({"deliveryError":code.code()}))
+                            .map_err(|_|RpcErrorCode::StorageUnavailable)?;
+                    }
+                }
+                let mut result=self.workspace_rpc_wait(authenticated,request_id,0,256,Duration::from_millis(0)).await?;
+                result["deliveryError"]=json!(code.code());
+                if indeterminate {result["state"]=json!("unknown");}
+                return Ok(Some(result));
+            }
+        }
+        self.workspace_rpc_wait(authenticated,request_id,0,256,Duration::from_secs(2)).await.map(Some)
     }
 
     /// Fill in the one target the caller left implicit.
@@ -660,6 +762,7 @@ impl Core {
                 let page = self
                     .workspace_rpc_archive_page(authenticated, page, after, limit)
                     .await?;
+                // Action settlement is atomic with receipt ingestion, independent of polling.
                 return render_page(page, after);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;

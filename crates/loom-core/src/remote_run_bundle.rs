@@ -48,11 +48,12 @@ use crate::{
     managed_skills::{PLATFORM_SKILLS, SkillIndexEntry},
     mcp::McpServerDefinition,
     member_capability::ProjectedCapability,
-    runtime_mcp::additive_mcp_config_document,
+    runtime_mcp::{additive_mcp_config_document, external_acp_server},
 };
 use loom_protocol::run_bundle::{
-    ADAPTER_CLAUDE_CODE, ADAPTER_CODEX_CLI, BundleArtifact, BundleExpectation, BundleFile,
-    BundleReject, LABEL_BOOTSTRAP, LABEL_MCP, LABEL_SETTINGS, RUN_BUNDLE_REFERENCE_VERSION,
+    ADAPTER_CLAUDE_CODE, ADAPTER_CODEX_CLI, ADAPTER_DEEPSEEK_HARNESS, ADAPTER_PI, BundleArtifact,
+    BundleExpectation, BundleFile, BundleReject, LABEL_BOOTSTRAP, LABEL_MCP, LABEL_SETTINGS,
+    RUN_BUNDLE_REFERENCE_VERSION,
     RUN_BUNDLE_VERSION, RunBundleV1, bundle_digest, bundle_id_for, canonical_path,
     mcp_environment_references, validate, valid_mcp_reference_name,
 };
@@ -243,8 +244,32 @@ pub(crate) fn build_remote_run_bundle(request: &RunBundleBuildRequest<'_>) -> Re
     let adapter_kind = match request.adapter_kind {
         AdapterKind::CodexCli => ADAPTER_CODEX_CLI,
         AdapterKind::ClaudeCodeCli => ADAPTER_CLAUDE_CODE,
+        AdapterKind::Pi => ADAPTER_PI,
+        AdapterKind::DeepseekHarness => ADAPTER_DEEPSEEK_HARNESS,
         other => return Err(RemoteRunBundleError::unsupported_runtime(other.as_str())),
     };
+    // Native hooks/settings still need B-owned Host preparation. Neither the
+    // Claude hook dialect nor its credential interpolation applies to Pi/DSH.
+    if matches!(
+        request.adapter_kind,
+        AdapterKind::Pi | AdapterKind::DeepseekHarness
+    ) {
+        if !request.hooks.is_empty() {
+            return Err(RemoteRunBundleError::unsupported_runtime(adapter_kind));
+        }
+        if selected_mcp_has_references(request.mcp_servers) {
+            return Err(RemoteRunBundleError::invalid("native_mcp_references_unsupported"));
+        }
+        for (server, definition) in request.mcp_servers {
+            if let McpServerDefinition::Stdio { command, cwd, .. } = definition {
+                // B resolves a command name against its own PATH. An A-side
+                // executable/cwd path must not become a native launch target.
+                if command.contains(['/', '\\', ':']) || cwd.is_some() {
+                    return Err(mcp_invalid(server, "command_or_cwd"));
+                }
+            }
+        }
+    }
 
     if request.bootstrap.trim().is_empty() || request.bootstrap.contains('\0') {
         return Err(anyhow::Error::new(RemoteRunBundleError::MissingBootstrap));
@@ -284,10 +309,21 @@ pub(crate) fn build_remote_run_bundle(request: &RunBundleBuildRequest<'_>) -> Re
             // `env_vars` and `env_http_headers` from the process environment the
             // node itself prepares, so no value is ever written here.
             AdapterKind::CodexCli => codex_remote_mcp_session_config(request.mcp_servers)?,
+            AdapterKind::Pi => crate::pi::managed_mcp_document(request.mcp_servers)?,
+            AdapterKind::DeepseekHarness => Value::Array(
+                request.mcp_servers.iter()
+                    .map(|(name, definition)| external_acp_server(name, definition))
+                    .collect(),
+            ),
             other => return Err(RemoteRunBundleError::unsupported_runtime(other.as_str())),
         };
-        let bytes = serde_json::to_vec(&document)
-            .map_err(|_| RemoteRunBundleError::invalid("mcp_document"))?;
+        let bytes = if request.adapter_kind == AdapterKind::Pi {
+            // The managed Pi verifier hashes the pretty JSON plus final newline.
+            crate::pi::managed_mcp_document_bytes(&document)?
+        } else {
+            serde_json::to_vec(&document)
+                .map_err(|_| RemoteRunBundleError::invalid("mcp_document"))?
+        };
         files.push(text_file(BundleArtifact::McpConfig, LABEL_MCP, &bytes)?);
     }
 
@@ -1838,9 +1874,152 @@ mod tests {
     }
 
     #[test]
+    fn pi_and_dsh_freeze_bootstrap_rules_and_skills_without_native_settings() {
+        let platform = platform_entries();
+        let bootstrap = bootstrap_with_platform(&platform, "/srv/rovai/skills");
+        let mut files = platform_files();
+        files.push(skill_file("campfire", "SKILL.md", b"# campfire\n"));
+        let index = vec![skill_index("campfire")];
+        let rules = vec![capability("rule_1", "Brief", "  Keep exact rule bytes.  ")];
+        for (adapter, canonical) in [
+            (AdapterKind::Pi, ADAPTER_PI),
+            (AdapterKind::DeepseekHarness, ADAPTER_DEEPSEEK_HARNESS),
+        ] {
+            let fixture = Fixture {
+                selected_skills: &files,
+                platform_skill_index: &platform,
+                skill_index: &index,
+                rules: &rules,
+                ..empty_fixture(adapter, &bootstrap)
+            };
+            let request = fixture.request();
+            let bundle = build_remote_run_bundle(&request).unwrap();
+            assert_eq!(bundle.adapter_kind, canonical);
+            assert_eq!(bundle.version, RUN_BUNDLE_VERSION);
+            assert_eq!(bundle, build_remote_run_bundle(&request).unwrap());
+            assert_eq!(
+                bundle
+                    .files
+                    .iter()
+                    .map(|file| file.path.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "bootstrap.txt",
+                    "skills/campfire/SKILL.md",
+                    "skills/cli-operations/SKILL.md",
+                    "skills/memory-stewardship/SKILL.md",
+                ]
+            );
+            assert_eq!(
+                text(&bundle, BundleArtifact::BootstrapPrompt),
+                format!(
+                    "{bootstrap}\n\n{}\n\n{}",
+                    additional_skills_section("/srv/rovai/skills", &index).unwrap(),
+                    rules[0].body
+                ),
+            );
+            for source in &files {
+                let path = format!("skills/{}/{}", source.name, source.relative_path);
+                let file = bundle.files.iter().find(|file| file.path == path).unwrap();
+                assert_eq!(
+                    loom_protocol::run_bundle::decode_file(file).unwrap(),
+                    source.content
+                );
+            }
+            let minimal =
+                build_remote_run_bundle(&empty_fixture(adapter, BOOTSTRAP).request()).unwrap();
+            assert_eq!(minimal.files.len(), 1);
+            assert_eq!(text(&minimal, BundleArtifact::BootstrapPrompt), BOOTSTRAP);
+            assert!(minimal.source_skill_root.is_none());
+        }
+    }
+
+    #[test]
+    fn pi_and_dsh_refuse_selected_hooks_instead_of_dropping_them() {
+        let servers = BTreeMap::from([("docs".to_string(), stdio("docs-mcp"))]);
+        let hooks = vec![capability(
+            "hook_1",
+            "Stop",
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"check"}]}]}}"#,
+        )];
+        for adapter in [AdapterKind::Pi, AdapterKind::DeepseekHarness] {
+            for (mcp_servers, hooks) in [
+                (&EMPTY_SERVERS, hooks.as_slice()),
+                (&servers, hooks.as_slice()),
+            ] {
+                let error = build_remote_run_bundle(
+                    &Fixture {
+                        mcp_servers,
+                        hooks,
+                        ..empty_fixture(adapter, BOOTSTRAP)
+                    }
+                    .request(),
+                )
+                .unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<RemoteRunBundleError>().unwrap().code(),
+                    "bundle_runtime_unsupported"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pi_and_dsh_mcp_use_existing_native_serializers_without_credentials() {
+        let servers = BTreeMap::from([
+            ("docs".into(), stdio("docs-mcp")),
+            ("web".into(), McpServerDefinition::StreamableHttp {
+                url: "https://example.test/mcp".into(), headers: BTreeMap::new(),
+            }),
+        ]);
+        for adapter in [AdapterKind::Pi, AdapterKind::DeepseekHarness] {
+            let request = Fixture {
+                mcp_servers: &servers, ..empty_fixture(adapter, BOOTSTRAP)
+            }.request();
+            let bundle = build_remote_run_bundle(&request).unwrap();
+            let bytes = decoded(&bundle, BundleArtifact::McpConfig);
+            let expected = if adapter == AdapterKind::Pi {
+                let document = crate::pi::managed_mcp_document(&servers).unwrap();
+                crate::pi::managed_mcp_document_bytes(&document).unwrap()
+            } else {
+                serde_json::to_vec(&servers.iter()
+                    .map(|(name, definition)| external_acp_server(name, definition))
+                    .collect::<Vec<_>>()).unwrap()
+            };
+            assert_eq!(bytes, expected);
+            assert_eq!(bundle.version, RUN_BUNDLE_VERSION);
+            assert_eq!(bundle, build_remote_run_bundle(&request).unwrap());
+            assert!(mcp_environment_references(&bundle).unwrap().is_empty());
+            for value in ["${DOCS_TOKEN}", "literal-secret"] {
+                for http in [false, true] {
+                    let mut credentialed = servers.clone();
+                    if http {
+                        if let McpServerDefinition::StreamableHttp { headers, .. } = credentialed.get_mut("web").unwrap() {
+                            headers.insert("Authorization".into(), value.into());
+                        }
+                    } else if let McpServerDefinition::Stdio { env, .. } = credentialed.get_mut("docs").unwrap() {
+                        env.insert("DOCS_TOKEN".into(), value.into());
+                    }
+                    let error = build_remote_run_bundle(&Fixture {
+                        mcp_servers: &credentialed, ..empty_fixture(adapter, BOOTSTRAP)
+                    }.request()).unwrap_err();
+                    assert_eq!(error.downcast_ref::<RemoteRunBundleError>().unwrap().code(), "bundle_invalid");
+                    assert!(!error.to_string().contains(value));
+                }
+            }
+            let absolute = BTreeMap::from([("docs".into(), stdio("/a/private/docs-mcp"))]);
+            assert!(build_remote_run_bundle(&Fixture {
+                mcp_servers: &absolute, ..empty_fixture(adapter, BOOTSTRAP)
+            }.request()).is_err());
+        }
+    }
+
+    #[test]
     fn an_unsupported_runtime_is_a_typed_refusal() {
-        let error = build_remote_run_bundle(&empty_fixture(AdapterKind::Pi, BOOTSTRAP).request())
-            .expect_err("runtime without a bundle contract was accepted");
+        let error = build_remote_run_bundle(
+            &empty_fixture(AdapterKind::OpencodeCli, BOOTSTRAP).request(),
+        )
+        .expect_err("runtime without a bundle contract was accepted");
         assert_eq!(
             error
                 .downcast_ref::<RemoteRunBundleError>()
