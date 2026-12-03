@@ -854,8 +854,9 @@ test('formal Core RPC dispatch collects a projected native terminal and full out
     assert.ok(message,'Core must publish the native final output');assert.equal(message.body,reply);
     const evidence=snapshot.executionEvidence.find(e=>e.agentRunId===run.id && e.payload?.kind==='cospan_managed_terminal' && e.payload?.sourceAuthority==='core');
     assert.ok(evidence,'Core-owned managed terminal evidence missing');
-    assert.equal(evidence.payload.output.runId,run.id);assert.equal(evidence.payload.output.terminal.finalByteLength,Buffer.byteLength(reply));
-    assert.equal(evidence.payload.output.terminal.finalSha256,sha256(reply));assert.equal(evidence.payload.output.terminal.cleanup.status,'proven');
+    const output=typeof evidence.payload.output==='string'?JSON.parse(evidence.payload.output):evidence.payload.output;
+    assert.equal(output.runId,run.id);assert.equal(output.terminal.finalByteLength,Buffer.byteLength(reply));
+    assert.equal(output.terminal.finalSha256,sha256(reply));assert.equal(output.terminal.cleanup.status,'proven');
   } finally {
     await host.close();await removeEphemeralRuntimeCampFilesRoot(data,{temporaryDirectory:f.root,homeDirectory:f.home});
   }
