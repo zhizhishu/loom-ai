@@ -644,6 +644,7 @@ export default function ThreadScreen() {
           ]}
         />
         <Pressable
+          testID="thread-send"
           onPress={() => {
             void send()
           }}

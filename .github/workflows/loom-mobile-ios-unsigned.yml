@@ -27,12 +27,30 @@ name: LOOM mobile iOS unsigned IPA (manual)
 # Transport security is whatever `apps/mobile/app.config.ts` ships
 # (`NSAllowsArbitraryLoads: false`, `NSAllowsLocalNetworking: true`); nothing here rewrites
 # a plist.
+#
+# Optional capture (capture_screens=true, workflow_dispatch only): after the IPA is built
+# and uploaded, the job also runs the wave3 D2 evidence lane. It builds the RELEASE
+# simulator product (derivedDataPath runner.temp/loom-simulator — a Release build embeds
+# the JS bundle, so the app never needs a Metro server at capture time; the optional Debug
+# simulator product above is untouched), installs Maestro via the official installer
+# (only ever on this GitHub macOS runner, never a project dependency), and runs
+# apps/mobile/e2e/run-ios-screenshots.mjs to produce I01–I09 evidence (screenshots,
+# videos/I_flow.mp4 + chapters, receipts) against a loopback mock Host on 127.0.0.1:3110
+# — all of it simulated, indexed as 模拟 Host. The evidence uploads as the
+# loom-ios-capture-evidence artifact also when the capture fails (always()), so a red
+# run still ships its receipts. Push-triggered runs never capture (workflow_dispatch
+# inputs are empty there).
 
 on:
   workflow_dispatch:
     inputs:
       run_simulator:
         description: Also build the Debug simulator product (slower; off by default)
+        required: false
+        default: false
+        type: boolean
+      capture_screens:
+        description: Also capture I01–I09 screenshots/video on the simulator (模拟 Host; slow)
         required: false
         default: false
         type: boolean
@@ -58,7 +76,9 @@ jobs:
   unsigned-ipa:
     name: Unsigned device IPA (macOS 26 / Xcode 26)
     runs-on: macos-26
-    timeout-minutes: 60
+    # 90 minutes: the optional capture path adds a second xcodebuild (simulator
+    # product) plus boot/install/Maestro time on top of the base IPA build.
+    timeout-minutes: 90
     steps:
       - name: Check out the branch being built
         uses: actions/checkout@v4
@@ -414,4 +434,85 @@ jobs:
             ${{ runner.temp }}/LOOM-unsigned.ipa
             ${{ runner.temp }}/SHA256SUMS
           if-no-files-found: error
+          retention-days: 7
+
+      # --- Optional capture lane (capture_screens=true) — everything below runs
+      # only on a manual workflow_dispatch with the flag on; push-triggered runs
+      # never capture. The IPA path above is byte-for-byte unchanged.
+
+      - name: Run the e2e orchestrator unit tests
+        if: ${{ inputs.capture_screens }}
+        shell: bash
+        run: node --test apps/mobile/e2e/*.test.mjs
+
+      # A RELEASE simulator build embeds the JS bundle, so the app never needs a
+      # Metro server at capture time. The optional Debug simulator product above
+      # is untouched (separate derivedDataPath: runner.temp/loom-simulator).
+      - name: Build the Release simulator product for capture
+        if: ${{ inputs.capture_screens }}
+        shell: bash
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -workspace "$IOS_WORKSPACE" \
+            -scheme "$IOS_APP_NAME" \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/loom-simulator" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= \
+            build
+
+          products="$RUNNER_TEMP/loom-simulator/Build/Products/Release-iphonesimulator"
+          test -d "$products"
+          app_count=0
+          app=""
+          for candidate in "$products"/*.app; do
+            if [ -d "$candidate" ]; then
+              app_count=$((app_count + 1))
+              app="$candidate"
+            fi
+          done
+          if [ "$app_count" -ne 1 ] || [ "$(basename "$app")" != "$IOS_APP_NAME.app" ]; then
+            echo "::error title=Expected exactly one $IOS_APP_NAME.app simulator product::$products contains $app_count top-level .app bundles."
+            ls -1d "$products"/*.app 2>/dev/null || true
+            exit 1
+          fi
+          test -d "$app/PlugIns/LoomWidgets.appex"
+          printf 'LOOM_SIM_APP=%s\n' "$app" >> "$GITHUB_ENV"
+          echo "Release simulator product: $app"
+
+      # Maestro is installed ONLY on this GitHub macOS runner, via the official
+      # installer, and is never a project dependency.
+      - name: Install Maestro (official installer, macOS runner only)
+        if: ${{ inputs.capture_screens }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          printf '%s\n' "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          "$HOME/.maestro/bin/maestro" --version
+
+      - name: Run the iOS screenshot capture (I01–I09, 模拟 Host)
+        if: ${{ inputs.capture_screens }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node apps/mobile/e2e/run-ios-screenshots.mjs \
+            --app "$LOOM_SIM_APP" \
+            --ipa "$RUNNER_TEMP/LOOM-unsigned.ipa" \
+            --out "$RUNNER_TEMP/loom-ios-capture"
+
+      # Capture evidence — uploaded with always() so a failed capture still
+      # ships its receipts, logs and partial screenshots.
+      - name: Upload the iOS capture evidence (also on failure)
+        if: ${{ always() && inputs.capture_screens }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: loom-ios-capture-evidence
+          path: ${{ runner.temp }}/loom-ios-capture
+          if-no-files-found: warn
           retention-days: 7

@@ -1,0 +1,18 @@
+appId: ${APP_ID}
+name: D2 I07 background and resume
+---
+# Chapter I07. Starts on the Planning thread with the reply visible.
+# pressKey Home backgrounds the app; launchApp with stopApp:false resumes the
+# suspended process (no restart, no state loss). The reply must still be there
+# and the session must not have fallen back to sign-in (the session token is
+# held in memory of the suspended process and survives a resume).
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible: '.*Mock Host reply: Hello from iOS.*'
+    timeout: 30000
+- assertNotVisible: 'SERVER ADDRESS'
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: '${OUT_DIR}/screenshots/I07-resume'

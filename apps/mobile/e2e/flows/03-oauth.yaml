@@ -1,0 +1,40 @@
+appId: ${APP_ID}
+name: D2 I03 oauth one-time ticket (pasted same-origin callback)
+---
+# State: signed in on the list (after 05-deep-link-invalid).
+#
+# Exercises the Host one-time ticket handoff through the same-origin callback
+# the server would hand the browser. The runner mints
+# OAUTH_CALLBACK_URL = ${HOST_URL origin}/#login-ticket=<64 lowercase hex>
+# (fragment, never query: apps/mobile/src/loom/login-ticket.mjs refuses
+# query-string tickets and binds web links to the selected server origin).
+# The strongest same-origin handoff is the sign-in UI itself: paste the
+# callback into the LOGIN LINK field and submit it. The Host is simulated by
+# the fixture backend.
+- tapOn: 'SIGN OUT|Sign out'
+- extendedWaitUntil:
+    visible: 'SERVER ADDRESS'
+    timeout: 20000
+- tapOn:
+    id: 'sign-in-server'
+- eraseText: 80
+- inputText: '${HOST_URL}'
+- hideKeyboard
+- extendedWaitUntil:
+    visible: 'ACCOUNT / EMAIL'
+    timeout: 20000
+- scrollUntilVisible:
+    element: 'Sign in with the link'
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: 'sign-in-ticket-link'
+- inputText: '${OAUTH_CALLBACK_URL}'
+- hideKeyboard
+- tapOn: 'Sign in with the link'
+- extendedWaitUntil:
+    visible: 'SIGN OUT|Sign out'
+    timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: '${OUT_DIR}/screenshots/I03-oauth-list'

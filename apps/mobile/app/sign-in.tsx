@@ -184,6 +184,7 @@ export default function SignInScreen() {
 
         <Text style={[styles.label, { color: theme.colors.muted, fontSize: theme.text.meta }]}>SERVER ADDRESS</Text>
         <TextInput
+          testID="sign-in-server"
           value={originInput}
           onChangeText={changeOrigin}
           placeholder="https://host.example:8443"
@@ -231,11 +232,11 @@ export default function SignInScreen() {
             </Text>
             {probe.status.allowMemberLogin && probe.status.memberLogin.password ? <>
               <Text style={{ color: theme.colors.text }}>ACCOUNT / EMAIL</Text>
-              <TextInput value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false}
+              <TextInput testID="sign-in-identifier" value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false}
                 editable={busy === null} placeholder="Account or email" placeholderTextColor={theme.colors.muted}
                 style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border }]} />
               <Text style={{ color: theme.colors.text }}>PASSWORD</Text>
-              <TextInput value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false}
+              <TextInput testID="sign-in-password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false}
                 editable={busy === null} placeholder="Password" placeholderTextColor={theme.colors.muted}
                 style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border }]} />
               <Pressable disabled={busy !== null} onPress={() => { void submitPassword() }} accessibilityRole="button"
@@ -303,6 +304,7 @@ export default function SignInScreen() {
 
         <Text style={[styles.label, { color: theme.colors.muted, fontSize: theme.text.meta }]}>LOGIN LINK</Text>
         <TextInput
+          testID="sign-in-ticket-link"
           value={ticketLink}
           onChangeText={setTicketLink}
           placeholder="Paste the link from the Host's QR code"

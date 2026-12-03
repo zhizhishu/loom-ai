@@ -33,7 +33,7 @@ function Gate() {
         return
       }
       const route = parseLoomDeepLink(url)
-      if (route.kind === 'invalid') return
+      if (route.kind === 'invalid' && !/^loom:\/\//i.test(url)) return
       const target = session.status !== 'signed-in' ? '/sign-in'
         : route.kind === 'thread' ? `/thread/${route.threadId}` as const : '/'
       if (location.current !== target) {

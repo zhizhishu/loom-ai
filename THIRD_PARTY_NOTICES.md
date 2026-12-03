@@ -193,3 +193,65 @@ Current use is design reference only; no Mikka source file is copied:
   table layout.
 
 Any future verbatim reuse must add `Mikka@250d2451 path:line` to this section.
+
+## 13. Rakazo (MIT)
+
+The wave3 D2 iOS evidence lane (`apps/mobile/e2e/`) adapts patterns from the
+project owner's local rakazo reference snapshot
+(`loom/_artifacts/reference-repos/rakazo`, MIT per root `LICENSES.md`; working
+copy at commit `b6b3ec69b6dd5b1711437d86527082353c987982`). Copyright in
+rakazo remains with the Rakazo contributors. The upstream MIT license text
+from that snapshot's `LICENSE` is reproduced in full below, as required for
+adapted source.
+
+Adapted upstream file and LOOM landing points (adaptation, not verbatim
+reuse: rakazo's business domain, database seeding, Metro/screen-relay servers,
+publish bucket and catalog machinery are all replaced by LOOM's own
+`apps/mobile` app, the wave3 mock Host, and the wave3 flows):
+
+- Upstream `packages/testkit/src/screenshots/ios-app-screenshots.ts` (commit
+  `b6b3ec6`) → LOOM `apps/mobile/e2e/run-ios-screenshots.mjs`: simulator
+  selection (`simulatorUdid` → `chooseSimulator`/`pickRuntime`, extended with
+  an iOS-17-preference and a >= 16.4 floor), safe output-directory validation
+  (`assertSafeOutputDirectory` → `validateOutputDirClaim`, with the
+  destructive pre-run `rm` removed — a non-empty `--out` is never cleared),
+  the Maestro invocation shape (`--udid … test --no-ansi
+  --flatten-debug-output --debug-output … --test-output-dir … -e K=V …`),
+  failure description (`describeFailure`: failed step from `commands.json` +
+  last `step-*.png`), and per-step orchestration/cleanup structure.
+- Upstream `apps/mobile/e2e/ios-screenshots/README.md` and
+  `flows/auth.yaml` (commit `b6b3ec6`) → LOOM `apps/mobile/e2e/flows/README.md`
+  and `apps/mobile/e2e/flows/*.yaml` (flows worker): `waitForAnimationToEnd`
+  before every `takeScreenshot`, `extendedWaitUntil` gating, and staged
+  sign-in-state captures. LOOM's flows drive LOOM's own screens with LOOM's
+  fixture threads; no `com.rakazo.app` identifiers, catalogs or screenshot
+  databases are copied.
+- Upstream `apps/mobile/e2e/ios-screenshots/README.md` (commit `b6b3ec6`) →
+  LOOM `apps/mobile/e2e/mock-host.mjs` (mock worker): the isolated-offline
+  loopback backend pattern (one in-process HTTP server bound to 127.0.0.1,
+  started/stopped by the capture run); the wire shapes come from LOOM's own
+  `apps/mobile/src/loom/*`, not from rakazo.
+
+```text
+MIT License
+
+Copyright (c) 2026 Rakazo contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
