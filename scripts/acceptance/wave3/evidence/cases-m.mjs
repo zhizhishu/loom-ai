@@ -461,7 +461,7 @@ async function loginOwner(c, fixture) {
   await navigate(c, fixture)
   await c.browser.wait('!!document.querySelector(".web-login")', 20000)
   const surface = chooseLoginSurface({
-    hasTokenField: await c.browser.evaluate('!!document.querySelector("#administrator-token")'),
+    hasTokenField: await c.browser.evaluate('!!document.querySelector("#administrator-token") && !document.querySelector("#administrator-token").closest("details")'),
     hasClaimButton: await c.browser.evaluate('[...document.querySelectorAll("button")].some(e => e.textContent.includes("使用 GitHub 认领并绑定管理员"))')
   })
   if (surface === 'administrator-token') {
