@@ -416,17 +416,13 @@ fn materialize_pi(
     if u64::try_from(settings.binding.execution_epoch).ok() != Some(launch.owner.execution_epoch)
         || !launch.args.is_empty() || !launch.environment.is_empty() || launch.codex_hook_grant.is_some()
     { return Err("pi_launch_settings_scope"); }
-    // These modes require live B-native consumers which must not be simulated.
-    if settings.pi_purge.is_some() { return Err("pi_purge_remote_unsupported"); }
+    // Pi Purge materializes below, after this private run root exists. The
+    // initial grant materializes with its frozen claim triple for B's native
+    // reissue channel (rovai_grant_reissue) and is never rewritten here; the
+    // guarded workflow tool materializes with its exact adjacent Core contract.
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "pi_clock")?.as_millis();
     if let Some(grant) = &settings.file_grant {
-        if grant.requires_claim || !grant.claim_id.is_empty() {
-            return Err("pi_dynamic_grant_remote_unsupported");
-        }
-        if grant.allowed_tools.iter().any(|tool| tool == "rovai_loom") {
-            return Err("pi_workflow_grant_remote_unsupported");
-        }
         if grant.expires_at_epoch_ms as u128 <= now { return Err("pi_file_grant_expired"); }
         if bundle.files.iter().any(|file| file.artifact == BundleArtifact::McpConfig) {
             return Err("pi_guarded_mcp_remote_unsupported");
@@ -523,6 +519,13 @@ fn materialize_pi(
         write_pi_file(&grant_path, &serde_json::to_vec(&document).map_err(|_| "pi_file_grant")?)?;
         write_pi_file(&prepared.root.join("rovai-pi-file-guard.ts"), include_str!("../../../scripts/loom-v2-runtime-file-guard.ts").as_bytes())?;
         write_pi_file(&prepared.root.join("question-guard.mjs"), include_str!("../../loom-core/src/pi/question-guard.mjs").as_bytes())?;
+        // The managed workflow tool registers only when the frozen grant carries
+        // rovai_loom, and then reads exactly this adjacent contract (public Core
+        // input schemas, no credentials).
+        if grant.allowed_tools.iter().any(|tool| tool == "rovai_loom") {
+            write_pi_file(&prepared.root.join("loom-workflow-contract.json"),
+                LOOM_WORKFLOW_CONTRACT_BYTES.as_bytes())?;
+        }
         prepared.args.extend(["--tools".into(), format!("{},ask_user_question", grant.allowed_tools.join(",")),
             "--extension".into(), native_path(&prepared.root.join("question-guard.mjs"))?]);
         prepared.environment.push(("ROVAI_PI_FILE_GRANT_FILE".into(), native_path(&grant_path)?));
@@ -542,11 +545,151 @@ fn materialize_pi(
     }
     prepared.args.extend(["--extension".into(), native_path(&prepared.root.join(entry))?,
         "--extension".into(), native_path(&prepared.root.join("ask-user-question.mjs"))?]);
+    // Pi Purge: only a frozen, protocol-validated selection materializes, and
+    // the pinned upstream comes from B's own packaged runtime — never from A
+    // and never from the workspace. Persona/adapter/binding files live inside
+    // this private run root and die with it; the shipped managed host performs
+    // the session_start receipt readback (purgeReceipt in native status).
+    if let Some(purge) = &settings.pi_purge {
+        let staging = stage_pi_purge(
+            &prepared.root,
+            &packaged_purge_upstream()?,
+            PI_PURGE_UPSTREAM_SHA256,
+            purge,
+            &bundle.run_id,
+            &bundle.agent_id,
+            settings.binding.execution_epoch,
+            settings.file_grant.is_some(),
+        )?;
+        prepared.environment.push(("LOOM_PI_PURGE_BINDING_FILE".into(), native_path(&staging.binding_path)?));
+        prepared.args.extend(["--extension".into(), native_path(&staging.adapter_path)?]);
+    }
     #[cfg(windows)]
     if prepared.args.iter().map(|arg| arg.encode_utf16().count() + 3).sum::<usize>() > 28_000 {
         return Err("bundle_native_args_too_large");
     }
     Ok(prepared)
+}
+
+/// The pinned pi-purge upstream on B. Default: the file staged next to this
+/// node binary by the personal package (`runtime/extensions/pi-purge/upstream/
+/// extensions/pi-purge.ts`) — an embedded/uninstalled checkout stages none and
+/// must not pretend otherwise. ONE explicit B operator environment variable
+/// (`LOOM_PI_PURGE_UPSTREAM_FILE`) may name one fixed regular file for an
+/// unpackaged dev/Colab node; the file still passes the same regular/size/
+/// pinned-digest checks. Supervisor setup: set `LOOM_PI_PURGE_UPSTREAM_FILE=<
+/// absolute path>` on the node process environment to the pinned pi-purge.ts
+/// (sha256 983a3c3c…71d), or use the packaged personal layout next to the
+/// binary. The variable is read from the node's own process environment —
+/// never from A's ProcessOpen overrides (the ProcessOpen environment cannot
+/// reach admission code), never the selected workspace, never an ambient Pi
+/// installation, and never the embedded_pi root (which stages no purge source).
+/// An empty value falls back to the packaged default.
+const LOOM_PI_PURGE_UPSTREAM_FILE_ENV: &str = "LOOM_PI_PURGE_UPSTREAM_FILE";
+
+/// Pure seam: the operator variable and the executable directory are injected
+/// so tests stay deterministic without mutating global environment state.
+fn purge_upstream_path(
+    operator: Option<std::ffi::OsString>,
+    executable_dir: Option<&Path>,
+) -> Result<std::path::PathBuf, &'static str> {
+    if let Some(operator) = operator.filter(|value| !value.is_empty()) {
+        return Ok(std::path::PathBuf::from(operator));
+    }
+    let directory = executable_dir.ok_or("pi_purge_pinned_source_unavailable")?;
+    Ok(directory.join("runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts"))
+}
+
+fn packaged_purge_upstream() -> Result<std::path::PathBuf, &'static str> {
+    let executable = std::env::current_exe().map_err(|_| "pi_purge_pinned_source_unavailable")?;
+    let directory = executable.parent().ok_or("pi_purge_pinned_source_unavailable")?;
+    purge_upstream_path(std::env::var_os(LOOM_PI_PURGE_UPSTREAM_FILE_ENV), Some(directory))
+}
+
+/// The pinned upstream digest. This must always equal the `PIN.sha256` inside
+/// [`PI_PURGE_EXTENSION_SOURCE`]; `shipped_purge_adapter_pin_matches_the_staged_upstream_digest`
+/// pins that equality so neither side can drift alone.
+const PI_PURGE_UPSTREAM_SHA256: &str =
+    "983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d";
+const PI_PURGE_EXTENSION_SOURCE: &str = include_str!("../../../scripts/loom-v2-pi-purge-extension.ts");
+const PI_PURGE_UPSTREAM_MAX_BYTES: u64 = 256 * 1024;
+
+/// The exact Core public input schemas the managed workflow tool reads from the
+/// file adjacent to `binding.json` (`managed-host.ts` reads
+/// `dirname(ROVAI_PI_HOST_BINDING_FILE)/loom-workflow-contract.json`). Same
+/// fixture bytes `pi.rs` pins to its generated contract; written only when the
+/// frozen grant actually carries `rovai_loom`.
+const LOOM_WORKFLOW_CONTRACT_BYTES: &str =
+    include_str!("../../../scripts/fixtures/pi-workflow/core-input-contract.json");
+
+#[derive(Debug)]
+struct PiPurgeStaging {
+    adapter_path: std::path::PathBuf,
+    binding_path: std::path::PathBuf,
+    #[allow(dead_code)]
+    receipt_path: std::path::PathBuf,
+}
+
+/// B-side mirror of Core's local `pi/host.rs::stage_pi_purge`: only the frozen
+/// Run's selected Persona is materialized, never an inferred opt-in, and only
+/// after the Core-issued file grant exists. `upstream_path` and
+/// `expected_upstream_sha256` are injected so tests stage a deterministic
+/// fixture instead of needing an installed package; the production caller
+/// passes the packaged path and the pinned digest above.
+fn stage_pi_purge(
+    run_root: &Path,
+    upstream_path: &Path,
+    expected_upstream_sha256: &str,
+    purge: &loom_protocol::run_bundle::PiRemotePurgeV1,
+    run_id: &str,
+    bot_id: &str,
+    execution_epoch: i64,
+    grant_present: bool,
+) -> Result<PiPurgeStaging, &'static str> {
+    use sha2::{Digest, Sha256};
+    if !grant_present {
+        return Err("pi_purge_requires_file_grant");
+    }
+    if purge.mode != "append" {
+        return Err("pi_purge_mode_remote_unsupported");
+    }
+    // Same file facts the local Host and the shipped adapter both enforce: a
+    // regular, non-symlink, bounded file whose exact bytes hash to the pin.
+    let metadata = fs::symlink_metadata(upstream_path)
+        .map_err(|_| "pi_purge_pinned_source_unavailable")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err("pi_purge_pinned_source_not_regular");
+    }
+    if metadata.len() > PI_PURGE_UPSTREAM_MAX_BYTES {
+        return Err("pi_purge_pinned_source_oversized");
+    }
+    let upstream = fs::read(upstream_path).map_err(|_| "pi_purge_pinned_source_unavailable")?;
+    if format!("{:x}", Sha256::digest(&upstream)) != expected_upstream_sha256 {
+        return Err("pi_purge_upstream_digest_mismatch");
+    }
+    let persona_path = run_root.join("pi-purge-persona.md");
+    let adapter_path = run_root.join("loom-pi-purge-extension.ts");
+    let binding_path = run_root.join("pi-purge-run.json");
+    let receipt_path = run_root.join("pi-purge-receipt.jsonl");
+    write_pi_file(&persona_path, purge.persona.as_bytes())?;
+    write_pi_file(&adapter_path, PI_PURGE_EXTENSION_SOURCE.as_bytes())?;
+    // Exactly the shipped adapter's CONFIG_KEYS; every path is native-spelled
+    // and absolute, and config/persona/receipt share this one private run root.
+    let mut binding = serde_json::to_vec(&serde_json::json!({
+        "schema": "loom.pi-purge.run.v1",
+        "runId": run_id,
+        "botId": bot_id,
+        "executionEpoch": execution_epoch,
+        "mode": "append",
+        "upstreamPath": native_path(upstream_path)?,
+        "upstreamSha256": expected_upstream_sha256,
+        "personaPath": native_path(&persona_path)?,
+        "personaSha256": format!("{:x}", Sha256::digest(purge.persona.as_bytes())),
+        "receiptPath": native_path(&receipt_path)?,
+    })).map_err(|_| "pi_purge_binding")?;
+    binding.push(b'\n');
+    write_pi_file(&binding_path, &binding)?;
+    Ok(PiPurgeStaging { adapter_path, binding_path, receipt_path })
 }
 
 fn materialize_dsh(
@@ -1055,15 +1198,27 @@ mod tests {
         purge.file_grant.as_mut().unwrap().requires_claim = true;
         let mut dynamic = fixture(ADAPTER_PI);
         attach_pi_remote_settings(&mut dynamic, &purge).unwrap(); launch.bundle = Some(dynamic);
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_dynamic_grant_remote_unsupported"));
+        // Pre-claim required grant materializes: the frozen triple rides into
+        // the guard document for B's native reissue channel (worker2 contract).
+        let prepared = materialize_pipe(&parent, &launch).unwrap();
+        let grant: Value = serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap()).unwrap();
+        assert_eq!(grant["requiresClaim"], true);
+        assert_eq!(grant["claimId"], "");
+        assert_eq!(grant["fenceGeneration"], 0);
+        assert_eq!(grant["leaseExpiresAtEpochMs"], 0);
+        drop(prepared);
         purge.file_grant.as_mut().unwrap().requires_claim = false;
         purge.pi_purge = Some(PiRemotePurgeV1 {
             mode:"append".into(), persona:"persona".into(),
             persona_sha256:format!("{:x}", Sha256::digest(b"persona")),
         });
-        let mut unsupported = fixture(ADAPTER_PI);
-        attach_pi_remote_settings(&mut unsupported, &purge).unwrap(); launch.bundle = Some(unsupported);
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_purge_remote_unsupported"));
+        let mut purged = fixture(ADAPTER_PI);
+        attach_pi_remote_settings(&mut purged, &purge).unwrap(); launch.bundle = Some(purged);
+        // The pinned upstream resolves only from B's own packaged runtime next to
+        // this binary. A plain test checkout stages none, so the Run refuses
+        // instead of guessing a source; the staging itself is owned by the
+        // deterministic seam test below.
+        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_purge_pinned_source_unavailable"));
         let mut indexed = fixture(ADAPTER_PI);
         let text = "[ROVAI_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier Rovai Additional Skills.\n{\"root\":\"/a/skills\",\"skills\":[{\"name\":\"fixture\",\"desc\":\"fixture\"}]}\n[/ROVAI_ADDITIONAL_SKILLS]";
         indexed.source_skill_root = Some("/a/skills".into());
@@ -1493,5 +1648,352 @@ mod tests {
             toml_expression(&serde_json::json!({"quoted.name": ["a\nb", "\"quoted\""]})).unwrap(),
             r#"{ "quoted.name" = ["a\nb", "\"quoted\""] }"#
         );
+    }
+
+    // Focused owner: the B-side Pi Purge staging seam. The injected upstream
+    // path and expected digest stage a deterministic fixture, so the whole
+    // persona/adapter/binding materialization is tested without an installed
+    // package; the production caller passes the packaged path and pinned digest.
+    #[test]
+    fn pi_purge_staging_writes_persona_adapter_and_binding_from_a_pinned_upstream() {
+        use loom_protocol::run_bundle::PiRemotePurgeV1;
+        use sha2::{Digest, Sha256};
+
+        let root = std::env::temp_dir().join(format!("loom-pi-purge-stage-{}", uuid::Uuid::new_v4()));
+        let run_root = root.join("bundle-run");
+        let install = root.join("install");
+        fs::create_dir_all(&run_root).unwrap();
+        fs::create_dir_all(&install).unwrap();
+        let upstream = install.join("pi-purge.ts");
+        let upstream_bytes = b"// pinned upstream fixture bytes\n";
+        fs::write(&upstream, upstream_bytes).unwrap();
+        let upstream_digest = format!("{:x}", Sha256::digest(upstream_bytes));
+        let persona = "Use concise responses";
+        let purge = PiRemotePurgeV1 {
+            mode: "append".into(),
+            persona: persona.into(),
+            persona_sha256: format!("{:x}", Sha256::digest(persona.as_bytes())),
+        };
+
+        let staging = super::stage_pi_purge(
+            &run_root, &upstream, &upstream_digest, &purge,
+            "run_purge_fixture", "member_fixture", 7, true,
+        ).unwrap();
+        let binding: Value = serde_json::from_slice(&fs::read(&staging.binding_path).unwrap()).unwrap();
+        assert_eq!(binding["schema"], "loom.pi-purge.run.v1");
+        assert_eq!(binding["runId"], "run_purge_fixture");
+        assert_eq!(binding["botId"], "member_fixture");
+        assert_eq!(binding["executionEpoch"], 7);
+        assert_eq!(binding["mode"], "append");
+        assert_eq!(binding["upstreamSha256"], upstream_digest.as_str());
+        assert_eq!(binding["personaSha256"], purge.persona_sha256.as_str());
+        // Config, persona and receipt share the one private run root; only the
+        // upstream lives outside it, in B's own packaged runtime. Path spelling
+        // goes through the same native transform the binding was written with.
+        assert!(Path::new(binding["upstreamPath"].as_str().unwrap()).is_absolute());
+        assert_eq!(
+            binding["upstreamPath"].as_str().unwrap(),
+            super::native_path(&upstream).unwrap().as_str()
+        );
+        for key in ["personaPath", "receiptPath"] {
+            assert!(Path::new(binding[key].as_str().unwrap()).starts_with(&run_root), "{key}");
+        }
+        assert_eq!(fs::read(run_root.join("pi-purge-persona.md")).unwrap(), persona.as_bytes());
+        assert_eq!(
+            fs::read(run_root.join("loom-pi-purge-extension.ts")).unwrap(),
+            super::PI_PURGE_EXTENSION_SOURCE.as_bytes()
+        );
+        // The receipt itself is created by the native adapter at session_start.
+        assert!(!staging.receipt_path.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn pi_purge_staging_refuses_missing_grant_unsupported_mode_and_unpinned_upstream() {
+        use loom_protocol::run_bundle::PiRemotePurgeV1;
+        use sha2::{Digest, Sha256};
+
+        let root = std::env::temp_dir().join(format!("loom-pi-purge-refuse-{}", uuid::Uuid::new_v4()));
+        let run_root = root.join("bundle-run");
+        fs::create_dir_all(&run_root).unwrap();
+        let upstream = root.join("pi-purge.ts");
+        fs::write(&upstream, b"// pinned upstream fixture bytes\n").unwrap();
+        let digest = format!("{:x}", Sha256::digest(b"// pinned upstream fixture bytes\n"));
+        let purge = PiRemotePurgeV1 {
+            mode: "append".into(),
+            persona: "persona".into(),
+            persona_sha256: format!("{:x}", Sha256::digest(b"persona")),
+        };
+        let stage = |upstream: &Path, digest: &str, grant: bool, mode: &str| {
+            super::stage_pi_purge(
+                &run_root, upstream, digest,
+                &PiRemotePurgeV1 { mode: mode.into(), persona: purge.persona.clone(),
+                    persona_sha256: purge.persona_sha256.clone() },
+                "run_purge_fixture", "member_fixture", 7, grant,
+            )
+        };
+        assert!(matches!(stage(&upstream, &digest, false, "append"), Err("pi_purge_requires_file_grant")));
+        assert!(matches!(stage(&upstream, &digest, true, "off"), Err("pi_purge_mode_remote_unsupported")));
+        assert!(matches!(stage(&upstream, &digest, true, "replace"), Err("pi_purge_mode_remote_unsupported")));
+        assert!(stage(&upstream, &digest, true, "append").is_ok());
+        assert!(matches!(
+            stage(&root.join("missing.ts"), &digest, true, "append"),
+            Err("pi_purge_pinned_source_unavailable")
+        ));
+        assert!(matches!(stage(&upstream, "not-a-digest", true, "append"), Err("pi_purge_upstream_digest_mismatch")));
+        assert!(matches!(
+            stage(&upstream, &format!("{:x}", Sha256::digest(b"other bytes")), true, "append"),
+            Err("pi_purge_upstream_digest_mismatch")
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let outside = root.join("outside.ts");
+            fs::write(&outside, b"// pinned upstream fixture bytes\n").unwrap();
+            fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+            let link = root.join("linked.ts");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(matches!(stage(&link, &digest, true, "append"), Err("pi_purge_pinned_source_not_regular")));
+            fs::remove_file(&link).unwrap();
+            fs::remove_file(&outside).unwrap();
+        }
+        // Nothing but the two fixture inputs was consumed: the run root gained
+        // exactly the three staged files from the one successful call above.
+        let mut staged: Vec<String> = fs::read_dir(&run_root).unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        staged.sort();
+        assert_eq!(staged, [
+            "loom-pi-purge-extension.ts".to_string(),
+            "pi-purge-persona.md".to_string(),
+            "pi-purge-run.json".to_string(),
+        ]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    // Neither side may drift alone: the digest staged into every binding must
+    // equal the PIN the shipped adapter enforces on the upstream file.
+    #[test]
+    fn shipped_purge_adapter_pin_matches_the_staged_upstream_digest() {
+        let source = super::PI_PURGE_EXTENSION_SOURCE;
+        let marker = "sha256: \"";
+        let position = source.find(marker).expect("shipped adapter pins its upstream");
+        let pin = &source[position + marker.len()..position + marker.len() + 64];
+        assert!(pin.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+        assert_eq!(super::PI_PURGE_UPSTREAM_SHA256, pin);
+    }
+
+    // Worker2 contract: a workspace_workflow grant materializes the managed
+    // workflow tool's adjacent contract with the exact shared fixture bytes,
+    // next to binding.json where managed-host.ts reads it (pi.rs pins the same
+    // fixture to its generated contract). A read-only grant writes none.
+    #[test]
+    fn workflow_grant_writes_the_exact_core_contract_sidecar_next_to_binding() {
+        use loom_protocol::{process_pipe::*, run_bundle::*};
+        use sha2::{Digest, Sha256};
+        let parent = std::env::temp_dir().join(format!("loom-pi-workflow-{}", uuid::Uuid::new_v4()));
+        loom_private_storage::prepare_private_directory(&parent).unwrap();
+        let workspace = parent.join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let grant = |tools: &[&str]| PiRemoteFileGrantV1 {
+            schema: "loom.runtime.file-guard.v1".into(), run_id: "run_bundle_fixture".into(),
+            bot_id: "member_fixture".into(), execution_epoch: 7,
+            allowed_tools: tools.iter().map(|tool| (*tool).to_string()).collect(),
+            expires_at_epoch_ms: (1_i64 << 53) - 1,
+            claim_id: String::new(), fence_generation: 0,
+            lease_expires_at_epoch_ms: 0, requires_claim: false,
+        };
+        let make_launch = |tools: &[&str]| {
+            let mut bundle = fixture(ADAPTER_PI);
+            let bootstrap = String::from_utf8(decode_file(&bundle.files[0]).unwrap()).unwrap();
+            let settings = PiRemoteSettingsV1 {
+                schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+                binding: PiRemoteBindingV1 {
+                    schema_version: 3, extension_version: "rovai-pi-host-v12".into(),
+                    host_instance_id: "host_fixture".into(), host_binding_generation: 1,
+                    agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
+                    native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
+                    expected_native_session_id: None, bootstrap: bootstrap.clone(),
+                    bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
+                },
+                file_grant: Some(grant(tools)), pi_purge: None,
+            };
+            attach_pi_remote_settings(&mut bundle, &settings).unwrap();
+            ProcessOpenV1 {
+                version: PROCESS_PIPE_VERSION,
+                key: RemoteProcessKey { node_id: "node_fixture".into(), process_id: "process_fixture".into(), process_epoch: 1 },
+                session: ProcessSessionOwner { member_id: bundle.agent_id.clone(), logical_session_id: "conversation_fixture".into(),
+                    workspace_id: "workspace_fixture".into(), controller_id: "controller_fixture".into() },
+                owner: AgentRunOwner { agent_run_id: bundle.run_id.clone(), execution_epoch: 7 },
+                builtin_tasks_enabled: false, adapter_kind: ADAPTER_PI.into(), catalog_generation: 1,
+                program_identity: format!("sha256:{}", "1".repeat(64)), program: "pi".into(),
+                cwd: workspace.to_string_lossy().into_owned(), args: Vec::new(), environment: Vec::new(),
+                bundle: Some(bundle), codex_hook_grant: None,
+            }
+        };
+        let prepared = materialize_pipe(&parent, &make_launch(&["read", "write", "edit", "rovai_loom"])).unwrap();
+        let contract_path = prepared.root().join("loom-workflow-contract.json");
+        assert_eq!(
+            fs::read(&contract_path).unwrap(),
+            super::LOOM_WORKFLOW_CONTRACT_BYTES.as_bytes()
+        );
+        assert!(prepared.root().join("binding.json").exists());
+        assert_eq!(contract_path.parent(), prepared.root().join("binding.json").parent());
+        let contract: Value = serde_json::from_slice(&fs::read(&contract_path).unwrap()).unwrap();
+        assert!(contract["operations"].as_array().is_some_and(|operations| !operations.is_empty()));
+        drop(prepared);
+
+        // Without rovai_loom the sidecar is never written.
+        let prepared = materialize_pipe(&parent, &make_launch(&["read"])).unwrap();
+        assert!(!prepared.root().join("loom-workflow-contract.json").exists());
+        drop(prepared);
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    // B2 owner: the ONE operator variable names ONE fixed file on an unpackaged
+    // node; the packaged default joins the node's own install root. No packaged
+    // root and no operator path is a refusal — never a fallback to an arbitrary
+    // Pi installation. The staged regular-file/size/pinned-digest checks still
+    // run on whatever path this resolves (tested above); tests never touch the
+    // process environment.
+    #[test]
+    fn operator_upstream_file_selects_one_fixed_path_and_default_stays_packaged() {
+        use std::ffi::OsString;
+        let installed = super::purge_upstream_path(None, Some(Path::new("/install"))).unwrap();
+        assert_eq!(
+            installed,
+            Path::new("/install").join("runtime/extensions/pi-purge/upstream/extensions/pi-purge.ts")
+        );
+        assert!(matches!(
+            super::purge_upstream_path(None, None),
+            Err("pi_purge_pinned_source_unavailable")
+        ));
+        assert_eq!(
+            super::purge_upstream_path(Some(OsString::from("/operator/pi-purge.ts")), None).unwrap(),
+            Path::new("/operator/pi-purge.ts")
+        );
+        // An empty value is unset, not a path.
+        assert!(
+            super::purge_upstream_path(Some(OsString::from("")), Some(Path::new("/install")))
+                .is_ok()
+        );
+    }
+
+    // Worker2 dynamic-claim contract: the initial frozen grant materializes
+    // with its claim triple for B's native reissue channel (rovai_grant_reissue,
+    // atomic B-local patch + guard ACK). A pre-claim required grant (empty
+    // triple) and a live coherent triple are both admitted, and the written
+    // file-grant.json is checked field by field — not only source strings.
+    // Expiry, protocol typing and the guarded-MCP refusal stay enforced.
+    #[test]
+    fn pi_dynamic_grant_materializes_claim_triple_into_the_guard_document() {
+        use loom_protocol::{process_pipe::*, run_bundle::*};
+        use sha2::{Digest, Sha256};
+        let parent = std::env::temp_dir().join(format!("loom-pi-dynamic-{}", uuid::Uuid::new_v4()));
+        loom_private_storage::prepare_private_directory(&parent).unwrap();
+        let workspace = parent.join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let grant = |requires_claim: bool, claim_id: &str, fence: i64, lease_ms: i64, expires: i64| {
+            PiRemoteFileGrantV1 {
+                schema: "loom.runtime.file-guard.v1".into(), run_id: "run_bundle_fixture".into(),
+                bot_id: "member_fixture".into(), execution_epoch: 7,
+                allowed_tools: vec!["read".into(), "write".into(), "edit".into()],
+                expires_at_epoch_ms: expires,
+                claim_id: claim_id.into(), fence_generation: fence,
+                lease_expires_at_epoch_ms: lease_ms, requires_claim,
+            }
+        };
+        let make_launch = |grant: PiRemoteFileGrantV1| {
+            let mut bundle = fixture(ADAPTER_PI);
+            let bootstrap = String::from_utf8(decode_file(&bundle.files[0]).unwrap()).unwrap();
+            let settings = PiRemoteSettingsV1 {
+                schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+                binding: PiRemoteBindingV1 {
+                    schema_version: 3, extension_version: "rovai-pi-host-v12".into(),
+                    host_instance_id: "host_fixture".into(), host_binding_generation: 1,
+                    agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
+                    native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
+                    expected_native_session_id: None, bootstrap: bootstrap.clone(),
+                    bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
+                },
+                file_grant: Some(grant), pi_purge: None,
+            };
+            attach_pi_remote_settings(&mut bundle, &settings).unwrap();
+            ProcessOpenV1 {
+                version: PROCESS_PIPE_VERSION,
+                key: RemoteProcessKey { node_id: "node_fixture".into(), process_id: "process_fixture".into(), process_epoch: 1 },
+                session: ProcessSessionOwner { member_id: bundle.agent_id.clone(), logical_session_id: "conversation_fixture".into(),
+                    workspace_id: "workspace_fixture".into(), controller_id: "controller_fixture".into() },
+                owner: AgentRunOwner { agent_run_id: bundle.run_id.clone(), execution_epoch: 7 },
+                builtin_tasks_enabled: false, adapter_kind: ADAPTER_PI.into(), catalog_generation: 1,
+                program_identity: format!("sha256:{}", "1".repeat(64)), program: "pi".into(),
+                cwd: workspace.to_string_lossy().into_owned(), args: Vec::new(), environment: Vec::new(),
+                bundle: Some(bundle), codex_hook_grant: None,
+            }
+        };
+        // Initial pre-claim grant: required, empty triple.
+        let prepared = materialize_pipe(&parent, &make_launch(grant(true, "", 0, 0, now_ms + 60_000))).unwrap();
+        let document: Value = serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap()).unwrap();
+        assert_eq!(document["schema"], "loom.runtime.file-guard.v1");
+        assert_eq!(document["runId"], "run_bundle_fixture");
+        assert_eq!(document["botId"], "member_fixture");
+        assert_eq!(document["executionEpoch"], 7);
+        assert_eq!(document["requiresClaim"], true);
+        assert_eq!(document["claimId"], "");
+        assert_eq!(document["fenceGeneration"], 0);
+        assert_eq!(document["leaseExpiresAtEpochMs"], 0);
+        assert!(Path::new(document["workspaceReal"].as_str().unwrap()).is_absolute());
+        assert!(Path::new(document["logPath"].as_str().unwrap()).starts_with(prepared.root()));
+        assert!(prepared.args().windows(2)
+            .any(|pair| pair[0] == "--tools" && pair[1] == "read,write,edit,ask_user_question"));
+        drop(prepared);
+
+        // Live coherent claim triple admitted with the exact frozen fields.
+        let prepared = materialize_pipe(&parent, &make_launch(grant(true, "claim_fixture", 3, now_ms + 90_000, now_ms + 60_000))).unwrap();
+        let document: Value = serde_json::from_slice(&fs::read(prepared.root().join("file-grant.json")).unwrap()).unwrap();
+        assert_eq!(document["requiresClaim"], true);
+        assert_eq!(document["claimId"], "claim_fixture");
+        assert_eq!(document["fenceGeneration"], 3);
+        assert_eq!(document["leaseExpiresAtEpochMs"], json!(now_ms + 90_000));
+        drop(prepared);
+
+        // An expired grant is refused before any filesystem work.
+        let launch = make_launch(grant(false, "", 0, 0, now_ms - 1));
+        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_file_grant_expired"));
+
+        // Typed protocol still refuses an incoherent triple (claim without the requirement).
+        let launch = make_launch(grant(false, "claim_fixture", 3, now_ms + 90_000, now_ms + 60_000));
+        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("bundle_content"));
+
+        // A guarded Run carrying an MCP document stays explicitly refused.
+        let mut bundle = fixture(ADAPTER_PI);
+        let body = json!({"schemaVersion":1,"servers":[]});
+        let digest = format!("sha256:{:x}", Sha256::digest(serde_json::to_vec(&body).unwrap()));
+        let mcp = json!({"schemaVersion":1,"configDigest":digest,"servers":[]});
+        let bytes = serde_json::to_vec(&mcp).unwrap();
+        bundle.files.push(BundleFile {
+            artifact: BundleArtifact::McpConfig, label: LABEL_MCP.into(), path: "mcp.json".into(),
+            bytes: bytes.len(), content: STANDARD.encode(&bytes),
+        });
+        let bootstrap = String::from_utf8(decode_file(&bundle.files[0]).unwrap()).unwrap();
+        let settings = PiRemoteSettingsV1 {
+            schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+            binding: PiRemoteBindingV1 {
+                schema_version: 3, extension_version: "rovai-pi-host-v12".into(),
+                host_instance_id: "host_fixture".into(), host_binding_generation: 1,
+                agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
+                native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
+                expected_native_session_id: None, bootstrap: bootstrap.clone(),
+                bootstrap_payload_digest: format!("{:x}", Sha256::digest(bootstrap.as_bytes())),
+            },
+            file_grant: Some(grant(false, "", 0, 0, now_ms + 60_000)), pi_purge: None,
+        };
+        attach_pi_remote_settings(&mut bundle, &settings).unwrap();
+        let mut launch = make_launch(grant(false, "", 0, 0, now_ms + 60_000));
+        launch.bundle = Some(bundle);
+        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_guarded_mcp_remote_unsupported"));
+        fs::remove_dir_all(parent).unwrap();
     }
 }

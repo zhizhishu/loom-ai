@@ -55,8 +55,9 @@ use crate::{
 
 use super::{
     PI_COMMAND_TIMEOUT, PI_HOST_EXTENSION_VERSION, PI_MAX_INBOUND_RECORD_BYTES,
-    PI_MAX_OUTBOUND_RECORD_BYTES, PI_PROTOCOL_VERSION, PiFileAccessMode, PiFileGrant, PiIncoming,
-    PiTransportFailure, PI_LOOM_TOOL_NAME, mode_from_permissions, now_epoch_ms,
+    PI_MAX_OUTBOUND_RECORD_BYTES, PI_PROTOCOL_VERSION, REMOTE_GRANT_REFRESH_BUDGET,
+    REMOTE_LIVENESS_PROBE_INTERVAL, ROVAI_GRANT_REISSUE_COMMAND, PiFileAccessMode, PiFileGrant,
+    PiIncoming, PiTransportFailure, PI_LOOM_TOOL_NAME, mode_from_permissions, now_epoch_ms,
     assistant_message_text, completed_action, read_jsonl_record, value_id,
 };
 
@@ -424,6 +425,10 @@ pub(crate) struct PiHost {
     model_identity: RwLock<Option<(String, String, String)>>,
     cwd: PathBuf,
     remote_settings: Option<loom_protocol::run_bundle::PiRemoteSettingsV1>,
+    /// The grant the Host currently runs under: starts as the frozen per-attempt grant and is
+    /// updated after every ack-verified mid-turn refresh, so later re-issues patch from the live
+    /// baseline instead of replaying stale immutable settings.
+    active_grant: std::sync::Mutex<Option<loom_protocol::run_bundle::PiRemoteFileGrantV1>>,
 }
 
 struct PiHostLaunch<'a> {
@@ -829,9 +834,10 @@ impl PiHost {
             model_identity: RwLock::new(None),
             cwd: launch.cwd.to_path_buf(),
             remote_settings: None,
+            active_grant: std::sync::Mutex::new(None),
         });
-        Self::spawn_stdout_reader(host.clone(), stdout);
-        Self::spawn_stderr_reader(host.clone(), stderr);
+        PiHost::spawn_stdout_reader(host.clone(), stdout);
+        PiHost::spawn_stderr_reader(host.clone(), stderr);
         if let Err(error) = host.command("get_state", json!({})).await {
             host.shutdown_and_reap().await;
             return Err(error.context("Pi get_state failed during Host startup"));
@@ -890,10 +896,12 @@ impl PiHost {
             purge_receipt_path: None, guard_state: RwLock::new(None),
             session_id: RwLock::new(String::new()), session_file: RwLock::new(PathBuf::new()),
             model_identity: RwLock::new(None), cwd: PathBuf::from(&remote.frozen.target.workspace_root),
+            active_grant: std::sync::Mutex::new(settings.file_grant.clone()),
             remote_settings: Some(settings),
         });
-        Self::spawn_stdout_reader(host.clone(), stdout);
-        Self::spawn_stderr_reader(host.clone(), stderr);
+        PiHost::spawn_stdout_reader(host.clone(), stdout);
+        PiHost::spawn_stderr_reader(host.clone(), stderr);
+        Self::spawn_remote_liveness_watcher(&host);
         Ok(host)
     }
 
@@ -1773,7 +1781,23 @@ impl PiHost {
             bail!("Pi Host binding changed before cleanup");
         }
         if self.remote_settings.is_some() {
-            self.child.lock().await.confirm_remote_cleanup(Duration::from_secs(5)).await?;
+            // Receipt wait WITHOUT the child mutex (the future owns its control handles).
+            let pending = self.child.lock().await.confirm_remote_cleanup(Duration::from_secs(5));
+            match pending.await {
+                Ok(()) => {
+                    // The Node receipt proves the remote tree stopped: the Host is DEAD, not
+                    // merely poisoned. Every later RPC refuses on the same fact.
+                    self.alive.store(false, Ordering::Release);
+                }
+                Err(error) => {
+                    // Unknown outcome: never claim stopped. The transport may still work, so
+                    // `alive` stays true; poison blocks new authorization/RPC use, and the
+                    // binding/owner are RETAINED so the exit/cleanup path can still act on and
+                    // re-confirm this Host.
+                    self.poisoned.store(true, Ordering::Release);
+                    return Err(error).context("remote Pi cleanup could not be confirmed");
+                }
+            }
         } else {
             std::fs::remove_file(&self.binding_path)
                 .context("failed to clear the private Pi Host binding")?;
@@ -1845,21 +1869,144 @@ impl PiHost {
         reaped
     }
 
+    /// Deliver one claim patch through the existing native `prompt` RPC as an extension command.
+    ///
+    /// The managed extension registers the command at load time (guarded for APIs without
+    /// `registerCommand`), so a `/` message is intercepted by the handler instead of being queued.
+    /// Response contract per the INSTALLED Pi 0.85.1 types: a prompt response carries `command` +
+    /// `success` and NO data; newer builds add `data.disposition` — an existing disposition that is
+    /// not `"handled"` proves the text was queued, never applied. The authoritative proof of an
+    /// applied rewrite is the guard-ack readback, not this response.
+    async fn deliver_remote_grant_refresh(&self, patch: &Value) -> Result<()> {
+        let payload = serde_json::to_string(patch).context("remote grant refresh payload")?;
+        anyhow::ensure!(!payload.contains('\n'), "remote grant refresh payload must be one line");
+        let response = self
+            .command("prompt", json!({"message": format!("/{} {}", ROVAI_GRANT_REISSUE_COMMAND, payload)}))
+            .await?;
+        anyhow::ensure!(
+            response.get("command").and_then(Value::as_str) == Some("prompt"),
+            "remote_pi_grant_refresh_response_invalid"
+        );
+        if let Some(disposition) = response.pointer("/data/disposition").and_then(Value::as_str) {
+            anyhow::ensure!(disposition == "handled", "remote_pi_grant_refresh_not_intercepted");
+        }
+        Ok(())
+    }
+
+    /// Verified readback of the refreshed grant: the extension republishes the guard
+    /// acknowledgement after the atomic rewrite, and this Host captures every
+    /// `rovai-managed-guard-state` status message mid-stream. Unverified within the budget answers
+    /// `false` — the caller then fails closed to the between-turn replacement.
+    async fn await_remote_grant_ack(&self, patch: &Value, budget: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + budget;
+        loop {
+            let verified = self.guard_state.read().await.as_ref().is_some_and(|state| {
+                state.claim_id == patch.get("claimId").and_then(Value::as_str).unwrap_or("\u{0}")
+                    && state.fence_generation == patch.get("fenceGeneration").and_then(Value::as_i64).unwrap_or(-1)
+                    && state.lease_expires_at_epoch_ms == patch.get("leaseExpiresAtEpochMs").and_then(Value::as_i64).unwrap_or(-1)
+                    && state.requires_claim == patch.get("requiresClaim").and_then(Value::as_bool).unwrap_or(!state.requires_claim)
+            });
+            if verified {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    fn active_remote_grant(&self) -> Option<loom_protocol::run_bundle::PiRemoteFileGrantV1> {
+        self.active_grant.lock().ok().and_then(|active| active.clone())
+    }
+
+    fn set_active_remote_grant(&self, grant: loom_protocol::run_bundle::PiRemoteFileGrantV1) {
+        if let Ok(mut active) = self.active_grant.lock() {
+            *active = Some(grant);
+        }
+    }
+
+    /// Explicitly stop a Host whose grant refresh ended unknown: no live poisoned process, no
+    /// queued control prompt can ever be consumed. Bounded total stop (force + receipt confirm
+    /// ≤5s, mutex-free), then the standard exit event settles the Run (forget + fleet release +
+    /// reconcile) with a typed public failure. Abort capability is preserved: after this the
+    /// Runtime is gone, so there is nothing left to abort.
+    async fn fail_remote_grant_refresh(&self, detail: String) {
+        self.poisoned.store(true, Ordering::Release);
+        self.emit_diagnostic("grant-refresh", &detail).await;
+        self.shutdown_and_reap_with_status().await;
+        let owner = self.owner.read().await.clone();
+        if let Some(owner) = owner {
+            let _ = self.incoming.send(PiIncoming::Exited {
+                host_instance_id: self.host_instance_id.clone(),
+                agent_run_id: owner.agent_run_id,
+                execution_epoch: owner.execution_epoch,
+                failure: Some(PiTransportFailure::ReadFailed),
+            });
+        }
+    }
+
+    fn spawn_remote_liveness_watcher(host: &Arc<Self>) {
+        let host = Arc::downgrade(host);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(REMOTE_LIVENESS_PROBE_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                let Some(host) = host.upgrade() else { return; };
+                if !host.is_alive() || host.poisoned.load(Ordering::Acquire) || host.remote_settings.is_none() {
+                    return;
+                }
+                let Some(owner) = host.owner.read().await.clone() else { continue; };
+                // Bounded, read-only health probe over the EXISTING native RPC. It is not an idle
+                // timeout on the event stream (model work may stay silent for minutes); it asks
+                // the CLI for state and fails only when the transport or the CLI cannot answer.
+                // A dead Node fails the pipe write immediately, so the native wait terminates
+                // promptly instead of blocking forever on a detached pipe.
+                let probe = timeout(PI_COMMAND_TIMEOUT, host.command("get_state", json!({}))).await;
+                if matches!(probe, Ok(Ok(_))) {
+                    continue;
+                }
+                host.poisoned.store(true, Ordering::Release);
+                let _ = host.incoming.send(PiIncoming::Exited {
+                    host_instance_id: host.host_instance_id.clone(),
+                    agent_run_id: owner.agent_run_id,
+                    execution_epoch: owner.execution_epoch,
+                    failure: Some(PiTransportFailure::ReadFailed),
+                });
+                return;
+            }
+        });
+    }
+
     async fn shutdown_and_reap_with_status(&self) -> bool {
         self.alive.store(false, Ordering::Release);
-        let mut child = self.child.lock().await;
-        let _ = child.request_graceful_termination();
-        let reaped_gracefully = matches!(
-            timeout(Duration::from_secs(3), child.wait()).await,
-            Ok(Ok(_))
-        );
-        if !reaped_gracefully {
-            let _ = child.force_terminate_tree();
-            let _ = timeout(Duration::from_secs(1), child.wait()).await;
-        }
-        let _ = child.force_terminate_tree();
         if self.remote_settings.is_some() {
-            return child.confirm_remote_cleanup(Duration::from_secs(5)).await.is_ok();
+            // Remote R08: the ≤5s cancel budget covers ONE bounded teardown — straight to force,
+            // no staged graceful wait, and the receipt confirmation never holds the child mutex
+            // (the future owns cloned control handles).
+            let pending = {
+                let mut child = self.child.lock().await;
+                let _ = child.force_terminate_tree();
+                child.confirm_remote_cleanup(Duration::from_secs(5))
+            };
+            return pending.await.is_ok();
+        }
+        let reaped_gracefully = {
+            let mut child = self.child.lock().await;
+            let _ = child.request_graceful_termination();
+            matches!(
+                timeout(Duration::from_secs(3), child.wait()).await,
+                Ok(Ok(_))
+            )
+        };
+        {
+            let mut child = self.child.lock().await;
+            if !reaped_gracefully {
+                let _ = child.force_terminate_tree();
+                let _ = timeout(Duration::from_secs(1), child.wait()).await;
+            }
+            let _ = child.force_terminate_tree();
         }
         let _ = std::fs::remove_dir_all(&self.config_root);
         reaped_gracefully
@@ -2068,6 +2215,11 @@ impl PiRuntime {
     }
 
     pub(crate) async fn steer(&self, text: &str, images: &[PiPromptImage]) -> Result<String> {
+        // Same reserved-command gate as start_prompt: steering input is a prompt too.
+        anyhow::ensure!(
+            !super::is_reserved_control_prompt(text),
+            "pi_reserved_control_prompt_refused"
+        );
         self.validate_images(images)?;
         let submission = self.input_submission.lock().await;
         // Keep the exact Host owner until its correlated RPC receipt resolves.
@@ -2135,6 +2287,13 @@ impl PiRuntime {
     }
 
     pub async fn start_prompt(&self, message: &str, images: &[PiPromptImage]) -> Result<()> {
+        // The managed extension's re-issue command is an ordinary native slash command: a business
+        // message with that first token would be intercepted and could forge a claim lease. Only
+        // the internal control path may send it.
+        anyhow::ensure!(
+            !super::is_reserved_control_prompt(message),
+            "pi_reserved_control_prompt_refused"
+        );
         *self.final_message.write().await = None;
         *self.final_stop_reason.write().await = None;
         self.active_tool_executions.lock().await.clear();
@@ -2435,34 +2594,62 @@ impl PiRuntime {
     ///
     /// See [`PiHost::reissue_guard_grant`]. `Ok(false)` means nothing moved (no guarded grant, or the
     /// document already carries this claim), which is the common case for an ordinary chat Run.
+    /// For a remote Host the return is the controlled-refresh answer instead: `Ok(false)` covers
+    /// both "nothing moved" and "the mid-turn native refresh applied and was ack-verified";
+    /// `Ok(true)` means the Host must be replaced at the next dispatch (moved-but-not-refreshable,
+    /// or the refresh could not be verified — fail-closed, never a stale grant).
     pub(crate) async fn reissue_file_grant(
         &self,
         claim: Option<&LiveClaim>,
         requires_claim: bool,
         now_ms: i64,
     ) -> Result<bool> {
-        if let Some(settings) = &self.host.remote_settings {
-            let changed = match &settings.file_grant {
-                Some(grant) => {
-                    let initial = PiFileGrant {
-                        schema:grant.schema.clone(), run_id:grant.run_id.clone(), bot_id:grant.bot_id.clone(),
-                        execution_epoch:grant.execution_epoch, workspace_real:String::new(),
-                        allowed_tools:grant.allowed_tools.clone(), expires_at_epoch_ms:grant.expires_at_epoch_ms,
-                        log_path:String::new(), claim_id:grant.claim_id.clone(), fence_generation:grant.fence_generation,
-                        lease_expires_at_epoch_ms:grant.lease_expires_at_epoch_ms, requires_claim:grant.requires_claim,
-                    };
-                    initial.reissued_for_claim(claim, requires_claim, now_ms)
-                        .map_or(true, |updated| updated != initial) || initial.is_expired(now_ms)
-                }
-                None => claim.is_some() || requires_claim,
-            };
-            if changed {
-                self.stopping.store(true, Ordering::Release);
-                self.host.poisoned.store(true, Ordering::Release);
-                self.host.child.lock().await.confirm_remote_cleanup(Duration::from_secs(5)).await?;
-                bail!("remote_pi_dynamic_grant_refresh_unsupported_host_stopped");
+        if self.host.remote_settings.is_some() {
+            // The baseline is the grant the Host currently runs under (ack-verified), not the
+            // immutable bundle settings: after a verified refresh the next heartbeat must patch
+            // from the refreshed lease, not replay a stale one.
+            let baseline = self.host.active_remote_grant();
+            if !super::remote_grant_moved(baseline.as_ref(), claim, requires_claim, now_ms) {
+                return Ok(false);
             }
-            return Ok(false);
+            // Controlled NATIVE refresh: the managed Host extension owns the grant file and a
+            // `/rovai_grant_reissue` command over the EXISTING prompt RPC. Pi intercepts `/`
+            // commands in the prompt preflight, so delivery can never queue a business prompt,
+            // and the rewrite lands mid-turn — the shared guard re-reads the file before every
+            // tool decision.
+            if let Some(refresh) =
+                super::remote_grant_refresh_document(baseline.as_ref(), claim, requires_claim, now_ms)?
+            {
+                // ONE total bounded budget for delivery + ACK: the extension command handler's
+                // errors are SWALLOWED by the CLI (emitted as an extension error, still "handled"),
+                // so the guard-ack readback is the ONLY authority that a rewrite happened. On
+                // unknown/failed delivery there may be a queued control prompt: never consume it —
+                // explicitly stop and confirm the remote tree within the same bounded budget and
+                // settle the Run through the standard exit path (Exited with failure), then Err.
+                let deadline = tokio::time::Instant::now() + REMOTE_GRANT_REFRESH_BUDGET;
+                let outcome = tokio::time::timeout_at(deadline, async {
+                    self.host.deliver_remote_grant_refresh(&refresh.patch).await?;
+                    Ok::<bool, anyhow::Error>(
+                        self.host.await_remote_grant_ack(&refresh.patch, REMOTE_GRANT_REFRESH_BUDGET).await,
+                    )
+                }).await;
+                if matches!(&outcome, Ok(Ok(true))) {
+                    self.host.set_active_remote_grant(refresh.applied);
+                    return Ok(false);
+                }
+                // Every non-verified outcome is UNKNOWN (delivery error, ack missing, budget
+                // exhausted): a control prompt may be queued — never consume it. Stop and confirm
+                // the remote tree explicitly, settle the Run through the standard exit path, Err.
+                let detail = match &outcome {
+                    Ok(Err(error)) => format!("grant refresh delivery failed; remote tree stopped: {error:#}"),
+                    Ok(Ok(false)) => "grant refresh unverified (ack missing); remote tree stopped to quarantine a possible queued control prompt".to_string(),
+                    Err(_) => "grant refresh exceeded the bounded budget; remote tree stopped to quarantine a possible queued control prompt".to_string(),
+                };
+                self.host.fail_remote_grant_refresh(detail).await;
+                bail!("remote_pi_grant_refresh_unverified");
+            }
+            // Moved but not refreshable in place (expired/absent grant): between-turn replacement.
+            return Ok(true);
         }
         self.host.reissue_guard_grant(claim, requires_claim, now_ms)
     }
@@ -2898,7 +3085,11 @@ impl PiRpcRuntimeAdapter {
                 anyhow::ensure!(original.binding.native_binding_id == settings.binding.native_binding_id
                     && original.binding.native_binding_generation == settings.binding.native_binding_generation,
                     "remote_pi_native_binding_conflict");
-                existing.reissue_file_grant(request.live_claim, request.requires_claim, now_epoch_ms()).await?;
+                // The launch caller already replaces the Host when the frozen grant moved, so a
+                // moved grant here is a claim racing this exact window. Fail closed with an
+                // explicit code instead of reusing a stale grant (or killing the Host).
+                let moved = existing.reissue_file_grant(request.live_claim, request.requires_claim, now_epoch_ms()).await?;
+                anyhow::ensure!(!moved, "remote_pi_grant_moved_requires_replacement");
                 return Ok(existing);
             }
             bail!("remote_pi_dead_host_requires_explicit_recovery");
@@ -3787,6 +3978,9 @@ fn redact_pi_diagnostic(message: &str) -> String {
 #[cfg(all(test, feature = "extended-tests"))]
 mod tests {
     use super::*;
+    use crate::remote_process::{
+        RemoteHostScope, RemoteProcessKey, RemoteTerminationMode,
+    };
 
     // Owns Pi's actual private-file seam: the no-Prompt probe creates an empty
     // Session, while resident Hosts replace binding documents at the same path.
@@ -5312,5 +5506,444 @@ done
                 .any(|capability| capability == "pi.rpc.prompt")
         );
         assert!(observation.raw_model_catalog.is_array());
+    }
+
+    // ---------------------------------------------------------------------------
+    // Remote lifecycle over a fake launcher/control: actual behavior, not source
+    // string assertions. The stub answers real receipts so the ≤5s cancel path,
+    // receipt requirements and the bounded grant-refresh failure settle are proven
+    // end to end at the RuntimeProcess seam both remote adapters share.
+    // ---------------------------------------------------------------------------
+
+    // Deliberate stub semantics: `cached_state` reports Running (a live pipe) while `wait_exit`
+    // is unavailable — the remote fast teardown never waits on exit, and the test helper starts no
+    // watcher except the dedicated probe-failure test, so nothing consumes `wait_exit`.
+    struct StubControl {
+        key: RemoteProcessKey,
+        scope: RemoteHostScope,
+        tree_stopped: bool,
+        stops: std::sync::Mutex<Vec<RemoteTerminationMode>>,
+        terminations: std::sync::Mutex<Vec<RemoteTerminationMode>>,
+        /// The ACTUAL receipts returned to the caller (cloned), so tests assert receipt content,
+        /// not just call counts.
+        receipts: std::sync::Mutex<Vec<crate::remote_process::RemoteTerminationReceipt>>,
+    }
+
+    impl StubControl {
+        fn stop_modes(&self) -> Vec<RemoteTerminationMode> {
+            self.stops.lock().unwrap().clone()
+        }
+
+        fn termination_modes(&self) -> Vec<RemoteTerminationMode> {
+            self.terminations.lock().unwrap().clone()
+        }
+
+        fn receipts(&self) -> Vec<crate::remote_process::RemoteTerminationReceipt> {
+            self.receipts.lock().unwrap().clone()
+        }
+    }
+
+    impl crate::remote_process::RemoteProcessControl for StubControl {
+        fn key(&self) -> &RemoteProcessKey {
+            &self.key
+        }
+        fn host_scope(&self) -> &RemoteHostScope {
+            &self.scope
+        }
+        fn cached_state(&self) -> crate::remote_process::RemoteProcessState {
+            crate::remote_process::RemoteProcessState::Running
+        }
+        fn wait_exit(
+            &self,
+        ) -> crate::remote_process::RemoteFuture<'_, crate::remote_process::RemoteExitReceipt> {
+            Box::pin(async move { Err(crate::remote_process::RemoteProcessError::Unavailable) })
+        }
+        fn bind_owner(
+            &self,
+            owner: Option<crate::remote_process::AgentRunOwner>,
+            _builtin_tasks_enabled: bool,
+        ) -> crate::remote_process::RemoteFuture<'_, crate::remote_process::RemoteOwnerReceipt> {
+            let receipt = crate::remote_process::RemoteOwnerReceipt {
+                key: self.key.clone(),
+                binding_seq: 1,
+                owner,
+                builtin_tasks_enabled: false,
+                input_boundary_written: false,
+            };
+            Box::pin(async move { Ok(receipt) })
+        }
+        fn request_stop(
+            &self,
+            mode: RemoteTerminationMode,
+        ) -> Result<(), crate::remote_process::RemoteProcessError> {
+            self.stops.lock().unwrap().push(mode);
+            Ok(())
+        }
+        fn terminate(
+            &self,
+            mode: RemoteTerminationMode,
+            _budget: Duration,
+        ) -> crate::remote_process::RemoteFuture<'_, crate::remote_process::RemoteTerminationReceipt> {
+            self.terminations.lock().unwrap().push(mode);
+            let receipt = crate::remote_process::RemoteTerminationReceipt {
+                key: self.key.clone(),
+                leader_exited: true,
+                tree_stopped: self.tree_stopped,
+            };
+            self.receipts.lock().unwrap().push(receipt.clone());
+            Box::pin(async move { Ok(receipt) })
+        }
+    }
+
+    /// A remote PiHost over duplex pipes with a stub process control. Starts the real stdout/stderr
+    /// reader tasks (so RPC responses actually correlate), and returns the B-side halves so a test
+    /// can answer the native RPC like the real CLI would. The B stderr writer is returned so the
+    /// stderr reader never sees a premature EOF.
+    #[allow(clippy::type_complexity)]
+    fn remote_test_host(
+        tree_stopped: bool,
+        agent_run_id: &str,
+    ) -> (
+        Arc<PiHost>,
+        mpsc::UnboundedReceiver<PiIncoming>,
+        Arc<StubControl>,
+        Box<dyn tokio::io::AsyncRead + Unpin + Send>,
+        Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+        Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+    ) {
+        let key = RemoteProcessKey {
+            node_id: "node-1".into(),
+            process_id: "proc-1".into(),
+            process_epoch: 1,
+        };
+        let scope = RemoteHostScope {
+            member_id: "member-1".into(),
+            logical_session_id: "conv-1".into(),
+            workspace_id: "ws-1".into(),
+        };
+        let (a_stdin, b_stdin) = tokio::io::duplex(4096);
+        let (b_stdout, a_stdout) = tokio::io::duplex(4096);
+        let (b_stderr, a_stderr) = tokio::io::duplex(4096);
+        let control = Arc::new(StubControl {
+            key: key.clone(),
+            scope: scope.clone(),
+            tree_stopped,
+            stops: std::sync::Mutex::new(Vec::new()),
+            terminations: std::sync::Mutex::new(Vec::new()),
+            receipts: std::sync::Mutex::new(Vec::new()),
+        });
+        let mut process = crate::remote_process::RemoteProcess::new(
+            key,
+            scope,
+            Box::new(a_stdin),
+            Box::new(a_stdout),
+            Box::new(a_stderr),
+            control.clone(),
+        )
+        .unwrap();
+        let stdin = process.take_stdin().unwrap();
+        let stdout = process.take_stdout().unwrap();
+        let stderr = process.take_stderr().unwrap();
+        let (incoming, receiver) = mpsc::unbounded_channel();
+        let settings: loom_protocol::run_bundle::PiRemoteSettingsV1 = serde_json::from_value(json!({
+            "schemaVersion": 1,
+            "adapterKind": "pi",
+            "binding": {
+                "schemaVersion": 3,
+                "extensionVersion": PI_HOST_EXTENSION_VERSION,
+                "hostInstanceId": "host-remote-test",
+                "hostBindingGeneration": 1,
+                "agentRunId": agent_run_id,
+                "executionEpoch": 4,
+                "nativeBindingId": "binding-1",
+                "nativeBindingGeneration": 1,
+                "expectedNativeSessionId": null,
+                "bootstrap": "b",
+                "bootstrapPayloadDigest": "0"
+            },
+            "fileGrant": {
+                "schema": crate::pi::file_grant::PI_FILE_GRANT_SCHEMA,
+                "runId": agent_run_id,
+                "botId": "bot-1",
+                "executionEpoch": 4,
+                "allowedTools": ["read", "write", "edit"],
+                "expiresAtEpochMs": now_epoch_ms() + 600_000i64,
+                "claimId": "",
+                "fenceGeneration": 0,
+                "leaseExpiresAtEpochMs": 0,
+                "requiresClaim": true
+            },
+            "piPurge": null
+        }))
+        .unwrap();
+        let host = Arc::new(PiHost {
+            credential_redactor: None,
+            host_instance_id: "host-remote-test".to_string(),
+            child: Mutex::new(RuntimeProcess::Remote(process)),
+            stdin: Mutex::new(stdin),
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            owner: RwLock::new(Some(PiRuntimeOwner {
+                agent_run_id: agent_run_id.to_string(),
+                execution_epoch: 4,
+                native_prompt_id: "prompt-1".to_string(),
+                delivery_id: "delivery-1".to_string(),
+            })),
+            incoming,
+            alive: AtomicBool::new(true),
+            poisoned: AtomicBool::new(false),
+            provider_registration_failed: AtomicBool::new(false),
+            streaming: AtomicBool::new(false),
+            retire_after_steer: AtomicBool::new(false),
+            sequence: AtomicU64::new(0),
+            executable_path: PathBuf::from("pi"),
+            builtin_tools: None,
+            config_root: PathBuf::new(),
+            binding_path: PathBuf::new(),
+            binding_generation: AtomicU64::new(1),
+            binding_document: RwLock::new(Some(PiHostBindingDocument {
+                schema_version: 3,
+                extension_version: PI_HOST_EXTENSION_VERSION.into(),
+                host_instance_id: "host-remote-test".into(),
+                host_binding_generation: 1,
+                agent_run_id: agent_run_id.to_string(),
+                execution_epoch: 4,
+                native_binding_id: "binding-1".into(),
+                native_binding_generation: 1,
+                expected_native_session_id: None,
+                bootstrap: "b".into(),
+                bootstrap_payload_digest: "0".repeat(64),
+            })),
+            managed_session_state: RwLock::new(None),
+            file_grant: None,
+            purge_receipt_path: None,
+            guard_state: RwLock::new(None),
+            session_id: RwLock::new(String::new()),
+            session_file: RwLock::new(PathBuf::new()),
+            model_identity: RwLock::new(None),
+            cwd: PathBuf::from("/ws"),
+            active_grant: std::sync::Mutex::new(settings.file_grant.clone()),
+            remote_settings: Some(settings),
+        });
+        // The real reader tasks must run: without them the responder's replies are never
+        // correlated and every RPC would wait out the 45s command timeout.
+        PiHost::spawn_stdout_reader(host.clone(), stdout);
+        PiHost::spawn_stderr_reader(host.clone(), stderr);
+        (host, receiver, control, Box::new(b_stdin), Box::new(b_stdout), Box::new(b_stderr))
+    }
+
+    /// Answers every native RPC request like the CLI would. `mode` selects success replies
+    /// (`Answer::Ok`) or an immediate native failure (`Answer::Err`) — the latter drives the
+    /// liveness-probe failure path. BufReader lines need the BufRead trait, imported test-locally.
+    fn spawn_rpc_responder(
+        reader: Box<dyn tokio::io::AsyncRead + Unpin + Send>,
+        writer: Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+        answer_ok: bool,
+    ) {
+        tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+            let mut reader = BufReader::new(reader);
+            let mut writer = writer;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                let Some(id) = value.get("id").cloned() else {
+                    continue;
+                };
+                let command = value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_string();
+                let payload = if answer_ok {
+                    json!({"type":"response","id":id,"success":true,"command":command,"data":{}})
+                } else {
+                    json!({"type":"response","id":id,"success":false,"command":command,"error":"native command rejected"})
+                };
+                if writer.write_all(format!("{payload}\n").as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn remote_test_runtime(host: &Arc<PiHost>, agent_run_id: &str) -> Arc<PiRuntime> {
+        PiRuntime::from_host(
+            PiRuntimeOwner {
+                agent_run_id: agent_run_id.to_string(),
+                execution_epoch: 4,
+                native_prompt_id: "prompt-1".to_string(),
+                delivery_id: "delivery-1".to_string(),
+            },
+            "camp-1".to_string(),
+            host.clone(),
+            ActivatedPiSession {
+                session_id: "session-1".to_string(),
+                session_file: PathBuf::from("session-1.jsonl"),
+                model_fingerprint: "fp".to_string(),
+                model_supports_images: false,
+            },
+        )
+    }
+
+    fn future_claim(agent_run_id: &str, claim_id: &str, fence_generation: i64) -> LiveClaim {
+        LiveClaim {
+            claim_id: claim_id.to_string(),
+            agent_run_id: agent_run_id.to_string(),
+            fence_generation,
+            lease_expires_at: chrono::DateTime::from_timestamp_millis(now_epoch_ms() + 90_000i64)
+                .unwrap()
+                .to_rfc3339(),
+        }
+    }
+
+    /// An unverified refresh (response ok, ack never arrives) must NOT leave a live poisoned
+    /// process: the remote tree is stopped with a real receipt inside the bounded budget and the
+    /// exit event settles the Run with a typed failure.
+    #[tokio::test]
+    async fn remote_grant_refresh_unverified_stops_the_host_settles_exited_and_errors() {
+        let (host, mut receiver, control, b_stdin, b_stdout, _b_stderr) =
+            remote_test_host(true, "run-refresh");
+        spawn_rpc_responder(b_stdin, b_stdout, true);
+        let runtime = remote_test_runtime(&host, "run-refresh");
+        let claim = future_claim("run-refresh", "claim-2", 3);
+        let started = std::time::Instant::now();
+        let result = runtime
+            .reissue_file_grant(Some(&claim), true, now_epoch_ms())
+            .await;
+        let elapsed = started.elapsed();
+        let error = result.unwrap_err();
+        assert!(format!("{error:#}").contains("remote_pi_grant_refresh_unverified"));
+        // Explicit stop, not a live poisoned process: receipt-confirmed force teardown.
+        assert!(!host.is_alive());
+        assert!(host.poisoned.load(Ordering::Acquire));
+        assert_eq!(control.stop_modes(), vec![RemoteTerminationMode::Force]);
+        assert_eq!(control.termination_modes(), vec![RemoteTerminationMode::Force]);
+        // Stable matching: diagnostics are noise; anything else must not appear. The wait is
+        // bounded: a missing exit event fails the test instead of hanging the suite.
+        let exit = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut exit = None;
+            while let Some(event) = receiver.recv().await {
+                match event {
+                    PiIncoming::Exited { agent_run_id, failure, .. } => {
+                        exit = Some((agent_run_id, failure));
+                        break;
+                    }
+                    PiIncoming::Diagnostic { .. } => continue,
+                    PiIncoming::Message { .. } | PiIncoming::IngressFlushed { .. } => {
+                        panic!("unexpected runtime event during settle")
+                    }
+                }
+            }
+            exit
+        })
+        .await
+        .expect("the exit event must arrive within the bounded wait");
+        let (agent_run_id, failure) = exit.expect("the exit event must settle the run");
+        assert_eq!(agent_run_id, "run-refresh");
+        assert!(failure.is_some());
+        assert!(
+            elapsed < Duration::from_secs(6),
+            "unverified refresh must settle inside the bounded budget, took {elapsed:?}"
+        );
+    }
+
+    /// Cancel = abort RPC + receipt-confirmed cleanup, measured with the timer started BEFORE the
+    /// cancel and the whole sequence under the 5s budget, so a stuck abort reply fails the test
+    /// instead of hiding a 45s command wait behind a late timer.
+    #[tokio::test]
+    async fn remote_cancel_aborts_then_settles_with_the_node_tree_receipt() {
+        let (host, mut receiver, control, b_stdin, b_stdout, _b_stderr) =
+            remote_test_host(true, "run-cancel");
+        spawn_rpc_responder(b_stdin, b_stdout, true);
+        let runtime = remote_test_runtime(&host, "run-cancel");
+        let started = std::time::Instant::now();
+        let settled = tokio::time::timeout(Duration::from_secs(5), async {
+            runtime.cancel().await?;
+            runtime.cleanup_for_release().await
+        })
+        .await;
+        assert!(settled.is_ok(), "cancel + cleanup must settle inside the 5s budget");
+        settled.unwrap().unwrap();
+        // The Host is dead because the CONFIRMED Node receipt says the tree stopped — the
+        // recorded receipt content is the evidence, not a call count.
+        assert!(!host.is_alive());
+        let receipt = control.receipts().pop().expect("the terminate receipt must be recorded");
+        assert!(receipt.leader_exited && receipt.tree_stopped);
+        assert_eq!(control.termination_modes(), vec![RemoteTerminationMode::Force]);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "abort RPC plus receipt-confirmed cleanup stays inside the ≤5s budget"
+        );
+        // Cancel itself must not emit lifecycle events: the settle comes from explicit cleanup.
+        while let Ok(event) = receiver.try_recv() {
+            match event {
+                PiIncoming::Diagnostic { .. } => continue,
+                PiIncoming::Message { .. } | PiIncoming::IngressFlushed { .. } | PiIncoming::Exited { .. } => {
+                    panic!("cancel itself must not emit lifecycle events")
+                }
+            }
+        }
+    }
+
+    /// A missing tree receipt is CleanupUnconfirmed: never a fabricated success. The Host stays
+    /// alive (unknown ≠ stopped), is poisoned against new use, and RETAINS its binding/owner so
+    /// the exit/cleanup path can still re-confirm it.
+    #[tokio::test]
+    async fn remote_cleanup_without_tree_receipt_never_claims_success() {
+        let (host, _receiver, control, _b_stdin, _b_stdout, _b_stderr) =
+            remote_test_host(false, "run-unconfirmed");
+        let runtime = remote_test_runtime(&host, "run-unconfirmed");
+        let result = runtime.cleanup_for_release().await;
+        assert!(result.is_err());
+        assert_eq!(control.termination_modes(), vec![RemoteTerminationMode::Force]);
+        let receipt = control.receipts().pop().expect("the terminate receipt must be recorded");
+        assert!(!receipt.tree_stopped, "the stub answered a non-stopped tree");
+        // Unknown is not dead: alive flag stays true (not stopped), while poison marks
+        // the host unavailable for reuse and retains ownership/binding.
+        assert!(host.alive.load(Ordering::Acquire));
+        assert!(!host.is_alive());
+        assert!(host.poisoned.load(Ordering::Acquire));
+        assert!(host.owner.read().await.is_some());
+        assert!(host.binding_document.read().await.is_some());
+    }
+
+    /// The remote liveness watcher against a CLI that fails every command natively: one failed
+    /// get_state probe must poison the Host and emit the typed exit event. The interval's first
+    /// tick fires immediately, so no cadence/clock parameterization is needed for this test.
+    #[tokio::test]
+    async fn remote_liveness_probe_failure_emits_exited() {
+        let (host, mut receiver, _control, b_stdin, b_stdout, _b_stderr) =
+            remote_test_host(true, "run-probe");
+        spawn_rpc_responder(b_stdin, b_stdout, false);
+        PiHost::spawn_remote_liveness_watcher(&host);
+        let exit = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut exit = None;
+            while let Some(event) = receiver.recv().await {
+                match event {
+                    PiIncoming::Exited { agent_run_id, failure, .. } => {
+                        exit = Some((agent_run_id, failure));
+                        break;
+                    }
+                    PiIncoming::Diagnostic { .. } => continue,
+                    PiIncoming::Message { .. } | PiIncoming::IngressFlushed { .. } => {
+                        panic!("unexpected runtime event during probe failure")
+                    }
+                }
+            }
+            exit
+        })
+        .await
+        .expect("the exit event must arrive within the bounded wait");
+        let (agent_run_id, failure) = exit.expect("probe failure must settle the run");
+        assert_eq!(agent_run_id, "run-probe");
+        assert!(failure.is_some());
+        assert!(host.poisoned.load(Ordering::Acquire));
     }
 }

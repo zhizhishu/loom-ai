@@ -75,7 +75,132 @@ pub(crate) fn remote_launch_settings(
         }, file_grant, pi_purge })
 }
 
+/// Whether the tracked active remote grant still matches the live authorization.
+///
+/// `baseline` is the grant the Host is CURRENTLY running under — the acknowledgement-verified
+/// active grant, which starts as the frozen per-attempt grant and is updated after every verified
+/// mid-turn refresh (the immutable bundle settings would make every later refresh look stale).
+/// `true` means B's grant file no longer says what this Run may do now: the claim moved (r9
+/// `loom.claim`/`claim_heartbeat` or a takeover fence), the requirement moved, or the grant
+/// expired. Core cannot rewrite B's file in place and must never stop a live Host from a claim
+/// event, so this answer IS the controlled dynamic refresh: the claim-time caller proceeds (B
+/// stays fail-closed on its launch-time grant), and the next dispatch retires the idle Host and
+/// relaunches from a fresh attempt whose bundle carries the current claim and resumes the exact
+/// native Session. An unparsable/rejected claim is a wiring fault and answers `true` (fail-closed
+/// replacement attempt; the relaunch then fails with the same explicit validation error).
+/// A `None` baseline is a no-op: the Host carries the unguarded native policy, so there is no
+/// grant document to refresh and no authorization reason to replace it — ordinary chat and
+/// native-policy Runs keep exactly their pre-existing semantics.
+pub(crate) fn remote_grant_moved(
+    baseline: Option<&loom_protocol::run_bundle::PiRemoteFileGrantV1>,
+    claim: Option<&crate::loom::LiveClaim>,
+    requires_claim: bool,
+    now_ms: i64,
+) -> bool {
+    match baseline {
+        Some(grant) => {
+            let initial = PiFileGrant {
+                schema:grant.schema.clone(), run_id:grant.run_id.clone(), bot_id:grant.bot_id.clone(),
+                execution_epoch:grant.execution_epoch, workspace_real:String::new(),
+                allowed_tools:grant.allowed_tools.clone(), expires_at_epoch_ms:grant.expires_at_epoch_ms,
+                log_path:String::new(), claim_id:grant.claim_id.clone(), fence_generation:grant.fence_generation,
+                lease_expires_at_epoch_ms:grant.lease_expires_at_epoch_ms, requires_claim:grant.requires_claim,
+            };
+            initial.reissued_for_claim(claim, requires_claim, now_ms)
+                .map_or(true, |updated| updated != initial) || initial.is_expired(now_ms)
+        }
+        None => false,
+    }
+}
+
+/// One controlled mid-turn refresh: the B-side command patch and the grant to track as active
+/// once the acknowledgement verifies the rewrite.
+pub(crate) struct RemoteGrantRefresh {
+    /// The command payload: the identity Core knows plus the four movable claim fields. B-native
+    /// paths (`workspaceReal`/`logPath`) never cross A — the extension merges from its own file.
+    pub patch: Value,
+    /// The grant the Host runs under after this patch is applied and ack-verified.
+    pub applied: loom_protocol::run_bundle::PiRemoteFileGrantV1,
+}
+
+/// The claim patch the managed Host command may apply for a mid-turn controlled refresh.
+///
+/// `Some(_)` iff the baseline grant is present, NOT expired, and the live authorization moved.
+/// `None` means nothing is refreshable in place — unchanged grant, expired grant, or a Host
+/// without a grant — and the caller falls back to the documented between-turn replacement
+/// (fresh attempt, exact native session resume).
+pub(crate) fn remote_grant_refresh_document(
+    baseline: Option<&loom_protocol::run_bundle::PiRemoteFileGrantV1>,
+    claim: Option<&crate::loom::LiveClaim>,
+    requires_claim: bool,
+    now_ms: i64,
+) -> Result<Option<RemoteGrantRefresh>> {
+    let Some(grant) = baseline else { return Ok(None) };
+    let initial = PiFileGrant {
+        schema:grant.schema.clone(), run_id:grant.run_id.clone(), bot_id:grant.bot_id.clone(),
+        execution_epoch:grant.execution_epoch, workspace_real:String::new(),
+        allowed_tools:grant.allowed_tools.clone(), expires_at_epoch_ms:grant.expires_at_epoch_ms,
+        log_path:String::new(), claim_id:grant.claim_id.clone(), fence_generation:grant.fence_generation,
+        lease_expires_at_epoch_ms:grant.lease_expires_at_epoch_ms, requires_claim:grant.requires_claim,
+    };
+    if initial.is_expired(now_ms) {
+        return Ok(None);
+    }
+    let reissued = initial.reissued_for_claim(claim, requires_claim, now_ms)?;
+    if reissued == initial {
+        return Ok(None);
+    }
+    Ok(Some(RemoteGrantRefresh {
+        applied: loom_protocol::run_bundle::PiRemoteFileGrantV1 {
+            schema: grant.schema.clone(), run_id: grant.run_id.clone(), bot_id: grant.bot_id.clone(),
+            execution_epoch: grant.execution_epoch, allowed_tools: grant.allowed_tools.clone(),
+            expires_at_epoch_ms: grant.expires_at_epoch_ms, claim_id: reissued.claim_id.clone(),
+            fence_generation: reissued.fence_generation,
+            lease_expires_at_epoch_ms: reissued.lease_expires_at_epoch_ms,
+            requires_claim: reissued.requires_claim,
+        },
+        patch: json!({
+            "schema": initial.schema,
+            "runId": initial.run_id,
+            "botId": initial.bot_id,
+            "executionEpoch": initial.execution_epoch,
+            "allowedTools": initial.allowed_tools,
+            "expiresAtEpochMs": initial.expires_at_epoch_ms,
+            "claimId": reissued.claim_id,
+            "fenceGeneration": reissued.fence_generation,
+            "leaseExpiresAtEpochMs": reissued.lease_expires_at_epoch_ms,
+            "requiresClaim": reissued.requires_claim,
+        }),
+    }))
+}
+
+/// Whether a business prompt would collide with the managed extension's reserved control command.
+///
+/// `/rovai_grant_reissue` is an ordinary native user slash command: whatever reaches the prompt RPC
+/// with that exact first token is intercepted by the handler, so a business message could forge a
+/// claim lease. Core therefore refuses the reserved first token on EVERY business send path
+/// (`start_prompt`/`steer`); only the internal control method delivers it, matched against the
+/// CLI's actual parser (the command name is the text up to the first ASCII space after the `/`).
+/// A token that Pi would NOT intercept (different name, no space, other slash command) stays legal
+/// business text.
+pub(crate) fn is_reserved_control_prompt(message: &str) -> bool {
+    let Some(text) = message.strip_prefix('/') else { return false };
+    text.split(' ').next() == Some(ROVAI_GRANT_REISSUE_COMMAND)
+}
+
 pub(crate) const PI_PROTOCOL_VERSION: &str = "pi-jsonl-rpc-v1";
+/// The managed Host extension command that applies a Core-issued claim patch to the grant file the
+/// shared guard re-reads. Delivered over the EXISTING native `prompt` RPC; Pi intercepts `/`
+/// commands in the prompt preflight before the streaming queue, so it can never queue a business
+/// prompt. Registered unconditionally so an unmatched command name is impossible on a live Host.
+pub(crate) const ROVAI_GRANT_REISSUE_COMMAND: &str = "rovai_grant_reissue";
+/// Bounded liveness probe cadence for remote Hosts. Not an event-stream idle timeout: it sends the
+/// existing native `get_state` RPC and only fails when the transport or CLI cannot answer.
+pub(crate) const REMOTE_LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(10);
+/// ONE total budget for a controlled grant refresh (delivery + ack readback). Delivery failures,
+/// handler rejections (whose errors the CLI swallows) and missing acks all resolve inside it; on
+/// expiry the Host is stopped explicitly instead of consuming a possibly-queued control prompt.
+pub(crate) const REMOTE_GRANT_REFRESH_BUDGET: Duration = Duration::from_secs(3);
 pub(crate) const PI_HOST_EXTENSION_VERSION: &str = "rovai-pi-host-v12";
 /// The schema version of the `rovai-managed-guard-state` acknowledgement (the grant receipt).
 ///
@@ -1130,6 +1255,189 @@ mod tests {
                 "confirmed": false,
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod remote_grant_refresh_tests {
+    use super::*;
+
+    use loom_protocol::run_bundle::PiRemoteFileGrantV1;
+
+    fn live_claim(run_id: &str, claim_id: &str, fence_generation: i64, lease_ms: i64) -> crate::loom::LiveClaim {
+        crate::loom::LiveClaim {
+            claim_id: claim_id.to_string(),
+            agent_run_id: run_id.to_string(),
+            fence_generation,
+            lease_expires_at: chrono::DateTime::from_timestamp_millis(lease_ms)
+                .unwrap()
+                .to_rfc3339(),
+        }
+    }
+
+    fn grant(claim_id: &str, fence: i64, lease_ms: i64, requires_claim: bool) -> PiRemoteFileGrantV1 {
+        PiRemoteFileGrantV1 {
+            schema: file_grant::PI_FILE_GRANT_SCHEMA.to_string(),
+            run_id: "run-1".into(),
+            bot_id: "bot-1".into(),
+            execution_epoch: 4,
+            allowed_tools: vec!["read".into(), "write".into(), "edit".into()],
+            expires_at_epoch_ms: 1_700_000_400_000,
+            claim_id: claim_id.into(),
+            fence_generation: fence,
+            lease_expires_at_epoch_ms: lease_ms,
+            requires_claim,
+        }
+    }
+
+    const NOW: i64 = 1_700_000_000_000;
+
+    #[test]
+    fn unchanged_claim_and_requirement_keep_the_warm_host() {
+        // The r9 pre-claim grant with no live claim yet: the common first-re dispatch.
+        assert!(!remote_grant_moved(Some(&grant("", 0, 0, true)), None, true, NOW));
+        // The same claim the attempt was frozen under, still live.
+        assert!(!remote_grant_moved(
+            Some(&grant("claim-1", 3, NOW + 90_000, true)),
+            Some(&live_claim("run-1", "claim-1", 3, NOW + 90_000)),
+            true,
+            NOW,
+        ));
+        // An ordinary-chat Run (no grant, no requirement) never moves.
+        assert!(!remote_grant_moved(None, None, false, NOW));
+    }
+
+    #[test]
+    fn refresh_patches_are_partitioned_between_native_and_replacement() {
+        use super::remote_grant_refresh_document;
+        // A moved claim is refreshable in place: the patch carries the identity Core knows plus the
+        // four movable claim fields, and never B-native paths.
+        let patch = remote_grant_refresh_document(
+            Some(&grant("", 0, 0, true)),
+            Some(&live_claim("run-1", "claim-1", 3, NOW + 90_000)),
+            true,
+            NOW,
+        )
+        .unwrap()
+        .unwrap();
+        let patch = patch.as_object().unwrap();
+        assert_eq!(patch.len(), 10);
+        assert_eq!(patch["claimId"], json!("claim-1"));
+        assert_eq!(patch["fenceGeneration"], json!(3));
+        assert_eq!(patch["leaseExpiresAtEpochMs"], json!(NOW + 90_000));
+        assert_eq!(patch["requiresClaim"], json!(true));
+        assert_eq!(patch["runId"], json!("run-1"));
+        assert_eq!(patch["botId"], json!("bot-1"));
+        assert_eq!(patch["executionEpoch"], json!(4));
+        assert_eq!(patch["allowedTools"], json!(["read", "write", "edit"]));
+        assert_eq!(patch["expiresAtEpochMs"], json!(1_700_000_400_000));
+        assert!(patch.get("workspaceReal").is_none() && patch.get("logPath").is_none());
+        // Unchanged, expired or absent grants are never refreshable: replacement only.
+        assert!(remote_grant_refresh_document(Some(&grant("", 0, 0, true)), None, true, NOW).unwrap().is_none());
+        assert!(remote_grant_refresh_document(None, None, true, NOW).unwrap().is_none());
+        assert!(remote_grant_refresh_document(
+            Some(&grant("", 0, 0, true)),
+            Some(&live_claim("run-1", "claim-1", 3, NOW + 90_000)),
+            true,
+            1_700_000_400_000,
+        ).unwrap().is_none());
+        // A foreign claim is a wiring fault, not a refresh.
+        assert!(remote_grant_refresh_document(
+            Some(&grant("", 0, 0, true)),
+            Some(&live_claim("run-2", "claim-1", 3, NOW + 90_000)),
+            true,
+            NOW,
+        ).is_err());
+    }
+
+    #[test]
+    fn managed_extension_registers_the_controlled_refresh_command_with_fail_closed_validation() {
+        let source = include_str!("pi/managed-host.ts");
+        // Registered before loomRegistration on every API that supports registerCommand (guarded
+        // for older harnesses): a `/` message can never fall through to the streaming queue
+        // (which would deliver it later as a user message).
+        assert!(source.contains("typeof pi.registerCommand === \"function\""));
+        assert!(source.contains("pi.registerCommand(ROVAI_GRANT_REISSUE_COMMAND"));
+        assert!(source.find("pi.registerCommand(").unwrap() < source.find("loomRegistration(pi)").unwrap());
+        // Fail-closed validation: only the non-path identity keys are echo-checked (B-native
+        // workspaceReal/logPath never cross A and are preserved), an explicit path key is refused,
+        // and the publish is an atomic rename to the file the guard re-reads.
+        for expected in [
+            "FILE_GRANT_PATCH_IDENTITY_KEYS",
+            "grant_reissue_identity_immutable",
+            "grant_reissue_requirement_monotonic",
+            "grant_reissue_claim_not_live",
+            "grant_reissue_claim_inconsistent",
+            "grant_reissue_document_invalid",
+            "\"workspaceReal\" in patch || \"logPath\" in patch",
+            "renameSync(temporary, grantPath)",
+            "publishGuardState(ctx, binding)",
+        ] {
+            assert!(source.contains(expected), "managed Host lost {expected}");
+        }
+    }
+
+    #[test]
+    fn moved_claim_expired_grant_or_new_requirement_demand_a_replacement() {
+        // loom.claim arrived after the launch: the empty triple must move.
+        assert!(remote_grant_moved(
+            Some(&grant("", 0, 0, true)),
+            Some(&live_claim("run-1", "claim-1", 3, NOW + 90_000)),
+            true,
+            NOW,
+        ));
+        // A takeover handed out a new fence.
+        assert!(remote_grant_moved(
+            Some(&grant("claim-1", 3, NOW + 90_000, true)),
+            Some(&live_claim("run-1", "claim-1", 4, NOW + 90_000)),
+            true,
+            NOW,
+        ));
+        // A claim_heartbeat extended the lease.
+        assert!(remote_grant_moved(
+            Some(&grant("claim-1", 3, NOW + 90_000, true)),
+            Some(&live_claim("run-1", "claim-1", 3, NOW + 120_000)),
+            true,
+            NOW,
+        ));
+        // A lapsed lease empties the triple (fail-closed, never presented as live).
+        assert!(remote_grant_moved(
+            Some(&grant("claim-1", 3, NOW + 90_000, true)),
+            Some(&live_claim("run-1", "claim-1", 3, NOW - 1)),
+            true,
+            NOW,
+        ));
+        // The grant itself expired: a fresh attempt is the only refresh.
+        assert!(remote_grant_moved(
+            Some(&grant("", 0, 0, true)),
+            None,
+            true,
+            1_700_000_400_000,
+        ));
+        // A claim the Run does not hold is a wiring fault: fail closed.
+        assert!(remote_grant_moved(
+            Some(&grant("", 0, 0, true)),
+            Some(&live_claim("run-2", "claim-1", 3, NOW + 90_000)),
+            true,
+            NOW,
+        ));
+        // A host without a grant is the unguarded native policy: no document to refresh, no
+        // replacement reason — the no-op preserves unguarded policy semantics.
+        assert!(!remote_grant_moved(None, None, true, NOW));
+        assert!(!remote_grant_moved(None, Some(&live_claim("run-1", "claim-1", 1, NOW + 1)), false, NOW));
+    }
+
+    #[test]
+    fn reserved_control_prompt_is_refused_on_business_send_paths_only() {
+        // Exactly the token Pi's command parser would intercept (first space-delimited token).
+        assert!(super::is_reserved_control_prompt("/rovai_grant_reissue {\"claimId\":\"x\"}"));
+        assert!(super::is_reserved_control_prompt("/rovai_grant_reissue"));
+        // Anything Pi would NOT intercept stays legal business text.
+        assert!(!super::is_reserved_control_prompt("/rovai_grant_reissueX"));
+        assert!(!super::is_reserved_control_prompt("/rovai_grant_reissue\t{}"));
+        assert!(!super::is_reserved_control_prompt("/other_command hello"));
+        assert!(!super::is_reserved_control_prompt("plain user text"));
+        assert!(!super::is_reserved_control_prompt(""));
     }
 }
 

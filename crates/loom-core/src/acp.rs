@@ -4377,21 +4377,48 @@ impl AcpHost {
     pub(crate) async fn shutdown_and_reap(&self) {
         self.alive.store(false, Ordering::Release);
         self.release_all_client_terminals().await;
-        let mut child = self.child.lock().await;
-        let ownership_captured = self.capture_native_descendants(&mut child).is_ok();
-        let _ = child.request_graceful_termination();
-        if timeout(Duration::from_secs(3), child.wait()).await.is_err() {
+        let is_remote = matches!(&*self.child.lock().await, RuntimeProcess::Remote(_));
+        if is_remote {
+            // Remote R08: the ≤5s cancel budget covers ONE bounded teardown — straight to force,
+            // no staged graceful wait, and the receipt confirmation never holds the child mutex.
+            let pending = {
+                let mut child = self.child.lock().await;
+                let _ = child.force_terminate_tree();
+                child.confirm_remote_cleanup(Duration::from_secs(5))
+            };
+            // The receipt proves the remote tree stopped; remote hosts keep no config roots.
+            let _ = pending.await.is_ok();
+            if let Some(root) = self.detector_config_root.as_ref() {
+                let _ = std::fs::remove_dir_all(root);
+            }
+            return;
+        }
+        let (ownership_captured, reaped_gracefully) = {
+            let mut child = self.child.lock().await;
+            let ownership_captured = self.capture_native_descendants(&mut child).is_ok();
+            let _ = child.request_graceful_termination();
+            let reaped_gracefully = timeout(Duration::from_secs(3), child.wait()).await.is_ok();
+            (ownership_captured, reaped_gracefully)
+        };
+        if !reaped_gracefully {
+            let mut child = self.child.lock().await;
             let _ = child.force_terminate_tree();
             let _ = timeout(Duration::from_secs(1), child.wait()).await;
         }
-        let _ = child.force_terminate_tree();
+        {
+            let mut child = self.child.lock().await;
+            let _ = child.force_terminate_tree();
+        }
+        // The local tree-empty reap keeps its own scoped borrow; bounded at 2.5s.
         let groups_reaped = ownership_captured
-            && self
-                .confirm_native_cleanup(
+            && {
+                let child = self.child.lock().await;
+                self.confirm_native_cleanup(
                     &child,
                     tokio::time::Instant::now() + Duration::from_millis(2500),
                 )
-                .await;
+                .await
+            };
         if groups_reaped && let Some(root) = self.private_config_root.as_ref() {
             let _ = std::fs::remove_dir_all(root);
         }

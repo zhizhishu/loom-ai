@@ -4293,9 +4293,12 @@ mod tests {
             assert!(authorize_builtin_operation(&database,&run,1,operation,&json!({"requestId":format!("wrpc_{}","b".repeat(64))})).unwrap().is_some());
         }
         // The prepared remote workspace is mandatory; it is never inferred from A's cwd.
-        database.connection().execute("UPDATE execution_node SET role='local' WHERE node_id='node-sc'",[]).unwrap();
+        // execution_node CHECK constraints (execution_node.rs SCHEMA_SQL) require a 'local'
+        // node to carry token_digest IS NULL and a 'remote' node a non-NULL digest, so the
+        // role flip must move both columns in the same UPDATE.
+        database.connection().execute("UPDATE execution_node SET role='local', token_digest=NULL WHERE node_id='node-sc'",[]).unwrap();
         assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_some());
-        database.connection().execute("UPDATE execution_node SET role='remote' WHERE node_id='node-sc'",[]).unwrap();
+        database.connection().execute("UPDATE execution_node SET role='remote', token_digest=?1 WHERE node_id='node-sc'",params!["a".repeat(64)]).unwrap();
         for mode in ["native","workspace_read_only","workspace_read_write"] {
             database.connection().execute("UPDATE agent_run SET runtime_permission_config_json=?2 WHERE id=?1",params![run,permission(mode)]).unwrap();
             assert!(authorize_builtin_operation(&database,&run,1,"loom.workspace.run",&input).unwrap().is_some());

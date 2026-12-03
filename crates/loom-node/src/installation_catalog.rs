@@ -481,6 +481,87 @@ mod tests {
         }
     }
 
+    /// All four remote runtimes publish and admit native entries on every host
+    /// through one catalog: identity + generation bind, and any byte change
+    /// refuses the next admission before bumping the generation. Native-launcher
+    /// entries only; the Windows npm/pnpm `.cmd` shim path has its own test.
+    #[test]
+    fn all_four_remote_runtimes_publish_and_admit_native_entries_on_every_host() {
+        let root = std::env::temp_dir().join(format!(
+            "loom-catalog-four-runtimes-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let mut catalog = InstallationCatalog::open(&root).unwrap();
+        let mut candidates = Vec::new();
+        let mut natives = Vec::new();
+        for (adapter, command) in [
+            ("codex-cli", "codex"),
+            ("claude-code-cli", "claude"),
+            ("pi", "pi"),
+            ("deepseek-harness", "dsh"),
+        ] {
+            #[cfg(windows)]
+            let executable = root.join(format!("{command}.exe"));
+            #[cfg(not(windows))]
+            let executable = root.join(command);
+            fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let mut entry = candidate(&executable);
+            entry.report.adapter_kind = adapter.into();
+            candidates.push(entry);
+            natives.push((adapter, executable));
+        }
+        let published = catalog.publish(candidates).unwrap();
+        assert_eq!(published.len(), 4);
+        for ((adapter, executable), report) in natives.iter().zip(&published) {
+            assert_eq!(report.adapter_kind, *adapter);
+            assert!(report.path_present, "{adapter}");
+            assert_eq!(report.installation_generation, Some(1), "{adapter}");
+            let identity = report.installation_identity.as_deref().unwrap();
+            let admitted = catalog
+                .admit(adapter, &report.path, identity, 1)
+                .unwrap_or_else(|error| panic!("{adapter} must admit: {error}"));
+            assert_eq!(admitted.program, fs::canonicalize(executable).unwrap());
+            let spec = admitted
+                .process_spec(vec!["--mode".into(), "rpc".into()], root.clone(), BTreeMap::new())
+                .unwrap();
+            assert_eq!(spec.application_identity_digest(), identity);
+        }
+        // One changed native image refuses its own admission and bumps only its
+        // own generation on the next publish.
+        let (adapter, executable) = &natives[2];
+        let mut bytes = fs::read(executable).unwrap();
+        bytes.push(1); // identity-only fixture; never executed
+        fs::write(executable, bytes).unwrap();
+        let stale = &published[2];
+        assert_eq!(
+            catalog
+                .admit(adapter, &stale.path, stale.installation_identity.as_deref().unwrap(), 1)
+                .unwrap_err(),
+            "pipe_installation_changed"
+        );
+        let mut republish = candidate(executable);
+        republish.report.adapter_kind = (*adapter).into();
+        let republished = catalog.publish(vec![republish]).unwrap().remove(0);
+        assert_eq!(republished.installation_generation, Some(2));
+        assert_ne!(republished.installation_identity, stale.installation_identity);
+        // The other three installations keep their frozen identity.
+        for index in [0usize, 1, 3] {
+            let (adapter, _) = &natives[index];
+            let report = &published[index];
+            catalog
+                .admit(adapter, &report.path, report.installation_identity.as_deref().unwrap(), 1)
+                .unwrap_or_else(|error| panic!("{adapter} must still admit: {error}"));
+        }
+        drop(catalog);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn installation_generation_survives_reopen_and_changes_with_native_binding() {
         let root = std::env::temp_dir().join(format!("loom-catalog-owner-{}", uuid::Uuid::new_v4()));

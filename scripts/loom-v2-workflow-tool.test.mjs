@@ -150,12 +150,100 @@ test('Core input contracts replace guessed fields and reject incomplete operatio
     process.env.ROVAI_PI_FILE_GRANT_FILE = grantFile
     process.env[CLI_ENV] = current.cliPath
     const registered = []
-    managedHost({ registerTool: definition => registered.push(definition), on() {} })
+    const commands = {}
+    managedHost({ registerTool: definition => registered.push(definition), on() {},
+      registerCommand: (name, options) => { commands[name] = options.handler } })
     assert.equal(registered.length, 1)
+    assert.equal(typeof commands.rovai_grant_reissue, 'function')
     assert.equal(registered[0].name, LOOM_TOOL_NAME)
     assert.deepEqual(registered[0].parameters, loomToolParameters())
     assert.equal(registered[0].description, help)
     await assert.rejects(() => registered[0].execute('empty-plan', { operation: 'loom.plan', input: {} }), /loom_input_required:goal,criteria,tasks/u)
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await rm(current.root, { recursive: true, force: true })
+  }
+})
+
+test('core-controlled grant reissue executes the handler ack and refuses foreign identity', async () => {
+  const current = fixture()
+  const previous = Object.fromEntries(['ROVAI_PI_HOST_BINDING_FILE', 'ROVAI_PI_FILE_GRANT_FILE', CLI_ENV]
+    .map(key => [key, process.env[key]]))
+  const bootstrap = 'synthetic managed extension binding'
+  const bindingFile = join(current.root, 'binding.json')
+  const grantFile = join(current.root, 'grant.json')
+  writeFileSync(bindingFile, JSON.stringify({
+    schemaVersion: 3, extensionVersion: 'rovai-pi-host-v12', hostInstanceId: 'fixture-host',
+    hostBindingGeneration: 1, agentRunId: current.grant.runId, executionEpoch: current.grant.executionEpoch,
+    nativeBindingId: 'fixture-binding', nativeBindingGeneration: 1, expectedNativeSessionId: null,
+    bootstrap, bootstrapPayloadDigest: createHash('sha256').update(bootstrap).digest('hex')
+  }), { mode: 0o600 })
+  writeFileSync(grantFile, JSON.stringify(current.grant))
+  // The workflow policy loads the adjacent Core schema sidecar next to the binding (same seam the
+  // load-path test exercises); the reissue path needs the extension to load cleanly first.
+  writeFileSync(join(current.root, 'loom-workflow-contract.json'), JSON.stringify(CORE_CONTRACT))
+  try {
+    process.env.ROVAI_PI_HOST_BINDING_FILE = bindingFile
+    process.env.ROVAI_PI_FILE_GRANT_FILE = grantFile
+    process.env[CLI_ENV] = current.cliPath
+    const commands = {}
+    managedHost({ registerTool: () => {}, on() {}, registerCommand: (name, options) => { commands[name] = options.handler } })
+    const handler = commands.rovai_grant_reissue
+    assert.equal(typeof handler, 'function')
+    // The extension claims exactly one slash command: the reserved name is consumed from the
+    // business namespace, and the Rust side refuses it on every business send path.
+    assert.deepEqual(Object.keys(commands), ['rovai_grant_reissue'])
+    const statuses = []
+    const ctx = { ui: { setStatus: (key, value) => statuses.push({ key, value }) } }
+    const before = JSON.parse(readFileSync(grantFile, 'utf8'))
+
+    // Foreign identity is refused before anything is written: the file stays byte-identical and
+    // no guard acknowledgement is republished.
+    await assert.rejects(
+      () => handler(JSON.stringify({ ...before, runId: 'run-other', claimId: 'claim-2', fenceGeneration: 2,
+        leaseExpiresAtEpochMs: Date.now() + 90_000, requiresClaim: true }), ctx),
+      /grant_reissue_identity_immutable/u,
+    )
+    assert.deepEqual(JSON.parse(readFileSync(grantFile, 'utf8')), before)
+    assert.equal(statuses.length, 0)
+
+    // A live claim patch moves ONLY the claim fields: the local paths and the rest of the
+    // identity are preserved, and the guard acknowledgement is republished from the rewritten file.
+    const patch = {
+      schema: before.schema, runId: before.runId, botId: before.botId,
+      executionEpoch: before.executionEpoch, allowedTools: before.allowedTools,
+      expiresAtEpochMs: before.expiresAtEpochMs,
+      claimId: 'claim-takeover-2', fenceGeneration: 3,
+      leaseExpiresAtEpochMs: Date.now() + 120_000, requiresClaim: true,
+    }
+    await handler(JSON.stringify(patch), ctx)
+    const after = JSON.parse(readFileSync(grantFile, 'utf8'))
+    assert.equal(after.claimId, 'claim-takeover-2')
+    assert.equal(after.fenceGeneration, 3)
+    assert.equal(after.leaseExpiresAtEpochMs, patch.leaseExpiresAtEpochMs)
+    assert.equal(after.requiresClaim, true)
+    for (const key of ['schema', 'runId', 'botId', 'executionEpoch', 'allowedTools', 'expiresAtEpochMs', 'workspaceReal', 'logPath']) {
+      assert.deepEqual(after[key], before[key], key)
+    }
+    assert.equal(statuses.length, 1)
+    assert.equal(statuses[0].key, 'rovai-managed-guard-state')
+    const ack = JSON.parse(statuses[0].value)
+    assert.equal(ack.claimId, 'claim-takeover-2')
+    assert.equal(ack.fenceGeneration, 3)
+    assert.equal(ack.leaseExpiresAtEpochMs, patch.leaseExpiresAtEpochMs)
+    assert.equal(ack.requiresClaim, true)
+    assert.equal(ack.workspaceReal, before.workspaceReal)
+
+    // The requirement is monotone: switching the claim gate off is refused, file untouched.
+    await assert.rejects(
+      () => handler(JSON.stringify({ ...patch, claimId: '', fenceGeneration: 0, leaseExpiresAtEpochMs: 0, requiresClaim: false }), ctx),
+      /grant_reissue_requirement_monotonic/u,
+    )
+    assert.equal(JSON.parse(readFileSync(grantFile, 'utf8')).claimId, 'claim-takeover-2')
+    assert.equal(statuses.length, 1)
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]

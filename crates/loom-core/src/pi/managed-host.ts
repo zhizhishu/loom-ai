@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 // The managed workflow bridge is the single canonical source of the one Core business tool the
 // `workspace_workflow` policy adds. It has no import side effects (crypto/fs/path only) and grants
@@ -67,6 +67,11 @@ const FILE_GRANT_KEYS = [
 // guard refuses `write`/`edit` without a live claim exactly when it is `true`.
 const FILE_GRANT_CLAIM_KEYS = ["claimId", "fenceGeneration", "leaseExpiresAtEpochMs", "requiresClaim"];
 const FILE_GRANT_ALL_KEYS = [...FILE_GRANT_KEYS, ...FILE_GRANT_CLAIM_KEYS];
+// Identity keys a Core-issued re-issue patch must echo byte for byte. `workspaceReal`/`logPath` are
+// B-native paths that never cross A: they stay whatever the current file says.
+const FILE_GRANT_PATCH_IDENTITY_KEYS = ["schema", "runId", "botId", "executionEpoch", "allowedTools", "expiresAtEpochMs"];
+// The Core-controlled refresh command registered by this extension (see reissueGrant).
+const ROVAI_GRANT_REISSUE_COMMAND = "rovai_grant_reissue";
 
 /**
  * Read the Core-written grant. `null` means the legacy native policy: no guard, no restriction.
@@ -498,6 +503,76 @@ function loomRegistration(pi: any): void {
   });
 }
 
+// --------------------------------------------------------------------------
+// Core-controlled grant re-issue (dynamic claim refresh)
+// --------------------------------------------------------------------------
+
+/**
+ * Apply a Core-issued claim patch to the grant file the shared guard re-reads.
+ *
+ * This is the controlled native refresh for a remote Host: Core cannot write B's filesystem, but
+ * it owns the RPC stdin, and Pi intercepts `/` commands in the prompt preflight BEFORE the
+ * streaming queue — so delivery can never queue a business prompt, and the model has no tool that
+ * sends prompts, so the model cannot invoke this. The patch carries the identity Core knows plus
+ * the four movable claim fields; everything is re-validated against the live binding and the
+ * current file before an atomic rename publishes it to the guard. `workspaceReal`/`logPath` never
+ * cross A: they are merged from the current file.
+ */
+function reissueGrant(args: string, ctx: any): void {
+  const binding = loadBinding();
+  const current = readRunGrant();
+  if (current === null) throw new Error("grant_reissue_requires_guarded_host");
+  let patch: any;
+  try { patch = JSON.parse(args); } catch { throw new Error("grant_reissue_document_invalid"); }
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+    throw new Error("grant_reissue_document_invalid");
+  }
+  // Identity is byte-identical to the current file; only the claim triple + requirement may move.
+  // Paths stay local: the patch deliberately omits `workspaceReal`/`logPath` and the current
+  // values are preserved untouched by the spread below.
+  const merged: any = { ...current };
+  for (const key of FILE_GRANT_PATCH_IDENTITY_KEYS) {
+    if (!Object.hasOwn(patch, key) || JSON.stringify(patch[key]) !== JSON.stringify(current[key])) {
+      throw new Error("grant_reissue_identity_immutable");
+    }
+  }
+  if ("workspaceReal" in patch || "logPath" in patch) {
+    throw new Error("grant_reissue_identity_immutable");
+  }
+  const claimId = patch.claimId;
+  const fence = patch.fenceGeneration;
+  const lease = patch.leaseExpiresAtEpochMs;
+  const requires = patch.requiresClaim;
+  if (typeof claimId !== "string" || !Number.isSafeInteger(fence) || fence < 0
+    || !Number.isSafeInteger(lease) || lease < 0 || typeof requires !== "boolean") {
+    throw new Error("grant_reissue_document_invalid");
+  }
+  if (claimId === "") {
+    if (fence !== 0 || lease !== 0) throw new Error("grant_reissue_claim_inconsistent");
+  } else {
+    if (fence < 1 || lease <= Date.now()) throw new Error("grant_reissue_claim_not_live");
+    if (requires !== true) throw new Error("grant_reissue_claim_inconsistent");
+  }
+  if (current.requiresClaim === true && requires !== true) {
+    throw new Error("grant_reissue_requirement_monotonic");
+  }
+  merged.claimId = claimId;
+  merged.fenceGeneration = fence;
+  merged.leaseExpiresAtEpochMs = lease;
+  merged.requiresClaim = requires;
+  const grantPath = process.env[FILE_GRANT_FILE_ENV] as string;
+  const temporary = `${grantPath}.reissue-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(temporary, JSON.stringify(merged), { flag: "wx", mode: 0o600 });
+    renameSync(temporary, grantPath);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch {}
+    throw error;
+  }
+  // The acknowledgement now echoes the live file; Core verifies the readback.
+  publishGuardState(ctx, binding);
+}
+
 function toolFailure(text: string): never {
   throw new Error(text);
 }
@@ -517,6 +592,17 @@ function writeLoadDiagnostic(code: string): void {
 }
 
 export default function (pi: any) {
+  // Registered before anything else and on every API that supports it: a `/rovai_grant_reissue`
+  // message must always be intercepted by this handler — if it ever fell through, Pi would queue
+  // it as steering input instead. Without a guarded Host the handler refuses; it never queues.
+  if (typeof pi.registerCommand === "function") {
+    pi.registerCommand(ROVAI_GRANT_REISSUE_COMMAND, {
+      description: "Core-controlled file-grant re-issue (internal; args are a Core-issued claim patch)",
+      handler: async (args: string, ctx: any) => {
+        reissueGrant(args, ctx);
+      },
+    });
+  }
   // Register at load time, before any session state or prompt exists.
   loomRegistration(pi);
   pi.on("turn_end", async (_event: any, ctx: any) => publishContextUsage(ctx));

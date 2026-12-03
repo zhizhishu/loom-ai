@@ -108,7 +108,10 @@ impl RemoteMemberSelection {
         ensure!(
             matches!(
                 self.adapter_kind,
-                AdapterKind::ClaudeCodeCli | AdapterKind::CodexCli
+                AdapterKind::ClaudeCodeCli
+                    | AdapterKind::CodexCli
+                    | AdapterKind::Pi
+                    | AdapterKind::DeepseekHarness
             ),
             "remote_target_adapter_unsupported"
         );
@@ -355,7 +358,7 @@ pub(crate) fn get_member_target(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let registry = crate::agent_runtime_adapter::AgentRuntimeAdapterRegistry::default();
-    let runtime_descriptors = [AdapterKind::ClaudeCodeCli, AdapterKind::CodexCli]
+    let runtime_descriptors = remote_runtime_descriptor_kinds()
         .into_iter()
         .map(|adapter| {
             serde_json::json!({
@@ -389,6 +392,19 @@ pub(crate) fn set_member_target(
     )?;
     transaction.commit()?;
     Ok(selected)
+}
+
+/// The runtimes a remote member selection may name today. Claude stays listed:
+/// selecting it keeps flowing through the same disabled-policy gate as local
+/// runs (never auto-enabled by widening this list), and unsupported kinds are
+/// refused by `RemoteMemberSelection::validate`.
+fn remote_runtime_descriptor_kinds() -> [AdapterKind; 4] {
+    [
+        AdapterKind::ClaudeCodeCli,
+        AdapterKind::CodexCli,
+        AdapterKind::Pi,
+        AdapterKind::DeepseekHarness,
+    ]
 }
 
 fn valid_id(value: &str, cap: usize) -> bool {
@@ -1182,5 +1198,75 @@ mod terminal_path_tests {
             terminal_local_execution_root(&connection, "local").is_err(),
             "current authority damage is not permission to reconcile A"
         );
+    }
+}
+
+/// Focused owner for the widened remote selection: exactly the four runtimes
+/// are admitted (and only they are offered as descriptors); every other kind
+/// fails closed instead of falling through to a local runtime.
+#[cfg(test)]
+mod remote_selection_tests {
+    use super::*;
+
+    fn selection(adapter_kind: AdapterKind) -> RemoteMemberSelection {
+        let defaults = crate::agent_profile::member_runtime_defaults(adapter_kind);
+        RemoteMemberSelection {
+            node_id: "node_fixture".into(),
+            workspace_id: "workspace_fixture".into(),
+            workspace_root: "/fixture/workspace".into(),
+            adapter_kind,
+            model: ModelSelection::RuntimeDefault,
+            permissions: defaults.permissions,
+        }
+    }
+
+    #[test]
+    fn remote_selection_admits_pi_and_deepseek_harness_alongside_codex_and_claude() {
+        for adapter in [
+            AdapterKind::CodexCli,
+            AdapterKind::ClaudeCodeCli,
+            AdapterKind::Pi,
+            AdapterKind::DeepseekHarness,
+        ] {
+            selection(adapter).validate().unwrap_or_else(|error| {
+                panic!("{} remote selection must validate: {error}", adapter.as_str())
+            });
+        }
+        // Any other shipped kind stays refused; nothing silently local-falls-back.
+        for adapter in [
+            AdapterKind::KiroCli,
+            AdapterKind::OpencodeCli,
+            AdapterKind::CopilotCli,
+            AdapterKind::KimiCodeCli,
+            AdapterKind::AntigravityApp,
+        ] {
+            assert_eq!(
+                selection(adapter).validate().unwrap_err().to_string(),
+                "remote_target_adapter_unsupported",
+                "{}",
+                adapter.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_descriptors_offer_exactly_the_admitted_remote_runtimes() {
+        let kinds = super::remote_runtime_descriptor_kinds();
+        assert_eq!(
+            kinds.map(AdapterKind::as_str),
+            ["claude-code-cli", "codex-cli", "pi", "deepseek-harness"]
+        );
+        // Each offered runtime must carry shippable member defaults, so the
+        // descriptor is never a dead end for the settings UI.
+        let registry = crate::agent_runtime_adapter::AgentRuntimeAdapterRegistry::default();
+        for adapter in kinds {
+            let defaults = crate::agent_profile::member_runtime_defaults(adapter);
+            assert_eq!(defaults.adapter_kind, adapter);
+            assert!(
+                !registry.permission_options(adapter).is_empty(),
+                "{} must ship permission options",
+                adapter.as_str()
+            );
+        }
     }
 }

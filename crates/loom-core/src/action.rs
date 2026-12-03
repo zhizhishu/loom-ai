@@ -4988,7 +4988,11 @@ mod tests {
             approval_id:state["approvalId"].as_str().unwrap().into(),option_id:"workspace.allow_once".into(),expected_version:1,reason:None,
         })).unwrap();
         let (saved,authorization)=service.claim_workspace_run(&mut fixture.database,&auth,&unsent.request_id).unwrap().unwrap();
-        crate::workspace_rpc::WorkspaceRpcStore::admit_authorized(fixture.database.connection_mut(),&principal,&grant,saved,now,Some(authorization)).unwrap();
+        // Admission time is the current clock, as every production caller reads it: the action's
+        // 15-minute execute_before (prepare_workspace_run) bounds the grant window from dispatch,
+        // so reusing the earlier `now` snapshot would make remaining exceed the fixed window and
+        // the protocol guard must refuse it.
+        crate::workspace_rpc::WorkspaceRpcStore::admit_authorized(fixture.database.connection_mut(),&principal,&grant,saved,chrono::Utc::now().timestamp_millis() as u64,Some(authorization)).unwrap();
         // A submit failure while still Queued is positively unsent, not Unknown.
         crate::workspace_rpc::WorkspaceRpcStore::cancel(fixture.database.connection_mut(),&principal,&unsent.request_id,
             loom_protocol::workspace_rpc::CancelCause::User,now).unwrap();

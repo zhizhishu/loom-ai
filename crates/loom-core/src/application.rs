@@ -19008,9 +19008,16 @@ impl Core {
                 chrono::Utc::now(),
             )?
         };
-        if remote_target.is_some() {
-            self.pi.reissue_file_grant(&execution.agent_run_id, execution.execution_epoch,
-                loom_binding.claim.as_ref(), loom_binding.requires_claim).await?;
+        if remote_target.is_some()
+            && self.pi.reissue_file_grant(&execution.agent_run_id, execution.execution_epoch,
+                loom_binding.claim.as_ref(), loom_binding.requires_claim).await?
+        {
+            // Controlled dynamic-claim refresh: B's grant file is immutable per attempt, so a moved
+            // claim, a moved requirement or an expired grant is answered BETWEEN turns, never by
+            // stopping a live Host mid-turn. Retire the idle Host (bounded remote cleanup), then
+            // the launch below prepares a fresh attempt whose bundle carries the current claim and
+            // resumes the exact native Session through the stored binding credential.
+            self.pi.forget_agent_run(&execution.agent_run_id, execution.execution_epoch).await;
         }
         let mut prepared_remote_builtin = None;
         let runtime_result = async {
