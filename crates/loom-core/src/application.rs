@@ -18180,7 +18180,12 @@ impl Core {
         // This is a fresh one-shot invocation, not a replacement for native resume.
         if execution.native_session_id.is_some()
             || execution.workspace.access == "read_only"
-            || execution.runtime.custom_api.is_some()
+            // Core freezes the native CLI's own connection snapshot for every Codex Run.
+            // Only that OfficialLogin metadata may pass; anything unknown or a custom
+            // endpoint is not covered by the frozen tool/permission projection.
+            || execution.runtime.custom_api.as_ref().is_some_and(|api|
+                api.configuration.kind() != execution.runtime.adapter_kind
+                    || api.configuration.mode() != Some(loom_core::runtime_custom_api::ConnectionMode::OfficialLogin))
             || execution.runtime.pi_purge.is_some()
             || execution.runtime.model.dsh_source.is_some()
             || execution.runtime.permissions.values != json!({"sandbox_mode":"workspace-write","approval_policy":"never"})
@@ -37553,6 +37558,7 @@ done
     #[cfg(all(target_os = "linux", feature = "slow-tests"))]
     #[tokio::test]
     async fn cospan_official_detached_launch_preserves_full_output_and_refuses_missing_evidence() -> Result<()> {
+        use loom_core::runtime_custom_api::{ConnectionMode, CustomApiConfiguration};
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("loom-cospan-official-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root)?;
@@ -37590,14 +37596,26 @@ done
         manifest["treeSha256"] = json!(format!("{:x}", Sha256::digest(rows.concat().as_bytes())));
         fs::write(&manifest_path, serde_json::to_vec(&manifest)?)?;
         crate::embedded_dsh::verify_embedded_dsh(&dsh_root)?;
-        for (kind, provider) in [(AdapterKind::CodexCli, &provider), (AdapterKind::DeepseekHarness, &dsh)] {
-        for missing in [false, true] {
-            let case = root.join(format!("{}-{}", kind.as_str(), if missing { "missing" } else { "success" }));
+        // Codex must run on the real frozen OfficialLogin native snapshot. A CustomApi
+        // endpoint or an unknown mode must refuse before any job is sent; a DSH Run
+        // freezes no native connection, so those cases carry no snapshot.
+        let cases = [
+            (AdapterKind::CodexCli, "official", None, false),
+            (AdapterKind::CodexCli, "official", None, true),
+            (AdapterKind::CodexCli, "custom-api", Some(Some(ConnectionMode::CustomApi)), false),
+            (AdapterKind::CodexCli, "unknown-mode", Some(None), false),
+            (AdapterKind::DeepseekHarness, "official", None, false),
+            (AdapterKind::DeepseekHarness, "official", None, true),
+        ];
+        for (kind, label, snapshot_mode, missing) in cases {
+            let provider = if kind == AdapterKind::CodexCli { &provider } else { &dsh };
+            let case = root.join(format!("{}-{}-{}", kind.as_str(), label, if missing { "missing" } else { "success" }));
             let workspace = case.join("workspace");
             fs::create_dir_all(&workspace)?;
             assert!(std::process::Command::new(&git).args(["init", "--quiet"])
                 .arg(&workspace).status()?.success());
             let mut core = runtime_resolution_test_core(&case)?;
+            crate::test_support::seed_test_members(&*core.database.lock().await)?;
             core.cospan = Some(CospanRuntimeAdapter::new(CospanRuntimeConfig {
                 transport: CospanTransport::DetachedManaged, node: node.clone(), entry: entry.clone(),
                 tool_dirs: vec![git.parent().unwrap().to_owned(), node.parent().unwrap().to_owned()],
@@ -37613,12 +37631,28 @@ done
                 execution.runtime.permissions.adapter_kind = kind;
                 execution.runtime.executable_path = provider.to_string_lossy().into_owned();
                 execution.runtime.executable_fingerprint = if missing { format!("sha256:{}", "0".repeat(64)) }
-                    else { loom_core::agent_runtime_adapter::executable_fingerprint(&provider)? };
+                    else { loom_core::agent_runtime_adapter::executable_fingerprint(provider)? };
                 execution.runtime.permissions.values = json!({"sandbox_mode":"workspace-write","approval_policy":"never"});
                 execution.runtime.model.source = "runtime_default".into();
                 execution.runtime.model.options = json!({});
                 execution.runtime.model.dsh_source = None;
-                execution.runtime.custom_api = None;
+                match snapshot_mode {
+                    // Codex keeps Core's real frozen snapshot; the fixture rewrites the
+                    // frozen adapter kind, so DSH drops the Codex snapshot it was created
+                    // with because a DSH Run never freezes a native connection.
+                    None if kind == AdapterKind::CodexCli => assert_eq!(
+                        execution.runtime.custom_api.as_ref()
+                            .map(|api| (api.configuration.kind(), api.configuration.mode())),
+                        Some((AdapterKind::CodexCli, Some(ConnectionMode::OfficialLogin))),
+                        "the fixture must freeze the real native connection snapshot"),
+                    None => execution.runtime.custom_api = None,
+                    Some(mode) => match &mut execution.runtime.custom_api.as_mut()
+                        .context("fixture native connection snapshot missing")?.configuration
+                    {
+                        CustomApiConfiguration::Codex { mode: current, .. } => *current = mode,
+                        other => anyhow::bail!("fixture native snapshot is {:?}", other.kind()),
+                    },
+                }
                 if kind == AdapterKind::DeepseekHarness {
                     execution.runtime.reported_version = Some(crate::embedded_dsh::EMBEDDED_DSH_VERSION.into());
                 }
@@ -37637,8 +37671,12 @@ done
                 ActiveExecutionKey::new(&run, epoch), kind).await);
             let result = core.launch_agent_run(&execution, &admission, &authorization,
                 &core.output, &mut permit).await;
-            if missing {
-                assert!(result.is_err(), "missing executable evidence must refuse");
+            if missing || snapshot_mode.is_some() {
+                assert!(result.is_err(), "unverified evidence or native connection must refuse");
+                if snapshot_mode.is_some() {
+                    assert!(result.unwrap_err().is::<CospanDetachedProjectionUnavailable>(),
+                        "a non-OfficialLogin native snapshot must refuse at the detached entrance");
+                }
                 assert!(!workspace.join("delivered-prompt").exists());
                 assert!(core.cospan.as_ref().unwrap().active_adapter_kind(&run, epoch).is_none());
                 let db = core.database.lock().await;
@@ -37675,7 +37713,6 @@ done
                 fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
             }
         }
-        }
         fs::remove_dir_all(root)?;
         Ok(())
     }
@@ -37687,6 +37724,7 @@ done
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace)?;
         let core = Arc::new(runtime_resolution_test_core(&root)?);
+        crate::test_support::seed_test_members(&*core.database.lock().await)?;
         let (camp, run, _, epoch) = claimed_runtime_cleanup_test_run(&core, &workspace).await;
         let execution = {
             let db = core.database.lock().await;

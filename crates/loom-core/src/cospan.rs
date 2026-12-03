@@ -1415,7 +1415,10 @@ impl CospanClient {
             && runtime.permissions.schema_version == 1
             && !contract.readonly && contract.native_session_id.is_none()
             && matches!(contract.tool_projection, ToolProjection::None)
-            && runtime.custom_api.is_none() && runtime.pi_purge.is_none()
+            && runtime.custom_api.as_ref().is_none_or(|api|
+                api.configuration.kind() == runtime.adapter_kind
+                    && api.configuration.mode() == Some(crate::runtime_custom_api::ConnectionMode::OfficialLogin))
+            && runtime.pi_purge.is_none()
             && runtime.camp_fast.as_ref().is_none_or(|fast| fast.fast_override.is_none())
             && runtime.model.options.as_object().is_some_and(|options| options.is_empty()),
             "unsupported managed runtime configuration");
