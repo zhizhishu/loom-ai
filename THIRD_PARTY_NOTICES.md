@@ -182,7 +182,7 @@ contributors. The exact `LICENSE` copy from that snapshot is retained at
 `legal/licenses/mikka/LICENSE` with SHA-256
 `b49c13150b75367c4251bba3fd779b86dfb4836cee2cfbcbbe22cd64de5dc97b`.
 
-Current use is design reference only; no Mikka source file is copied:
+The earlier assistant-creation use is design reference only:
 
 - The assistant-creation flow in `apps/desktop/src/renderer/src/loom-native/`
   (name first, every other setting optional and configurable later) was
@@ -192,7 +192,84 @@ Current use is design reference only; no Mikka source file is copied:
   form and its server-side creation (`lib/bot-create.ts`) writes Mikka's own
   table layout.
 
-Any future verbatim reuse must add `Mikka@250d2451 path:line` to this section.
+### Wave 3 account and mail adaptations (MIT)
+
+Source: the read-only local `mikka-current` snapshot, HEAD
+`1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`, including its local working-copy
+files. This identifies the inspected current snapshot, not the older `250d2451`
+snapshot above. Source citations below refer to that local snapshot:
+
+- A1 account/authentication: `lib/auth-email.ts:29-139` (short-lived reset and
+  verification proofs, fixed return destinations, rate limiting, non-enumerating
+  requests and reset-session revocation), plus `lib/auth.ts:81-106`
+  (GitHub/Google verified-email and mail/rate-limit integration), adapted into
+  `crates/loom-web/src/auth.rs`, `identity_store.rs`, and `lib.rs`. LOOM uses its
+  own identity/session storage and specified 30-minute expiry; it does not copy
+  Better Auth's database or Mikka's fixed domains/routes.
+- A2 transport: `lib/mail-delivery.ts:7-46` and `lib/account/mail.ts:1-30`, adapted
+  into `crates/loom-web/src/mail.rs`: configuration availability, foreground
+  provider acceptance, header-injection rejection, Resend-compatible JSON,
+  timeouts, no HTTP redirects and fixed sanitized failures. LOOM uses lettre
+  with verified rustls SMTP STARTTLS/SSL and existing reqwest. The inspected
+  reference fails immediately on SMTP error; LOOM's required `auto` mode adds
+  SMTP-error-to-HTTP fallback explicitly.
+- A3 forms: `components/auth/email-request-form.tsx:17-81` and
+  `components/auth/reset-password-form.tsx:16-117`, adapted for the web login,
+  request-email/reset-password and account verification UI under `apps/web/src/`:
+  one email field, non-enumerating processed feedback, pending/cooldown handling,
+  password confirmation, invalid/expired-link and completed states, and removal
+  of reset tokens from the address bar. A1/A3 implementation and acceptance are
+  owned by their respective workers; this centralized source record does not
+  assert their completion.
+
+New A2 dependencies: `lettre` requested at `0.11` with default features disabled
+and `builder`, `smtp-transport`, `tokio1-rustls-tls`; exact Rust/transitive
+versions await external Colab Cargo.lock resolution (not yet a completed locked
+dependency delivery). Acceptance-only `aiosmtpd==1.4.6` provides the SMTP server;
+Python stdlib supplies the thin HTTP inbox. No handwritten SMTP implementation
+or additional source repository is vendored. Existing reqwest supplies HTTP.
+
+Original local Mikka NOTICE, retained verbatim:
+
+```text
+Mikka
+Copyright © 2026 Aspectly Labs
+
+This local copy is licensed under the MIT License (see LICENSE). Code and design
+are free to copy, modify, integrate and distribute without additional conditions.
+
+Contributions are accepted on the terms in CONTRIBUTING.md, section "License".
+
+Third-party components keep their own licenses and notices; see
+packages/daemon/THIRD_PARTY_NOTICES.md.
+```
+
+Original local Mikka MIT license, retained verbatim (also present at
+`legal/licenses/mikka/LICENSE`):
+
+```text
+MIT License
+
+Copyright (c) 2026 Aspectly Labs and Mikka contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## 13. cospan (MIT)
 

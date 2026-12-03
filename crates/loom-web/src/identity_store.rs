@@ -53,8 +53,8 @@
 //!   Sessions; the auth owner drops them after this call returns, and the auth
 //!   path should consult [`IdentityStore::is_user_active_for_session`] so a
 //!   crash between the two cannot leave a usable Session.
-//! - **Rate-limit elsewhere.** No method throttles. The existing login throttle
-//!   in `crate::auth` stays the only attempt limiter.
+//! - **Login throttles remain elsewhere.** The memory-only mail side state
+//!   independently bounds mail requests/sends; it adds no persisted fields.
 //! - **Verify provider evidence elsewhere.** `subject` values for GitHub and
 //!   Google must already be server-verified by the OAuth exchange; this store
 //!   only checks their shape and uniqueness.
@@ -69,7 +69,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     io::Read,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, OnceLock},
@@ -264,6 +264,7 @@ pub enum IdentityError {
     PublicRegistrationDisabled,
     UserDisabled,
     InvalidCredentials,
+    InvalidLink,
     InviteInvalid,
     CredentialAlreadyBound,
     UserNotFound,
@@ -285,6 +286,7 @@ impl IdentityError {
             Self::PublicRegistrationDisabled => "identity_public_registration_disabled",
             Self::UserDisabled => "identity_user_disabled",
             Self::InvalidCredentials => "identity_invalid_credentials",
+            Self::InvalidLink => "identity_link_invalid",
             Self::InviteInvalid => "identity_invite_invalid",
             Self::CredentialAlreadyBound => "identity_credential_already_bound",
             Self::UserNotFound => "resource_not_found",
@@ -306,6 +308,7 @@ impl std::fmt::Display for IdentityError {
             Self::PublicRegistrationDisabled => f.write_str("不允许公开注册。"),
             Self::UserDisabled => f.write_str("该账号已停用。"),
             Self::InvalidCredentials => f.write_str("凭据无效。"),
+            Self::InvalidLink => f.write_str("这个链接已失效或已被使用。"),
             Self::InviteInvalid => f.write_str("邀请无效或已失效。"),
             Self::CredentialAlreadyBound => f.write_str("该凭据已绑定到其他账号。"),
             Self::UserNotFound => f.write_str("找不到该账号。"),
@@ -472,6 +475,68 @@ pub struct IdentityStore {
     /// use so an unknown account costs the same PBKDF2 as a wrong password.
     dummy_hash: OnceLock<String>,
     state: Mutex<StoredIdentityDocument>,
+    /// Deliberately memory-only: restart invalidates outstanding mail links and
+    /// rate windows. No schema change. Lock order, when both are needed: mail,
+    /// then state. A failed durable commit never consumes a valid mail token.
+    mail: Mutex<MailState>,
+}
+
+const MAIL_TTL_MS: u64 = 30 * 60 * 1000;
+const MAIL_EMAIL_WINDOW_MS: u64 = 10 * 60 * 1000;
+const MAIL_IP_WINDOW_MS: u64 = 60 * 60 * 1000;
+const MAX_MAIL_TOKENS: usize = 64;
+const MAX_MAIL_BUCKETS: usize = 4096;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MailPurpose { Reset, Verify }
+impl MailPurpose {
+    fn domain(self) -> &'static [u8] {
+        match self {
+            Self::Reset => b"loom-web-password-reset-v1\0",
+            Self::Verify => b"loom-web-email-verification-v1\0",
+        }
+    }
+}
+struct MailToken {
+    digest: [u8; 32], purpose: MailPurpose, user_id: String,
+    credential_id: String, email: String, secret_version: u64, expires_at: u64,
+}
+struct MailBucket { key: [u8; 32], times: VecDeque<u64> }
+#[derive(Default)]
+struct MailState {
+    tokens: Vec<MailToken>, ips: Vec<MailBucket>, emails: Vec<MailBucket>,
+}
+/// Raw token exists only in the immediate delivery job. Never Debug/Serialize.
+pub(crate) struct IssuedMail {
+    pub user_id: String, pub email: String, pub token: String,
+}
+
+fn mail_address(subject: &str) -> Option<String> {
+    normalize_identifier(subject).ok().filter(|email| email.contains('@'))
+}
+
+fn admit_bucket(buckets: &mut Vec<MailBucket>, key: [u8; 32], now: u64,
+                window: u64, limit: usize, count_denied: bool) -> bool {
+    for bucket in buckets.iter_mut() {
+        bucket.times.retain(|at| now.saturating_sub(*at) < window);
+    }
+    buckets.retain(|bucket| !bucket.times.is_empty());
+    let index = match buckets.iter().position(|bucket| bucket.key == key) {
+        Some(index) => index,
+        None if buckets.len() < MAX_MAIL_BUCKETS => {
+            buckets.push(MailBucket { key, times: VecDeque::new() });
+            buckets.len() - 1
+        }
+        // Never evict a live bucket to admit another identity/IP.
+        None => return false,
+    };
+    let bucket = &mut buckets[index];
+    let allowed = bucket.times.len() < limit;
+    if allowed || count_denied {
+        if bucket.times.len() == limit { bucket.times.pop_front(); }
+        bucket.times.push_back(now);
+    }
+    allowed
 }
 
 impl IdentityStore {
@@ -530,9 +595,164 @@ impl IdentityStore {
                 pinned_owner_github_login,
                 dummy_hash: OnceLock::new(),
                 state: Mutex::new(document),
+                mail: Mutex::new(MailState::default()),
             },
             bootstrap,
         ))
+    }
+
+    /// Count EVERY public request by the socket peer, before email admission or
+    /// lookup. Denied requests extend the bounded last-ten sliding window too.
+    pub(crate) fn admit_mail_ip(&self, ip: &str, now: u64) -> bool {
+        let mut mail = self.mail.lock().expect("mail state poisoned");
+        admit_bucket(&mut mail.ips, digest(b"loom-mail-ip\0", ip), now,
+                     MAIL_IP_WINDOW_MS, 10, true)
+    }
+
+    pub(crate) fn email_verification(&self, user_id: &str) -> (Option<String>, bool) {
+        let state = self.state.lock().expect("identity store poisoned");
+        state.credentials.iter()
+            .find(|c| c.user_id == user_id && c.kind == CredentialKind::Password)
+            .map(|c| (mail_address(&c.subject), c.email_verified == Some(true)))
+            .unwrap_or((None, false))
+    }
+
+    /// All sends (automatic registration/address changes, resend and reset) share
+    /// this email bucket. Public callers receive no eligibility information.
+    /// Ok(None) means no eligible password email; Err means throttled/capacity.
+    pub(crate) fn issue_mail(&self, purpose: MailPurpose, email: &str,
+                             user_id: Option<&str>, now: u64)
+        -> Result<Option<IssuedMail>, IdentityError>
+    {
+        let Some(email) = mail_address(email) else { return Ok(None); };
+        let mut mail = self.mail.lock().expect("mail state poisoned");
+        if !admit_bucket(&mut mail.emails, digest(b"loom-mail-email\0", &email), now,
+                         MAIL_EMAIL_WINDOW_MS, 3, false) {
+            return Err(IdentityError::InvalidInput("邮件请求过于频繁。".into()));
+        }
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let credential = guard.credentials.iter().find(|c| {
+            c.kind == CredentialKind::Password && c.subject == email
+                && user_id.is_none_or(|id| c.user_id == id)
+                && c.password_hash.is_some()
+                && (purpose != MailPurpose::Reset || c.email_verified == Some(true))
+                && guard.users.iter().any(|u| u.id == c.user_id && u.status == UserStatus::Active)
+        });
+        let Some(credential) = credential else { return Ok(None); };
+        if purpose == MailPurpose::Verify && credential.email_verified == Some(true) {
+            return Ok(None);
+        }
+        mail.tokens.retain(|t| t.expires_at > now);
+        let replacing = mail.tokens.iter().any(|t| t.user_id == credential.user_id && t.purpose == purpose);
+        if !replacing && mail.tokens.len() >= MAX_MAIL_TOKENS {
+            return Err(IdentityError::InvalidInput("邮件请求容量已满。".into()));
+        }
+        let raw = new_code().map_err(|e| storage_error("邮件凭证无法生成", &e))?;
+        let token = MailToken {
+            digest: digest(purpose.domain(), &raw), purpose,
+            user_id: credential.user_id.clone(), credential_id: credential.id.clone(),
+            email: email.clone(), secret_version: credential.secret_version,
+            expires_at: now.saturating_add(MAIL_TTL_MS),
+        };
+        let issued = IssuedMail { user_id: token.user_id.clone(), email, token: raw };
+        let mut next = guard.clone();
+        push_audit(&mut next, AuditDraft {
+            action: "auth.mail_issued", actor: user_id, user_id: Some(&issued.user_id),
+            method: Some(if purpose == MailPurpose::Reset { "reset" } else { "verify" }),
+            ip: None, detail: json!({}),
+        });
+        self.commit(&mut guard, next)?;
+        mail.tokens.retain(|t| !(t.user_id == token.user_id && t.purpose == purpose));
+        mail.tokens.push(token);
+        Ok(Some(issued))
+    }
+
+    /// The caller holds the HTTP identity-transition WRITE fence; all login to
+    /// ticket/session paths hold READ. Under mail -> identity locks revalidate
+    /// binding, revoke all Sessions first, commit the credential+audit, THEN
+    /// consume. Revoke/save errors leave a valid token retryable. No await or
+    /// token pre-consumption can open an address/password-change race.
+    pub(crate) fn reset_password_with_mail(
+        &self, raw: &str, password: &str, now: u64,
+        revoke: impl FnOnce(&str) -> Result<(), IdentityError>,
+    ) -> Result<(), IdentityError> {
+        if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(IdentityError::InvalidLink);
+        }
+        validate_password_policy(password)?;
+        self.consume_mail(raw, MailPurpose::Reset, now, || {
+            hash_password(password).map(Some).map_err(|e| storage_error("密码无法哈希", &e))
+        }, revoke)
+    }
+
+    pub(crate) fn verify_email_with_mail(&self, raw: &str, now: u64) -> Result<(), IdentityError> {
+        self.consume_mail(raw, MailPurpose::Verify, now, || Ok(None), |_| Ok(()))
+    }
+
+    fn consume_mail(&self, raw: &str, purpose: MailPurpose, now: u64,
+                    prepare_hash: impl FnOnce() -> Result<Option<String>, IdentityError>,
+                    revoke: impl FnOnce(&str) -> Result<(), IdentityError>)
+        -> Result<(), IdentityError>
+    {
+        if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(IdentityError::InvalidLink);
+        }
+        let mut mail = self.mail.lock().expect("mail state poisoned");
+        let candidate = digest(purpose.domain(), raw);
+        let token = mail.tokens.iter().find(|t| t.purpose == purpose
+            && bool::from(t.digest.ct_eq(&candidate)) && t.expires_at > now)
+            .ok_or(IdentityError::InvalidLink)?;
+        let mut guard = self.state.lock().expect("identity store poisoned");
+        let mut next = guard.clone();
+        let index = next.credentials.iter().position(|c| c.id == token.credential_id
+            && c.user_id == token.user_id && c.kind == CredentialKind::Password
+            && c.subject == token.email && c.secret_version == token.secret_version
+            && (purpose != MailPurpose::Reset || c.email_verified == Some(true)))
+            .ok_or(IdentityError::InvalidLink)?;
+        let user = user_position(&next, &token.user_id).ok_or(IdentityError::InvalidLink)?;
+        if next.users[user].status != UserStatus::Active { return Err(IdentityError::InvalidLink); }
+        // Lazy PBKDF2 only after the live proof AND current credential binding
+        // have been checked. Random 64-hex proofs must not do expensive work
+        // under the global issuance fence. Keep both locks through commit so
+        // proof/address/password cannot change between this check and save.
+        let hash = prepare_hash()?;
+        revoke(&token.user_id)?;
+        match purpose {
+            MailPurpose::Reset => {
+                next.credentials[index].password_hash = hash;
+                next.credentials[index].secret_version = next.credentials[index].secret_version
+                    .checked_add(1).ok_or(IdentityError::InvalidLink)?;
+            }
+            MailPurpose::Verify => {
+                next.credentials[index].email_verified = Some(true);
+                next.users[user].email = Some(token.email.clone());
+            }
+        }
+        next.users[user].updated_at = now.max(next.users[user].updated_at);
+        push_audit(&mut next, AuditDraft {
+            action: if purpose == MailPurpose::Reset { "auth.password_reset" } else { "auth.email_verified" },
+            actor: Some(&token.user_id), user_id: Some(&token.user_id), method: Some("email"),
+            ip: None, detail: json!({"sessionsRevoked": purpose == MailPurpose::Reset}),
+        });
+        let user_id = token.user_id.clone();
+        self.commit(&mut guard, next)?;
+        mail.tokens.retain(|t| !(t.user_id == user_id &&
+            (purpose == MailPurpose::Reset || t.purpose == purpose)));
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mail_test_store() -> Self {
+        let code = new_code().unwrap();
+        let mut document = StoredIdentityDocument::empty();
+        document.bootstrap_code_digest = Some(digest(BOOTSTRAP_DIGEST_DOMAIN, &code));
+        let store = Self {
+            path: None, owner_github_required: true, pinned_owner_github_id: None,
+            pinned_owner_github_login: None, dummy_hash: OnceLock::new(),
+            state: Mutex::new(document), mail: Mutex::new(MailState::default()),
+        };
+        store.claim_owner_github("42", "echo", None, None, Some(&code)).unwrap();
+        store
     }
 
     /// Public authentication policy. Safe to read before login: it exposes the
@@ -1001,9 +1221,12 @@ impl IdentityStore {
         let now = wall_clock();
         let projection = match existing {
             Some(index) => {
+                if next.credentials[index].subject != identifier {
+                    next.credentials[index].email_verified = None;
+                    next.users[position].email = None;
+                }
                 next.credentials[index].subject = identifier;
                 next.credentials[index].login_or_email = None;
-                next.credentials[index].email_verified = None;
                 next.credentials[index].password_hash = Some(hash);
                 next.credentials[index].secret_version = next.credentials[index]
                     .secret_version
@@ -2334,6 +2557,7 @@ mod tests {
             pinned_owner_github_login: None,
             dummy_hash: OnceLock::new(),
             state: Mutex::new(document),
+            mail: Mutex::new(MailState::default()),
         };
         (store, code)
     }
@@ -2344,6 +2568,158 @@ mod tests {
             .claim_owner_github("42", "echo", None, None, Some(&code))
             .unwrap();
         store
+    }
+
+    // New owner: mail proofs did not exist before A1. Pure in-memory state is
+    // sufficient for hash-only/single-use/expiry/binding; no DB or network fixture.
+    #[test]
+    fn mail_proofs_bind_verified_password_email_expire_and_never_serialize_secrets() {
+        let store = claimed_store();
+        store.set_password_credential(OWNER_USER_ID, "owner@example.test", "correct horse battery", OWNER_USER_ID).unwrap();
+        let now = wall_clock();
+        assert!(store.issue_mail(MailPurpose::Reset, "owner@example.test", None, now).unwrap().is_none());
+        let proof = store.issue_mail(MailPurpose::Verify, " OWNER@Example.test ", Some(OWNER_USER_ID), now).unwrap().unwrap();
+        {
+            let mail = store.mail.lock().unwrap();
+            assert_eq!(mail.tokens[0].digest, digest(MailPurpose::Verify.domain(), &proof.token));
+            assert_ne!(mail.tokens[0].digest.as_slice(), proof.token.as_bytes());
+        }
+        // The existing v1 document has no mail fields/tokens. Reopening the old
+        // format defaults credential verification to None and the mail side empty.
+        let encoded = serde_json::to_string(&*store.state.lock().unwrap()).unwrap();
+        assert!(!encoded.contains(&proof.token));
+        let mut old: Value = serde_json::from_str(&encoded).unwrap();
+        for credential in old["credentials"].as_array_mut().unwrap() {
+            credential.as_object_mut().unwrap().remove("emailVerified");
+        }
+        let loaded: StoredIdentityDocument = serde_json::from_value(old).unwrap();
+        validate_document(&loaded).unwrap();
+        assert!(loaded.credentials.iter().all(|c| c.email_verified.is_none()));
+        let restarted = IdentityStore::mail_test_store();
+        *restarted.state.lock().unwrap() = loaded;
+        assert_eq!(restarted.verify_email_with_mail(&proof.token, now), Err(IdentityError::InvalidLink));
+        assert_eq!(store.verify_email_with_mail(&proof.token, now + MAIL_TTL_MS), Err(IdentityError::InvalidLink));
+        store.verify_email_with_mail(&proof.token, now).unwrap();
+        assert_eq!(store.verify_email_with_mail(&proof.token, now), Err(IdentityError::InvalidLink));
+        assert!(store.email_verification(OWNER_USER_ID).1);
+        // Shared cap: reset was request one, verification request two, reset
+        // request three; resend at the same timestamp is denied.
+        let reset = store.issue_mail(MailPurpose::Reset, "owner@example.test", None, now).unwrap().unwrap();
+        assert_eq!(store.reset_password_with_mail(&reset.token, "correct horse battery", now + MAIL_TTL_MS, |_| panic!("expired token")), Err(IdentityError::InvalidLink));
+        assert!(store.reset_password_with_mail(&reset.token, &"a".repeat(MAX_PASSWORD_BYTES + 1), now, |_| panic!("oversized password")).is_err());
+        assert!(store.issue_mail(MailPurpose::Verify, "owner@example.test", Some(OWNER_USER_ID), now).is_err());
+        store.reset_password_with_mail(&reset.token, "新的密码有十二个汉字以上才行", now, |_| Ok(())).unwrap();
+        assert!(store.authenticate_password("owner@example.test", "correct horse battery", None).is_err());
+        assert!(store.authenticate_password("owner@example.test", "新的密码有十二个汉字以上才行", None).is_ok());
+        assert_eq!(store.reset_password_with_mail(&reset.token, "correct horse battery", now, |_| panic!("spent token")), Err(IdentityError::InvalidLink));
+        assert!(store.email_verification(OWNER_USER_ID).1);
+        store.set_password_credential(OWNER_USER_ID, "owner@example.test", "another password phrase", OWNER_USER_ID).unwrap();
+        assert!(store.email_verification(OWNER_USER_ID).1);
+        let later = now + MAIL_EMAIL_WINDOW_MS;
+        let reset = store.issue_mail(MailPurpose::Reset, "owner@example.test", None, later).unwrap().unwrap();
+        store.set_password_credential(OWNER_USER_ID, "changed@example.test", "another password phrase", OWNER_USER_ID).unwrap();
+        assert!(!store.email_verification(OWNER_USER_ID).1);
+        assert_eq!(store.reset_password_with_mail(&reset.token, "correct horse battery", later, |_| panic!("changed address")), Err(IdentityError::InvalidLink));
+        // Live capacity is never reclaimed just to admit another account.
+        {
+            let mut mail = store.mail.lock().unwrap();
+            mail.tokens.clear();
+            for n in 0..MAX_MAIL_TOKENS {
+                mail.tokens.push(MailToken { digest: [0;32], purpose: MailPurpose::Reset,
+                    user_id: format!("other-{n}"), credential_id: "unused".into(),
+                    email: "other@example.test".into(), secret_version: 0,
+                    expires_at: later + MAIL_TTL_MS });
+            }
+        }
+        assert!(store.issue_mail(MailPurpose::Verify, "changed@example.test", Some(OWNER_USER_ID), later).is_err());
+        assert_eq!(store.mail.lock().unwrap().tokens.len(), MAX_MAIL_TOKENS);
+    }
+
+    // New owner: exact mail limiter edges/capacity. Synthetic milliseconds make
+    // window expiry deterministic; denied email requests cannot bypass IP quota.
+    #[test]
+    fn mail_windows_count_denials_share_email_quota_and_fail_closed_at_capacity() {
+        let store = claimed_store();
+        let now = 1_800_000_000_000;
+        for n in 0..10 {
+            assert!(store.admit_mail_ip("127.0.0.1", now + n));
+            let result = store.issue_mail(MailPurpose::Reset, "unknown@example.test", None, now + n);
+            assert_eq!(result.is_ok(), n < 3);
+        }
+        assert!(!store.admit_mail_ip("127.0.0.1", now + 10));
+        assert!(store.admit_mail_ip("127.0.0.2", now + 10));
+        assert!(store.issue_mail(MailPurpose::Verify, "UNKNOWN@example.test", None, now + MAIL_EMAIL_WINDOW_MS - 1).is_err());
+        assert!(store.issue_mail(MailPurpose::Verify, "unknown@example.test", None, now + MAIL_EMAIL_WINDOW_MS).is_ok());
+        // Every denial is counted: the last ten requests, not just admitted ones.
+        assert!(!store.admit_mail_ip("127.0.0.1", now + MAIL_IP_WINDOW_MS - 1));
+        assert!(!store.admit_mail_ip("127.0.0.1", now + MAIL_IP_WINDOW_MS));
+        assert!(store.admit_mail_ip("127.0.0.1", now + 2 * MAIL_IP_WINDOW_MS));
+        // Automatic invitation/account-email sends charge this same peer bucket
+        // before queueing. Distinct target emails cannot bypass its ten requests.
+        let automatic = claimed_store();
+        for n in 0..11 {
+            let admitted = automatic.admit_mail_ip("192.0.2.1", now);
+            assert_eq!(admitted, n < 10);
+            if admitted {
+                assert!(automatic.issue_mail(MailPurpose::Verify,
+                    &format!("automatic-{n}@example.test"), None, now).is_ok());
+            }
+        }
+        // A subsequent reset/resend from that peer is also denied.
+        assert!(!automatic.admit_mail_ip("192.0.2.1", now));
+        let mut buckets: Vec<_> = (0..MAX_MAIL_BUCKETS).map(|n| MailBucket {
+            key: digest(b"test", &n.to_string()), times: VecDeque::from([now]),
+        }).collect();
+        assert!(!admit_bucket(&mut buckets, [255;32], now, MAIL_IP_WINDOW_MS, 10, true));
+        assert_eq!(buckets.len(), MAX_MAIL_BUCKETS);
+        assert!(buckets.iter().all(|b| b.times == VecDeque::from([now])));
+        assert!(!admit_bucket(&mut buckets, [254;32], now, MAIL_EMAIL_WINDOW_MS, 3, false));
+        assert_eq!(buckets.len(), MAX_MAIL_BUCKETS);
+        assert!(admit_bucket(&mut buckets, [255;32], now + MAIL_IP_WINDOW_MS, MAIL_IP_WINDOW_MS, 10, true));
+    }
+
+    // New owner: two-store failure ordering cannot be proved by the ordinary
+    // password setter. One intentionally invalid private path forces durable
+    // save failure without a service, DB, env mutation or platform timing.
+    #[test]
+    fn mail_reset_revokes_before_save_and_retains_proof_on_either_failure() {
+        let mut store = claimed_store();
+        store.set_password_credential(OWNER_USER_ID, "owner@example.test", "correct horse battery", OWNER_USER_ID).unwrap();
+        let now = wall_clock();
+        let verify = store.issue_mail(MailPurpose::Verify, "owner@example.test", Some(OWNER_USER_ID), now).unwrap().unwrap();
+        store.verify_email_with_mail(&verify.token, now).unwrap();
+        let reset = store.issue_mail(MailPurpose::Reset, "owner@example.test", None, now).unwrap().unwrap();
+        let before = store.state.lock().unwrap().credentials.iter().find(|c| c.kind == CredentialKind::Password).unwrap().secret_version;
+        // Deterministic lazy-hash regression: no timing assertion or PBKDF2
+        // counter. These are the same hash/revoke closures production supplies.
+        let mut unknown = reset.token.clone();
+        unknown.replace_range(..1, if reset.token.starts_with('0') { "1" } else { "0" });
+        for (raw, at) in [(unknown, now), (reset.token.clone(), now + MAIL_TTL_MS)] {
+            assert_eq!(store.consume_mail(&raw, MailPurpose::Reset, at,
+                || panic!("invalid proof must not hash"),
+                |_| panic!("invalid proof must not revoke")), Err(IdentityError::InvalidLink));
+        }
+        {
+            let mut state = store.state.lock().unwrap();
+            state.credentials.iter_mut().find(|c| c.kind == CredentialKind::Password).unwrap().secret_version += 1;
+        }
+        assert_eq!(store.consume_mail(&reset.token, MailPurpose::Reset, now,
+            || panic!("stale binding must not hash"),
+            |_| panic!("stale binding must not revoke")), Err(IdentityError::InvalidLink));
+        store.state.lock().unwrap().credentials.iter_mut().find(|c| c.kind == CredentialKind::Password).unwrap().secret_version = before;
+        let failure = IdentityError::Storage("injected revoke refusal".into());
+        assert_eq!(store.reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| Err(failure.clone())), Err(failure));
+        assert_eq!(store.mail.lock().unwrap().tokens.len(), 1);
+        // Empty path cannot be admitted as a private document on any platform.
+        store.path = Some(PathBuf::new());
+        let called = std::cell::Cell::new(false);
+        assert!(store.reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| { called.set(true); Ok(()) }).is_err());
+        assert!(called.get());
+        assert_eq!(store.mail.lock().unwrap().tokens.len(), 1);
+        assert_eq!(store.state.lock().unwrap().credentials.iter().find(|c| c.kind == CredentialKind::Password).unwrap().secret_version, before);
+        store.path = None;
+        store.reset_password_with_mail(&reset.token, "replacement password phrase", now, |_| Ok(())).unwrap();
+        assert!(store.mail.lock().unwrap().tokens.is_empty());
     }
 
     #[test]

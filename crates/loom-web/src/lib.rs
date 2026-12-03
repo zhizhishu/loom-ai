@@ -5,6 +5,7 @@
 mod admin;
 mod auth;
 mod identity_store;
+mod mail;
 mod oauth;
 mod password;
 mod tenants;
@@ -332,6 +333,8 @@ pub(crate) struct WebState {
     pub(crate) events: Arc<EventLog>,
     /// The one identity authority. Every Session decision is re-checked here.
     pub(crate) identities: Arc<IdentityStore>,
+    /// Bound background authentication mail work; no unbounded spawn-per-request.
+    mail_jobs: Arc<Semaphore>,
     /// Provider code exchange. Only verified profile data leaves it.
     pub(crate) oauth: Arc<OAuthManager>,
     /// Per-User Core children. A member's business never runs on the Owner's Core.
@@ -493,6 +496,7 @@ impl WebServer {
             multiuser,
             events,
             identities,
+            mail_jobs: Arc::new(Semaphore::new(8)),
             oauth,
             tenants,
             deployment,
@@ -694,6 +698,9 @@ fn routes(state: WebState) -> Router {
     let auth_public: Router<WebState> = Router::new()
         .route("/status", get(auth_status))
         .route("/login", post(auth_login))
+        .route("/password/request", post(auth_password_request))
+        .route("/password/reset", post(auth_password_reset))
+        .route("/email/verify", post(auth_email_verify))
         .route("/invite/validate", post(auth_invite_validate))
         .route("/invite/redeem", post(auth_invite_redeem))
         .route("/oauth/{provider}/start", post(auth_oauth_start))
@@ -704,6 +711,7 @@ fn routes(state: WebState) -> Router {
     let auth_self: Router<WebState> = Router::new()
         .route("/me", get(auth_me))
         .route("/me/password", post(auth_me_password))
+        .route("/me/email/verification", post(auth_me_email_verification))
         .route(
             "/me/credentials/{credential_id}",
             delete(auth_me_credential_delete),
@@ -714,6 +722,7 @@ fn routes(state: WebState) -> Router {
     // handlers prove Owner-ness themselves; the wiring additionally requires a live
     // Session and the Owner role before any handler runs.
     let admin: Router<WebState> = admin::routes()
+        .route("/mail/test", post(auth_admin_mail_test))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_owner,
@@ -1128,6 +1137,7 @@ async fn login(
     State(state): State<WebState>,
     body: std::result::Result<Json<Login>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    let _transition = state.multiuser.identity_transition.read().await;
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "invalid_login");
     };
@@ -1148,7 +1158,7 @@ async fn login(
         Err(failure) => return login_failure(failure),
     };
     finish_login(
-        state,
+        state.clone(),
         body.editor,
         LoginGrant::Password(grant),
         DeviceClaim {
@@ -1181,6 +1191,9 @@ async fn redeem_login_ticket(
     State(state): State<WebState>,
     body: std::result::Result<Json<TicketLogin>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    // Fence authorize_ticket through async finish_login and issue. Do not take
+    // another read lock in finish_login (a pending writer would deadlock).
+    let _transition = state.multiuser.identity_transition.read().await;
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "invalid_login");
     };
@@ -1199,7 +1212,7 @@ async fn redeem_login_ticket(
         return error(StatusCode::UNAUTHORIZED, "login_ticket_invalid");
     }
     finish_login(
-        state,
+        state.clone(),
         body.editor,
         LoginGrant::Ticket(grant),
         DeviceClaim {
@@ -1315,6 +1328,7 @@ async fn resume_session(
     Extension(session): Extension<Arc<Session>>,
     Json(body): Json<SessionResume>,
 ) -> Response {
+    let _transition = state.multiuser.identity_transition.read().await;
     // A member has no Owner editor and no Owner draft registry: resume answers from the
     // Session and the identity store alone, and never asks the Owner's Core for an
     // editor on the member's behalf.
@@ -1462,6 +1476,7 @@ async fn renew_session(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
 ) -> Response {
+    let _transition = state.multiuser.identity_transition.read().await;
     match state.sessions.renew(&session) {
         Ok(timing) => Json(timing).into_response(),
         Err(LoginFailure::Unauthorized) => error(StatusCode::UNAUTHORIZED, "session_required"),
@@ -2545,7 +2560,7 @@ fn identity_failure(failure: IdentityError) -> Response {
         IdentityError::CredentialAlreadyBound | IdentityError::CannotModifyOwner => {
             StatusCode::CONFLICT
         }
-        IdentityError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+        IdentityError::InvalidInput(_) | IdentityError::InvalidLink => StatusCode::BAD_REQUEST,
     };
     error(status, failure.code())
 }
@@ -2589,6 +2604,261 @@ fn oauth_redirect_error(code: &str) -> Response {
     redirect(&format!("/#login-error={code}"))
 }
 
+// Semantic port of local MIT Mikka lib/auth-email.ts:29-139: fixed return
+// destination, opaque hash-only proof bound to owner/address, generic request
+// outcome and detached delivery. LOOM uses its existing store/fence, not a new
+// authentication framework or schema. Restart invalidates every mail link.
+fn auth_mail_origin(state: &WebState) -> Option<String> {
+    fixed_mail_origin(state.network.public_origin()?)
+}
+
+fn fixed_mail_origin(origin: &str) -> Option<String> {
+    let url = url::Url::parse(origin).ok()?;
+    if url.origin().ascii_serialization() != origin || !url.username().is_empty()
+        || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
+        || url.path() != "/" { return None; }
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    (url.scheme() == "https" || (url.scheme() == "http" && loopback))
+        .then(|| origin.to_owned())
+}
+
+fn auth_mail_enabled(state: &WebState) -> bool {
+    auth_mail_origin(state).is_some() && mail::mail_available()
+}
+
+fn mail_audit(store: &IdentityStore, action: &str, user: Option<&str>,
+              ip: Option<&str>, outcome: &str) -> Result<(), IdentityError> {
+    store.record_audit_checked(identity_store::AuditEvent {
+        id: String::new(), ts: 0, user_id: user.map(str::to_owned),
+        actor_user_id: user.map(str::to_owned), action: action.to_owned(),
+        method: Some("email".into()), ip: ip.map(str::to_owned), user_agent: None,
+        detail: json!({"outcome": outcome}),
+    })
+}
+
+fn spawn_auth_mail(state: &WebState, issued: identity_store::IssuedMail,
+                   purpose: identity_store::MailPurpose, origin: String,
+                   permit: tokio::sync::OwnedSemaphorePermit) {
+    let store = state.identities.clone();
+    tokio::spawn(async move {
+        let _permit = permit;
+        let (subject, fragment) = match purpose {
+            identity_store::MailPurpose::Reset => ("重置 LOOM 密码", "reset-token"),
+            identity_store::MailPurpose::Verify => ("验证 LOOM 邮箱", "verify-token"),
+        };
+        let text = format!("{subject}\n\n{origin}/#{fragment}={}\n\n此链接 30 分钟内有效，只能用一次。如果这不是你本人操作的，请忽略这封邮件。", issued.token);
+        // No message, recipient, token, URL, provider body or error reaches logs.
+        if mail_audit(&store, "auth.mail_send", Some(&issued.user_id), None, "attempt").is_err() {
+            return;
+        }
+        let result = mail::send_mail(mail::MailMessage {
+            to: &issued.email, subject, text: &text,
+        }).await;
+        let _ = mail_audit(&store, "auth.mail_send", Some(&issued.user_id), None,
+            if result.is_ok() { "accepted_by_provider" } else { "failed" });
+    });
+}
+
+fn queue_verification(state: &WebState, user: &str) -> &'static str {
+    let status = queue_verification_inner(state, user);
+    if mail_audit(&state.identities, "auth.verify_schedule", Some(user), None, status).is_err() {
+        return "unavailable";
+    }
+    status
+}
+
+fn queue_verification_inner(state: &WebState, user: &str) -> &'static str {
+    let (email, verified) = state.identities.email_verification(user);
+    let Some(email) = email.filter(|_| !verified) else { return "not_applicable"; };
+    if !auth_mail_enabled(state) { return "unavailable"; }
+    let Ok(permit) = state.mail_jobs.clone().try_acquire_owned() else { return "throttled"; };
+    match state.identities.issue_mail(identity_store::MailPurpose::Verify, &email, Some(user), state.sessions.now()) {
+        Ok(Some(issued)) => {
+            spawn_auth_mail(state, issued, identity_store::MailPurpose::Verify,
+                            auth_mail_origin(state).expect("checked origin"), permit);
+            "sent"
+        }
+        Ok(None) => "not_applicable",
+        Err(IdentityError::Storage(_)) => "unavailable",
+        Err(_) => "throttled",
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MailAddress { email: String }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MailReset { token: String, password: String }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyMailRequest {}
+
+async fn auth_password_request(
+    State(state): State<WebState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    body: Result<Json<MailAddress>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let start = tokio::time::Instant::now();
+    // Socket peer only, never Forwarded/X-Forwarded-For. Count every request,
+    // even malformed bodies, missing configuration and email-limit denials.
+    let ip = peer.ip().to_string();
+    let admitted = state.identities.admit_mail_ip(&ip, state.sessions.now());
+    let Ok(Json(body)) = body else {
+        let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "invalid_input");
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    if !auth_mail_enabled(&state) {
+        let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "unavailable");
+        return error(StatusCode::SERVICE_UNAVAILABLE, "identity_mail_unavailable");
+    }
+    // Only bounded background work can inspect eligibility or contact mail.
+    // Unknown, OAuth-only, unverified, disabled, throttled and failed sends all
+    // return the same body at 500ms; no 10-second provider timing side channel.
+    if let Ok(permit) = state.mail_jobs.clone().try_acquire_owned() {
+        let background = state.clone();
+        tokio::spawn(async move {
+            let _transition = background.multiuser.identity_transition.read().await;
+            if mail_audit(&background.identities, "auth.reset_request", None, Some(&ip),
+                          if admitted { "accepted" } else { "throttled" }).is_err() { return; }
+            if !admitted { return; }
+            match background.identities.issue_mail(identity_store::MailPurpose::Reset,
+                    &body.email, None, background.sessions.now()) {
+                Ok(Some(issued)) => spawn_auth_mail(&background, issued, identity_store::MailPurpose::Reset,
+                    auth_mail_origin(&background).expect("checked origin"), permit),
+                result => {
+                    let _ = mail_audit(&background.identities, "auth.reset_request", None, None,
+                        if result.is_err() { "throttled_or_failed" } else { "unmatched" });
+                }
+            }
+        });
+    } else {
+        let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "capacity");
+    }
+    tokio::time::sleep_until(start + Duration::from_millis(500)).await;
+    Json(json!({"status":"accepted", "delivery":"unconfirmed"})).into_response()
+}
+
+/// Minimal state projection allows real HTTP proof-consumption tests without
+/// starting Core, listening sockets, loading assets or constructing WebState.
+#[derive(Clone)]
+struct MailTokenState {
+    identities: Arc<IdentityStore>, sessions: Arc<Sessions>, multiuser: Arc<multiuser::Multiuser>,
+}
+impl axum::extract::FromRef<WebState> for MailTokenState {
+    fn from_ref(state: &WebState) -> Self {
+        Self { identities: state.identities.clone(), sessions: state.sessions.clone(),
+               multiuser: state.multiuser.clone() }
+    }
+}
+
+async fn auth_password_reset(
+    State(state): State<MailTokenState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    body: Result<Json<MailReset>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let ip = peer.ip().to_string();
+    let Ok(Json(body)) = body else {
+        let _ = mail_audit(&state.identities, "auth.reset", None, Some(&ip), "invalid_input");
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    let _transition = state.multiuser.identity_transition.write().await;
+    if let Err(failure) = mail_audit(&state.identities, "auth.reset", None, Some(&ip), "attempt") {
+        return identity_failure(failure);
+    }
+    let result = state.identities.reset_password_with_mail(&body.token, &body.password,
+        state.sessions.now(), |user| {
+            state.sessions.revoke_all_sessions_for_password_reset(user)
+                .map_err(|_| IdentityError::Storage("session_storage_unavailable".into()))
+        });
+    match result {
+        Ok(()) => Json(json!({"status":"reset"})).into_response(),
+        Err(failure) => {
+            let _ = mail_audit(&state.identities, "auth.reset", None, Some(&ip), failure.code());
+            identity_failure(failure)
+        }
+    }
+}
+
+async fn auth_email_verify(
+    State(state): State<MailTokenState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    body: Result<Json<InviteToken>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let ip = peer.ip().to_string();
+    let Ok(Json(body)) = body else {
+        let _ = mail_audit(&state.identities, "auth.verify", None, Some(&ip), "invalid_input");
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    let _transition = state.multiuser.identity_transition.write().await;
+    if let Err(failure) = mail_audit(&state.identities, "auth.verify", None, Some(&ip), "attempt") {
+        return identity_failure(failure);
+    }
+    match state.identities.verify_email_with_mail(&body.token, state.sessions.now()) {
+        Ok(()) => Json(json!({"status":"verified"})).into_response(),
+        Err(failure) => {
+            let _ = mail_audit(&state.identities, "auth.verify", None, Some(&ip), failure.code());
+            identity_failure(failure)
+        }
+    }
+}
+
+async fn auth_me_email_verification(
+    State(state): State<WebState>, Extension(session): Extension<Arc<Session>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    body: Result<Json<EmptyMailRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let _transition = state.multiuser.identity_transition.read().await;
+    let ip = peer.ip().to_string();
+    let admitted = state.identities.admit_mail_ip(&ip, state.sessions.now());
+    if body.is_err() {
+        let _ = mail_audit(&state.identities, "auth.verify_request", Some(&session.cloud_user_id), Some(&ip), "invalid_input");
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    }
+    if !state.sessions.is_live(&session) { return error(StatusCode::UNAUTHORIZED, "session_required"); }
+    if let Err(failure) = mail_audit(&state.identities, "auth.verify_request", Some(&session.cloud_user_id), Some(&ip), "attempt") {
+        return identity_failure(failure);
+    }
+    let status = if admitted { queue_verification(&state, &session.cloud_user_id) } else { "throttled" };
+    let _ = mail_audit(&state.identities, "auth.verify_request", Some(&session.cloud_user_id), Some(&ip), status);
+    Json(json!({"status": status})).into_response()
+}
+
+async fn auth_admin_mail_test(
+    State(state): State<WebState>, Extension(session): Extension<Arc<Session>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    body: Result<Json<MailAddress>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let ip = peer.ip().to_string();
+    let Ok(Json(body)) = body else {
+        let _ = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "invalid_input");
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    let Some(email) = password::normalize_identifier(&body.email).ok().filter(|e| e.contains('@')) else {
+        let _ = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "invalid_input");
+        return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
+    };
+    if !auth_mail_enabled(&state) {
+        let _ = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "unavailable");
+        return error(StatusCode::SERVICE_UNAVAILABLE, "identity_mail_unavailable");
+    }
+    if let Err(failure) = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "attempt") {
+        return identity_failure(failure);
+    }
+    let Ok(_permit) = state.mail_jobs.clone().try_acquire_owned() else {
+        let _ = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip), "capacity");
+        return error(StatusCode::SERVICE_UNAVAILABLE, "mail_delivery_failed");
+    };
+    let result = mail::send_mail(mail::MailMessage { to: &email, subject: "LOOM 测试邮件", text: "这是一封 LOOM 发信配置测试邮件。" }).await;
+    if let Err(failure) = mail_audit(&state.identities, "auth.mail_test", Some(&session.cloud_user_id), Some(&ip),
+        if result.is_ok() { "accepted_by_provider" } else { "failed" }) { return identity_failure(failure); }
+    match result {
+        Ok(()) => Json(json!({"status":"accepted"})).into_response(),
+        Err(mail::MailError::Unavailable) => error(StatusCode::SERVICE_UNAVAILABLE, "identity_mail_unavailable"),
+        Err(mail::MailError::Failed) => error(StatusCode::SERVICE_UNAVAILABLE, "mail_delivery_failed"),
+    }
+}
+
 /// The public policy projection. It carries no credential, hash, invite token or
 /// Session, and it is what the login screen needs before any identity exists.
 async fn auth_status(State(state): State<WebState>) -> Response {
@@ -2598,6 +2868,9 @@ async fn auth_status(State(state): State<WebState>) -> Response {
         "deployment": if state.deployment.is_personal() { "personal" } else { "server" },
         "settings": settings,
         "publicRegistration": false,
+        "mailEnabled": auth_mail_enabled(&state),
+        // Universal guidance, never conditional on the submitted address.
+        "passwordResetGuidance": "如果你只用 GitHub 或 Google 登录，请继续用 GitHub 或 Google 登录。",
         "lockdownActive": !settings.allow_member_login,
         "ownerClaimRequired": settings.owner_github_required && !settings.owner_github_bound,
         "bootstrapLocked": settings.owner_github_bound,
@@ -2631,6 +2904,7 @@ async fn auth_login(
     State(state): State<WebState>,
     body: std::result::Result<Json<PasswordLogin>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    let _transition = state.multiuser.identity_transition.read().await;
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
@@ -2680,8 +2954,12 @@ struct InviteRedeem {
 /// an account exists only because an Owner-issued invite admitted it.
 async fn auth_invite_redeem(
     State(state): State<WebState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     body: std::result::Result<Json<InviteRedeem>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    let ip = peer.ip().to_string();
+    let mail_admitted = state.identities.admit_mail_ip(&ip, state.sessions.now());
+    let _transition = state.multiuser.identity_transition.read().await;
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
@@ -2698,6 +2976,13 @@ async fn auth_invite_redeem(
         Ok(ticket) => ticket,
         Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "session_storage_unavailable"),
     };
+    // An accepted invitation/ticket is never failed because delivery is absent,
+    // saturated or rejected. The account page can resend later.
+    if mail_admitted {
+        let _ = queue_verification(&state, &user.id);
+    } else {
+        let _ = mail_audit(&state.identities, "auth.verify_schedule", Some(&user.id), Some(&ip), "throttled");
+    }
     Json(json!({"ticket": ticket, "user": user})).into_response()
 }
 
@@ -2874,6 +3159,8 @@ async fn auth_oauth_callback(
         Ok(done) => done,
         Err(failure) => return oauth_redirect_error(failure.code()),
     };
+    // Provider I/O is complete; fence identity decision through ticket mint.
+    let _transition = state.multiuser.identity_transition.read().await;
     let kind = provider_kind(identity.provider);
     let login_or_email = identity.login.clone().or_else(|| identity.email.clone());
     let outcome = match intent {
@@ -2953,9 +3240,15 @@ async fn auth_me(
         return error(StatusCode::NOT_FOUND, "resource_not_found");
     };
     let (github, google) = state.oauth.providers_enabled();
+    let (email, verified) = state.identities.email_verification(&session.cloud_user_id);
     Json(json!({
         "user": user,
         "credentials": state.identities.list_credentials_for_user(&session.cloud_user_id),
+        "emailVerification": {
+            "email": email,
+            "verified": verified,
+            "available": auth_mail_enabled(&state),
+        },
         "cloudUser": state.sessions.cloud_user(&session),
         "deviceId": session.device_id,
         "deployment": if state.deployment.is_personal() { "personal" } else { "server" },
@@ -2977,8 +3270,15 @@ struct SelfPassword {
 async fn auth_me_password(
     State(state): State<WebState>,
     Extension(session): Extension<Arc<Session>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     body: std::result::Result<Json<SelfPassword>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    let ip = peer.ip().to_string();
+    let mail_admitted = state.identities.admit_mail_ip(&ip, state.sessions.now());
+    let _transition = state.multiuser.identity_transition.write().await;
+    if !state.sessions.is_live(&session) {
+        return error(StatusCode::UNAUTHORIZED, "session_required");
+    }
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
     };
@@ -2987,7 +3287,14 @@ async fn auth_me_password(
         .identities
         .set_password_credential(&user_id, &body.identifier, &body.password, &user_id)
     {
-        Ok(credential) => Json(json!({"credential": credential})).into_response(),
+        Ok(credential) => {
+            if mail_admitted {
+                let _ = queue_verification(&state, &user_id);
+            } else {
+                let _ = mail_audit(&state.identities, "auth.verify_schedule", Some(&user_id), Some(&ip), "throttled");
+            }
+            Json(json!({"credential": credential})).into_response()
+        },
         Err(failure) => identity_failure(failure),
     }
 }
@@ -3016,6 +3323,68 @@ mod tests {
         is_settings_deep_link, json, last_event_id, parse_cursor,
     };
     use axum::http::{HeaderMap, HeaderValue};
+
+    // New HTTP seam owner: real JSON extraction, error/status mapping and shared
+    // issuance/reset fence. Store owns the input matrix; no Core/service fixture.
+    #[tokio::test]
+    async fn mail_reset_http_consumes_once_and_fences_inflight_ticket_issuance() {
+        use super::*;
+        use tower::ServiceExt;
+        for (origin, allowed) in [
+            ("https://loom.example.test", true), ("http://127.0.0.1:3000", true),
+            ("http://loom.example.test", false), ("https://user@loom.example.test", false),
+            ("https://loom.example.test/path", false), ("https://loom.example.test#x", false),
+        ] { assert_eq!(fixed_mail_origin(origin).is_some(), allowed); }
+        let identities = Arc::new(IdentityStore::mail_test_store());
+        let sessions = Arc::new(Sessions::new(&new_token().unwrap()).unwrap());
+        let absent = std::env::temp_dir().join(format!("loom-mail-http-{}", new_token().unwrap()));
+        // Reads a missing sidecar only; never creates a filesystem fixture.
+        let multiuser = Arc::new(multiuser::Multiuser::open(&absent, sessions.clone()).unwrap());
+        identities.set_password_credential("owner", "owner@example.test", "correct horse battery", "owner").unwrap();
+        let now = sessions.now();
+        let proof = identities.issue_mail(identity_store::MailPurpose::Verify, "owner@example.test", Some("owner"), now).unwrap().unwrap();
+        let state = MailTokenState { identities: identities.clone(), sessions: sessions.clone(), multiuser: multiuser.clone() };
+        let app = Router::new()
+            .route("/reset", post(auth_password_reset))
+            .route("/verify", post(auth_email_verify))
+            .layer(Extension(axum::extract::ConnectInfo("127.0.0.1:1234".parse::<std::net::SocketAddr>().unwrap())))
+            .with_state(state);
+        let request = |path: &str, body: Value| axum::http::Request::builder()
+            .method("POST").uri(path).header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string())).unwrap();
+        let response = app.clone().oneshot(request("/verify", json!({"token":proof.token}))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let reset = identities.issue_mail(identity_store::MailPurpose::Reset, "owner@example.test", None, now).unwrap().unwrap();
+        let invalid = app.clone().oneshot(request("/reset", json!({"token":"invalid","password":"replacement password phrase"}))).await.unwrap();
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(invalid.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["error"]["code"], "identity_link_invalid");
+        let short = app.clone().oneshot(request("/reset", json!({"token":reset.token,"password":"short"}))).await.unwrap();
+        assert_eq!(short.status(), StatusCode::BAD_REQUEST);
+        // Mimic the production read-fenced authorize->await->issue path. Poll
+        // the actual reset handler until blocked on WRITE, then finish issuance.
+        // This is deterministic polling, not sleep/thread scheduling evidence.
+        let read = multiuser.identity_transition.read().await;
+        let ticket = sessions.login_ticket_for_user("owner").unwrap();
+        let grant = sessions.authorize_ticket(&ticket).unwrap();
+        let reset_request = app.clone().oneshot(request("/reset", json!({"token":reset.token,"password":"replacement password phrase"})));
+        tokio::pin!(reset_request);
+        let waker = std::task::Waker::noop();
+        let mut context = std::task::Context::from_waker(waker);
+        assert!(std::future::Future::poll(reset_request.as_mut(), &mut context).is_pending());
+        let (bearer, issued) = sessions.issue_ticket(grant, new_token().unwrap()).unwrap();
+        drop(read);
+        let response = reset_request.await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"status":"reset"}));
+        assert!(sessions.authenticate(&bearer).is_none());
+        assert!(*issued.revoked.borrow());
+        assert!(identities.authenticate_password("owner@example.test", "correct horse battery", None).is_err());
+        assert!(identities.authenticate_password("owner@example.test", "replacement password phrase", None).is_ok());
+        let replay = app.oneshot(request("/reset", json!({"token":reset.token,"password":"replacement password phrase"}))).await.unwrap();
+        assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+    }
 
     #[tokio::test]
     async fn member_host_routes_keep_the_not_found_owner_gate() {

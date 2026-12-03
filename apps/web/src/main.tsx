@@ -4,6 +4,8 @@ import { takeLoginTicket } from './login-ticket'
 import { StrictMode, useEffect, useState, useRef } from 'react'
 import { HostWorkspacePicker } from './HostWorkspacePicker'
 import { WebLogin } from './WebLogin'
+import { EmailRequestPage, takeAuthMailLink, type AuthMailLink } from './EmailRequestPage'
+import { ResetPasswordPage } from './ResetPasswordPage'
 import type { AuthProviderKind, AuthStatus, InviteRedeemInput, OAuthIntent, PasswordLoginInput } from './WebLogin'
 import type { AccountUser, AuthAccountPort } from './AuthAccountSection'
 import type { AdminConsolePort } from './AdminConsole'
@@ -103,6 +105,8 @@ function takeInviteToken(location: Pick<Location, 'hash' | 'pathname' | 'search'
   // 只挡空值；格式与有效期由 Host 裁决，本页不提前判死一个邀请。
   return (fromHash ?? fromQuery ?? '').trim() || null
 }
+// Read and scrub mail tokens exactly once, outside StrictMode and before recovery.
+const startupAuthMail = takeAuthMailLink(window.location, window.history)
 const startupInvite = takeInviteToken()
 let startupScanning = false
 let retryStartup: (() => Promise<boolean>) | null = null
@@ -143,7 +147,8 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
     beginBind: kind => { void transport.startOAuth(kind, 'bindSelf').catch(error => onError(error instanceof Error ? error.message : '绑定没有开始，请重试。')) },
     unbind: kind => transport.unbindCredential(kind),
     setPassword: input => transport.setAccountPassword(input),
-    revokeDevice: async deviceId => { await transport.revokeDevice(deviceId) }
+    revokeDevice: async deviceId => { await transport.revokeDevice(deviceId) },
+    resendEmailVerification: () => transport.resendEmailVerification()
   }
   environment.account = account
   // 管理台只给 `/auth/me` 明说的 Owner：读不到或角色不符就不挂入口，不拿会话里的角色猜。
@@ -162,11 +167,26 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
     prepareFile: input => transport.adminPrepareFile(input),
     prepareExport: input => transport.adminPrepareExport(input),
     resetPassword: input => transport.adminResetPassword({userId: input.userId, identifier: input.identifier, nextPassword: input.password}),
+    testMail: email => transport.testMail(email),
   }
 }
 
 function WebEntry() {
   const t = useUiText()
+  const [authMailLink, setAuthMailLink] = useState<AuthMailLink | null>(startupAuthMail)
+  const authMailRef = useRef(authMailLink)
+  const [mailGeneration, setMailGeneration] = useState(0)
+  const navigateAuthMail = (next: AuthMailLink | null): void => {
+    if (authMailRef.current && authMailRef.current !== next) authMailRef.current.token = null
+    authMailRef.current = next
+    setAuthMailLink(next)
+    setMailGeneration(value => value + 1)
+  }
+  useEffect(() => {
+    const changed = (): void => navigateAuthMail(takeAuthMailLink(window.location, window.history))
+    window.addEventListener('hashchange', changed)
+    return () => { window.removeEventListener('hashchange', changed) }
+  }, [])
   const [workspaceChoice, setWorkspaceChoice] = useState<{ resolve(value: WorkspaceSelection | null): void } | null>(null)
   const selectWorkspace = async (): Promise<WorkspaceSelection | null> => {
     return new Promise(resolve => setWorkspaceChoice({ resolve }))
@@ -220,7 +240,7 @@ function WebEntry() {
     return transport.subscribe(change => adapter?.invalidate(change), setConnection)
   }, [authenticated, authGeneration, adapter])
   useEffect(() => {
-    if (authenticated) return
+    if (authenticated && !authMailLink) return
     let active = true
     // 先画“正在读取登录方式”，读到才换主入口；读不到就退回旧 Token 入口并说明原因。
     setAuthStatus(null)
@@ -230,13 +250,13 @@ function WebEntry() {
       setError(error instanceof Error ? error.message : '读取登录方式失败，请重试。')
     })
     return () => { active = false }
-  }, [authenticated, authGeneration])
+  }, [authenticated, authGeneration, authMailLink])
   useEffect(() => {
     let cancelled = false
     void recovery.then(async restored => {
       if (cancelled) return
       if (restored && transport.authenticated) {
-        await openWorkspace()
+        if (!authMailRef.current) await openWorkspace()
         setAuthenticated(true)
       }
     }).catch(e => { if (!cancelled) setError(e instanceof TypeError ? '暂时无法连接，网络恢复后会重试。' : e instanceof Error ? e.message : '恢复失败，请重试。') })
@@ -253,7 +273,7 @@ function WebEntry() {
         const restored = await retryStartup()
         retryStartup = null
         if (active && restored && transport.authenticated) {
-          await openWorkspace()
+          if (!authMailRef.current) await openWorkspace()
           setAuthenticated(true); setError(null)
         }
       } catch { /* Keep credentials and the visible connection error for retry. */ }
@@ -342,8 +362,30 @@ function WebEntry() {
     void transport.startOAuth(provider, wire, { ...(inviteToken ? { inviteToken } : {}), ...(bootstrapCode ? { bootstrapCode } : {}) })
       .catch(error => setError(error instanceof Error ? error.message : '第三方登录没有开始，请重试。'))
   }
+  useEffect(() => {
+    if (authenticated && !authMailLink && !adapter) void openWorkspace().catch(() => setError('读取账号信息失败。'))
+  }, [authenticated, authMailLink, adapter])
+  const leaveMail = (): void => {
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+    navigateAuthMail(null)
+  }
+  const requestMail = (): void => {
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + '#forgot-password')
+    navigateAuthMail({ kind: 'forgot', token: null })
+  }
   const current = adapter
-  if (readyLanguageApi !== languageApi || (restoring && !current)) return <div className="language-bootstrap" aria-busy="true" />
+  if (readyLanguageApi !== languageApi) return <div className="language-bootstrap" aria-busy="true" />
+  // Mail links remain reachable in logged-in tabs and do not wait for workspace restoration.
+  if (authMailLink) return <><LanguagePreferenceReadNotice />{authMailLink.kind === 'reset'
+    ? <ResetPasswordPage key={mailGeneration} link={authMailLink} onLogin={leaveMail} onRequest={requestMail}
+        reset={async (token, password) => {
+          await recovery.catch(() => false)
+          await transport.resetPassword(token, password)
+          retryStartup = null; setError(null)
+        }} />
+    : <EmailRequestPage key={mailGeneration} link={authMailLink} mailEnabled={authStatus?.mailEnabled ?? (authStatus === null ? null : false)}
+        request={email => transport.requestPasswordReset(email)} verify={token => transport.verifyEmail(token)} onLogin={leaveMail} />}</>
+  if (restoring && !current) return <div className="language-bootstrap" aria-busy="true" />
   return <>
     <LanguagePreferenceReadNotice />
     <WebConnectionRecovery transport={transport} enabled={authenticated} onNotice={setError}>
@@ -360,7 +402,7 @@ function WebEntry() {
       status={scanning ? 'scanning' : restoring ? 'restoring' : busy ? 'submitting' : null}
       error={error} onLogin={token => { void login(token) }}
       authStatus={authStatus} inviteToken={inviteToken}
-      onPasswordLogin={passwordLogin} onOAuthLogin={oauthLogin} onRedeemInvite={redeemInvite} />}
+      onPasswordLogin={passwordLogin} onOAuthLogin={oauthLogin} onRedeemInvite={redeemInvite} onForgotPassword={requestMail} />}
   </>
 }
 

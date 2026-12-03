@@ -1840,6 +1840,15 @@ impl Sessions {
             user_id != CLOUD_OWNER_ID,
             "the fixed Owner identity can never be mass-revoked"
         );
+        self.revoke_all_sessions_for_password_reset(user_id)
+    }
+
+    /// Reset-only revocation includes Owner, unlike the administrative member
+    /// operation above. The HTTP caller holds identity_transition exclusively
+    /// from token validation through credential commit; issuance holds its read
+    /// side from authentication/ticket authorization through publication.
+    pub(crate) fn revoke_all_sessions_for_password_reset(&self, user_id: &str) -> Result<()> {
+        ensure!(valid_cloud_user_id(user_id), "invalid reset identity");
         let mut state = self.state.lock().expect("session registry poisoned");
         let revoked_at = self.now();
         let mut sessions = state.sessions.clone();
@@ -3955,6 +3964,26 @@ mod tests {
         assert!(reopened.login_ticket_for_user("dave").is_ok());
         drop(reopened);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Reset-specific owner: administrative revocation must still refuse Owner,
+    // while possession of a verified reset proof revokes Owner too. Lowest-cost
+    // registry fixture; watch/ticket/device effects are the actual outcomes.
+    #[test]
+    fn password_reset_revokes_owner_without_weakening_administrative_guard() {
+        let administrator = new_token().unwrap();
+        let registry = Sessions::new(&administrator).unwrap();
+        let (bearer, session) = login_with_device(&registry, &administrator, DeviceClaim::default()).unwrap();
+        let ticket = registry.login_ticket_for_user(CLOUD_OWNER_ID).unwrap();
+        assert!(registry.revoke_user_sessions(CLOUD_OWNER_ID).is_err());
+        assert!(registry.authenticate(&bearer).is_some());
+        registry.revoke_all_sessions_for_password_reset(CLOUD_OWNER_ID).unwrap();
+        assert!(registry.authenticate(&bearer).is_none());
+        assert!(*session.revoked.borrow());
+        assert!(registry.authorize_ticket(&ticket).is_err());
+        assert!(registry.state.lock().unwrap().devices.iter().all(|d| d.revoked_at.is_some()));
+        // Password reset must not rotate the Host Token or global generation.
+        assert!(registry.is_administrator(&administrator));
     }
 
     // Owns the wholesale member reset: every member credential dies and the Owner

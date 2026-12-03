@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { authMailError, useAuthMailText } from './auth-mail-copy'
 import { useUiText } from '../../desktop/src/renderer/src/interface-language'
 import { FormMessage } from '../../desktop/src/renderer/src/loom-native/Controls'
 import { SettingRow, SettingsLoading, SettingsSection } from '../../desktop/src/renderer/src/loom-native/SettingsPrimitives'
@@ -51,6 +52,7 @@ export type AccountDevice = {
 export type AccountSnapshot = {
   user: AccountUser
   credentials: AccountCredential[]
+  emailVerification?: { email: string | null; verified: boolean; available: boolean }
   /** 缺省 = 这个实例没有提供设备列表，本页不画设备块，不画成空表。 */
   devices?: AccountDevice[]
 }
@@ -58,6 +60,7 @@ export type AccountSnapshot = {
 /** 全部由接线层实现（`/api/v1/auth/*`）。缺哪个方法，对应入口就明确不可用。 */
 export type AuthAccountPort = {
   load(): Promise<AccountSnapshot>
+  resendEmailVerification?(): Promise<'sent' | 'unavailable' | 'not_applicable' | 'throttled'>
   /** 绑定走整页跳转，由接线层发起并处理回调，本组件不等结果。 */
   beginBind(kind: 'github' | 'google'): void
   unbind(kind: 'github' | 'google'): Promise<void>
@@ -93,6 +96,8 @@ function reasonOf(cause: unknown, fallback: string): string {
 
 export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
   const t = useUiText()
+  const mailText = useAuthMailText()
+  const [emailMessage, setEmailMessage] = useState('')
   const [state, setState] = useState<AccountState>(NOTHING_READ)
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [writing, setWriting] = useState<string | null>(null)
@@ -180,6 +185,24 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
             <SettingRow title={t('登录账号')} description={snapshot.user.account}>
               <span className="ln-settings-value">{snapshot.user.role === 'owner' ? t('管理员') : t('成员')} · {snapshot.user.status === 'active' ? t('正常') : t('已停用')}</span>
             </SettingRow>
+            {snapshot.emailVerification && <SettingRow title={mailText('验证邮箱')}
+              description={snapshot.emailVerification.email ?? mailText('没有可验证的邮箱')}>
+              <span className="ln-settings-value">{mailText(snapshot.emailVerification.verified ? '已验证' : '尚未验证')}</span>
+              {!snapshot.emailVerification.verified && snapshot.emailVerification.email && port.resendEmailVerification && <button type="button" className="ln-action"
+                disabled={writing !== null || !snapshot.emailVerification.available} onClick={() => {
+                  setEmailMessage('')
+                  void run('email:verify', async () => {
+                    let result: 'sent' | 'unavailable' | 'not_applicable' | 'throttled'
+                    try { result = await port.resendEmailVerification!() }
+                    catch (cause) { throw new Error(mailText(authMailError(cause))) }
+                    if (alive.current) setEmailMessage(result === 'sent' ? '验证邮件已发送；此提示不代表邮件已送达。'
+                      : result === 'throttled' ? '发送过于频繁，请稍后重试。'
+                        : result === 'not_applicable' ? '没有可验证的邮箱' : '邮件服务暂不可用，请联系管理员。')
+                  }, mailText('请求未完成，请稍后重试。'))
+                }}>{mailText(writing === 'email:verify' ? '正在提交…' : '重新发送验证邮件')}</button>}
+              {!snapshot.emailVerification.available && <span>{mailText('邮件服务暂不可用，请联系管理员。')}</span>}
+              {emailMessage && <span role="status">{mailText(emailMessage)}</span>}
+            </SettingRow>}
             {GITHUB_OR_GOOGLE.map(provider => {
               const credential = credentialOf(provider)
               const name = provider === 'github' ? 'GitHub' : 'Google'
