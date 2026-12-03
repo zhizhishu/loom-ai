@@ -1,0 +1,202 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import {
+  L_CASES, casesL, L11, L_MASK_SELECTORS, SHARE_PATH_PATTERN,
+  parseSharePath, parseShareUrl, validateExpiryDays, parseResponseHeaders,
+  assertFrameHeaders, assertGuestIsolation, redactShareToken, expirySql,
+  insidePath, rollbackInvocation, readCreationShare, validateShareSource, L04_PROBE_PORT,
+  L13_READY_SELECTOR, assertPublicShareReady, withLaunchCleanup
+} from './cases-l.mjs'
+
+const TOKEN = `lo_${'a'.repeat(32)}`
+const PATH = `/s/${TOKEN}`
+
+test('all thirteen L hooks are named real functions and fail closed without a context', async () => {
+  assert.deepEqual(L_CASES, ['L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11', 'L12', 'L13'])
+  for (const id of L_CASES) {
+    assert.equal(typeof casesL[id], 'function')
+    assert.equal(casesL[id].name, id)
+    await assert.rejects(casesL[id]({}), error => error?.blocked === true)
+    await assert.rejects(casesL[id]({ options: {}, secrets: [] }), error => error?.blocked === true)
+  }
+})
+
+test('L13 ready selector rejects loading/empty and accepts real metadata-matched content', () => {
+  assert.equal(L13_READY_SELECTOR, '[data-testid=public-share] .public-share-content')
+  const good = { ready: true, heading: '我的成果', text: '正文内容', hasFrame: false, entries: 0, metadataTitle: '我的成果' }
+  assert.deepEqual(assertPublicShareReady(good), good)
+  assert.equal(assertPublicShareReady({ ...good, metadataTitle: '', heading: '分享的内容' }).heading, '分享的内容')
+  assert.equal(assertPublicShareReady({ ...good, text: '', hasFrame: true }).hasFrame, true)
+  assert.equal(assertPublicShareReady({ ...good, text: '', entries: 2 }).entries, 2)
+  assert.throws(() => assertPublicShareReady({ ...good, ready: false }), /not ready/)
+  assert.throws(() => assertPublicShareReady({ ...good, text: '这份分享没有可显示的内容。' }), /placeholder/)
+  assert.throws(() => assertPublicShareReady({ ...good, text: '', hasFrame: false, entries: 0 }), /empty/)
+  assert.throws(() => assertPublicShareReady({ ...good, heading: '别的标题' }), /title/)
+})
+
+test('L13 launch cleanup closes a failed readiness/web-start child and keeps cleanup failure visible', async () => {
+  const events = []
+  const okChild = { close: async () => { events.push('close-ok') } }
+  assert.equal(await withLaunchCleanup(okChild, async () => 'ready'), 'ready')
+  assert.deepEqual(events, [])
+  const failure = Error('Host readiness failed')
+  const failedChild = { close: async () => { events.push('close-failed-launch') } }
+  await assert.rejects(withLaunchCleanup(failedChild, async () => { throw failure }), error => error === failure)
+  assert.deepEqual(events, ['close-failed-launch'])
+  let killed = false
+  const brokenChild = { close: async () => { throw Error('close failed') }, child: { kill: () => { killed = true } } }
+  await assert.rejects(withLaunchCleanup(brokenChild, async () => { throw failure }), error => /failed launch cleanup: close failed/.test(error.message))
+  assert.equal(killed, true)
+})
+
+test('L11 non-empty happy path captures A create, replays as B and keeps A active', async () => {
+  const token = `lo_${'b'.repeat(32)}`
+  const path = `/s/${token}`
+  const created = { url: `http://127.0.0.1:43111${path}`, path, token }
+  const row = { id: 'share-a', title: 'report.pdf', kind: 'copy', createdAt: '2026-12-03T00:00:00Z', expiresAt: '2026-12-10T00:00:00Z', revokedAt: null }
+  let emit = null
+  const receipts = [], terminal = []
+  let listCalls = 0
+  let fetchCall = null
+  const c = {
+    options: {}, secrets: [],
+    fixture: { origin: 'http://127.0.0.1:43111' },
+    browser: { on: (method, listener) => { if (method === 'Network.requestWillBeSent') emit = listener; return () => {} }, evaluate: async () => false },
+    receipt: async (name, data) => receipts.push({ name, data }),
+    terminalStatus: async (...args) => terminal.push(args)
+  }
+  const runtime = {
+    ensureA: async () => 'a-token',
+    openAttachmentShare: async () => 'report.pdf',
+    createShareViaDialog: async () => {
+      emit({ request: { method: 'POST', url: 'http://127.0.0.1:43111/api/v1/shares', postData: JSON.stringify({ source: { kind: 'attachment', threadId: 'thread-a', locator: { owner: 'message' } }, expiresInDays: 7 }) } })
+      return created
+    },
+    listShares: async () => { listCalls += 1; return [row] },
+    closeDialog: async () => {},
+    ensureB: async () => 'b-token',
+    fetch: async (url, init) => { fetchCall = { url, init }; return { status: 403 } }
+  }
+  const result = await L11(c, runtime)
+  assert.equal(result.status, 403)
+  assert.equal(result.created.token, token)
+  assert.equal(c.lShare.id, 'share-a')
+  assert.equal(c.lShare.token, token)
+  assert.equal(fetchCall.url, 'http://127.0.0.1:43111/api/v1/shares')
+  assert.equal(fetchCall.init.headers.authorization, 'Bearer b-token')
+  assert.equal(JSON.parse(fetchCall.init.body).source.kind, 'attachment')
+  assert.equal(listCalls, 2)
+  assert.equal(receipts.at(-1).name, 'foreign-share-rejected')
+  assert.equal(receipts.at(-1).data.aShareStillActive, true)
+  assert.equal(terminal.at(-1)[1], 403)
+})
+
+test('share path and URL stay on the exact w3-s /s/lo_ shape', () => {
+  assert.match(PATH, SHARE_PATH_PATTERN)
+  assert.deepEqual(parseSharePath(PATH), { path: PATH, token: TOKEN })
+  assert.throws(() => parseSharePath(`/s/lo_${'A'.repeat(32)}`), /share path/)
+  assert.throws(() => parseSharePath(`/s/lo_${'a'.repeat(31)}`), /share path/)
+  assert.throws(() => parseSharePath(`/s/mks_${'a'.repeat(32)}`), /share path/)
+  assert.throws(() => parseSharePath(`/share/lo_${'a'.repeat(32)}`), /share path/)
+  const parsed = parseShareUrl(`http://127.0.0.1:43111${PATH}`)
+  assert.equal(parsed.path, PATH)
+  assert.equal(parsed.token, TOKEN)
+  assert.equal(parsed.origin, 'http://127.0.0.1:43111')
+  assert.throws(() => parseShareUrl(`ftp://example.test${PATH}`), /http/)
+})
+
+test('S1 creation URL is a relative /s/<token> path and resolves against the Host origin', () => {
+  const relative = readCreationShare({ share: {}, url: PATH }, 'http://127.0.0.1:43111')
+  assert.equal(relative.path, PATH)
+  assert.equal(relative.token, TOKEN)
+  assert.equal(relative.url, `http://127.0.0.1:43111${PATH}`)
+  const absolute = readCreationShare({ share: {}, url: `http://127.0.0.1:43111${PATH}` }, 'http://127.0.0.1:43111')
+  assert.equal(absolute.token, TOKEN)
+  assert.throws(() => readCreationShare({ share: {}, url: '/s/lo_short' }, 'http://127.0.0.1:43111'))
+})
+
+test('S2 share sources accept OpenFilePreviewRequest kinds and validate artifact shape', () => {
+  assert.deepEqual(validateShareSource({ kind: 'artifact', missionId: 'm', artifactId: 'a' }), { kind: 'artifact', missionId: 'm', artifactId: 'a' })
+  assert.deepEqual(validateShareSource({ kind: 'attachment', threadId: 't', locator: { owner: 'message' } }), { kind: 'attachment', threadId: 't', locator: { owner: 'message' } })
+  assert.deepEqual(validateShareSource({ kind: 'camp_workspace', threadId: 't', rawReference: 'dir/' }), { kind: 'camp_workspace', threadId: 't', rawReference: 'dir/' })
+  assert.deepEqual(validateShareSource({ kind: 'child_of_handle', parentHandleId: 'h', rawReference: 'x' }), { kind: 'child_of_handle', parentHandleId: 'h', rawReference: 'x' })
+  assert.throws(() => validateShareSource(null))
+  assert.throws(() => validateShareSource({ kind: '' }))
+  assert.throws(() => validateShareSource({ kind: 'artifact', missionId: 'm' }))
+})
+
+test('L04 probe uses an allowed loopback port, never port 1', () => {
+  assert.equal(L04_PROBE_PORT, 18765)
+  assert.notEqual(L04_PROBE_PORT, 1)
+})
+
+test('expiry accepts exactly 1/7/30 days or never', () => {
+  assert.equal(validateExpiryDays(null), null)
+  for (const days of [1, 7, 30]) assert.equal(validateExpiryDays(days), days)
+  for (const bad of [0, 2, 14, 31, 365, '7', undefined, 1.5]) assert.throws(() => validateExpiryDays(bad))
+})
+
+test('curl header blocks parse and the public frame policy is exact', () => {
+  const csp = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+  const text = `HTTP/1.1 302 Found\r\nlocation: /elsewhere\r\n\r\nHTTP/1.1 200 OK\r\nContent-Security-Policy: ${csp}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\n\r\n`
+  const parsed = parseResponseHeaders(text)
+  assert.equal(parsed.status, 200)
+  assert.equal(parsed.headers['x-content-type-options'], 'nosniff')
+  assert.equal(assertFrameHeaders(parsed.headers).connectSrc, 'none')
+  assert.throws(() => assertFrameHeaders({ ...parsed.headers, 'content-security-policy': csp.replace("connect-src 'none'; ", '') }), /connect-src/)
+  assert.throws(() => assertFrameHeaders({ ...parsed.headers, 'content-security-policy': `${csp} allow-same-origin` }), /allow-same-origin/)
+  assert.throws(() => assertFrameHeaders({ ...parsed.headers, 'content-security-policy': csp.replace("form-action 'none'; ", '') }), /form-action/)
+  assert.throws(() => parseResponseHeaders('not an http response'))
+})
+
+test('guest isolation only accepts a fresh profile with no auth material', () => {
+  const good = {
+    cookies: [], cookie: '', databases: [], sessionRecord: null, authShell: false, loginPage: false,
+    localStorageKeys: ['loom-language'], sessionStorageKeys: [],
+    publicRequests: [{ path: `/api/v1/shares/public/${TOKEN}`, headers: { referer: 'http://127.0.0.1:1/' }, associatedCookies: 0 }]
+  }
+  assert.deepEqual(assertGuestIsolation(good), good)
+  for (const bad of [
+    { ...good, cookies: [{ name: 'session' }] },
+    { ...good, cookie: 'a=b' },
+    { ...good, databases: ['rovai-web-auth-v1'] },
+    { ...good, sessionRecord: 'token' },
+    { ...good, authShell: true },
+    { ...good, loginPage: true },
+    { ...good, localStorageKeys: ['auth-token'] },
+    { ...good, publicRequests: [{ path: '/api/v1/shares/public/x', headers: { Authorization: 'Bearer x' }, associatedCookies: 0 }] },
+    { ...good, publicRequests: [{ path: '/api/v1/shares/public/x', headers: {}, associatedCookies: 1 }] }
+  ]) assert.throws(() => assertGuestIsolation(bad))
+})
+
+test('share links are redacted before console/receipt evidence', () => {
+  assert.equal(redactShareToken(`opened http://127.0.0.1:1${PATH}`, TOKEN), 'opened http://127.0.0.1:1/s/lo_[redacted]')
+  assert.equal(redactShareToken(`no link ${PATH}`, TOKEN), 'no link /s/lo_[redacted]')
+})
+
+test('expiry SQL is a single shaped statement and cannot be injected', () => {
+  assert.equal(expirySql('share_1'), "UPDATE share SET expires_at='2000-01-01T00:00:00Z' WHERE id='share_1'")
+  assert.equal(expirySql('a-b_c'), "UPDATE share SET expires_at='2000-01-01T00:00:00Z' WHERE id='a-b_c'")
+  for (const bad of ["x' OR 1=1 --", 'x; DROP TABLE share', '', 'a'.repeat(65)]) assert.throws(() => expirySql(bad))
+  assert.throws(() => expirySql('share_1', "2000-01-01T00:00:00Z' OR 1=1 --"), /timestamp/)
+})
+
+test('rollback runs only on the disposable fixture database, without a shell', () => {
+  const dataDir = '/tmp/loom-evidence/repo-l13/core'
+  const accepted = rollbackInvocation({ command: '/opt/loom/bin/loom-rollback', args: ['--database', '{database}', '--data-dir={dataDir}'] }, dataDir)
+  assert.equal(accepted.args[1], join(dataDir, 'rovai.sqlite'))
+  assert.equal(accepted.args[2], `--data-dir=${dataDir}`)
+  assert.throws(() => rollbackInvocation({ command: 'sh', args: ['-c', 'echo {database}'] }, dataDir), /shell/)
+  assert.throws(() => rollbackInvocation({ command: '/opt/loom/bin/loom-rollback', args: ['--database', '{database}', '--other', '/etc/other.sqlite'] }, dataDir), /disposable/)
+  assert.throws(() => rollbackInvocation({ command: '/opt/loom/bin/loom-rollback', args: ['--database'] }, dataDir), /address/)
+  assert.throws(() => rollbackInvocation({ command: '', args: [] }, dataDir))
+  assert.equal(insidePath(dataDir, join(dataDir, 'rovai.sqlite')), true)
+  assert.equal(insidePath(dataDir, '/tmp/other/rovai.sqlite'), false)
+})
+
+test('mask selectors cover the dialog input, anchors and wrapped link text', () => {
+  for (const selector of ['input[data-testid="share-link"]', 'input[readonly][aria-label="分享链接"]', 'a[href*="/s/"]', '[data-share-url]']) {
+    assert.ok(L_MASK_SELECTORS.includes(selector), `missing mask selector: ${selector}`)
+  }
+})

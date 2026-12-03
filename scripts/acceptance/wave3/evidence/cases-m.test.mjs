@@ -1,0 +1,234 @@
+// Pure tests for the M-segment evidence module: no browser, service, network or external
+// command is started here. Every contract helper is exercised with literal rows shaped like
+// the landed product (memory.list camelCase and SQLite snake_case).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  M_ORDER, M_RECORDING_WINDOW, resolveMProvider, gatewayKey, normalizeMemory, isUnassignedMemory,
+  memoryOwnerId, memoryOwnerCounts, memoryOwnershipViolations, parseDbProbe, assertUpgradePreserved,
+  assertSnapshotMatchesPreAssignment, assertNoRowsLost, missingMChapters, assignOperationSeen, orderMSegment, chooseLoginSurface, handoffProbes, M11_QUERY,
+  parseM11Output, m11TerminalViolations, M01, M02, M03, M04, M05, M06, M07, M08, M09,
+  M10, M11, M12, casesM, finishMVideo
+} from './cases-m.mjs'
+
+const blocked = error => error?.blocked === true
+
+test('the book binds M to deepseek-v4.1-flash on the fixed Octopus origin (no fallback)', () => {
+  assert.deepEqual(resolveMProvider({}), { baseUrl: 'https://oct.agent-ai.vip/v1', modelId: 'deepseek-v4.1-flash', api: 'openai-completions', gatewayEnv: 'OCT_API_KEY' })
+  assert.deepEqual(resolveMProvider({ provider: { api: 'anthropic-messages' } }).baseUrl, 'https://oct.agent-ai.vip/v1')
+  assert.deepEqual(resolveMProvider({ provider: { api: 'google-generative-ai' } }).baseUrl, 'https://oct.agent-ai.vip/v1beta')
+  assert.deepEqual(resolveMProvider({ provider: { baseUrl: 'https://oct.agent-ai.vip/v1/' } }), { baseUrl: 'https://oct.agent-ai.vip/v1', modelId: 'deepseek-v4.1-flash', api: 'openai-completions', gatewayEnv: 'OCT_API_KEY' })
+  for (const config of [
+    { provider: { modelId: 'glm-5.3-flash' } },
+    { provider: { baseUrl: 'http://oct.agent-ai.vip/v1' } },
+    { provider: { baseUrl: 'https://gateway.example/v1' } },
+    { provider: { baseUrl: 'https://oct.agent-ai.vip.evil.test/v1' } },
+    { provider: { baseUrl: 'https://oct.agent-ai.vip:8443/v1' } },
+    { provider: { baseUrl: 'https://user:pass@oct.agent-ai.vip/v1' } },
+    { provider: { baseUrl: 'https://oct.agent-ai.vip/v1?key=1' } },
+    { provider: { baseUrl: 'https://oct.agent-ai.vip/v1#fragment' } },
+    { provider: { baseUrl: 'https://oct.agent-ai.vip/v2' } },
+    { provider: { baseUrl: 'https://oct.agent-ai.vip/v1beta' } },
+    { provider: { api: 'google-generative-ai', baseUrl: 'https://oct.agent-ai.vip/v1' } },
+    { provider: { api: 'chat' } },
+    { gatewayEnv: 'oct_api_key' },
+    { gatewayEnv: 'OTHER_KEY' }
+  ]) assert.throws(() => resolveMProvider(config), blocked, `refused: ${JSON.stringify(config)}`)
+  assert.throws(() => gatewayKey({}), blocked, 'a missing gateway key is blocked, never guessed')
+  assert.equal(gatewayKey({ OCT_API_KEY: 'sk-test-value' }), 'sk-test-value')
+})
+
+test('normalizeMemory accepts the contract and the SQLite row shapes alike', () => {
+  const contract = normalizeMemory({ id: 'm1', lifecycle: 'active', scope: 'companion', companionAgentId: 'a1', relationshipAgentIds: [], direction: null, currentBody: 'x' })
+  const sqlite = normalizeMemory({ id: 'm1', lifecycle_status: 'active', scope_kind: 'companion', companion_agent_id: 'a1', relationship_agent_low_id: null, relationship_agent_high_id: null, relationship_direction: null })
+  const { body: contractBody, ...contractRest } = contract
+  const { body: sqliteBody, ...sqliteRest } = sqlite
+  assert.equal(contractBody, 'x')
+  assert.equal(sqliteBody, null)
+  assert.deepEqual(contractRest, sqliteRest)
+  assert.equal(contract.scope, 'companion')
+  assert.equal(sqlite.companionAgentId, 'a1')
+  assert.deepEqual(normalizeMemory({ id: 'm2', scope_kind: 'relationship', relationship_agent_low_id: 'a1', relationship_agent_high_id: 'a2', relationship_direction: 'directed', directed_actor_agent_id: 'a2' }).relationshipAgentIds, ['a1', 'a2'])
+})
+
+test('unassigned and owner rules follow the landed page helper', () => {
+  assert.equal(isUnassignedMemory({ lifecycle: 'active', scope: 'hearth' }), true)
+  assert.equal(isUnassignedMemory({ lifecycle: 'retired', scope: 'relationship', direction: 'mutual' }), true)
+  assert.equal(isUnassignedMemory({ lifecycle: 'active', scope: 'relationship', direction: 'directed' }), false)
+  assert.equal(isUnassignedMemory({ lifecycle: 'forgotten', scope: 'hearth' }), false)
+  assert.equal(memoryOwnerId({ lifecycle: 'active', scope: 'companion', companionAgentId: 'a1' }), 'a1')
+  assert.equal(memoryOwnerId({ lifecycle: 'active', scope: 'relationship', direction: 'directed', directedActorAgentId: 'a2', relationshipAgentIds: ['a1', 'a2'] }), 'a2')
+  assert.equal(memoryOwnerId({ lifecycle: 'active', scope: 'relationship', direction: 'directed', directedActorAgentId: 'a3', relationshipAgentIds: ['a1', 'a2'] }), null)
+  assert.equal(memoryOwnerId({ lifecycle: 'active', scope: 'hearth' }), null)
+  assert.equal(memoryOwnerId({ lifecycle: 'forgotten', scope: 'companion', companionAgentId: 'a1' }), null)
+})
+
+test('owner counts drive the rendered-group comparison', () => {
+  const counts = memoryOwnerCounts([
+    { lifecycle: 'active', scope: 'companion', companionAgentId: 'a1' },
+    { lifecycle: 'active', scope: 'companion', companionAgentId: 'a1' },
+    { lifecycle: 'active', scope: 'companion', companionAgentId: 'a2' },
+    { lifecycle: 'active', scope: 'hearth' },
+    { lifecycle: 'forgotten', scope: 'hearth' },
+    { lifecycle: 'active', scope: null }
+  ])
+  assert.deepEqual(counts, { unassigned: 1, unknown: 1, a1: 2, a2: 1 })
+})
+
+test('retrieval ownership violations catch every leak the book forbids', () => {
+  const memories = [
+    { id: 'own', lifecycle: 'active', scope: 'companion', companionAgentId: 'a1' },
+    { id: 'foreign', lifecycle: 'active', scope: 'companion', companionAgentId: 'a2' },
+    { id: 'shared', lifecycle: 'active', scope: 'hearth' },
+    { id: 'mutual', lifecycle: 'active', scope: 'relationship', direction: 'mutual', relationshipAgentIds: ['a1', 'a2'] },
+    { id: 'legacy-shape', lifecycle: 'active', scope: null }
+  ]
+  const clean = memoryOwnershipViolations({ memories, agentIds: ['a1', 'a2'], ignoreOwnerlessIds: ['legacy-shape'],
+    evidence: [{ agent_id: 'a1', memory_id: 'own' }] })
+  assert.deepEqual(clean, [])
+  const kinds = rows => rows.map(row => row.kind)
+  assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], ignoreOwnerlessIds: ['legacy-shape'], evidence: [{ agent_id: 'a1', memory_id: 'foreign' }] })), ['foreign-memory-retrieved'])
+  assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], ignoreOwnerlessIds: ['legacy-shape'], evidence: [{ agent_id: 'a1', memory_id: 'shared' }] })), ['unassigned-memory-retrieved'])
+  assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], ignoreOwnerlessIds: ['legacy-shape'], evidence: [{ agent_id: 'a2', memory_id: 'mutual' }] })), ['mutual-relationship-retrieved'])
+  assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], ignoreOwnerlessIds: ['legacy-shape'], evidence: [{ agent_id: 'a1', memory_id: 'missing' }] })), ['unknown-memory'])
+  assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], evidence: [] })), ['ownerless-memory'])
+  assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], ignoreOwnerlessIds: ['legacy-shape'], evidence: [] })), [])
+})
+
+test('parseDbProbe reads the last JSON line and normalises SQLite rows', () => {
+  const raw = 'header\n{}\n' + JSON.stringify({ quickCheck: 'ok', memory: [{ id: 'x', scope_kind: 'hearth', lifecycle_status: 'active' }], revisions: 3, retrievalKeys: 4, camps: [{ id: 'c1', projectPath: '/p' }], evidence: [{ agent_id: 'a1', camp_id: 'c1', memory_id: 'x', evidence_kind: 'entrypoint' }] })
+  const probe = parseDbProbe(raw)
+  assert.equal(probe.quickCheck, 'ok')
+  assert.equal(probe.memory[0].scope, 'hearth')
+  assert.equal(probe.revisions, 3)
+  assert.equal(probe.evidence[0].agent_id, 'a1')
+  assert.throws(() => parseDbProbe('no json here'), /no JSON line/)
+  assert.throws(() => parseDbProbe('{"quickCheck":"ok"}'), /no memory rows/)
+})
+
+test('M12 upgrade/snapshot/no-loss assertions keep the three legs separate', () => {
+  const memory = [{ id: 'a', scope_kind: 'hearth', lifecycle_status: 'active' }, { id: 'b', scope_kind: 'companion', lifecycle_status: 'active' }]
+  const before = { quickCheck: 'ok', memory, revisions: 2, retrievalKeys: 5 }
+  const after = { quickCheck: 'ok', memory, revisions: 2, retrievalKeys: 5 }
+  assert.deepEqual(assertUpgradePreserved({ before, after }), { totals: 2, revisions: 2, retrievalKeys: 5 })
+  assert.throws(() => assertUpgradePreserved({ before, after: { ...after, memory: memory.slice(1) } }), /total memory row count/)
+  assert.throws(() => assertUpgradePreserved({ before, after: { ...after, quickCheck: 'corrupt' } }), /quick_check/)
+  assert.throws(() => assertUpgradePreserved({}), /probe missing/)
+  // The snapshot is compared with the live PRE-assignment counts, never with the pre-M DB.
+  const pre = { totals: 2, revisions: 2, retrievalKeys: 5, ids: ['a', 'b'] }
+  assert.deepEqual(assertSnapshotMatchesPreAssignment({ pre, backup: before }), { totals: 2, revisions: 2 })
+  assert.throws(() => assertSnapshotMatchesPreAssignment({ pre: { ...pre, totals: 3 }, backup: before }), /pre-assignment count/)
+  assert.throws(() => assertSnapshotMatchesPreAssignment({ pre: { ...pre, ids: ['a', 'b', 'c'] }, backup: before }), /lost memory c/)
+  assert.throws(() => assertSnapshotMatchesPreAssignment({}), /pre-assignment live snapshot missing/)
+  // A tidy that adds memories is fine; one that drops a row is not.
+  const grown = { quickCheck: 'ok', memory: [...memory, { id: 'c', scope_kind: 'companion', lifecycle_status: 'active' }], revisions: 3, retrievalKeys: 6 }
+  assert.deepEqual(assertNoRowsLost({ before: after, after: grown }), { totals: 3, revisions: 3, retrievalKeys: 6 })
+  assert.throws(() => assertNoRowsLost({ before: after, after: { ...after, memory: memory.slice(1) } }), /memory rows disappeared/)
+  assert.throws(() => assertNoRowsLost({ before: after, after: { ...after, revisions: 1 } }), /revisions disappeared/)
+})
+
+test('the recording window is the book order and chapter coverage is exact', () => {
+  assert.deepEqual(M_RECORDING_WINDOW, ['M01', 'M02', 'M05', 'M06', 'M07'])
+  assert.deepEqual(M_ORDER.slice(0, 5), M_RECORDING_WINDOW, 'the five recorded chapters must be the first five of the suggested order')
+  const labels = ['00:00 M01', '00:41 M02', '01:05 M05', '01:30 M06', '02:20 M07'].join('\n')
+  assert.deepEqual(missingMChapters(labels), [])
+  assert.deepEqual(missingMChapters('00:00 M01\n00:41 M02\n01:30 M06\n02:20 M07'), ['M05'])
+  assert.deepEqual(missingMChapters(''), [...M_RECORDING_WINDOW])
+  assert.equal(assignOperationSeen(['memory.list', 'memory.assign'], 'memory.assign'), true)
+  assert.equal(assignOperationSeen(['memory.list'], 'memory.assign'), false)
+})
+
+test('orderMSegment moves only the M block and keeps every other segment in place', () => {
+  const ids = ['S01', 'M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08', 'M09', 'M10', 'M11', 'M12', 'G01', 'C04']
+  assert.deepEqual(orderMSegment(ids), ['S01', ...M_ORDER, 'G01', 'C04'])
+  assert.deepEqual(orderMSegment(['S01', 'M05', 'M01', 'G01']), ['S01', 'M01', 'M05', 'G01'])
+  assert.deepEqual(orderMSegment(['S01', 'G01']), ['S01', 'G01'])
+})
+
+test('every M case refuses an empty context and names the missing prerequisite', async () => {
+  for (const [id, fn] of Object.entries(casesM)) {
+    await assert.rejects(fn({ options: {} }), blocked, `${id} must be blocked without a context`)
+  }
+  for (const fn of [M08, M09, M12]) {
+    await assert.rejects(fn({ options: { m: {} }, secrets: [] }), error => blocked(error) && /legacy\.dataDir/.test(error.message),
+      'legacy cases demand a real supplied pre-M database and never fabricate rows')
+  }
+  await assert.rejects(M08({ options: {}, secrets: [] }), error => blocked(error) && /pre-M/.test(error.message))
+  await assert.rejects(M02({ options: {}, secrets: [] }), error => blocked(error) && /M01/.test(error.message))
+  await assert.rejects(M10({ options: {}, secrets: [] }), error => blocked(error) && /M04/.test(error.message))
+  await assert.rejects(M11({ options: {}, secrets: [] }), error => blocked(error) && /M05/.test(error.message))
+  await assert.rejects(M12({ options: { m: { legacy: { dataDir: '/tmp/legacy' } } }, secrets: [] }), error => blocked(error) && /M09/.test(error.message))
+  await assert.rejects(M09({ options: { m: { legacy: { dataDir: '/tmp/legacy' } } }, secrets: [] }), error => blocked(error) && /assign \{question, expect\}/.test(error.message))
+  await assert.rejects(M01({ options: { m: {} }, secrets: [], gatewayFailed: true }), error => blocked(error) && /Gateway/.test(error.message))
+})
+
+test('finishMVideo is a no-op without a recording and export surface is complete', async () => {
+  await finishMVideo({ mVideoState: { recording: false } })
+  await finishMVideo({})
+  assert.deepEqual(Object.keys(casesM), ['M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08', 'M09', 'M10', 'M11', 'M12'])
+  for (const fn of [M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12]) assert.equal(typeof fn, 'function')
+  assert.equal(typeof finishMVideo, 'function')
+})
+
+test('the owner login surface is chosen from the rendered page, never guessed (W02)', () => {
+  assert.equal(chooseLoginSurface({ hasTokenField: true, hasClaimButton: true }), 'administrator-token')
+  assert.equal(chooseLoginSurface({ hasTokenField: false, hasClaimButton: true }), 'loopback-oauth-claim')
+  assert.throws(() => chooseLoginSurface({ hasTokenField: false, hasClaimButton: false }), /Missing product UI/)
+  assert.throws(() => chooseLoginSurface({}), /Missing product UI/)
+})
+
+test('M09 asks the assistant that must NOT know first and scopes the leak proof to it (R1)', async () => {
+  const order = [], coding = { agentId: 'agent-coding' }, writing = { agentId: 'agent-writing' }
+  const rows = [
+    { agent_id: 'agent-writing', camp_id: 'camp-1', evidence_kind: 'entrypoint', memory_id: 'legacy-1' },
+    { agent_id: 'agent-coding', camp_id: 'camp-1', evidence_kind: 'entrypoint', memory_id: 'coding-own' }
+  ]
+  const result = await handoffProbes({ campId: 'camp-1', coding, writing, forbiddenId: 'legacy-1', question: 'Q',
+    ask: async (assistant, question) => { order.push({ who: assistant.agentId, question }); return { reply: assistant.agentId === 'agent-coding' ? '不知道' : 'legacy answer' } },
+    probe: async () => ({ evidence: rows }) })
+  assert.deepEqual(order.map(entry => entry.who), ['agent-coding', 'agent-writing'], 'the not-knowing assistant must be asked before the public answer exists')
+  assert.deepEqual(result.leaked, [], 'the owner\'s own retrieval must never be reported as a leak')
+  assert.equal(result.inCamp.length, 2)
+  assert.equal(result.codingRows.length, 1)
+  // The same evidence with the coding assistant reaching the handed-over memory is a leak.
+  const leaked = await handoffProbes({ campId: 'camp-1', coding, writing, forbiddenId: 'legacy-1', question: 'Q',
+    ask: async () => ({ reply: 'x' }), probe: async () => ({ evidence: [...rows, { agent_id: 'agent-coding', camp_id: 'camp-1', memory_id: 'legacy-1' }] }) })
+  assert.equal(leaked.leaked.length, 1, 'a foreign memory in the coding assistant\'s own evidence is a leak')
+})
+
+test('M12 refuses to waive the rollback hook, and a count mismatch still fails', async () => {
+  const context = { options: { m: { legacy: { dataDir: '/tmp/legacy' } } }, secrets: [], mState: { assignment: { memoryId: 'm', agentId: 'a', projectPath: '/p' } } }
+  await assert.rejects(M12(context), error => blocked(error) && /tidyHook/.test(error.message))
+  const prepared = { ...context, options: { m: { legacy: { dataDir: '/tmp/legacy' }, tidyHook: { command: 'cp', args: [] } } } }
+  await assert.rejects(M12(prepared), error => blocked(error) && /dataDir/.test(error.message), 'the restore target must be named')
+  const memory = [{ id: 'a', scope_kind: 'hearth', lifecycle_status: 'active' }]
+  const pre = { totals: 1, revisions: 2, retrievalKeys: 4, ids: ['a'] }
+  const live = { quickCheck: 'ok', memory: [], revisions: 2, retrievalKeys: 4 }
+  const backup = { quickCheck: 'ok', memory, revisions: 2, retrievalKeys: 4 }
+  assert.throws(() => assertNoRowsLost({ before: backup, after: live }), /memory rows disappeared/)
+  assert.throws(() => assertSnapshotMatchesPreAssignment({ pre, backup: live }), /total differs/)
+  assert.throws(() => assertUpgradePreserved({ before: backup, after: { ...backup, memory: [] } }), /total memory row count/)
+})
+
+test('M11 terminal evidence is a real projected query, never a pointer (R4)', () => {
+  assert.ok(!/SELECT \*/.test(M11_QUERY), 'the M11 query must project columns, never SELECT *')
+  assert.ok(/companion_agent_id/.test(M11_QUERY) && /evidence_kind/.test(M11_QUERY), 'the query must project owner and evidence columns')
+  assert.ok(!/body|retrieval_key|source_camp/.test(M11_QUERY), 'the query must never read bodies, keys or source text')
+  const log = ['memory mem-1 scope=companion owner=agent-coding',
+    'memory mem-2 scope=hearth owner=unassigned',
+    'evidence agent=agent-coding camp=camp-1 kind=entrypoint memory=mem-1 owner=agent-coding'].join('\n')
+  assert.deepEqual(parseM11Output(log).memories.map(row => row.id), ['mem-1', 'mem-2'])
+  assert.deepEqual(parseM11Output(log).evidence[0], { agentId: 'agent-coding', campId: 'camp-1', kind: 'entrypoint', memoryId: 'mem-1', owner: 'agent-coding' })
+  assert.deepEqual(m11TerminalViolations(log, { codingAgentId: 'agent-coding', campId: 'camp-1' }), [])
+  assert.ok(m11TerminalViolations('M11 database proof written; see receipts/M11-db-proof.json', { codingAgentId: 'agent-coding', campId: 'camp-1' }).includes('generic pointer instead of query output'))
+  const foreign = log + '\nevidence agent=agent-coding camp=camp-1 kind=view memory=mem-2 owner=unassigned'
+  assert.ok(m11TerminalViolations(foreign, { codingAgentId: 'agent-coding', campId: 'camp-1' }).some(value => /does not own/.test(value)))
+  const wrongCamp = log + '\nevidence agent=agent-coding camp=camp-2 kind=view memory=mem-1 owner=agent-coding'
+  assert.ok(m11TerminalViolations(wrongCamp, { codingAgentId: 'agent-coding', campId: 'camp-1' }).some(value => /outside the group camp/.test(value)))
+})
+
+test('resolveMProvider never reads the gateway key out of the options file', () => {
+  const provider = resolveMProvider({ provider: { apiKey: 'sk-should-not-be-read' } })
+  assert.equal(JSON.stringify(provider).includes('sk-should-not-be-read'), false)
+  assert.equal(provider.gatewayEnv, 'OCT_API_KEY')
+})
