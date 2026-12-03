@@ -199,3 +199,29 @@ Any future verbatim reuse must add `Mikka@250d2451 path:line` to this section.
 `third-party/cospan` includes the runtime sources (`bin/`, `src/`), package metadata and license of `keli-wen/cospan` v0.1.1. Imported offline from the pinned commit `45ab14d1e44687cecbfa3272029cdd4c176e040b`; the local reference checkout `565db030cdace12b9633aba8358ea329a022abf9` has identical upstream blobs for this selection. The original copyright and license are retained in `third-party/cospan/LICENSE` (SHA-256 `74ca8b51759951999d13c6bc6d3a8131c6d67ad7110d45e94f289539b254e89e`); the upstream `bin/cospan.mjs` SHA-256 is `bb3b0b42f7452774b991de904e685f3fc593692c680d515c45e001c8503abe35`. LOOM modifies `src/config.mjs` for opt-in, restricted managed configuration (`COSPAN_LOOM_MANAGED=1`) and `src/envelope.mjs` to isolate and time-limit its read-only Git probes. `src/job-worker.mjs` checks supplied permissions with the same resolver before launching the worker. LOOM also adds two entries inside that tree, `src/native-stdio.mjs` and `src/dsh-native-stdio.mjs`: standalone Linux launchers that hash-check a native executable or a verified embedded DSH bundle and replace themselves with it. They are first-party files, not upstream cospan sources.
 
 - The Git status reader preserves the leading status column of `git status --porcelain=v1` so workspace delta reports retain the first character of modified paths.
+
+## 14. Assistant-isolated memory references (MIT)
+
+The memory page retains LOOM's existing `MemoryLibrary.tsx` list/detail workbench and
+`loom-native/memory-native.css`. Its quiet section/row presentation is a design
+reference to the local Mikka snapshot at
+`1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`,
+`components/slots/settings-memory.tsx:26,53-74` and
+`components/settings/primitives.tsx:55-106`. Copyright remains with Aspectly Labs
+and the Mikka contributors; the retained MIT text is `legal/licenses/mikka/LICENSE`.
+The per-assistant ownership grouping and explicit user assignment are LOOM-specific
+UI over its existing memory records and user RPC, not Mikka's cross-assistant
+profile memory. No new upstream UI source or dependency is introduced by this change.
+
+Backend identity isolation is informed by these local MIT references (per
+`loom/LICENSES.md`): PiBot at `29508bac770e2fb7ad7a0eab6063036b7d277229`,
+`plugins/hindsight/hindsight-format.js:23-35` (bank identity includes the assistant),
+and AgenTeam at `74e3fdc3baed7718e6348c2d41a3c512a0a8701a`,
+`agenteam-server/src/main/java/com/stonewu/agenteam/service/memory/MemoryPromptService.java:40-59`
+(user plus assistant lookup) and `MemoryPolicy.java:126-150` in the same directory
+(assistant-bound source validation). The corresponding LOOM changes are in
+`crates/loom-core/src/memory.rs` and `memory_retrieval.rs`: original-record
+assignment and assistant-only memory selection. These are design/identity-policy
+references, not a claim that the Java service or JavaScript Hindsight bank code
+was transplanted into Rust. No additional dependency or upstream source file is
+vendored by this change; existing upstream copyright and MIT notices are retained.

@@ -1,21 +1,15 @@
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type { AgentProfile, HearthReviewItem, MemoryRecord } from '@contracts'
 import { AppDialogContent, AppDialogHeader, DialogControlIcon } from './AppDialog'
 import { MemberAvatar } from './MemberAvatar'
-import { MemoryContentFields, validateMemoryContent, type MemoryContentDraft } from './MemoryContentFields'
 import { agentName, formatTime, kindLabel, reviewResolutionLabel, reviewStatusLabel, shortId } from './memory-presentation'
 import { UiText, uiAttribute } from './interface-language'
 
 export type ReviewResolution = (
   item: HearthReviewItem,
-  action: 'accept' | 'reject',
-  content?: { body: string; keys: string[] }
+  action: 'reject'
 ) => Promise<boolean>
-
-interface ReviewDraft extends MemoryContentDraft {
-  editing: boolean
-}
 
 export function MemoryReviewDialog({
   open, reviewItems, memories, agents, busy, error, needsRefresh,
@@ -35,46 +29,17 @@ export function MemoryReviewDialog({
 }): React.JSX.Element {
   const descriptionId = useId()
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [drafts, setDrafts] = useState<Record<string, ReviewDraft>>({})
   const pending = reviewItems.filter((item) => item.status === 'pending')
   const history = reviewItems.filter((item) => item.status !== 'pending')
   const selected = pending.find((item) => item.reviewItemId === selectedId) ?? pending[0] ?? null
   const index = selected ? pending.indexOf(selected) : -1
   const disabled = busy !== null || needsRefresh
 
-  useEffect(() => {
-    // A terminal candidate must not survive in an off-screen editing draft.
-    const pendingIds = new Set(reviewItems.filter((item) => item.status === 'pending').map((item) => item.reviewItemId))
-    setDrafts((current) => Object.keys(current).some((id) => !pendingIds.has(id))
-      ? Object.fromEntries(Object.entries(current).filter(([id]) => pendingIds.has(id)))
-      : current)
-  }, [reviewItems])
-
-  const draft = selected ? drafts[selected.reviewItemId] ?? {
-    editing: false,
-    body: selected.candidateBody ?? '',
-    retrievalKeys: (selected.candidateRetrievalKeys ?? []).join(', '),
-    keyInput: ''
-  } : null
-  const editing = Boolean(draft?.editing && !selected?.stale)
-  const validation = draft ? validateMemoryContent(draft) : null
   const target = memories.find((memory) => memory.id === selected?.targetMemoryId)
-  const updateDraft = (changes: Partial<ReviewDraft>): void => {
-    if (selected && draft) setDrafts((current) => ({ ...current, [selected.reviewItemId]: { ...draft, ...changes } }))
-  }
-  const resolve = async (action: 'accept' | 'reject'): Promise<void> => {
-    if (!selected || disabled || (action === 'accept' && (selected.stale || (editing && !validation?.valid)))) return
+  const reject = async (): Promise<void> => {
+    if (!selected || disabled) return
     const nextId = pending[index + 1]?.reviewItemId ?? pending[index - 1]?.reviewItemId ?? null
-    const applied = await onResolve(selected, action, action === 'accept' && editing && draft && validation
-      ? { body: draft.body, keys: validation.keys } : undefined)
-    if (applied) {
-      setDrafts((current) => {
-        const next = { ...current }
-        delete next[selected.reviewItemId]
-        return next
-      })
-      setSelectedId(nextId)
-    }
+    if (await onResolve(selected, 'reject')) setSelectedId(nextId)
   }
   const avatar = (item: HearthReviewItem): React.JSX.Element => {
     const agent = agents.find((candidate) => candidate.agentId === item.sourceAgentId)
@@ -90,10 +55,10 @@ export function MemoryReviewDialog({
           content?.querySelector<HTMLButtonElement>('.app-dialog-close')?.focus({ preventScroll: true })
         }}
         onCloseAutoFocus={(event) => { event.preventDefault(); onRestoreFocus() }}>
-        <AppDialogHeader title={uiAttribute('共同记忆审核')} closeLabel={uiAttribute('关闭共同记忆审核')}
+        <AppDialogHeader title={uiAttribute('旧共享记忆候选')} closeLabel={uiAttribute('关闭旧共享记忆候选')}
           descriptionId={descriptionId}
           description={pending.length > 0
-            ? uiAttribute('{0} 条待审核 · 接受后供所有队员使用', String(pending.length))
+            ? uiAttribute('{0} 条旧候选；已停止接受，不会成为任何助手的记忆。', String(pending.length))
             : needsRefresh ? uiAttribute('请刷新以确认最新记录') : uiAttribute('全部处理完成')} />
         {error && <div className="memory-review-error" role="alert">
           <span>{error}</span>
@@ -119,26 +84,24 @@ export function MemoryReviewDialog({
             <ReviewHistory items={history} agents={agents} expanded={pending.length === 0} />
           </div>
           <div className="memory-review-detail" aria-busy={busy !== null}>
-            {selected && draft ? <>
+            {selected ? <>
               <header className="memory-detail-context">
                 {avatar(selected)}
                 <div className="memory-detail-owner"><strong>{agentName(selected.sourceAgentId, agents)}</strong>
-                  <span>{selected.requestedAction === 'add' ? uiAttribute('建议新增共同记忆') : uiAttribute('建议修订共同记忆')} · {kindLabel(selected.candidateKind)}</span>
+                  <span>{selected.requestedAction === 'add' ? uiAttribute('旧共享记忆新增建议') : uiAttribute('旧共享记忆修订建议')} · {kindLabel(selected.candidateKind)}</span>
                 </div>
               </header>
               <div className="memory-review-scroll" key={selected.reviewItemId}>
-                {selected.stale && <p className="memory-review-warning" role="status"><UiText zh="目标记忆已变化，不能再接受或编辑；你仍可以明确拒绝并结束这条审核。" /></p>}
+                <p className="memory-review-warning" role="status"><UiText zh="共享记忆已停止接受。旧候选仅供查看或拒绝，不会自动交给 Pi 或其他助手。" /></p>
                 {selected.requestedAction === 'revise' && <section className="memory-review-existing">
                   <h3><UiText zh="当前记忆" /></h3>
                   <p>{target?.currentBody ?? uiAttribute('目标记忆正文不可用')}</p>
                 </section>}
-                {editing ? <div className="memory-review-editor">
-                  <MemoryContentFields draft={draft} disabled={disabled} idPrefix="memory-review" onChange={updateDraft} />
-                </div> : <section className="memory-reading-sheet">
+                <section className="memory-reading-sheet">
                   {selected.requestedAction === 'revise' && <h3><UiText zh="建议内容" /></h3>}
                   <div className="memory-detail-body">{selected.candidateBody}</div>
                   <div className="memory-retrieval-keys" aria-label={uiAttribute('检索词')}>{selected.candidateRetrievalKeys?.map((key) => <span key={key}>{key}</span>)}</div>
-                </section>}
+                </section>
                 <details className="memory-detail-disclosure">
                   <summary><UiText zh="提交详情" /><DialogControlIcon name="chevron" /></summary>
                   <dl className="memory-detail-facts">
@@ -160,13 +123,7 @@ export function MemoryReviewDialog({
             <footer className="memory-review-footer">
               <Dialog.Close asChild><button type="button" className={selected ? 'quiet-button memory-review-return' : 'primary-button memory-review-return'}><UiText zh="返回记忆" /></button></Dialog.Close>
               {selected && <div className="memory-review-actions">
-                <button className="quiet-button" type="button" disabled={disabled} onClick={() => void resolve('reject')}><UiText zh="拒绝" /></button>
-                {!selected.stale && <>
-                  <button className="quiet-button" type="button" disabled={disabled} onClick={() => updateDraft({ editing: !editing })}><UiText zh={editing ? '取消编辑' : '编辑后接受'} /></button>
-                  <button className="primary-button" type="button" disabled={disabled || (editing && !validation?.valid)} onClick={() => void resolve('accept')}>
-                    <UiText zh={busy?.startsWith('review-accept-') ? '正在保存…' : editing ? '接受最终内容' : '接受'} />
-                  </button>
-                </>}
+                <button className="quiet-button" type="button" disabled={disabled} onClick={() => void reject()}><UiText zh="拒绝" /></button>
               </div>}
             </footer>
           </div>

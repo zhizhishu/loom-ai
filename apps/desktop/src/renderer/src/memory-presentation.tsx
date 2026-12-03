@@ -1,6 +1,7 @@
 import type { AgentProfile, HearthReviewItem, MemoryKind, MemoryRecord, MemoryScopeKind } from '@contracts'
 import { MemberAvatar } from './MemberAvatar'
 import { getInterfaceLanguage, uiAttribute } from './interface-language'
+import { isUnassignedMemory, memoryOwnerId } from './loom-native/memory-ownership'
 
 export function MemoryAvatar({ memory, agents }: { memory: MemoryRecord; agents: AgentProfile[] }): React.JSX.Element {
   const people = memoryPeople(memory, agents)
@@ -9,7 +10,7 @@ export function MemoryAvatar({ memory, agents }: { memory: MemoryRecord; agents:
 }
 
 export function scopeLabel(scope: MemoryScopeKind | null): string {
-  return scope === 'hearth' ?uiAttribute("共同记忆") : scope === 'companion' ?uiAttribute("队员记忆") : scope === 'relationship' ?uiAttribute("队员间记忆") :uiAttribute("已遗忘")
+  return scope === 'hearth' ? uiAttribute('未分配') : scope === 'companion' ? uiAttribute('助手私有记忆') : scope === 'relationship' ? uiAttribute('关系记录') : uiAttribute('已遗忘')
 }
 
 export function kindLabel(kind: MemoryKind | null): string {
@@ -33,24 +34,21 @@ export function reviewResolutionLabel(reviewItem: HearthReviewItem): string {
 }
 
 export function memoryPeople(memory: MemoryRecord, agents: AgentProfile[]): AgentProfile[] {
-  const ids = memory.scope === 'companion'
-    ? [memory.companionAgentId]
-    : memory.scope === 'relationship' ? memory.relationshipAgentIds : []
-  return ids.flatMap((id) => {
+  const ownerId = memoryOwnerId(memory)
+  return (ownerId ? [ownerId] : []).flatMap((id) => {
     const agent = agents.find((candidate) => candidate.agentId === id)
     return agent ? [agent] : []
   })
 }
 
 export function memoryPeopleLabel(memory: MemoryRecord, agents: AgentProfile[]): string {
-  const people = memoryPeople(memory, agents)
-  if (memory.scope === 'hearth') return uiAttribute('所有队员')
-  if (memory.direction === 'directed') return directionLabel(memory, agents)
-  return people.length > 0 ? people.map((agent) => agent.displayName).join(' × ') : scopeLabel(memory.scope)
+  if (isUnassignedMemory(memory)) return uiAttribute('未分配')
+  const ownerId = memoryOwnerId(memory)
+  return ownerId ? agentName(ownerId, agents) : uiAttribute('归属待核对')
 }
 
 export function directionLabel(memory: MemoryRecord, agents: AgentProfile[]): string {
-  if (memory.direction === 'mutual') return uiAttribute("双方共同")
+  if (memory.direction === 'mutual') return uiAttribute('未分配')
   if (memory.direction === 'directed') {
     const actor = agentName(memory.directedActorAgentId, agents)
     const counterparty = agentName(memory.relationshipAgentIds.find((id) => id !== memory.directedActorAgentId), agents)

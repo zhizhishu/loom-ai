@@ -1514,7 +1514,7 @@ fn build_builtin_tool_definitions() -> Vec<Value> {
         json!({
             "name": MEMORY_VIEW_TOOL_NAME,
             "title": "View one complete Memory scope",
-            "description": "Return the complete current applicable Memory set for Hearth, this Agent's Companion, or one exact Relationship pair. The result is never paginated or truncated; copy one returned target unchanged into memory.write revise.",
+            "description": "Return this Agent's complete Companion or actor-owned directed Relationship Memory for the current project. Hearth and mutual Memory are unassigned and invisible, including to Pi. The result is never paginated or truncated; copy one returned target unchanged into memory.write revise.",
             "inputSchema": MemoryRetrievalService::view_input_schema(),
             "outputSchema": memory_view_success_schema()
         }),
@@ -1535,7 +1535,7 @@ fn build_builtin_tool_definitions() -> Vec<Value> {
         json!({
             "name": MEMORY_WRITE_TOOL_NAME,
             "title": "Write actor-bounded Memory",
-            "description": "Add or revise Memory within the current Agent's authority. Revise must copy the exact target from the deciding memory.view or current memory.read result. Companion and directed Relationship writes are immediately effective; Hearth writes create a pending user Review Item.",
+            "description": "Add or revise only the executing Agent's own Companion or directed Relationship Memory. Group messages do not share long-term Memory. Revise must copy the exact target from the deciding memory.view or current memory.read result. Shared Hearth and mutual writes are forbidden.",
             "inputSchema": MemoryToolService::write_input_schema(),
             "outputSchema": {
                 "oneOf": [

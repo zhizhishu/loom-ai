@@ -374,6 +374,19 @@ macro_rules! memory_version_command {
     };
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssignMemoryCommand {
+    pub memory_id: String,
+    pub expected_version: i64,
+    pub companion_agent_id: String,
+}
+
+impl sealed::Sealed for AssignMemoryCommand {}
+impl DomainCommand for AssignMemoryCommand {
+    const TYPE: &'static str = "memory.assign";
+}
+
 memory_version_command!(RetireMemoryCommand, "memory.retire");
 memory_version_command!(ReactivateMemoryCommand, "memory.reactivate");
 memory_version_command!(ForgetMemoryCommand, "memory.forget");
@@ -659,6 +672,68 @@ impl MemoryService {
         })
     }
 
+    /// Historical fixture only: shared records predate the isolation cutover.
+    #[cfg(all(test, feature = "extended-tests"))]
+    pub(crate) fn seed_legacy(
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<CreateMemoryCommand>,
+    ) -> Result<CommandExecution> {
+        let mut candidate = envelope.payload.clone();
+        let original_scope = candidate.scope;
+        let original_direction = candidate.direction;
+        normalize_create_command(&mut candidate)?;
+        self.execute(database, envelope, |tx| {
+            let actor = user_revision_actor(&envelope.actor)?;
+            let scope = match original_scope {
+                MemoryScopeKind::Hearth => MemoryScope::hearth(),
+                MemoryScopeKind::Relationship => MemoryScope::relationship(
+                    envelope.payload.relationship_agent_ids[0].clone(),
+                    envelope.payload.relationship_agent_ids[1].clone(),
+                    original_direction.context("legacy direction")?,
+                    envelope.payload.directed_actor_agent_id.clone(),
+                )?,
+                MemoryScopeKind::Companion => MemoryScope::companion(
+                    envelope.payload.companion_agent_id.clone().context("legacy companion")?,
+                ),
+            };
+            let candidate = Candidate {
+                scope, kind: candidate.kind, body_bytes: candidate.body.len() as i64,
+                body: candidate.body, retrieval_keys: candidate.retrieval_keys,
+                review_after: candidate.review_after,
+            };
+            let (id, revision) = insert_memory(tx, &candidate, MemoryCreationOrigin::User,
+                &actor, None, &Utc::now().to_rfc3339())?;
+            Ok(CommandHandlerResult::applied("legacy_fixture", json!({
+                "memoryId": id, "revisionId": revision, "version": 1
+            }), None))
+        })
+    }
+
+    #[cfg(all(test, feature = "extended-tests"))]
+    pub(crate) fn seed_legacy_review(
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<AgentMemoryWriteCommand>,
+    ) -> Result<CommandExecution> {
+        self.execute(database, envelope, |tx| {
+            let actor = validate_agent_mutation(tx, envelope)?;
+            let input = &envelope.payload;
+            let candidate = if let Some(target) = &input.target {
+                HearthReviewCandidate::Revise {
+                    memory_id: &target.memory_id, base_revision_id: &target.revision_id,
+                    body: &input.body, retrieval_keys: &input.retrieval_keys,
+                }
+            } else {
+                HearthReviewCandidate::Add {
+                    kind: input.kind.context("legacy kind")?,
+                    body: &input.body, retrieval_keys: &input.retrieval_keys,
+                }
+            };
+            save_hearth_review_item(tx, envelope, &actor, candidate)
+        })
+    }
+
     pub fn create(
         &self,
         database: &mut Database,
@@ -846,6 +921,76 @@ impl MemoryService {
                     entity_type: "memory".to_string(),
                     entity_id: record.id,
                 }),
+            ))
+        })
+    }
+
+    pub fn assign(
+        &self,
+        database: &mut Database,
+        envelope: &CommandEnvelope<AssignMemoryCommand>,
+    ) -> Result<CommandExecution> {
+        if let Some(replay) = self.gateway.replay_if_recorded(database, envelope)? {
+            return Ok(replay);
+        }
+        let source_path = database.path().to_path_buf();
+        self.execute(database, envelope, |transaction| {
+            require_user(&envelope.actor)?;
+            let Some(record) = load_memory_record(transaction, &envelope.payload.memory_id)? else {
+                return Ok(rejected("memory.not_found", "Memory does not exist"));
+            };
+            if record.version != envelope.payload.expected_version {
+                return Ok(version_conflict(&record));
+            }
+            if !matches!(record.lifecycle.as_str(), "active" | "retired") {
+                return Ok(rejected("memory.lifecycle_conflict", "Only active or retired Memory can be assigned"));
+            }
+            let unassigned = record.scope.as_ref().is_some_and(|scope| {
+                scope.kind == MemoryScopeKind::Hearth
+                    || (scope.kind == MemoryScopeKind::Relationship
+                        && scope.relationship_direction == Some(RelationshipDirection::Mutual))
+            });
+            if !unassigned {
+                return Ok(rejected("memory.scope_forbidden", "Only unassigned Memory can be assigned"));
+            }
+            require_agent_profile(transaction, &envelope.payload.companion_agent_id)?;
+            let scope = MemoryScope::companion(envelope.payload.companion_agent_id.clone());
+            if record.lifecycle == "active" {
+                ensure_capacity(
+                    transaction,
+                    &scope,
+                    record.current_body_utf8_bytes.context("Memory has no body byte count")?,
+                    record.creation_origin.context("Memory has no creation origin")?,
+                    Some(&BTreeSet::from([record.id.clone()])),
+                )?;
+            }
+            // The Gateway holds its existing IMMEDIATE write lock. A separate read-only
+            // connection snapshots the committed pre-command state, including WAL pages.
+            backup_before_assignment(&source_path)?;
+            let now = Utc::now().to_rfc3339();
+            let changed = transaction.execute(
+                r#"
+                UPDATE memory
+                SET scope_kind = 'companion', companion_agent_id = ?2,
+                    relationship_agent_low_id = NULL, relationship_agent_high_id = NULL,
+                    relationship_direction = NULL, directed_actor_agent_id = NULL,
+                    version = version + 1, updated_at = ?3
+                WHERE id = ?1 AND version = ?4
+                "#,
+                params![record.id, envelope.payload.companion_agent_id, now, record.version],
+            )?;
+            anyhow::ensure!(changed == 1, "Memory assignment CAS failed");
+            refresh_memory_fts(transaction, &record.id)?;
+            let payload = json!({
+                "memoryId": record.id,
+                "revisionId": record.current_revision_id,
+                "version": record.version + 1,
+            });
+            append_memory_event(transaction, "memory.assigned", &record.id, envelope, payload.clone())?;
+            Ok(CommandHandlerResult::applied(
+                "memory_assigned",
+                payload,
+                Some(EntityReference { entity_type: "memory".to_string(), entity_id: record.id }),
             ))
         })
     }
@@ -1160,13 +1305,13 @@ mod slow_tests {
         }
     }
 
-    fn hearth_candidate(index: i64) -> CreateMemoryCommand {
+    fn companion_candidate(index: i64) -> CreateMemoryCommand {
         CreateMemoryCommand {
-            scope: MemoryScopeKind::Hearth,
+            scope: MemoryScopeKind::Companion,
             kind: MemoryKind::Agreement,
-            body: format!("Durable Hearth agreement number {index}."),
+            body: format!("Durable Companion agreement number {index}."),
             retrieval_keys: vec![format!("agreement {index}")],
-            companion_agent_id: None,
+            companion_agent_id: Some("agent_1".to_string()),
             relationship_agent_ids: Vec::new(),
             direction: None,
             directed_actor_agent_id: None,
@@ -1174,15 +1319,15 @@ mod slow_tests {
         }
     }
 
-    fn sized_hearth_candidate(index: usize, body_bytes: usize) -> CreateMemoryCommand {
+    fn sized_companion_candidate(index: usize, body_bytes: usize) -> CreateMemoryCommand {
         assert!(body_bytes >= 2);
         let prefix = format!("{index:02}");
         CreateMemoryCommand {
-            scope: MemoryScopeKind::Hearth,
+            scope: MemoryScopeKind::Companion,
             kind: MemoryKind::Agreement,
             body: format!("{prefix}{}", "x".repeat(body_bytes - prefix.len())),
             retrieval_keys: vec![format!("quota {index}")],
-            companion_agent_id: None,
+            companion_agent_id: Some("agent_1".to_string()),
             relationship_agent_ids: Vec::new(),
             direction: None,
             directed_actor_agent_id: None,
@@ -1218,10 +1363,11 @@ mod slow_tests {
     fn user_memory_has_single_effective_revision_with_actor_and_keys() {
         let directory = std::env::temp_dir().join(format!("rovai-memory-v2-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
+        configure_test_runtime(&database, &["agent_1"]);
         let execution = MemoryService::default()
             .create(
                 &mut database,
-                &user_envelope("memory-create-v2", hearth_candidate(1)),
+                &user_envelope("memory-create-v2", companion_candidate(1)),
             )
             .unwrap();
         assert_eq!(execution.result.code, "memory_created");
@@ -1247,18 +1393,129 @@ mod slow_tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    // Assignment owns a new in-place transaction and file snapshot failure boundary;
+    // lower-level normalization/capacity owners cannot prove rollback or provenance.
     #[test]
-    fn hearth_count_capacity_remains_32_and_rejections_are_durable() {
+    fn assignment_preserves_history_and_counts_and_rolls_back_failures() {
+        let directory = std::env::temp_dir().join(format!("loom-memory-assign-{}", Uuid::new_v4()));
+        let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
+        // This owner must exercise committed WAL pages, unlike ordinary fast fixtures.
+        database.connection().execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;").unwrap();
+        configure_test_runtime(&database, &["agent_1", "agent_2"]);
+        let service = MemoryService::default();
+        let legacy = |index| CreateMemoryCommand { scope: MemoryScopeKind::Hearth,
+            companion_agent_id: None, ..companion_candidate(index) };
+        let first = service.seed_legacy(&mut database, &user_envelope("legacy-active", legacy(1))).unwrap();
+        let id = first.result.payload["memoryId"].as_str().unwrap().to_string();
+        let before = serde_json::to_value(service.get(&database, &id).unwrap().unwrap()).unwrap();
+        let command = user_envelope("assign-active", AssignMemoryCommand {
+            memory_id: id.clone(), expected_version: 1, companion_agent_id: "agent_1".to_string(),
+        });
+        let count = service.list(&database).unwrap().memories.len();
+        let applied = service.assign(&mut database, &command).unwrap();
+        assert_eq!(applied.result.status, CommandResultStatus::Applied);
+        assert_eq!(applied.result.payload["revisionId"], before["currentRevisionId"]);
+        assert_eq!(applied.result.payload["version"], 2);
+        let after = serde_json::to_value(service.get(&database, &id).unwrap().unwrap()).unwrap();
+        for field in ["id", "currentRevisionId", "revisions", "creationOrigin", "lifecycle", "currentSourceCampId", "createdAt"] {
+            assert_eq!(before[field], after[field], "{field}");
+        }
+        assert_eq!(service.list(&database).unwrap().memories.len(), count);
+        let backups = directory.join("memory-assignment-backups");
+        let paths = std::fs::read_dir(&backups).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
+        assert_eq!(paths.len(), 1);
+        let backup = Connection::open(&paths[0]).unwrap();
+        assert_eq!(backup.query_row("SELECT scope_kind FROM memory WHERE id=?1", [&id], |r| r.get::<_, String>(0)).unwrap(), "hearth");
+        assert_eq!(backup.query_row("SELECT count(*) FROM memory", [], |r| r.get::<_, i64>(0)).unwrap(), count as i64);
+        drop(backup);
+        assert!(service.assign(&mut database, &command).unwrap().replayed);
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1);
+        let mut denied = command.clone();
+        denied.command_id = "assign-agent-denied".into();
+        denied.actor = ActorRef::Agent { agent_id: "agent_1".into(), source_agent_run_id: "run".into() };
+        denied.execution_epoch = Some(1);
+        assert_eq!(service.assign(&mut database, &denied).unwrap().result.code, "memory.capability_denied");
+        let second = service.seed_legacy(&mut database, &user_envelope("legacy-retired", legacy(2))).unwrap();
+        let retired_id = second.result.payload["memoryId"].as_str().unwrap().to_string();
+        service.retire(&mut database, &user_envelope("retire-legacy", RetireMemoryCommand { memory_id: retired_id.clone(), expected_version: 1 })).unwrap();
+        database.connection().execute(
+            "UPDATE memory SET scope_kind='relationship',relationship_agent_low_id='agent_1',relationship_agent_high_id='agent_2',relationship_direction='mutual' WHERE id=?1",
+            [&retired_id],
+        ).unwrap();
+        let retired = user_envelope("assign-retired", AssignMemoryCommand { memory_id: retired_id.clone(), expected_version: 2, companion_agent_id: "agent_2".into() });
+        let mut stale = retired.clone(); stale.command_id = "assign-stale".into(); stale.payload.expected_version = 1;
+        assert_eq!(service.assign(&mut database, &stale).unwrap().result.status, CommandResultStatus::Rejected);
+        let before_failure = serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap();
+        let total_before_failure = service.list(&database).unwrap().memories.len();
+        // A filesystem obstruction must not consume the assignment or change any row.
+        std::fs::rename(&backups, directory.join("saved-backups")).unwrap();
+        std::fs::write(&backups, b"blocked").unwrap();
+        assert!(service.assign(&mut database, &retired).is_err());
+        assert_eq!(serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap(), before_failure);
+        assert_eq!(service.list(&database).unwrap().memories.len(), total_before_failure);
+        std::fs::remove_file(&backups).unwrap();
+        std::fs::rename(directory.join("saved-backups"), &backups).unwrap();
+        database.connection().execute_batch("CREATE TEMP TRIGGER fail_assign BEFORE UPDATE OF scope_kind ON memory BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
+        assert!(service.assign(&mut database, &retired).is_err());
+        assert_eq!(serde_json::to_value(service.get(&database, &retired_id).unwrap()).unwrap(), before_failure);
+        assert_eq!(service.list(&database).unwrap().memories.len(), total_before_failure);
+        database.connection().execute_batch("DROP TRIGGER fail_assign").unwrap();
+        assert_eq!(service.assign(&mut database, &retired).unwrap().result.status, CommandResultStatus::Applied);
+        let assigned = service.get(&database, &retired_id).unwrap().unwrap();
+        assert_eq!(assigned.lifecycle, "retired"); assert_eq!(assigned.revisions.len(), 1);
+        service.forget(&mut database, &user_envelope("forget-assigned", ForgetMemoryCommand { memory_id: retired_id.clone(), expected_version: 3 })).unwrap();
+        let mut forgotten = retired; forgotten.command_id = "assign-forgotten".into(); forgotten.payload.expected_version = 4;
+        assert_eq!(service.assign(&mut database, &forgotten).unwrap().result.code, "memory.lifecycle_conflict");
+        for candidate in [legacy(3), CreateMemoryCommand {
+            scope: MemoryScopeKind::Relationship, companion_agent_id: None,
+            relationship_agent_ids: vec!["agent_1".into(), "agent_2".into()],
+            direction: Some(RelationshipDirection::Mutual), ..companion_candidate(4)
+        }] {
+            let rejected = service.create(&mut database, &user_envelope(Uuid::new_v4().to_string(), candidate.clone())).unwrap();
+            assert_eq!(rejected.result.code, "memory.scope_forbidden");
+            let rejected = service.supersede(&mut database, &user_envelope(Uuid::new_v4().to_string(), SupersedeMemoriesCommand {
+                predecessors: vec![MemoryVersionRef { memory_id: id.clone(), expected_version: 2 }],
+                successor: SupersessionSuccessor::Create { candidate },
+            })).unwrap();
+            assert_eq!(rejected.result.code, "memory.scope_forbidden");
+        }
+        assert_eq!(service.list(&database).unwrap().memories.len(), count + 1);
+        let capacity_source = service.seed_legacy(&mut database, &user_envelope("legacy-over-capacity", legacy(5))).unwrap();
+        let capacity_id = capacity_source.result.payload["memoryId"].as_str().unwrap().to_string();
+        for index in 0..8 {
+            let mut candidate = sized_companion_candidate(index, MEMORY_BODY_MAX_BYTES);
+            candidate.companion_agent_id = Some("agent_2".into());
+            assert_eq!(service.create(&mut database, &user_envelope(format!("fill-assignment-{index}"), candidate)).unwrap().result.status, CommandResultStatus::Applied);
+        }
+        let masquerade = service.supersede(&mut database, &user_envelope("not-assignment", SupersedeMemoriesCommand {
+            predecessors: vec![MemoryVersionRef { memory_id: capacity_id.clone(), expected_version: 1 }],
+            successor: SupersessionSuccessor::Create { candidate: companion_candidate(50) },
+        })).unwrap();
+        assert_eq!(masquerade.result.code, "memory.assignment_required");
+        let before_capacity = serde_json::to_value(service.get(&database, &capacity_id).unwrap()).unwrap();
+        let backup_count = std::fs::read_dir(&backups).unwrap().count();
+        let over = service.assign(&mut database, &user_envelope("assign-over-capacity", AssignMemoryCommand {
+            memory_id: capacity_id.clone(), expected_version: 1, companion_agent_id: "agent_2".into(),
+        })).unwrap();
+        assert_eq!(over.result.code, "memory.capacity_exceeded");
+        assert_eq!(serde_json::to_value(service.get(&database, &capacity_id).unwrap()).unwrap(), before_capacity);
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), backup_count);
+        drop(database); std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn companion_count_capacity_remains_32_and_rejections_are_durable() {
         let directory =
             std::env::temp_dir().join(format!("rovai-memory-capacity-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
+        configure_test_runtime(&database, &["agent_1"]);
         let service = MemoryService::default();
         let mut memory_ids = Vec::new();
-        for index in 0..HEARTH_MAX_COUNT {
+        for index in 0..COMPANION_MAX_COUNT {
             let created = service
                 .create(
                     &mut database,
-                    &user_envelope(format!("memory-capacity-{index}"), hearth_candidate(index)),
+                    &user_envelope(format!("memory-capacity-{index}"), companion_candidate(index)),
                 )
                 .unwrap();
             memory_ids.push(
@@ -1268,7 +1525,7 @@ mod slow_tests {
                     .to_string(),
             );
         }
-        let overflow_envelope = user_envelope("memory-capacity-overflow", hearth_candidate(99));
+        let overflow_envelope = user_envelope("memory-capacity-overflow", companion_candidate(99));
         let first = service.create(&mut database, &overflow_envelope).unwrap();
         assert_eq!(first.result.status, CommandResultStatus::Rejected);
         assert_eq!(first.result.code, "memory.capacity_exceeded");
@@ -1285,7 +1542,7 @@ mod slow_tests {
                             expected_version: 1,
                         }],
                         successor: SupersessionSuccessor::Create {
-                            candidate: hearth_candidate(100),
+                            candidate: companion_candidate(100),
                         },
                     },
                 ),
@@ -1300,7 +1557,7 @@ mod slow_tests {
                 .iter()
                 .filter(|memory| memory.lifecycle == "active")
                 .count(),
-            HEARTH_MAX_COUNT as usize
+            COMPANION_MAX_COUNT as usize
         );
 
         service
@@ -1325,17 +1582,18 @@ mod slow_tests {
                 .memories
                 .iter()
                 .all(|memory| memory.current_body.as_deref()
-                    != Some("Durable Hearth agreement number 99."))
+                    != Some("Durable Companion agreement number 99."))
         );
         drop(database);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn hearth_body_quota_checks_transaction_final_state_and_lifecycle_release() {
+    fn companion_body_quota_checks_transaction_final_state_and_lifecycle_release() {
         let directory =
             std::env::temp_dir().join(format!("rovai-memory-body-capacity-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
+        configure_test_runtime(&database, &["agent_1"]);
         let service = MemoryService::default();
         let mut memories = Vec::new();
         for index in 0..8 {
@@ -1344,7 +1602,7 @@ mod slow_tests {
                     &mut database,
                     &user_envelope(
                         format!("body-capacity-{index}"),
-                        sized_hearth_candidate(index, MEMORY_BODY_MAX_BYTES),
+                        sized_companion_candidate(index, MEMORY_BODY_MAX_BYTES),
                     ),
                 )
                 .unwrap();
@@ -1364,14 +1622,14 @@ mod slow_tests {
             .unwrap()
             .capacities
             .into_iter()
-            .find(|capacity| capacity.scope_key == "hearth")
+            .find(|capacity| capacity.scope_key == "companion:agent_1")
             .unwrap();
         assert_eq!(capacity.active_count, 8);
-        assert_eq!(capacity.active_body_bytes, HEARTH_ACTIVE_BODY_MAX_BYTES);
-        assert_eq!(capacity.max_body_bytes, Some(HEARTH_ACTIVE_BODY_MAX_BYTES));
+        assert_eq!(capacity.active_body_bytes, COMPANION_ACTIVE_BODY_MAX_BYTES);
+        assert_eq!(capacity.max_body_bytes, Some(COMPANION_ACTIVE_BODY_MAX_BYTES));
 
         let overflow_envelope =
-            user_envelope("body-capacity-overflow", sized_hearth_candidate(90, 2));
+            user_envelope("body-capacity-overflow", sized_companion_candidate(90, 2));
         let overflow = service.create(&mut database, &overflow_envelope).unwrap();
         assert_eq!(overflow.result.status, CommandResultStatus::Rejected);
         assert_eq!(overflow.result.code, "memory.capacity_exceeded");
@@ -1402,11 +1660,11 @@ mod slow_tests {
             .unwrap();
         assert_eq!(shrunk.result.status, CommandResultStatus::Applied);
         let one_byte = CreateMemoryCommand {
-            scope: MemoryScopeKind::Hearth,
+            scope: MemoryScopeKind::Companion,
             kind: MemoryKind::Lesson,
             body: "z".to_string(),
             retrieval_keys: vec!["quota byte".to_string()],
-            companion_agent_id: None,
+            companion_agent_id: Some("agent_1".to_string()),
             relationship_agent_ids: Vec::new(),
             direction: None,
             directed_actor_agent_id: None,
@@ -1465,7 +1723,7 @@ mod slow_tests {
                 &mut database,
                 &user_envelope(
                     "body-capacity-filler",
-                    sized_hearth_candidate(91, MEMORY_BODY_MAX_BYTES),
+                    sized_companion_candidate(91, MEMORY_BODY_MAX_BYTES),
                 ),
             )
             .unwrap();
@@ -1527,7 +1785,7 @@ mod slow_tests {
                             expected_version: 2,
                         }],
                         successor: SupersessionSuccessor::Create {
-                            candidate: sized_hearth_candidate(92, MEMORY_BODY_MAX_BYTES),
+                            candidate: sized_companion_candidate(92, MEMORY_BODY_MAX_BYTES),
                         },
                     },
                 ),
@@ -1639,8 +1897,8 @@ mod slow_tests {
                                 "agent_1".to_string(),
                                 "agent_2".to_string(),
                             ],
-                            direction: Some(RelationshipDirection::Mutual),
-                            directed_actor_agent_id: None,
+                            direction: Some(RelationshipDirection::Directed),
+                            directed_actor_agent_id: Some("agent_1".to_string()),
                             review_after: None,
                         },
                     ),
@@ -1660,8 +1918,8 @@ mod slow_tests {
                         retrieval_keys: vec!["pair overflow".to_string()],
                         companion_agent_id: None,
                         relationship_agent_ids: vec!["agent_1".to_string(), "agent_2".to_string()],
-                        direction: Some(RelationshipDirection::Mutual),
-                        directed_actor_agent_id: None,
+                        direction: Some(RelationshipDirection::Directed),
+                        directed_actor_agent_id: Some("agent_1".to_string()),
                         review_after: None,
                     },
                 ),
@@ -1683,8 +1941,8 @@ mod slow_tests {
                         retrieval_keys: vec!["other pair quota".to_string()],
                         companion_agent_id: None,
                         relationship_agent_ids: vec!["agent_1".to_string(), "agent_3".to_string()],
-                        direction: Some(RelationshipDirection::Mutual),
-                        directed_actor_agent_id: None,
+                        direction: Some(RelationshipDirection::Directed),
+                        directed_actor_agent_id: Some("agent_1".to_string()),
                         review_after: None,
                     },
                 ),
@@ -1703,12 +1961,15 @@ mod slow_tests {
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
-        configure_test_runtime(&database, &["agent_1"]);
+        configure_test_runtime(&database, &["agent_1", "agent_2"]);
         let service = MemoryService::default();
         let predecessor = service
             .create(
                 &mut database,
-                &user_envelope("supersession-predecessor", hearth_candidate(1)),
+                &user_envelope("supersession-predecessor", CreateMemoryCommand {
+                    companion_agent_id: Some("agent_2".to_string()),
+                    ..companion_candidate(1)
+                }),
             )
             .unwrap();
         let predecessor_id = predecessor.result.payload["memoryId"]
@@ -1825,12 +2086,15 @@ mod slow_tests {
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
-        configure_test_runtime(&database, &["agent_1"]);
+        configure_test_runtime(&database, &["agent_1", "agent_2"]);
         let service = MemoryService::default();
         let predecessor = service
             .create(
                 &mut database,
-                &user_envelope("capacity-predecessor", hearth_candidate(1)),
+                &user_envelope("capacity-predecessor", CreateMemoryCommand {
+                    companion_agent_id: Some("agent_2".to_string()),
+                    ..companion_candidate(1)
+                }),
             )
             .unwrap();
         let predecessor_id = predecessor.result.payload["memoryId"]
@@ -1941,10 +2205,11 @@ mod slow_tests {
         let directory =
             std::env::temp_dir().join(format!("rovai-memory-forget-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
+        configure_test_runtime(&database, &["agent_1"]);
         let created = MemoryService::default()
             .create(
                 &mut database,
-                &user_envelope("memory-forget-create", hearth_candidate(1)),
+                &user_envelope("memory-forget-create", companion_candidate(1)),
             )
             .unwrap();
         let memory_id = created.result.payload["memoryId"]
@@ -2114,6 +2379,11 @@ fn candidate_from_create(
     transaction: &Transaction<'_>,
     command: &CreateMemoryCommand,
 ) -> Result<Candidate> {
+    if command.scope == MemoryScopeKind::Hearth
+        || command.direction == Some(RelationshipDirection::Mutual)
+    {
+        return Err(rule_violation("memory.scope_forbidden", "Shared Memory writes are disabled; select an assistant"));
+    }
     let scope = match command.scope {
         MemoryScopeKind::Hearth => {
             if command.companion_agent_id.is_some()
@@ -2209,6 +2479,43 @@ fn validate_candidate(transaction: &Transaction<'_>, candidate: &Candidate) -> R
         ));
     }
     Ok(())
+}
+
+fn backup_before_assignment(source: &std::path::Path) -> Result<()> {
+    use crate::platform::private_storage::{create_private_new_file, prepare_private_directory};
+    let directory = source.parent().context("Core data directory is unavailable")?
+        .join("memory-assignment-backups");
+    prepare_private_directory(&directory)?;
+    let destination = directory.join(format!("{}.sqlite3", Uuid::new_v4()));
+    drop(create_private_new_file(&destination)?);
+    let result = (|| -> Result<()> {
+        let source_connection = Connection::open_with_flags(
+            source,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        let mut destination_connection = Connection::open_with_flags(
+            &destination,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        let backup = rusqlite::backup::Backup::new(&source_connection, &mut destination_connection)?;
+        // The application already owns the writer; fail rather than retrying an
+        // incomplete snapshot or copying the live main/WAL files separately.
+        anyhow::ensure!(matches!(backup.step(-1)?, rusqlite::backup::StepResult::Done),
+            "Memory assignment snapshot is incomplete");
+        drop(backup);
+        let integrity: String = destination_connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        anyhow::ensure!(integrity == "ok", "Memory assignment snapshot failed integrity check");
+        std::fs::OpenOptions::new().read(true).write(true).open(&destination)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&destination);
+    }
+    result.context("Memory assignment backup failed; Memory was not updated")
 }
 
 fn require_agent_profile(transaction: &Transaction<'_>, agent_id: &str) -> Result<()> {
@@ -2626,6 +2933,7 @@ fn hearth_add_digest(kind: MemoryKind, body: &str) -> Result<String> {
     }))
 }
 
+#[cfg(all(test, feature = "extended-tests"))]
 fn hearth_revise_digest(
     target_memory_id: &str,
     base_revision_id: &str,
@@ -3061,7 +3369,7 @@ fn agent_add_scope(
                     "Hearth add has no Relationship fields",
                 ));
             }
-            Ok(MemoryScope::hearth())
+            Err(rule_violation("memory.scope_forbidden", "Shared Memory writes are disabled; use Companion"))
         }
         MemoryScopeKind::Companion => {
             if input.counterparty_agent_id.is_some() || input.direction.is_some() {
@@ -3210,7 +3518,7 @@ fn agent_revise_target_matches(
 }
 
 pub(crate) fn is_current_camp_member(
-    transaction: &Transaction<'_>,
+    transaction: &Connection,
     camp_id: &str,
     agent_id: &str,
 ) -> Result<bool> {
@@ -3318,6 +3626,7 @@ fn reject_hearth_review_row(
     Ok(())
 }
 
+#[cfg(all(test, feature = "extended-tests"))]
 enum HearthReviewCandidate<'a> {
     Add {
         kind: MemoryKind,
@@ -3332,6 +3641,7 @@ enum HearthReviewCandidate<'a> {
     },
 }
 
+#[cfg(all(test, feature = "extended-tests"))]
 fn save_hearth_review_item<C: DomainCommand>(
     transaction: &Transaction<'_>,
     envelope: &CommandEnvelope<C>,
@@ -3922,6 +4232,7 @@ impl MemoryService {
     pub fn projection_entries(
         &self,
         database: &Database,
+        camp_id: &str,
         scope: MemoryScopeKind,
         agent_id: Option<&str>,
         counterparty_agent_id: Option<&str>,
@@ -3933,7 +4244,7 @@ impl MemoryService {
                 continue;
             };
             let matches = match scope {
-                MemoryScopeKind::Hearth => record_scope.kind == MemoryScopeKind::Hearth,
+                MemoryScopeKind::Hearth => false,
                 MemoryScopeKind::Companion => {
                     record_scope.kind == MemoryScopeKind::Companion
                         && record_scope.companion_agent_id.as_deref() == agent_id
@@ -3948,12 +4259,16 @@ impl MemoryService {
                     record_scope.kind == MemoryScopeKind::Relationship
                         && record_scope.contains_agent(agent)
                         && record_scope.counterparty(agent) == Some(counterparty)
-                        && (record_scope.relationship_direction
-                            == Some(RelationshipDirection::Mutual)
-                            || record_scope.directed_actor_agent_id.as_deref() == Some(agent))
+                        && record_scope.relationship_direction == Some(RelationshipDirection::Directed)
+                        && record_scope.directed_actor_agent_id.as_deref() == Some(agent)
+                        && is_current_camp_member(database.connection(), camp_id, counterparty)?
                 }
             };
-            if !matches {
+            if !matches
+                || !memory_source_matches_workspace(
+                    database.connection(), camp_id, record.current_source_camp_id.as_deref(),
+                )?
+            {
                 continue;
             }
             let revision_id = record
@@ -4112,209 +4427,9 @@ impl MemoryService {
         if let Err(error) = normalization {
             return self.execute(database, envelope, |_| Err(error));
         }
-        self.execute(database, &normalized, |transaction| {
-            let actor = user_revision_actor(&normalized.actor)?;
-            let user_id = actor.actor_id.as_str();
-            let Some(review_item) =
-                load_hearth_review_record(transaction, &normalized.payload.review_item_id)?
-            else {
-                return Ok(rejected(
-                    "memory.review_not_found",
-                    "Hearth Review Item does not exist",
-                ));
-            };
-            if review_item.version != normalized.payload.expected_review_item_version {
-                return Ok(CommandHandlerResult::rejected(
-                    "memory.review_version_conflict",
-                    json!({
-                        "reviewItemId": review_item.id,
-                        "currentVersion": review_item.version,
-                    }),
-                ));
-            }
-            if review_item.status != "pending" {
-                return Ok(rejected(
-                    "memory.review_conflict",
-                    "Only pending Hearth Review Items can be accepted",
-                ));
-            }
-            let body = normalized
-                .payload
-                .final_body
-                .clone()
-                .or_else(|| review_item.body.clone())
-                .context("Hearth Review Item candidate body was cleared")?;
-            let retrieval_keys = normalized
-                .payload
-                .final_retrieval_keys
-                .clone()
-                .or_else(|| review_item.retrieval_keys.clone())
-                .context("Hearth Review Item candidate Retrieval Keys were cleared")?;
-            let retrieval_keys = normalize_retrieval_keys(&retrieval_keys)?;
-            if memory_secret::contains_secret(&body) {
-                return Ok(rejected(
-                    "memory.secret_rejected",
-                    "Credential-like secrets cannot be stored in Memory",
-                ));
-            }
-            let now = Utc::now().to_rfc3339();
-            let (memory_id, revision_id, final_kind) = match review_item.action.as_str() {
-                "add" => {
-                    let kind = review_item.kind.context("Hearth Review add has no Kind")?;
-                    let candidate = Candidate {
-                        scope: MemoryScope::hearth(),
-                        kind,
-                        body: body.clone(),
-                        body_bytes: 0,
-                        retrieval_keys: retrieval_keys.clone(),
-                        review_after: default_review_after(kind),
-                    };
-                    let mut candidate = candidate;
-                    candidate.body_bytes = candidate.body.len() as i64;
-                    if active_exact_memory_exists(transaction, &candidate)? {
-                        return Ok(rejected(
-                            "memory.duplicate",
-                            "An identical active Memory already exists",
-                        ));
-                    }
-                    ensure_capacity(
-                        transaction,
-                        &candidate.scope,
-                        candidate.body_bytes,
-                        MemoryCreationOrigin::AcceptedHearthReview,
-                        None,
-                    )?;
-                    let (memory_id, revision_id) = insert_memory(
-                        transaction,
-                        &candidate,
-                        MemoryCreationOrigin::AcceptedHearthReview,
-                        &actor,
-                        Some(&review_item.id),
-                        &now,
-                    )?;
-                    (memory_id, revision_id, kind)
-                }
-                "revise" => {
-                    let memory_id = review_item
-                        .target_memory_id
-                        .as_deref()
-                        .context("Hearth Review revise has no target")?;
-                    let base_revision_id = review_item
-                        .base_revision_id
-                        .as_deref()
-                        .context("Hearth Review revise has no base Revision")?;
-                    let Some(record) = load_memory_record(transaction, memory_id)? else {
-                        return Ok(rejected(
-                            "memory.review_stale",
-                            "Target Hearth Memory no longer exists",
-                        ));
-                    };
-                    if record.lifecycle != "active"
-                        || record.scope.as_ref().map(|scope| scope.kind)
-                            != Some(MemoryScopeKind::Hearth)
-                        || record.current_revision_id.as_deref() != Some(base_revision_id)
-                    {
-                        return Ok(rejected(
-                            "memory.review_stale",
-                            "Hearth Review revise is stale",
-                        ));
-                    }
-                    if revision_matches(transaction, base_revision_id, &body, &retrieval_keys)? {
-                        return Ok(rejected(
-                            "memory.no_change",
-                            "Memory body and Retrieval Keys are unchanged",
-                        ));
-                    }
-                    ensure_revision_capacity(transaction, &record, body.len() as i64)?;
-                    let revision_id = Uuid::new_v4().to_string();
-                    insert_revision(
-                        transaction,
-                        NewRevision {
-                            id: &revision_id,
-                            memory_id,
-                            body: &body,
-                            retrieval_keys: &retrieval_keys,
-                            actor: &actor,
-                            created_from_hearth_review_item_id: Some(&review_item.id),
-                            created_at: &now,
-                        },
-                    )?;
-                    let kind = record.kind.context("active Memory has no Kind")?;
-                    transaction.execute(
-                        r#"
-                        UPDATE memory
-                        SET current_revision_id = ?2, review_after = ?3,
-                            version = version + 1, updated_at = ?4
-                        WHERE id = ?1
-                        "#,
-                        params![memory_id, revision_id, default_review_after(kind), now],
-                    )?;
-                    refresh_memory_fts(transaction, memory_id)?;
-                    (memory_id.to_string(), revision_id, kind)
-                }
-                _ => {
-                    return Ok(rejected(
-                        "memory.invalid_input",
-                        "Unknown Hearth Review Item action",
-                    ));
-                }
-            };
-            transaction.execute(
-                r#"
-                UPDATE hearth_review_item
-                SET status = 'accepted',
-                    candidate_kind = NULL, candidate_body = NULL,
-                    candidate_body_utf8_bytes = NULL,
-                    candidate_retrieval_keys_json = NULL,
-                    pending_key_digest = NULL,
-                    accepted_memory_id = ?2, accepted_revision_id = ?3,
-                    resolved_by_user_id = ?4,
-                    edited_before_acceptance = ?5,
-                    candidate_cleared_at = ?6,
-                    version = version + 1, resolved_at = ?6
-                WHERE id = ?1
-                "#,
-                params![
-                    review_item.id,
-                    memory_id,
-                    revision_id,
-                    user_id,
-                    normalized.payload.final_body.is_some(),
-                    now,
-                ],
-            )?;
-            invalidate_matching_pending_hearth_adds(
-                transaction,
-                final_kind,
-                &body,
-                Some(&review_item.id),
-                &now,
-            )?;
-            append_memory_event(
-                transaction,
-                "memory.hearth_review_accepted",
-                &review_item.id,
-                &normalized,
-                json!({
-                    "reviewItemId": review_item.id,
-                    "memoryId": memory_id,
-                    "revisionId": revision_id,
-                }),
-            )?;
-            Ok(CommandHandlerResult::applied(
-                "hearth_review_item_accepted",
-                json!({
-                    "reviewItemId": review_item.id,
-                    "status": "accepted",
-                    "memoryId": memory_id,
-                    "revisionId": revision_id,
-                    "version": review_item.version + 1,
-                }),
-                Some(EntityReference {
-                    entity_type: "memory".to_string(),
-                    entity_id: memory_id,
-                }),
-            ))
+        self.execute(database, &normalized, |_transaction| {
+            require_user(&normalized.actor)?;
+            Ok(rejected("memory.scope_forbidden", "Shared Memory publication is disabled"))
         })
     }
 
@@ -4458,6 +4573,12 @@ impl MemoryService {
                 }
                 SupersessionSuccessor::Create { candidate } => {
                     let candidate = candidate_from_create(transaction, candidate)?;
+                    if predecessors.iter().any(|record| record.scope.as_ref().is_some_and(|scope| {
+                        scope.kind == MemoryScopeKind::Hearth
+                            || scope.relationship_direction == Some(RelationshipDirection::Mutual)
+                    })) {
+                        return Ok(rejected("memory.assignment_required", "Use memory.assign to preserve unassigned Memory history"));
+                    }
                     validate_candidate(transaction, &candidate)?;
                     PreparedSuccessor::Create(candidate)
                 }
@@ -4609,24 +4730,6 @@ impl MemoryService {
                         retrieval_keys: normalized.payload.retrieval_keys.clone(),
                         review_after: default_review_after(kind),
                     };
-                    if candidate.scope.kind == MemoryScopeKind::Hearth {
-                        if active_exact_memory_exists(transaction, &candidate)? {
-                            return Ok(rejected(
-                                "memory.duplicate",
-                                "An identical active Memory already exists",
-                            ));
-                        }
-                        return save_hearth_review_item(
-                            transaction,
-                            &normalized,
-                            &actor,
-                            HearthReviewCandidate::Add {
-                                kind,
-                                body: &candidate.body,
-                                retrieval_keys: &candidate.retrieval_keys,
-                            },
-                        );
-                    }
                     validate_candidate(transaction, &candidate)?;
                     ensure_capacity(
                         transaction,
@@ -4686,10 +4789,7 @@ impl MemoryService {
                     if record.lifecycle != "active" {
                         return Ok(rejected("memory.unavailable", "Memory is unavailable"));
                     }
-                    let is_hearth = record.scope.as_ref().map(|scope| scope.kind)
-                        == Some(MemoryScopeKind::Hearth);
-                    if !is_hearth
-                        && !memory_mutable_by_agent(transaction, &record, agent_id, camp_id)?
+                    if !memory_mutable_by_agent(transaction, &record, agent_id, camp_id)?
                     {
                         return Ok(rejected("memory.unavailable", "Memory is unavailable"));
                     }
@@ -4712,19 +4812,6 @@ impl MemoryService {
                             "memory.no_change",
                             "Memory body and Retrieval Keys are unchanged",
                         ));
-                    }
-                    if is_hearth {
-                        return save_hearth_review_item(
-                            transaction,
-                            &normalized,
-                            &actor,
-                            HearthReviewCandidate::Revise {
-                                memory_id,
-                                base_revision_id,
-                                body: &normalized.payload.body,
-                                retrieval_keys: &normalized.payload.retrieval_keys,
-                            },
-                        );
                     }
                     ensure_revision_capacity(
                         transaction,

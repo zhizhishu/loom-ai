@@ -89,21 +89,8 @@ impl MemoryToolService {
                         }
                     }
                 },
-                {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["action", "scope", "kind", "body", "retrievalKeys"],
-                    "properties": {
-                        "action": {"const": "add"},
-                        "scope": {"const": "hearth"},
-                        "kind": {"type": "string", "enum": ["preference", "agreement", "lesson"]},
-                        "body": body.clone(),
-                        "retrievalKeys": retrieval_keys.clone()
-                    }
-                },
                 revise_schema("companion", false, body.clone(), retrieval_keys.clone()),
-                revise_schema("relationship", true, body.clone(), retrieval_keys.clone()),
-                revise_schema("hearth", false, body, retrieval_keys)
+                revise_schema("relationship", true, body, retrieval_keys)
             ]
         })
     }

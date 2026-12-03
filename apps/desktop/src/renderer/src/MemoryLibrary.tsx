@@ -3,22 +3,20 @@
 //   槽位不自带页头，30 行起是分区，53 行的空态就是一行 muted 文本）与 components/settings/primitives.tsx:55-73、
 //   75-106（已读：分区 header + 细线行）：本文件把这套节奏套在 LOOM 自己的目录/详情工作台上。
 // - 目录/详情二分、检索词芯片、修订记录等 LOOM 自有交互：上游无对应实现，本仓自定。
-// - 行为、props 与导出（memory.list / memory.hearthReviewItems.list / 草稿 / forget / 复核排期 /
-//   修订历史 / 事实 / 检索键 / pending 计数）全部保持原样，仅换表现层。
+// - 2026-12-03：复用列表/详情；按助手隔离分组，旧共享记忆仅由用户显式 memory.assign 原位分配。
 import { useThreadClient } from './camp-client'
 import { MobileBack, useMobileLayout } from './MobileLayout'
 import './loom-native/memory-native.css'
 import { newCommandId } from '../../shared/command-id'
 import { readErrorMessage } from './error-message'
 import type { MemoryNavigationTarget } from './desktop-navigation'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import type {
   AgentProfile,
   CreateMemoryCommand,
   HearthReviewItem,
-  MemoryDirection,
   MemoryKind,
   MemoryLibraryView,
   MemoryRecord,
@@ -35,7 +33,8 @@ import {
 } from './AppDialog'
 import { MemoryContentFields, splitRetrievalKeys, validateMemoryContent } from './MemoryContentFields'
 import { MemoryReviewDialog, type ReviewResolution } from './MemoryReviewDialog'
-import { MemoryAvatar, scopeLabel, kindLabel, originLabel, memoryPeopleLabel, directionLabel, formatTime } from './memory-presentation'
+import { MemoryAvatar, scopeLabel, kindLabel, originLabel, memoryPeopleLabel, directionLabel, formatTime, agentName } from './memory-presentation'
+import { isUnassignedMemory, memoryOwnerId, memoryOwnershipGroups, memoryAssignmentRequest, memoryAssignmentUnresolved, memoryAssignmentRetryRequest } from './loom-native/memory-ownership'
 import {
   addLocalCalendarDays,
   createReviewScheduleDraft,
@@ -70,9 +69,6 @@ interface Draft {
   retrievalKeys: string
   keyInput: string
   firstAgentId: string
-  secondAgentId: string
-  direction: MemoryDirection
-  directedActorAgentId: string
 }
 
 interface MemorySnapshot {
@@ -94,23 +90,13 @@ interface ReviewScheduleEditor extends ReviewScheduleDraft {
 }
 
 const initialDraft: Draft = {
-  scope: 'hearth',
+  scope: 'companion',
   kind: 'preference',
   body: '',
   retrievalKeys: '',
   keyInput: '',
-  firstAgentId: '',
-  secondAgentId: '',
-  direction: 'mutual',
-  directedActorAgentId: ''
+  firstAgentId: ''
 }
-
-const scopeTabs: Array<[LibraryScope, string]> = [
-  ['all', '全部'],
-  ['hearth', '共同'],
-  ['companion', '队员'],
-  ['relationship', '队员间']
-]
 
 export function MemoryLibrary({
   agents,
@@ -161,7 +147,6 @@ export function MemoryLibrary({
       if (patch.search !== undefined) setLocalSearch(patch.search)
     }
   }
-  const setScope = (value: LibraryScope): void => navigateMemory({ scope: value, memoryId: null }, 'replace')
   const setSearch = (value: string): void => navigateMemory({ search: value }, 'replace')
   const setSelectedMemoryId = (value: string | null): void => navigateMemory({ memoryId: value }, 'push')
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false)
@@ -177,6 +162,10 @@ export function MemoryLibrary({
     if (editor) editorDrafts.current.set(editorKey(editor), value)
   }
   const [forgetTarget, setForgetTarget] = useState<MemoryRecord | null>(null)
+  const [assignment, setAssignment] = useState<{ memory: MemoryRecord; agentId: string; commandId: string | null } | null>(null)
+  const [assignmentNeedsRefresh, setAssignmentNeedsRefresh] = useState(false)
+  const assignmentPending = useRef(false)
+  const assignmentTrigger = useRef<HTMLElement | null>(null)
   const [reviewScheduleEditor, setReviewScheduleEditor] = useState<ReviewScheduleEditor | null>(null)
   const [reviewScheduleBusyAction, setReviewScheduleBusyAction] = useState<ReviewScheduleBusyAction | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -252,7 +241,7 @@ export function MemoryLibrary({
 
   const pending = reviewItems.filter((reviewItem) => reviewItem.status === 'pending')
   const visibleMemories = useMemo(() => (library?.memories ?? [])
-    .filter((memory) => (scope === 'all' || memory.scope === scope) && memory.lifecycle !== 'forgotten')
+    .filter((memory) => memory.lifecycle !== 'forgotten')
     .filter((memory) => {
       const query = search.trim().toLocaleLowerCase('zh-CN')
       if (!query) return true
@@ -263,7 +252,8 @@ export function MemoryLibrary({
         memoryPeopleLabel(memory, agents),
         originLabel(memory.creationOrigin)
       ].join(' ').toLocaleLowerCase('zh-CN').includes(query)
-    }), [agents, library, scope, search])
+    }), [agents, library, search])
+  const ownershipGroups = useMemo(() => library ? memoryOwnershipGroups(visibleMemories, agents) : [], [visibleMemories, agents, library])
 
   useEffect(() => {
     if (!library) return
@@ -285,12 +275,12 @@ export function MemoryLibrary({
   }, [library, mobile, navigationTarget, onNavigate, selectedMemoryId, visibleMemories, scope, governance, search])
 
   const selectedMemory = visibleMemories.find((memory) => memory.id === selectedMemoryId) ?? null
-  const activeCount = library?.memories.filter((memory) => memory.lifecycle === 'active').length ?? 0
+  const activeCount = library?.memories.filter((memory) => memory.lifecycle === 'active' && memoryOwnerId(memory) !== null).length ?? 0
   const agentCount = library?.memories.filter((memory) =>
-    memory.lifecycle === 'active' && memory.creationOrigin === 'agent'
+    memory.lifecycle === 'active' && memoryOwnerId(memory) !== null && memory.creationOrigin === 'agent'
   ).length ?? 0
   const reviewCount = library?.memories.filter((memory) =>
-    memory.lifecycle === 'active' && memory.reviewDue
+    memory.lifecycle === 'active' && memoryOwnerId(memory) !== null && memory.reviewDue
   ).length ?? 0
   const loading = library === null && error === null
 
@@ -318,22 +308,20 @@ export function MemoryLibrary({
   }
 
   const openCreate = (): void => {
-    const firstAgentId = agents[0]?.agentId ?? ''
-    const creationScope = scope === 'all' ? 'hearth' : scope
-    const nextEditor: NonNullable<Editor> = { kind: 'create', scope: creationScope }
+    const firstAgentId = ''
+    const nextEditor: NonNullable<Editor> = { kind: 'create', scope: 'companion' }
     setDraft(editorDrafts.current.get(editorKey(nextEditor)) ?? {
       ...initialDraft,
-      scope: scope === 'all' ? 'hearth' : scope,
-      kind: scope === 'relationship' ? 'agreement' : 'preference',
-      firstAgentId,
-      secondAgentId: agents.find((agent) => agent.agentId !== firstAgentId)?.agentId ?? '',
-      directedActorAgentId: firstAgentId
+      scope: 'companion',
+      kind: 'preference',
+      firstAgentId
     })
     setError(null)
     setEditor(nextEditor)
   }
 
   const openRevise = (memory: MemoryRecord): void => {
+    if (isUnassignedMemory(memory)) return
     const nextEditor: NonNullable<Editor> = { kind: 'revise', memory }
     setDraft(editorDrafts.current.get(editorKey(nextEditor)) ?? {
       scope: memory.scope ?? 'hearth',
@@ -341,10 +329,7 @@ export function MemoryLibrary({
       body: memory.currentBody ?? '',
       retrievalKeys: memory.currentRetrievalKeys.join(', '),
       keyInput: '',
-      firstAgentId: memory.companionAgentId ?? memory.relationshipAgentIds[0] ?? '',
-      secondAgentId: memory.relationshipAgentIds[1] ?? '',
-      direction: memory.direction ?? 'mutual',
-      directedActorAgentId: memory.directedActorAgentId ?? ''
+      firstAgentId: memoryOwnerId(memory) ?? ''
     })
     setError(null)
     setEditor(nextEditor)
@@ -353,24 +338,21 @@ export function MemoryLibrary({
   const retrievalKeys = (): string[] => splitRetrievalKeys([draft.retrievalKeys, draft.keyInput].join(','))
 
   const createCommand = (): CreateMemoryCommand => ({
-    scope: draft.scope,
+    scope: 'companion',
     kind: draft.kind,
     body: draft.body.trim(),
     retrievalKeys: retrievalKeys(),
-    companionAgentId: draft.scope === 'companion' ? draft.firstAgentId : null,
-    relationshipAgentIds: draft.scope === 'relationship'
-      ? [draft.firstAgentId, draft.secondAgentId]
-      : [],
-    direction: draft.scope === 'relationship' ? draft.direction : null,
-    directedActorAgentId: draft.scope === 'relationship' && draft.direction === 'directed'
-      ? draft.directedActorAgentId
-      : null,
+    companionAgentId: draft.firstAgentId,
+    relationshipAgentIds: [],
+    direction: null,
+    directedActorAgentId: null,
     reviewAfter: null
   })
 
   const submitEditor = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault()
     if (!editor || busy) return
+    if (editor.kind === 'create' && (draft.scope !== 'companion' || !agents.some(agent => agent.agentId === draft.firstAgentId))) return
     let createdMemoryId: string | null = null
     await run(`editor-${editor.kind}`, async () => {
       let result: StoredCommandResult
@@ -419,9 +401,8 @@ export function MemoryLibrary({
     }
   }
 
-  const resolveReview: ReviewResolution = async (reviewItem, action, content) => {
-    if (reviewActionPending.current || busy || reviewNeedsRefresh || reviewItem.status !== 'pending'
-      || (action === 'accept' && reviewItem.stale)) return false
+  const resolveReview: ReviewResolution = async (reviewItem, action) => {
+    if (reviewActionPending.current || busy || reviewNeedsRefresh || reviewItem.status !== 'pending') return false
     reviewActionPending.current = true
     setBusy(`review-${action}-${reviewItem.reviewItemId}`)
     setReviewError(null)
@@ -432,7 +413,6 @@ export function MemoryLibrary({
         command: {
           reviewItemId: reviewItem.reviewItemId,
           expectedReviewItemVersion: reviewItem.version,
-          ...(action === 'accept' && content ? { finalBody: content.body.trim(), finalRetrievalKeys: content.keys } : {})
         }
       })
       assertApplied(result)
@@ -442,9 +422,7 @@ export function MemoryLibrary({
       reviewGeneration.current++
       setReviewItems((items) => items.filter((item) => item.reviewItemId !== reviewItem.reviewItemId))
       await load()
-      setFeedback(action === 'accept'
-        ? uiAttribute('已接受，候选内容现在成为正式共同记忆。')
-        : uiAttribute('已拒绝这条审核项；候选内容已清除。'))
+      setFeedback(uiAttribute('已拒绝这条审核项；候选内容已清除。'))
     } catch (nextError) {
       if (applied) {
         setReviewNeedsRefresh(true)
@@ -489,6 +467,65 @@ export function MemoryLibrary({
     assertApplied(result)
     setForgetTarget(null)
   })
+
+  const refreshAssignment = async (): Promise<void> => {
+    if (!assignment || assignmentPending.current) return
+    assignmentPending.current = true
+    setBusy('assign-refresh')
+    try {
+      const latest = (await loadMemoryLibrary()).memories.find(memory => memory.id === assignment.memory.id)
+      if (memoryAssignmentUnresolved(assignment.memory, latest, assignment.commandId)) {
+        // An unchanged read cannot settle an in-flight command. Keep its exact identity and target.
+        setError(uiAttribute('分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。{0}', ''))
+        return
+      }
+      if (!latest || !isUnassignedMemory(latest)) {
+        setAssignment(null)
+        setError(null)
+        setFeedback(latest && memoryOwnerId(latest) === assignment.agentId
+          ? uiAttribute('记忆已交给所选助手。') : uiAttribute('记忆归属已变化，请查看最新列表。'))
+      } else {
+        setAssignment({ ...assignment, memory: latest, commandId: latest.version === assignment.memory.version ? assignment.commandId : null })
+        setError(uiAttribute('已刷新记忆状态，请核对后明确重试。'))
+      }
+      setAssignmentNeedsRefresh(false)
+    } catch (nextError) {
+      setError(errorMessage(nextError))
+    } finally {
+      assignmentPending.current = false
+      setBusy(null)
+    }
+  }
+
+  const assign = async (retry = false): Promise<void> => {
+    if (!assignment || assignmentPending.current || busy) return
+    if (!retry && (assignmentNeedsRefresh || !agents.some(agent => agent.agentId === assignment.agentId))) return
+    const request = retry
+      ? memoryAssignmentRetryRequest(assignment.memory, assignment.agentId, assignment.commandId)
+      : memoryAssignmentRequest(assignment.memory, assignment.agentId, assignment.commandId ?? newCommandId())
+    if (!request) return
+    assignmentPending.current = true
+    setBusy('assign')
+    setError(null)
+    setAssignment({ ...assignment, commandId: request.commandId })
+    try {
+      const result = await client.request<StoredCommandResult>('memory.assign', request)
+      assertApplied(result)
+      await loadMemoryLibrary()
+      setAssignment(null)
+      setFeedback(uiAttribute('记忆已交给所选助手。'))
+    } catch (nextError) {
+      // A lost reply keeps the exact envelope for explicit retry or read-only reconciliation.
+      if (nextError instanceof CommandRejectedError) setAssignment(current => current && { ...current, commandId: null })
+      setAssignmentNeedsRefresh(true)
+      setError(nextError instanceof CommandRejectedError && isMemoryConflict(nextError.code)
+        ? uiAttribute('记忆版本或归属已变化，请先刷新再确认。')
+        : uiAttribute('分配结果尚未确认。可以刷新核对，或重试同一请求；不会更换目标或请求编号。{0}', errorMessage(nextError)))
+    } finally {
+      assignmentPending.current = false
+      setBusy(null)
+    }
+  }
 
   const reviewScheduleTrigger = useRef<HTMLElement | null>(null)
   const openReviewSchedule = (memory: MemoryRecord): void => {
@@ -693,11 +730,8 @@ export function MemoryLibrary({
         {feedback && <FormMessage>{feedback}</FormMessage>}
       </SettingsSection>
 
-      {/* 范围页签 + 搜索：原生筛选行与原生搜索框。 */}
+      <p className="ln-memory-isolation-note"><UiText zh="每个助手只记得自己的事，包括 Pi。同群消息可见，个人资料和长期记忆不共享。" /></p>
       <div className="ln-native-filter">
-        <div className="ln-segment-tabs" role="group" aria-label={uiAttribute("记忆范围")}>
-          {scopeTabs.map(([value, label]) => <button key={value} type="button" data-memory-scope={value} className={scope === value ? 'is-selected' : ''} aria-pressed={scope === value} disabled={loading} onClick={() => setScope(value)}>{uiAttribute(label)}</button>)}
-        </div>
         <label className="ln-cap-search">
           <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <span className="ln-sr-only"><UiText zh="搜索记忆" /></span>
@@ -711,7 +745,11 @@ export function MemoryLibrary({
             <div className="ln-native-nav" role="group" aria-label={uiAttribute("记忆列表")}>
               {!library && <p className="ln-native-help"><UiText zh={"暂时无法读取记忆。"} /></p>}
               {library && visibleMemories.length === 0 && <p className="ln-native-help">{search ? uiAttribute("没有找到匹配的记忆。") : uiAttribute("还没有记忆，可以新增一条。")}</p>}
-              {visibleMemories.map((memory) => (
+              {ownershipGroups.map(group => <Fragment key={group.key}>
+                <h3 className="ln-memory-group-title" data-memory-owner={group.agentId ?? group.key}>{group.agentId ? assistantChoiceLabel(group.agentId, agents) : group.key === 'unassigned' ? uiAttribute('未分配') : uiAttribute('归属待核对')} <span>{group.memories.length}</span></h3>
+                {group.key === 'unassigned' && <p className="ln-memory-group-note"><UiText zh="任何助手都不能读取；你可以交给一个助手，或删除。" /></p>}
+                {group.agentId && !search.trim() && group.memories.length === 0 && <p className="ln-memory-group-note"><UiText zh="这个助手还没有记忆。" /></p>}
+                {group.memories.map((memory) => (
                 <button key={memory.id} type="button" className={selectedMemoryId === memory.id ? 'is-active' : ''} aria-pressed={selectedMemoryId === memory.id} onClick={() => setSelectedMemoryId(memory.id)}>
                   <MemoryAvatar memory={memory} agents={agents} />
                   <span className="ln-row-copy">
@@ -720,6 +758,7 @@ export function MemoryLibrary({
                   </span>
                 </button>
               ))}
+              </Fragment>)}
             </div>
             <div className="ln-native-body">
               {selectedMemory
@@ -732,6 +771,7 @@ export function MemoryLibrary({
                     onRetire={(memory) => lifecycle('memory.retire', memory)}
                     onReactivate={(memory) => lifecycle('memory.reactivate', memory)}
                     onForget={setForgetTarget}
+                    onAssign={memory => { assignmentTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setAssignment({ memory, agentId: '', commandId: null }); setAssignmentNeedsRefresh(false); setError(null) }}
                   />
                 : <Empty className="ln-empty--inline ln-memory-empty" data-empty="true">
                     <EmptyHeader>
@@ -774,6 +814,29 @@ export function MemoryLibrary({
 
       <MemoryEditorDialog editor={editor} draft={draft} agents={agents} error={error} busy={busy !== null} onDraft={updateDraft} onClose={() => setEditor(null)} onSubmit={submitEditor} />
 
+      <Dialog.Root open={assignment !== null} onOpenChange={open => { if (!open && busy === null && !assignmentNeedsRefresh && !assignment?.commandId) setAssignment(null) }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay app-dialog-overlay memory-dialog-overlay" />
+          <AppDialogContent className="memory-confirm-dialog" onCloseAutoFocus={event => { event.preventDefault(); if (assignmentTrigger.current?.isConnected) assignmentTrigger.current.focus() }}>
+            <AppDialogHeader title={uiAttribute('交给某个助手')} description={uiAttribute('只有你选择的助手能读取这条记忆，不会复制给其他助手。原有版本、来源和沿用状态保留。')} icon="brain" closeDisabled={busy !== null || assignmentNeedsRefresh || Boolean(assignment?.commandId)} />
+            <AppDialogBody>
+              <AgentSelect label={uiAttribute('选择助手')} value={assignment?.agentId ?? ''} agents={agents} disabled={busy !== null || assignment?.commandId !== null || assignmentNeedsRefresh} onChange={agentId => setAssignment(current => current && { ...current, agentId })} />
+              {assignment?.agentId && <p>{uiAttribute('将交给{0}。', assistantChoiceLabel(assignment.agentId, agents))}</p>}
+              {error && <FormMessage error>{error}</FormMessage>}
+            </AppDialogBody>
+            <AppDialogFooter>
+              <Dialog.Close asChild><button className="ln-action" type="button" disabled={busy !== null || assignmentNeedsRefresh || Boolean(assignment?.commandId)}><UiText zh="取消" /></button></Dialog.Close>
+              {assignmentNeedsRefresh
+                ? <>
+                    <button className="ln-action" type="button" disabled={busy !== null} onClick={() => void refreshAssignment()}><UiText zh="刷新列表" /></button>
+                    {assignment?.commandId && <button className="ln-action is-primary" type="button" disabled={busy !== null} onClick={() => void assign(true)}><UiText zh="重试同一请求" /></button>}
+                  </>
+                : <button className="ln-action is-primary" type="button" disabled={busy !== null || !assignment?.agentId || !agents.some(agent => agent.agentId === assignment.agentId)} onClick={() => void assign()}><UiText zh="确认交给这个助手" /></button>}
+            </AppDialogFooter>
+          </AppDialogContent>
+        </Dialog.Portal>
+      </Dialog.Root>
+
       <Dialog.Root open={forgetTarget !== null} onOpenChange={(open) => { if (!open) setForgetTarget(null) }}>
         <Dialog.Portal>
           <Dialog.Overlay className="dialog-overlay app-dialog-overlay memory-dialog-overlay" />
@@ -804,7 +867,8 @@ function MemoryDetail({
   onReview,
   onRetire,
   onReactivate,
-  onForget
+  onForget,
+  onAssign
 }: {
   memory: MemoryRecord
   agents: AgentProfile[]
@@ -814,6 +878,7 @@ function MemoryDetail({
   onRetire(memory: MemoryRecord): Promise<void>
   onReactivate(memory: MemoryRecord): Promise<void>
   onForget(memory: MemoryRecord): void
+  onAssign(memory: MemoryRecord): void
 }): React.JSX.Element {
   const openingDialog = useRef(false)
   const lifecycleState = memory.lifecycle === 'retired' ? 'retired' : memory.reviewDue ? 'review' : 'active'
@@ -822,29 +887,30 @@ function MemoryDetail({
       <MemoryAvatar memory={memory} agents={agents} />
       <div className="ln-memory-profile-copy">
         <h2>{memoryPeopleLabel(memory, agents)}</h2>
-        <span>{scopeLabel(memory.scope)} · {kindLabel(memory.kind)}</span>
-        <em data-state={lifecycleState}>{memory.lifecycle === 'retired' ? uiAttribute("已停止") : memory.reviewDue ? uiAttribute("待复核") : uiAttribute("正在沿用")}</em>
+        <span>{isUnassignedMemory(memory) ? uiAttribute('未分配') : scopeLabel(memory.scope)} · {kindLabel(memory.kind)}</span>
+        <em data-state={lifecycleState}>{isUnassignedMemory(memory) ? uiAttribute('未分配') : memory.lifecycle === 'retired' ? uiAttribute("已停止") : memory.reviewDue ? uiAttribute("待复核") : uiAttribute("正在沿用")}</em>
       </div>
       <div className="ln-memory-profile-actions">
+        {isUnassignedMemory(memory) && <button className="ln-action is-primary" type="button" disabled={busy !== null} onClick={() => onAssign(memory)}><UiText zh="交给某个助手" /></button>}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild><button type="button" className="ln-icon-button memory-more-button" aria-label={uiAttribute("更多记忆操作")} disabled={busy !== null}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor"><circle cx="4" cy="10" r="1.4" /><circle cx="10" cy="10" r="1.4" /><circle cx="16" cy="10" r="1.4" /></svg></button></DropdownMenu.Trigger>
           <DropdownMenu.Portal><DropdownMenu.Content className="memory-actions-menu" align="end" sideOffset={5} onCloseAutoFocus={(event) => { if (openingDialog.current) { event.preventDefault(); openingDialog.current = false } }}>
-            {memory.lifecycle === 'active' && <>
+            {memory.lifecycle === 'active' && !isUnassignedMemory(memory) && <>
               <DropdownMenu.Item onSelect={() => { openingDialog.current = true; onReview(memory) }}><UiText zh="设置下次复核" /></DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => void onRetire(memory)}><UiText zh="停止沿用" /></DropdownMenu.Item>
             </>}
             <DropdownMenu.Item className="memory-danger-action" onSelect={() => { openingDialog.current = true; onForget(memory) }}><UiText zh="永久遗忘" /></DropdownMenu.Item>
           </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>
-        {memory.lifecycle === 'active' && <button className="ln-action is-primary" data-memory-revise type="button" onClick={() => onRevise(memory)} disabled={busy !== null}><AppDialogGlyph name="pencil" /><UiText zh="修订" /></button>}
-        {memory.lifecycle === 'retired' && memory.outgoingSuccessorIds.length === 0 && <button className="ln-action is-primary" type="button" onClick={() => void onReactivate(memory)} disabled={busy !== null}><UiText zh="重新沿用" /></button>}
+        {memory.lifecycle === 'active' && !isUnassignedMemory(memory) && <button className="ln-action is-primary" data-memory-revise type="button" onClick={() => onRevise(memory)} disabled={busy !== null}><AppDialogGlyph name="pencil" /><UiText zh="修订" /></button>}
+        {memory.lifecycle === 'retired' && !isUnassignedMemory(memory) && memory.outgoingSuccessorIds.length === 0 && <button className="ln-action is-primary" type="button" onClick={() => void onReactivate(memory)} disabled={busy !== null}><UiText zh="重新沿用" /></button>}
       </div>
     </header>
 
     <div className="ln-memory-meta-groups">
-      <SettingsSection id={`memory-detail-${memory.id}`} title={uiAttribute("归属")}>
+      <SettingsSection id={`memory-detail-${memory.id}`} title={uiAttribute("归属")} description={isUnassignedMemory(memory) ? uiAttribute('任何助手都不能读取；你可以交给一个助手，或删除。') : undefined}>
         <SettingRow title={uiAttribute("对象")}><span className="ln-settings-value">{memoryPeopleLabel(memory, agents)}</span></SettingRow>
-        <SettingRow title={uiAttribute("范围")}><span className="ln-settings-value">{scopeLabel(memory.scope)}</span></SettingRow>
+        <SettingRow title={uiAttribute("范围")}><span className="ln-settings-value">{isUnassignedMemory(memory) ? uiAttribute('未分配') : scopeLabel(memory.scope)}</span></SettingRow>
         <SettingRow title={uiAttribute("类型")}><span className="ln-settings-value">{kindLabel(memory.kind)}</span></SettingRow>
         <SettingRow title={uiAttribute("方向")}><span className="ln-settings-value">{memory.direction ? directionLabel(memory, agents) : '—'}</span></SettingRow>
       </SettingsSection>
@@ -852,7 +918,7 @@ function MemoryDetail({
         <SettingRow title={uiAttribute("形成来源")}><span className="ln-settings-value">{originLabel(memory.creationOrigin)}</span></SettingRow>
         <SettingRow title={uiAttribute("最近更新")}><span className="ln-settings-value">{formatTime(memory.updatedAt)}</span></SettingRow>
         <SettingRow title={uiAttribute("下次复核")}>
-          <button type="button" className="ln-action" disabled={memory.lifecycle !== 'active' || busy !== null} onClick={() => onReview(memory)}>{memory.reviewAfter ? formatTime(memory.reviewAfter) : uiAttribute("未设置")}</button>
+          <button type="button" className="ln-action" disabled={memory.lifecycle !== 'active' || isUnassignedMemory(memory) || busy !== null} onClick={() => onReview(memory)}>{memory.reviewAfter ? formatTime(memory.reviewAfter) : uiAttribute("未设置")}</button>
         </SettingRow>
         <SettingRow title={uiAttribute("当前版本")}><span className="ln-settings-value">v{memory.version}</span></SettingRow>
       </SettingsSection>
@@ -1173,9 +1239,7 @@ function MemoryEditorDialog({
 }): React.JSX.Element {
   const identityLocked = editor?.kind === 'revise'
   const contentValid = validateMemoryContent(draft).valid
-  const identityValid = draft.scope === 'hearth'
-    || (draft.scope === 'companion' && draft.firstAgentId !== '')
-    || (draft.scope === 'relationship' && draft.kind !== 'preference' && draft.firstAgentId !== '' && draft.secondAgentId !== '' && draft.firstAgentId !== draft.secondAgentId && (draft.direction === 'mutual' || [draft.firstAgentId, draft.secondAgentId].includes(draft.directedActorAgentId)))
+  const identityValid = editor?.kind === 'revise' || (draft.scope === 'companion' && agents.some(agent => agent.agentId === draft.firstAgentId))
   return (
     <Dialog.Root open={editor !== null} onOpenChange={(open) => { if (!open && !busy) onClose() }}>
       <Dialog.Portal>
@@ -1190,16 +1254,10 @@ function MemoryEditorDialog({
           />
           <form className="app-dialog-form" onSubmit={onSubmit}>
             <AppDialogBody>
-              {identityLocked ? <div className="memory-editor-context"><AppDialogGlyph name="brain" /><span>{scopeLabel(draft.scope)}</span><span>·</span><span>{editor?.kind === 'revise' ? memoryPeopleLabel(editor.memory, agents) : uiAttribute('所有队员')}</span><span>{kindLabel(draft.kind)}</span></div> : <div className="memory-editor-grid">
-                <MemoryChoiceField label={uiAttribute('范围')} value={draft.scope} disabled={busy} options={(['hearth', 'companion', 'relationship'] as const).map((value) => ({ value, label: scopeLabel(value) }))} onChange={(scope) => onDraft({ ...draft, scope, kind: scope === 'relationship' && draft.kind === 'preference' ? 'agreement' : draft.kind })} />
-                <MemoryChoiceField label={uiAttribute('类型')} value={draft.kind} disabled={busy} options={(['preference', 'agreement', 'lesson'] as const).filter((value) => draft.scope !== 'relationship' || value !== 'preference').map((value) => ({ value, label: kindLabel(value) }))} onChange={(kind) => onDraft({ ...draft, kind })} />
-                {draft.scope === 'companion' && <AgentSelect label={uiAttribute("队员")} value={draft.firstAgentId} agents={agents} disabled={identityLocked || busy} onChange={(firstAgentId) => onDraft({ ...draft, firstAgentId })} />}
-                {draft.scope === 'relationship' && <>
-                  <AgentSelect label={uiAttribute("队员 A")} value={draft.firstAgentId} agents={agents} disabled={identityLocked || busy} onChange={(firstAgentId) => onDraft({ ...draft, firstAgentId })} />
-                  <AgentSelect label={uiAttribute("队员 B")} value={draft.secondAgentId} agents={agents.filter((agent) => agent.agentId !== draft.firstAgentId)} disabled={identityLocked || busy} onChange={(secondAgentId) => onDraft({ ...draft, secondAgentId })} />
-                  <MemoryChoiceField label={uiAttribute('方向')} value={draft.direction} disabled={busy} options={[{ value: 'mutual', label: uiAttribute('双方共同') }, { value: 'directed', label: uiAttribute('单向') }]} onChange={(direction) => onDraft({ ...draft, direction })} />
-                  {draft.direction === 'directed' && <AgentSelect label={uiAttribute("责任方")} value={draft.directedActorAgentId} agents={agents.filter((agent) => [draft.firstAgentId, draft.secondAgentId].includes(agent.agentId))} disabled={identityLocked || busy} onChange={(directedActorAgentId) => onDraft({ ...draft, directedActorAgentId })} />}
-                </>}
+              {identityLocked ? <div className="memory-editor-context"><AppDialogGlyph name="brain" /><span>{scopeLabel(draft.scope)}</span><span>·</span><span>{editor?.kind === 'revise' ? memoryPeopleLabel(editor.memory, agents) : uiAttribute('请选择')}</span><span>{kindLabel(draft.kind)}</span></div> : <div className="memory-editor-grid">
+                <span className="memory-editor-context"><UiText zh="助手私有记忆" /></span>
+                <MemoryChoiceField label={uiAttribute('类型')} value={draft.kind} disabled={busy} options={(['preference', 'agreement', 'lesson'] as const).map((value) => ({ value, label: kindLabel(value) }))} onChange={(kind) => onDraft({ ...draft, kind })} />
+                <AgentSelect label={uiAttribute('选择助手')} value={draft.firstAgentId} agents={agents} disabled={busy} onChange={(firstAgentId) => onDraft({ ...draft, firstAgentId })} />
               </div>}
               <MemoryContentFields draft={draft} disabled={busy} onChange={(content) => onDraft({ ...draft, ...content })} />
               {error && <div className="memory-editor-error" role="alert">{error}</div>}
@@ -1219,8 +1277,15 @@ function editorKey(editor: NonNullable<Editor>): string {
   return editor.kind === 'create' ? `create:${editor.scope}` : `revise:${editor.memory.id}`
 }
 
+function assistantChoiceLabel(agentId: string, agents: AgentProfile[]): string {
+  const agent = agents.find(candidate => candidate.agentId === agentId)
+  const name = agentName(agentId, agents)
+  return agent && agents.some(candidate => candidate.agentId !== agentId && candidate.displayName === agent.displayName)
+    ? `${name} (${agentId})` : name
+}
+
 function AgentSelect({ label, value, agents, disabled, onChange }: { label: string; value: string; agents: AgentProfile[]; disabled: boolean; onChange(value: string): void }): React.JSX.Element {
-  return <MemoryChoiceField label={label} value={value} disabled={disabled} onChange={onChange} options={[{ value: '', label: uiAttribute('请选择') }, ...agents.map((agent) => ({ value: agent.agentId, label: agent.displayName }))]} />
+  return <MemoryChoiceField label={label} value={value} disabled={disabled} onChange={onChange} options={[{ value: '', label: uiAttribute('请选择') }, ...agents.map((agent) => ({ value: agent.agentId, label: assistantChoiceLabel(agent.agentId, agents) }))]} />
 }
 
 function MemoryChoiceField<Value extends string>({ label, value, options, disabled, onChange }: {
@@ -1247,7 +1312,7 @@ function MemoryChoiceField<Value extends string>({ label, value, options, disabl
               const option = options.find((candidate) => candidate.value === nextValue)
               if (option) onChange(option.value)
             }}>
-              {options.map((option) => <DropdownMenu.RadioItem className="memory-choice-option" key={option.value} value={option.value}>
+              {options.map((option) => <DropdownMenu.RadioItem className="memory-choice-option" key={option.value} value={option.value} data-memory-choice-value={option.value}>
                 <span>{option.label}</span>
                 <DropdownMenu.ItemIndicator><DialogControlIcon name="check" /></DropdownMenu.ItemIndicator>
               </DropdownMenu.RadioItem>)}

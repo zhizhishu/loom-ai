@@ -11,6 +11,12 @@ last_updated: 2026-10-27
 
 # Rovai-ai v1.72：Lark 独立渠道
 
+## LOOM 助手记忆完全独立（2026-12-03）
+
+用户已二次确认 [助手记忆隔离变更说明 revision 1](model-context-change-assistant-memory-isolation.md)。
+每个助手（含 Pi）只读取自己的长期记忆；群聊消息仍共享。旧 Hearth/Mutual 零改写解释为未分配，
+仅用户可以原位分配为 Companion；无新增 DDL。后端实现已写入，Rust 定向验证及独立审查待执行，不能据此视为已上线。
+
 ## LOOM 用户级工作台产品化（2026-11-13）
 
 本地 LOOM 独立产品线在用户确认的 `loom-native` 前端中增加助手资料、四类能力、主副助手群聊、工作区域、权限配置与真实工作/资产关系图。界面与接口边界见 [产品接口](../../loom/archive/plans-2026-11-18/productization-interfaces-2026-11-13.md)，实际发布与验收见 [阶段交接](../../../LOOM-IMPLEMENTATION.md)。新 Run 的短引导和新助手种子文字见 [精确模型上下文变更](model-context-change-loom-productization.md)。
