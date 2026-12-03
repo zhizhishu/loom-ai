@@ -60,12 +60,12 @@ export function setupProblemList(draft: AssistantSetupDraft, existingNames: read
   if (!draft.identity.name.trim()) issues.push({ field:'identity', message:'给助手起一个名字。' })
   if (draft.identity.name.length > 40) issues.push({ field:'identity', message:'助手名称不能超过40个字符。' })
   if (existingNames.some(value => value.trim().toLocaleLowerCase() === draft.identity.name.trim().toLocaleLowerCase())) issues.push({ field:'identity', message:'这个名字已被使用，请换一个名字。' })
-  if (draft.runtime && draft.runtime.permissions.adapterKind !== draft.runtime.adapterKind) issues.push({ field:'runtime', message:'权限配置与所选运行端不一致。' })
+  if (draft.runtime && draft.runtime.permissions.adapterKind !== draft.runtime.adapterKind) issues.push({ field:'runtime', message:'权限配置与所选 AI 引擎不一致。' })
   // Core refuses an Append Run without a persona body, and the wizard saves the whole
   // Runtime document in one command, so the draft stops here instead of failing later.
   const purge = draft.runtime?.piPurge ?? null
-  if (purge?.mode === 'append' && !purge.persona.trim()) issues.push({ field:'runtime', message:'追加人格（Append）需要填写助手设定。' })
-  if (!draft.runtime && draft.capabilityKeys.some(key => key.startsWith('hook:'))) issues.push({ field:'runtime', message:'选择运行端之后才能确认 Hook 的执行范围。' })
+  if (purge?.mode === 'append' && !purge.persona.trim()) issues.push({ field:'runtime', message:'补充人格需要填写助手设定。' })
+  if (!draft.runtime && draft.capabilityKeys.some(key => key.startsWith('hook:'))) issues.push({ field:'runtime', message:'选择 AI 引擎之后才能确认 Hook 的执行范围。' })
   return issues
 }
 export function setupProblems(draft: AssistantSetupDraft, existingNames: readonly string[] = []): string[] {
@@ -101,7 +101,7 @@ export async function finishAssistantSetup(environment: BusinessEnvironment, dra
     attempt.runtimeEnvelope ??= { agentId:agent.agentId, expectedVersion:agent.version, adapterKind:draft.runtime.adapterKind, model:structuredClone(draft.runtime.model), permissions:structuredClone(draft.runtime.permissions), ...(draft.runtime.adapterKind === 'pi' && draft.runtime.piPurge ? { piPurge:structuredClone(draft.runtime.piPurge) } : {}) }
     onProgress?.(attempt)
     const result = await client.request<StoredCommandResult>('members.runtime.set', { commandId:attempt.runtimeCommandId, command:attempt.runtimeEnvelope })
-    if (!result || result.status !== 'applied') throw setupMessageError([result?.code ? setupPart('运行配置未保存：{0}', result.code) : setupPart('运行配置结果尚未确认，重试将核对同一次请求。')])
+    if (!result || result.status !== 'applied') throw setupMessageError([result?.code ? setupPart('引擎配置未保存：{0}', result.code) : setupPart('引擎配置结果尚未确认，重试将核对同一次请求。')])
     attempt.runtimeSaved = true
     onProgress?.(attempt)
     agent = await readAssistant(client, agent.agentId)

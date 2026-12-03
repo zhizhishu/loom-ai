@@ -338,7 +338,7 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
   // 确认框跟最新的 Host 行走（标签、时间可能刚被刷新），找不到就退回开框时的快照。
   const target = confirm ? (rows.find(row => row.deviceId === confirm.deviceId) ?? confirm) : null
   return <section className="ln-settings-block ln-paired-devices" aria-label={uiAttribute('登录设备')}>
-    <div className="ln-panel-title"><div><h3>{uiAttribute('登录设备')}</h3><small>{uiAttribute('这些浏览器或手机使用你的账号登录过本机 Host。撤销只停止这台设备的登录，不影响其他设备。')}</small></div></div>
+    <div className="ln-panel-title"><div><h3>{uiAttribute('登录设备')}</h3><small>{uiAttribute('这些浏览器或手机使用你的账号登录过当前连接的 LOOM。撤销只停止这台设备的登录，不影响其他设备。')}</small></div></div>
     {list.refreshError && <FormMessage error>{uiAttribute('刷新失败，保留上次结果。')} {list.refreshError}</FormMessage>}
     {list.devices === null
       ? list.readError
@@ -353,7 +353,7 @@ export function PairedDevicesSection({ environment, theme }: { environment: Busi
         ? <div className="ln-native-empty"><Icon name="globe" size={28}/><strong>{uiAttribute('还没有登录设备记录')}</strong><p>{uiAttribute('用手机扫码配对，或用浏览器登录后，这里会显示每台设备最近使用的时间。')}</p></div>
         : rows.map(device => <PairedDeviceRow key={device.deviceId} device={device} peers={rows} current={deviceIsCurrent(device, hostDeviceId)} busy={revoking === device.deviceId} onRevoke={choose}/>)}
     {revokeError && target === null && <FormMessage error>{revokeError}</FormMessage>}
-    <p className="ln-native-help">{uiAttribute('设备列表来自 Host 的登录登记，不是物理设备指纹。清空浏览器存储后重新登录会登记为新设备，旧行保留“已撤销”或最近使用记录。')}</p>
+    <p className="ln-native-help">{uiAttribute('设备列表来自登录记录，不是物理设备指纹。清空浏览器存储后重新登录会登记为新设备，旧行保留“已撤销”或最近使用记录。')}</p>
     <SurfaceDialog open={target !== null} title={uiAttribute('撤销这台设备的登录？')} description={uiAttribute('该设备上的会话会立即失效；它需要重新登录，或在 Desktop 重新扫码配对。这个操作不能恢复原来的登录。')} theme={theme} className="ln-room-dialog" onClose={() => { if (!writing.current) setConfirm(null) }}>
       <div className="ln-room-content">{target && <>
         <div className="ln-review-card">

@@ -37,7 +37,7 @@ export const COMPUTER_HINT_HELP_ID = 'ln-computer-hint-help'
 const RETRY_UNAVAILABLE = "这个面板还没有接入状态重读或设备发现，无法重新检查。"
 const RETRY_UNAVAILABLE_NO_PORT = "这里没有可用的检查入口：这台设备没有电脑画面接口，也没有接入设备发现。"
 const SETTINGS_UNAVAILABLE = "这个页面还没有接入设置入口；请手动打开「设置 › 设备」检查电脑服务。"
-const HELP_CONTENT = "电脑画面由当前 Host 提供，云端 Host 使用相同接口。屏控必须由目标 Host 提供并单独授权；设备离线时控制会停止，连接恢复后请重新授权。"
+const HELP_CONTENT = "电脑画面由当前连接的电脑提供，云端也需要提供电脑画面服务。要控制的电脑必须支持屏控并单独授权；设备离线时控制会停止，连接恢复后请重新授权。"
 
 export function computerHintModel(input: ComputerHintInput): ComputerHintModel {
   const canRetry = input.hasRefresh || input.hasRetryDiscovery
@@ -52,11 +52,11 @@ export function computerHintModel(input: ComputerHintInput): ComputerHintModel {
   const status = input.status
   // A failed read is a real verdict even when no status was ever received or the
   // last one is now stale; a pending/unknown read is not, so it stays quiet.
-  if (input.statusFailed) return { show: true, reason: 'check-failed', message: uiAttribute("没能确认这台电脑的状态；请重新检查连接。"), retry, settings, help }
+  if (input.statusFailed) return { show: true, reason: 'check-failed', message: uiAttribute("这台电脑的状态未确认，画面暂不可用。"), retry, settings, help }
   if (!status) return hidden
   if (status.ready && status.device) return hidden
   const reason: ComputerHintReason = status.configured === false ? 'not-configured' : !status.device ? 'device-missing' : 'not-ready'
-  const message = reason === 'not-configured' ? uiAttribute("这台主机还没有配置电脑服务。") : reason === 'device-missing' ? uiAttribute("目标主机暂时没有可查看的桌面。") : uiAttribute("电脑画面暂不可用。")
+  const message = reason === 'not-configured' ? uiAttribute("这台电脑还没有配置画面服务。") : reason === 'device-missing' ? uiAttribute("要查看的电脑暂时没有可用桌面。") : uiAttribute("电脑画面暂不可用。")
   return { show: true, reason, message, retry, settings, help }
 }
 

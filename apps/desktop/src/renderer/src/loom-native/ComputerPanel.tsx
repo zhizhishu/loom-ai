@@ -8,6 +8,7 @@ import { hostFeatureError, screenPoint } from './host-services'
 import { Icon, IconButton } from './icons'
 import { FormMessage } from './Controls'
 import { uiAttribute } from '../interface-language'
+import { presentErrorMessage } from '../error-message'
 
 const KEYS: Record<string, string> = { Enter:'enter', Tab:'tab', Backspace:'backspace', Delete:'delete', ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', Home:'home', End:'end', PageUp:'pageup', PageDown:'pagedown' }
 
@@ -201,7 +202,7 @@ export function ComputerPanel({ port, client, agent = null, theme = 'day', retry
   return <section className="ln-computer-panel" aria-label={uiAttribute("电脑控制")}>
     <div className="ln-computer-title"><div><strong>{uiAttribute("电脑")}</strong><span>{control ? uiAttribute("由你控制") : view ? uiAttribute("仅查看") : uiAttribute("未连接")}</span></div><IconButton icon="refresh" label={uiAttribute("检查电脑连接")} disabled={busy || !!view} onClick={() => { void refreshStatus() }}/></div>
     <p className="ln-computer-scope">{uiAttribute("先允许查看屏幕；点一下画面立即接管鼠标和键盘，最长五分钟，可点“交还助手”停止。")}</p>
-    {error && <FormMessage error>{error}</FormMessage>}
+    {error && <><FormMessage error>{uiAttribute(presentErrorMessage(error))}</FormMessage>{presentErrorMessage(error) !== error && <details><summary>{uiAttribute('诊断详情')}</summary><pre>{error}</pre></details>}</>}
     <ComputerUnavailableHint status={status} viewActive={!!view} busy={busy} hasPort={!!port} statusFailed={statusCheckFailed} refreshStatus={port ? refreshStatus : undefined} retryDiscovery={retryDiscovery} openSettings={openSettings}/>
     <div ref={screen} className={`ln-computer-screen${control ? ' is-controlled' : ''}`} tabIndex={control ? 0 : -1} role={control ? 'application' : undefined} aria-label={control ? uiAttribute("远程桌面输入区域；Escape交还助手") : uiAttribute("所选电脑屏幕；点击接管")} onKeyDown={event => {
       if (!controlRef.current) return

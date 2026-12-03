@@ -243,7 +243,7 @@ describe('assistant Runtime catalogue', () => {
   })
 
   it('fails instead of inventing a catalogue when the read returns nothing usable', async () => {
-    await expect(readAssistantRuntimeOptions(client(vi.fn(async () => null)))).rejects.toThrow('智能体安装列表')
+    await expect(readAssistantRuntimeOptions(client(vi.fn(async () => null)))).rejects.toThrow('AI 引擎安装列表暂时无法读取。')
   })
 
   it('names Pi as the built-in primary brain in every installation state', async () => {
@@ -271,7 +271,7 @@ describe('assistant Runtime catalogue', () => {
     // A machine without Pi gets an instruction, not a grey row that never explains itself.
     const absent = await readAssistantRuntimeOptions(client(vi.fn(async () => [])))
     expect(assistantRuntimeAvailabilityLabel(absent.find(option => option.kind === 'pi')!))
-      .toBe('内置主助手需要连接本机 Pi 运行环境')
+      .toBe('内置主助手需要连接本机 Pi')
     expect(assistantRuntimeAvailabilityLabel(absent.find(option => option.kind === 'claude-code-cli')!))
       .toBe('主机尚未发现')
 
@@ -364,7 +364,7 @@ describe('assistant Runtime choice and save', () => {
     ]) {
       await expect(saveAssistantRuntime({
         client: client(request), agent: profile, choice: { ...choice, piPurge: invalid }
-      })).rejects.toThrow('Pi Purge')
+      })).rejects.toThrow('助手人格仅支持 Pi，可关闭或补充设定；开启时必须填写不超过 16 KB 的人格提示词。')
     }
     expect(request).toHaveBeenCalledTimes(1)
 

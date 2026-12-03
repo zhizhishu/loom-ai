@@ -207,7 +207,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
       if (result.status === 'rejected') throw new Error(result.message)
       setPendingCheck(null)
       setNotice(current === 'rescan'
-        ? t('已请求主机重新发现程序；下面显示的是重新读取到的结果。')
+        ? t('已请求当前连接的电脑重新发现程序；下面显示的是重新读取到的结果。')
         : t('检查已返回；是否就绪以下方状态为准，不会自动切换助手或模型。'))
       await load()
     } catch (cause) {
@@ -223,7 +223,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
   const platform = runtime?.status === 'ready' ? runtime.platform : null
   return <div className="ln-settings-block">
     <div className="ln-panel-title">
-      <div><h3>{t('你的 Agent')}</h3><small>{t('四种执行引擎，同一套协作体验。')}</small></div>
+      <div><h3>{t('你的 Agent')}</h3><small>{t('四种 AI 引擎，同一套协作体验。')}</small></div>
       <button type="button" className="ln-action" disabled={busy || loading} onClick={() => { setError(''); setPendingCheck('rescan') }}><Icon name="refresh" size={14}/>{t('重新发现')}</button>
     </div>
     {runtime?.status === 'error' && <FormMessage error>{runtime.message}</FormMessage>}
@@ -250,7 +250,7 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
           {ready && <Icon name="check" size={17}/>}
         </div>
         <p>{entry.installable
-          ? t('使用当前主机上的原生客户端，不修改它自己的全局模型设置。')
+          ? t('使用当前连接电脑上的原生客户端，不修改它自己的全局模型设置。')
           : t('这个引擎在 LOOM 里仍是候选，当前版本不提供安装、连接或检查入口。')}</p>
         {runtimeNeedsInstall(card) && entry.installable && <RuntimeInstallHint runtimeKind={entry.value} platform={platform}/>}
         <div className="ln-runtime-facts">
@@ -264,26 +264,26 @@ export function RuntimeSection({ environment, theme, threadId, onChanged, onConn
           <p>{card?.check.failure?.summary || card?.discovery.diagnosticCode || t('找到程序不等于账号、模型和执行权限已经就绪。')}</p>
         </details>
         {actions && <div className="ln-runtime-actions">
-          <button type="button" className="ln-action" data-testid={`runtime-check-${entry.value}`} disabled={busy || !detected} title={detected ? undefined : t('主机还没有发现这个引擎的程序；先按官方指南安装。')} onClick={() => { setError(''); setPendingCheck(entry.value) }}>{t('检查可用性')}</button>
+          <button type="button" className="ln-action" data-testid={`runtime-check-${entry.value}`} disabled={busy || !detected} title={detected ? undefined : t('当前连接的电脑还没有发现这个引擎的程序；先按官方指南安装。')} onClick={() => { setError(''); setPendingCheck(entry.value) }}>{t('检查可用性')}</button>
           <button type="button" className="ln-action" aria-label={t('{0} 连接设置', entry.label)} disabled={busy} onClick={() => setConnectionRuntime(entry.value)}>{t('连接设置')}</button>
           <button type="button" className="ln-action" onClick={() => onConnections(entry.value)}>{t('查看能力')}</button>
         </div>}
       </article>
     })}</div>
     <div className="ln-native-next">
-      <div><strong>{t('给助手选择运行端和模型')}</strong><p>{t('同一位助手可以切换引擎；创建群聊不会自动启动任务。')}</p></div>
+      <div><strong>{t('给助手选择 AI 引擎和模型')}</strong><p>{t('同一位助手可以切换引擎；创建群聊不会自动启动任务。')}</p></div>
       <button type="button" className="ln-action is-primary" onClick={onManageAssistants}>{t('管理助手')}</button>
     </div>
     <SurfaceDialog
       open={pendingCheck !== null}
-      title={pendingCheck === 'rescan' ? t('重新发现运行端？') : t('检查这个 Agent？')}
-      description={t('由当前主机执行，不会发送工作任务，也不会更换模型。')}
+      title={pendingCheck === 'rescan' ? t('重新发现 AI 引擎？') : t('检查这个 Agent？')}
+      description={t('由当前连接的电脑执行，不会发送工作任务，也不会更换模型。')}
       theme={theme}
       onClose={() => { if (!busy) setPendingCheck(null) }}
       className="ln-room-dialog">
       <div className="ln-room-content">
         <p className="ln-native-help">{pendingCheck === 'rescan'
-          ? t('主机可能读取登录 Shell 的环境来寻找程序，不会修改四个客户端自己的配置。')
+          ? t('当前连接的电脑可能读取登录 Shell 的环境来寻找程序，不会修改四个客户端自己的配置。')
           : t('这项检查会启动原生 CLI，可能加载它已有的扩展或 Hook、访问它自己的登录态。检查结果与找到的路径分开显示。')}</p>
         {error && <FormMessage error>{error}</FormMessage>}
         <footer className="ln-form-actions">
@@ -549,8 +549,8 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       <div className="ln-native-filter">
         <ChoiceMenu
           value={runtimeFilter}
-          choices={[{ value: 'all', label: t('全部运行端') }, ...RUNTIMES.map(row => ({ value: row.value, label: row.label }))]}
-          label={t('筛选能力运行端')}
+          choices={[{ value: 'all', label: t('全部 AI 引擎') }, ...RUNTIMES.map(row => ({ value: row.value, label: row.label }))]}
+          label={t('筛选能力的 AI 引擎')}
           theme={theme}
           disabled={busy}
           onChange={setRuntimeFilter}/>
@@ -564,7 +564,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
       {discoveryError && <FormMessage error>{catalog
         ? t('原生能力清单这次没有读到，下面是上次读到的结果：{0}', discoveryError)
         : t('原生能力清单暂时无法读取：{0}', discoveryError)}</FormMessage>}
-      {loading && !catalog && <p className="ln-inspector-empty" aria-busy="true">{t('正在读取主机声明的能力…')}</p>}
+      {loading && !catalog && <p className="ln-inspector-empty" aria-busy="true">{t('正在读取当前连接电脑提供的能力…')}</p>}
       {(!loading || catalog) && <>
         {filtered.map(item => <article className="ln-native-resource" key={item.sourceId}>
           <span className="ln-native-type"><Icon name={KIND_ICON[item.kind]} size={18}/></span>
@@ -588,7 +588,7 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
         {!filtered.length && !discoveryError && !loading && <div className="ln-native-empty">
           <Icon name={KIND_ICON[kind]} size={28}/>
           <strong>{t('没有发现这一类能力')}</strong>
-          <p>{t('这里只显示当前主机已声明的配置，不是浏览器电脑上的文件。')}</p>
+          <p>{t('这里只显示当前连接电脑提供的配置，不是浏览器所在设备的文件。')}</p>
         </div>}
         {catalog?.sources && <details className="ln-native-source ln-source-diagnostics">
           <summary>{t('扫描了哪些来源 · {0} 项', catalog.sources.length)}</summary>
@@ -619,11 +619,11 @@ export function ConnectionsSection({ environment, theme, threadId, onChanged, on
         <div className="ln-review-card">
           <h3>{review.item.name}</h3>
           <p>{review.item.sourcePath}</p>
-          <p>{t('来源运行端：{0}', runtimeLabel(review.item.runtime))}</p>
+          <p>{t('来源 AI 引擎：{0}', runtimeLabel(review.item.runtime))}</p>
           {review.inspection && <p>{t('检查入口：{0}', review.inspection.sourcePath)}</p>}
-          {review.item.kind === 'mcp' && review.item.masked && maskedSummary(review.item.masked) && <p>{t('主机脱敏后的定义：{0}', maskedSummary(review.item.masked))}</p>}
+          {review.item.kind === 'mcp' && review.item.masked && maskedSummary(review.item.masked) && <p>{t('当前连接电脑脱敏后的定义：{0}', maskedSummary(review.item.masked))}</p>}
           {review.item.kind === 'mcp'
-            ? <p>{t('连接正文与账号值保留在主机。导入后默认停用、未分配；密钥不会出现在这个页面。')}</p>
+            ? <p>{t('连接正文与账号值保留在当前连接的电脑。导入后默认停用、未分配；密钥不会出现在这个页面。')}</p>
             : review.preview?.available
               ? <pre>{review.preview.content?.text}</pre>
               : review.preview ? <p>{review.preview.reason?.message || t('原生定义不支持直接导入。')}</p> : null}
@@ -736,7 +736,9 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
       const ticket = await nodeApi.pair()
       if (alive.current) setPairing(ticket)
     } catch (cause) {
-      if (alive.current) setPairError(pairFailure(nodeErrorCode(cause)))
+      if (alive.current) setPairError(nodeErrorCode(cause) === 'nodes_unavailable'
+        ? t('LOOM 服务的设备连接尚未开启，请在远程连接里开启 Web 服务后重新读取。')
+        : pairFailure(nodeErrorCode(cause)))
     } finally {
       acting.current = false
       if (alive.current) setBusy(false)
@@ -772,17 +774,19 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
   const empty = nodes !== null && remoteNodes(nodes).length === 0
   return <>
     <PairedDevicesSection environment={environment} theme={theme}/>
-    <section className="ln-settings-block" aria-label={t('执行节点')}>
+    <section className="ln-settings-block" aria-label={t('执行设备')}>
       <div className="ln-panel-title">
-        <div><h3>{t('执行节点')}</h3><small>{t('本机与拨入的机器都是这份 Core 的执行节点，任务各自在自己的工作区里执行。')}</small></div>
+        <div><h3>{t('执行设备')}</h3><small>{t('本机与配对电脑都连接到这份 LOOM 服务，任务各自在自己的工作区里执行。')}</small></div>
         <button type="button" className="ln-action" disabled={busy} onClick={() => { setPairOpen(true); void openPairing() }}><Icon name="plus" size={14}/>{t('连接另一台电脑')}</button>
       </div>
-      {refreshError && <FormMessage error>{t('节点列表暂时无法刷新，上次读到的列表还留着。')}</FormMessage>}
+      {refreshError && <FormMessage error>{t('执行设备列表暂时无法刷新，已保留上次读到的列表。')}</FormMessage>}
       {readError
         ? <div className="ln-native-empty" role="alert">
           <Icon name="computer" size={28}/>
-          <strong>{t('节点列表读取失败')}</strong>
-          <p>{listFailureDetail(readError)}</p>
+          <strong>{t('执行设备列表读取失败')}</strong>
+          <p>{readError === 'nodes_unavailable'
+            ? t('LOOM 服务的设备连接尚未开启，请在远程连接里开启 Web 服务后重新读取。')
+            : listFailureDetail(readError)}</p>
           <button type="button" className="ln-action" onClick={() => { void read() }}>{t('重新读取')}</button>
         </div>
         : <>
@@ -791,16 +795,16 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
             const local = node.role === 'local'
             const revoked = node.revokedAt !== null
             const blockedReason = local
-              ? t('本机节点跟随这份 Core，不能单独撤销。')
-              : !node.revocable ? t('这份 Core 没有把这台节点标为可撤销。') : undefined
+              ? t('本机执行设备随 LOOM 服务运行，不能单独撤销。')
+              : !node.revocable ? t('LOOM 服务未允许撤销这台执行设备。') : undefined
             return <article className="ln-native-resource" key={node.nodeId} data-node-id={node.nodeId} data-node-status={node.status} data-node-role={node.role}>
               <span className="ln-native-type"><Icon name="computer" size={19}/></span>
               <div className="ln-native-resource-copy">
                 <strong>{node.displayName || node.nodeId}</strong>
                 <p>{roleLabel(node)} · {state.text} · {runSummary(node)}</p>
-                <small>{nodeMeta(node, now)}</small>
+                <details><summary>{t('诊断详情')}</summary><small>{nodeMeta(node, now)}</small></details>
                 {node.clis.length > 0 && <details className="ln-native-source">
-                  <summary>{t('这台节点上报的 CLI · {0} 项', node.clis.length)}</summary>
+                  <summary>{t('这台设备报告的 AI 引擎 · {0} 项', node.clis.length)}</summary>
                   {node.clis.map(cli => <p key={`${cli.adapterKind}:${cli.path}`}>
                     {cli.adapterKind} · {cli.version || t('版本未上报')} · {cliPresentation(node, cli, now).status}
                     <br/><small>{cli.path}</small>
@@ -819,15 +823,15 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
           })}
           {empty && <div className="ln-native-empty">
             <Icon name="computer" size={28}/>
-            <strong>{t('还没有拨入的节点')}</strong>
-            <p>{t('另一台电脑运行 loom-node 后凭配对码拨进来；本机节点由这份 Core 自己上报。')}</p>
+            <strong>{t('还没有连接的执行设备')}</strong>
+            <p>{t('在另一台电脑运行配对命令即可连接；本机执行设备由 LOOM 服务报告。')}</p>
           </div>}
         </>}
-      <p className="ln-native-help">{t('配对执行节点不会自动开放远程屏幕。屏控必须由目标 Host 提供并单独授权；工作位置还需要为助手选择已准备好的工作区。')}</p>
+      <p className="ln-native-help">{t('配对执行设备不会自动开放远程屏幕。要控制的电脑必须提供屏控并单独授权；工作位置还需要为助手选择已准备好的工作区。')}</p>
     </section>
     <SurfaceDialog
       open={pairOpen}
-      title={t('连接执行节点')}
+      title={t('连接执行设备')}
       description={t('配对码只交给你信任的机器；这个页面不会替你安装软件，也不会复制账号。')}
       theme={theme}
       className="ln-room-dialog"
@@ -837,13 +841,13 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
         {pairError && <FormMessage error>{pairError}</FormMessage>}
         {pairing && <>
           <div className="ln-pair-code">{pairing.pairingCode}</div>
-          <p className="ln-native-help">{t('有效期 {0} 秒。节点必须能够访问下面的 Host 地址。', pairing.expiresInSeconds)}</p>
+          <p className="ln-native-help">{t('有效期 {0} 秒。执行设备必须能够访问下面的 LOOM 服务地址。', pairing.expiresInSeconds)}</p>
           <code className="ln-pair-origin">{pairing.connectUrl}</code>
           <div className="ln-review-card">
             <h3>{t('在另一台电脑上运行')}</h3>
             <pre>{pairingCommand(pairing)}</pre>
           </div>
-          {pairing.reachabilityWarning && <FormMessage>{t('当前地址来自本机监听设置，其他机器可能无法访问。请先配置可到达、受认证的 Host 地址，不要关闭认证。')}</FormMessage>}
+          {pairing.reachabilityWarning && <FormMessage>{t('当前地址来自本机监听设置，其他电脑可能无法访问。请先配置可到达、受认证的 LOOM 服务地址，不要关闭认证。')}</FormMessage>}
         </>}
         <footer className="ln-form-actions">
           <button type="button" className="ln-action" disabled={busy} onClick={() => { setPairOpen(false); setPairError('') }}>{t('关闭')}</button>
@@ -852,9 +856,9 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
     </SurfaceDialog>
     <SurfaceDialog
       open={revoking !== null}
-      title={t('撤销这台节点的配对？')}
+      title={t('撤销这台执行设备的配对？')}
       description={revoking && revoking.activeRunCount > 0
-        ? t('这台节点还有在途执行。输入节点名才能继续：令牌立即失效，在途进程由节点自己结束并上报；磁盘上的文件仍然保留。')
+        ? t('这台设备还有进行中的任务。输入设备名才能继续：配对凭据立即失效，进行中的进程由设备自行结束并报告；磁盘上的文件仍然保留。')
         : t('令牌立即失效，不能再领新任务。磁盘上的文件仍然保留。')}
       theme={theme}
       className="ln-room-dialog"
@@ -863,7 +867,7 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
         <div className="ln-review-card">
           <h3>{revokeTarget?.expected ?? revoking.nodeId}</h3>
           <p>{roleLabel(revoking)} · {statusLabel(revoking).text} · {runSummary(revoking)}</p>
-          <small>{nodeMeta(revoking, now)}</small>
+          <details><summary>{t('诊断详情')}</summary><small>{nodeMeta(revoking, now)}</small></details>
         </div>
         {revoking.activeRunCount > 0 && <label className="ln-field">
           <span>{t('输入 {0} 以确认', revokeTarget?.expected ?? '')}</span>
@@ -874,7 +878,7 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
             placeholder={revokeTarget?.expected}
             autoComplete="off"
             spellCheck={false}
-            aria-label={t('输入节点名以确认撤销')}/>
+            aria-label={t('输入设备名以确认撤销')}/>
         </label>}
         {error && <FormMessage error>{error}</FormMessage>}
         <footer className="ln-form-actions">

@@ -2,6 +2,7 @@ import { LearnedSkillsPanel } from './LearnedSkillsPanel'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AssistantCreateWizard } from './AssistantCreateWizard'
 import './assistant-studio.css'
+import { presentErrorMessage } from '../error-message'
 import { displayAgentName, displayAgentRole } from '../seed-copy'
 import { ASSISTANT_ROLE_STARTERS } from './assistant-starters'
 import type { MemberRuntimeConfiguration, PermissionOptionDescriptor, PiPurgeSelection } from '@contracts'
@@ -46,7 +47,7 @@ export async function saveAssistantRuntimeFromStudio({ client, agent, choice }: 
     const result = await saveAssistantRuntime({ client, agent, choice })
     return { status: 'saved', version: result.version }
   } catch (cause) {
-    return { status: 'failed', message: cause instanceof Error ? cause.message : uiAttribute('配置未保存，请核对后重试。') }
+    return { status: 'failed', message: cause instanceof Error ? cause.message : uiAttribute('配置保存结果未确认，请重新载入后核对。') }
   }
 }
 
@@ -99,7 +100,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
     let active = true
     setLoadingRuntime(true)
     void readAssistantRuntimeOptions(environment.client).then(value => { if (active) setOptions(value) })
-      .catch(cause => { if (active) setError(cause instanceof Error ? cause.message : uiAttribute('无法读取运行端。')) })
+      .catch(cause => { if (active) setError(cause instanceof Error ? cause.message : uiAttribute('无法读取 AI 引擎。')) })
       .finally(() => { if (active) setLoadingRuntime(false) })
     return () => { active = false }
   }, [environment.client, open])
@@ -126,7 +127,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
         : await createAssistant({ client: environment.client, identity, commandId: createCommandId.current ??= crypto.randomUUID() })
       if (ticket !== generation.current) return
       setLocal(next); setSelected(next.agentId); setBaseline(JSON.stringify(assistantIdentityOf(next))); setIdentity(assistantIdentityOf(next)); setIdentityTouched({})
-      setMessage(local ? uiAttribute('助手资料已保存。') : uiAttribute('助手已创建。接下来为它选择运行端和能力。'))
+      setMessage(local ? uiAttribute('助手资料已保存。') : uiAttribute('助手已创建。接下来为它选择 AI 引擎和能力。'))
       await onRefresh()
     } catch (cause) { if (ticket === generation.current) setError(cause instanceof Error ? cause.message : uiAttribute('保存未完成，输入仍保留。')) }
     finally { if (ticket === generation.current) setBusy(false) }
@@ -145,7 +146,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
       setLocal(next); setSelected(next.agentId)
       setMessage(avatarRef ? uiAttribute('头像已保存。') : uiAttribute('已恢复自动头像。'))
       await onRefresh()
-    } catch (cause) { if (ticket === generation.current) setError(cause instanceof Error ? cause.message : uiAttribute('头像未保存，请重试。')) }
+    } catch (cause) { if (ticket === generation.current) setError(cause instanceof Error ? cause.message : uiAttribute('头像保存结果未确认，请重新载入后核对。')) }
     finally { if (ticket === generation.current) setAvatarBusy(false) }
   }
   const explicitModel = runtime?.model.mode === 'explicit' ? runtime.model : null
@@ -187,7 +188,7 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
       setLocal({ ...local, version: result.version, runtimeConfiguration: runtime }); setRuntimeBase(JSON.stringify(runtime))
       setDangerConfirm(false); setMessage(uiAttribute('已保存，下次运行生效。'))
       await onRefresh()
-    } catch (cause) { if (ticket === generation.current) setError(cause instanceof Error ? cause.message : uiAttribute('配置未保存，请核对后重试。')) }
+    } catch (cause) { if (ticket === generation.current) setError(cause instanceof Error ? cause.message : uiAttribute('配置保存结果未确认，请重新载入后核对。')) }
     finally { if (ticket === generation.current) setBusy(false) }
   }
   // A Pi Purge Append draft can only be applied when Core issues a workspace file
@@ -200,8 +201,8 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
   const purgeDirty = JSON.stringify(draftPurge) !== JSON.stringify(savedPurge)
   // 口径照上游 pi-purge.ts:263（`已开启（${mode}），每轮注入 ${body.length} 字符`）。
   const purgeStatus = !savedPurge || savedPurge.mode === 'off'
-    ? uiAttribute('已保存：关闭（Off）— 不注入人格，只使用 Pi 原始系统提示词。')
-    : uiAttribute("已保存：追加（Append）— 每轮注入 {0} 字符，并保留 Pi 原始系统提示词。", savedPurge.persona.length)
+    ? uiAttribute('已保存：关闭 — 不补充人格，只使用 Pi 原有设定。')
+    : uiAttribute("已保存：补充设定 — 每轮加入 {0} 字符，并保留 Pi 原有设定。", savedPurge.persona.length)
   // Both 「运行与权限」and 「人格」save through one path, so a permission change
   // (including the one-click Pi file grant) still gets its own confirmation.
   const requestSave = () => { if (changedDangerous.length) setDangerConfirm(true); else void saveRuntime() }
@@ -214,24 +215,26 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
         onChange={encoded => updatePermission(descriptor.key, JSON.parse(encoded))} choices={descriptor.choices.map(choice => ({ value: JSON.stringify(choice.value), label: choice.label }))}/>
       : descriptor.valueType === 'boolean' ? <button type="button" className="ln-toggle" role="switch" aria-checked={value === true} aria-label={descriptor.label} disabled={disabled} onClick={() => updatePermission(descriptor.key, value !== true)}><i/></button>
       : descriptor.valueType === 'rule_list' ? <div className="ln-review-card"><pre>{JSON.stringify(value ?? [],null,2)}</pre><small>{<UiText zh={"保留原生结构化权限规则，本页不会把它转换成普通文本。"} />}</small></div>
-      : <><textarea aria-label={descriptor.label} value={Array.isArray(value) ? value.join('\n') : ''} disabled={disabled} placeholder={uiAttribute("每行一项")} onChange={event => updatePermission(descriptor.key, event.target.value.split('\n').map(line => line.trim()).filter(Boolean))}/><small>{<UiText zh={"每行一项，格式由当前运行端校验。"} />}</small></>}
+      : <><textarea aria-label={descriptor.label} value={Array.isArray(value) ? value.join('\n') : ''} disabled={disabled} placeholder={uiAttribute("每行一项")} onChange={event => updatePermission(descriptor.key, event.target.value.split('\n').map(line => line.trim()).filter(Boolean))}/><small>{<UiText zh={"每行一项，格式由当前 AI 引擎校验。"} />}</small></>}
       <small>{descriptor.unsupportedReason || descriptor.description}{descriptor.risk !== 'normal' ? ` ${uiAttribute('· 变更前将单独确认范围')}` : ''}</small>
     </label>
   }
   // The one-click repair sits next to whichever tab the user is editing, because
   // the append switch (人格) and the file policy (运行与权限) are two tabs apart.
-  const purgeGrantWarning = piPurgeNeedsFileGrant(runtime) ? <section className="ln-review-card" aria-label={uiAttribute("Pi Purge 文件权限提示")}>
-    <h3>{<UiText zh={"追加（Append）需要工作目录文件权限"} />}</h3>
-    <p>{<UiText zh={"当前「文件与任务权限」是原生或未设置，Core 会在保存时拒绝这个组合（pi_purge_requires_file_grant）。"} />}</p>
+  const purgeGrantWarning = piPurgeNeedsFileGrant(runtime) ? <section className="ln-review-card" aria-label={uiAttribute("人格设定文件权限提示")}>
+    <h3>{<UiText zh={"补充设定需要工作目录文件权限"} />}</h3>
+    <p>{<UiText zh={"当前文件权限设置不支持保存补充设定。"} />}</p>
+    <details><summary>{uiAttribute('诊断详情')}</summary><code>pi_purge_requires_file_grant</code></details>
     <button type="button" className="ln-action" disabled={busy} onClick={() => setRuntime(current => current ? withPiPurgeFileGrant(current) : current)}>{<UiText zh={"设为读写工作目录"} />}</button>
   </section> : null
+  const errorNotice = error && <><FormMessage error>{uiAttribute(presentErrorMessage(error))}</FormMessage>{presentErrorMessage(error) !== error && <details><summary>{uiAttribute('诊断详情')}</summary><pre>{error}</pre></details>}</>
   return <SurfaceDialog open={open} title={uiAttribute("助手管理")} theme={theme} onClose={() => guard(onClose)} className="ln-studio" presentation="page" closeLabel={uiAttribute("返回对话")}>
     <div className="ln-studio-layout"><aside className="ln-studio-roster" aria-label={uiAttribute("助手名单")}>
       {liveAgents.map(agent => <button type="button" data-testid={`assistant-person-${agent.agentId}`} className={`ln-studio-person ${selected === agent.agentId ? 'is-selected' : ''}`} key={agent.agentId} onClick={() => guard(() => choose(agent))}><Avatar agent={agent} size={32}/><span><strong>{displayAgentName(agent)}</strong><small>{displayAgentRole(agent) || uiAttribute('助手')}</small></span></button>)}
       <button type="button" className={`ln-studio-person ${!selected ? 'is-selected' : ''}`} onClick={() => guard(() => choose(null))}><Icon name="plus" size={25}/><span><strong>{<UiText zh={"新建助手"} />}</strong></span></button>
     </aside><div className="ln-studio-main">{!local ? <AssistantCreateWizard environment={environment} agents={agents} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onOpenConnections={onOpenConnections}
       onCreated={async (created, threadId) => { choose(created); await onRefresh(); if (threadId && onCreatedConversation) { onClose(); await onCreatedConversation(threadId) } }} /> : <><div className="ln-studio-identity"><Avatar agent={local} name={identity.name || uiAttribute('新助手')} size={48}/><div><h3>{local ? displayAgentName(local) : uiAttribute('新助手')}</h3><p>{local ? displayAgentRole(local) || uiAttribute('定义职责，配好能力，再开始协作。') : uiAttribute('从用途开始，不需要写很长的提示词。')}</p></div></div>
-      <nav className="ln-segment-tabs ln-studio-tabs" aria-label={uiAttribute("助手配置分区")}>{(['identity','capabilities','runtime','persona','location','learned'] as const).map((value,index) => <button type="button" key={value} data-testid={`assistant-tab-${value}`} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{[uiAttribute('资料'),uiAttribute('能力'),uiAttribute('运行与权限'),uiAttribute('人格'),uiAttribute('工作位置'),uiAttribute('学到')][index]}</button>)}</nav>
+      <nav className="ln-segment-tabs ln-studio-tabs" aria-label={uiAttribute("助手配置分区")}>{(['identity','capabilities','runtime','persona','location','learned'] as const).map((value,index) => <button type="button" key={value} data-testid={`assistant-tab-${value}`} className={tab === value ? 'is-selected' : ''} disabled={!local && value !== 'identity'} onClick={() => guard(() => setTab(value))}>{[uiAttribute('资料'),uiAttribute('能力'),uiAttribute('引擎与权限'),uiAttribute('人格'),uiAttribute('工作位置'),uiAttribute('学到')][index]}</button>)}</nav>
       <div className="ln-studio-content">
         {tab === 'learned' && <AssistantLearnedTab environment={environment} agent={local}/>}
         {tab === 'identity' && <>
@@ -244,17 +247,17 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
           <label className="ln-field"><span>{<UiText zh={"沟通方式"} />}</span><input aria-label={uiAttribute("助手沟通方式")} value={identity.style.join(listSeparator)} onChange={event => patch({ style: event.target.value.split(/[、,，]/).map(value => value.trim()).filter(Boolean) })} placeholder={uiAttribute("例如：简洁、直接、讲清依据")}/><small>{<UiText zh={"多个词用逗号分隔。规则、工具和自动动作在“能力”里选择。"} />}</small></label>
           <details className="ln-cap-detail" style={{ marginLeft:0 }}><summary>{<UiText zh={"补充工作约定"} />}</summary><label className="ln-field" style={{ marginTop:10 }}><textarea aria-label={uiAttribute("补充工作约定")} value={identity.instructions ?? ''} onChange={event => patch({ instructions: event.target.value })}/><small>{<UiText zh={"仅修改这个助手，不覆盖项目规则或系统权限。"} />}</small></label></details>
           </section>
-          {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
-          <footer className="ln-form-actions"><small>{<UiText zh={"头像和既有运行配置不会被资料保存覆盖。"} />}</small><button type="button" className="ln-action is-primary" disabled={busy || !identityDirty || !identity.name.trim()} onClick={() => { void saveIdentity() }}>{busy ? uiAttribute('保存中…') : local ? uiAttribute('保存资料') : uiAttribute('创建助手')}</button></footer>
+          {errorNotice}{message && <FormMessage>{message}</FormMessage>}
+          <footer className="ln-form-actions"><small>{<UiText zh={"保存资料不会覆盖头像和已有的引擎配置。"} />}</small><button type="button" className="ln-action is-primary" disabled={busy || !identityDirty || !identity.name.trim()} onClick={() => { void saveIdentity() }}>{busy ? uiAttribute('保存中…') : local ? uiAttribute('保存资料') : uiAttribute('创建助手')}</button></footer>
           </section>
         </>}
         {tab === 'capabilities' && local && <AssistantCapabilityEditor key={`${local.agentId}:${catalogEpoch}`} environment={environment} agent={local} threadId={threadId} theme={theme} onDirtyChange={setCapDirty} onBusyChange={setWizardBusy} onSaved={() => { void onRefresh() }}/>}
         {tab === 'location' && local && <ExecutionPanel environment={environment} agentId={local.agentId} threadId={threadId} theme={theme} onDirtyChange={setLocationDirty} onSaved={() => { void onRefresh() }}/>}
         {tab === 'runtime' && local && <>
           <section className="ln-settings-card-stack">
-          <section className="ln-settings-card" aria-label={uiAttribute("运行端")}>
-            <div className="ln-settings-card-head"><div><h3>{<UiText zh={"运行端"} />}</h3><p>{<UiText zh={"仅支持 Claude、Codex、DSH 和 Pi。配置跟随当前助手，不改全局默认。"} />}</p></div>{loadingRuntime && <span className="ln-status-pill">{<UiText zh={"读取中"} />}</span>}</div>
-            <div className="ln-runtime-select-grid" aria-label={uiAttribute("助手运行端")}>
+          <section className="ln-settings-card" aria-label={uiAttribute("AI 引擎")}>
+            <div className="ln-settings-card-head"><div><h3>{<UiText zh={"AI 引擎"} />}</h3><p>{<UiText zh={"仅支持 Claude、Codex、DSH 和 Pi。配置跟随当前助手，不改全局默认。"} />}</p></div>{loadingRuntime && <span className="ln-status-pill">{<UiText zh={"读取中"} />}</span>}</div>
+            <div className="ln-runtime-select-grid" aria-label={uiAttribute("助手的 AI 引擎")}>
               {options.map(row => <button type="button" aria-pressed={runtime?.adapterKind === row.kind} key={row.kind} data-testid={`assistant-runtime-${row.kind}`}
                 className={runtime?.adapterKind === row.kind ? 'is-selected' : ''} disabled={busy || loadingRuntime || !row.usable} onClick={() => switchRuntime(row.kind)}>
                 <span className={`ln-runtime-mark is-${row.kind}`}>{row.kind === 'pi' ? 'π' : row.kind === 'claude-code-cli' ? 'C' : row.kind === 'codex-cli' ? '◧' : 'D'}</span>
@@ -263,40 +266,40 @@ export function AssistantStudio({ open, environment, agents, initialAgentId, ini
               </button>)}
             </div>
           </section>
-          {runtime && !Object.hasOwn(ASSISTANT_RUNTIME_REGISTRY,runtime.adapterKind) && <FormMessage>{<UiText zh={"此助手使用的既有运行端不在本期四种选项中，原配置已保留。"} />}</FormMessage>}
+          {runtime && !Object.hasOwn(ASSISTANT_RUNTIME_REGISTRY,runtime.adapterKind) && <FormMessage>{<UiText zh={"此助手使用的既有 AI 引擎不在本期四种选项中，原配置已保留。"} />}</FormMessage>}
           {runtime && option && <>
             <section className="ln-settings-card" aria-label={uiAttribute("模型与权限")}>
             <label className="ln-field"><span>{<UiText zh={"模型"} />}</span><ChoiceMenu label={uiAttribute("助手模型")} theme={theme} disabled={busy} value={runtime.model.mode === 'explicit' ? runtime.model.modelId : '__default'} onChange={id => setRuntime(current => { if (!current) return current; if (id === '__default') return { ...current, model: { mode:'runtime_default' } }; const model = option.models.find(row => row.id === id); const source = model?.runtimeMetadata?.dshSource; return { ...current, model: { mode:'explicit', modelId:id, options:Object.fromEntries((model?.options ?? []).filter(item => item.defaultValue !== null).map(item => [item.key,item.defaultValue])), ...(source === 'native' || source === 'web' ? { dshSource:source } : {}) } } })} choices={[
-              { value:'__default', label:uiAttribute('使用运行端默认模型'), description:uiAttribute('不改动主机的全局模型配置') },
+              { value:'__default', label:uiAttribute('使用 AI 引擎的默认模型'), description:uiAttribute('不改动当前连接电脑的全局模型配置') },
               ...option.models.filter(model => !model.hidden && !model.deprecated).map(model => ({ value:model.id,label:model.displayName || model.id }))
             ]}/>{runtime.model.mode === 'explicit' && !option.models.some(model => runtime.model.mode === 'explicit' && model.id === runtime.model.modelId) && <small>{<UiText zh={"当前已保存的模型不在最新目录中："} />}{runtime.model.modelId}{<UiText zh={"。不会自动换成其他模型。"} />}</small>}</label>
             {explicitModel && selectedModel?.options.map(modelOption => <label className="ln-field" key={modelOption.key}><span>{modelOption.label}</span><ChoiceMenu theme={theme} label={modelOption.label} value={String(explicitModel.options[modelOption.key] ?? modelOption.defaultValue ?? '')} disabled={busy} onChange={value => setRuntime(current => current?.model.mode === 'explicit' ? { ...current, model: { ...current.model, options: { ...current.model.options, [modelOption.key]:value } } } : current)} choices={modelOption.values.map(choice => ({value:choice.value,label:choice.label}))}/></label>)}
             <div className="ln-panel-title"><h3>{<UiText zh={"权限与确认方式"} />}</h3></div>
-            {option.permissionOptions.length ? option.permissionOptions.map(permissionField) : <FormMessage>{<UiText zh={"当前运行端没有提供可编辑的权限选项。实际操作仍以运行时授权为准。"} />}</FormMessage>}
+            {option.permissionOptions.length ? option.permissionOptions.map(permissionField) : <FormMessage>{<UiText zh={"当前 AI 引擎没有提供可编辑的权限选项。实际操作仍以运行时授权为准。"} />}</FormMessage>}
             {purgeGrantWarning}
             <FormMessage>{<UiText zh={"运行中需要授权时，会在对话里向你确认。"} />}</FormMessage>
             </section>
           </>}
-          {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
+          {errorNotice}{message && <FormMessage>{message}</FormMessage>}
           <footer className="ln-form-actions"><small>{<UiText zh={"新配置从下次运行开始生效。"} />}{runtime?.adapterKind === 'pi' ? uiAttribute('人格设定在「人格」里。') : ''}</small><button type="button" className="ln-action is-primary" data-testid="assistant-save-runtime" disabled={saveDisabled} onClick={requestSave}>{busy ? uiAttribute('保存中…') : uiAttribute('保存运行配置')}</button></footer>
           </section>
         </>}
         {tab === 'persona' && local && (runtime?.adapterKind === 'pi' ? <>
-          <div className="ln-panel-title"><h3>{<UiText zh={"人格 · Pi Purge"} />}</h3><small>{<UiText zh={"只作用于这个 Pi 助手"} />}</small></div>
-          <p className="ln-native-help">{<UiText zh={"追加（Append）把下面的设定放在 Pi 原始系统提示词前面，不改写宿主提示词，也不扩大工具与文件授权。"} />}</p>
-          <section className="ln-review-card" aria-label={uiAttribute("Pi Purge 人格扩展")}>
-            <label className="ln-field"><span>{<UiText zh={"启用方式"} />}</span><ChoiceMenu testId="pi-purge-mode" label={uiAttribute("Pi Purge 模式")} theme={theme} value={runtime.piPurge?.mode ?? 'off'} disabled={busy} onChange={value => updatePiPurge({mode: value as 'off' | 'append'})} choices={[{ value:'off', label:uiAttribute('关闭'), description:'Off' }, { value:'append', label:uiAttribute('追加助手设定'), description:'Append' }]}/></label>
-            <label className="ln-field"><span>{<UiText zh={"导入 Markdown 人格"} />}</span><input aria-label={uiAttribute("导入 Markdown 人格")} type="file" accept=".md,text/markdown" disabled={busy} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importPersona(file) }}/><small>{<UiText zh={"读取 frontmatter 的 name/version/license，正文进入 Append；hash 是原始 Markdown 文件的内容摘要。"} />}</small></label>
-            <label className="ln-field"><span>{<UiText zh={"角色与偏好"} />}</span><textarea data-testid="pi-purge-persona" aria-label={uiAttribute("Pi Purge 人格提示词")} rows={6} maxLength={16 * 1024} disabled={busy} value={runtime.piPurge?.persona ?? ''} placeholder={uiAttribute("写清这个助手的角色、表达风格和任务偏好")} onChange={event => updatePiPurge({persona:event.target.value})}/><small>{purgeStatus}{purgeDirty ? ` ${uiAttribute('· 有未保存修改，保存后自下次运行开始生效。')}` : ''}</small></label>
+          <div className="ln-panel-title"><h3>{<UiText zh={"助手人格"} />}</h3><small>{<UiText zh={"只作用于这个 Pi 助手"} />}</small></div>
+          <p className="ln-native-help">{<UiText zh={"补充设定放在 Pi 原有设定前，并保留原文；不扩大工具与文件授权。"} />}</p>
+          <section className="ln-review-card" aria-label={uiAttribute("助手人格设定")}>
+            <label className="ln-field"><span>{<UiText zh={"启用方式"} />}</span><ChoiceMenu testId="pi-purge-mode" label={uiAttribute("人格启用方式")} theme={theme} value={runtime.piPurge?.mode ?? 'off'} disabled={busy} onChange={value => updatePiPurge({mode: value as 'off' | 'append'})} choices={[{ value:'off', label:uiAttribute('关闭'), description:uiAttribute('不补充设定') }, { value:'append', label:uiAttribute('在原有设定上补充') }]}/></label>
+            <label className="ln-field"><span>{<UiText zh={"导入 Markdown 人格"} />}</span><input aria-label={uiAttribute("导入 Markdown 人格")} type="file" accept=".md,text/markdown" disabled={busy} onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importPersona(file) }}/><small>{<UiText zh={"读取文件开头的名称、版本和许可信息，将正文作为补充设定；内容摘要用于核对原始文件。"} />}</small></label>
+            <label className="ln-field"><span>{<UiText zh={"角色与偏好"} />}</span><textarea data-testid="pi-purge-persona" aria-label={uiAttribute("助手人格提示词")} rows={6} maxLength={16 * 1024} disabled={busy} value={runtime.piPurge?.persona ?? ''} placeholder={uiAttribute("写清这个助手的角色、表达风格和任务偏好")} onChange={event => updatePiPurge({persona:event.target.value})}/><small>{purgeStatus}{purgeDirty ? ` ${uiAttribute('· 有未保存修改，保存后自下次运行开始生效。')}` : ''}</small></label>
             {runtime.piPurge?.source && <div className="ln-review-card" aria-label={uiAttribute("人格来源")}><h3>{<UiText zh={"导入来源"} />}</h3><p>{runtime.piPurge.source.name ? `${runtime.piPurge.source.name} · ` : ''}{runtime.piPurge.source.fileName}{runtime.piPurge.source.origin ? ` · ${runtime.piPurge.source.origin}` : ''}{runtime.piPurge.source.version ? ` · v${runtime.piPurge.source.version}` : ''}{runtime.piPurge.source.license ? ` · ${runtime.piPurge.source.license}` : ''}</p><p><small>SHA-256 {runtime.piPurge.source.sha256} {<UiText zh={"· 导入于"} />} {runtime.piPurge.source.importedAt}</small></p></div>}
           </section>
           {purgeGrantWarning}
-          {error && <FormMessage error>{error}</FormMessage>}{message && <FormMessage>{message}</FormMessage>}
+          {errorNotice}{message && <FormMessage>{message}</FormMessage>}
           <footer className="ln-form-actions"><small>{<UiText zh={"人格只改变表达方式，不改变这个助手的权限。"} />}</small><button type="button" className="ln-action is-primary" disabled={saveDisabled} onClick={requestSave}>{busy ? uiAttribute('保存中…') : uiAttribute('保存人格')}</button></footer>
-        </> : <FormMessage>{<UiText zh={"人格扩展只用于 Pi 运行端的内置主助手。请先在「运行与权限」里选择 Pi。"} />}</FormMessage>)}
+        </> : <FormMessage>{<UiText zh={"人格扩展只用于 Pi 的内置主助手。请先在「引擎与权限」里选择 Pi。"} />}</FormMessage>)}
       </div></>}
     </div></div>
     {pendingAction && <UnsavedNotice onKeep={() => setPendingAction(null)} onDiscard={() => { const action = pendingAction; setPendingAction(null); setCapDirty(false); setLocationDirty(false); if (!local) { try { sessionStorage.removeItem('loom.assistant.onboarding.v1'); sessionStorage.removeItem('loom.assistant.onboarding.attempt.v1') } catch { /* browser storage may be disabled */ } } if (local) { const restored = assistantIdentityOf(local); setIdentity(restored); setIdentityTouched({}); setBaseline(JSON.stringify(restored)); setRuntime(local.runtimeConfiguration); setRuntimeBase(JSON.stringify(local.runtimeConfiguration)); } action() }}/>}
-    <SurfaceDialog open={dangerConfirm} title={uiAttribute("确认权限配置")} description={uiAttribute("请核对作用范围。此保存不会自动批准当前等待中的工具操作。")} theme={theme} onClose={() => { if (!busy) setDangerConfirm(false) }} className="ln-room-dialog"><div className="ln-room-content">{changedDangerous.map(descriptor => <div className="ln-review-card" key={descriptor.key}><h3>{descriptor.label}</h3><p>{descriptor.description}</p>{descriptor.valueType === 'enum' && descriptor.choices.some(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key])) ? <p>{descriptor.choices.find(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key]))?.label}</p> : <pre>{JSON.stringify(runtime?.permissions.values[descriptor.key],null,2)}</pre>}</div>)}{error && <FormMessage error>{error}</FormMessage>}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setDangerConfirm(false)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" data-testid="assistant-confirm-save" disabled={busy} onClick={() => { void saveRuntime() }}>{<UiText zh={"确认并保存"} />}</button></footer></div></SurfaceDialog>
+    <SurfaceDialog open={dangerConfirm} title={uiAttribute("确认权限配置")} description={uiAttribute("请核对作用范围。此保存不会自动批准当前等待中的工具操作。")} theme={theme} onClose={() => { if (!busy) setDangerConfirm(false) }} className="ln-room-dialog"><div className="ln-room-content">{changedDangerous.map(descriptor => <div className="ln-review-card" key={descriptor.key}><h3>{descriptor.label}</h3><p>{descriptor.description}</p>{descriptor.valueType === 'enum' && descriptor.choices.some(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key])) ? <p>{descriptor.choices.find(choice => JSON.stringify(choice.value) === JSON.stringify(runtime?.permissions.values[descriptor.key]))?.label}</p> : <pre>{JSON.stringify(runtime?.permissions.values[descriptor.key],null,2)}</pre>}</div>)}{errorNotice}<footer className="ln-form-actions"><button type="button" className="ln-action" disabled={busy} onClick={() => setDangerConfirm(false)}>{<UiText zh={"取消"} />}</button><button type="button" className="ln-action is-primary" data-testid="assistant-confirm-save" disabled={busy} onClick={() => { void saveRuntime() }}>{<UiText zh={"确认并保存"} />}</button></footer></div></SurfaceDialog>
   </SurfaceDialog>
 }

@@ -33,7 +33,7 @@ describe('assistant setup is one resumable user operation',()=>{
  })
  it('never grants a Hook before there is a concrete runtime scope',()=>{
   const value=draft();value.capabilityKeys=['hook:cleanup']
-  expect(setupProblems(value)).toContain('选择运行端之后才能确认 Hook 的执行范围。')
+  expect(setupProblems(value)).toContain('选择 AI 引擎之后才能确认 Hook 的执行范围。')
  })
  it('creates an identity without starting a model or opening a room',async()=>{
   const value=draft(),env=environment(),attempt=newSetupAttempt(value)
@@ -65,8 +65,8 @@ describe('assistant setup is one resumable user operation',()=>{
   expect(call[1].command.piPurge).toEqual({mode:'append',persona:'Be concise and cite evidence.'})
   expect(call[1].command.permissions).toEqual(piRuntime.permissions)
   const empty={...draft(),runtime:{...runtime,piPurge:{mode:'append' as const,persona:'  '}}}
-  expect(setupProblems(empty)).toContain('追加人格（Append）需要填写助手设定。')
-  await expect(finishAssistantSetup(environment(),empty,newSetupAttempt(empty))).rejects.toThrow('Append')
+  expect(setupProblems(empty)).toContain('补充人格需要填写助手设定。')
+  await expect(finishAssistantSetup(environment(),empty,newSetupAttempt(empty))).rejects.toThrow('补充人格需要填写助手设定。')
  })
  it('does not accept edits to a definition whose command may already be running',async()=>{
   const value=draft(),attempt=newSetupAttempt(value)
