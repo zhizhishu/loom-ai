@@ -132,6 +132,7 @@ pub(super) fn reconcile(
         "skills.setGroupAssignments" => user!(SetSkillGroupAssignmentsCommand),
         "skills.delete" => user!(DeleteSkillCommand),
 
+        "memory.assign" => user!(AssignMemoryCommand),
         "memory.create" => user!(CreateMemoryCommand),
         "memory.revise" => user!(ReviseMemoryCommand),
         "memory.retire" => user!(RetireMemoryCommand),

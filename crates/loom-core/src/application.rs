@@ -217,7 +217,7 @@ use loom_core::{
         MemberUpdateInput, authorize_member_target, get_member, list_members, update_member,
     },
     memory::{
-        AcceptHearthReviewItemCommand, CreateMemoryCommand, ForgetMemoryCommand, MemoryService,
+        AcceptHearthReviewItemCommand, AssignMemoryCommand, CreateMemoryCommand, ForgetMemoryCommand, MemoryService,
         ReactivateMemoryCommand, RejectHearthReviewItemCommand, RetireMemoryCommand,
         ReviseMemoryCommand, ScheduleMemoryReviewCommand, SupersedeMemoriesCommand,
     },
@@ -11290,6 +11290,16 @@ impl Core {
                         .get(&database, &params.memory_id)?
                         .context("Memory does not exist")?,
                 )?)
+            }
+            "memory.assign" => {
+                let params: UserCommandParams<AssignMemoryCommand> =
+                    serde_json::from_value(request.params.clone())?;
+                let mut database = self.database.lock().await;
+                let execution = MemoryService::default().assign(
+                    &mut database,
+                    &user_command_envelope(params.command_id, params.command),
+                )?;
+                Ok(serde_json::to_value(execution.result)?)
             }
             "memory.create" => {
                 let params: UserCommandParams<CreateMemoryCommand> =

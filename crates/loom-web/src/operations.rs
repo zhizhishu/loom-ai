@@ -263,6 +263,8 @@ pub enum Operation {
     TaskCreate,
     #[serde(rename = "tasks.update")]
     TaskUpdate,
+    #[serde(rename = "memory.assign")]
+    MemoryAssign,
     #[serde(rename = "memory.create")]
     MemoryCreate,
     #[serde(rename = "memory.revise")]
@@ -773,6 +775,7 @@ impl Operation {
             Self::SingleChatPendingEdit => "singleChat.pendingInputs.edit",
             Self::SingleChatRemoveAttachment => "singleChat.composerDraft.removeAttachment",
 
+            Self::MemoryAssign => "memory.assign",
             Self::MemoryCreate => "memory.create",
             Self::MemoryRevise => "memory.revise",
             Self::MemoryRetire => "memory.retire",

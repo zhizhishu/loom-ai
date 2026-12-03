@@ -33,11 +33,22 @@ test('phone Memory uses production Web navigation and real Host writes', { timeo
     // 现行 Web 用 `?section=` 深链打开设置页；旧主菜单和 #mobile-app-menu 已退役。
     await b.send('Page.navigate',{url:`${service.origin}/?section=memory`})
     await b.wait('!!document.querySelector(".ln-settings .ln-memory-library:not([aria-busy=true])")')
-    assert.equal(await b.evaluate('document.querySelector("[data-memory-scope=all]").getAttribute("aria-pressed")'),'true')
-    await button('新增'); await fill('.memory-editor-dialog textarea','手机创建的正文，完整保留。'); await fill('#memory-key-input','手机记忆'); await button('保存记忆')
+    const agents = await host.request('members.list')
+    const assistant = agents.find(agent => agent.isBuiltinPiPrimary) ?? agents[0]
+    assert.ok(assistant?.agentId, 'the real Host must provide an assistant for explicit ownership')
+    const ownerSelector = `[data-memory-owner=${JSON.stringify(assistant.agentId)}]`
+    await b.wait(`!!document.querySelector(${JSON.stringify(ownerSelector)})`)
+    assert.ok(await b.evaluate('!!document.querySelector("[data-memory-owner=unassigned]")'))
+    await button('新增')
+    await click('.memory-editor-dialog .memory-choice-field:last-child .memory-choice-trigger')
+    await click(`[data-memory-choice-value=${JSON.stringify(assistant.agentId)}]`)
+    await fill('.memory-editor-dialog textarea','手机创建的正文，完整保留。'); await fill('#memory-key-input','手机记忆'); await button('保存记忆')
     await b.wait('!document.querySelector(".memory-editor-dialog") && !!document.querySelector(".memory-library[data-mobile-detail]")')
     assert.equal(await b.evaluate('document.querySelector(".ln-memory-library .ln-picker-preview[aria-label]").textContent'),'手机创建的正文，完整保留。')
-    assert.ok((await host.request('memory.list')).memories.some(m=>m.currentBody==='手机创建的正文，完整保留。'))
+    const created = (await host.request('memory.list')).memories.find(m=>m.currentBody==='手机创建的正文，完整保留。')
+    assert.ok(created)
+    assert.equal(created.scope, 'companion')
+    assert.equal(created.companionAgentId, assistant.agentId)
     await click('[aria-label="返回记忆列表"]'); await b.wait('!document.querySelector(".memory-library[data-mobile-detail]")')
     // 离开记忆页再按真实深链返回：列表仍是列表，不自动选中旧记录。
     await b.send('Page.navigate',{url:`${service.origin}/?section=preferences`})
@@ -50,6 +61,8 @@ test('phone Memory uses production Web navigation and real Host writes', { timeo
     await b.wait('document.querySelector(".ln-memory-library .ln-picker-preview[aria-label]")?.textContent === "手机修订后的完整正文。"')
     const record=(await host.request('memory.list')).memories.find(m=>m.currentBody==='手机修订后的完整正文。')
     assert.equal(record.revisions.length,2)
+    assert.equal(record.id, created.id)
+    assert.equal(record.companionAgentId, assistant.agentId)
     // 版本记录是始终可见的原生分区：没有折叠壳可点，等价验证完整历史正文无需展开即可读。
     assert.ok(await b.evaluate('[...document.querySelectorAll(".ln-memory-library h2")].some(e => e.textContent.trim() === "版本记录")'))
     assert.ok(await b.evaluate('[...document.querySelectorAll(".ln-memory-library .ln-settings-row-description")].some(e => e.textContent.includes("手机修订后的完整正文。"))'))

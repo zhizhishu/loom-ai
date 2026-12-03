@@ -4237,6 +4237,12 @@ export interface HearthReviewItem {
   resolvedAt: string | null
 }
 
+export interface AssignMemoryCommand {
+  memoryId: string
+  expectedVersion: number
+  companionAgentId: string
+}
+
 export interface CreateMemoryCommand {
   scope: MemoryScopeKind
   kind: MemoryKind
@@ -4473,6 +4479,7 @@ export type CoreMethod =
   | 'automations.run'
   | 'memory.list'
   | 'memory.get'
+  | 'memory.assign'
   | 'memory.create'
   | 'memory.revise'
   | 'memory.retire'

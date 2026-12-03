@@ -2027,7 +2027,7 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
         "threads.open" | "threads.rename" | "threads.setHidden" | "threads.hiddenList" |
         "members.list" | "messages.list" | "commands.reconcile" | "navigation.findThread" |
         "agentRunExecution.page" | "agentRunExecution.changes" | "tasks.list" | "tasks.get" |
-        "memory.export" | "memory.create" | "memory.revise" | "memory.retire" | "memory.reactivate" |
+        "memory.export" | "memory.assign" | "memory.create" | "memory.revise" | "memory.retire" | "memory.reactivate" |
         "memory.forget" | "notifications.inbox" | "notifications.changesSince" |
         "notifications.preference.get" | "notifications.preference.update" |
         "notifications.acknowledge" | "singleChat.list" | "singleChat.get" => true,
@@ -3442,6 +3442,12 @@ mod tests {
         assert!(!super::member_operation_allowed("camp.messages.send", &params));
         assert!(!super::member_operation_allowed("camps.create", &json!({"workspace":"/host"})));
         assert!(!super::member_operation_allowed("nodes.list", &json!({})));
+        let assignment = json!({"commandId":"assign-1","command":{
+            "memoryId":"memory-1","expectedVersion":1,"companionAgentId":"agent-1"
+        }});
+        assert!(super::member_operation_allowed("memory.assign", &assignment));
+        assert!(super::tenant_core_operation_allowed("memory.assign", &assignment));
+        assert!(!super::member_operation_allowed("memory.assignAll", &assignment));
         for internal in [
             "host.upload.bind",
             "host.upload.reconcile",

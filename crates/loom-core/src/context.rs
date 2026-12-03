@@ -1831,6 +1831,7 @@ impl ContextService {
             .collect::<Vec<_>>();
         let shared_message_evidence = shared_conversation.projection_evidence();
         let manifest_selection = json!({
+            "memoryIsolation": "assistant_v1",
             "previousAcceptedPublicBoundarySequence": previous_boundary,
             "contextDeliveryProfileVersion": profile.profile_version,
 
@@ -2171,6 +2172,7 @@ impl ContextService {
         if !active {
             anyhow::bail!("Runtime input preparation was fenced by Run settlement");
         }
+        ensure_isolated_manifest_reuse(&transaction, manifest_id)?;
         if let Some(mut existing) = load_delivery_for_manifest(
             &transaction,
             agent_run_id,
@@ -2481,6 +2483,11 @@ impl ContextService {
     ) -> Result<bool> {
         let now = chrono::Utc::now().to_rfc3339();
         let transaction = database.connection_mut().transaction()?;
+        let manifest: Option<String> = transaction.query_row(
+            "SELECT context_manifest_id FROM runtime_input_delivery WHERE id=?1 AND agent_run_id=?2 AND execution_epoch=?3",
+            params![delivery_id, agent_run_id, execution_epoch], |row| row.get(0),
+        ).optional()?;
+        if let Some(manifest) = manifest { ensure_isolated_manifest_reuse(&transaction, &manifest)?; }
         let changed = transaction.execute(
             r#"UPDATE runtime_input_delivery SET dispatch_started_at = ?4, updated_at = ?4
             WHERE id = ?1 AND agent_run_id = ?2 AND execution_epoch = ?3
@@ -3104,6 +3111,15 @@ fn prospective_delivery_snapshot(
         )
         .optional()?
         .context("Delivery target conversation disappeared during Context preflight")?;
+    ensure_isolated_memory_reuse(
+        transaction,
+        request.agent_run_id,
+        request.agent_id,
+        request.camp_id,
+        conversation.3.as_deref(),
+        conversation.4,
+        request.invocation_kind,
+    )?;
     let default_lead_agent_id = transaction
         .query_row(
             "SELECT default_lead_agent_id FROM camp WHERE id = ?1",
@@ -3177,7 +3193,7 @@ fn load_run_snapshot_phase<R: ContextReadConnection>(
     execution_epoch: i64,
     queued_admission: bool,
 ) -> Result<Option<RunSnapshot>> {
-    database
+    let snapshot = database
         .context_connection()
         .query_row(
             r#"
@@ -3285,7 +3301,82 @@ fn load_run_snapshot_phase<R: ContextReadConnection>(
             },
         )
         .optional()
-        .context("failed to load AgentRun context snapshot")
+        .context("failed to load AgentRun context snapshot")?;
+    if let Some(snapshot) = &snapshot {
+        ensure_isolated_memory_reuse(
+            database.context_connection(),
+            &snapshot.agent_run_id,
+            &snapshot.agent_id,
+            &snapshot.camp_id,
+            snapshot.native_binding_id.as_deref(),
+            snapshot.native_binding_generation,
+            &snapshot.invocation_kind,
+        )?;
+    }
+    Ok(snapshot)
+}
+
+fn ensure_isolated_manifest_reuse(connection: &rusqlite::Connection, manifest_id: &str) -> Result<()> {
+    let (run, agent, camp, binding, generation, kind): (String, String, String, String, i64, String) = connection.query_row(
+        "SELECT run.id, conversation.agent_id, conversation.camp_id, bootstrap.native_binding_id, \
+         bootstrap.native_binding_generation, run.invocation_kind FROM context_manifest AS manifest \
+         JOIN agent_run AS run ON run.id=manifest.agent_run_id \
+         JOIN conversation ON conversation.id=run.conversation_id \
+         JOIN native_session_bootstrap_evidence AS bootstrap ON bootstrap.id=manifest.bootstrap_evidence_id \
+         WHERE manifest.id=?1", [manifest_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+    )?;
+    ensure_isolated_memory_reuse(connection, &run, &agent, &camp, Some(&binding), generation, &kind)
+}
+
+fn isolated_memory_authorization_digest(agent_id: &str, camp_id: &str) -> Result<String> {
+    canonical_json_digest(&json!({
+        "schemaVersion": 1,
+        "memoryIsolation": "assistant_v1",
+        "agentId": agent_id,
+        "campId": camp_id,
+    }))
+}
+
+/// Both real and prospective snapshots pass here before any manifest/claim
+/// replay. Do not mutate historical evidence or clear a running Session.
+fn ensure_isolated_memory_reuse(
+    connection: &rusqlite::Connection,
+    run_id: &str,
+    agent_id: &str,
+    camp_id: &str,
+    binding_id: Option<&str>,
+    generation: i64,
+    invocation_kind: &str,
+) -> Result<()> {
+    let expected = isolated_memory_authorization_digest(agent_id, camp_id)?;
+    let frozen: Option<String> = connection.query_row(
+        "SELECT context_json FROM agent_run_claim_context WHERE agent_run_id = ?1",
+        [run_id], |row| row.get(0),
+    ).optional()?;
+    if let Some(frozen) = frozen {
+        let frozen: Value = serde_json::from_str(&frozen)?;
+        anyhow::ensure!(
+            frozen["bootstrap"]["authorizationBasisDigest"].as_str() == Some(expected.as_str()),
+            "memory.isolation_cutover_required: stop the old Run and start a new Native Session"
+        );
+    }
+    if let Some(binding_id) = binding_id {
+        let mut statement = connection.prepare(
+            "SELECT authorization_basis_digest FROM native_session_bootstrap_evidence \
+             WHERE native_binding_id = ?1 AND native_binding_generation = ?2",
+        )?;
+        let digests = statement.query_map(params![binding_id, generation], |row| row.get::<_, String>(0))?;
+        let empty_private = canonical_json_digest(&json!({"schemaVersion":1,"memoryAccess":"none"}))?;
+        for digest in digests {
+            let digest = digest?;
+            anyhow::ensure!(
+                digest == expected || (invocation_kind == "single_chat" && digest == empty_private),
+                "memory.isolation_cutover_required: stop the old Run and start a new Native Session"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn run_snapshot_adapter_kind(snapshot: &RunSnapshot) -> Result<AdapterKind> {
@@ -3433,6 +3524,11 @@ fn prepare_session_bootstrap_evidence_for_snapshot(
         if frozen_delivery_mode != delivery_mode.as_str() {
             anyhow::bail!("Native Session Bootstrap delivery mode changed within one Binding");
         }
+        ensure_isolated_memory_reuse(
+            database.connection(), &snapshot.agent_run_id, &snapshot.agent_id,
+            &snapshot.camp_id, Some(native_binding_id), native_binding_generation,
+            &snapshot.invocation_kind,
+        )?;
         let charter = blob_store.read_text(database, &charter_blob_id)?;
         let entrypoint = blob_store.read_text(database, &entrypoint_blob_id)?;
         if sha256_text(&charter) != charter_digest || sha256_text(&entrypoint) != entrypoint_digest
@@ -3477,6 +3573,11 @@ fn prepare_session_bootstrap_evidence_for_snapshot(
         });
     }
 
+    ensure_isolated_memory_reuse(
+        database.connection(), &snapshot.agent_run_id, &snapshot.agent_id,
+        &snapshot.camp_id, Some(native_binding_id), native_binding_generation,
+        &snapshot.invocation_kind,
+    )?;
     let contents = match claim::load(database.connection(), &snapshot.agent_run_id)? {
         Some(claimed) => claimed.bootstrap,
         None => match claim::FrozenSingleChatBootstrap::load(database.connection(), snapshot)? {
@@ -3872,10 +3973,13 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
         if memory.lifecycle != "active" {
             continue;
         }
-        // PiBot memory-scope.js composes the workspace scope tag into recall. LOOM's existing
-        // workspace fact is the current revision's source Camp; Hearth stays the explicit global layer.
-        if memory.scope != Some(MemoryScopeKind::Hearth)
-            && !crate::memory::memory_source_matches_workspace(
+        if memory.scope == Some(MemoryScopeKind::Hearth)
+            || memory.direction == Some(RelationshipDirection::Mutual)
+        {
+            continue;
+        }
+        // Keep the existing source-project boundary within each assistant's memory.
+        if !crate::memory::memory_source_matches_workspace(
                 database.context_connection(),
                 &snapshot.camp_id,
                 memory.current_source_camp_id.as_deref(),
@@ -3910,9 +4014,9 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
                     .relationship_agent_ids
                     .iter()
                     .any(|id| id == &snapshot.agent_id)
-                    && (memory.direction == Some(RelationshipDirection::Mutual)
-                        || memory.directed_actor_agent_id.as_deref()
-                            == Some(snapshot.agent_id.as_str())) =>
+                    && memory.direction == Some(RelationshipDirection::Directed)
+                    && memory.directed_actor_agent_id.as_deref()
+                        == Some(snapshot.agent_id.as_str()) =>
             {
                 let Some(counterparty_id) = memory
                     .relationship_agent_ids
@@ -4044,12 +4148,8 @@ fn build_memory_entrypoint<R: ContextReadConnection>(
             })
         })
         .collect::<Vec<_>>();
-    let authorization_basis_digest = canonical_json_digest(&json!({
-        "schemaVersion": 1,
-        "agentId": snapshot.agent_id,
-        "campId": snapshot.camp_id,
-        "presentMembers": member_order.keys().collect::<Vec<_>>(),
-    }))?;
+    let authorization_basis_digest =
+        isolated_memory_authorization_digest(&snapshot.agent_id, &snapshot.camp_id)?;
     Ok((output, selected, authorization_basis_digest))
 }
 
@@ -8083,6 +8183,14 @@ fn load_existing_manifest(
     let Some(row) = row else {
         return Ok(None);
     };
+    let (binding, generation): (String, i64) = database.connection().query_row(
+        "SELECT native_binding_id, native_binding_generation FROM native_session_bootstrap_evidence WHERE id = ?1",
+        [&row.7], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    ensure_isolated_memory_reuse(
+        database.connection(), &snapshot.agent_run_id, &snapshot.agent_id,
+        &snapshot.camp_id, Some(&binding), generation, &snapshot.invocation_kind,
+    )?;
     if source_delivery_id.is_none() && row.2 != snapshot.camp_message_boundary_sequence {
         anyhow::bail!("Stored ContextManifest no longer matches its frozen AgentRun input");
     }
@@ -8316,6 +8424,8 @@ fn validate_frozen_view_receipt(
     snapshot: &RunSnapshot,
     frozen: &FrozenDeliveryContext,
 ) -> Result<()> {
+    anyhow::ensure!(frozen.manifest_selection["memoryIsolation"] == "assistant_v1",
+        "memory.isolation_cutover_required: stop the old Run and start a new Native Session");
     let selection = frozen
         .manifest_selection
         .as_object()
@@ -8381,6 +8491,8 @@ fn materialize_frozen_delivery_context(
     bootstrap_required: bool,
     max_payload_bytes: usize,
 ) -> Result<ContextMaterialization> {
+    anyhow::ensure!(frozen.manifest_selection["memoryIsolation"] == "assistant_v1",
+        "memory.isolation_cutover_required: stop the old Run and start a new Native Session");
     if frozen.charter_delivery_mode != request.charter_delivery_mode
         || frozen.camp_message_boundary_sequence != snapshot.camp_message_boundary_sequence
         || frozen.conversation_message_boundary_sequence
@@ -9903,12 +10015,12 @@ mod slow_tests {
     fn single_chat_contract_bytes_and_dynamic_section_order_are_exact() {
         assert_eq!(
             sha256_text(SINGLE_CHAT_SESSION_CHARTER),
-            "sha256:6530980b19f0e4f1e9cea8d7cebcce01dc552078b571ad3728845724112a5c6b",
+            "sha256:09972339c6e890a1f0e66071ae2575702801c2238738b25a4989dc1a6c40af60",
             "Single Chat charter bytes changed; replace this pinned digest with the actual one and record the wording change in the model-context change document"
         );
         assert_eq!(
             sha256_text(SINGLE_CHAT_GUIDANCE),
-            "sha256:2da6392c1b6fb52949d3413f7411204a13746e09a99a8a5e8b75c49a04cdd42c"
+            "sha256:e35414387d4742f921d9a8cc1d1367e2e6a760676dacaa117b8530797c4553a4"
         );
         let guidance: Value = serde_json::from_str(SINGLE_CHAT_GUIDANCE).unwrap();
         assert!(guidance.get("schemaVersion").is_none());
@@ -16154,6 +16266,89 @@ mod slow_tests {
         assert!(entrypoint.contains("current workspace fact"));
         assert!(!entrypoint.contains("other workspace fact"));
         assert_eq!(selection.len(), 1);
+        // Same group and project do not confer access to another assistant's memory.
+        let mut other = snapshot;
+        other.agent_id = "agent_2".to_string();
+        let (text, selected, _) = build_memory_entrypoint(&fixture.database, &other).unwrap();
+        assert!(!text.contains("current workspace fact")); assert!(selected.is_empty());
+        let mut legacy = crate::memory::CreateMemoryCommand {
+            scope: MemoryScopeKind::Hearth, kind: crate::memory::MemoryKind::Lesson,
+            body: "unassigned secret".into(), retrieval_keys: vec!["unassigned secret".into()],
+            companion_agent_id: None, relationship_agent_ids: Vec::new(), direction: None,
+            directed_actor_agent_id: None, review_after: None,
+        };
+        let envelope = |payload| CommandEnvelope {
+            command_id: Uuid::new_v4().to_string(), actor: ActorRef::User { user_id: "test-user".into() },
+            camp_id: None, expected_versions: Vec::new(), execution_epoch: None, payload,
+        };
+        crate::memory::MemoryService::default().seed_legacy(&mut fixture.database, &envelope(legacy.clone())).unwrap();
+        legacy.scope = MemoryScopeKind::Relationship;
+        legacy.relationship_agent_ids = vec!["agent_1".into(), "agent_2".into()];
+        legacy.direction = Some(RelationshipDirection::Mutual);
+        crate::memory::MemoryService::default().seed_legacy(&mut fixture.database, &envelope(legacy)).unwrap();
+        for agent in ["agent_1", "agent_2", "pi"] {
+            other.agent_id = agent.to_string();
+            let (text, _, _) = build_memory_entrypoint(&fixture.database, &other).unwrap();
+            assert!(!text.contains("unassigned secret"));
+        }
+        fixture.cleanup();
+    }
+
+    // This owner covers persisted pre-cutover bytes, not just current selection.
+    #[test]
+    fn old_memory_claim_and_manifest_cannot_reach_dispatch() {
+        let mut fixture = fixture();
+        let store = ManagedBlobStore::new(&fixture.directory);
+        let ContextMaterialization::Ready(prepared) = ContextService.materialize(
+            &mut fixture.database, &store, &MaterializeContextRequest {
+                agent_run_id: &fixture.run_id, execution_epoch: fixture.execution_epoch,
+                charter_delivery_mode: CharterDeliveryMode::FirstPayload,
+                max_payload_bytes: DEFAULT_MAX_CONTEXT_PAYLOAD_BYTES,
+            },
+        ).unwrap() else { panic!("fixture must materialize") };
+        let snapshot = load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch).unwrap().unwrap();
+        let isolated: String = fixture.database.connection().query_row(
+            "SELECT authorization_basis_digest FROM native_session_bootstrap_evidence WHERE id=?1",
+            [&prepared.bootstrap_evidence_id], |r| r.get(0),
+        ).unwrap();
+        fixture.database.connection().execute(
+            "UPDATE native_session_bootstrap_evidence SET authorization_basis_digest='pre-cutover' WHERE id=?1",
+            [&prepared.bootstrap_evidence_id],
+        ).unwrap();
+        let error = ContextService.prepare_input_delivery_for_context(&mut fixture.database,
+            &fixture.run_id, fixture.execution_epoch, &prepared).unwrap_err();
+        assert!(error.to_string().contains("memory.isolation_cutover_required"));
+        assert!(load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch).is_err());
+        fixture.database.connection().execute(
+            "UPDATE native_session_bootstrap_evidence SET authorization_basis_digest=?2 WHERE id=?1",
+            params![prepared.bootstrap_evidence_id, isolated],
+        ).unwrap();
+        let input = ContextService.prepare_input_delivery_for_context(&mut fixture.database,
+            &fixture.run_id, fixture.execution_epoch, &prepared).unwrap();
+        fixture.database.connection().execute(
+            "UPDATE native_session_bootstrap_evidence SET authorization_basis_digest='pre-cutover' WHERE id=?1",
+            [&prepared.bootstrap_evidence_id],
+        ).unwrap();
+        assert!(ContextService.begin_runtime_input_dispatch(&mut fixture.database, &input.id,
+            &fixture.run_id, fixture.execution_epoch).is_err());
+        fixture.database.connection().execute(
+            "UPDATE native_session_bootstrap_evidence SET authorization_basis_digest=?2 WHERE id=?1",
+            params![prepared.bootstrap_evidence_id, isolated],
+        ).unwrap();
+        // Raw legacy claims must be fenced even when their old input version is
+        // not one of claim::load's currently replayable versions.
+        fixture.database.connection().execute("DELETE FROM agent_run_claim_context WHERE agent_run_id=?1", [&fixture.run_id]).unwrap();
+        fixture.database.connection().execute(
+            "INSERT INTO agent_run_claim_context(agent_run_id,context_json) VALUES(?1,?2)",
+            params![fixture.run_id, r#"{"bootstrap":{"authorizationBasisDigest":"old"}}"#],
+        ).unwrap();
+        assert!(load_run_snapshot(&fixture.database, &fixture.run_id, fixture.execution_epoch).is_err());
+        assert!(load_existing_manifest(&fixture.database, &store,
+            &snapshot,
+            CharterDeliveryMode::FirstPayload, None, None, DEFAULT_MAX_CONTEXT_PAYLOAD_BYTES, None).is_err());
+        assert!(prepare_session_bootstrap_evidence_for_snapshot(&mut fixture.database, &store, &snapshot,
+            snapshot.native_binding_id.as_deref().unwrap(), snapshot.native_binding_generation,
+            CharterDeliveryMode::FirstPayload).is_err());
         fixture.cleanup();
     }
 
@@ -16187,11 +16382,11 @@ mod slow_tests {
                     expected_versions: Vec::new(),
                     execution_epoch: None,
                     payload: crate::memory::CreateMemoryCommand {
-                        scope: MemoryScopeKind::Hearth,
+                        scope: MemoryScopeKind::Companion,
                         kind: crate::memory::MemoryKind::Preference,
                         body: "MEMORY_BODY_MUST_NOT_ENTER_BOOTSTRAP_INDEX".to_string(),
                         retrieval_keys: vec!["concise".to_string()],
-                        companion_agent_id: None,
+                        companion_agent_id: Some("agent_1".to_string()),
                         relationship_agent_ids: Vec::new(),
                         direction: None,
                         directed_actor_agent_id: None,
@@ -16202,7 +16397,7 @@ mod slow_tests {
             .unwrap();
         let (indexed_entrypoint, indexed_selection, _) =
             build_memory_entrypoint(&fixture.database, &snapshot).unwrap();
-        assert!(indexed_entrypoint.starts_with("### Hearth\n"));
+        assert!(indexed_entrypoint.starts_with("### Companion\n"));
         assert!(indexed_entrypoint.ends_with("Discovery index plus bounded current Memory content. Use `loom memory read` for access state or entries outside the budget before relying on them."));
         assert_eq!(indexed_selection.len(), 1);
         assert!(indexed_entrypoint.contains("MEMORY_BODY_MUST_NOT_ENTER_BOOTSTRAP_INDEX"));

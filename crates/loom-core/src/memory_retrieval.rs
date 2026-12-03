@@ -640,6 +640,7 @@ fn load_view_items(
               ON revision.id = memory.current_revision_id
             WHERE memory.lifecycle_status = 'active'
               AND memory.scope_kind = 'hearth'
+              AND 0 -- legacy shared Memory is unassigned, never Agent-visible
             ORDER BY CASE memory.kind
                          WHEN 'agreement' THEN 0
                          WHEN 'preference' THEN 1
@@ -713,13 +714,8 @@ fn load_view_items(
                           AND current_camp.id = ?4
                     )
                   )
-                  AND (
-                        memory.relationship_direction = 'mutual'
-                     OR (
-                            memory.relationship_direction = 'directed'
-                        AND memory.directed_actor_agent_id = ?3
-                     )
-                  )
+                  AND memory.relationship_direction = 'directed'
+                  AND memory.directed_actor_agent_id = ?3
                 ORDER BY CASE memory.relationship_direction
                              WHEN 'directed' THEN 0
                              WHEN 'mutual' THEN 1
@@ -966,12 +962,17 @@ fn memory_accessible(
     memory: &StoredMemoryView,
 ) -> Result<bool> {
     match memory.scope {
-        Some(MemoryScopeKind::Hearth) => Ok(true),
+        Some(MemoryScopeKind::Hearth) => Ok(false),
         Some(MemoryScopeKind::Companion) => Ok(
             memory.companion_agent_id.as_deref() == Some(run.agent_id.as_str())
                 && crate::memory::memory_source_matches_workspace(database.connection(), &run.camp_id, memory.current_source_camp_id.as_deref())?,
         ),
         Some(MemoryScopeKind::Relationship) => {
+            if memory.direction != Some(RelationshipDirection::Directed)
+                || memory.directed_actor_agent_id.as_deref() != Some(run.agent_id.as_str())
+            {
+                return Ok(false);
+            }
             if !memory
                 .relationship_agent_ids
                 .iter()
@@ -1000,10 +1001,8 @@ fn memory_accessible(
             )?;
             Ok(present
                 && crate::memory::memory_source_matches_workspace(database.connection(), &run.camp_id, memory.current_source_camp_id.as_deref())?
-                && (memory.direction == Some(RelationshipDirection::Mutual)
-                    || (memory.direction == Some(RelationshipDirection::Directed)
-                        && memory.directed_actor_agent_id.as_deref()
-                            == Some(run.agent_id.as_str()))))
+                && memory.direction == Some(RelationshipDirection::Directed)
+                && memory.directed_actor_agent_id.as_deref() == Some(run.agent_id.as_str()))
         }
         None => Ok(false),
     }
@@ -1243,6 +1242,18 @@ mod tests {
         assert!(!memory_accessible(&database, &authenticated_run("camp-w2"), &memory).unwrap());
         let legacy_user_unscoped = companion_stored_memory(None);
         assert!(memory_accessible(&database, &authenticated_run("camp-w1"), &legacy_user_unscoped).unwrap());
+        for agent in ["agent_2", "pi"] {
+            let mut peer = authenticated_run("camp-w1"); peer.agent_id = agent.to_string();
+            assert!(!memory_accessible(&database, &peer, &legacy_user_unscoped).unwrap());
+        }
+        let mut shared = legacy_user_unscoped;
+        shared.scope = Some(MemoryScopeKind::Hearth); shared.companion_agent_id = None;
+        assert!(!memory_accessible(&database, &authenticated_run("camp-w1"), &shared).unwrap());
+        shared.scope = Some(MemoryScopeKind::Relationship);
+        shared.relationship_agent_ids = vec!["agent_1".into(), "agent_2".into()];
+        shared.direction = Some(RelationshipDirection::Mutual);
+        assert!(!memory_accessible(&database, &authenticated_run("camp-w1"), &shared).unwrap());
+        assert!(load_view_items(database.connection(), MemoryScopeKind::Hearth, "agent_1", "camp-w1", None).unwrap().is_empty());
     }
 
     #[test]

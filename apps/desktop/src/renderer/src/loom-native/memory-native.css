@@ -1,7 +1,11 @@
 /* 记忆页：沿用 Mikka settings-memory 的“细线分区 + 安静列表”节奏，并把 PiBot
    列表卡片的层级/短状态徽标投射到现有 nav/detail 结构。只限 `.ln-memory-library`。 */
 .ln-settings .ln-memory-library.memory-library{display:flex;min-height:0;flex-direction:column}
-.ln-settings .ln-memory-library.memory-library>.ln-settings-section,.ln-settings .ln-memory-library.memory-library>.ln-native-filter{flex:none}
+.ln-settings .ln-memory-library.memory-library>.ln-settings-section,.ln-settings .ln-memory-library.memory-library>.ln-native-filter,.ln-memory-isolation-note{flex:none}
+.ln-memory-isolation-note{margin:14px 0 0;color:var(--ln-muted);font-size:12px;line-height:1.6}
+.ln-memory-library .ln-memory-group-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 3px 0;color:var(--ln-text);font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.ln-memory-group-title>span{flex:none;color:var(--ln-muted);font-size:11px;font-weight:400}
+.ln-memory-library .ln-memory-group-note{margin:0 3px 5px;color:var(--ln-muted);font-size:12px;line-height:1.5}
 .ln-memory-library .ln-native-filter{display:flex;align-items:center;gap:10px;margin:18px 0 16px}
 .ln-memory-library .ln-segment-tabs{padding:3px;border-radius:999px;background:var(--ln-soft-fill)}
 .ln-memory-library .ln-segment-tabs button{min-height:34px;padding:5px 13px;border-radius:999px}

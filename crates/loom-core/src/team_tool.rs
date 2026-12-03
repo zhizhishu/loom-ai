@@ -2263,13 +2263,37 @@ mod tests {
             .unwrap()
         }
 
+        // Historical candidates are seeded explicitly; production writes stay closed.
+        fn legacy_review(&mut self, call_id: &str, input: MemoryWriteToolInput) -> CommandExecution {
+            MemoryService::default().seed_legacy_review(&mut self.database, &CommandEnvelope {
+                command_id: format!("legacy-{call_id}"),
+                actor: ActorRef::Agent { agent_id: "agent_1".to_string(), source_agent_run_id: self.source_run_id.clone() },
+                camp_id: Some(self.camp_id.clone()), expected_versions: Vec::new(), execution_epoch: Some(self.source_epoch),
+                payload: crate::memory::AgentMemoryWriteCommand {
+                    action: input.action, scope: input.scope, kind: input.kind,
+                    body: input.body, retrieval_keys: input.retrieval_keys,
+                    counterparty_agent_id: input.counterparty_agent_id, direction: input.direction, target: input.target,
+                },
+            }).unwrap()
+        }
+
+        fn legacy_revise(&mut self, call_id: &str, memory_id: &str, revision_id: &str, body: &str, keys: &[&str]) -> CommandExecution {
+            self.legacy_review(call_id, MemoryWriteToolInput {
+                action: "revise".to_string(), scope: None, kind: None,
+                body: body.to_string(), retrieval_keys: keys.iter().map(|key| (*key).to_string()).collect(),
+                counterparty_agent_id: None, direction: None,
+                target: Some(MemoryTarget { memory_id: memory_id.to_string(), revision_id: revision_id.to_string(),
+                    scope: MemoryScopeKind::Hearth, counterparty_agent_id: None, direction: None }),
+            })
+        }
+
         fn hearth_review_add(
             &mut self,
             call_id: &str,
             body: &str,
             retrieval_key: &str,
         ) -> CommandExecution {
-            self.memory_write(
+            self.legacy_review(
                 call_id,
                 MemoryWriteToolInput {
                     action: "add".to_string(),
@@ -2282,7 +2306,6 @@ mod tests {
                     target: None,
                 },
             )
-            .unwrap()
         }
 
         #[cfg(feature = "slow-tests")]
@@ -6669,11 +6692,11 @@ mod tests {
                     "create-readable-memory",
                     None,
                     CreateMemoryCommand {
-                        scope: MemoryScopeKind::Hearth,
+                        scope: MemoryScopeKind::Companion,
                         kind: MemoryKind::Agreement,
                         body: "Use the immutable context manifest during recovery.".to_string(),
                         retrieval_keys: vec!["immutable recovery".to_string()],
-                        companion_agent_id: None,
+                        companion_agent_id: Some("agent_1".to_string()),
                         relationship_agent_ids: Vec::new(),
                         direction: None,
                         directed_actor_agent_id: None,
@@ -6706,7 +6729,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(search.results[0].memory_id, memory_id);
-        assert_eq!(search.results[0].scope, MemoryScopeKind::Hearth);
+        assert_eq!(search.results[0].scope, MemoryScopeKind::Companion);
         assert!(search.results[0].counterparty_agent_id.is_none());
         assert!(search.results[0].direction.is_none());
         let current = retrieval
@@ -6724,7 +6747,7 @@ mod tests {
             .unwrap();
         assert_eq!(current.memories[0].cache_state, MemoryCacheState::Current);
         let target = current.memories[0].target.as_ref().unwrap();
-        assert_eq!(target.scope, MemoryScopeKind::Hearth);
+        assert_eq!(target.scope, MemoryScopeKind::Companion);
         assert!(target.counterparty_agent_id.is_none());
         assert!(target.direction.is_none());
         assert!(
@@ -6968,7 +6991,7 @@ mod tests {
         let companion_id = {
             let mut create = |command_id: &str, command: CreateMemoryCommand| {
                 service
-                    .create(
+                    .seed_legacy(
                         &mut fixture.database,
                         &user_envelope(command_id, None, command),
                     )
@@ -7126,18 +7149,14 @@ mod tests {
             )
             .unwrap();
         assert!(hearth.complete);
-        assert_eq!(hearth.item_count, 3);
+        assert_eq!(hearth.item_count, 0);
         assert_eq!(
             hearth
                 .items
                 .iter()
                 .map(|item| item.kind)
                 .collect::<Vec<_>>(),
-            vec![
-                MemoryKind::Agreement,
-                MemoryKind::Preference,
-                MemoryKind::Lesson
-            ]
+            Vec::<MemoryKind>::new()
         );
         assert_eq!(
             hearth.total_body_bytes,
@@ -7182,7 +7201,7 @@ mod tests {
             relationship.counterparty_agent_id.as_deref(),
             Some("agent_2")
         );
-        assert_eq!(relationship.item_count, 3);
+        assert_eq!(relationship.item_count, 2);
         assert_eq!(
             relationship
                 .items
@@ -7192,7 +7211,6 @@ mod tests {
             vec![
                 (Some(RelationshipDirection::Directed), MemoryKind::Agreement),
                 (Some(RelationshipDirection::Directed), MemoryKind::Lesson),
-                (Some(RelationshipDirection::Mutual), MemoryKind::Agreement),
             ]
         );
         assert!(
@@ -7200,7 +7218,7 @@ mod tests {
                 .iter()
                 .all(|item| item.agent_can_revise)
         );
-        assert!(!relationship.items[2].agent_can_revise);
+        assert!(relationship.items.iter().all(|item| item.target.direction != Some(RelationshipDirection::Mutual)));
         assert!(
             relationship
                 .items
@@ -7235,7 +7253,10 @@ mod tests {
                     retrieval_keys: vec!["mutual governance".to_string()],
                     counterparty_agent_id: None,
                     direction: None,
-                    target: Some(relationship.items[2].target.clone()),
+                    target: Some(MemoryTarget {
+                        direction: Some(RelationshipDirection::Mutual),
+                        ..relationship.items[0].target.clone()
+                    }),
                 },
             )
             .unwrap();
@@ -7251,7 +7272,73 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(delivered, 7);
+        assert_eq!(delivered, 3);
+        let all = service.list(&fixture.database).unwrap().memories;
+        let forbidden = all.iter().filter(|memory| memory.scope == Some(MemoryScopeKind::Hearth)
+            || memory.direction == Some(RelationshipDirection::Mutual)
+            || memory.directed_actor_agent_id.as_deref() == Some("agent_2")
+            || memory.companion_agent_id.as_deref() == Some("agent_2"))
+            .map(|memory| memory.id.clone()).collect::<Vec<_>>();
+        for (index, ids) in forbidden.chunks(4).enumerate() {
+            let hidden = MemoryRetrievalService.read(&mut fixture.database, &MemoryRetrievalInvocation {
+                native_binding_id: fixture.credential.native_binding_id.clone(),
+                binding_credential: fixture.credential.binding_credential.clone(),
+                runtime_tool_call_id: format!("read-unassigned-and-peer-{index}"),
+                input: MemoryReadInput { memory_ids: ids.to_vec() },
+            }).unwrap();
+            assert!(hidden.memories.iter().all(|memory| memory.cache_state == MemoryCacheState::Unavailable && memory.body.is_none()));
+        }
+        let search = MemoryRetrievalService.search(&mut fixture.database, &MemoryRetrievalInvocation {
+            native_binding_id: fixture.credential.native_binding_id.clone(),
+            binding_credential: fixture.credential.binding_credential.clone(),
+            runtime_tool_call_id: "search-unassigned".into(),
+            input: MemorySearchInput { query: "handoff".into(), limit: Some(6) },
+        }).unwrap();
+        assert!(search.results.iter().all(|result| !forbidden.contains(&result.memory_id)));
+        assert!(service.projection_entries(&fixture.database, &fixture.camp_id, MemoryScopeKind::Hearth, Some("agent_1"), None).unwrap().is_empty());
+        let projected = service.projection_entries(&fixture.database, &fixture.camp_id, MemoryScopeKind::Relationship, Some("agent_1"), Some("agent_2")).unwrap();
+        assert_eq!(projected.len(), 2);
+        assert!(projected.iter().all(|entry| entry.direction == Some(RelationshipDirection::Directed)));
+        let companion_projection = service.projection_entries(&fixture.database, &fixture.camp_id,
+            MemoryScopeKind::Companion, Some("agent_1"), None).unwrap();
+        assert_eq!(companion_projection.len(), 1);
+        assert_eq!(companion_projection[0].memory_id, companion_id);
+        fixture.database.connection().execute_batch(
+            "INSERT INTO camp(id,title,name_origin,collaboration_mode,project_binding_kind,project_path,
+                last_message_sequence,version,created_at,updated_at)
+             VALUES('projection-other-project','Other project','user','peer','directory',
+                '/projection-other-project',0,1,'2026-12-03','2026-12-03');",
+        ).unwrap();
+        for id in projected.iter().map(|entry| entry.memory_id.as_str()).chain(std::iter::once(companion_id.as_str())) {
+            fixture.database.connection().execute(
+                "UPDATE memory_revision SET actor_kind='agent',actor_id='agent_1',
+                    source_camp_id='projection-other-project',source_agent_run_id=?2,source_execution_epoch=?3
+                 WHERE id=(SELECT current_revision_id FROM memory WHERE id=?1)",
+                params![id, fixture.source_run_id, fixture.source_epoch],
+            ).unwrap();
+        }
+        assert!(service.projection_entries(&fixture.database, &fixture.camp_id,
+            MemoryScopeKind::Companion, Some("agent_1"), None).unwrap().is_empty());
+        assert!(service.projection_entries(&fixture.database, &fixture.camp_id,
+            MemoryScopeKind::Relationship, Some("agent_1"), Some("agent_2")).unwrap().is_empty());
+        // Another Thread in the same project remains eligible; Thread identity
+        // alone must not replace the existing source-project rule.
+        fixture.database.connection().execute(
+            "UPDATE camp SET project_path=(SELECT project_path FROM camp WHERE id=?1)
+             WHERE id='projection-other-project'", [&fixture.camp_id],
+        ).unwrap();
+        assert_eq!(service.projection_entries(&fixture.database, &fixture.camp_id,
+            MemoryScopeKind::Companion, Some("agent_1"), None).unwrap().len(), 1);
+        assert_eq!(service.projection_entries(&fixture.database, &fixture.camp_id,
+            MemoryScopeKind::Relationship, Some("agent_1"), Some("agent_2")).unwrap().len(), 2);
+        fixture.database.connection().execute(
+            "UPDATE camp_member SET leave_requested_at='2026-12-03', leave_request_command_id='probe-leave-projection' WHERE camp_id=?1 AND agent_id='agent_2'",
+            [&fixture.camp_id],
+        ).unwrap();
+        assert!(service.projection_entries(&fixture.database, &fixture.camp_id,
+            MemoryScopeKind::Relationship, Some("agent_1"), Some("agent_2")).unwrap().is_empty());
+        assert_eq!(service.projection_entries(&fixture.database, &fixture.camp_id,
+            MemoryScopeKind::Companion, Some("agent_1"), None).unwrap().len(), 1);
         let leaked_pending: i64 = fixture
             .database
             .connection()
@@ -7299,11 +7386,11 @@ mod tests {
                         &format!("view-full-hearth-{index}"),
                         None,
                         CreateMemoryCommand {
-                            scope: MemoryScopeKind::Hearth,
+                            scope: MemoryScopeKind::Companion,
                             kind: MemoryKind::Agreement,
                             body: format!("{index}{}", "q".repeat(MEMORY_BODY_MAX_BYTES - 1)),
                             retrieval_keys: vec![format!("view quota {index}")],
-                            companion_agent_id: None,
+                            companion_agent_id: Some("agent_1".to_string()),
                             relationship_agent_ids: Vec::new(),
                             direction: None,
                             directed_actor_agent_id: None,
@@ -7322,10 +7409,10 @@ mod tests {
                 PRAGMA defer_foreign_keys = ON;
                 BEGIN IMMEDIATE;
                 INSERT INTO memory(
-                    id, scope_kind, kind, creation_origin, lifecycle_status,
+                    id, scope_kind, kind, creation_origin, companion_agent_id, lifecycle_status,
                     current_revision_id, version, created_at, updated_at
                 ) VALUES (
-                    'invalid-view-memory', 'hearth', 'lesson', 'user', 'active',
+                    'invalid-view-memory', 'companion', 'lesson', 'user', 'agent_1', 'active',
                     'invalid-view-revision', 1, '2026-08-14T00:00:00Z',
                     '2026-08-14T00:00:00Z'
                 );
@@ -7346,7 +7433,7 @@ mod tests {
             .memory_view(
                 "view-invalid-scope-state",
                 MemoryViewInput {
-                    scope: MemoryScopeKind::Hearth,
+                    scope: MemoryScopeKind::Companion,
                     counterparty_agent_id: None,
                 },
             )
@@ -7377,7 +7464,7 @@ mod tests {
         let mut first_memory_id = None;
         for index in 0..8 {
             let created = service
-                .create(
+                .seed_legacy(
                     &mut fixture.database,
                     &user_envelope(
                         &format!("review-quota-hearth-{index}"),
@@ -7426,7 +7513,7 @@ mod tests {
             .accept_hearth_review_item(&mut fixture.database, &accept)
             .unwrap();
         assert_eq!(rejected.result.status, CommandResultStatus::Rejected);
-        assert_eq!(rejected.result.code, "memory.capacity_exceeded");
+        assert_eq!(rejected.result.code, "memory.scope_forbidden");
         let pending = service
             .list_hearth_review_items(&fixture.database)
             .unwrap()
@@ -7470,7 +7557,8 @@ mod tests {
                 ),
             )
             .unwrap();
-        assert_eq!(accepted.result.status, CommandResultStatus::Applied);
+        assert_eq!(accepted.result.status, CommandResultStatus::Rejected);
+        assert_eq!(accepted.result.code, "memory.scope_forbidden");
     }
 
     #[cfg(feature = "slow-tests")]
@@ -7531,9 +7619,10 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(proposed.result.status, CommandResultStatus::Accepted);
-        assert_eq!(proposed.result.payload["outcome"], "review_pending");
-        let review_item_id = proposed.result.payload["reviewItemId"]
+        assert_eq!(proposed.result.status, CommandResultStatus::Rejected);
+        assert_eq!(proposed.result.code, "memory.scope_forbidden");
+        let legacy = fixture.hearth_review_add("old-review", "Old shared candidate", "old shared");
+        let review_item_id = legacy.result.payload["reviewItemId"]
             .as_str()
             .unwrap()
             .to_string();
@@ -7562,17 +7651,9 @@ mod tests {
                 ),
             )
             .unwrap();
-        assert_eq!(accepted.result.status, CommandResultStatus::Applied);
-        let accepted_memory_id = accepted.result.payload["memoryId"].as_str().unwrap();
-        let hearth = MemoryService::default()
-            .get(&fixture.database, accepted_memory_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            hearth.creation_origin,
-            Some(MemoryCreationOrigin::AcceptedHearthReview)
-        );
-        assert_eq!(hearth.lifecycle, "active");
+        assert_eq!(accepted.result.status, CommandResultStatus::Rejected);
+        assert_eq!(accepted.result.code, "memory.scope_forbidden");
+        assert_eq!(MemoryService::default().list(&fixture.database).unwrap().memories.len(), 1);
     }
 
     #[test]
@@ -7728,7 +7809,7 @@ mod tests {
         let mutual_body = "Both agents share this user-governed Relationship lesson.";
         let mutual_key = "mutual boundary";
         let mutual = MemoryService::default()
-            .create(
+            .seed_legacy(
                 &mut fixture.database,
                 &user_envelope(
                     "user-mutual-memory",
@@ -7819,7 +7900,7 @@ mod tests {
         let hearth_body = "Authorized Hearth revise keeps its exact concurrency semantics.";
         let hearth_key = "hearth cas";
         let hearth = MemoryService::default()
-            .create(
+            .seed_legacy(
                 &mut fixture.database,
                 &user_envelope(
                     "user-hearth-cas-memory",
@@ -7847,11 +7928,7 @@ mod tests {
             "A new Hearth candidate body.",
             &["hearth candidate"],
         );
-        assert_eq!(hearth_wrong_base.result.code, "memory.revision_conflict");
-        assert_eq!(
-            hearth_wrong_base.result.payload,
-            json!({"message": "baseRevisionId is not current"})
-        );
+        assert_memory_unavailable(&hearth_wrong_base);
         let hearth_exact = fixture.memory_revise(
             "hearth-exact",
             hearth_id,
@@ -7859,11 +7936,7 @@ mod tests {
             hearth_body,
             &[hearth_key],
         );
-        assert_eq!(hearth_exact.result.code, "memory.no_change");
-        assert_eq!(
-            hearth_exact.result.payload,
-            json!({"message": "Memory body and Retrieval Keys are unchanged"})
-        );
+        assert_memory_unavailable(&hearth_exact);
     }
 
     #[cfg(feature = "slow-tests")]
@@ -7918,12 +7991,12 @@ mod tests {
         );
 
         for index in 0..MEMORY_AGENT_MUTATIONS_PER_RUN {
-            let persisted = fixture.hearth_review_add(
-                &format!("quota-write-{index}"),
-                &format!("Durable quota candidate number {index}."),
-                &format!("quota key {index}"),
-            );
-            assert_eq!(persisted.result.status, CommandResultStatus::Accepted);
+            let persisted = fixture.memory_write(&format!("quota-write-{index}"), MemoryWriteToolInput {
+                action: "add".to_string(), scope: Some(MemoryScopeKind::Companion), kind: Some(MemoryKind::Lesson),
+                body: format!("Durable quota candidate number {index}."), retrieval_keys: vec![format!("quota key {index}")],
+                counterparty_agent_id: None, direction: None, target: None,
+            }).unwrap();
+            assert_eq!(persisted.result.status, CommandResultStatus::Applied);
         }
         let quota_input = MemoryWriteToolInput {
             action: "add".to_string(),
@@ -7951,29 +8024,9 @@ mod tests {
     #[cfg(feature = "slow-tests")]
     fn hearth_review_terminalizes_candidates_and_reconciles_exact_publication() {
         let mut fixture = Fixture::new();
-        let tools = MemoryToolService;
         let write_hearth =
             |fixture: &mut Fixture, call_id: &str, body: &str, key: &str| -> CommandExecution {
-                tools
-                    .write(
-                        &mut fixture.database,
-                        &MemoryWriteToolInvocation {
-                            native_binding_id: fixture.credential.native_binding_id.clone(),
-                            binding_credential: fixture.credential.binding_credential.clone(),
-                            runtime_tool_call_id: call_id.to_string(),
-                            input: MemoryWriteToolInput {
-                                action: "add".to_string(),
-                                scope: Some(MemoryScopeKind::Hearth),
-                                kind: Some(MemoryKind::Lesson),
-                                body: body.to_string(),
-                                retrieval_keys: vec![key.to_string()],
-                                counterparty_agent_id: None,
-                                direction: None,
-                                target: None,
-                            },
-                        },
-                    )
-                    .unwrap()
+                fixture.hearth_review_add(call_id, body, key)
             };
 
         let first_body = "Verify recovery evidence before retrying a frozen action.";
@@ -8026,7 +8079,14 @@ mod tests {
                 ),
             )
             .unwrap();
-        assert_eq!(accepted.result.status, CommandResultStatus::Applied);
+        assert_eq!(accepted.result.status, CommandResultStatus::Rejected);
+        assert_eq!(accepted.result.code, "memory.scope_forbidden");
+        let rejected = MemoryService::default().reject_hearth_review_item(
+            &mut fixture.database, &user_envelope("reject-old-candidate", None, RejectHearthReviewItemCommand {
+                review_item_id: first_id.clone(), expected_review_item_version: 1,
+            }),
+        ).unwrap();
+        assert_eq!(rejected.result.status, CommandResultStatus::Applied);
 
         let reviews = MemoryService::default()
             .list_hearth_review_items(&fixture.database)
@@ -8035,8 +8095,8 @@ mod tests {
             .iter()
             .find(|review| review.review_item_id == first_id)
             .unwrap();
-        assert_eq!(accepted_review.status, "accepted");
-        assert_eq!(accepted_review.edited_before_acceptance, Some(true));
+        assert_eq!(accepted_review.status, "rejected");
+        assert_ne!(accepted_review.edited_before_acceptance, Some(true));
         assert!(accepted_review.candidate_kind.is_none());
         assert!(accepted_review.candidate_body.is_none());
         assert!(accepted_review.candidate_retrieval_keys.is_none());
@@ -8044,12 +8104,9 @@ mod tests {
             .iter()
             .find(|review| review.review_item_id == matching_id)
             .unwrap();
-        assert_eq!(invalidated.status, "invalidated");
-        assert_eq!(
-            invalidated.invalidation_reason.as_deref(),
-            Some("exact_candidate_published")
-        );
-        assert!(invalidated.candidate_body.is_none());
+        assert_eq!(invalidated.status, "pending");
+        assert!(invalidated.invalidation_reason.is_none());
+        assert_eq!(invalidated.candidate_body.as_deref(), Some(final_body));
 
         let stale_decision = MemoryService::default()
             .reject_hearth_review_item(
@@ -8089,7 +8146,7 @@ mod tests {
         let service = MemoryService::default();
         let original_body = "Preserve the original verified recovery record.";
         let created = service
-            .create(
+            .seed_legacy(
                 &mut fixture.database,
                 &user_envelope(
                     "create-review-target",
@@ -8117,14 +8174,7 @@ mod tests {
             .unwrap()
             .to_string();
         let candidate_body = "candidate-only-marker should replace the recovery record.";
-        let first_review = MemoryToolService
-            .write(
-                &mut fixture.database,
-                &MemoryWriteToolInvocation {
-                    native_binding_id: fixture.credential.native_binding_id.clone(),
-                    binding_credential: fixture.credential.binding_credential.clone(),
-                    runtime_tool_call_id: "hearth-revise-first".to_string(),
-                    input: MemoryWriteToolInput {
+        let first_review = fixture.legacy_review("hearth-revise-first", MemoryWriteToolInput {
                         action: "revise".to_string(),
                         scope: None,
                         kind: None,
@@ -8139,10 +8189,7 @@ mod tests {
                             counterparty_agent_id: None,
                             direction: None,
                         }),
-                    },
-                },
-            )
-            .unwrap();
+            });
         let first_review_id = first_review.result.payload["reviewItemId"]
             .as_str()
             .unwrap()
@@ -8226,7 +8273,7 @@ mod tests {
                 ),
             )
             .unwrap();
-        assert_eq!(stale_accept.result.code, "memory.review_stale");
+        assert_eq!(stale_accept.result.code, "memory.scope_forbidden");
         let stale_reject = service
             .reject_hearth_review_item(
                 &mut fixture.database,
@@ -8242,14 +8289,7 @@ mod tests {
             .unwrap();
         assert_eq!(stale_reject.result.status, CommandResultStatus::Applied);
 
-        let second_review = MemoryToolService
-            .write(
-                &mut fixture.database,
-                &MemoryWriteToolInvocation {
-                    native_binding_id: fixture.credential.native_binding_id.clone(),
-                    binding_credential: fixture.credential.binding_credential.clone(),
-                    runtime_tool_call_id: "hearth-revise-before-forget".to_string(),
-                    input: MemoryWriteToolInput {
+        let second_review = fixture.legacy_review("hearth-revise-before-forget", MemoryWriteToolInput {
                         action: "revise".to_string(),
                         scope: None,
                         kind: None,
@@ -8264,34 +8304,12 @@ mod tests {
                             counterparty_agent_id: None,
                             direction: None,
                         }),
-                    },
-                },
-            )
-            .unwrap();
+            });
         let second_review_id = second_review.result.payload["reviewItemId"]
             .as_str()
             .unwrap()
             .to_string();
-        let historical_add = MemoryToolService
-            .write(
-                &mut fixture.database,
-                &MemoryWriteToolInvocation {
-                    native_binding_id: fixture.credential.native_binding_id.clone(),
-                    binding_credential: fixture.credential.binding_credential.clone(),
-                    runtime_tool_call_id: "hearth-add-historical-body".to_string(),
-                    input: MemoryWriteToolInput {
-                        action: "add".to_string(),
-                        scope: Some(MemoryScopeKind::Hearth),
-                        kind: Some(MemoryKind::Lesson),
-                        body: original_body.to_string(),
-                        retrieval_keys: vec!["historical body".to_string()],
-                        counterparty_agent_id: None,
-                        direction: None,
-                        target: None,
-                    },
-                },
-            )
-            .unwrap();
+        let historical_add = fixture.hearth_review_add("hearth-add-historical-body", original_body, "historical body");
         let historical_add_id = historical_add.result.payload["reviewItemId"]
             .as_str()
             .unwrap()
@@ -8326,10 +8344,7 @@ mod tests {
             .find(|review| review.review_item_id == historical_add_id)
             .unwrap();
         assert_eq!(historical.status, "invalidated");
-        assert_eq!(
-            historical.invalidation_reason.as_deref(),
-            Some("exact_candidate_published")
-        );
+        assert_eq!(historical.invalidation_reason.as_deref(), Some("exact_candidate_published"));
         assert!(historical.candidate_body.is_none());
     }
 
@@ -8339,7 +8354,7 @@ mod tests {
         let service = MemoryService::default();
 
         let stale_target = service
-            .create(
+            .seed_legacy(
                 &mut fixture.database,
                 &user_envelope(
                     "create-export-stale-target",
@@ -8368,7 +8383,7 @@ mod tests {
             .to_string();
         let stale_marker = "pending-hearth-export-marker-stale-93a1";
         let stale_key = "export-stale-93a1";
-        let stale_review = fixture.memory_revise(
+        let stale_review = fixture.legacy_revise(
             "write-export-stale-review",
             &stale_target_id,
             &stale_base_revision_id,
@@ -8433,7 +8448,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        service
+        let blocked_accept = service
             .accept_hearth_review_item(
                 &mut fixture.database,
                 &user_envelope(
@@ -8451,6 +8466,17 @@ mod tests {
             )
             .unwrap();
 
+        assert_eq!(blocked_accept.result.code, "memory.scope_forbidden");
+        // A historical accepted candidate is a cleared audit row, never a new
+        // public publication. Seed its old terminal shape explicitly.
+        fixture.database.connection().execute(
+            "UPDATE hearth_review_item SET status='accepted', candidate_kind=NULL,candidate_body=NULL, \
+             candidate_body_utf8_bytes=NULL,candidate_retrieval_keys_json=NULL,pending_key_digest=NULL, \
+             accepted_memory_id=?2,accepted_revision_id=?3,resolved_by_user_id='local_user', \
+             edited_before_acceptance=1,candidate_cleared_at='2026-12-03',resolved_at='2026-12-03' WHERE id=?1",
+            params![accepted_review_id, stale_target.result.payload["memoryId"].as_str().unwrap(),
+                stale_target.result.payload["revisionId"].as_str().unwrap()],
+        ).unwrap();
         let rejected_marker = "pending-hearth-export-marker-rejected-93a1";
         let rejected_key = "export-reject-93a1";
         let rejected_review = fixture.hearth_review_add(
@@ -8477,7 +8503,7 @@ mod tests {
             .unwrap();
 
         let invalidated_target = service
-            .create(
+            .seed_legacy(
                 &mut fixture.database,
                 &user_envelope(
                     "create-export-invalidated-target",
@@ -8506,7 +8532,7 @@ mod tests {
             .to_string();
         let invalidated_marker = "pending-hearth-export-marker-invalidated-93a1";
         let invalidated_key = "export-invalid-93a1";
-        let invalidated_review = fixture.memory_revise(
+        let invalidated_review = fixture.legacy_revise(
             "write-export-invalidated-review",
             &invalidated_target_id,
             &invalidated_base_revision_id,

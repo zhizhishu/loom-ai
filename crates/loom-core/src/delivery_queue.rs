@@ -8984,11 +8984,11 @@ mod tests {
             };
         let add_memory = |fixture: &mut Fixture, key: &str| {
             let command = fixture.user_command(crate::memory::CreateMemoryCommand {
-                scope: crate::memory::MemoryScopeKind::Hearth,
+                scope: crate::memory::MemoryScopeKind::Companion,
                 kind: crate::memory::MemoryKind::Preference,
                 body: format!("private Memory body for {key}"),
                 retrieval_keys: vec![key.into()],
-                companion_agent_id: None,
+                companion_agent_id: Some("agent_1".to_string()),
                 relationship_agent_ids: vec![],
                 direction: None,
                 directed_actor_agent_id: None,
