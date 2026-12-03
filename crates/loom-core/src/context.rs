@@ -10020,7 +10020,7 @@ mod slow_tests {
         );
         assert_eq!(
             sha256_text(SINGLE_CHAT_GUIDANCE),
-            "sha256:2da6392c1b6fb52949d3413f7411204a13746e09a99a8a5e8b75c49a04cdd42c"
+            "sha256:e35414387d4742f921d9a8cc1d1367e2e6a760676dacaa117b8530797c4553a4"
         );
         let guidance: Value = serde_json::from_str(SINGLE_CHAT_GUIDANCE).unwrap();
         assert!(guidance.get("schemaVersion").is_none());

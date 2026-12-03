@@ -136,7 +136,9 @@ Directed 仅 actor 可读；项目过滤和即时消息共享正向断言保持�
 发生在上游 6c6aeef2（2026-11-30，"Rename user-facing programs to LOOM"）：charter 两条要点里的
 CLI 命令示例由 `rovai` 前缀改为 `loom` 前缀（`rovai single-chat history` → `loom single-chat history`；
 `rovai thread search`、`rovai thread read`、`rovai mission list|get` 同步改为 `loom …`），
-其余文字不变。该过期早于本线基准 7b6913ee，非本线引入。
+其余文字不变。该过期早于本线基准 7b6913ee，非本线引入。同步更新同测试中紧随其后的
+`SINGLE_CHAT_GUIDANCE` 固定 digest 为实测值
+`sha256:e35414387d4742f921d9a8cc1d1367e2e6a760676dacaa117b8530797c4553a4`。
 
 ## 实施记录
 
