@@ -317,8 +317,8 @@ export async function createBrowser(options, dependencies = {}) {
       }
     } catch (error) { failure ??= error }
     finally {
-      try { if (profile) await rm(profile, { recursive: true, force: true }) }
-      finally { await rm(fixture, { recursive: true, force: true }) }
+      try { if (profile) await rm(profile, { recursive: true, force: true, maxRetries: 15, retryDelay: 150 }) }
+      finally { await rm(fixture, { recursive: true, force: true, maxRetries: 15, retryDelay: 150 }) }
     }
     if (failure) throw failure
   })()

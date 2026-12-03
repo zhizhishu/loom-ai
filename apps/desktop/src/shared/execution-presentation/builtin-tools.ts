@@ -2,6 +2,9 @@ import type { LiveRuntimeEvent } from './index'
 
 /** Display vocabulary only. Protocol identities, receipts and stored evidence stay unchanged. */
 export const BUILTIN_CLI_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  'share.page.request': 'loom share-page request',
+  'share.page.confirm': 'loom share-page confirm',
+  'share.page.cancel': 'loom share-page cancel',
   'thread.message.send': 'loom send',
   'member.list': 'loom member list',
   'member.get': 'loom member get',
