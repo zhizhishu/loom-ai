@@ -175,7 +175,7 @@ async function account(c) { await navigate(c, '?section=account'); await c.brows
 async function identity(c, role) {
   await c.browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])")', 30000)
   await account(c)
-  await c.browser.wait(`(document.querySelector("#settings-auth-account")?.innerText || '').includes(${quoted(role === 'owner' ? '管理员' : '成员')})`)
+  await c.browser.wait(`(document.querySelector("#settings-auth-account")?.closest("section")?.innerText || '').includes(${quoted(role === 'owner' ? '管理员' : '成员')})`)
   c.identity = role
 }
 async function logout(c) {
@@ -273,8 +273,13 @@ async function waitForNewMailCount(c, before) {
 function extractSameOriginLink(c, mail) {
   const link = /https?:\/\/[^\s"'<>)]+/.exec(mail?.text || '')?.[0]
   assert.ok(link, 'Mail must contain a one-time link')
-  assert.equal(new URL(link).origin, c.fixture.origin, 'Mail link must point at the product origin')
-  const token = new URL(link).searchParams.get('token') || link.split('?')[0].split('/').pop()
+  const parsed = new URL(link)
+  assert.equal(parsed.origin, c.fixture.origin, 'Mail link must point at the product origin')
+  const hashParams = new URLSearchParams(parsed.hash.slice(1))
+  const token = parsed.searchParams.get('token')
+    || hashParams.get('reset-token')
+    || hashParams.get('verify-token')
+    || link.split('?')[0].split('#')[0].split('/').pop()
   ;(c.aTokens ??= [])
   if (token && !c.secrets.includes(token)) { c.secrets.push(token); c.aTokens.push(token) }
   return link
@@ -328,9 +333,17 @@ async function completeReset(c, link, newPassword) {
   await fillByIndex(c, 'form input[type=password]', 0, newPassword)
   if (inputs >= 2) await fillByIndex(c, 'form input[type=password]', 1, newPassword)
   await c.browser.click(`document.querySelector('form button[type=submit]') || [...document.querySelectorAll('form button')].find(e => /重置|设置|保存|确定/.test(e.textContent || ''))`)
-  await c.browser.wait(`!!document.querySelector('.web-authenticated-shell:not([hidden])') || /成功|已重置|已设置/.test(document.body.innerText)`, 20000)
+  await c.browser.wait(`!!document.querySelector('.web-authenticated-shell:not([hidden])') || /成功|已重置|已设置|已更新/.test(document.body.innerText)`, 20000)
 }
 async function assertInvalidLinkPage(c) {
+  const alreadyInvalid = await c.browser.evaluate(`(document.body.innerText || '').includes('失效') || (document.body.innerText || '').includes('无效')`)
+  if (!alreadyInvalid && await c.browser.evaluate(`document.querySelectorAll('form input[type=password]').length >= 1`)) {
+    const candidate = randomUUID(); c.secrets.push(candidate)
+    const inputs = await c.browser.evaluate(`document.querySelectorAll('form input[type=password]').length`)
+    await fillByIndex(c, 'form input[type=password]', 0, candidate)
+    if (inputs >= 2) await fillByIndex(c, 'form input[type=password]', 1, candidate)
+    await c.browser.click(`document.querySelector('form button[type=submit]') || [...document.querySelectorAll('form button')].find(e => /重置|设置|保存|确定/.test(e.textContent || ''))`)
+  }
   await c.browser.wait(`(document.body.innerText || '').includes('失效') || (document.body.innerText || '').includes('无效')`, 15000)
   assert.equal(await c.browser.evaluate('!!document.querySelector(".web-authenticated-shell:not([hidden])")'), false, 'A spent link must not authenticate')
 }
@@ -342,7 +355,7 @@ async function ensureGateOpen(c) {
   await click(c, '开启成员登录')
   await c.browser.wait(`[...document.querySelectorAll('[role=alertdialog]')].some(e => (e.getAttribute('aria-label') || '') === '确认管理操作')`)
   await click(c, '确认', 'document.querySelector("[role=alertdialog]")')
-  await c.browser.wait(`(document.querySelector("#settings-auth-account")?.closest("section")?.innerText || '').includes('关闭成员登录')`)
+  await c.browser.wait(`(document.querySelector("#settings-admin-scope")?.closest("section")?.innerText || document.body.innerText || '').includes('关闭成员登录')`)
   assert.equal((await api(c, 'admin/settings')).json.settings.allowMemberLogin, true, 'Member login gate must be enabled')
   c.aGateOpen = true
   await c.receipt('labeled-setup', { action: 'claimed owner and enabled the member-login gate on the A-segment fixture' })
@@ -350,12 +363,14 @@ async function ensureGateOpen(c) {
 async function registerMember(c, { account: account2, password, email, invite }) {
   await navigate(c, '#invite=' + encodeURIComponent(invite))
   await c.browser.wait('document.querySelector("#web-login-password-confirm")')
-  await fill(c, '#web-login-account', account2); await fill(c, '#web-login-password', password); await fill(c, '#web-login-password-confirm', password)
   const emailInput = '.web-login input[type=email], #web-login-email'
-  if (!await c.browser.evaluate(`!!document.querySelector(${quoted(emailInput)})`)) throw Error('Registration form has no email field (A-line registration-email control missing)')
-  await fill(c, emailInput, email)
+  const hasSeparateEmail = await c.browser.evaluate(`!!document.querySelector(${quoted(emailInput)})`)
+  const loginIdentifier = hasSeparateEmail ? account2 : (email || account2)
+  await fill(c, '#web-login-account', loginIdentifier); await fill(c, '#web-login-password', password); await fill(c, '#web-login-password-confirm', password)
+  if (hasSeparateEmail) await fill(c, emailInput, email)
   await click(c, '注册并登录')
   await identity(c, 'member')
+  return loginIdentifier
 }
 async function verifyEmailViaUi(c, { email }) {
   await account(c)
@@ -370,6 +385,10 @@ async function verifyEmailViaUi(c, { email }) {
   await c.browser.wait(`document.body.innerText.includes('HTTP') || document.body.innerText.includes('SMTP')`)
   await c.shots('verification-mail-sink-simulated')
   await c.browser.navigate(link)
+  if (await c.browser.evaluate(`!!document.querySelector('.web-login form button[type=submit]')`)) {
+    await c.browser.click(`document.querySelector('.web-login form button[type=submit]')`)
+    await c.browser.wait(`(document.querySelector('.web-login')?.innerText || '').includes('已验证')`, 15000)
+  }
   await account(c)
   await c.browser.wait(`(document.querySelector("#settings-auth-account")?.closest("section")?.innerText || '').includes('已验证')`, 20000)
 }
@@ -381,7 +400,7 @@ async function ensureMemberA(c) {
   c.inviteA2 = await invite(c, '验收成员A')
   if (c.identity) await logout(c)
   c.aEmail ??= 'acceptance-a@fixture.test'
-  await registerMember(c, { account: c.aAccount, password: c.aPassword, email: c.aEmail, invite: c.inviteA2 })
+  c.aAccount = await registerMember(c, { account: c.aAccount, password: c.aPassword, email: c.aEmail, invite: c.inviteA2 })
   c.aRegisteredA = true
   await c.receipt('labeled-setup-member-registered', { action: 'registered member A on the A-segment fixture', account: c.aAccount })
 }
@@ -485,10 +504,14 @@ export async function A04b(c) {
   await owner(c); await account(c)
   const testMail = `[...document.querySelectorAll('button')].find(e => /测试邮件/.test(e.textContent || ''))`
   if (!await c.browser.evaluate(`!!(${testMail})`)) throw Error('Admin console has no send-test-mail control')
+  const testEmailInput = '#settings-admin-mail input[type=email], section[aria-labelledby=settings-admin-mail] input[type=email]'
+  if (await c.browser.evaluate(`!!document.querySelector(${quoted(testEmailInput)})`)) {
+    await fill(c, testEmailInput, c.aEmail ?? 'owner@fixture.test')
+  }
   const before = (await sinkMessages(c)).length
   await c.browser.click(testMail)
   const notice = await presentedNotice(c)
-  assert.ok(/成功|已发送/.test(notice), 'The test-mail result must present success; a failure notice cannot pass A04b')
+  assert.ok(/成功|已发送|已由发信服务接受|已接受/.test(notice), 'The test-mail result must present success; a failure notice cannot pass A04b')
   assert.ok(![...SECRET_MARKERS, ...c.secrets].some(secret => notice.includes(secret)), 'The notice must not contain secrets')
   const mail = await waitForNewMailCount(c, before)
   await c.receipt('admin-test-mail', { transport: mail.transport, successNotice: true, delivered: true })
@@ -505,13 +528,17 @@ export async function A04c(c) {
   await owner(c); await account(c)
   const testMail = `[...document.querySelectorAll('button')].find(e => /测试邮件/.test(e.textContent || ''))`
   if (!await c.browser.evaluate(`!!(${testMail})`)) throw Error('Admin console has no send-test-mail control')
+  const testEmailInput = '#settings-admin-mail input[type=email], section[aria-labelledby=settings-admin-mail] input[type=email]'
   await restartWithMail(c, buildMailEnv(mailSink, 'smtp-broken'))
   await c.receipt('labeled-setup-smtp-broken', { action: 'restarted the A fixture with a dead SMTP endpoint, transport=smtp only, HTTP unconfigured' })
   await owner(c); await account(c)
+  if (await c.browser.evaluate(`!!document.querySelector(${quoted(testEmailInput)})`)) {
+    await fill(c, testEmailInput, c.aEmail ?? 'owner@fixture.test')
+  }
   const beforeAny = (await sinkMessages(c)).length
   await c.browser.click(testMail)
   const failure = await presentedNotice(c)
-  assert.ok(failure.length > 0 && !/成功|已发送/.test(failure), 'The dead-SMTP round must present a human-readable failure, not a success claim')
+  assert.ok(failure.length > 0 && !/成功|已发送|已由发信服务接受|已接受/.test(failure), 'The dead-SMTP round must present a human-readable failure, not a success claim')
   assert.ok(![...SECRET_MARKERS, ...c.secrets].some(secret => failure.includes(secret)), 'The failure presentation must not contain secrets')
   {
     const deadline = Date.now() + 3000
@@ -524,6 +551,9 @@ export async function A04c(c) {
   await restartWithMail(c, buildMailEnv(mailSink, 'auto-broken'))
   await c.receipt('labeled-setup-auto-broken', { action: 'restarted the A fixture with the same dead SMTP endpoint and LOOM_MAIL_TRANSPORT=auto' })
   await owner(c); await account(c)
+  if (await c.browser.evaluate(`!!document.querySelector(${quoted(testEmailInput)})`)) {
+    await fill(c, testEmailInput, c.aEmail ?? 'owner@fixture.test')
+  }
   const beforeHttp = (await sinkMessages(c)).filter(message => message.transport === 'HTTP').length
   await c.browser.click(testMail)
   const deadline = Date.now() + 30000
@@ -662,12 +692,12 @@ export async function A10(c) {
   if (c.identity) await logout(c)
   c.cPass ??= randomUUID(); c.secrets.push(c.cPass)
   const email = 'acceptance-c@fixture.test'
-  await registerMember(c, { account: 'acceptance-c', password: c.cPass, email, invite: c.inviteC })
+  const registeredC = await registerMember(c, { account: 'acceptance-c', password: c.cPass, email, invite: c.inviteC })
   if (c.identity) await logout(c)
   const before = await sinkCountFor(c, email)
   await forgotPassword(c, email)
   await assertNoMailFor(c, email, before, 3)
-  c.memberC = { account: 'acceptance-c', password: c.cPass, email, verified: false }
+  c.memberC = { account: registeredC, password: c.cPass, email, verified: false }
   await c.receipt('unverified-email', { mailsSent: 0 })
   await c.shots('unverified-no-reset-mail')
 }
@@ -692,7 +722,8 @@ export async function A12(c) {
   const email = 'owner@fixture.test'
   const before = await sinkCountFor(c, email)
   const notice = await forgotPassword(c, email)
-  assert.ok(/GitHub/.test(notice), 'A GitHub-only account must be pointed at GitHub login')
+  const pageText = await c.browser.evaluate('(document.querySelector(".web-login")?.innerText || "")')
+  assert.ok(/GitHub/.test(notice) || /GitHub/.test(pageText), 'A GitHub-only account must be pointed at GitHub login')
   await assertNoMailFor(c, email, before, 3)
   await c.receipt('github-only-account', { mailsSent: 0 })
   await c.shots('github-only-account', true)

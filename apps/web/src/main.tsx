@@ -234,9 +234,14 @@ function WebEntry() {
   // 三种取值刻意分开：null = 已接线但还没读到；undefined = 读不到（退回旧 Token 入口）；对象 = Host 的答复。
   const [authStatus, setAuthStatus] = useState<AuthStatus | null | undefined>(null)
   const adapterRef = useRef<ReturnType<typeof createThreadAdapter> | null>(null)
+  const adapterScopeRef = useRef<string | null>(null)
   const preparing = useRef<Promise<void> | null>(null)
+  const sessionScope = (): string | null => transport.editingScope
+    ? `${transport.editingScope}|${transport.cloudUser?.id ?? ''}|${transport.cloudUser?.role ?? ''}`
+    : null
   const openWorkspace = (): Promise<void> => {
-    if (adapterRef.current) return Promise.resolve()
+    const scope = sessionScope()
+    if (adapterRef.current && adapterScopeRef.current === scope) return Promise.resolve()
     if (preparing.current) return preparing.current
     const next = createThreadAdapter(transport, selectWorkspace)
     preparing.current = (async () => {
@@ -247,6 +252,7 @@ function WebEntry() {
       const identity = await transport.accountSnapshot().then(snapshot => snapshot.user).catch(() => null)
       attachWebAccount(next.environment, transport, message => setError(message), identity)
       adapterRef.current = next
+      adapterScopeRef.current = scope
       setAdapter(next)
     })().finally(() => { preparing.current = null })
     return preparing.current
@@ -405,8 +411,10 @@ function WebEntry() {
       .catch(error => setError(error instanceof Error ? error.message : '第三方登录没有开始，请重试。'))
   }
   useEffect(() => {
-    if (authenticated && !authMailLink && !adapter) void openWorkspace().catch(() => setError('读取账号信息失败。'))
-  }, [authenticated, authMailLink, adapter])
+    if (authenticated && !authMailLink && (!adapter || adapterScopeRef.current !== sessionScope())) {
+      void openWorkspace().catch(() => setError('读取账号信息失败。'))
+    }
+  }, [authenticated, authGeneration, authMailLink, adapter])
   const leaveMail = (): void => {
     window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
     navigateAuthMail(null)
@@ -433,7 +441,7 @@ function WebEntry() {
     <WebConnectionRecovery transport={transport} enabled={authenticated} onNotice={setError}>
       {current && <div className="web-authenticated-shell" hidden={!authenticated} inert={!authenticated}><ThreadClientProvider client={current.environment.client}>
         <CurrentUserProfileProvider api={current.profile}>
-          <LoomApp environment={current.environment} initialSettingsSection={readLinkedSettingsSection()} onSettingsSectionChange={syncSettingsSectionUrl} onLogout={() => { setError(null); void transport.logout().catch(e => setError(e instanceof Error ? e.message : '退出未完成，请重试。')) }} />
+          <LoomApp environment={current.environment} initialSettingsSection={readLinkedSettingsSection()} onSettingsSectionChange={syncSettingsSectionUrl} onLogout={() => { setError(null); void transport.logout().then(() => { adapterRef.current = null; adapterScopeRef.current = null; setAdapter(null) }, e => setError(e instanceof Error ? e.message : '退出未完成，请重试。')) }} />
         </CurrentUserProfileProvider>
       </ThreadClientProvider></div>}
       {authenticated && <UploadStatus transport={transport} />}

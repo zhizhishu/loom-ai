@@ -434,6 +434,15 @@ async function ensureMFixture(c, kind = 'main') {
       await sleep(500)
     }
     assert.equal(builtins.length, 1, 'the seeded Pi primary assistant is missing or ambiguous')
+    if (kind === 'legacy' && !JSON.stringify(builtins[0].runtimeConfiguration?.model ?? {}).includes(provider.modelId)) {
+      const legacyPrimary = await fixture.host.request('members.get', { agentId: builtins[0].agentId })
+      const bound = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
+        agentId: builtins[0].agentId, expectedVersion: legacyPrimary.version, adapterKind: 'pi',
+        model: { mode: 'explicit', modelId: `pi://model?provider=loom&id=${provider.modelId}`, options: {} },
+        permissions: { adapterKind: 'pi', schemaVersion: 1, values: { loom_file_access: 'workspace_read_write' } } } })
+      assert.equal(bound.status, 'applied', 'legacy seeded Pi primary runtime binding refused')
+      builtins = [await fixture.host.request('members.get', { agentId: builtins[0].agentId })]
+    }
     fixture.assistants.main = { agentId: builtins[0].agentId, displayName: builtins[0].displayName, profile: builtins[0] }
     assert.ok(JSON.stringify(builtins[0].runtimeConfiguration?.model ?? {}).includes(provider.modelId),
       'the seeded Pi primary assistant is not bound to the book model')
@@ -466,7 +475,7 @@ async function ensureMFixture(c, kind = 'main') {
 /** Real owner login through whichever surface this build renders; no storage seed, no bypass. */
 async function loginOwner(c, fixture) {
   await navigate(c, fixture)
-  await c.browser.wait('!!document.querySelector(".web-login")', 20000)
+  await c.browser.wait('!!document.querySelector(".web-login") && !document.querySelector(".web-login-pending")', 20000)
   const surface = chooseLoginSurface({
     hasTokenField: await c.browser.evaluate('!!document.querySelector("#administrator-token") && !document.querySelector("#administrator-token").closest("details")'),
     hasClaimButton: await c.browser.evaluate('[...document.querySelectorAll("button")].some(e => e.textContent.includes("使用 GitHub 认领并绑定管理员"))')
@@ -512,7 +521,7 @@ async function openCamp(c, fixture, camp) {
   const match = `[...document.querySelectorAll('.ln-conversation-row')].find(row => { const t = row.querySelector('.ln-conversation-main')?.getAttribute('title') ?? ''; return t === ${quoted(camp.rowLabel)} || t.startsWith(${quoted(camp.rowLabel + ' ')}) })`
   await c.browser.wait(`Boolean(${match})`, 20000)
   await c.browser.click(`${match}.querySelector('.ln-conversation-main')`)
-  await c.browser.wait('document.querySelector(".ln-composer textarea")')
+  await c.browser.wait(`(() => { const h = document.querySelector(".ln-chat-header")?.innerText || ""; return (h.includes(${quoted(camp.rowLabel)}) || h.includes(${quoted(camp.name)})) && !!document.querySelector(".ln-composer textarea") })()`, 20000)
 }
 
 async function sendComposer(c, text) {

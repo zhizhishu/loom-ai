@@ -301,7 +301,7 @@ async function account(c) { return accountAt(c, c.fixture.origin) }
 async function waitIdentityAt(c, origin, role) {
   await c.browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])")', 30000)
   await accountAt(c, origin)
-  await c.browser.wait(`(document.querySelector("#settings-auth-account")?.innerText || '').includes(${quoted(role === 'owner' ? '管理员' : '成员')})`)
+  await c.browser.wait(`(document.querySelector("#settings-auth-account")?.closest("section")?.innerText || '').includes(${quoted(role === 'owner' ? '管理员' : '成员')})`)
 }
 async function waitIdentity(c, role) { return waitIdentityAt(c, c.fixture.origin, role) }
 async function logout(c) {
@@ -826,9 +826,22 @@ export async function L05(c) {
     assert.ok(typeof before.body?.markdown === 'string', 'L05 needs a text artifact whose latest body is inline')
     assert.ok(!before.body.markdown.includes(marker), 'the pre-update artifact must not contain the new marker')
     await writeFile(target, `${marker}\n\n# L05 updated artifact\n`, 'utf8')
-    const registered = await requestAt(endpoint, session.token, 'loom.artifact.register', {
-      missionId: artifact.missionId, relativePath: artifact.relativePath, contentType
-    })
+    let registered
+    if (artifact.registerCommand) {
+      const cmd = artifact.registerCommand
+      if (typeof cmd.command !== 'string' || !Array.isArray(cmd.args)) blocked('L05 artifact.registerCommand requires {command, args}')
+      const args = cmd.args.map(arg => String(arg)
+        .replaceAll('{missionId}', artifact.missionId)
+        .replaceAll('{relativePath}', artifact.relativePath)
+        .replaceAll('{contentType}', contentType))
+      const reply = await c.exec(cmd.command, args)
+      assert.equal(reply.code, 0, 'L05 host artifact register command must succeed')
+      registered = JSON.parse(reply.stdout.trim())
+    } else {
+      registered = await requestAt(endpoint, session.token, 'loom.artifact.register', {
+        missionId: artifact.missionId, relativePath: artifact.relativePath, contentType
+      })
+    }
     const digest = registered?.artifact?.sha256
     assert.match(String(digest ?? ''), /^[a-f0-9]{64}$/, 'artifact register must return a real digest')
     await guest.navigate(endpoint + share.path)

@@ -623,6 +623,15 @@ impl IdentityStore {
                      MAIL_IP_WINDOW_MS, 10, true)
     }
 
+    /// Per-email sliding window (3 / 10 min) evaluated before any credential lookup
+    /// so rate limiting never leaks whether an address is registered.
+    pub(crate) fn admit_mail_email(&self, email: &str, now: u64) -> bool {
+        let Some(email) = mail_address(email) else { return true; };
+        let mut mail = self.mail.lock().expect("mail state poisoned");
+        admit_bucket(&mut mail.emails, digest(b"loom-mail-email\0", &email), now,
+                     MAIL_EMAIL_WINDOW_MS, 3, false)
+    }
+
     pub(crate) fn email_verification(&self, user_id: &str) -> (Option<String>, bool) {
         let state = self.state.lock().expect("identity store poisoned");
         state.credentials.iter()
@@ -638,9 +647,25 @@ impl IdentityStore {
                              user_id: Option<&str>, now: u64)
         -> Result<Option<IssuedMail>, IdentityError>
     {
+        self.issue_mail_inner(purpose, email, user_id, now, true)
+    }
+
+    /// Variant for handlers that already admitted the per-email bucket synchronously
+    /// before spawning background delivery (so one request never consumes two slots).
+    pub(crate) fn issue_mail_admitted(&self, purpose: MailPurpose, email: &str,
+                                      user_id: Option<&str>, now: u64)
+        -> Result<Option<IssuedMail>, IdentityError>
+    {
+        self.issue_mail_inner(purpose, email, user_id, now, false)
+    }
+
+    fn issue_mail_inner(&self, purpose: MailPurpose, email: &str,
+                        user_id: Option<&str>, now: u64, check_email_quota: bool)
+        -> Result<Option<IssuedMail>, IdentityError>
+    {
         let Some(email) = mail_address(email) else { return Ok(None); };
         let mut mail = self.mail.lock().expect("mail state poisoned");
-        if !admit_bucket(&mut mail.emails, digest(b"loom-mail-email\0", &email), now,
+        if check_email_quota && !admit_bucket(&mut mail.emails, digest(b"loom-mail-email\0", &email), now,
                          MAIL_EMAIL_WINDOW_MS, 3, false) {
             return Err(IdentityError::InvalidInput("邮件请求过于频繁。".into()));
         }
@@ -662,6 +687,7 @@ impl IdentityStore {
             return Err(IdentityError::InvalidInput("邮件请求容量已满。".into()));
         }
         let raw = new_code().map_err(|e| storage_error("邮件凭证无法生成", &e))?;
+        let token_sha256: String = Sha256::digest(raw.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         let token = MailToken {
             digest: digest(purpose.domain(), &raw), purpose,
             user_id: credential.user_id.clone(), credential_id: credential.id.clone(),
@@ -673,7 +699,7 @@ impl IdentityStore {
         push_audit(&mut next, AuditDraft {
             action: "auth.mail_issued", actor: user_id, user_id: Some(&issued.user_id),
             method: Some(if purpose == MailPurpose::Reset { "reset" } else { "verify" }),
-            ip: None, detail: json!({}),
+            ip: None, detail: json!({"tokenSha256": token_sha256}),
         });
         self.commit(&mut guard, next)?;
         mail.tokens.retain(|t| !(t.user_id == token.user_id && t.purpose == purpose));

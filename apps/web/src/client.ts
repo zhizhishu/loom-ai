@@ -220,6 +220,7 @@ export const WEB_OPERATIONS = [
   'threads.exists',
   'threads.open',
   'threads.memberTimeline',
+  'camps.memberTimeline',
   'threads.enter',
   'thread.messages.page',
   'thread.messages.anchors',
@@ -732,6 +733,7 @@ export class ConsoleClient {
   #lifetime = new AbortController()
   #fetch: typeof fetch
   #editor: { clientId: string; proof: string } | null = null
+  #clientId: string | null = null
   #ownerId: string | null = null
   #cloudUser: CloudUser | null = null
   /** Host-declared signed-in cloud identity; null on single-user Hosts. */
@@ -814,7 +816,8 @@ export class ConsoleClient {
   }
 
   get editingScope(): string | null {
-    return this.#editor && this.#ownerId ? `${this.origin}/${this.#ownerId}/${this.#editor.clientId}` : null
+    const clientId = this.#editor?.clientId ?? this.#clientId
+    return clientId && this.#ownerId ? `${this.origin}/${this.#ownerId}/${clientId}` : null
   }
   get presentationScope(): string | null {
     return this.#ownerId ? `${this.origin}/${this.#ownerId}` : null
@@ -867,7 +870,7 @@ export class ConsoleClient {
     if (fork) { this.#storage?.removeItem(RECOVERY_KEY); this.#storage?.removeItem(TAB_AUTH_KEY); this.clearEditingRecovery() }
     if (saved && !fork) {
       if (saved.version === 1 && authentication) this.#storage?.setItem(TAB_AUTH_KEY, JSON.stringify(authentication))
-      this.#editor = saved.editor; this.#ownerId = saved.ownerId
+      this.#editor = saved.editor; this.#clientId = saved.editor.clientId; this.#ownerId = saved.ownerId
       for (const command of saved.pending ?? []) {
         const id = (command.params as { commandId?: string })?.commandId
         if (typeof id === 'string' && RECONCILABLE_COMMANDS.has(command.operation)) this.#pending.set(id, { ...command, resolve: value => this.#settleRecovered(command.operation, command.params, value), reject: () => this.#notifyRecovered() })
@@ -1045,6 +1048,7 @@ export class ConsoleClient {
         throw new Error('Owner 已变化，请先保存当前编辑并切换连接。')
       }
       this.#editor = null
+      this.#clientId = null
       this.#ownerId = null
       this.#storage?.removeItem(RECOVERY_KEY)
       this.clearEditingRecovery()
@@ -1053,6 +1057,7 @@ export class ConsoleClient {
     if (session.deviceId !== undefined && session.deviceId !== null && session.deviceId !== '' && !validDeviceId(session.deviceId)) throw new Error('设备响应无效。')
     this.#acceptTiming(session)
     this.#editor = nextEditor
+    this.#clientId = session.clientId
     this.#ownerId = nextOwnerId
     // A session reply may omit the cloud identity (older Host); the last Host-declared value stays.
     if (session.cloudUser !== undefined) this.#cloudUser = cloudUser

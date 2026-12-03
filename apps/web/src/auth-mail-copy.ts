@@ -53,6 +53,7 @@ export function authMailError(cause: unknown): string {
   const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined
   if (code === 'identity_link_invalid') return '链接无效、已过期或已使用，请重新获取。'
   if (code === 'identity_invalid_input') return '输入无效，请检查后重试。'
+  if (code === 'identity_rate_limited') return '发送过于频繁，请稍后重试。'
   if (code === 'identity_mail_unavailable') return '邮件服务暂不可用，请联系管理员。'
   if (code === 'mail_delivery_failed') return '邮件没有发送成功，请稍后重试。'
   if (cause instanceof Error && (cause.name === 'TimeoutError' || cause.name === 'AbortError')) return '请求超时，请重试。'

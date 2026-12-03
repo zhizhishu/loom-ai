@@ -2782,7 +2782,8 @@ async fn auth_password_request(
     // Socket peer only, never Forwarded/X-Forwarded-For. Count every request,
     // even malformed bodies, missing configuration and email-limit denials.
     let ip = peer.ip().to_string();
-    let admitted = state.identities.admit_mail_ip(&ip, state.sessions.now());
+    let now = state.sessions.now();
+    let admitted_ip = state.identities.admit_mail_ip(&ip, now);
     let Ok(Json(body)) = body else {
         let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "invalid_input");
         return error(StatusCode::BAD_REQUEST, "identity_invalid_input");
@@ -2791,17 +2792,24 @@ async fn auth_password_request(
         let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "unavailable");
         return error(StatusCode::SERVICE_UNAVAILABLE, "identity_mail_unavailable");
     }
+    // Rate limits run BEFORE any credential lookup, so 429 never leaks whether
+    // an address is registered while still capping per-IP and per-email abuse.
+    let admitted = admitted_ip && state.identities.admit_mail_email(&body.email, now);
+    if !admitted {
+        let _ = mail_audit(&state.identities, "auth.reset_request", None, Some(&ip), "throttled");
+        tokio::time::sleep_until(start + Duration::from_millis(500)).await;
+        return error(StatusCode::TOO_MANY_REQUESTS, "identity_rate_limited");
+    }
     // Only bounded background work can inspect eligibility or contact mail.
-    // Unknown, OAuth-only, unverified, disabled, throttled and failed sends all
-    // return the same body at 500ms; no 10-second provider timing side channel.
+    // Unknown, OAuth-only, unverified, disabled and failed sends all return
+    // the same body at 500ms; no 10-second provider timing side channel.
     if let Ok(permit) = state.mail_jobs.clone().try_acquire_owned() {
         let background = state.clone();
         tokio::spawn(async move {
             let _transition = background.multiuser.identity_transition.read().await;
             if mail_audit(&background.identities, "auth.reset_request", None, Some(&ip),
-                          if admitted { "accepted" } else { "throttled" }).is_err() { return; }
-            if !admitted { return; }
-            match background.identities.issue_mail(identity_store::MailPurpose::Reset,
+                          "accepted").is_err() { return; }
+            match background.identities.issue_mail_admitted(identity_store::MailPurpose::Reset,
                     &body.email, None, background.sessions.now()) {
                 Ok(Some(issued)) => spawn_auth_mail(&background, issued, identity_store::MailPurpose::Reset,
                     auth_mail_origin(&background).expect("checked origin"), permit),

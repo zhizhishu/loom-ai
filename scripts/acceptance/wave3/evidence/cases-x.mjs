@@ -21,7 +21,7 @@ async function account(c) { await navigate(c, '?section=account'); await c.brows
 async function identity(c, role) {
   await c.browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])")', 30000)
   await account(c)
-  await c.browser.wait(`(document.querySelector("#settings-auth-account")?.innerText || '').includes(${quoted(role === 'owner' ? '管理员' : '成员')})`)
+  await c.browser.wait(`(document.querySelector("#settings-auth-account")?.closest("section")?.innerText || '').includes(${quoted(role === 'owner' ? '管理员' : '成员')})`)
   c.identity = role
 }
 async function logout(c) {
