@@ -1,0 +1,44 @@
+/* 公开分享页（/s/<token>）自足样式：不依赖登录后界面的 CSS，访客无需任何应用 token；
+   浅色为基底，暗色随系统。几何沿用 LOOM 的圆角与间距尺度。 */
+.public-share{min-height:100vh;display:flex;flex-direction:column;background:#f7f6f4;color:#22262d;
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif}
+@media (prefers-color-scheme: dark){
+  .public-share{background:#17191d;color:#e8e6e1}
+}
+.public-share-head{display:flex;align-items:center;gap:10px;padding:16px 24px;border-bottom:1px solid rgba(0,0,0,.08)}
+@media (prefers-color-scheme: dark){
+  .public-share-head{border-bottom-color:rgba(255,255,255,.09)}
+}
+.public-share-titles{min-width:0}
+.public-share-head h1{margin:0;font-size:17px;font-weight:600;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.public-share-meta{margin:4px 0 0;font-size:12px;color:inherit;opacity:.65}
+.public-share-content{flex:1;display:flex;flex-direction:column;min-height:0}
+.public-share-frame{flex:1;width:100%;border:0;background:#fff}
+@media (prefers-color-scheme: dark){
+  .public-share-frame{background:#1f2227}
+}
+.public-share-card{margin:24px auto;max-width:760px;width:calc(100% - 32px);background:#fff;border-radius:14px;
+  padding:24px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+@media (prefers-color-scheme: dark){
+  .public-share-card{background:#1f2227;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+}
+.public-share-markdown>*:first-child{margin-top:0}
+.public-share-markdown>*:last-child{margin-bottom:0}
+.public-share-note{margin:0;opacity:.7}
+.public-share-entries{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.public-share-entry{display:flex;gap:10px;align-items:baseline;padding:10px 12px;border:1px solid rgba(0,0,0,.08);border-radius:10px}
+@media (prefers-color-scheme: dark){
+  .public-share-entry{border-color:rgba(255,255,255,.09)}
+}
+.public-share-entry-name{min-width:0;overflow-wrap:anywhere}
+.public-share-entry small{flex-shrink:0;opacity:.65}
+.public-share-center{flex:1;display:flex;align-items:center;justify-content:center;padding:24px}
+.public-share-unavailable{display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center;max-width:420px}
+.public-share-unavailable strong{font-size:16px}
+.public-share-unavailable p{margin:0;opacity:.7}
+.public-share-retry{margin-top:8px;border:1px solid rgba(0,0,0,.15);background:transparent;color:inherit;
+  border-radius:9px;padding:6px 16px;font:inherit;cursor:pointer}
+@media (prefers-color-scheme: dark){
+  .public-share-retry{border-color:rgba(255,255,255,.2)}
+}
+.public-share-retry:focus-visible{outline:2px solid currentColor;outline-offset:2px}

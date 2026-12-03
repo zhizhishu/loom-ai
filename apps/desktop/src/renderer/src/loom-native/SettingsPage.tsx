@@ -24,6 +24,7 @@ import { ConnectionsSection, DeviceSection, RuntimeSection, WorkspaceDirectorySe
 // Web 账号区：两个组件由 `apps/web` 提供，Desktop 不注入端口时整块不渲染（见 business-environment.ts）。
 import { AuthAccountSection } from '../../../../../web/src/AuthAccountSection'
 import { AdminConsole } from '../../../../../web/src/AdminConsole'
+import { MySharesSection } from './my-shares'
 import type { ProductRuntimeKind } from './runtime-setup-service'
 import type { SettingsLeaveGuard } from './settings-navigation'
 export type { SettingsLeaveGuard } from './settings-navigation'
@@ -225,6 +226,8 @@ function sectionBody(section: SettingsSectionId, slot: SectionSlot): ReactNode {
       {/* Web 账号区（需在 Host 上登录的账号）：Desktop 不注入端口，所以桌面版仍然只有个人资料区。*/}
       {slot.personal.environment.account && <AuthAccountSection port={slot.personal.environment.account}/>}
       {slot.personal.environment.admin && <AdminConsole port={slot.personal.environment.admin}/>}
+      {/* 我的分享（线 S）：分享端口只在 Web 注入时出现，桌面版不出现这一块。*/}
+      {slot.personal.environment.shares && <MySharesSection port={slot.personal.environment.shares}/>}
     </>
     case 'preferences': return <PreferencesSection {...slot.personal}/>
     case 'notifications': return <NotificationsSection {...slot.personal}/>

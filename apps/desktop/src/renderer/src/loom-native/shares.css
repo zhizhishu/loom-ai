@@ -1,0 +1,40 @@
+/* 分享（线 S·S2）的少量补样式：几何与颜色沿用 native.css/product.css 的 --ln-* token 与
+   .ln-action / .ln-icon-button 控件家族，不建第二套视觉；浅暗主题随 data-theme 自动生效。 */
+
+.ln-share-body{display:flex;flex-direction:column;gap:12px;padding:0 20px 20px;min-width:320px}
+.ln-share-mode{margin:0;font-size:12px;line-height:1.6;color:var(--ln-muted)}
+.ln-share-target{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ln-share-target-label{font-size:12px;color:var(--ln-muted);flex-shrink:0}
+.ln-share-target-name{font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.ln-share-link{display:flex;gap:8px;align-items:center}
+.ln-share-link input{flex:1;min-width:0;height:34px;padding:0 10px;border:1px solid var(--ln-soft-line);border-radius:9px;background:var(--ln-card);color:var(--ln-text);font:inherit;font-size:12px}
+.ln-share-expiry{display:flex;align-items:center;gap:8px}
+.ln-share-hint{margin:0;font-size:12px;color:var(--ln-muted);line-height:1.6}
+.ln-share-error{margin:0;font-size:12px;color:var(--ln-danger,var(--ln-muted));line-height:1.6}
+.ln-share-state{display:flex;flex-direction:column;gap:8px}
+.ln-share-state p{margin:0;font-size:13px}
+.ln-share-existing{display:flex;flex-direction:column;gap:8px}
+.ln-share-existing p{margin:0;font-size:13px}
+.ln-share-actions{display:flex;justify-content:flex-end;gap:8px}
+.ln-share-picker{display:flex;flex-direction:column;gap:8px;border:1px solid var(--ln-soft-line);border-radius:14px;padding:12px;background:var(--ln-card)}
+.ln-share-picker-path{display:flex;align-items:center;gap:8px;min-width:0}
+.ln-share-picker-cwd{font-size:12px;color:var(--ln-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.ln-share-picker-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto}
+.ln-share-picker-entry{width:100%;justify-content:flex-start}
+.ln-share-picker-entry span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-share-picker-entry svg{flex-shrink:0}
+
+/* 会话消息文件卡的分享小按钮：与卡片同行，常显（手机无 hover）。 */
+.ln-message-file{display:flex;align-items:center;gap:6px;min-width:0}
+.ln-message-file>.ln-file-card{flex:1}
+
+/* 「我的分享」列表（账户设置块）。 */
+.ln-my-shares{display:flex;flex-direction:column;gap:8px}
+.ln-share-row{display:flex;flex-direction:column;gap:6px;border:1px solid var(--ln-soft-line);border-radius:14px;padding:12px}
+.ln-share-row-head{display:flex;align-items:center;gap:8px;min-width:0}
+.ln-share-row-head strong{font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.ln-share-kind{font-size:11px;color:var(--ln-muted);flex-shrink:0}
+.ln-share-badge{font-size:11px;border-radius:999px;padding:2px 8px;background:var(--ln-soft-fill);color:var(--ln-muted);flex-shrink:0}
+.ln-share-badge[data-state="active"]{color:var(--ln-blue)}
+.ln-share-row-meta{font-size:12px;color:var(--ln-muted);display:flex;gap:8px;flex-wrap:wrap;min-width:0}
+.ln-share-row-actions{display:flex;justify-content:flex-end}

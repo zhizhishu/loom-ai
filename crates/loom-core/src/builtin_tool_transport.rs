@@ -179,7 +179,22 @@ pub struct BuiltinToolCliIdentity {
     pub action: &'static str,
 }
 
-pub const BUILTIN_TOOL_CLI_IDENTITIES: [BuiltinToolCliIdentity; 46] = [
+pub const BUILTIN_TOOL_CLI_IDENTITIES: [BuiltinToolCliIdentity; 49] = [
+    BuiltinToolCliIdentity {
+        operation: "share.page.request",
+        group: "share-page",
+        action: "request",
+    },
+    BuiltinToolCliIdentity {
+        operation: "share.page.confirm",
+        group: "share-page",
+        action: "confirm",
+    },
+    BuiltinToolCliIdentity {
+        operation: "share.page.cancel",
+        group: "share-page",
+        action: "cancel",
+    },
     BuiltinToolCliIdentity {
         operation: "thread.message.send",
         group: "send",
@@ -1245,6 +1260,9 @@ pub fn projection_identity(operation: &str) -> Result<&'static str> {
         | "loom.workspace.run"
         | "loom.workspace.poll"
         | "loom.workspace.cancel"
+        | "share.page.request"
+        | "share.page.confirm"
+        | "share.page.cancel"
         | "automation.list"
         | "automation.get"
         | "automation.create"

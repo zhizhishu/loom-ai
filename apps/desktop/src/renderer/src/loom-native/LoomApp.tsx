@@ -15,6 +15,7 @@ import { Inspector, attentionFactsFromWork, flattenWork } from './Inspector'
 import { ArtifactView } from './ArtifactView'
 import { refreshArtifactSelection } from './artifact-service'
 import { withQuote, type ArtifactQuote } from './artifact-quote'
+import { SharePortProvider } from './share-dialog'
 import { Avatar } from './Avatar'
 import { Icon, IconButton } from './icons'
 import './native.css'
@@ -405,7 +406,7 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
     if (item) searchWork(item)
   }
   const shortcutKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
-  return <div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
+  return <SharePortProvider port={environment.shares ?? null} theme={theme}><div className={`ln-app ${expanded && inspectorOpen ? 'ln-inspector-expanded' : ''}`} data-theme={theme} data-loom-frontend="native-v2">
     <BotBoard open={boardOpen} agents={data.agents} conversations={data.conversations} missions={data.missions} bundles={data.bundles} error={data.error} refresh={data.refresh} theme={theme} onClose={()=>setBoardOpen(false)} onCreate={()=>{setBoardOpen(false);manageAssistant(undefined,true)}} onDetails={row=>{setBoardOpen(false);manageAssistant(row.key,false)}} onOpen={card=>{
       // 协作面板只读：跳到工作项所在的群与任务；candidateId 只喂看板本地「已看」标记，不在这里写状态。
       setBoardOpen(false)
@@ -466,4 +467,5 @@ export function LoomApp({ environment, onLogout, initialSettingsSection = null, 
       {modal === 'history' && <div className="ln-dialog-results"><RunActivityHistory runs={data.snapshot?.agentRuns ?? []} agents={data.agents} sending={sending} onRetry={retryLastRun}/></div>}
     </Dialog.Content></div></Dialog.Portal></Dialog.Root>
   </div>
+  </SharePortProvider>
 }

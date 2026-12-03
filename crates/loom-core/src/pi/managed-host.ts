@@ -20,6 +20,11 @@ import {
   resolveTrustedCli,
   runInvocation,
 } from "./managed-workflow-tool.ts";
+import {
+  SHARE_PAGE_TOOL_NAME,
+  executeSharePageTool,
+  shareGrantProblem,
+} from "./managed-share-tool.ts";
 
 const SCHEMA_VERSION = 3;
 // P0 step 2 / Core's plan decision E2: the guard acknowledgement (`rovai-managed-guard-state`)
@@ -29,7 +34,7 @@ const SCHEMA_VERSION = 3;
 // not change). Core's matching constant is `PI_MANAGED_GUARD_SCHEMA_VERSION` in `pi.rs`; the two must
 // move together or every guarded Run is refused by `await_guard_ready`.
 const GRANT_SCHEMA_VERSION = 5;
-const EXTENSION_VERSION = "rovai-pi-host-v12";
+const EXTENSION_VERSION = "rovai-pi-host-v13";
 // Optional per-Run file-access policy. Absent => the unchanged legacy native policy (no guard).
 // Core writes the grant to a private file and points this env var at it; the same file is what the
 // shared guard reads, so the extension and the guard can never disagree about the policy.
@@ -42,10 +47,16 @@ const FILE_GRANT_SCHEMA = "loom.runtime.file-guard.v1";
 // are compared in order, exactly.
 const FILE_GRANT_READ_ONLY_TOOLS = ["read"];
 const FILE_GRANT_READ_WRITE_TOOLS = ["read", "write", "edit"];
-const FILE_GRANT_WORKFLOW_TOOLS = ["read", "write", "edit", LOOM_TOOL_NAME];
+// The workflow policy's managed business tools. The frozen sets keep their exact order: the
+// read-write set plus `rovai_loom`, and the current set that also carries the share tool. The
+// four-tool spelling stays admitted so a grant written before the share tool existed still
+// loads (it simply registers no share tool); Core only ever writes the five-tool set now.
+const FILE_GRANT_WORKFLOW_BASE_TOOLS = ["read", "write", "edit", LOOM_TOOL_NAME];
+const FILE_GRANT_WORKFLOW_TOOLS = ["read", "write", "edit", LOOM_TOOL_NAME, SHARE_PAGE_TOOL_NAME];
 const FILE_GRANT_TOOL_SETS = [
   FILE_GRANT_READ_ONLY_TOOLS,
   FILE_GRANT_READ_WRITE_TOOLS,
+  FILE_GRANT_WORKFLOW_BASE_TOOLS,
   FILE_GRANT_WORKFLOW_TOOLS,
 ];
 const FILE_GRANT_KEYS = [
@@ -412,6 +423,86 @@ function loomRegistration(pi: any): void {
   });
 }
 
+/**
+ * Register the managed share tool (`rovai_share_page`) when the grant carries it — the same
+ * load-time, grant-gated rule as the workflow tool. The whole user-confirmation contract lives
+ * in `managed-share-tool.ts`: Core composes the dialog strings (with the confirm marker) and
+ * this Host shows them verbatim through `ctx.ui.confirm`; Core mints only after the human
+ * answer arrives through the existing extension-UI channel. There is no confirmed parameter
+ * and no owner identity in the tool's closed input schema.
+ */
+function shareRegistration(pi: any): void {
+  let grant: any = null;
+  try {
+    grant = readRunGrant();
+  } catch {
+    writeLoadDiagnostic("share_grant_unreadable");
+    return;
+  }
+  if (grant === null) return;
+  if (!Array.isArray(grant.allowedTools) || !grant.allowedTools.includes(SHARE_PAGE_TOOL_NAME)) return;
+  const resolved = resolveTrustedCli(process.env[CLI_ENV]);
+  if (!resolved.ok) {
+    writeLoadDiagnostic(resolved.code);
+    return;
+  }
+  pi.registerTool({
+    name: SHARE_PAGE_TOOL_NAME,
+    label: "LOOM share page",
+    description:
+      "Share one generated single-file web page (at most 2 MiB) as a public read-only link. " +
+      "Call it with {title, html, expiry}. The user always answers a confirmation dialog showing " +
+      "the exact title, size, expiry and content fingerprint before Core mints the link; a decline " +
+      "creates nothing. Expiry is one of 1d, 7d, 30d, never. Run and owner identity come from Core authentication.",
+    promptSnippet: "rovai_share_page — generate a web page and share it after real user confirmation (3 managed operations only)",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "html", "expiry"],
+      properties: {
+        title: { type: "string", minLength: 1, maxLength: 200, description: "Human-readable page title shown in the share dialog and on the public page." },
+        html: { type: "string", minLength: 1, maxLength: 2097152, description: "The complete single-file HTML document: scripts and styles inline, images as data: URLs. At most 2 MiB." },
+        expiry: { type: "string", enum: ["1d", "7d", "30d", "never"], description: "How long the public link stays open: 1 day, 7 days, 30 days, or never. The user confirms this choice in the dialog." },
+      },
+    },
+    // The extension context (fifth argument) carries `ctx.ui`; the share flow asks the real
+    // user through it and Core records the answer against its own pending request.
+    async execute(toolCallId: string, params: any, signal?: AbortSignal, _onUpdate?: unknown, ctx?: any) {
+      let binding: any;
+      let grantNow: any;
+      try {
+        // Re-validate the live binding and grant on EVERY call, exactly like the workflow tool.
+        binding = loadBinding();
+        grantNow = readRunGrant();
+      } catch (error: unknown) {
+        return toolFailure(`Share tool refused: ${errorMessage(error)}`);
+      }
+      const grantProblem = shareGrantProblem(grantNow, { agentRunId: binding.agentRunId, executionEpoch: binding.executionEpoch }, Date.now());
+      if (grantProblem) return toolFailure(`Share tool refused: ${grantProblem}`);
+      let spawnFn;
+      try {
+        spawnFn = (await import("node:child_process")).spawn;
+      } catch {
+        return toolFailure("Share tool refused: share_spawn_unavailable");
+      }
+      const result = await executeSharePageTool({
+        toolCallId,
+        params,
+        grant: grantNow,
+        binding: { agentRunId: binding.agentRunId, executionEpoch: binding.executionEpoch },
+        nowMs: Date.now(),
+        cliPath: process.env[CLI_ENV],
+        baseEnv: process.env,
+        signal,
+        spawn: spawnFn as any,
+        ui: ctx?.ui,
+      });
+      // Pi marks a fulfilled handler successful; declined is a real answer, not an error.
+      return piToolResult(result);
+    },
+  });
+}
+
 function toolFailure(text: string): never {
   throw new Error(text);
 }
@@ -433,6 +524,7 @@ function writeLoadDiagnostic(code: string): void {
 export default function (pi: any) {
   // Register at load time, before any session state or prompt exists.
   loomRegistration(pi);
+  shareRegistration(pi);
   pi.on("turn_end", async (_event: any, ctx: any) => publishContextUsage(ctx));
   pi.on("session_compact", async (_event: any, ctx: any) => publishContextUsage(ctx));
   pi.on("session_start", async (_event: any, ctx: any) => {

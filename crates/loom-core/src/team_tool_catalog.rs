@@ -1029,6 +1029,75 @@ pub fn builtin_tool_definitions() -> &'static [Value] {
 fn workspace_rpc_object(required: &[&str], properties: Value) -> Value {
     json!({"type":"object","additionalProperties":false,"required":required,"properties":properties})
 }
+
+/// The managed share-page operations (S3): request → user dialog → confirm/cancel. The dialog
+/// strings are composed by Core; the token appears once in the confirm reply and is never stored
+/// in plaintext.
+fn share_page_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "share.page.request",
+            "title": "Prepare one web page for sharing",
+            "description": "Hand one generated single-file web page (at most 2 MiB) to Core as a pending public share. Core reads and hashes the bytes and returns the exact confirmation dialog strings the user must answer. The link is minted only after the user confirms through share page confirm.",
+            "inputSchema": {
+                "type": "object", "additionalProperties": false,
+                "required": ["title", "expiry", "htmlPath", "htmlSha256", "byteSize"],
+                "properties": {
+                    "title": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Human-readable page title shown in the confirmation dialog and on the public page."},
+                    "expiry": {"type": "string", "enum": ["1d", "7d", "30d", "never"], "description": "How long the public link stays open: 1 day, 7 days, 30 days, or never."},
+                    "htmlPath": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Absolute path of the staged page file inside this Run's private temp directory."},
+                    "htmlSha256": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$", "description": "sha256 of the staged file bytes, computed by the bridge."},
+                    "byteSize": {"type": "integer", "minimum": 1, "maximum": 2097152, "description": "Staged file size in bytes."}
+                }
+            },
+            "outputSchema": {
+                "type": "object", "additionalProperties": false,
+                "required": ["requestId", "dialogTitle", "dialogMessage", "title", "expiry", "sha256", "byteSize"],
+                "properties": {
+                    "requestId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "The pending request id Core issued; pass it back unchanged."},
+                    "dialogTitle": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The exact dialog title the user must see."},
+                    "dialogMessage": {"type": "string", "minLength": 1, "maxLength": 8192, "description": "The exact dialog message the user must see, including Core's confirm marker. Show it verbatim; never edit it."},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "expiry": {"type": "string", "enum": ["1d", "7d", "30d", "never"]},
+                    "sha256": {"type": "string", "minLength": 64, "maxLength": 64},
+                    "byteSize": {"type": "integer", "minimum": 1, "maximum": 2097152}
+                }
+            }
+        }),
+        json!({
+            "name": "share.page.confirm",
+            "title": "Mint the confirmed share link",
+            "description": "Mint the public link for one pending share request after the user confirmed its dialog. Core refuses unless the human confirmation was recorded for this exact request; the token appears once in the reply.",
+            "inputSchema": {
+                "type": "object", "additionalProperties": false, "required": ["requestId"],
+                "properties": {"requestId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "The requestId returned by share page request."}}
+            },
+            "outputSchema": {
+                "type": "object", "additionalProperties": false,
+                "required": ["shareId", "urlPath", "expiresAt"],
+                "properties": {
+                    "shareId": {"type": "string", "minLength": 1, "maxLength": 64},
+                    "urlPath": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The public path /s/<token>."},
+                    "expiresAt": {"type": ["string", "null"], "description": "When the link stops resolving; null means never."}
+                }
+            }
+        }),
+        json!({
+            "name": "share.page.cancel",
+            "title": "Discard one pending share request",
+            "description": "Discard one pending share request after the user declined or the dialog timed out. Unknown or expired requests report cancelled=false.",
+            "inputSchema": {
+                "type": "object", "additionalProperties": false, "required": ["requestId"],
+                "properties": {"requestId": {"type": "string", "minLength": 1, "maxLength": 64}}
+            },
+            "outputSchema": {
+                "type": "object", "additionalProperties": false,
+                "required": ["cancelled"],
+                "properties": {"cancelled": {"type": "boolean"}}
+            }
+        }),
+    ]
+}
 fn workspace_rpc_error_schema(wire: bool) -> Value {
     let codes = [
         loom_protocol::workspace_rpc::RpcErrorCode::UnsupportedVersion,
@@ -1572,7 +1641,8 @@ fn build_builtin_tool_definitions() -> Vec<Value> {
         after_mission..after_mission,
         crate::loom_tool::tool_definitions()
             .into_iter()
-            .chain(workspace_rpc_definitions()),
+            .chain(workspace_rpc_definitions())
+            .chain(share_page_definitions()),
     );
     definitions
 }

@@ -20,6 +20,7 @@ mod multiuser;
 mod network;
 mod operations;
 mod resources;
+mod shares;
 mod updates;
 mod uploads;
 mod workspaces;
@@ -735,6 +736,14 @@ fn routes(state: WebState) -> Router {
         .route("/session/renew", post(renew_session))
         .route("/devices", get(login_devices))
         .route("/devices/{device_id}/revoke", post(revoke_login_device))
+        // Public share links (S1): creation/list/revoke run on the caller's own
+        // Core; every handler reads the identity from the verified Session.
+        .route(
+            "/shares",
+            post(shares::create_share).get(shares::list_shares),
+        )
+        .route("/shares/copy", post(shares::create_copy))
+        .route("/shares/{share_id}", delete(shares::revoke_share))
         .merge(host_global)
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     // The pre-identity multi-user simulation (`/cloud/*`) rehearses a shared Host
@@ -766,6 +775,13 @@ fn routes(state: WebState) -> Router {
         .route("/api/v1/nodes/connect", get(nodes::connect))
         .route("/api/v1/nodes/shim", post(nodes::shim))
         .route("/api/v1/downloads/{token}", get(downloads::file))
+        // Public share routes (S1): no session. The token is the only capability;
+        // expired, revoked and unknown tokens answer the same generic 410.
+        .route("/api/v1/shares/public/{token}", get(shares::public_metadata))
+        // Same-origin content hrefs for the public page's frozen entry list.
+        .route("/s/{token}/file/{*path}", get(shares::public_file))
+        .route("/s/{token}", get(index))
+        .route("/s/{token}/frame", get(shares::public_frame))
         .route("/api/v1/login", post(login))
         .route("/api/v1/login-ticket", post(redeem_login_ticket))
         .route("/", get(index))
@@ -831,7 +847,12 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
     // nothing else (see `is_admin_inspect_file`). Auth, the Owner gate and the
     // tenant's own registered-file listing still decide the response.
     let admin_inspect_file = is_admin_inspect_file(req.method(), req.uri().path(), settings_query);
-    let checked_origin = if preview_asset && origin.is_some_and(|v| v == "null") {
+    // Public share routes (S1): the sandboxed frame's subrequests arrive with an
+    // opaque origin (`Origin: null`). The same tolerance the preview assets
+    // already apply covers exactly these GET routes and nothing else.
+    let public_share = is_public_share_route(req.method(), req.uri().path());
+    let public_share_frame = is_public_share_frame(req.method(), req.uri().path());
+    let checked_origin = if (preview_asset || public_share) && origin.is_some_and(|v| v == "null") {
         None
     } else {
         origin.and_then(|v| v.to_str().ok())
@@ -871,6 +892,13 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
         response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
             "sandbox allow-scripts; default-src 'none'; script-src http: https: data: 'unsafe-inline' 'unsafe-eval'; style-src http: https: 'unsafe-inline'; img-src http: https: data: blob:; font-src http: https: data:; connect-src http: https: ws: wss:; frame-src http: https: data:; frame-ancestors 'self'; object-src 'none'; base-uri http: https:; form-action 'none'"));
     }
+    if public_share_frame && response.status().is_success() {
+        // The shared page renders inside an opaque-origin sandbox: scripts run,
+        // but nothing loads, sends, navigates or submits, and only the share
+        // page may frame it. No popups, no forms, no same-origin, no network.
+        response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
+            "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"));
+    }
     if preview_shell && response.status().is_success() {
         // Only the trusted HTML preview shell gets these capabilities. Keep its CSP
         // sandbox aligned with the Web iframe; workspace/API policies stay strict.
@@ -897,6 +925,34 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
     );
     response
+}
+
+/// Public share routes (S1): only these GET/HEAD paths tolerate an opaque
+/// `Origin: null` (the sandboxed frame's subrequests) — never an authenticated
+/// API path and never another method.
+fn is_public_share_route(method: &Method, path: &str) -> bool {
+    matches!(*method, Method::GET | Method::HEAD)
+        && (path == "/s"
+            || path.starts_with("/s/")
+            || path.starts_with("/api/v1/shares/public/"))
+}
+
+/// The sandboxed frame response: `GET /s/<token>/frame` with a well-shaped
+/// token. The boundary owns this response's CSP; the handler re-proves the
+/// share before serving any bytes.
+fn is_public_share_frame(method: &Method, path: &str) -> bool {
+    if !matches!(*method, Method::GET | Method::HEAD) {
+        return false;
+    }
+    let Some(rest) = path.strip_prefix("/s/") else {
+        return false;
+    };
+    let Some(token) = rest.strip_suffix("/frame") else {
+        return false;
+    };
+    !token.is_empty()
+        && !token.contains('/')
+        && loom_core::shares::valid_share_token(token)
 }
 
 /// The one query the Web entry accepts: `/` with `GET`/`HEAD` and exactly one `section`
@@ -2009,7 +2065,11 @@ pub fn tenant_core_operation_allowed(method: &str, params: &serde_json::Value) -
     member_operation_allowed(method, params)
         || matches!(
             method,
-            "host.upload.bind"
+            // Public share links (S1): creation/list/revoke run inside the
+            // member's own Core against its own space; the trusted owner id is
+            // injected by the share method gate, never by the client body.
+            "shares.create" | "shares.copy" | "shares.list" | "shares.revoke"
+                | "host.upload.bind"
                 | "host.upload.reconcile"
                 | "host.upload.pastedTextRoot"
                 | "host.upload.removePastedText"

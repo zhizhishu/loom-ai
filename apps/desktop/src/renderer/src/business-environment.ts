@@ -42,6 +42,9 @@ export interface BusinessEnvironment {
   account?: import('../../../../web/src/AuthAccountSection').AuthAccountPort
   /** 实例管理台端口（`/api/v1/admin/*`）。只有 Web 接线的真实 Owner 才注入；Desktop 恒为 undefined。 */
   admin?: import('../../../../web/src/AdminConsole').AdminConsolePort
+  /** 分享端口（`/api/v1/shares/*`，线 S）。只有 Web 接线注入；Desktop 恒为 undefined，
+   *  桌面版不出现分享入口（公开链接由云端 Host 提供）。形状在 web 侧 `shares-client.ts`。 */
+  shares?: import('../../../../web/src/shares-client').SharesApi
   /** Host-registered login devices; only the authenticated Web client supplies it.
    * `currentDeviceId` is the device id the Host returned for this login (null when
    * signed out); without it no row can claim to be 本机. */

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { LocalAttachmentOwnerLocator, ThreadMessageAttachmentView } from '@contracts'
 import { Icon } from './icons'
+import { useOpenShareDialog } from './share-dialog'
+import { uiAttribute } from '../interface-language'
 import {
   clipboardAttachmentFiles, listedAttachmentFiles, messageAttachmentCard, pendingAttachmentViews, previewImageBlob,
   userAttachmentKind, type UserAttachmentKind
@@ -74,6 +76,8 @@ function MessageAttachment({ attachment, threadId, messageId, loadPreview, onOpe
   onOpen(attachmentId: string): void
 }) {
   const card = messageAttachmentCard(attachment)
+  // 分享入口（线 S）：消息文件卡一等公民；端口缺失（桌面版/未注入）时不画，布局不受影响。
+  const openShare = useOpenShareDialog()
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const canPreview = card.image && !card.unavailable && Boolean(loadPreview)
@@ -97,14 +101,24 @@ function MessageAttachment({ attachment, threadId, messageId, loadPreview, onOpe
     }
   }, [attachment.id, canPreview, loadPreview, messageId, threadId])
   const thumbnail = card.image && canPreview && !failed ? url : null
-  return <button type="button" className={`ln-file-card${card.image ? ' is-image' : ''}${card.unavailable ? ' is-unavailable' : ''}`}
-    disabled={card.unavailable} aria-busy={card.image && canPreview && !url && !failed ? true : undefined}
-    aria-label={card.image ? `预览附件 ${attachment.displayName}` : `打开附件 ${attachment.displayName}`}
-    title={attachment.displayName} onClick={() => onOpen(attachment.id)}>
-    <AttachmentThumbnail url={thumbnail} kind={card.image ? 'image' : card.kind}/>
-    <span><strong>{card.title}</strong><small>{card.detail}</small></span>
-    <Icon name="right" size={14}/>
-  </button>
+  const shareSource = openShare !== null && !card.unavailable
+    ? { kind: 'attachment' as const, threadId, locator: { owner: 'message' as const, threadId, messageId, attachmentRefId: attachment.id } }
+    : null
+  return <span className="ln-message-file">
+    <button type="button" className={`ln-file-card${card.image ? ' is-image' : ''}${card.unavailable ? ' is-unavailable' : ''}`}
+      disabled={card.unavailable} aria-busy={card.image && canPreview && !url && !failed ? true : undefined}
+      aria-label={card.image ? `预览附件 ${attachment.displayName}` : `打开附件 ${attachment.displayName}`}
+      title={attachment.displayName} onClick={() => onOpen(attachment.id)}>
+      <AttachmentThumbnail url={thumbnail} kind={card.image ? 'image' : card.kind}/>
+      <span><strong>{card.title}</strong><small>{card.detail}</small></span>
+      <Icon name="right" size={14}/>
+    </button>
+    {shareSource !== null && <button type="button" className="ln-icon-button" data-testid="message-attachment-share"
+      title={uiAttribute('分享')} aria-label={uiAttribute('分享附件 {0}', String(attachment.displayName))}
+      onClick={() => openShare!({ mode: 'copy', source: shareSource, title: attachment.displayName, threadId })}>
+      <Icon name="globe" size={14}/>
+    </button>}
+  </span>
 }
 
 /**

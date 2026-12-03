@@ -3684,7 +3684,7 @@ fn resolve_pi_runtime(
         "runtimeEntrypoint": runtime_entrypoint_compatibility(&input)?,
         "authScope": input.auth_scope,
         "protocolVersion": protocol_version,
-        "managedExtension": "rovai-pi-host-v12",
+        "managedExtension": "rovai-pi-host-v13",
     }))?;
     Ok(AdapterRuntimeProjection {
         protocol_version,
