@@ -6702,5 +6702,6 @@
   "这个实例不支持旧版管理员令牌登录，请使用 GitHub 登录或联系管理员确认。": "This instance does not support legacy administrator token sign-in. Sign in with GitHub or contact an administrator.",
   "账号或密码不正确，请检查后重试，或点击“忘记密码？”重置。": "The account or password is incorrect. Check your input and try again, or click \"Forgot your password?\" to reset it.",
   "审计日志": "Audit log",
-  "正在读取审计日志…": "Reading audit log…"
+  "正在读取审计日志…": "Reading audit log…",
+  "导出包含你的 9 张业务表和文件清单，不包含密码或登录凭据。确认开始导出？": "This export includes your 9 business tables and file list, with no passwords or credentials. Start export?"
 }

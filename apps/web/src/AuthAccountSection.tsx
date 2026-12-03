@@ -87,7 +87,7 @@ export type AuthAccountSectionProps = {
 
 type AccountRead = { ok: true; snapshot: AccountSnapshot } | { ok: false; message: ErrorNotice }
 type AccountState = { snapshot: AccountSnapshot | null; readError: ErrorNotice | null; refreshError: ErrorNotice | null }
-type Confirm = { kind: 'unbind'; provider: 'github' | 'google'; credentialId: string } | { kind: 'device'; deviceId: string } | null
+type Confirm = { kind: 'unbind'; provider: 'github' | 'google'; credentialId: string } | { kind: 'device'; deviceId: string } | { kind: 'export' } | null
 
 const NOTHING_READ: AccountState = { snapshot: null, readError: null, refreshError: null }
 const GITHUB_OR_GOOGLE: ReadonlyArray<'github' | 'google'> = ['github', 'google']
@@ -270,7 +270,7 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
                 ? t('导出范围与管理员的成员导出一致：9 张业务表和文件清单。超过 4 MiB 的文件不内联，这不是完整文件备份。')
                 : t('此页面尚未接通数据导出。')}>
               <button type="button" className="ln-action" disabled={!port.prepareMyExport || writing !== null}
-                onClick={() => { void prepareExport() }}>
+                onClick={() => { if (!port.prepareMyExport) return; setWriteError(null); setConfirm({ kind: 'export' }) }}>
                 {writing === 'export' ? t('正在准备导出…') : t('导出我的数据')}</button>
             </SettingRow>}
             {download && <SettingRow title={download.filename}
@@ -330,13 +330,16 @@ export function AuthAccountSection({ port, notice }: AuthAccountSectionProps) {
     {confirm && <div className="ln-unsaved-notice" role="alertdialog" aria-label={t('确认操作')}>
       <span>{confirm.kind === 'unbind'
         ? t('解绑后不能再用这个方式登录；已经绑定的身份不会自动转成别的账号。')
-        : t('撤销后这台设备需要重新登录。')}</span>
+        : confirm.kind === 'export'
+          ? t('导出包含你的 9 张业务表和文件清单，不包含密码或登录凭据。确认开始导出？')
+          : t('撤销后这台设备需要重新登录。')}</span>
       <button type="button" disabled={writing !== null} onClick={() => setConfirm(null)}>{t('取消')}</button>
       <button type="button" disabled={writing !== null} onClick={() => {
         const current = confirm
         if (!current) return
         setConfirm(null)
         if (current.kind === 'unbind') void run('unbind', () => port.unbind(current.credentialId), '解绑没有完成，请重试。')
+        else if (current.kind === 'export') void prepareExport()
         else if (port.revokeDevice) { const revoke = port.revokeDevice; void run('device', () => revoke(current.deviceId), '撤销没有完成，请重试。') }
       }}>{t('确认')}</button>
     </div>}

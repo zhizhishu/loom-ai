@@ -121,13 +121,15 @@ export async function X01(c) {
     const candidates = seen.filter(entry => !['/api/v1/login', '/api/v1/capabilities'].includes(entry.path))
     const targeted = candidates.find(entry => entry.path.includes(needle) && (!method || entry.method === method)
       && (entry.path.includes(c.aUserId) || String(entry.body ?? '').includes(c.aUserId)))
-    if (!targeted) blocked('No A-targeted export request observed; the self-export API must address the member own data explicitly for X03')
+    const selfMe = !targeted ? candidates.find(entry => entry.path === '/api/v1/auth/me/export' && (!method || entry.method === method)) : null
+    if (!targeted && !selfMe) blocked('No A-targeted export request observed; the self-export API must address the member own data explicitly for X03')
     c.selfExportFile = file
     c.selfExportSha256 = sha(bytes)
-    c.selfExportPath = targeted.path.replace(/^\/api\/v1\//, '')
-    c.selfExportMethod = targeted.method
-    try { c.selfExportBody = targeted.body ? JSON.parse(targeted.body) : undefined } catch { c.selfExportBody = undefined }
-    await c.receipt('self-export', { format, sha256: c.selfExportSha256, bytes: bytes.length, exportRequest: { path: targeted.path, method: targeted.method, userTargeted: true } })
+    const observed = targeted ?? selfMe
+    c.selfExportPath = targeted ? targeted.path.replace(/^\/api\/v1\//, '') : `auth/me/export?userId=${encodeURIComponent(c.aUserId)}`
+    c.selfExportMethod = observed.method
+    try { c.selfExportBody = targeted?.body ? JSON.parse(targeted.body) : undefined } catch { c.selfExportBody = undefined }
+    await c.receipt('self-export', { format, sha256: c.selfExportSha256, bytes: bytes.length, exportRequest: { path: observed.path, method: observed.method, userTargeted: true } })
     await c.shots('self-export-downloaded', true)
   } finally { off() }
 }

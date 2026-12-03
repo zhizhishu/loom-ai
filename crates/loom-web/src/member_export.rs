@@ -73,7 +73,7 @@ pub(super) async fn export(
         Err(status) => return super::error(status, "session_required"),
     };
     if uri.query().is_some() {
-        return super::error(StatusCode::BAD_REQUEST, "export_subject_not_allowed");
+        return super::error(StatusCode::FORBIDDEN, "export_subject_not_allowed");
     }
     // downloads' global semaphores are private to that module. Reuse the public
     // request budget instead; take both Session download slots for one export.
