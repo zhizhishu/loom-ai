@@ -16,6 +16,12 @@ last_updated: 2026-12-03
 
 用户已二次明确批准整套方案，并指定此文件记录上述 revision 的确认；不是实施者代替用户确认。
 
+## 二次确认
+
+用户已二次明确批准本文件 revision 1（`confirmed_revision: 1`、`confirmation_status: confirmed`、
+`confirmed_by: 用户`、`confirmed_at: 2026-12-03`）的整套方案，并指定本文件记录该确认；不是实施者
+代替用户确认。本节只复述上述既有确认记录，不新增授权。
+
 ## 变更前
 
 Memory View、search/read、projection 与 Session Memory Entrypoint 对 Hearth 全局可见；Companion 按
@@ -83,7 +89,7 @@ retired 原行改成指定助手的 Companion；forgotten 拒绝。StoredCommand
 memoryId、revisionId 并返回新 version。ID、revision、provenance、lifecycle、记忆条数不变；不以
 supersede 或新 revision 冒充分配。复用现有 Gateway 幂等、CAS 和 active 容量检查。
 
-## 不变边界
+## 明确不变
 
 不改群聊即时消息、接收者、历史可见性、Task/派活消息或用户对全部记忆的管理权限；不改其他 Bootstrap
 section、Dynamic Context shape/顺序、历史选择预算、Runtime/工具权威或来源证据。原索引预算
@@ -119,6 +125,18 @@ Directed 仅 actor 可读；项目过滤和即时消息共享正向断言保持�
 --lib --features slow-tests memory -- --list`、context/team_tool 同样列出并确认非零，再定向运行
 三组，随后 `pnpm typecheck`；slow-tests 已包含 extended-tests。全量 cargo 留最终合入。
 测试结果在实际执行后记录，不把未运行当通过。
+
+### Single Chat charter 固定 digest 核对
+
+本线不改动 charter 文件本身；只把 `crates/loom-core/src/context.rs` 中过期的 Single Chat charter
+固定 digest 断言更新为实际值 `sha256:09972339c6e890a1f0e66071ae2575702801c2238738b25a4989dc1a6c40af60`
+（对 `crates/loom-core/resources/charter-rovai-single-chat.md` 全部 1531 字节原样哈希，与
+`sha256_text` 口径一致）。导致旧固定值
+`sha256:6530980b19f0e4f1e9cea8d7cebcce01dc552078b571ad3728845724112a5c6b` 过期的 wording 变更
+发生在上游 6c6aeef2（2026-11-30，"Rename user-facing programs to LOOM"）：charter 两条要点里的
+CLI 命令示例由 `rovai` 前缀改为 `loom` 前缀（`rovai single-chat history` → `loom single-chat history`；
+`rovai thread search`、`rovai thread read`、`rovai mission list|get` 同步改为 `loom …`），
+其余文字不变。该过期早于本线基准 7b6913ee，非本线引入。
 
 ## 实施记录
 

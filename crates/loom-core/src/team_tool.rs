@@ -7332,7 +7332,7 @@ mod tests {
         assert_eq!(service.projection_entries(&fixture.database, &fixture.camp_id,
             MemoryScopeKind::Relationship, Some("agent_1"), Some("agent_2")).unwrap().len(), 2);
         fixture.database.connection().execute(
-            "UPDATE camp_member SET leave_requested_at='2026-12-03' WHERE camp_id=?1 AND agent_id='agent_2'",
+            "UPDATE camp_member SET leave_requested_at='2026-12-03', leave_request_command_id='probe-leave-projection' WHERE camp_id=?1 AND agent_id='agent_2'",
             [&fixture.camp_id],
         ).unwrap();
         assert!(service.projection_entries(&fixture.database, &fixture.camp_id,

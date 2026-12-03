@@ -10015,7 +10015,7 @@ mod slow_tests {
     fn single_chat_contract_bytes_and_dynamic_section_order_are_exact() {
         assert_eq!(
             sha256_text(SINGLE_CHAT_SESSION_CHARTER),
-            "sha256:6530980b19f0e4f1e9cea8d7cebcce01dc552078b571ad3728845724112a5c6b",
+            "sha256:09972339c6e890a1f0e66071ae2575702801c2238738b25a4989dc1a6c40af60",
             "Single Chat charter bytes changed; replace this pinned digest with the actual one and record the wording change in the model-context change document"
         );
         assert_eq!(
