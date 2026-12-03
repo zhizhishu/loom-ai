@@ -146,6 +146,32 @@ test('production client sends exact public API contracts and reset clears stale 
   for (const { init } of calls.slice(1)) { assert.equal(init.credentials, 'omit'); assert.equal(init.redirect, 'error'); assert.equal(init.cache, 'no-store'); assert.equal(init.headers.Authorization, undefined) }
 })
 
+test('password login and invite redemption send exactly the Host wire bodies, with the default display name derived from the account', async () => {
+  const calls = []
+  const c = client(async (url, init) => {
+    calls.push({ path: new URL(url).pathname, body: JSON.parse(init.body) })
+    if (url.endsWith('/auth/login') || url.endsWith('/auth/invite/redeem')) return Response.json({ ticket: 'f'.repeat(64) })
+    if (url.endsWith('/login-ticket')) return Response.json(session)
+    throw new Error('unexpected endpoint')
+  }, { write: async () => {}, remove: async () => {} })
+  await c.loginWithPassword({ account: 'guest', password: 'correct horse battery' })
+  await c.redeemInvite({ inviteToken: 'invite-secret', account: 'guest@example.com', password: 'correct horse battery' })
+  await c.redeemInvite({ inviteToken: 'invite-secret-2', account: 'u'.repeat(64), password: 'correct horse battery' })
+  assert.deepEqual(calls.map(call => call.path), [
+    '/api/v1/auth/login', '/api/v1/login-ticket',
+    '/api/v1/auth/invite/redeem', '/api/v1/login-ticket',
+    '/api/v1/auth/invite/redeem', '/api/v1/login-ticket',
+  ])
+  // 精确对象断言：Host 的 PasswordLogin/InviteRedeem 都是 deny_unknown_fields，多一个字段就是 400。
+  assert.deepEqual(calls[0].body, { identifier: 'guest', password: 'correct horse battery' })
+  // 邮箱账号的缺省显示名去掉邮箱后缀：guest@example.com → guest。
+  assert.deepEqual(calls[2].body, { token: 'invite-secret', displayName: 'guest', identifier: 'guest@example.com', password: 'correct horse battery' })
+  // 缺省显示名回归：64 字账号名截到 Host 的 60 字上限（identity_store::MAX_DISPLAY_NAME_CHARS）。
+  assert.deepEqual(calls[4].body, { token: 'invite-secret-2', displayName: 'u'.repeat(60), identifier: 'u'.repeat(64), password: 'correct horse battery' })
+  for (const index of [1, 3, 5]) assert.equal(calls[index].body.ticket, 'f'.repeat(64))
+  assert.equal(c.authenticated, true)
+})
+
 test('reset after network-failed restore removes only the attempted durable session', async () => {
   for (const newerLogin of [false, true]) {
     const original = { version: 1, origin: 'https://loom.test', token: session.token, ownerId: 'owner', expiresAt: null }

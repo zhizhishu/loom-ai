@@ -50,6 +50,12 @@ function sessionStorageMessage(body: { error?: { code?: string; message?: string
     ? body.error.message : undefined
 }
 
+/** 邀请注册的缺省显示名：账号去掉邮箱后缀（`a@b.c` → `a`），按 Host 的显示名上限
+ *  60 字截断（`identity_store::MAX_DISPLAY_NAME_CHARS`）；其余合法性仍由 Host 裁决。 */
+function defaultDisplayName(account: string): string {
+  return account.split('@')[0].slice(0, 60)
+}
+
 class CoreRequestError extends Error {
   constructor(readonly code: string, message?: string, readonly kind?: LoomRequestFailureKind) { super(message || `操作未完成（${code}）。`) }
 }
@@ -1629,14 +1635,20 @@ export class ConsoleClient {
     if (body.status !== 'accepted') throw new HttpRequestError(0, 'auth_mail_invalid')
   }
 
-  /** 账号密码登录：Host 只回一次性 ticket，随后走既有 login-ticket 换会话。 */
+  /** 账号密码登录：Host 只回一次性 ticket，随后走既有 login-ticket 换会话。
+   *  界面口径的 `account` 在传输处映成 Host `PasswordLogin` 的 `identifier`，只送这两个字段。 */
   async loginWithPassword(input: { account: string; password: string }): Promise<void> {
-    await this.loginTicket(await this.#publicTicket('auth/login', { account: input.account, password: input.password }))
+    await this.loginTicket(await this.#publicTicket('auth/login', { identifier: input.account, password: input.password }))
   }
 
-  /** 邀请注册：同一张 ticket 通道；邀请 token 与密码只在这一个请求体里出现。 */
+  /** 邀请注册：同一张 ticket 通道；邀请 token 与密码只在这一个请求体里出现。
+   *  传输处映成 Host `InviteRedeem` 的四个字段；显示名不设输入框，缺省取账号名
+   *  并去掉邮箱后缀（`defaultDisplayName`），多余字段 Host 一律按非法输入拒绝。 */
   async redeemInvite(input: { inviteToken: string; account: string; password: string }): Promise<void> {
-    await this.loginTicket(await this.#publicTicket('auth/invite/redeem', { inviteToken: input.inviteToken, account: input.account, password: input.password }))
+    await this.loginTicket(await this.#publicTicket('auth/invite/redeem', {
+      token: input.inviteToken, displayName: defaultDisplayName(input.account),
+      identifier: input.account, password: input.password
+    }))
   }
 
   /** 第三方登录：整页跳转由 Host 的 `redirectUrl` 决定，本页不拼 provider 地址。
