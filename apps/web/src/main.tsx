@@ -25,6 +25,7 @@ import { ConsoleClient, HttpRequestError, type ConnectionState, type WebOAuthInt
 import { registerWorkspaceFileReader, registerWorkspaceTreeLoader, type WorkspaceTreeModel } from '../../desktop/src/renderer/src/WorkspaceProjectTree'
 import { UploadStatus } from './UploadStatus'
 import { createThreadAdapter, browserPlatform } from './camp-adapter'
+import SharePage from './SharePage'
 import './native-entry.css'
 
 const transport = new ConsoleClient(window.location.origin, fetch, sessionStorage, browserAuthStorage(window.location.origin))
@@ -60,9 +61,11 @@ const entryKind = document.querySelector<HTMLMetaElement>('meta[name="rovai-host
 const hostKind = entryKind === 'desktop' || entryKind === 'server' ? entryKind : null
 document.documentElement.dataset.platform = browserPlatform()
 document.documentElement.dataset.rovaiSurface = 'web'
-// Web-only route state: `/?section=` opens the named settings page, and the page keeps it in step.
-// The server serves this entry at `/` alone (`crates/rovai-web`), so the browser gate mirrors it:
-// any other pathname reads and writes no settings link at all.
+// Web-only route state: the entry serves the authenticated app at `/` (with `?section=`)
+// and the public share page at `/s/<token>` (S1's shares route returns the same bundle).
+// The public path mounts SharePage below and never runs login initialization.
+const PUBLIC_SHARE_PATH = /^\/s\/([A-Za-z0-9_-]{1,128})\/?$/
+const publicShareToken = PUBLIC_SHARE_PATH.exec(window.location.pathname)?.[1] ?? null
 function onSettingsEntryPath(): boolean {
   return window.location.pathname === '/'
 }
@@ -105,34 +108,54 @@ function takeInviteToken(location: Pick<Location, 'hash' | 'pathname' | 'search'
   // 只挡空值；格式与有效期由 Host 裁决，本页不提前判死一个邀请。
   return (fromHash ?? fromQuery ?? '').trim() || null
 }
-// Read and scrub mail tokens exactly once, outside StrictMode and before recovery.
-const startupAuthMail = takeAuthMailLink(window.location, window.history)
-const startupInvite = takeInviteToken()
+// Read and scrub mail/invite tokens exactly once, outside StrictMode and before recovery;
+// public share pages (/s/<token>) never consume auth mail or invite fragments.
+const startupAuthMail = publicShareToken === null ? takeAuthMailLink(window.location, window.history) : null
+const startupInvite = publicShareToken === null ? takeInviteToken() : null
 let startupScanning = false
 let retryStartup: (() => Promise<boolean>) | null = null
-const recovery = (async () => {
-  // Synchronous fragment removal happens before the first await. StrictMode
-  // remounts subscribe to this one promise, never redeem the ticket twice.
-  let ticket: string | null = null
-  let ticketError: unknown
-  try { ticket = takeLoginTicket(); startupScanning = ticket !== null } catch (error) { ticketError = error }
-  const owner = await acquireTabRecovery()
-  let restored = false
-  try { restored = await transport.restore(owner.fork, owner.assert, ticket === null && !ticketError) }
-  catch (error) {
-    if (ticket === null && !ticketError) retryStartup = () => transport.restore(owner.fork, owner.assert)
-    throw error
+// 恢复流程懒启动：公开分享页（/s/<token>）不做任何登录初始化，连 tab 恢复与 ticket
+// 扫描都不发起；只有登录入口第一次挂载时才创建这个 Promise（StrictMode 重挂共用同一份）。
+let recovery: Promise<boolean> | null = null
+function ensureRecovery(): Promise<boolean> {
+  if (recovery === null) {
+    recovery = (async () => {
+      // Synchronous fragment removal happens before the first await. StrictMode
+      // remounts subscribe to this one promise, never redeem the ticket twice.
+      let ticket: string | null = null
+      let ticketError: unknown
+      try { ticket = takeLoginTicket(); startupScanning = ticket !== null } catch (error) { ticketError = error }
+      const owner = await acquireTabRecovery()
+      let restored = false
+      try { restored = await transport.restore(owner.fork, owner.assert, ticket === null && !ticketError) }
+      catch (error) {
+        if (ticket === null && !ticketError) retryStartup = () => transport.restore(owner.fork, owner.assert)
+        throw error
+      }
+      if (ticketError) throw ticketError
+      if (ticket !== null) {
+        try { await transport.loginTicket(ticket) } finally { ticket = null }
+        return true
+      }
+      return restored
+    })()
   }
-  if (ticketError) throw ticketError
-  if (ticket !== null) {
-    try { await transport.loginTicket(ticket) } finally { ticket = null }
-    return true
-  }
-  return restored
-})()
+  return recovery
+}
 
 const loginPreferences = createLoginLanguagePreferences(browserGeneralPreferences(null))
 const loginLanguageApi = loginPreferences.api
+
+/** 分享端口（线 S）：端口对象即会话身份——每次认证变化都新建实例，
+ *  明文链接记忆（shares-client 的 WeakMap）按端口隔离，换登录后旧链接不可达。 */
+function createWebSharesPort(transport: ConsoleClient): NonNullable<BusinessEnvironment['shares']> {
+  return {
+    list: () => transport.listShares(),
+    create: (source, expiresInDays) => transport.createShare(source, expiresInDays),
+    createCopy: (source, expiresInDays) => transport.createCopyShare(source, expiresInDays),
+    revoke: id => transport.revokeShare(id),
+  }
+}
 
 /**
  * Web 账号区的两个端口：组件是纯受控展示层，Host 调用全部走 ConsoleClient 的认证通道，
@@ -152,6 +175,9 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
     resendEmailVerification: () => transport.resendEmailVerification()
   }
   environment.account = account
+  // 分享端口（线 S）：登录成员就能用，不要求 Owner。首次登录在这里挂；此后的每次
+  // 认证变化（重新登录/换绑/登出）都在下面的认证事件里换新端口或撤销，明文记忆随之隔离。
+  environment.shares = createWebSharesPort(transport)
   // 管理台只给 `/auth/me` 明说的 Owner：读不到或角色不符就不挂入口，不拿会话里的角色猜。
   if (identity?.role !== 'owner') return
   environment.admin = {
@@ -233,6 +259,13 @@ function WebEntry() {
     return () => loginTheme.removeEventListener('change', applyLoginTheme)
   }, [adapter])
   useEffect(() => transport.onAuthenticationChanged(() => {
+    const environment = adapterRef.current?.environment
+    // 分享端口对象即会话身份：认证变化即换新端口（登出即撤销）。首次登录时适配器还没建好，
+    // 那条路在 attachWebAccount 里挂端口；此后每次登录/换绑都在这里换新，明文记忆随之隔离。
+    if (environment !== undefined) {
+      if (transport.authenticated) environment.shares = createWebSharesPort(transport)
+      else delete environment.shares
+    }
     setAuthenticated(transport.authenticated)
     setAuthGeneration(value => value + 1)
   }), [])
@@ -254,7 +287,7 @@ function WebEntry() {
   }, [authenticated, authGeneration, authMailLink])
   useEffect(() => {
     let cancelled = false
-    void recovery.then(async restored => {
+    void ensureRecovery().then(async restored => {
       if (cancelled) return
       if (restored && transport.authenticated) {
         if (!authMailRef.current) await openWorkspace()
@@ -313,7 +346,7 @@ function WebEntry() {
       setBusy(true); setScanning(true); setError(null)
       // Same-document scans reuse this tab's verified editor. Copied tabs were
       // already separated by startup recovery before this handler can sign in.
-      void recovery.catch(() => false).then(() => transport.loginTicket(ticket!)).then(async () => {
+      void ensureRecovery().catch(() => false).then(() => transport.loginTicket(ticket!)).then(async () => {
         if (!active) return
         await openWorkspace(); setAuthenticated(true)
       }).catch(e => { if (active) setError(e instanceof Error ? e.message : '扫码登录失败。') })
@@ -380,7 +413,7 @@ function WebEntry() {
   if (authMailLink) return <><LanguagePreferenceReadNotice />{authMailLink.kind === 'reset'
     ? <ResetPasswordPage key={mailGeneration} link={authMailLink} onLogin={leaveMail} onRequest={requestMail}
         reset={async (token, password) => {
-          await recovery.catch(() => false)
+          await ensureRecovery().catch(() => false)
           await transport.resetPassword(token, password)
           retryStartup = null; setError(null)
         }} />
@@ -407,4 +440,6 @@ function WebEntry() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><WebEntry /></StrictMode>)
+createRoot(document.getElementById('root')!).render(<StrictMode>{publicShareToken !== null
+  ? <SharePage token={publicShareToken} />
+  : <WebEntry />}</StrictMode>)

@@ -1621,7 +1621,7 @@ fn print_root_help() {
 }
 
 fn root_help_text(managed_runtime: bool, tasks_enabled: bool) -> String {
-    let mut text = "LOOM CLI\n\nAgent operations:\n  loom send\n  loom member list|get|create|update\n  loom task create|get|list|update\n  loom thread list|search|read|runs\n  loom history search\n  loom memory view|search|read|write\n  loom automation list|get|create|run|close|update|delete\n  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n\nRun an Agent operation's exact `--help` for its closed inputs.\n".to_string();
+    let mut text = "LOOM CLI\n\nAgent operations:\n  loom send\n  loom member list|get|create|update\n  loom task create|get|list|update\n  loom thread list|search|read|runs\n  loom history search\n  loom memory view|search|read|write\n  loom automation list|get|create|run|close|update|delete\n  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n  loom share-page request|confirm|cancel\n\nRun an Agent operation's exact `--help` for its closed inputs.\n".to_string();
     if !tasks_enabled {
         text = text.replace("  loom task create|get|list|update\n", "");
     }
@@ -2667,7 +2667,7 @@ mod tests {
             "loom loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n\nUse loom loom <command> --help for arguments.\n"
         );
         assert!(root_help_text(true, true).contains(
-            "  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n\n"
+            "  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n  loom share-page request|confirm|cancel\n\n"
         ));
         assert_eq!(
             task_family_help_text(),
@@ -2723,8 +2723,11 @@ mod tests {
             &["workspace", "run", "--help"],
             &["workspace", "poll", "--help"],
             &["workspace", "cancel", "--help"],
+            &["share-page", "request", "--help"],
+            &["share-page", "confirm", "--help"],
+            &["share-page", "cancel", "--help"],
         ];
-        assert_eq!(exact_paths.len(), 44);
+        assert_eq!(exact_paths.len(), 47);
         for path in exact_paths {
             let args = path
                 .iter()

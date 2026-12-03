@@ -137,7 +137,7 @@ test('Core input contracts replace guessed fields and reject incomplete operatio
   const bindingFile = join(current.root, 'binding.json')
   const grantFile = join(current.root, 'grant.json')
   writeFileSync(bindingFile, JSON.stringify({
-    schemaVersion: 3, extensionVersion: 'rovai-pi-host-v12', hostInstanceId: 'fixture-host',
+    schemaVersion: 3, extensionVersion: 'rovai-pi-host-v13', hostInstanceId: 'fixture-host',
     hostBindingGeneration: 1, agentRunId: current.grant.runId, executionEpoch: current.grant.executionEpoch,
     nativeBindingId: 'fixture-binding', nativeBindingGeneration: 1, expectedNativeSessionId: null,
     bootstrap, bootstrapPayloadDigest: createHash('sha256').update(bootstrap).digest('hex')

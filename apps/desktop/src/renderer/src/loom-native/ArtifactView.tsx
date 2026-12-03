@@ -11,6 +11,7 @@ import { ArtifactSelectionActions } from './ArtifactSelectionActions'
 import type { ArtifactQuote } from './artifact-quote'
 import { markdownDiff, remarkDiff } from './artifact-diff'
 import { Icon } from './icons'
+import { useOpenShareDialog } from './share-dialog'
 import { ArtifactXlsxPreview } from './ArtifactXlsxPreview'
 import './artifact-ux.css'
 import type { ArtifactSelection } from './types'
@@ -144,6 +145,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
   onRefresh(): Promise<void>
 }): React.JSX.Element {
   const client = useThreadClient()
+  const openShare = useOpenShareDialog()
   const { artifact, bundle } = selection
   const missionId = bundle.mission.missionId
   const fileName = artifactFileName(artifact.relativePath)
@@ -440,6 +442,11 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 {versionLabel}
               </span>}
             <span className="ln-artifact-head-actions">
+              {openShare !== null && <button
+                type="button" className="ln-artifact-download" data-testid="artifact-share"
+                title={uiAttribute("分享")} aria-label={uiAttribute("分享成果")}
+                onClick={() => openShare({ mode: 'artifact', source: { kind: 'artifact', missionId, artifactId: artifact.artifactId }, title: fileName, threadId: bundle.mission.threadId })}
+              ><Icon name="globe" size={16}/><span>{uiAttribute("分享")}</span></button>}
               {markdown && previousArtifact !== null && <button
                 type="button" className="ln-artifact-download" title={uiAttribute("对比上一版")} aria-label={uiAttribute("对比上一版")}
                 data-active={comparing ? 'true' : 'false'}

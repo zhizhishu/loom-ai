@@ -51,9 +51,10 @@ pub(crate) const PI_MANAGED_GUARD_SCHEMA_VERSION: i64 = 5;
 // and publishes `rovai-managed-guard-state`. v10 widened the accepted grant to the two exact frozen
 // tool sets (`read` or `read`/`write`/`edit`); v11 adds the third, explicitly chosen
 // `workspace_workflow` set (`read`/`write`/`edit` plus the one managed `rovai_loom` business tool)
-// and registers that tool at extension load time. Every hard-coded copy of the version string was
-// updated in the same change (agent_runtime_adapter host-config metadata, the Host test fixture, and
-// `scripts/smoke-member-environment-upgrade.mjs`).
+// and registers that tool at extension load time. v13 adds the managed `rovai_share_page` tool to
+// that set (the four-tool spelling stays admitted so older grants still load); every hard-coded
+// copy of the version string was updated in the same change (agent_runtime_adapter host-config
+// metadata, the Host test fixture, and `scripts/smoke-member-environment-upgrade.mjs`).
 /// The shared Pi file guard is embedded from the single canonical source in `scripts/`. The Core
 /// materializes these exact bytes into the private Host root and loads them with an explicit
 /// `--extension`, so the production path and the isolated Runner validate with the SAME algorithm.
@@ -68,6 +69,12 @@ pub(crate) const PI_FILE_GUARD_EXTENSION_NAME: &str = "rovai-pi-file-guard.ts";
 pub(crate) const MANAGED_WORKFLOW_TOOL_EXTENSION: &str = include_str!("pi/managed-workflow-tool.ts");
 pub(crate) const MANAGED_WORKFLOW_TOOL_EXTENSION_NAME: &str = "managed-workflow-tool.ts";
 pub(crate) const MANAGED_WORKFLOW_CONTRACT_NAME: &str = "loom-workflow-contract.json";
+/// The managed share bridge (S3): "generate a single-file web page and share it after real user
+/// confirmation". Embedded from the single canonical source and materialized next to the managed
+/// Host extension, like the workflow bridge; its digest participates in the Host compatibility
+/// identity.
+pub(crate) const MANAGED_SHARE_TOOL_EXTENSION: &str = include_str!("pi/managed-share-tool.ts");
+pub(crate) const MANAGED_SHARE_TOOL_EXTENSION_NAME: &str = "managed-share-tool.ts";
 
 /// The native tool consumes the existing Core input contracts, never a second schema registry.
 /// The operation set and its order come from the transport owner above, so a bridged operation
@@ -447,6 +454,7 @@ pub(crate) fn runtime_compatibility_digest_with_mcp(
         // The managed workflow bridge is part of the same compatibility identity: two Runs that would
         // load a different bridge implementation must never share a warm Host.
         "managedWorkflowToolDigest": format!("{:x}", Sha256::digest(MANAGED_WORKFLOW_TOOL_EXTENSION.as_bytes())),
+        "managedShareToolDigest": format!("{:x}", Sha256::digest(MANAGED_SHARE_TOOL_EXTENSION.as_bytes())),
         "managedQuestionDigest": format!("{:x}", Sha256::digest(host::QUESTION_EXTENSION.as_bytes())),
         "managedQuestionGuardDigest": format!("{:x}", Sha256::digest(host::QUESTION_GUARD.as_bytes())),
         "managedWorkflowContractDigest": canonical_json_digest(&managed_workflow_contract())?,
@@ -1156,7 +1164,13 @@ mod managed_workflow_source_tests {
         assert_eq!(PI_FILE_GRANT_READ_WRITE_TOOLS, ["read", "write", "edit"]);
         assert_eq!(
             PI_FILE_GRANT_WORKFLOW_TOOLS,
-            ["read", "write", "edit", PI_LOOM_TOOL_NAME]
+            [
+                "read",
+                "write",
+                "edit",
+                PI_LOOM_TOOL_NAME,
+                crate::pi::file_grant::PI_SHARE_PAGE_TOOL_NAME,
+            ]
         );
     }
 

@@ -51,7 +51,7 @@ pub const TEAM_CREATE_TASK_TOOL_NAME: &str = "team.create_task";
 pub const TEAM_GET_TASK_TOOL_NAME: &str = "team.get_task";
 pub const TEAM_UPDATE_TASK_TOOL_NAME: &str = "team.update_task";
 pub const TEAM_LIST_TASKS_TOOL_NAME: &str = "team.list_tasks";
-pub const TEAM_TOOL_NAMES: [&str; 46] = [
+pub const TEAM_TOOL_NAMES: [&str; 49] = [
     "mission.list",
     "mission.get",
     "mission.update",
@@ -72,6 +72,9 @@ pub const TEAM_TOOL_NAMES: [&str; 46] = [
     "loom.workspace.run",
     "loom.workspace.poll",
     "loom.workspace.cancel",
+    "share.page.request",
+    "share.page.confirm",
+    "share.page.cancel",
     AUTOMATION_LIST_TOOL_NAME,
     AUTOMATION_GET_TOOL_NAME,
     AUTOMATION_CREATE_TOOL_NAME,

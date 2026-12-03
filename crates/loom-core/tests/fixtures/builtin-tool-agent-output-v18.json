@@ -1922,5 +1922,45 @@
       "taskStatus": "in_review",
       "replayed": false
     }
+  },
+  "share.page.request": {
+    "canonicalResult": {
+      "requestId": "req_share_1",
+      "dialogTitle": "Share web page publicly?",
+      "dialogMessage": "Confirm sharing Weekly Summary (7d) [confirm:req_share_1]",
+      "title": "Weekly Summary",
+      "expiry": "7d",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "byteSize": 512
+    },
+    "agentOutput": {
+      "requestId": "req_share_1",
+      "dialogTitle": "Share web page publicly?",
+      "dialogMessage": "Confirm sharing Weekly Summary (7d) [confirm:req_share_1]",
+      "title": "Weekly Summary",
+      "expiry": "7d",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "byteSize": 512
+    }
+  },
+  "share.page.confirm": {
+    "canonicalResult": {
+      "shareId": "sh_example_1",
+      "urlPath": "/s/lo_0123456789abcdef0123456789abcdef",
+      "expiresAt": "2026-11-07T00:00:00Z"
+    },
+    "agentOutput": {
+      "shareId": "sh_example_1",
+      "urlPath": "/s/lo_0123456789abcdef0123456789abcdef",
+      "expiresAt": "2026-11-07T00:00:00Z"
+    }
+  },
+  "share.page.cancel": {
+    "canonicalResult": {
+      "cancelled": true
+    },
+    "agentOutput": {
+      "cancelled": true
+    }
   }
 }

@@ -3221,7 +3221,7 @@ mod tests {
         database.close();
         let reopened =
             Database::open(&directory).expect("schema 186 must reopen through the product path");
-        assert_eq!(projection_version(&reopened), 187);
+        assert_eq!(projection_version(&reopened), 188);
         assert_eq!(migration_receipts(&reopened, 237), 1);
         assert!(recovery_schema_matches_m5c(reopened.connection()).unwrap());
         assert!(matches!(
@@ -3308,7 +3308,7 @@ mod tests {
             1,
             "assertion the_watchdog_state_step_records_its_receipt"
         );
-        assert_eq!(projection_version(&reopened), 187);
+        assert_eq!(projection_version(&reopened), 188);
         let columns: i64 = reopened
             .connection()
             .query_row(
@@ -3439,7 +3439,7 @@ mod tests {
 
         assert_eq!(migration_receipts(&database, 241), 1);
         // No projection bump: a hidden column does not change the data contract.
-        assert_eq!(projection_version(&database), 187);
+        assert_eq!(projection_version(&database), 188);
         assert!(camp_hidden_column_present(database.connection()).unwrap());
         let title: String = database
             .connection()
@@ -3504,7 +3504,7 @@ mod tests {
             .execute_batch("DROP TRIGGER refuse_recovery_receipt;")
             .unwrap();
         migrate_recovery_ledger(&mut database).unwrap();
-        assert_eq!(projection_version(&database), 187);
+        assert_eq!(projection_version(&database), 188);
         assert_eq!(migration_receipts(&database, 237), 1);
         assert!(recovery_schema_matches(database.connection()).unwrap());
         assert!(matches!(

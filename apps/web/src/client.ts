@@ -13,6 +13,7 @@ import { uploadRequest } from './upload-request'
 import { newCommandId } from '../../desktop/src/shared/command-id'
 import { recoverLocalThreadSend } from '../../desktop/src/renderer/src/camp-composer-send-recovery'
 import { notifyUnconfirmedThreadSend } from '../../desktop/src/renderer/src/camp-client'
+import { readShareCreation, readShareRows, type ShareCreation, type ShareExpiryDays, type ShareRow, type ShareSource } from './shares-client'
 import type { ThreadReadInvalidation, ChannelKind, ChannelSettingsSnapshot, ExecutionNodeList, ExecutionNodePairing, ExecutionNodeRevocation, FilePreviewBinaryContent, FilePreviewOperationResult, LocalAttachmentSourceView, NodeOutputPage, LoomRequestFailureKind } from '@contracts'
 
 const HOST_WEB_PROTOCOL_VERSION = 5
@@ -658,6 +659,9 @@ function readAdminInspect(value: unknown): AdminInspect {
   }
   return { user, credentials, audit, tables: [], files }
 }
+
+/** 账号、管理台与分享共用 `/api/v1` 下的同一条鉴权通道（线 S 的 `shares` 路由挂同一前缀）。 */
+type AccountApiPath = `auth/${string}` | `admin/${string}` | 'shares' | `shares/${string}`
 
 type RemoteComputerPath = `computer/nodes/${string}`
 type WorkbenchPath = RemoteComputerPath | 'computer/agents/list' | 'computer/agents/grant' | 'computer/agents/revoke' | 'computer/agents/mode' | 'computer/agents/mode/status' | 'computer/agents/approvals/list' | 'computer/agents/approvals/decide' | 'native-discovery' | 'native-discovery/preview' | 'native-discovery/import-mcp' | 'computer/status' | 'computer/view' | 'computer/frame' | 'computer/control' | 'computer/control/heartbeat' | 'computer/control/release' | 'computer/view/stop' | 'computer/input'
@@ -1794,6 +1798,36 @@ export class ConsoleClient {
     await this.#accountJson(`admin/users/${encodeURIComponent(input.userId)}`, 'DELETE', { confirmUserId: input.confirmUserId })
   }
 
+  /** 分享（线 S）：登录成员对自己空间内容的分享 CRUD；合同见 `_artifacts/wave3-s/s1-contract.md`。
+   *  明文链接只在创建响应出现一次，列表与撤销都不回传 token。 */
+  async listShares(): Promise<ShareRow[]> {
+    const body = await this.#accountJson<{ shares?: unknown }>('shares', 'GET')
+    return readShareRows(body.shares)
+  }
+
+  /** 成果分享：链接始终显示最新版（照 mikka artifact-share 的语义）。 */
+  async createShare(source: ShareSource, expiresInDays: ShareExpiryDays): Promise<ShareCreation> {
+    const body = await this.#accountJson<unknown>('shares', 'POST', { source, expiresInDays })
+    return this.#requireShareCreation(body)
+  }
+
+  /** 副本分享：服务端冻结副本，链接固定为分享那一刻的内容（照 pibot 的校验值做法，由 S1 落地）。 */
+  async createCopyShare(source: ShareSource, expiresInDays: ShareExpiryDays): Promise<ShareCreation> {
+    const body = await this.#accountJson<unknown>('shares/copy', 'POST', { source, expiresInDays })
+    return this.#requireShareCreation(body)
+  }
+
+  async revokeShare(id: string): Promise<void> {
+    const body = await this.#accountJson<{ ok?: unknown }>(`shares/${encodeURIComponent(id)}`, 'DELETE')
+    if (body.ok !== true) throw new HttpRequestError(0, 'share_revoke_unconfirmed', '停止分享的答复不完整，请重新检查。')
+  }
+
+  #requireShareCreation(body: unknown): ShareCreation {
+    const creation = readShareCreation(body)
+    if (creation === null) throw new HttpRequestError(0, 'share_invalid', 'Host 没有交回完整的分享链接，请重试。')
+    return creation
+  }
+
   async adminInspect(userId: string): Promise<AdminInspect> {
     return readAdminInspect(await this.#accountJson(`admin/users/${encodeURIComponent(userId)}/inspect`, 'GET'))
   }
@@ -1814,7 +1848,7 @@ export class ConsoleClient {
   }
 
   /** 账号/管理台共用的一条通道。`credentials:'omit'` 与其余请求一致：OAuth start 是唯一例外。 */
-  async #accountResponse(path: `auth/${string}` | `admin/${string}`, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown, timeout = 10_000): Promise<Response> {
+  async #accountResponse(path: AccountApiPath, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown, timeout = 10_000): Promise<Response> {
     if (!this.#token) throw new SessionRequired()
     // 账号与管理台是会话元数据，不是实时协作输入：正在重连的失效流不该扣住它们。
     if (this.#localExpiry !== null && this.#localExpiry - this.#now() <= this.#renewalWindow) await this.renewIfNeeded()
@@ -1838,7 +1872,7 @@ export class ConsoleClient {
     return response
   }
 
-  async #accountJson<T>(path: `auth/${string}` | `admin/${string}`, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
+  async #accountJson<T>(path: AccountApiPath, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
     const response = await this.#accountResponse(path, method, body)
     return await response.json().catch(() => ({})) as T
   }

@@ -56,7 +56,7 @@ mod tests {
         assert!(schema_matches(db.connection()).unwrap());
         let version: i64 = db.connection().query_row(
             "SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1",[],|r|r.get(0)).unwrap();
-        assert_eq!(version,187);
+        assert_eq!(version,188);
         db.connection().execute("DELETE FROM schema_migration WHERE version=243",[]).unwrap();
         migrate(&mut db).unwrap();
         assert!(db.schema_migration_applied(243).unwrap());

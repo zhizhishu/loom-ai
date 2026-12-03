@@ -139,6 +139,14 @@ fn project_input(operation: &str, input: &Value) -> Result<Value> {
                 projected.insert("argumentCount".into(), json!(args.len()));
             }
         }
+        // The share operations project only Core-issued ids. The page bytes, the
+        // staged path and the minted link (which carries the one-time token) are
+        // never projected into evidence.
+        "share.page.request" | "share.page.confirm" | "share.page.cancel" => {
+            for field in ["requestId", "shareId"] {
+                insert_identifier(&mut projected, field, input.get(field));
+            }
+        }
         "loom.status" => {}
         "loom.skill_suggest" => {
             insert_identifier(&mut projected, "name", input.get("name"));
@@ -492,6 +500,12 @@ fn project_result(operation: &str, result: &Value) -> Result<Value> {
             }
             if let Some(events) = result.get("events").and_then(Value::as_array) {
                 projected.insert("eventCount".into(), json!(events.len()));
+            }
+        }
+        // The share operations project only Core-issued ids on the result side too.
+        "share.page.request" | "share.page.confirm" | "share.page.cancel" => {
+            for field in ["requestId", "shareId"] {
+                insert_identifier(&mut projected, field, result.get(field));
             }
         }
         "loom.status" => {

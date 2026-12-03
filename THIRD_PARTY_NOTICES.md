@@ -160,9 +160,12 @@ entry makes no claim about any other distribution of the upstream project.
 The exact `LICENSE` copy is retained at
 `legal/licenses/pibot/LICENSE` with SHA-256
 `a448534dd3793bd7bf92d85a016d893706001b1c87e63672eae1978280e70d46`.
-Only the chat projection helper and the thinking bubble reuse this reference;
-the mirror is not a build dependency and no PiBot runtime, service or packaged
-bundle is vendored.
+The chat projection helper and the thinking bubble reuse this reference. Wave 3
+sharing also adapts the freeze-before-publication and SHA-256 manifest pattern
+from `host-core/bot-files.js:26-73`, local snapshot commit
+`29508bac770e2fb7ad7a0eab6063036b7d277229`, in
+`crates/loom-core/src/share_snapshot.rs`. The mirror is not a build dependency;
+no PiBot runtime, service or packaged bundle is vendored.
 
 ## 11. Product Names and Trademarks
 
@@ -280,6 +283,29 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### Wave 3 S sharing adaptations (MIT)
+
+Wave 3 sharing adapts these MIT sources from the read-only `mikka-current`
+snapshot at commit `1cdc45758a92fa0c0e334d5f02c08ce5d67b1943`:
+
+- `lib/artifacts/store.ts:257-316`: random links, SHA-256-only storage,
+  revocation and issuer/access rechecks, adapted in Core/Web `shares.rs`.
+- `components/artifacts/artifact-share.tsx:16-149`: create/copy/stop sharing,
+  separate clipboard and uncertain-request outcomes, adapted in the Web sharing
+  client and `loom-native` share dialog.
+- `components/artifacts/artifact-shared.tsx`: anonymous read-only presentation,
+  adapted in `apps/web/src/SharePage.tsx`.
+- `packages/protocol/src/artifact-frame.ts:27-47` and
+  `app/api/artifacts/shared/[token]/frame/route.ts`: opaque-origin HTML frame
+  response policy, adapted in Web `shares.rs`; LOOM deliberately omits upstream
+  popup permission and five-minute caching.
+- `lib/artifacts/store.ts:44-97` and `docs/mcp.md:85-106`: single-file webpage
+  publication pattern, adapted for the managed Pi sharing tool with LOOM's
+  explicit human confirmation and 2 MiB limit.
+
+Copyright (c) 2026 Aspectly Labs and Mikka contributors. The full MIT text
+retained at `legal/licenses/mikka/LICENSE` also covers this snapshot.
 
 Future reuse must record its exact snapshot commit and source path:line here.
 

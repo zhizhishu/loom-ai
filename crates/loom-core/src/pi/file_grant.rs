@@ -63,6 +63,10 @@ pub(crate) const PI_FILE_ACCESS_WORKSPACE_WORKFLOW: &str = "workspace_workflow";
 /// The one managed Core business tool the workflow policy adds. It is a Core-owned, typed bridge to
 /// the managed operation set — never `bash`, never an arbitrary command, never MCP.
 pub(crate) const PI_LOOM_TOOL_NAME: &str = "rovai_loom";
+/// The managed share tool the workflow policy also carries: "generate a single-file web page and
+/// share it". Every call ends in a real user confirmation through the existing extension-UI
+/// channel; Core mints the link only after that answer (S3's `share_tool.rs`).
+pub(crate) const PI_SHARE_PAGE_TOOL_NAME: &str = "rovai_share_page";
 
 /// Must match `RUNTIME_GUARD_SCHEMA` in scripts/loom-v2-runtime-execution.mjs.
 pub(crate) const PI_FILE_GRANT_SCHEMA: &str = "loom.runtime.file-guard.v1";
@@ -73,10 +77,11 @@ pub(crate) const PI_FILE_GRANT_READ_ONLY_TOOLS: [&str; 1] = ["read"];
 /// and every extension/MCP tool stay outside the grant by construction — this is not a tool framework,
 /// it is the same closed list the shared guard already validates.
 pub(crate) const PI_FILE_GRANT_READ_WRITE_TOOLS: [&str; 3] = ["read", "write", "edit"];
-/// The exact tool set of the workflow policy: the same three native file tools plus the one managed
-/// Core business tool, in a fixed order. Nothing else is representable — the caller can never widen it.
-pub(crate) const PI_FILE_GRANT_WORKFLOW_TOOLS: [&str; 4] =
-    ["read", "write", "edit", PI_LOOM_TOOL_NAME];
+/// The exact tool set of the workflow policy: the same three native file tools plus the two managed
+/// Core business tools, in a fixed order. Nothing else is representable — the caller can never
+/// widen it.
+pub(crate) const PI_FILE_GRANT_WORKFLOW_TOOLS: [&str; 5] =
+    ["read", "write", "edit", PI_LOOM_TOOL_NAME, PI_SHARE_PAGE_TOOL_NAME];
 /// `native` gets no grant at all, so it never has a tool list.
 pub(crate) const PI_FILE_GRANT_NO_TOOLS: [&str; 0] = [];
 /// A grant is scoped to one Run; twelve hours is far beyond any accepted Run and still bounded.
@@ -417,7 +422,7 @@ mod tests {
         );
         assert_eq!(
             PiFileAccessMode::WorkspaceWorkflow.granted_tools(),
-            ["read", "write", "edit", PI_LOOM_TOOL_NAME]
+            ["read", "write", "edit", PI_LOOM_TOOL_NAME, PI_SHARE_PAGE_TOOL_NAME]
         );
     }
 
@@ -494,6 +499,7 @@ mod tests {
                     "write".to_string(),
                     "edit".to_string(),
                     PI_LOOM_TOOL_NAME.to_string(),
+                    PI_SHARE_PAGE_TOOL_NAME.to_string(),
                 ],
             ),
         ] {

@@ -693,6 +693,12 @@ impl PiHost {
             &config_root.join(super::MANAGED_WORKFLOW_TOOL_EXTENSION_NAME),
             super::MANAGED_WORKFLOW_TOOL_EXTENSION.as_bytes(),
         )?;
+        // The managed share bridge is imported the same way and follows the same rule: written for
+        // every policy, registering only when the grant carries `rovai_share_page`.
+        write_private_file(
+            &config_root.join(super::MANAGED_SHARE_TOOL_EXTENSION_NAME),
+            super::MANAGED_SHARE_TOOL_EXTENSION.as_bytes(),
+        )?;
         // Public input shapes only; binding credentials never enter this document or model help.
         write_private_json(
             &config_root.join(super::MANAGED_WORKFLOW_CONTRACT_NAME),
@@ -2117,7 +2123,10 @@ impl PiRuntime {
         })).collect()
     }
 
-    pub(crate) async fn answer_ui(&self, answer: &super::ExtensionUiAnswer) -> Result<()> {
+    /// Answers one pending dialog and returns the request that was answered, so the
+    /// caller can inspect the dialog's composed message (the share tool's confirm
+    /// marker lives there). Single-use: the pending entry is consumed.
+    pub(crate) async fn answer_ui(&self, answer: &super::ExtensionUiAnswer) -> Result<super::ExtensionUiRequest> {
         anyhow::ensure!(
             self.belongs_to_camp(&answer.thread_id)
                 && self.owner.agent_run_id == answer.agent_run_id
@@ -2136,8 +2145,9 @@ impl PiRuntime {
         );
         let response = request.response(answer)?;
         self.respond(json!(request.id), response).await?;
+        let answered = request.clone();
         pending.remove(&answer.request_id);
-        Ok(())
+        Ok(answered)
     }
 
     pub async fn respond(&self, id: Value, response: Value) -> Result<()> {
@@ -3766,7 +3776,7 @@ write_session() {
 emit_managed_session_state() {
   host_instance_id=$(/usr/bin/sed -n 's/.*"hostInstanceId":"\([^"]*\)".*/\1/p' "$ROVAI_PI_HOST_BINDING_FILE")
   host_binding_generation=$(/usr/bin/sed -n 's/.*"hostBindingGeneration":\([0-9][0-9]*\).*/\1/p' "$ROVAI_PI_HOST_BINDING_FILE")
-  event=$(printf '{"type":"extension_ui_request","method":"setStatus","statusKey":"rovai-managed-session-state","statusText":"{\\"schemaVersion\\":3,\\"extensionVersion\\":\\"rovai-pi-host-v12\\",\\"hostInstanceId\\":\\"%s\\",\\"hostBindingGeneration\\":%s,\\"sessionId\\":\\"%s\\",\\"sessionFile\\":\\"%s\\",\\"cwd\\":\\"%s\\"}"}' "$host_instance_id" "$host_binding_generation" "$session_id" "$session_file" "$PWD")
+  event=$(printf '{"type":"extension_ui_request","method":"setStatus","statusKey":"rovai-managed-session-state","statusText":"{\\"schemaVersion\\":3,\\"extensionVersion\\":\\"rovai-pi-host-v13\\",\\"hostInstanceId\\":\\"%s\\",\\"hostBindingGeneration\\":%s,\\"sessionId\\":\\"%s\\",\\"sessionFile\\":\\"%s\\",\\"cwd\\":\\"%s\\"}"}' "$host_instance_id" "$host_binding_generation" "$session_id" "$session_file" "$PWD")
   printf '%s\n' "$event" >> "$event_log"
   printf '%s\n' "$event"
 }
@@ -4642,7 +4652,7 @@ done
 
     #[test]
     fn production_host_launch_preserves_pi_native_resources() {
-        let extension = Path::new("/private/rovai-pi-host-v12.ts");
+        let extension = Path::new("/private/rovai-pi-host-v13.ts");
         let mut production = Command::new("pi");
         append_host_arguments(&mut production, extension, None, None);
         let production_args = production
@@ -4659,7 +4669,7 @@ done
                 "--approve",
                 "--no-extensions",
                 "--extension",
-                "/private/rovai-pi-host-v12.ts",
+                "/private/rovai-pi-host-v13.ts",
                 "--extension",
                 "/private/ask-user-question.mjs",
             ]
@@ -4677,12 +4687,12 @@ done
 
     #[test]
     fn guarded_host_launch_adds_only_the_granted_tools_and_the_managed_guard() {
-        let extension = Path::new("/private/rovai-pi-host-v12.ts");
+        let extension = Path::new("/private/rovai-pi-host-v13.ts");
         let guard = Path::new("/private/rovai-pi-file-guard.ts");
-        // One table over the three exact frozen tool sets Core can emit; the joined spelling is what the
-        // Host receives, so it is asserted verbatim. The workflow set adds exactly one managed business
-        // tool and still carries the three native file tools.
-        for tools in ["read", "read,write,edit", "read,write,edit,rovai_loom"] {
+        // One table over the exact frozen tool sets Core can emit; the joined spelling is what the
+        // Host receives, so it is asserted verbatim. The workflow set adds exactly the two managed
+        // business tools and still carries the three native file tools.
+        for tools in ["read", "read,write,edit", "read,write,edit,rovai_loom,rovai_share_page"] {
             let mut production = Command::new("pi");
             append_host_arguments(&mut production, extension, Some((guard, tools)), None);
             let production_args = production
@@ -4703,7 +4713,7 @@ done
                     "--extension",
                     "/private/rovai-pi-file-guard.ts",
                     "--extension",
-                    "/private/rovai-pi-host-v12.ts",
+                    "/private/rovai-pi-host-v13.ts",
                     "--extension",
                     "/private/ask-user-question.mjs",
                 ]

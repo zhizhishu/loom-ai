@@ -835,6 +835,214 @@ impl TenantManager {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Public share boundary (S1)
+    //
+    // Narrow read-only access for the approved public share routes. Same
+    // admission, allowlist and digest rules as the export path above; no new
+    // authority, no writes, nothing leave the boundary unverified.
+    // -------------------------------------------------------------------------
+
+    /// The data directory that owns the public share stores for one subject:
+    /// `None` is the Owner's own data dir, `Some(id)` one User tenant's core dir.
+    /// The share-snapshot store (`share-snapshots/`) and the managed blob store
+    /// both live here, exactly as they do for the subject's own Core.
+    pub(crate) fn share_data_dir(&self, user_id: Option<&str>) -> Result<PathBuf> {
+        match user_id {
+            None => Ok(self.owner_data_dir.clone()),
+            Some(user_id) => Ok(self.user_root_dir(user_id)?.join("core")),
+        }
+    }
+
+    /// Admitted read-only database connection for one subject, or `None` when the
+    /// subject has no database yet. Same admitted-name and link rules as exports:
+    /// exactly one admitted database per directory, never a link, else closed.
+    pub(crate) fn open_share_database(
+        &self,
+        user_id: Option<&str>,
+    ) -> Result<Option<rusqlite::Connection>> {
+        match user_id {
+            Some(user_id) => {
+                let root = self.user_root_dir(user_id)?;
+                let Some(database) = admit_tenant_database(&root)? else {
+                    return Ok(None);
+                };
+                Ok(Some(open_readonly(&database)?))
+            }
+            None => {
+                let present = TENANT_DATABASE_ADMISSION_NAMES
+                    .iter()
+                    .map(|name| self.owner_data_dir.join(name))
+                    .filter(|path| path.exists())
+                    .collect::<Vec<_>>();
+                match present.len() {
+                    0 => Ok(None),
+                    1 => {
+                        let path = present.into_iter().next().expect("one admitted database");
+                        let metadata = std::fs::symlink_metadata(&path)?;
+                        ensure!(
+                            metadata.is_file() && !rejects_link(&metadata),
+                            TenantError::NotAuthorized(format!(
+                                "{} is not a plain database file",
+                                path.display()
+                            ))
+                        );
+                        Ok(Some(open_readonly(&path)?))
+                    }
+                    // Two authorities in one directory is not something to guess
+                    // about; the public boundary reports it as unavailable.
+                    _ => Err(TenantError::AmbiguousAuthority(format!(
+                        "{} contains more than one admitted database",
+                        self.owner_data_dir.display()
+                    ))
+                    .into()),
+                }
+            }
+        }
+    }
+
+    /// Digest-verified managed blob read for one subject's public share content
+    /// (artifact and page bytes). The blob layout mirrors the subject Core's own
+    /// `managed-blobs/sha256/<2>/<digest>` store.
+    pub(crate) fn read_share_blob(
+        &self,
+        user_id: Option<&str>,
+        digest: &str,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            valid_digest(digest),
+            TenantError::AttachmentUnverified("blob digest is invalid".into())
+        );
+        let data_dir = self.share_data_dir(user_id)?;
+        let path = data_dir
+            .join(TENANT_BLOB_DIRECTORY)
+            .join(TENANT_BLOB_PREFIX)
+            .join(&digest[..2])
+            .join(digest);
+        let bytes = read_verified_file(&path, u64::MAX)?;
+        let actual = sha256_hex(&bytes);
+        ensure!(
+            actual == digest,
+            TenantError::AttachmentUnverified(format!(
+                "share blob digest mismatch for {}",
+                &digest[..12.min(digest.len())]
+            ))
+        );
+        Ok(bytes)
+    }
+
+    /// Digest-verified attachment read for one subject's public share content.
+    /// `Ok(None)` when the subject has no database, the row is gone or the
+    /// stored bytes no longer verify — every failure is the same "unavailable".
+    pub(crate) fn read_share_attachment_bytes(
+        &self,
+        user_id: Option<&str>,
+        attachment_id: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some((path, digest)) = self.share_attachment_location(user_id, attachment_id)? else {
+            return Ok(None);
+        };
+        let bytes = read_verified_file(&path, u64::MAX)?;
+        let actual = sha256_hex(&bytes);
+        ensure!(
+            actual == digest,
+            TenantError::AttachmentUnverified(format!(
+                "attachment {attachment_id} digest mismatch"
+            ))
+        );
+        Ok(Some(bytes))
+    }
+
+    /// Located and digest-checked attachment storage for one subject. Same
+    /// resolution as the export path; the Owner's own main database resolves
+    /// against the Owner data dir's camp-attachments root.
+    fn share_attachment_location(
+        &self,
+        user_id: Option<&str>,
+        attachment_id: &str,
+    ) -> Result<Option<(PathBuf, String)>> {
+        let Some(connection) = self.open_share_database(user_id)? else {
+            return Ok(None);
+        };
+        let cols = table_column_names(&connection, "message_attachment")?;
+        let found: Option<(PathBuf, String)> = if cols.iter().any(|c| c == "content_digest")
+            && cols.iter().any(|c| c == "storage_path")
+        {
+            let row: Option<(String, String)> = connection
+                .query_row(
+                    "SELECT storage_path, content_digest FROM message_attachment WHERE id = ?1",
+                    [attachment_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            match row {
+                Some((storage_path, digest)) => {
+                    Some((self.resolve_share_attachment_path(user_id, &storage_path)?, digest))
+                }
+                None => None,
+            }
+        } else if cols.iter().any(|c| c == "blob_id") {
+            let digest: Option<String> = connection
+                .query_row(
+                    "SELECT b.sha256 FROM message_attachment a JOIN managed_blob b ON b.id = a.blob_id
+                     WHERE a.id = ?1",
+                    [attachment_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match digest {
+                Some(digest) => {
+                    ensure!(valid_digest(&digest), TenantError::AttachmentUnverified(format!(
+                        "attachment {attachment_id} has an invalid digest"
+                    )));
+                    let data_dir = self.share_data_dir(user_id)?;
+                    Some((data_dir.join(TENANT_BLOB_DIRECTORY).join(TENANT_BLOB_PREFIX)
+                        .join(&digest[..2]).join(&digest), digest))
+                }
+                None => None,
+            }
+        } else {
+            return Err(TenantError::AttachmentUnverified(
+                "message_attachment schema lacks supported storage columns".into(),
+            )
+            .into());
+        };
+        let Some((path, digest)) = found else {
+            return Ok(None);
+        };
+        ensure!(
+            valid_digest(&digest),
+            TenantError::AttachmentUnverified(format!(
+                "attachment {attachment_id} has an invalid digest"
+            ))
+        );
+        Ok(Some((path, digest)))
+    }
+
+    /// Re-roots one stored attachment path inside the subject's own
+    /// camp-attachments root (the Owner core keeps it beside the database,
+    /// tenants below their `core/` dir). Same strip-prefix and component rules
+    /// as the tenant export resolver; anything else is a path escape.
+    fn resolve_share_attachment_path(
+        &self,
+        user_id: Option<&str>,
+        storage_path: &str,
+    ) -> Result<PathBuf> {
+        let attachments_root = match user_id {
+            None => self.owner_data_dir.join("camp-attachments"),
+            Some(user_id) => self.user_root_dir(user_id)?.join("core").join("camp-attachments"),
+        };
+        let raw = Path::new(storage_path);
+        let relative = raw.strip_prefix(&attachments_root).map_err(|_| {
+            TenantError::PathEscape("attachment path is outside the subject camp-attachments root"
+                .into())
+        })?;
+        let relative_str = relative.to_str().ok_or_else(|| {
+            TenantError::PathEscape("attachment path contains non-UTF-8 component".into())
+        })?;
+        resolve_relative(&attachments_root, relative_str)
+    }
+
     /// A fresh business-only database built inside a read-only, consistent snapshot of
     /// the tenant's own database.
     ///

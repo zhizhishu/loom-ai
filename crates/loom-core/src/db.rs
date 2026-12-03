@@ -74,6 +74,8 @@ mod task_capability;
 mod teams;
 #[path = "db_web_pasted_text.rs"]
 mod web_pasted_text;
+#[path = "db_shares.rs"]
+mod share_migration;
 #[path = "db_workspace_rpc.rs"]
 mod workspace_rpc_migration;
 #[cfg(test)]
@@ -526,7 +528,7 @@ impl MainThreadMigrationSource {
 }
 
 pub(crate) const CURRENT_DATA_CONTRACT_VERSION: &str = "v1.72";
-pub(crate) const CURRENT_PROJECTION_SCHEMA_VERSION: i64 = 187;
+pub(crate) const CURRENT_PROJECTION_SCHEMA_VERSION: i64 = 188;
 
 /// Immutable slug reserved for the single built-in Pi lead member.
 ///
@@ -3974,6 +3976,7 @@ pub(crate) fn classify_database_contract(
                 | 185
                 | 186
                 | 187
+                | 188
         )
     {
         let expected_migration = marker.projection_schema_version + 50;
@@ -4060,6 +4063,8 @@ pub(crate) fn classify_database_contract(
                 || live_directory::schema_matches(connection)?)
             && (marker.projection_schema_version < 152
                 || unified_activity::schema_matches(connection)?)
+            && (marker.projection_schema_version < 188
+                || share_migration::schema_matches(connection)?)
             && (marker.projection_schema_version < 152
                 || if marker.projection_schema_version == 152 {
                     compact_execution::pre_compact_schema_matches(connection)?
@@ -9783,6 +9788,9 @@ impl Database {
             if !self.schema_migration_applied(243)? {
                 migration_step!("migration_243", skill_learning_migration::migrate(self));
             }
+            if !self.schema_migration_applied(244)? {
+                migration_step!("migration_244", share_migration::migrate(self, fresh_database));
+            }
             if let Err(error) =
                 crate::notification::maintain_notification_episode_retention(self.connection())
             {
@@ -10748,6 +10756,9 @@ impl Database {
         }
         if !self.schema_migration_applied(243)? {
             migration_step!("migration_243", skill_learning_migration::migrate(self));
+        }
+        if !self.schema_migration_applied(244)? {
+            migration_step!("migration_244", share_migration::migrate(self, fresh_database));
         }
         if let Err(error) =
             crate::notification::maintain_notification_episode_retention(self.connection())

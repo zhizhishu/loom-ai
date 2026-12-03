@@ -12,6 +12,7 @@ import {
   attachmentBaseName, attachmentFormatLabel, classifyAttachmentDisplay
 } from './attachment-presentation'
 import { UiText, uiAttribute } from './interface-language'
+import { useOpenShareDialog } from './loom-native/share-dialog'
 import { ImageContextMenu, type ImageAction, type ImageMenuPosition } from './ImageContextMenu'
 import { writeClipboardImage } from './clipboard'
 
@@ -81,6 +82,8 @@ export function AttachmentCard({
 }): JSX.Element {
   const client = useThreadClient()
   const filePreview = useOptionalFilePreview()
+  // 分享入口（线 S）：端口只在 Web 注入；桌面版恒为 null，菜单里不出现「分享」。
+  const openShare = useOpenShareDialog()
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewFailed, setPreviewFailed] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -405,6 +408,23 @@ export function AttachmentCard({
                         <span>{revealLabel}</span>
                       </DropdownMenu.Item>
                       </>}
+                      {openShare !== null && <>
+                        <DropdownMenu.Separator className="attachment-context-menu-separator" />
+                        <DropdownMenu.Item
+                          className="attachment-context-menu-item"
+                          data-testid="attachment-share"
+                          disabled={disabled}
+                          onSelect={() => openShare({
+                            mode: 'copy',
+                            source: { kind: 'attachment', threadId: locator.threadId, locator },
+                            title: attachment.displayName,
+                            threadId: locator.threadId
+                          })}
+                        >
+                          <AttachmentShareGlyph />
+                          <span>{uiAttribute('分享')}</span>
+                        </DropdownMenu.Item>
+                      </>}
                       {menuItems && <>
                         <DropdownMenu.Separator className="attachment-context-menu-separator" />
                         {menuItems}
@@ -485,6 +505,15 @@ function AttachmentRevealGlyph(): JSX.Element {
       <path d="M2.8 5.8h4l1.5 1.7h6.9v6.7H2.8z" />
       <circle cx="11.9" cy="11.2" r="2.1" />
       <path d="m13.4 12.7 1.8 1.8" />
+    </svg>
+  )
+}
+
+function AttachmentShareGlyph(): JSX.Element {
+  return (
+    <svg className="attachment-menu-icon" viewBox="0 0 18 18" aria-hidden="true">
+      <circle cx="9" cy="9" r="6.6" />
+      <path d="M2.6 9h12.8M9 2.4c-3.4 3.6-3.4 9.6 0 13.2M9 2.4c3.4 3.6 3.4 9.6 0 13.2" />
     </svg>
   )
 }

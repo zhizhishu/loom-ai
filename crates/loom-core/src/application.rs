@@ -1,5 +1,6 @@
 mod execution_drivers;
 mod remote_runtime;
+mod share_page;
 mod steer;
 mod workspace_rpc;
 use execution_drivers::*;
@@ -2925,6 +2926,8 @@ struct Core {
     agent_run_tasks: Mutex<tokio::task::JoinSet<()>>,
     attachment_views: ThreadAttachmentViewStore,
     attachment_view_gates: Mutex<HashMap<String, Arc<RwLock<()>>>>,
+    // The managed share tool's pending user confirmations, bound to (Run, epoch).
+    share_pending: loom_core::share_tool::PendingShares,
     data_dir: PathBuf,
 }
 
@@ -8342,6 +8345,16 @@ impl Core {
                         &request.runtime_tool_call_id,
                     ).await
                 }
+                "share.page.request" | "share.page.confirm" | "share.page.cancel" => {
+                    // The managed share tool (S3): the pending confirmation and the mint are
+                    // bound to the authenticated Run. The user's real dialog answer is recorded
+                    // separately through pi.extensionUi.respond — never through this input.
+                    drop(database);
+                    self.handle_share_page_operation(
+                        &authenticated_run, &request.tool_name, &request.input,
+                        run_tmp,
+                    ).await
+                }
                 name if loom_core::loom_tool::is_loom_tool(name) => {
                     let read_only = loom_core::loom_tool::is_read_only(name);
                     if !read_only {
@@ -13559,7 +13572,11 @@ impl Core {
                     )
                     .await
                     .context("Pi dialog run is no longer active")?;
-                runtime.answer_ui(&answer).await?;
+                let answered = runtime.answer_ui(&answer).await?;
+                // The managed share tool's pending request flags a human confirmation only when
+                // the answered dialog is exactly the one Core composed and the user confirmed.
+                let dialog = serde_json::to_value(&answered)?;
+                self.record_share_dialog_confirm(&dialog, answer.confirmed == Some(true));
                 emit(
                     &self.output,
                     "pi.extensionUi.changed",
@@ -13567,6 +13584,13 @@ impl Core {
                 );
                 Ok(json!({"status": "sent"}))
             }
+            // The share CRUD boundary: ownerUserId is injected by the session-verified web
+            // route (S1) and must never appear in an untrusted operation request. Agent/CLI
+            // operations cannot reach these arms structurally.
+            "shares.create" => self.handle_shares_create(&request.params).await,
+            "shares.copy" => self.handle_shares_copy(&request.params, request.is_owner, &request.client).await,
+            "shares.list" => self.handle_shares_list(&request.params).await,
+            "shares.revoke" => self.handle_shares_revoke(&request.params).await,
             "action.approvals.resolve" => {
                 let params: ResolveActionApprovalParams =
                     serde_json::from_value(request.params.clone())?;
@@ -22776,6 +22800,7 @@ async fn run_core(
         agent_run_tasks: Mutex::new(tokio::task::JoinSet::new()),
         attachment_views,
         attachment_view_gates: Mutex::new(HashMap::new()),
+        share_pending: loom_core::share_tool::PendingShares::default(),
         runtime_fleet,
         builtin_tool_leases,
         remote_runtime_services,
@@ -31443,6 +31468,7 @@ mod tests {
             agent_run_tasks: Mutex::new(tokio::task::JoinSet::new()),
             attachment_views,
             attachment_view_gates: Mutex::new(HashMap::new()),
+            share_pending: loom_core::share_tool::PendingShares::default(),
             data_dir,
             runtime_fleet,
             builtin_tool_leases,
