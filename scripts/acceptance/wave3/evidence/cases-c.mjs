@@ -548,7 +548,7 @@ export async function C01(c) {
   const fixture = await ensureTransparent(c)
   await ownerUi(c, fixture)
   await navigate(c, fixture, '')
-  const rendered = await c.browser.wait('document.body.innerText.includes("运行端")', 10000).then(() => true).catch(() => false)
+  const rendered = await c.browser.wait('document.body.innerText.includes("AI 引擎") || document.body.innerText.includes("运行端")', 10000).then(() => true).catch(() => false)
   assert.ok(rendered, 'Missing product UI: runtime settings section absent')
   await c.shots('runtime-settings')
   const config = c.options.c

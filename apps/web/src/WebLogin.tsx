@@ -43,6 +43,8 @@ export type WebLoginProps = {
   hostKind: 'desktop' | 'server' | null
   status: LoginStatus
   error: string | null
+  /** 可选：仅在错误提示的「诊断详情」里展示的原始码/HTTP 状态。 */
+  errorDiagnostic?: string | null
   onLogin(token: string): void
   /** 可选：Host 的登录能力；缺省时本页与旧接线完全一致。 */
   authStatus?: AuthStatus | null
@@ -64,8 +66,15 @@ export function accountProblem(value: string): string {
   return length < 3 || length > 128 ? '账号请填 3 到 128 个字符。' : ''
 }
 
-function reasonOf(cause: unknown, fallback: string): string {
-  return cause instanceof Error && cause.message ? cause.message : fallback
+type LoginNotice = { text: string; diagnostic?: string }
+
+function noticeOf(cause: unknown, fallback: string): LoginNotice {
+  const text = cause instanceof Error && cause.message ? cause.message : fallback
+  const record = cause && typeof cause === 'object' ? cause as { code?: unknown; status?: unknown } : null
+  const code = typeof record?.code === 'string' && record.code ? record.code : ''
+  const status = typeof record?.status === 'number' && record.status > 0 ? `HTTP ${record.status}` : ''
+  const diagnostic = [code, status].filter(Boolean).join(' · ')
+  return diagnostic ? { text, diagnostic } : { text }
 }
 
 /** 眼睛按钮：与既有 Token 字段同一套类名与图标，只是标签跟着字段走。 */
@@ -93,7 +102,7 @@ function RevealButton({ revealed, disabled, showLabel, hideLabel, onToggle }: {
  * 传统登录 Token 收进可折叠区（个人 Desktop 兼容，不是 Server 主入口）；没有 `authStatus`
  * 时保持旧布局。密码与 Token 只存在于组件状态里，不进 URL、不进本地存储、不回显。
  */
-export function WebLogin({ hostKind, status, error, onLogin, languageApi, authStatus, inviteToken, onPasswordLogin, onOAuthLogin, onRedeemInvite, onForgotPassword }: WebLoginProps) {
+export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, languageApi, authStatus, inviteToken, onPasswordLogin, onOAuthLogin, onRedeemInvite, onForgotPassword }: WebLoginProps) {
   const t = useUiText()
   const mailText = useAuthMailText()
   const [languageError, setLanguageError] = useState(false)
@@ -110,7 +119,7 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
   const [confirmation, setConfirmation] = useState('')
   const [passwordShown, setPasswordShown] = useState(false)
   const [pending, setPending] = useState<'password' | 'invite' | null>(null)
-  const [localError, setLocalError] = useState('')
+  const [localError, setLocalError] = useState<LoginNotice | null>(null)
   const firstField = useRef<HTMLInputElement>(null)
 
   const wired = authStatus !== undefined
@@ -118,7 +127,8 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
   const configured = authStatus ?? null
   const pendingRestore = status === 'restoring' || status === 'scanning'
   const busy = status !== null || pending !== null
-  const message = localError || error
+  const notice: LoginNotice | null = localError ?? (error ? { text: error, ...(errorDiagnostic ? { diagnostic: errorDiagnostic } : {}) } : null)
+  const message = notice?.text ?? null
   const githubReady = configured?.providers?.github === true
   const googleReady = configured?.providers?.google === true
   // 首次认领向导：还没关闭认领窗口、实例要求绑定 GitHub、且管理员还没绑定时才画。
@@ -128,7 +138,7 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
   if (configured !== null && !googleReady) unconfigured.push('Google')
 
   useEffect(() => {
-    if (inviteToken?.trim()) { setMode('register'); setLocalError('') }
+    if (inviteToken?.trim()) { setMode('register'); setLocalError(null) }
   }, [inviteToken])
 
   useEffect(() => {
@@ -142,7 +152,7 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
     event.preventDefault()
     if (status !== null || !credential.trim()) return
     const token = credential.trim()
-    setCredential(''); setRevealed(false)
+    setLocalError(null); setCredential(''); setRevealed(false)
     onLogin(token)
   }
 
@@ -151,23 +161,23 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
     if (busy) return
     const normalized = normalizeAccount(account)
     const problem = accountProblem(normalized)
-    if (problem) { setLocalError(problem); return }
-    if (!password) { setLocalError('请填写密码。'); return }
+    if (problem) { setLocalError({ text: problem }); return }
+    if (!password) { setLocalError({ text: '请填写密码。' }); return }
     if (mode === 'register') {
       const token = inviteToken?.trim() ?? ''
-      if (confirmation !== password) { setLocalError('两次输入的密码不一致。'); return }
-      if (!token) { setLocalError('没有可用的邀请链接，请让管理员重新生成。'); return }
-      if (!onRedeemInvite) { setLocalError('这个实例没有开放邀请注册。'); return }
-      setLocalError(''); setPending('invite')
+      if (confirmation !== password) { setLocalError({ text: '两次输入的密码不一致。' }); return }
+      if (!token) { setLocalError({ text: '没有可用的邀请链接，请让管理员重新生成。' }); return }
+      if (!onRedeemInvite) { setLocalError({ text: '这个实例没有开放邀请注册。' }); return }
+      setLocalError(null); setPending('invite')
       try { await onRedeemInvite({ inviteToken: token, account: normalized, password }) }
-      catch (cause) { setLocalError(reasonOf(cause, '注册未完成，请重试。')) }
+      catch (cause) { setLocalError(noticeOf(cause, '注册未完成，请重试。')) }
       finally { setPending(null) }
       return
     }
-    if (!onPasswordLogin) { setLocalError('这个实例没有开放账号密码登录。'); return }
-    setLocalError(''); setPending('password')
+    if (!onPasswordLogin) { setLocalError({ text: '这个实例没有开放账号密码登录。' }); return }
+    setLocalError(null); setPending('password')
     try { await onPasswordLogin({ account: normalized, password }) }
-    catch (cause) { setLocalError(reasonOf(cause, '登录未完成，请重试。')) }
+    catch (cause) { setLocalError(noticeOf(cause, '登录未完成，请重试。')) }
     finally { setPending(null) }
   }
 
@@ -260,7 +270,6 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
                   onChange={event => setConfirmation(event.target.value)} disabled={busy} />
               </div>
             </>}
-            {message && <p id="web-login-error" className="web-login-error" role="alert">{t(message)}</p>}
             <button className="web-login-submit" type="submit"
               disabled={busy || (mode === 'register' ? !onRedeemInvite : !onPasswordLogin)}>{submitLabel}</button>
             {mode === 'signin' && <p className="web-login-help">{configured?.mailEnabled === true && onForgotPassword
@@ -270,13 +279,17 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
               ? t('用这个邀请链接创建一个新账号；注册完成后就用这个账号登录。')
               : t('没有公开注册；新成员只能通过管理员发出的邀请链接加入。')}</p>
             {mode === 'register' && <p className="web-login-help">
-              <button type="button" disabled={busy} onClick={() => { setMode('signin'); setLocalError('') }}>{t('已有账号？改用密码登录')}</button>
+              <button type="button" disabled={busy} onClick={() => { setMode('signin'); setLocalError(null) }}>{t('已有账号？改用密码登录')}</button>
             </p>}
             {configured !== null && !configured.allowMemberLogin && <p className="web-login-help">{t('这个实例当前只允许管理员登录，成员登录已关闭。')}</p>}
             <p className="web-login-help">{t('此实例为私有云端部署，实例管理员可审阅并导出你的空间数据。')}</p>
           </form>}
-          {hostKind === 'desktop' && !claimOwner && <details className="web-login-help">
-            <summary>{t('使用登录 Token（个人 Desktop 兼容）')}</summary>
+          {notice && <div id="web-login-error" className="web-login-error" role="alert">
+            <p>{t(notice.text)}</p>
+            {notice.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{notice.diagnostic}</pre></details>}
+          </div>}
+          {((hostKind === 'desktop' && !claimOwner) || hostKind === 'server') && <details className="web-login-help">
+            <summary>{hostKind === 'desktop' ? t('使用登录 Token（个人 Desktop 兼容）') : t('使用旧版管理员令牌')}</summary>
             <form onSubmit={submitToken}>
               <label className="web-login-label" htmlFor="administrator-token">{t('登录 Token')}</label>
               <div className="web-login-field">

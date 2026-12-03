@@ -193,6 +193,7 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
     inspect: userId => transport.adminInspect(userId),
     prepareFile: input => transport.adminPrepareFile(input),
     prepareExport: input => transport.adminPrepareExport(input),
+    listAudit: () => transport.adminAudit(),
     resetPassword: input => transport.adminResetPassword({userId: input.userId, identifier: input.identifier, nextPassword: input.password}),
     testMail: email => transport.testMail(email),
   }
@@ -226,6 +227,7 @@ function WebEntry() {
   const [scanning, setScanning] = useState(startupScanning)
   const [restoring, setRestoring] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [errorDiagnostic, setErrorDiagnostic] = useState<string | null>(null)
   const [connection, setConnection] = useState<ConnectionState>('connecting')
   // 邀请 token 只在本页状态里活一次：拿到后立刻从地址抹除（`takeInviteToken`），不写存储。
   const [inviteToken, setInviteToken] = useState<string | null>(startupInvite)
@@ -357,13 +359,19 @@ function WebEntry() {
   }, [])
   const login = async (token: string): Promise<void> => {
     if (busy || restoring) return
-    setBusy(true); setError(null)
+    setBusy(true); setError(null); setErrorDiagnostic(null)
     retryStartup = null
     try {
       await transport.login(token)
       await openWorkspace()
       setAuthenticated(true)
-    } catch (e) { setError(e instanceof TypeError ? '暂时无法连接，请检查网络后重试。' : e instanceof Error ? e.message : '登录失败，请重试。') }
+    } catch (e) {
+      setError(e instanceof TypeError ? '暂时无法连接，请检查网络后重试。' : e instanceof Error ? e.message : '登录失败，请重试。')
+      const record = e && typeof e === 'object' ? e as { code?: unknown; status?: unknown } : null
+      const code = typeof record?.code === 'string' && record.code ? record.code : ''
+      const statusText = typeof record?.status === 'number' && record.status > 0 ? `HTTP ${record.status}` : ''
+      setErrorDiagnostic([code, statusText].filter(Boolean).join(' · ') || null)
+    }
     finally { setBusy(false) }
   }
   /** 账号密码登录：失败原样抛回给登录页，由它就地显示 Host 的话。 */
@@ -434,7 +442,7 @@ function WebEntry() {
     </WebConnectionRecovery>
     {!authenticated && <WebLogin languageApi={languageApi} hostKind={hostKind}
       status={scanning ? 'scanning' : restoring ? 'restoring' : busy ? 'submitting' : null}
-      error={error} onLogin={token => { void login(token) }}
+      error={error} errorDiagnostic={errorDiagnostic} onLogin={token => { void login(token) }}
       authStatus={authStatus} inviteToken={inviteToken}
       onPasswordLogin={passwordLogin} onOAuthLogin={oauthLogin} onRedeemInvite={redeemInvite} onForgotPassword={requestMail} />}
   </>

@@ -6697,5 +6697,10 @@
   "扫码登录未完成，二维码可能已过期或已使用。请在运行服务的 Desktop 重新生成，或使用登录 Token 登录。": "Scan sign-in did not finish. The QR code may have expired or been used. Regenerate it in the Desktop app running the service, or sign in with a login token.",
   "服务暂不可用，请稍后重试。": "The service is unavailable. Try again later.",
   "登录暂受限，请稍后再试。": "Sign-in is rate-limited for now. Try again later.",
-  "云端成员记录暂时不可用，请稍后重试。": "Cloud member records are temporarily unavailable. Try again later."
+  "云端成员记录暂时不可用，请稍后重试。": "Cloud member records are temporarily unavailable. Try again later.",
+  "使用旧版管理员令牌": "Use legacy administrator token",
+  "这个实例不支持旧版管理员令牌登录，请使用 GitHub 登录或联系管理员确认。": "This instance does not support legacy administrator token sign-in. Sign in with GitHub or contact an administrator.",
+  "账号或密码不正确，请检查后重试，或点击“忘记密码？”重置。": "The account or password is incorrect. Check your input and try again, or click \"Forgot your password?\" to reset it.",
+  "审计日志": "Audit log",
+  "正在读取审计日志…": "Reading audit log…"
 }

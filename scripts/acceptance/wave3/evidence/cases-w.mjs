@@ -100,7 +100,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 async function inspectA(c) {
   await owner(c); await account(c)
   const row = `[...document.querySelectorAll('section[aria-label=用户] article')].find(e=>e.textContent.includes(${quoted(c.aAccount)}))`
-  await c.browser.click(button('检查业务原文', `(${row})`))
+  await c.browser.click(button('查看成员内容', `(${row})`))
   await c.browser.wait('document.querySelector("#settings-admin-tables")')
 }
 
@@ -256,14 +256,14 @@ export async function W12(c) {
   await text(c, 'title', 'document.querySelector("#settings-admin-tables")')
   await c.browser.wait('document.querySelectorAll("section[aria-labelledby=settings-admin-files] .ln-settings-row").length>=2')
   await c.shots('admin-inspect')
-  const file = await downloads(c, async () => { await c.browser.click('document.querySelector("section[aria-labelledby=settings-admin-files] button")'); await c.browser.wait('document.querySelector("section[aria-label=业务原文检查] a[download]")'); await c.browser.click('document.querySelector("section[aria-label=业务原文检查] a[download]")') })
+  const file = await downloads(c, async () => { await c.browser.click('document.querySelector("section[aria-labelledby=settings-admin-files] button")'); await c.browser.wait('document.querySelector("section[aria-label=查看成员内容] a[download]")'); await c.browser.click('document.querySelector("section[aria-label=查看成员内容] a[download]")') })
   requireValue(c.originals, 'Original W08 fixtures required for administrator download comparison')
   assert.ok((await Promise.all(c.originals.map(async p => sha(await readFile(p))))).includes(sha(await readFile(file))))
   await c.terminalHash(file)
 }
 export async function W13(c) {
   requireValue(c.aRegistered, 'W06 member A missing'); await inspectA(c)
-  const path = await downloads(c, async () => { await click(c, '导出业务原文'); await c.browser.wait('document.querySelector("section[aria-label=业务原文检查] a[download]")'); await c.browser.click('document.querySelector("section[aria-label=业务原文检查] a[download]")') })
+  const path = await downloads(c, async () => { await click(c, '导出成员数据'); await c.browser.wait('document.querySelector("section[aria-label=查看成员内容] a[download]")'); await c.browser.click('document.querySelector("section[aria-label=查看成员内容] a[download]")') })
   await c.shots('admin-export')
   const { roots, business, format } = await inspectExport(c, path, c.options.zipInspection)
   await c.receipt('export-inspection', { format, roots, tableCount: business.length, campTitlePresent: true, credentialMatches: 0, jqExitCode: 0 })
@@ -391,7 +391,8 @@ export async function W17(c) {
 }
 export async function W18(c) {
   requireValue(c.ownerClaimed, 'W03 owner prerequisite missing'); await inspectA(c)
-  const audit = requireValue(await c.browser.evaluate('document.querySelector("#settings-admin-audit")?.closest("section")?.innerText'), 'Audit UI missing')
+  const sectionId = await c.browser.evaluate('document.querySelector("#settings-admin-global-audit") ? "settings-admin-global-audit" : "settings-admin-audit"')
+  const audit = requireValue(await c.browser.evaluate(`document.querySelector("#${sectionId}")?.closest("section")?.innerText`), 'Audit UI missing')
   await c.shots('audit')
   const categories = ['claim','invite','disable','export','selfExport','share','passwordRecovery']
   const defaults = { claim:'owner.claimed', invite:'invite.created', disable:'user.status', export:'admin.export', selfExport:'member.export', share:'share.create', passwordRecovery:'password.reset' }
@@ -400,7 +401,7 @@ export async function W18(c) {
   const missing = required.filter(action => !audit.includes(action))
   await c.receipt('audit-categories', { required, missing })
   assert.deepEqual(missing, [], 'Required audit categories absent; no synthetic audit rows permitted')
-  const headings = await c.browser.evaluate('[...document.querySelectorAll("section[aria-labelledby=settings-admin-audit] .ln-settings-row-description")].map(e=>e.textContent)')
+  const headings = await c.browser.evaluate(`[...document.querySelectorAll("section[aria-labelledby=${sectionId}] .ln-settings-row-description")].map(e=>e.textContent)`)
   requireValue(c.options.auditTimePattern, 'Supply auditTimePattern matching rendered timestamps for ordering proof')
   const stamps = headings.map(value=>new RegExp(c.options.auditTimePattern).exec(value)?.[1]).map(value=>Date.parse(value))
   assert.ok(stamps.length > 1 && stamps.every(Number.isFinite), 'Audit timestamps must be visible and parseable')

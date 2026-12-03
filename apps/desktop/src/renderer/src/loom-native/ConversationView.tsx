@@ -132,9 +132,9 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
   </section>
 }
 
-export function ConversationView({ item, snapshot, agents, bundles, loading, sending, draft, files, error, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
+export function ConversationView({ item, snapshot, agents, bundles, loading, sending, draft, files, error, errorDiagnostic = null, quote = null, onRemoveQuote, onDraft, onFiles, onSend, onPrompt, onProfile, onArtifact, onShowSidebar, sidebarHidden, onShowWork, inspectorHidden, onAttachment, onPreviewAttachment, onResolveApproval, approvalBusy, onMembers, onWorkspaceManager, onRetryRun, onConfigureRuntime, onOpenRuntimeSetup, hostPlatform = null, questions = [], onAnswerQuestion, onStopRun, stoppingRunIds = [], onOpenTaskCitation, computerAgents = null, firstRunThreadId = null }: {
   item: ConversationItem | null; snapshot: ThreadSnapshot | null; agents: AgentProfile[]; bundles: WorkBundle[]; loading: boolean; sending: boolean
-  draft: string; files: File[]; error: string | null
+  draft: string; files: File[]; error: string | null; errorDiagnostic?: string | null
   /** 成果里选中的文字：在输入框上方等待随下一条消息发出。 */
   quote?: ArtifactQuote | null; onRemoveQuote?(): void
   onDraft(value: string): void; onFiles(files: File[]): void
@@ -509,7 +509,7 @@ export function ConversationView({ item, snapshot, agents, bundles, loading, sen
       {segment === 'chat' && showLatest && (showUnreadPill
         ? <UnreadPill count={bottomNewCount} onJump={jump} onDismiss={() => setDismissedLatestKey(lastId ?? null)}/>
         : bottomNewCount === 0 && <button type="button" className="ln-jump-latest" title="回到最新消息" aria-label="回到最新消息" onClick={jump}><Icon name="down" size={18}/></button>)}
-      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(isGroup ? mentionRecipient(draft, rawActiveMembers) : undefined)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
+      {error && <div className="ln-send-error" role="alert" data-slot="send-error"><strong>请求失败，请稍后重试。</strong>{error.trim() && error.trim() !== '请求失败，请稍后重试。' && <small>{error}</small>}{errorDiagnostic && <details><summary>{t('诊断详情')}</summary><pre>{errorDiagnostic}</pre></details>}<p>你的输入已保留。</p><button type="button" disabled={sending || (!draft.trim() && !files.length)} onClick={() => onSend(isGroup ? mentionRecipient(draft, rawActiveMembers) : undefined)}>{sending ? '正在重试…' : '重试此回复'}</button></div>}
       {snapshot?.approvals.filter(approval => approval.status === 'pending').map(approval => <ApprovalRequestCard
         key={approval.id}
         approval={approval}

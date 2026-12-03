@@ -733,7 +733,7 @@ fn routes(state: WebState) -> Router {
     let authenticated: Router<WebState> = Router::new()
         .route(
             "/uploads",
-            post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_BYTES + 16384)),
+            post(uploads::upload).layer(DefaultBodyLimit::max(uploads::max_bytes() + 16384)),
         )
         .route("/uploads/reconcile", post(uploads::reconcile))
         .route("/downloads", post(downloads::prepare))

@@ -71,7 +71,7 @@ async function downloads(c, action) {
 async function inspectMemberA(c) {
   await owner(c); await account(c)
   const row = `[...document.querySelectorAll('section[aria-label=用户] article')].find(e => e.textContent.includes(${quoted(c.aAccount)}))`
-  await c.browser.click(`[...(${row}).querySelectorAll('button')].find(e => (e.textContent || '').trim() === '检查业务原文' || e.getAttribute('aria-label') === '检查业务原文')`)
+  await c.browser.click(`[...(${row}).querySelectorAll('button')].find(e => (e.textContent || '').trim() === '查看成员内容' || e.getAttribute('aria-label') === '查看成员内容')`)
   await c.browser.wait('document.querySelector("#settings-admin-tables")')
 }
 

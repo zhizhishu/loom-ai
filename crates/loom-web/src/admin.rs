@@ -130,6 +130,7 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/users/{user_id}/inspect/file", get(user_inspect_file))
         .route("/users/{user_id}/export", get(user_export))
         .route("/users/{user_id}/export/sqlite", get(user_export_sqlite))
+        .route("/audit", get(audit_list))
 }
 
 // ---------------------------------------------------------------------------
@@ -933,6 +934,26 @@ async fn user_export_sqlite(
         address,
     ).record_checked(json!({"bytes": bytes.len()})).is_err() { return failure(StatusCode::SERVICE_UNAVAILABLE,"audit_unavailable"); }
     bytes_response(bytes, "application/gzip", &format!("{user_id}.export.sqlite.gz"))
+}
+
+async fn audit_list(
+    State(state): State<WebState>,
+    Extension(session): Extension<Arc<Session>>,
+    method: Method,
+    headers: HeaderMap,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+) -> Response {
+    let Ok(actor) = owner_id(&session) else {
+        return failure(StatusCode::NOT_FOUND, "resource_not_found");
+    };
+    let rows = state.identities.list_audit_events(None, AUDIT_PAGE_LIMIT);
+    if audit(&state.identities, actor, None, "admin.audit.read", &method, &headers, address)
+        .record_checked(json!({"count": rows.len()}))
+        .is_err()
+    {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "audit_unavailable");
+    }
+    Json(json!({"audit": rows})).into_response()
 }
 
 

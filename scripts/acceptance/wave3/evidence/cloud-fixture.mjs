@@ -72,7 +72,7 @@ export async function cleanupFixture(root) {
   await rm(root, { recursive: true, force: true })
 }
 
-export async function startCloudFixture({ out, binary, uiDirectory }) {
+export async function startCloudFixture({ out, binary, uiDirectory, uploadMaxBytes }) {
   if (process.platform !== 'linux' || !binary || !uiDirectory) throw Object.assign(Error('Linux packaged Host and UI required'), { blocked: true })
   binary = await realpath(binary); uiDirectory = await realpath(uiDirectory)
   const root = inside(out, join(out, 'repo')), home = join(root, 'home'), data = join(root, 'core')
@@ -88,7 +88,8 @@ export async function startCloudFixture({ out, binary, uiDirectory }) {
         LOOM_GITHUB_CLIENT_ID: provider.clients.github.id, LOOM_GITHUB_CLIENT_SECRET: provider.clients.github.secret,
         LOOM_GITHUB_OAUTH_BASE_URL: provider.origin, LOOM_GITHUB_API_BASE_URL: provider.origin,
         LOOM_GOOGLE_CLIENT_ID: provider.clients.google.id, LOOM_GOOGLE_CLIENT_SECRET: provider.clients.google.secret,
-        LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin }
+        LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin,
+        ...(Number.isSafeInteger(uploadMaxBytes) && uploadMaxBytes > 0 ? { ROVAI_WEB_UPLOAD_MAX_BYTES: String(uploadMaxBytes) } : {}) }
     })
     await within(host.ready, 90000, 'Host readiness')
     const web = await host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory })

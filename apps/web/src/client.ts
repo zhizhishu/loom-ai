@@ -19,7 +19,7 @@ import type { ThreadReadInvalidation, ChannelKind, ChannelSettingsSnapshot, Exec
 const HOST_WEB_PROTOCOL_VERSION = 5
 
 const transferErrors: Record<string, string> = {
-  upload_too_large: '单个上传文件不能超过 30 MiB（31,457,280 字节）。',
+  upload_too_large: '单个上传文件大小超过 30 MiB 上限（31,457,280 字节），请压缩或更换较小的文件后重试。',
   upload_envelope_too_large: '上传请求超出传输额度，请检查文件大小和附加信息。',
   upload_capacity: '当前上传较多，请稍后重试。',
   invalid_upload: '上传内容未能通过校验，请重新选择文件后重试。',
@@ -651,6 +651,20 @@ function readAdminInspectTables(value: unknown): AdminInspectTable[] {
   return tables
 }
 
+function readAdminAuditRows(raw: unknown): AdminAuditEntry[] {
+  const audit: AdminAuditEntry[] = []
+  if (Array.isArray(raw)) for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const row = entry as Record<string, unknown>
+    if (typeof row.action !== 'string') continue
+    const at = typeof row.at === 'number' ? row.at : timeOf(row.ts)
+    const detail = row.detail === undefined || row.detail === null ? ''
+      : typeof row.detail === 'string' ? row.detail : JSON.stringify(row.detail)
+    audit.push({ at, action: row.action, actorUserId: typeof row.actorUserId === 'string' ? row.actorUserId : '', ...(detail ? { detail: detail.slice(0, 300) } : {}) })
+  }
+  return audit
+}
+
 /** 成员内容：`files` 是 `{count, entries:[{path,size,modifiedAt}]}`；`tables` 是服务放行的 9 张业务表。 */
 function readAdminInspect(value: unknown): AdminInspect {
   const body = value && typeof value === 'object' ? value as Record<string, unknown> : null
@@ -668,16 +682,7 @@ function readAdminInspect(value: unknown): AdminInspect {
     const lastUsedAt = typeof row.lastUsedAt === 'number' ? row.lastUsedAt : undefined
     credentials.push({ kind, ...(identifier ? { identifier } : {}), ...(boundAt !== undefined ? { boundAt } : {}), ...(lastUsedAt !== undefined ? { lastUsedAt } : {}) })
   }
-  const audit: AdminAuditEntry[] = []
-  if (Array.isArray(body.audit)) for (const entry of body.audit) {
-    if (!entry || typeof entry !== 'object') continue
-    const row = entry as Record<string, unknown>
-    if (typeof row.action !== 'string') continue
-    const at = typeof row.at === 'number' ? row.at : timeOf(row.ts)
-    const detail = row.detail === undefined || row.detail === null ? ''
-      : typeof row.detail === 'string' ? row.detail : JSON.stringify(row.detail)
-    audit.push({ at, action: row.action, actorUserId: typeof row.actorUserId === 'string' ? row.actorUserId : '', ...(detail ? { detail: detail.slice(0, 300) } : {}) })
-  }
+  const audit = readAdminAuditRows(body.audit)
   const manifest = body.files
   const entries = Array.isArray(manifest) ? manifest
     : manifest && typeof manifest === 'object' && Array.isArray((manifest as { entries?: unknown }).entries) ? (manifest as { entries: unknown[] }).entries
@@ -987,7 +992,15 @@ export class ConsoleClient {
           if (!retriedRevokedDevice) { retriedRevokedDevice = true; continue }
           throw new Error('此设备的登录权限已被撤销。请重新登录；扫码配对会登记为新设备。')
         }
-        throw new Error(sessionStorageMessage(body) || (response.status === 409 ? '网页端与服务的版本不一致，请使用同一版本。' : response.status === 429 ? '登录暂受限，请稍后再试。' : response.status >= 500 ? '服务暂不可用，请稍后重试。' : path === 'login-ticket' ? '扫码登录未完成，二维码可能已过期或已使用。请在运行服务的 Desktop 重新生成，或使用登录 Token 登录。' : 'Token 无效，请检查后重试。'))
+        const code = typeof body?.error?.code === 'string' && body.error.code ? body.error.code : response.status === 404 ? 'resource_not_found' : 'login_failed'
+        const message = sessionStorageMessage(body)
+          || (response.status === 409 ? '网页端与服务的版本不一致，请使用同一版本。'
+            : response.status === 429 ? '登录暂受限，请稍后再试。'
+              : response.status >= 500 ? '服务暂不可用，请稍后重试。'
+                : response.status === 404 && path === 'login' ? '这个实例不支持旧版管理员令牌登录，请使用 GitHub 登录或联系管理员确认。'
+                  : path === 'login-ticket' ? '扫码登录未完成，二维码可能已过期或已使用。请在运行服务的 Desktop 重新生成，或使用登录 Token 登录。'
+                    : 'Token 无效，请检查后重试。')
+        throw new HttpRequestError(response.status, code, message)
       }
       break
     }
@@ -1019,7 +1032,7 @@ export class ConsoleClient {
     if (session.cloudUser !== undefined) this.#cloudUser = readCloudUser(session.cloudUser)
     this.#channels = session.channels === 'desktop' ? 'desktop' : 'unsupported'
     this.#uploadMaxBytes = typeof session.fileTransfers?.uploadMaxBytes === 'number' && Number.isSafeInteger(session.fileTransfers.uploadMaxBytes) && session.fileTransfers.uploadMaxBytes >= 0
-      ? Math.min(30 * 1024 * 1024, session.fileTransfers.uploadMaxBytes) : 20 * 1024 * 1024
+      ? Math.min(512 * 1024 * 1024, session.fileTransfers.uploadMaxBytes) : 20 * 1024 * 1024
     this.#nativeDownload = session.fileTransfers?.nativeDownload === true
     this.#token = session.token
     this.#setConnection('live')
@@ -1242,7 +1255,7 @@ export class ConsoleClient {
     if (!this.authenticated) throw new SessionRequired()
     this.#assertConnected()
     const maxBytes = target?.kind === 'pasted_text' ? Math.min(this.#uploadMaxBytes, 25 * 1024 * 1024) : this.#uploadMaxBytes
-    if (file.size > maxBytes) throw new Error(`单个上传文件不能超过 ${maxBytes / (1024 * 1024)} MiB（${maxBytes.toLocaleString('en-US')} 字节）。`)
+    if (file.size > maxBytes) throw new HttpRequestError(413, 'upload_too_large', `单个上传文件大小超过 ${maxBytes / (1024 * 1024)} MiB 上限（${maxBytes.toLocaleString('en-US')} 字节），请压缩或更换较小的文件后重试。`)
     const scope = this.editingScope
     let commandId = newCommandId()
     const controller = new AbortController()
@@ -1817,6 +1830,11 @@ export class ConsoleClient {
     return users
   }
 
+  async adminAudit(): Promise<AdminAuditEntry[]> {
+    const body = await this.#accountJson<{ audit?: unknown }>('admin/audit', 'GET')
+    return readAdminAuditRows(body.audit)
+  }
+
   async adminSetUserStatus(input: { userId: string; status: 'active' | 'disabled' }): Promise<AdminUser> {
     const body = await this.#accountJson<{ user?: unknown }>(`admin/users/${encodeURIComponent(input.userId)}/status`, 'POST', { status: input.status })
     const user = readAdminUser(body.user)
@@ -1940,10 +1958,12 @@ export class ConsoleClient {
     }
     const payload = await response.json().catch(() => ({})) as { ticket?: unknown; error?: { code?: string; message?: string } }
     if (!response.ok) {
+      const code = payload.error?.code ?? 'login_failed'
       const fallback = response.status === 429 ? '登录暂受限，请稍后再试。'
         : response.status >= 500 ? '服务暂不可用，请稍后重试。'
-          : '账号、密码或邀请不可用，请检查后重试。'
-      throw new HttpRequestError(response.status, payload.error?.code ?? 'login_failed', payload.error?.message || fallback)
+          : code === 'identity_invalid_credentials' ? '账号或密码不正确，请检查后重试，或点击“忘记密码？”重置。'
+            : '账号、密码或邀请不可用，请检查后重试。'
+      throw new HttpRequestError(response.status, code, payload.error?.message || fallback)
     }
     if (typeof payload.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(payload.ticket)) throw new HttpRequestError(0, 'login_ticket_invalid', '服务没有交回可用的登录票据，请重试。')
     return payload.ticket

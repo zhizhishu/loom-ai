@@ -79,7 +79,7 @@ impl Downloads {
     }
 }
 pub(super) fn capabilities(state: &WebState) -> Value {
-    json!({"uploadMaxBytes":uploads::MAX_BYTES,"nativeDownload":true,
+    json!({"uploadMaxBytes":uploads::max_bytes(),"nativeDownload":true,
         "downloadMaxBytes":state.downloads.max_bytes,"downloadAdmissionSeconds":ADMISSION_WINDOW.as_secs()})
 }
 fn digest(token: &str) -> [u8; 32] {

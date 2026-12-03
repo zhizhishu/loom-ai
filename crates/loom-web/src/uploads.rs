@@ -46,7 +46,19 @@ fn attempt_namespace(user: &str, client: &str) -> String {
 }
 
 pub const MAX_BYTES: usize = 30 * 1024 * 1024;
+const MIN_CONFIGURED_MAX_BYTES: usize = 1024 * 1024;
+const MAX_CONFIGURED_MAX_BYTES: usize = 512 * 1024 * 1024;
 const MAX_PASTED_TEXT_BYTES: usize = 25 * 1024 * 1024;
+
+/// Default stays 30 MiB; operators may configure `ROVAI_WEB_UPLOAD_MAX_BYTES`
+/// within 1..=512 MiB (mirroring `ROVAI_WEB_DOWNLOAD_MAX_BYTES` in downloads).
+pub fn max_bytes() -> usize {
+    std::env::var("ROVAI_WEB_UPLOAD_MAX_BYTES")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|&bytes| (MIN_CONFIGURED_MAX_BYTES..=MAX_CONFIGURED_MAX_BYTES).contains(&bytes))
+        .unwrap_or(MAX_BYTES)
+}
 const RECEIVE_IDLE: Duration = Duration::from_secs(60);
 const MAX_INTENT_BYTES: usize = 8 * 1024;
 
@@ -249,7 +261,7 @@ async fn receive(
     let max_bytes = if pasted {
         MAX_PASTED_TEXT_BYTES
     } else {
-        MAX_BYTES
+        max_bytes()
     };
     let mut file = tokio::io::BufWriter::with_capacity(64 * 1024, file);
     let mut digest = Sha256::new();

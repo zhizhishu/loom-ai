@@ -219,7 +219,7 @@ export async function run(options, dependencies = {}) {
         if(id !== 'S01' && !s01Captured) throw blocked('S01 first screenshot unavailable; later-segment capture forbidden')
         if(id.startsWith('W')){
           if(!fixture && !setupFailure){
-            try {fixture=await (dependencies.startCloudFixture ?? startCloudFixture)({out,binary:options.host,uiDirectory:options.ui});c.fixture=fixture;c.secrets.push(...[fixture.claimCode,fixture.legacyToken].filter(Boolean));if(!mainBrowser)mainBrowser=await c.newBrowser('main')}
+            try {fixture=await (dependencies.startCloudFixture ?? startCloudFixture)({out,binary:options.host,uiDirectory:options.ui,uploadMaxBytes:options.uploadMaxBytes});c.fixture=fixture;c.secrets.push(...[fixture.claimCode,fixture.legacyToken].filter(Boolean));if(!mainBrowser)mainBrowser=await c.newBrowser('main')}
             catch {setupFailure=true;throw blocked('Packaged Linux Host/UI/browser setup unavailable')}
           }
           if(!fixture || !mainBrowser)throw blocked('W fixture unavailable')

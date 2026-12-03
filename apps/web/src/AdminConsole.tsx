@@ -102,6 +102,7 @@ export type AdminConsolePort = {
   /** 删除必须带 `confirmUserId`，且它必须和 `userId` 一致；后端仍会再校验一次。 */
   deleteUser?(input: { userId: string; confirmUserId: string }): Promise<void>
   inspect?(userId: string): Promise<AdminInspect>
+  listAudit?(): Promise<AdminAuditEntry[]>
   prepareFile?(input: { userId: string; path: string }): Promise<AdminDownloadTicket>
   prepareExport?(input: { userId: string; kind: AdminExportKind }): Promise<AdminDownloadTicket>
 }
@@ -136,6 +137,7 @@ export function AdminConsole({ port }: AdminConsoleProps) {
   const [settings, setSettings] = useState<AdminSettings | null>(null)
   const [invites, setInvites] = useState<AdminInvite[] | null>(null)
   const [users, setUsers] = useState<AdminUser[] | null>(null)
+  const [globalAudit, setGlobalAudit] = useState<AdminAuditEntry[] | null>(null)
   const [readError, setReadError] = useState<ErrorNotice | null>(null)
   const [actionError, setActionError] = useState<ErrorNotice | null>(null)
   const [writing, setWriting] = useState<string | null>(null)
@@ -161,16 +163,18 @@ export function AdminConsole({ port }: AdminConsoleProps) {
     if (acting.current || !owner) return
     const mine = ++ticket.current
     try {
-      const [nextSettings, nextInvites, nextUsers] = await Promise.all([
+      const [nextSettings, nextInvites, nextUsers, nextAudit] = await Promise.all([
         port.settings ? port.settings() : Promise.resolve(null),
         port.invites ? port.invites() : Promise.resolve(null),
-        port.users ? port.users() : Promise.resolve(null)
+        port.users ? port.users() : Promise.resolve(null),
+        port.listAudit ? port.listAudit() : Promise.resolve(null)
       ])
       if (!alive.current || mine !== ticket.current) return
       setReadError(null)
       if (nextSettings) setSettings(nextSettings)
       if (nextInvites) setInvites(nextInvites)
       if (nextUsers) setUsers(nextUsers)
+      if (nextAudit) setGlobalAudit(nextAudit)
     } catch (cause) {
       if (!alive.current || mine !== ticket.current) return
       setReadError(errorNotice(cause, '读取管理数据失败。'))
@@ -424,6 +428,13 @@ export function AdminConsole({ port }: AdminConsoleProps) {
         <a className="ln-action" href={download.url} download={download.filename}>{t('下载 {0}', download.filename)}</a>
       </div>}
     </section>}
+    {port.listAudit && <SettingsSection id="settings-admin-global-audit" title={t('审计日志')}>
+      {globalAudit === null ? <SettingsLoading label={t('正在读取审计日志…')} rows={3}/>
+        : globalAudit.length === 0 ? <SettingRow title={t('没有审计记录。')}/>
+          : globalAudit.map((entry, index) => <SettingRow key={`${entry.at}:${index}`}
+            title={entry.action}
+            description={<>{formatDeviceTime(entry.at)} · {entry.actorUserId}{entry.detail ? ` · ${entry.detail}` : ''}</>}/>)}
+    </SettingsSection>}
     {actionError && <>
       <FormMessage error>{t(actionError.text)}</FormMessage>
       {actionError.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{actionError.diagnostic}</pre></details>}
