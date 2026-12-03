@@ -48,7 +48,7 @@ export function readExecSpec(file,home) {
   requireThat(fs.realpathSync.native(dir)===dir && path.dirname(file)===dir && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/i.test(path.basename(file)), 'spec outside private specs directory');
   return JSON.parse(readBounded(file,8192).toString('utf8'));
 }
-export function verifyExecSpec(s,{target,permissions,workspace,prompt,conversationId,model,builtinTools,attachments}) {
+export function verifyExecSpec(s,{target,permissions,workspace,prompt,conversationId,model,builtinTools,attachments,home=process.env.COSPAN_HOME,readonly=false}) {
   const v2 = s?.contractVersion === 'cospan-managed-detached:v2';
   const v1 = s?.schema === 'loom-cospan-exec-spec:v1' || s?.contractVersion === 'cospan-managed-detached:v1';
   requireThat(s && Object.getPrototypeOf(s)===Object.prototype && (v2 || v1) && Object.keys(s).every(k=>(v2 ? v2Fields : [...fields,'contractVersion']).includes(k)), 'invalid exec spec schema');
@@ -68,14 +68,14 @@ export function verifyExecSpec(s,{target,permissions,workspace,prompt,conversati
     requireThat(['none','verified_manifest'].includes(projection.mode), 'invalid tool projection mode');
     if (projection.mode==='verified_manifest') {
       requireThat(digest(projection.manifestSha256) && digest(projection.permissionProfileSha256), 'invalid tool projection digests');
-      requireThat(sha256(readBounded(projection.manifestPath,FINAL_LIMIT))===projection.manifestSha256, 'tool projection manifest hash mismatch');
+      verifiedProjectedInvocation(s,{home,readonly});
     } else {
       requireThat(Object.keys(projection).length===1, 'unexpected unverified projection fields');
     }
     if (s.builtinTools!==undefined || s.attachments!==undefined || builtinTools!==undefined || attachments!==undefined) {
       requireThat(projection.mode==='verified_manifest', 'managed native builtin/attachment sandbox parity unavailable: verified manifest required');
     }
-    // This verifies Core's frozen projection artifact, not an effective CLI sandbox.
+    // Only Core's private, bound native configuration can supply projected argv.
   } else if (builtinTools!==undefined || attachments!==undefined) {
     throw new Error('managed native builtin/attachment sandbox parity unavailable');
   }
@@ -105,6 +105,60 @@ export function verifyExecSpec(s,{target,permissions,workspace,prompt,conversati
     requireThat(h.digest('hex')===s.executableSha256,'executable hash mismatch');
   } finally {fs.closeSync(fd);}
   return s;
+}
+
+// Consume Core's native config, not workspace config or a second JS TOML generator.
+export function verifiedProjectedInvocation(spec,{home=process.env.COSPAN_HOME,readonly=false,env=process.env}={}) {
+  requireThat(spec.contractVersion==='cospan-managed-detached:v2' && spec.toolProjection?.mode==='verified_manifest', 'verified projection required');
+  requireThat(!readonly && !spec.nativeSessionId,'projected execution supports fresh workspace-write only');
+  requireThat(typeof home==='string' && path.isAbsolute(home) && launchId(spec.launchId),'private projection home required');
+  const launch=path.join(fs.realpathSync.native(home),'launches',spec.launchId);
+  canonicalDirectory(launch);
+  const artifact=(file,hash,label)=>{
+    requireThat(typeof file==='string' && inside(launch,file) && digest(hash),`invalid ${label} artifact`);
+    const bytes=readBounded(file,FINAL_LIMIT);
+    requireThat(sha256(bytes)===hash,`${label} hash mismatch`);
+    return bytes;
+  };
+  const projection=spec.toolProjection;
+  const manifest=JSON.parse(artifact(projection.manifestPath,projection.manifestSha256,'tool projection manifest'));
+  const keys=['schema','target','runId','executionEpoch','launchId','workspace','toolDirs','permissionProfilePath','permissionProfileSha256','nativeConfigPath','nativeConfigSha256','skillExposureSha256','mcpProjectionSha256','builtinTools','attachments','nativePatchPath','nativePatchSha256'];
+  requireThat(manifest && Object.getPrototypeOf(manifest)===Object.prototype && Object.keys(manifest).every(k=>keys.includes(k)) && manifest.schema==='cospan-native-projection:v1','invalid native projection schema');
+  for (const key of ['target','runId','executionEpoch','launchId','workspace'])
+    requireThat(manifest[key]===spec[key],`native projection ${key} mismatch`);
+  requireThat(['codex','dsh'].includes(spec.target) && digest(manifest.skillExposureSha256) && digest(manifest.mcpProjectionSha256),'invalid native projection identity');
+  requireThat(manifest.permissionProfileSha256===projection.permissionProfileSha256,'permission profile binding mismatch');
+  const profile=JSON.parse(artifact(manifest.permissionProfilePath,manifest.permissionProfileSha256,'permission profile'));
+  requireThat(profile && Object.keys(profile).sort().join(',')==='adapterKind,schemaVersion,values' && profile.adapterKind===(spec.target==='codex'?'codex-cli':'deepseek-harness') && profile.schemaVersion===1,'invalid permission profile');
+  const values=profile.values;
+  // Both native adapters currently advertise these two permission keys only.
+  requireThat(values && Object.keys(values).sort().join(',')==='approval_policy,sandbox_mode' && values.sandbox_mode==='workspace-write' && values.approval_policy==='never','unsupported native permissions');
+  requireThat(Array.isArray(manifest.toolDirs) && manifest.toolDirs.length>0,'missing trusted tool directories');
+  for (const dir of manifest.toolDirs) { requireThat(typeof dir==='string' && path.isAbsolute(dir) && !inside(spec.workspace,dir),'workspace-owned tool directory'); canonicalDirectory(dir); }
+  const external=(file,directory)=>{
+    requireThat(typeof file==='string' && path.isAbsolute(file) && !inside(spec.workspace,file) && !inside(file,spec.workspace),'workspace-owned native access path');
+    if (directory) canonicalDirectory(file); else canonicalFile(file);
+  };
+  requireThat(spec.builtinTools && spec.attachments,'projected builtin tools and attachments required');
+  let builtinEnv={};
+  for (const [key,members] of [['builtinTools',['cliExecutable','contextPath','runTmp']],['attachments',['outputRoot']]]) {
+    const frozen=spec[key], actual=manifest[key];
+    requireThat(frozen && actual && Object.keys(frozen).sort().join(',')===members.slice().sort().join(',') && Object.keys(actual).sort().join(',')===members.slice().sort().join(','),`invalid projected ${key}`);
+    for (const member of members) {
+      requireThat(actual[member]===frozen[member],`projected ${key} mismatch`);
+      external(actual[member],member==='runTmp'||member==='outputRoot');
+    }
+    if (key==='builtinTools') builtinEnv={ROVAI_AGENT_CLI:actual.cliExecutable,ROVAI_CLI_CONTEXT:actual.contextPath,ROVAI_RUN_TMP:actual.runTmp};
+  }
+  const config=JSON.parse(artifact(manifest.nativeConfigPath,manifest.nativeConfigSha256,'native config'));
+  requireThat(config && Object.keys(config).join(',')==='args' && Array.isArray(config.args) && config.args.length>0 && config.args.every(arg=>typeof arg==='string' && !arg.includes('\0')),'invalid native argv');
+  if (manifest.nativePatchPath!==undefined || manifest.nativePatchSha256!==undefined) {
+    requireThat(spec.target==='dsh','unexpected native patch');
+    artifact(manifest.nativePatchPath,manifest.nativePatchSha256,'native patch');
+    requireThat(config.args.some((arg,index)=>arg==='--patch' && config.args[index+1]===manifest.nativePatchPath),'native patch argv mismatch');
+  }
+  const dirs=[...(spec.builtinTools?[path.dirname(spec.builtinTools.cliExecutable)]:[]),...manifest.toolDirs];
+  return {args:config.args,cwd:spec.workspace,env:{...env,...builtinEnv,PATH:dirs.join(path.delimiter)}};
 }
 
 // Only inspect protocol envelopes, never recursively search tool payloads, rendered text or ids.
@@ -143,7 +197,12 @@ export function managedStreamProof(spec,jobId,publish) {
           if(!bind(e.sessionId??e.session_id))return; accept(e.type,e.turnId??e.turn_id??e.turn?.id);
           if(e.type==='turn/end'){const turn=e.turnId??e.turn_id??e.turn?.id; if (accepted && turn!==undefined) requireThat(turn===accepted.native_turn_id,'native terminal turn mismatch'); complete=true; const t=e.text??e.result??e.response; if(typeof t==='string')capture(t);}
         }
-        if(e.type==='final' && typeof e.text==='string'){if ((e.sessionId??e.session_id)!==undefined && !bind(e.sessionId??e.session_id)) return; complete=true;capture(e.text);}
+        if(e.type==='final' && typeof e.text==='string') {
+          if ((e.sessionId??e.session_id)!==undefined && !bind(e.sessionId??e.session_id)) return;
+          const turn=e.turnId??e.turn_id??e.turn?.id;
+          if (accepted && turn!==undefined) requireThat(turn===accepted.native_turn_id,'native terminal turn mismatch');
+          complete=true;capture(e.text);
+        }
       } else if(spec.target==='claude') {
         // No documented Claude turn identity in this stream format. Never synthesize one.
         if(e.type==='result' && e.subtype==='success' && !e.is_error && typeof e.result==='string'){complete=true;capture(e.result);}
@@ -151,7 +210,11 @@ export function managedStreamProof(spec,jobId,publish) {
     },
     acceptance() { return accepted ? {proven:true,nativeSessionId:accepted.native_session_id,nativeTurnId:accepted.native_turn_id,inputSha256:accepted.input_digest} : {proven:false,reason:'missing native acceptance event'}; },
     bytes() { return final===null ? Buffer.alloc(0) : Buffer.from(final,'utf8'); },
-    final() {requireThat(accepted && complete && final!==null,'missing attested final response');return Buffer.from(final,'utf8');}
+    final() {
+      if (!accepted || !complete || final===null)
+        throw Object.assign(new Error('managed cospan: missing attested final response'),{code:'UNATTESTED_FINAL'});
+      return Buffer.from(final,'utf8');
+    }
   };
 }
 function canonicalDirectory(dir) {

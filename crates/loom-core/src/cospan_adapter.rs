@@ -4,7 +4,8 @@ use crate::{
     agent_profile::AdapterKind,
     cospan::{
         CospanClient, CospanJobEvidence, CospanJobHandle, ManagedNativeAcceptance,
-        ManagedRunContract, ManagedTerminal, ManagedLaunchUncertain, CleanupStatus, resolve_cospan_target,
+        ManagedRunContract, ManagedTerminal, ManagedLaunchUncertain, ManagedProjectionInput,
+        ManagedRunStarted, CleanupStatus, resolve_cospan_target,
     },
     db::Database,
     execution_evidence::ExecutionEvidenceService,
@@ -102,12 +103,13 @@ struct OwnedJob {
     managed: bool,
     cleanup: CleanupStatus,
     // Leases survive terminal and cancellation until persisted cleanup proof.
-    leases: Vec<Box<dyn Send>>,
+    leases: Arc<Mutex<Vec<Box<dyn Send>>>>,
 }
 type JobCall = Box<dyn FnOnce(&mut OwnedJob) + Send>;
 enum JobCommand {
     Call(JobCall),
     Wait { deadline: Instant, reply: mpsc::Sender<Result<CospanJobEvidence>> },
+    WaitManaged { deadline: Instant, reply: mpsc::Sender<Result<()>> },
 }
 struct Job {
     commands: mpsc::Sender<JobCommand>,
@@ -124,6 +126,7 @@ fn own_job(mut job: OwnedJob) -> Result<Job> {
     let (tx, rx) = mpsc::channel();
     thread::Builder::new().name("cospan-lifecycle".into()).spawn(move || {
         let mut waiting: Option<(Instant, mpsc::Sender<Result<CospanJobEvidence>>)> = None;
+        let mut managed_waiting: Option<(Instant, mpsc::Sender<Result<()>>)> = None;
         loop {
             // recv_timeout is immediately woken by cancellation. Never call CLI wait.
             match rx.recv_timeout(Duration::from_millis(25)) {
@@ -132,6 +135,11 @@ fn own_job(mut job: OwnedJob) -> Result<Job> {
                     if waiting.is_some() || job.collected || job.cancelled {
                         let _ = reply.send(Err(anyhow::anyhow!("job already waiting or settled")));
                     } else { waiting = Some((deadline, reply)); }
+                }
+                Ok(JobCommand::WaitManaged { deadline, reply }) => {
+                    if !job.managed || managed_waiting.is_some() || job.collected || job.cancelled {
+                        let _ = reply.send(Err(anyhow::anyhow!("managed job already waiting or settled")));
+                    } else { managed_waiting = Some((deadline, reply)); }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -160,7 +168,21 @@ fn own_job(mut job: OwnedJob) -> Result<Job> {
                 if let Some(result) = result { let _ = reply.send(result); }
                 else { waiting = Some((deadline, reply)); }
             }
-            if job.cleanup == CleanupStatus::Proven { job.leases.clear(); }
+            if let Some((deadline, reply)) = managed_waiting.take() {
+                let result = if job.cancelled { Some(Err(anyhow::anyhow!("job cancelled"))) }
+                else if job.collected { Some(Err(anyhow::anyhow!("job already collected"))) }
+                else if Instant::now() >= deadline { Some(Err(anyhow::anyhow!("managed wait timed out"))) }
+                else {
+                    match job.client.managed_is_terminal(&job.handle) {
+                        Ok(true) => Some(Ok(())),
+                        Ok(false) => None,
+                        Err(error) => Some(Err(error)),
+                    }
+                };
+                if let Some(result) = result { let _ = reply.send(result); }
+                else { managed_waiting = Some((deadline, reply)); }
+            }
+            if job.cleanup == CleanupStatus::Proven { lock(&job.leases).clear(); }
         }
     })?;
     Ok(Job { commands: tx })
@@ -168,6 +190,7 @@ fn own_job(mut job: OwnedJob) -> Result<Job> {
 struct RecoveringLaunch {
     client: Arc<CospanClient>,
     pending: ManagedLaunchUncertain,
+    leases: Arc<Mutex<Vec<Box<dyn Send>>>>,
 }
 #[derive(Default)]
 struct SlotState {
@@ -181,7 +204,7 @@ impl SlotState {
             let handle = recovering.client.recover_managed_launch(&mut recovering.pending)?;
             let job = own_job(OwnedJob {
                 client: recovering.client.clone(), handle, collected: false, cancelled: false,
-                managed: true, cleanup: CleanupStatus::Pending, leases: Vec::new(),
+                managed: true, cleanup: CleanupStatus::Pending, leases: recovering.leases.clone(),
             })?;
             self.job = Some(job);
             self.recovering = None;
@@ -256,7 +279,7 @@ impl CospanRuntimeAdapter {
         req: CospanRunStartRequest,
         redactor: CredentialRedactor,
     ) -> Result<String> {
-        self.start_owned(req, redactor, None)
+        Ok(self.start_owned(req, redactor, None, None, Vec::new())?.job_id)
     }
     pub fn start_managed_run(
         &self,
@@ -268,18 +291,35 @@ impl CospanRuntimeAdapter {
             req.readonly == contract.readonly,
             "cospan permission mismatch"
         );
-        self.start_owned(req, redactor, Some(contract))
+        Ok(self.start_owned(req, redactor, Some(contract), None, Vec::new())?.job_id)
+    }
+    pub fn start_projected_managed_run(
+        &self,
+        req: CospanRunStartRequest,
+        redactor: CredentialRedactor,
+        contract: ManagedRunContract,
+        projection: ManagedProjectionInput,
+        leases: Vec<Box<dyn Send>>,
+    ) -> Result<ManagedRunStarted> {
+        ensure!(self.config.transport == CospanTransport::DetachedManaged
+            && req.adapter_kind == projection.runtime.adapter_kind
+            && req.readonly == contract.readonly && !leases.is_empty(),
+            "projected managed launch requires matching runtime and owned leases");
+        self.start_owned(req, redactor, Some(contract), Some(projection), leases)
     }
     fn start_owned(
         &self,
         req: CospanRunStartRequest,
         redactor: CredentialRedactor,
         contract: Option<ManagedRunContract>,
-    ) -> Result<String> {
+        projection: Option<ManagedProjectionInput>,
+        leases: Vec<Box<dyn Send>>,
+    ) -> Result<ManagedRunStarted> {
+        let leases = Arc::new(Mutex::new(leases));
         let id = &req.agent_run_id;
         let slot = lock(&self.live).reserve(id, req.execution_epoch, req.adapter_kind)?;
         let mut state = lock(&slot.state);
-        let launched = (|| -> Result<Job> {
+        let launched = (|| -> Result<(Job, ManagedRunStarted)> {
             ensure!(!state.stopping, "cospan launch stopped");
             let ws = req.workspace.canonicalize()?;
             let parent_dir = self
@@ -301,7 +341,7 @@ impl CospanRuntimeAdapter {
                 );
             }
             let private = prepare_private_directory(&self.config.private_parent)?;
-            let client = Arc::new(CospanClient::new(
+            let mut client = CospanClient::new(
                 &self.config.node,
                 &self.config.entry,
                 &self.config.tool_dirs,
@@ -311,15 +351,20 @@ impl CospanRuntimeAdapter {
                 req.execution_epoch.try_into()?,
                 req.adapter_kind,
                 redactor,
-            )?);
-            let sent = match &contract {
-                Some(contract) => client.send_managed(
+            )?;
+            if let Some(projection) = &projection { client.set_projection_environment(projection)?; }
+            let client = Arc::new(client);
+            let sent = match (&contract, &projection) {
+                (Some(contract), Some(projection)) => client.send_projected_managed(
+                    &req.prompt, req.model.as_deref(), req.timeout_seconds, contract, projection,
+                ),
+                (Some(contract), None) => client.send_managed(
                     &req.prompt,
                     req.model.as_deref(),
                     req.timeout_seconds,
                     contract,
                 ),
-                None => client.send(
+                (None, _) => client.send(
                     &req.prompt,
                     req.model.as_deref(),
                     req.timeout_seconds,
@@ -332,26 +377,30 @@ impl CospanRuntimeAdapter {
                     let pending = error.downcast::<ManagedLaunchUncertain>()
                         .expect("checked uncertain launch error");
                     let message = pending.to_string();
-                    state.recovering = Some(RecoveringLaunch { client, pending });
+                    state.recovering = Some(RecoveringLaunch { client, pending, leases: leases.clone() });
                     anyhow::bail!(message);
                 }
                 Err(error) => return Err(error),
             };
+            let started = if contract.is_some() {
+                CospanClient::projected_started(&handle)?
+            } else {
+                ManagedRunStarted { job_id: handle.id().into(), tool_projection: crate::cospan::ToolProjection::None }
+            };
             let recovery = client.managed_recovery_token(&handle);
             let owned = own_job(OwnedJob {
                 client: client.clone(), handle, collected: false, cancelled: false,
-                managed: contract.is_some(), cleanup: CleanupStatus::Pending, leases: Vec::new(),
+                managed: contract.is_some(), cleanup: CleanupStatus::Pending, leases: leases.clone(),
             });
             if owned.is_err() && let Some(pending) = recovery {
-                state.recovering = Some(RecoveringLaunch { client, pending });
+                state.recovering = Some(RecoveringLaunch { client, pending, leases: leases.clone() });
             }
-            owned
+            Ok((owned?, started))
         })();
         match launched {
-            Ok(job) => {
+            Ok((job, started)) => {
                 state.job = Some(job);
-                state.job.as_ref().expect("owned job stored")
-                    .call(|job| Ok(job.handle.id().to_owned()))
+                Ok(started)
             }
             Err(e) => {
                 state.stopping = true;
@@ -392,7 +441,7 @@ impl CospanRuntimeAdapter {
         Ok(Job { commands: job.commands.clone() })
     }
     pub fn retain_projection_lease(&self, id: &str, epoch: i64, lease: impl Send + 'static) -> Result<()> {
-        self.commands(id, epoch)?.call(move |job| { job.leases.push(Box::new(lease)); Ok(()) })
+        self.commands(id, epoch)?.call(move |job| { lock(&job.leases).push(Box::new(lease)); Ok(()) })
     }
     pub fn managed_acceptance(
         &self,
@@ -423,6 +472,15 @@ impl CospanRuntimeAdapter {
         self.commands(id, epoch)?.call(|job| {
             job.client.observe_poll(&job.handle)?.context("cospan observation pending")
         })
+    }
+    pub fn wait_managed_terminal(&self, id: &str, epoch: i64, timeout: u32) -> Result<()> {
+        ensure!((1..=crate::cospan::COSPAN_MAX_TIMEOUT_SECONDS).contains(&timeout), "invalid managed wait timeout");
+        let job = self.commands(id, epoch)?;
+        let (reply, rx) = mpsc::channel();
+        job.commands.send(JobCommand::WaitManaged {
+            deadline: Instant::now() + Duration::from_secs(timeout.into()), reply,
+        }).map_err(|_| anyhow::anyhow!("cospan lifecycle owner unavailable"))?;
+        rx.recv().context("managed wait reply lost")?
     }
     pub fn wait_and_collect_evidence(
         &self,
@@ -836,6 +894,72 @@ esac"#;
         fs::remove_dir_all(root)?;
         Ok(())
     }
+    #[cfg(unix)]
+    #[test]
+    fn uncertain_dispatch_keeps_start_owned_leases_through_recovery() -> Result<()> {
+        use std::{fs, sync::atomic::{AtomicBool, Ordering}};
+        struct Lease(Arc<AtomicBool>);
+        impl Drop for Lease { fn drop(&mut self) { self.0.store(true, Ordering::SeqCst); } }
+        let root = std::env::temp_dir().join(format!("loom-cospan-start-leases-{}", uuid::Uuid::new_v4()));
+        let (adapter, ws, contract) = managed_fixture(&root)?;
+        fs::write(ws.join("delay-receipt"), b"")?;
+        let dropped = Arc::new(AtomicBool::new(false));
+        assert!(adapter.start_owned(managed_request(&ws), CredentialRedactor::from_values(vec![]),
+            Some(contract), None, vec![Box::new(Lease(dropped.clone()))]).is_err());
+        assert!(!dropped.load(Ordering::SeqCst));
+        let dir = PathBuf::from(fs::read_to_string(ws.join("receipt-dir"))?);
+        fs::rename(dir.join("held-receipt.json"), dir.join("managed-receipt.json"))?;
+        fs::write(ws.join("unproven"), b"")?;
+        assert_eq!(adapter.cancel_active_job_without_db("run", 1, "stop")?.unwrap().cleanup, CleanupStatus::Unproven);
+        assert!(!dropped.load(Ordering::SeqCst));
+        fs::remove_file(ws.join("unproven"))?;
+        assert_eq!(adapter.cancel_active_job_without_db("run", 1, "stop")?.unwrap().cleanup, CleanupStatus::Proven);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !dropped.load(Ordering::SeqCst) {
+            ensure!(Instant::now() < deadline, "lease not released after proven cleanup");
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(adapter);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn managed_wait_is_nonconsuming_and_cancellation_wakes_it() -> Result<()> {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("loom-cospan-managed-wait-{}", uuid::Uuid::new_v4()));
+        let (adapter, ws, contract) = managed_fixture(&root)?;
+        adapter.start_managed_run(managed_request(&ws), CredentialRedactor::from_values(vec![]), contract)?;
+        let waiter = adapter.clone();
+        let waiting = thread::spawn(move || waiter.wait_managed_terminal("run", 1, 10));
+        let stopped = adapter.cancel_active_job_without_db("run", 1, "stop")?.unwrap();
+        assert!(stopped.accepted);
+        assert!(waiting.join().unwrap().is_err());
+        drop(adapter);
+        fs::remove_dir_all(&root)?;
+
+        let (adapter, ws, contract) = managed_fixture(&root)?;
+        adapter.start_managed_run(managed_request(&ws), CredentialRedactor::from_values(vec![]), contract)?;
+        let accepted = adapter.managed_acceptance("run", 1)?.unwrap();
+        let dir = PathBuf::from(fs::read_to_string(ws.join("receipt-dir"))?);
+        let path = dir.join("managed-receipt.json");
+        let mut receipt: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        use sha2::{Digest, Sha256};
+        receipt["stage"] = json!("terminal");
+        receipt["terminal"] = json!({"exitCode":0,"signal":null,"streamsDrained":true,
+            "finalByteLength":12,"finalSha256":format!("{:x}",Sha256::digest(b"final answer")),
+            "truncated":false,"errorCode":null});
+        fs::write(&path, serde_json::to_vec(&receipt)?)?;
+        adapter.wait_managed_terminal("run", 1, 1)?;
+        adapter.wait_managed_terminal("run", 1, 1)?;
+        assert_eq!(adapter.managed_final("run", 1, &accepted)?.final_bytes, b"final answer");
+        adapter.cancel_active_job_without_db("run", 1, "stop")?;
+        drop(adapter);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn cancellation_and_terminal_collection_have_one_serial_owner() -> Result<()> {

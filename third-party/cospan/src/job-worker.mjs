@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal, writeManagedReceipt, managedLaunchDirectory, preparedReceipt, sha256 } from './managed-contract.mjs';
+import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal, writeManagedReceipt, managedLaunchDirectory, preparedReceipt, sha256, verifiedProjectedInvocation } from './managed-contract.mjs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { computePorcelainDelta, gitBranch, gitPorcelain, wrapPrompt } from './envelope.mjs';
@@ -115,7 +115,7 @@ export function launchDetachedJob({
   // Initial resume authority can only come from the private frozen Core spec. A
   // continuation must additionally match the previous job's attested live session.
   if (managed && !continuedFrom) conversationId = frozen?.nativeSessionId ?? null;
-  const execSpec = managed ? verifyExecSpec(frozen, {target:driver.id,permissions,workspace:root,prompt,conversationId,model}) : null;
+  const execSpec = managed ? verifyExecSpec(frozen, {target:driver.id,permissions,workspace:root,prompt,conversationId,model,readonly}) : null;
   if (managed && continuedFrom && (prior?.input_acceptance?.native_session_id !== conversationId || prior?.input_acceptance?.agent_run_id !== (execSpec.runId??execSpec.agentRunId) || prior?.input_acceptance?.execution_epoch !== execSpec.executionEpoch)) throw new Error('unproven continuation');
   const binary = execSpec ? execSpec.executablePath : resolveTargetBinary(driver.id);
   if (!binary) {
@@ -370,7 +370,8 @@ export async function cmdWorker(jobId) {
       isContinuation: Boolean(spec.conversation_id),
       raw: spec.raw,
     });
-    const inv = driver.buildInvocation({
+    const projected = spec.execSpec?.toolProjection?.mode==='verified_manifest';
+    const inv = projected ? {...verifiedProjectedInvocation(spec.execSpec,{readonly:spec.readonly}),stdinText:spec.prompt} : driver.buildInvocation({
       kind: 'send',
       prompt: wrappedPrompt,
       model: spec.model,
@@ -381,7 +382,7 @@ export async function cmdWorker(jobId) {
       permissions: spec.permissions || 'unrestricted',
       conversationId: spec.conversation_id,
     });
-    const managed = spec.execSpec ? verifyExecSpec(spec.execSpec,{target:driver.id,permissions:spec.permissions,workspace:root,prompt:inv.stdinText,conversationId:spec.conversation_id,model:spec.model}) : null;
+    const managed = spec.execSpec ? verifyExecSpec(spec.execSpec,{target:driver.id,permissions:spec.permissions,workspace:root,prompt:inv.stdinText,conversationId:spec.conversation_id,model:spec.model,readonly:spec.readonly}) : null;
     if (managed && (process.env.COSPAN_LOOM_MANAGED!=='1' || inv.cwd!==spec.root || spec.root!==root || spec.binary!==managed.executablePath)) throw new Error('invalid managed worker spec');
     const spawnCmd = buildSpawnCommand(managed?.executablePath ?? spec.binary, inv.args);
     proof = managed && managedStreamProof(managed,jobId,fields=>{
@@ -401,12 +402,13 @@ export async function cmdWorker(jobId) {
       args: spawnCmd.args,
       stdinText: inv.stdinText,
       cwd: inv.cwd || spec.cwd,
+      ...(projected ? {env:inv.env} : {}),
       job,
       budget: durationToMs(spec.timeout) - (Date.now() - started),
       signal: controller.signal,
       update: (fields) => updateJob(jobId, fields, root),
       managedProof:proof,
-      beforeSpawn: managed ? ()=>verifyExecSpec(managed,{target:driver.id,permissions:spec.permissions,workspace:root,prompt:inv.stdinText,conversationId:spec.conversation_id,model:spec.model}) : undefined,
+      beforeSpawn: managed ? ()=>verifyExecSpec(managed,{target:driver.id,permissions:spec.permissions,workspace:root,prompt:inv.stdinText,conversationId:spec.conversation_id,model:spec.model,readonly:spec.readonly}) : undefined,
       onSpawn: managed ? identity=>{
         receipt.stage='spawned';
         receipt.cleanup={status:'pending',...(identity ? {pid:identity.pid,processStartTime:identity.born} : {})};
