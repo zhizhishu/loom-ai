@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { click, fill } from './cases-w.mjs'
+import { api, click, fill } from './cases-w.mjs'
 
 const blocked = message => { throw Object.assign(Error(message), { blocked: true }) }
 const guard = c => { if (!c || typeof c !== 'object' || !Array.isArray(c.secrets)) throw blocked('Evidence context c with a secrets[] array is required') }
@@ -264,9 +264,16 @@ async function createRoom(c, name) {
   await navigateTo(c)
   await click(c, '新建群聊')
   await c.browser.wait('document.querySelector("[data-testid=room-mode-group]")')
+  if (await c.browser.evaluate('document.querySelectorAll(".ln-room-person input").length < 2')) {
+    const created = await api(c, 'request', { method: 'POST', body: { operation: 'members.create', params: { commandId: randomUUID(), command: { displayName: '验收同伴', teamRole: '助手', professionalResponsibilities: '协助验收。', personalityTraits: ['严谨'], workingPrinciples: '如实回应。', growthTopic: '' } } } })
+    assert.equal(created.status, 200)
+    await navigateTo(c); await click(c, '新建群聊')
+    await c.browser.wait('document.querySelector("[data-testid=room-mode-group]")')
+    await c.browser.wait('document.querySelectorAll(".ln-room-person input").length >= 2')
+  }
   await c.browser.click('document.querySelector("[data-testid=room-mode-group]")')
   await fill(c, 'input[aria-label="群聊名称"]', name)
-  if (!await c.browser.evaluate('!!document.querySelector(".ln-room-person input:checked")')) await c.browser.click('document.querySelector(".ln-room-person input")')
+  await c.browser.evaluate(`(() => { const boxes = [...document.querySelectorAll('.ln-room-person input')]; for (const box of boxes) { if (document.querySelectorAll('.ln-room-person input:checked').length >= 2) break; if (!box.checked) box.click() } })()`)
   await c.browser.click('document.querySelector("[data-testid=room-submit]")')
   await c.browser.wait(`document.querySelector(".ln-chat-header")?.textContent.includes(${quoted(name)})`)
 }

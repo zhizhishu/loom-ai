@@ -334,7 +334,7 @@ async function createAssistant(fixture, displayName, teamRole) {
   const configured = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
     agentId, expectedVersion: profile.version, adapterKind: 'pi',
     model: { mode: 'explicit', modelId: `pi://model?provider=loom&id=${MODEL}`, options: {} },
-    permissions: { adapterKind: 'pi', schemaVersion: 1, values: { loom_file_access: 'workspace_read_write' } } } })
+    permissions: { adapterKind: 'pi', schemaVersion: 1, values: { loom_file_access: 'native' } } } })
   assert.equal(configured.status, 'applied', `members.runtime.set refused for ${displayName}`)
   const saved = await fixture.host.request('members.get', { agentId })
   assert.equal(saved.runtimeConfiguration?.adapterKind, 'pi', `${displayName} is not bound to the Pi runtime`)
@@ -441,7 +441,7 @@ async function ensureMFixture(c, kind = 'main') {
       const bound = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
         agentId: builtins[0].agentId, expectedVersion: legacyPrimary.version, adapterKind: 'pi',
         model: { mode: 'explicit', modelId: `pi://model?provider=loom&id=${provider.modelId}`, options: {} },
-        permissions: { adapterKind: 'pi', schemaVersion: 1, values: { loom_file_access: 'workspace_read_write' } } } })
+        permissions: { adapterKind: 'pi', schemaVersion: 1, values: { loom_file_access: 'native' } } } })
       assert.equal(bound.status, 'applied', 'legacy seeded Pi primary runtime binding refused')
       builtins = [await fixture.host.request('members.get', { agentId: builtins[0].agentId })]
     }

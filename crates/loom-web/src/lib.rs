@@ -2089,7 +2089,7 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
         "state.snapshot" | "bootstrap.get" | "app.info" | "camps.list" | "camps.get" | "camps.open" | "camps.exists" |
         "camps.enter" | "camps.memberTimeline" | "camps.hiddenList" | "camps.creationPreflight" |
         "camps.rename" | "camps.setHidden" | "camps.pendingDraft.setPresence" | "threads.list" | "threads.open" |
-        "threads.rename" | "threads.setHidden" | "threads.hiddenList" | "members.list" | "members.get" |
+        "threads.rename" | "threads.setHidden" | "threads.hiddenList" | "members.list" | "members.get" | "members.create" |
         "messages.list" | "camp.messages.page" | "camp.messages.around" | "camp.messages.replies" |
         "camp.messages.anchors" | "camp.messages.anchorPreview" | "camp.messages.find" | "camp.messages.withdraw" |
         "commands.reconcile" | "navigation.findThread" | "navigation.findCamp" | "navigation.snapshot" |

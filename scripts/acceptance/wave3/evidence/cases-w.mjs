@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile, readdir, stat, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { inspectExport } from './export-inspection.mjs'
@@ -166,9 +166,16 @@ export async function W07(c) {
   await loginA(c); await navigate(c)
   await click(c, '新建群聊')
   await c.browser.wait('document.querySelector("[data-testid=room-mode-group]")')
+  if (await c.browser.evaluate('document.querySelectorAll(".ln-room-person input").length < 2')) {
+    const created = await api(c, 'request', { method: 'POST', body: { operation: 'members.create', params: { commandId: randomUUID(), command: { displayName: '验收同伴', teamRole: '助手', professionalResponsibilities: '协助验收。', personalityTraits: ['严谨'], workingPrinciples: '如实回应。', growthTopic: '' } } } })
+    assert.equal(created.status, 200)
+    await navigate(c); await click(c, '新建群聊')
+    await c.browser.wait('document.querySelector("[data-testid=room-mode-group]")')
+    await c.browser.wait('document.querySelectorAll(".ln-room-person input").length >= 2')
+  }
   await c.browser.click('document.querySelector("[data-testid=room-mode-group]")')
   await fill(c, 'input[aria-label="群聊名称"]', '验收房间 A')
-  if (!await c.browser.evaluate('!!document.querySelector(".ln-room-person input:checked")')) await c.browser.click('document.querySelector(".ln-room-person input")')
+  await c.browser.evaluate(`(() => { const boxes = [...document.querySelectorAll('.ln-room-person input')]; for (const box of boxes) { if (document.querySelectorAll('.ln-room-person input:checked').length >= 2) break; if (!box.checked) box.click() } })()`)
   await c.browser.click('document.querySelector("[data-testid=room-submit]")')
   await text(c, '验收房间 A', 'document.querySelector(".ln-chat-header")')
   await fill(c, '.ln-composer textarea', '验收消息 A')
