@@ -263,6 +263,7 @@ async function loginAs(c, account2, password, tag) {
 async function createRoom(c, name) {
   await navigateTo(c)
   await click(c, '新建群聊')
+  await c.browser.wait('document.querySelector("[data-testid=room-mode-group]")')
   await c.browser.click('document.querySelector("[data-testid=room-mode-group]")')
   await fill(c, 'input[aria-label="群聊名称"]', name)
   if (!await c.browser.evaluate('!!document.querySelector(".ln-room-person input:checked")')) await c.browser.click('document.querySelector(".ln-room-person input")')

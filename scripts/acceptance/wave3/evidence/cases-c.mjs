@@ -234,6 +234,8 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
     LOOM_GOOGLE_CLIENT_ID: provider.clients.google.id, LOOM_GOOGLE_CLIENT_SECRET: provider.clients.google.secret,
     LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin,
     LANG: 'C', TZ: 'UTC',
+    PI_CODING_AGENT_DIR: join(data, 'runtime-home', 'pi'),
+    DSH_HOME: join(data, 'runtime-home', 'dsh'),
     ...(detached ? { LOOM_COSPAN_DISPATCH: '1', LOOM_COSPAN_TRANSPORT: config.cospanTransport, LOOM_COSPAN_NODE: config.cospanNode, LOOM_COSPAN_ENTRY: config.cospanEntry, LOOM_COSPAN_TOOL_DIRS: config.cospanToolDirs } : {}),
     ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}),
     ...((mockCodex || config.codexCli) ? { ROVAI_CODEX_BIN: codexPath, CODEX_BIN: codexPath } : {}),

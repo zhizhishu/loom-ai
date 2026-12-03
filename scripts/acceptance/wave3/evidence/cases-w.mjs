@@ -165,6 +165,7 @@ export async function W06(c) {
 export async function W07(c) {
   await loginA(c); await navigate(c)
   await click(c, '新建群聊')
+  await c.browser.wait('document.querySelector("[data-testid=room-mode-group]")')
   await c.browser.click('document.querySelector("[data-testid=room-mode-group]")')
   await fill(c, 'input[aria-label="群聊名称"]', '验收房间 A')
   if (!await c.browser.evaluate('!!document.querySelector(".ln-room-person input:checked")')) await c.browser.click('document.querySelector(".ln-room-person input")')

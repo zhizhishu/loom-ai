@@ -2068,10 +2068,17 @@ async fn request(
 pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> bool {
     match method {
         "camp.messages.send" => params.as_object().is_some_and(|p| {
-            p.keys().all(|k|matches!(k.as_str(), "commandId"|"threadId"|"content"|"sourceAttachments"|"quotes"|"replyToThreadMessageId"|"execution"))
+            p.keys().all(|k|matches!(k.as_str(), "commandId"|"threadId"|"content"|"sourceAttachments"|"quotes"|"replyToThreadMessageId"|"execution"|"deliveryMode"|"steerTargets"))
             && p.get("quotes").is_none_or(|v|v.as_array().is_some_and(Vec::is_empty))
+            && p.get("deliveryMode").is_none_or(|v| v.is_null() || v.as_str() == Some("start"))
+            && p.get("steerTargets").is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty))
             && p.get("sourceAttachments").is_none_or(|v| v.as_array().is_some_and(|sources| sources.len() <= 10 && sources.iter().all(|source| serde_json::from_value::<loom_core::local_attachment_source::LocalAttachmentSourceRef>(source.clone()).is_ok())))
-            && p.get("execution").is_none_or(serde_json::Value::is_null)
+            && p.get("execution").is_none_or(|v| v.is_null() || v.as_object().is_some_and(|exec| {
+                exec.keys().all(|k| matches!(k.as_str(), "taskId" | "purpose" | "completionRole"))
+                && exec.get("taskId").is_none_or(serde_json::Value::is_null)
+                && exec.get("purpose").is_none_or(serde_json::Value::is_string)
+                && exec.get("completionRole").is_none_or(|r| matches!(r.as_str(), Some("required" | "optional")))
+            }))
             && p.get("content").and_then(|v|v.get("segments")).and_then(serde_json::Value::as_array).is_some_and(|v| (!v.is_empty() || p.get("sourceAttachments").and_then(Value::as_array).is_some_and(|sources| !sources.is_empty())) && v.iter().all(|seg|seg.as_object().is_some_and(|o|o.len()==2 && o.get("kind").and_then(|v|v.as_str())==Some("text") && o.get("text").is_some_and(serde_json::Value::is_string))))
         }),
         "threads.create" | "camps.create" => params.as_object().is_some_and(|p| {
@@ -2079,12 +2086,22 @@ pub fn member_operation_allowed(method: &str, params: &serde_json::Value) -> boo
                 .all(|key| p.get(*key).is_none_or(serde_json::Value::is_null))
             && p.get("projectBindingKind").is_none_or(|v| v.is_null() || v.as_str() == Some("quick_chat"))
         }),
-        "state.snapshot" | "bootstrap.get" | "camps.list" | "camps.get" | "camps.open" | "threads.list" |
-        "threads.open" | "threads.rename" | "threads.setHidden" | "threads.hiddenList" |
-        "members.list" | "messages.list" | "commands.reconcile" | "navigation.findThread" |
-        "agentRunExecution.page" | "agentRunExecution.changes" | "tasks.list" | "tasks.get" |
+        "state.snapshot" | "bootstrap.get" | "app.info" | "camps.list" | "camps.get" | "camps.open" | "camps.exists" |
+        "camps.enter" | "camps.memberTimeline" | "camps.hiddenList" | "camps.creationPreflight" |
+        "camps.rename" | "camps.setHidden" | "camps.pendingDraft.setPresence" | "threads.list" | "threads.open" |
+        "threads.rename" | "threads.setHidden" | "threads.hiddenList" | "members.list" | "members.get" |
+        "messages.list" | "camp.messages.page" | "camp.messages.around" | "camp.messages.replies" |
+        "camp.messages.anchors" | "camp.messages.anchorPreview" | "camp.messages.find" | "camp.messages.withdraw" |
+        "commands.reconcile" | "navigation.findThread" | "navigation.findCamp" | "navigation.snapshot" |
+        "navigation.camps" | "navigation.groupCamps" | "navigation.campViewed" | "missions.list" | "missions.get" |
+        "loom.bundles.getMany" | "preferences.tasks.get" | "preferences.newConversation.get" | "teams.list" |
+        "pi.extensionUi.pending" | "agentRunExecution.page" | "agentRunExecution.changes" |
+        "agentRunEvidence.list" | "threadReferences.list" |
+        "tasks.list" | "tasks.get" | "memory.list" | "memory.get" | "memory.hearthReviewItems.list" |
         "memory.export" | "memory.assign" | "memory.create" | "memory.revise" | "memory.retire" | "memory.reactivate" |
         "memory.forget" | "notifications.inbox" | "notifications.changesSince" |
+        "notifications.threadInterruptions" | "notifications.acknowledgeThreadInterruptions" |
+        "notifications.acknowledgeVisibleSources" |
         "notifications.preference.get" | "notifications.preference.update" |
         "notifications.acknowledge" | "singleChat.list" | "singleChat.get" => true,
         _ => false,

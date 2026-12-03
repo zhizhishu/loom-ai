@@ -1343,7 +1343,8 @@ export async function L13(c) {
     const token = await l13OwnerLogin(c, { browser, origin, host, provider })
     const listed = await apiAt(origin, 'shares', { token })
     assert.equal(listed.status, 200, 'the upgraded owner session must read the share list')
-    const creation = await apiAt(origin, 'shares', { method: 'POST', token, body: { source: shareSource, expiresInDays: 7 } })
+    const sharePath = shareSource.kind === 'artifact' ? 'shares' : 'shares/copy'
+    const creation = await apiAt(origin, sharePath, { method: 'POST', token, body: { source: shareSource, expiresInDays: 7 } })
     assert.equal(creation.status, 200, 'share creation must work after the upgrade')
     const share = readCreationShare(creation.json, origin)
     if (!c.secrets.includes(share.token)) c.secrets.push(share.token)

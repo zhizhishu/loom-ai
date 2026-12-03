@@ -401,6 +401,8 @@ async function ensureMFixture(c, kind = 'main') {
     LOOM_GITHUB_OAUTH_BASE_URL: oauth.origin, LOOM_GITHUB_API_BASE_URL: oauth.origin,
     LOOM_GOOGLE_CLIENT_ID: oauth.clients.google.id, LOOM_GOOGLE_CLIENT_SECRET: oauth.clients.google.secret,
     LOOM_GOOGLE_OAUTH_BASE_URL: oauth.origin, LOOM_GOOGLE_API_BASE_URL: oauth.origin,
+    PI_CODING_AGENT_DIR: join(data, 'runtime-home', 'pi'),
+    DSH_HOME: join(data, 'runtime-home', 'dsh'),
     [provider.gatewayEnv]: apiKey,
     ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}) }
   // Only a Host that does not start or does not serve the web build is an environment block;
@@ -571,7 +573,7 @@ async function settleRuns(c, fixture, camp) {
 async function openMemoryPage(c, fixture, search = '') {
   await navigate(c, fixture, '?section=memory')
   await c.browser.wait('!!document.querySelector(".ln-memory-library:not([aria-busy=true])")', 20000)
-  if (await c.browser.evaluate('document.querySelector("[data-memory-scope=all]")?.getAttribute("aria-pressed")') !== 'true') {
+  if (await c.browser.evaluate('!!document.querySelector("[data-memory-scope=all]") && document.querySelector("[data-memory-scope=all]")?.getAttribute("aria-pressed") !== "true"')) {
     await c.browser.click('document.querySelector("[data-memory-scope=all]")')
   }
   await fill(c, '.ln-cap-search input[type=search]', search)
@@ -673,7 +675,7 @@ export async function M01(c) {
   await openMemoryPage(c, fixture, writing.displayName)
   const counts = await groupCounts(c)
   const contract = memoryOwnerCounts((await fixture.host.request('memory.list')).memories ?? [])
-  assert.equal(counts[`agent:${writing.agentId}`], contract[writing.agentId] ?? 0,
+  assert.equal(counts[writing.agentId] ?? counts[`agent:${writing.agentId}`], contract[writing.agentId] ?? 0,
     'the memory page group for the writing assistant does not match the contract count')
   assert.ok(await c.browser.evaluate(`document.body.innerText.includes(${quoted('宝宝')})`), 'Missing product UI: the recorded preference is not rendered on the memory page')
   await c.shots('preference-memory-group')
@@ -828,7 +830,7 @@ export async function M07(c) {
   for (const [assistant, other] of [[writing, coding], [coding, writing]]) {
     await openMemoryPage(c, fixture, assistant.displayName)
     const counts = await groupCounts(c)
-    assert.equal(counts[`agent:${assistant.agentId}`], contract[assistant.agentId] ?? 0,
+    assert.equal(counts[assistant.agentId] ?? counts[`agent:${assistant.agentId}`], contract[assistant.agentId] ?? 0,
       `${assistant.displayName} memory group does not match the contract count`)
     const own = memories.filter(row => memoryOwnerId(row) === other.agentId).map(row => row.body).filter(body => body && body.length >= 4)
     const page = await c.browser.evaluate('document.body.innerText')
@@ -914,7 +916,7 @@ export async function M09(c) {
     await c.browser.wait(`!!document.querySelector('[data-memory-choice-value=${quoted(writing.agentId)}]')`, 15000)
     await c.browser.click(`document.querySelector('[data-memory-choice-value=${quoted(writing.agentId)}]')`)
     await click(c, '确认交给这个助手')
-    await c.browser.wait(`document.querySelector('.ln-memory-group-title[data-memory-owner="agent:${writing.agentId}"] span')?.textContent.trim() !== '0'`, 30000)
+    await c.browser.wait(`(() => { const el = document.querySelector('.ln-memory-group-title[data-memory-owner="${writing.agentId}"] span') || document.querySelector('.ln-memory-group-title[data-memory-owner="agent:${writing.agentId}"] span'); return !!el && el.textContent.trim() !== '0' })()`, 30000)
   } finally { unsubscribe() }
   assert.ok(assignOperationSeen(operations, c.options.m?.assignOperation ?? 'memory.assign'),
     'the page did not issue memory.assign through the real request channel')
