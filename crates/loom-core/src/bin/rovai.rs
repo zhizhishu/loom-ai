@@ -3625,6 +3625,9 @@ mod managed_workflow_request_id_tests {
             "loom.workspace.list",
             "loom.workspace.read",
             "loom.workspace.write",
+            "loom.workspace.run",
+            "loom.workspace.poll",
+            "loom.workspace.cancel",
             "thread.message.send",
         ] {
             assert_eq!(
@@ -3636,9 +3639,6 @@ mod managed_workflow_request_id_tests {
         // Every other operation keeps its previous request-id behaviour, so an inherited environment
         // value can never change how another tool names its command.
         for operation in [
-            "loom.workspace.run",
-            "loom.workspace.poll",
-            "loom.workspace.cancel",
             "thread.list",
             "thread.read",
             "memory.write",
