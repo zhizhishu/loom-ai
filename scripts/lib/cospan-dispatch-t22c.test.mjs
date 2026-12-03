@@ -332,6 +332,8 @@ function createFixture() {
   paths.workspaceReal = realpathSync(paths.workspace);
 
   writeFileSync(paths.guard, NET_GUARD_SOURCE);
+  // Keep extensionless mocks CommonJS even when TMPDIR is inside an ESM package.
+  writeFileSync(join(paths.bin, 'package.json'), '{"type":"commonjs"}\n');
   for (const [name, body] of [
     ['codex', CODEX_MOCK_BODY],
     ['dsh', DSH_MOCK_BODY],
@@ -813,6 +815,8 @@ test('formal Core RPC dispatch collects a projected native terminal and full out
   assert.ok(existsSync(binary),`build the real Core first: cargo build -p loom-core --bins (${binary})`);
   assert.ok(existsSync(join(dirname(binary),'loom')),'build the real builtin CLI too: cargo build -p loom-core --bins');
   const f=detachedFixture(t), data=join(f.root,'core-data'), bin=join(f.root,'bin');mkdirSync(bin);
+  // This separate extensionless mock also needs its own CommonJS package scope.
+  writeFileSync(join(bin,'package.json'),'{"type":"commonjs"}\n');
   await promisify(execFile)('git',['-C',f.workspace,'init','-q']);
   const reply='  Core完整输出 ☀'.repeat(2048)+'\r\n\n';
   // Only the native executable is synthetic; Core startup, RPC, authorization,

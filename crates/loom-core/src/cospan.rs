@@ -3527,6 +3527,8 @@ mod tests {
             .find(|p| p.is_file() && p.is_absolute())
             .context("this seam requires Node on PATH")?
             .canonicalize()?;
+        // Keep the extensionless mock CommonJS even when TMPDIR is inside an ESM package.
+        fs::write(bin.join("package.json"), br#"{"type":"commonjs"}"#)?;
         let mock = bin.join("codex");
         fs::write(
             &mock,

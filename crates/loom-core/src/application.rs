@@ -23,7 +23,7 @@ use crate::{acp, antigravity, builtin_tool_runtime, claude, codex, health, pi, r
 mod runtime_check_environment;
 #[path = "startup_settings.rs"]
 mod startup_settings;
-#[cfg(all(test, target_os = "macos", feature = "slow-tests"))]
+#[cfg(all(test, unix, feature = "slow-tests"))]
 use loom_core::delivery_queue::claim_waiting_delivery_batches;
 use loom_core::zcode;
 
@@ -30581,7 +30581,7 @@ mod tests {
             .expect("Git is required for Mission fixture tests")
     }
 
-    #[cfg(all(target_os = "macos", feature = "slow-tests"))]
+    #[cfg(all(unix, feature = "slow-tests"))]
     fn text_composer_document(text: &str) -> ComposerDocument {
         ComposerDocument {
             version: loom_core::camp_content::COMPOSER_DOCUMENT_VERSION,
