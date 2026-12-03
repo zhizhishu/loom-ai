@@ -511,7 +511,7 @@ fn materialize_pi(
         }
     };
     prepared.args.extend(["--session".into(), native_path(&session_file)?]);
-    if let Some(grant) = settings.file_grant {
+    if let Some(ref grant) = settings.file_grant {
         let mut document = serde_json::to_value(&grant).map_err(|_| "pi_file_grant")?;
         document["workspaceReal"] = Value::String(native_path(&cwd)?);
         document["logPath"] = Value::String(native_path(&prepared.root.join("guard.jsonl"))?);
