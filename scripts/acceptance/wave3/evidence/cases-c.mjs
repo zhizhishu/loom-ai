@@ -1,0 +1,754 @@
+// Wave3 C-segment evidence cases (C01-C12): cospan local dispatch on the packaged Core.
+// Three isolated Host instances, because the cospan transport is fixed per environment
+// (cospan_adapter.rs:46-61) and must never be switched underneath a running contract:
+//   c          transparent, real CLIs          -> C01/C02/C03/C11
+//   c-detached detached_managed, real CLIs      -> C04/C05/C09
+//   c-mock     detached_managed, mock codex bin -> C06/C07/C08/C10 (marked simulated)
+// The four-way reconciliation takes values from the existing contract fields (receipt,
+// executionEvidence, exec spec, on-disk manifest/binary) and is correlated per launchId.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { chmodSync } from 'node:fs'
+import { appendFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { launchHost, within } from '../../../lib/host-test-client.mjs'
+import { coreDataDirectoryArguments } from '../../../lib/runtime-camp-files-root.mjs'
+import { startProviderFixture } from './cloud-fixture.mjs'
+import { SECRET_MARKERS, writeEvidenceFile } from './manifest.mjs'
+import { click, fill } from './cases-w.mjs'
+
+const MODEL = 'deepseek-v4.1-flash'
+// Thin local duplicate of cases-r's five-sample parser (no cross-segment import):
+// the LAST one-second sample decides orphanhood; early samples may show the kill in flight.
+export const RUNTIME_CLI_COMMS = ['codex', 'claude', 'pi', 'dsh', 'deepseek-harness']
+export function parseOrphanSamples(text) {
+  const samples = []
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    if (/^\d{2}:\d{2}:\d{2}$/.test(line.trim())) { samples.push([]); continue }
+    const match = /^\s*(\d+)\s+(\S+)\s*$/.exec(line)
+    if (match && samples.length) samples.at(-1).push({ pid: Number(match[1]), comm: match[2] })
+  }
+  return samples
+}
+const TERMINAL = new Set(['succeeded', 'failed', 'cancelled'])
+const sleep = ms => new Promise(done => setTimeout(done, ms))
+
+/** Exact preimage of the frozen tool-projection hash, copied from the Core contract
+ * (cospan.rs:460-471 ToolProjection::sha256): canonical lines, lowercase-hex digests. */
+export function toolProjectionSha256(projection) {
+  const valid = value => typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value)
+  if (projection?.mode === 'none') return createHash('sha256').update('cospan-tool-projection:v2\nmode=none\n').digest('hex')
+  if (projection?.mode === 'verified_manifest') {
+    const { manifestSha256, permissionProfileSha256 } = projection
+    if (!valid(manifestSha256) || !valid(permissionProfileSha256)) throw Error('invalid frozen projection digest')
+    return createHash('sha256').update(
+      'cospan-tool-projection:v2\nmode=verified_manifest\n' +
+      `manifest_sha256=${manifestSha256}\npermission_profile_sha256=${permissionProfileSha256}\n`).digest('hex')
+  }
+  throw Error('invalid tool projection mode')
+}
+
+const CLI_CONTRACT_ENV = ['ROVAI_CODEX_BIN', 'CODEX_BIN', 'ROVAI_DSH_BIN', 'DSH_BIN', 'ROVAI_AGENT_CLI', 'ROVAI_CLI_CONTEXT', 'ROVAI_RUN_TMP', 'LOOM_COSPAN_DISPATCH', 'LOOM_COSPAN_TRANSPORT', 'LOOM_COSPAN_NODE', 'LOOM_COSPAN_ENTRY', 'LOOM_COSPAN_TOOL_DIRS']
+/** envPassthrough is a closed channel: model gateway variables only, never contract switches. */
+export function validateEnvPassthrough(names) {
+  for (const name of names) {
+    if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw blocked(`Invalid options.c.envPassthrough name: ${name}`)
+    if (CLI_CONTRACT_ENV.includes(name)) throw blocked(`envPassthrough may not override the cospan/CLI contract env: ${name}`)
+    if (!/^(OCT_|ANTHROPIC_|OPENAI_|DEEPSEEK_)/.test(name)) throw blocked(`envPassthrough is restricted to model gateway variables (OCT_/ANTHROPIC_/OPENAI_/DEEPSEEK_), got ${name}`)
+  }
+}
+const blocked = message => { throw Object.assign(Error(message), { blocked: true }) }
+const hasProcessLine = (text, keyword) => text.split('\n').some(line => !line.includes('grep') && new RegExp(keyword).test(line))
+
+/** Thin codex-protocol mock (line C fixture protocol, t22c:673). ok: full accepted
+ * sequence (frozen-then-tampered); no-accept: unbound ids (acceptance unproven);
+ * truncate: streams stay open, completion never arrives. */
+export function mockCliSource(variant, markerPath) {
+  const tail = variant === 'ok'
+    ? `  for (const e of [{type:'thread.started',thread_id:'native-s'},{type:'turn.started',turn_id:'native-t'},{type:'item.completed',item:{type:'agent_message',text:'mock 冻结前正常回复'}},{type:'turn.completed',turn_id:'native-t'}]) console.log(JSON.stringify(e)); process.exit(0)`
+    : variant === 'no-accept'
+      ? `  for (const e of [{type:'thread.started',thread_id:'s'},{type:'turn.started'},{type:'item.completed',item:{type:'agent_message',text:'mock 未绑定接受回执'}},{type:'turn.completed'}]) console.log(JSON.stringify(e)); process.exit(0)`
+      : `  console.log(JSON.stringify({type:'thread.started',thread_id:'native-s'})); console.log(JSON.stringify({type:'turn.started',turn_id:'native-t'})); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'mock 截断前缀'}})); setInterval(() => {}, 1000)`
+  return `#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (args.includes('--version')) { console.log('codex-cli 0.100.0'); process.exit(0) }
+if (args.includes('--help')) { console.log('exec --json --sandbox --config --model app-server'); process.exit(0) }
+if (args.includes('generate-json-schema')) {
+  const path = require('node:path'), fs = require('node:fs')
+  const out = args[args.indexOf('--out') + 1]
+  fs.mkdirSync(path.join(out, 'v2'), { recursive: true })
+  for (const [name, tokens] of Object.entries({ 'ClientRequest.json': ['model/list','thread/start','thread/resume','runtimeWorkspaceRoots','turn/start','turn/interrupt'], 'ServerNotification.json': ['item/agentMessage/delta','turn/completed'], 'ServerRequest.json': ['item/commandExecution/requestApproval','item/fileChange/requestApproval'] })) fs.writeFileSync(path.join(out, name), JSON.stringify(tokens))
+  for (const name of ['ThreadStartResponse.json','TurnStartResponse.json','ItemStartedNotification.json']) fs.writeFileSync(path.join(out, 'v2', name), '{}')
+  process.exit(0)
+}
+if (args.includes('app-server')) {
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const r = JSON.parse(line); if (r.id === undefined) return
+    const result = r.method === 'account/read' ? { account: null, requiresOpenaiAuth: false } : r.method === 'model/list' ? { data: [{ id: 'fixture-model', model: 'fixture-model', displayName: 'Fixture', isDefault: true, supportedReasoningEfforts: [] }], nextCursor: null } : { userAgent: 'fixture' }
+    console.log(JSON.stringify({ id: r.id, result }))
+  })
+} else {
+  if (!args.includes('exec')) process.exit(8)
+  if (markerPath) require('node:fs').writeFileSync(markerPath, 'started\\n')
+  process.stdin.resume()
+  process.stdin.on('end', () => {
+${tail}
+  })
+}
+`
+}
+
+// Right-half live transcript panel (same thin overlay as cases-r; browser.mjs untouched).
+// The overlay also shrinks the document to the left half so the real product UI is never
+// obscured; installed as a new-document script too, so navigation cannot lose it.
+const panelSource = title => `(() => {
+  if (window.__wave3TranscriptPanel) return
+  document.documentElement.style.setProperty('width', '50vw', 'important')
+  const root = document.createElement('div')
+  root.setAttribute('data-wave3-transcript-panel', '')
+  root.style.cssText = 'position:fixed!important;top:0!important;right:0!important;width:50vw!important;height:100vh!important;background:#111!important;color:#ddd!important;z-index:2147483646!important;font:12px/16px monospace!important;padding:10px!important;box-sizing:border-box!important;overflow:hidden!important;pointer-events:none!important;'
+  const head = document.createElement('div')
+  head.textContent = ${JSON.stringify(title)}
+  head.style.cssText = 'color:#ffec99;font-weight:bold;border-bottom:1px solid #555;padding-bottom:4px;margin-bottom:6px;'
+  const pre = document.createElement('pre')
+  pre.style.cssText = 'margin:0;white-space:pre-wrap;word-break:break-all;'
+  root.append(head, pre)
+  document.documentElement.append(root)
+  window.__wave3TranscriptPanel = { pre,
+    append(text) { const lines = (pre.textContent + text).split('\\n'); pre.textContent = lines.slice(-22).join('\\n') },
+    remove() { root.remove(); document.documentElement.style.removeProperty('width'); delete window.__wave3TranscriptPanel } }
+})()`
+const C_PANEL_TITLE = 'C · cospan TERMINAL TRANSCRIPT (live)'
+const C_WINDOW = ['C04', 'C06', 'C07', 'C08', 'C09']
+const C_CHAPTERS = ['C04', 'C06', 'C07', 'C09']
+
+/** Local-side live transcript. Every byte is checked BEFORE it lands on disk; only
+ * minimal non-sensitive fields are collected (user/pid/ppid/etime/comm — never argv).
+ * Spawn errors and child exit are tracked; cleanup kills the whole process group. */
+export async function startWatch(c, { script, logName, panel = true }) {
+  await mkdir(join(c.out, 'terminal'), { recursive: true })
+  const logPath = join(c.out, 'terminal', logName)
+  let transcript = '', unsafe = null, spawnFailed = null, exitCode
+  let tail = '' // markers can straddle chunk boundaries; carry a fixed 63-byte tail
+  let writeQueue = Promise.resolve(), writeFailed = null
+  const killTree = signal => {
+    try { if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal) } catch { try { child.kill(signal) } catch {} }
+  }
+  const child = spawn('sh', ['-c', script], { stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
+  child.on('error', error => { spawnFailed = error.message })
+  child.stderr.resume()
+  child.on('close', code => { exitCode = code })
+  child.stdout.on('data', chunk => {
+    if (unsafe) return
+    const text = tail + chunk.toString('utf8')
+    tail = text.slice(-63)
+    if ([...SECRET_MARKERS, ...c.secrets].some(secret => text.includes(secret))) {
+      unsafe = 'Unsafe live transcript refused'
+      killTree('SIGTERM')
+      return
+    }
+    transcript += chunk.toString('utf8')
+    writeQueue = writeQueue.then(() => appendFile(logPath, chunk)).catch(error => { writeFailed = writeFailed ?? error })
+    if (panel) c.browser.evaluate(`window.__wave3TranscriptPanel?.append(${JSON.stringify(chunk.toString('utf8'))})`).catch(() => {})
+  })
+  const stop = async () => {
+    killTree('SIGTERM')
+    const deadline = Date.now() + 3000
+    while (exitCode === undefined && Date.now() < deadline) await sleep(50)
+    if (exitCode === undefined) killTree('SIGKILL')
+    await writeQueue // flush pending appends; an I/O failure must NOT be swallowed
+    if (writeFailed) throw writeFailed
+    if (unsafe) throw Error(unsafe)
+    if (spawnFailed) throw Error(`watch spawn failed: ${spawnFailed}`)
+    return logPath
+  }
+  c.cleanups.push(stop)
+  return { logPath, offset: () => transcript.length, deltaText: async from => transcript.slice(from), stop }
+}
+
+/** One packaged-Host instance. close() is registered BEFORE launch and is idempotent;
+ * it closes whatever Host object the fixture currently holds, so restarts are covered.
+ * mockCodex: the codex bin slot is the instance's own staged mock file. */
+async function launchCFixture(c, label, { detached, mockCodex } = {}) {
+  const config = c.options.c
+  if (!config || typeof config !== 'object') {
+    blocked('C fixture missing: supply options.c {hostBinary, uiDirectory, cospanDispatch?, cospanTransport?, cospanNode?, cospanEntry?, cospanToolDirs?, codexCli?, dshCli?, envPassthrough?, piBaselineCommit?}')
+  }
+  if (process.platform !== 'linux') blocked('C evidence requires the packaged Linux Host runner')
+  if (!c.options.browser) blocked('Supply --browser Chromium executable for C product-UI evidence')
+  for (const key of ['hostBinary', 'uiDirectory']) {
+    if (typeof config[key] !== 'string' || !config[key]) blocked(`Supply options.c.${key}`)
+  }
+  if (detached) {
+    if (String(config.cospanDispatch) !== '1') blocked('Supply options.c.cospanDispatch="1" for the detached instance')
+    for (const key of ['cospanTransport', 'cospanNode', 'cospanEntry', 'cospanToolDirs']) {
+      if (typeof config[key] !== 'string' || !config[key]) blocked(`Supply options.c.${key} (cospan_adapter.rs gates, never guessed)`)
+    }
+  }
+  const root = join(c.out, `repo-${label}`), home = join(root, 'home'), data = join(root, 'core'), bin = join(root, 'bin')
+  const codexPath = mockCodex ? join(bin, 'codex') : config.codexCli
+  await mkdir(home, { recursive: true, mode: 0o700 })
+  await mkdir(data, { mode: 0o700 })
+  await mkdir(bin, { recursive: true, mode: 0o700 })
+  const passthroughNames = Array.isArray(config.envPassthrough) ? config.envPassthrough : []
+  validateEnvPassthrough(passthroughNames)
+  const passedEnv = {}
+  for (const name of passthroughNames) {
+    const value = process.env[name]
+    if (value !== undefined) { passedEnv[name] = value; c.secrets.push(value) }
+  }
+  const provider = await startProviderFixture()
+  let closed = false
+  const fixture = { label, config, root, home, data, bin, host: null, provider, origin: null, claimCode: null, launchArgs: null, env: null, close: null }
+  const close = async () => {
+    if (closed) return
+    closed = true
+    let failure = null
+    try { await fixture.host?.close() } catch (error) { failure = failure ?? error }
+    try { await provider.close() } catch (error) { failure = failure ?? error }
+    try { await rm(root, { recursive: true, force: true }) } catch (error) { failure = failure ?? error }
+    if (failure) throw failure
+  }
+  fixture.close = close
+  c.cleanups.push(close)
+  const env = {
+    HOME: home, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: root,
+    XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'),
+    LOOM_DEPLOYMENT_MODE: 'server', LOOM_OAUTH_ALLOW_TEST_ENDPOINTS: '1',
+    LOOM_OWNER_GITHUB_ID: '4242', LOOM_OWNER_GITHUB_LOGIN: 'fixture-owner',
+    LOOM_GITHUB_CLIENT_ID: provider.clients.github.id, LOOM_GITHUB_CLIENT_SECRET: provider.clients.github.secret,
+    LOOM_GITHUB_OAUTH_BASE_URL: provider.origin, LOOM_GITHUB_API_BASE_URL: provider.origin,
+    LOOM_GOOGLE_CLIENT_ID: provider.clients.google.id, LOOM_GOOGLE_CLIENT_SECRET: provider.clients.google.secret,
+    LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin,
+    LANG: 'C', TZ: 'UTC',
+    ...(detached ? { LOOM_COSPAN_DISPATCH: '1', LOOM_COSPAN_TRANSPORT: config.cospanTransport, LOOM_COSPAN_NODE: config.cospanNode, LOOM_COSPAN_ENTRY: config.cospanEntry, LOOM_COSPAN_TOOL_DIRS: config.cospanToolDirs } : {}),
+    ...((mockCodex || config.codexCli) ? { ROVAI_CODEX_BIN: codexPath, CODEX_BIN: codexPath } : {}),
+    ...(config.dshCli && !mockCodex ? { ROVAI_DSH_BIN: config.dshCli, DSH_BIN: config.dshCli } : {}),
+    ...passedEnv
+  }
+  const launchArgs = [...coreDataDirectoryArguments(data, { homeDirectory: home }), '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')]
+  fixture.env = env
+  fixture.launchArgs = launchArgs
+  fixture.host = launchHost(config.hostBinary, launchArgs, { cwd: root, env, requestTimeoutMs: 60000 })
+  try {
+    await within(fixture.host.ready, 90000, 'Core readiness')
+    const web = await fixture.host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: config.uiDirectory })
+    fixture.origin = web.origin
+    fixture.claimCode = await within((async () => {
+      const deadline = Date.now() + 29000
+      while (Date.now() < deadline) {
+        const match = /one-time Owner GitHub claim code: ([A-Za-z0-9_-]{16,128})/.exec(fixture.host.stderr())
+        if (match) return match[1]
+        await sleep(25)
+      }
+      throw Error('Claim code unavailable')
+    })(), 30000, 'claim readiness')
+    c.secrets.push(fixture.claimCode)
+  } catch { await close(); throw blocked('C fixture startup failed (raw diagnostics suppressed)') }
+  return fixture
+}
+
+async function discoverReady(fixture, kind) {
+  await fixture.host.request('runtime.product.check', { runtimeKind: kind })
+  const deadline = Date.now() + 30000
+  while (!(await fixture.host.request('runtime.installations.list')).some(row => row.adapterKind === kind && row.snapshot?.probeStatus === 'ready')) {
+    assert.ok(Date.now() < deadline, `supplied ${kind} executable did not pass the real Core discovery`)
+    await sleep(100)
+  }
+}
+
+async function ensureTransparent(c) {
+  if (c.cFixture) {
+    if (!c.cBrowser) c.cBrowser = await c.newBrowser('c-main')
+    c.browser = c.cBrowser
+    return c.cFixture
+  }
+  const config = c.options.c
+  c.cFixture = await launchCFixture(c, 'c', { detached: false })
+  const supplied = [['codex-cli', 'codexCli'], ['deepseek-harness', 'dshCli']].filter(([, key]) => config[key])
+  if (supplied.length) {
+    for (const [, key] of supplied) {
+      if (!(await stat(config[key]).catch(() => null))) blocked(`options.c.${key} file not found`)
+    }
+    await c.cFixture.host.request('runtime.discovery.rescan', { interactiveShell: false })
+    for (const [kind] of supplied) await discoverReady(c.cFixture, kind)
+  }
+  if (!c.cBrowser) c.cBrowser = await c.newBrowser('c-main')
+  c.browser = c.cBrowser
+  return c.cFixture
+}
+
+async function ensureDetached(c) {
+  if (c.cDetached) {
+    if (!c.cBrowser) c.cBrowser = await c.newBrowser('c-main')
+    c.browser = c.cBrowser
+    return c.cDetached
+  }
+  const config = c.options.c
+  c.cDetached = await launchCFixture(c, 'c-detached', { detached: true })
+  if (config.codexCli) {
+    if (!(await stat(config.codexCli).catch(() => null))) blocked('options.c.codexCli file not found')
+    await c.cDetached.host.request('runtime.discovery.rescan', { interactiveShell: false })
+    await discoverReady(c.cDetached, 'codex-cli')
+  }
+  if (!c.cBrowser) c.cBrowser = await c.newBrowser('c-main')
+  c.browser = c.cBrowser
+  return c.cDetached
+}
+
+/** Mock instance: the codex bin slot IS the staged mock file, so the Core can only pick
+ * the mock; variants are swapped by rewriting that one file and rescanning. */
+async function ensureMockFixture(c, variant) {
+  if (!c.cMock) {
+    c.cMock = await launchCFixture(c, 'c-mock', { detached: true, mockCodex: true })
+  }
+  if (!c.cBrowser) c.cBrowser = await c.newBrowser('c-main')
+  c.browser = c.cBrowser
+  const mockPath = join(c.cMock.bin, 'codex')
+  if (c.cMock.variant !== variant) {
+    await writeFile(mockPath, mockCliSource(variant, join(c.cMock.bin, 'mock-started.marker')))
+    chmodSync(mockPath, 0o755)
+    c.cMock.variant = variant
+  }
+  await c.cMock.host.request('runtime.discovery.rescan', { interactiveShell: false })
+  await discoverReady(c.cMock, 'codex-cli')
+  return c.cMock
+}
+
+async function navigate(c, fixture, suffix = '') { await c.browser.navigate(fixture.origin + '/' + suffix) }
+
+async function ownerUi(c, fixture) {
+  fixture.provider.select('owner')
+  await navigate(c, fixture, '')
+  if (await c.browser.evaluate('!!document.querySelector(".web-authenticated-shell:not([hidden])")')) return
+  await fill(c, '.web-login input[type=password]', fixture.claimCode)
+  await click(c, '使用 GitHub 认领并绑定管理员')
+  await c.browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])")', 30000)
+  fixture.ownerClaimed = true
+}
+
+async function provisionRoom(c, fixture, kind, label) {
+  c.cProvision ??= {}
+  c.cProvision[fixture.label] ??= {}
+  if (c.cProvision[fixture.label][label]) return c.cProvision[fixture.label][label]
+  const workspace = join(fixture.root, `ws-${label.toLowerCase()}`)
+  await mkdir(workspace, { recursive: true })
+  const created = await fixture.host.request('members.create', { commandId: randomUUID(), command: {
+    displayName: `${label} 助手`, teamRole: 'Builder', professionalResponsibilities: 'Wave3 C-segment evidence.',
+    personalityTraits: ['Careful'], workingPrinciples: 'Keep complete evidence.', growthTopic: '' } })
+  assert.equal(created.status, 'applied', `members.create refused for ${label}`)
+  const agentId = created.payload.agentId
+  const profile = await fixture.host.request('members.get', { agentId })
+  const configured = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
+    agentId, expectedVersion: profile.version, adapterKind: kind,
+    model: { mode: 'explicit', modelId: MODEL, options: {} },
+    permissions: { adapterKind: kind, schemaVersion: 1, values: kind === 'pi' ? { loom_file_access: 'workspace_read_write' } : { sandbox_mode: 'workspace-write', approval_policy: 'never' } } } })
+  assert.equal(configured.status, 'applied', `members.runtime.set refused for ${label}`)
+  const camp = await fixture.host.request('camps.create', { commandId: randomUUID(), name: `${label} 房间`, workspace: { projectPath: workspace }, memberAgentIds: [agentId], defaultLeadAgentId: agentId, collaborationMode: 'peer' })
+  assert.equal(camp.status, 'applied', `camps.create refused for ${label}`)
+  const room = { agentId, threadId: camp.payload.threadId, workspace, name: `${label} 房间`, kind }
+  await fixture.host.request('runtime.discovery.rescan', { interactiveShell: false })
+  c.cProvision[fixture.label][label] = room
+  return room
+}
+
+async function openRoom(c, fixture, title) {
+  await navigate(c, fixture, '')
+  await c.browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])")', 20000)
+  await c.browser.click(`[...document.querySelectorAll('.ln-conversation-row')].find(e=>e.textContent.includes(${JSON.stringify(title)}))`)
+  await c.browser.wait('document.querySelector(".ln-composer textarea")')
+}
+
+async function sendComposer(c, text) {
+  await fill(c, '.ln-composer textarea', text)
+  await click(c, '发送消息')
+}
+
+async function pollSettled(c, fixture, threadId, { timeoutSeconds = 180, onRunning } = {}) {
+  const deadline = Date.now() + timeoutSeconds * 1000
+  let snapshot, psTaken = false
+  do {
+    snapshot = await fixture.host.request('camps.snapshot', { threadId })
+    const runs = snapshot.agentRuns ?? []
+    if (!psTaken && onRunning && runs.some(run => run.status === 'running')) { await onRunning(); psTaken = true }
+    if (runs.length && runs.every(run => TERMINAL.has(run.status))) break
+    assert.ok(Date.now() < deadline, 'Core run did not settle')
+    await sleep(500)
+  } while (true)
+  return snapshot
+}
+
+/** Actual cospan private layout (cospan_adapter.rs:62, cospan.rs:1324-1327): every
+ * dispatch gets its own managed home <data>/cospan/<dispatch-uuid> with specs/ and
+ * launches/ beneath it. The Host process HOME (fixture.env.HOME) is a different
+ * directory and must never be mixed with it. */
+async function cospanHomes(fixture) {
+  const parent = join(fixture.data, 'cospan')
+  return (await readdir(parent).catch(() => [])).map(entry => join(parent, entry))
+}
+
+/** Correlated read: receipts keyed by launchId from the real cospan private tree,
+ * never a global "latest". */
+async function collectManagedReceipts(fixture) {
+  const found = new Map()
+  for (const home of await cospanHomes(fixture)) {
+    for (const launch of await readdir(join(home, 'launches')).catch(() => [])) {
+      const path = join(home, 'launches', launch, 'managed-receipt.json')
+      if (!(await stat(path).catch(() => null))) continue
+      try {
+        const receipt = JSON.parse(await readFile(path, 'utf8'))
+        found.set(receipt.binding?.launchId ?? launch, { path, launchId: receipt.binding?.launchId ?? launch, receipt })
+      } catch {}
+    }
+  }
+  return found
+}
+
+async function readManagedReceipt(fixture, launchId) {
+  assert.ok(/^[A-Za-z0-9_-]+$/.test(launchId ?? ''), 'launch binding missing an id')
+  const hit = (await collectManagedReceipts(fixture)).get(launchId)
+  assert.ok(hit, `managed receipt missing for launch ${launchId} under ${join(fixture.data, 'cospan')}`)
+  return hit.receipt
+}
+
+/** Arming the spec observation MUST happen before the dispatch: the frozen exec spec
+ * lives at <data>/cospan/<dispatch-uuid>/specs/<uuid>.json and is dropped when the run
+ * ends (PromptFile, cospan.rs:1598-1604), so capturing after settlement can never see
+ * it. Returns a promise (polls until the deadline) carrying SAFE contract fields only;
+ * prompt material is never copied or persisted. fs/sleep are injectable so the ARM
+ * BEFORE DISPATCH ordering is verifiable in pure tests. */
+export function armSpecCapture({ listHomes, readDir, readFile: readJson, sleep: delay, deadlineMs = 30000 }) {
+  const run = (async () => {
+    const before = new Set()
+    for (const home of await listHomes()) {
+      for (const entry of await readDir(join(home, 'specs')).catch(() => [])) before.add(join(home, 'specs', entry))
+    }
+    const deadline = Date.now() + deadlineMs
+    while (Date.now() < deadline) {
+      for (const home of await listHomes()) {
+        for (const entry of await readDir(join(home, 'specs')).catch(() => [])) {
+          const path = join(home, 'specs', entry)
+          if (before.has(path)) continue
+          try {
+            const raw = JSON.parse(await readJson(path, 'utf8'))
+            if (raw.contractVersion === 'cospan-managed-detached:v2' && raw.launchId) {
+              return { home, path, contractVersion: raw.contractVersion, launchId: raw.launchId,
+                executionEpoch: raw.executionEpoch, runId: raw.runId, target: raw.target,
+                toolProjection: raw.toolProjection, executableSha256: raw.executableSha256 }
+            }
+          } catch {}
+        }
+      }
+      await delay(50)
+    }
+    throw Error('exec spec not observed under <data>/cospan/*/specs during the run; the frozen-contract reconciliation cannot be performed')
+  })()
+  return { promise: run }
+}
+
+/** Four-way reconciliation, contract fields only; every item is mandatory.
+ * 1 contractVersion v2; 2 executableSha256 vs live frozen binary; 3 toolProjectionSha256
+ * across receipt + executionEvidence + exec spec, with the projection manifest's own
+ * on-disk sha; 4 final bytes: receipt sha = evidence sha = managed-final.bin = UI text. */
+export function assertFourWayReconciliation({ receipt, evidence, spec, runId, computedToolProjectionSha256, executableSha256, manifestSha256, uiText }) {
+  assert.ok(receipt, 'managed receipt missing')
+  assert.equal(receipt.contractVersion, 'cospan-managed-detached:v2', 'contractVersion must be v2')
+  assert.equal(receipt.binding?.executableSha256, executableSha256, 'executableSha256 differs from the live frozen binary')
+  assert.ok(spec, 'frozen exec spec was not captured during the run; the projection reconciliation is impossible')
+  assert.equal(spec.toolProjection?.mode, 'verified_manifest', 'detached v2 requires the verified projection manifest')
+  // The projection hash must be RECOMPUTED from the frozen toolProjection and equal the
+  // receipt and evidence contract fields (cospan.rs:460-471 preimage).
+  assert.ok(/^[a-f0-9]{64}$/.test(computedToolProjectionSha256 ?? ''), 'recomputed toolProjectionSha256 missing')
+  assert.equal(computedToolProjectionSha256, receipt.binding?.toolProjectionSha256, 'recomputed toolProjectionSha256 differs from the receipt binding')
+  // evidence kind/authority are checked BEFORE touching payload.output.
+  assert.ok(evidence?.payload?.kind === 'cospan_managed_terminal' && evidence.payload?.sourceAuthority === 'core', 'Core-owned managed terminal evidence missing')
+  const output = evidence.payload.output ?? {}
+  assert.ok(output.binding, 'execution evidence output binding missing')
+  // runId/epoch/launchId must agree across spec, receipt binding and evidence output.
+  assert.equal(spec.launchId, output.binding.launchId, 'launchId drift between exec spec and execution evidence')
+  assert.equal(spec.launchId, receipt.binding?.launchId, 'launchId drift between exec spec and managed receipt')
+  assert.equal(spec.executionEpoch, receipt.binding?.executionEpoch, 'executionEpoch drift between exec spec and managed receipt')
+  assert.equal(spec.runId, runId, 'exec spec runId differs from the settled run')
+  assert.equal(output.binding.runId ?? spec.runId, spec.runId, 'execution evidence runId drift')
+  assert.equal(output.binding.toolProjectionSha256, computedToolProjectionSha256, 'toolProjectionSha256 drift between recomputation and execution evidence')
+  assert.equal(manifestSha256, spec.toolProjection.manifestSha256, 'projection manifest on-disk sha drift')
+  assert.ok(/^[a-f0-9]{64}$/.test(receipt.terminal?.finalSha256 ?? ''), 'receipt terminal finalSha256 missing')
+  assert.equal(output.terminal?.finalSha256, receipt.terminal.finalSha256, 'terminal finalSha256 drift between receipt and execution evidence')
+  assert.ok(typeof uiText === 'string' && uiText.length > 5000, `UI full text below 5000 chars (${uiText?.length ?? 0})`)
+}
+
+async function startCVideo(c) {
+  if (c.cVideoState?.recording || !C_WINDOW.every(id => c.selected?.includes(id))) return
+  const fixture = c.cDetached
+  const watch = await startWatch(c, { logName: `C-live.log`, panel: true, script: `while :; do echo "=== $(date '+%F %T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "codex|deepseek|cospan|loom-(host|core)" | grep -v grep; echo "-- cospan-private --"; ls ${JSON.stringify(join(fixture.data, 'cospan'))} 2>/dev/null; sleep 2; done` })
+  c.panelScriptId = (await c.browser.send('Page.addScriptToEvaluateOnNewDocument', { source: panelSource(C_PANEL_TITLE) })).identifier
+  await c.browser.evaluate(panelSource(C_PANEL_TITLE))
+  await c.browser.startRecording({ name: 'C_detached', caseId: 'C04', maxDurationMs: 300000 })
+  c.cVideoState = { watch, recording: true }
+}
+
+async function finishCVideo(c) {
+  const state = c.cVideoState
+  if (!state?.recording) return
+  state.recording = false
+  // The recording browser may have been switched away by a later segment (A/U/terminal
+  // transcript rendering): switch back to C's own page for the stop, then restore.
+  const savedBrowser = c.browser
+  c.browser = c.cBrowser ?? savedBrowser
+  try {
+    const evidence = await c.browser.stopRecording()
+    await c.browser.evaluate('window.__wave3TranscriptPanel?.remove()').catch(() => {})
+    if (c.panelScriptId) { await c.browser.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: c.panelScriptId }).catch(() => {}); c.panelScriptId = null }
+    await state.watch.stop()
+    const labels = (await readFile(evidence.chaptersPath, 'utf8')).split(`\n`)
+    const missing = C_CHAPTERS.filter(id => !labels.some(line => line.endsWith(' ' + id)))
+    assert.deepEqual(missing, [], `C continuous video missing chapters: ${missing.join(',')}`)
+    for (const path of [evidence.videoPath, evidence.chaptersPath, state.watch.logPath]) c.addFile(path)
+  } catch (error) {
+    // The calling case fails with this error; the receipt keeps the recording failure
+    // explicit even though the state flag was cleared before the stop ran.
+    await c.receipt('recording-failure', { segment: 'C', reason: 'continuous C recording failed or incomplete; no fabricated replacement', detail: String(error.message).slice(0, 300) }).catch(() => {})
+    throw error
+  } finally { c.browser = savedBrowser }
+}
+
+export async function C01(c) {
+  const fixture = await ensureTransparent(c)
+  await ownerUi(c, fixture)
+  await navigate(c, fixture, '')
+  const rendered = await c.browser.wait('document.body.innerText.includes("运行端")', 10000).then(() => true).catch(() => false)
+  assert.ok(rendered, 'Missing product UI: runtime settings section absent')
+  await c.shots('runtime-settings')
+  const config = c.options.c
+  const keys = { cospanDispatch: config.cospanDispatch ?? null, cospanTransport: config.cospanTransport ?? null, cospanNode: config.cospanNode ?? null, cospanEntry: config.cospanEntry ?? null, cospanToolDirs: config.cospanToolDirs ?? null, codexCli: config.codexCli ?? null, dshCli: config.dshCli ?? null, envPassthrough: config.envPassthrough ?? [], piReferenceCommit: config.piReferenceCommit ?? null }
+  await c.receipt('launch-env', { keys, valuesRedacted: true, note: 'values live only in the runner environment; never printed or persisted' })
+  await c.terminalCommand('sh', ['-c', 'echo C launch config keys (values redacted; names in receipt)'], 'C01-ENV')
+}
+
+async function transparentRun(c, kind, caseId, configKey) {
+  const fixture = await ensureTransparent(c)
+  if (!fixture.config[configKey]) blocked(`Supply options.c.${configKey} for the real ${kind} CLI`)
+  if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model C cases unrun')
+  await ownerUi(c, fixture)
+  await c.browser.setCaseLabel(caseId)
+  const room = await provisionRoom(c, fixture, kind, caseId)
+  // Dedicated short watch: the CLI process-chain evidence is mandatory, sampled every
+  // 500 ms from before the dispatch; panel rendering stays off (no recording here).
+  const watch = await startWatch(c, { logName: `${caseId}-live.log`, panel: false,
+    script: `while :; do echo "=== $(date '+%T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "codex|deepseek|cospan" | grep -v grep; sleep 0.5; done` })
+  try {
+    await openRoom(c, fixture, room.name)
+    const watchStart = watch.offset()
+    const marker = `c-transparent-${randomUUID()}`
+    await sendComposer(c, `透传验收：请原样回复一个词：${marker}`)
+    const snapshot = await pollSettled(c, fixture, room.threadId, { timeoutSeconds: 180 })
+    const run = (snapshot.agentRuns ?? []).at(-1)
+    assert.equal(run?.status, 'succeeded', 'transparent run did not succeed')
+    assert.equal(run.runtimeModel?.modelId, MODEL, 'transparent run model mismatch')
+    const message = (snapshot.messages ?? []).find(row => row.sourceAgentRunId === run.id && row.authorType === 'agent')
+    assert.ok(typeof message?.body === 'string' && message.body.includes(marker), 'real transparent reply missing (contract level)')
+    await c.browser.wait('document.querySelector(".ln-transcript")', 15000)
+    // The rendered reply card must carry the contract reply verbatim.
+    const uiCard = await c.browser.evaluate('(() => { const cards = [...document.querySelectorAll(".ln-transcript [class*=message], .ln-transcript article, .ln-transcript li")].filter(e => e.textContent.trim().length > 20); return cards.at(-1)?.textContent ?? "" })()')
+    assert.ok(uiCard.includes(message.body), 'UI message card does not carry the transparent reply verbatim')
+    await c.shots('transparent-reply')
+    // Non-empty CLI process-chain evidence from the watch that started before dispatch.
+    const delta = await watch.deltaText(watchStart)
+    assert.ok(hasProcessLine(delta, kind === 'codex-cli' ? 'codex' : 'deepseek'), `no ${kind} process-chain evidence in the live transcript`)
+    await c.receipt('transparent-run', { caseId, kind, runId: run.id, replyChars: message.body.length, processEvidence: 'dedicated 500ms ps watch; ' + caseId + '-live.log' })
+  } finally { await watch.stop() }
+}
+
+export async function C02(c) { await transparentRun(c, 'codex-cli', 'C02', 'codexCli') }
+export async function C03(c) { await transparentRun(c, 'deepseek-harness', 'C03', 'dshCli') }
+
+async function detachedRealRun(c, caseId, configKey) {
+  const fixture = await ensureDetached(c)
+  if (!fixture.config[configKey]) blocked(`Supply options.c.${configKey} for the real detached ${configKey === "codexCli" ? "codex" : "dsh"} CLI`)
+  if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model C cases unrun')
+  await ownerUi(c, fixture)
+  if (caseId === 'C04') await startCVideo(c)
+  await c.browser.setCaseLabel(caseId)
+  const room = await provisionRoom(c, fixture, configKey === 'codexCli' ? 'codex-cli' : 'deepseek-harness', caseId)
+  await openRoom(c, fixture, room.name)
+  // ARM BEFORE DISPATCH: the capture runs alongside the settlement poll, because the
+  // spec is dropped the moment the run ends.
+  const specCapture = armSpecCapture({ listHomes: () => cospanHomes(fixture), readDir: readdir, readFile, sleep, deadlineMs: 30000 })
+  await sendComposer(c, '请输出一篇不少于 6000 字的连贯中文说明文，主题：分布式验收证据的设计与采集。只输出正文段落，不要使用列表、标题或代码块。')
+  const [snapshot, spec] = await Promise.all([pollSettled(c, fixture, room.threadId, { timeoutSeconds: 420 }), specCapture.promise])
+  const run = (snapshot.agentRuns ?? []).at(-1)
+  assert.equal(run?.status, 'succeeded', 'detached run did not succeed')
+  const message = (snapshot.messages ?? []).find(row => row.sourceAgentRunId === run.id && row.authorType === 'agent')
+  assert.ok(typeof message?.body === 'string' && message.body.length > 5000, `detached full reply below 5000 chars (${message?.body?.length ?? 0})`)
+  const evidence = (snapshot.executionEvidence ?? []).find(row => row.agentRunId === run.id && row.payload?.kind === 'cospan_managed_terminal' && row.payload?.sourceAuthority === 'core')
+  const outputBinding = evidence?.payload?.output?.binding
+  assert.ok(outputBinding, 'execution evidence lacks the output binding; the managed contract cannot be reconciled')
+  // Bind spec <-> evidence <-> receipt on launchId and the execution epoch.
+  assert.equal(spec.launchId, outputBinding.launchId, 'launchId drift between exec spec and execution evidence')
+  const receipt = await readManagedReceipt(fixture, spec.launchId)
+  assert.equal(receipt.binding?.launchId, spec.launchId, 'launchId drift between exec spec and managed receipt')
+  assert.equal(receipt.binding?.executionEpoch, spec.executionEpoch, 'executionEpoch drift between exec spec and managed receipt')
+  assert.equal(receipt.binding?.executableSha256, spec.executableSha256, 'executableSha256 drift between exec spec and managed receipt')
+  // The projection hash is RECOMPUTED from the frozen toolProjection (cospan.rs:460-471
+  // preimage) and must equal the receipt and evidence contract fields.
+  const computedToolProjectionSha256 = toolProjectionSha256(spec.toolProjection)
+  assert.equal(computedToolProjectionSha256, receipt.binding?.toolProjectionSha256, 'recomputed toolProjectionSha256 differs from the receipt binding')
+  assert.equal(computedToolProjectionSha256, outputBinding.toolProjectionSha256, 'recomputed toolProjectionSha256 differs from the execution evidence')
+  // The projection manifest's own on-disk sha must match the frozen record.
+  const manifestSha256 = createHash('sha256').update(await readFile(spec.toolProjection.manifestPath)).digest('hex')
+  const exeSha = createHash('sha256').update(await readFile(fixture.config[configKey])).digest('hex')
+  assertFourWayReconciliation({ receipt, evidence, spec, runId: run.id, computedToolProjectionSha256, executableSha256: exeSha, manifestSha256, uiText: message.body })
+  // UI verbatim: the transcript message card must carry the final text as-is (author and
+  // timestamp chrome around it is tolerated; altered text is not).
+  const uiCard = await c.browser.evaluate('(() => { const cards = [...document.querySelectorAll(".ln-transcript [class*=message], .ln-transcript article, .ln-transcript li")].filter(e => e.textContent.trim().length > 1000); return cards.at(-1)?.textContent ?? "" })()')
+  assert.ok(uiCard.includes(message.body), 'UI message card does not carry the contract final text verbatim')
+  await c.terminalCommand('sha256sum', [fixture.config[configKey]], 'EXE-SHA')
+  const finalBytes = await readFile(receipt.terminal.finalBytesPath)
+  assert.equal(createHash('sha256').update(finalBytes).digest('hex'), receipt.terminal.finalSha256, 'managed-final.bin bytes differ from the receipt sha')
+  assert.equal(createHash('sha256').update(message.body, 'utf8').digest('hex'), receipt.terminal.finalSha256, 'UI full-text sha differs from managed-final.bin')
+  assert.equal(receipt.cleanup?.status, 'proven', 'successful detached run cleanup must be proven')
+  const textPath = join(c.out, 'receipts', `${caseId}-ui-text.txt`)
+  await writeEvidenceFile(textPath, message.body, true)
+  c.addFile(textPath)
+  await c.shots('detached-full-text')
+  await c.receipt('detached-contract', { caseId, launchId: spec.launchId, executionEpoch: spec.executionEpoch, contractVersion: receipt.contractVersion, toolProjectionSha256: computedToolProjectionSha256, executableSha256Match: true, finalSha256: receipt.terminal.finalSha256, uiTextChars: message.body.length, cleanup: receipt.cleanup.status, specFields: 'safe contract fields only; prompt material never copied' })
+}
+
+export async function C04(c) { await detachedRealRun(c, 'C04', 'codexCli') }
+export async function C05(c) { await detachedRealRun(c, 'C05', 'dshCli') }
+
+async function mockNegative(c, caseId, variant, expectedCode) {
+  const fixture = await ensureMockFixture(c, variant)
+  await ownerUi(c, fixture)
+  await c.browser.setCaseLabel(caseId)
+  const room = await provisionRoom(c, fixture, 'codex-cli', caseId)
+  // Started-marker: the mock writes it as its FIRST exec action, so "the CLI really
+  // started" is proven by the marker, never inferred from a missing receipt.
+  const markerPath = join(fixture.bin, 'mock-started.marker')
+  await rm(markerPath, { force: true })
+  await openRoom(c, fixture, room.name)
+  await sendComposer(c, 'mock 反例用例：请回复 mock。')
+  const snapshot = await pollSettled(c, fixture, room.threadId, { timeoutSeconds: 240 })
+  const run = (snapshot.agentRuns ?? []).at(-1)
+  assert.equal(run?.status, 'failed', `${caseId} mock negative must fail the real run`)
+  assert.ok(await stat(markerPath).catch(() => null), `the mock CLI never started; ${caseId} cannot be evidenced`)
+  await c.browser.wait('document.querySelector(".ln-transcript")', 10000)
+  await c.shots('mock-refused')
+  const evidence = (snapshot.executionEvidence ?? []).find(row => row.agentRunId === run.id && row.payload?.kind === 'cospan_managed_terminal')
+  const launchId = evidence?.payload?.output?.binding?.launchId
+  assert.ok(launchId, `${caseId} execution evidence lacks the launch binding; the receipt cannot be correlated`)
+  const receipt = await readManagedReceipt(fixture, launchId)
+  const presented = JSON.stringify({ terminalReasonCode: run.terminalReasonCode ?? null, receiptErrorCode: receipt.terminal?.errorCode ?? null, evidence: snapshot.executionEvidence ?? [] })
+  assert.ok(presented.includes(expectedCode), `${caseId} expected refusal code ${expectedCode} absent from the run outcome`)
+  await c.receipt('mock-negative', { caseId, variant, expectedCode, managedErrorCode: receipt.terminal?.errorCode ?? null, runStatus: run.status, simulated: true, method: 'mock codex bin slot; started-marker proves the CLI ran; Core refusal is real' })
+}
+
+export async function C06(c) {
+  // The packaged Core runs the frozen-executable check INSIDE dispatch between the spec
+  // write and the spawn (cospan.rs:1560-1604) with no externally reachable synchronous
+  // barrier (the Barrier in cospan_adapter.rs:857 is an internal test, not a hook). A
+  // launch-dir listing is not freeze proof, so the refusal cannot be evidenced
+  // reliably: this case stays unrun, never a simulated pass.
+  blocked('C06 requires a synchronous freeze barrier reachable from outside the packaged Core; none exists (cospan.rs:1560-1604 in-dispatch check), so the frozen-executable refusal cannot be evidenced - unrun')
+}
+export async function C07(c) { await mockNegative(c, 'C07', 'no-accept', 'cospan_detached_acceptance_unproven') }
+export async function C08(c) { await mockNegative(c, 'C08', 'truncate', 'cospan_detached_terminal_unproven') }
+
+export async function C09(c) {
+  const fixture = await ensureDetached(c)
+  if (!fixture.config.codexCli) blocked('Supply options.c.codexCli for the real cancellation run')
+  if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model C cases unrun')
+  await ownerUi(c, fixture)
+  await c.browser.setCaseLabel('C09')
+  const room = await provisionRoom(c, fixture, 'codex-cli', 'C09')
+  await openRoom(c, fixture, room.name)
+  await sendComposer(c, '长任务：请写一篇八千字的中文说明文，主题：长任务取消语义。只输出正文。')
+  const runningDeadline = Date.now() + 60000
+  let running = false
+  while (Date.now() < runningDeadline) {
+    const snapshot = await fixture.host.request('camps.snapshot', { threadId: room.threadId })
+    if ((snapshot.agentRuns ?? []).some(row => row.status === 'running')) { running = true; break }
+    await sleep(1000)
+  }
+  assert.ok(running, 'C09 long task never entered the running state')
+  const hasStop = await c.browser.evaluate('[...document.querySelectorAll("button")].some(e => e.textContent.trim() === "停止" || e.getAttribute("aria-label") === "停止")')
+  assert.ok(hasStop, 'Missing product UI: run stop control absent')
+  // The 5-second orphan watch starts at the stop click, not after the settlement poll.
+  await click(c, '停止')
+  const check = await c.terminalCommand('sh', ['-c', 'for i in 1 2 3 4 5; do date "+%T"; ps -eo pid=,comm=; sleep 1; done; echo C09-PS-END'], 'NO-ORPHAN')
+  const log = await readFile(check.logPath, 'utf8')
+  assert.ok(log.includes('C09-PS-END'), 'orphan check loop did not complete')
+  const samples = parseOrphanSamples(log)
+  assert.equal(samples.length, 5, 'orphan watch must produce five one-second samples')
+  const residual = samples.at(-1).filter(row => RUNTIME_CLI_COMMS.includes(row.comm))
+  assert.deepEqual(residual, [], 'orphan CLI process still present five seconds after the stop click')
+  const snapshot = await pollSettled(c, fixture, room.threadId, { timeoutSeconds: 120 })
+  assert.equal((snapshot.agentRuns ?? []).at(-1)?.status, 'cancelled', 'C09 run did not cancel')
+  await c.shots('cancelled')
+  const run = (snapshot.agentRuns ?? []).at(-1)
+  const launchId = (snapshot.executionEvidence ?? []).find(row => row.agentRunId === run.id)?.payload?.output?.binding?.launchId
+  assert.ok(launchId, 'cancelled run lacks the launch binding; cleanup proof cannot be correlated')
+  const receipt = await readManagedReceipt(fixture, launchId)
+  assert.equal(receipt.cleanup?.status, 'proven', 'CleanupStatus must be proven after cancellation')
+  await c.receipt('c09-cancel', { cancelled: true, launchId, orphanProcesses: 0, residualInLastSample: residual, cleanup: receipt.cleanup.status })
+  await finishCVideo(c)
+}
+
+export async function C10(c) {
+  // The packaged Core exposes NO observable slot interface for cospan launches: there is
+  // no queryable "slots" state, and a disappearing receipt/spec file is NOT evidence of
+  // an OS-level slot release (deleting a log file is not resource release). The user has
+  // ruled out changing the business code for this, so the required chain "slot retained
+  // -> cleanup proof -> release" cannot be fully observed: C10 stays unrun this delivery
+  // and must never be reported as passed. Only the capture side below is real evidence
+  // material for the supervisor.
+  blocked('C10 requires an observable Core slots interface (slot retained -> cleanup proof -> OS release); the packaged Core has none and a vanishing receipt file is not release evidence - C10 stays unrun this delivery')
+}
+
+export async function C11(c) {
+  const fixture = await ensureTransparent(c)
+  if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model C cases unrun')
+  const reference = c.options.c?.piReferenceCommit
+  if (!reference || !/^[a-f0-9]{7,64}$/.test(reference)) blocked('Supply options.c.piReferenceCommit (the R-line reference for pi.rs): C11 reconciles the final pi.rs against it or stays unrun pending semantic review')
+  await ownerUi(c, fixture)
+  await c.browser.setCaseLabel('C11')
+  const room = await provisionRoom(c, fixture, 'pi', 'C11')
+  await openRoom(c, fixture, room.name)
+  const marker = `c11-pi-${randomUUID()}`
+  await sendComposer(c, `请原样回复一个词：${marker}`)
+  const snapshot = await pollSettled(c, fixture, room.threadId, { timeoutSeconds: 180 })
+  const run = (snapshot.agentRuns ?? []).at(-1)
+  assert.equal(run?.status, 'succeeded', 'Pi transparent reply failed (C11 real assertion)')
+  const message = (snapshot.messages ?? []).find(row => row.sourceAgentRunId === run.id && row.authorType === 'agent')
+  assert.ok(message?.body?.includes(marker), 'Pi did not really reply (contract level)')
+  await c.browser.wait('document.querySelector(".ln-transcript")', 15000)
+  await c.shots('pi-unaffected')
+  // pi.rs must equal the R-line reference EXACTLY (empty diff and identical blob sha);
+  // a non-empty git stat alone proves nothing about C-line modifications.
+  await c.terminalCommand('git', ['-C', c.cwd, 'diff', '--stat', reference, 'HEAD', '--', 'crates/loom-core/src/pi.rs'], 'PI-RS-RECONCILE')
+  const refBlob = await c.exec('git', ['-C', c.cwd, 'rev-parse', reference + ':crates/loom-core/src/pi.rs'])
+  const headBlob = await c.exec('git', ['-C', c.cwd, 'rev-parse', 'HEAD:crates/loom-core/src/pi.rs'])
+  assert.ok(/^[a-f0-9]{40,64}$/.test(refBlob.stdout.trim()), 'R-line reference commit has no pi.rs blob; wrong reference')
+  assert.equal(headBlob.stdout.trim(), refBlob.stdout.trim(), 'pi.rs blob sha differs from the R-line reference; the C line must not modify it')
+  await c.receipt('c11-pi', { runId: run.id, replyChars: message.body.length, piReferenceCommit: reference, piBlobSha: headBlob.stdout.trim(), reconciled: 'final pi.rs identical to the R-line reference (empty diff + same blob sha)' })
+}
+
+export async function C12(c) {
+  const suite = c.options.c?.managedResultSuite
+  if (!suite || typeof suite !== 'object') blocked('Supply options.c.managedResultSuite {command,args,passCountPattern,testName,cwd?} for the managed-handle result() unit test')
+  if (typeof suite.command !== 'string' || !Array.isArray(suite.args) || !suite.passCountPattern || typeof suite.testName !== 'string') {
+    blocked('managedResultSuite needs command, args, passCountPattern and testName (exit 0 alone is never the business pass)')
+  }
+  const reply = await c.terminalCommand(suite.command, suite.args, 'MANAGED-RESULT-TEST', { cwd: suite.cwd ?? c.cwd, allowNonzero: true })
+  const log = await readFile(reply.logPath, 'utf8')
+  assert.ok(log.includes(suite.testName), 'named managed-handle result() test absent from the output')
+  const match = new RegExp(suite.passCountPattern, 'm').exec(log)
+  assert.ok(match && Number(match[1]) > 0, 'no positive pass count in the named test output')
+  assert.equal(reply.exitCode, 0, 'managed-handle result() unit test exited nonzero')
+  await c.receipt('managed-result-test', { testName: suite.testName, exitCode: reply.exitCode, passedCount: Number(match[1]) })
+}
+
+export { finishCVideo }
+
+export const casesC = { C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, C11, C12 }

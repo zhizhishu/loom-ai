@@ -77,3 +77,106 @@ Every W01-W18 function attempts real operations/assertions against the supplied 
 - W18 checks real UI categories and timestamp ordering; S/W alone does not produce self-export/share/password-recovery events. Default action names for new features may need alignment with merged business contracts; `auditActions` is a mapping for `claim/invite/disable/export/selfExport/share/passwordRecovery`; it may supply exact action identifiers, not omit required categories. No audit row seeding. There is no claimed passing global audit page.
 
 No live acceptance, browser, service, build or network run is performed by pure tests. Runner/recorder integration and the exact UI selectors still need a Colab run. The supervisor must independently review all acceptance outcomes; this implementation does not claim W passes.
+
+## Wave3 evidence segments: status, contracts and Colab runs
+
+**This README does not claim that everything is implemented.** Actual status:
+
+- **S/W**: implemented (unchanged baseline; 61 pure tests kept).
+- **R (R01-R12)**: implemented. Real evidence requires the externally provisioned A/B
+  topology; missing pieces are unrun, never fabricated.
+- **C (C01-C12)**: implemented with honest exceptions. **C06 and C10 stay unrun in
+  this delivery.** C06: the packaged Core runs the frozen-executable check inside
+  dispatch between the spec write and the spawn (cospan.rs:1560-1604) with no externally
+  reachable synchronous barrier, so the refusal cannot be evidenced - it is never
+  simulated as a pass. C10: the Core exposes **no observable slot interface**; a
+  disappearing receipt/spec file is NOT evidence of an OS-level slot release (deleting a
+  log file is not resource release), so the "slot retained -> cleanup proof -> release"
+  chain cannot be fully observed - C10 stays unrun rather than passing on file deletion.
+  C07/C08 prove "the CLI really started" with a mock started-marker and bind their
+  receipts to the run's launchId (never a global latest receipt). The R video is
+  likewise NOT claimed complete here: it exists only when the full R01-R10 window runs
+  and all chapters verify; otherwise the affected cases fail with an explicit
+  R-RECORDING/C-RECORDING entry. **Overall this delivery is PARTIAL, not complete.**
+- **M/L**: the worker was interrupted upstream mid-stream; the on-disk cases-m.mjs draft
+  is untested and known false-pass - **do not use it**. M01-M12/L01-L13 are named stubs
+  reporting `unfinished-ML-worker-interrupted` (unrun) until real modules land.
+- **G/X/A/U**: owned by their own workers (modules present in this tree); their input
+  contracts are documented below so the runs can be assembled without private chats.
+- Simulated markers in the manifest: W and A (loopback OAuth / mail sink), X (same W
+  fixture), C06-C08 (mock negatives, but C06 is unrun), U03 (A/W involvement). U02/U04
+  depend on external services whose simulation status is unknown to the runner: they are
+  conservatively `simulated: false` and flagged here for supervisor judgement.
+
+### Sequential Colab runs (each with its OWN fresh output directory)
+
+```sh
+node --test scripts/acceptance/wave3/evidence/*.test.mjs   # pure tests, no browser/network/server
+
+node scripts/acceptance/wave3/evidence/run-all.mjs --out "$OUT_SWR" --cases S,G,R \
+  --config "$INPUTS_SWR" --expected-commit "$FINAL_COMMIT" --host "$HOST" --ui "$WEB_UI" --browser "$CHROMIUM"
+node scripts/acceptance/wave3/evidence/run-all.mjs --out "$OUT_GC" --cases G,C \
+  --config "$INPUTS_GC" --expected-commit "$FINAL_COMMIT" --host "$HOST" --ui "$WEB_UI" --browser "$CHROMIUM"
+node scripts/acceptance/wave3/evidence/run-all.mjs --out "$OUT_SWX" --cases S,W,X \
+  --config "$INPUTS_SWX" --expected-commit "$FINAL_COMMIT" --host "$HOST" --ui "$WEB_UI" --browser "$CHROMIUM"
+node scripts/acceptance/wave3/evidence/run-all.mjs --out "$OUT_SAU" --cases S,A,U \
+  --config "$INPUTS_SAU" --expected-commit "$FINAL_COMMIT" --host "$HOST" --ui "$WEB_UI" --browser "$CHROMIUM"
+```
+
+- **X must run after W** (same run or after a completed W run): X reads the W-run
+  business state (registered member A, rooms, downloads); run cold, it is unrun.
+- **G runs first** in the R and C runs: G01 probes the four gateway protocols; on any
+  failure it sets `c.gatewayFailed = true` and every real-model case (R03-R07, C02-C05,
+  C09, C11) reports unrun. Distinct `--out` directories are mandatory (the runner
+  refuses a non-fresh evidence directory).
+- Config files merge per run, e.g. `jq -s 'add' inputs-common.json inputs-g.json inputs-r.json > inputs-swr.json`.
+
+### Config prerequisite map: seven input files
+
+1. `inputs-common.json` — `expectedCommit`, `host`, `ui`, `browser`, `externalFixture` (non-sensitive facts only)
+2. `inputs-g.json` — `gateway: {timeoutMs}`; `OCT_API_KEY` lives in the runner environment only
+3. `inputs-r.json` — `r: {endpoint | externalFixture.origin, fixturePath, b1User, b2User, aUser, bWork, claudeRuntimeEnabled, nodeRestart: {command, args}, adminTokenEnv, ownerSessionEnv, runTimeoutSeconds}`
+4. `inputs-c.json` — `c: {hostBinary, uiDirectory, cospanDispatch: "1", cospanTransport, cospanNode, cospanEntry, cospanToolDirs, codexCli?, dshCli?, envPassthrough?, piReferenceCommit, managedResultSuite: {command, args, cwd, passCountPattern, testName}}`
+5. `inputs-x.json` — `export: {zipInspection: {entry, jqFilter}, requestMatch?: {method, pathIncludes}}`
+6. `inputs-a.json` — `auth: {mailSink: {origin, smtpPort?, security?, sslCertFile?}, resetTtl: {env, value}}` with `resetTtl.value` in milliseconds 1000..120000 (A07 expiry hook)
+7. `inputs-u.json` — `copy: {pages: [{name, path, expect, expectEn, role?}] (all seven page names REQUIRE expectEn), bilingualTest: {command, args, cwd?, passCountPattern, testName}}`, plus `u02BeforeCommit` (full 40/64-hex hash of the pre-change build) and the CLI flag `--u02-before-dir` (config key `u02BeforeDir` also accepted)
+
+Secrets (passwords, session tokens, gateway keys, claim codes) live ONLY in environment
+variables named by these configs; `c.sessionFromEnv`-style reads push them into
+`c.secrets` in memory and they are never persisted, printed or passed as arguments.
+
+### Actual delivery status (this delivery is PARTIAL)
+
+- **S/W**: implemented (unchanged baseline; the original 61 pure tests kept).
+- **R (R01-R12)**: implemented. Real evidence needs the externally provisioned A/B
+  topology; missing pieces are unrun, never fabricated.
+- **C**: implemented with permanent honest exceptions in this delivery. **C06 stays
+  unrun**: the packaged Core runs the frozen-executable check inside dispatch between
+  the spec write and the spawn (cospan.rs:1560-1604) with no externally reachable
+  synchronous barrier, so the refusal cannot be evidenced - it is never simulated as a
+  pass. **C10 stays unrun**: the Core exposes no observable slot interface; a
+  disappearing receipt/spec file is NOT evidence of an OS-level slot release (deleting
+  a log file is not resource release), so "slot retained -> cleanup proof -> release"
+  cannot be fully observed. The R video is NOT claimed collected here: it exists only
+  when the full R01-R10 window runs on the Colab topology and all chapters verify;
+  otherwise the affected cases fail with an explicit R-RECORDING/C-RECORDING entry and
+  a `recording-failure` receipt.
+- **M/L**: the worker was interrupted upstream mid-stream; the on-disk cases-m.mjs
+  draft is untested and known false-pass - **do not use it** (it also ships no tests).
+  M01-M12/L01-L13 are named stubs reporting `unfinished-ML-worker-interrupted` (unrun).
+- **G/X/A/U**: owned by their workers (modules present here); contracts above so runs
+  can be assembled without private chats. Worker-side fixes land in their files.
+- Simulated markers: W and A (loopback OAuth / mail sink), X (same W fixture), C07/C08
+  (mock negatives; C06 is unrun), U03 (A/W involvement). U02/U04 depend on external
+  services whose simulation status is unknown to the runner: conservatively
+  `simulated: false` and flagged here for supervisor judgement.
+- Terminal evidence uses comm-only ps sampling (never argv), parsed per line with the
+  real owner column for loom-b1/loom-b2 views; the five-sample orphan watches decide on
+  the LAST sample (an in-flight kill may still show the CLI early).
+- Runner wiring: `c.cleanups` LIFO before browsers close (module roots `repo-*` removed
+  before manifest; leftovers refuse publication), `c.addFile`, `c.sessionFromEnv`,
+  `c.newBrowser(name, extraOptions)` (share/reset-link masks on every segment),
+  dedicated transcript-render browser (business and recorded pages are never navigated
+  away), S01 gates every later segment's captures, and a recording that never reaches
+  its own finish produces an `R-RECORDING`/`C-RECORDING` failure plus a
+  `recording-failure` receipt.

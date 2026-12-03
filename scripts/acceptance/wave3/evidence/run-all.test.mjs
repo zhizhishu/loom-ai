@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseArgs, selectCases, registry, hooks, run, transcriptPages, configureLocale } from './run-all.mjs'
+import { parseArgs, selectCases, registry, hooks, run, orderSegment, transcriptPages, configureLocale } from './run-all.mjs'
 import { generateManifest } from './manifest.mjs'
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -11,8 +11,10 @@ test('CLI requires out, validates flags and keeps user-controlled output', () =>
   assert.throws(()=>parseArgs(['--out','x','--unknown','y']))
   assert.throws(()=>parseArgs(['--out','x','--out','y']))
   assert.deepEqual(parseArgs(['--out','chosen','--cases','S,W']), {out:'chosen',cases:'S,W'})
+  assert.deepEqual(parseArgs(['--out','chosen','--u02-before-dir','/captures/before']),
+    {out:'chosen','u02-before-dir':'/captures/before'})
 })
-test('S01 first, all real S/W case functions selectable and no duplicates', () => {
+test('S01 first, all real segment functions selectable, no duplicates, R/C wired', () => {
   const ids=selectCases('W,S,W01')
   assert.equal(ids[0],'S01')
   assert.equal(ids.length,23)
@@ -20,6 +22,11 @@ test('S01 first, all real S/W case functions selectable and no duplicates', () =
   for(const id of ids)assert.equal(typeof registry[id],'function')
   assert.throws(()=>selectCases('W99'))
   assert.deepEqual(selectCases('W18'),['S01','W18'])
+  // R/C are real implementations; M/L hooks are named and callable until their modules land.
+  assert.equal(typeof registry.R01,'function');assert.equal(typeof registry.C04,'function')
+  assert.equal(registry.R01.name,'R01');assert.equal(registry.C04.name,'C04')
+  assert.deepEqual(selectCases('R01,C12'),['S01','R01','C12'])
+  assert.throws(()=>selectCases('M99'))
 })
 test('S-only runner uses owned automatic profile and closes before manifest (fake dependencies only)', async () => {
   const out=await mkdtemp(fileURLToPath(new URL('./.pure-test-',import.meta.url)))
@@ -44,7 +51,6 @@ test('S-only runner uses owned automatic profile and closes before manifest (fak
     assert.equal(result.exitCode,0);assert.deepEqual(events,['close','manifest'])
   }finally{await rm(out,{recursive:true,force:true})}
 })
-
 test('locale applies CDP override and navigator init before navigation', async()=>{
   const calls=[]
   await configureLocale({send:async(method,params)=>calls.push({method,params}),evaluate:async source=>calls.push({source})})
@@ -65,7 +71,7 @@ test('terminal pagination preserves long logs and wraps wide lines within fixed 
   assert.equal(wrapped.join(''),wide)
   assert.ok(wrapped.every(line=>[...line].reduce((n,c)=>n+(c.codePointAt(0)>127?2:1),0)<=120))
 })
-test('canonical A04b/c survive runner receipts, manifest and INDEX without uppercasing',async()=>{
+test('canonical A04b/c survive runner receipts, manifest and INDEX without uppercasing; unrun, not unsupported',async()=>{
   const out=await mkdtemp(fileURLToPath(new URL('./.pure-test-',import.meta.url))),commit='b'.repeat(40)
   try {
     await run({out,cases:'A04b,A04c',expectedCommit:commit},{
@@ -75,18 +81,60 @@ test('canonical A04b/c survive runner receipts, manifest and INDEX without upper
     })
     const manifest=JSON.parse(await readFile(join(out,'manifest.json'),'utf8'))
     assert.deepEqual(manifest.results.map(r=>r.caseId),['A04b','A04c','S01'])
-    assert.equal(manifest.results.find(r=>r.caseId==='A04b').status,'unsupported')
+    assert.equal(manifest.results.find(r=>r.caseId==='A04b').status,'unrun')
     const index=await readFile(join(out,'INDEX.html'),'utf8')
     assert.ok(index.includes('A04b') && index.includes('A04c'));assert.ok(!index.includes('A04B'))
-    assert.equal(JSON.parse(await readFile(join(out,'receipts','A04b_outcome.json'),'utf8')).reason,'not-implemented')
+    const outcome=JSON.parse(await readFile(join(out,'receipts','A04b_outcome.json'),'utf8'))
+    assert.equal(outcome.status,'unrun');assert.notEqual(outcome.reason,'not-implemented')
   }finally{await rm(out,{recursive:true,force:true})}
 })
-
-test('unsupported segments have explicit named non-passing per-case hooks', async () => {
-  // Acceptance inventory: X4 + A17 (A04b/c) + M12 + L13 + C12 + U4 + R12 + G1.
+test('hooks: 75 named functions; empty context blocks without network; M/L report the interrupted worker', async () => {
   assert.equal(Object.keys(hooks).length,75)
-  for(const [id,fn]of Object.entries(hooks)) {
-    assert.equal(fn.name,id)
-    await assert.rejects(fn(),error=>error.unsupported===true)
+  for(const [id,fn]of Object.entries(hooks))assert.equal(fn.name,id)
+  // One representative per segment with an EMPTY context: the missing-prerequisite path
+  // must block. No hook may reach the network from a bare call.
+  for(const fn of [hooks.G01,hooks.R01,hooks.C01,hooks.X01,hooks.A01,hooks.U01]) {
+    await assert.rejects(fn({options:{}}),error=>error?.blocked===true || error instanceof TypeError)
   }
+  // The interrupted M/L worker surface: every M/L hook is a named stub that reports unrun
+  // with an explicit reason and is never a pass.
+  for(const [id,fn]of Object.entries(hooks).filter(([id])=>/^[ML]/.test(id))) {
+    await assert.rejects(fn({options:{}}),error=>error?.blocked===true && error.message==='unfinished-ML-worker-interrupted')
+  }
+})
+test('R01 without topology config reports unrun end-to-end; no fabricated evidence', async()=>{
+  const out=await mkdtemp(fileURLToPath(new URL('./.pure-test-',import.meta.url))),commit='c'.repeat(40)
+  try {
+    const result=await run({out,cases:'R01',expectedCommit:commit},{
+      execute:async(_command,args)=>({code:args.includes('grep')?1:0,stdout:args.includes('rev-parse')?commit:''}),
+      recordTerminal:async({caseId,args})=>{
+        const dir=join(out,'terminal');await mkdir(dir,{recursive:true})
+        const logPath=join(dir,caseId+'.log'),castPath=join(dir,caseId+'.cast')
+        await writeFile(logPath,args.includes('rev-parse')?commit+'\n':'');await writeFile(castPath,'fake terminal test double\n')
+        return {exitCode:0,evidenceStatus:'pass',logPath,castPath}
+      },
+      createBrowser:async()=>{
+        const opened={closed:false}
+        return {evaluate:async()=>{},on:()=>()=>{},send:async method=>method==='Page.getFrameTree'?{frameTree:{frame:{id:'fake'}}}:{},
+          screenshot:async({caseId,description})=>{const dir=join(out,'screens');await mkdir(dir,{recursive:true});const path=join(dir,`${caseId}_${description}_desktop.png`);await writeFile(path,'fake screenshot test double');return path},
+          close:async()=>{opened.closed=true}}
+      },
+      generateManifest
+    })
+    assert.equal(result.exitCode,1)
+    const manifest=JSON.parse(await readFile(join(out,'manifest.json'),'utf8'))
+    const r01=manifest.results.find(r=>r.caseId==='R01')
+    assert.equal(r01.status,'unrun');assert.equal(r01.simulated,false)
+    const outcome=JSON.parse(await readFile(join(out,'receipts','R01_outcome.json'),'utf8'))
+    assert.equal(outcome.status,'unrun')
+  }finally{await rm(out,{recursive:true,force:true})}
+})
+test('orderSegment replaces only the C block in place; incomplete windows are untouched', () => {
+  const full=['S01','C01','C02','C03','C04','C05','C06','C07','C08','C09','C10','C11','C12']
+  assert.deepEqual(orderSegment(full),
+    ['S01','C01','C02','C03','C04','C06','C07','C08','C09','C05','C10','C11','C12'])
+  assert.deepEqual(orderSegment(['S01','C05','W01']), ['S01','C05','W01'])
+  assert.deepEqual(orderSegment(['S01','C04','C09','W01']), ['S01','C04','C09','W01'])
+  assert.deepEqual(orderSegment(['S01','C05','W01','C04','C06','C07','C08','C09']),
+    ['S01','C04','C06','C07','C08','C09','C05','W01'])
 })
