@@ -1963,9 +1963,34 @@ mod tests {
         let launch = make_launch(grant(false, "", 0, 0, now_ms - 1));
         assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_file_grant_expired"));
 
-        // Typed protocol still refuses an incoherent triple (claim without the requirement).
-        let launch = make_launch(grant(false, "claim_fixture", 3, now_ms + 90_000, now_ms + 60_000));
-        assert_eq!(materialize_pipe(&parent, &launch).err(), Some("bundle_content"));
+        // Typed protocol still refuses an incoherent triple (claim without the requirement),
+        // both at attach time and if a raw wire bundle reaches materialize_pipe directly.
+        let mut bad_bundle = fixture(ADAPTER_PI);
+        let bad_bootstrap = String::from_utf8(decode_file(&bad_bundle.files[0]).unwrap()).unwrap();
+        let bad_settings = PiRemoteSettingsV1 {
+            schema_version: 1, adapter_kind: ADAPTER_PI.into(),
+            binding: PiRemoteBindingV1 {
+                schema_version: 3, extension_version: "rovai-pi-host-v12".into(),
+                host_instance_id: "host_fixture".into(), host_binding_generation: 1,
+                agent_run_id: bad_bundle.run_id.clone(), execution_epoch: 7,
+                native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
+                expected_native_session_id: None, bootstrap: bad_bootstrap.clone(),
+                bootstrap_payload_digest: format!("{:x}", Sha256::digest(bad_bootstrap.as_bytes())),
+            },
+            file_grant: Some(grant(false, "claim_fixture", 3, now_ms + 90_000, now_ms + 60_000)),
+            pi_purge: None,
+        };
+        assert_eq!(attach_pi_remote_settings(&mut bad_bundle, &bad_settings), Err(BundleReject::Content));
+        let bad_bytes = serde_json::to_vec(&bad_settings).unwrap();
+        bad_bundle.files.push(BundleFile {
+            artifact: BundleArtifact::RuntimeSettings, label: LABEL_SETTINGS.into(), path: "settings.json".into(),
+            bytes: bad_bytes.len(), content: STANDARD.encode(&bad_bytes),
+        });
+        bad_bundle.files.sort_by(|l, r| l.artifact.rank().cmp(&r.artifact.rank()).then(l.label.cmp(&r.label)));
+        bad_bundle.digest = bundle_digest(&bad_bundle).unwrap();
+        let mut bad_launch = make_launch(grant(false, "", 0, 0, now_ms + 60_000));
+        bad_launch.bundle = Some(bad_bundle);
+        assert_eq!(materialize_pipe(&parent, &bad_launch).err(), Some("bundle_content"));
 
         // A guarded Run carrying an MCP document stays explicitly refused.
         let mut bundle = fixture(ADAPTER_PI);
@@ -1977,6 +2002,8 @@ mod tests {
             artifact: BundleArtifact::McpConfig, label: LABEL_MCP.into(), path: "mcp.json".into(),
             bytes: bytes.len(), content: STANDARD.encode(&bytes),
         });
+        bundle.files.sort_by(|l, r| l.artifact.rank().cmp(&r.artifact.rank()).then(l.label.cmp(&r.label)));
+        bundle.digest = bundle_digest(&bundle).unwrap();
         let bootstrap = String::from_utf8(decode_file(&bundle.files[0]).unwrap()).unwrap();
         let settings = PiRemoteSettingsV1 {
             schema_version: 1, adapter_kind: ADAPTER_PI.into(),
