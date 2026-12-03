@@ -168,7 +168,7 @@ function attachWebAccount(environment: BusinessEnvironment, transport: ConsoleCl
     load: () => transport.accountSnapshot(),
     // 绑定的整页跳转由接线层发起；失败时只有这里能说清楚。
     beginBind: kind => { void transport.startOAuth(kind, 'bindSelf').catch(error => onError(error instanceof Error ? error.message : '绑定没有开始，请重试。')) },
-    unbind: kind => transport.unbindCredential(kind),
+    unbind: credentialId => transport.unbindCredential(credentialId),
     setPassword: input => transport.setAccountPassword(input),
     revokeDevice: async deviceId => { await transport.revokeDevice(deviceId) },
     prepareMyExport: () => transport.prepareMyExport(),

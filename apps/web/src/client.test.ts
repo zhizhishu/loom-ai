@@ -51,7 +51,7 @@ describe('console transport', () => {
   it('rejects an incompatible Host before installing credentials or admitting business requests', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ protocolVersion: 2, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }))
     const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
-    await expect(client.login('b'.repeat(64))).rejects.toThrow('协议')
+    await expect(client.login('b'.repeat(64))).rejects.toThrow('网页端与服务的版本不一致，请使用同一版本。')
     await expect(client.request('app.info')).rejects.toBeInstanceOf(SessionRequired)
     expect(fetcher).toHaveBeenCalledOnce()
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).protocolVersion).toBe(5)
@@ -412,7 +412,7 @@ describe('console transport', () => {
       await expect(late).rejects.toMatchObject({ name: 'AbortError' })
       expect(link.click).toHaveBeenCalledOnce()
       native = false; await client.login('b'.repeat(64))
-      await expect(client.download(request)).rejects.toThrow('尚不支持独立下载')
+      await expect(client.download(request)).rejects.toThrow('当前服务还不支持单独下载，请升级后再试。')
     } finally { vi.unstubAllGlobals() }
   })
 
@@ -1176,5 +1176,72 @@ describe('web boundary cloud people', () => {
     const lenient = new ConsoleClient(origin, fetcher, memory(), malformed)
     await expect(lenient.restore()).resolves.toBe(true)
     expect(lenient.cloudUser).toBeNull()
+  })
+})
+
+// 账号页与管理台的线路契约：路由、方法、body 必须与服务端 deny_unknown_fields 的 schema 一致；
+// 检查响应必须按真实的 {table, columns, rows} 解析，形状不对就失败，不画成空名单。
+describe('account and admin console wire contracts', () => {
+  const origin = 'http://127.0.0.1:4317'
+  const session = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
+  type Call = { url: string; method: string; body: unknown }
+  const signIn = async (respond: () => Response): Promise<{ client: ConsoleClient; calls: Call[] }> => {
+    const calls: Call[] = []
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith('/login')) return Response.json(session)
+      calls.push({ url: String(input), method: String(init?.method ?? 'GET'), body: init?.body ? JSON.parse(String(init.body)) : undefined })
+      return respond()
+    })
+    const client = new ConsoleClient(origin, fetcher)
+    await client.login('b'.repeat(64))
+    return { client, calls }
+  }
+  const member = { id: 'u-1', role: 'member', status: 'active', displayName: '阿明', email: 'm@example.com', createdAt: 1, updatedAt: 2 }
+
+  it('reads the nine-table inspect payload into the console model, including camp titles and message bodies', async () => {
+    const { client, calls } = await signIn(() => Response.json({
+      user: member,
+      credentials: [{ id: 'cred-1', userId: 'u-1', kind: 'password', subject: 'm@example.com', loginOrEmail: null, emailVerified: true, linkedAt: 10 }],
+      devices: [],
+      audit: [{ ts: 5, action: 'admin.inspect', actorUserId: 'owner', detail: { files: 1 } }],
+      tables: [
+        { table: 'camp', columns: ['id', 'title'], rows: [{ id: 'camp-1', title: '写作助手' }] },
+        { table: 'camp_message', columns: ['id', 'body'], rows: [{ id: 'm-1', body: '第一段' }, { id: 'm-2', body: '第二段' }] }
+      ],
+      businessScope: 'nine allowlisted business tables',
+      files: { count: 1, entries: [{ path: 'camp-files/a.md', size: 3, modifiedAt: 7 }] }
+    }))
+    const inspected = await client.adminInspect('u-1')
+    expect(calls.map(call => `${call.method} ${call.url}`)).toEqual([`GET ${origin}/api/v1/admin/users/u-1/inspect`])
+    expect(inspected.tables).toEqual([
+      { name: 'camp', rowCount: 1, rows: [{ id: 'camp-1', title: '写作助手' }] },
+      { name: 'camp_message', rowCount: 2, rows: [{ id: 'm-1', body: '第一段' }, { id: 'm-2', body: '第二段' }] }
+    ])
+    expect(inspected.files).toEqual([{ path: 'camp-files/a.md', byteSize: 3, updatedAt: 7 }])
+    expect(inspected.audit[0]).toMatchObject({ at: 5, action: 'admin.inspect', actorUserId: 'owner' })
+    expect(inspected.credentials[0]).toMatchObject({ kind: 'password', identifier: 'm@example.com' })
+  })
+
+  it('treats a null table dump as empty and refuses a malformed one instead of painting an empty list', async () => {
+    const empty = await signIn(() => Response.json({ user: member, tables: null }))
+    await expect(empty.client.adminInspect('u-1')).resolves.toMatchObject({ tables: [] })
+    const missingRows = await signIn(() => Response.json({ user: member, tables: [{ table: 'camp' }] }))
+    await expect(missingRows.client.adminInspect('u-1')).rejects.toMatchObject({ code: 'admin_unavailable' })
+    const notArray = await signIn(() => Response.json({ user: member, tables: 'camp' }))
+    await expect(notArray.client.adminInspect('u-1')).rejects.toMatchObject({ code: 'admin_unavailable' })
+    const notRow = await signIn(() => Response.json({ user: member, tables: [{ table: 'camp', rows: ['x'] }] }))
+    await expect(notRow.client.adminInspect('u-1')).rejects.toMatchObject({ code: 'admin_unavailable' })
+  })
+
+  it('sets a password with exactly {identifier, password} on /auth/me/password and never sends an old password', async () => {
+    const { client, calls } = await signIn(() => Response.json({ credential: { id: 'cred-1' } }))
+    await client.setAccountPassword({ identifier: 'me@example.com', password: 'correct horse battery' })
+    expect(calls).toEqual([{ url: `${origin}/api/v1/auth/me/password`, method: 'POST', body: { identifier: 'me@example.com', password: 'correct horse battery' } }])
+  })
+
+  it('unbinds by credential id on /auth/me/credentials/{id} and accepts the empty 204 reply', async () => {
+    const { client, calls } = await signIn(() => new Response(null, { status: 204 }))
+    await expect(client.unbindCredential('cred 1')).resolves.toBeUndefined()
+    expect(calls).toEqual([{ url: `${origin}/api/v1/auth/me/credentials/cred%201`, method: 'DELETE', body: undefined }])
   })
 })

@@ -127,7 +127,7 @@ export function ApprovalRequestCard({ approval, agentName, busy, onResolve }: {
     <p>{approval.actionSummary}</p>
     {approval.reason && <small>{approval.reason}</small>}
     <ApprovalAge requestedAt={approval.requestedAt}/>
-    <p className="ln-approval-scope">{agentName} · {approval.options.some(option => option.kind === 'allow_session') ? '持续授权仅限此原生会话，具体范围见选项。' : '本次请求按运行端提供的范围授权。'}</p>
+    <p className="ln-approval-scope">{agentName} · {approval.options.some(option => option.kind === 'allow_session') ? '持续授权仅限此原生会话，具体范围见选项。' : uiAttribute('本次请求按 AI 引擎提供的范围授权。')}</p>
     <div>{approval.options.map(option => <button type="button" disabled={busy} key={option.optionId} title={option.consequence} className={option.kind === 'allow_once' ? 'is-once' : option.kind === 'allow_session' ? 'is-persistent' : ''} onClick={() => onResolve(approval.id, option.optionId)}>{option.label}</button>)}</div>
   </section>
 }
@@ -601,6 +601,8 @@ export function RunFailure({ run, runs = [run], agent, sending, onRetry, onConfi
   onRetry?(): void; onConfigure?(): void; onOpenRuntimeSetup?(): void; platform?: HostPlatformKey | null
 }) {
   const reason = run.failure ? runtimeFailureMessage(run.failure) : agentRunPresentation(run).label
+  // 共享层状态不改：只把这一条用户可见短词换成可翻译文案，业务语义仍是「尚未配置」。
+  const reasonText = reason === '尚未配置运行端' ? uiAttribute('尚未配置 AI 引擎') : reason
   const guidance = runRuntimeGuidance(agent)
   const adapter = agent?.runtimeConfiguration?.adapterKind ?? null
   // Mikka `messages/zh-CN.json:1047-1061`（`未检测到 Agent / 还没装 Agent / 怎么装 / 复制 {command}`）
@@ -610,18 +612,18 @@ export function RunFailure({ run, runs = [run], agent, sending, onRetry, onConfi
   const needsLogin = agent?.runtimeReadiness.blockers.some(blocker => /auth|login/.test(blocker.code)) ?? false
   const retryUx = manualRetryUx(run, runs)
   return <section className="ln-run-failure" role="alert" data-run-id={run.id} data-state="failed" aria-label="这次运行没有完成">
-    <p className="ln-run-failure-reason">{reason}</p>
+    <p className="ln-run-failure-reason">{reasonText}</p>
     {run.terminalReasonCode && <details className="ln-run-failure-code"><summary>错误码</summary><code>{run.terminalReasonCode}</code></details>}
-    {guidance && !guidance.available && <p className="ln-run-failure-state">{agent?.displayName || uiAttribute('当前助手')} · {guidance.status}。先配置好运行端，再重试这次请求。</p>}
+    {guidance && !guidance.available && <p className="ln-run-failure-state">{uiAttribute('{0} · {1}。先配置好 AI 引擎，再重试这次请求。', agent?.displayName || uiAttribute('当前助手'), guidance.status)}</p>}
     {guide && guidance && !guidance.available && <details className="ln-run-failure-guide" data-slot="run-install-guide">
       <summary>{needsLogin ? '怎么登录' : '还没装 Agent，怎么装'}</summary>
-      <RuntimeInstallationGuide id={`ln-run-failure-guide-${run.id}`} label={adapter ? adapterLabel(adapter) : '运行端'} guide={guide}
+      <RuntimeInstallationGuide id={`ln-run-failure-guide-${run.id}`} label={adapter ? adapterLabel(adapter) : uiAttribute('AI 引擎')} guide={guide}
         mode={needsLogin ? 'login' : 'install'} busy={false} checking={false} feedback={null}
         onCheck={() => onOpenRuntimeSetup?.()}/>
     </details>}
     <div className="ln-run-failure-actions">
       {retryUx !== 'hidden' && <button type="button" className="ln-action" disabled={sending || !onRetry || retryUx === 'automatic'} title={retryUx === 'automatic' ? '自动重试最多 3 次，全部失败后才需要手动重试。' : '重试前先检查已有成果，不重复外部操作。'} onClick={onRetry}>{sending ? '正在重试…' : retryUx === 'automatic' ? '自动重试中' : '重试'}</button>}
-      <button type="button" className="ln-action is-primary" disabled={!onConfigure} onClick={onConfigure}>去配置运行端</button>
+      <button type="button" className="ln-action is-primary" disabled={!onConfigure} onClick={onConfigure}>{uiAttribute('去配置 AI 引擎')}</button>
     </div>
   </section>
 }

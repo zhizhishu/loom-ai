@@ -202,7 +202,7 @@ describe('run failure block (Mikka thread-failure)', () => {
     expect(html).toContain('Claude Code 还没有可用的模型连接。')
     expect(html).toContain('runtime_not_configured')
     expect(html).toContain('重试')
-    expect(html).toContain('去配置运行端')
+    expect(html).toContain('去配置 AI 引擎')
   })
   it('falls back to the shared run label when Core sent no structured failure', () => {
     const html = renderToStaticMarkup(createElement(RunFailure, {
@@ -210,12 +210,12 @@ describe('run failure block (Mikka thread-failure)', () => {
       agent: profile({ runtimeConfiguration: null }), sending: false,
       onRetry: () => {}, onConfigure: () => {}
     }))
-    expect(html).toContain('尚未配置运行端')
+    expect(html).toContain('尚未配置 AI 引擎')
   })
   it('says the runtime is not configured where the user got stuck', () => {
     expect(runRuntimeGuidance(profile())).toEqual({ available: false, status: '未配置智能体' })
     expect(conversation({ snapshot: { agentRuns: [run({ failure: failure() })] } }))
-      .toContain('Nova · 未配置智能体。先配置好运行端，再重试这次请求。')
+      .toContain('Nova · 未配置智能体。先配置好 AI 引擎，再重试这次请求。')
   })
   it('keeps the failed lane visible as automatic while its watchdog retry is running', () => {
     const original = run({ automaticRetryEligible: true, failure: failure() })
@@ -237,7 +237,7 @@ describe('run failure block (Mikka thread-failure)', () => {
     expect(runRuntimeGuidance(ready)).toEqual({ available: true, status: '可用' })
     const html = conversation({ agents: [ready], snapshot: { agentRuns: [run({ failure: failure() })] } })
     expect(html).not.toContain('未配置智能体')
-    expect(html).toContain('去配置运行端')
+    expect(html).toContain('去配置 AI 引擎')
   })
   it('treats a configured runtime that cannot launch as unavailable, not as missing', () => {
     expect(runRuntimeGuidance(profile({

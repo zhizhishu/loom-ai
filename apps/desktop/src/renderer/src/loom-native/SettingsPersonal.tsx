@@ -130,14 +130,14 @@ export function AccountSection({ theme, onLogout, onRefreshWorkspace, onAccountD
       <CurrentUserProfileEditorLazy embedded onStateChange={reportDraft}/>
     </LazyPanel>}
     <SettingsSection id="settings-connection" title={t('当前连接')}>
-      <SettingRow icon="globe" title={t('当前主机')} description={t('本机执行、文件、运行端与助手配置都来自这个 Host；刷新只重新读取，不修改任何数据。')}>
+      <SettingRow icon="globe" title={t('当前主机')} description={t('本机执行、文件、AI 引擎与助手配置都来自当前连接的 LOOM；刷新只重新读取，不修改任何数据。')}>
         {onRefreshWorkspace
           ? <button type="button" className="ln-action" onClick={() => onRefreshWorkspace()}>{t('刷新工作空间')}</button>
           : <span className="ln-settings-value">{t('此连接没有提供刷新入口。')}</span>}
       </SettingRow>
     </SettingsSection>
     {onLogout && <SettingsSection id="settings-signout" title={t('退出')}>
-      <SettingRow title={t('退出当前连接')} description={t('退出后回到登录；这台电脑上的文件与运行端配置不会被删除。')}>
+      <SettingRow title={t('退出当前连接')} description={t('退出后回到登录；这台电脑上的文件与 AI 引擎配置不会被删除。')}>
         <button type="button" className="ln-action is-danger" onClick={onLogout}>{t('退出当前连接')}</button>
       </SettingRow>
     </SettingsSection>}

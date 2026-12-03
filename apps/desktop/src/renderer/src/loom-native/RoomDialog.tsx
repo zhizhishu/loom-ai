@@ -53,7 +53,7 @@ const MEMBER_RUNTIME_META: Record<string, { mark: string; label: string }> = {
 function memberRuntimeFacts(agent: AgentProfile | undefined): { kind: string | null; runtimeLabel: string; state: string; stateLabel: string } {
   if (!agent) return { kind: null, runtimeLabel: '状态未确认', state: 'unknown', stateLabel: '状态未确认' }
   const kind = agent.runtimeConfiguration?.adapterKind ?? null
-  const runtimeLabel = kind ? MEMBER_RUNTIME_META[kind]?.label ?? kind : '未配置运行端'
+  const runtimeLabel = kind ? MEMBER_RUNTIME_META[kind]?.label ?? kind : uiAttribute('未配置 AI 引擎')
   if (agent.presence === 'away') return { kind, runtimeLabel, state: 'away', stateLabel: '离开' }
   const readiness = agent.runtimeReadiness?.status
   if (readiness === 'ready' || readiness === 'light_ready') return { kind, runtimeLabel, state: 'ready', stateLabel: '在线' }
@@ -67,7 +67,7 @@ function MemberRuntimeLine({ agent }: { agent: AgentProfile | undefined }) {
   const facts = memberRuntimeFacts(agent)
   const meta = facts.kind ? MEMBER_RUNTIME_META[facts.kind] : undefined
   return <span className="ln-member-runtime-line">
-    <span className={`ln-member-runtime-badge${facts.kind ? ` is-${facts.kind}` : ' is-missing'}`} aria-label={`运行端：${facts.runtimeLabel}`}>
+    <span className={`ln-member-runtime-badge${facts.kind ? ` is-${facts.kind}` : ' is-missing'}`} aria-label={uiAttribute('AI 引擎：{0}', facts.runtimeLabel)}>
       {facts.kind ? <i aria-hidden="true">{meta?.mark ?? facts.kind.slice(0, 1)}</i> : <i aria-hidden="true">—</i>}
       <b>{facts.runtimeLabel}</b>
     </span>
@@ -247,7 +247,7 @@ export function RoomDialog({ open, environment, agents, initialAgentId, initialM
           <Icon name="files" size={14}/><span><strong>{choice.name}</strong><small>{choice.projectPath}</small></span>
         </button>)}
       </div>}
-      {workspaceReadError && <p className="ln-native-help">已有项目暂时读取失败，仍可用“浏览目录”从当前 Host 显式选择。</p>}
+      {workspaceReadError && <p className="ln-native-help">{uiAttribute('已有项目暂时读取失败，仍可用“浏览目录”从当前连接的电脑显式选择。')}</p>}
       {defaultRootError&&<p className="ln-native-help" role="status">已保存的默认项目目录未通过主机重新验证，未自动授权。请重新从主机选择目录。</p>}
       {draft.workspace && <button type="button" className="ln-text-action" disabled={busy || creationUnknown} onClick={() => patch({ workspace: null })}>改用快速对话目录</button>}
       <details className="ln-room-help"><summary>目录权限说明</summary><p>选择已有项目或通过主机挑选新目录；不会自动开放磁盘上的其他目录。</p><p>跨目录任务需要目标工具与主机另外授权，不会因为设定默认工作区就获得跨目录写入权限。</p></details>

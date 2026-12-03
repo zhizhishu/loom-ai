@@ -402,7 +402,7 @@ export function CloudAccountsSection({ environment, theme }: { environment: Busi
     {list.refreshError && <FormMessage error>刷新失败，保留上次结果。 {list.refreshError}</FormMessage>}
     {issued && <div className="ln-review-card" data-cloud-issued="">
       <h3>已新建「{issued.user.displayName}」</h3>
-      <p>这串口令只显示这一次。现在复制给 Ta，关掉这张卡片后 Host 不会再交回它。</p>
+      <p>{uiAttribute('这串口令只显示这一次。现在复制给 Ta，关掉这张卡片后 LOOM 服务不会再交回它。')}</p>
       <pre>{issued.token}</pre>
       <div className="ln-form-actions">
         <small aria-live="polite">{copied === 'done' ? '已复制到剪贴板。' : copied === 'failed' ? '复制未成功，请手动选中口令再复制。' : '口令不写进本机存储，也不进日志。'}</small>
@@ -418,7 +418,7 @@ export function CloudAccountsSection({ environment, theme }: { environment: Busi
     </div>
     {formError && <FormMessage error>{formError}</FormMessage>}
     <footer className="ln-form-actions">
-      <small>账号只允许小写字母、数字和 -；重名与容量由 Host 裁决。</small>
+      <small>{uiAttribute('账号只允许小写字母、数字和 -；重名与容量由 LOOM 服务裁决。')}</small>
       <button type="button" className="ln-action is-primary" disabled={busy} onClick={() => { void create() }}>{creating ? '新建中…' : '新建账号'}</button>
     </footer>
     {list.users === null
@@ -441,8 +441,8 @@ export function CloudAccountsSection({ environment, theme }: { environment: Busi
           : <button type="button" className="ln-action" aria-disabled={removing !== null || undefined}
             onClick={() => { if (removing !== null) return; setRemoveError(''); setConfirming(user) }}>{removing === user.id ? '移除中…' : '移除账号'}</button>}
       </article>)}
-    <p className="ln-native-help">账号名册来自 Host。移除账号后它不能再登录这台 Host；群里是否还留着它的成员记录由 Host 裁决。</p>
-    <SurfaceDialog open={confirming !== null} title="移除这个云账号？" description="它不能再登录这台 Host，这个操作不能撤销。"
+    <p className="ln-native-help">{uiAttribute('账号名册来自 LOOM 服务。移除账号后它不能再登录这份 LOOM 服务；群里是否还留着它的成员记录由 LOOM 服务裁决。')}</p>
+    <SurfaceDialog open={confirming !== null} title="移除这个云账号？" description={uiAttribute('它不能再登录这份 LOOM 服务，这个操作不能撤销。')}
       theme={theme} className="ln-room-dialog" onClose={() => { if (removing === null) setConfirming(null) }}>
       <div className="ln-room-content">{confirming && <>
         <div className="ln-review-card">
