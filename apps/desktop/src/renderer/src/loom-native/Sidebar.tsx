@@ -20,16 +20,16 @@ function formatConversationTime(timestamp: string | null): string {
   const dayStart = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
   const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000)
   if (days <= 0) return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  if (days === 1) return '昨天'
+  if (days === 1) return uiAttribute('昨天')
   if (days < 7) return date.toLocaleDateString([], { weekday: 'short' })
   return date.toLocaleDateString([], { month: 'numeric', day: 'numeric', ...(date.getFullYear() === now.getFullYear() ? {} : { year: '2-digit' as const }) })
 }
 
 function assistantStatus(agent: AgentProfile): string {
-  if (agent.presence === 'away') return '离开'
-  if (agent.runtimeReadiness?.status === 'needs_attention') return '需处理'
-  if (agent.runtimeReadiness?.status === 'ready' || agent.runtimeReadiness?.status === 'light_ready') return '在线'
-  return agent.presence === 'present' ? '在线' : ''
+  if (agent.presence === 'away') return uiAttribute('离开')
+  if (agent.runtimeReadiness?.status === 'needs_attention') return uiAttribute('需处理')
+  if (agent.runtimeReadiness?.status === 'ready' || agent.runtimeReadiness?.status === 'light_ready') return uiAttribute('在线')
+  return agent.presence === 'present' ? uiAttribute('在线') : ''
 }
 
 export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onCollapse, onEditAssistant, loading, groupRosters, hidden = [], onRestoreHidden, firstRunThreadId = null }: {
@@ -84,19 +84,19 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
     return item.subtitle || uiAttribute('开始对话')
   }
 
-  return <aside className="ln-sidebar" aria-label="会话列表">
-    <header className="ln-sidebar-head"><LoomMark/><div className="ln-sidebar-tools"><IconButton icon="panel" label="收起会话列表" onClick={onCollapse}/><IconButton icon="plus" label="新建群聊" onClick={onCreate}/></div></header>
+  return <aside className="ln-sidebar" aria-label={uiAttribute('会话列表')}>
+    <header className="ln-sidebar-head"><LoomMark/><div className="ln-sidebar-tools"><IconButton icon="panel" label={uiAttribute('收起会话列表')} onClick={onCollapse}/><IconButton icon="plus" label={uiAttribute('新建群聊')} onClick={onCreate}/></div></header>
     <div className="ln-conversations">
-      {loading && items.length === 0 && <div className="ln-loading" role="status">正在读取会话…</div>}
+      {loading && items.length === 0 && <div className="ln-loading" role="status">{uiAttribute('正在读取会话…')}</div>}
       {primaryAgent && primaryItem && <div className={`ln-primary-hero ${selectedId === primaryItem.id ? 'is-selected' : ''}`}>
         <button type="button" className="ln-primary-hero-main" onClick={() => onSelect(primaryItem)} aria-current={selectedId === primaryItem.id ? 'page' : undefined}
           aria-label={`${displayAgentName(primaryAgent)}，${assistantStatus(primaryAgent) || uiAttribute('助手')}${primaryItem.unread ? `，${uiAttribute('有未读消息')}` : ''}`}>
           <Avatar agent={primaryAgent} size={48}/>
           <span className="ln-primary-copy"><strong>{displayAgentName(primaryAgent)}<em>{uiAttribute('主助手')}</em></strong><span>{displayAgentRole(primaryAgent) || (primaryItem.subtitleOrigin === 'lead-name' ? displayAgentName(primaryAgent) : primaryItem.subtitle) || assistantStatus(primaryAgent) || uiAttribute('点击进入对话')}</span></span>
-          {primaryItem.unread && <i className="ln-unread-dot" aria-label="有未读消息"/>}
+          {primaryItem.unread && <i className="ln-unread-dot" aria-label={uiAttribute('有未读消息')}/>}
         </button>
         {onEditAssistant && <button type="button" className="ln-conversation-edit ln-primary-edit" aria-label={`${uiAttribute('编辑助手')}：${displayAgentName(primaryAgent)}`}
-          title="编辑这个助手的资料、能力和运行配置" onClick={() => onEditAssistant(primaryAgent.agentId)}>
+          title={uiAttribute('编辑这个助手的资料、能力和运行配置')} onClick={() => onEditAssistant(primaryAgent.agentId)}>
           <Icon name="settings" size={14}/></button>}
       </div>}
       {listRows.map(item => {
@@ -119,20 +119,20 @@ export function Sidebar({ agents, items, selectedId, onSelect, onCreate, onColla
           </button>
           {onEditAssistant && item.agentId && agent && <button type="button"
             className="ln-conversation-edit" aria-label={`${uiAttribute('编辑助手')}：${agent ? displayAgentName(agent) : rowTitle(item, agent)}`}
-            title="编辑这个助手的资料、能力和运行配置" onClick={() => onEditAssistant(item.agentId!)}>
+            title={uiAttribute('编辑这个助手的资料、能力和运行配置')} onClick={() => onEditAssistant(item.agentId!)}>
             <Icon name="settings" size={14}/></button>}
         </div>
       })}
-      {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>还没有对话</EmptyTitle><EmptyDescription>先建一个群聊，或从左侧 ＋ 开始单聊。</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>新建群聊</button></EmptyContent></Empty>}
+      {!loading && rows.length === 0 && <Empty className="ln-sidebar-empty"><EmptyHeader><EmptyMedia variant="icon"><Icon name="chat" size={18}/></EmptyMedia><EmptyTitle>{uiAttribute('还没有对话')}</EmptyTitle><EmptyDescription>{uiAttribute('先建一个群聊，或从左侧 ＋ 开始单聊。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{uiAttribute('新建群聊')}</button></EmptyContent></Empty>}
     </div>
     {hidden.length > 0 && <div className="ln-hidden">
       <button type="button" className="ln-hidden-toggle" aria-expanded={showHidden} onClick={() => setShowHidden(value => !value)}>
-        <Icon name="panel" size={14}/><span>已隐藏</span><small>{hidden.length}</small>
+        <Icon name="panel" size={14}/><span>{uiAttribute('已隐藏')}</span><small>{hidden.length}</small>
       </button>
-      {showHidden && <div className="ln-hidden-list" role="list" aria-label="已隐藏的群">
+      {showHidden && <div className="ln-hidden-list" role="list" aria-label={uiAttribute('已隐藏的群')}>
         {hidden.map(row => <div className="ln-hidden-row" role="listitem" key={row.id}>
           <span title={formatThreadTitle({ id: row.id, title: row.title }, firstRunThreadId)}>{formatThreadTitle({ id: row.id, title: row.title }, firstRunThreadId)}</span>
-          <button type="button" className="ln-text-action" disabled={!onRestoreHidden} aria-label={`恢复：${row.title}`} onClick={() => onRestoreHidden?.(row.id)}>恢复</button>
+          <button type="button" className="ln-text-action" disabled={!onRestoreHidden} aria-label={uiAttribute('恢复：{0}', row.title)} onClick={() => onRestoreHidden?.(row.id)}>{uiAttribute('恢复')}</button>
         </div>)}
       </div>}
     </div>}

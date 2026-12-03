@@ -129,7 +129,7 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
       <button type="button" className="ln-board-action" disabled={!item.threadId || !!error} onClick={() => openCard(item)}>{item.bucket === 'review' ? t('查看成果') : t('打开会话')}</button>
     </article>
   }
-  return <SurfaceDialog open={open} onClose={onClose} theme={theme} title={t('协作面板')} description={t('按工作项只读投影 · 要你处理、工作中、待查看')}>
+  return <SurfaceDialog open={open} onClose={onClose} theme={theme} title={t('协作面板')} description={t('按任务查看 · 要你处理、工作中、待查看')}>
     <section className="ln-bot-board">
       <div className="ln-bot-board-header">
         <div className="ln-bot-board-toolbar"><button type="button" onClick={() => void reload().catch(quiet)}>{t('刷新看板')}</button><button type="button" onClick={onCreate}>{t('新建助手')}</button></div>
@@ -146,7 +146,7 @@ export function BotBoard({ open, agents, conversations, missions, bundles, error
         const columnCards = visible.filter(item => item.bucket === column.bucket)
         return <section key={column.bucket} className="ln-board-column"><h3><Icon name={column.icon} size={15}/><span>{t(column.label)}</span><small>{columnCards.length}</small></h3>{columnCards.map(card)}{!!visible.length && (filter === 'all' || column.bucket === filter) && !columnCards.length && <p className="ln-board-column-empty">{t('暂无工作项')}</p>}</section>
       })}</div>
-      {!cards.length && !error && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>{t('还没有工作项')}</EmptyTitle><EmptyDescription>{t('看板按要你处理、工作中、待查看投影工作项；先创建一个工作项，或新建一位助手开始协作。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{t('新建助手')}</button></EmptyContent></Empty>}
+      {!cards.length && !error && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="board" size={18}/></EmptyMedia><EmptyTitle>{t('还没有工作项')}</EmptyTitle><EmptyDescription>{t('看板只读展示要你处理、工作中、待查看的工作项；先创建一个工作项，或新建一位助手开始协作。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={onCreate}>{t('新建助手')}</button></EmptyContent></Empty>}
       {!!cards.length && !visible.length && <Empty className="ln-empty--inline"><EmptyHeader><EmptyMedia variant="icon"><Icon name="search" size={18}/></EmptyMedia><EmptyTitle>{t('没有匹配的工作项')}</EmptyTitle><EmptyDescription>{t('换一个关键词，或清除搜索和状态筛选。')}</EmptyDescription></EmptyHeader><EmptyContent><button type="button" onClick={() => { setQuery(''); setFilter('all') }}>{t('清除筛选')}</button></EmptyContent></Empty>}
       <details className="ln-bot-board-other"><summary>{t('空闲 {0} · 离线 {1}',idleCount,otherRows.length - idleCount)}</summary>{otherRows.map(row => onDetails
         ? <button type="button" key={row.key} className="ln-board-other-row" onClick={() => onDetails(row)}><span>{row.name}</span><small>{t(row.status)} · {row.runtimeLabel ?? t('未配置')}</small></button>

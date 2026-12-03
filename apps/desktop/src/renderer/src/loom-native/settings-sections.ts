@@ -41,7 +41,7 @@ export interface SettingsSectionDef {
 /** 分组标题同样参与搜索：中文界面按中文组名找，英文界面按英文组名找。 */
 export const SETTINGS_GROUP_TITLES: Record<SettingsSectionGroup, string> = { personal: 'Account', machine: 'Machine' }
 /** 中文源键，规则与 `title` 相同：画的时候才翻译。 */
-export const SETTINGS_GROUP_LABELS: Record<SettingsSectionGroup, string> = { personal: '个人', machine: '本机与运行' }
+export const SETTINGS_GROUP_LABELS: Record<SettingsSectionGroup, string> = { personal: '个人', machine: '电脑与引擎' }
 /** 分组顺序：与页面读完的先后一致，个人在前。 */
 export const SETTINGS_GROUPS: readonly SettingsSectionGroup[] = ['personal', 'machine']
 
@@ -56,7 +56,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   { id: 'about', group: 'personal', title: '关于', icon: 'info', keywords: '版本 更新 检查更新 安装 说明' },
   // 本机与运行（4）：这台机器的目录、运行端、连接与设备。
   { id: 'workspace', group: 'machine', title: '工作目录', icon: 'files', keywords: '项目 目录 默认运行根 工作区 收藏' },
-  { id: 'runtime', group: 'machine', title: '运行端', icon: 'branch', keywords: 'claude codex dsh pi 引擎 模型 安装 检查' },
+  { id: 'runtime', group: 'machine', title: 'AI 引擎', icon: 'branch', keywords: 'claude codex dsh pi 引擎 模型 安装 检查' },
   // 连接：MCP 与技能共用一页，页内分段由 McpConnections 自己的面板标题给出，页面仍画分区标题。
   { id: 'connections', group: 'machine', title: '连接', icon: 'globe', keywords: 'mcp skill 技能 规则 hook 能力 导入 工具连接' },
   { id: 'devices', group: 'machine', title: '设备', icon: 'computer', keywords: '节点 配对 执行 电脑 撤销 屏控 手机 登录设备' }

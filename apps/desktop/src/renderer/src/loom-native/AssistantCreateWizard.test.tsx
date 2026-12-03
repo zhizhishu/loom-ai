@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import * as ts from 'typescript'
+import english from '../locales/en.json'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BusinessEnvironment } from '../business-environment'
@@ -60,8 +63,8 @@ describe('assistant wizard first screen', () => {
     expect(html).not.toContain('继续配置')
     expect(html).not.toContain('创建助手</button>')
     // 运行端、能力、工作区都只在后续步骤里，首屏不出现它们的读取结果或错误。
-    expect(html).not.toContain('选择执行引擎')
-    expect(html).not.toContain('运行端读取失败')
+    expect(html).not.toContain('选择 AI 引擎')
+    expect(html).not.toContain('无法读取 AI 引擎')
   })
 
   it('keeps avatar picking out of the first decision', () => {
@@ -79,7 +82,7 @@ describe('assistant wizard first screen', () => {
     expect(html).not.toContain('ln-settings-card ln-wizard-persona-open')
     expect(html).not.toContain('角色与人格')
     expect(html).not.toContain('ln-starter-grid')
-    for (const label of ['身份', '形象', '运行方式', '选择能力', '工作区域', '准备完成']) expect(html).toContain(label)
+    for (const label of ['身份', '形象', '配置引擎', '选择能力', '工作区域', '准备完成']) expect(html).toContain(label)
   })
 
   it('keeps one primary action, disabled until a name exists', () => {
@@ -106,6 +109,39 @@ describe('assistant wizard draft recovery', () => {
   it('keeps a controlled avatar the user already picked', () => {
     const bot = 'rovai://member-avatar/bot/cat/f4c026/00000000-0000-4000-8000-000000000001/v1'
     expect(recoverAssistantDraft(draft({ avatarRef: bot }))?.avatarRef).toBe(bot)
+  })
+})
+
+describe('approved page English terminology', () => {
+  it('keeps active catalog values free of internal execution terms', () => {
+    const files = ['AssistantCreateWizard.tsx', 'AssistantStudio.tsx', 'assistant-onboarding.ts', 'assistant-service.ts', 'assistant-starters.ts', 'BotBoard.tsx', 'ComputerPanel.tsx', 'ComputerWorkspace.tsx', 'ComputerUnavailableHint.tsx', 'ComputerAgentAccess.tsx', 'Sidebar.tsx', 'SettingsMachine.tsx', 'settings-sections.ts', 'PairedDevicesSection.tsx']
+    const entries: Record<string, string> = english
+    const violations: string[] = []
+    for (const file of files) {
+      const text = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+      const visit = (node: ts.Node): void => {
+        if (ts.isStringLiteralLike(node)) {
+          const value = entries[node.text.trim()]
+          if (value && /\b(?:host|core|node|runtimes?)\b/i.test(value)) {
+            violations.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${value}`)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
+    expect(violations).toEqual([])
+  })
+})
+
+describe('assistant wizard diagnostic boundary', () => {
+  it('presents translated setup errors before showing raw messages in collapsed details', () => {
+    const source = readFileSync(new URL('./AssistantCreateWizard.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('uiAttribute(presentErrorMessage(error))')
+    expect(source).toContain("<details><summary>{uiAttribute('诊断详情')}</summary><pre>{error}</pre></details>")
+    expect(source).toContain("<details><summary>{uiAttribute('诊断详情')}</summary><code>pi_purge_requires_file_grant</code></details>")
+    expect(source).not.toContain('<FormMessage error>{error}</FormMessage>')
   })
 })
 

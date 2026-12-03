@@ -85,7 +85,7 @@ describe('settings page parts', () => {
   it('still renders the two groups inside the panel', () => {
     const html = sidebar('', { open: true })
     expect(html).toContain('个人')
-    expect(html).toContain('本机与运行')
+    expect(html).toContain('电脑与引擎')
     expect(html).toContain('class="ln-settings-nav"')
   })
   it('renders rows inside a borderless section', () => {
@@ -145,7 +145,7 @@ describe('settings page', () => {
     expect(h1(html)).toBe(1)
     expect(html).toContain('<h1 class="ln-settings-title">设备</h1>')
     expect(html).toContain('aria-label="设置：设备"')
-    expect(html).toContain('aria-label="执行节点"')
+    expect(html).toContain('aria-label="执行设备"')
     expect(html.match(/class="ln-settings-item/g)).toHaveLength(11)
   })
   it('draws one page title for the five rebuilt sections too', () => {
@@ -214,9 +214,9 @@ const devicesEnvironment = (devices: PairedDeviceView[] = [phoneDevice]) => ({
 describe('paired login devices', () => {
   it('mounts the login-device block before the execution-node block', () => {
     const html = renderPage('devices', devicesEnvironment())
-    expect(html).toContain('aria-label="执行节点"')
+    expect(html).toContain('aria-label="执行设备"')
     expect(html).toContain('aria-label="登录设备"')
-    expect(html.indexOf('aria-label="登录设备"')).toBeLessThan(html.indexOf('aria-label="执行节点"'))
+    expect(html.indexOf('aria-label="登录设备"')).toBeLessThan(html.indexOf('aria-label="执行设备"'))
     expect(html).toContain('正在读取登录设备')
     expect(h1(html)).toBe(1)
   })

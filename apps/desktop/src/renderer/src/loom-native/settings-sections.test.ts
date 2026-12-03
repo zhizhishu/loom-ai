@@ -29,7 +29,7 @@ describe('settings sections table', () => {
   })
   it('filters the sidebar by title, group label and keywords', () => {
     expect(visible('设备')).toEqual(['devices'])
-    expect(visible('本机与运行')).toEqual(['workspace', 'runtime', 'connections', 'devices'])
+    expect(visible('电脑与引擎')).toEqual(['workspace', 'runtime', 'connections', 'devices'])
     expect(visible('mcp')).toContain('connections')
     expect(visible('zzzz')).toEqual([])
   })

@@ -195,7 +195,7 @@ function optionFor(
 export async function readAssistantRuntimeOptions(client: Reader): Promise<AssistantRuntimeOption[]> {
   const installations = await client.request<AdapterInstallation[] | null>('runtime.installations.list')
   if (!Array.isArray(installations)) {
-    throw new Error(uiAttribute('智能体安装列表读取结果不可用，请重试。'))
+    throw new Error(uiAttribute('AI 引擎安装列表暂时无法读取。'))
   }
   return ASSISTANT_RUNTIME_KINDS.map(kind => optionFor(kind, installations))
 }
@@ -343,11 +343,11 @@ export function assistantRuntimeAvailabilityLabel(option: AssistantRuntimeOption
   const builtinPrimary = ASSISTANT_RUNTIME_REGISTRY[option.kind].builtinPrimary
   if (!option.usable) {
     return builtinPrimary
-      ? '内置主助手需要连接本机 Pi 运行环境'
-      : option.installation ? '需要检查配置' : '主机尚未发现'
+      ? uiAttribute('内置主助手需要连接本机 Pi')
+      : option.installation ? uiAttribute('需要检查配置') : uiAttribute('主机尚未发现')
   }
-  const models = `${option.models.length} 个可选模型${option.models.length === 0 ? ' · 默认模型需运行验证' : ''}`
-  return builtinPrimary ? `内置 · 主助手默认大脑 · ${models}` : models
+  const models = uiAttribute('{0} 个可选模型', option.models.length) + (option.models.length === 0 ? uiAttribute(' · 默认模型需运行验证') : '')
+  return builtinPrimary ? uiAttribute('内置 · 主助手默认大脑 · {0}', models) : models
 }
 
 /** Save one exact-version Runtime choice; returns the receipt's new profile version. */
@@ -367,7 +367,7 @@ export async function saveAssistantRuntime({
     || (choice.piPurge.mode !== 'off' && choice.piPurge.mode !== 'append')
     || new TextEncoder().encode(choice.piPurge.persona).byteLength > 16 * 1024
     || (choice.piPurge.mode === 'append' && !choice.piPurge.persona.trim()))) {
-    throw new Error(uiAttribute('Pi Purge 仅允许 Pi 的 Off/Append，开启时必须填写不超过 16 KB 的人格提示词。'))
+    throw new Error(uiAttribute('助手人格仅支持 Pi，可关闭或补充设定；开启时必须填写不超过 16 KB 的人格提示词。'))
   }
   const command = {
     agentId: agent.agentId,

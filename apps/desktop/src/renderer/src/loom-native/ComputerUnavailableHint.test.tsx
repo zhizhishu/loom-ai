@@ -96,7 +96,7 @@ describe('computerHintModel 出现条件', () => {
     expect(model.show).toBe(true)
     expect(model.reason).toBe('check-failed')
     expect(model.retry.disabled).toBe(false)
-    expect(model.message).toContain('没能确认这台电脑的状态')
+    expect(model.message).toBe('这台电脑的状态未确认，画面暂不可用。')
   })
 
   it('上一次读到健康状态但本次读取失败时也不冒充健康', () => {
@@ -158,7 +158,7 @@ describe('ComputerUnavailableHintView 渲染', () => {
     expect(closed).toContain(`id="${COMPUTER_HINT_HELP_ID}"`)
     expect(closed).toMatch(new RegExp(`id="${COMPUTER_HINT_HELP_ID}"[^>]*hidden`))
     expect(open).not.toMatch(new RegExp(`id="${COMPUTER_HINT_HELP_ID}"[^>]*hidden`))
-    expect(open).toContain('屏控必须由目标 Host 提供并单独授权')
+    expect(open).toContain('要控制的电脑必须支持屏控并单独授权')
     expect(open).not.toContain('<a')
   })
 
@@ -168,7 +168,7 @@ describe('ComputerUnavailableHintView 渲染', () => {
 
   it('状态读取失败时提示带齐三个控件，且仍无外链', () => {
     const html = markup({ status: null, statusFailed: true })
-    expect(html).toContain('没能确认这台电脑的状态')
+    expect(html).toContain('这台电脑的状态未确认，画面暂不可用。')
     expect(html.match(/type="button"/g)).toHaveLength(3)
     expect(button(html, '重新检查')).not.toBe(null)
     expect(button(html, '重新检查')).not.toContain('disabled')
