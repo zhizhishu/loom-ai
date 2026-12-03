@@ -1177,6 +1177,37 @@ describe('web boundary cloud people', () => {
     await expect(lenient.restore()).resolves.toBe(true)
     expect(lenient.cloudUser).toBeNull()
   })
+  it('accepts and restores cloud member sessions without owner editorProof or ownerId and allows switching cloud accounts after logout', async () => {
+    const ownerUser = { id: 'u-owner', displayName: '管理员', role: 'owner' as const }
+    const memberUser = { id: 'u-member-1', displayName: '成员 A', role: 'member' as const }
+    const memberClientId = 'f'.repeat(64)
+    const resumeBodies: unknown[] = []
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).endsWith('/login')) return Response.json({ ...identity, cloudUser: ownerUser })
+      if (String(url).endsWith('/logout')) return new Response(null, { status: 204 })
+      if (String(url).endsWith('/auth/invite/redeem')) return Response.json({ ticket: '9'.repeat(64) })
+      if (String(url).endsWith('/login-ticket')) {
+        return Response.json({ protocolVersion: 5, token: 'e'.repeat(64), clientId: memberClientId, cloudUser: memberUser, channels: 'unsupported' })
+      }
+      if (String(url).endsWith('/session')) {
+        resumeBodies.push(JSON.parse(String(init?.body ?? '{}')))
+        return Response.json({ protocolVersion: 5, clientId: memberClientId, cloudUser: memberUser, channels: 'unsupported' })
+      }
+      return Response.json({ result: {} })
+    })
+    const tab = memory(), auth = durable()
+    const client = new ConsoleClient(origin, fetcher, tab, auth)
+    await client.login('d'.repeat(64))
+    await client.logout()
+    await client.redeemInvite({ inviteToken: 'inv-1', account: 'member-a', password: 'password-1234' })
+    expect(client.authenticated).toBe(true)
+    expect(client.cloudUser).toEqual(memberUser)
+    expect(await auth.read()).toMatchObject({ token: 'e'.repeat(64), ownerId: 'member:u-member-1', cloudUser: memberUser })
+    const reloaded = new ConsoleClient(origin, fetcher, memory(), auth)
+    await expect(reloaded.restore()).resolves.toBe(true)
+    expect(reloaded.cloudUser).toEqual(memberUser)
+    expect(resumeBodies).toEqual([{ fork: false }])
+  })
 })
 
 // 账号页与管理台的线路契约：路由、方法、body 必须与服务端 deny_unknown_fields 的 schema 一致；

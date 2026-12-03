@@ -897,21 +897,26 @@ export class ConsoleClient {
     this.#confirmedDeviceId = null
     const source = authentication
     const generation = this.#generation
-    const newEditor = fork || !saved
     this.#token = source.token
     this.#attemptedRestoreToken = source.token
     this.#cloudUser = readCloudUser(source.cloudUser)
+    const isMemberRestore = this.#cloudUser?.role === 'member'
+    const newEditor = !isMemberRestore && (fork || !saved)
     try {
       const resume = async (forkEditor: boolean) => await this.#json<SessionResponse>('session', { method: 'POST', body: JSON.stringify({ ...(saved && !forkEditor ? { editor: saved.editor } : {}), fork: forkEditor }) })
       let editorForked = newEditor
       let response: SessionResponse
       try { response = await resume(newEditor) } catch (error) {
-        if (newEditor || !(error instanceof EditorResumeDenied)) throw error
+        if (newEditor || isMemberRestore || !(error instanceof EditorResumeDenied)) throw error
         this.#editor = null
         editorForked = true
         response = await resume(true)
       }
-      if (response.ownerId !== source.ownerId || (!editorForked && response.clientId !== saved?.editor.clientId)) throw new Error('服务或编辑归属已变化，无法恢复当前页面。')
+      const responseCloudUser = response.cloudUser !== undefined ? readCloudUser(response.cloudUser) : this.#cloudUser
+      const responseOwnerId = typeof response.ownerId === 'string'
+        ? response.ownerId
+        : responseCloudUser?.role === 'member' ? `member:${responseCloudUser.id}` : undefined
+      if (responseOwnerId !== source.ownerId || (!editorForked && saved && response.clientId !== saved.editor.clientId)) throw new Error('服务或编辑归属已变化，无法恢复当前页面。')
       this.#acceptSession({ ...response, token: editorForked ? response.token : source.token })
       await this.#rememberDevice(response.deviceId)
       await this.#saveAuthentication(source.token)
@@ -1019,17 +1024,38 @@ export class ConsoleClient {
   #acceptSession(session: SessionResponse): void {
     if (session.protocolVersion !== HOST_WEB_PROTOCOL_VERSION) throw new Error('网页端与服务的版本不一致，请使用同一版本。')
     if (typeof session.token !== 'string' || !/^[a-f0-9]{64}$/.test(session.token)) throw new Error('会话响应无效。')
-    if (typeof session.clientId !== 'string' || !/^[a-f0-9]{64}$/.test(session.clientId)
-      || typeof session.editorProof !== 'string' || !/^[a-f0-9]{64}$/.test(session.editorProof)
-      || typeof session.ownerId !== 'string') throw new Error('编辑归属响应无效。')
-    if (this.#ownerId !== null && this.#ownerId !== session.ownerId) throw new Error('Owner 已变化，请先保存当前编辑并切换连接。')
+    const cloudUser = session.cloudUser !== undefined ? readCloudUser(session.cloudUser) : this.#cloudUser
+    const isMember = cloudUser?.role === 'member'
+    if (typeof session.clientId !== 'string' || !/^[a-f0-9]{64}$/.test(session.clientId)) throw new Error('编辑归属响应无效。')
+    let nextEditor: { clientId: string; proof: string } | null
+    let nextOwnerId: string
+    if (isMember) {
+      if (!cloudUser?.id) throw new Error('编辑归属响应无效。')
+      if (session.editorProof !== undefined && session.editorProof !== null && (typeof session.editorProof !== 'string' || !/^[a-f0-9]{64}$/.test(session.editorProof))) throw new Error('编辑归属响应无效。')
+      nextEditor = typeof session.editorProof === 'string' ? { clientId: session.clientId, proof: session.editorProof } : null
+      nextOwnerId = typeof session.ownerId === 'string' ? session.ownerId : `member:${cloudUser.id}`
+    } else {
+      if (typeof session.editorProof !== 'string' || !/^[a-f0-9]{64}$/.test(session.editorProof)
+        || typeof session.ownerId !== 'string') throw new Error('编辑归属响应无效。')
+      nextEditor = { clientId: session.clientId, proof: session.editorProof }
+      nextOwnerId = session.ownerId
+    }
+    if (this.#ownerId !== null && this.#ownerId !== nextOwnerId) {
+      if (!cloudUser || this.pendingCommandCount > 0 || this.#pendingUploads.size > 0) {
+        throw new Error('Owner 已变化，请先保存当前编辑并切换连接。')
+      }
+      this.#editor = null
+      this.#ownerId = null
+      this.#storage?.removeItem(RECOVERY_KEY)
+      this.clearEditingRecovery()
+    }
     if (this.#editor !== null && this.#editor.clientId !== session.clientId) throw new Error('编辑归属已变化，无法把当前编辑转交给新的草稿身份。')
     if (session.deviceId !== undefined && session.deviceId !== null && session.deviceId !== '' && !validDeviceId(session.deviceId)) throw new Error('设备响应无效。')
     this.#acceptTiming(session)
-    this.#editor = { clientId: session.clientId, proof: session.editorProof }
-    this.#ownerId = session.ownerId
+    this.#editor = nextEditor
+    this.#ownerId = nextOwnerId
     // A session reply may omit the cloud identity (older Host); the last Host-declared value stays.
-    if (session.cloudUser !== undefined) this.#cloudUser = readCloudUser(session.cloudUser)
+    if (session.cloudUser !== undefined) this.#cloudUser = cloudUser
     this.#channels = session.channels === 'desktop' ? 'desktop' : 'unsupported'
     this.#uploadMaxBytes = typeof session.fileTransfers?.uploadMaxBytes === 'number' && Number.isSafeInteger(session.fileTransfers.uploadMaxBytes) && session.fileTransfers.uploadMaxBytes >= 0
       ? Math.min(512 * 1024 * 1024, session.fileTransfers.uploadMaxBytes) : 20 * 1024 * 1024
@@ -1156,7 +1182,7 @@ export class ConsoleClient {
         // Host is authoritative at expiry, including when the browser's clock
         // moved. A 401 drops only authentication, never the tab's editing data.
         if (this.#localExpiry !== null && this.#localExpiry <= this.#now()) {
-          const verified = await this.#json<SessionResponse>('session', { method: 'POST', body: JSON.stringify({ editor: this.#editor, fork: false }) })
+          const verified = await this.#json<SessionResponse>('session', { method: 'POST', body: JSON.stringify({ ...(this.#editor ? { editor: this.#editor } : {}), fork: false }) })
           this.#acceptTiming(verified)
           if (this.#localExpiry === null || this.#localExpiry - this.#now() > this.#renewalWindow) return
         }

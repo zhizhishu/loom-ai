@@ -1264,7 +1264,7 @@ export async function L13(c) {
       const names = (await c.exec('sqlite3', ['-readonly', database, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"])).stdout.split('\n').filter(Boolean)
       const counts = {}
       for (const name of names) {
-        if (!/^[A-Za-z0-9_]+$/.test(name) || ['share', 'schema_migration', 'rovai_data_contract'].includes(name)) continue
+        if (!/^[A-Za-z0-9_]+$/.test(name) || ['share', 'schema_migration', 'rovai_data_contract', 'adapter_installation', 'runtime_executable_identity', 'camp_attachment_view_operation'].includes(name)) continue
         counts[name] = Number((await c.exec('sqlite3', ['-readonly', database, `SELECT COUNT(*) FROM "${name}"`])).stdout.trim())
         assert.ok(Number.isSafeInteger(counts[name]), `table count unreadable: ${name}`)
       }

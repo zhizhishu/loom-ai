@@ -424,8 +424,15 @@ async function ensureMFixture(c, kind = 'main') {
     assert.equal(saved.modelId, provider.modelId, 'Pi provider modelId was not saved')
     assert.equal(saved.api, provider.api, 'Pi provider protocol was not saved')
     assert.equal(saved.keyConfigured, true, `Pi provider key is not configured; set ${provider.gatewayEnv} in the runner environment (never persisted)`)
-    const profiles = await fixture.host.request('members.list')
-    const builtins = profiles.filter(row => row.isBuiltinPiPrimary === true)
+    let builtins = []
+    const bindDeadline = Date.now() + 30000
+    for (;;) {
+      const profiles = await fixture.host.request('members.list')
+      builtins = profiles.filter(row => row.isBuiltinPiPrimary === true)
+      if (builtins.length === 1 && JSON.stringify(builtins[0].runtimeConfiguration?.model ?? {}).includes(provider.modelId)) break
+      if (Date.now() >= bindDeadline) break
+      await sleep(500)
+    }
     assert.equal(builtins.length, 1, 'the seeded Pi primary assistant is missing or ambiguous')
     fixture.assistants.main = { agentId: builtins[0].agentId, displayName: builtins[0].displayName, profile: builtins[0] }
     assert.ok(JSON.stringify(builtins[0].runtimeConfiguration?.model ?? {}).includes(provider.modelId),

@@ -235,6 +235,7 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
     LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin,
     LANG: 'C', TZ: 'UTC',
     ...(detached ? { LOOM_COSPAN_DISPATCH: '1', LOOM_COSPAN_TRANSPORT: config.cospanTransport, LOOM_COSPAN_NODE: config.cospanNode, LOOM_COSPAN_ENTRY: config.cospanEntry, LOOM_COSPAN_TOOL_DIRS: config.cospanToolDirs } : {}),
+    ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}),
     ...((mockCodex || config.codexCli) ? { ROVAI_CODEX_BIN: codexPath, CODEX_BIN: codexPath } : {}),
     ...(config.dshCli && !mockCodex ? { ROVAI_DSH_BIN: config.dshCli, DSH_BIN: config.dshCli } : {}),
     ...passedEnv
@@ -352,9 +353,13 @@ async function provisionRoom(c, fixture, kind, label) {
   assert.equal(created.status, 'applied', `members.create refused for ${label}`)
   const agentId = created.payload.agentId
   const profile = await fixture.host.request('members.get', { agentId })
+  if (kind === 'pi') {
+    const snap = await fixture.host.request('pi.modelProvider.get')
+    await fixture.host.request('pi.modelProvider.save', { baseUrl: 'https://oct.agent-ai.vip/v1', modelId: MODEL, api: 'openai-completions', keyRevision: snap.keyRevision ?? 0 })
+  }
   const configured = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
     agentId, expectedVersion: profile.version, adapterKind: kind,
-    model: { mode: 'explicit', modelId: MODEL, options: {} },
+    model: { mode: 'explicit', modelId: kind === 'pi' ? `pi://model?provider=loom&id=${MODEL}` : MODEL, options: {} },
     permissions: { adapterKind: kind, schemaVersion: 1, values: kind === 'pi' ? { loom_file_access: 'workspace_read_write' } : { sandbox_mode: 'workspace-write', approval_policy: 'never' } } } })
   assert.equal(configured.status, 'applied', `members.runtime.set refused for ${label}`)
   const camp = await fixture.host.request('camps.create', { commandId: randomUUID(), name: `${label} 房间`, workspace: { projectPath: workspace }, memberAgentIds: [agentId], defaultLeadAgentId: agentId, collaborationMode: 'peer' })
