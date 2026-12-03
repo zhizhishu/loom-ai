@@ -390,7 +390,22 @@ export async function W17(c) {
   await c.shots('recovered')
 }
 export async function W18(c) {
-  requireValue(c.ownerClaimed, 'W03 owner prerequisite missing'); await inspectA(c)
+  requireValue(c.ownerClaimed, 'W03 owner prerequisite missing')
+  if (c.options.auth?.mailSink?.origin) {
+    if (c.identity) await logout(c)
+    await navigate(c)
+    const forgot = `[...document.querySelectorAll('.web-login a, .web-login button')].find(e => /忘记密码/.test(e.textContent || ''))`
+    if (await c.browser.evaluate(`!!(${forgot})`)) {
+      await c.browser.click(forgot)
+      await c.browser.wait(`!!(document.querySelector('.web-login input[type=email]') || document.querySelector('#web-login-account'))`)
+      const emailInput = (await c.browser.evaluate('!!document.querySelector(".web-login input[type=email]")')) ? '.web-login input[type=email]' : '#web-login-account'
+      await fill(c, emailInput, `${c.aAccount}@fixture.test`)
+      await c.browser.click(`document.querySelector('.web-login form button[type=submit]') || [...document.querySelectorAll('.web-login button')].find(e => /提交|发送|确定|重置/.test(e.textContent || ''))`)
+      await c.browser.wait(`!!document.querySelector('.web-login [role=alert], .web-login [role=status]') || (document.querySelector('.web-login')?.innerText || '').includes('邮件')`, 15000)
+      await navigate(c)
+    }
+  }
+  await inspectA(c)
   const sectionId = await c.browser.evaluate('document.querySelector("#settings-admin-global-audit") ? "settings-admin-global-audit" : "settings-admin-audit"')
   const audit = requireValue(await c.browser.evaluate(`document.querySelector("#${sectionId}")?.closest("section")?.innerText`), 'Audit UI missing')
   await c.shots('audit')

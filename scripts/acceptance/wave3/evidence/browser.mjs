@@ -175,7 +175,7 @@ export async function createBrowser(options, dependencies = {}) {
   const fixture = await mkdtemp(join(output, '.browser-'))
   let profile, launcher, events, recording, label, maskScript, badgeScript, closePromise
   const subscriptions = []
-  const requests = new Set()
+  const requests = new Map()
   let lastNetwork = now()
   const metrics = viewports[viewport]
   const evaluate = async expression => {
@@ -354,15 +354,23 @@ export async function createBrowser(options, dependencies = {}) {
     }
     const { targetInfo } = await send('Target.getTargetInfo')
     events = await connect({ profileDirectory: profile, debuggingPort: ownedPort, targetId: targetInfo.targetId, fetchImpl: dependencies.fetch, Socket: dependencies.Socket })
-    subscriptions.push(events.on('Network.requestWillBeSent', ({ requestId, type }) => {
+    subscriptions.push(events.on('Network.requestWillBeSent', ({ requestId, type, loaderId }) => {
       lastNetwork = now()
       if (type === 'WebSocket' || type === 'EventSource') requests.delete(requestId)
-      else requests.add(requestId)
+      else requests.set(requestId, loaderId ?? null)
     }))
     const finished = ({ requestId }) => { if (requests.delete(requestId)) lastNetwork = now() }
     subscriptions.push(events.on('Network.loadingFinished', finished), events.on('Network.loadingFailed', finished))
     subscriptions.push(events.on('Network.responseReceived', ({ requestId, response }) => {
       if (response.mimeType?.split(';')[0].trim().toLowerCase() === 'text/event-stream') finished({ requestId })
+    }))
+    subscriptions.push(events.on('Page.frameNavigated', ({ frame }) => {
+      if (!frame || frame.parentId || !frame.loaderId) return
+      let cleared = false
+      for (const [id, loader] of requests) {
+        if (loader !== frame.loaderId) { requests.delete(id); cleared = true }
+      }
+      if (cleared) lastNetwork = now()
     }))
     await events.send('Page.enable')
     await events.send('Network.enable')

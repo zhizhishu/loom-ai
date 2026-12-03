@@ -288,8 +288,8 @@ export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, la
             <p>{t(notice.text)}</p>
             {notice.diagnostic && <details><summary>{t('诊断详情')}</summary><pre>{notice.diagnostic}</pre></details>}
           </div>}
-          {((hostKind === 'desktop' && !claimOwner) || hostKind === 'server') && <details className="web-login-help">
-            <summary>{hostKind === 'desktop' ? t('使用登录 Token（个人 Desktop 兼容）') : t('使用旧版管理员令牌')}</summary>
+          <details className="web-login-help">
+            <summary>{hostKind === 'desktop' && !claimOwner ? t('使用登录 Token（个人 Desktop 兼容）') : t('使用旧版管理员令牌')}</summary>
             <form onSubmit={submitToken}>
               <label className="web-login-label" htmlFor="administrator-token">{t('登录 Token')}</label>
               <div className="web-login-field">
@@ -308,7 +308,7 @@ export function WebLogin({ hostKind, status, error, errorDiagnostic, onLogin, la
                 ? t('在 Desktop「设置 → 能力 → 远程连接」中查看。')
                 : hostKind === 'server' ? t('在 Server 启动终端中查看。') : t('请输入此服务的登录 Token。')}</p>
             </form>
-          </details>}
+          </details>
         </>}
       </section>
     </div>

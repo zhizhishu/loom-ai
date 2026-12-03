@@ -219,6 +219,23 @@ test('fetch SSE becomes quiet after response MIME, ordinary fetch remains pendin
   await browser.close()
 })
 
+test('top-level frame navigation drops stale prior-document requests while keeping current-document requests', async t => {
+  const h = await harness(t), browser = await h.create()
+  await h.emit('Network.requestWillBeSent', { requestId: 'old-fetch', type: 'Fetch', loaderId: 'doc-1' })
+  await h.emit('Network.requestWillBeSent', { requestId: 'new-doc', type: 'Document', loaderId: 'doc-2' })
+  await h.emit('Page.frameNavigated', { frame: { id: 'main', loaderId: 'doc-2' } })
+  await assert.rejects(browser.waitForStable({ timeoutMs: 200, quietMs: 50 }), /stability/)
+  await h.emit('Network.loadingFinished', { requestId: 'new-doc' })
+  await browser.waitForStable({ timeoutMs: 200, quietMs: 50 })
+  // Subframe navigation must not clear active top-level requests.
+  await h.emit('Network.requestWillBeSent', { requestId: 'live-api', type: 'Fetch', loaderId: 'doc-2' })
+  await h.emit('Page.frameNavigated', { frame: { id: 'child', parentId: 'main', loaderId: 'sub-1' } })
+  await assert.rejects(browser.waitForStable({ timeoutMs: 200, quietMs: 50 }), /stability/)
+  await h.emit('Network.loadingFinished', { requestId: 'live-api' })
+  await browser.waitForStable({ timeoutMs: 200, quietMs: 50 })
+  await browser.close()
+})
+
 test('default port is discovered only from actual browser arguments; malformed discovery cleans profile', async t => {
   const h = await harness(t), browser = await h.create()
   assert.ok(h.state.launchOptions.args.includes('--remote-debugging-port=0'))
