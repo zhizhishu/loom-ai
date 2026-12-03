@@ -213,7 +213,7 @@ pub fn read_share_snapshot_manifest(
     trusted_manifest_sha256: &str,
 ) -> Result<SnapshotManifest> {
     ensure_valid_snapshot_id(snapshot_id)?;
-    ensure_valid_snapshot_id(trusted_manifest_sha256);
+    ensure_valid_snapshot_id(trusted_manifest_sha256)?;
     let manifest_bytes = fs::read(
         data_dir
             .join(SHARE_SNAPSHOTS_DIR)

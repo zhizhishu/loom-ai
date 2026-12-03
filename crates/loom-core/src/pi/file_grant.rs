@@ -422,7 +422,7 @@ mod tests {
         );
         assert_eq!(
             PiFileAccessMode::WorkspaceWorkflow.granted_tools(),
-            ["read", "write", "edit", PI_LOOM_TOOL_NAME]
+            ["read", "write", "edit", PI_LOOM_TOOL_NAME, PI_SHARE_PAGE_TOOL_NAME]
         );
     }
 
@@ -499,6 +499,7 @@ mod tests {
                     "write".to_string(),
                     "edit".to_string(),
                     PI_LOOM_TOOL_NAME.to_string(),
+                    PI_SHARE_PAGE_TOOL_NAME.to_string(),
                 ],
             ),
         ] {

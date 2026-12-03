@@ -190,7 +190,7 @@ pub fn iso_datetime(value: &str) -> String {
 /// True when `token` is exactly `<lo_><32 lowercase hex>`.
 pub fn valid_share_token(token: &str) -> bool {
     let hex = token.strip_prefix(SHARE_TOKEN_PREFIX).unwrap_or_default();
-    hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    hex.len() == 32 && hex.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `sha256(token)` as lowercase hex — the only form ever stored.
