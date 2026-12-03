@@ -13,17 +13,12 @@ import { casesA } from './cases-a.mjs'
 import { casesR, finishRVideo } from './cases-r.mjs'
 import { casesC, finishCVideo } from './cases-c.mjs'
 import { casesU } from './cases-u.mjs'
+import { casesM, finishMVideo, orderMSegment } from './cases-m.mjs'
+import { casesL, L_MASK_SELECTORS } from './cases-l.mjs'
 import { startCloudFixture } from './cloud-fixture.mjs'
 
-// Line M/L worker was interrupted upstream mid-stream (no safe M/L delivery exists yet).
-// Named hooks keep the 75-item compatibility surface and report unrun with an explicit
-// reason; no unverified M implementation is presented as a pass. When cases-m.mjs and
-// cases-l.mjs land, these are replaced by real imports like every other segment.
-const unfinished = message => Object.assign(Error(message), { blocked: true })
-export async function M01(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M02(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M03(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M04(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M05(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M06(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M07(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M08(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M09(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M10(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M11(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function M12(){ throw unfinished('unfinished-ML-worker-interrupted') }
-export async function L01(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L02(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L03(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L04(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L05(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L06(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L07(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L08(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L09(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L10(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L11(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L12(){ throw unfinished('unfinished-ML-worker-interrupted') } export async function L13(){ throw unfinished('unfinished-ML-worker-interrupted') }
-const casesM = { M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12 }
-const casesL = { L01, L02, L03, L04, L05, L06, L07, L08, L09, L10, L11, L12, L13 }
+export const { M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12 } = casesM
+export const { L01, L02, L03, L04, L05, L06, L07, L08, L09, L10, L11, L12, L13 } = casesL
 export const hooks = { ...casesG, ...casesX, ...casesA, ...casesM, ...casesL, ...casesC, ...casesU, ...casesR }
 // Named per-case re-exports keep the original import surface (`import { R01 } from './run-all.mjs'`).
 export const { G01 } = casesG
@@ -47,7 +42,7 @@ export function selectCases(selection = 'S,W') {
 // exact positions: only the C block is replaced in place, never globally resorted.
 // Cases whose evidence depends on a real model answer: they all stop when the G01
 // gateway probe failed or when G was selected but did not pass (key missing included).
-export const REAL_MODEL_CASES = new Set(['R03','R04','R05','R06','R07','R08','R09','R10','R11','C02','C03','C04','C05','C09','C11'])
+export const REAL_MODEL_CASES = new Set(['R03','R04','R05','R06','R07','R08','R09','R10','R11','C02','C03','C04','C05','C09','C11','M01','M02','M03','M04','M05','M06','M07','M09','M10','L10'])
 export function orderSegment(ids) {
   if (!['C04','C05','C06','C07','C08','C09'].every(id => ids.includes(id))) return ids
   const firstC = ids.findIndex(id => /^C/.test(id))
@@ -112,7 +107,7 @@ export async function run(options, dependencies = {}) {
   // (pure tests deliberately allocate beneath their own evidence directory).
   await prepareOutput(out)
   if ((await readdir(out)).length) throw Error('Use a fresh empty evidence directory')
-  const selected = orderSegment(selectCases(options.cases)), results = [], browsers = []
+  const selected = orderMSegment(orderSegment(selectCases(options.cases))), results = [], browsers = []
   let s01Captured = false
   let fixture, mainBrowser, transcriptBrowser, recording = false, setupFailure = false
   const c = { options, cwd, out, commit: null, caseId: 'S01', files: [], secrets: [], cleanups: [], selected: null,
@@ -160,7 +155,7 @@ export async function run(options, dependencies = {}) {
     const browser=await createBrowser({ ...extraOptions, out, executable:options.browser,
       maskSelectors:['section[aria-label="邀请"] .ln-review-card pre','.ln-review-card a[href*="invite"]',
         ...(Array.isArray(extraOptions.maskSelectors) ? extraOptions.maskSelectors : []),
-        'a[href*="/share/"]','[data-share-url]','a[href*="password-reset"]','a[href*="reset-password"]','a[href*="reset-token"]']})
+        ...L_MASK_SELECTORS, 'a[href*="/share/"]','a[href*="/s/"]','[data-share-url]','input[aria-label="分享链接"]','[data-testid="share-url"]','a[href*="password-reset"]','a[href*="reset-password"]','a[href*="reset-token"]']})
     browsers.push(browser)
     await configureLocale(browser) // Before any product navigation or Chinese mask/selector.
     browser.downloadObservation = { source: null, url: null }
@@ -244,15 +239,17 @@ export async function run(options, dependencies = {}) {
         status=error.unsupported?'unsupported':error.blocked?'unrun':'fail'
         // Assertion/CDP errors can contain entered credentials or raw page text.
         const missingLegacyUi = error.code === 'W02_LEGACY_UI_MISSING'
-        summary=missingLegacyUi?'Missing product UI: legacy administrator-token login entry absent; real API 404 is not a UI error':error.unsupported?'Named case hook: not implemented':error.message==='unfinished-ML-worker-interrupted'?'Line M/L worker interrupted mid-stream; module not delivered — unrun, never a pass':error.blocked?'Blocked: missing prerequisite or evidence capability (see README/input contract)':'Actual operation/assertion failed; raw error suppressed'
+        summary=missingLegacyUi?'Missing product UI: legacy administrator-token login entry absent; real API 404 is not a UI error':error.unsupported?'Named case hook: not implemented':error.blocked?'Blocked: missing prerequisite or evidence capability (see README/input contract)':'Actual operation/assertion failed; raw error suppressed'
         if(status==='fail' && id.startsWith('W') && c.browser){try{await c.shots('actual-failure', ['W01','W03','W06','W07','W08','W09','W16'].includes(id))}catch{}}
         await c.receipt('outcome',{status,reason:missingLegacyUi?'missing-product-ui-legacy-token-login':error.blocked?String(error.message).replace(/[^a-zA-Z0-9 .,_:;()>=/-]/g,''):status==='fail'?'operation-or-assertion-failed':'not-implemented'})
       }
       if(id==='S01')s01Captured=c.files.some(f=>f.startsWith('screens/S01_'))
-      // Simulated segments: W/A (loopback OAuth, mail sink), X (same W fixture), the C06-C08
-      // mock negatives and U03 (A/W fixture involvement). U02/U04 depend on external
+      // Simulated segments: W/A/M (loopback OAuth, mail sink), X and fixture-backed L
+      // cases (same W fixture / L13 loopback OAuth), C06-C08 mock negatives and U03.
+      // M/L10 real-model replies are still mandatory; simulated labels fixture identity only.
+      // U02/U04 depend on external
       // services whose simulation status is unknown here - kept false and flagged in README.
-      results.push({caseId:id,status,summary,files:[...c.files],simulated:id.startsWith('W') || id.startsWith('A') || id.startsWith('X') || id==='C06' || id==='C07' || id==='C08' || id==='U03'})
+      results.push({caseId:id,status,summary,files:[...c.files],simulated:id.startsWith('W') || id.startsWith('A') || id.startsWith('M') || id.startsWith('X') || ['L01','L02','L03','L07','L08','L09','L11','L12','L13'].includes(id) || id==='C06' || id==='C07' || id==='C08' || id==='U03'})
     }
   } finally {
     await finishRecording()
@@ -260,6 +257,8 @@ export async function run(options, dependencies = {}) {
     // a recording that never reached its own finish must produce a recording failure.
     if(c.rVideoState?.recording){try{await finishRVideo(c)}catch{results.push({caseId:'R-RECORDING',status:'fail',summary:'Continuous R recording failed or incomplete; no fabricated replacement',files:[],simulated:false})}}
     if(c.cVideoState?.recording){try{await finishCVideo(c)}catch{results.push({caseId:'C-RECORDING',status:'fail',summary:'Continuous C recording failed or incomplete; no fabricated replacement',files:[],simulated:false})}}
+    if(c.mVideoState?.recording){try{await finishMVideo(c)}catch{results.push({caseId:'M-RECORDING',status:'fail',summary:'Continuous M recording failed or incomplete; no fabricated replacement',files:[],simulated:true})}}
+    if(c.mVideoFiles)for(const result of results.filter(r=>['M01','M02','M05','M06','M07'].includes(r.caseId)))for(const path of c.mVideoFiles){const name=relativeFile(out,path);if(!result.files.includes(name))result.files.push(name)}
     let clean=true, firstCleanupError=null
     // Module-owned cleanups (R/C fixtures, watches) run before any browser closes.
     for(const cleanup of c.cleanups.reverse())try{await cleanup()}catch(error){clean=false;firstCleanupError ??= error}

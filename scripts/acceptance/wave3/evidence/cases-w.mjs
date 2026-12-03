@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, readdir, stat, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { gunzipSync } from 'node:zlib'
+import { inspectExport } from './export-inspection.mjs'
 
 const quoted = JSON.stringify
 const button = (text, scope = 'document') => `[...${scope}.querySelectorAll('button')].find(e => e.textContent.trim() === ${quoted(text)} || e.getAttribute('aria-label') === ${quoted(text)})`
@@ -264,36 +264,9 @@ export async function W12(c) {
 export async function W13(c) {
   requireValue(c.aRegistered, 'W06 member A missing'); await inspectA(c)
   const path = await downloads(c, async () => { await click(c, '导出业务原文'); await c.browser.wait('document.querySelector("section[aria-label=业务原文检查] a[download]")'); await c.browser.click('document.querySelector("section[aria-label=业务原文检查] a[download]")') })
-  const bytes = await readFile(path)
   await c.shots('admin-export')
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    const bundle = JSON.parse(gunzipSync(bytes).toString('utf8'))
-    const tables = bundle.sqlite?.tables ?? []
-    await c.receipt('gzip-diagnostic-NOT-ZIP-acceptance', { format: 'gzip', tableNames: tables.map(t=>t.table), campTitlePresent: tables.some(t=>t.table==='camp' && t.rows.some(r=>r.title==='验收房间 A')), fileCount: bundle.files?.length })
-  }
-  await c.terminalCommand('unzip', ['-l', path], 'ZIP-LIST')
-  assert.ok(bytes[0] === 0x50 && bytes[1] === 0x4b, 'Strict W13 requires ZIP; gzip diagnostics are not a substitute')
-  await c.terminalCommand('unzip', ['-t', path], 'ZIP-TEST')
-  requireValue(c.options.zipInspection, 'Supply zipInspection {entry, jqFilter} for the shipped ZIP schema; no guessed archive layout')
-  const listing = await c.exec('unzip', ['-Z1', path]); assert.equal(listing.code, 0)
-  const entries = listing.stdout.trim().split(/\r?\n/)
-  assert.ok(entries.every(e=>!e.startsWith('/') && !e.split('/').includes('..')), 'Unsafe ZIP path')
-  const roots = [...new Set(entries.filter(e=>e.includes('/')).map(e=>e.split('/')[0]))]
-  assert.equal(roots.length, 2, 'Strict export must contain two roots')
-  const extracted = await c.exec('unzip', ['-p', path, c.options.zipInspection.entry]); assert.equal(extracted.code, 0)
-  const jq = await c.exec('jq', ['-e', c.options.zipInspection.jqFilter], { input: extracted.stdout })
-  assert.equal(jq.code, 0, 'Supplied schema assertion must validate nine business tables and camp.title')
-  const tables = ['camp','camp_member','conversation','camp_message','conversation_message','memory','memory_revision','task','message_attachment']
-  const data = JSON.parse(extracted.stdout), business = data.sqlite?.tables ?? data.tables
-  assert.ok(Array.isArray(business), 'Business table snapshot missing')
-  assert.deepEqual(business.map(t=>t.table ?? t.name).sort(), tables.sort())
-  assert.ok(business.some(t=>(t.table ?? t.name)==='camp' && t.rows.some(r=>r.title==='验收房间 A')))
-  const needles = [...c.secrets, 'sk'+'-octopus-', 'Bearer ', 'ANTHROPIC_AUTH_TOKEN=', 'OCT_API_KEY=', 'password_hash', 'web_auth', 'runtime_common_environment']
-  for (const entry of entries.filter(e=>!e.endsWith('/'))) {
-    const payload = await c.exec('unzip', ['-p', path, entry]); assert.equal(payload.code, 0)
-    assert.ok(!needles.some(needle=>payload.stdout.includes(needle)), 'Credential-free archive required')
-  }
-  await c.receipt('zip-inspection', { roots, tableCount: business.length, campTitlePresent: true, credentialMatches: 0, jqExitCode: jq.code })
+  const { roots, business, format } = await inspectExport(c, path, c.options.zipInspection)
+  await c.receipt('export-inspection', { format, roots, tableCount: business.length, campTitlePresent: true, credentialMatches: 0, jqExitCode: 0 })
 }
 export async function disableMemberA(c) {
   await navigate(c); await owner(c); await account(c)

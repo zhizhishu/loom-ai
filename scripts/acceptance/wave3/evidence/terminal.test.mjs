@@ -6,6 +6,8 @@ import { mkdtemp, readFile, readdir, rm, symlink } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { recordTerminal } from './terminal.mjs'
+import { writeFileSync, existsSync, statSync, unlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { SECRET_MARKERS } from './manifest.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -17,7 +19,8 @@ async function fixture(t) {
 const cast = (events = [[0.1, 'o', 'hello\r\n']], extra = {}) => [
   { version: 2, width: 80, height: 24, timestamp: 100, ...extra }, ...events
 ].map(value => JSON.stringify(value)).join('\n') + '\n'
-function fakeSpawn(text, code = 0, check = () => {}, signal = null) {
+const statusPathFrom = args => args[args.indexOf('--command') + 1].match(/ > '([^']+)'; exit/)[1]
+function fakeSpawn(text, code = 0, check = () => {}, signal = null, status = `${code}\n`, recorderCode = 0) {
   return (command, args, options) => {
     check(command, args, options)
     const child = new EventEmitter()
@@ -27,7 +30,9 @@ function fakeSpawn(text, code = 0, check = () => {}, signal = null) {
       const bytes = Buffer.from(text), middle = Math.floor(bytes.length / 2)
       child.stdout.write(bytes.subarray(0, middle)); child.stdout.end(bytes.subarray(middle))
       child.stderr.end('diagnostics must never be published')
-      child.emit('close', code, signal)
+      if (status !== null) writeFileSync(statusPathFrom(args), status)
+      else unlinkSync(statusPathFrom(args))
+      child.emit('close', recorderCode, signal)
     })
     return child
   }
@@ -38,7 +43,11 @@ for (const exitCode of [0, 7, 126, 255]) test(`preserves command exit ${exitCode
   const result = await recordTerminal({ out, caseId: 'S01', command: '/path with space/tool', args: ["a'b", '$HOME; echo no', '', '日本語'], cwd: out,
     spawn: fakeSpawn(cast(), exitCode, (command, args, options) => {
       assert.equal(command, 'asciinema')
-      assert.deepEqual(args, ['rec', '--quiet', '--return', '--command', `exec '/path with space/tool' 'a'"'"'b' '$HOME; echo no' '' '日本語'`, '--env', '', '-'])
+      const statusPath = statusPathFrom(args)
+      assert.ok(statusPath.startsWith(join(tmpdir(), 'loom-terminal-')))
+      if (process.platform !== 'win32') assert.equal(statSync(statusPath).mode & 0o777, 0o600)
+      assert.deepEqual(args, ['rec', '--quiet', '--command', `set +x; ( '/path with space/tool' 'a'"'"'b' '$HOME; echo no' '' '日本語' ); _loom_status=$?; printf '%s\\n' "$_loom_status" > '${statusPath}'; exit "$_loom_status"`, '--env', '', '-'])
+      t.after(() => assert.equal(existsSync(statusPath), false))
       assert.equal(options.shell, false); assert.equal(options.cwd, out)
       assert.equal(options.env.SHELL, '/bin/sh'); assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe'])
     }) })
@@ -99,6 +108,22 @@ test('spawn errors and signals have no fabricated command status', async t => {
   assert.equal(result.exitCode, null); assert.equal(result.reason, 'recorder-unavailable')
   const signal = await recordTerminal({ out, caseId: 'S02', command: 'tool', cwd: out, spawn: fakeSpawn(cast(), null, () => {}, 'SIGTERM') })
   assert.equal(signal.exitCode, null); assert.equal(signal.reason, 'command-completion-unproven')
+})
+
+for (const status of [null, '', 'garbage\n', '1.5\n', '-1\n', '256\n', '0\n0\n', '00\n']) test(`unproven private status fails closed: ${JSON.stringify(status)}`, async t => {
+  const out = await fixture(t)
+  let path
+  const result = await recordTerminal({ out, caseId: 'S01', command: 'tool', cwd: out,
+    spawn: fakeSpawn(cast(), 0, (_command, args) => { path = statusPathFrom(args) }, null, status) })
+  assert.equal(result.exitCode, null); assert.equal(result.reason, 'command-completion-unproven')
+  assert.equal(existsSync(path), false)
+  assert.deepEqual(await readdir(join(out, 'terminal')), [])
+})
+
+test('recorder failure cannot use a private zero as completion proof', async t => {
+  const out = await fixture(t)
+  const result = await recordTerminal({ out, caseId: 'S01', command: 'tool', cwd: out, spawn: fakeSpawn(cast(), 0, () => {}, null, '0\n', 2) })
+  assert.equal(result.exitCode, null); assert.equal(result.reason, 'command-completion-unproven')
 })
 
 test('rejects duplicate output, path injection, and symlink output directory', async t => {

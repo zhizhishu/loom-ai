@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
-import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, assertFourWayReconciliation, C01, C02, C04, C06, C09, C10, C11, C12 } from './cases-c.mjs'
+import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, assertFourWayReconciliation, C01, C02, C04, C06, C09, C10, C11, C12,
+  c01LaunchEnvArgv, C01_ENV_KEYS, C01_ENV_SCRIPT, frozenExecutableRefusalPresented, FROZEN_EXECUTABLE_REFUSAL, SLOT_RETAIN_TEST, CARGO_TEST_RESULT_PATTERN } from './cases-c.mjs'
 
 test('mock protocol variants carry the contract lines, the started marker and never the real CLI', () => {
   const ok = mockCliSource('ok', '/mock/marker')
@@ -18,6 +19,23 @@ test('mock protocol variants carry the contract lines, the started marker and ne
     assert.ok(source.includes("args.includes('app-server')"), 'mock must speak the app-server dialect')
     assert.ok(source.includes("if (markerPath) require('node:fs').writeFileSync(markerPath, 'started\\n')"), 'the started marker must be the FIRST exec action')
   }
+})
+
+test('C01 terminal argv is a raw node argv: fixed script, JSON data slot, no shell', () => {
+  const [command, args] = c01LaunchEnvArgv()
+  assert.equal(command, process.execPath, 'C01 must execute the evidence runner node binary directly')
+  assert.deepEqual(args.slice(0, 1), ['-e'], 'the fixed -e script is the only code channel')
+  assert.equal(args.length, 3, 'exactly -e, the fixed script and one JSON data argument')
+  assert.equal(args[1], C01_ENV_SCRIPT, 'the printed script must be the fixed constant, never assembled')
+  assert.deepEqual(JSON.parse(args[2]), C01_ENV_KEYS, 'the data argument carries exactly the receipted key names')
+  // Nothing may need the recorder's single-quote escape, and the JSON DATA slot may not carry
+  // any shell metacharacter at all. The fixed -e script keeps JS parentheses (inert inside the
+  // recorder's single-quoted argv) but no shell sequencing/substitution characters.
+  assert.ok(!args[1].includes("'") && !/[`$;&|<>]/.test(args[1]) && !args[1].includes('\n'), 'the fixed script must stay single-quote and shell-sequencing free')
+  assert.ok(!/['`$;&|<>()]/.test(args[2]) && !args[2].includes('\n'), `the JSON data argument must be pure data: ${args[2]}`)
+  assert.ok(!args.some(arg => ['sh', 'bash', '/bin/sh', '-c'].includes(arg)), 'no shell interpreter or -c payload may remain')
+  assert.deepEqual(C01_ENV_KEYS, ['cospanDispatch', 'cospanTransport', 'cospanNode', 'cospanEntry', 'cospanToolDirs', 'codexCli', 'dshCli', 'envPassthrough', 'piReferenceCommit'])
+  assert.throws(() => c01LaunchEnvArgv(['ok', 'not a name']), /plain identifiers/)
 })
 
 test('toolProjectionSha256 reproduces the Core contract preimage exactly (cospan.rs:460-471)', () => {
@@ -39,7 +57,7 @@ test('missing prerequisites block C cases, never pass and never reach the networ
   for (const fn of [C01, C02, C04, C06, C09, C10, C11]) {
     await assert.rejects(fn({ options: {} }), error => error.blocked === true)
   }
-  await assert.rejects(C10({ options: {} }), error => /slots interface/.test(error.message), 'C10 must name the missing observable slots interface, not fake a release')
+  await assert.rejects(C10({ options: {} }), error => /slot-retention Rust test/.test(error.message), 'C10 must name the approved Rust test it needs, never fake a slot release')
 })
 
 test('armSpecCapture must be armed BEFORE the dispatch and survives the end-of-run spec drop', async () => {
@@ -59,11 +77,86 @@ test('armSpecCapture must be armed BEFORE the dispatch and survives the end-of-r
   assert.ok(!JSON.stringify(spec).includes('PROMPT MATERIAL'), 'prompt material must never be copied')
 })
 
+test('armSpecCapture exposes `ready`: the baseline enumeration completes before any polling', async () => {
+  // The dispatch race this fixes: if polling starts before the baseline is complete, the spec
+  // written by the dispatch can be absorbed into the baseline set and skipped forever. The
+  // order of the fs events proves the two phases are sequenced, not merely interleaved.
+  const events = []
+  const raw = JSON.stringify({ contractVersion: 'cospan-managed-detached:v2', launchId: 'launch-ready', executionEpoch: 4, runId: 'run-ready', target: 'codex', executableSha256: 'b'.repeat(64), toolProjection: { mode: 'none' } })
+  let baselineReads = 0
+  const capture = armSpecCapture({
+    listHomes: async () => { events.push('listHomes'); return ['/cospan/uuid-1'] },
+    readDir: async dir => { events.push(`readDir:${dir}`); return ++baselineReads === 1 ? ['old.json'] : ['new.json'] },
+    readFile: async () => raw,
+    sleep: async () => {},
+    deadlineMs: 5000
+  })
+  const specsDir = join('/cospan/uuid-1', 'specs') // the capture joins paths with the host separator
+  assert.equal(typeof capture.ready?.then, 'function', 'the caller needs an awaitable baseline')
+  await capture.ready
+  const baselineIndex = events.indexOf(`readDir:${specsDir}`)
+  const firstPollingList = events.indexOf('listHomes', 1)
+  assert.equal(events[0], 'listHomes', 'the baseline starts with its own home listing')
+  assert.equal(baselineIndex, 1, 'the baseline readDir must follow its own listing')
+  if (firstPollingList !== -1) assert.ok(firstPollingList > baselineIndex, 'no polling may start before the baseline readDir is complete')
+  const spec = await capture.promise
+  assert.equal(spec.launchId, 'launch-ready', 'the post-baseline spec is captured')
+  assert.ok(events.filter(event => event === 'listHomes').length > 1, 'the capture really entered the polling phase')
+})
+
+test('armSpecCapture: a capture the caller never awaits cannot leak an unhandled rejection', async () => {
+  const rejections = []
+  const listener = error => rejections.push(error)
+  process.on('unhandledRejection', listener)
+  try {
+    const capture = armSpecCapture({
+      listHomes: async () => { throw Error('baseline listing failed') },
+      readDir: async () => [], readFile: async () => '', sleep: async () => {}, deadlineMs: 30
+    })
+    await assert.rejects(capture.ready, /baseline listing failed/, 'the baseline failure must reach the caller before the dispatch')
+    // The caller aborts dispatch here and therefore never awaits `promise`.
+    await new Promise(done => setImmediate(done))
+    await new Promise(done => setImmediate(done))
+    assert.deepEqual(rejections, [], 'a failed capture must not surface as an unhandled rejection')
+    await assert.rejects(capture.promise, /baseline listing failed/, 'the polling promise carries the same failure to whoever awaits it')
+  } finally { process.off('unhandledRejection', listener) }
+})
+
 test('armSpecCapture times out honestly when the spec never appears', async () => {
   await assert.rejects(armSpecCapture({
     listHomes: async () => [], readDir: async () => [], readFile: async () => '',
     sleep: async () => {}, deadlineMs: 30
   }).promise, /exec spec not observed/)
+})
+
+test('armSpecCapture stops polling when the dispatch fails, instead of polling out the deadline', async () => {
+  // The dispatch throws: the caller stops the capture in its finally. A stop flag is enough —
+  // the loop must abandon the poll at once, because fixture cleanup deletes the tree it reads.
+  let listCalls = 0
+  const capture = armSpecCapture({
+    listHomes: async () => { listCalls++; return ['/cospan/uuid-1'] },
+    readDir: async () => [], readFile: async () => '', sleep: () => new Promise(done => setImmediate(done)), deadlineMs: 30000
+  })
+  await capture.ready
+  const baselineCalls = listCalls
+  capture.stop()
+  await assert.rejects(capture.promise, /spec capture stopped before a spec was observed/)
+  assert.ok(listCalls <= baselineCalls + 1, `the poll must stop immediately, saw ${listCalls - baselineCalls} further listings`)
+  const settledCalls = listCalls
+  await new Promise(done => setTimeout(done, 60))
+  assert.equal(listCalls, settledCalls, 'no polling may continue after stop()')
+})
+
+test('armSpecCapture can be stopped before the dispatch: the baseline runs, no polling follows', async () => {
+  let listCalls = 0
+  const capture = armSpecCapture({
+    listHomes: async () => { listCalls++; return ['/cospan/uuid-2'] },
+    readDir: async () => [], readFile: async () => '', sleep: () => new Promise(done => setImmediate(done)), deadlineMs: 30000
+  })
+  capture.stop()
+  await capture.ready
+  await assert.rejects(capture.promise, /spec capture stopped before a spec was observed/)
+  assert.equal(listCalls, 1, 'only the baseline enumeration may run when the dispatch never starts')
 })
 
 test('C12 refuses an underspecified suite, then demands the named test and a positive pass count on a fake recorder', async () => {
@@ -81,19 +174,81 @@ test('C12 refuses an underspecified suite, then demands the named test and a pos
     await writeFile(logPath(currentFile), 'some unrelated output\n')
     await assert.rejects(C12(context), /named managed-handle result\(\) test absent/, 'a named test must appear in the output')
     currentFile = files.zero
-    await writeFile(logPath(currentFile), 'test cospan managed result rejects a stale handle ... ok\npass 0\n')
+    // The cargo line must BE `test <exact testName> ... ok`; a prefixed id is a different test.
+    await writeFile(logPath(currentFile), 'test managed result rejects a stale handle ... ok\npass 0\n')
     await assert.rejects(C12(context), /no positive pass count/, 'zero pass count is not the business pass')
     currentFile = files.pass
-    await writeFile(logPath(currentFile), 'test cospan managed result rejects a stale handle ... ok\npass 3\n')
+    await writeFile(logPath(currentFile), 'test managed result rejects a stale handle ... ok\npass 3\n')
     await C12(context)
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('C10 demands the approved slot-retention Rust test by its exact name and a positive cargo pass count', async () => {
+  assert.equal(SLOT_RETAIN_TEST, 'cospan_adapter::tests::uncertain_launch_retains_slot_until_late_receipt_proves_cleanup')
+  assert.equal(CARGO_TEST_RESULT_PATTERN, 'test result: ok\\. (\\d+) passed')
+  await assert.rejects(C10({ options: {} }), error => error.blocked === true && /slot-retention Rust test/.test(error.message))
+  await assert.rejects(C10({ options: { c: { slotSuite: { command: 'cargo' } } } }), error => error.blocked === true, 'a suite without args is refused')
+  const suite = { command: 'cargo', args: ['test', '-p', 'loom-core', '--lib', '--', SLOT_RETAIN_TEST, '--exact'], cwd: '.' }
+  const exactOk = `test ${SLOT_RETAIN_TEST} ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n`
+  const receipts = []
+  const harness = log => ({ options: { c: { slotSuite: suite } }, cwd: '.', caseId: 'C10', files: [], secrets: [],
+    terminalCommand: async command => { assert.equal(command, 'cargo'); return { exitCode: 0, logPath: '/dev/null' } },
+    receipt: async (name, data) => { receipts.push({ name, data }) }, addFile: () => {}, log })
+  const runWith = async log => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises')
+    const dir = await mkdtemp(join(fileURLToPath(new URL('.', import.meta.url)), '.pure-test-'))
+    const path = join(dir, 'slot.log')
+    await writeFile(path, log)
+    const context = harness(log)
+    context.terminalCommand = async command => { assert.equal(command, 'cargo'); return { exitCode: 0, logPath: path } }
+    try { return await C10(context) } finally { await rm(dir, { recursive: true, force: true }) }
+  }
+  // Only the short Rust fn name (no module path) is not the approved test identity.
+  await assert.rejects(runWith('test uncertain_launch_retains_slot_until_late_receipt_proves_cleanup ... ok\ntest result: ok. 1 passed; 0 failed\n'),
+    /named slot-retention Rust test absent/, 'the module-qualified exact name is mandatory')
+  // Whole-line match: a PREFIXED or SUFFIXED test id on the line is a different test.
+  await assert.rejects(runWith(`test x${SLOT_RETAIN_TEST} ... ok\n\ntest result: ok. 1 passed; 0 failed\n`),
+    /named slot-retention Rust test absent/, 'a prefixed test id must not satisfy the exact name')
+  await assert.rejects(runWith(`test ${SLOT_RETAIN_TEST}_legacy ... ok\n\ntest result: ok. 1 passed; 0 failed\n`),
+    /named slot-retention Rust test absent/, 'a suffixed test id must not satisfy the exact name')
+  await assert.rejects(runWith(` see test ${SLOT_RETAIN_TEST} ... ok\n\ntest result: ok. 1 passed; 0 failed\n`),
+    /named slot-retention Rust test absent/, 'the line must be the cargo test line, not an embedded quote')
+  await assert.rejects(runWith(`test ${SLOT_RETAIN_TEST} ... ok extra\n\ntest result: ok. 1 passed; 0 failed\n`),
+    /named slot-retention Rust test absent/, 'trailing text after ok breaks the exact cargo line')
+  await assert.rejects(runWith(`test ${SLOT_RETAIN_TEST} ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed\n`),
+    /named slot-retention Rust test absent/, 'a FAILED line is never a pass even when the name appears')
+  await assert.rejects(runWith(`test ${SLOT_RETAIN_TEST} ... ok\n\ntest result: ok. 0 passed; 0 failed\n`),
+    /no positive pass count/, 'zero passed is not the business pass')
+  await runWith(exactOk)
+  assert.equal(receipts.length, 1, 'exactly one suite receipt per run')
+  assert.equal(receipts[0].name, 'slot-retention-test')
+  assert.deepEqual(receipts[0].data, { testName: SLOT_RETAIN_TEST, exitCode: 0, passedCount: 1 })
+})
+
+test('C06 outcome: the exact frozen-executable refusal is mandatory, a different refusal is not accepted', () => {
+  assert.equal(FROZEN_EXECUTABLE_REFUSAL, 'frozen executable has changed')
+  // The real refusal string (cospan.rs:1581) inside the sanitized public failure detail.
+  frozenExecutableRefusalPresented({ runStatus: 'failed', presented: JSON.stringify({ failure: { code: 'runtime_launch_failed', detail: 'frozen executable has changed' } }) })
+  frozenExecutableRefusalPresented({ runStatus: 'failed', presented: 'frozen executable has changed' })
+  // The refusal text must identify the frozen executable: an unrelated environment complaint
+  // that merely shares the word "executable" is not the frozen-executable refusal.
+  assert.throws(() => frozenExecutableRefusalPresented({ runStatus: 'failed', presented: 'frozen binary has changed' }), undefined, 'the exact wording is required')
+  // Any other refusal code, a passing Run, an empty outcome and a near-miss are all failures.
+  for (const outcome of [
+    { runStatus: 'failed', presented: JSON.stringify({ failure: { code: 'runtime_integrity_failed', detail: 'Runtime 的本机运行环境不可用' } }) },
+    { runStatus: 'failed', presented: JSON.stringify({ failure: { code: 'runtime_executable_unavailable', detail: 'runtime_executable_fingerprint_changed' } }) },
+    { runStatus: 'succeeded', presented: JSON.stringify({ failure: null }) },
+    { runStatus: 'failed', presented: '' },
+    { runStatus: 'failed', presented: 'frozen binary has changed' },
+    { runStatus: 'failed', presented: 'frozen executable hash mismatch' }
+  ]) assert.throws(() => frozenExecutableRefusalPresented(outcome), undefined, `outcome must be refused: ${JSON.stringify(outcome).slice(0, 200)}`)
 })
 
 test('four-way reconciliation: recomputed projection hash, spec/epoch/launch binding, mandatory items', () => {
   const sha = 'a'.repeat(64)
   const projection = { mode: 'verified_manifest', manifestSha256: sha, permissionProfileSha256: 'b'.repeat(64) }
   const computed = toolProjectionSha256(projection)
-  const receipt = { contractVersion: 'cospan-managed-detached:v2', binding: { executableSha256: sha, toolProjectionSha256: computed, executionEpoch: 3, launchId: 'launch-1' }, terminal: { finalSha256: sha }, cleanup: { status: 'proven' } }
+  const receipt = { contractVersion: 'cospan-managed-detached:v2', binding: { executableSha256: sha, toolProjectionSha256: computed, executionEpoch: 3, launchId: 'launch-1', runId: 'run-1' }, terminal: { finalSha256: sha }, cleanup: { status: 'proven' } }
   const evidence = { payload: { kind: 'cospan_managed_terminal', sourceAuthority: 'core', output: { binding: { toolProjectionSha256: computed, launchId: 'launch-1', runId: 'run-1', executionEpoch: 3 }, terminal: { finalSha256: sha } } } }
   const spec = { launchId: 'launch-1', executionEpoch: 3, runId: 'run-1', target: 'codex', executableSha256: sha, toolProjection: projection }
   const uiText = '字'.repeat(6000)
@@ -107,6 +262,13 @@ test('four-way reconciliation: recomputed projection hash, spec/epoch/launch bin
     { computedToolProjectionSha256: 'd'.repeat(64) },
     { manifestSha256: 'e'.repeat(64) },
     { evidence: { payload: { kind: 'other', sourceAuthority: 'core' } } },
-    { uiText: 'short' }
+    { uiText: 'short' },
+    // Strict binding: an ABSENT field may never fall back to the spec (no `??`).
+    { receipt: { ...receipt, binding: { ...receipt.binding, runId: undefined } } },
+    { receipt: { ...receipt, binding: { ...receipt.binding, runId: 'run-0' } } },
+    { evidence: { payload: { ...evidence.payload, output: { ...evidence.payload.output, binding: { ...evidence.payload.output.binding, runId: undefined } } } } },
+    { evidence: { payload: { ...evidence.payload, output: { ...evidence.payload.output, binding: { ...evidence.payload.output.binding, runId: 'run-0' } } } } },
+    { evidence: { payload: { ...evidence.payload, output: { ...evidence.payload.output, binding: { ...evidence.payload.output.binding, executionEpoch: undefined } } } } },
+    { evidence: { payload: { ...evidence.payload, output: { ...evidence.payload.output, binding: { ...evidence.payload.output.binding, executionEpoch: 2 } } } } }
   ]) assert.throws(() => assertFourWayReconciliation({ ...base, ...patch }), undefined, `drift must refuse: ${JSON.stringify(Object.keys(patch))}`)
 })

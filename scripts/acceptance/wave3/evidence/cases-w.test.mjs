@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { casesW, W02, W06, W09, W13, W14, W15, retainDevicePair, disableMemberA } from './cases-w.mjs'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
+import { BUSINESS_TABLES } from './export-inspection.mjs'
 
 test('all eighteen W cases are named implementations',()=>{
   assert.equal(Object.keys(casesW).length,18)
@@ -59,6 +64,22 @@ test('W16 revokes only extra actual owner devices and retains exact first/second
     await retainDevicePair({fixture:{origin:'http://fixture.invalid'},secrets:[],browser:{evaluate:async()=>'fixture-session'},receipt:async(_name,data)=>receipts.push(data)},first,second)
     assert.deepEqual(revoked,[extra]);assert.equal(receipts[0].secondId,second)
   }finally{globalThis.fetch=saved}
+})
+
+test('W13 validates production gzip JSON instead of rejecting it as non-ZIP', async t => {
+  const root = await mkdtemp(fileURLToPath(new URL('./.pure-test-', import.meta.url)))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'downloads'))
+  const raw = JSON.stringify({ files:[{path:'camp-files/a'},{path:'attachments/1/a'}], sqlite:{tables:BUSINESS_TABLES.map(table=>({table,rows:table==='camp'?[{title:'验收房间 A'}]:[]}))} })
+  const receipts = [], commands = []
+  await W13({ options:{}, aRegistered:true, aAccount:'acceptance-a', identity:'owner', secrets:[], fixture:{origin:'http://fixture.invalid',root},
+    browser:{navigate:async()=>{},wait:async()=>{},send:async()=>{},evaluate:async()=>false,click:async expression=>{
+      if(expression.includes('a[download]'))await writeFile(join(root,'downloads','a.export.json.gz'),gzipSync(raw))
+    }}, shots:async()=>{}, receipt:async(name,data)=>receipts.push({name,data}),
+    terminalCommand:async(...args)=>commands.push(args),exec:async command=>({code:0,stdout:command==='gunzip'?raw:'true'}) })
+  assert.equal(receipts.at(-1).data.format,'gzip');assert.equal(receipts.at(-1).data.tableCount,9)
+  assert.ok(commands.some(([command,args])=>command==='gzip' && args[0]==='-t'))
+  assert.equal(commands.some(([command])=>command==='unzip'),false)
 })
 
 test('W09 requires real room before attempting paste',async()=>{

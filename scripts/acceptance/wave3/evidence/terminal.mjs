@@ -1,14 +1,18 @@
 import { spawn as spawnProcess } from 'node:child_process'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { open, readFile, unlink } from 'node:fs/promises'
 import { stripVTControlCharacters } from 'node:util'
 import { SECRET_MARKERS, prepareOutput, writeEvidenceFile } from './manifest.mjs'
 
 const quote = value => `'${value.replace(/'/g, `'"'"'`)}'`
 const MAX_CAPTURE_BYTES = 32 * 1024 * 1024
 
-/** Requires Linux/POSIX sh and asciinema v2: rec --quiet --return --command
- * <shell command> --env '' -. '-' records to stdout, never a raw evidence file.
- * No compatibility probing or fallback to a recorder without --return.
+/** Requires Linux/POSIX sh and asciinema v2: rec --quiet --command
+ * <shell command> --env '' -. Compatible with asciinema 2.4.0 (no --return).
+ * A one-use private 0600 file in os.tmpdir() proves the child's real status;
+ * it is removed immediately after recording, including failure paths.
  *
  * Commands/arguments are never echoed by this wrapper. Only output events are
  * retained; input recording is disabled. The cast header is rebuilt, dropping
@@ -17,8 +21,9 @@ const MAX_CAPTURE_BYTES = 32 * 1024 * 1024
  * sensitiveValues for exact output matching. This marker check is not OCR or
  * a guarantee that arbitrary application output contains no unknown secrets.
  *
- * exitCode is asciinema --return's command status, independently of capture
- * validity. A spawn error/signal has exitCode:null, never a fabricated zero.
+ * exitCode comes only from the shell's private completion file, independently
+ * of capture validity. Missing/invalid completion or recorder failure gives
+ * exitCode:null, never a fabricated zero.
  * evidenceStatus describes the cast/log only, NOT whether the command passed.
  * The runner must check BOTH, then run the final whole-tree secret scan.
  */
@@ -31,29 +36,41 @@ export async function recordTerminal({ out, caseId, command, args = [], cwd, env
   out = await prepareOutput(out)
   const directory = await prepareOutput(join(out, 'terminal'))
   const castPath = join(directory, `${caseId}.cast`), logPath = join(directory, `${caseId}.log`)
-  const shellCommand = `exec ${[command, ...args].map(quote).join(' ')}`
+  const statusPath = join(tmpdir(), `loom-terminal-${randomUUID()}.status`)
+  const statusFile = await open(statusPath, 'wx', 0o600)
+  await statusFile.close()
+  // Keep the command in a subshell: even `exit` cannot skip writing its status.
+  const shellCommand = `set +x; ( ${[command, ...args].map(quote).join(' ')} ); _loom_status=$?; printf '%s\\n' "$_loom_status" > ${quote(statusPath)}; exit "$_loom_status"`
   const chunks = []
   let bytes = 0, oversized = false, spawnFailed = false, child
-  const completion = await new Promise(resolve => {
-    try {
-      child = spawn('asciinema', ['rec', '--quiet', '--return', '--command', shellCommand, '--env', '', '-'],
-        { cwd, env: { ...env, SHELL: '/bin/sh' }, shell: false, stdio: ['ignore', 'pipe', 'pipe'] })
-    } catch { resolve({ exitCode: null, signal: null, spawnFailed: true }); return }
-    child.stdout.on('data', chunk => {
-      bytes += chunk.length
-      if (bytes > MAX_CAPTURE_BYTES) {
-        if (!oversized) { oversized = true; chunks.length = 0; child.kill('SIGTERM') }
-      } else if (!oversized) chunks.push(Buffer.from(chunk))
+  let completion, exitCode = null
+  try {
+    completion = await new Promise(resolve => {
+      try {
+        child = spawn('asciinema', ['rec', '--quiet', '--command', shellCommand, '--env', '', '-'],
+          { cwd, env: { ...env, SHELL: '/bin/sh' }, shell: false, stdio: ['ignore', 'pipe', 'pipe'] })
+      } catch { resolve({ exitCode: null, signal: null, spawnFailed: true }); return }
+      child.stdout.on('data', chunk => {
+        bytes += chunk.length
+        if (bytes > MAX_CAPTURE_BYTES) {
+          if (!oversized) { oversized = true; chunks.length = 0; child.kill('SIGTERM') }
+        } else if (!oversized) chunks.push(Buffer.from(chunk))
+      })
+      // Never publish recorder diagnostics: they may include raw arguments.
+      child.stderr.resume()
+      child.on('error', () => { spawnFailed = true; resolve({ exitCode: null, signal: null, spawnFailed: true }) })
+      child.on('close', (code, signal) => resolve({ exitCode: Number.isInteger(code) ? code : null, signal: signal ?? null, spawnFailed }))
     })
-    // Never publish recorder diagnostics: they may include raw arguments.
-    child.stderr.resume()
-    child.on('error', () => { spawnFailed = true; resolve({ exitCode: null, signal: null, spawnFailed: true }) })
-    child.on('close', (code, signal) => resolve({ exitCode: Number.isInteger(code) ? code : null, signal: signal ?? null, spawnFailed }))
-  })
-  const fail = reason => ({ caseId, exitCode: completion.exitCode, signal: completion.signal,
+    if (!completion.spawnFailed && !completion.signal && completion.exitCode === 0) {
+      let status = ''
+      try { status = await readFile(statusPath, 'utf8') } catch { /* no completion proof */ }
+      if (/^(?:0|[1-9][0-9]{0,2})\n$/.test(status) && Number(status) <= 255) exitCode = Number(status)
+    }
+  } finally { await unlink(statusPath).catch(error => { if (error.code !== 'ENOENT') throw error }) }
+  const fail = reason => ({ caseId, exitCode, signal: completion.signal,
     evidenceStatus: 'fail', reason, castPath: null, logPath: null })
   if (completion.spawnFailed) return fail('recorder-unavailable')
-  if (completion.signal || completion.exitCode === null) return fail('command-completion-unproven')
+  if (exitCode === null) return fail('command-completion-unproven')
   if (oversized) return fail('capture-too-large')
   let header, events, output = ''
   try {
@@ -84,5 +101,5 @@ export async function recordTerminal({ out, caseId, command, args = [], cwd, env
     await writeEvidenceFile(castPath, cast, true)
     await writeEvidenceFile(logPath, log, true)
   } catch { return fail('evidence-write-failed') }
-  return { caseId, exitCode: completion.exitCode, signal: null, evidenceStatus: 'pass', castPath, logPath }
+  return { caseId, exitCode, signal: null, evidenceStatus: 'pass', castPath, logPath }
 }

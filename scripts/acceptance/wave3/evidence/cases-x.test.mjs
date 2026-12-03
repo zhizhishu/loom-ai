@@ -4,6 +4,8 @@ import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { casesX, X01, X02, X03, X04 } from './cases-x.mjs'
+import { gzipSync } from 'node:zlib'
+import { BUSINESS_TABLES } from './export-inspection.mjs'
 
 const fakeBrowser = overrides => ({
   evaluate: async () => false, wait: async () => {}, click: async () => {}, navigate: async () => {}, on: () => () => {},
@@ -78,17 +80,20 @@ test('X01 requires the confirm dialog and picks only the A-targeted export-shape
   } finally { globalThis.fetch = savedFetch; await rm(out, { recursive: true, force: true }) }
 })
 
-test('X02 enforces two roots, exact nine tables, own-data scope and credential-free entries', async () => {
+test('X02 enforces two roots, exact nine tables, own-data scope and credential-free entries', async t => {
+  const out = await mkdtemp(fileURLToPath(new URL('./.pure-test-', import.meta.url)))
+  t.after(() => rm(out, { recursive: true, force: true }))
+  const path = join(out, 'x.zip'); await writeFile(path, Buffer.from([0x50, 0x4b, 3, 4]))
   const tables = ['camp', 'camp_member', 'conversation', 'camp_message', 'conversation_message', 'memory', 'memory_revision', 'task', 'message_attachment']
   const payload = (rowsByTable, tableList = tables) => JSON.stringify({ sqlite: { tables: tableList.map(table => ({ table, rows: rowsByTable[table] ?? [] })) } })
   const exec = exported => async (command, args, opts = {}) => {
-    if (command === 'unzip' && args[0] === '-Z1') return { code: 0, stdout: 'a/x.json\nb/y.json\n' }
-    if (command === 'unzip' && args[0] === '-p' && args[2] === 'a/x.json') return { code: 0, stdout: exported }
+    if (command === 'unzip' && args[0] === '-Z1') return { code: 0, stdout: 'camp-files/x.json\nattachments/y.json\n' }
+    if (command === 'unzip' && args[0] === '-p' && args[2] === 'camp-files/x.json') return { code: 0, stdout: exported }
     if (command === 'jq') return { code: 0, stdout: '' }
     return { code: 0, stdout: '' }
   }
   const ownRows = { camp: [{ title: '验收房间 A' }], camp_member: [{ userId: 'user-a-1' }] }
-  const base = { options: { zipInspection: { entry: 'a/x.json', jqFilter: '.' } }, selfExportFile: '/tmp/x.zip', roomCreated: true, aUserId: 'user-a-1', secrets: ['member-secret'], exec: exec(payload(ownRows)), receipt: async () => {}, terminalCommand: async () => ({ logPath: 'log' }), shots: async () => {} }
+  const base = { options: { zipInspection: { entry: 'camp-files/x.json', jqFilter: '.' } }, selfExportFile: path, roomCreated: true, aUserId: 'user-a-1', secrets: ['member-secret'], exec: exec(payload(ownRows)), receipt: async () => {}, terminalCommand: async () => ({ logPath: 'log' }), shots: async () => {} }
   await X02({ ...base })
   // 业务助手 member_id（assistant id）绝不能当作 cloudUserId 使用——不得因此误报。
   const withAssistant = payload({ ...ownRows, message_attachment: [{ member_id: 'assistant-9', attachmentId: 'a1' }] })
@@ -104,6 +109,20 @@ test('X02 enforces two roots, exact nine tables, own-data scope and credential-f
   const noRefs = payload({ camp: [{ title: '验收房间 A' }] })
   await assert.rejects(X02({ ...base, exec: exec(noRefs) }), /scope cannot be proven/)
   await assert.rejects(X02({ ...base, options: {} }), error => error.blocked === true)
+})
+
+test('X02 accepts production gzip envelope ownership with no cloud ids in business rows', async t => {
+  const out = await mkdtemp(fileURLToPath(new URL('./.pure-test-', import.meta.url)))
+  t.after(() => rm(out, { recursive: true, force: true }))
+  const file = join(out, 'a.export.json.gz')
+  const data = { userId: 'user-a-1', files: [{path:'camp-files/a'}, {path:'attachments/1/a'}], sqlite: { tables: BUSINESS_TABLES.map(table => ({table, rows: table === 'camp' ? [{title:'验收房间 A'}] : []})) } }
+  const run = async userId => {
+    const raw = JSON.stringify({...data,userId}); await writeFile(file, gzipSync(raw))
+    await X02({ options:{}, selfExportFile:file, roomCreated:true, aUserId:'user-a-1', secrets:[],
+      exec:async command=>({code:0,stdout:command==='gunzip'?raw:'true'}), terminalCommand:async()=>{}, receipt:async()=>{}, shots:async()=>{} })
+  }
+  await run('user-a-1')
+  await assert.rejects(run('user-b-2'), /member A own data/)
 })
 
 test('X03 requires a real 403 on the concrete A-targeted resource; other statuses fail', async () => {

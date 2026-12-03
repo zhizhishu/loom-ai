@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { api, click, fill } from './cases-w.mjs'
-import { SECRET_MARKERS } from './manifest.mjs'
+import { exportFormat, inspectExport } from './export-inspection.mjs'
 
 const blocked = message => { throw Object.assign(Error(message), { blocked: true }) }
 const quoted = JSON.stringify
@@ -110,7 +110,7 @@ export async function X01(c) {
       await c.browser.click(`[...document.querySelectorAll('a[download]')].find(a => !a.closest('.ln-message-files'))`)
     })
     const bytes = await readFile(file)
-    assert.equal(bytes[0] === 0x50 && bytes[1] === 0x4b, true, 'Member self-export must download as a ZIP archive')
+    const format = exportFormat(bytes)
     c.selfExportFile = file
     c.selfExportSha256 = sha(bytes)
     // 导出请求必须明确指向 A 本人且是导出形状的端点（可由非敏感配置 export.requestMatch 指定），
@@ -127,50 +127,33 @@ export async function X01(c) {
     c.selfExportPath = targeted.path.replace(/^\/api\/v1\//, '')
     c.selfExportMethod = targeted.method
     try { c.selfExportBody = targeted.body ? JSON.parse(targeted.body) : undefined } catch { c.selfExportBody = undefined }
-    await c.receipt('self-export', { sha256: c.selfExportSha256, bytes: bytes.length, exportRequest: { path: targeted.path, method: targeted.method, userTargeted: true } })
+    await c.receipt('self-export', { format, sha256: c.selfExportSha256, bytes: bytes.length, exportRequest: { path: targeted.path, method: targeted.method, userTargeted: true } })
     await c.shots('self-export-downloaded', true)
   } finally { off() }
 }
 
-// X02：终端 unzip/jq 严格检查导出包：两根、9 表、本人房间标题、零凭据。
+// X02：终端 gzip/gunzip/jq 或 unzip 严格检查：两根、9 表、本人标题、零凭据。
 export async function X02(c) {
   guard(c)
   requireValue(c.selfExportFile, 'X01 downloaded self-export required')
   requireValue(c.roomCreated, 'W07 room prerequisite missing for scope proof')
   requireValue(c.aUserId, 'W08 member id prerequisite missing for the own-data scope proof')
   const inspection = c.options.export?.zipInspection ?? c.options.zipInspection
-  if (!inspection || typeof inspection.entry !== 'string' || typeof inspection.jqFilter !== 'string') blocked('Supply export.zipInspection {entry, jqFilter} describing the actual export ZIP schema')
-  await c.terminalCommand('unzip', ['-l', c.selfExportFile], 'ZIP-LIST')
-  await c.terminalCommand('unzip', ['-t', c.selfExportFile], 'ZIP-TEST')
-  const listing = await c.exec('unzip', ['-Z1', c.selfExportFile]); assert.equal(listing.code, 0)
-  const entries = listing.stdout.trim().split(/\r?\n/).filter(Boolean)
-  assert.ok(entries.every(entry => !entry.startsWith('/') && !entry.split('/').includes('..')), 'Unsafe ZIP path')
-  const roots = [...new Set(entries.filter(entry => entry.includes('/')).map(entry => entry.split('/')[0]))]
-  assert.equal(roots.length, 2, 'Member self export must match the two-root business export layout')
-  const extracted = await c.exec('unzip', ['-p', c.selfExportFile, inspection.entry]); assert.equal(extracted.code, 0)
-  const jq = await c.exec('jq', ['-e', inspection.jqFilter], { input: extracted.stdout })
-  assert.equal(jq.code, 0, 'Supplied schema assertion must validate the export contents')
-  const data = JSON.parse(extracted.stdout), business = data.sqlite?.tables ?? data.tables
-  assert.ok(Array.isArray(business), 'Business table snapshot missing')
-  const tables = ['camp', 'camp_member', 'conversation', 'camp_message', 'conversation_message', 'memory', 'memory_revision', 'task', 'message_attachment']
-  assert.deepEqual(business.map(table => table.table ?? table.name).sort(), [...tables].sort(), 'Self export scope must equal the nine-table business export')
-  assert.ok(business.some(table => (table.table ?? table.name) === 'camp' && (table.rows ?? []).some(row => row.title === '验收房间 A')), 'Export must contain the member own room title')
+  const { data, business, roots, format } = await inspectExport(c, c.selfExportFile, inspection)
   // 只含 A 本人数据：云用户引用只允许 userId/user_id（九表里 member_id 是助手 ID，不是 cloudUserId），
   // 必须存在 A 的引用（空集合不能证明范围）且不得出现任何其他成员。
   const referenced = new Set()
+  // Production tenant_bundle binds cloud ownership at the envelope; table member_id
+  // values identify assistants, not cloud members. ZIP snapshots may use row refs.
+  if (data.userId != null) referenced.add(String(data.userId))
   for (const table of business) for (const row of table.rows ?? []) {
     for (const key of ['userId', 'user_id']) if (row[key] != null) referenced.add(String(row[key]))
   }
   assert.ok(referenced.size > 0, 'No cloud-user references found; the export scope cannot be proven')
   assert.ok(referenced.has(String(c.aUserId)), 'The export must contain member A own data')
   assert.equal([...referenced].filter(id => id !== String(c.aUserId)).length, 0, 'Member-referencing rows must address only member A own data')
-  assert.equal(extracted.stdout.includes('acceptance-b'), false, 'The self export must not contain other member data')
-  const needles = [...SECRET_MARKERS, ...c.secrets, 'password_hash', 'web_auth', 'runtime_common_environment']
-  for (const entry of entries.filter(entry => !entry.endsWith('/'))) {
-    const payload = await c.exec('unzip', ['-p', c.selfExportFile, entry]); assert.equal(payload.code, 0)
-    assert.ok(!needles.some(needle => payload.stdout.includes(needle)), 'Credential-free archive required')
-  }
-  await c.receipt('self-export-scope', { roots, tableCount: business.length, campTitlePresent: true, credentialMatches: 0 })
+  assert.equal(JSON.stringify(data).includes('acceptance-b'), false, 'The self export must not contain other member data')
+  await c.receipt('self-export-scope', { format, roots, tableCount: business.length, campTitlePresent: true, credentialMatches: 0 })
   await c.shots('self-export-inspected')
 }
 

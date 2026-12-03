@@ -61,6 +61,18 @@ export function validateEnvPassthrough(names) {
 const blocked = message => { throw Object.assign(Error(message), { blocked: true }) }
 const hasProcessLine = (text, keyword) => text.split('\n').some(line => !line.includes('grep') && new RegExp(keyword).test(line))
 
+/** C01 terminal ledger. The command is a raw argv (node + fixed `-e` script + one JSON data
+ * argument), never a shell string: parentheses/semicolons in a `sh -c` payload are re-parsed
+ * by the recorder's own `sh -c` shellCommand (terminal.mjs) and by any later re-quoting.
+ * Same shape as the runner's own c.terminalStatus (run-all.mjs:152), which every segment
+ * already relies on. Exported so a pure test pins the exact argv. */
+export const C01_ENV_KEYS = ['cospanDispatch', 'cospanTransport', 'cospanNode', 'cospanEntry', 'cospanToolDirs', 'codexCli', 'dshCli', 'envPassthrough', 'piReferenceCommit']
+export const C01_ENV_SCRIPT = 'process.stdout.write("C01 launch config keys, values redacted, names in receipt: " + JSON.parse(process.argv[1]).join(" ") + "\\n")'
+export function c01LaunchEnvArgv(keys = C01_ENV_KEYS) {
+  assert.ok(Array.isArray(keys) && keys.length && keys.every(key => typeof key === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(key)), 'C01 launch config key names must be plain identifiers')
+  return [process.execPath, ['-e', C01_ENV_SCRIPT, JSON.stringify(keys)]]
+}
+
 /** Thin codex-protocol mock (line C fixture protocol, t22c:673). ok: full accepted
  * sequence (frozen-then-tampered); no-accept: unbound ids (acceptance unproven);
  * truncate: streams stay open, completion never arrives. */
@@ -419,13 +431,24 @@ async function readManagedReceipt(fixture, launchId) {
  * prompt material is never copied or persisted. fs/sleep are injectable so the ARM
  * BEFORE DISPATCH ordering is verifiable in pure tests. */
 export function armSpecCapture({ listHomes, readDir, readFile: readJson, sleep: delay, deadlineMs = 30000 }) {
-  const run = (async () => {
+  // Two phases, both observable by the caller: `ready` is the baseline enumeration and MUST
+  // be awaited before the dispatch (otherwise the spec written by the dispatch can land in
+  // the baseline set and be skipped forever), `promise` polls for a spec that is not in it.
+  const ready = (async () => {
     const before = new Set()
     for (const home of await listHomes()) {
       for (const entry of await readDir(join(home, 'specs')).catch(() => [])) before.add(join(home, 'specs', entry))
     }
+    return before
+  })()
+  // The thinnest stop channel: a caller whose dispatch (or settlement poll) failed must not
+  // leave a background poll running against a fixture that cleanup is about to delete.
+  let stopped = false
+  const run = (async () => {
+    const before = await ready
     const deadline = Date.now() + deadlineMs
     while (Date.now() < deadline) {
+      if (stopped) throw Error('spec capture stopped before a spec was observed')
       for (const home of await listHomes()) {
         for (const entry of await readDir(join(home, 'specs')).catch(() => [])) {
           const path = join(home, 'specs', entry)
@@ -440,11 +463,14 @@ export function armSpecCapture({ listHomes, readDir, readFile: readJson, sleep: 
           } catch {}
         }
       }
+      if (stopped) throw Error('spec capture stopped before a spec was observed')
       await delay(50)
     }
     throw Error('exec spec not observed under <data>/cospan/*/specs during the run; the frozen-contract reconciliation cannot be performed')
   })()
-  return { promise: run }
+  // Pre-armed: a caller that fails before awaiting `promise` must never leak its rejection.
+  run.catch(() => {})
+  return { ready: ready.then(() => undefined), promise: run, stop: () => { stopped = true } }
 }
 
 /** Four-way reconciliation, contract fields only; every item is mandatory.
@@ -469,8 +495,13 @@ export function assertFourWayReconciliation({ receipt, evidence, spec, runId, co
   assert.equal(spec.launchId, output.binding.launchId, 'launchId drift between exec spec and execution evidence')
   assert.equal(spec.launchId, receipt.binding?.launchId, 'launchId drift between exec spec and managed receipt')
   assert.equal(spec.executionEpoch, receipt.binding?.executionEpoch, 'executionEpoch drift between exec spec and managed receipt')
+  // Strict: every binding field must carry THIS run's identity. A `?? spec.runId` fallback
+  // would silently accept an absent evidence field, so absence is a hard failure.
+  assert.equal(receipt.binding?.runId, runId, 'managed receipt runId is absent or differs from the settled run')
   assert.equal(spec.runId, runId, 'exec spec runId differs from the settled run')
-  assert.equal(output.binding.runId ?? spec.runId, spec.runId, 'execution evidence runId drift')
+  assert.equal(output.binding.runId, runId, 'execution evidence runId is absent or differs from the settled run')
+  assert.equal(output.binding.executionEpoch, spec.executionEpoch, 'execution evidence executionEpoch is absent or differs from the frozen spec')
+  assert.equal(receipt.binding?.executionEpoch, output.binding.executionEpoch, 'executionEpoch drift between managed receipt and execution evidence')
   assert.equal(output.binding.toolProjectionSha256, computedToolProjectionSha256, 'toolProjectionSha256 drift between recomputation and execution evidence')
   assert.equal(manifestSha256, spec.toolProjection.manifestSha256, 'projection manifest on-disk sha drift')
   assert.ok(/^[a-f0-9]{64}$/.test(receipt.terminal?.finalSha256 ?? ''), 'receipt terminal finalSha256 missing')
@@ -521,9 +552,10 @@ export async function C01(c) {
   assert.ok(rendered, 'Missing product UI: runtime settings section absent')
   await c.shots('runtime-settings')
   const config = c.options.c
-  const keys = { cospanDispatch: config.cospanDispatch ?? null, cospanTransport: config.cospanTransport ?? null, cospanNode: config.cospanNode ?? null, cospanEntry: config.cospanEntry ?? null, cospanToolDirs: config.cospanToolDirs ?? null, codexCli: config.codexCli ?? null, dshCli: config.dshCli ?? null, envPassthrough: config.envPassthrough ?? [], piReferenceCommit: config.piReferenceCommit ?? null }
+  const keys = Object.fromEntries(C01_ENV_KEYS.map(name => [name, config[name] ?? (name === 'envPassthrough' ? [] : null)]))
   await c.receipt('launch-env', { keys, valuesRedacted: true, note: 'values live only in the runner environment; never printed or persisted' })
-  await c.terminalCommand('sh', ['-c', 'echo C launch config keys (values redacted; names in receipt)'], 'C01-ENV')
+  const [command, args] = c01LaunchEnvArgv(C01_ENV_KEYS)
+  await c.terminalCommand(command, args, 'C01-ENV')
 }
 
 async function transparentRun(c, kind, caseId, configKey) {
@@ -575,8 +607,17 @@ async function detachedRealRun(c, caseId, configKey) {
   // ARM BEFORE DISPATCH: the capture runs alongside the settlement poll, because the
   // spec is dropped the moment the run ends.
   const specCapture = armSpecCapture({ listHomes: () => cospanHomes(fixture), readDir: readdir, readFile, sleep, deadlineMs: 30000 })
-  await sendComposer(c, '请输出一篇不少于 6000 字的连贯中文说明文，主题：分布式验收证据的设计与采集。只输出正文段落，不要使用列表、标题或代码块。')
-  const [snapshot, spec] = await Promise.all([pollSettled(c, fixture, room.threadId, { timeoutSeconds: 420 }), specCapture.promise])
+  let snapshot, spec
+  try {
+    await specCapture.ready // the baseline enumeration must be complete BEFORE the dispatch
+    await sendComposer(c, '请输出一篇不少于 6000 字的连贯中文说明文，主题：分布式验收证据的设计与采集。只输出正文段落，不要使用列表、标题或代码块。')
+    ;[snapshot, spec] = await Promise.all([pollSettled(c, fixture, room.threadId, { timeoutSeconds: 420 }), specCapture.promise])
+  } finally {
+    // A failed dispatch/settlement must stop the capture here: polling on would outlive the
+    // fixture (cleanup deletes it) and only end at the deadline.
+    specCapture.stop()
+    await specCapture.promise.catch(() => {})
+  }
   const run = (snapshot.agentRuns ?? []).at(-1)
   assert.equal(run?.status, 'succeeded', 'detached run did not succeed')
   const message = (snapshot.messages ?? []).find(row => row.sourceAgentRunId === run.id && row.authorType === 'agent')
@@ -644,14 +685,67 @@ async function mockNegative(c, caseId, variant, expectedCode) {
   await c.receipt('mock-negative', { caseId, variant, expectedCode, managedErrorCode: receipt.terminal?.errorCode ?? null, runStatus: run.status, simulated: true, method: 'mock codex bin slot; started-marker proves the CLI ran; Core refusal is real' })
 }
 
-export async function C06(c) {
-  // The packaged Core runs the frozen-executable check INSIDE dispatch between the spec
-  // write and the spawn (cospan.rs:1560-1604) with no externally reachable synchronous
-  // barrier (the Barrier in cospan_adapter.rs:857 is an internal test, not a hook). A
-  // launch-dir listing is not freeze proof, so the refusal cannot be evidenced
-  // reliably: this case stays unrun, never a simulated pass.
-  blocked('C06 requires a synchronous freeze barrier reachable from outside the packaged Core; none exists (cospan.rs:1560-1604 in-dispatch check), so the frozen-executable refusal cannot be evidenced - unrun')
+export const FROZEN_EXECUTABLE_REFUSAL = 'frozen executable has changed'
+
+/** C06 acceptance shape, isolated so it is testable without the packaged Core: the Run must
+ * FAIL and the presented contract text must carry the EXACT Core refusal (cospan.rs:1581).
+ * Any other refusal code (e.g. runtime_integrity_failed) is a failure, never a substitute. */
+export function frozenExecutableRefusalPresented({ runStatus, presented }) {
+  assert.equal(runStatus, 'failed', `freeze-then-tamper must fail the Run, not end ${runStatus}`)
+  const text = typeof presented === 'string' ? presented : ''
+  assert.ok(text.includes(FROZEN_EXECUTABLE_REFUSAL), `exact refusal "${FROZEN_EXECUTABLE_REFUSAL}" absent from the run outcome; presented: ${text.slice(0, 1200)}`)
 }
+
+export async function C06(c) {
+  // Freeze, then tamper — stated exactly for what it is. The only identity this harness can
+  // freeze itself is the DISCOVERY FROZEN CATALOG IDENTITY of the staged mock executable
+  // (runtime.discovery.rescan + the ready probe record it; the harness hashes the same bytes).
+  // That is NOT a managed exec-spec (cospan-managed-detached:v2) freeze proof, and this case
+  // never claims one: it requires only the EXACT refusal "frozen executable has changed"
+  // (cospan.rs:1581) plus the started-marker's absence. The mock writes its marker as its FIRST
+  // exec action, so "the CLI never started" is observed, never inferred. If the boundary starts
+  // the tampered file or lets the Run succeed, the case is unrun. Upstream cospan has no
+  // managed/receipt implementation (附录R 线C row 4), so nothing is copied here: LOOM's own
+  // managed contract and receipt are used, and the case is simulated (mock bin slot).
+  const fixture = await ensureMockFixture(c, 'ok')
+  await ownerUi(c, fixture)
+  await c.browser.setCaseLabel('C06')
+  const room = await provisionRoom(c, fixture, 'codex-cli', 'C06')
+  await openRoom(c, fixture, room.name)
+  const mockPath = join(fixture.bin, 'codex')
+  const markerPath = join(fixture.bin, 'mock-started.marker')
+  await rm(markerPath, { force: true })
+  const installation = (await fixture.host.request('runtime.installations.list')).find(row => row.adapterKind === 'codex-cli')
+  const discoveryFrozenSha256 = createHash('sha256').update(await readFile(mockPath)).digest('hex')
+  // Same protocol, different bytes: a started tampered CLI is still detectable by its marker.
+  await writeFile(mockPath, mockCliSource('ok', markerPath) + `\n// tampered after freeze ${randomUUID()}\n`)
+  chmodSync(mockPath, 0o755)
+  const tamperedSha256 = createHash('sha256').update(await readFile(mockPath)).digest('hex')
+  assert.notEqual(tamperedSha256, discoveryFrozenSha256, 'the tamper must change the frozen executable bytes')
+  await sendComposer(c, 'mock 冻结后篡改用例：请回复 mock。')
+  const snapshot = await pollSettled(c, fixture, room.threadId, { timeoutSeconds: 240 })
+  const run = (snapshot.agentRuns ?? []).at(-1)
+  const markerPresent = !!(await stat(markerPath).catch(() => null))
+  const diagnostic = run ? await fixture.host.request('agentRuns.diagnostic.get', { agentRunId: run.id }).catch(() => null) : null
+  const codes = (snapshot.executionEvidence ?? []).flatMap(row => [row.payload?.output?.errorCode ?? null, row.payload?.output?.terminal?.errorCode ?? null]).filter(Boolean)
+  const presented = JSON.stringify({ runStatus: run?.status ?? null, terminalReasonCode: run?.terminalReasonCode ?? null,
+    failure: run?.failure ?? null, diagnosticFailure: diagnostic?.failure ?? null, evidenceCodes: codes })
+  await c.receipt('c06-freeze-tamper', { simulated: true,
+    freezeEvidence: 'discovery frozen catalog identity of the staged mock executable only; NOT a managed exec-spec (cospan-managed-detached:v2) freeze proof',
+    managedSpecFreezeProven: false, discoveryProbeStatus: installation?.snapshot?.probeStatus ?? null,
+    discoveryFrozenSha256, tamperedSha256, rescanAfterTamper: false, dispatchAfterTamper: true, markerPresent,
+    runStatus: run?.status ?? null, presented: presented.slice(0, 1200), accepted: 'exact refusal text plus absent started-marker only',
+    method: 'mock codex bin slot rewritten after the discovery freeze, no rescan; started-marker proves whether the CLI ran' })
+  await c.browser.wait('document.querySelector(".ln-transcript")', 10000).catch(() => {})
+  await c.shots('frozen-executable-refusal')
+  // A started tampered CLI, or a succeeding Run, means this Core boundary never applied the
+  // freeze-before-tamper check: unrun, never a simulated pass.
+  if (markerPresent || run?.status === 'succeeded') {
+    blocked('C06 is unrun: the configured Core boundary started the tampered executable or let the Run succeed, so the frozen-executable refusal was not exercised (no freeze-before-tamper evidence)')
+  }
+  frozenExecutableRefusalPresented({ runStatus: run?.status, presented })
+}
+
 export async function C07(c) { await mockNegative(c, 'C07', 'no-accept', 'cospan_detached_acceptance_unproven') }
 export async function C08(c) { await mockNegative(c, 'C08', 'truncate', 'cospan_detached_terminal_unproven') }
 
@@ -695,15 +789,45 @@ export async function C09(c) {
   await finishCVideo(c)
 }
 
+/** Named-test suite runner shared by C12 (managed handle) and C10 (slot lifecycle).
+ * exit 0 alone is never the business pass: the EXACT named test must be reported ok and the
+ * positive pass count must come from the suite summary. The cast/log is recorded by the
+ * runner's terminal recorder and the count is receipted, never inferred. */
+async function namedTestSuite(c, { suite, requirement, suffix, testName, passCountPattern, label, receiptName }) {
+  if (!suite || typeof suite !== 'object') blocked(requirement)
+  if (typeof suite.command !== 'string' || !suite.command || !Array.isArray(suite.args) ||
+      suite.args.some(arg => typeof arg !== 'string') ||
+      typeof testName !== 'string' || !testName || typeof passCountPattern !== 'string' || !passCountPattern) {
+    blocked(`${requirement}; command, args and the exact test identity are mandatory (exit 0 alone is never the business pass)`)
+  }
+  const reply = await c.terminalCommand(suite.command, suite.args, suffix, { cwd: suite.cwd ?? c.cwd, allowNonzero: true })
+  const log = await readFile(reply.logPath, 'utf8')
+  // Whole-line match: `includes(name + ' ... ok')` would also accept a PREFIXED or SUFFIXED
+  // test id on the same line, i.e. a different test passing under a similar name.
+  const okLine = new RegExp(`^test ${testName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\.\\.\\. ok$`, 'm')
+  assert.ok(okLine.test(log), `${label} absent from the output (expected the exact line "test ${testName} ... ok")`)
+  const match = new RegExp(passCountPattern, 'm').exec(log)
+  assert.ok(match && Number(match[1]) > 0, `no positive pass count in the ${label} output`)
+  assert.equal(reply.exitCode, 0, `${label} exited nonzero`)
+  await c.receipt(receiptName, { testName, exitCode: reply.exitCode, passedCount: Number(match[1]) })
+}
+
+/** The approved authority for the cospan slot lifecycle (cospan_adapter.rs:709-758): a launch
+ * whose receipt is uncertain retains the slot (`state.stopping && recovering`), a missing
+ * receipt grants no cancel authority, and only the late receipt proving cleanup releases it. */
+export const SLOT_RETAIN_TEST = 'cospan_adapter::tests::uncertain_launch_retains_slot_until_late_receipt_proves_cleanup'
+export const CARGO_TEST_RESULT_PATTERN = 'test result: ok\\. (\\d+) passed'
+
 export async function C10(c) {
-  // The packaged Core exposes NO observable slot interface for cospan launches: there is
-  // no queryable "slots" state, and a disappearing receipt/spec file is NOT evidence of
-  // an OS-level slot release (deleting a log file is not resource release). The user has
-  // ruled out changing the business code for this, so the required chain "slot retained
-  // -> cleanup proof -> release" cannot be fully observed: C10 stays unrun this delivery
-  // and must never be reported as passed. Only the capture side below is real evidence
-  // material for the supervisor.
-  blocked('C10 requires an observable Core slots interface (slot retained -> cleanup proof -> OS release); the packaged Core has none and a vanishing receipt file is not release evidence - C10 stays unrun this delivery')
+  // The packaged Core exposes no queryable slot interface, and a vanishing receipt/spec file
+  // is not OS-level release evidence, so the slot lifecycle is evidenced by the approved Rust
+  // unit test instead of a fabricated UI observation. Rust runs on the Colab runner only.
+  await namedTestSuite(c, {
+    suite: c.options.c?.slotSuite, suffix: 'SLOT-RETAIN-TEST',
+    testName: SLOT_RETAIN_TEST, passCountPattern: CARGO_TEST_RESULT_PATTERN,
+    label: 'named slot-retention Rust test', receiptName: 'slot-retention-test',
+    requirement: `Supply options.c.slotSuite {command,args,cwd?} for the approved cospan slot-retention Rust test ${SLOT_RETAIN_TEST} (Rust runs on the Colab runner only)`
+  })
 }
 
 export async function C11(c) {
@@ -735,18 +859,12 @@ export async function C11(c) {
 }
 
 export async function C12(c) {
-  const suite = c.options.c?.managedResultSuite
-  if (!suite || typeof suite !== 'object') blocked('Supply options.c.managedResultSuite {command,args,passCountPattern,testName,cwd?} for the managed-handle result() unit test')
-  if (typeof suite.command !== 'string' || !Array.isArray(suite.args) || !suite.passCountPattern || typeof suite.testName !== 'string') {
-    blocked('managedResultSuite needs command, args, passCountPattern and testName (exit 0 alone is never the business pass)')
-  }
-  const reply = await c.terminalCommand(suite.command, suite.args, 'MANAGED-RESULT-TEST', { cwd: suite.cwd ?? c.cwd, allowNonzero: true })
-  const log = await readFile(reply.logPath, 'utf8')
-  assert.ok(log.includes(suite.testName), 'named managed-handle result() test absent from the output')
-  const match = new RegExp(suite.passCountPattern, 'm').exec(log)
-  assert.ok(match && Number(match[1]) > 0, 'no positive pass count in the named test output')
-  assert.equal(reply.exitCode, 0, 'managed-handle result() unit test exited nonzero')
-  await c.receipt('managed-result-test', { testName: suite.testName, exitCode: reply.exitCode, passedCount: Number(match[1]) })
+  await namedTestSuite(c, {
+    suite: c.options.c?.managedResultSuite, suffix: 'MANAGED-RESULT-TEST',
+    testName: c.options.c?.managedResultSuite?.testName, passCountPattern: c.options.c?.managedResultSuite?.passCountPattern,
+    label: 'named managed-handle result() test', receiptName: 'managed-result-test',
+    requirement: 'Supply options.c.managedResultSuite {command,args,passCountPattern,testName,cwd?} for the managed-handle result() unit test'
+  })
 }
 
 export { finishCVideo }

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseArgs, selectCases, registry, hooks, run, orderSegment, transcriptPages, configureLocale } from './run-all.mjs'
+import { parseArgs, selectCases, registry, hooks, run, orderSegment, transcriptPages, configureLocale, REAL_MODEL_CASES } from './run-all.mjs'
+import { casesM, orderMSegment } from './cases-m.mjs'
+import { casesL } from './cases-l.mjs'
 import { generateManifest } from './manifest.mjs'
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -22,7 +24,8 @@ test('S01 first, all real segment functions selectable, no duplicates, R/C wired
   for(const id of ids)assert.equal(typeof registry[id],'function')
   assert.throws(()=>selectCases('W99'))
   assert.deepEqual(selectCases('W18'),['S01','W18'])
-  // R/C are real implementations; M/L hooks are named and callable until their modules land.
+  // Every segment is wired to its real named module, not interrupted-worker stubs.
+  assert.equal(registry.M01, casesM.M01); assert.equal(registry.L13, casesL.L13)
   assert.equal(typeof registry.R01,'function');assert.equal(typeof registry.C04,'function')
   assert.equal(registry.R01.name,'R01');assert.equal(registry.C04.name,'C04')
   assert.deepEqual(selectCases('R01,C12'),['S01','R01','C12'])
@@ -88,7 +91,7 @@ test('canonical A04b/c survive runner receipts, manifest and INDEX without upper
     assert.equal(outcome.status,'unrun');assert.notEqual(outcome.reason,'not-implemented')
   }finally{await rm(out,{recursive:true,force:true})}
 })
-test('hooks: 75 named functions; empty context blocks without network; M/L report the interrupted worker', async () => {
+test('hooks: 75 named functions; empty context blocks without network including M/L', async () => {
   assert.equal(Object.keys(hooks).length,75)
   for(const [id,fn]of Object.entries(hooks))assert.equal(fn.name,id)
   // One representative per segment with an EMPTY context: the missing-prerequisite path
@@ -96,11 +99,10 @@ test('hooks: 75 named functions; empty context blocks without network; M/L repor
   for(const fn of [hooks.G01,hooks.R01,hooks.C01,hooks.X01,hooks.A01,hooks.U01]) {
     await assert.rejects(fn({options:{}}),error=>error?.blocked===true || error instanceof TypeError)
   }
-  // The interrupted M/L worker surface: every M/L hook is a named stub that reports unrun
-  // with an explicit reason and is never a pass.
   for(const [id,fn]of Object.entries(hooks).filter(([id])=>/^[ML]/.test(id))) {
-    await assert.rejects(fn({options:{}}),error=>error?.blocked===true && error.message==='unfinished-ML-worker-interrupted')
+    await assert.rejects(fn({options:{}}),error=>error?.blocked===true && error.message!=='unfinished-ML-worker-interrupted')
   }
+  for(const id of ['M01','M02','M03','M04','M05','M06','M07','M09','M10','L10'])assert.ok(REAL_MODEL_CASES.has(id))
 })
 test('R01 without topology config reports unrun end-to-end; no fabricated evidence', async()=>{
   const out=await mkdtemp(fileURLToPath(new URL('./.pure-test-',import.meta.url))),commit='c'.repeat(40)
@@ -129,6 +131,11 @@ test('R01 without topology config reports unrun end-to-end; no fabricated eviden
     assert.equal(outcome.status,'unrun')
   }finally{await rm(out,{recursive:true,force:true})}
 })
+test('M ordering puts the required one-take chapters first without moving the outer segments', () => {
+  assert.deepEqual(orderMSegment(['S01','W01',...Object.keys(casesM),'L01']),
+    ['S01','W01','M01','M02','M05','M06','M07','M03','M04','M08','M09','M10','M11','M12','L01'])
+})
+
 test('orderSegment replaces only the C block in place; incomplete windows are untouched', () => {
   const full=['S01','C01','C02','C03','C04','C05','C06','C07','C08','C09','C10','C11','C12']
   assert.deepEqual(orderSegment(full),
