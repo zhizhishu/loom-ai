@@ -1956,7 +1956,7 @@ mod tests {
         assert_eq!(document["requiresClaim"], true);
         assert_eq!(document["claimId"], "claim_fixture");
         assert_eq!(document["fenceGeneration"], 3);
-        assert_eq!(document["leaseExpiresAtEpochMs"], json!(now_ms + 90_000));
+        assert_eq!(document["leaseExpiresAtEpochMs"], serde_json::json!(now_ms + 90_000));
         drop(prepared);
 
         // An expired grant is refused before any filesystem work.
@@ -1969,9 +1969,9 @@ mod tests {
 
         // A guarded Run carrying an MCP document stays explicitly refused.
         let mut bundle = fixture(ADAPTER_PI);
-        let body = json!({"schemaVersion":1,"servers":[]});
+        let body = serde_json::json!({"schemaVersion":1,"servers":[]});
         let digest = format!("sha256:{:x}", Sha256::digest(serde_json::to_vec(&body).unwrap()));
-        let mcp = json!({"schemaVersion":1,"configDigest":digest,"servers":[]});
+        let mcp = serde_json::json!({"schemaVersion":1,"configDigest":digest,"servers":[]});
         let bytes = serde_json::to_vec(&mcp).unwrap();
         bundle.files.push(BundleFile {
             artifact: BundleArtifact::McpConfig, label: LABEL_MCP.into(), path: "mcp.json".into(),
