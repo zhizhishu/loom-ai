@@ -1132,13 +1132,14 @@ export async function L11(c, runtime = {}) {
   const off = c.browser.on('Network.requestWillBeSent', ({ request }) => {
     try {
       const url = new URL(request.url)
-      if (request.method === 'POST' && url.pathname === '/api/v1/shares') captured.push({ path: url.pathname, body: request.postData ?? null })
+      if (request.method === 'POST' && (url.pathname === '/api/v1/shares' || url.pathname === '/api/v1/shares/copy')) captured.push({ path: url.pathname, body: request.postData ?? null })
     } catch { /* ignore unparseable URLs */ }
   })
   let created
   try { created = await createShareViaDialog_(c, '7 天后失效') } finally { off() }
   assert.ok(captured.length > 0, 'A real create request must be observed')
-  const body = captured[captured.length - 1].body
+  const capturedReq = captured[captured.length - 1]
+  const body = capturedReq.body
   assert.ok(body, 'the captured create request must carry a body')
   const parsedBody = JSON.parse(body)
   assert.ok(parsedBody.source, 'the captured request must carry the source')
@@ -1148,7 +1149,7 @@ export async function L11(c, runtime = {}) {
   c.lShare = { ...created, id: row.id, title }
   await closeDialog_(c)
   const bToken = await ensureB_(c)
-  const response = await post(`${c.fixture.origin}/api/v1/shares`, {
+  const response = await post(`${c.fixture.origin}${capturedReq.path}`, {
     method: 'POST', signal: AbortSignal.timeout(30000),
     headers: { origin: c.fixture.origin, authorization: `Bearer ${bToken}`, 'content-type': 'application/json' },
     body
@@ -1299,7 +1300,7 @@ export async function L13(c) {
       } }
       const args = web
         ? [...coreDataDirectoryArguments(data, { homeDirectory: home }), '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')]
-        : ['--data-dir', data]
+        : ['run', '--data-dir', data]
       const child = launchHost(binary, args, options)
       return withLaunchCleanup(child, async () => {
         await within(child.ready, 90000, 'L13 Host readiness')

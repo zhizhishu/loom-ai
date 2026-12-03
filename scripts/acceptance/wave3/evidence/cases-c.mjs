@@ -337,6 +337,7 @@ async function navigate(c, fixture, suffix = '') { await c.browser.navigate(fixt
 async function ownerUi(c, fixture) {
   fixture.provider.select('owner')
   await navigate(c, fixture, '')
+  await c.browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])") || (!!document.querySelector(".web-login") && !document.querySelector(".web-login-pending"))', 20000)
   if (await c.browser.evaluate('!!document.querySelector(".web-authenticated-shell:not([hidden])")')) return
   await fill(c, '.web-login input[type=password]', fixture.claimCode)
   await click(c, '使用 GitHub 认领并绑定管理员')
@@ -360,9 +361,10 @@ async function provisionRoom(c, fixture, kind, label) {
     const snap = await fixture.host.request('pi.modelProvider.get')
     await fixture.host.request('pi.modelProvider.save', { baseUrl: 'https://oct.agent-ai.vip/v1', modelId: MODEL, api: 'openai-completions', keyRevision: snap.keyRevision ?? 0 })
   }
+  const detachedModel = fixture.label !== 'c' && kind !== 'pi'
   const configured = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
     agentId, expectedVersion: profile.version, adapterKind: kind,
-    model: { mode: 'explicit', modelId: kind === 'pi' ? `pi://model?provider=loom&id=${MODEL}` : MODEL, options: {} },
+    model: detachedModel ? { mode: 'runtime_default', options: {} } : { mode: 'explicit', modelId: kind === 'pi' ? `pi://model?provider=loom&id=${MODEL}` : MODEL, options: {} },
     permissions: { adapterKind: kind, schemaVersion: 1, values: kind === 'pi' ? { loom_file_access: 'workspace_read_write' } : { sandbox_mode: 'workspace-write', approval_policy: 'never' } } } })
   assert.equal(configured.status, 'applied', `members.runtime.set refused for ${label}`)
   const camp = await fixture.host.request('camps.create', { commandId: randomUUID(), name: `${label} 房间`, workspace: { projectPath: workspace }, memberAgentIds: [agentId], defaultLeadAgentId: agentId, collaborationMode: 'peer' })
@@ -555,7 +557,7 @@ async function finishCVideo(c) {
 export async function C01(c) {
   const fixture = await ensureTransparent(c)
   await ownerUi(c, fixture)
-  await navigate(c, fixture, '')
+  await navigate(c, fixture, '?section=runtime')
   const rendered = await c.browser.wait('document.body.innerText.includes("AI 引擎") || document.body.innerText.includes("运行端")', 10000).then(() => true).catch(() => false)
   assert.ok(rendered, 'Missing product UI: runtime settings section absent')
   await c.shots('runtime-settings')

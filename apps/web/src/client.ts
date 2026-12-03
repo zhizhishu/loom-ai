@@ -2266,12 +2266,21 @@ export class ConsoleClient {
       let retry = 1000
       while (!signal.aborted) {
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+        const attempt = new AbortController()
+        let woken = false
+        const wakeActive = (): void => {
+          if (this.#connection === 'offline' && !attempt.signal.aborted) {
+            woken = true
+            attempt.abort()
+          }
+        }
+        this.#wakeReconnect = wakeActive
         try {
           // Starting another fetch neither proves availability nor invalidates
           // the successful login. Keep an existing offline gate until it opens.
           const lastEventId = this.#lastEventId
           const response = await this.#authorized('events', {
-            signal,
+            signal: AbortSignal.any([signal, attempt.signal]),
             // The host compares the cursor's epoch before its sequence, so the
             // cursor travels unchanged; no cursor means a full snapshot.
             ...(lastEventId ? { headers: { 'Last-Event-ID': lastEventId } } : {})
@@ -2287,6 +2296,10 @@ export class ConsoleClient {
           for (;;) {
             const { value, done } = await reader.read()
             if (done) break
+            if (this.#connection === 'offline') {
+              this.#setConnection('live')
+              void this.reconcilePending()
+            }
             if (frames.push(decoder.decode(value, { stream: true }))) {
               // A frame that frames no cursor (resync, id-less invalidate) leaves
               // the resume point this connection already knows untouched.
@@ -2301,10 +2314,12 @@ export class ConsoleClient {
           if (error instanceof SessionRequired) { this.#setConnection('expired'); return }
           if (signal.aborted) return
         } finally {
+          if (this.#wakeReconnect === wakeActive) this.#wakeReconnect = null
           await reader?.cancel().catch(() => undefined)
           reader?.releaseLock()
         }
         if (signal.aborted) return
+        if (woken) { retry = 1000; continue }
         this.#setConnection('offline')
         await new Promise<void>((resolve) => {
           const wake = (): void => {

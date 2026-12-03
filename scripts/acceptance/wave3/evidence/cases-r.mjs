@@ -345,7 +345,7 @@ export async function R01(c) {
   assert.equal(node?.role, 'remote', 'paired node must be a remote computer')
   assert.equal(node?.status, 'online', 'paired node is not online (R01 real assertion)')
   // Real UI: the computer list renders the online loom-b1 entry.
-  await navigate(c, '')
+  await navigate(c, '?section=devices')
   await c.browser.wait(`document.body.innerText.includes(${JSON.stringify(node.displayName ?? topology.fixture.nodeId)})`, 15000)
   const target = await topology.rpc('members.executionTarget.get', { memberId: topology.cases[0].memberId })
   const kinds = new Set((target.runtimeDescriptors ?? []).map(row => row.adapterKind))
@@ -366,7 +366,12 @@ export async function R02(c) {
     })
   }
   await navigate(c, '')
-  const rendered = await c.browser.wait('document.body.innerText.includes("执行位置")', 10000).then(() => true).catch(() => false)
+  await click(c, '管理助手')
+  await c.browser.wait(`[data-testid="assistant-person-${topology.cases[0].memberId}"]` ? `!!document.querySelector('[data-testid="assistant-person-${topology.cases[0].memberId}"]')` : 'true', 15000)
+  await c.browser.click(`document.querySelector('[data-testid="assistant-person-${topology.cases[0].memberId}"]')`)
+  await c.browser.wait('!!document.querySelector("[data-testid=assistant-tab-location]")', 15000)
+  await c.browser.click('document.querySelector("[data-testid=assistant-tab-location]")')
+  const rendered = await c.browser.wait('(document.body.innerText.includes("工作位置") || document.body.innerText.includes("执行位置")) && !document.body.innerText.includes("正在读取运行位置")', 15000).then(() => true).catch(() => false)
   assert.ok(rendered, 'Missing product UI: assistant execution-target rendering absent')
   await c.shots('execution-target-saved')
 }
@@ -679,7 +684,7 @@ export async function R11(c) {
   await c.browser.wait('document.querySelector(".ln-transcript")', 15000)
   await c.shots('b2-hands-only')
   // Runtime list for b2 renders 未安装.
-  await navigate(c, '')
+  await navigate(c, '?section=devices')
   const notInstalled = await c.browser.wait('document.body.innerText.includes("未安装")', 15000).then(() => true).catch(() => false)
   assert.ok(notInstalled, 'Missing product UI: b2 runtime list does not render 未安装')
   // Runtime dispatch to b2 must be refused with a SPECIFIC runtime-unavailable error:

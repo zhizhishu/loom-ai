@@ -803,13 +803,13 @@ export function DeviceSection({ environment, theme }: SettingsMachineProps) {
                 <strong>{node.displayName || node.nodeId}</strong>
                 <p>{roleLabel(node)} · {state.text} · {runSummary(node)}</p>
                 <details><summary>{t('诊断详情')}</summary><small>{nodeMeta(node, now)}</small></details>
-                {node.clis.length > 0 && <details className="ln-native-source">
+                {node.clis.length > 0 ? <details className="ln-native-source">
                   <summary>{t('这台设备报告的 AI 引擎 · {0} 项', node.clis.length)}</summary>
                   {node.clis.map(cli => <p key={`${cli.adapterKind}:${cli.path}`}>
                     {cli.adapterKind} · {cli.version || t('版本未上报')} · {cliPresentation(node, cli, now).status}
                     <br/><small>{cli.path}</small>
                   </p>)}
-                </details>}
+                </details> : !local && <p className="ln-native-source">{t('AI 引擎')}：{t('未安装')}</p>}
               </div>
               <button
                 type="button"

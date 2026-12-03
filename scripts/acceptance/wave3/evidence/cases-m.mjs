@@ -459,7 +459,7 @@ async function ensureMFixture(c, kind = 'main') {
     fixture.camps.codingLoom = await createCamp(fixture, `${CODING} · LOOM 项目`, [coding], loom)
     fixture.camps.main = await createCamp(fixture, 'Pi 主助手', [main], join(root, 'main-project'))
     fixture.camps.travel = await createCamp(fixture, '记忆验收 · 旅游计划', [coding, writing], travel)
-    fixture.camps.group = await createCamp(fixture, '记忆验收群', [writing, coding], join(root, 'group-project'))
+    fixture.camps.group = await createCamp(fixture, '记忆验收群', [writing, coding], loom)
     fixture.browser = await c.newBrowser(`m-${kind}`)
     c.browser = fixture.browser
     await loginOwner(c, fixture)
@@ -777,6 +777,7 @@ export async function M06(c) {
   const group = fixture.camps.group
   await openCamp(c, fixture, group)
   await sendComposer(c, '今天下午三点开会。')
+  await c.browser.wait('document.querySelector(".ln-transcript")?.innerText.includes("今天下午三点开会")', 15000)
   await settleRuns(c, fixture, group)
   c.browser = fixture.browser
   const askedWriting = await ask(c, fixture, group, '今天几点开会？', { mention: writing.displayName })
@@ -885,7 +886,9 @@ export async function M09(c) {
     return !source || campsById.has(source)
   })
   if (!target) blocked('the supplied pre-M database has no assignable unassigned memory bound to a retrievable project')
-  const sourceCampId = target.revisions?.[0]?.sourceThreadId ?? target.revisions?.[0]?.sourceCampId ?? null
+  const detail = await fixture.host.request('memory.get', { memoryId: target.id }).catch(() => null)
+  const sourceCampId = detail?.revisions?.[0]?.sourceThreadId ?? detail?.revisions?.[0]?.sourceCampId
+    ?? target.revisions?.[0]?.sourceThreadId ?? target.revisions?.[0]?.sourceCampId ?? null
   const projectPath = (sourceCampId && campsById.get(sourceCampId)) || join(fixture.root, 'assign-project')
   // One named group, so both assistants can be asked in the same project without two
   // indistinguishable single-chat rows for the same assistant.

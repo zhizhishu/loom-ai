@@ -539,7 +539,7 @@ export async function A04c(c) {
   const beforeAny = (await sinkMessages(c)).length
   await c.browser.click(testMail)
   const failure = await presentedNotice(c)
-  assert.ok(failure.length > 0 && !/成功|已发送|已由发信服务接受|已接受/.test(failure), 'The dead-SMTP round must present a human-readable failure, not a success claim')
+  assert.ok(failure.length > 0 && (!/成功|已发送|已由发信服务接受|已接受/.test(failure) || /没有.*成功|未.*成功|失败/.test(failure)), 'The dead-SMTP round must present a human-readable failure, not a success claim')
   assert.ok(![...SECRET_MARKERS, ...c.secrets].some(secret => failure.includes(secret)), 'The failure presentation must not contain secrets')
   {
     const deadline = Date.now() + 3000

@@ -306,8 +306,20 @@ export async function U04(c) {
   await browser.click(`document.querySelector('input[name="web-login-language"][value="en"]')`)
   await browser.wait(`!!document.querySelector('input[name="web-login-language"][value="en"]:checked')`)
   await browser.wait(`!(document.querySelector('.web-login-language')?.innerText || '').includes('跟随系统') && (document.querySelector('.web-login-language')?.innerText || '').includes('English')`)
-  for (const page of pages) {
-    if (page.role) await adoptSession(c, browser, page.role, external.origin)
+  let authLangSet = false
+  const orderedPages = [...pages.filter(page => !page.role), ...pages.filter(page => page.role)]
+  for (const page of orderedPages) {
+    if (page.role) {
+      await adoptSession(c, browser, page.role, external.origin)
+      if (!authLangSet) {
+        await browser.navigate(external.origin + '/?section=preferences')
+        await browser.wait(`!!document.querySelector('input[name="ln-settings-language"][value="en"]')`, 20000)
+        await browser.click(`document.querySelector('input[name="ln-settings-language"][value="en"]')`)
+        await browser.wait(`!!document.querySelector('input[name="ln-settings-language"][value="en"]:checked')`, 15000)
+        await browser.wait(`(document.body.innerText || '').includes('Interface language')`, 15000)
+        authLangSet = true
+      }
+    }
     await browser.navigate(external.origin + page.path)
     await browser.wait(`(document.body.innerText || '').includes(${quoted(page.expectEn)})`, 20000)
     const hits = findForbiddenTerms(await browser.evaluate('document.body.innerText'), terms, termPattern)

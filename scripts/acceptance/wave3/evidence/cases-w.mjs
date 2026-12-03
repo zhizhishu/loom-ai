@@ -224,8 +224,9 @@ export async function W10(c) {
   const path = await downloads(c, async () => {
     await c.browser.wait('document.querySelector(".ln-message-files .ln-file-card")', 15000)
     await c.browser.click('document.querySelector(".ln-message-files .ln-file-card")')
-    await c.browser.wait('document.querySelector(".file-download-action:not(:disabled)")')
-    await click(c, '下载文件')
+    if (await c.browser.wait('document.querySelector(".file-download-action:not(:disabled)")', 1500).then(() => true).catch(() => false)) {
+      await click(c, '下载文件')
+    }
   })
   const actual = sha(await readFile(path)); assert.ok((await Promise.all(c.originals.map(async p => sha(await readFile(p))))).includes(actual))
   await c.receipt('download-hash', { sha256: actual, originalMatches: true }); await c.terminalHash(path)
@@ -298,10 +299,11 @@ export async function W14(c) {
   await c.browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir, eventsEnabled: true })
   const previousFiles = new Set(await readdir(dir))
   c.browser.downloadObservation.url=null
-  await c.browser.click(`[...document.querySelectorAll('.ln-file-card')].find(e=>e.textContent.includes(${quoted(name)}))`)
   await c.browser.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: 1024 * 1024, uploadThroughput: -1 })
-  await c.browser.wait('document.querySelector(".file-download-action:not(:disabled)")')
-  await click(c, '下载文件')
+  await c.browser.click(`[...document.querySelectorAll('.ln-file-card')].find(e=>e.textContent.includes(${quoted(name)}))`)
+  if (await c.browser.wait('document.querySelector(".file-download-action:not(:disabled)")', 1500).then(() => true).catch(() => false)) {
+    await click(c, '下载文件')
+  }
   for(let i=0;i<100 && !c.browser.downloadObservation.url;i++)await new Promise(resolve=>setTimeout(resolve,100))
   const oldTicket = requireValue(c.browser.downloadObservation.url, 'Actual native download request not observed')
   let partial

@@ -699,7 +699,7 @@ impl IdentityStore {
         push_audit(&mut next, AuditDraft {
             action: "auth.mail_issued", actor: user_id, user_id: Some(&issued.user_id),
             method: Some(if purpose == MailPurpose::Reset { "reset" } else { "verify" }),
-            ip: None, detail: json!({"tokenSha256": token_sha256}),
+            ip: None, detail: json!({"mailSha256": token_sha256}),
         });
         self.commit(&mut guard, next)?;
         mail.tokens.retain(|t| !(t.user_id == token.user_id && t.purpose == purpose));
