@@ -5271,16 +5271,19 @@ fn remote_installation_present(connection: &Connection, installation_id: &str) -
 fn remote_selection_pi_purge(
     permissions: &AdapterPermissionConfig,
 ) -> Result<(Option<PiPurgeSelection>, AdapterPermissionConfig)> {
-    let Some(raw) = permissions.values.get("piPurge").filter(|raw| !raw.is_null()) else {
+    let Some(raw) = permissions.values.get("piPurge") else {
         return Ok((None, permissions.clone()));
     };
-    let selection: PiPurgeSelection = serde_json::from_value(raw.clone()).map_err(|_| {
-        anyhow::anyhow!("remote_target_runtime_configuration_invalid")
-    })?;
     let mut stripped = permissions.clone();
     if let Some(values) = stripped.values.as_object_mut() {
         values.remove("piPurge");
     }
+    if raw.is_null() {
+        return Ok((None, stripped));
+    }
+    let selection: PiPurgeSelection = serde_json::from_value(raw.clone()).map_err(|_| {
+        anyhow::anyhow!("remote_target_runtime_configuration_invalid")
+    })?;
     Ok((Some(selection), stripped))
 }
 
