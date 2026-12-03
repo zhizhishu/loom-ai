@@ -482,6 +482,20 @@ pub struct IdentityStore {
 }
 
 const MAIL_TTL_MS: u64 = 30 * 60 * 1000;
+
+/// Test-only shortening hook for loopback acceptance (`A07` expiry check).
+/// Only honored when `LOOM_OAUTH_ALLOW_TEST_ENDPOINTS=1` and strictly clamped
+/// to 1..=120s so it can never disable expiry or stretch past `MAIL_TTL_MS`.
+fn mail_ttl_ms() -> u64 {
+    if std::env::var("LOOM_OAUTH_ALLOW_TEST_ENDPOINTS").as_deref() == Ok("1") {
+        if let Ok(raw) = std::env::var("LOOM_TEST_AUTH_MAIL_TTL_MS") {
+            if let Ok(ms) = raw.trim().parse::<u64>() {
+                return ms.clamp(1_000, 120_000);
+            }
+        }
+    }
+    MAIL_TTL_MS
+}
 const MAIL_EMAIL_WINDOW_MS: u64 = 10 * 60 * 1000;
 const MAIL_IP_WINDOW_MS: u64 = 60 * 60 * 1000;
 const MAX_MAIL_TOKENS: usize = 64;
@@ -652,7 +666,7 @@ impl IdentityStore {
             digest: digest(purpose.domain(), &raw), purpose,
             user_id: credential.user_id.clone(), credential_id: credential.id.clone(),
             email: email.clone(), secret_version: credential.secret_version,
-            expires_at: now.saturating_add(MAIL_TTL_MS),
+            expires_at: now.saturating_add(mail_ttl_ms()),
         };
         let issued = IssuedMail { user_id: token.user_id.clone(), email, token: raw };
         let mut next = guard.clone();
