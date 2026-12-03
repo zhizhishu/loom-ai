@@ -1990,7 +1990,7 @@ mod tests {
         bad_bundle.digest = bundle_digest(&bad_bundle).unwrap();
         let mut bad_launch = make_launch(grant(false, "", 0, 0, now_ms + 60_000));
         bad_launch.bundle = Some(bad_bundle);
-        assert_eq!(materialize_pipe(&parent, &bad_launch).err(), Some("bundle_content"));
+        assert_eq!(materialize_pipe(&parent, &bad_launch).err(), Some("pipe_bundle_invalid"));
 
         // A guarded Run carrying an MCP document stays explicitly refused.
         let mut bundle = fixture(ADAPTER_PI);
