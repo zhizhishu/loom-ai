@@ -1164,7 +1164,13 @@ mod managed_workflow_source_tests {
         assert_eq!(PI_FILE_GRANT_READ_WRITE_TOOLS, ["read", "write", "edit"]);
         assert_eq!(
             PI_FILE_GRANT_WORKFLOW_TOOLS,
-            ["read", "write", "edit", PI_LOOM_TOOL_NAME, PI_SHARE_PAGE_TOOL_NAME]
+            [
+                "read",
+                "write",
+                "edit",
+                PI_LOOM_TOOL_NAME,
+                crate::pi::file_grant::PI_SHARE_PAGE_TOOL_NAME,
+            ]
         );
     }
 

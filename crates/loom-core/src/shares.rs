@@ -179,7 +179,7 @@ pub fn iso_datetime(value: &str) -> String {
     if value.contains('T') {
         return value.to_string();
     }
-    let replaced = value.replacen(' ', 'T', 1);
+    let replaced = value.replacen(' ', "T", 1);
     if replaced.ends_with('Z') {
         replaced
     } else {
@@ -579,7 +579,7 @@ fn resolve_object(
     connection: &Connection,
     object_ref: &ShareObjectRef,
 ) -> Result<Option<(Option<String>, Option<String>, Option<i64>, ShareContent)>> {
-    Ok(match object_ref {
+    Ok(Some(match object_ref {
         ShareObjectRef::Artifact { mission_id, relative_path } => {
             // The latest registration wins (L05); every registration of a logical
             // path is immutable, so ordering by created time is stable.
@@ -673,7 +673,7 @@ fn resolve_object(
                 manifest_sha256: manifest_sha256.clone(),
             },
         ),
-    })
+    }))
 }
 
 /// The rollback the approved migration keeps: drop only the `share` table, remove
@@ -789,7 +789,7 @@ mod tests {
         assert_eq!(list[0].id, created.id);
         assert_eq!(
             list[0].expires_at.as_deref(),
-            created.expires_at.as_deref().map(iso_datetime)
+            created.expires_at.as_deref().map(iso_datetime).as_deref()
         );
         assert_eq!(list[0].revoked_at, None);
         // Immediate revoke (L07).

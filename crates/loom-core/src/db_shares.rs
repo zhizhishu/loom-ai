@@ -132,7 +132,7 @@ fn backup_before_shares_migration(database: &Database) -> Result<()> {
         // Exactly one step per iteration; every outcome is handled, nothing spins.
         match backup.step(BACKUP_PAGES_PER_STEP) {
             Ok(rusqlite::backup::StepResult::Done) => {
-                total_pages = backup.progress().page_count;
+                total_pages = backup.progress().pagecount;
                 break;
             }
             Ok(rusqlite::backup::StepResult::More) => {
@@ -146,7 +146,7 @@ fn backup_before_shares_migration(database: &Database) -> Result<()> {
                 );
                 std::thread::sleep(BACKUP_BUSY_PAUSE);
             }
-            Ok(other) => bail!("shares migration backup stopped unexpectedly: {other:?}"),
+            Ok(other) => anyhow::bail!("shares migration backup stopped unexpectedly: {other:?}"),
             Err(error) => return Err(error).context("shares migration backup step"),
         }
     }
