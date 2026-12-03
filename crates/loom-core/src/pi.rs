@@ -1330,7 +1330,7 @@ mod remote_grant_refresh_tests {
         assert_eq!(patch["botId"], json!("bot-1"));
         assert_eq!(patch["executionEpoch"], json!(4));
         assert_eq!(patch["allowedTools"], json!(["read", "write", "edit"]));
-        assert_eq!(patch["expiresAtEpochMs"], json!(1_700_000_400_000));
+        assert_eq!(patch["expiresAtEpochMs"], json!(1_700_000_400_000_i64));
         assert!(patch.get("workspaceReal").is_none() && patch.get("logPath").is_none());
         // Unchanged, expired or absent grants are never refreshable: replacement only.
         assert!(remote_grant_refresh_document(Some(&grant("", 0, 0, true)), None, true, NOW).unwrap().is_none());
