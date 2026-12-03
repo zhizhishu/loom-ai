@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { authMailError, useAuthMailText } from './auth-mail-copy'
 import { useUiText } from '../../desktop/src/renderer/src/interface-language'
 import { FormMessage } from '../../desktop/src/renderer/src/loom-native/Controls'
 import { Icon } from '../../desktop/src/renderer/src/loom-native/icons'
@@ -87,6 +88,7 @@ export type AdminDownloadTicket = { url: string; filename: string; expiresAt: nu
 export type AdminConsolePort = {
   /** 当前登录者；只有 `role === 'owner'` 才渲染管理台。 */
   viewer: { userId: string; role: AdminUserRole }
+  testMail?(email: string): Promise<void>
   settings?(): Promise<AdminSettings>
   saveSettings?(input: { allowMemberLogin: boolean }): Promise<AdminSettings>
   invites?(): Promise<AdminInvite[]>
@@ -131,6 +133,9 @@ function inviteProblem(note: string, hours: string, emptyNote: string, badHours:
 
 export function AdminConsole({ port }: AdminConsoleProps) {
   const t = useUiText()
+  const mailText = useAuthMailText()
+  const [mailEmail, setMailEmail] = useState('')
+  const [mailResult, setMailResult] = useState('')
   const [settings, setSettings] = useState<AdminSettings | null>(null)
   const [invites, setInvites] = useState<AdminInvite[] | null>(null)
   const [users, setUsers] = useState<AdminUser[] | null>(null)
@@ -257,6 +262,25 @@ export function AdminConsole({ port }: AdminConsoleProps) {
           <SettingRow title={t('数据可访问范围')} description={t(EXPORT_SCOPE)}/>
         </>}
     </SettingsSection>
+    {port.testMail && <SettingsSection id="settings-admin-mail" title={mailText('发一封测试邮件')}>
+      <form onSubmit={event => {
+        event.preventDefault()
+        setMailResult('')
+        void perform('mail:test', async () => {
+          try { await port.testMail!(mailEmail.trim()) }
+          catch (cause) { throw new Error(mailText(authMailError(cause))) }
+        }, mailText('请求未完成，请稍后重试。')).then(result => {
+          if (result.ok && alive.current) setMailResult('测试邮件已由发信服务接受；请检查收件箱。')
+        })
+      }} aria-busy={writing === 'mail:test'}>
+        <label className="ln-field"><span>{mailText('测试收件邮箱')}</span>
+          <input type="email" autoComplete="email" required value={mailEmail} disabled={writing !== null}
+            onChange={event => setMailEmail(event.target.value)}/></label>
+        <button type="submit" className="ln-action" disabled={writing !== null}>
+          {mailText(writing === 'mail:test' ? '正在提交…' : '发一封测试邮件')}</button>
+        {mailResult && <p role="status">{mailText(mailResult)}</p>}
+      </form>
+    </SettingsSection>}
     <section className="ln-settings-block" aria-label={t('邀请')}>
       <div className="ln-panel-title">
         <div><h3>{t('邀请')}</h3><small>{t('没有公开注册：新成员只能凭邀请链接注册。')}</small></div>

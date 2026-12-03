@@ -50,6 +50,12 @@ function sessionStorageMessage(body: { error?: { code?: string; message?: string
     ? body.error.message : undefined
 }
 
+/** 邀请注册的缺省显示名：账号去掉邮箱后缀（`a@b.c` → `a`），按 Host 的显示名上限
+ *  60 字截断（`identity_store::MAX_DISPLAY_NAME_CHARS`）；其余合法性仍由 Host 裁决。 */
+function defaultDisplayName(account: string): string {
+  return account.split('@')[0].slice(0, 60)
+}
+
 class CoreRequestError extends Error {
   constructor(readonly code: string, message?: string, readonly kind?: LoomRequestFailureKind) { super(message || `操作未完成（${code}）。`) }
 }
@@ -492,6 +498,7 @@ export type WebAuthStatus = {
   ownerGithubRequired: boolean
   ownerGithubBound: boolean
   allowMemberLogin: boolean
+  mailEnabled: boolean
 }
 
 /** 第三方登录意图，与 Host 的 `auth/oauth/{provider}/start` 同名（界面短横线在这里已经转过）。 */
@@ -512,7 +519,7 @@ function readAuthStatus(value: unknown): WebAuthStatus | null {
   const ownerGithubBound = booleanOf(body.ownerGithubBound)
   const allowMemberLogin = booleanOf(body.allowMemberLogin)
   if (github === null || google === null || bootstrapLocked === null || ownerGithubRequired === null || ownerGithubBound === null || allowMemberLogin === null) return null
-  return { providers: { github, google }, hasBootstrapCode: 'hasBootstrapCode' in body && body.hasBootstrapCode === true, bootstrapLocked, ownerGithubRequired, ownerGithubBound, allowMemberLogin }
+  return { mailEnabled: 'mailEnabled' in body && body.mailEnabled === true, providers: { github, google }, hasBootstrapCode: 'hasBootstrapCode' in body && body.hasBootstrapCode === true, bootstrapLocked, ownerGithubRequired, ownerGithubBound, allowMemberLogin }
 }
 
 /** 当前登录者。Host 的 `me` 用 `userId`/`account`；早期的 `id`/`email` 写法同样认，不猜新字段。 */
@@ -661,6 +668,7 @@ export class ConsoleClient {
   #nativeDownload = false
   get nativeDownload(): boolean { return this.#nativeDownload }
   #token: string | null = null
+  #attemptedRestoreToken: string | null = null
   #authStorage?: AuthStorage
   #deviceStorage?: DeviceStorage
   #deviceId: string | null = null
@@ -846,6 +854,7 @@ export class ConsoleClient {
     const generation = this.#generation
     const newEditor = fork || !saved
     this.#token = source.token
+    this.#attemptedRestoreToken = source.token
     this.#cloudUser = readCloudUser(source.cloudUser)
     try {
       const resume = async (forkEditor: boolean) => await this.#json<SessionResponse>('session', { method: 'POST', body: JSON.stringify({ ...(saved && !forkEditor ? { editor: saved.editor } : {}), fork: forkEditor }) })
@@ -1047,13 +1056,13 @@ export class ConsoleClient {
     const generation = this.#generation
     if (session) await this.#authStorage?.write(session, expectedToken, () => this.#generation === generation && this.#token === session.token)
   }
-  async #forgetAuthentication(): Promise<void> {
-    const token = this.#token
+  async #forgetAuthentication(token = this.#token): Promise<void> {
     try { this.clear() }
     finally { if (token) await this.#authStorage?.remove(token) }
   }
   clear(): void {
     this.#token = null
+    this.#attemptedRestoreToken = null
     this.#cloudUser = null
     this.#expiresAt = this.#localExpiry = null
     this.#retryRenewalAt = 0
@@ -1577,14 +1586,69 @@ export class ConsoleClient {
     return status
   }
 
-  /** 账号密码登录：Host 只回一次性 ticket，随后走既有 login-ticket 换会话。 */
-  async loginWithPassword(input: { account: string; password: string }): Promise<void> {
-    await this.loginTicket(await this.#publicTicket('auth/login', { account: input.account, password: input.password }))
+  /** Recovery is public even in an authenticated tab; never attach stale credentials. */
+  async #authMailPost(path: string, input: Record<string, string>): Promise<Record<string, unknown>> {
+    let response: Response
+    try {
+      response = await this.#fetch(`${this.origin}/api/v1/${path}`, {
+        method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(input), signal: AbortSignal.timeout(15_000)
+      })
+    } catch (error) {
+      if (error instanceof DOMException) throw error
+      throw new HttpRequestError(0, 'auth_mail_connection')
+    }
+    const payload = await response.json().catch(() => ({})) as Record<string, unknown> & { error?: { code?: string } }
+    if (!response.ok) throw new HttpRequestError(response.status, payload.error?.code ?? 'auth_mail_failed')
+    return payload
   }
 
-  /** 邀请注册：同一张 ticket 通道；邀请 token 与密码只在这一个请求体里出现。 */
+  async requestPasswordReset(email: string): Promise<void> {
+    const body = await this.#authMailPost('auth/password/request', { email })
+    if (body.status !== 'accepted' || body.delivery !== 'unconfirmed') throw new HttpRequestError(0, 'auth_mail_invalid')
+  }
+
+  async resetPassword(token: string, password: string): Promise<void> {
+    const body = await this.#authMailPost('auth/password/reset', { token, password })
+    if (body.status !== 'reset') throw new HttpRequestError(0, 'auth_mail_invalid')
+    // All server sessions are already revoked. Do not call logout or let stale local cleanup
+    // turn a completed reset into an apparent failure.
+    // A failed restore cleared the live token, not its durable copy. Remove only
+    // that attempted identity; AuthStorage.remove preserves a newer other-tab login.
+    try { await this.#forgetAuthentication(this.#token ?? this.#attemptedRestoreToken) } catch { /* clear() already ran; no server logout */ }
+  }
+
+  async verifyEmail(token: string): Promise<void> {
+    const body = await this.#authMailPost('auth/email/verify', { token })
+    if (body.status !== 'verified') throw new HttpRequestError(0, 'auth_mail_invalid')
+  }
+
+  async resendEmailVerification(): Promise<'sent' | 'unavailable' | 'not_applicable' | 'throttled'> {
+    const body = await this.#accountJson<{ status?: unknown }>('auth/me/email/verification', 'POST', {})
+    if (body.status !== 'sent' && body.status !== 'unavailable' && body.status !== 'not_applicable' && body.status !== 'throttled') throw new HttpRequestError(0, 'auth_mail_invalid')
+    return body.status
+  }
+
+  async testMail(email: string): Promise<void> {
+    const body = await this.#accountJson<{ status?: unknown }>('admin/mail/test', 'POST', { email })
+    if (body.status !== 'accepted') throw new HttpRequestError(0, 'auth_mail_invalid')
+  }
+
+  /** 账号密码登录：Host 只回一次性 ticket，随后走既有 login-ticket 换会话。
+   *  界面口径的 `account` 在传输处映成 Host `PasswordLogin` 的 `identifier`，只送这两个字段。 */
+  async loginWithPassword(input: { account: string; password: string }): Promise<void> {
+    await this.loginTicket(await this.#publicTicket('auth/login', { identifier: input.account, password: input.password }))
+  }
+
+  /** 邀请注册：同一张 ticket 通道；邀请 token 与密码只在这一个请求体里出现。
+   *  传输处映成 Host `InviteRedeem` 的四个字段；显示名不设输入框，缺省取账号名
+   *  并去掉邮箱后缀（`defaultDisplayName`），多余字段 Host 一律按非法输入拒绝。 */
   async redeemInvite(input: { inviteToken: string; account: string; password: string }): Promise<void> {
-    await this.loginTicket(await this.#publicTicket('auth/invite/redeem', { inviteToken: input.inviteToken, account: input.account, password: input.password }))
+    await this.loginTicket(await this.#publicTicket('auth/invite/redeem', {
+      token: input.inviteToken, displayName: defaultDisplayName(input.account),
+      identifier: input.account, password: input.password
+    }))
   }
 
   /** 第三方登录：整页跳转由 Host 的 `redirectUrl` 决定，本页不拼 provider 地址。
@@ -1648,7 +1712,14 @@ export class ConsoleClient {
         if (!(error instanceof HttpRequestError && (error.status === 404 || error.status === 405))) throw error
       }
     }
-    return { user, credentials, ...(devices ? { devices } : {}) }
+    const rawEmail = body.emailVerification
+    let emailVerification: AccountSnapshot['emailVerification']
+    if (rawEmail !== undefined) {
+      const row = rawEmail && typeof rawEmail === 'object' ? rawEmail as Record<string, unknown> : null
+      if (!row || !(row.email === null || typeof row.email === 'string') || typeof row.verified !== 'boolean' || typeof row.available !== 'boolean') throw new HttpRequestError(0, 'account_invalid')
+      emailVerification = { email: row.email as string | null, verified: row.verified, available: row.available }
+    }
+    return { user, credentials, ...(devices ? { devices } : {}), ...(emailVerification ? { emailVerification } : {}) }
   }
 
   /** 解绑第三方登录方式；密码不在这里解绑（它是这个实例的本地登录方式）。 */

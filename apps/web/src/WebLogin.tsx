@@ -1,3 +1,4 @@
+import { useAuthMailText } from './auth-mail-copy'
 import { LoomMark } from '../../desktop/src/renderer/src/loom-native/Avatar'
 import type { InterfaceLanguageApi } from '@contracts'
 import { LanguagePreferenceOptions } from '../../desktop/src/renderer/src/LanguagePreferenceControl'
@@ -20,6 +21,7 @@ export type OAuthIntent = 'login' | 'claim-owner'
  */
 export type AuthStatus = {
   providers?: Partial<Record<AuthProviderKind, boolean>>
+  mailEnabled?: boolean
   /** 首次认领窗口已关闭（实例已经有管理员）。 */
   bootstrapLocked: boolean
   hasBootstrapCode?: boolean
@@ -46,6 +48,7 @@ export type WebLoginProps = {
   authStatus?: AuthStatus | null
   /** 可选：接线层取到的邀请 token；本组件不读地址栏、不写存储、不回显。 */
   inviteToken?: string | null
+  onForgotPassword?(): void
   onPasswordLogin?(input: PasswordLoginInput): Promise<void>
   /** 整页跳转由接线层发起：本组件只报告 provider 与意图，不等回调结果。 */
   onOAuthLogin?(provider: AuthProviderKind, intent: OAuthIntent, bootstrapCode?: string): void
@@ -90,8 +93,9 @@ function RevealButton({ revealed, disabled, showLabel, hideLabel, onToggle }: {
  * 传统登录 Token 收进可折叠区（个人 Desktop 兼容，不是 Server 主入口）；没有 `authStatus`
  * 时保持旧布局。密码与 Token 只存在于组件状态里，不进 URL、不进本地存储、不回显。
  */
-export function WebLogin({ hostKind, status, error, onLogin, languageApi, authStatus, inviteToken, onPasswordLogin, onOAuthLogin, onRedeemInvite }: WebLoginProps) {
+export function WebLogin({ hostKind, status, error, onLogin, languageApi, authStatus, inviteToken, onPasswordLogin, onOAuthLogin, onRedeemInvite, onForgotPassword }: WebLoginProps) {
   const t = useUiText()
+  const mailText = useAuthMailText()
   const [languageError, setLanguageError] = useState(false)
   const languageRequest = useRef(0)
   // 传统登录 Token：保持既有行为（提交后立刻清空、状态一变就收起明文）。
@@ -259,6 +263,9 @@ export function WebLogin({ hostKind, status, error, onLogin, languageApi, authSt
             {message && <p id="web-login-error" className="web-login-error" role="alert">{t(message)}</p>}
             <button className="web-login-submit" type="submit"
               disabled={busy || (mode === 'register' ? !onRedeemInvite : !onPasswordLogin)}>{submitLabel}</button>
+            {mode === 'signin' && <p className="web-login-help">{configured?.mailEnabled === true && onForgotPassword
+              ? <button type="button" disabled={busy} onClick={onForgotPassword}>{mailText('忘记密码？')}</button>
+              : mailText('请联系管理员重置密码')}</p>}
             <p id="web-login-account-help" className="web-login-help">{mode === 'register'
               ? t('用这个邀请链接创建一个新账号；注册完成后就用这个账号登录。')
               : t('没有公开注册；新成员只能通过管理员发出的邀请链接加入。')}</p>
