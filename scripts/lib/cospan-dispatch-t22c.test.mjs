@@ -818,7 +818,8 @@ test('formal Core RPC dispatch collects a projected native terminal and full out
   // This separate extensionless mock also needs its own CommonJS package scope.
   writeFileSync(join(bin,'package.json'),'{"type":"commonjs"}\n');
   await promisify(execFile)('git',['-C',f.workspace,'init','-q']);
-  const reply='  Core完整输出 ☀'.repeat(2048)+'\r\n\n';
+  // 14,403 chars / 26,403 UTF-8 bytes: >3x cospan's 8 KiB excerpt limit and within LOOM's 32 KiB camp_message limit.
+  const reply='  Core完整输出 ☀'.repeat(1200)+'\r\n\n';
   // Only the native executable is synthetic; Core startup, RPC, authorization,
   // scheduler, detached worker, settlement and snapshot are real.
   const executable=join(bin,'codex');
