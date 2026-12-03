@@ -333,7 +333,7 @@ async function createAssistant(fixture, displayName, teamRole) {
   const profile = await fixture.host.request('members.get', { agentId })
   const configured = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
     agentId, expectedVersion: profile.version, adapterKind: 'pi',
-    model: { mode: 'explicit', modelId: MODEL, options: {} },
+    model: { mode: 'explicit', modelId: `pi://model?provider=loom&id=${MODEL}`, options: {} },
     permissions: { adapterKind: 'pi', schemaVersion: 1, values: { loom_file_access: 'workspace_read_write' } } } })
   assert.equal(configured.status, 'applied', `members.runtime.set refused for ${displayName}`)
   const saved = await fixture.host.request('members.get', { agentId })

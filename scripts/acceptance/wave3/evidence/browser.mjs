@@ -215,7 +215,7 @@ export async function createBrowser(options, dependencies = {}) {
   const wait = async (expression, timeoutMs = 12000) => {
     const deadline = now() + timeoutMs
     while (now() < deadline) {
-      try { if (await evaluate(expression)) return } catch { /* Bounded navigation retry; never dump page text. */ }
+      try { if (await evaluate(`Boolean((${expression}))`)) return } catch { /* Bounded navigation retry; never dump page text. */ }
       await sleep(100)
     }
     throw Error('Evidence page condition timed out')

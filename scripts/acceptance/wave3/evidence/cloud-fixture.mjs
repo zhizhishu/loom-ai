@@ -2,6 +2,7 @@
 // OAuth alone is simulated. All business/auth decisions are made by the packaged Host.
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
 import { chmod, lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises'
 import { join, relative, resolve, isAbsolute } from 'node:path'
 import { launchHost, within } from '../../../lib/host-test-client.mjs'
@@ -72,6 +73,17 @@ export async function cleanupFixture(root) {
   await rm(root, { recursive: true, force: true })
 }
 
+export async function freeLoopbackPort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const server = createNetServer()
+    server.once('error', rejectPort)
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(err => err ? rejectPort(err) : resolvePort(port))
+    })
+  })
+}
+
 export async function startCloudFixture({ out, binary, uiDirectory, uploadMaxBytes, mailSink }) {
   if (process.platform !== 'linux' || !binary || !uiDirectory) throw Object.assign(Error('Linux packaged Host and UI required'), { blocked: true })
   binary = await realpath(binary); uiDirectory = await realpath(uiDirectory)
@@ -94,7 +106,12 @@ export async function startCloudFixture({ out, binary, uiDirectory, uploadMaxByt
         ...(Number.isSafeInteger(uploadMaxBytes) && uploadMaxBytes > 0 ? { ROVAI_WEB_UPLOAD_MAX_BYTES: String(uploadMaxBytes) } : {}) }
     })
     await within(host.ready, 90000, 'Host readiness')
-    const web = await host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory })
+    let webParams = { listen: '127.0.0.1:0', uiDirectory }
+    if (mailSink?.origin) {
+      const port = await freeLoopbackPort()
+      webParams = { listen: `127.0.0.1:${port}`, publicOrigin: `http://127.0.0.1:${port}`, uiDirectory }
+    }
+    const web = await host.request('host.web.start', webParams)
     if (new URL(web.origin).hostname !== '127.0.0.1') throw Error('Non-loopback Host refused')
     const claimCode = await within((async () => { const deadline = Date.now() + 29000; while (Date.now() < deadline) {
       const match = /one-time Owner GitHub claim code: ([A-Za-z0-9_-]{16,128})/.exec(host.stderr())

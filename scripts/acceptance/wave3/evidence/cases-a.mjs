@@ -15,7 +15,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { api, click, fill } from './cases-w.mjs'
 import { SECRET_MARKERS } from './manifest.mjs'
-import { startProviderFixture, inside, cleanupFixture } from './cloud-fixture.mjs'
+import { startProviderFixture, inside, cleanupFixture, freeLoopbackPort } from './cloud-fixture.mjs'
 import { launchHost, within } from '../../../lib/host-test-client.mjs'
 import { coreDataDirectoryArguments } from '../../../lib/runtime-camp-files-root.mjs'
 
@@ -75,7 +75,8 @@ export async function startAFixture({ out, binary, uiDirectory, mailEnv = {} } =
       return next
     }
     host = await launch(mailEnv)
-    const web = await within(host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory }), 90000, 'Host web start')
+    const port = await freeLoopbackPort()
+    const web = await within(host.request('host.web.start', { listen: `127.0.0.1:${port}`, publicOrigin: `http://127.0.0.1:${port}`, uiDirectory }), 90000, 'Host web start')
     if (new URL(web.origin).hostname !== '127.0.0.1') throw Error('Non-loopback Host refused')
     const claimCode = await within((async () => {
       const deadline = Date.now() + 29000
@@ -90,7 +91,8 @@ export async function startAFixture({ out, binary, uiDirectory, mailEnv = {} } =
       async restart(nextMailEnv = {}) {
         await host.close()
         host = await launch(nextMailEnv)
-        const nextWeb = await within(host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory }), 90000, 'Host web start')
+        const nextPort = await freeLoopbackPort()
+        const nextWeb = await within(host.request('host.web.start', { listen: `127.0.0.1:${nextPort}`, publicOrigin: `http://127.0.0.1:${nextPort}`, uiDirectory }), 90000, 'Host web start')
         if (new URL(nextWeb.origin).hostname !== '127.0.0.1') throw Error('Non-loopback Host refused')
         fixture.origin = nextWeb.origin
         fixture.legacyToken = nextWeb.administratorToken

@@ -56,7 +56,8 @@ export function assertRunShape(snapshot, baselineIds, item, marker) {
   assert.equal(run.status, 'succeeded', 'run_not_succeeded')
   assert.equal(run.workspace?.path, item.workspaceRoot, 'wrong_run_workspace')
   assert.equal(run.runtimeModel?.adapterKind, adapters[item.runtime], 'wrong_run_adapter')
-  assert.equal(run.runtimeModel?.modelId, item.modelId ?? MODEL, 'wrong_run_model')
+  const expectedModel = item.runtime === 'pi' ? `pi://model?provider=${item.provider ?? 'loom'}&id=${item.modelId ?? MODEL}` : (item.modelId ?? MODEL)
+  assert.equal(run.runtimeModel?.modelId, expectedModel, 'wrong_run_model')
   const reply = (snapshot.messages ?? []).find(message => message.sourceAgentRunId === run.id &&
     message.authorType === 'agent' && typeof message.body === 'string' && message.body.trim() === marker)
   assert.ok(reply, 'real_agent_reply_missing')
@@ -290,7 +291,7 @@ async function saveExecutionTarget(c, topology, item) {
   const selection = {
     nodeId: topology.fixture.nodeId, workspaceId: item.workspaceId, workspaceRoot: item.workspaceRoot,
     adapterKind: adapters[item.runtime],
-    model: { mode: 'explicit', modelId: item.modelId ?? MODEL, options: item.modelOptions ?? {} },
+    model: { mode: 'explicit', modelId: item.runtime === 'pi' ? `pi://model?provider=${item.provider ?? 'loom'}&id=${item.modelId ?? MODEL}` : (item.modelId ?? MODEL), options: item.modelOptions ?? {} },
     permissions: {
       ...descriptor.memberRuntimeDefaults.permissions,
       values: item.runtime === 'pi' ? { loom_file_access: 'workspace_read_write' }
