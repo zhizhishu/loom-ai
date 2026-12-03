@@ -55,7 +55,7 @@ use codex::{
 };
 use loom_core::cospan::{
     CleanupStatus, ManagedBuiltinToolPaths, ManagedNativeAcceptance, ManagedRunContract,
-    ManagedTerminal, ToolProjection,
+    ManagedProjectionInput, ManagedRunStarted, ManagedTerminal, ToolProjection,
 };
 use loom_core::cospan_adapter::{CospanRunStartRequest, CospanRuntimeAdapter, CospanRuntimeConfig, CospanTransport};
 use core_subsystems::{
@@ -3279,9 +3279,7 @@ impl std::fmt::Display for CospanDetachedProjectionUnavailable {
 impl std::error::Error for CospanDetachedProjectionUnavailable {}
 
 // Core-only input: deliberately not Deserialize and never populated from effective_config.
-// Live Runs still carry builtin/attachment/Charter authority and must use the refusal
-// below until Core has a verified detached sandbox manifest producer.
-#[allow(dead_code)]
+// Live Runs retain builtin/attachment/Charter authority through Core's projection producer.
 struct DetachedExecInput {
     request: CospanRunStartRequest,
     executable_path: PathBuf,
@@ -3290,7 +3288,6 @@ struct DetachedExecInput {
     builtin_tool: Option<ManagedBuiltinToolPaths>,
     attachment_output_root: Option<PathBuf>,
 }
-#[allow(dead_code)]
 impl DetachedExecInput {
     fn contract(&self, tool_projection: ToolProjection) -> Result<ManagedRunContract> {
         if matches!(&tool_projection, ToolProjection::None)
@@ -3316,13 +3313,11 @@ impl DetachedExecInput {
 }
 
 #[derive(Debug)]
-#[allow(dead_code)]
 struct DetachedRunOutput {
     final_output: Option<String>,
     error_code: Option<&'static str>,
     receipt: Value,
 }
-#[allow(dead_code)]
 fn detached_run_output(
     input: &DetachedExecInput,
     projection: ToolProjection,
@@ -18172,24 +18167,170 @@ impl Core {
         }
     }
 
-    /// Not a live-Run fallback. Only Core callers with an explicit capability-free
-    /// input or a verified manifest boundary may use this entry.
-    #[allow(dead_code)]
+    async fn launch_detached_agent_run(
+        &self,
+        execution: &AgentRunExecution,
+        skills: PreparedSkillExposure,
+        mcp: PreparedMcpProjection,
+        attachment_admission: &ThreadAttachmentReadAdmission,
+        attachment_authorization: &ThreadOutputDirectory,
+        output: &mpsc::UnboundedSender<String>,
+        launch_permit: &mut ExecutionLaunchPermit,
+    ) -> Result<()> {
+        // This is a fresh one-shot invocation, not a replacement for native resume.
+        if execution.native_session_id.is_some()
+            || execution.workspace.access == "read_only"
+            || execution.runtime.custom_api.is_some()
+            || execution.runtime.pi_purge.is_some()
+            || execution.runtime.model.dsh_source.is_some()
+            || execution.runtime.permissions.values != json!({"sandbox_mode":"workspace-write","approval_policy":"never"})
+            || execution.runtime.model.source != "runtime_default"
+            || execution.runtime.model.options.as_object().is_none_or(|options| !options.is_empty())
+        {
+            return Err(CospanDetachedProjectionUnavailable.into());
+        }
+        let executable_sha256 = execution.runtime.executable_fingerprint
+            .strip_prefix("sha256:").ok_or(CospanDetachedProjectionUnavailable)?.to_owned();
+        if executable_sha256.len() != 64
+            || !executable_sha256.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(CospanDetachedProjectionUnavailable.into());
+        }
+        let credential = self.prepare_initial_builtin_tool_binding(
+            execution, NativeSessionResumeDisposition::New).await?;
+        let bootstrap = {
+            let mut database = self.database.lock().await;
+            ContextService.prepare_session_bootstrap(&mut database,
+                &ManagedBlobStore::new(&self.data_dir), &execution.agent_run_id,
+                execution.execution_epoch, CharterDeliveryMode::NativeAppend)?
+        };
+        anyhow::ensure!(bootstrap.native_binding_id == credential.native_binding_id,
+            "detached bootstrap binding mismatch");
+        let attachment_access = ThreadAttachmentRunAccess {
+            admission: attachment_admission, authorization: attachment_authorization,
+        };
+        let Some((context, delivery)) = self.materialize_and_prepare_agent_run_input(
+            execution, attachment_access, &skills, Some(&mcp),
+            RuntimeInputPreparationRequest { charter_delivery_mode: CharterDeliveryMode::NativeAppend,
+                proposed_delivery_id: None }, output).await?
+        else { return Ok(()); };
+        anyhow::ensure!(delivery.status == "prepared", "detached input is not ready to send");
+        let dsh_skill_roots = if execution.runtime.adapter_kind == AdapterKind::DeepseekHarness {
+            Some(crate::dsh::resolve_frozen_skill_roots(&self.data_dir,
+                &execution.agent_run_id, &execution.agent_id)?.encode()?)
+        } else { None };
+        let mut runtime = execution.runtime.clone();
+        runtime.environment = loom_core::member_environment::load_for_launch().await?;
+        let redactor = runtime.environment.as_ref().map(|env| env.redactor())
+            .unwrap_or_else(|| loom_core::runtime_custom_api::CredentialRedactor::from_values(Vec::new()));
+        let builtin = self.prepare_builtin_tool_process_config()?;
+        self.bind_builtin_tool_runtime(&builtin, execution, &credential).await?;
+        let input = DetachedExecInput {
+            request: CospanRunStartRequest {
+                agent_run_id: execution.agent_run_id.clone(), execution_epoch: execution.execution_epoch,
+                adapter_kind: runtime.adapter_kind,
+                workspace: PathBuf::from(&execution.workspace.execution_root),
+                // Freeze the exact stdin, including the existing Core session bootstrap.
+                prompt: format!("{}\n\n{}", bootstrap.payload, context.rendered_payload),
+                model: None, timeout_seconds: loom_core::cospan::COSPAN_MAX_TIMEOUT_SECONDS,
+                readonly: false,
+            },
+            executable_path: PathBuf::from(&runtime.executable_path), executable_sha256,
+            native_session_id: None,
+            builtin_tool: Some(ManagedBuiltinToolPaths {
+                cli_executable: builtin.cli_executable().to_owned(),
+                context_path: builtin.context_path().context("detached builtin context missing")?.to_owned(),
+                run_tmp: builtin.run_tmp().to_owned(),
+            }),
+            attachment_output_root: Some(attachment_authorization.output_root.clone()),
+        };
+        let process_id = builtin.process_id().to_owned();
+        if let Err(error) = self.begin_agent_run_input_dispatch(execution, &delivery.id, launch_permit).await {
+            self.builtin_tool_leases.unregister(&process_id).await;
+            return Err(error);
+        }
+        let started = match self.start_detached_exec(&input,
+            ManagedProjectionInput { runtime, skills, mcp, dsh_skill_roots }, redactor,
+            vec![Box::new(builtin)]).await {
+            Ok(started) => started,
+            Err(error) => {
+                if self.cospan.as_ref().is_some_and(|adapter|
+                    adapter.active_adapter_kind(&execution.agent_run_id, execution.execution_epoch).is_none())
+                {
+                    self.builtin_tool_leases.unregister(&process_id).await;
+                }
+                return Err(error);
+            }
+        };
+        // The job id is route correlation only, never native acceptance or final output.
+        let binding = RuntimeRouteBinding {
+            route_identity: format!("cospan-detached:{}:{}", execution.agent_run_id, execution.execution_epoch),
+            adapter_turn_correlation: started.job_id, provider_turn_id: None,
+        };
+        let result = async {
+            self.complete_active_runtime_route_handoff(execution, binding.clone(), launch_permit).await?;
+            let adapter = self.cospan.as_ref().context("cospan is not configured")?.clone();
+            let id = execution.agent_run_id.clone();
+            let epoch = execution.execution_epoch;
+            let timeout = input.request.timeout_seconds;
+            tokio::task::spawn_blocking(move || adapter.wait_managed_terminal(&id, epoch, timeout))
+                .await.context("detached terminal wait worker failed")??;
+            self.collect_detached_exec(execution, &input, started.tool_projection,
+                &credential, &delivery.id, binding, output).await
+        }.await;
+        let adapter = self.cospan.as_ref().context("cospan is not configured")?.clone();
+        let id = execution.agent_run_id.clone();
+        let epoch = execution.execution_epoch;
+        // Synchronize with cancel_slot's state lock before inspecting registry removal.
+        // Unproven cleanup leaves the slot (and its builtin lease) retained.
+        tokio::task::spawn_blocking(move || adapter.release_completed_run(&id, epoch))
+            .await.context("detached release worker failed")?;
+        if self.cospan.as_ref().is_some_and(|adapter|
+            adapter.active_adapter_kind(&execution.agent_run_id, execution.execution_epoch).is_none())
+        {
+            self.builtin_tool_leases.unregister(&process_id).await;
+        }
+        result
+    }
+
+    /// Core's projection producer freezes the native configuration before dispatch.
     async fn start_detached_exec(
         &self,
-        input: DetachedExecInput,
-        projection: ToolProjection,
+        input: &DetachedExecInput,
+        projection: ManagedProjectionInput,
         redactor: loom_core::runtime_custom_api::CredentialRedactor,
-    ) -> Result<String> {
+        leases: Vec<Box<dyn Send>>,
+    ) -> Result<ManagedRunStarted> {
         let adapter = self.cospan.as_ref().context("cospan is not configured")?.clone();
         anyhow::ensure!(adapter.config().transport == CospanTransport::DetachedManaged,
             "detached transport not selected");
-        let contract = input.contract(projection)?;
-        tokio::task::spawn_blocking(move || adapter.start_managed_run(input.request, redactor, contract))
+        // None is only the producer's input, never the launched/settled projection.
+        use sha2::{Digest, Sha256};
+        let contract = ManagedRunContract {
+            executable_path: input.executable_path.clone(),
+            executable_sha256: input.executable_sha256.clone(),
+            input_digest: format!("{:x}", Sha256::digest(input.request.prompt.as_bytes())),
+            tool_projection: ToolProjection::None,
+            readonly: input.request.readonly,
+            native_session_id: input.native_session_id.clone(),
+            builtin_tool: input.builtin_tool.clone(),
+            attachment_output_root: input.attachment_output_root.clone(),
+        };
+        let request = CospanRunStartRequest {
+            agent_run_id: input.request.agent_run_id.clone(),
+            execution_epoch: input.request.execution_epoch,
+            adapter_kind: input.request.adapter_kind,
+            workspace: input.request.workspace.clone(),
+            prompt: input.request.prompt.clone(),
+            model: input.request.model.clone(),
+            timeout_seconds: input.request.timeout_seconds,
+            readonly: input.request.readonly,
+        };
+        tokio::task::spawn_blocking(move ||
+            adapter.start_projected_managed_run(request, redactor, contract, projection, leases))
             .await.context("detached dispatch worker failed")?
     }
 
-    #[allow(dead_code)]
     async fn collect_detached_exec(
         &self,
         execution: &AgentRunExecution,
@@ -18197,6 +18338,7 @@ impl Core {
         projection: ToolProjection,
         credential: &BuiltinToolBindingCredential,
         delivery_id: &str,
+        binding: RuntimeRouteBinding,
         output: &mpsc::UnboundedSender<String>,
     ) -> Result<()> {
         let adapter = self.cospan.as_ref().context("cospan is not configured")?.clone();
@@ -18215,12 +18357,11 @@ impl Core {
                 .await.context("detached terminal worker failed")??)
         } else { None };
         self.settle_detached_exec(execution, input, projection, credential, delivery_id,
-            accepted.as_ref(), terminal.as_ref(), output).await
+            accepted.as_ref(), terminal.as_ref(), binding, output).await
     }
 
     /// Consume the adapter's checked terminal, preserving raw bytes in managed
     /// storage. Missing acceptance is a failed Run, never a manufactured native turn.
-    #[allow(dead_code)]
     async fn settle_detached_exec(
         &self,
         execution: &AgentRunExecution,
@@ -18230,6 +18371,7 @@ impl Core {
         delivery_id: &str,
         acceptance: Option<&ManagedNativeAcceptance>,
         terminal: Option<&ManagedTerminal>,
+        binding: RuntimeRouteBinding,
         output: &mpsc::UnboundedSender<String>,
     ) -> Result<()> {
         anyhow::ensure!(input.request.agent_run_id == execution.agent_run_id
@@ -18237,6 +18379,13 @@ impl Core {
             && input.request.adapter_kind == execution.runtime.adapter_kind,
             "detached Run binding mismatch");
         let mut settled = detached_run_output(input, projection, acceptance, terminal)?;
+        let mut runtime_route_permit = self.planned_shutdown.enter_runtime_route().await
+            .context("detached Runtime route was fenced before terminal settlement")?;
+        let outcome = if settled.final_output.is_some() { RuntimeTerminalOutcome::Succeeded }
+            else { RuntimeTerminalOutcome::Failed };
+        let mut terminal_admission = self.admit_planned_shutdown_terminal(
+            &execution.agent_run_id, execution.execution_epoch, binding, outcome,
+            &canonical_json_digest(&settled.receipt)?).await?;
         // Only bind and acknowledge a provider identity when it matches the checked
         // terminal, even if the provider subsequently exits unsuccessfully.
         if let (Some(accepted), Some(terminal)) = (acceptance, terminal)
@@ -18273,9 +18422,24 @@ impl Core {
         let cleanup_proven = terminal.is_some_and(|t| t.cleanup == CleanupStatus::Proven
             && t.cleanup_receipt.status == CleanupStatus::Proven
             && t.cleanup_receipt.remaining_descendants.is_none_or(|count| count == 0));
+        drop(database);
+        let terminal_payload = if let Some(permit) = terminal_admission.planned_permit()
+            && outcome != RuntimeTerminalOutcome::Succeeded
+        {
+            let settlement = self.settle_planned_shutdown_abortive_terminal(permit,
+                PlannedShutdownAbortiveTerminal {
+                    agent_run_id: current.agent_run_id.clone(), execution_epoch: current.execution_epoch,
+                    outcome, error_code: settled.error_code.unwrap_or("cospan_detached_terminal_failed").into(),
+                    error_detail: Some(serde_json::to_string(&settled.receipt)?),
+                    failure: None, manual_retry_allowed: true,
+                }).await?;
+            json!({"agentRunId":current.agent_run_id,"executionEpoch":current.execution_epoch,
+                "settlement":settlement})
+        } else {
+        let mut database = self.database.lock().await;
         let service = ExecutionRuntimeService::default();
         let result = if let Some(final_output) = settled.final_output {
-            service.succeed_agent_run(&mut database, &CommandEnvelope {
+            let envelope = CommandEnvelope {
                 command_id: format!("cospan-terminal:{}:{}",current.agent_run_id,current.execution_epoch),
                 actor: ActorRef::System { component_id: "runtime-adapter:cospan-detached".into() },
                 camp_id: Some(current.camp_id.clone()), expected_versions: Vec::new(), execution_epoch: None,
@@ -18285,7 +18449,11 @@ impl Core {
                     native_turn_id: acceptance.context("missing checked acceptance")?.native_turn_id.clone(),
                     final_output, missing_send_recovery_candidate: None, ending_git_observation,
                 },
-            })?
+            };
+            match terminal_admission.planned_permit() {
+                Some(permit) => service.succeed_agent_run_during_planned_shutdown(&mut database, permit, &envelope)?,
+                None => service.succeed_agent_run(&mut database, &envelope)?,
+            }
         } else {
             let envelope = CommandEnvelope {
                 command_id: format!("cospan-terminal:{}:{}",current.agent_run_id,current.execution_epoch),
@@ -18304,10 +18472,14 @@ impl Core {
         };
         anyhow::ensure!(result.result.status != CommandResultStatus::Rejected,
             "detached terminal settlement rejected: {}", result.result.code);
-        drop(database);
-        emit_agent_run_terminal(output, Some(&current.camp_id), json!({
-            "agentRunId":current.agent_run_id,"executionEpoch":current.execution_epoch,
-            "result":result.result,"replayed":result.replayed}));
+        json!({"agentRunId":current.agent_run_id,"executionEpoch":current.execution_epoch,
+            "result":result.result,"replayed":result.replayed})
+        };
+        self.planned_shutdown.remove_active(&ActiveExecutionKey::new(
+            &current.agent_run_id, current.execution_epoch)).await;
+        terminal_admission.complete_settlement();
+        runtime_route_permit.complete_callback();
+        emit_agent_run_terminal(output, Some(&current.camp_id), terminal_payload);
         if cleanup_proven && let Some(adapter) = &self.cospan {
             let adapter = adapter.clone();
             let id = current.agent_run_id.clone();
@@ -18381,7 +18553,13 @@ impl Core {
         launch_permit.check_cancelled()?;
         self.require_execution_subsystems(execution.runtime.adapter_kind)?;
         attachment_admission.prove(&execution.camp_id)?;
-        check_cospan_transport_contract(self.cospan.as_ref().map(|a| a.config().transport), local, execution.runtime.adapter_kind)?;
+        let detached = local && matches!(execution.runtime.adapter_kind,
+            AdapterKind::CodexCli | AdapterKind::DeepseekHarness)
+            && self.cospan.as_ref().is_some_and(|adapter|
+                adapter.config().transport == CospanTransport::DetachedManaged);
+        if !detached {
+            check_cospan_transport_contract(self.cospan.as_ref().map(|a| a.config().transport), local, execution.runtime.adapter_kind)?;
+        }
         let Some(skill_exposure) = self
             .prepare_agent_run_skill_exposure(execution)
             .await
@@ -18393,6 +18571,10 @@ impl Core {
             .prepare_agent_run_mcp_projection(execution)
             .await
             .context("failed to prepare AgentRun MCP projection")?;
+        if detached {
+            return self.launch_detached_agent_run(execution, skill_exposure, mcp_projection,
+                attachment_admission, attachment_authorization, output, launch_permit).await;
+        }
         if execution.runtime.adapter_kind == AdapterKind::Pi {
             let resume_disposition = {
                 let mut database = self.database.lock().await;
@@ -31247,7 +31429,7 @@ mod tests {
         })
     }
 
-    #[cfg(all(feature = "slow-tests", any(target_os = "macos", windows)))]
+    #[cfg(all(feature = "slow-tests", any(unix, windows)))]
     pub(super) fn runtime_resolution_test_core(root: &Path) -> Result<Core> {
         let data_dir = root.join("data");
         let skill_library_root = root.join("skills");
@@ -37246,7 +37428,7 @@ done
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(all(target_os = "macos", feature = "slow-tests"))]
+    #[cfg(all(unix, feature = "slow-tests"))]
     async fn claimed_runtime_cleanup_test_run(
         core: &Arc<Core>,
         workspace: &Path,
@@ -37364,6 +37546,186 @@ done
             )
         };
         (camp_id, agent_run_id, version, execution_epoch)
+    }
+
+    // Runs the official Core entrance with the real vendored detached worker and
+    // a local native-stream fixture. Requires Node, Git and the sibling loom CLI.
+    #[cfg(all(target_os = "linux", feature = "slow-tests"))]
+    #[tokio::test]
+    async fn cospan_official_detached_launch_preserves_full_output_and_refuses_missing_evidence() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("loom-cospan-official-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root)?;
+        let root = root.canonicalize()?;
+        let find = |name: &str| -> Result<PathBuf> {
+            std::env::split_paths(&std::env::var_os("PATH").context("PATH missing")?)
+                .map(|dir| dir.join(name)).find(|path| path.is_file())
+                .context("required fixture executable missing")?.canonicalize().map_err(anyhow::Error::from)
+        };
+        let node = find("node")?;
+        let git = find("git")?;
+        let provider = root.join("codex");
+        fs::write(&provider, "#!/bin/sh\n/bin/cat > delivered-prompt\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"native-session\"}' '{\"type\":\"turn.started\",\"turn_id\":\"native-turn\"}' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\" complete raw answer  \\nsecond line\\n\"}}' '{\"type\":\"turn.completed\",\"turn_id\":\"native-turn\"}'\n")?;
+        fs::set_permissions(&provider, fs::Permissions::from_mode(0o700))?;
+        let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../third-party/cospan/bin/cospan.mjs").canonicalize()?;
+        let dsh_root = root.join("dsh-bundle");
+        let dsh = crate::embedded_dsh::write_verified_test_bundle(&dsh_root);
+        fs::write(&dsh, "#!/bin/sh\n/bin/cat > delivered-prompt\nprintf '%s\\n' '{\"type\":\"turn/start\",\"sessionId\":\"native-session\",\"turnId\":\"native-turn\"}' '{\"type\":\"turn/end\",\"sessionId\":\"native-session\",\"turnId\":\"native-turn\",\"text\":\" complete raw answer  \\nsecond line\\n\"}'\n")?;
+        fs::copy(&node, dsh_root.join("node/node"))?;
+        // Re-freeze the existing verified bundle fixture after installing the stream provider.
+        use sha2::{Digest, Sha256};
+        let manifest_path = dsh_root.join(crate::embedded_dsh::EMBEDDED_DSH_MANIFEST_FILE);
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+        let mut rows = Vec::new();
+        for row in manifest["files"].as_array_mut().context("fixture bundle files missing")? {
+            let path = row["path"].as_str().context("fixture bundle path missing")?.to_owned();
+            let bytes = fs::read(dsh_root.join(&path))?;
+            let hash = format!("{:x}", Sha256::digest(&bytes));
+            row["bytes"] = json!(bytes.len());
+            row["sha256"] = json!(hash);
+            rows.push(format!("{path}\t{}\t{hash}\n", bytes.len()));
+        }
+        rows.sort();
+        manifest["treeSha256"] = json!(format!("{:x}", Sha256::digest(rows.concat().as_bytes())));
+        fs::write(&manifest_path, serde_json::to_vec(&manifest)?)?;
+        crate::embedded_dsh::verify_embedded_dsh(&dsh_root)?;
+        for (kind, provider) in [(AdapterKind::CodexCli, &provider), (AdapterKind::DeepseekHarness, &dsh)] {
+        for missing in [false, true] {
+            let case = root.join(format!("{}-{}", kind.as_str(), if missing { "missing" } else { "success" }));
+            let workspace = case.join("workspace");
+            fs::create_dir_all(&workspace)?;
+            assert!(std::process::Command::new(&git).args(["init", "--quiet"])
+                .arg(&workspace).status()?.success());
+            let mut core = runtime_resolution_test_core(&case)?;
+            core.cospan = Some(CospanRuntimeAdapter::new(CospanRuntimeConfig {
+                transport: CospanTransport::DetachedManaged, node: node.clone(), entry: entry.clone(),
+                tool_dirs: vec![git.parent().unwrap().to_owned(), node.parent().unwrap().to_owned()],
+                private_parent: core.data_dir.join("cospan"),
+            }));
+            let core = Arc::new(core);
+            let (camp, run, _, epoch) = claimed_runtime_cleanup_test_run(&core, &workspace).await;
+            let execution = {
+                let db = core.database.lock().await;
+                let mut execution = ExecutionRuntimeService::default()
+                    .load_agent_run_execution(&db, &run, epoch)?.context("claimed run missing")?;
+                execution.runtime.adapter_kind = kind;
+                execution.runtime.permissions.adapter_kind = kind;
+                execution.runtime.executable_path = provider.to_string_lossy().into_owned();
+                execution.runtime.executable_fingerprint = if missing { format!("sha256:{}", "0".repeat(64)) }
+                    else { loom_core::agent_runtime_adapter::executable_fingerprint(&provider)? };
+                execution.runtime.permissions.values = json!({"sandbox_mode":"workspace-write","approval_policy":"never"});
+                execution.runtime.model.source = "runtime_default".into();
+                execution.runtime.model.options = json!({});
+                execution.runtime.model.dsh_source = None;
+                execution.runtime.custom_api = None;
+                if kind == AdapterKind::DeepseekHarness {
+                    execution.runtime.reported_version = Some(crate::embedded_dsh::EMBEDDED_DSH_VERSION.into());
+                }
+                execution.native_session_id = None;
+                // Persist the same frozen fixture runtime the official entrance consumes.
+                execution.effective_config["runtime"] = serde_json::to_value(&execution.runtime)?;
+                db.connection().execute("UPDATE agent_run SET effective_config_json=?2, runtime_adapter_kind=?3 WHERE id=?1",
+                    rusqlite::params![run, serde_json::to_string(&execution.effective_config)?, kind.as_str()])?;
+                db.connection().execute("UPDATE adapter_installation SET adapter_kind=?2 WHERE id=?1",
+                    rusqlite::params![execution.runtime.installation_id, kind.as_str()])?;
+                execution
+            };
+            let (admission, authorization) = core.verified_camp_attachment_admission(&camp, &workspace).await?;
+            let mut permit = core.planned_shutdown.enter_launch().await.context("launch fenced")?;
+            assert!(core.planned_shutdown.register_active(&permit,
+                ActiveExecutionKey::new(&run, epoch), kind).await);
+            let result = core.launch_agent_run(&execution, &admission, &authorization,
+                &core.output, &mut permit).await;
+            if missing {
+                assert!(result.is_err(), "missing executable evidence must refuse");
+                assert!(!workspace.join("delivered-prompt").exists());
+                assert!(core.cospan.as_ref().unwrap().active_adapter_kind(&run, epoch).is_none());
+                let db = core.database.lock().await;
+                let accepted: i64 = db.connection().query_row(
+                    "SELECT COUNT(*) FROM runtime_input_delivery WHERE agent_run_id=?1 AND status='accepted'",
+                    [&run], |row| row.get(0))?;
+                assert_eq!(accepted, 0);
+            } else {
+                result?;
+                let prompt = fs::read_to_string(workspace.join("delivered-prompt"))?;
+                assert!(prompt.contains("Keep cleanup busy"));
+                assert!(prompt.starts_with("[SESSION_CHARTER]"));
+                assert!(prompt.contains("[MEMBER_IDENTITY]"));
+                let db = core.database.lock().await;
+                let status: String = db.connection().query_row(
+                    "SELECT status FROM agent_run WHERE id=?1", [&run], |row| row.get(0))?;
+                assert_eq!(status, "succeeded");
+                assert!(core.planned_shutdown.active_snapshots().await.is_empty());
+                let expected = b" complete raw answer  \nsecond line\n";
+                let blob_id = format!("blob-sha256-{:x}", Sha256::digest(expected));
+                assert_eq!(ManagedBlobStore::new(&core.data_dir).read_bytes(&db, &blob_id)?, expected);
+                let (session, turn): (Option<String>, Option<String>) = db.connection().query_row(
+                    "SELECT c.native_session_id, d.native_input_id FROM agent_run r JOIN conversation c ON c.id=r.conversation_id JOIN runtime_input_delivery d ON d.agent_run_id=r.id WHERE r.id=?1", [&run],
+                    |row| Ok((row.get(0)?, row.get(1)?)))?;
+                assert_eq!(session.as_deref(), Some("native-session"));
+                assert_eq!(turn.as_deref(), Some("native-turn"));
+            }
+            drop(permit);
+            drop(admission);
+            ThreadAttachmentStore::new(&core.data_dir).remove_camp(&camp)?;
+            let view = core.attachment_views.root().join("camps").join(&camp);
+            drop(core);
+            for path in [&view, view.parent().unwrap(), view.parent().unwrap().parent().unwrap()] {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(all(target_os = "linux", feature = "slow-tests"))]
+    #[tokio::test]
+    async fn cospan_detached_terminal_closed_fences_settlement() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("loom-cospan-fenced-{}", uuid::Uuid::new_v4()));
+        let workspace = root.join("workspace");
+        fs::create_dir_all(&workspace)?;
+        let core = Arc::new(runtime_resolution_test_core(&root)?);
+        let (camp, run, _, epoch) = claimed_runtime_cleanup_test_run(&core, &workspace).await;
+        let execution = {
+            let db = core.database.lock().await;
+            ExecutionRuntimeService::default().load_agent_run_execution(&db, &run, epoch)?
+                .context("claimed run missing")?
+        };
+        let credential = core.prepare_initial_builtin_tool_binding(
+            &execution, NativeSessionResumeDisposition::New).await?;
+        let (mut input, terminal) = detached_text_fixture();
+        input.request.agent_run_id = run.clone();
+        input.request.execution_epoch = epoch;
+        let binding = RuntimeRouteBinding { route_identity: "cospan-fenced".into(),
+            adapter_turn_correlation: "job".into(), provider_turn_id: None };
+        let mut permit = core.planned_shutdown.enter_launch().await.context("launch fenced")?;
+        let key = ActiveExecutionKey::new(&run, epoch);
+        assert!(core.planned_shutdown.register_active(&permit, key, AdapterKind::CodexCli).await);
+        core.complete_active_runtime_route_handoff(&execution, binding.clone(), &mut permit).await?;
+        core.planned_shutdown.close_terminal_and_runtime_route_admission();
+        let result = core.settle_detached_exec(&execution, &input, ToolProjection::None,
+            &credential, "not-yet-accepted", Some(&terminal.acceptance), Some(&terminal), binding,
+            &core.output).await;
+        assert_eq!(result.unwrap_err().to_string(),
+            "detached Runtime route was fenced before terminal settlement");
+        let db = core.database.lock().await;
+        let status: String = db.connection().query_row("SELECT status FROM agent_run WHERE id=?1",
+            [&run], |row| row.get(0))?;
+        assert_eq!(status, "running");
+        assert_eq!(core.planned_shutdown.active_snapshots().await.len(), 1);
+        drop(db);
+        drop(permit);
+        ThreadAttachmentStore::new(&core.data_dir).remove_camp(&camp)?;
+        let view = core.attachment_views.root().join("camps").join(&camp);
+        drop(core);
+        use std::os::unix::fs::PermissionsExt;
+        for path in [&view, view.parent().unwrap(), view.parent().unwrap().parent().unwrap()] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     fn detached_text_fixture() -> (DetachedExecInput, ManagedTerminal) {

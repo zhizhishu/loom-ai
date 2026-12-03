@@ -399,6 +399,7 @@ export async function runStreaming(opts) {
     if (!state.stopping && state.child?.pid) await life.cleanup();
     else if (state.stopping) await state.stopping;
     error.terminal=state.terminal ?? {exitCode:state.child?.exitCode??null,signal:state.child?.signalCode??null,streamsDrained:false,errorCode:error.code??'EXECUTION_ERROR'};
+    if (opts.managedProof) error.terminal.errorCode ??= error.code ?? 'EXECUTION_ERROR';
     if (state.cleanup.status==='pending') state.cleanup={status:'unproven',detail:'no process identity or completed cleanup inspection'};
     error.cleanup=state.cleanup;
     if (!error.native) {

@@ -34,7 +34,7 @@ import fs from 'node:fs';
 import { promisify } from 'node:util';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
-import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal, readRawFinal, sha256, FINAL_LIMIT, toolProjectionSha256, managedLaunchDirectory } from '../../third-party/cospan/src/managed-contract.mjs';
+import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal, readRawFinal, sha256, FINAL_LIMIT, toolProjectionSha256, managedLaunchDirectory, verifiedProjectedInvocation } from '../../third-party/cospan/src/managed-contract.mjs';
 import { runStreaming, drainChildStreams, inspectExecutionProcesses, cleanupReceipt } from '../../third-party/cospan/src/stream-worker.mjs';
 import {
   chmodSync,
@@ -51,6 +51,10 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { stageCospanRuntime } from './server-cospan-runtime.mjs';
+import { launchHost, within } from './host-test-client.mjs';
+import { coreDataDirectoryArguments, removeEphemeralRuntimeCampFilesRoot } from './runtime-camp-files-root.mjs';
+import { composerDocumentForAddress } from './create-configured-camp.mjs';
 
 const REPOSITORY = resolve(import.meta.dirname, '../..');
 const COSPAN_BIN = join(REPOSITORY, 'third-party', 'cospan', 'bin', 'cospan.mjs');
@@ -519,8 +523,43 @@ function detachedFixture(t) {
   mkdirSync(workspace); mkdirSync(join(home,'specs'),{recursive:true}); writeFileSync(exe,'// frozen fixture\n');
   const prompt='  输入\r\n☀\n';
   const spec={contractVersion:'cospan-managed-detached:v2',runId:'run-v2',executionEpoch:3,launchId:randomUUID(),target:'codex',workspace,promptSha256:sha256(prompt),model:'literal-model',executablePath:exe,executableSha256:sha256(readFileSync(exe)),toolProjection:{mode:'none'}};
-  return {root,workspace,home,exe,prompt,spec,options:{target:'codex',permissions:'restricted',workspace,prompt,model:spec.model}};
+  return {root,workspace,home,exe,prompt,spec,options:{target:'codex',permissions:'restricted',workspace,prompt,model:spec.model,home}};
 }
+
+function projectedFixture(f,target='codex') {
+  const spec={...f.spec,target}, dir=managedLaunchDirectory(f.home,spec);
+  const artifact=(name,value)=>{const file=join(dir,name);writeFileSync(file,JSON.stringify(value)+'\n');return file;};
+  const profilePath=artifact('permission-profile.json',{adapterKind:target==='codex'?'codex-cli':'deepseek-harness',schemaVersion:1,values:{sandbox_mode:'workspace-write',approval_policy:'never'}});
+  const configPath=artifact('native-config.json',{args:['native-config-only','--literal',f.workspace]});
+  const builtin=join(f.root,'builtin');mkdirSync(builtin);
+  const cli=join(builtin,'loom-cli'), context=join(builtin,'context.json'), runTmp=join(builtin,'run-tmp'), output=join(f.root,'output');
+  writeFileSync(cli,'fixture');writeFileSync(context,'{}');mkdirSync(runTmp);mkdirSync(output);
+  spec.builtinTools={cliExecutable:cli,contextPath:context,runTmp};spec.attachments={outputRoot:output};
+  const manifest={schema:'cospan-native-projection:v1',target,runId:spec.runId,executionEpoch:spec.executionEpoch,launchId:spec.launchId,workspace:spec.workspace,toolDirs:[dirname(process.execPath)],permissionProfilePath:profilePath,permissionProfileSha256:sha256(readFileSync(profilePath)),nativeConfigPath:configPath,nativeConfigSha256:sha256(readFileSync(configPath)),skillExposureSha256:'a'.repeat(64),mcpProjectionSha256:'b'.repeat(64),builtinTools:spec.builtinTools,attachments:spec.attachments};
+  const manifestPath=join(dir,'projection.json');
+  const freeze=()=>{writeFileSync(manifestPath,JSON.stringify(manifest)+'\n');spec.toolProjection={mode:'verified_manifest',manifestPath,manifestSha256:sha256(readFileSync(manifestPath)),permissionProfileSha256:manifest.permissionProfileSha256};};
+  freeze();return {spec,manifest,profilePath,configPath,freeze,dir};
+}
+
+test('packaging refuses missing native and managed entries before staging',t=>{
+  const f=detachedFixture(t), repository=join(f.root,'source');
+  const entries=['bin/cospan.mjs','src/native-stdio.mjs','src/dsh-native-stdio.mjs',
+    'src/job-worker.mjs','src/managed-contract.mjs','src/stream-worker.mjs'];
+  for (const entry of [...entries,'package.json','LICENSE']) {
+    const file=join(repository,'third-party/cospan',entry);
+    mkdirSync(dirname(file),{recursive:true});writeFileSync(file,entry+'\n');
+  }
+  for (const [index,entry] of entries.entries()) {
+    const file=join(repository,'third-party/cospan',entry), destination=join(f.root,'missing-'+index);
+    fs.unlinkSync(file);
+    assert.throws(()=>stageCospanRuntime(repository,destination),{message:`cospan runtime is missing ${entry}`});
+    assert.equal(existsSync(destination),false);
+    writeFileSync(file,entry+'\n');
+  }
+  const destination=join(f.root,'complete');stageCospanRuntime(repository,destination);
+  for (const entry of [...entries,'package.json','LICENSE'])
+    assert.equal(readFileSync(join(destination,'runtime/cospan',entry),'utf8'),entry+'\n');
+});
 
 test('v2 frozen projection cross-language LF test vectors',()=>{
   assert.equal(toolProjectionSha256({mode:'none'}),'ccdb153ae09b5eb55ab35fc90fb1a63cb2257da8039ae472e6c484c7d89ce28e');
@@ -538,9 +577,7 @@ test('v2 private frozen executable, workspace, model and manifest drift fail clo
     assert.throws(()=>verifyExecSpec({...f.spec,[key]:[]},f.options),/verified manifest required/);
     assert.throws(()=>verifyExecSpec(f.spec,{...f.options,[key]:[]}),/verified manifest required/);
   }
-  const manifest=join(f.root,'projection.json');writeFileSync(manifest,'{"tools":[]}\n');
-  const projection={mode:'verified_manifest',manifestPath:manifest,manifestSha256:sha256(readFileSync(manifest)),permissionProfileSha256:'b'.repeat(64)};
-  const projected={...f.spec,builtinTools:[],attachments:[],toolProjection:projection};
+  const projected=projectedFixture(f).spec, projection=projected.toolProjection, manifest=projection.manifestPath;
   assert.deepEqual(verifyExecSpec(projected,f.options),projected);
   assert.throws(()=>verifyExecSpec({...projected,toolProjection:{...projection,permissionProfileSha256:'bad'}},f.options));
   writeFileSync(manifest,'tampered');assert.throws(()=>verifyExecSpec(projected,f.options),/manifest hash mismatch/);
@@ -548,10 +585,45 @@ test('v2 private frozen executable, workspace, model and manifest drift fail clo
   fs.appendFileSync(f.exe,'tampered');assert.throws(()=>verifyExecSpec(f.spec,f.options),/executable hash mismatch/);
 });
 
+test('projected native argv, environment and bound artifacts fail closed',t=>{
+  for (const target of ['codex','dsh']) {
+    const f=detachedFixture(t), p=projectedFixture(f,target), options={...f.options,target};
+    assert.deepEqual(verifyExecSpec(p.spec,options),p.spec);
+    const inv=verifiedProjectedInvocation(p.spec,{home:f.home,env:{ISOLATED:'retained',PATH:'hostile'}});
+    assert.deepEqual(inv.args,['native-config-only','--literal',f.workspace]);assert.equal(inv.cwd,f.workspace);
+    assert.equal(inv.env.ISOLATED,'retained');assert.equal(inv.env.ROVAI_AGENT_CLI,p.spec.builtinTools.cliExecutable);
+    assert.equal(inv.env.ROVAI_CLI_CONTEXT,p.spec.builtinTools.contextPath);assert.equal(inv.env.ROVAI_RUN_TMP,p.spec.builtinTools.runTmp);
+    assert.equal(inv.env.PATH,[dirname(p.spec.builtinTools.cliExecutable),dirname(process.execPath)].join(process.platform==='win32'?';':':'));
+    assert.throws(()=>verifyExecSpec(p.spec,{...options,readonly:true}),/fresh workspace-write/);
+    assert.throws(()=>verifyExecSpec({...p.spec,nativeSessionId:'resume'},{...options,conversationId:'resume'}),/fresh workspace-write/);
+    for (const key of ['target','runId','executionEpoch','launchId','workspace']) {
+      const old=p.manifest[key];p.manifest[key]=key==='executionEpoch'?99:'wrong';p.freeze();
+      assert.throws(()=>verifyExecSpec(p.spec,options),/mismatch/);p.manifest[key]=old;p.freeze();
+    }
+    const original=readFileSync(p.profilePath);
+    for (const values of [{sandbox_mode:'read-only',approval_policy:'never'},{sandbox_mode:'workspace-write',approval_policy:'ask'},{sandbox_mode:'workspace-write',approval_policy:'never',unknown:true}]) {
+      writeFileSync(p.profilePath,JSON.stringify({adapterKind:target==='codex'?'codex-cli':'deepseek-harness',schemaVersion:1,values}));
+      p.manifest.permissionProfileSha256=sha256(readFileSync(p.profilePath));p.freeze();
+      assert.throws(()=>verifyExecSpec(p.spec,options),/unsupported native permissions/);
+    }
+    writeFileSync(p.profilePath,original);p.manifest.permissionProfileSha256=sha256(original);p.freeze();
+    const config=readFileSync(p.configPath);writeFileSync(p.configPath,'changed');assert.throws(()=>verifyExecSpec(p.spec,options),/native config hash mismatch/);writeFileSync(p.configPath,config);
+    const outside=join(f.root,'outside-config');writeFileSync(outside,config);p.manifest.nativeConfigPath=outside;p.freeze();assert.throws(()=>verifyExecSpec(p.spec,options),/invalid native config artifact/);p.manifest.nativeConfigPath=p.configPath;p.freeze();
+    const tools=p.manifest.builtinTools;p.manifest.builtinTools={...tools,contextPath:p.profilePath};p.freeze();assert.throws(()=>verifyExecSpec(p.spec,options),/projected builtinTools mismatch/);p.manifest.builtinTools=tools;p.freeze();
+    if (target==='dsh') {
+      const patch=join(p.dir,'native-patch.json');writeFileSync(patch,'[]');
+      p.manifest.nativePatchPath=patch;p.manifest.nativePatchSha256=sha256('[]');
+      writeFileSync(p.configPath,JSON.stringify({args:['--patch',patch]}));p.manifest.nativeConfigSha256=sha256(readFileSync(p.configPath));p.freeze();
+      assert.deepEqual(verifiedProjectedInvocation(p.spec,{home:f.home}).args,['--patch',patch]);
+      writeFileSync(patch,'[{}]');assert.throws(()=>verifyExecSpec(p.spec,options),/native patch hash mismatch/);
+    }
+  }
+});
+
 test('v2 rejects symlink projection artifacts', {skip:!LINUX && process.platform!=='darwin' ? 'symlink creation requires privileges on Windows' : false},t=>{
-  const f=detachedFixture(t), manifest=join(f.root,'manifest'), link=join(f.root,'link');
-  writeFileSync(manifest,'{}');fs.symlinkSync(manifest,link);
-  assert.throws(()=>verifyExecSpec({...f.spec,toolProjection:{mode:'verified_manifest',manifestPath:link,manifestSha256:sha256('{}'),permissionProfileSha256:'b'.repeat(64)}},f.options),/noncanonical file/);
+  const f=detachedFixture(t), p=projectedFixture(f), link=join(p.dir,'link');
+  fs.symlinkSync(p.spec.toolProjection.manifestPath,link);
+  assert.throws(()=>verifyExecSpec({...p.spec,toolProjection:{...p.spec.toolProjection,manifestPath:link}},f.options),/noncanonical file/);
 });
 
 test('only a typed native start with session and turn can attest input and final',()=>{
@@ -571,9 +643,18 @@ test('only a typed native start with session and turn can attest input and final
   }
 });
 
+test('DSH final envelope cannot attest a different native turn',()=>{
+  const p=managedStreamProof({target:'dsh',runId:'run',executionEpoch:1,promptSha256:sha256('input')},'job',()=>{});
+  p.event({type:'turn/start',sessionId:'session',turnId:'accepted-turn'});
+  assert.throws(()=>p.event({type:'final',sessionId:'session',turnId:'different-turn',text:'wrong response'}),/native terminal turn mismatch/);
+  assert.throws(()=>p.final(),{code:'UNATTESTED_FINAL'});
+  p.event({type:'final',sessionId:'session',turnId:'accepted-turn',text:'  full response\r\n\n'});
+  assert.deepEqual(p.final(),Buffer.from('  full response\r\n\n'));
+});
+
 test('full UTF-8 bytes and legal empty final round trip; tampering and oversize are rejected',t=>{
   const f=detachedFixture(t);
-  for (const [id,text] of [['utf8','  多字节 ☀\r\n\n'],['empty','']]) {
+  for (const [id,text] of [['utf8','  多字节 ☀\r\n\n'],['empty',''],['large','  完整'.repeat(4096)+'\r\n\n']]) {
     const p=managedStreamProof({...f.spec},id,()=>{});
     p.event({type:'thread.started',thread_id:'s'});p.event({type:'turn.started',turn_id:'t'});
     p.event({type:'item.completed',item:{type:'agent_message',text}});p.event({type:'turn.completed',turn_id:'t'});
@@ -609,7 +690,7 @@ test('nonzero exit and absent acceptance preserve actual terminal and cleanup',a
     assert.equal(e.terminal.exitCode,7);assert.equal(e.terminal.signal,null);assert.equal(e.terminal.streamsDrained,true);assert.equal(e.terminal.errorCode,'NONZERO_EXIT');assert.ok(['proven','unproven'].includes(e.cleanup.status));return true;
   });
   await assert.rejects(streamFixture(f,"console.log(JSON.stringify({type:'turn.started'}));"),e=>{
-    assert.match(e.message,/missing attested final/);assert.equal(e.terminal.exitCode,0);assert.equal(e.terminal.streamsDrained,true);return true;
+    assert.match(e.message,/missing attested final/);assert.equal(e.terminal.exitCode,0);assert.equal(e.terminal.streamsDrained,true);assert.equal(e.terminal.errorCode,'UNATTESTED_FINAL');return true;
   });
 });
 
@@ -676,13 +757,16 @@ test('Linux streaming terminal marks escaped inherited pipes incomplete', {skip:
 
 test('v2 detached worker deterministic launch recovery receipt and exact final bytes (including empty)',async t=>{
   const f=detachedFixture(t), config=join(f.home,'config.json');
+  await promisify(execFile)('git',['-C',f.workspace,'init','-q']);
   writeFileSync(config,JSON.stringify({permissions:'restricted',updateCheck:false}));
   const env={PATH:process.env.PATH,HOME:f.home,USERPROFILE:f.home,COSPAN_HOME:f.home,COSPAN_CONFIG:config,COSPAN_LOOM_MANAGED:'1',...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot,ComSpec:process.env.ComSpec}: {})};
   const run=async (...args)=>(await promisify(execFile)(process.execPath,[COSPAN_BIN,...args],{cwd:f.workspace,env,encoding:'utf8',timeout:30000})).stdout;
   const promptFile=join(f.home,'prompt');writeFileSync(promptFile,f.prompt);
-  for (const text of ['  真实 ☀\r\n\n','']) {
-    writeFileSync(f.exe,protocolSource(text));
-    const spec={...f.spec,launchId:randomUUID(),executableSha256:sha256(readFileSync(f.exe))}, file=join(f.home,'specs',randomUUID()+'.json');writeFileSync(file,JSON.stringify(spec));
+  for (const [text,projected] of [['  真实 ☀\r\n\n',false],['',false],['  projected 完整'.repeat(2048)+'\r\n\n',true]]) {
+    const p=projected ? projectedFixture(f) : null;
+    writeFileSync(f.exe,(projected ? `import assert from 'node:assert/strict';import fs from 'node:fs';assert.deepEqual(process.argv.slice(2),['--projected-only']);assert.equal(fs.readFileSync(0,'utf8'),${JSON.stringify(f.prompt)});assert.equal(process.env.ROVAI_CLI_CONTEXT,${JSON.stringify(p.spec.builtinTools.contextPath)});assert.equal(process.cwd(),${JSON.stringify(f.workspace)});` : '')+protocolSource(text));
+    if (p) {writeFileSync(p.configPath,JSON.stringify({args:['--projected-only']}));p.manifest.nativeConfigSha256=sha256(readFileSync(p.configPath));p.freeze();}
+    const spec={...(p?.spec??f.spec),...(!projected ? {launchId:randomUUID()} : {}),executableSha256:sha256(readFileSync(f.exe))}, file=join(f.home,'specs',randomUUID()+'.json');writeFileSync(file,JSON.stringify(spec));
     // We can locate the authority before receiving any dispatch reply.
     const launchDir=managedLaunchDirectory(f.home,spec), authority=join(launchDir,'managed-receipt.json');
     const sent=JSON.parse(await run('send','--to','codex','--restricted','--model',spec.model,'--timeout','20s','--exec-spec',file,'--config',config,'--prompt-file',promptFile,'--json'));
@@ -718,6 +802,57 @@ test('v2 detached worker deterministic launch recovery receipt and exact final b
     assert.equal(receipt.terminal.exitCode,label==='nonzero' ? 7 : label==='unaccepted' ? 0 : receipt.terminal.exitCode);
     assert.ok(['proven','unproven'].includes(receipt.cleanup.status));
     assert.equal(sha256(readFileSync(receipt.terminal.finalBytesPath)),receipt.terminal.finalSha256);
+  }
+});
+
+test('formal Core RPC dispatch collects a projected native terminal and full output', {
+  skip:!LINUX ? 'real Core detached execution requires the Linux Colab runner' : false,
+  timeout:120000,
+},async t=>{
+  const binary=process.env.ROVAI_CORE_BIN??join(REPOSITORY,'target/debug/loom-core');
+  assert.ok(existsSync(binary),`build the real Core first: cargo build -p loom-core --bins (${binary})`);
+  assert.ok(existsSync(join(dirname(binary),'loom')),'build the real builtin CLI too: cargo build -p loom-core --bins');
+  const f=detachedFixture(t), data=join(f.root,'core-data'), bin=join(f.root,'bin');mkdirSync(bin);
+  await promisify(execFile)('git',['-C',f.workspace,'init','-q']);
+  const reply='  Core完整输出 ☀'.repeat(2048)+'\r\n\n';
+  // Only the native executable is synthetic; Core startup, RPC, authorization,
+  // scheduler, detached worker, settlement and snapshot are real.
+  const executable=join(bin,'codex');
+  writeFileSync(executable,`#!${process.execPath}\nconst fs=require('node:fs');const args=process.argv.slice(2);if(args.includes('--version')){console.log('codex-cli 0.100.0');process.exit(0);}if(args.includes('--help')){console.log('exec --json --sandbox --config --model app-server');process.exit(0);}if(args.includes('generate-json-schema')){const path=require('node:path');const out=args[args.indexOf('--out')+1];fs.mkdirSync(path.join(out,'v2'),{recursive:true});for(const [name,tokens] of Object.entries({'ClientRequest.json':['model/list','thread/start','thread/resume','runtimeWorkspaceRoots','turn/start','turn/interrupt'],'ServerNotification.json':['item/agentMessage/delta','turn/completed'],'ServerRequest.json':['item/commandExecution/requestApproval','item/fileChange/requestApproval']}))fs.writeFileSync(path.join(out,name),JSON.stringify(tokens));for(const name of ['ThreadStartResponse.json','TurnStartResponse.json','ItemStartedNotification.json'])fs.writeFileSync(path.join(out,'v2',name),'{}');process.exit(0);}if(args.includes('app-server')){require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.id===undefined)return;const result=r.method==='account/read'?{account:null,requiresOpenaiAuth:false}:r.method==='model/list'?{data:[{id:'fixture-model',model:'fixture-model',displayName:'Fixture',isDefault:true,supportedReasoningEfforts:[]}],nextCursor:null}:{userAgent:'fixture'};console.log(JSON.stringify({id:r.id,result}));});}else{if(!args.includes('exec'))process.exit(8);if(!process.env.ROVAI_AGENT_CLI||!process.env.ROVAI_CLI_CONTEXT||!process.env.ROVAI_RUN_TMP)process.exit(9);fs.readFileSync(0,'utf8');${protocolSource(reply)}}\n`);chmodSync(executable,0o755);
+  const environment={HOME:f.home,USERPROFILE:f.home,TMPDIR:tmpdir(),PATH:[bin,dirname(process.execPath),'/usr/bin','/bin'].join(':'),ROVAI_CODEX_BIN:executable,CODEX_BIN:executable,LOOM_COSPAN_DISPATCH:'1',LOOM_COSPAN_TRANSPORT:'detached_managed',LOOM_COSPAN_NODE:process.execPath,LOOM_COSPAN_ENTRY:COSPAN_BIN,LOOM_COSPAN_TOOL_DIRS:[realpathSync(dirname(process.execPath)),realpathSync('/usr/bin')].join(':'),LANG:'C',TZ:'UTC'};
+  const host=launchHost(binary,[...coreDataDirectoryArguments(data,{homeDirectory:f.home}),'--skill-library-root',join(data,'skills'),'--mcp-config-path',join(data,'mcp.json')],{cwd:f.root,env:environment,requestTimeoutMs:60000});
+  try {
+    await within(host.ready,60000,'Core startup');
+    await host.request('runtime.discovery.rescan',{interactiveShell:false});
+    await host.request('runtime.product.check',{runtimeKind:'codex-cli'});
+    const deadline=Date.now()+30000;
+    while (!(await host.request('runtime.installations.list')).some(row=>row.adapterKind==='codex-cli' && row.snapshot?.probeStatus==='ready')) {
+      assert.ok(Date.now()<deadline,'synthetic native executable did not pass real Core discovery');await delay(100);
+    }
+    const created=await host.request('members.create',{commandId:randomUUID(),command:{displayName:'C3 Core native fixture',teamRole:'Builder',professionalResponsibilities:'Exercise detached native receipt collection.',personalityTraits:['Careful'],workingPrinciples:'Keep complete evidence.',growthTopic:''}});
+    assert.equal(created.status,'applied',JSON.stringify(created));
+    const agentId=created.payload.agentId, profile=await host.request('members.get',{agentId});
+    const configured=await host.request('members.runtime.set',{commandId:randomUUID(),command:{agentId,expectedVersion:profile.version,adapterKind:'codex-cli',model:{mode:'runtime_default',options:{}},permissions:{adapterKind:'codex-cli',schemaVersion:1,values:{sandbox_mode:'workspace-write',approval_policy:'never'}}}});
+    assert.equal(configured.status,'applied',JSON.stringify(configured));
+    const camp=await host.request('camps.create',{commandId:randomUUID(),name:'C3 formal detached fixture',workspace:{projectPath:f.workspace},memberAgentIds:[agentId],defaultLeadAgentId:agentId,collaborationMode:'peer'});
+    assert.equal(camp.status,'applied',JSON.stringify(camp));const threadId=camp.payload.threadId;
+    const sent=await host.request('camp.messages.send',{commandId:randomUUID(),threadId,content:composerDocumentForAddress({mode:'default'},'Return the native fixture response.'),sourceAttachments:[],quotes:[],replyToThreadMessageId:null,execution:{taskId:null,purpose:'C3 formal entry',completionRole:'required'}});
+    assert.notEqual(sent.commandResult.status,'rejected',JSON.stringify(sent));
+    let snapshot;const terminalDeadline=Date.now()+60000;
+    do {
+      snapshot=await host.request('camps.snapshot',{threadId});
+      if(snapshot.agentRuns?.some(run=>['succeeded','failed','canceled'].includes(run.status)))break;
+      assert.ok(Date.now()<terminalDeadline,`Core Run did not settle: ${JSON.stringify(snapshot.agentRuns)}\n${host.stderr()}`);await delay(100);
+    }while(true);
+    const run=snapshot.agentRuns.find(run=>run.agentId===agentId);assert.ok(run);assert.equal(run.status,'succeeded',JSON.stringify(run));
+    const message=snapshot.messages.find(message=>message.sourceAgentRunId===run.id);
+    assert.ok(message,'Core must publish the native final output');assert.equal(message.body,reply);
+    const evidence=snapshot.executionEvidence.find(e=>e.agentRunId===run.id && e.payload?.kind==='cospan_managed_terminal' && e.payload?.sourceAuthority==='core');
+    assert.ok(evidence,'Core-owned managed terminal evidence missing');
+    assert.equal(evidence.payload.output.runId,run.id);assert.equal(evidence.payload.output.terminal.finalByteLength,Buffer.byteLength(reply));
+    assert.equal(evidence.payload.output.terminal.finalSha256,sha256(reply));assert.equal(evidence.payload.output.terminal.cleanup.status,'proven');
+  } finally {
+    await host.close();await removeEphemeralRuntimeCampFilesRoot(data,{temporaryDirectory:f.root,homeDirectory:f.home});
   }
 });
 
