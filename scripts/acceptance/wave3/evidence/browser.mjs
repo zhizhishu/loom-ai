@@ -317,8 +317,17 @@ export async function createBrowser(options, dependencies = {}) {
       }
     } catch (error) { failure ??= error }
     finally {
-      try { if (profile) await rm(profile, { recursive: true, force: true, maxRetries: 15, retryDelay: 150 }) }
-      finally { await rm(fixture, { recursive: true, force: true, maxRetries: 15, retryDelay: 150 }) }
+      const rmRetry = async target => {
+        for (let i = 0; i < 25; i++) {
+          try { await rm(target, { recursive: true, force: true }); return }
+          catch (err) {
+            if (i === 24 || (err?.code !== 'ENOTEMPTY' && err?.code !== 'EBUSY')) throw err
+            await pause(150)
+          }
+        }
+      }
+      try { if (profile) await rmRetry(profile) }
+      finally { await rmRetry(fixture) }
     }
     if (failure) throw failure
   })()
