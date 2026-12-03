@@ -81,6 +81,7 @@ async function room(c) {
   await navigate(c)
   await c.browser.click(`[...document.querySelectorAll('.ln-conversation-row')].find(e=>e.textContent.includes('验收房间 A'))`)
   await text(c, '验收房间 A', 'document.querySelector(".ln-chat-header")')
+  await c.browser.wait('!document.body.innerText.includes("正在读取对话") && !!document.querySelector(".ln-composer textarea")', 20000)
 }
 async function downloads(c, action) {
   const dir = join(c.fixture.root, 'downloads'); await mkdir(dir, { recursive: true })
@@ -221,6 +222,7 @@ export async function W10(c) {
   // Passive CDP observation only; no patching application fetch or responses.
   c.browser.downloadObservation.source=null;c.browser.downloadObservation.url=null
   const path = await downloads(c, async () => {
+    await c.browser.wait('document.querySelector(".ln-message-files .ln-file-card")', 15000)
     await c.browser.click('document.querySelector(".ln-message-files .ln-file-card")')
     await c.browser.wait('document.querySelector(".file-download-action:not(:disabled)")')
     await click(c, '下载文件')

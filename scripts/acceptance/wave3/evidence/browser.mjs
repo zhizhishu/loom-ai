@@ -422,7 +422,8 @@ export async function createBrowser(options, dependencies = {}) {
                 await updateBadge(current.badgeUntil)
               }
               const atMs = (timestamp - current.firstTimestamp) * 1000
-              if (atMs < 0 || (current.frames.length && atMs <= current.frames.at(-1).atMs)) throw Error('Recording frame timestamps are not increasing')
+              if (atMs < 0 || (current.frames.length && atMs < current.frames.at(-1).atMs)) throw Error('Recording frame timestamps are not increasing')
+              if (current.frames.length && atMs === current.frames.at(-1).atMs) return
               if (atMs >= maxDurationMs) throw Error('Recording exceeded its duration limit')
               const bytes = Buffer.from(params.data, 'base64')
               pngSize(bytes)

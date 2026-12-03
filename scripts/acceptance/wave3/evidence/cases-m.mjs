@@ -550,6 +550,7 @@ async function ask(c, fixture, camp, text, { mention } = {}) {
   const ids = new Set(fresh.map(run => run.id))
   const reply = (snapshot.messages ?? []).filter(message => message.authorType === 'agent' && ids.has(message.sourceAgentRunId))
     .map(message => message.body ?? '').join('\n').trim()
+  await c.browser.wait('!document.querySelector(".ln-spinner, [aria-busy=true], .ln-run-busy")', 20000).catch(() => {})
   return { run: fresh.at(-1), reply, runs: fresh, snapshot }
 }
 

@@ -126,7 +126,16 @@ export function createThreadAdapter(transport: ConsoleClient, selectWorkspaceDir
     }
   }
   const opened = async (action: 'open' | 'restore' | 'reopen', request: unknown) => {
-    const result = await transport.files<FilePreviewOperationResult<OpenFilePreviewResult>>(action, request)
+    let result: FilePreviewOperationResult<OpenFilePreviewResult>
+    try {
+      result = await transport.files<FilePreviewOperationResult<OpenFilePreviewResult>>(action, request)
+    } catch (error) {
+      if (error instanceof HttpRequestError && error.status === 403 && transport.nativeDownload
+        && request && typeof request === 'object' && 'kind' in request && (request as { kind?: unknown }).kind === 'attachment') {
+        return { ok: false as const, error: { code: 'decode_failed' as const, message: '此文件暂不支持在线预览，可下载到本机查看。', retryable: false } }
+      }
+      throw error
+    }
     if (result.ok && result.value.kind === 'file_preview') {
       names.set(result.value.file.handleId, result.value.file.displayPath)
       if (result.value.file.absolutePath) paths.set(result.value.file.handleId, result.value.file.absolutePath)

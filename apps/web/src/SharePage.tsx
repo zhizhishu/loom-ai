@@ -31,7 +31,10 @@ function SharePage({ token }: { token: string }): React.JSX.Element {
     setState({ phase: 'reading' })
     void fetch(`/api/v1/shares/public/${encodeURIComponent(token)}`, { cache: 'no-store', credentials: 'omit' })
       .then(async response => {
-        if (response.status === 410) return { unavailable: true as const }
+        if (response.status === 410) {
+          await response.body?.cancel().catch(() => {})
+          return { unavailable: true as const }
+        }
         if (!response.ok) throw new Error(`share_http_${response.status}`)
         const content = readPublicShare(await response.json().catch(() => null))
         if (content === null) throw new Error('share_invalid')

@@ -236,6 +236,7 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
     LANG: 'C', TZ: 'UTC',
     PI_CODING_AGENT_DIR: join(data, 'runtime-home', 'pi'),
     DSH_HOME: join(data, 'runtime-home', 'dsh'),
+    ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
     ...(detached ? { LOOM_COSPAN_DISPATCH: '1', LOOM_COSPAN_TRANSPORT: config.cospanTransport, LOOM_COSPAN_NODE: config.cospanNode, LOOM_COSPAN_ENTRY: config.cospanEntry, LOOM_COSPAN_TOOL_DIRS: config.cospanToolDirs } : {}),
     ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}),
     ...((mockCodex || config.codexCli) ? { ROVAI_CODEX_BIN: codexPath, CODEX_BIN: codexPath } : {}),

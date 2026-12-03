@@ -3,6 +3,7 @@ import type { LocalAttachmentOwnerLocator, ThreadMessageAttachmentView } from '@
 import { Icon } from './icons'
 import { useOpenShareDialog } from './share-dialog'
 import { uiAttribute } from '../interface-language'
+import { isLongTextPaste, pastedTextFileName } from '../long-text-paste'
 import {
   clipboardAttachmentFiles, listedAttachmentFiles, messageAttachmentCard, pendingAttachmentViews, previewImageBlob,
   userAttachmentKind, type UserAttachmentKind
@@ -140,16 +141,24 @@ export function MessageAttachments({ attachments, threadId, messageId, loadPrevi
   </div>
 }
 
-/** Upstream `onPaste`: only a paste that carries files takes over the event. */
+/** Upstream `onPaste`: files or oversized plain text become attachments instead of staying inline. */
 export function pasteAttachments(
-  clipboard: { files?: FileList | null } | null | undefined,
+  clipboard: { files?: FileList | null; getData?: (format: string) => string } | null | undefined,
   files: File[],
   onFiles: (files: File[]) => void
 ): boolean {
   const pasted = clipboardAttachmentFiles(clipboard)
-  if (!pasted.length) return false
-  onFiles([...files, ...pasted])
-  return true
+  if (pasted.length) {
+    onFiles([...files, ...pasted])
+    return true
+  }
+  const text = typeof clipboard?.getData === 'function' ? clipboard.getData('text/plain') : ''
+  if (text && isLongTextPaste(text)) {
+    const file = new File([text], pastedTextFileName(files.map(entry => entry.name)), { type: 'text/plain;charset=utf-8' })
+    onFiles([...files, file])
+    return true
+  }
+  return false
 }
 
 /** Upstream `fileInput.onFiles`: the picker appends, it never replaces the strip. */

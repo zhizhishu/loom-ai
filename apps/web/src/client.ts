@@ -2309,12 +2309,14 @@ export class ConsoleClient {
         await new Promise<void>((resolve) => {
           const wake = (): void => {
             clearTimeout(timer); signal.removeEventListener('abort', wake)
+            if (typeof window !== 'undefined') window.removeEventListener('online', wake)
             if (this.#wakeReconnect === wake) this.#wakeReconnect = null
             resolve()
           }
           const timer = setTimeout(wake, retry)
           this.#wakeReconnect = wake
           signal.addEventListener('abort', wake, { once: true })
+          if (typeof window !== 'undefined') window.addEventListener('online', wake, { once: true })
         })
         retry = Math.min(retry * 2, 30_000)
       }

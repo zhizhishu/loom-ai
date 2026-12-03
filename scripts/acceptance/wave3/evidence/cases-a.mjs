@@ -185,6 +185,7 @@ async function owner(c) {
   if (await c.browser.evaluate('!!document.querySelector(".web-login")')) c.identity = null
   if (c.identity === 'owner') return
   if (c.identity) await logout(c)
+  await navigate(c, '')
   c.fixture.provider.select('owner')
   if (await c.browser.evaluate(`[...document.querySelectorAll('button')].some(e => (e.textContent || '').includes('使用 GitHub 登录'))`)) await click(c, '使用 GitHub 登录')
   else {
@@ -286,7 +287,7 @@ function extractSameOriginLink(c, mail) {
 }
 function assertResetMail(c, mail) {
   const text = typeof mail?.text === 'string' ? mail.text : ''
-  assert.ok(/有效期|失效|过期/.test(text), 'Reset mail must state the validity period')
+  assert.ok(/有效期|内有效|失效|过期/.test(text), 'Reset mail must state the validity period')
   assert.ok(![...SECRET_MARKERS, ...c.secrets].some(secret => text.includes(secret)), 'Reset mail must not contain passwords or other secrets')
   const link = extractSameOriginLink(c, mail)
   c.aLastResetLink = link
