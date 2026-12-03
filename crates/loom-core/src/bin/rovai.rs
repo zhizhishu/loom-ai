@@ -1621,7 +1621,7 @@ fn print_root_help() {
 }
 
 fn root_help_text(managed_runtime: bool, tasks_enabled: bool) -> String {
-    let mut text = "LOOM CLI\n\nAgent operations:\n  loom send\n  loom member list|get|create|update\n  loom task create|get|list|update\n  loom thread list|search|read|runs\n  loom history search\n  loom memory view|search|read|write\n  loom automation list|get|create|run|close|update|delete\n  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n  share-page request|confirm|cancel\n\nRun an Agent operation's exact `--help` for its closed inputs.\n".to_string();
+    let mut text = "LOOM CLI\n\nAgent operations:\n  loom send\n  loom member list|get|create|update\n  loom task create|get|list|update\n  loom thread list|search|read|runs\n  loom history search\n  loom memory view|search|read|write\n  loom automation list|get|create|run|close|update|delete\n  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n  loom share-page request|confirm|cancel\n\nRun an Agent operation's exact `--help` for its closed inputs.\n".to_string();
     if !tasks_enabled {
         text = text.replace("  loom task create|get|list|update\n", "");
     }
