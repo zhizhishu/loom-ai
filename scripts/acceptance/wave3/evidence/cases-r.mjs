@@ -17,14 +17,108 @@ import { click, fill } from './cases-w.mjs'
 const MODEL = 'deepseek-v4.1-flash'
 // The closed runtime set (crates/loom-protocol v2 RuntimeKind / line-R adapters).
 export const adapters = Object.freeze({ codex: 'codex-cli', claude: 'claude-code-cli', pi: 'pi', dsh: 'deepseek-harness' })
-// comm-only keyword per runtime: matched per ps line against the real owner column.
-const PROCESS_KEYWORDS = Object.freeze({ codex: 'codex', claude: 'claude', pi: '(^|[ /])pi($|[ /])', dsh: 'deepseek-harness| dsh$| dsh |MainThread' })
+// Closed runtime identity per ps row: the owner is the real user column and the runtime is
+// the kernel exe tag (or, only for an untagged legacy capture, the exact comm column).
+const RUNTIME_PROCESS = Object.freeze({
+  codex: { tag: 'codex', comms: ['codex'] },
+  claude: { tag: 'claude', comms: ['claude', 'claude.exe'] },
+  pi: { tag: 'pi', comms: ['pi'] },
+  dsh: { tag: 'dsh', comms: ['deepseek-harness', 'dsh', 'MainThread'] }
+})
+// The closed exe tags a capture may print; `unknown`/`deleted`/`-` are explicit non-runtime states.
+const RUNTIME_EXE_TAGS = ['codex', 'claude', 'pi', 'dsh', 'loom-node']
+const ETIME = /^\d+(?:[-:]\d+)*$/
+const EXE_TOKEN = /^exe=(\S+)$/
 const R_WINDOW = ['R01', 'R02', 'R03', 'R04', 'R05', 'R06', 'R07', 'R08', 'R09', 'R10']
 const RUNTIME_KIND = new Set(['succeeded', 'failed', 'cancelled'])
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 const blocked = message => { throw Object.assign(Error(message), { blocked: true }) }
-const lineHasOwnerProcess = (text, user, keyword) =>
-  text.split('\n').some(line => line.includes(user) && new RegExp(keyword).test(line))
+
+/** One captured ps row, field by field: `owner pid ppid [etime] comm [exe=<tag>]`. Anything
+ * else (a collided line, a comm with spaces, missing columns) is not a row, never evidence. */
+export function parseProcessRow(line) {
+  const tokens = String(line).trim().split(/\s+/)
+  const tail = EXE_TOKEN.exec(tokens.at(-1))
+  if (tail) tokens.pop()
+  if (tokens.length < 4) return null
+  const [owner, pid, ppid, ...rest] = tokens
+  if (!/^\d+$/.test(pid) || !/^\d+$/.test(ppid)) return null
+  const comm = rest.length === 1 ? rest[0] : rest.length === 2 && ETIME.test(rest[0]) ? rest[1] : null
+  if (!comm) return null
+  return { owner, pid: Number(pid), ppid: Number(ppid), comm, ...(tail ? { exe: tail[1] } : {}) }
+}
+
+/** Exact owner column AND exact runtime column on the SAME row. A tagged row is decided by
+ * its kernel exe tag alone, so a renamed comm cannot name a runtime and exe=node/unknown/
+ * deleted never does; the legacy comm list (the DSH-only MainThread included) counts only
+ * when the capture carries no exe tag at all. */
+export function runtimeRowMatches(line, user, runtime) {
+  const spec = RUNTIME_PROCESS[runtime]
+  assert.ok(spec, `unknown runtime for process evidence: ${runtime}`)
+  const row = parseProcessRow(line)
+  if (!row || row.owner !== user) return false
+  return row.exe === undefined ? spec.comms.includes(row.comm) : row.exe === spec.tag
+}
+
+const WATCH_HEADER = /^=== .+ ===$/
+const WORK_MARK = '-- work --'
+
+/** Watch transcript frames. A `=== <instant> ===` header opens ONE ps instant and `-- work --`
+ * closes it: the listing that follows (prefixed `work: `) and anything before the first header
+ * are never process rows. A headerless capture (the mid-run ps) yields no frames. */
+export function watchFrames(text) {
+  const frames = []
+  let current = null
+  for (const line of String(text).replace(/\r/g, '').split('\n')) {
+    if (WATCH_HEADER.test(line.trim())) { current = []; frames.push(current); continue }
+    if (current === null) continue
+    if (line.trim() === WORK_MARK) { current = null; continue }
+    current.push(line)
+  }
+  return frames
+}
+/** Rows one captured source may contribute: a watch delta only the rows inside its frames, so an
+ * old unprefixed work listing can never masquerade as a process; a headerless capture (the
+ * mid-run ps, or a delta already reduced by this function) contributes every line. */
+export const watchRows = text => {
+  const lines = String(text).replace(/\r/g, '').split('\n')
+  return lines.some(line => WATCH_HEADER.test(line.trim())) ? watchFrames(text).flat() : lines
+}
+
+/** R07: all four runtimes must appear inside the SAME `=== <instant> ===` frame, each on its
+ * own row. A headerless prelude, rows split across instants, an owner mismatch, a work listing
+ * and a generic `exe=node` row are never coexistence evidence. */
+export function fourRuntimesInOneBlock(text, user) {
+  return watchFrames(text).some(frame => Object.keys(RUNTIME_PROCESS)
+    .every(runtime => frame.some(line => runtimeRowMatches(line, user, runtime))))
+}
+
+/** The only process matchers the R segment may pass: the four runtimes, the exact historical
+ * spellings the older comm-only tests use, and the two non-runtime literals R09/R10 need. A
+ * free-form regex is never compiled; an unknown matcher is refused. */
+const PROCESS_MATCHERS = Object.freeze({
+  codex: { runtime: 'codex' },
+  claude: { runtime: 'claude' },
+  pi: { runtime: 'pi' },
+  dsh: { runtime: 'dsh' },
+  'deepseek-harness': { runtime: 'dsh' },
+  '(^|[ /])pi($|[ /])': { runtime: 'pi' },
+  'loom-node': { tokens: ['loom-node'] },
+  'touch|denied-should-not-exist': { tokens: ['touch', 'denied-should-not-exist'] }
+})
+
+/** Exact owner column plus either the runtime's closed identity (tag, or the legacy comm of an
+ * untagged capture) or, for the R09/R10 literals, that exact comm/tag. Ownership, comm and tag
+ * are all columns of one parsed ps row; nothing is matched by substring any more. */
+const lineHasOwnerProcess = (text, user, matcher) => {
+  const spec = PROCESS_MATCHERS[matcher]
+  assert.ok(spec, `unsupported process matcher: ${matcher}`)
+  return watchRows(text).some(line => {
+    if (spec.runtime) return runtimeRowMatches(line, user, spec.runtime)
+    const row = parseProcessRow(line)
+    return Boolean(row) && row.owner === user && spec.tokens.some(token => row.comm === token || row.exe === token)
+  })
+}
 export { lineHasOwnerProcess }
 
 /** Same contract as line R's fixture (r-four-runtimes.validateFixture semantics). */
@@ -154,10 +248,68 @@ export async function startWatch(c, { user, script, logName, panel = true }) {
   return { logPath, offset: () => transcript.length, deltaText: async from => transcript.slice(from), stop }
 }
 
-// comm-only ps: no argv, so no runtime secrets can reach disk or the panel. One ps
-// instant per `=== ... ===` block (R07 reads blocks as instants); the period must stay
-// below a native CLI run or a fast run is never sampled (Run5 R06: ~1.5 s claude run).
-const b1WatchScript = workRoot => `while :; do echo "=== $(date '+%F %T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "loom-node|codex|claude|deepseek| dsh|MainThread|(^|[ /])pi($|[ /])" | grep -v grep; echo "-- work --"; ls ${JSON.stringify(workRoot)} 2>&1; sleep 1; done`
+/** POSIX single-quote escaping. JSON.stringify is NOT shell escaping: double quotes still
+ * expand $(...) and backticks, so every generated input goes through this instead. */
+export const shQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`
+
+/** Kernel truth for the sampled pid: /proc/<pid>/exe is the executed file, so a native CLI
+ * started through /proc/self/fd/51 still resolves to its real binary even though its comm is
+ * the fd number. Only a closed, path-free tag is ever printed: the target itself never
+ * reaches the log or the panel, and a deleted target is never reclassified from its basename. */
+const EXE_TAG = `tag=unknown
+target=$(readlink "/proc/$pid/exe" 2>/dev/null)
+case "$target" in
+  '') tag=unknown ;;
+  *' (deleted)') tag=deleted ;;
+  */codex) tag=codex ;;
+  */claude|*/claude.exe) tag=claude ;;
+  */runtime-pi/node/node|*/runtime-pi/pi) tag=pi ;;
+  */runtime-dsh/node/node|*/runtime-dsh/dsh) tag=dsh ;;
+  */loom-node) tag=loom-node ;;
+  *) base=\${target##*/}
+     case "$base" in ''|*[!A-Za-z0-9._-]*) tag='-' ;; pi|dsh|loom-node) tag='-' ;; *) tag=$base ;; esac ;;
+esac`
+
+/** A row prints only when its comm column is a closed runtime comm or its exe tag is a closed
+ * runtime tag: a generic `exe=node` row and a numeric comm on its own never print. */
+const ROW_FILTER = `case "$comm" in codex|claude|claude.exe|pi|dsh|deepseek-harness|MainThread|loom-node) show=1 ;; *) show=0 ;; esac
+case "$tag" in codex|claude|pi|dsh|loom-node) show=1 ;; esac
+[ "$show" = 1 ] || continue`
+
+// comm-only ps rows (`user,pid,ppid,etime,comm`) plus the kernel exe tag, never argv, so no
+// runtime secret can reach disk or the panel. One ps instant per `=== ... ===` block (R07
+// reads blocks as instants); 0.25 s keeps the sampler inside a short CLI run (Run5 R06: ~1.5 s).
+const b1WatchScript = workRoot => `while :; do
+  echo "=== $(date '+%F %T') ==="
+  ps -eo user=,pid=,ppid=,etime=,comm= | while read -r owner pid ppid etime comm; do
+    ${EXE_TAG}
+    ${ROW_FILTER}
+    printf '%s %s %s %s %s exe=%s\\n' "$owner" "$pid" "$ppid" "$etime" "$comm" "$tag"
+  done
+  echo "-- work --"
+  ls ${shQuote(workRoot)} 2>&1 | while IFS= read -r entry; do printf 'work: %s\\n' "$entry"; done
+  sleep 0.25
+done`
+
+/** The same row shape for the explicit mid-run B1-PS artefact: one ps instant, no header. */
+export const b1PsScript = `ps -eo user=,pid=,ppid=,etime=,comm= | while read -r owner pid ppid etime comm; do
+    ${EXE_TAG}
+    ${ROW_FILTER}
+    printf '%s %s %s %s %s exe=%s\\n' "$owner" "$pid" "$ppid" "$etime" "$comm" "$tag"
+  done`
+
+/** R08's five one-second orphan samples (`pid=,comm=` plus the same kernel exe tag). */
+export function b1OrphanScript(user) {
+  return `for i in 1 2 3 4 5; do
+  date '+%T'
+  ps -u ${shQuote(user)} -o pid=,comm= | while read -r pid comm; do
+    ${EXE_TAG}
+    printf '%s %s exe=%s\\n' "$pid" "$comm" "$tag"
+  done
+  sleep 1
+done
+echo PS-CLEAN-CHECK-END`
+}
 
 export const R_WATCH_LOG = 'R-b1-live.log'
 /** Fixed parameter path so the watch log name can never be undefined (regression-tested). */
@@ -165,18 +317,29 @@ export function rWatchOptions(topology) {
   return { user: topology.b1User, script: b1WatchScript(topology.bWork), logName: R_WATCH_LOG, panel: true }
 }
 
-/** Five one-second ps samples (`pid=,comm=`) parsed into per-sample rows; the LAST
- * sample decides orphanhood - an in-flight kill may still show the CLI early. */
+/** Five one-second ps samples parsed into per-sample rows; the LAST sample decides
+ * orphanhood - an in-flight kill may still show the CLI early. A row is the legacy
+ * two-column `pid comm` shape or `pid comm exe=<tag>` from the tagged orphan watch. */
 export const RUNTIME_CLI_COMMS = ['codex', 'claude', 'pi', 'dsh', 'deepseek-harness']
 export function parseOrphanSamples(text) {
   const samples = []
   for (const line of text.replace(/\r/g, '').split('\n')) {
     if (/^\d{2}:\d{2}:\d{2}$/.test(line.trim())) { samples.push([]); continue }
-    const match = /^\s*(\d+)\s+(\S+)\s*$/.exec(line)
-    if (match && samples.length) samples.at(-1).push({ pid: Number(match[1]), comm: match[2] })
+    const match = /^\s*(\d+)\s+(\S+)(?:\s+exe=(\S+))?\s*$/.exec(line)
+    if (match && samples.length) samples.at(-1).push({ pid: Number(match[1]), comm: match[2], ...(match[3] ? { exe: match[3] } : {}) })
   }
   return samples
 }
+/** Residual runtime processes in the last sample: a runtime comm OR the kernel exe tag, so a
+ * numeric comm 51 with exe=codex/claude cannot slip through. */
+export const orphanResidual = rows => rows.filter(row => RUNTIME_CLI_COMMS.includes(row.comm) || RUNTIME_CLI_COMMS.includes(row.exe))
+/** A numeric comm is the /proc/self/fd exec shape and a recognized legacy runtime comm can be
+ * a renamed or killed CLI; without a closed exe tag that identity is unresolved, so the orphan
+ * proof refuses instead of reporting a clean end (`unknown`/`deleted`/`-` and a missing tag all
+ * refuse). */
+const LEGACY_RUNTIME_COMMS = [...new Set(Object.values(RUNTIME_PROCESS).flatMap(spec => spec.comms))]
+export const unresolvedOrphanRows = rows => rows.filter(row =>
+  (/^\d+$/.test(row.comm) || LEGACY_RUNTIME_COMMS.includes(row.comm)) && !RUNTIME_EXE_TAGS.includes(row.exe))
 
 let panelScriptId = null
 async function installPanel(c, title) {
@@ -435,13 +598,13 @@ async function sharedRuntimeCase(c, runtime, caseId) {
   await sendComposer(c, `Real remote acceptance: use your native file tools to create hello.md in the current workspace with exactly this UTF-8 content (one trailing newline): ${JSON.stringify(content)} Read it back with your native tools. Then reply EXACTLY ${marker}, with no prose, quotes or formatting. Do not delegate or merely describe the work.`)
   const deadline = Date.now() + (topology.config.runTimeoutSeconds ?? 240) * 1000
   // The mid-run ps artefact itself is kept (not just a boolean): it is an independent
-  // owner+comm source when the sampler happened to miss a short CLI run.
+  // owner+comm+kernel-exe-tag source when the sampler happened to miss a short CLI run.
   let snapshot, psLogPath = null
   do {
     snapshot = await topology.rpc('threads.open', { threadId: item.threadId, traceId: randomUUID() })
     const fresh = (snapshot.agentRuns ?? []).filter(run => !baselineIds.has(run.id))
     if (psLogPath === null && fresh.some(run => run.status === 'running')) {
-      psLogPath = (await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'ps', '-eo', 'user,pid,ppid,comm'], 'B1-PS')).logPath
+      psLogPath = (await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'sh', '-c', b1PsScript], 'B1-PS')).logPath
     }
     if (fresh.length && fresh.every(run => RUNTIME_KIND.has(run.status))) break
     assert.ok(Date.now() < deadline, `${caseId} run did not settle`)
@@ -451,14 +614,16 @@ async function sharedRuntimeCase(c, runtime, caseId) {
   // Real UI shows the genuine model reply.
   await c.browser.wait(`document.querySelector(".ln-transcript")?.innerText.includes(${JSON.stringify(marker)})`, 15000)
   await c.shots(`${runtime}-on-b1`)
-  // b1 process evidence: per-line owner match in the live watch delta (never a
-  // cross-line regex) OR in the explicit mid-run ps captured above. Both captured texts
-  // are comm-only and joined with an explicit newline, so two sources can never form one
-  // spoofable line; the same strict rule decides, and a miss still fails closed.
+  // b1 process evidence: the strict per-row rule (exact owner column plus the kernel exe
+  // tag, or the exact comm of an untagged legacy capture) applied to the live watch delta
+  // OR to the explicit mid-run ps. Both captured texts are joined with an explicit newline,
+  // so two sources can never form one spoofable row; a miss still fails closed.
   const watchDelta = watchBefore === null ? '' : await c.rVideoState.watch.deltaText(watchBefore)
   const psLog = psLogPath === null ? '' : await readFile(psLogPath, 'utf8')
-  assert.ok(lineHasOwnerProcess(`${watchDelta}\n${psLog}`, topology.b1User, PROCESS_KEYWORDS[runtime]),
-    'b1 runtime process evidence missing: neither the live loom-b1 transcript nor the explicit mid-run ps has one line with owner and runtime comm')
+  // The watch delta is reduced to its framed process rows first, so an old unprefixed work
+  // listing is never glued to the mid-run ps; each source still joins with an explicit newline.
+  assert.ok(lineHasOwnerProcess(`${watchRows(watchDelta).join('\n')}\n${psLog}`, topology.b1User, runtime),
+    'b1 runtime process evidence missing: no row with the exact loom-b1 owner and the runtime exe tag (or exact legacy comm) in the live transcript or the mid-run ps')
   const cat = await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'cat', join(item.workspaceRoot, 'hello.md')], 'B1-CAT')
   assert.ok((await readFile(cat.logPath, 'utf8')).includes(marker), 'b1 file content differs from the mission')
   const absent = await c.terminalCommand('runuser', ['-u', topology.aUser, '--', 'sh', '-c',
@@ -528,9 +693,8 @@ export async function R07(c) {
   }
   if (watchStart !== null) {
     const delta = await c.rVideoState.watch.deltaText(watchStart)
-    const fourAtOnce = delta.split('=== ').some(block =>
-      Object.keys(PROCESS_KEYWORDS).every(runtime => lineHasOwnerProcess(block, topology.b1User, PROCESS_KEYWORDS[runtime])))
-    assert.ok(fourAtOnce, 'no live transcript block shows all four runtimes coexisting on loom-b1')
+    assert.ok(fourRuntimesInOneBlock(delta, topology.b1User),
+      'no single live transcript ps instant shows all four runtimes coexisting on loom-b1')
   }
   ;(c.rRuns ??= []).push({ caseId: 'R07', runtime: 'all-four', computer: topology.b1User, model: MODEL,
     maxConcurrentObserved: maxConcurrent, changedFiles: markers.map(({ item }) => `${item.runtime}-r07.md`) })
@@ -558,16 +722,20 @@ export async function R08(c) {
   const hasStop = await c.browser.evaluate('[...document.querySelectorAll("button")].some(e => e.textContent.trim() === "停止" || e.getAttribute("aria-label") === "停止")')
   assert.ok(hasStop, 'Missing product UI: run stop control absent')
   await click(c, '停止')
-  // The five-sample watch starts AT THE STOP CLICK (pid=,comm=; no user-column fiction):
-  // an in-flight kill may still show the CLI in early samples; the LAST sample decides.
-  const check = await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'sh', '-c',
-    `for i in 1 2 3 4 5; do date '+%T'; ps -u ${topology.b1User} -o pid=,comm=; sleep 1; done; echo PS-CLEAN-CHECK-END`], 'B1-NO-ORPHAN')
+  // The five-sample watch starts AT THE STOP CLICK (pid=,comm= plus the kernel exe tag; no
+  // user-column fiction): an in-flight kill may still show the CLI in early samples; the
+  // LAST sample decides, and an unresolved identity there refuses the proof.
+  const check = await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'sh', '-c', b1OrphanScript(topology.b1User)], 'B1-NO-ORPHAN')
   const log = await readFile(check.logPath, 'utf8')
   assert.ok(log.includes('PS-CLEAN-CHECK-END'), 'orphan check loop did not complete')
   const samples = parseOrphanSamples(log)
   assert.equal(samples.length, 5, 'orphan watch must produce five one-second samples')
-  const residual = samples.at(-1).filter(row => RUNTIME_CLI_COMMS.includes(row.comm))
+  const residual = orphanResidual(samples.at(-1))
   assert.deepEqual(residual, [], `runtime process still present five seconds after the stop click: ${JSON.stringify(residual)}`)
+  // A numeric comm without a closed tag could still be a killed runtime's fd-exec process,
+  // so a clean result is REFUSED instead of claimed.
+  const unresolved = unresolvedOrphanRows(samples.at(-1))
+  assert.deepEqual(unresolved, [], `orphan proof refused: the last sample carries a numeric comm with an unresolved executable identity (exe=unknown/deleted/-): ${JSON.stringify(unresolved)}`)
   const stopped = await c.browser.wait('document.querySelector(".ln-transcript")?.innerText.includes("已停止")', 15000).then(() => true).catch(() => false)
   if (!stopped) {
     await c.shots('stop-state-missing')
@@ -689,7 +857,7 @@ export async function R10(c) {
   const denied = await refusalPresented(c.browser)
   assert.ok(denied, 'UI did not present the refusal; denied non-execution cannot be proven')
   await c.shots('deny')
-  await sleep(4500) // let at least two 2-second ps samples pass before the side-effect check
+  await sleep(4500) // let several 0.25 s ps samples pass before the side-effect check
   if (watchBefore !== null) {
     const delta = await c.rVideoState.watch.deltaText(watchBefore)
     assert.ok(!lineHasOwnerProcess(delta, topology.b1User, 'touch|denied-should-not-exist'), 'denied command appears to have executed on loom-b1')
