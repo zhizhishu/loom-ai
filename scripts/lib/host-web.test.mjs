@@ -892,7 +892,10 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     changing.resume()
     assert.equal(await waitFor(interrupted, 'download-interrupted-settled'), true)
     assert.ok(partialLength < changingGrant.byteSize)
-    // Logout blocks new admissions but does not revoke an already admitted stream.
+    // Logout revokes the Session, and an admitted body rechecks liveness before
+    // and after each chunk (downloads.rs): the transfer must abort incomplete.
+    // Hold the response at its headers so the proof is deterministic: nothing is
+    // drained until logout has revoked the Session, then the body is resumed.
     // Fork an authenticated Session: including the Windows failed-persistence
     // admission, this fixture already uses all twelve logins in a 60-second window.
     // Closed-tab forks do not require another administrator login or alter throttling.
@@ -901,15 +904,68 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const revokedSession = await revokedFork.json()
     const reset = await openFile(transferPath, 'w'); await reset.truncate(sizeForSlow); await reset.close()
     const revokedGrant = await grant(transferSource, revokedSession)
-    const revokedStream = await fetch(origin + revokedGrant.url)
-    await authorized(revokedSession, 'logout', { method: 'POST' })
-    let drainedAfterLogout = 0
-    for await (const bytes of revokedStream.body) drainedAfterLogout += bytes.length
-    assert.equal(drainedAfterLogout, sizeForSlow)
-    assert.equal((await fetch(origin + revokedGrant.url)).status, 401)
-    const interruptions = host.stderr().split('\n').flatMap(line => {
+    const downloadInterruptions = () => host.stderr().split('\n').flatMap(line => {
       try { const value = JSON.parse(line); return value.event === 'web.download.interrupted' ? [value] : [] } catch { return [] }
     })
+    let revokedRequest
+    let revokedStream
+    let headerWaitAbandoned = false
+    let revokedBytes = 0
+    const revokedEvents = []
+    let resolveRevoked
+    const revokedSettled = new Promise(resolve => { resolveRevoked = resolve })
+    try {
+      revokedStream = await waitFor(new Promise((resolve, reject) => {
+        revokedRequest = httpRequest(origin + revokedGrant.url, { agent: false }, response => {
+          // The body stays paused; every body event handler exists before one fires.
+          response.pause()
+          response.on('data', bytes => { revokedBytes += bytes.length })
+          response.on('aborted', () => { revokedEvents.push('aborted'); resolveRevoked(true) })
+          response.on('error', () => { revokedEvents.push('error'); resolveRevoked(true) })
+          response.on('close', () => { if (!response.complete) { revokedEvents.push('incomplete_close'); resolveRevoked(true) } })
+          response.on('end', () => { revokedEvents.push('end'); resolveRevoked(false) })
+          if (headerWaitAbandoned) { response.destroy(); return }
+          resolve(response)
+        })
+        revokedRequest.on('error', error => { if (!headerWaitAbandoned) reject(error) })
+        revokedRequest.end()
+      }), 'download-revoked-headers').catch(error => {
+        // An abandoned header wait still releases its socket; a response arriving
+        // later is destroyed by the callback instead of leaking paused.
+        headerWaitAbandoned = true
+        revokedRequest?.destroy()
+        throw error
+      })
+      assert.equal(revokedStream.statusCode, 200)
+      assert.equal(Number(revokedStream.headers['content-length']), revokedGrant.byteSize)
+      assert.equal(revokedBytes, 0, 'the admitted body stays paused at its headers')
+      const logout = await authorized(revokedSession, 'logout', { method: 'POST' })
+      assert.equal(logout.status, 204, 'logout must revoke the Session while the body is paused')
+      revokedStream.resume()
+      assert.equal(await waitFor(revokedSettled, 'download-revoked-settled'), true)
+      assert.equal(revokedStream.complete, false, 'a revoked Session never completes the admitted body')
+      assert.equal(revokedEvents.includes('end'), false, 'no end event may report the truncated body as complete')
+      assert.ok(revokedEvents.some(event => ['aborted', 'error', 'incomplete_close'].includes(event)), JSON.stringify(revokedEvents))
+      assert.ok(revokedBytes < sizeForSlow, `revoked body delivered ${revokedBytes} of ${sizeForSlow} bytes`)
+    } finally {
+      revokedStream?.destroy()
+      revokedRequest?.destroy()
+    }
+    assert.equal((await fetch(origin + revokedGrant.url, { signal: AbortSignal.timeout(10_000) })).status, 401, 'the revoked Session cannot re-admit its ticket')
+    const revokedAudit = await waitFor((async () => {
+      // A finite poll: it owns the same FIXTURE_WAIT_MS budget, stops scheduling
+      // 10 ms sleeps at the deadline, and reports the observed ledger on failure.
+      const deadline = Date.now() + FIXTURE_WAIT_MS
+      let record
+      while (!record && Date.now() < deadline) {
+        record = downloadInterruptions().find(value => value.code === 'session_required')
+        if (!record) await pause(10)
+      }
+      if (!record) throw new Error(`web.download.interrupted session_required missing within ${FIXTURE_WAIT_MS} ms: ${JSON.stringify(downloadInterruptions())}`)
+      return record
+    })(), 'download-revoked-audit')
+    assert.ok(revokedAudit.bytesEmitted < sizeForSlow, 'the audit records an incomplete transfer')
+    const interruptions = downloadInterruptions()
     assert.ok(interruptions.some(value => value.code === 'read_failed'))
     assert.ok(interruptions.some(value => value.code === 'client_disconnected'))
     for (const record of interruptions) {
