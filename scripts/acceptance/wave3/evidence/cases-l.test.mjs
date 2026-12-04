@@ -6,7 +6,7 @@ import {
   parseSharePath, parseShareUrl, validateExpiryDays, parseResponseHeaders,
   assertFrameHeaders, assertGuestIsolation, redactShareToken, expirySql,
   insidePath, rollbackInvocation, readCreationShare, validateShareSource, L04_PROBE_PORT,
-  L13_READY_SELECTOR, assertPublicShareReady, withLaunchCleanup
+  L13_READY_SELECTOR, assertPublicShareReady, withLaunchCleanup, l10SharePrompt
 } from './cases-l.mjs'
 
 const TOKEN = `lo_${'a'.repeat(32)}`
@@ -219,4 +219,46 @@ test('mask selectors cover the dialog input, anchors and wrapped link text', () 
   for (const selector of ['input[data-testid="share-link"]', 'input[readonly][aria-label="分享链接"]', 'a[href*="/s/"]', '[data-share-url]']) {
     assert.ok(L_MASK_SELECTORS.includes(selector), `missing mask selector: ${selector}`)
   }
+})
+
+test('L10 prompt supplies test-provided summary material, the exact marker and the 7-day share flow', () => {
+  const marker = 'LOOM-L10-0192f7a4-8f4c-4d23-9a51-6a0b7c2d3e4f'
+  const prompt = l10SharePrompt(marker)
+  // Concrete, non-sensitive material instead of asking the model to invent the summary.
+  for (const bullet of ['集成工作', '验证组织', '验收产物']) assert.ok(prompt.includes(bullet), `missing supplied material: ${bullet}`)
+  assert.equal(prompt.split('\n').filter(line => /^[1-3]\. /.test(line)).length, 3)
+  // The exact run marker, verbatim, and the required complete .html in the run temp directory.
+  assert.ok(prompt.includes(marker), 'the prompt must carry the run marker verbatim')
+  assert.ok(prompt.includes('.html') && prompt.includes('完整'), 'the prompt must ask for a complete .html page')
+  assert.ok(prompt.includes('临时目录'), 'the prompt must target the allowed run temp directory')
+  // Real managed share-page tool with a 7-day expiry.
+  assert.ok(prompt.includes('share-page') && prompt.includes('rovai_share_page'), 'the prompt must name the real share-page tool')
+  assert.ok(/7\s*天/.test(prompt) && prompt.includes('7d'), 'the prompt must select the 7-day expiry')
+  // The model must not stop to ask for source material first.
+  assert.ok(prompt.includes('不要再向我索取源材料'), 'the prompt must say the supplied material is sufficient')
+  // A real human tool confirmation must come BEFORE publication, then only the real link.
+  const confirmationAt = prompt.indexOf('真实的人工工具确认对话框')
+  const replyAt = prompt.indexOf('确认后把工具返回的真实分享链接')
+  assert.ok(confirmationAt > -1 && replyAt > confirmationAt, 'human confirmation must precede the returned link')
+  assert.ok(prompt.indexOf('发布前') > -1 && prompt.indexOf('发布前') < confirmationAt, 'confirmation is required before publishing')
+  assert.ok(prompt.includes('只回复链接'), 'the prompt must ask for only the real link')
+  // No security/confirmation bypass, no URL, credential or hardcoded output link.
+  assert.ok(!/跳过|忽略确认|无需确认|直接发布|bypass/i.test(prompt), 'the prompt must never suggest bypassing confirmation')
+  assert.ok(!/[a-z][a-z0-9+.-]*:\/\//i.test(prompt), 'the prompt must not carry any URL')
+  assert.ok(!/\/s\/lo_|lo_[0-9a-f]{32}/.test(prompt), 'the prompt must not hardcode an output share link')
+  assert.ok(!/token|secret|password|bearer/i.test(prompt), 'the prompt must not carry credentials')
+  // The material is explicitly test-provided, never a claim of completed real acceptance.
+  assert.ok(prompt.includes('测试提供的示例素材') && prompt.includes('不代表真实项目验收已经完成'))
+  assert.ok(prompt.includes('不是真实项目验收已完成的事实'))
+})
+
+test('L10 prompt stays pure per marker: distinct markers never leak and repeats are identical', () => {
+  const first = 'LOOM-L10-marker-first'
+  const second = 'LOOM-L10-marker-second'
+  const one = l10SharePrompt(first)
+  assert.ok(one.includes(first) && !one.includes(second))
+  assert.equal(one, l10SharePrompt(first))
+  const two = l10SharePrompt(second)
+  assert.ok(two.includes(second) && !two.includes(first))
+  assert.notEqual(one, two)
 })

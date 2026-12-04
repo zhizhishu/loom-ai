@@ -1047,6 +1047,27 @@ export async function L09(c) {
   })
 }
 
+/**
+ * L10 prompt carrier. The live failure (run 1d13b95d) was a real-model run that answered a bare
+ * "make this week's summary a page" request by asking for the summary in plain text and never
+ * opening the share-page tool, so the case must SUPPLY the material. The bullets below are
+ * test-provided example content, not a claim that real project acceptance has completed;
+ * `marker` is the run-unique fingerprint the guest fetch later proves.
+ */
+export function l10SharePrompt(marker) {
+  return [
+    '【以下是测试提供的示例素材，不代表真实项目验收已经完成】请只用这三条本周总结要点生成一个完整的单文件网页：',
+    '1. 集成工作：本周把分享链接的创建、公开读取和停止分享串成一条完整链路。',
+    '2. 验证组织：浏览器验收按 L01–L13 分段执行，每段只保留可复现的操作和证据。',
+    '3. 验收产物：截图、回执和公开页帧文件按用例编号归档，失败项保持未通过。',
+    '素材已经够用，请直接使用上面三条内容，不要再向我索取源材料或先反问。',
+    `页面必须是一个完整的 .html 文件，写到本次运行允许的当前运行临时目录里；页面里必须原样出现这个标记：${marker}（逐字照抄，不要改写、加空格或转义）。`,
+    '然后调用真实的 share-page 工具（rovai_share_page）提交这个页面，标题用「这周的总结」，有效期选 7 天（7d）。',
+    '发布前必须先弹出真实的人工工具确认对话框并等我确认（在聊天里问我文字不算）；确认后把工具返回的真实分享链接原样回复给我，只回复链接，不要编造或改写链接。',
+    '再次说明：上面是测试提供的示例素材，不是真实项目验收已完成的事实。'
+  ].join('\n')
+}
+
 // L10: real Pi page generation + human confirmation + guest open.
 // Requires options.l {endpoint, pi:{threadId,roomTitle[,model]}} and a real owner session.
 export async function L10(c) {
@@ -1082,7 +1103,7 @@ export async function L10(c) {
     const baselineIds = new Set((baseline.agentRuns ?? []).map(run => run.id))
     const marker = `LOOM-L10-${randomUUID()}`
     const startedAt = new Date().toISOString()
-    const prompt = `请把这周的总结做成一个完整的网页，并用分享工具生成分享链接给我的朋友。网页里必须原样包含这个标记：${marker}。分享有效期选“7 天”。分享前必须先问我确认；我确认后，把生成的分享链接原样回复给我（只回复链接，不要额外说明）。把网页写到本次运行允许的临时目录里的一个 .html 文件，再用 share-page 工具提交。`
+    const prompt = l10SharePrompt(marker)
     await fill(c, '.ln-composer textarea', prompt)
     await click(c, '发送消息')
     const question = `[...document.querySelectorAll('section.ln-question-request')].find(e => (e.textContent || '').includes('rovai-share-confirm:'))`
