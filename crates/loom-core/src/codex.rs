@@ -967,7 +967,7 @@ impl CodexHost {
                     Err(_) => break,
                 }
             }
-        });
+        })
     }
 
     async fn bind_thread(&self, thread_id: &str, owner: &CodexRuntimeOwner) -> Result<()> {
@@ -4377,7 +4377,11 @@ for line in sys.stdin:
                     })
                     .await;
                 if matches!(scenario, "init_failure" | "memory_rejected") {
-                    let error = result.unwrap_err();
+                    // `CodexRuntime` is not `Debug`, so the `Ok` payload cannot be
+                    // formatted by `unwrap_err`; only the error is needed here.
+                    let Err(error) = result else {
+                        panic!("{scenario}: expected initialize failure");
+                    };
                     // The chain keeps the native/transport reason, and the child's
                     // own pre-route stderr line is no longer dropped: the bounded
                     // settle is deterministic, never a sleep race with stdout EOF.
