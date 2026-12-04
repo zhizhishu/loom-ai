@@ -1,5 +1,9 @@
 packages:
   - apps/*
+  # apps/mobile installs from its own npm lockfile (apps/mobile/package-lock.json).
+  # The root lock has no apps/mobile importer, so a root `pnpm install --frozen-lockfile`
+  # must not be asked to resolve it. Quoted: a leading `!` is a YAML tag otherwise.
+  - '!apps/mobile'
   - packages/*
 
 allowBuilds:

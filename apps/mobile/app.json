@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "plugins": ["expo-router"],
+    "plugins": ["expo-router", "./plugins/with-ios-deployment-target"],
     "experiments": {
       "typedRoutes": false
     },
