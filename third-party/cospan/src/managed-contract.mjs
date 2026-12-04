@@ -122,7 +122,7 @@ export function verifiedProjectedInvocation(spec,{home=process.env.COSPAN_HOME,r
   };
   const projection=spec.toolProjection;
   const manifest=JSON.parse(artifact(projection.manifestPath,projection.manifestSha256,'tool projection manifest'));
-  const keys=['schema','target','runId','executionEpoch','launchId','workspace','toolDirs','permissionProfilePath','permissionProfileSha256','nativeConfigPath','nativeConfigSha256','skillExposureSha256','mcpProjectionSha256','builtinTools','attachments','nativePatchPath','nativePatchSha256'];
+  const keys=['schema','target','runId','executionEpoch','launchId','workspace','toolDirs','permissionProfilePath','permissionProfileSha256','nativeConfigPath','nativeConfigSha256','skillExposureSha256','mcpProjectionSha256','builtinTools','attachments','nativePatchPath','nativePatchSha256','nativeConnectionIdentity'];
   requireThat(manifest && Object.getPrototypeOf(manifest)===Object.prototype && Object.keys(manifest).every(k=>keys.includes(k)) && manifest.schema==='cospan-native-projection:v1','invalid native projection schema');
   for (const key of ['target','runId','executionEpoch','launchId','workspace'])
     requireThat(manifest[key]===spec[key],`native projection ${key} mismatch`);
@@ -156,6 +156,11 @@ export function verifiedProjectedInvocation(spec,{home=process.env.COSPAN_HOME,r
     requireThat(spec.target==='dsh','unexpected native patch');
     artifact(manifest.nativePatchPath,manifest.nativePatchSha256,'native patch');
     requireThat(config.args.some((arg,index)=>arg==='--patch' && config.args[index+1]===manifest.nativePatchPath),'native patch argv mismatch');
+  }
+  // Core proves a CustomApi connection before freezing the projection; the identity is
+  // only a normalized digest, and Codex is the only frozen native connection today.
+  if (manifest.nativeConnectionIdentity !== undefined) {
+    requireThat(spec.target === 'codex' && digest(manifest.nativeConnectionIdentity), 'invalid native connection identity');
   }
   const dirs=[...(spec.builtinTools?[path.dirname(spec.builtinTools.cliExecutable)]:[]),...manifest.toolDirs];
   return {args:config.args,cwd:spec.workspace,env:{...env,...builtinEnv,PATH:dirs.join(path.delimiter)}};

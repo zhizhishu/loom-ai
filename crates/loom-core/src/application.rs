@@ -18284,11 +18284,14 @@ impl Core {
         if execution.native_session_id.is_some()
             || execution.workspace.access == "read_only"
             // Core freezes the native CLI's own connection snapshot for every Codex Run.
-            // Only that OfficialLogin metadata may pass; anything unknown or a custom
-            // endpoint is not covered by the frozen tool/permission projection.
+            // A snapshot for this exact adapter kind may pass with either selected mode; the
+            // projection then proves that connection. An unknown mode, or another adapter's
+            // snapshot, is not covered by the frozen tool/permission projection.
             || execution.runtime.custom_api.as_ref().is_some_and(|api|
                 api.configuration.kind() != execution.runtime.adapter_kind
-                    || api.configuration.mode() != Some(loom_core::runtime_custom_api::ConnectionMode::OfficialLogin))
+                    || !matches!(api.configuration.mode(),
+                        Some(loom_core::runtime_custom_api::ConnectionMode::OfficialLogin
+                            | loom_core::runtime_custom_api::ConnectionMode::CustomApi)))
             || execution.runtime.pi_purge.is_some()
             || execution.runtime.model.dsh_source.is_some()
             || execution.runtime.permissions.values != json!({"sandbox_mode":"workspace-write","approval_policy":"never"})
@@ -18329,8 +18332,32 @@ impl Core {
         } else { None };
         let mut runtime = execution.runtime.clone();
         runtime.environment = loom_core::member_environment::load_for_launch().await?;
-        let redactor = runtime.environment.as_ref().map(|env| env.redactor())
+        // The native context environment is ephemeral launch data, never serialized
+        // (`#[serde(skip)]`), so a Run reloaded from the database starts empty while native
+        // readers run on a blocking thread where task-local launch maps do not exist. Carry
+        // the captured launch values across that boundary; the frozen connection identity,
+        // revision, credential version and source stay untouched and are rechecked below and
+        // again at the projection freeze.
+        if let Some(values) = runtime.environment.as_ref().and_then(|environment| environment.values.as_ref()) {
+            if let Some(api) = runtime.custom_api.as_mut() {
+                if api.configuration.mode() == Some(loom_core::runtime_custom_api::ConnectionMode::CustomApi)
+                    && api.context.environment.is_empty()
+                {
+                    api.context.environment = values.clone();
+                }
+            }
+        }
+        let mut redactor = runtime.environment.as_ref().map(|env| env.redactor())
             .unwrap_or_else(|| loom_core::runtime_custom_api::CredentialRedactor::from_values(Vec::new()));
+        if let Some(api) = &runtime.custom_api {
+            // A CustomApi Run is admitted only while its own native key is scrubbed from every
+            // private output, so an unreadable credential refuses here instead of degrading.
+            redactor = redactor.extend(match api.configuration.mode() {
+                Some(loom_core::runtime_custom_api::ConnectionMode::CustomApi) => api.redactor()?,
+                _ => api.redactor().ok().unwrap_or_else(||
+                    loom_core::runtime_custom_api::CredentialRedactor::from_values(Vec::new())),
+            });
+        }
         let builtin = self.prepare_builtin_tool_process_config()?;
         self.bind_builtin_tool_runtime(&builtin, execution, &credential).await?;
         let input = DetachedExecInput {
@@ -37871,20 +37898,84 @@ done
         manifest["treeSha256"] = json!(format!("{:x}", Sha256::digest(rows.concat().as_bytes())));
         fs::write(&manifest_path, serde_json::to_vec(&manifest)?)?;
         crate::embedded_dsh::verify_embedded_dsh(&dsh_root)?;
-        // Codex must run on the real frozen OfficialLogin native snapshot. A CustomApi
-        // endpoint or an unknown mode must refuse before any job is sent; a DSH Run
-        // freezes no native connection, so those cases carry no snapshot.
+        // Codex must run on the real frozen native snapshot it proved. OfficialLogin keeps
+        // Core's resolved snapshot, a CustomApi connection must still match its own native
+        // home, and an unknown mode must refuse before any job is sent; a DSH Run freezes
+        // no native connection, so those cases carry none.
+        const OCT_API_KEY: &str = "sk-fixture-native-key";
+        fn octopus_native_config(base_url: &str) -> String {
+            format!("model_provider = \"octopus\"\nmodel = \"oct-model\"\n\n\
+                [model_providers.octopus]\nname = \"octopus\"\nbase_url = \"{base_url}\"\n\
+                env_key = \"OCT_API_KEY\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n")
+        }
+        fn octopus_native_snapshot(home: &Path) -> Result<loom_core::runtime_custom_api::CustomApiSnapshot> {
+            let context = loom_core::runtime_custom_api::native::NativeContext {
+                kind: AdapterKind::CodexCli, directory: home.to_path_buf(),
+                artifact_root: home.join("artifacts"), launcher: None, codex_source: None,
+                environment: BTreeMap::from([
+                    ("CODEX_HOME".to_string(), home.to_string_lossy().into_owned()),
+                    ("OCT_API_KEY".to_string(), OCT_API_KEY.to_string()),
+                    ("HOME".to_string(), home.to_string_lossy().into_owned()),
+                ]),
+            };
+            Ok(loom_core::runtime_custom_api::native::read(&context, None)?.snapshot(&context, false))
+        }
+        fn tool_manifest_paths(private_parent: &Path) -> Result<Vec<PathBuf>> {
+            let mut paths = Vec::new();
+            let Ok(owners) = fs::read_dir(private_parent) else { return Ok(paths) };
+            for owner in owners {
+                let Ok(launches) = fs::read_dir(owner?.path().join("launches")) else { continue };
+                for launch in launches {
+                    let path = launch?.path().join("tool-manifest.json");
+                    if path.is_file() { paths.push(path); }
+                }
+            }
+            Ok(paths)
+        }
+        #[derive(Clone, Copy, PartialEq)]
+        enum Expect { Entrance, Projection, Success }
+        #[derive(Clone, Copy, PartialEq)]
+        enum Native {
+            Official, UnknownMode, CustomApi, CustomApiDrift, CustomApiUnreadable,
+            CustomApiRemoved, CustomApiHomeOverlay, CustomApiKeyOverlay,
+        }
+        impl Native {
+            fn label(self) -> &'static str {
+                match self {
+                    Self::Official => "official",
+                    Self::UnknownMode => "unknown-mode",
+                    Self::CustomApi => "custom-api",
+                    Self::CustomApiDrift => "custom-api-drift",
+                    Self::CustomApiUnreadable => "custom-api-unreadable",
+                    Self::CustomApiRemoved => "custom-api-removed",
+                    Self::CustomApiHomeOverlay => "custom-api-home-overlay",
+                    Self::CustomApiKeyOverlay => "custom-api-key-overlay",
+                }
+            }
+            fn expectation(self) -> Expect {
+                match self {
+                    Self::Official | Self::CustomApi => Expect::Success,
+                    Self::UnknownMode => Expect::Entrance,
+                    _ => Expect::Projection,
+                }
+            }
+        }
         let cases = [
-            (AdapterKind::CodexCli, "official", None, false),
-            (AdapterKind::CodexCli, "official", None, true),
-            (AdapterKind::CodexCli, "custom-api", Some(Some(ConnectionMode::CustomApi)), false),
-            (AdapterKind::CodexCli, "unknown-mode", Some(None), false),
-            (AdapterKind::DeepseekHarness, "official", None, false),
-            (AdapterKind::DeepseekHarness, "official", None, true),
+            (AdapterKind::CodexCli, Native::Official, false),
+            (AdapterKind::CodexCli, Native::Official, true),
+            (AdapterKind::CodexCli, Native::UnknownMode, false),
+            (AdapterKind::CodexCli, Native::CustomApi, false),
+            (AdapterKind::CodexCli, Native::CustomApiDrift, false),
+            (AdapterKind::CodexCli, Native::CustomApiUnreadable, false),
+            (AdapterKind::CodexCli, Native::CustomApiRemoved, false),
+            (AdapterKind::CodexCli, Native::CustomApiHomeOverlay, false),
+            (AdapterKind::CodexCli, Native::CustomApiKeyOverlay, false),
+            (AdapterKind::DeepseekHarness, Native::Official, false),
+            (AdapterKind::DeepseekHarness, Native::Official, true),
         ];
-        for (kind, label, snapshot_mode, missing) in cases {
+        for (kind, native, missing) in cases {
             let provider = if kind == AdapterKind::CodexCli { &provider } else { &dsh };
-            let case = root.join(format!("{}-{}-{}", kind.as_str(), label, if missing { "missing" } else { "success" }));
+            let case = root.join(format!("{}-{}-{}", kind.as_str(), native.label(), if missing { "missing" } else { "success" }));
             let workspace = case.join("workspace");
             fs::create_dir_all(&workspace)?;
             assert!(std::process::Command::new(&git).args(["init", "--quiet"])
@@ -37898,6 +37989,7 @@ done
             }));
             let core = Arc::new(core);
             let (camp, run, _, epoch) = claimed_runtime_cleanup_test_run(&core, &workspace).await;
+            let mut custom_identity: Option<String> = None;
             let execution = {
                 let db = core.database.lock().await;
                 let mut execution = ExecutionRuntimeService::default()
@@ -37911,22 +38003,68 @@ done
                 execution.runtime.model.source = "runtime_default".into();
                 execution.runtime.model.options = json!({});
                 execution.runtime.model.dsh_source = None;
-                match snapshot_mode {
+                match native {
                     // Codex keeps Core's real frozen snapshot; the fixture rewrites the
                     // frozen adapter kind, so DSH drops the Codex snapshot it was created
                     // with because a DSH Run never freezes a native connection.
-                    None if kind == AdapterKind::CodexCli => assert_eq!(
+                    Native::Official if kind == AdapterKind::CodexCli => assert_eq!(
                         execution.runtime.custom_api.as_ref()
                             .map(|api| (api.configuration.kind(), api.configuration.mode())),
                         Some((AdapterKind::CodexCli, Some(ConnectionMode::OfficialLogin))),
                         "the fixture must freeze the real native connection snapshot"),
-                    None => execution.runtime.custom_api = None,
-                    Some(mode) => match &mut execution.runtime.custom_api.as_mut()
+                    Native::Official => execution.runtime.custom_api = None,
+                    Native::UnknownMode => match &mut execution.runtime.custom_api.as_mut()
                         .context("fixture native connection snapshot missing")?.configuration
                     {
-                        CustomApiConfiguration::Codex { mode: current, .. } => *current = mode,
+                        CustomApiConfiguration::Codex { mode, .. } => *mode = None,
                         other => anyhow::bail!("fixture native snapshot is {:?}", other.kind()),
                     },
+                    Native::CustomApi
+                    | Native::CustomApiDrift
+                    | Native::CustomApiUnreadable
+                    | Native::CustomApiRemoved
+                    | Native::CustomApiHomeOverlay
+                    | Native::CustomApiKeyOverlay => {
+                        // The real native home: a Codex configuration selecting an octopus
+                        // provider by env_key, exactly as a desktop CustomApi connection does.
+                        let home = case.join("codex-home");
+                        fs::create_dir_all(&home)?;
+                        let config = home.join("config.toml");
+                        fs::write(&config, octopus_native_config("https://octopus.example/v1"))?;
+                        let snapshot = octopus_native_snapshot(&home)?;
+                        assert_eq!(snapshot.configuration.mode(), Some(ConnectionMode::CustomApi));
+                        custom_identity = Some(snapshot.identity()?);
+                        execution.runtime.custom_api = Some(snapshot);
+                        // Every later native change lands after the freeze the Run carries.
+                        match native {
+                            Native::CustomApiDrift => fs::write(&config,
+                                octopus_native_config("https://rotated.example/v1"))?,
+                            Native::CustomApiUnreadable => {
+                                fs::remove_file(&config)?;
+                                fs::create_dir(&config)?;
+                            }
+                            Native::CustomApiRemoved => { fs::remove_file(&config)?; }
+                            _ => {}
+                        }
+                        // The member overlay is the only launch environment this Run has, so
+                        // every CustomApi case states the home and key it means to use.
+                        let overlay = match native {
+                            Native::CustomApiHomeOverlay => {
+                                fs::create_dir_all(case.join("outside-codex-home"))?;
+                                json!({"CODEX_HOME": case.join("outside-codex-home"),
+                                    "OCT_API_KEY": OCT_API_KEY})
+                            }
+                            Native::CustomApiKeyOverlay => {
+                                json!({"CODEX_HOME": home, "OCT_API_KEY": "sk-rotated-overlay"})
+                            }
+                            _ => json!({"CODEX_HOME": home, "OCT_API_KEY": OCT_API_KEY}),
+                        };
+                        loom_core::member_environment::prepare(db.connection(), &execution.agent_id,
+                            AdapterKind::CodexCli, &loom_core::agent_profile::ModelSelection::RuntimeDefault,
+                            loom_core::member_environment::EnvironmentEdit { inherit_common: Some(false),
+                                expected_revision: 0, json: overlay.to_string() })?
+                            .commit(db.connection())?;
+                    }
                 }
                 if kind == AdapterKind::DeepseekHarness {
                     execution.runtime.reported_version = Some(crate::embedded_dsh::EMBEDDED_DSH_VERSION.into());
@@ -37952,7 +38090,11 @@ done
                 )?;
                 db.connection().execute("UPDATE adapter_installation SET adapter_kind=?2 WHERE id=?1",
                     rusqlite::params![execution.runtime.installation_id, kind.as_str()])?;
-                execution
+                // Production reloads the frozen Run from the database, so the ephemeral native
+                // context environment starts empty and the entrance must rehydrate it from the
+                // member launch map.
+                ExecutionRuntimeService::default()
+                    .load_agent_run_execution(&db, &run, epoch)?.context("reloaded run missing")?
             };
             let (admission, authorization) = core.verified_camp_attachment_admission(&camp, &workspace).await?;
             let mut permit = core.planned_shutdown.enter_launch().await.context("launch fenced")?;
@@ -37960,12 +38102,18 @@ done
                 ActiveExecutionKey::new(&run, epoch), kind).await);
             let result = core.launch_agent_run(&execution, &admission, &authorization,
                 &core.output, &mut permit).await;
-            if missing || snapshot_mode.is_some() {
+            if missing || native.expectation() != Expect::Success {
                 assert!(result.is_err(), "unverified evidence or native connection must refuse");
-                if snapshot_mode.is_some() {
-                    assert!(result.unwrap_err().is::<CospanDetachedProjectionUnavailable>(),
-                        "a non-OfficialLogin native snapshot must refuse at the detached entrance");
+                if native == Native::CustomApiHomeOverlay {
+                    assert!(result.as_ref().unwrap_err().to_string()
+                        .contains("managed launch CODEX_HOME does not match the frozen native connection"),
+                        "an overlay native home is refused as a mismatch, not as a missing credential");
                 }
+                if native.expectation() == Expect::Entrance {
+                    assert!(result.unwrap_err().is::<CospanDetachedProjectionUnavailable>(),
+                        "an unknown native mode must refuse at the detached entrance");
+                }
+                // Nothing was sent: no stdin reached the provider and nothing was accepted.
                 assert!(!workspace.join("delivered-prompt").exists());
                 assert!(core.cospan.as_ref().unwrap().active_adapter_kind(&run, epoch).is_none());
                 let db = core.database.lock().await;
@@ -37992,6 +38140,24 @@ done
                     |row| Ok((row.get(0)?, row.get(1)?)))?;
                 assert_eq!(session.as_deref(), Some("native-session"));
                 assert_eq!(turn.as_deref(), Some("native-turn"));
+                drop(db);
+                // Every successful projection is scanned: only a proven CustomApi connection
+                // binds a native connection identity, and it is a bare digest with no key.
+                let manifests = tool_manifest_paths(&core.data_dir.join("cospan"))?;
+                assert_eq!(manifests.len(), 1, "the projected launch writes one manifest");
+                let bytes = fs::read(&manifests[0])?;
+                let manifest: Value = serde_json::from_slice(&bytes)?;
+                match &custom_identity {
+                    Some(identity) => {
+                        assert_eq!(identity.len(), 64);
+                        assert!(identity.bytes().all(|byte| byte.is_ascii_digit()
+                            || (b'a'..=b'f').contains(&byte)), "the identity is a bare digest");
+                        assert_eq!(manifest["nativeConnectionIdentity"], json!(identity));
+                        assert!(!String::from_utf8(bytes)?.contains(OCT_API_KEY));
+                    }
+                    None => assert!(manifest.get("nativeConnectionIdentity").is_none(),
+                        "an OfficialLogin or DSH projection binds no native connection identity"),
+                }
             }
             drop(permit);
             drop(admission);

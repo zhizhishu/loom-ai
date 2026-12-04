@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseProcessRow, fourRuntimesInOneBlock, watchFrames, watchRows, parseOrphanSamples, orphanResidual, unresolvedOrphanRows, parseSessionEnv, rWatchOptions, shQuote, b1PsScript, b1OrphanScript, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, validateR11WorkspaceApproval, settleR11TurnWithApprovals, r11AllowOnceButton, R11_PENDING_CARDS, MAX_R11_TURN_APPROVALS, R11_TURN_TIMEOUT_MS, R01, R06, R10, R11, R12 } from './cases-r.mjs'
+import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseProcessRow, fourRuntimesInOneBlock, watchFrames, watchRows, parseOrphanSamples, orphanResidual, unresolvedOrphanRows, parseSessionEnv, rWatchOptions, shQuote, b1PsScript, b1OrphanScript, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, validateR11WorkspaceApproval, settleR11TurnWithApprovals, r11AllowOnceButton, R11_PENDING_CARDS, MAX_R11_TURN_APPROVALS, R11_TURN_TIMEOUT_MS, R01, R06, R09, R10, R11, R12 } from './cases-r.mjs'
 
 const item = { runtime: 'codex', memberId: 'member-c', threadId: 'thread-c', missionId: 'mission-c', workspaceId: 'workspace-c', workspaceRoot: '/home/loom-b1/work' }
 const fixture = { aBoundary: 'cloud:A', bBoundary: 'desk:B', nodeId: 'node-B', cases: [item, { ...item, runtime: 'claude' }, { ...item, runtime: 'pi' }, { ...item, runtime: 'dsh' }] }
@@ -439,6 +439,124 @@ test('R06 wiring fails when only another owner owns the claude.exe ps line', asy
   } finally { await cleanup() }
   assert.equal(calls.includes('terminal:B1-CAT'), false, 'the failing case never reaches the file evidence')
   assert.equal(c.rRuns, undefined, 'a failed ownership proof records no run')
+})
+
+// --- R09 reconnect proof: the kill is the exact kernel comm (never -f, which also matches the
+// user's `sh -c` watch script because its argv literally contains loom-node) and the live
+// transcript mark is taken BEFORE the kill, so the delta read after the restart really spans
+// the disconnect. Behavioral: the real R09 runs against a recorded terminal/watch fixture; no
+// service is started or signalled. ---
+// A distinctive owned user, NOT the production default `loom-b1`: a hardcoded default in R09
+// would then fail the expected argv and the owned-owner delta check instead of passing.
+const R09_OWNER = 'loom-r09-owner'
+async function r09Case({ deltaLines, offset = 7 } = {}) {
+  const calls = [], receipts = [], terminals = []
+  let killed = false, restarted = false, polls = 0
+  const rpc = async operation => {
+    assert.equal(operation, 'threads.open')
+    calls.push('rpc:threads.open')
+    polls += 1
+    if (polls === 1) return { agentRuns: [], messages: [] } // baseline before the send
+    if (polls === 2) return { agentRuns: [{ id: 'run-r09', status: 'running' }], messages: [] } // kill-time run
+    return { agentRuns: [{ id: 'run-r09', status: 'succeeded' }], messages: [] } // after reconnect
+  }
+  const listNodes = async () => {
+    const phase = !killed ? 'online' : restarted ? 'restarted-online' : 'offline'
+    calls.push(`listNodes:${phase}`)
+    return { nodes: [{ nodeId: 'node-B', status: phase === 'offline' ? 'offline' : 'online' }] }
+  }
+  const terminalCommand = async (command, args, suffix) => {
+    terminals.push({ command, args: [...args], suffix })
+    calls.push(`terminal:${suffix}`)
+    if (suffix === 'B1-KILL-NODE') killed = true
+    if (suffix === 'B1-RESTART-NODE') restarted = true
+    return { exitCode: 0, evidenceStatus: 'pass' }
+  }
+  // The fixture itself discriminates the bug: a mark taken after the kill is refused, so the
+  // ordering assertions below cannot be satisfied by a lazily re-read offset.
+  const mark = () => {
+    if (killed) throw Error('R09 watch mark was taken after the node kill')
+    calls.push('watch:offset')
+    return offset
+  }
+  const watch = {
+    offset: mark,
+    deltaText: async from => { calls.push(`watch:delta:${from}`); return deltaLines }
+  }
+  const browser = {
+    async navigate(url) { calls.push(`navigate:${url}`) },
+    async wait(expression) { calls.push(`wait:${String(expression).slice(0, 40)}`); return true },
+    async click(selector) { calls.push(`click:${String(selector).slice(0, 60)}`) },
+    async evaluate(expression) { calls.push(String(expression).slice(0, 60)) },
+    async setCaseLabel(caseId) { calls.push(`label:${caseId}`) }
+  }
+  const c = {
+    options: {}, files: [], secrets: [], cleanups: [],
+    rTopology: { endpoint: 'http://127.0.0.1:9',
+      config: { nodeRestart: { command: 'systemctl', args: ['restart', 'loom-node.service'] }, runTimeoutSeconds: 30 },
+      fixture: { nodeId: 'node-B' },
+      cases: [{ runtime: 'codex', memberId: 'member-c', threadId: 'thread-c', missionId: 'mission-c',
+        workspaceId: 'workspace-c', workspaceRoot: '/home/loom-b1/work' }],
+      rpc, b1User: R09_OWNER, client: { listNodes } },
+    rBrowser: browser, browser,
+    rVideoState: { watch },
+    shots: async name => { calls.push(`shot:${name}`) },
+    receipt: async (name, payload) => { receipts.push({ name, payload }); calls.push(`receipt:${name}`) },
+    terminalCommand
+  }
+  return { c, calls, receipts, terminals, mark }
+}
+const r09Delta = ['=== 2026-12-03 10:11:01 ===', `${R09_OWNER}  900  1 20:14 loom-node exe=loom-node`, '-- work --'].join('\n')
+
+test('R09 kills the exact loom-node comm as the owned user, never an argv (-f) match', async () => {
+  assert.notEqual(R09_OWNER, 'loom-b1', 'the fixture owner is distinctive, so a hardcoded default cannot pass')
+  const harness = await r09Case({ deltaLines: r09Delta })
+  await R09(harness.c)
+  const kill = harness.terminals.find(row => row.suffix === 'B1-KILL-NODE')
+  assert.ok(kill, 'the kill terminal command really ran')
+  assert.equal(kill.command, 'runuser', 'the kill is scoped to the owned user through runuser')
+  assert.deepEqual(kill.args, ['-u', R09_OWNER, '--', 'pkill', '-x', 'loom-node'],
+    'exact kernel comm: -x loom-node as the exact fixture-owned topology.b1User')
+  assert.equal(kill.args.at(-2), '-x', 'the signal selector is the exact-comm flag')
+  assert.equal(kill.args.at(-1), 'loom-node')
+  assert.equal(kill.args.includes('-f'), false, '-f also matches the user sh -c watcher and is never used')
+  for (const row of harness.terminals) {
+    assert.equal(row.args.includes('-f'), false, `the R09 kill path never passes -f (${row.suffix})`)
+  }
+  // The real disconnect/reconnect assertions are still exercised, not loosened.
+  assert.ok(harness.calls.includes('listNodes:online'), 'the node had to be online before the kill')
+  assert.ok(harness.calls.includes('listNodes:offline'), 'A really observed the node go offline after the kill')
+  assert.ok(harness.calls.includes('listNodes:restarted-online'), 'the restart hook really brought it back online')
+  const receipt = harness.receipts.find(row => row.name === 'r09-recovery')
+  assert.deepEqual(receipt.payload, { runStatus: 'succeeded', offlineObserved: true, reonlineObserved: true, resumedOrExplicitFailure: true })
+})
+
+test('R09 takes the live-watch mark before the kill so the reconnect delta spans the disconnect', async () => {
+  const harness = await r09Case({ deltaLines: r09Delta, offset: 11 })
+  await R09(harness.c)
+  assert.equal(harness.calls.filter(entry => entry === 'watch:offset').length, 1, 'exactly one mark is taken, so there is a single evidence window')
+  assert.ok(harness.calls.indexOf('watch:offset') < harness.calls.indexOf('terminal:B1-KILL-NODE'),
+    'the mark precedes the kill; the fixture refuses a post-kill mark outright')
+  assert.ok(harness.calls.indexOf('watch:offset') < harness.calls.indexOf('terminal:B1-RESTART-NODE'),
+    'and it precedes the restart hook too')
+  assert.ok(harness.calls.indexOf('terminal:B1-RESTART-NODE') < harness.calls.indexOf('watch:delta:11'),
+    'the delta is read only after the node came back')
+  assert.equal(harness.calls.filter(entry => entry === 'watch:delta:11').length, 1, 'the delta is read from the pre-kill mark')
+  assert.ok(harness.calls.includes('listNodes:offline'), 'the outage was real, not skipped')
+  assert.ok(harness.calls.includes('shot:disconnect-recovery'), 'the recovery screenshot is still taken')
+  // Non-vacuity: with the node killed, the same fixture refuses a mark, which is exactly how
+  // the old post-kill capture would have been caught.
+  assert.throws(() => harness.mark(), /after the node kill/)
+})
+
+test('R09 refuses a loom-node row owned by another user as reconnect evidence', async () => {
+  const foreignDelta = ['=== 2026-12-03 10:11:03 ===', 'root  901  1 00:02 loom-node exe=loom-node', '-- work --'].join('\n')
+  const harness = await r09Case({ deltaLines: foreignDelta })
+  await assert.rejects(() => R09(harness.c), /reconnect evidence missing from live loom-b1 transcript/,
+    'a foreign-owner loom-node row never proves the owned user reconnected')
+  assert.equal(harness.calls.some(entry => entry.startsWith('watch:delta:')), true, 'the owned-process check really ran on the delta')
+  assert.equal(harness.receipts.some(row => row.name === 'r09-recovery'), false, 'a failed ownership proof records no recovery receipt')
+  assert.ok(harness.calls.includes('listNodes:restarted-online'), 'the node did come back; only ownership separated the two outcomes')
 })
 
 // --- R11: Core approval binding plus the fixture-scoped command grammar (pure, no services) ---

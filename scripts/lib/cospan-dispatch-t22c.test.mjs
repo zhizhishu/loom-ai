@@ -612,6 +612,24 @@ test('projected native argv, environment and bound artifacts fail closed',t=>{
     const config=readFileSync(p.configPath);writeFileSync(p.configPath,'changed');assert.throws(()=>verifyExecSpec(p.spec,options),/native config hash mismatch/);writeFileSync(p.configPath,config);
     const outside=join(f.root,'outside-config');writeFileSync(outside,config);p.manifest.nativeConfigPath=outside;p.freeze();assert.throws(()=>verifyExecSpec(p.spec,options),/invalid native config artifact/);p.manifest.nativeConfigPath=p.configPath;p.freeze();
     const tools=p.manifest.builtinTools;p.manifest.builtinTools={...tools,contextPath:p.profilePath};p.freeze();assert.throws(()=>verifyExecSpec(p.spec,options),/projected builtinTools mismatch/);p.manifest.builtinTools=tools;p.freeze();
+    // Core's frozen CustomApi connection identity: an optional bare digest on Codex only.
+    p.manifest.nativeConnectionIdentity='c'.repeat(64);p.freeze();
+    if (target==='codex') assert.deepEqual(verifyExecSpec(p.spec,options),p.spec);
+    else assert.throws(()=>verifyExecSpec(p.spec,options),/invalid native connection identity/);
+    delete p.manifest.nativeConnectionIdentity;p.freeze();
+    // A legacy manifest without the field stays valid; other frozen digests stay unchanged.
+    assert.deepEqual(verifyExecSpec(p.spec,options),p.spec);
+    if (target==='codex') {
+      for (const invalid of ['C'.repeat(64),'c'.repeat(63),'sha256:'+'c'.repeat(64),null,64]) {
+        p.manifest.nativeConnectionIdentity=invalid;p.freeze();
+        assert.throws(()=>verifyExecSpec(p.spec,options),/invalid native connection identity/);
+      }
+      delete p.manifest.nativeConnectionIdentity;
+      // Unknown manifest keys are still rejected, not silently carried.
+      p.manifest.nativeConnectionDigest='c'.repeat(64);p.freeze();
+      assert.throws(()=>verifyExecSpec(p.spec,options),/invalid native projection schema/);
+      delete p.manifest.nativeConnectionDigest;p.freeze();
+    }
     if (target==='dsh') {
       const patch=join(p.dir,'native-patch.json');writeFileSync(patch,'[]');
       p.manifest.nativePatchPath=patch;p.manifest.nativePatchSha256=sha256('[]');

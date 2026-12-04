@@ -1425,11 +1425,51 @@ impl CospanClient {
             && matches!(contract.tool_projection, ToolProjection::None)
             && runtime.custom_api.as_ref().is_none_or(|api|
                 api.configuration.kind() == runtime.adapter_kind
-                    && api.configuration.mode() == Some(crate::runtime_custom_api::ConnectionMode::OfficialLogin))
+                    && matches!(api.configuration.mode(),
+                        Some(crate::runtime_custom_api::ConnectionMode::OfficialLogin
+                            | crate::runtime_custom_api::ConnectionMode::CustomApi)))
             && runtime.pi_purge.is_none()
             && runtime.camp_fast.as_ref().is_none_or(|fast| fast.fast_override.is_none())
             && runtime.model.options.as_object().is_some_and(|options| options.is_empty()),
             "unsupported managed runtime configuration");
+        // A frozen native connection is evidence only while it is still the live one.
+        let mut native_connection_identity = None;
+        if let Some(api) = &runtime.custom_api {
+            api.assert_current()?;
+            if api.configuration.mode() == Some(crate::runtime_custom_api::ConnectionMode::CustomApi) {
+                // `assert_current` treats an unreadable native file as unknown. A CustomApi
+                // freeze must prove the exact connection it launches, so read it explicitly.
+                let current = crate::runtime_custom_api::native::read(&api.context, None)
+                    .context("frozen CustomApi native configuration is unreadable")?;
+                ensure!(current.connection_revision == api.native_revision,
+                    "frozen CustomApi native configuration has changed");
+                ensure!(current.configuration.kind() == runtime.adapter_kind
+                    && current.configuration.mode() == Some(crate::runtime_custom_api::ConnectionMode::CustomApi),
+                    "frozen CustomApi mode is no longer selected");
+                // The launch environment may only confirm the frozen connection: it can never
+                // re-point the native home or substitute another credential.
+                let frozen_key = api.key()?;
+                if let Some(overlay_home) = self.launch_environment.get("CODEX_HOME") {
+                    ensure!(Path::new(overlay_home).canonicalize()? == api.context.directory.canonicalize()?,
+                        "managed launch CODEX_HOME does not match the frozen native connection");
+                }
+                if let crate::runtime_custom_api::native::CredentialSource::Environment { name } = &api.credential_source {
+                    if let Some(overlay_key) = self.launch_environment.get(name) {
+                        ensure!(Some(overlay_key.as_str()) == frozen_key.as_deref(),
+                            "managed launch credential override does not match the frozen native connection");
+                    }
+                }
+                // Only the normalized digest enters the manifest, never the credential.
+                let identity = api.identity()?;
+                let identity = match identity.strip_prefix("sha256:") {
+                    Some(digest) => digest.to_owned(),
+                    None => identity,
+                };
+                ensure!(valid_sha256(&identity),
+                    "frozen native connection identity is not a sha256 digest");
+                native_connection_identity = Some(identity);
+            }
+        }
         ensure!(runtime.permissions.values == json!({"sandbox_mode":"workspace-write","approval_policy":"never"}),
             "managed projection requires exact workspace-write/never permissions");
         ensure!(Path::new(&runtime.executable_path) == contract.executable_path
@@ -1575,6 +1615,9 @@ impl CospanClient {
         if let Some((path, digest)) = native_patch {
             manifest["nativePatchPath"] = json!(path);
             manifest["nativePatchSha256"] = json!(digest);
+        }
+        if let Some(identity) = &native_connection_identity {
+            manifest["nativeConnectionIdentity"] = json!(identity);
         }
         let (manifest_path, manifest_sha256) = write("tool-manifest.json", &manifest)?;
         Ok(ToolProjection::VerifiedManifest { manifest_path, manifest_sha256, permission_profile_sha256: permission_sha })
@@ -2790,6 +2833,157 @@ mod tests {
             assert!(ToolProjection::VerifiedManifest { manifest_path,
                 manifest_sha256: sha256_hex(b"not changed"), permission_profile_sha256 }.verify(&workspace).is_err());
         }
+        Ok(())
+    }
+
+    // A verified CustomApi Run freezes only the connection it proved: the manifest carries
+    // that normalized identity digest, and any later native change refuses before dispatch.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn custom_api_projection_freezes_only_the_proven_native_connection() -> Result<()> {
+        use crate::{
+            agent_profile::{AdapterPermissionConfig, FrozenAgentRuntimeConfig, ResolvedModelSelection},
+            mcp_projection::{McpExposureSnapshot, PreparedMcpProjection},
+            runtime_custom_api::{
+                native::{self, CredentialSource, NativeContext}, ConnectionMode,
+            },
+            skill_projection::{PreparedSkillExposure, SkillExposureSnapshot},
+        };
+        fn refusal(error: Option<anyhow::Error>) -> String {
+            error.map(|error| error.to_string()).unwrap_or_default()
+        }
+        fn launch_count(home: &Path) -> usize {
+            fs::read_dir(home.join("launches")).map(|entries| entries.count()).unwrap_or(0)
+        }
+        let root = test_root("custom-api-projection")?;
+        let workspace = root.0.join("repo");
+        fs::create_dir(&workspace)?;
+        let builtin_dir = root.0.join("builtin-tools").join(Uuid::new_v4().to_string());
+        fs::create_dir_all(builtin_dir.join("run-tmp"))?;
+        let cli = root.0.join("loom");
+        fs::write(&cli, b"cli")?;
+        fs::write(builtin_dir.join("context.json"), b"{}")?;
+        let attachment = root.0.join("attachments");
+        fs::create_dir(&attachment)?;
+        let codex = root.0.join("codex");
+        fs::write(&codex, b"codex")?;
+        let executable_sha256 = sha256_hex(&fs::read(&codex)?);
+        let contract = ManagedRunContract {
+            executable_path: codex.clone(), executable_sha256: executable_sha256.clone(),
+            input_digest: sha256_hex(b"hello"), tool_projection: ToolProjection::None, readonly: false,
+            native_session_id: None, builtin_tool: Some(ManagedBuiltinToolPaths {
+                cli_executable: cli, context_path: builtin_dir.join("context.json"),
+                run_tmp: builtin_dir.join("run-tmp"),
+            }), attachment_output_root: Some(attachment),
+        };
+        let mcp_snapshot = McpExposureSnapshot::default();
+        let mcp_path = root.0.join("mcp.json");
+        let mcp_bytes = serde_json::to_vec(&json!({"schemaVersion":1,"agentRunId":"run-a",
+            "adapterKind":AdapterKind::CodexCli,"exposure":mcp_snapshot,"servers":{}}))?;
+        fs::write(&mcp_path, &mcp_bytes)?;
+        let skills = SkillExposureSnapshot::default();
+        let mut input = ManagedProjectionInput {
+            runtime: FrozenAgentRuntimeConfig {
+                environment: None, custom_api: None, camp_fast: None, adapter_kind: AdapterKind::CodexCli,
+                installation_id: "installed".into(), installation_generation: 1, search_environment_generation: 1,
+                executable_path: codex.to_str().unwrap().into(), auth_scope: "local".into(),
+                reported_version: None,
+                executable_fingerprint: format!("sha256:{executable_sha256}"), capabilities: vec![],
+                protocol_version: "test".into(), model: ResolvedModelSelection { source: "runtime_default".into(),
+                    model_id: "default".into(), options: json!({}), dsh_source: None },
+                permissions: AdapterPermissionConfig { adapter_kind: AdapterKind::CodexCli, schema_version: 1,
+                    values: json!({"sandbox_mode":"workspace-write","approval_policy":"never"}) },
+                pi_purge: None, native_session_compatibility_key: None, binding_compatibility_digest: None,
+                host_config_digest: None, config_digest: "test".into(),
+            },
+            skills: PreparedSkillExposure { digest: crate::command::canonical_json_digest(
+                &serde_json::to_value(&skills)?)?, snapshot: skills },
+            mcp: PreparedMcpProjection { snapshot: mcp_snapshot,
+                projection_digest: format!("sha256:{}", sha256_hex(&mcp_bytes)), canonical_path: mcp_path,
+                servers: BTreeMap::new() },
+            dsh_skill_roots: None,
+        };
+        // A real native home whose Codex configuration selects a custom provider by env_key.
+        let codex_home = prepare_private_directory(&root.0.join("codex-home"))?;
+        let config_path = codex_home.join("config.toml");
+        let write_native = |base_url: &str| -> Result<()> {
+            fs::write(&config_path, format!("model_provider = \"octopus\"\nmodel = \"oct-model\"\n\n\
+                [model_providers.octopus]\nname = \"octopus\"\nbase_url = \"{base_url}\"\n\
+                env_key = \"OCT_API_KEY\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n"))?;
+            Ok(())
+        };
+        write_native("https://octopus.example/v1")?;
+        let api_key = "sk-fixture-native-key";
+        let context = NativeContext { kind: AdapterKind::CodexCli, directory: codex_home.clone(),
+            artifact_root: root.0.join("codex-artifacts"), launcher: None, codex_source: None,
+            environment: BTreeMap::from([
+                ("CODEX_HOME".to_string(), codex_home.to_string_lossy().into_owned()),
+                ("OCT_API_KEY".to_string(), api_key.to_string()),
+                ("HOME".to_string(), root.0.to_string_lossy().into_owned()),
+            ]) };
+        let api = native::read(&context, None)?.snapshot(&context, false);
+        assert_eq!(api.configuration.mode(), Some(ConnectionMode::CustomApi));
+        assert_eq!(api.credential_source, CredentialSource::Environment { name: "OCT_API_KEY".into() });
+        input.runtime.custom_api = Some(api.clone());
+        let owner = Uuid::new_v4();
+        let mut client = CospanClient {
+            node: root.0.join("node"), entry: root.0.join("entry"), git: root.0.join("git"),
+            path: OsString::new(), tool_dirs: vec![root.0.clone()], launch_environment: BTreeMap::new(),
+            workspace: workspace.clone(), home: prepare_private_directory(&root.0.join("home"))?,
+            config: root.0.join("config"), owner, run: "run-a".into(), epoch: 1, target: CospanTarget::Codex,
+            redactor: CredentialRedactor::from_values(vec![]),
+            ledger: CospanReceiptLedger::new(&root.0, owner)?, coordinator: CospanCancelCoordinator::new("run-a", 1),
+        };
+        // Missing, unreadable and drifted native configuration refuse before any projection.
+        fs::remove_file(&config_path)?;
+        assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+        fs::create_dir(&config_path)?;
+        assert!(refusal(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).err())
+            .starts_with("frozen CustomApi native configuration is unreadable"));
+        fs::remove_dir(&config_path)?;
+        write_native("https://rotated.example/v1")?;
+        assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+        assert_eq!(launch_count(&client.home), 0, "a refused freeze writes no launch artifacts");
+        write_native("https://octopus.example/v1")?;
+        // The proven connection freezes as a bare digest and never leaks the credential.
+        let projection = client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?;
+        projection.verify(&workspace)?;
+        let ToolProjection::VerifiedManifest { manifest_path, .. } = projection else { panic!("missing manifest") };
+        let manifest_bytes = fs::read(&manifest_path)?;
+        let manifest: Value = serde_json::from_slice(&manifest_bytes)?;
+        let identity = api.identity()?;
+        assert!(valid_sha256(&identity));
+        assert_eq!(manifest["nativeConnectionIdentity"], json!(identity));
+        assert!(!String::from_utf8(manifest_bytes)?.contains(api_key), "the manifest never carries the key");
+        let frozen_launches = launch_count(&client.home);
+        // A rotated credential is not re-proven, so the freeze keeps refusing.
+        let mut rotated = api.clone();
+        rotated.context.environment.insert("OCT_API_KEY".into(), "sk-rotated-native".into());
+        input.runtime.custom_api = Some(rotated);
+        assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+        input.runtime.custom_api = Some(api.clone());
+        // A launch environment may confirm the frozen connection, never re-point it.
+        let outside_home = prepare_private_directory(&root.0.join("outside-codex-home"))?;
+        client.launch_environment.insert("CODEX_HOME".into(), outside_home.to_string_lossy().into_owned());
+        assert_eq!(refusal(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).err()),
+            "managed launch CODEX_HOME does not match the frozen native connection");
+        client.launch_environment.insert("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned());
+        client.launch_environment.insert("OCT_API_KEY".into(), "sk-rotated-overlay".into());
+        assert_eq!(refusal(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).err()),
+            "managed launch credential override does not match the frozen native connection");
+        assert_eq!(launch_count(&client.home), frozen_launches, "refusals added no launch artifacts");
+        client.launch_environment.insert("OCT_API_KEY".into(), api_key.into());
+        client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input)?.verify(&workspace)?;
+        client.launch_environment.clear();
+        // An unknown mode is not a frozen native connection at all.
+        let mut unknown = api.clone();
+        match &mut unknown.configuration {
+            crate::runtime_custom_api::CustomApiConfiguration::Codex { mode, .. } => *mode = None,
+            other => panic!("fixture native configuration is {:?}", other.kind()),
+        }
+        input.runtime.custom_api = Some(unknown);
+        assert_eq!(refusal(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).err()),
+            "unsupported managed runtime configuration");
         Ok(())
     }
 

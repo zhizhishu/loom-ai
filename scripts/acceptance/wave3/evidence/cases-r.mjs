@@ -769,7 +769,15 @@ export async function R09(c) {
   assert.ok(running, 'R09 task is not running at kill time; disconnect scenario not achieved')
   const nodeBefore = (await topology.client.listNodes()).nodes?.find(row => row.nodeId === topology.fixture.nodeId)
   assert.equal(nodeBefore?.status, 'online', 'loom-b1 must be online before the kill')
-  await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'pkill', '-f', 'loom-node'], 'B1-KILL-NODE')
+  // The live transcript mark is taken BEFORE the destructive kill, so the evidence window
+  // starts before the node is signalled and still covers the outage through the reconnect;
+  // the later delta read proves only that this window was preserved, not a particular sample.
+  const watchBefore = c.rVideoState?.watch ? c.rVideoState.watch.offset() : null
+  // `-x` matches the kernel comm of the real loom-node daemon only, scoped to the owned user.
+  // `-f` would also match the user's `sh -c` watch script (its argv literally contains
+  // loom-node) and kill the very watcher whose continuous capture is the reconnect proof, so
+  // argv matching is never used here.
+  await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'pkill', '-x', 'loom-node'], 'B1-KILL-NODE')
   let offline = false
   for (let i = 0; i < 30 && !offline; i++) {
     const node = (await topology.client.listNodes()).nodes?.find(row => row.nodeId === topology.fixture.nodeId)
@@ -777,7 +785,6 @@ export async function R09(c) {
     if (!offline) await sleep(1000)
   }
   assert.ok(offline, 'A never observed loom-b1 going offline after the kill')
-  const watchBefore = c.rVideoState?.watch ? c.rVideoState.watch.offset() : null
   await c.terminalCommand(restart.command, restart.args, 'B1-RESTART-NODE')
   let reonline = false
   for (let i = 0; i < 60 && !reonline; i++) {
