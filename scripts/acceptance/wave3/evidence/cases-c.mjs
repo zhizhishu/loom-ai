@@ -26,8 +26,8 @@ export function parseOrphanSamples(text) {
   const samples = []
   for (const line of text.replace(/\r/g, '').split('\n')) {
     if (/^\d{2}:\d{2}:\d{2}$/.test(line.trim())) { samples.push([]); continue }
-    const match = /^\s*(\d+)\s+(\S+)\s*$/.exec(line)
-    if (match && samples.length) samples.at(-1).push({ pid: Number(match[1]), comm: match[2] })
+    const row = parseProcessRows(line)[0]
+    if (row && samples.length) samples.at(-1).push(row)
   }
   return samples
 }
@@ -59,7 +59,70 @@ export function validateEnvPassthrough(names) {
   }
 }
 const blocked = message => { throw Object.assign(Error(message), { blocked: true }) }
-const hasProcessLine = (text, keyword) => text.split('\n').some(line => !line.includes('grep') && new RegExp(keyword).test(line))
+/** The comm a runtime's own CLI can show. dsh runs as `node <pkg>/lib/bin.js`
+ * (loom-runtime-entrypoint windows.rs:197), so comm alone can never identify it. */
+export const RUNTIME_PROCESS_COMMS = Object.freeze({ 'codex-cli': ['codex'], 'deepseek-harness': ['node', 'dsh', 'MainThread'] })
+/** Rows of one `ps -eo pid=,ppid=,comm=` table. Clock headers, banners and `ls` output are
+ * never rows, and a table without the ppid column yields no rows at all (loud, never a pass). */
+export function parseProcessRows(text) {
+  const rows = []
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/.exec(line)
+    if (match) rows.push({ pid: Number(match[1]), ppid: Number(match[2]), comm: match[3] })
+  }
+  return rows
+}
+/** Descendants of one pid INSIDE ONE sample: parent links from two different samples would
+ * chain a pid to a stale parent, so callers never merge samples for ancestry. */
+const descendantsOf = (rows, rootPid) => {
+  const seen = new Set(), queue = [rootPid]
+  while (queue.length) {
+    const parent = queue.pop()
+    for (const row of rows) if (row.ppid === parent && row.pid !== rootPid && !seen.has(row.pid)) { seen.add(row.pid); queue.push(row.pid) }
+  }
+  return seen
+}
+/** TRANSPARENT only (C02/C03), where the CLI is a child of the Core Host: evidence must descend
+ * from the fixture Host pid and carry the runtime's comm, minus any caller-supplied `known` set. A
+ * node outside that tree - the runner's own node, a system node - is never evidence. Detached
+ * launches must NOT use this: job-worker.mjs:41-48 spawns the worker detached and unrefs it, so the
+ * worker is reparented out of the Host tree. */
+export function runtimeCliPids(rows, { rootPid, runtime, known = new Set() }) {
+  const comms = RUNTIME_PROCESS_COMMS[runtime]
+  assert.ok(Array.isArray(comms), `unknown runtime for process evidence: ${runtime}`)
+  assert.ok(Number.isSafeInteger(rootPid) && rootPid > 1, 'fixture Host pid is required for launch-scoped process evidence')
+  const inside = descendantsOf(rows, rootPid)
+  return rows.filter(row => inside.has(row.pid) && !known.has(row.pid) && comms.includes(row.comm)).map(row => row.pid)
+}
+/** DETACHED only (C09): the launch pid set from ONE pre-stop sample - the run-bound managed
+ * receipt's cleanup.pid (the detached worker, job-worker.mjs:413-415) and every descendant it has
+ * at that moment, any comm. Recording the pids here is what makes reparenting harmless later. */
+export function launchPids(rows, rootPid) {
+  assert.ok(Number.isSafeInteger(rootPid) && rootPid > 1, 'managed receipt cleanup.pid is required for launch-scoped process evidence')
+  assert.ok(rows.some(row => row.pid === rootPid), `detached launch worker ${rootPid} is absent from the process table; the orphan check cannot be launch-scoped`)
+  return [rootPid, ...descendantsOf(rows, rootPid)]
+}
+/** Orphans of this launch in the LAST sample: any recorded launch pid still present. An empty
+ * recorded set is refused, never a blind pass. */
+export function launchOrphans(rows, runPids) {
+  assert.ok(Array.isArray(runPids) && runPids.length > 0, 'no launch-scoped process was recorded before the stop click; the orphan check would be blind')
+  const recorded = new Set(runPids)
+  return rows.filter(row => recorded.has(row.pid))
+}
+/** The managed receipt of exactly this run - never a global "latest": unique binding.runId, and
+ * two receipts claiming the same run are ambiguous, not resolved. */
+export function managedReceiptForRun(entries, runId) {
+  const hits = [...entries.values()].filter(entry => entry.receipt?.binding?.runId === runId)
+  assert.ok(hits.length <= 1, `more than one managed receipt claims run ${runId}; the launch binding is ambiguous`)
+  return hits[0] ?? null
+}
+/** A run-bound launch is usable only once its receipt carries cleanup.pid - the prepared receipt
+ * appears BEFORE the CLI spawn is tracked, so an early hit is not yet evidence. */
+export function launchReadyForRun(entries, runId) {
+  const hit = managedReceiptForRun(entries, runId)
+  const pid = hit?.receipt?.cleanup?.pid
+  return Number.isSafeInteger(pid) && pid > 1 ? hit : null
+}
 
 /** C01 terminal ledger. The command is a raw argv (node + fixed `-e` script + one JSON data
  * argument), never a shell string: parentheses/semicolons in a `sh -c` payload are re-parsed
@@ -651,7 +714,7 @@ async function transparentRun(c, kind, caseId, configKey) {
   // Dedicated short watch: the CLI process-chain evidence is mandatory, sampled every
   // 500 ms from before the dispatch; panel rendering stays off (no recording here).
   const watch = await startWatch(c, { logName: `${caseId}-live.log`, panel: false,
-    script: `while :; do echo "=== $(date '+%T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "codex|deepseek|MainThread|cospan" | grep -v grep; sleep 0.5; done` })
+    script: `while :; do date "+%T"; ps -eo pid=,ppid=,comm=; sleep 0.5; done` })
   try {
     await openRoom(c, fixture, room.name)
     const watchStart = watch.offset()
@@ -672,8 +735,11 @@ async function transparentRun(c, kind, caseId, configKey) {
     await c.shots('transparent-reply')
     // Non-empty CLI process-chain evidence from the watch that started before dispatch.
     const delta = await watch.deltaText(watchStart)
-    assert.ok(hasProcessLine(delta, kind === 'codex-cli' ? 'codex' : 'deepseek|MainThread'), `no ${kind} process-chain evidence in the live transcript`)
-    await c.receipt('transparent-run', { caseId, kind, runId: run.id, replyChars: message.body.length, processEvidence: 'dedicated 500ms ps watch; ' + caseId + '-live.log' })
+    // Launch-scoped: only a descendant of this fixture's Host pid counts, evaluated per sample
+    // (merging samples could chain a pid to a stale parent). dsh really is `node`.
+    const cliPids = [...new Set(parseOrphanSamples(delta).flatMap(sample => runtimeCliPids(sample, { rootPid: fixture.host?.child?.pid, runtime: kind })))]
+    assert.ok(cliPids.length > 0, `no ${kind} process-chain evidence in the live transcript (no ${RUNTIME_PROCESS_COMMS[kind].join('/')} process descended from the fixture Host pid)`)
+    await c.receipt('transparent-run', { caseId, kind, runId: run.id, replyChars: message.body.length, processEvidencePids: cliPids, processEvidence: 'dedicated 500ms launch-scoped ps pid/ppid/comm watch; ' + caseId + '-live.log' })
   } finally { await watch.stop() }
 }
 
@@ -838,48 +904,110 @@ export async function C06(c) {
 export async function C07(c) { await mockNegative(c, 'C07', 'no-accept', 'cospan_detached_acceptance_unproven') }
 export async function C08(c) { await mockNegative(c, 'C08', 'truncate', 'cospan_detached_terminal_unproven') }
 
-export async function C09(c) {
+/** C09 is not a codex case: managed detached acceptance needs a native session AND turn
+ * (cospan.rs:2114-2118) and the codex exec path can fail before the long task ever runs, so C09
+ * uses the same real configured detached runtime as C05. */
+export const C09_RUNTIME = Object.freeze({ kind: 'deepseek-harness', configKey: 'dshCli' })
+
+/** C04 opens the continuous C recording; C09 must close it on success AND on failure, before
+ * C10-C12. A recording failure never replaces the case's own failure (finishCVideo already
+ * receipts its own error). */
+export async function withCVideo(c, body, finish = finishCVideo) {
+  let primary = null
+  try { return await body() } catch (error) { primary = error; throw error }
+  finally { try { await finish(c) } catch (error) { if (!primary) throw error } }
+}
+
+/** Core-owned evidence that may carry a cancellation's launch binding. The real cancellation
+ * record is kind `cospan_cancel`, sourceAuthority `core`, with output.binding.launchId only
+ * (cospan.rs:1134-1173); the managed terminal record is accepted too when the run also has one. */
+export const CORE_CANCEL_EVIDENCE_KINDS = ['cospan_cancel', 'cospan_managed_terminal']
+/** The launch binding of THIS run's Core-owned cancellation evidence. A row from another run, a
+ * non-core row, a non-cancellation kind, a missing binding or two disagreeing bindings refuse. */
+export function coreCancelLaunchBinding(snapshot, runId) {
+  const owned = (snapshot.executionEvidence ?? []).filter(row => row.agentRunId === runId &&
+    row.payload?.sourceAuthority === 'core' && CORE_CANCEL_EVIDENCE_KINDS.includes(row.payload?.kind))
+  assert.ok(owned.length > 0, 'cancelled run has no Core-owned cancellation evidence; cleanup proof cannot be correlated')
+  const launchIds = [...new Set(owned.map(row => parseEvidenceOutput(row.payload?.output)?.binding?.launchId ?? null))]
+  assert.equal(launchIds.length, 1, `Core cancellation evidence disagrees on the launch binding: ${JSON.stringify(launchIds)}`)
+  assert.ok(typeof launchIds[0] === 'string' && launchIds[0], 'Core cancellation evidence lacks output.binding.launchId')
+  return launchIds[0]
+}
+
+async function cancelRun(c) {
   const fixture = await ensureDetached(c)
-  if (!fixture.config.codexCli) blocked('Supply options.c.codexCli for the real cancellation run')
+  if (!fixture.config[C09_RUNTIME.configKey]) blocked('Supply options.c.dshCli for the real cancellation run (C09 does not require codex)')
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model C cases unrun')
   await ownerUi(c, fixture)
   await c.browser.setCaseLabel('C09')
-  const room = await provisionRoom(c, fixture, 'codex-cli', 'C09')
+  const room = await provisionRoom(c, fixture, C09_RUNTIME.kind, 'C09')
   await openRoom(c, fixture, room.name)
   await sendComposer(c, '长任务：请写一篇八千字的中文说明文，主题：长任务取消语义。只输出正文。')
   const runningDeadline = Date.now() + 60000
-  let running = false
+  let runningRun = null
   while (Date.now() < runningDeadline) {
     const snapshot = await fixture.host.request('camps.snapshot', { threadId: room.threadId })
-    if ((snapshot.agentRuns ?? []).some(row => row.status === 'running')) { running = true; break }
+    runningRun = (snapshot.agentRuns ?? []).find(row => row.status === 'running') ?? null
+    if (runningRun) break
     await sleep(1000)
   }
-  assert.ok(running, 'C09 long task never entered the running state')
+  assert.ok(runningRun, 'C09 long task never entered the running state')
+  // The launch root is THIS run's managed receipt: the detached worker is spawned detached and
+  // unrefed (job-worker.mjs:41-48) and reparents out of the Host tree, so Host ancestry proves
+  // nothing here. Correlation is the exact runId, never a global "latest" receipt, and the
+  // prepared receipt only counts once it carries cleanup.pid (the spawned CLI tracker root).
+  const launchDeadline = Date.now() + 20000
+  let launch = null, seen = null
+  do {
+    const entries = await collectManagedReceipts(fixture)
+    seen = managedReceiptForRun(entries, runningRun.id)
+    launch = launchReadyForRun(entries, runningRun.id)
+    if (launch || Date.now() >= launchDeadline) break
+    await sleep(200)
+  } while (true)
+  assert.ok(seen, `no managed receipt is bound to the running run ${runningRun.id}; the cancellation cannot be correlated`)
+  assert.ok(launch, `managed receipt for run ${runningRun.id} never reported cleanup.pid; the CLI tracker root is unknown`)
+  const cliPid = launch.receipt.cleanup.pid
+  // The CLI tracker root is not the detached _worker: it is the pid the managed contract persisted
+  // for the spawned CLI chain, so its live descendants are the launch's own processes.
+  assert.ok(Number.isSafeInteger(cliPid) && cliPid > 1, 'managed receipt carries no cleanup.pid; the orphan check cannot be launch-scoped')
   const hasStop = await c.browser.evaluate('[...document.querySelectorAll("button")].some(e => e.textContent.trim() === "停止" || e.getAttribute("aria-label") === "停止")')
   assert.ok(hasStop, 'Missing product UI: run stop control absent')
+  // Launch pid set from ONE sample taken right before the stop click: the CLI tracker root and
+  // whatever it has spawned. comm-only, so no argv or secret can reach the log.
+  const runPids = launchPids(parseProcessRows(await readFile(
+    (await c.terminalCommand('sh', ['-c', 'ps -eo pid=,ppid=,comm=; echo C09-PS-BEFORE-END'], 'C09-PS-BEFORE')).logPath, 'utf8')), cliPid)
   // The 5-second orphan watch starts at the stop click, not after the settlement poll.
   await click(c, '停止')
-  const check = await c.terminalCommand('sh', ['-c', 'for i in 1 2 3 4 5; do date "+%T"; ps -eo pid=,comm=; sleep 1; done; echo C09-PS-END'], 'NO-ORPHAN')
+  const check = await c.terminalCommand('sh', ['-c', 'for i in 1 2 3 4 5; do date "+%T"; ps -eo pid=,ppid=,comm=; sleep 1; done; echo C09-PS-END'], 'NO-ORPHAN')
   const log = await readFile(check.logPath, 'utf8')
   assert.ok(log.includes('C09-PS-END'), 'orphan check loop did not complete')
   const samples = parseOrphanSamples(log)
   assert.equal(samples.length, 5, 'orphan watch must produce five one-second samples')
-  const residual = samples.at(-1).filter(row => RUNTIME_CLI_COMMS.includes(row.comm))
-  assert.deepEqual(residual, [], 'orphan CLI process still present five seconds after the stop click')
+  const last = samples.at(-1)
+  // Both filters are kept: the named runtime comms (unchanged, never weakened) AND this launch's
+  // own pids, because dsh is node. A node outside the launch is never an orphan.
+  const named = last.filter(row => RUNTIME_CLI_COMMS.includes(row.comm))
+  const residual = [...new Map([...named, ...launchOrphans(last, runPids)].map(row => [row.pid, row])).values()]
+  assert.deepEqual(residual, [], 'orphan CLI process still present five seconds after the stop click (named runtime comm or launch pid)')
   const snapshot = await pollSettled(c, fixture, room.threadId, { timeoutSeconds: 120 })
-  assert.equal((snapshot.agentRuns ?? []).at(-1)?.status, 'cancelled', 'C09 run did not cancel')
-  await c.shots('cancelled')
   const run = (snapshot.agentRuns ?? []).at(-1)
-  const launchId = (snapshot.executionEvidence ?? [])
-    .filter(row => row.agentRunId === run.id)
-    .map(row => parseEvidenceOutput(row.payload?.output)?.binding?.launchId ?? row.payload?.input?.launchId ?? row.payload?.receiptId ?? null)
-    .find(Boolean)
-  assert.ok(launchId, 'cancelled run lacks the launch binding; cleanup proof cannot be correlated')
+  assert.equal(run?.status, 'cancelled', 'C09 run did not cancel')
+  await c.shots('cancelled')
+  const launchId = coreCancelLaunchBinding(snapshot, run.id)
+  assert.equal(launchId, launch.launchId, 'launchId drift between the Core cancellation evidence and the run-bound managed receipt')
   const receipt = await readManagedReceipt(fixture, launchId)
+  assert.equal(receipt.binding?.launchId, launchId, 'launchId drift between execution evidence and managed receipt')
+  assert.equal(receipt.binding?.runId, run.id, 'managed receipt runId is absent or differs from the cancelled run')
   assert.equal(receipt.cleanup?.status, 'proven', 'CleanupStatus must be proven after cancellation')
-  await c.receipt('c09-cancel', { cancelled: true, launchId, orphanProcesses: 0, residualInLastSample: residual, cleanup: receipt.cleanup.status })
-  await finishCVideo(c)
+  assert.equal(receipt.cleanup?.remainingDescendants ?? 0, 0, 'cleanup proof reports surviving descendants')
+  await c.receipt('c09-cancel', { runtime: C09_RUNTIME.kind, cancelled: true, runId: run.id, launchId, cleanup: receipt.cleanup.status,
+    remainingDescendants: receipt.cleanup?.remainingDescendants ?? null, cleanupPid: cliPid,
+    launchPids: runPids, orphansInLastSample: residual.length, namedResidualInLastSample: named.length,
+    orphanWatch: 'five 1s ps pid/ppid/comm samples from the stop click; named runtime comms plus the run-bound receipt cleanup.pid and its descendants' })
 }
+
+export async function C09(c) { await withCVideo(c, () => cancelRun(c)) }
 
 /** Named-test suite runner shared by C12 (managed handle) and C10 (slot lifecycle).
  * exit 0 alone is never the business pass: the EXACT named test must be reported ok and the

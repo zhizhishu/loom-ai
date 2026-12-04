@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
-import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, assertFourWayReconciliation, assertUiCarriesContractText, messageBodyScript, C01, C02, C04, C06, C09, C10, C11, C12,
-  c01LaunchEnvArgv, C01_ENV_KEYS, C01_ENV_SCRIPT, frozenExecutableRefusalPresented, FROZEN_EXECUTABLE_REFUSAL, SLOT_RETAIN_TEST, CARGO_TEST_RESULT_PATTERN } from './cases-c.mjs'
+import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, assertFourWayReconciliation, assertUiCarriesContractText, messageBodyScript, C01, C02, C03, C04, C06, C09, C10, C11, C12,
+  c01LaunchEnvArgv, C01_ENV_KEYS, C01_ENV_SCRIPT, frozenExecutableRefusalPresented, FROZEN_EXECUTABLE_REFUSAL, SLOT_RETAIN_TEST, CARGO_TEST_RESULT_PATTERN,
+  C09_RUNTIME, RUNTIME_CLI_COMMS, parseProcessRows, parseOrphanSamples, runtimeCliPids, launchPids, launchOrphans, managedReceiptForRun, launchReadyForRun, coreCancelLaunchBinding, withCVideo } from './cases-c.mjs'
 
 test('mock protocol variants carry the contract lines, the started marker and never the real CLI', () => {
   const ok = mockCliSource('ok', '/mock/marker')
@@ -54,7 +55,7 @@ test('envPassthrough is a closed channel: model variables only, never contract s
 })
 
 test('missing prerequisites block C cases, never pass and never reach the network', async () => {
-  for (const fn of [C01, C02, C04, C06, C09, C10, C11]) {
+  for (const fn of [C01, C02, C03, C04, C06, C09, C10, C11]) {
     await assert.rejects(fn({ options: {} }), error => error.blocked === true)
   }
   await assert.rejects(C10({ options: {} }), error => /slot-retention Rust test/.test(error.message), 'C10 must name the approved Rust test it needs, never fake a slot release')
@@ -223,6 +224,89 @@ test('C10 demands the approved slot-retention Rust test by its exact name and a 
   assert.equal(receipts.length, 1, 'exactly one suite receipt per run')
   assert.equal(receipts[0].name, 'slot-retention-test')
   assert.deepEqual(receipts[0].data, { testName: SLOT_RETAIN_TEST, exitCode: 0, passedCount: 1 })
+})
+
+test('C02/C03 process evidence is the runtime comm under the fixture Host, never a bare node', () => {
+  const rows = parseProcessRows(['12:00:00', '  100    42 loom-host', '  200   100 node', '  201   200 node',
+    '  300     1 node', '  400   100 codex', '  900   100 dsh'].join('\n'))
+  assert.deepEqual(rows[1], { pid: 200, ppid: 100, comm: 'node' }, 'pid, ppid and comm are all parsed from the ps table')
+  assert.deepEqual(runtimeCliPids(rows, { rootPid: 100, runtime: 'deepseek-harness' }), [200, 201, 900], 'dsh is node: a descendant of the Host is the evidence')
+  assert.deepEqual(runtimeCliPids(rows, { rootPid: 100, runtime: 'codex-cli' }), [400])
+  assert.deepEqual(runtimeCliPids(rows, { rootPid: 999, runtime: 'deepseek-harness' }), [], 'a node outside the Host tree is never evidence')
+  assert.deepEqual(runtimeCliPids(rows, { rootPid: 100, runtime: 'deepseek-harness', known: new Set([200, 201, 900]) }), [], 'pre-existing descendants are never this launch CLI')
+  assert.throws(() => runtimeCliPids(rows, { rootPid: 100, runtime: 'claude-code-cli' }), /unknown runtime/)
+  assert.throws(() => runtimeCliPids(rows, { rootPid: undefined, runtime: 'deepseek-harness' }), /fixture Host pid/)
+  assert.deepEqual(parseProcessRows('12:00:00\n-- cospan-private --\n5ec3f0d0-1a2b-4c5d-8e9f-000000000000\n'), [], 'clock headers, banners and ls output are not rows')
+})
+
+test('C09 launch pids come from the run-bound worker and survive reparenting; foreign nodes never count', () => {
+  const before = parseProcessRows(['  500     1 node', '  501   500 node', '  502   501 codex', '  900     1 node'].join('\n'))
+  // The detached worker is reparented to init, so the receipt pid - not Host ancestry - is the root.
+  assert.deepEqual(launchPids(before, 500), [500, 501, 502], 'the worker and everything it spawned, any comm')
+  assert.throws(() => launchPids(before, 777), /absent from the process table/, 'a root that is not running cannot scope the check')
+  assert.throws(() => launchPids(before, undefined), /cleanup\.pid is required/)
+  const runPids = launchPids(before, 500)
+  // After the kill: a node outside the launch is never an orphan (no false failure) ...
+  assert.deepEqual(launchOrphans(parseProcessRows('  900     1 node'), runPids), [])
+  // ... but the worker, its child and its reparented grandchild are all still caught.
+  assert.deepEqual(launchOrphans(parseProcessRows('  501     1 node'), runPids).map(row => row.pid), [501])
+  assert.deepEqual(launchOrphans(parseProcessRows('  500     1 node\n  502     1 codex'), runPids).map(row => row.pid), [500, 502])
+  assert.throws(() => launchOrphans(before, []), /orphan check would be blind/)
+  // The named-comm filter is unchanged and still applies to the five samples.
+  const samples = parseOrphanSamples('12:00:01\n  500  42 node\n  600  42 codex\n12:00:02\n  600  42 codex\n')
+  assert.equal(samples.length, 2)
+  assert.deepEqual(samples[1].filter(row => RUNTIME_CLI_COMMS.includes(row.comm)).map(row => row.pid), [600])
+})
+
+test('C09 binds the receipt of exactly this run and reads the real cospan_cancel payload', () => {
+  const entry = (runId, launchId) => ({ launchId, receipt: { binding: { runId, launchId } } })
+  const entries = new Map([['launch-a', entry('run-a', 'launch-a')], ['launch-b', entry('run-b', 'launch-b')]])
+  assert.equal(managedReceiptForRun(entries, 'run-b').launchId, 'launch-b', 'the exact run decides, never the newest receipt')
+  assert.equal(managedReceiptForRun(entries, 'run-x'), null, 'a run without a receipt yields no launch')
+  assert.throws(() => managedReceiptForRun(new Map([['l1', entry('run-a', 'l1')], ['l2', entry('run-a', 'l2')]]), 'run-a'), /ambiguous/)
+  // The prepared receipt exists before cleanup.pid: waiting on the receipt alone exits too early.
+  const prepared = { launchId: 'l1', receipt: { binding: { runId: 'run-1', launchId: 'l1' }, cleanup: { status: 'pending' } } }
+  const spawned = { launchId: 'l1', receipt: { binding: { runId: 'run-1', launchId: 'l1' }, cleanup: { status: 'pending', pid: 4242 } } }
+  assert.equal(launchReadyForRun(new Map([['l1', prepared]]), 'run-1'), null, 'a prepared receipt without cleanup.pid is not ready')
+  assert.equal(launchReadyForRun(new Map([['l1', spawned]]), 'run-1').launchId, 'l1', 'the receipt with the CLI tracker pid is ready')
+  assert.equal(launchReadyForRun(new Map([['l1', spawned]]), 'run-2'), null, 'another run never becomes ready')
+  assert.equal(launchReadyForRun(new Map([['l1', prepared]]), 'run-1'), null, 'the missing-pid state stays distinguishable from a missing receipt')
+  assert.equal(managedReceiptForRun(new Map([['l1', prepared]]), 'run-1').launchId, 'l1', 'the receipt itself is still found')
+  // The real cancellation record (cospan.rs:1134-1173): cospan_cancel, core authority,
+  // output.binding.launchId only - no terminal payload.
+  const payload = { toolCallId: 'cospan-cancel-job-1', status: 'failed', kind: 'cospan_cancel', toolName: 'cospan.cancel',
+    title: 'cospan job cancelled after launch', sourceAuthority: 'core', authorizationDecision: 'core_confirmed_owner',
+    locationCount: 0, input: { schema: 'cospan-receipt-ledger:v1', launchId: 'launch-1', jobId: 'job-1', target: 'dsh', reasonCode: 'owner_cancelled' },
+    output: { binding: { launchId: 'launch-1' }, cliExit: 0, reportedStatus: 'cancelled', cancelAccepted: true },
+    errorCode: 'owner_cancelled', receiptId: 'launch-1', summary: 'cospan job job-1 cancelled after launch; the CLI reported status cancelled' }
+  const row = { agentRunId: 'run-1', payload }
+  assert.equal(coreCancelLaunchBinding({ executionEvidence: [row] }, 'run-1'), 'launch-1', 'the genuine cancel payload must be accepted')
+  const terminal = { agentRunId: 'run-1', payload: { kind: 'cospan_managed_terminal', sourceAuthority: 'core', output: { binding: { launchId: 'launch-1' } } } }
+  assert.equal(coreCancelLaunchBinding({ executionEvidence: [terminal, row] }, 'run-1'), 'launch-1', 'a managed terminal record for the same launch agrees')
+  assert.throws(() => coreCancelLaunchBinding({ executionEvidence: [row] }, 'run-2'), /no Core-owned cancellation evidence/, 'another run’s evidence grants nothing')
+  assert.throws(() => coreCancelLaunchBinding({ executionEvidence: [{ agentRunId: 'run-1', payload: { ...payload, sourceAuthority: 'model' } }] }, 'run-1'), /no Core-owned cancellation evidence/)
+  assert.throws(() => coreCancelLaunchBinding({ executionEvidence: [{ agentRunId: 'run-1', payload: { ...payload, kind: 'workspace_terminal' } }] }, 'run-1'), /no Core-owned cancellation evidence/)
+  assert.throws(() => coreCancelLaunchBinding({ executionEvidence: [{ agentRunId: 'run-1', payload: { ...payload, output: {} } }] }, 'run-1'), /lacks output\.binding\.launchId/)
+  assert.throws(() => coreCancelLaunchBinding({ executionEvidence: [row, { agentRunId: 'run-1', payload: { ...payload, output: { binding: { launchId: 'launch-2' } } } }] }, 'run-1'), /disagrees on the launch binding/)
+})
+
+test('C09 closes the C recording exactly once and never masks its own failure', async () => {
+  const calls = [], finish = async () => { calls.push('finish') }
+  const boom = Error('cancelled run did not cancel'), recording = Error('C continuous video missing chapters: C09')
+  await assert.rejects(withCVideo({}, async () => { throw boom }, finish), error => error === boom)
+  assert.deepEqual(calls, ['finish'], 'the recording is closed even when the case failed')
+  calls.length = 0
+  await assert.rejects(withCVideo({}, async () => 'ok', async () => { calls.push('finish'); throw recording }), error => error === recording)
+  assert.deepEqual(calls, ['finish'], 'a recording failure is the case failure when nothing else failed')
+  calls.length = 0
+  await assert.rejects(withCVideo({}, async () => { throw boom }, async () => { calls.push('finish'); throw recording }), error => error === boom)
+  assert.deepEqual(calls, ['finish'], 'the primary failure survives; the recording error never replaces it')
+  assert.equal(await withCVideo({}, async () => 'value', async () => {}), 'value')
+})
+
+test('C09 targets the configured real DSH detached runtime, not codex', () => {
+  assert.deepEqual(C09_RUNTIME, { kind: 'deepseek-harness', configKey: 'dshCli' })
+  assert.ok(!('codexCli' in C09_RUNTIME), 'C09 must not fall back to codex: its contract does not require it')
 })
 
 test('C06 outcome: the exact frozen-executable refusal is mandatory, a different refusal is not accepted', () => {
