@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal, writeManagedReceipt, managedLaunchDirectory, preparedReceipt, sha256, verifiedProjectedInvocation } from './managed-contract.mjs';
+import { readExecSpec, verifyExecSpec, managedStreamProof, writeRawFinal, writeManagedReceipt, managedLaunchDirectory, preparedReceipt, sha256, verifiedProjectedInvocation, isCodexAppServerArgs } from './managed-contract.mjs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { computePorcelainDelta, gitBranch, gitPorcelain, wrapPrompt } from './envelope.mjs';
@@ -400,7 +400,8 @@ export async function cmdWorker(jobId) {
       driver,
       binary: spawnCmd.cmd,
       args: spawnCmd.args,
-      stdinText: inv.stdinText,
+      stdinText: managed && isCodexAppServerArgs(spec.target,inv.args) ? null : inv.stdinText,
+      ...(managed && isCodexAppServerArgs(spec.target,inv.args) ? {codexAppServer:{cwd:inv.cwd||spec.cwd,model:managed.model??null,prompt:inv.stdinText}} : {}),
       cwd: inv.cwd || spec.cwd,
       ...(projected ? {env:inv.env} : {}),
       job,

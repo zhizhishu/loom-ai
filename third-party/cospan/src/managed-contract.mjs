@@ -7,6 +7,10 @@ const fields = ['schema','agentRunId','executionEpoch','inputDigest','target','e
 const v2Fields = ['contractVersion','runId','executionEpoch','launchId','target','workspace','promptSha256','model','executablePath','executableSha256','toolProjection','nativeSessionId','builtinTools','attachments'];
 export const FINAL_LIMIT = 16 * 1024 * 1024;
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+export function isCodexAppServerArgs(target,args) {
+  return target==='codex' && Array.isArray(args) && args.length>=3 &&
+    args[args.length-3]==='app-server' && args[args.length-2]==='--listen' && args[args.length-1]==='stdio://';
+}
 const id = s => typeof s === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(s);
 const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
 const launchId = s => typeof s==='string' && /^[A-Za-z0-9._-]{1,128}$/.test(s) && s!=='.' && s!=='..';
@@ -194,6 +198,31 @@ export function managedStreamProof(spec,jobId,publish) {
       if (['turn.started','turn/start'].includes(e.type) && suppliedHash!==undefined)
         requireThat(suppliedHash===(spec.promptSha256??spec.inputDigest),'accepted input digest mismatch');
       if(spec.target==='codex') {
+        if (typeof e.method==='string' && e.params && typeof e.params==='object') {
+          const p=e.params;
+          if (p.turn_id_source==='job_correlated' || p.turnIdSource==='job_correlated') return;
+          if (e.method==='thread/started') bind(p.thread?.id);
+          if (e.method==='turn/started') {
+            if (p.threadId!==undefined && !bind(p.threadId)) return;
+            for (const envelope of [e,p]) for (const key of ['inputSha256','input_sha256','input_digest'])
+              if (envelope[key]!==undefined) requireThat(envelope[key]===(spec.promptSha256??spec.inputDigest),'accepted input digest mismatch');
+            accept('turn/start',p.turn?.id);
+          }
+          if (e.method==='item/completed' && p.item?.type==='agentMessage' && typeof p.item.text==='string') {
+            if (p.threadId!==undefined && !bind(p.threadId)) return;
+            if (accepted && p.turnId!==undefined) requireThat(p.turnId===accepted.native_turn_id,'native item turn mismatch');
+            capture(p.item.text);
+          }
+          if (e.method==='turn/completed') {
+            if (p.threadId!==undefined && !bind(p.threadId)) return;
+            if (accepted && p.turn?.id!==undefined) requireThat(p.turn.id===accepted.native_turn_id,'native terminal turn mismatch');
+            requireThat(p.turn?.status==='completed','native terminal turn not completed');
+            if (Array.isArray(p.turn.items)) {
+              for (const item of p.turn.items) if (item?.type==='agentMessage' && typeof item.text==='string') capture(item.text);
+            }
+            complete=true;
+          }
+        }
         if(e.type==='thread.started')bind(e.thread_id);
         if(['turn.started','turn.completed'].includes(e.type)) { if(e.thread_id!==undefined && !bind(e.thread_id))return; const turn=e.turn_id??e.turn?.id; accept(e.type,turn); if(e.type==='turn.completed') { if (accepted && turn!==undefined) requireThat(turn===accepted.native_turn_id,'native terminal turn mismatch'); complete=true; } }
         if(e.type==='item.completed' && e.item?.type==='agent_message')capture(e.item.text);

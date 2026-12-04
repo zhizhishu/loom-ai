@@ -189,19 +189,146 @@ function evaluateFinalizedStream({
   };
 }
 
-function spawnTargetChild(binary, args, { cwd, env, stdinText }) {
+function spawnTargetChild(binary, args, { cwd, env, stdinText, codexAppServer = false }) {
+  const interactive = stdinText !== null || codexAppServer;
   const child = spawn(binary, args, {
     cwd,
     env,
     detached: process.platform !== 'win32',
     windowsHide: true,
-    stdio: [stdinText !== null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    stdio: [interactive ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
-  if (stdinText !== null && child.stdin) {
+  if (interactive && child.stdin) {
     child.stdin.on('error', () => {});
-    child.stdin.end(stdinText, 'utf8');
+    // The app-server keeps stdin open for the initialize/thread/turn RPC sequence.
+    if (!codexAppServer) child.stdin.end(stdinText, 'utf8');
   }
   return child;
+}
+
+function rpcError(message) {
+  return Object.assign(new Error(message), { code: 'RPC_ERROR' });
+}
+
+function rpcErrorDetail(error) {
+  const message =
+    error && typeof error === 'object' && typeof error.message === 'string' && error.message
+      ? error.message
+      : 'RPC error';
+  const code =
+    error && typeof error === 'object' && error.code !== undefined ? ` (${error.code})` : '';
+  return excerpt(`${message}${code}`, 512).text;
+}
+
+/**
+ * Minimal managed detached Codex app-server client. It only drives
+ * initialize -> thread/start -> turn/start over the existing native child's
+ * stdin and refuses every server-initiated request; native evidence still
+ * comes from the raw notifications handed to managedProof separately.
+ */
+function createCodexAppServerRpc({ opts, state }) {
+  const config =
+    opts.codexAppServer && typeof opts.codexAppServer === 'object' ? opts.codexAppServer : {};
+  const cwd = typeof config.cwd === 'string' && config.cwd ? config.cwd : opts.cwd;
+  const model = typeof config.model === 'string' && config.model ? config.model : null;
+  const prompt = config.prompt ?? opts.stdinText;
+  let stage = 'initialize';
+  let closed = false;
+
+  const write = (message) => {
+    if (state.stopping || closed) return;
+    const stdin = state.child?.stdin;
+    if (!stdin || stdin.destroyed || stdin.writableEnded)
+      throw rpcError('Codex app-server stdin is unavailable');
+    try {
+      stdin.write(`${JSON.stringify(message)}\n`, 'utf8');
+    } catch (error) {
+      if (state.stopping || closed) return;
+      throw rpcError(`Codex app-server write failed: ${error.message}`);
+    }
+  };
+
+  const closeInput = () => {
+    if (closed) return;
+    closed = true;
+    stage = 'done';
+    try {
+      state.child?.stdin?.end();
+    } catch {}
+  };
+
+  const handle = (event) => {
+    if (!event || typeof event !== 'object') return;
+    // A cancel/timeout/stream stop owns the terminal reason; later frames may
+    // still reach managedProof, but must not change protocol state or evidence.
+    if (state.stopping) return;
+    if (typeof event.method === 'string') {
+      // Managed detached runs never approve or execute server-initiated work.
+      if (event.id !== undefined) {
+        write({
+          id: event.id,
+          error: { code: -32601, message: 'unsupported managed detached request' },
+        });
+        return;
+      }
+      // The native terminal notification closes stdin so the child can exit.
+      if (event.method === 'turn/completed') closeInput();
+      return;
+    }
+    if (event.id === undefined) return;
+    // Any RPC error response, including an unknown or late id, fails closed.
+    if (event.error !== undefined)
+      throw rpcError(`Codex app-server RPC failed: ${rpcErrorDetail(event.error)}`);
+    if (event.id === 1 && stage === 'initialize') {
+      write({ method: 'initialized', params: {} });
+      const params = {
+        cwd,
+        approvalPolicy: 'never',
+        approvalsReviewer: 'user',
+        sandbox: 'workspace-write',
+        ephemeral: true,
+      };
+      if (model) params.model = model;
+      write({ id: 2, method: 'thread/start', params });
+      stage = 'thread';
+      return;
+    }
+    if (event.id === 2 && stage === 'thread') {
+      const threadId = event.result?.thread?.id;
+      if (typeof threadId !== 'string' || threadId.length === 0)
+        throw rpcError('Codex app-server thread/start did not return thread.id');
+      write({
+        id: 3,
+        method: 'turn/start',
+        params: {
+          threadId,
+          input: [{ type: 'text', text: prompt, text_elements: [] }],
+        },
+      });
+      stage = 'turn';
+      return;
+    }
+    if (event.id === 3 && stage === 'turn') {
+      // A normal response without result.turn.id is not an early failure: the
+      // remaining notifications decide attestation (unproven -> UNATTESTED_FINAL).
+      stage = 'running';
+    }
+  };
+
+  return {
+    start() {
+      write({
+        id: 1,
+        method: 'initialize',
+        params: {
+          clientInfo: { name: 'rovai', title: 'LOOM', version: '0.1.0' },
+          capabilities: { experimentalApi: true },
+        },
+      });
+    },
+    handle,
+    closeInput,
+  };
 }
 
 export function createStreamLifecycle({ job, driver, session, procTracker, state, onCleanup:optsCleanup=()=>{} }) {
@@ -213,6 +340,7 @@ export function createStreamLifecycle({ job, driver, session, procTracker, state
     );
   };
   const cleanup = async () => {
+    state.appServer?.closeInput();
     if (
       !procTracker.getRoot() &&
       state.child?.exitCode === null &&
@@ -255,6 +383,7 @@ function wireChildOutputPipes({ child, rawFd, session, procTracker, state, publi
   const parser = createParser(
     (event) => {
       if (managedProof) managedProof.event(event);
+      if (state.appServer) state.appServer.handle(event);
       if (session.acceptEvent(event)) procTracker.track();
       if (Date.now() - state.lastPublish >= 100) publish();
       else if (!state.publishTimer) {
@@ -300,6 +429,7 @@ function createStreamState() {
     streamError: null,
     cleanup: {status:'pending'},
     terminal: null,
+    appServer: null,
   };
 }
 
@@ -319,7 +449,12 @@ function startChildTracking(opts, ctx, hardDeadline) {
   const { binary, args, stdinText = null, cwd, env = process.env, update, signal } = opts;
   const { state, procTracker, abort, stop } = ctx;
   opts.beforeSpawn?.();
-  state.child = spawnTargetChild(binary, args, { cwd, env, stdinText });
+  state.child = spawnTargetChild(binary, args, {
+    cwd,
+    env,
+    stdinText,
+    codexAppServer: Boolean(opts.codexAppServer),
+  });
   const lifecycle = observeChildLifecycle(state.child, state);
   procTracker.track();
   opts.onSpawn?.(procTracker.getRoot()??(state.child.pid ? {pid:state.child.pid} : null));
@@ -386,6 +521,7 @@ export async function runStreaming(opts) {
   const rawFd = fs.openSync(job.events_file, 'a');
   const session = driver.createStreamSession({ onConversation: conversation });
   const state = createStreamState();
+  state.appServer = opts.codexAppServer ? createCodexAppServerRpc({ opts, state }) : null;
   const procTracker = createDescendantTracker(() => state.child?.pid);
   const life = createStreamLifecycle({ job, driver, session, procTracker, state, onCleanup:opts.onCleanup });
   const ctx = { state, session, procTracker, managedProof:opts.managedProof, ...life };
@@ -394,6 +530,7 @@ export async function runStreaming(opts) {
     life.publish();
     const { exited, closed } = startChildTracking(opts, ctx, hardDeadline);
     const parser = wireChildOutputPipes({ child: state.child, rawFd, ...ctx });
+    state.appServer?.start();
     return await finishChildExecution(opts, ctx, { exited, closed, parser });
   } catch (error) {
     if (!state.stopping && state.child?.pid) await life.cleanup();

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { readExecSpec,verifyExecSpec,managedStreamProof,writeRawFinal,readRawFinal,sha256,FINAL_LIMIT } from '../../third-party/cospan/src/managed-contract.mjs';
+import { readExecSpec,verifyExecSpec,managedStreamProof,writeRawFinal,readRawFinal,sha256,FINAL_LIMIT,isCodexAppServerArgs,managedLaunchDirectory,toolProjectionSha256 } from '../../third-party/cospan/src/managed-contract.mjs';
 const prompt='  text\r\n☀\n';
 const make=(p,target='codex')=>({schema:'loom-cospan-exec-spec:v1',agentRunId:'run-42',executionEpoch:1,inputDigest:sha256(prompt),target,executablePath:p,executableSha256:sha256(fs.readFileSync(p))});
 function fixture(t){const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'cospan-spec-')));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const ws=path.join(root,'repo'),home=path.join(root,'home'),specs=path.join(home,'specs');fs.mkdirSync(ws);fs.mkdirSync(specs,{recursive:true});return {root,ws,home,specs};}
@@ -45,6 +45,97 @@ test('real detached worker, synthetic native protocol, no PATH target or model r
  const env={PATH:process.env.PATH,HOME:home,USERPROFILE:home,COSPAN_HOME:home,COSPAN_CONFIG:config,COSPAN_LOOM_MANAGED:'1',COSPAN_NO_UPDATE_CHECK:'1',...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot,ComSpec:process.env.ComSpec}: {})};
  const run=async (...args)=>(await promisify(execFile)(process.execPath,[cli,...args],{cwd:ws,env,encoding:'utf8',timeout:30000})).stdout;
  const receipt=JSON.parse(await run('send','--to','codex','--restricted','--model','literal-model','--timeout','20s','--exec-spec',file,'--config',config,'--prompt-file',promptFile,'--json'));await run('wait',receipt.job_id,'--timeout','20s');const st=JSON.parse(await run('status',receipt.job_id));assert.equal(st.input_acceptance.native_turn_id,'native-t');assert.equal(st.input_acceptance.input_digest,spec.inputDigest);assert.equal(st.verified_executable_sha256,spec.executableSha256);assert.equal(st.final_output_bytes,Buffer.byteLength(reply));assert.equal(st.final_output_sha256,sha256(reply));assert.equal(await run('result',receipt.job_id,'--raw-final'),reply);
+});
+
+test('Codex app-server argv detection requires the exact target and suffix',()=>{
+ const suffix=['app-server','--listen','stdio://'];
+ assert.equal(isCodexAppServerArgs('codex',suffix),true);
+ assert.equal(isCodexAppServerArgs('codex',['-c','approval_policy="never"',...suffix]),true);
+ for (const [target,args] of [['dsh',suffix],['codex',null],['codex',{}],['codex',suffix.slice(1)],['codex',[...suffix,'-']],['codex',['app-server','--listen','stdio:']]]) assert.equal(isCodexAppServerArgs(target,args),false);
+});
+test('Codex RPC proof reads only native method/params envelopes and exact final text',()=>{
+ const spec={target:'codex',runId:'rpc-run',executionEpoch:1,promptSha256:sha256(prompt)};
+ for (const text of ['  完整 ☀\r\n\n','',' \t\n']) {
+  const seen=[],p=managedStreamProof(spec,'job',e=>seen.push(e));
+  p.event({method:'tool/result',params:{payload:{method:'turn/started',params:{threadId:'s',turn:{id:'nested'}}}}});
+  p.event({method:'thread/started',params:{thread:{id:'native-s'}}});
+  p.event({method:'turn/started',params:{threadId:'native-s',turn:{id:'native-t'},inputSha256:spec.promptSha256}});
+  p.event({method:'item/completed',params:{threadId:'native-s',turnId:'native-t',item:{type:'agentMessage',text:'old'}}});
+  p.event({method:'turn/completed',params:{threadId:'native-s',turn:{id:'native-t',status:'completed',items:[{type:'agentMessage',text:'earlier'},{type:'tool',text:'not final'},{type:'agentMessage',text}]}}});
+  assert.equal(seen.length,1);assert.equal(seen[0].input_acceptance.evidence_event,'turn/start');assert.equal(seen[0].input_acceptance.native_turn_id,'native-t');assert.deepEqual(p.final(),Buffer.from(text));
+ }
+ const start=()=>{const p=managedStreamProof(spec,'job',()=>{});p.event({method:'thread/started',params:{thread:{id:'s'}}});return p;};
+ for (const event of [
+  {method:'turn/started',params:{threadId:'s',turn:{}}},
+  {method:'turn/started',params:{threadId:'s',turn:{id:'invalid turn'}}},
+  {method:'turn/started',turn_id_source:'job_correlated',params:{threadId:'s',turn:{id:'t'}}},
+  {method:'turn/started',params:{threadId:'s',turn:{id:'t'},turnIdSource:'job_correlated'}},
+ ]) {const p=start();p.event(event);assert.equal(p.acceptance().proven,false);assert.throws(()=>p.final(),{code:'UNATTESTED_FINAL'});}
+ const p=start();assert.throws(()=>p.event({method:'turn/started',params:{threadId:'s',turn:{id:'t'},inputSha256:'wrong'}}),/accepted input digest mismatch/);
+ for (const [event,message] of [
+  [{method:'turn/started',params:{threadId:'other',turn:{id:'t'}}},/native session changed/],
+  [{method:'item/completed',params:{threadId:'s',turnId:'other',item:{type:'agentMessage',text:''}}},/native item turn mismatch/],
+  [{method:'turn/completed',params:{threadId:'s',turn:{id:'other',status:'completed'}}},/native terminal turn mismatch/],
+  ...['failed','interrupted','inProgress',undefined].map(status=>[{method:'turn/completed',params:{threadId:'s',turn:{id:'t',status}}},/native terminal turn not completed/]),
+ ]) {const proof=start();proof.event({method:'turn/started',params:{threadId:'s',turn:{id:'t'}}});assert.throws(()=>proof.event(event),message);}
+});
+
+// Freeze a real projected invocation, then drive the public detached worker CLI.
+// The temporary native fixture speaks the documented app-server protocol, not exec events.
+async function detachedAppServer(t,{mode='ok',text='  完整 ☀\r\n\n'}={}) {
+ const f=fixture(t), {root,ws,home,specs}=f;
+ execFileSync('git',['init','-q'],{cwd:ws});
+ const exe=path.join(root,'app-server.mjs'),marker=path.join(root,'turn-started');
+ const args=['-c','allow_login_shell=false','-c','features.shell_snapshot=false','-c','features.memories=false','-c','memories.generate_memories=false','-c','memories.use_memories=false','-c','approval_policy="never"','app-server','--listen','stdio://'];
+ fs.writeFileSync(exe,`import fs from 'node:fs';import assert from 'node:assert/strict';import readline from 'node:readline';
+ const mode=${JSON.stringify(mode)},text=${JSON.stringify(text)};assert.deepEqual(process.argv.slice(2),${JSON.stringify(args)});
+ const emit=e=>console.log(JSON.stringify(e)),reply=(id,result)=>emit({id,result}),notice=(method,params)=>emit({method,params});
+ const fail=id=>emit({id,error:{code:-32000,message:'fixture RPC failure'}});
+ const terminal=()=>{notice('item/completed',{threadId:'native-s',turnId:mode==='item-mismatch'?'other':'native-t',item:{id:'item',type:'agentMessage',text}});if(mode==='truncate'){setTimeout(()=>process.exit(0),25);return;}notice('turn/completed',{threadId:'native-s',turn:{...(mode==='missing-turn'?{}:{id:mode==='terminal-mismatch'?'other':'native-t'}),status:mode==='failed'?'failed':'completed',items:mode==='terminal-empty'?[{type:'agentMessage',text:''}]:[]}});};
+ let initialized=false;
+ const lines=readline.createInterface({input:process.stdin});
+ lines.on('line',line=>{const r=JSON.parse(line);
+  if(r.method==='initialize'){assert.equal(r.id,1);assert.deepEqual(r.params,{clientInfo:{name:'rovai',title:'LOOM',version:'0.1.0'},capabilities:{experimentalApi:true}});if(mode==='rpc-initialize')fail(r.id);else reply(r.id,{});}
+  else if(r.method==='initialized'){assert.deepEqual(r.params,{});initialized=true;}
+  else if(r.method==='thread/start'){assert.ok(initialized);assert.equal(r.id,2);assert.deepEqual(r.params,{cwd:${JSON.stringify(ws)},approvalPolicy:'never',approvalsReviewer:'user',sandbox:'workspace-write',ephemeral:true,model:'literal-model'});if(mode==='rpc-thread'){fail(r.id);return;}if(mode==='missing-thread'){reply(r.id,{thread:{}});return;}reply(r.id,{thread:{id:'native-s'}});notice('thread/started',{thread:{id:'native-s'}});}
+  else if(r.method==='turn/start'){fs.writeFileSync(${JSON.stringify(marker)},String(process.pid));assert.equal(r.id,3);assert.deepEqual(r.params,{threadId:'native-s',input:[{type:'text',text:${JSON.stringify(prompt)},text_elements:[]}]});if(mode==='rpc-turn'){fail(r.id);return;}reply(r.id,{turn:mode==='missing-turn'?{}:{id:'native-t'}});notice('turn/started',{threadId:'native-s',turn:mode==='missing-turn'?{}:{id:'native-t'}});if(mode==='cancel'){setInterval(()=>{},1000);return;}if(mode==='server-request'){emit({id:99,method:'item/commandExecution/requestApproval',params:{}});return;}terminal();}
+  else if(r.id===99){assert.deepEqual(r,{id:99,error:{code:-32601,message:'unsupported managed detached request'}});terminal();}
+  else assert.fail('unexpected managed RPC');
+ });
+ process.stdin.on('end',()=>process.exit(0));
+ `);
+ const spec={contractVersion:'cospan-managed-detached:v2',runId:'rpc-run',executionEpoch:1,launchId:randomUUID(),target:'codex',workspace:ws,promptSha256:sha256(prompt),model:'literal-model',executablePath:exe,executableSha256:sha256(fs.readFileSync(exe))};
+ const dir=managedLaunchDirectory(home,spec),artifact=(name,value)=>{const file=path.join(dir,name);fs.writeFileSync(file,JSON.stringify(value)+'\n');return file;};
+ const profile=artifact('permission-profile.json',{adapterKind:'codex-cli',schemaVersion:1,values:{sandbox_mode:'workspace-write',approval_policy:'never'}}),configPath=artifact('native-config.json',{args});
+ const builtin=path.join(root,'builtin');fs.mkdirSync(builtin);const cli=path.join(builtin,'loom-cli'),context=path.join(builtin,'context.json'),runTmp=path.join(builtin,'run-tmp'),output=path.join(root,'output');fs.writeFileSync(cli,'fixture');fs.writeFileSync(context,'{}');fs.mkdirSync(runTmp);fs.mkdirSync(output);
+ spec.builtinTools={cliExecutable:cli,contextPath:context,runTmp};spec.attachments={outputRoot:output};
+ const manifest={schema:'cospan-native-projection:v1',target:'codex',runId:spec.runId,executionEpoch:spec.executionEpoch,launchId:spec.launchId,workspace:ws,toolDirs:[path.dirname(process.execPath)],permissionProfilePath:profile,permissionProfileSha256:sha256(fs.readFileSync(profile)),nativeConfigPath:configPath,nativeConfigSha256:sha256(fs.readFileSync(configPath)),skillExposureSha256:'a'.repeat(64),mcpProjectionSha256:'b'.repeat(64),builtinTools:spec.builtinTools,attachments:spec.attachments};
+ const manifestPath=artifact('projection.json',manifest);spec.toolProjection={mode:'verified_manifest',manifestPath,manifestSha256:sha256(fs.readFileSync(manifestPath)),permissionProfileSha256:manifest.permissionProfileSha256};
+ const file=path.join(specs,randomUUID()+'.json');fs.writeFileSync(file,JSON.stringify(spec));const promptFile=path.join(home,'prompt');fs.writeFileSync(promptFile,prompt);const config=path.join(home,'config.json');fs.writeFileSync(config,JSON.stringify({permissions:'restricted',updateCheck:false}));
+ const env={PATH:process.env.PATH,HOME:home,USERPROFILE:home,COSPAN_HOME:home,COSPAN_CONFIG:config,COSPAN_LOOM_MANAGED:'1',COSPAN_NO_UPDATE_CHECK:'1',...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot,ComSpec:process.env.ComSpec}: {})};
+ const cospan=fileURLToPath(new URL('../../third-party/cospan/bin/cospan.mjs',import.meta.url));
+ const run=async(...argv)=>(await promisify(execFile)(process.execPath,[cospan,...argv],{cwd:ws,env,encoding:'utf8',timeout:30000})).stdout;
+ const sent=JSON.parse(await run('send','--to','codex','--restricted','--model',spec.model,'--timeout','20s','--exec-spec',file,'--config',config,'--prompt-file',promptFile,'--json'));
+ return {...f,spec,dir,marker,run,jobId:sent.job_id,receipt:()=>JSON.parse(fs.readFileSync(path.join(dir,'managed-receipt.json'),'utf8'))};
+}
+test('real detached app-server RPC preserves UTF8, empty and terminal-empty exact bytes',async t=>{
+ for (const [mode,text,expected] of [['ok','  真实 ☀\r\n\n','  真实 ☀\r\n\n'],['ok','',''],['terminal-empty','earlier',''],['server-request','rejected approval\n','rejected approval\n']]) await t.test(`${mode}:${JSON.stringify(text)}`,async t=>{
+  const f=await detachedAppServer(t,{mode,text});await f.run('wait',f.jobId,'--timeout','20s');const receipt=f.receipt();
+  assert.equal(receipt.stage,'terminal');assert.equal(receipt.acceptance.proven,true);assert.equal(receipt.acceptance.nativeSessionId,'native-s');assert.equal(receipt.acceptance.nativeTurnId,'native-t');assert.equal(receipt.binding.toolProjectionSha256,toolProjectionSha256(f.spec.toolProjection));assert.equal(receipt.terminal.exitCode,0);assert.equal(receipt.terminal.signal,null);assert.equal(receipt.terminal.streamsDrained,true);assert.equal(receipt.terminal.errorCode,undefined);assert.equal(receipt.terminal.finalByteLength,Buffer.byteLength(expected));assert.equal(receipt.terminal.finalSha256,sha256(expected));assert.deepEqual(fs.readFileSync(receipt.terminal.finalBytesPath),Buffer.from(expected));assert.equal(await f.run('result',f.jobId,'--raw-final'),expected);
+ });
+});
+test('real detached app-server RPC refuses missing identity, mismatches, truncation and RPC failures',async t=>{
+ for (const [mode,code,accepted] of [['missing-turn','UNATTESTED_FINAL',false],['item-mismatch','STREAM_ERROR',true],['terminal-mismatch','STREAM_ERROR',true],['truncate','UNATTESTED_FINAL',true],['failed','STREAM_ERROR',true],['rpc-initialize','RPC_ERROR',false],['rpc-thread','RPC_ERROR',false],['missing-thread','RPC_ERROR',false],['rpc-turn','RPC_ERROR',false]]) await t.test(mode,async t=>{
+  const f=await detachedAppServer(t,{mode});await assert.rejects(f.run('wait',f.jobId,'--timeout','20s'));const receipt=f.receipt();
+  assert.equal(receipt.stage,'terminal');assert.equal(receipt.terminal.errorCode,code);assert.equal(receipt.acceptance.proven,accepted);assert.equal(receipt.terminal.streamsDrained,true);assert.equal(receipt.terminal.truncated,false);if(['missing-turn','truncate'].includes(mode))assert.equal(receipt.terminal.exitCode,0);await assert.rejects(f.run('result',f.jobId,'--raw-final'));
+ });
+});
+test('Linux detached app-server cancellation retains native identity cleanup evidence',{skip:process.platform!=='linux'?'Linux native identity/process-group cleanup requires Linux':false},async t=>{
+ const f=await detachedAppServer(t,{mode:'cancel'}),deadline=Date.now()+10000;
+ while(!fs.existsSync(f.marker)){assert.ok(Date.now()<deadline,'native turn/start did not arrive');await new Promise(r=>setTimeout(r,25));}
+ const pid=Number(fs.readFileSync(f.marker,'utf8'));await f.run('cancel',f.jobId);
+ while(f.receipt().stage!=='terminal'){assert.ok(Date.now()<deadline,'canceled worker did not settle');await new Promise(r=>setTimeout(r,25));}
+ const receipt=f.receipt();assert.equal(receipt.acceptance.proven,true);assert.equal(receipt.cleanup.pid,pid);assert.equal(receipt.cleanup.status,'proven');assert.match(receipt.cleanup.processStartTime,/^\d+$/);assert.equal(receipt.terminal.errorCode,'CANCELED');assert.ok(receipt.terminal.exitCode===0 || ['SIGTERM','SIGKILL'].includes(receipt.terminal.signal));assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
 });
 
 const bridge=fileURLToPath(new URL('../../third-party/cospan/src/native-stdio.mjs',import.meta.url));

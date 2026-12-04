@@ -145,6 +145,27 @@ export function mockCliSource(variant, markerPath) {
     : variant === 'no-accept'
       ? `  for (const e of [{type:'thread.started',thread_id:'s'},{type:'turn.started'},{type:'item.completed',item:{type:'agent_message',text:'mock 未绑定接受回执'}},{type:'turn.completed'}]) console.log(JSON.stringify(e)); process.exit(0)`
       : `  console.log(JSON.stringify({type:'thread.started',thread_id:'native-s'})); console.log(JSON.stringify({type:'turn.started',turn_id:'native-t'})); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'mock 截断前缀'}})); const hold = setInterval(() => {}, 1000); setTimeout(() => { clearInterval(hold); process.exit(0) }, 1500)`
+  // The app-server dialect: the same three variants in the pinned v2 envelopes.
+  // `no-accept` proves a session but NEVER a native turn id (the turn/start response and
+  // every notification carry true-shaped but empty turn objects), and `truncate` never
+  // emits turn/completed.
+  const threadId = variant === 'no-accept' ? 's' : 'native-s'
+  const turnStartResult = variant === 'no-accept' ? '{ turn: {} }' : "{ turn: { id: 'native-t' } }"
+  const notifications = variant === 'ok'
+    ? [`      notify('turn/started', { threadId: 'native-s', turn: { id: 'native-t' } })`,
+        `      notify('item/completed', { threadId: 'native-s', turnId: 'native-t', item: { id: 'mock-message', type: 'agentMessage', text: 'mock 冻结前正常回复' } })`,
+        `      notify('turn/completed', { threadId: 'native-s', turn: { id: 'native-t', status: 'completed', items: [{ id: 'mock-message', type: 'agentMessage', text: 'mock 冻结前正常回复' }] } })`].join('\n')
+    : variant === 'no-accept'
+      ? [`      notify('turn/started', { threadId: 's', turn: {} })`,
+          `      notify('item/completed', { threadId: 's', item: { id: 'mock-message', type: 'agentMessage', text: 'mock 未绑定接受回执' } })`,
+          `      notify('turn/completed', { threadId: 's', turn: { status: 'completed', items: [{ id: 'mock-message', type: 'agentMessage', text: 'mock 未绑定接受回执' }] } })`].join('\n')
+      : [`      notify('turn/started', { threadId: 'native-s', turn: { id: 'native-t' } })`,
+          `      notify('item/completed', { threadId: 'native-s', turnId: 'native-t', item: { id: 'mock-message', type: 'agentMessage', text: 'mock 截断前缀' } })`,
+          `      setTimeout(() => process.exit(0), 1500)`].join('\n')
+  // The only filesystem write of the app-server branch: the started marker, and only as
+  // the FIRST turn/start action. Discovery (initialize/account/read/model/list) never
+  // writes it, so C06's tamper check cannot be satisfied by the probe itself.
+  const startedMarker = "if (markerPath) require('node:fs').writeFileSync(markerPath, 'started\\n')"
   return `#!/usr/bin/env node
 const markerPath = ${JSON.stringify(markerPath ?? null)}
 const args = process.argv.slice(2)
@@ -159,14 +180,36 @@ if (args.includes('generate-json-schema')) {
   process.exit(0)
 }
 if (args.includes('app-server')) {
-  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
-    const r = JSON.parse(line); if (r.id === undefined) return
-    const result = r.method === 'account/read' ? { account: null, requiresOpenaiAuth: false } : r.method === 'model/list' ? { data: [{ id: 'fixture-model', model: 'fixture-model', displayName: 'Fixture', isDefault: true, supportedReasoningEfforts: [] }], nextCursor: null } : { userAgent: 'fixture' }
-    console.log(JSON.stringify({ id: r.id, result }))
+  const readline = require('node:readline')
+  const sandboxTypes = { 'read-only': 'readOnly', 'workspace-write': 'workspaceWrite', 'danger-full-access': 'dangerFullAccess' }
+  const send = message => process.stdout.write(JSON.stringify(message) + '\\n')
+  const notify = (method, params) => send({ method, params })
+  const lines = readline.createInterface({ input: process.stdin })
+  // The worker keeps stdin open until turn/completed and then closes it: exit 0 on EOF.
+  lines.on('close', () => process.exit(0))
+  lines.on('line', line => {
+    const request = JSON.parse(line)
+    if (request.id === undefined) return
+    const reply = result => send({ id: request.id, result })
+    if (request.method === 'initialize') return reply({ userAgent: 'fixture' })
+    if (request.method === 'account/read') return reply({ account: null, requiresOpenaiAuth: false })
+    if (request.method === 'model/list') return reply({ data: [{ id: 'fixture-model', model: 'fixture-model', displayName: 'Fixture', isDefault: true, supportedReasoningEfforts: [] }], nextCursor: null })
+    if (request.method === 'thread/start') {
+      const requested = (request.params && request.params.sandbox) || 'workspace-write'
+      reply({ thread: { id: '${threadId}' }, sandbox: { type: sandboxTypes[requested] || 'workspaceWrite' } })
+      return notify('thread/started', { thread: { id: '${threadId}' } })
+    }
+    if (request.method === 'turn/start') {
+      ${startedMarker}
+      reply(${turnStartResult})
+${notifications}
+      return
+    }
+    send({ id: request.id, error: { code: -32601, message: 'unsupported fixture app-server request: ' + String(request.method) } })
   })
 } else {
   if (!args.includes('exec')) process.exit(8)
-  if (markerPath) require('node:fs').writeFileSync(markerPath, 'started\\n')
+  ${startedMarker}
   process.stdin.resume()
   process.stdin.on('end', () => {
 ${tail}

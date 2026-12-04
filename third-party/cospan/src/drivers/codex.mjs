@@ -275,6 +275,7 @@ export const codexDriver = {
   createStreamSession({ onConversation = () => {} } = {}) {
     const tracker = createActivityTracker();
     let threadId = null;
+    let turnId = null;
     let lastAgentMessage = null;
     let turnCompleted = false;
     let usage = null;
@@ -286,6 +287,25 @@ export const codexDriver = {
       setLastAgentMessage: (txt) => {
         lastAgentMessage = txt;
       },
+    };
+
+    const bindThread = (value) => {
+      if (typeof value !== 'string' || !value || value === threadId) return;
+      threadId = value;
+      onConversation(threadId);
+    };
+
+    // Real app-server notifications use camelCase agentMessage items; project
+    // them through the same display-only agent_message path as exec --json.
+    const projectAgentMessage = (item, fallbackKey) => {
+      if (!item || typeof item !== 'object' || item.type !== 'agentMessage') return;
+      if (typeof item.text !== 'string') return;
+      ITEM_PROJECTORS.agent_message(
+        item,
+        `${threadId || 'thread'}:${item.id || fallbackKey || 'item'}`,
+        mapItemStatus(item.status, 'item.completed'),
+        projCtx
+      );
     };
 
     const dispatchItemEvent = (type, item) => {
@@ -307,6 +327,32 @@ export const codexDriver = {
       writeStderr() {},
       acceptEvent(event) {
         tracker.touch();
+        const method = event?.method;
+        if (typeof method === 'string') {
+          const params = event.params && typeof event.params === 'object' ? event.params : {};
+          if (method === 'thread/started') {
+            bindThread(params.thread?.id);
+            return false;
+          }
+          if (method === 'turn/started') {
+            bindThread(params.threadId);
+            if (typeof params.turn?.id === 'string' && params.turn.id) turnId = params.turn.id;
+            return false;
+          }
+          if (method === 'item/completed') {
+            projectAgentMessage(params.item, turnId);
+            return false;
+          }
+          if (method === 'turn/completed') {
+            const turn = params.turn && typeof params.turn === 'object' ? params.turn : null;
+            const turnKey = typeof turn?.id === 'string' && turn.id ? turn.id : turnId;
+            if (Array.isArray(turn?.items))
+              for (const item of turn.items) projectAgentMessage(item, turnKey);
+            turnCompleted = turn?.status === undefined || turn?.status === 'completed';
+            return true;
+          }
+          return false;
+        }
         const type = event?.type;
         if (type === 'thread.started' && typeof event.thread_id === 'string' && event.thread_id) {
           if (event.thread_id !== threadId) {

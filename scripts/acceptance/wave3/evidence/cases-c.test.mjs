@@ -23,6 +23,68 @@ test('mock protocol variants carry the contract lines, the started marker and ne
   }
 })
 
+/** The app-server half of the generated mock, sliced away from the legacy `exec` half.
+ * Both dialects exist in one file, so every assertion below is scoped to one of them. */
+const appServerDialect = source => {
+  const start = source.indexOf("if (args.includes('app-server'))"), end = source.indexOf('} else {')
+  assert.ok(start > 0 && end > start, 'the generated mock must keep one app-server branch and one legacy branch')
+  return source.slice(start, end)
+}
+const STARTED_MARKER = "if (markerPath) require('node:fs').writeFileSync(markerPath, 'started\\n')"
+
+test('mock app-server dialect keeps discovery and marks only its turn/start', () => {
+  for (const variant of ['ok', 'no-accept', 'truncate']) {
+    const appServer = appServerDialect(mockCliSource(variant, '/mock/marker'))
+    // Discovery is retained: the Core probe sends initialize/initialized/account/read/model/list only.
+    for (const method of ['initialize', 'account/read', 'model/list', 'thread/start', 'turn/start']) {
+      assert.ok(appServer.includes(`request.method === '${method}'`), `${variant}: the app-server dialect must answer ${method}`)
+    }
+    // The started marker is the FIRST turn/start action and the only filesystem write here,
+    // so no discovery RPC can ever produce it (C06 depends on that: a tampered binary must
+    // never reach the dispatch, and a probe must never fake "the CLI started").
+    assert.ok(appServer.includes(`if (request.method === 'turn/start') {\n      ${STARTED_MARKER}\n`), `${variant}: the started marker must be the FIRST turn/start action`)
+    assert.deepEqual(appServer.split('\n').filter(line => line.includes('writeFileSync')), [`      ${STARTED_MARKER}`], `${variant}: turn/start owns the only app-server write`)
+    // The managed worker keeps stdin open until turn/completed and then closes it.
+    assert.ok(appServer.includes("lines.on('close', () => process.exit(0))"), `${variant}: a closed stdin must exit 0`)
+    // The real native dialect: an unknown request is an RPC error, never a fake result.
+    assert.ok(appServer.includes("error: { code: -32601"), `${variant}: unsupported requests must fail loudly`)
+  }
+})
+
+test('mock ok variant completes the app-server turn with full v2 envelopes', () => {
+  const source = mockCliSource('ok', '/mock/marker'), appServer = appServerDialect(source)
+  assert.ok(appServer.includes("reply({ turn: { id: 'native-t' } })"), 'turn/start must return the proven native turn id')
+  assert.ok(appServer.includes("notify('thread/started', { thread: { id: 'native-s' } })"), 'thread/started must carry params.thread.id')
+  assert.ok(appServer.includes("notify('turn/started', { threadId: 'native-s', turn: { id: 'native-t' } })"), 'turn/started must carry params.threadId and params.turn.id')
+  assert.ok(appServer.includes("notify('item/completed', { threadId: 'native-s', turnId: 'native-t', item: { id: 'mock-message', type: 'agentMessage', text: 'mock 冻结前正常回复' } })"), 'item/completed must carry threadId, turnId and the agentMessage item')
+  assert.ok(appServer.includes("notify('turn/completed', { threadId: 'native-s', turn: { id: 'native-t', status: 'completed', items: [{ id: 'mock-message', type: 'agentMessage', text: 'mock 冻结前正常回复' }] } })"), 'turn/completed must be completed with the final item list')
+  assert.ok(!source.includes('setTimeout'), 'the accepted variant never truncates')
+  // The legacy dialect still binds the same session and turn for the same case.
+  assert.ok(source.includes("thread_id:'native-s'") && source.includes("turn_id:'native-t'"))
+})
+
+test('mock no-accept variant never presents a native turn id in the app-server turn', () => {
+  const source = mockCliSource('no-accept', '/mock/marker'), appServer = appServerDialect(source)
+  assert.ok(appServer.includes("reply({ thread: { id: 's' }, sandbox: { type: sandboxTypes[requested] || 'workspaceWrite' } })"), 'the session is still proven (thread s)')
+  assert.ok(appServer.includes("reply({ turn: {} })"), 'the turn/start response must omit turn.id')
+  assert.ok(appServer.includes("notify('turn/started', { threadId: 's', turn: {} })"), 'turn/started must be a true-shaped envelope that carries no turn.id')
+  assert.ok(appServer.includes("notify('item/completed', { threadId: 's', item: { id: 'mock-message', type: 'agentMessage', text: 'mock 未绑定接受回执' } })"), 'item/completed must not claim an unproven turnId')
+  assert.ok(appServer.includes("notify('turn/completed', { threadId: 's', turn: { status: 'completed', items: [{ id: 'mock-message', type: 'agentMessage', text: 'mock 未绑定接受回执' }] } })"), 'turn/completed is completed but carries no turn id')
+  assert.ok(!/turn:\s*\{\s*id/.test(appServer), 'no app-server line of no-accept may carry turn.id')
+  assert.ok(!appServer.includes('turnId:'), 'no app-server line of no-accept may carry a turnId field')
+})
+
+test('mock truncate variant never completes the app-server turn and exits 0 by itself', () => {
+  const source = mockCliSource('truncate', '/mock/marker'), appServer = appServerDialect(source)
+  assert.ok(appServer.includes("reply({ turn: { id: 'native-t' } })"), 'the truncated turn is still accepted (native-t)')
+  assert.ok(appServer.includes("notify('thread/started', { thread: { id: 'native-s' } })"))
+  assert.ok(appServer.includes("notify('turn/started', { threadId: 'native-s', turn: { id: 'native-t' } })"))
+  assert.ok(appServer.includes("notify('item/completed', { threadId: 'native-s', turnId: 'native-t', item: { id: 'mock-message', type: 'agentMessage', text: 'mock 截断前缀' } })"))
+  assert.ok(!appServer.includes("notify('turn/completed'"), 'the truncated stream must never emit turn/completed')
+  assert.ok(appServer.includes('setTimeout(() => process.exit(0), 1500)'), 'the truncated stream exits 0 on its own after the prefix')
+  assert.ok(appServer.includes("lines.on('close', () => process.exit(0))"), 'a closed stdin must still exit 0')
+})
+
 test('C01 terminal argv is a raw node argv: fixed script, JSON data slot, no shell', () => {
   const [command, args] = c01LaunchEnvArgv()
   assert.equal(command, process.execPath, 'C01 must execute the evidence runner node binary directly')

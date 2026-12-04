@@ -476,7 +476,10 @@ fn dsh_headless_patch(workspace: &Path, writable_roots: &[&Path]) -> Value {
     json!([
         {"id":"sandbox-policy","inject":["headlessStartup"],"config":{"mode":"workspace-write","workspaceRoot":workspace,
             "additionalWritableRoots":writable_roots}},
-        {"id":"approval","config":{"policy":"never"}}
+        {"id":"approval","config":{"policy":"never"}},
+        {"id":"permission","config":{"presets":{"workspace-write-never":{"sandbox":"workspace-write","approval":"never",
+            "name":"workspace-write-never","description":"Headless workspace-write with never approval."}},
+            "defaultPreset":"workspace-write-never"}}
     ])
 }
 
@@ -1577,14 +1580,21 @@ impl CospanClient {
         let mut native_patch = None;
         if self.target == CospanTarget::Codex {
             ensure!(input.dsh_skill_roots.is_none(), "unexpected DSH skill roots");
-            args = vec!["exec".into(), "--json".into(), "--skip-git-repo-check".into(), "--color".into(), "never".into(), "-s".into(), "workspace-write".into(), "-c".into(), "approval_policy=\"never\"".into()];
-            if let Some(model) = model { args.extend(["--model".into(), model.into()]); }
+            args = vec![
+                "-c".into(), "allow_login_shell=false".into(),
+                "-c".into(), "features.shell_snapshot=false".into(),
+                "-c".into(), "features.memories=false".into(),
+                "-c".into(), "memories.generate_memories=false".into(),
+                "-c".into(), "memories.use_memories=false".into(),
+                "-c".into(), "approval_policy=\"never\"".into(),
+            ];
             let mut config = crate::codex::codex_mcp_session_config(&input.mcp.servers)?;
             config["sandbox_workspace_write"] = json!({"writable_roots":[attachment, &builtin.run_tmp]});
             for (key, value) in config.as_object().context("invalid native Codex config")? {
                 let value: toml::Value = serde_json::from_value(value.clone())?;
                 args.extend(["-c".into(), format!("{key}={value}")]);
             }
+            args.extend(["app-server".into(), "--listen".into(), "stdio://".into()]);
         } else {
             let mut patch = dsh_headless_patch(&self.workspace, &[attachment, &builtin.run_tmp]);
             let roots = input.dsh_skill_roots.as_deref().context("missing frozen DSH skill roots")?;
@@ -1603,8 +1613,8 @@ impl CospanClient {
             let (path, digest) = write("native-patch.json", &patch)?;
             native_patch = Some((path.clone(), digest));
             args = vec!["--profile".into(), "headless".into(), "--patch".into(), path.to_str().context("non-UTF8 native patch path")?.into(), "--json".into()];
+            args.push("-".into());
         }
-        args.push("-".into());
         let (config_path, config_sha) = write("native-config.json", &json!({"args":args}))?;
         let mut manifest = json!({"schema":"cospan-native-projection:v1","target":self.target.name(),
             "runId":self.run,"executionEpoch":self.epoch,"launchId":launch,"workspace":self.workspace,
@@ -2777,24 +2787,48 @@ mod tests {
             assert!(manifest_path.starts_with(client.home.join("launches").join(&launch)));
             let config: Value = serde_json::from_slice(&fs::read(manifest["nativeConfigPath"].as_str().unwrap())?)?;
             let args = config["args"].as_array().unwrap();
-            assert_eq!(args.last().unwrap(), "-");
             if target == CospanTarget::Codex {
+                assert_eq!(args.len(), 19);
+                assert_eq!(&args[..12], json!([
+                    "-c", "allow_login_shell=false",
+                    "-c", "features.shell_snapshot=false",
+                    "-c", "features.memories=false",
+                    "-c", "memories.generate_memories=false",
+                    "-c", "memories.use_memories=false",
+                    "-c", "approval_policy=\"never\"",
+                ]).as_array().unwrap().as_slice());
+                assert_eq!(&args[16..], json!(["app-server", "--listen", "stdio://"]).as_array().unwrap().as_slice());
+                assert!(args[..16].chunks_exact(2).all(|pair| pair[0] == "-c"));
+                assert!(!args.iter().any(|arg| matches!(arg.as_str(), Some("exec" | "--model" | "-"))));
                 let mcp = args.iter().filter_map(Value::as_str).find(|arg| arg.starts_with("mcp_servers=")).unwrap();
                 let parsed: toml::Value = toml::from_str(mcp)?;
+                assert_eq!(parsed["mcp_servers"]["docs"]["command"].as_str(), cli.to_str());
+                assert_eq!(serde_json::to_value(&parsed["mcp_servers"]["docs"]["args"])?, json!(["serve"]));
                 assert_eq!(parsed["mcp_servers"]["docs"]["env"]["TOKEN"].as_str(), Some("private-value"));
+                let sandbox = args.iter().filter_map(Value::as_str).find(|arg| arg.starts_with("sandbox_workspace_write=")).unwrap();
+                let sandbox: toml::Value = toml::from_str(sandbox)?;
+                assert_eq!(serde_json::to_value(&sandbox["sandbox_workspace_write"]["writable_roots"])?,
+                    json!([attachment, builtin_dir.join("run-tmp")]));
                 input.runtime.model.source = "explicit".into();
                 input.runtime.model.model_id = "model-1".into();
+                assert!(client.freeze_projection(&Uuid::new_v4().to_string(), None, &contract, &input).is_err());
+                assert!(client.freeze_projection(&Uuid::new_v4().to_string(), Some("other-model"), &contract, &input).is_err());
                 let explicit = client.freeze_projection(&Uuid::new_v4().to_string(), Some("model-1"), &contract, &input)?;
                 let ToolProjection::VerifiedManifest { manifest_path, .. } = explicit else { panic!("missing explicit manifest") };
                 let explicit: Value = serde_json::from_slice(&fs::read(manifest_path)?)?;
                 let explicit: Value = serde_json::from_slice(&fs::read(explicit["nativeConfigPath"].as_str().unwrap())?)?;
-                assert!(explicit["args"].as_array().unwrap().windows(2)
-                    .any(|args| args == [json!("--model"), json!("model-1")]));
+                assert_eq!(explicit["args"], config["args"]);
                 input.runtime.model.source = "runtime_default".into();
             } else {
+                assert_eq!(args.last().unwrap(), "-");
                 let patch_bytes = fs::read(manifest["nativePatchPath"].as_str().unwrap())?;
                 assert_eq!(manifest["nativePatchSha256"], sha256_hex(&patch_bytes));
                 let patch: Value = serde_json::from_slice(&patch_bytes)?;
+                assert_eq!(patch[2]["id"], "permission");
+                assert_eq!(patch[2]["config"]["defaultPreset"], "workspace-write-never");
+                assert_eq!(patch[2]["config"]["presets"]["workspace-write-never"]["sandbox"], "workspace-write");
+                assert_eq!(patch[2]["config"]["presets"]["workspace-write-never"]["approval"], "never");
+                assert!(patch[2].get("disabled").is_none());
                 assert_eq!(patch[0]["config"]["additionalWritableRoots"], json!([attachment, builtin_dir.join("run-tmp")]));
                 assert!(patch.as_array().unwrap().iter().all(|entry| entry.get("insert").is_none()));
                 assert!(!String::from_utf8(patch_bytes)?.contains("acpAppStartup"));

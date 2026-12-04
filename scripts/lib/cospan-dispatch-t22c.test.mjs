@@ -840,8 +840,60 @@ test('formal Core RPC dispatch collects a projected native terminal and full out
   const reply='  Core完整输出 ☀'.repeat(1200)+'\r\n\n';
   // Only the native executable is synthetic; Core startup, RPC, authorization,
   // scheduler, detached worker, settlement and snapshot are real.
+  //
+  // One binary, two imported dialects:
+  // * app-server RPC — discovery (initialize/account/read/model/list) and the official
+  //   managed turn (initialize → thread/start → turn/start → notifications) the detached
+  //   worker drives over a stdin it keeps open until turn/completed (stream-worker.mjs:
+  //   224-333). The turn answers in the pinned v2 envelopes the proof reads, and exits 0
+  //   on stdin EOF, so the worker owns the shutdown order.
+  // * legacy `exec` NDJSON — the pre-RPC path, unchanged, for the same terminal.
+  // Either dialect must produce the SAME full reply.
   const executable=join(bin,'codex');
-  writeFileSync(executable,`#!${process.execPath}\nconst fs=require('node:fs');const args=process.argv.slice(2);if(args.includes('--version')){console.log('codex-cli 0.100.0');process.exit(0);}if(args.includes('--help')){console.log('exec --json --sandbox --config --model app-server');process.exit(0);}if(args.includes('generate-json-schema')){const path=require('node:path');const out=args[args.indexOf('--out')+1];fs.mkdirSync(path.join(out,'v2'),{recursive:true});for(const [name,tokens] of Object.entries({'ClientRequest.json':['model/list','thread/start','thread/resume','runtimeWorkspaceRoots','turn/start','turn/interrupt'],'ServerNotification.json':['item/agentMessage/delta','turn/completed'],'ServerRequest.json':['item/commandExecution/requestApproval','item/fileChange/requestApproval']}))fs.writeFileSync(path.join(out,name),JSON.stringify(tokens));for(const name of ['ThreadStartResponse.json','TurnStartResponse.json','ItemStartedNotification.json'])fs.writeFileSync(path.join(out,'v2',name),'{}');process.exit(0);}if(args.includes('app-server')){require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);if(r.id===undefined)return;const result=r.method==='account/read'?{account:null,requiresOpenaiAuth:false}:r.method==='model/list'?{data:[{id:'fixture-model',model:'fixture-model',displayName:'Fixture',isDefault:true,supportedReasoningEfforts:[]}],nextCursor:null}:{userAgent:'fixture'};console.log(JSON.stringify({id:r.id,result}));});}else{if(!args.includes('exec'))process.exit(8);if(!process.env.ROVAI_AGENT_CLI||!process.env.ROVAI_CLI_CONTEXT||!process.env.ROVAI_RUN_TMP)process.exit(9);fs.readFileSync(0,'utf8');${protocolSource(reply)}}\n`);chmodSync(executable,0o755);
+  writeFileSync(executable,`#!${process.execPath}
+const fs=require('node:fs');
+const args=process.argv.slice(2);
+if(args.includes('--version')){console.log('codex-cli 0.100.0');process.exit(0);}
+if(args.includes('--help')){console.log('exec --json --sandbox --config --model app-server');process.exit(0);}
+if(args.includes('generate-json-schema')){const path=require('node:path');const out=args[args.indexOf('--out')+1];fs.mkdirSync(path.join(out,'v2'),{recursive:true});for(const [name,tokens] of Object.entries({'ClientRequest.json':['model/list','thread/start','thread/resume','runtimeWorkspaceRoots','turn/start','turn/interrupt'],'ServerNotification.json':['item/agentMessage/delta','turn/completed'],'ServerRequest.json':['item/commandExecution/requestApproval','item/fileChange/requestApproval']}))fs.writeFileSync(path.join(out,name),JSON.stringify(tokens));for(const name of ['ThreadStartResponse.json','TurnStartResponse.json','ItemStartedNotification.json'])fs.writeFileSync(path.join(out,'v2',name),'{}');process.exit(0);}
+const REPLY=${JSON.stringify(reply)};
+if(args.includes('app-server')){
+  const readline=require('node:readline');
+  const sandboxTypes={'read-only':'readOnly','workspace-write':'workspaceWrite','danger-full-access':'dangerFullAccess'};
+  const threadId='native-s',turnId='native-t';
+  const emit=message=>process.stdout.write(JSON.stringify(message)+'\\n');
+  const notify=(method,params)=>emit({method,params});
+  const lines=readline.createInterface({input:process.stdin});
+  // The worker keeps stdin open until turn/completed and then closes it: exit 0 on EOF.
+  lines.on('close',()=>process.exit(0));
+  lines.on('line',line=>{
+    const request=JSON.parse(line);
+    if(request.id===undefined)return;
+    const reply=result=>emit({id:request.id,result});
+    if(request.method==='initialize')return reply({userAgent:'fixture'});
+    if(request.method==='account/read')return reply({account:null,requiresOpenaiAuth:false});
+    if(request.method==='model/list')return reply({data:[{id:'fixture-model',model:'fixture-model',displayName:'Fixture',isDefault:true,supportedReasoningEfforts:[]}],nextCursor:null});
+    if(request.method==='thread/start'){
+      if(!process.env.ROVAI_AGENT_CLI||!process.env.ROVAI_CLI_CONTEXT||!process.env.ROVAI_RUN_TMP){process.stderr.write('t22c mock: the managed dispatch did not project ROVAI_AGENT_CLI/ROVAI_CLI_CONTEXT/ROVAI_RUN_TMP\\n');process.exit(9);}
+      const requested=(request.params&&request.params.sandbox)||'workspace-write';
+      reply({thread:{id:threadId},sandbox:{type:sandboxTypes[requested]||'workspaceWrite'}});
+      return notify('thread/started',{thread:{id:threadId}});
+    }
+    if(request.method==='turn/start'){
+      reply({turn:{id:turnId}});
+      notify('turn/started',{threadId,turn:{id:turnId}});
+      notify('item/completed',{threadId,turnId,item:{id:'fixture-final',type:'agentMessage',text:REPLY}});
+      return notify('turn/completed',{threadId,turn:{id:turnId,status:'completed',items:[{id:'fixture-final',type:'agentMessage',text:REPLY}]}});
+    }
+    return emit({id:request.id,error:{code:-32601,message:'unsupported T22c app-server request: '+String(request.method)}});
+  });
+}else{
+  if(!args.includes('exec'))process.exit(8);
+  if(!process.env.ROVAI_AGENT_CLI||!process.env.ROVAI_CLI_CONTEXT||!process.env.ROVAI_RUN_TMP)process.exit(9);
+  fs.readFileSync(0,'utf8');
+  ${protocolSource(reply)}
+}
+`);chmodSync(executable,0o755);
   const environment={HOME:f.home,USERPROFILE:f.home,TMPDIR:tmpdir(),PATH:[bin,dirname(process.execPath),'/usr/bin','/bin'].join(':'),ROVAI_CODEX_BIN:executable,CODEX_BIN:executable,LOOM_COSPAN_DISPATCH:'1',LOOM_COSPAN_TRANSPORT:'detached_managed',LOOM_COSPAN_NODE:process.execPath,LOOM_COSPAN_ENTRY:COSPAN_BIN,LOOM_COSPAN_TOOL_DIRS:[realpathSync(dirname(process.execPath)),realpathSync('/usr/bin')].join(':'),LANG:'C',TZ:'UTC'};
   const host=launchHost(binary,[...coreDataDirectoryArguments(data,{homeDirectory:f.home}),'--skill-library-root',join(data,'skills'),'--mcp-config-path',join(data,'mcp.json')],{cwd:f.root,env:environment,requestTimeoutMs:60000});
   try {

@@ -37873,7 +37873,63 @@ done
         let node = find("node")?;
         let git = find("git")?;
         let provider = root.join("codex");
-        fs::write(&provider, "#!/bin/sh\n/bin/cat > delivered-prompt\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"native-session\"}' '{\"type\":\"turn.started\",\"turn_id\":\"native-turn\"}' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\" complete raw answer  \\nsecond line\\n\"}}' '{\"type\":\"turn.completed\",\"turn_id\":\"native-turn\"}'\n")?;
+        // The fake Codex provider is the app-server entry the frozen native invocation
+        // opens: the resolved Node validates that exact argv, answers the JSON-RPC frames,
+        // keeps the delivered prompt byte-for-byte and streams one completed native turn.
+        const CODEX_APP_SERVER_FIXTURE: &str = r#"
+const load = (name) => (typeof require === 'function' ? require(name) : process.getBuiltinModule(name));
+const fs = load('node:fs');
+const SESSION = 'native-session', TURN = 'native-turn';
+const ANSWER = ' complete raw answer  \nsecond line\n';
+const answer = { type: 'agentMessage', text: ANSWER };
+const frame = (value) => fs.writeSync(1, JSON.stringify(value) + '\n');
+const refuse = (reason) => {
+  process.stderr.write('fake codex app-server refused: ' + reason + '\n');
+  process.exit(2);
+};
+const argv = process.argv.slice(2), launch = ['app-server', '--listen', 'stdio://'];
+const offset = argv.length - launch.length;
+if (offset < 0 || launch.some((flag, index) => argv[offset + index] !== flag))
+  refuse('unexpected argv ' + JSON.stringify(argv));
+function handle(line) {
+  let request;
+  try { request = JSON.parse(line); } catch { return; }
+  if (!request || typeof request !== 'object' || typeof request.method !== 'string') return;
+  if (!('id' in request)) return;
+  if (request.method === 'initialize') {
+    return frame({ id: request.id, result: { userAgent: 'fixture' } });
+  }
+  if (request.method === 'thread/start') {
+    frame({ id: request.id, result: { thread: { id: SESSION } } });
+    return frame({ method: 'thread/started', params: { thread: { id: SESSION } } });
+  }
+  if (request.method === 'turn/start') {
+    const first = request.params && Array.isArray(request.params.input) ? request.params.input[0] : null;
+    if (!first || typeof first.text !== 'string') refuse('turn/start carried no text input');
+    fs.writeFileSync('delivered-prompt', first.text);
+    frame({ id: request.id, result: { turn: { id: TURN, status: 'inProgress' } } });
+    frame({ method: 'turn/started', params: { threadId: SESSION, turn: { id: TURN, status: 'inProgress' } } });
+    frame({ method: 'item/completed', params: { threadId: SESSION, turnId: TURN, item: answer } });
+    frame({ method: 'turn/completed', params: { threadId: SESSION, turn: { id: TURN, status: 'completed', items: [answer] } } });
+  }
+}
+let pending = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  pending += chunk;
+  for (let cut = pending.indexOf('\n'); cut >= 0; cut = pending.indexOf('\n')) {
+    const line = pending.slice(0, cut).replace(/\r$/, '');
+    pending = pending.slice(cut + 1);
+    if (line.trim()) handle(line);
+  }
+});
+process.stdin.on('end', () => {
+  if (pending.trim()) handle(pending);
+  process.exit(0);
+});
+"#;
+        let provider_script = format!("#!{}\n{}", node.display(), CODEX_APP_SERVER_FIXTURE);
+        fs::write(&provider, provider_script)?;
         fs::set_permissions(&provider, fs::Permissions::from_mode(0o700))?;
         let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../third-party/cospan/bin/cospan.mjs").canonicalize()?;
