@@ -40,6 +40,11 @@ name: LOOM mobile iOS unsigned IPA (manual)
 # loom-ios-capture-evidence artifact also when the capture fails (always()), so a red
 # run still ships its receipts. Push-triggered runs never capture (workflow_dispatch
 # inputs are empty there).
+#
+# The simulator boot belongs to that runner: `simctl boot` plus `simctl bootstatus -b`
+# streamed into logs/sim-boot.log with an 8-minute budget per attempt (SIM_BOOT_TIMEOUT_MS
+# below) and one clean `simctl shutdown` + retry, because a never-booted iOS runtime needs
+# 4–6 minutes on a fresh macos-26 runner. I08/I09 are recorded before the boot is touched.
 
 on:
   workflow_dispatch:
@@ -499,6 +504,13 @@ jobs:
       - name: Run the iOS screenshot capture (I01–I09, 模拟 Host)
         if: ${{ inputs.capture_screens }}
         shell: bash
+        env:
+          # The first boot of a never-booted runtime is the slow part of this lane
+          # (4–6 minutes for iOS 26.5 on macos-26). The runner streams `simctl
+          # bootstatus` into logs/sim-boot.log, retries once after a clean
+          # `simctl shutdown`, and keeps the whole log in the failure message; this
+          # is the budget PER ATTEMPT, so a stuck boot cannot swallow the evidence.
+          SIM_BOOT_TIMEOUT_MS: '480000'
         run: |
           set -euo pipefail
           node apps/mobile/e2e/run-ios-screenshots.mjs \

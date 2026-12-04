@@ -4,9 +4,10 @@
  * `node --test apps/mobile/e2e/ios-screenshots.test.mjs`
  *
  * No simulator, no Maestro and no network is touched. These tests cover the
- * pure parts of run-ios-screenshots.mjs: the simulator choice, the safe
- * (never destructive) output handling, the exact flow variable and
- * screenshot-name contracts, and the I09/chapters validation helpers. When
+ * pure parts of run-ios-screenshots.mjs: the simulator choice, the boot budget
+ * and its logged retry path, the safe (never destructive) output handling, the
+ * exact flow variable and screenshot-name contracts, and the I09/chapters
+ * validation helpers. When
  * the flows worker's YAML files are present, they are parsed with the yaml
  * package resolved from ancestor node_modules and checked against the
  * runner's variable contract.
@@ -21,14 +22,17 @@ import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { finished } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 import {
+  BOOT_TIMEOUT_ENV,
   DEEP_LINK_INVALID_URL,
   DEEP_LINK_VALID_URL,
   REQUIRED_SCREENSHOTS,
   THREAD_SECOND,
   appIdentityFromExpoConfig,
+  bootTimeoutMs,
   buildIndexText,
   chapterLine,
   chaptersText,
@@ -36,6 +40,7 @@ import {
   chooseSimulator,
   countCodeSignaturePaths,
   flowVariables,
+  isAlreadyBooted,
   isRunningAsMain,
   maestroArgs,
   nextFreshOutputDir,
@@ -147,6 +152,31 @@ test('chooseSimulator honours an exact requested UDID and refuses unknown ones',
   });
   assert.equal(forced.udid, 'u-16');
   assert.throws(() => chooseSimulator({ runtimes, devices: [] }), /No available simulator device/);
+});
+
+// -- simulator boot ----------------------------------------------------------
+
+test('bootTimeoutMs defaults to 8 minutes and takes SIM_BOOT_TIMEOUT_MS', () => {
+  assert.equal(BOOT_TIMEOUT_ENV, 'SIM_BOOT_TIMEOUT_MS');
+  // A cold, never-booted iOS 26 runtime needs 4–6 minutes; the old 240 s
+  // budget killed a healthy boot.
+  assert.equal(bootTimeoutMs({}), 480_000);
+  assert.equal(bootTimeoutMs({ [BOOT_TIMEOUT_ENV]: '' }), 480_000);
+  assert.equal(bootTimeoutMs({ [BOOT_TIMEOUT_ENV]: '900000' }), 900_000);
+  assert.equal(bootTimeoutMs({ [BOOT_TIMEOUT_ENV]: ' 600000 ' }), 600_000);
+  // A typo must fail loudly instead of quietly shrinking the budget again.
+  for (const bad of ['0', '-1', '12.5', 'ten', 'NaN']) {
+    assert.throws(() => bootTimeoutMs({ [BOOT_TIMEOUT_ENV]: bad }), /SIM_BOOT_TIMEOUT_MS must be a positive whole number/, bad);
+  }
+});
+
+test('isAlreadyBooted forgives only the "device is booted" answer of simctl boot', () => {
+  // The exact wording `xcrun simctl boot` uses on an already-booted device.
+  assert.equal(isAlreadyBooted('An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=2):\nUnable to boot device in current state: Booted'), true);
+  assert.equal(isAlreadyBooted('device already booted'), true);
+  assert.equal(isAlreadyBooted(''), false);
+  assert.equal(isAlreadyBooted(undefined), false);
+  assert.equal(isAlreadyBooted('Unable to boot device because it cannot be located on disk'), false);
 });
 
 // -- output safety (never destructive) ---------------------------------------
@@ -298,6 +328,38 @@ test('spawnLogged runs a real child, appends its stdout to the log, and rejects 
   });
 });
 
+test('spawnLogged keeps stderr and stops an overrunning child with its output attached', async () => {
+  const logDir = path.join(TMP_ROOT, 'spawn-timeout');
+  await mkdir(logDir, { recursive: true });
+
+  // A failing simctl prints on stderr; that text must reach the log, not vanish.
+  const noisy = spawnLogged(process.execPath, ['-e', "console.error('stderr-line'); console.log('stdout-line')"], { logPath: path.join(logDir, 'noisy.log') });
+  await noisy.done;
+  // The boot failure path waits on this before reading the log back, so the whole
+  // attempt lands in the error: `finished(stream)` must resolve after `done`.
+  await finished(noisy.log);
+  const noisyLog = await readFile(path.join(logDir, 'noisy.log'), 'utf8');
+  assert.match(noisyLog, /stdout-line/);
+  assert.match(noisyLog, /stderr-line/);
+
+  // The regression this guards: a stuck `simctl bootstatus` used to be killed
+  // by execFile and reported as a bare "Command failed" with no boot log.
+  const started = Date.now();
+  const hung = spawnLogged(process.execPath, ['-e', "process.stdout.write('still booting\\n'); setInterval(() => {}, 1_000)"], {
+    logPath: path.join(logDir, 'hung.log'),
+    timeoutMs: 300,
+  });
+  await assert.rejects(hung.done, (error) => {
+    assert.match(error.message, /timed out after 300ms/);
+    assert.match(error.message, /hung\.log/);
+    assert.match(error.message, /still booting/);
+    return true;
+  });
+  assert.ok(Date.now() - started < 20_000, 'a timeout must not wait for the child to finish');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.match(await readFile(path.join(logDir, 'hung.log'), 'utf8'), /exceeded 300ms/);
+});
+
 // -- identity + index ----------------------------------------------------------
 
 test('app identity comes from apps/mobile/app.json (com.loom.mobile / LOOM)', async () => {
@@ -341,6 +403,42 @@ test('the index labels every I-item as 模拟 Host and marks missing shots', () 
   assert.match(text, /I03-oauth-list\.png \(missing\)/);
   assert.match(text, /screenshots\/I01-sign-in\.png/);
   assert.match(text, /问题清单.*I03-oauth-list\.png missing/s);
+});
+
+test('the runner records I08/I09 before it touches the simulator, and logs the boot', async () => {
+  const source = await readFile(path.join(E2E_DIR, 'run-ios-screenshots.mjs'), 'utf8');
+  const at = (needle) => {
+    const index = source.indexOf(needle);
+    assert.ok(index > 0, `missing step marker: ${needle}`);
+    return index;
+  };
+  const choose = at("await step('choose simulator (exact UDID, receipt first)'");
+  const i08 = at("await step('I08 widget .appex evidence (accepted fallback)'");
+  const i09 = at("await step('I09 IPA artifact check (record, then enforce)'");
+  const boot = at("await step('boot simulator (exact UDID, logged bootstatus)'");
+  // I08/I09 depend only on --app and --ipa, so they survive a failed boot.
+  assert.ok(choose < i08 && i08 < i09 && i09 < boot, 'order must be choose → I08 → I09 → boot');
+  // `bootstatus` must be the logged, timeout-capable path — never a silent exec.
+  assert.match(source, /spawnLogged\('xcrun', \['simctl', 'bootstatus'/);
+  assert.doesNotMatch(source, /exec\('xcrun', \['simctl', 'bootstatus'/);
+  assert.match(source, /sim-boot\.log/);
+  // One clean shutdown + retry, then simctl diagnostics in the error.
+  assert.match(source, /\['simctl', 'shutdown', udid\]/);
+  assert.match(source, /\['simctl', 'list', 'devices', 'available'\]/);
+});
+
+test('a failed boot keeps the WHOLE attempt log and the diagnostic dump is bounded', async () => {
+  const source = await readFile(path.join(E2E_DIR, 'run-ios-screenshots.mjs'), 'utf8');
+  // spawnLogged only puts the last ~2 kB into a rejection; a cold boot explains
+  // itself over minutes, so the failure path must flush and re-read the log.
+  assert.match(source, /finished\(invocation\.log\)/);
+  assert.match(source, /Promise\.race\(\[flushed, deadline\]\)/);
+  assert.match(source, /readFile\(logPath, 'utf8'\)/);
+  assert.match(source, /\(complete\) ---/);
+  // `simctl list devices` on a wedged CoreSimulatorService must not outlive the
+  // failure and swallow the receipts, so that dump carries its own timeout.
+  assert.match(source, /\['simctl', 'list', 'devices', 'available'\], \{ timeout: 30_000 \}/);
+  assert.match(source, /simctl diagnostics unavailable/);
 });
 
 // -- main-guard ------------------------------------------------------------------

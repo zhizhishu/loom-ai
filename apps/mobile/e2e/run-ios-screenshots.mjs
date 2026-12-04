@@ -10,8 +10,9 @@
  *
  * Sequence: pick ONE simulator by exact UDID (iOS 17 runtime first, else the
  * newest >= 16.4; receipt `receipts/I-sim-runtime.txt`), record the I08/I09
- * receipts (independent of the flows, so they survive flow failures), boot/
- * install/launch the app, start the loopback mock Host (`./mock-host.mjs`,
+ * receipts BEFORE the simulator is touched (they only read `--app`/`--ipa`, so
+ * they survive a failed boot as well as a failed flow), boot/wait for that
+ * UDID, install/launch the app, start the loopback mock Host (`./mock-host.mjs`,
  * port 3110 — 模拟 Host), record the screen while 01-password (I01/I02/I04) →
  * 02-thread (I05) → 02b-resume (I07) run, stop the recording (SIGINT, bounded
  * wait) and write `videos/I_flow.mp4` + chapters, then runner-driven deep
@@ -26,7 +27,16 @@
  * `<out>-run-<timestamp>`), and no bundle is ever altered to pass a check.
  *
  * Simulator choice is always by exact device UDID, never an ambiguous
- * "booted" device. Adapted from the rakazo iOS screenshot runner (MIT,
+ * "booted" device. The boot itself is `simctl boot` plus `simctl bootstatus
+ * <udid> -b` streamed into `logs/sim-boot.log` with an 8-minute budget
+ * (`SIM_BOOT_TIMEOUT_MS` overrides it in milliseconds). A cold iOS 26 runtime
+ * on a GitHub `macos-26` runner needs 4–6 minutes, so the earlier 240 s
+ * `execFile` budget killed a healthy boot and threw away the progress it had
+ * printed; a failed wait now keeps the whole stdout+stderr log, adds `simctl
+ * list devices` output to the error, and retries once after a clean `simctl
+ * shutdown` (a wedged CoreSimulatorService survives a plain retry).
+ *
+ * Adapted from the rakazo iOS screenshot runner (MIT,
  * packages/testkit/src/screenshots/ios-app-screenshots.ts at commit
  * b6b3ec69b6dd5b1711437d86527082353c987982): simulator selection, safe-output
  * validation, Maestro invocation shape, failure description. See root
@@ -35,9 +45,10 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { finished } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { HOST_WEB_PROTOCOL_VERSION } from '../src/loom/client.mjs';
@@ -57,6 +68,9 @@ export const DEEP_LINK_INVALID_URL = 'loom://thread/not/valid';
 
 const MIN_RUNTIME = '16.4';
 const VIDEO_GRACE_MS = 10_000;
+// 8 minutes: `bootstatus` for a never-booted runtime on macos-26 takes 4–6.
+const DEFAULT_BOOT_TIMEOUT_MS = 480_000;
+export const BOOT_TIMEOUT_ENV = 'SIM_BOOT_TIMEOUT_MS';
 
 /**
  * The six contract flows (owned by the wave3 flows worker) in run order.
@@ -174,6 +188,26 @@ export function chooseSimulator({ runtimes, devices, requestedUdid } = {}) {
   });
   const device = eligible[0];
   return { udid: device.udid, name: device.name, runtime: device.runtime, version: versionOf(device) };
+}
+
+/**
+ * The `simctl bootstatus` budget in milliseconds: 480_000 by default, and
+ * `SIM_BOOT_TIMEOUT_MS` overrides it. A malformed override is an error rather
+ * than a silent fallback — a typo must not shrink the budget again.
+ */
+export function bootTimeoutMs(env = process.env) {
+  const raw = String(env?.[BOOT_TIMEOUT_ENV] ?? '').trim();
+  if (!raw) return DEFAULT_BOOT_TIMEOUT_MS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${BOOT_TIMEOUT_ENV} must be a positive whole number of milliseconds, got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+
+/** `simctl boot` on a booted (or booting) device is not a failure; anything else is. */
+export function isAlreadyBooted(output) {
+  return /already booted|current state: Booted/i.test(String(output ?? ''));
 }
 
 /**
@@ -329,24 +363,54 @@ function pushTail(tail, chunk) {
 }
 
 /** Run a child with stdout/stderr appended to a log file; keep a small tail.
- * Exported for the spawn smoke test; the child inherits `process.env`. */
-export function spawnLogged(cmd, args, { logPath, group = false } = {}) {
+ * Exported for the spawn smoke test; the child inherits `process.env`.
+ * `timeoutMs` stops an overrunning child (SIGTERM, then SIGKILL after 5 s) and
+ * rejects with the logged tail, so a timed-out `simctl bootstatus` still reports
+ * every line it printed, on stdout and stderr alike. The rejection deliberately
+ * carries only that tail: a caller that needs the whole log awaits the returned
+ * `log` stream and reads `logPath` back (`startSimulator` does exactly that). */
+export function spawnLogged(cmd, args, { logPath, group = false, timeoutMs } = {}) {
   const log = createWriteStream(logPath);
   // `detached` puts maestro/xcrun in their own process group so the signal
   // handler can stop everything they spawned, not just the top process.
   const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: group });
   const tail = [];
+  // A non-detached child is not a process-group leader: signalling `-pid` could
+  // reach an unrelated group, so it only ever gets its own pid.
+  const stopChild = (signal) => {
+    try {
+      if (group && child.pid) process.kill(-child.pid, signal);
+      else child.kill(signal);
+    } catch { /* already gone */ }
+  };
+  let timedOut = false;
+  let killer = null;
+  const timer = timeoutMs ? setTimeout(() => {
+    timedOut = true;
+    const note = `\n[runner] ${cmd} exceeded ${timeoutMs}ms — stopping it now\n`;
+    log.write(note);
+    pushTail(tail, note);
+    stopChild('SIGTERM');
+    killer = setTimeout(() => stopChild('SIGKILL'), 5_000);
+  }, timeoutMs) : null;
   child.stdout?.on('data', (chunk) => { log.write(chunk); pushTail(tail, chunk); });
   child.stderr?.on('data', (chunk) => { log.write(chunk); pushTail(tail, chunk); });
   const done = new Promise((resolve, reject) => {
-    child.on('error', (error) => { log.end(); reject(error); });
+    const stopTimers = () => {
+      if (timer) clearTimeout(timer);
+      if (killer) clearTimeout(killer);
+    };
+    child.on('error', (error) => { stopTimers(); log.end(); reject(error); });
     child.on('close', (code) => {
+      stopTimers();
       log.end();
-      if (code === 0) resolve({ code });
-      else reject(new Error(`${cmd} exited with ${code}; see ${logPath}\n${tail.join('').slice(-2_000)}`));
+      const detail = tail.join('').slice(-2_000);
+      if (timedOut) reject(new Error(`${cmd} timed out after ${timeoutMs}ms; see ${logPath}\n${detail}`));
+      else if (code === 0) resolve({ code });
+      else reject(new Error(`${cmd} exited with ${code}; see ${logPath}\n${detail}`));
     });
   });
-  return { child, done, logPath };
+  return { child, done, logPath, log };
 }
 
 /** Kill the child's whole process group (maestro spawns helpers of its own). */
@@ -445,14 +509,55 @@ async function listSimulators() {
   return { runtimes, devices };
 }
 
-async function bootSimulator(udid) {
+async function simctlBoot(udid) {
   try {
-    await exec('xcrun', ['simctl', 'boot', udid]);
+    await exec('xcrun', ['simctl', 'boot', udid], { timeout: 120_000 });
     return true;
   } catch (error) {
-    if (!/already booted/i.test(String(error.stderr ?? error.message))) throw error;
+    if (!isAlreadyBooted(`${String(error.stderr ?? '')}\n${String(error.message ?? '')}`)) throw error;
     return false;
   }
+}
+
+/**
+ * Boot `udid` and wait for it, streaming `bootstatus` into `logs/sim-boot.log`
+ * (the retry uses `logs/sim-boot-retry.log`). `-b` stays because bootstatus is
+ * then also the safety net if the explicit `simctl boot` lost a race. A failed
+ * wait keeps the whole log, adds `simctl list devices` output and is retried
+ * once after a clean `simctl shutdown` — the CoreSimulator state a plain retry
+ * does not clear. Every later step uses the SAME exact UDID.
+ */
+async function startSimulator(udid, { logsDir, timeoutMs }) {
+  const failures = [];
+  for (const attempt of [1, 2]) {
+    const logPath = path.join(logsDir, attempt === 1 ? 'sim-boot.log' : 'sim-boot-retry.log');
+    try {
+      const weBooted = await simctlBoot(udid);
+      const invocation = spawnLogged('xcrun', ['simctl', 'bootstatus', udid, '-b'], { logPath, timeoutMs });
+      try {
+        await invocation.done;
+      } catch (error) {
+        // The rejection only carries the last ~2 kB of the child's output; a cold
+        // boot explains itself over minutes, so wait for the log to flush and put
+        // ALL of it into the failure instead of a tail. The flush is bounded (5 s)
+        // so a stuck write cannot outlive the failure either.
+        const flushed = finished(invocation.log).catch(() => { /* read whatever landed */ });
+        const deadline = new Promise((resolve) => { setTimeout(resolve, 5_000).unref(); });
+        await Promise.race([flushed, deadline]);
+        const complete = await readFile(logPath, 'utf8').catch(() => '');
+        throw new Error(`${error.message}\n--- ${path.basename(logPath)} (complete) ---\n${complete.trimEnd()}`);
+      }
+      return { weBooted, logPath, attempt };
+    } catch (error) {
+      failures.push(`attempt ${attempt} — ${error.message}`);
+      await exec('xcrun', ['simctl', 'shutdown', udid], { timeout: 120_000 }).catch(() => { /* nothing to shut down */ });
+    }
+  }
+  // Diagnostics must never outlive the failure: a wedged CoreSimulatorService is
+  // exactly the case that reaches this line, so the dump is bounded too.
+  const devices = await exec('xcrun', ['simctl', 'list', 'devices', 'available'], { timeout: 30_000 })
+    .then((result) => result.stdout.trim(), (error) => `simctl diagnostics unavailable (${error.message.split('\n')[0]})`);
+  throw new Error(`${udid} did not finish booting (2 attempts, ${timeoutMs}ms each):\n${failures.join('\n')}\nsimctl list devices available:\n${devices}`);
 }
 
 /** Import the mock worker's module (contract: apps/mobile/e2e/mock-host.mjs). */
@@ -634,12 +739,11 @@ async function main() {
         `generated: ${new Date().toISOString()}`,
       ];
       await writeFile(path.join(outDir, 'receipts', 'I-sim-runtime.txt'), `${lines.join('\n')}\n`);
-      weBooted = await bootSimulator(chosen.udid);
-      await exec('xcrun', ['simctl', 'bootstatus', chosen.udid, '-b'], { timeout: 240_000 });
       return chosen;
     });
 
-    // Independent of the flows, so the receipt survives any later flow failure.
+    // Independent of the flows AND of the simulator, so both receipts survive a
+    // failed or slow boot (a cold iOS 26 runtime needs minutes on macos-26).
     await step('I08 widget .appex evidence (accepted fallback)', async () => {
       const lines = [
         'I08 — widget evidence（模拟 Host run；.appex 存在证据是验收接受的回退形式）',
@@ -653,7 +757,7 @@ async function main() {
       return appex.join(', ');
     });
 
-    // Independent of the flows, so the receipt survives any later flow failure.
+    // Independent of the flows and of the simulator too: it only unpacks --ipa.
     await step('I09 IPA artifact check (record, then enforce)', async () => {
       const unpack = path.join(workDir, 'ipa-unpack');
       await exec('unzip', ['-q', ipaPath, '-d', unpack], { timeout: 300_000 });
@@ -718,6 +822,21 @@ async function main() {
         return `receipt recorded; artifact gate FAILED — capture continues (${error.message.split('\n')[0]})`;
       }
       return `sha256=${sha256.slice(0, 12)}… MinimumOSVersion=${rawApp} _CodeSignature=${codeSignatureEntries}`;
+    });
+
+    // The one simulator wait. Its UDID is the UDID chosen above; the I08/I09
+    // receipts are already on disk, so even a failed boot leaves them behind.
+    await step('boot simulator (exact UDID, logged bootstatus)', async () => {
+      const timeoutMs = bootTimeoutMs();
+      const startedAt = Date.now();
+      const boot = await startSimulator(sim.udid, { logsDir: path.join(outDir, 'logs'), timeoutMs });
+      weBooted = boot.weBooted;
+      const seconds = Math.round((Date.now() - startedAt) / 1000);
+      await appendFile(
+        path.join(outDir, 'receipts', 'I-sim-runtime.txt'),
+        `boot: ok after ${seconds}s (attempt ${boot.attempt}/2, ${timeoutMs}ms budget per attempt, ${boot.weBooted ? 'booted by this run' : 'was already booted'}; log ${path.relative(outDir, boot.logPath)})\n`,
+      );
+      return `${sim.name} ${sim.udid} ready in ${seconds}s (attempt ${boot.attempt}/2)`;
     });
 
     await step('install + launch app', async () => {
