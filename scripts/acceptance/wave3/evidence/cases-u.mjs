@@ -3,6 +3,7 @@
 // 诊断详情展开后代码名只在其内）；U04 真实 UI 语言切换到英文 + expectEn 断言 + 命名双语测试必须绿。
 // 缺外部夹具 → unrun(blocked)；控件/呈现缺失 → fail。术语唯一来源：U 线 ui-term-scan.mjs +
 // docs/loom/ui-glossary.md（动态引入，缺失即 blocked；绝不复制第二份禁用词表）。
+// page.actions：U02/U04 可选的页内导航动作，严格声明式白名单（见 runPageActions），省略即不执行。
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { randomUUID } from 'node:crypto'
@@ -14,6 +15,78 @@ const blocked = message => { throw Object.assign(Error(message), { blocked: true
 const guard = c => { if (!c || typeof c !== 'object' || !Array.isArray(c.secrets)) throw blocked('Evidence context c with a secrets[] array is required') }
 const quoted = JSON.stringify
 export const U02_PAGES = ['admin', 'account', 'assistant-wizard', 'assistant-settings', 'board', 'computer', 'error']
+
+// —— page.actions：U02/U04 页内导航动作。只有下面五种步骤形态，先校验完整列表再执行第一步；
+// 所有值只以 JSON 引号形式拼进 document.querySelector/文本比较，配置本身从不 eval。——
+const PAGE_ACTION_KEYS = new Map([
+  ['waitSelector', ['selector', 'timeoutMs']],
+  ['clickSelector', ['selector', 'timeoutMs']],
+  ['clickButton', ['text', 'match', 'timeoutMs']],
+  ['fill', ['selector', 'value']],
+  ['scrollIntoView', ['selector']]
+])
+const ACTION_TIMEOUT_MS = 15000
+// 现有证据等待最长 60s；超过两分钟只会把一次运行挂死，等不出任何证据。
+const ACTION_TIMEOUT_MAX_MS = 120000
+const actionText = (value, where) => {
+  if (typeof value !== 'string' || !value.trim()) blocked(`${where} must be a nonempty string`)
+  return value
+}
+const actionTimeout = (value, where) => {
+  if (!Number.isSafeInteger(value) || value < 1 || value > ACTION_TIMEOUT_MAX_MS) blocked(`${where} must be a whole number of milliseconds between 1 and ${ACTION_TIMEOUT_MAX_MS}`)
+  return value
+}
+// 完整列表 → 执行计划；任何一步不合法都在第一步执行前 blocked（配置问题 = unrun）。
+function planPageActions(actions, label = 'page') {
+  if (actions === undefined) return []
+  if (!Array.isArray(actions)) blocked(`${label}.actions must be an array of declarative steps; expressions and functions are never accepted`)
+  if (!actions.length) blocked(`${label}.actions must name at least one step; omit the key for a page that needs no page action`)
+  // Array.from 逐下标遍历：稀疏数组的空位作为 undefined 进入校验（map 会跳位，让前一步先跑起来）。
+  return Array.from(actions, (step, index) => {
+    const where = `${label}.actions[${index}]`
+    if (!step || typeof step !== 'object' || Array.isArray(step)) blocked(`${where} must be a plain object step`)
+    const keys = PAGE_ACTION_KEYS.get(step.type)
+    if (!keys) blocked(`${where}.type must be one of ${[...PAGE_ACTION_KEYS.keys()].join(', ')}; config code is never evaluated`)
+    const unknown = Object.keys(step).filter(key => key !== 'type' && !keys.includes(key))
+    if (unknown.length) blocked(`${where} has unsupported key(s): ${unknown.join(', ')}`)
+    const timeoutMs = step.timeoutMs === undefined ? ACTION_TIMEOUT_MS : actionTimeout(step.timeoutMs, `${where}.timeoutMs`)
+    if (step.type === 'clickButton') {
+      const list = Array.isArray(step.text) ? step.text : [step.text]
+      if (!list.length) blocked(`${where}.text must name at least one button label`)
+      const text = Array.from(list, (value, at) => actionText(value, Array.isArray(step.text) ? `${where}.text[${at}]` : `${where}.text`))
+      // 只有真正缺省（undefined）才取 exact；显式 null/其他值一律拒绝，不静默降级。
+      const match = step.match === undefined ? 'exact' : step.match
+      if (match !== 'exact' && match !== 'includes') blocked(`${where}.match must be 'exact' or 'includes'`)
+      return { type: step.type, text, match, timeoutMs }
+    }
+    const selector = actionText(step.selector, `${where}.selector`)
+    if (step.type !== 'fill') return { type: step.type, selector, timeoutMs }
+    if (typeof step.value !== 'string') blocked(`${where}.value must be a string (empty is allowed)`)
+    return { type: step.type, selector, value: step.value, timeoutMs }
+  })
+}
+// 与 cases-w 私有 button() 同义（trim 后 textContent 或 aria-label 匹配），另加 includes 与中英候选。
+const buttonExpression = ({ text, match }) => `[...document.querySelectorAll('button')].find((element) => { const label = (element.textContent || '').trim(); const aria = element.getAttribute('aria-label'); return ${quoted(text)}.some((wanted) => ${match === 'exact' ? 'label === wanted || aria === wanted' : "label.includes(wanted) || (aria || '').includes(wanted)"}) })`
+
+// U02/U04 的单页动作执行器：navigate（U04 另有英文单选切换）之后、expect/expectEn 断言之前调用。
+// 未配置 page.actions ⇒ 连 browser 都不碰：省略的动作绝不产生任何操作。
+export async function runPageActions(browser, actions) {
+  const steps = planPageActions(actions)
+  if (!steps.length) return
+  if (!browser || typeof browser.wait !== 'function' || typeof browser.click !== 'function' || typeof browser.evaluate !== 'function') blocked('runPageActions requires the evidence browser API (wait/click/evaluate)')
+  for (const step of steps) {
+    if (step.type === 'clickButton') {
+      const find = buttonExpression(step)
+      await browser.wait(`!!(${find})`, step.timeoutMs)
+      await browser.click(find)
+      continue
+    }
+    await browser.wait(`!!document.querySelector(${quoted(step.selector)})`, step.timeoutMs)
+    if (step.type === 'clickSelector') await browser.click(`document.querySelector(${quoted(step.selector)})`)
+    else if (step.type === 'fill') await fill({ browser }, step.selector, step.value)
+    else if (step.type === 'scrollIntoView') await browser.evaluate(`(() => { const element = document.querySelector(${quoted(step.selector)}); if (!element) throw Error('Missing scroll target'); element.scrollIntoView({ block: 'start' }) })()`)
+  }
+}
 
 let termScanPromise
 async function loadTermScan() {
@@ -92,6 +165,9 @@ function requirePages(c, { withExpect, withExpectEn }) {
   const missing = U02_PAGES.filter(name => !pages.some(page => page.name === name && page.path
     && (!withExpect || page.expect) && (!withExpectEn || page.expectEn)))
   if (missing.length) blocked(`copy.pages is missing required pages or path/expect fields: ${missing.join(', ')}`)
+  // 七页动作配置在创建浏览器、抓拍任何一页之前整体校验：配置错误一律 unrun。
+  // 只读取可选链字段：稀疏 copy.pages 的空位不得在新增校验里变成新的 TypeError（原有页面循环保持不变）。
+  for (const page of pages) planPageActions(page?.actions, `copy.pages[${page?.name}]`)
   const external = c.options.externalFixture
   if (!external?.origin) blocked('Supply externalFixture.origin hosting the product pages')
   if (pages.some(page => page.role) && typeof c.sessionFromEnv !== 'function') blocked('wiring: c.sessionFromEnv(role) is required when copy.pages declare roles')
@@ -122,6 +198,7 @@ export async function U02(c) {
     await c.receipt(`before-${page.name}`, { name: page.name, sha256: beforeSha[page.name], bytes: beforeBytes.length, commit: c.options.u02BeforeCommit, imported: true })
     if (page.role) await adoptSession(c, browser, page.role, external.origin)
     await browser.navigate(external.origin + page.path)
+    await runPageActions(browser, page.actions)
     await browser.wait(`(document.body.innerText || '').includes(${quoted(page.expect)})`, 20000)
     const hits = findForbiddenTerms(await browser.evaluate('document.body.innerText'), terms, termPattern)
     assert.deepEqual(hits.map(hit => hit.term), [], `Page ${page.name} still presents forbidden terms: ${[...new Set(hits.map(hit => hit.term))].join(', ')}`)
@@ -325,6 +402,7 @@ export async function U04(c) {
       await browser.click(`document.querySelector('input[name="web-login-language"][value="en"]')`)
       await browser.wait(`!!document.querySelector('input[name="web-login-language"][value="en"]:checked')`, 15000)
     }
+    await runPageActions(browser, page.actions)
     await browser.wait(`(document.body.innerText || '').includes(${quoted(page.expectEn)})`, 20000)
     const hits = findForbiddenTerms(await browser.evaluate('document.body.innerText'), terms, termPattern)
     assert.deepEqual(hits.map(hit => hit.term), [], `English page ${page.name} still presents forbidden terms`)
