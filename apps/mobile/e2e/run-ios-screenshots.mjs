@@ -45,7 +45,7 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
-import { appendFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { finished } from 'node:stream/promises';
@@ -499,38 +499,105 @@ async function statSize(file) {
   return stat(file).then((s) => s.size, () => 0);
 }
 
+async function lstatOrNull(file) {
+  try {
+    return await lstat(file);
+  } catch {
+    return null;
+  }
+}
+
+/** A regular, non-empty file. `lstat` means a symlink never counts as one. */
+async function isPositiveRegularFile(file) {
+  const info = await lstatOrNull(file);
+  return Boolean(info?.isFile()) && info.size > 0;
+}
+
+/**
+ * Positive regular files directly inside a directory named exactly
+ * `takeScreenshot`, anywhere below the current flow's Maestro debug dir. That
+ * exact parent is the whole contract: CI 47274736677 put the shots in
+ * `debug/<flow name>/takeScreenshot/` instead of `--test-output-dir`. Directory
+ * and file symlinks are never followed, so a link cannot contribute another
+ * flow's or an old run's evidence.
+ */
+async function takeScreenshotFiles(debugDir) {
+  const found = [];
+  // The debug root itself must be a real directory, not a link to one.
+  const root = await lstatOrNull(debugDir);
+  if (!root?.isDirectory()) return found;
+  const visit = async (dir) => {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await visit(full);
+      else if (path.basename(dir) === 'takeScreenshot' && await isPositiveRegularFile(full)) found.push(full);
+    }
+  };
+  await visit(debugDir);
+  return found;
+}
+
 /**
  * Every `required` screenshot of the flow must be a regular, non-empty file at
- * exactly `<out>/screenshots/<name>` before the flow counts as complete. The
- * direct `--test-output-dir` normally puts it there; a layout that nests the
- * shot one level down is moved into place first. Anything still missing is
- * reported with what the dir does contain (the old behaviour only noticed at
- * the very end of a long macOS run).
+ * exactly `<out>/screenshots/<name>` before the flow counts as complete. An
+ * existing direct shot always wins (the direct `--test-output-dir` layout), so
+ * the debug scan is lazy and cached: a flow whose direct shots are all valid
+ * never reads its debug dir. When Maestro 2.13.0 writes a missing shot to
+ * `<workDir>/debug/<flow name>/takeScreenshot/<name>` instead, that ONE nested
+ * file is copied into place — copy, never move, so the debug dir keeps the
+ * original evidence. Only the current flow's debug dir is searched, only under
+ * a parent named exactly `takeScreenshot`, and only an exact basename match
+ * counts; `step-*.png` diagnostics and arbitrary nesting never do. Two
+ * candidates for one name are refused instead of first-picked. The supplied
+ * `shotsDir` (always) and `workDir` (once the fallback is needed) must be real
+ * directories: a symlinked or junctioned scope root is rejected, not traversed.
+ * Anything still missing is reported with both dirs' contents (the old
+ * behaviour only noticed at the very end of a long macOS run).
  */
-async function collectRequiredShots({ shotsDir, names, workDir }) {
+export async function collectRequiredShots({ shotsDir, names, workDir }) {
+  const shotsRoot = await lstatOrNull(shotsDir);
+  if (!shotsRoot?.isDirectory()) {
+    throw new Error(`screenshots dir must be a real directory (missing, file or symlink): ${shotsDir}`);
+  }
+  let debugShots;
+  const scanDebugShots = async () => {
+    if (debugShots) return debugShots;
+    const workRoot = await lstatOrNull(workDir);
+    if (!workRoot?.isDirectory()) {
+      throw new Error(`flow work dir must be a real directory (missing, file or symlink): ${workDir}`);
+    }
+    debugShots = await takeScreenshotFiles(path.join(workDir, 'debug'));
+    return debugShots;
+  };
+  const debugDir = path.join(workDir, 'debug');
   const missing = [];
   for (const name of names) {
     const target = path.join(shotsDir, name);
-    const direct = await stat(target).then((s) => s.isFile() && s.size > 0, () => false);
-    if (direct) continue;
-    let source = null;
-    for await (const file of walkFiles(shotsDir)) {
-      if (path.basename(file) !== name) continue;
-      if (await stat(file).then((s) => s.isFile() && s.size > 0, () => false)) {
-        source = file;
-        break;
-      }
-    }
-    if (!source) {
+    if (await isPositiveRegularFile(target)) continue;
+    const candidates = (await scanDebugShots()).filter((file) => path.basename(file) === name);
+    if (candidates.length === 0) {
       missing.push(name);
       continue;
     }
-    await rename(source, target);
+    if (candidates.length > 1) {
+      throw new Error(`ambiguous takeScreenshot output for ${name} in ${debugDir}: ${candidates.join(', ')} — refusing to pick one; remove the stale duplicate and rerun the flow`);
+    }
+    if ((await lstatOrNull(target))?.isSymbolicLink()) {
+      throw new Error(`refusing to copy ${candidates[0]} over symlink ${target}`);
+    }
+    await copyFile(candidates[0], target);
   }
   if (missing.length > 0) {
     const present = [];
     for await (const file of walkFiles(shotsDir)) present.push(path.relative(shotsDir, file));
-    throw new Error(`takeScreenshot output missing or empty in ${shotsDir}: ${missing.join(', ')} (present: ${present.join(', ') || 'none'}; Maestro debug: ${path.join(workDir, 'debug')})`);
+    const debugFound = (debugShots ?? []).map((file) => path.relative(debugDir, file));
+    throw new Error(`takeScreenshot output missing or empty in ${shotsDir}: ${missing.join(', ')} (present: ${present.join(', ') || 'none'}; takeScreenshot files in ${debugDir}: ${debugFound.join(', ') || 'none'})`);
   }
   return names;
 }
