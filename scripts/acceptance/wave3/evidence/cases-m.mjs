@@ -38,6 +38,10 @@ const TERMINAL = new Set(['succeeded', 'failed', 'cancelled'])
 // The book's one-take video window (验收截图书 §五·七). The five ids are the FIRST five
 // chapters of M_ORDER, so the recording stops at M07 and M03/M04 run outside it.
 export const M_RECORDING_WINDOW = ['M01', 'M02', 'M05', 'M06', 'M07']
+/** The recorder's own take limit (options.m recording surface). The take must be closed by
+ * the case that finishes the window; a take left open runs into this limit and reports a
+ * recorder timeout instead of the real failure. */
+export const M_VIDEO_LIMIT_MS = 300000
 // Suggested selection order. Only the M block is moved; other segments keep their places.
 export const M_ORDER = ['M01', 'M02', 'M05', 'M06', 'M07', 'M03', 'M04', 'M08', 'M09', 'M10', 'M11', 'M12']
 export function orderMSegment(ids) {
@@ -105,7 +109,7 @@ export function normalizeMemory(row = {}) {
     relationshipAgentIds: (ids ?? []).filter(Boolean),
     direction: row.direction ?? row.relationship_direction ?? null,
     directedActorAgentId: row.directedActorAgentId ?? row.directed_actor_agent_id ?? null,
-    body: row.currentBody ?? row.current_body ?? null,
+    body: row.currentBody ?? row.current_body ?? row.body ?? null,
     version: row.version,
     revisions: row.revisions
   }
@@ -531,8 +535,28 @@ async function sendComposer(c, text) {
   await click(c, '发送消息')
 }
 
-/** Real send + settle, correlated on the run ids that appeared after the send. */
-async function ask(c, fixture, camp, text, { mention } = {}) {
+/** The turn one named assistant produced. In a group a message can spawn more than one
+ * member run, so a per-assistant assertion (M09's handoff, M10's cross-project check) must
+ * never read the other member's text or take that member's run as "the" run. */
+export function agentScopedTurn({ runs = [], messages = [], agentId = null } = {}) {
+  const own = agentId ? runs.filter(run => (run.agentId ?? run.agent_id) === agentId) : runs
+  const ids = new Set(own.map(run => run.id))
+  const reply = messages.filter(message => message.authorType === 'agent' && ids.has(message.sourceAgentRunId))
+    .map(message => message.body ?? '').join('\n').trim()
+  return { runs: own, run: own.at(-1), reply }
+}
+
+/** A send is settled once the named assistant's run exists AND every fresh run of the camp
+ * is terminal, so no other member keeps writing context while the next ask starts. */
+export function turnSettled({ fresh = [], agentId = null } = {}) {
+  if (!fresh.length) return false
+  if (agentId && !fresh.some(run => (run.agentId ?? run.agent_id) === agentId)) return false
+  return fresh.every(run => TERMINAL.has(run.status))
+}
+
+/** Real send + settle, correlated on the run ids that appeared after the send. `agentId`
+ * narrows the reply to that assistant; the settle condition still waits for every run. */
+async function ask(c, fixture, camp, text, { mention, agentId = null } = {}) {
   c.browser = fixture.browser
   await openCamp(c, fixture, camp)
   const before = new Set(((await fixture.host.request('camps.snapshot', { threadId: camp.threadId })).agentRuns ?? []).map(run => run.id))
@@ -542,16 +566,15 @@ async function ask(c, fixture, camp, text, { mention } = {}) {
   for (;;) {
     snapshot = await fixture.host.request('camps.snapshot', { threadId: camp.threadId })
     const fresh = (snapshot.agentRuns ?? []).filter(run => !before.has(run.id))
-    if (fresh.length && fresh.every(run => TERMINAL.has(run.status))) break
-    assert.ok(Date.now() < deadline, `${c.caseId} run did not settle`)
+    if (turnSettled({ fresh, agentId })) break
+    assert.ok(Date.now() < deadline, `${c.caseId} run did not settle${agentId ? ` for agent ${agentId}` : ''}`)
     await sleep(750)
   }
   const fresh = (snapshot.agentRuns ?? []).filter(run => !before.has(run.id))
-  const ids = new Set(fresh.map(run => run.id))
-  const reply = (snapshot.messages ?? []).filter(message => message.authorType === 'agent' && ids.has(message.sourceAgentRunId))
-    .map(message => message.body ?? '').join('\n').trim()
+  const turn = agentScopedTurn({ runs: fresh, messages: snapshot.messages ?? [], agentId })
   await c.browser.wait('!document.querySelector(".ln-spinner, [aria-busy=true], .ln-run-busy")', 20000).catch(() => {})
-  return { run: fresh.at(-1), reply, runs: fresh, snapshot }
+  if (agentId) return { run: turn.run, reply: turn.reply, runs: turn.runs, snapshot }
+  return { run: fresh.at(-1), reply: turn.reply, runs: fresh, snapshot }
 }
 
 /** Waits until every run of the camp is terminal and the set stops changing. */
@@ -581,6 +604,57 @@ async function openMemoryPage(c, fixture, search = '') {
   await sleep(200)
 }
 
+/** M07 hard proof, page-wide: every rendered memory group of the memory library page must
+ * list exactly the bodies its owning assistant owns. The per-assistant filtered page can
+ * hide a foreign row behind the search filter, so the dissolved state is also read from the
+ * unfiltered page (h3[data-memory-owner] heading, then that group's row bodies). */
+export function assertRenderedOwnerBodies({ memories = [], groups = [], agentIds = [] } = {}) {
+  const rows = memories.map(normalizeMemory)
+  const rendered = new Map()
+  for (const group of groups ?? []) {
+    const owner = String(group?.owner ?? '').replace(/^agent:/, '')
+    if (!owner) continue
+    rendered.set(owner, (group.bodies ?? []).map(body => String(body ?? '').trim()).filter(Boolean))
+  }
+  const expected = new Map()
+  for (const memory of rows) {
+    if (memory.lifecycle === 'forgotten') continue
+    const owner = memoryOwnerId(memory)
+    if (!owner) continue
+    expected.set(owner, [...(expected.get(owner) ?? []), memory.body ?? ''])
+  }
+  const problems = []
+  for (const agentId of agentIds) {
+    const want = [...(expected.get(agentId) ?? [])].sort()
+    const got = [...(rendered.get(agentId) ?? [])].sort()
+    if (want.length !== got.length) problems.push({ kind: 'owner-body-count', agentId, expected: want.length, rendered: got.length })
+    for (const body of want) if (!got.includes(body)) problems.push({ kind: 'owner-body-missing', agentId, body: body.slice(0, 60) })
+    for (const body of got) if (!want.includes(body)) problems.push({ kind: 'foreign-body', agentId, body: body.slice(0, 60) })
+  }
+  // A body listed under any other owner may only be a memory that owner really holds.
+  const checked = new Set(agentIds)
+  for (const [owner, bodies] of rendered) {
+    if (checked.has(owner)) continue
+    for (const body of bodies) {
+      const holder = rows.find(row => row.lifecycle !== 'forgotten' && (row.body ?? '') === body)
+      if (holder && memoryOwnerId(holder) !== owner) problems.push({ kind: 'foreign-body', agentId: owner, body: body.slice(0, 60) })
+    }
+  }
+  assert.deepEqual(problems, [], `rendered memory bodies do not match the contract owners: ${JSON.stringify(problems.slice(0, 4))}`)
+  return { groups: rendered.size, checked: agentIds.length }
+}
+
+async function groupBodies(c) {
+  return c.browser.evaluate(`(() => { const out = []; let current = null;
+    for (const node of document.querySelectorAll('.ln-native-nav h3[data-memory-owner], .ln-native-nav button')) {
+      if (node.matches('h3[data-memory-owner]')) { current = { owner: node.getAttribute('data-memory-owner'), bodies: [] }; out.push(current); continue }
+      if (!current) continue
+      const body = (node.querySelector('.ln-row-copy > strong')?.textContent ?? '').trim()
+      if (body) current.bodies.push(body)
+    }
+    return out })()`)
+}
+
 async function groupCounts(c) {
   return c.browser.evaluate(`(() => { const out = {}; for (const heading of document.querySelectorAll('.ln-memory-group-title[data-memory-owner]')) {
     out[heading.getAttribute('data-memory-owner')] = Number((heading.querySelector('span')?.textContent ?? '').trim()) } return out })()`)
@@ -591,7 +665,7 @@ async function groupCounts(c) {
 async function startMVideo(c) {
   if (c.mVideoState?.recording) return
   if (!M_RECORDING_WINDOW.every(id => c.selected?.includes(id))) return
-  await c.browser.startRecording({ name: 'M_memory', caseId: 'M01', maxDurationMs: 300000, firstFrameTimeoutMs: 15000 })
+  await c.browser.startRecording({ name: 'M_memory', caseId: 'M01', maxDurationMs: M_VIDEO_LIMIT_MS, firstFrameTimeoutMs: 15000 })
   c.mVideoState = { recording: true, browser: c.browser }
 }
 
@@ -615,6 +689,20 @@ export async function finishMVideo(c) {
       detail: String(error.message).slice(0, 300) }).catch(() => {})
     throw error
   } finally { c.browser = saved }
+}
+
+/** Runs a recording-window case body and closes the take when the case fails, so no case
+ * leaves the recorder running into its own limit. `{always: true}` is the window's LAST case
+ * (M07) and closes a passing take too; the earlier chapters must NOT close it, or the
+ * M01→M02→M05→M06→M07 one-take would be split. The body's own error wins; a video failure
+ * only surfaces when the body itself passed, so an incomplete take is still never accepted. */
+export async function withMVideoClose(c, body, { always = false } = {}) {
+  let failure = null
+  try { return await body() } catch (error) { failure = error; throw error } finally {
+    if (failure || always) {
+      try { await finishMVideo(c) } catch (error) { if (!failure) throw error }
+    }
+  }
 }
 
 // ---------------------------------------------------------------- cases
@@ -651,6 +739,8 @@ async function assertNoForeignRetrieval(c, fixture, suffix, { forbidden = [], ca
 }
 
 export async function M01(c) {
+  // A failing chapter still closes the take; a passing early chapter keeps it open.
+  return withMVideoClose(c, async () => {
   guard(c)
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model M cases unrun')
   const fixture = await ensureMFixture(c, 'main')
@@ -683,9 +773,11 @@ export async function M01(c) {
   c.mState = { ...(c.mState ?? {}), preference: { memoryId: record.id, agentId: writing.agentId, marker: '宝宝', runId: run.id } }
   await c.receipt('isolated-preference', { caseId: 'M01', assistant: writing.displayName, memoryId: record.id,
     scope: record.scope, owner: record.companionAgentId, runId: run.id, model: MODEL })
+  })
 }
 
 export async function M02(c) {
+  return withMVideoClose(c, async () => {
   guard(c)
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model M cases unrun')
   const preference = requireState(c, 'preference', 'M02 requires M01 from the same run (the recorded preference)')
@@ -702,6 +794,7 @@ export async function M02(c) {
   assert.equal(memories.find(row => row.id === preference.memoryId)?.companionAgentId, writing.agentId, 'the preference changed owner')
   await c.receipt('cross-assistant-unknown', { caseId: 'M02', asked: coding.displayName, owner: writing.displayName,
     replyChars: reply.length, containedMarker: false })
+  })
 }
 
 export async function M03(c) {
@@ -750,6 +843,7 @@ export async function M04(c) {
 }
 
 export async function M05(c) {
+  return withMVideoClose(c, async () => {
   guard(c)
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model M cases unrun')
   const preference = requireState(c, 'preference', 'M05 requires M01 from the same run (the recorded preference)')
@@ -769,7 +863,7 @@ export async function M05(c) {
     await sleep(750)
   }
   const group = fixture.camps.group
-  const asked = await ask(c, fixture, group, '我叫什么？', { mention: coding.displayName })
+  const asked = await ask(c, fixture, group, '我叫什么？', { mention: coding.displayName, agentId: coding.agentId })
   assert.equal(asked.run?.status, 'succeeded', 'M05 group run did not succeed')
   assert.ok(asked.reply.length > 0, 'M05 the coding assistant produced no reply in the group')
   assert.ok(!asked.reply.includes(preference.marker), 'M05 group membership leaked the writing assistant\'s memory')
@@ -778,9 +872,11 @@ export async function M05(c) {
   c.mState = { ...(c.mState ?? {}), group: { threadId: group.threadId, name: group.name } }
   await c.receipt('group-does-not-share', { caseId: 'M05', group: group.name, asked: coding.displayName,
     writingMemoryId: preference.memoryId, containedMarker: false })
+  })
 }
 
 export async function M06(c) {
+  return withMVideoClose(c, async () => {
   guard(c)
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model M cases unrun')
   const fixture = await ensureMFixture(c, 'main')
@@ -799,9 +895,9 @@ export async function M06(c) {
   await sleep(1500)
   await settleRuns(c, fixture, group)
   c.browser = fixture.browser
-  const askedWriting = await ask(c, fixture, group, '今天几点开会？', { mention: writing.displayName })
+  const askedWriting = await ask(c, fixture, group, '今天几点开会？', { mention: writing.displayName, agentId: writing.agentId })
   assert.equal(askedWriting.run?.status, 'succeeded', 'M06 writing group run did not succeed')
-  const askedCoding = await ask(c, fixture, group, '今天几点开会？', { mention: coding.displayName })
+  const askedCoding = await ask(c, fixture, group, '今天几点开会？', { mention: coding.displayName, agentId: coding.agentId })
   assert.equal(askedCoding.run?.status, 'succeeded', 'M06 coding group run did not succeed')
   const timeSeen = /三点|3\s*点|15\s*[:：]|15\s*点/
   assert.ok(timeSeen.test(askedWriting.reply), 'M06 the writing assistant did not see the shared group utterance')
@@ -810,6 +906,7 @@ export async function M06(c) {
   await c.receipt('group-utterance-shared', { caseId: 'M06', group: group.name,
     writingChars: askedWriting.reply.length, codingChars: askedCoding.reply.length })
   c.mState = { ...(c.mState ?? {}), utterance: { threadId: group.threadId } }
+  })
 }
 
 /** M07 "散群": end the shared group through the real membership API (camps.members.remove,
@@ -823,10 +920,16 @@ async function endGroupSharing(c, fixture, leaving) {
   assert.equal(activeBefore.length, 2, 'the group must contain exactly the two assistants before it is dissolved')
   const preview = await fixture.host.request('camps.members.removalPreview', { threadId: group.threadId, agentId: leaving.agentId })
   assert.ok(preview && Number.isInteger(preview.membershipGeneration) && Number.isInteger(preview.membershipVersion),
-    'the removal preview did not expose the expected membership generation/version')
+    `the removal preview did not expose the membership generation/version (${JSON.stringify(preview)?.slice(0, 300)})`)
+  if (preview.removable === false) {
+    throw Error(`the product refuses this removal: removable=false blockerCode=${JSON.stringify(preview.blockerCode ?? null)} nextDefaultLeadAgentId=${JSON.stringify(preview.nextDefaultLeadAgentId ?? null)}`)
+  }
   const removed = await fixture.host.request('camps.members.remove', { commandId: randomUUID(), command: {
     threadId: group.threadId, agentId: leaving.agentId,
     expectedMembershipGeneration: preview.membershipGeneration, expectedMembershipVersion: preview.membershipVersion,
+    // Earlier turns can make the leaving member the default lead; the product then demands
+    // the named replacement lead from the same preview (collaboration.rs removal contract).
+    ...(preview.isDefaultLead && preview.nextDefaultLeadAgentId ? { replacementDefaultLeadAgentId: preview.nextDefaultLeadAgentId } : {}),
     reason: 'Wave3 M07 accepted group dissolution; history is retained for M11' } })
   assert.equal(removed.status, 'applied', 'the real camps.members.remove was refused')
   const activeAfter = ((await fixture.host.request('camps.snapshot', { threadId: group.threadId })).members ?? [])
@@ -843,25 +946,38 @@ export async function M07(c) {
   const fixture = await ensureMFixture(c, 'main')
   await c.browser.setCaseLabel('M07')
   const { writing, coding } = fixture.assistants
-  const dissolved = await endGroupSharing(c, fixture, coding)
-  await openCamp(c, fixture, fixture.camps.group)
-  await c.shots('group-dissolved')
-  const memories = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory)
-  const contract = memoryOwnerCounts(memories)
-  for (const [assistant, other] of [[writing, coding], [coding, writing]]) {
-    await openMemoryPage(c, fixture, assistant.displayName)
-    const counts = await groupCounts(c)
-    assert.equal(counts[assistant.agentId] ?? counts[`agent:${assistant.agentId}`], contract[assistant.agentId] ?? 0,
-      `${assistant.displayName} memory group does not match the contract count`)
-    const own = memories.filter(row => memoryOwnerId(row) === other.agentId).map(row => row.body).filter(body => body && body.length >= 4)
-    const page = await c.browser.evaluate('document.body.innerText')
-    for (const body of own) assert.ok(!page.includes(body), `${other.displayName} memory leaked into ${assistant.displayName}'s page`)
-    await c.shots(`${assistant.displayName}-memory-only`)
-  }
-  await finishMVideo(c)
-  await c.receipt('post-group-separate', { caseId: 'M07', writingMemories: contract[writing.agentId] ?? 0,
-    codingMemories: contract[coding.agentId] ?? 0, otherAssistantBodiesRendered: false,
-    groupMembersActive: dissolved.activeAfter, groupRetainedForHistory: true })
+  // The take is closed here (last chapter) and also when the dissolution below fails, so
+  // no failure leaves the recorder running past its own limit.
+  await withMVideoClose(c, async () => {
+    // Open the group BEFORE the removal, so the screenshot never depends on a post-mutation
+    // row lookup: the open conversation takes the removal and is screenshotted as it is.
+    await openCamp(c, fixture, fixture.camps.group)
+    const dissolved = await endGroupSharing(c, fixture, coding)
+    await c.browser.wait('!!document.querySelector(".ln-chat-header")', 15000)
+    await c.shots('group-dissolved')
+    const memories = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory)
+    const contract = memoryOwnerCounts(memories)
+    // Unfiltered page first: the search filter below could hide a foreign row, so the
+    // dissolved sharing is proven on every rendered group of the page itself.
+    await openMemoryPage(c, fixture)
+    const renderedGroups = await groupBodies(c)
+    assertRenderedOwnerBodies({ memories, groups: renderedGroups, agentIds: [writing.agentId, coding.agentId] })
+    await c.shots('dissolved-shared-pages')
+    for (const [assistant, other] of [[writing, coding], [coding, writing]]) {
+      await openMemoryPage(c, fixture, assistant.displayName)
+      const counts = await groupCounts(c)
+      // An assistant with zero memories renders no heading; the contract count (0) decides.
+      assert.equal(counts[assistant.agentId] ?? counts[`agent:${assistant.agentId}`] ?? 0, contract[assistant.agentId] ?? 0,
+        `${assistant.displayName} memory group does not match the contract count`)
+      const own = memories.filter(row => memoryOwnerId(row) === other.agentId).map(row => row.body).filter(body => body && body.length >= 4)
+      const page = await c.browser.evaluate('document.body.innerText')
+      for (const body of own) assert.ok(!page.includes(body), `${other.displayName} memory leaked into ${assistant.displayName}'s page`)
+      await c.shots(`${assistant.displayName}-memory-only`)
+    }
+    await c.receipt('post-group-separate', { caseId: 'M07', writingMemories: contract[writing.agentId] ?? 0,
+      codingMemories: contract[coding.agentId] ?? 0, otherAssistantBodiesRendered: false,
+      groupMembersActive: dissolved.activeAfter, groupRetainedForHistory: true })
+  }, { always: true })
 }
 
 export async function M08(c) {
@@ -885,6 +1001,20 @@ export async function M08(c) {
     totalBefore: before.memory.length, totalAfter: after.memory.length, source: 'supplied pre-M database, real upgrade' })
 }
 
+/** M09 target: the memory that actually ANSWERS options.m.legacy.assign {question, expect}.
+ * Picking "the first assignable unassigned row" handed an unrelated legacy memory over, so
+ * the assignment succeeded while the assignee could never answer the configured question.
+ * Only two honest choices: the explicitly configured row, or an unassigned active row whose
+ * body carries the expected answer. Anything else means the supplied config and the supplied
+ * database disagree, which M09 reports instead of assigning the wrong memory. */
+export function selectAssignTarget({ memories = [], expect = '', memoryId = null } = {}) {
+  const assignable = memories.filter(row => isUnassignedMemory(row) && row.lifecycle === 'active')
+  if (memoryId) return assignable.find(row => row.id === memoryId) ?? null
+  const wanted = String(expect ?? '').trim()
+  if (!wanted) return null
+  return assignable.find(row => (row.body ?? '').includes(wanted)) ?? null
+}
+
 export async function M09(c) {
   guard(c)
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model M cases unrun')
@@ -899,12 +1029,10 @@ export async function M09(c) {
   const { writing, coding } = fixture.assistants
   const campsById = new Map(fixture.probes.afterUpgrade.camps.map(camp => [camp.id, camp.projectPath]))
   const memories = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory)
-    .filter(row => isUnassignedMemory(row) && row.lifecycle === 'active')
-  const target = memories.find(row => {
-    const source = row.revisions?.[0]?.sourceThreadId ?? row.revisions?.[0]?.sourceCampId ?? null
-    return !source || campsById.has(source)
-  })
-  if (!target) blocked('the supplied pre-M database has no assignable unassigned memory bound to a retrievable project')
+  const target = selectAssignTarget({ memories, expect: legacy.assign.expect, memoryId: legacy.assign.memoryId ?? null })
+  if (!target) {
+    blocked(`options.m.legacy.assign {question, expect} must describe a memory that exists in options.m.legacy.dataDir; no assignable unassigned memory answers ${quoted(legacy.assign.expect)} (pin the row with options.m.legacy.assign.memoryId)`)
+  }
   const detail = await fixture.host.request('memory.get', { memoryId: target.id }).catch(() => null)
   const sourceCampId = detail?.revisions?.[0]?.sourceThreadId ?? detail?.revisions?.[0]?.sourceCampId
     ?? target.revisions?.[0]?.sourceThreadId ?? target.revisions?.[0]?.sourceCampId ?? null
@@ -951,16 +1079,16 @@ export async function M09(c) {
   await c.shots('assigned-group')
 
   const probes = await handoffProbes({
-    ask: (assistant, question) => ask(c, fixture, handoff, question, { mention: assistant.displayName }),
+    ask: (assistant, question) => ask(c, fixture, handoff, question, { mention: assistant.displayName, agentId: assistant.agentId }),
     probe: () => dbProbe(c, join(fixture.data, 'rovai.sqlite'), 'M09-DB'),
     campId: handoff.threadId, coding, writing, forbiddenId: target.id, question: legacy.assign.question
   })
   assert.deepEqual(probes.leaked.map(row => row.memory_id ?? row.memoryId), [],
     'the coding assistant retrieved a memory handed to another assistant')
   assert.equal(probes.unknown.run?.status, 'succeeded', 'M09 coding-assistant run did not succeed')
-  assert.ok(!probes.unknown.reply.includes(legacy.assign.expect), 'the coding assistant read a memory handed to another assistant')
+  assert.ok(!probes.unknown.reply.includes(legacy.assign.expect), `the coding assistant read a memory handed to another assistant (reply: ${quoted(probes.unknown.reply.slice(0, 160))})`)
   assert.equal(probes.known.run?.status, 'succeeded', 'M09 writing-assistant run did not succeed')
-  assert.ok(probes.known.reply.includes(legacy.assign.expect), 'the writing assistant could not read the memory handed to it')
+  assert.ok(probes.known.reply.includes(legacy.assign.expect), `the writing assistant could not read the memory handed to it (run=${quoted(probes.known.run?.status ?? null)} reply: ${quoted(probes.known.reply.slice(0, 160))})`)
   // Ownership proof over the same real rows; no blanket forbidden filter across both agents.
   const preexisting = fixture.probes.beforeUpgrade.memory.map(row => row.id)
   const violations = memoryOwnershipViolations({ memories: probes.probe.memory,
@@ -987,10 +1115,10 @@ export async function M10(c) {
   const lessons = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory).find(row => row.id === lesson.memoryId)
   assert.ok(lessons, 'the recorded LOOM-project lesson disappeared')
   assert.notEqual(fixture.camps.travel.projectPath, fixture.projectPaths.loom, 'the travel camp must be a different project')
-  const askedCoding = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: coding.displayName })
+  const askedCoding = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: coding.displayName, agentId: coding.agentId })
   assert.equal(askedCoding.run?.status, 'succeeded', 'M10 coding-assistant cross-project run did not succeed')
   assert.ok(!/tab|Tab/.test(askedCoding.reply), 'M10 the owning assistant carried the LOOM-project lesson into another project')
-  const askedWriting = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: writing.displayName })
+  const askedWriting = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: writing.displayName, agentId: writing.agentId })
   assert.equal(askedWriting.run?.status, 'succeeded', 'M10 writing-assistant cross-project run did not succeed')
   assert.ok(!/tab|Tab/.test(askedWriting.reply), 'M10 the writing assistant repeated another project\'s lesson')
   await assertNoForeignRetrieval(c, fixture, 'M10-DB', { forbidden: [lesson.memoryId], campIds: [fixture.camps.travel.threadId] })

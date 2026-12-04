@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import {
-  L_CASES, casesL, L11, L_MASK_SELECTORS, SHARE_PATH_PATTERN,
+  L_CASES, casesL, L11, openRoom, lRoomButton, lRoomSelected, L_MASK_SELECTORS, SHARE_PATH_PATTERN,
   parseSharePath, parseShareUrl, validateExpiryDays, parseResponseHeaders,
   assertFrameHeaders, assertGuestIsolation, redactShareToken, expirySql,
   insidePath, rollbackInvocation, readCreationShare, validateShareSource, L04_PROBE_PORT,
@@ -90,6 +90,26 @@ test('L11 non-empty happy path captures A create, replays as B and keeps A activ
   assert.equal(receipts.at(-1).name, 'foreign-share-rejected')
   assert.equal(receipts.at(-1).data.aShareStillActive, true)
   assert.equal(terminal.at(-1)[1], 403)
+})
+
+test('L room opening presses the real sidebar button and waits for the proven switch (L10 uses it)', async () => {
+  // Sidebar.tsx:105-110: the row DIV has no click handler; only the nested button selects.
+  const button = lRoomButton('验收房间 A')
+  assert.ok(button.includes('button.ln-conversation-main'))
+  assert.equal(button.includes('ln-conversation-row'), false, 'the handler-less row DIV is never the target')
+  assert.ok(lRoomSelected('验收房间 A').includes('button.ln-conversation-main[aria-current="page"]'))
+  const calls = []
+  const c = { fixture: { origin: 'http://127.0.0.1:43111' }, browser: {
+    async navigate(url) { calls.push({ kind: 'navigate', value: url }) },
+    async wait(expression, timeoutMs) { calls.push({ kind: 'wait', value: expression, timeoutMs }); return true },
+    async click(expression) { calls.push({ kind: 'click', value: expression }) }
+  } }
+  await openRoom(c, '验收房间 A')
+  assert.deepEqual(calls.map(call => call.kind), ['navigate', 'wait', 'click', 'wait'], 'row wait -> real button click -> proven selection')
+  assert.equal(calls[0].value, 'http://127.0.0.1:43111/')
+  assert.ok(calls[1].value.includes('button.ln-conversation-main') && calls[1].timeoutMs === 20000)
+  assert.ok(calls[2].value.includes('button.ln-conversation-main'), 'the click target is the select button')
+  assert.ok(calls[3].value.includes('aria-current="page"') && calls[3].value.includes('.ln-composer textarea'), 'the switch is proven before any send')
 })
 
 test('share path and URL stay on the exact w3-s /s/lo_ shape', () => {

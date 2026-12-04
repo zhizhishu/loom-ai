@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseOrphanSamples, parseSessionEnv, rWatchOptions, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, R01, R06, R10, R11, R12 } from './cases-r.mjs'
+import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseOrphanSamples, parseSessionEnv, rWatchOptions, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, R01, R06, R10, R11, R12 } from './cases-r.mjs'
 
 const item = { runtime: 'codex', memberId: 'member-c', threadId: 'thread-c', missionId: 'mission-c', workspaceId: 'workspace-c', workspaceRoot: '/home/loom-b1/work' }
 const fixture = { aBoundary: 'cloud:A', bBoundary: 'desk:B', nodeId: 'node-B', cases: [item, { ...item, runtime: 'claude' }, { ...item, runtime: 'pi' }, { ...item, runtime: 'dsh' }] }
@@ -141,6 +141,32 @@ test('R06 needs the explicit claude isolation switch; R12 needs in-session run r
   assertReceiptClock({ caseId: 'R03', startedAt: '2026-01-01T00:00:01Z', finishedAt: '2026-01-01T00:00:02Z' })
   assert.throws(() => assertReceiptClock({ caseId: 'R04', startedAt: null, finishedAt: null }), /not parseable/, 'null clocks never pass')
   assert.throws(() => assertReceiptClock({ caseId: 'R05', startedAt: '2026-01-01T00:00:02Z', finishedAt: '2026-01-01T00:00:01Z' }), /precedes/, 'end-before-start never passes')
+})
+
+test('R room opening presses the real sidebar button and proves the switch, never the row DIV', () => {
+  // Sidebar.tsx:105-110: the row DIV has no click handler; only the nested button selects.
+  const button = roomButton('主助手 · 验收')
+  assert.ok(button.includes('button.ln-conversation-main'), 'the click target must be the select button')
+  assert.equal(button.includes('ln-conversation-row'), false, 'the handler-less row DIV is never the target')
+  assert.ok(button.indexOf("getAttribute('title') === want") < button.indexOf('includes(want)'), 'exact title match comes before the substring fallback')
+  const selected = roomSelected('主助手 · 验收')
+  assert.ok(selected.includes('button.ln-conversation-main[aria-current="page"]'), 'selection is proven by the product aria-current state')
+  assert.ok(selected.includes('.ln-identity-pill strong'), 'the rendered room heading must be that room')
+  assert.ok(selected.includes('.ln-composer textarea'), 'the composer must be ready before the send')
+})
+
+test('R10 approval buttons are scoped to the pending card and allow-once WINS structurally', () => {
+  const allow = approvalPendingButtons(true)
+  assert.ok(allow.includes('.ln-approval-request[data-state="pending"]'), 'the pending card scopes the search')
+  assert.ok(allow.includes("buttons.filter(e => e.classList.contains('is-once'))"), 'allow-once is selected by its product class')
+  assert.ok(allow.includes('return once.length ? once : buttons.filter('), 'the is-once set alone is returned; the label filter is only the empty fallback')
+  assert.ok(allow.indexOf("classList.contains('is-once')") < allow.indexOf('允许'), 'structure is decided before any label text')
+  assert.equal(/classList\.contains\('is-once'\)\s*\|\|/.test(allow), false, 'never an OR that lets is-persistent into the allow press')
+  assert.equal(allow.includes('querySelectorAll("button")'), false, 'never a document-wide 允许 match')
+  const deny = approvalPendingButtons(false)
+  assert.ok(deny.includes('.ln-approval-request[data-state="pending"]') && deny.includes('拒绝'))
+  assert.equal(deny.includes('is-once'), false, 'deny carries no allow class')
+  assert.ok(REFUSAL_PRESENTED.includes('.ln-approval-result[data-state="denied"]'), 'the denial presentation check is unchanged')
 })
 
 // --- R06 end-to-end wiring: the real R06 -> sharedRuntimeCase path with a cached

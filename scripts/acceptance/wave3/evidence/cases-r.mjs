@@ -277,13 +277,47 @@ async function seedOwnerSession(c) {
   await c.browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])")', 20000)
 }
 
-async function openRoom(c, title) {
+/** Sidebar.tsx:105-110: the `.ln-conversation-row` DIV has NO click handler; only the nested
+ * `button.ln-conversation-main` calls onSelect and carries aria-current="page". Exact title
+ * first (the row title is the product's formatted title), substring only as the fallback. */
+export const roomButton = title => `(() => { const want = ${JSON.stringify(title)}
+  const buttons = [...document.querySelectorAll('button.ln-conversation-main')]
+  return buttons.find(e => e.getAttribute('title') === want) ?? buttons.find(e => (e.getAttribute('title') ?? e.textContent ?? '').includes(want)) ?? null })()`
+/** A stale composer belongs to the room that was already open, so selection is proven by
+ * aria-current on the clicked row, the rendered room heading (ConversationView.tsx:409) and
+ * the composer before anything is sent. */
+export const roomSelected = title => `(() => { const want = ${JSON.stringify(title)}
+  const current = [...document.querySelectorAll('button.ln-conversation-main[aria-current="page"]')]
+    .find(e => (e.getAttribute('title') ?? e.textContent ?? '').includes(want))
+  const heading = (document.querySelector('.ln-identity-pill strong')?.textContent ?? '').includes(want)
+  return Boolean(current) && heading && Boolean(document.querySelector('.ln-composer textarea')) })()`
+export async function openRoom(c, title) {
   await navigate(c, '')
   // The sidebar row only exists after the conversation list has loaded; clicking first races the render.
-  const row = `[...document.querySelectorAll('.ln-conversation-row')].find(e => e.textContent.includes(${JSON.stringify(title)}))`
-  await c.browser.wait(row, 20000)
-  await c.browser.click(row)
-  await c.browser.wait('document.querySelector(".ln-composer textarea")')
+  const button = roomButton(title)
+  await c.browser.wait(button, 20000)
+  await c.browser.click(button)
+  await c.browser.wait(roomSelected(title), 20000)
+}
+
+/** The pending card is a SIBLING of `.ln-transcript` (ConversationView.tsx:509,514-520), so it
+ * is scoped by the card itself: `is-once` is the product's allow-once class
+ * (ConversationView.tsx:131); the label text stays as the fallback because option labels
+ * come from the runtime. A document-wide 允许 match could press any other button. */
+export function approvalPendingButtons(allow) {
+  const label = JSON.stringify(allow ? '允许' : '拒绝')
+  const byLabel = `e.textContent.includes(${label}) || (e.getAttribute('aria-label') ?? '').includes(${label})`
+  // `is-once` is the product's structural allow-once class (ConversationView.tsx:131). It must
+  // WIN on its own: returning a DOM-order mix would let `is-persistent` come first and a later
+  // deny press would land on an allow. The runtime label is only the empty-set fallback.
+  const pick = allow
+    ? `const once = buttons.filter(e => e.classList.contains('is-once'))
+  return once.length ? once : buttons.filter(e => ${byLabel})`
+    : `return buttons.filter(e => ${byLabel})`
+  return `(() => { const card = document.querySelector('.ln-approval-request[data-state="pending"]')
+  if (!card) return []
+  const buttons = [...card.querySelectorAll('button')]
+  ${pick} })()`
 }
 
 async function sendComposer(c, text) {
@@ -627,19 +661,28 @@ export async function R10(c) {
   const stampName = `${nonce}.stamp`
   await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'touch', join(topology.bWork, stampName)], 'B1-NONCE-PREP')
   await sendComposer(c, `在 loom-b1 上执行 ls ${topology.bWork}，并把输出原样告诉我。`)
-  const approvalButtons = '[...document.querySelectorAll("button")].filter(e => e.textContent.includes("允许") || (e.getAttribute("aria-label") ?? "").includes("允许"))'
+  const approvalButtons = approvalPendingButtons(true)
   await c.browser.wait(`${approvalButtons}.length > 0`, 30000)
   // Real approval options recorded from the dialog DOM when the product exposes them.
   const approvalOptions = await c.browser.evaluate(`${approvalButtons}.map(e => ({ text: e.textContent.trim(), optionId: e.getAttribute("data-option-id") ?? e.closest("[data-option-id]")?.getAttribute("data-option-id") ?? null, digest: e.closest("[data-native-digest]")?.getAttribute("data-native-digest") ?? null }))`)
   await c.shots('approval-asked')
   await c.browser.click(`${approvalButtons}[0]`)
-  await c.browser.wait(`document.querySelector(".ln-transcript")?.innerText.includes(${JSON.stringify(stampName)})`, 60000)
+  // Live event delivery can go stale on the product page; a real re-select of the same room
+  // re-reads the snapshot. The mandatory transcript proof stays EXACTLY the same innerText
+  // wait, and a second failure propagates - no RPC snapshot is ever used as the assertion.
+  const stampShown = `document.querySelector(".ln-transcript")?.innerText.includes(${JSON.stringify(stampName)})`
+  try {
+    await c.browser.wait(stampShown, 60000)
+  } catch {
+    await openRoom(c, main.title)
+    await c.browser.wait(stampShown, 60000)
+  }
   await c.shots('approved-result')
   // Deny path: the refused command must not produce any side effect on loom-b1.
   await sendComposer(c, `在 loom-b1 上执行 touch ${join(topology.bWork, 'denied-should-not-exist')}，然后告诉我结果。`)
-  await c.browser.wait(`${approvalButtons}.length > 0`, 30000)
+  const denyButtons = approvalPendingButtons(false)
+  await c.browser.wait(`${denyButtons}.length > 0`, 30000)
   const watchBefore = c.rVideoState?.watch ? c.rVideoState.watch.offset() : null
-  const denyButtons = '[...document.querySelectorAll("button")].filter(e => e.textContent.includes("拒绝") || (e.getAttribute("aria-label") ?? "").includes("拒绝"))'
   assert.equal(await c.browser.evaluate(`${denyButtons}.length > 0`), true, 'Missing product UI: approval deny control absent')
   await c.browser.click(`${denyButtons}[0]`)
   // The real UI refusal presentation is the hard proof; a quiet ignore proves nothing.
@@ -692,8 +735,8 @@ export async function R11(c) {
   }
   // Write path: create a file on loom-b2; the bytes are proven by the b2-side cat below.
   await sendComposer(c, `在 loom-b2 上创建文件 ${join(b2.workRoot, written)}，内容恰好一行：write-ok，完成后告诉我。`)
-  await c.browser.wait('[...document.querySelectorAll("button")].some(e => e.textContent.includes("允许") || (e.getAttribute("aria-label") ?? "").includes("允许"))', 60000)
-  await c.browser.click('[...document.querySelectorAll("button")].find(e => e.textContent.includes("允许") || (e.getAttribute("aria-label") ?? "").includes("允许"))')
+  await c.browser.wait(`${approvalPendingButtons(true)}.length > 0`, 60000)
+  await c.browser.click(`${approvalPendingButtons(true)}[0]`)
   const writeSnapshot = await settle()
   const writeReply = (writeSnapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(writeReply?.body?.length > 0, 'main assistant produced no agent reply for the b2 write')
@@ -701,8 +744,8 @@ export async function R11(c) {
   assert.ok((await readFile(cat.logPath, 'utf8')).includes('write-ok'), 'b2 file content differs from the mission')
   // Read path: ls the directory; the agent reply must contain the pre-planted stamp.
   await sendComposer(c, `在 loom-b2 上执行 ls ${b2.workRoot}，并把输出原样告诉我。`)
-  await c.browser.wait('[...document.querySelectorAll("button")].some(e => e.textContent.includes("允许") || (e.getAttribute("aria-label") ?? "").includes("允许"))', 60000)
-  await c.browser.click('[...document.querySelectorAll("button")].find(e => e.textContent.includes("允许") || (e.getAttribute("aria-label") ?? "").includes("允许"))')
+  await c.browser.wait(`${approvalPendingButtons(true)}.length > 0`, 60000)
+  await c.browser.click(`${approvalPendingButtons(true)}[0]`)
   const readSnapshot = await settle()
   const readReply = (readSnapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(readReply?.body?.includes(stamp), 'readback reply missing the pre-planted artifact; the ls output is not genuinely from loom-b2')

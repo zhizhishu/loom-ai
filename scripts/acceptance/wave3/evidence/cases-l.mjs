@@ -359,10 +359,27 @@ async function ensureB(c) {
   assert.notEqual(me.json?.user?.role, 'owner', 'member B must not be the owner')
   return currentToken(c)
 }
-async function openRoom(c, title) {
-  await navigateW(c)
-  await c.browser.click(`[...document.querySelectorAll('.ln-conversation-row')].find(e => e.textContent.includes(${quoted(title)}))`)
-  await c.browser.wait('document.querySelector(".ln-composer textarea")')
+/** Sidebar.tsx:105-110: the `.ln-conversation-row` DIV has NO click handler; only the nested
+ * `button.ln-conversation-main` calls onSelect and carries aria-current="page". Exact title
+ * first (the row title is the product's formatted title), substring only as the fallback. */
+export const lRoomButton = title => `(() => { const want = ${quoted(title)}
+  const buttons = [...document.querySelectorAll('button.ln-conversation-main')]
+  return buttons.find(e => e.getAttribute('title') === want) ?? buttons.find(e => (e.getAttribute('title') ?? e.textContent ?? '').includes(want)) ?? null })()`
+/** A stale composer belongs to the room that was already open, so selection is proven by
+ * aria-current on the clicked row, the rendered room heading (ConversationView.tsx:409) and
+ * the composer before anything is sent. */
+export const lRoomSelected = title => `(() => { const want = ${quoted(title)}
+  const current = [...document.querySelectorAll('button.ln-conversation-main[aria-current="page"]')]
+    .find(e => (e.getAttribute('title') ?? e.textContent ?? '').includes(want))
+  const heading = (document.querySelector('.ln-identity-pill strong')?.textContent ?? '').includes(want)
+  return Boolean(current) && heading && Boolean(document.querySelector('.ln-composer textarea')) })()`
+export async function openRoom(c, title, origin = c.fixture.origin) {
+  await navigateAt(c, origin)
+  // The row only exists after the conversation list has loaded; clicking before that races the render.
+  const button = lRoomButton(title)
+  await c.browser.wait(button, 20000)
+  await c.browser.click(button)
+  await c.browser.wait(lRoomSelected(title), 20000)
 }
 async function openAttachmentShare(c) {
   const name = basename(requireValue(c.options.pdf, 'Supply --pdf (W08 attachment) for the L segment'))
@@ -1060,8 +1077,7 @@ export async function L10(c) {
     }))(${JSON.stringify({ token: session.token, ownerId: session.ownerId, expiresAt: null })})`)
     await browser.navigate(endpoint + '/')
     await browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])")', 30000)
-    await browser.click(`[...document.querySelectorAll('.ln-conversation-row')].find(e => e.textContent.includes(${quoted(pi.roomTitle)}))`)
-    await browser.wait('document.querySelector(".ln-composer textarea")', 20000)
+    await openRoom(c, pi.roomTitle, endpoint) // real sidebar-button click + proven selection wait
     const baseline = await requestAt(endpoint, session.token, 'threads.open', { threadId: pi.threadId, traceId: randomUUID() })
     const baselineIds = new Set((baseline.agentRuns ?? []).map(run => run.id))
     const marker = `LOOM-L10-${randomUUID()}`

@@ -3,12 +3,16 @@
 // the landed product (memory.list camelCase and SQLite snake_case).
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   M_ORDER, M_RECORDING_WINDOW, resolveMProvider, gatewayKey, normalizeMemory, isUnassignedMemory,
   memoryOwnerId, memoryOwnerCounts, memoryOwnershipViolations, parseDbProbe, assertUpgradePreserved,
   assertSnapshotMatchesPreAssignment, assertNoRowsLost, missingMChapters, assignOperationSeen, orderMSegment, chooseLoginSurface, handoffProbes, M11_QUERY,
   parseM11Output, m11TerminalViolations, M01, M02, M03, M04, M05, M06, M07, M08, M09,
-  M10, M11, M12, casesM, finishMVideo
+  M10, M11, M12, casesM, finishMVideo, withMVideoClose, agentScopedTurn, selectAssignTarget,
+  turnSettled, assertRenderedOwnerBodies, M_VIDEO_LIMIT_MS
 } from './cases-m.mjs'
 
 const blocked = error => error?.blocked === true
@@ -232,3 +236,119 @@ test('resolveMProvider never reads the gateway key out of the options file', () 
   assert.equal(JSON.stringify(provider).includes('sk-should-not-be-read'), false)
   assert.equal(provider.gatewayEnv, 'OCT_API_KEY')
 })
+
+test('a group turn is read per assistant, so one member never answers for another (M09/M10)', () => {
+  const runs = [{ id: 'r1', agentId: 'agent-coding', status: 'succeeded' }, { id: 'r2', agentId: 'agent-writing', status: 'succeeded' }]
+  const messages = [{ authorType: 'agent', sourceAgentRunId: 'r1', body: '不知道' }, { authorType: 'agent', sourceAgentRunId: 'r2', body: '答案：莫斯科' },
+    { authorType: 'owner', sourceAgentRunId: null, body: '问题' }]
+  const codingTurn = agentScopedTurn({ runs, messages, agentId: 'agent-coding' })
+  assert.deepEqual(codingTurn.runs.map(run => run.id), ['r1'], 'only the asked assistant\'s run may settle the wait')
+  assert.equal(codingTurn.run.id, 'r1')
+  assert.equal(codingTurn.reply, '不知道', 'the other member\'s answer must never be read as the asked assistant\'s reply')
+  const writingTurn = agentScopedTurn({ runs, messages, agentId: 'agent-writing' })
+  assert.equal(writingTurn.reply, '答案：莫斯科')
+  // Without an agent the previous behaviour (every fresh run) is unchanged.
+  const all = agentScopedTurn({ runs, messages })
+  assert.equal(all.runs.length, 2)
+  assert.equal(all.run.id, 'r2')
+  assert.equal(all.reply, '不知道\n答案：莫斯科')
+  // An assistant that produced no run is empty, never the other member's text.
+  assert.deepEqual(agentScopedTurn({ runs, messages, agentId: 'agent-main' }), { runs: [], run: undefined, reply: '' })
+})
+
+test('a passing early chapter keeps the one-take open, a failing one closes it (M01-M06)', async () => {
+  assert.equal(M_VIDEO_LIMIT_MS, 300000, 'the recorder take limit is the runner limit, not a book claim')
+  const dir = await mkdtemp(join(tmpdir(), 'm-video-'))
+  try {
+    const full = join(dir, 'chapters-full.txt'), partial = join(dir, 'chapters-partial.txt')
+    await writeFile(full, ['00:00 M01', '00:40 M02', '01:20 M05', '01:50 M06', '02:30 M07'].join('\n'))
+    await writeFile(partial, ['00:00 M01', '00:40 M02'].join('\n'))
+    const context = chapters => {
+      let stops = 0
+      const out = { mVideoState: { recording: true, browser: { stopRecording: async () => { stops += 1; return { videoPath: join(dir, 'M_memory.mp4'), chaptersPath: chapters } } } },
+        browser: {}, files: [], receipts: [], stops: () => stops }
+      out.addFile = path => out.files.push(path)
+      out.receipt = async (name, data) => out.receipts.push({ name, data })
+      return out
+    }
+    // THE one-take: a passing early chapter must NOT stop the recorder.
+    const passing = context(full)
+    await withMVideoClose(passing, async () => 'ok')
+    assert.equal(passing.stops(), 0, 'a passing M01/M02/M05/M06 must leave the take running')
+    assert.equal(passing.mVideoState.recording, true)
+    // A failing chapter closes the take exactly once, and its own error survives the close.
+    const failed = context(full), failure = Error('M02 coding-assistant run did not succeed')
+    await assert.rejects(withMVideoClose(failed, async () => { throw failure }), error => error === failure)
+    assert.equal(failed.stops(), 1, 'a failing chapter must close the take')
+    assert.equal(failed.mVideoState.recording, false)
+    // M07 closes a passing take, and an incomplete take is still a failure with a receipt.
+    const closing = context(full)
+    await withMVideoClose(closing, async () => 'ok', { always: true })
+    assert.equal(closing.stops(), 1, 'the last chapter of the window closes the take')
+    assert.equal(closing.files.length, 2, 'the finished take is exported')
+    assert.deepEqual(closing.receipts, [], 'a complete take records no failure')
+    const incomplete = context(partial)
+    await assert.rejects(withMVideoClose(incomplete, async () => {}, { always: true }), /missing chapters: M05,M06,M07/)
+    assert.equal(incomplete.receipts[0].name, 'recording-failure', 'the incomplete take is receipted, never spliced')
+    // No recording at all stays a no-op.
+    await withMVideoClose({}, async () => {})
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('a send settles only when the asked run exists and every fresh run is terminal', () => {
+  const running = { id: 'r2', agentId: 'agent-writing', status: 'running' }
+  const done = { id: 'r2', agentId: 'agent-writing', status: 'succeeded' }
+  assert.equal(turnSettled({ fresh: [{ id: 'r1', agentId: 'agent-coding', status: 'succeeded' }], agentId: 'agent-writing' }), false,
+    'another member finishing first must not settle the wait for the asked assistant')
+  assert.equal(turnSettled({ fresh: [{ id: 'r1', agentId: 'agent-coding', status: 'running' }, done], agentId: 'agent-writing' }), false,
+    'a still-running member run keeps the camp unsettled for the next ask')
+  assert.equal(turnSettled({ fresh: [done], agentId: 'agent-writing' }), true)
+  assert.equal(turnSettled({ fresh: [] }), false)
+  assert.equal(turnSettled({ fresh: [done] }), true, 'without an agent id every fresh run decides')
+  assert.equal(turnSettled({ fresh: [{ id: 'r3', agentId: 'agent-coding', status: 'failed' }] }), true, 'failed is terminal')
+})
+
+test('M07 proves the unfiltered page: every rendered group lists exactly its owner\'s bodies', () => {
+  const memories = [
+    { id: 'w1', lifecycle: 'active', scope: 'companion', companionAgentId: 'agent-writing', currentBody: '以后叫我宝宝' },
+    { id: 'c1', lifecycle: 'active', scope: 'companion', companionAgentId: 'agent-coding', currentBody: '代码评审搭档' },
+    { id: 'gone', lifecycle: 'forgotten', scope: 'companion', companionAgentId: 'agent-writing', currentBody: '已遗忘' }
+  ]
+  const agentIds = ['agent-writing', 'agent-coding']
+  const owned = [{ owner: 'agent-writing', bodies: ['以后叫我宝宝'] }, { owner: 'agent-coding', bodies: ['代码评审搭档'] }]
+  assert.deepEqual(assertRenderedOwnerBodies({ memories, groups: owned, agentIds }), { groups: 2, checked: 2 })
+  // M07 hands ALREADY normalized memories to the helper, so normalization must be idempotent.
+  const normalized = memories.map(normalizeMemory)
+  assert.deepEqual(assertRenderedOwnerBodies({ memories: normalized, groups: owned, agentIds }), { groups: 2, checked: 2 },
+    'M07 passes memory.list rows already mapped through normalizeMemory; the body must survive')
+  assert.deepEqual(normalized.map(row => row.body), ['以后叫我宝宝', '代码评审搭档', '已遗忘'], 'normalizeMemory keeps a body it already normalized')
+  assert.equal(normalizeMemory(normalizeMemory({ id: 'x', scope_kind: 'hearth', lifecycle_status: 'active', current_body: 'b' })).body, 'b')
+  // The page may key the group either by agent id or by the agent: prefix.
+  assert.deepEqual(assertRenderedOwnerBodies({ memories, groups: [{ owner: 'agent:agent-writing', bodies: ['以后叫我宝宝'] }, owned[1]], agentIds }), { groups: 2, checked: 2 })
+  // Ownership swap: the writing body rendered under the coding group is a foreign entry.
+  const swapped = [{ owner: 'agent-writing', bodies: ['代码评审搭档'] }, { owner: 'agent-coding', bodies: ['以后叫我宝宝'] }]
+  assert.throws(() => assertRenderedOwnerBodies({ memories, groups: swapped, agentIds }), /foreign-body/)
+  // A memory that vanished from its owner's rendered group is a failure, not a filtered-away row.
+  assert.throws(() => assertRenderedOwnerBodies({ memories, groups: [{ owner: 'agent-writing', bodies: [] }, owned[1]], agentIds }), /owner-body-count/)
+  // A forgotten body is never part of the contract.
+  assert.throws(() => assertRenderedOwnerBodies({ memories, groups: [{ owner: 'agent-writing', bodies: ['以后叫我宝宝', '已遗忘'] }, owned[1]], agentIds }), /foreign-body/)
+})
+
+test('the M09 assignment target is the memory that answers the configured question', () => {
+  const memories = [
+    { id: 'unrelated', lifecycle: 'active', scope: 'hearth', body: '周报模板放在共享盘' },
+    { id: 'answers', lifecycle: 'active', scope: 'relationship', direction: 'mutual', body: '默认城市是莫斯科' },
+    { id: 'owned', lifecycle: 'active', scope: 'companion', companionAgentId: 'a1', body: '默认城市是莫斯科' },
+    { id: 'forgotten', lifecycle: 'forgotten', scope: 'hearth', body: '默认城市是莫斯科' }
+  ]
+  assert.equal(selectAssignTarget({ memories, expect: '莫斯科' }).id, 'answers',
+    'an unassigned row that answers the expected text wins over an arbitrary unassigned row')
+  assert.equal(selectAssignTarget({ memories, expect: '莫斯科', memoryId: 'unrelated' }).id, 'unrelated',
+    'an explicit memoryId pins the row')
+  assert.equal(selectAssignTarget({ memories, expect: '没有这条' }), null,
+    'a configured answer no legacy row carries is reported, never replaced by an arbitrary row')
+  assert.equal(selectAssignTarget({ memories, expect: '' }), null, 'no expected text and no id picks nothing')
+  assert.equal(selectAssignTarget({ memories, expect: '莫斯科', memoryId: 'owned' }), null, 'an owned or forgotten row is never assignable')
+  assert.equal(selectAssignTarget({ memories: [], expect: '莫斯科' }), null)
+})
+
