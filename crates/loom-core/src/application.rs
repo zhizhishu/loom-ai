@@ -3321,6 +3321,7 @@ struct DetachedRunOutput {
     error_code: Option<&'static str>,
     receipt: Value,
 }
+#[cfg(test)]
 fn detached_run_output(
     input: &DetachedExecInput,
     projection: ToolProjection,
@@ -18470,6 +18471,7 @@ impl Core {
 
     /// Consume the adapter's checked terminal, preserving raw bytes in managed
     /// storage. Missing acceptance is a failed Run, never a manufactured native turn.
+    #[cfg(test)]
     async fn settle_detached_exec(
         &self,
         execution: &AgentRunExecution,

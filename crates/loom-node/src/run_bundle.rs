@@ -287,6 +287,7 @@ fn materialize_internal(
 /// Trusted persistent Host projection. File arguments are typed references into
 /// this immutable packet, never A's private absolute paths. The legacy Start
 /// validator remains closed to arbitrary caller -c or native config flags.
+#[cfg(test)]
 pub(crate) fn materialize_pipe(
     data_dir: &Path,
     launch: &loom_protocol::process_pipe::ProcessOpenV1,
@@ -513,7 +514,7 @@ fn materialize_pi(
     };
     prepared.args.extend(["--session".into(), native_path(&session_file)?]);
     if let Some(ref grant) = settings.file_grant {
-        let mut document = serde_json::to_value(&grant).map_err(|_| "pi_file_grant")?;
+        let mut document = serde_json::to_value(grant).map_err(|_| "pi_file_grant")?;
         document["workspaceReal"] = Value::String(native_path(&cwd)?);
         document["logPath"] = Value::String(native_path(&prepared.root.join("guard.jsonl"))?);
         let grant_path = prepared.root.join("file-grant.json");
@@ -637,6 +638,7 @@ struct PiPurgeStaging {
 /// `expected_upstream_sha256` are injected so tests stage a deterministic
 /// fixture instead of needing an installed package; the production caller
 /// passes the packaged path and the pinned digest above.
+#[expect(clippy::too_many_arguments, reason = "explicit run identity and injected upstream fixture inputs")]
 fn stage_pi_purge(
     run_root: &Path,
     upstream_path: &Path,
