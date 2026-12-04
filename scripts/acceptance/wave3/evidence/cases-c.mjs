@@ -600,6 +600,52 @@ export function armSpecCapture({ listHomes, readDir, readFile: readJson, sleep: 
   return { ready: ready.then(() => undefined), promise: run, stop: () => { stopped = true } }
 }
 
+/** One bounded contract token (status, terminal reason code, failure code) for an evidence
+ * message. This is a bounded-SYNTAX filter on known contract fields, not secret detection:
+ * a value with whitespace, quoting, path/URL punctuation or an over-long shape is replaced by
+ * `none`, so a long raw reason never lands in the case error verbatim. */
+function safeContractToken(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/.test(value) ? value : null
+}
+
+/** Settlement and the frozen-spec capture, awaited CONCURRENTLY but judged separately.
+ * The capture promise is observed immediately with both handlers (`ok:false` keeps ANY
+ * rejection value by identity, falsy included): a capture that fails before the settlement
+ * ends is neither an unhandled rejection nor lost behind `Promise.all`'s first rejection.
+ * A Run that ends `failed`/`cancelled` IS this case's failure: the capture stops at once (a
+ * poll would outlive the fixture cleanup), the observed outcome settles, and the best-effort
+ * `agentRuns.diagnostic.get` is reduced to its failure CODE. A succeeded settlement must
+ * still hand over the frozen spec: its capture rejection is rethrown unchanged, never
+ * suppressed, and an absent spec is never accepted. */
+export async function awaitDetachedSettlementAndSpec({ pollSettlement, specCapture, fetchDiagnostic, caseId }) {
+  const observed = specCapture.promise.then(spec => ({ ok: true, spec }), error => ({ ok: false, error }))
+  let snapshot
+  try {
+    snapshot = await pollSettlement()
+  } catch (error) {
+    // The settlement itself failed: stop the poll that fixture cleanup would race, settle the
+    // observation, and rethrow the very same error to the caller.
+    specCapture.stop()
+    await observed
+    throw error
+  }
+  const run = (snapshot?.agentRuns ?? []).at(-1)
+  if (run?.status !== 'succeeded') {
+    specCapture.stop()
+    await observed
+    // Best effort: an absent/failing diagnostic never replaces the Run outcome below.
+    let diagnostic = null
+    if (run?.id) { try { diagnostic = await fetchDiagnostic(run.id) } catch {} }
+    assert.fail(`${caseId} detached run did not succeed: status=${safeContractToken(run?.status) ?? 'none'} terminalReasonCode=${safeContractToken(run?.terminalReasonCode) ?? 'none'} diagnosticCode=${safeContractToken(diagnostic?.failure?.code) ?? 'none'}`)
+  }
+  const outcome = await observed
+  // The discriminated outcome, not a truthiness test: a falsy rejection value (null, 0, '') is
+  // still a capture failure and must never degrade into the missing-spec assertion below.
+  if (!outcome.ok) throw outcome.error
+  if (!outcome.spec || typeof outcome.spec !== 'object') assert.fail(`${caseId} detached settlement succeeded without a frozen exec spec: the contract reconciliation cannot be performed`)
+  return { snapshot, spec: outcome.spec }
+}
+
 function parseEvidenceOutput(value) {
   if (typeof value === 'string') {
     try { return JSON.parse(value) } catch { return {} }
@@ -792,7 +838,14 @@ async function detachedRealRun(c, caseId, configKey) {
   try {
     await specCapture.ready // the baseline enumeration must be complete BEFORE the dispatch
     await sendComposer(c, '请输出一篇不少于 6000 字的连贯中文说明文，主题：分布式验收证据的设计与采集。只输出正文段落，不要使用列表、标题或代码块。')
-    ;[snapshot, spec] = await Promise.all([pollSettled(c, fixture, room.threadId, { timeoutSeconds: 420 }), specCapture.promise])
+    // Fail-fast: a failed/cancelled Run keeps its own status, terminal reason code and the
+    // sanitized Core diagnostic code instead of surfacing the capture's generic timeout.
+    ;({ snapshot, spec } = await awaitDetachedSettlementAndSpec({
+      pollSettlement: () => pollSettled(c, fixture, room.threadId, { timeoutSeconds: 420 }),
+      specCapture,
+      fetchDiagnostic: agentRunId => fixture.host.request('agentRuns.diagnostic.get', { agentRunId }),
+      caseId
+    }))
   } finally {
     // A failed dispatch/settlement must stop the capture here: polling on would outlive the
     // fixture (cleanup deletes it) and only end at the deadline.
@@ -800,7 +853,6 @@ async function detachedRealRun(c, caseId, configKey) {
     await specCapture.promise.catch(() => {})
   }
   const run = (snapshot.agentRuns ?? []).at(-1)
-  assert.equal(run?.status, 'succeeded', 'detached run did not succeed')
   const message = (snapshot.messages ?? []).find(row => row.sourceAgentRunId === run.id && row.authorType === 'agent')
   assert.ok(typeof message?.body === 'string' && message.body.length > 5000, `detached full reply below 5000 chars (${message?.body?.length ?? 0})`)
   const evidence = (snapshot.executionEvidence ?? []).find(row => row.agentRunId === run.id && row.payload?.kind === 'cospan_managed_terminal' && row.payload?.sourceAuthority === 'core')
@@ -825,7 +877,7 @@ async function detachedRealRun(c, caseId, configKey) {
   // (author, time and the copy/expand controls live outside the body region and are ignored).
   await c.browser.wait(`${messageBodyScript(message.id)}.length > 0`, 15000)
   const uiBody = await c.browser.evaluate(messageBodyScript(message.id))
-  assertUiCarriesContractText(uiBody, message.body, 'C05 detached UI body')
+  assertUiCarriesContractText(uiBody, message.body, `${caseId} detached UI body`)
   await c.terminalCommand('sha256sum', [fixture.config[configKey]], 'EXE-SHA')
   const finalBytes = await readFile(receipt.terminal.finalBytesPath)
   assert.equal(createHash('sha256').update(finalBytes).digest('hex'), receipt.terminal.finalSha256, 'managed-final.bin bytes differ from the receipt sha')

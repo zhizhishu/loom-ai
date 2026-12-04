@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
-import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, assertFourWayReconciliation, assertUiCarriesContractText, messageBodyScript, C01, C02, C03, C04, C06, C09, C10, C11, C12,
+import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, awaitDetachedSettlementAndSpec, assertFourWayReconciliation, assertUiCarriesContractText, messageBodyScript, C01, C02, C03, C04, C06, C09, C10, C11, C12,
   c01LaunchEnvArgv, C01_ENV_KEYS, C01_ENV_SCRIPT, frozenExecutableRefusalPresented, FROZEN_EXECUTABLE_REFUSAL, SLOT_RETAIN_TEST, CARGO_TEST_RESULT_PATTERN,
   C09_RUNTIME, RUNTIME_CLI_COMMS, parseProcessRows, parseOrphanSamples, runtimeCliPids, launchPids, launchOrphans, managedReceiptForRun, launchReadyForRun, coreCancelLaunchBinding, withCVideo,
   ensureTransparent, retireTransparentFixture } from './cases-c.mjs'
@@ -159,6 +159,269 @@ test('armSpecCapture can be stopped before the dispatch: the baseline runs, no p
   await capture.ready
   await assert.rejects(capture.promise, /spec capture stopped before a spec was observed/)
   assert.equal(listCalls, 1, 'only the baseline enumeration may run when the dispatch never starts')
+})
+
+// A capture that only settles when the caller stops it: exactly the armSpecCapture stop
+// channel, so a helper that waits for the capture without stopping it hangs this test.
+function stoppableCapture(events) {
+  let rejectSpec
+  const capture = { promise: new Promise((_, reject) => { rejectSpec = reject }),
+    stop: () => { events.push('stop'); rejectSpec(Error('spec capture stopped before a spec was observed')) } }
+  return capture
+}
+
+async function settleError(promise) {
+  try { await promise } catch (error) { return error }
+  return null
+}
+
+test('C04/C05 settlement+spec: a failed or cancelled Run stops the capture at once and names only bounded codes', async () => {
+  for (const [status, terminalReasonCode, reasonToken, diagnostic, diagnosticToken] of [
+    // A failed managed Run carries the contract terminal reason and a public runtime failure.
+    ['failed', 'cospan_detached_terminal_unproven', 'cospan_detached_terminal_unproven',
+      { failure: { runtimeKind: 'codex-cli', origin: 'environment', phase: 'spawn', code: 'runtime_launch_failed', summary: 'RAW SUMMARY MUST NOT SURFACE', detail: 'RAW DETAIL MUST NOT SURFACE', retryable: false } },
+      'runtime_launch_failed'],
+    // A cancelled Run really has terminal_reason_code = NULL and no public failure
+    // (runtime.rs:6213-6224); the optional cancel_reason_code field is not part of this case.
+    ['cancelled', null, 'none', { schemaVersion: 1, failure: null }, 'none']
+  ]) {
+    const rejections = []
+    const listener = error => rejections.push(error)
+    process.on('unhandledRejection', listener)
+    try {
+      const events = []
+      const snapshot = { agentRuns: [{ id: 'run-c', status, terminalReasonCode }] }
+      const caught = await settleError(awaitDetachedSettlementAndSpec({
+        pollSettlement: async () => { events.push('settlement'); return snapshot },
+        specCapture: stoppableCapture(events),
+        // The real projection (user-automation-v1 §7): failure.code plus summary/detail that
+        // MUST NOT reach the case error.
+        fetchDiagnostic: async agentRunId => { events.push(`diagnostic:${agentRunId}`); return diagnostic },
+        caseId: 'C04'
+      }))
+      await new Promise(done => setImmediate(done))
+      assert.equal(caught?.message,
+        `C04 detached run did not succeed: status=${status} terminalReasonCode=${reasonToken} diagnosticCode=${diagnosticToken}`,
+        `${status}: the case error must name the Run outcome and the safe diagnostic code, never raw text`)
+      assert.deepEqual(events, ['settlement', 'stop', 'diagnostic:run-c'], `${status}: stop the capture before the best-effort diagnostic`)
+      assert.deepEqual(rejections, [], `${status}: the observed capture failure must never leak as an unhandled rejection`)
+    } finally { process.off('unhandledRejection', listener) }
+  }
+})
+
+test('C04/C05 settlement+spec: the diagnostic is best effort and only a bounded failure code is reported', async () => {
+  const snapshot = { agentRuns: [{ id: 'run-d', status: 'failed', terminalReasonCode: 'cospan_detached_acceptance_unproven' }] }
+  for (const [label, fetchDiagnostic, code] of [
+    ['a rejecting request', async () => { throw Error('CORE_REQUEST_FAILED raw transport text') }, 'none'],
+    ['a synchronously throwing request', () => { throw Error('closed fixture: raw text') }, 'none'],
+    ['a code with raw words', async () => ({ failure: { code: 'runtime_launch_failed but the backend said 429' } }), 'none'],
+    ['an unbounded code', async () => ({ failure: { code: 'x'.repeat(400) } }), 'none'],
+    ['a path-shaped code', async () => ({ failure: { code: '/home/echo/.codex/auth.json' } }), 'none'],
+    ['no failure record', async () => ({ schemaVersion: 1 }), 'none'],
+    ['a real contract code', async () => ({ failure: { code: 'runtime_launch_failed', detail: 'RAW DETAIL MUST NOT SURFACE' } }), 'runtime_launch_failed']
+  ]) {
+    const caught = await settleError(awaitDetachedSettlementAndSpec({
+      pollSettlement: async () => snapshot,
+      specCapture: { promise: Promise.resolve({ launchId: 'captured-but-irrelevant' }), stop: () => {} },
+      fetchDiagnostic, caseId: 'C05'
+    }))
+    assert.equal(caught?.message,
+      `C05 detached run did not succeed: status=failed terminalReasonCode=cospan_detached_acceptance_unproven diagnosticCode=${code}`, label)
+  }
+  // A Run without an id cannot be diagnosed, and no Run at all is the same honest failure.
+  let diagnosticCalls = 0
+  const noId = await settleError(awaitDetachedSettlementAndSpec({
+    pollSettlement: async () => ({ agentRuns: [{ status: 'failed', terminalReasonCode: 'raw reason: 429 from /home/echo' }] }),
+    specCapture: { promise: Promise.resolve({}), stop: () => {} },
+    fetchDiagnostic: async () => { diagnosticCalls++; return null }, caseId: 'C04'
+  }))
+  assert.equal(diagnosticCalls, 0, 'a Run without an id must not send a diagnostic request')
+  assert.equal(noId?.message, 'C04 detached run did not succeed: status=failed terminalReasonCode=none diagnosticCode=none',
+    'an unsafe terminal reason code is dropped, never quoted raw')
+  const empty = await settleError(awaitDetachedSettlementAndSpec({
+    pollSettlement: async () => ({ agentRuns: [] }),
+    specCapture: { promise: Promise.resolve({}), stop: () => {} },
+    fetchDiagnostic: async () => { diagnosticCalls++; return null }, caseId: 'C05'
+  }))
+  assert.equal(empty?.message, 'C05 detached run did not succeed: status=none terminalReasonCode=none diagnosticCode=none')
+  assert.equal(diagnosticCalls, 0)
+})
+
+test('C04/C05 settlement+spec: a succeeded settlement returns the same snapshot and the observed frozen spec', async () => {
+  const snapshot = { agentRuns: [{ id: 'run-ok', status: 'succeeded' }] }
+  const spec = { launchId: 'launch-ok', executionEpoch: 2, toolProjection: { mode: 'none' } }
+  let stopped = false, diagnosticCalls = 0
+  const result = await awaitDetachedSettlementAndSpec({
+    pollSettlement: async () => snapshot,
+    specCapture: { promise: Promise.resolve(spec), stop: () => { stopped = true } },
+    fetchDiagnostic: async () => { diagnosticCalls++; return null }, caseId: 'C05'
+  })
+  assert.equal(result.snapshot, snapshot, 'the settlement snapshot is returned untouched')
+  assert.equal(result.spec, spec, 'the observed frozen spec is returned untouched')
+  assert.deepEqual(Object.keys(result), ['snapshot', 'spec'])
+  assert.equal(stopped, false, 'the helper never stops the capture on success: the caller finally owns that')
+  assert.equal(diagnosticCalls, 0, 'a succeeded Run needs no diagnostic request')
+})
+
+test('C04/C05 settlement+spec: a succeeded settlement never accepts a missing spec and never suppresses its capture failure', async () => {
+  const snapshot = { agentRuns: [{ id: 'run-ok', status: 'succeeded' }] }
+  for (const [label, value] of [['undefined', undefined], ['null', null], ['a bare string', 'launch-1']]) {
+    const caught = await settleError(awaitDetachedSettlementAndSpec({
+      pollSettlement: async () => snapshot,
+      specCapture: { promise: Promise.resolve(value), stop: () => {} },
+      fetchDiagnostic: async () => null, caseId: 'C04'
+    }))
+    assert.equal(caught?.message,
+      'C04 detached settlement succeeded without a frozen exec spec: the contract reconciliation cannot be performed',
+      `${label} is never a frozen spec`)
+  }
+  // An early capture failure on a succeeded settlement IS the case failure, rethrown by identity.
+  const events = []
+  const specError = Error('exec spec not observed under <data>/cospan/*/specs during the run; the frozen-contract reconciliation cannot be performed')
+  let caught
+  try {
+    await awaitDetachedSettlementAndSpec({
+      pollSettlement: async () => { events.push('settlement'); return snapshot },
+      specCapture: { promise: Promise.reject(specError), stop: () => { events.push('stop') } },
+      fetchDiagnostic: async () => { events.push('diagnostic'); return null }, caseId: 'C05'
+    })
+  } catch (error) { caught = error; events.push('judged') }
+  assert.equal(caught, specError, 'the capture failure is rethrown unchanged, never replaced or suppressed')
+  assert.deepEqual(events, ['settlement', 'judged'], 'the settlement is awaited before the capture failure is judged')
+})
+
+test('C04/C05 settlement+spec: a rejected settlement stops the capture and rethrows the identical error', async () => {
+  const rejections = []
+  const listener = error => rejections.push(error)
+  process.on('unhandledRejection', listener)
+  try {
+    const events = []
+    const settlementError = Error('Core run did not settle')
+    const caught = await settleError(awaitDetachedSettlementAndSpec({
+      pollSettlement: async () => { events.push('settlement'); throw settlementError },
+      specCapture: stoppableCapture(events),
+      fetchDiagnostic: async () => { events.push('diagnostic'); return null }, caseId: 'C04'
+    }))
+    await new Promise(done => setImmediate(done))
+    assert.equal(caught, settlementError, 'the settlement error is rethrown by identity')
+    assert.deepEqual(events, ['settlement', 'stop'], 'the capture stops at once and no diagnostic request is made')
+    assert.deepEqual(rejections, [], 'the settled capture outcome never leaks as an unhandled rejection')
+    // A capture that already failed must not replace the settlement error either.
+    const specError = Error('capture exploded before the settlement failed')
+    const caughtEarly = await settleError(awaitDetachedSettlementAndSpec({
+      pollSettlement: async () => { throw settlementError },
+      specCapture: { promise: Promise.reject(specError), stop: () => {} },
+      fetchDiagnostic: async () => null, caseId: 'C05'
+    }))
+    assert.equal(caughtEarly, settlementError, 'the settlement error still wins over an early capture failure')
+    assert.ok(specError !== caughtEarly)
+    await new Promise(done => setImmediate(done))
+    assert.deepEqual(rejections, [], 'an early capture failure is observed immediately, never left unhandled')
+  } finally { process.off('unhandledRejection', listener) }
+})
+
+test('C04/C05 settlement+spec: an early capture rejection never preempts the failed Run outcome', async () => {
+  const rejections = []
+  const listener = error => rejections.push(error)
+  process.on('unhandledRejection', listener)
+  try {
+    const events = []
+    // Genuine cancelled Run shape (runtime.rs:6213-6224): terminal_reason_code = NULL and no
+    // public runtime failure; the optional cancel_reason_code is deliberately not consulted.
+    const snapshot = { agentRuns: [{ id: 'run-f', status: 'cancelled', terminalReasonCode: null }] }
+    const caught = await settleError(awaitDetachedSettlementAndSpec({
+      pollSettlement: async () => { events.push('settlement'); return snapshot },
+      specCapture: { promise: Promise.reject(Error('capture exploded before the Run ended')), stop: () => { events.push('stop') } },
+      fetchDiagnostic: async agentRunId => { events.push(`diagnostic:${agentRunId}`); return { schemaVersion: 1, failure: null } },
+      caseId: 'C04'
+    }))
+    await new Promise(done => setImmediate(done))
+    await new Promise(done => setImmediate(done))
+    assert.equal(caught?.message,
+      'C04 detached run did not succeed: status=cancelled terminalReasonCode=none diagnosticCode=none',
+      'the Run outcome is the failure, never the early capture error')
+    assert.deepEqual(events, ['settlement', 'stop', 'diagnostic:run-f'])
+    assert.deepEqual(rejections, [], 'the early capture rejection was observed immediately')
+  } finally { process.off('unhandledRejection', listener) }
+})
+
+test('C04/C05 settlement+spec: a settlement that succeeds first still waits for the late capture', async () => {
+  const snapshot = { agentRuns: [{ id: 'run-late', status: 'succeeded' }] }
+  const events = []
+  const spec = { launchId: 'launch-late', executionEpoch: 5 }
+  let resolveSpec
+  const late = { promise: new Promise(done => { resolveSpec = done }), stop: () => { events.push('stop') } }
+  const pending = awaitDetachedSettlementAndSpec({
+    pollSettlement: async () => { events.push('settlement'); return snapshot },
+    specCapture: late, fetchDiagnostic: async () => null, caseId: 'C05'
+  })
+  let settled = null
+  pending.then(value => { settled = value }, () => { settled = 'rejected' })
+  await new Promise(done => setImmediate(done))
+  await new Promise(done => setImmediate(done))
+  assert.equal(settled, null, 'the settlement resolved first and the helper still waits for the capture')
+  resolveSpec(spec)
+  const result = await pending
+  assert.equal(result.snapshot, snapshot, 'the exact settlement snapshot is returned')
+  assert.equal(result.spec, spec, 'the exact late spec is returned')
+  assert.deepEqual(events, ['settlement'], 'the helper never stops the capture on a succeeded settlement')
+})
+
+test('C04/C05 settlement+spec: a late capture rejection stays a hard failure by identity', async () => {
+  const snapshot = { agentRuns: [{ id: 'run-late', status: 'succeeded' }] }
+  let rejectSpec
+  const late = { promise: new Promise((_, reject) => { rejectSpec = reject }), stop: () => {} }
+  const pending = awaitDetachedSettlementAndSpec({
+    pollSettlement: async () => snapshot,
+    specCapture: late, fetchDiagnostic: async () => null, caseId: 'C04'
+  })
+  await new Promise(done => setImmediate(done))
+  const specError = Error('exec spec not observed under <data>/cospan/*/specs during the run; the frozen-contract reconciliation cannot be performed')
+  rejectSpec(specError)
+  const caught = await settleError(pending)
+  assert.equal(caught, specError, 'the late capture failure is rethrown unchanged, never replaced by a missing-spec assertion')
+})
+
+test('C04/C05 settlement+spec: a falsy capture rejection is never replaced by the missing-spec assertion', async () => {
+  const snapshot = { agentRuns: [{ id: 'run-falsy', status: 'succeeded' }] }
+  for (const falsy of [undefined, null, 0, false, '']) {
+    let threw = false, caught
+    try {
+      await awaitDetachedSettlementAndSpec({
+        pollSettlement: async () => snapshot,
+        specCapture: { promise: Promise.reject(falsy), stop: () => {} },
+        fetchDiagnostic: async () => null, caseId: 'C04'
+      })
+    } catch (error) { threw = true; caught = error }
+    assert.equal(threw, true, `a ${String(falsy)} capture rejection must always propagate`)
+    assert.ok(Object.is(caught, falsy), `${String(falsy)} is rethrown by identity, not turned into a missing-spec failure`)
+  }
+})
+
+test('C04/C05 settlement+spec: a failed settlement stops and settles a REAL armed capture without its 30s deadline', { timeout: 5000 }, async () => {
+  // Real armSpecCapture + empty fake cospan tree + setImmediate polling: the composition that
+  // matters in the case, where stop() is the only thing that can end the poll before the deadline.
+  let listCalls = 0
+  const capture = armSpecCapture({
+    listHomes: async () => { listCalls++; return ['/cospan/uuid-fake'] },
+    readDir: async () => [], readFile: async () => '',
+    sleep: () => new Promise(done => setImmediate(done)), deadlineMs: 30000
+  })
+  await capture.ready
+  const baselineCalls = listCalls
+  const settlementError = Error('Core run did not settle')
+  const started = Date.now()
+  const caught = await settleError(awaitDetachedSettlementAndSpec({
+    pollSettlement: async () => { throw settlementError },
+    specCapture: capture, fetchDiagnostic: async () => null, caseId: 'C04'
+  }))
+  assert.equal(caught, settlementError, 'the settlement error is rethrown by identity')
+  assert.ok(Date.now() - started < 4000, 'the capture must be stopped, never polled out to its 30s deadline')
+  assert.ok(listCalls - baselineCalls <= 2, `the poll stops at once, saw ${listCalls - baselineCalls} further listings`)
+  const settledCalls = listCalls
+  await new Promise(done => setTimeout(done, 30))
+  assert.equal(listCalls, settledCalls, 'no polling may continue after the failed settlement')
+  await assert.rejects(capture.promise, /spec capture stopped before a spec was observed/)
 })
 
 test('C12 refuses an underspecified suite, then demands the named test and a positive pass count on a fake recorder', async () => {
