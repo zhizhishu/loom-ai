@@ -324,10 +324,24 @@ pub(crate) fn resolve_native_entrypoint(path: &Path, adapter_kind: &str) -> Opti
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = adapter_kind;
-        let native = path.canonicalize().ok()?;
-        let metadata = native.metadata().ok()?;
-        (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0).then_some(native)
+        let executable = |path: &Path| -> Option<PathBuf> {
+            let native = path.canonicalize().ok()?;
+            let metadata = native.metadata().ok()?;
+            (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0).then_some(native)
+        };
+        if adapter_kind == "codex-cli" {
+            // The official npm install is a JavaScript wrapper around a vendor native.
+            // Only that verified native may run; a recognized candidate that fails
+            // admission is never retried as a generic executable.
+            return match loom_runtime_entrypoint::inspect_codex_npm_entrypoint(path) {
+                loom_runtime_entrypoint::CodexUnixEntrypoint::ResolvedNpmNative(native) => {
+                    Some(native)
+                }
+                loom_runtime_entrypoint::CodexUnixEntrypoint::Rejected => None,
+                loom_runtime_entrypoint::CodexUnixEntrypoint::NotNpmWrapper => executable(path),
+            };
+        }
+        executable(path)
     }
     #[cfg(not(any(unix, windows)))]
     { let _ = (path, adapter_kind); None }
@@ -627,5 +641,149 @@ mod tests {
         assert_eq!(catalog.admit("codex-cli", &replaced.path, replaced.installation_identity.as_deref().unwrap(), 2).unwrap_err(), "pipe_installation_changed");
         drop(catalog);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    const UNIX_CODEX_HOST: (&str, &str, &str, &str) =
+        ("linux-x64", "linux", "x64", "x86_64-unknown-linux-musl");
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    const UNIX_CODEX_HOST: (&str, &str, &str, &str) =
+        ("linux-arm64", "linux", "arm64", "aarch64-unknown-linux-musl");
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    const UNIX_CODEX_HOST: (&str, &str, &str, &str) =
+        ("darwin-x64", "darwin", "x64", "x86_64-apple-darwin");
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    const UNIX_CODEX_HOST: (&str, &str, &str, &str) =
+        ("darwin-arm64", "darwin", "arm64", "aarch64-apple-darwin");
+
+    /// Unix catalog mapping for the official Codex npm install: the resolved vendor
+    /// native is the only admitted program, and a recognized candidate that fails
+    /// the official layout is absent instead of falling back to the runnable
+    /// JavaScript wrapper that the retired Unix check would have accepted.
+    #[cfg(unix)]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
+    #[test]
+    fn unix_codex_cli_admits_the_npm_native_and_never_falls_back_to_the_wrapper() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let (platform, os, cpu, triple) = UNIX_CODEX_HOST;
+        let root = std::env::temp_dir().join(format!("loom-unix-codex-npm-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let package = root.join("node_modules/@openai/codex");
+        let entrypoint = package.join("bin/codex.js");
+        fs::create_dir_all(entrypoint.parent().unwrap()).unwrap();
+        // Deliberately executable: the retired Unix check admitted this JavaScript
+        // wrapper, so every assertion below proves it is never used as a fallback.
+        fs::write(&entrypoint, b"#!/usr/bin/env node\nconsole.log('wrapper')\n").unwrap();
+        fs::set_permissions(&entrypoint, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(
+            package.join("package.json"),
+            format!(
+                concat!(
+                    "{{\"name\":\"@openai/codex\",\"version\":\"0.173.0\",",
+                    "\"bin\":{{\"codex\":\"bin/codex.js\"}},",
+                    "\"optionalDependencies\":{{\"@openai/codex-{}\":",
+                    "\"npm:@openai/codex@0.173.0-{}\"}}}}"
+                ),
+                platform, platform
+            ),
+        )
+        .unwrap();
+        let platform_root = package.join("node_modules/@openai").join(format!("codex-{platform}"));
+        let native = platform_root.join("vendor").join(triple).join("bin").join("codex");
+        fs::create_dir_all(native.parent().unwrap()).unwrap();
+        #[cfg(target_os = "macos")]
+        let magic: &[u8] = &[0xcf, 0xfa, 0xed, 0xfe];
+        #[cfg(target_os = "linux")]
+        let magic: &[u8] = b"\x7fELF";
+        let mut bytes = magic.to_vec();
+        bytes.extend_from_slice(&[0_u8; 60]);
+        fs::write(&native, bytes).unwrap();
+        fs::set_permissions(&native, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(
+            platform_root.join("package.json"),
+            format!(
+                concat!(
+                    "{{\"name\":\"@openai/codex\",\"version\":\"0.173.0-{}\",",
+                    "\"os\":[\"{}\"],\"cpu\":[\"{}\"]}}"
+                ),
+                platform, os, cpu
+            ),
+        )
+        .unwrap();
+        let shim = root.join("bin/codex");
+        fs::create_dir_all(shim.parent().unwrap()).unwrap();
+        symlink(&entrypoint, &shim).unwrap();
+        let expected = native.canonicalize().unwrap();
+        // The npm bin shim and the official entry both resolve to the vendor native.
+        assert_eq!(resolve_native_entrypoint(&shim, "codex-cli"), Some(expected.clone()));
+        assert_eq!(resolve_native_entrypoint(&entrypoint, "codex-cli"), Some(expected.clone()));
+        // Every other adapter keeps the historical executable check untouched.
+        assert_eq!(
+            resolve_native_entrypoint(&entrypoint, "pi"),
+            Some(entrypoint.canonicalize().unwrap())
+        );
+        let mut catalog = InstallationCatalog::open(&root).unwrap();
+        let published = catalog.publish(vec![candidate(&shim)]).unwrap().remove(0);
+        assert!(published.path_present);
+        assert_eq!(published.path, expected.to_string_lossy().as_ref());
+        assert_eq!(published.installation_generation, Some(1));
+        // The launch gate re-resolves the advertised native for the same adapter, so
+        // discovery's round-trip must return exactly that native.
+        assert_eq!(
+            crate::discover::resolve_executable(
+                std::slice::from_ref(&published),
+                "codex-cli",
+                &published.path
+            ),
+            Some(expected.clone())
+        );
+        let identity = published.installation_identity.clone().unwrap();
+        let admitted = catalog.admit("codex-cli", &published.path, &identity, 1).unwrap();
+        let spec = admitted
+            .process_spec(vec!["--version".into()], root.clone(), BTreeMap::new())
+            .unwrap();
+        assert_eq!(spec.application_identity_digest(), identity);
+        // A platform manifest that no longer matches is rejected even though
+        // bin/codex.js is still a runnable JavaScript wrapper: no fallback exists.
+        fs::write(
+            platform_root.join("package.json"),
+            format!(
+                concat!(
+                    "{{\"name\":\"@openai/codex\",\"version\":\"9.9.9-{}\",",
+                    "\"os\":[\"{}\"],\"cpu\":[\"{}\"]}}"
+                ),
+                platform, os, cpu
+            ),
+        )
+        .unwrap();
+        assert_eq!(resolve_native_entrypoint(&shim, "codex-cli"), None);
+        assert_eq!(resolve_native_entrypoint(&entrypoint, "codex-cli"), None);
+        assert_eq!(
+            resolve_native_entrypoint(&entrypoint, "pi"),
+            Some(entrypoint.canonicalize().unwrap()),
+            "other adapters keep the executable check"
+        );
+        assert_eq!(
+            crate::discover::resolve_executable(
+                std::slice::from_ref(&published),
+                "codex-cli",
+                &published.path
+            ),
+            None,
+            "the round-trip stops admitting the native once the package no longer verifies"
+        );
+        let rejected = catalog.publish(vec![candidate(&shim)]).unwrap().remove(0);
+        assert!(!rejected.path_present);
+        assert!(rejected.version.is_none());
+        assert!(rejected.installation_identity.is_none());
+        assert!(rejected.installation_generation.is_none());
+        drop(catalog);
+        let _ = fs::remove_dir_all(&root);
     }
 }
