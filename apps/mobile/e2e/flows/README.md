@@ -62,13 +62,25 @@ uppercase section labels:
 
 - `apps/mobile/app/sign-in.tsx`: `sign-in-server`, `sign-in-identifier`,
   `sign-in-password`, `sign-in-ticket-link`.
-- `apps/mobile/app/thread/[id].tsx`: `thread-send`.
+- `apps/mobile/app/thread/[id].tsx`: `thread-composer`, `thread-title`, `thread-send`.
 
 Everything else is addressed by visible text or accessibility labels that the
 screens already expose. Thread-list rows carry the accessibility label
 `Open <title>` (`apps/mobile/app/index.tsx`), so flows tap rows by that full
 label and assert on `.*<title>.*` regexes, which match whether iOS exposes the
 row by its label, by its Text child, or both.
+
+## Keyboard dismissal (iOS 26 / Maestro 2.13.0)
+
+Run 47267811399 failed on Maestro `hideKeyboard`; do not use that command.
+Sign-in inputs expose Done (`pressKey: Enter`) to blur without authenticating,
+including the multiline login-link field. The thread composer keeps Return as
+newline, so flow 02 taps its fixed title (`thread-title`) to call
+`Keyboard.dismiss` instead. Every text entry is followed by dismissal and an
+animation wait; scroll the OAuth input and submit button into view separately.
+These contracts are guarded by `e2e/ios-screenshots.test.mjs`; simulator behavior
+still needs a macOS capture run. Rakazo supplies keyboard/background-dismissal
+source patterns, but its flows also use `hideKeyboard`, not a proven iOS 26 fix.
 
 ## Optional future exercise (not part of this acceptance)
 

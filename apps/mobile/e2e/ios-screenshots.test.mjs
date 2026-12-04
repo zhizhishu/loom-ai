@@ -497,6 +497,57 @@ test('contract flows parse as multi-document YAML and use only runner variables'
   }
 });
 
+// iOS 26 / Maestro 2.13.0 cannot reliably hide the keyboard via the driver.
+// Keep this guard active even in a bare checkout without the YAML dependency.
+test('no acceptance flow depends on Maestro hideKeyboard', async () => {
+  for (const file of CONTRACT_FLOWS) {
+    const raw = await readFile(path.join(FLOWS_DIR, file), 'utf8');
+    assert.doesNotMatch(raw, /^\s*-\s*hideKeyboard\b/m, `${file}: use the app's Done or header dismissal instead`);
+  }
+});
+
+test('text entry dismisses and settles the keyboard before the next flow action', { skip: skipFlowsCheck() }, async () => {
+  const yaml = createRequire(import.meta.url)('yaml');
+  let entries = 0;
+  for (const file of CONTRACT_FLOWS) {
+    const raw = await readFile(path.join(FLOWS_DIR, file), 'utf8');
+    const commands = yaml.parseAllDocuments(raw)[1].toJS();
+    for (let i = 0; i < commands.length; i += 1) {
+      if (!Object.hasOwn(commands[i], 'inputText')) continue;
+      entries += 1;
+      const dismissal = file === '02-thread.yaml' ? { tapOn: { id: 'thread-title' } } : { pressKey: 'Enter' };
+      assert.deepEqual(commands[i + 1], dismissal, `${file}: text entry must use the app's dismissal action`);
+      assert.ok(commands[i + 2]?.waitForAnimationToEnd, `${file}: settle the keyboard inset before the next tap/assertion`);
+    }
+  }
+  assert.equal(entries, 6, 'password x3, thread x1, OAuth x2');
+
+  const oauth = yaml.parseAllDocuments(await readFile(path.join(FLOWS_DIR, '03-oauth.yaml'), 'utf8'))[1].toJS();
+  const submit = oauth.findIndex((command) => command.tapOn === 'Sign in with the link');
+  assert.equal(oauth[submit - 1]?.scrollUntilVisible?.element, 'Sign in with the link', 'reveal submit after the focused ticket field moves the viewport');
+});
+
+test('sign-in Done dismisses without authenticating and thread Enter stays multiline', async () => {
+  const signIn = await readFile(path.join(E2E_DIR, '..', 'app', 'sign-in.tsx'), 'utf8');
+  const inputs = [...signIn.matchAll(/<TextInput\b[\s\S]*?\/>/g)].map((match) => match[0]);
+  assert.equal(inputs.length, 5, 'server, identifier, password, token and ticket');
+  for (const input of inputs) {
+    assert.match(input, /returnKeyType="done"/);
+    assert.match(input, /submitBehavior="blurAndSubmit"/);
+    assert.match(input, /onSubmitEditing=\{Keyboard\.dismiss\}/, 'Done only dismisses; auth still requires the explicit button');
+  }
+  assert.match(signIn, /keyboardShouldPersistTaps="handled"/);
+  assert.match(signIn, /<Text onPress=\{Keyboard\.dismiss\}[^>]*>LOOM<\/Text>/);
+
+  const thread = await readFile(path.join(E2E_DIR, '..', 'app', 'thread', '[id].tsx'), 'utf8');
+  assert.match(thread, /<Text testID="thread-title" onPress=\{Keyboard\.dismiss\}/);
+  const composer = thread.match(/<TextInput\b[\s\S]*?\/>/)?.[0];
+  assert.ok(composer);
+  assert.match(composer, /testID="thread-composer"/);
+  assert.match(composer, /\bmultiline\b/);
+  assert.doesNotMatch(composer, /onSubmitEditing|blurOnSubmit|submitBehavior|returnKeyType/, 'thread Return must keep inserting newlines, not submit or dismiss');
+});
+
 // No yaml package needed: the screenshot contract holds even in a bare checkout.
 test('every takeScreenshot target is a literal relative name and the nine required shots are exact', async () => {
   const shotNames = [];

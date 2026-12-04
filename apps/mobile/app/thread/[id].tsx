@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -481,7 +482,7 @@ export default function ThreadScreen() {
         >
           <Text style={{ color: theme.colors.accent, fontSize: theme.text.body }}>Back</Text>
         </Pressable>
-        <Text numberOfLines={1} style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600', flex: 1, textAlign: 'center' }}>
+        <Text testID="thread-title" onPress={Keyboard.dismiss} numberOfLines={1} style={{ color: theme.colors.text, fontSize: theme.text.body, fontWeight: '600', flex: 1, textAlign: 'center' }}>
           {view === null ? threadId : view.title}
         </Text>
         <Text style={{ color: theme.colors.muted, fontSize: theme.text.meta }}>{session.connectionState}</Text>
@@ -490,6 +491,7 @@ export default function ThreadScreen() {
       <ScrollView
         contentContainerStyle={[styles.timeline, { paddingBottom: theme.spacing.lg }]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -624,6 +626,7 @@ export default function ThreadScreen() {
         ]}
       >
         <TextInput
+          testID="thread-composer"
           value={draft}
           onChangeText={setDraft}
           placeholder={

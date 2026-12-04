@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -148,8 +149,9 @@ export default function SignInScreen() {
       <ScrollView
         contentContainerStyle={[styles.content, { paddingTop: insets.top + theme.spacing.xl, paddingBottom: insets.bottom + theme.spacing.xl }]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
-        <Text style={[styles.brand, { color: theme.colors.text, fontSize: theme.text.display }]}>LOOM</Text>
+        <Text onPress={Keyboard.dismiss} style={[styles.brand, { color: theme.colors.text, fontSize: theme.text.display }]}>LOOM</Text>
         <Text style={[styles.subtitle, { color: theme.colors.muted, fontSize: theme.text.body }]}>
           Sign in to your Host or private cloud server. Credentials stay in memory only.
         </Text>
@@ -193,6 +195,9 @@ export default function SignInScreen() {
           autoCorrect={false}
           keyboardType="url"
           inputMode="url"
+          returnKeyType="done"
+          submitBehavior="blurAndSubmit"
+          onSubmitEditing={Keyboard.dismiss}
           editable={busy === null}
           style={[
             styles.input,
@@ -233,10 +238,12 @@ export default function SignInScreen() {
             {probe.status.allowMemberLogin && probe.status.memberLogin.password ? <>
               <Text style={{ color: theme.colors.text }}>ACCOUNT / EMAIL</Text>
               <TextInput testID="sign-in-identifier" value={identifier} onChangeText={setIdentifier} autoCapitalize="none" autoCorrect={false}
+                returnKeyType="done" submitBehavior="blurAndSubmit" onSubmitEditing={Keyboard.dismiss}
                 editable={busy === null} placeholder="Account or email" placeholderTextColor={theme.colors.muted}
                 style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border }]} />
               <Text style={{ color: theme.colors.text }}>PASSWORD</Text>
               <TextInput testID="sign-in-password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoCorrect={false}
+                returnKeyType="done" submitBehavior="blurAndSubmit" onSubmitEditing={Keyboard.dismiss}
                 editable={busy === null} placeholder="Password" placeholderTextColor={theme.colors.muted}
                 style={[styles.input, { color: theme.colors.text, borderColor: theme.colors.border }]} />
               <Pressable disabled={busy !== null} onPress={() => { void submitPassword() }} accessibilityRole="button"
@@ -267,6 +274,9 @@ export default function SignInScreen() {
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry
+          returnKeyType="done"
+          submitBehavior="blurAndSubmit"
+          onSubmitEditing={Keyboard.dismiss}
           editable={busy === null}
           style={[
             styles.input,
@@ -312,6 +322,9 @@ export default function SignInScreen() {
           autoCapitalize="none"
           autoCorrect={false}
           multiline
+          returnKeyType="done"
+          submitBehavior="blurAndSubmit"
+          onSubmitEditing={Keyboard.dismiss}
           editable={busy === null}
           style={[
             styles.input,

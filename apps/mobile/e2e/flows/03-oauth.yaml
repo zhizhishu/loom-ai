@@ -19,18 +19,28 @@ name: D2 I03 oauth one-time ticket (pasted same-origin callback)
     id: 'sign-in-server'
 - eraseText: 80
 - inputText: '${HOST_URL}'
-- hideKeyboard
+- pressKey: Enter
+- waitForAnimationToEnd:
+    timeout: 3000
 - extendedWaitUntil:
     visible: 'ACCOUNT / EMAIL'
     timeout: 20000
 - scrollUntilVisible:
-    element: 'Sign in with the link'
+    element:
+      id: 'sign-in-ticket-link'
     direction: DOWN
     timeout: 15000
 - tapOn:
     id: 'sign-in-ticket-link'
 - inputText: '${OAUTH_CALLBACK_URL}'
-- hideKeyboard
+# LOGIN LINK uses Done too; Enter dismisses without adding a newline or signing in.
+- pressKey: Enter
+- waitForAnimationToEnd:
+    timeout: 3000
+- scrollUntilVisible:
+    element: 'Sign in with the link'
+    direction: DOWN
+    timeout: 15000
 - tapOn: 'Sign in with the link'
 - extendedWaitUntil:
     visible: 'SIGN OUT|Sign out'
