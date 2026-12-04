@@ -67,11 +67,11 @@ test('program names are read from the App that is actually driven', () => {
 
 test('the generation decides the App image, the Core and the accepted product name', () => {
   assert.equal(
-    appExecutablePath('/d/LOOM.app', { generation: 'loom', platform: 'darwin' }).split('/').slice(-3).join('/'),
+    appExecutablePath('/d/LOOM.app', { generation: 'loom', platform: 'darwin' }).split(/[\\/]/).slice(-3).join('/'),
     'Contents/MacOS/LOOM'
   )
   assert.equal(
-    appExecutablePath('/d/Rovai AI.app', { generation: 'rovai', platform: 'darwin' }).split('/').slice(-2).join('/'),
+    appExecutablePath('/d/Rovai AI.app', { generation: 'rovai', platform: 'darwin' }).split(/[\\/]/).slice(-2).join('/'),
     'MacOS/Rovai AI'
   )
   assert.equal(
@@ -79,11 +79,11 @@ test('the generation decides the App image, the Core and the accepted product na
     'C:/d/Loom.exe'
   )
   assert.equal(
-    bundledMacCorePath('/d/LOOM.app', { generation: 'loom' }).split('/').slice(-4).join('/'),
+    bundledMacCorePath('/d/LOOM.app', { generation: 'loom' }).split(/[\\/]/).slice(-4).join('/'),
     'Contents/Resources/bin/loom-core'
   )
   assert.equal(
-    bundledMacCorePath('/d/Rovai AI.app', { generation: 'rovai' }).split('/').slice(-4).join('/'),
+    bundledMacCorePath('/d/Rovai AI.app', { generation: 'rovai' }).split(/[\\/]/).slice(-4).join('/'),
     'Contents/Resources/bin/rovai-core'
   )
   assert.match(bundledWindowsCorePath('C:/d/Loom.exe', { generation: 'loom' }), /resources[\\/]bin[\\/]loom-core\.exe$/u)

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { generateManifest, scanSecrets, SECRET_MARKERS } from './manifest.mjs'
+import { registry } from './run-all.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url)), commit = 'abc1234', computer = 'loom-b1'
 async function fixture(t) {
@@ -178,4 +179,100 @@ test('validates case identities, statuses and evidence-relative paths', async t 
     [result('S01', []), result('S01', [])], [result('../S01', [])],
     [result('S01', [], { summary: SECRET_MARKERS[0] + 'fixture' })]
   ]) await assert.rejects(generateManifest({ out, commit, computer, results }))
+})
+
+// API/data-path only: proves the existing two-pass finalization merges an already
+// copied 98-case Linux tree with 9 external iOS results. It never claims real
+// screenshots, real videos or real acceptance.
+test('merges an existing 98-case Linux tree with 9 external iOS results into one 107-card manifest', async t => {
+  const out = await fixture(t)
+  const ids = (prefix, count) => Array.from({ length: count }, (_, i) => `${prefix}${String(i + 1).padStart(2, '0')}`)
+  const canonical98 = [
+    ...ids('S', 5), ...ids('G', 1), ...ids('R', 12), ...ids('W', 18), ...ids('X', 4),
+    ...ids('A', 15), 'A04b', 'A04c', ...ids('M', 12), ...ids('L', 13), ...ids('C', 12), ...ids('U', 4)
+  ]
+  const ios9 = ids('I', 9), all107 = [...canonical98, ...ios9]
+  assert.equal(canonical98.length, 98); assert.equal(all107.length, 107)
+  assert.deepEqual([...canonical98].sort(), Object.keys(registry).sort())
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(64, 1)])
+  // The C detached-flow video starts at C04 (C05 is recorded outside the C04..C09 span).
+  const videos = [['R01', 'R_four-runtimes'], ['W01', 'W_full-flow'], ['M01', 'M_memory'], ['C04', 'C_detached'], ['I01', 'I_flow']]
+  const media = new Map(videos.map(([caseId, name]) => [caseId, [`videos/${name}.mp4`, `videos/${name}.chapters.txt`]]))
+  const pages = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']
+  // iOS viewport is iphone per the acceptance text, every other capture is desktop.
+  // W09 additionally needs before/after-desktop/after-mobile; U02 all seven pages
+  // before/after. Only these two cases deviate from the one-shot-per-case rule.
+  const screensFor = caseId => caseId === 'W09'
+    ? ['before_desktop', 'after_desktop', 'after_mobile'].map(view => `screens/W09_fixture_${view}.png`)
+    : caseId === 'U02'
+      ? pages.flatMap(page => ['before', 'after'].map(stage => `screens/U02_fixture_${page}_${stage}_desktop.png`))
+      : [`screens/${caseId}_fixture_${caseId.startsWith('I') ? 'iphone' : 'desktop'}.png`]
+  // Single source of truth for each case's files, so no fixture is written twice.
+  const filesFor = caseId => [...screensFor(caseId), ...(media.get(caseId) ?? []),
+    ...(caseId === 'I01' ? ['receipts/I-sim-runtime.txt'] : [])]
+  await gitReceipt(out)
+  // I-sim-runtime is referenced before it is copied: the existing API must refuse it.
+  await assert.rejects(generateManifest({ out, commit, computer,
+    results: [result('I01', ['receipts/I-sim-runtime.txt'])] }), /missing or reserved/)
+  // Byte fixtures only: the mp4 is deliberately not a real coded recording.
+  const fixtureBytes = (caseId, file) => file.endsWith('.mp4') ? Buffer.from('mp4 fixture bytes; codec not asserted')
+    : file.endsWith('.chapters.txt') ? `00:00 ${caseId}`
+      : file.endsWith('.txt') ? 'Simulated iOS 9 runtime identity placeholder; not real provenance\n' : png
+  for (const caseId of all107) for (const file of filesFor(caseId)) await put(out, file, fixtureBytes(caseId, file))
+  const linux98 = canonical98.map(caseId => result(caseId, filesFor(caseId)))
+  const first = await generateManifest({ out, commit, computer, results: linux98 })
+  assert.equal(first.exitCode, 0); assert.equal(first.evidenceStatus, 'pass')
+  assert.equal(first.gitScan, 'pass'); assert.equal(first.scan.exitCode, 0); assert.equal(first.scan.matchCount, 0)
+  const prior = JSON.parse(await readFile(first.manifestPath, 'utf8'))
+  assert.deepEqual(prior.results.map(item => item.caseId), [...canonical98].sort())
+  assert.deepEqual(prior.files.filter(file => file.caseIds[0] !== 'GLOBAL').map(file => file.path), [...canonical98].flatMap(filesFor).sort())
+  // The 9 iOS screenshots already sit in the same out from the first pass and stay
+  // unattributed (GLOBAL) until the external results arrive.
+  assert.equal(prior.files.filter(file => file.caseIds[0] === 'GLOBAL' && file.path.startsWith('screens/I')).length, 9)
+  const external = ios9.map(caseId => result(caseId, filesFor(caseId), { simulated: true }))
+  const merged = await generateManifest({ out, commit, computer, results: [...prior.results, ...external] })
+  assert.equal(merged.exitCode, 0); assert.equal(merged.evidenceStatus, 'pass')
+  assert.equal(merged.gitScan, 'pass'); assert.equal(merged.scan.exitCode, 0); assert.equal(merged.scan.matchCount, 0)
+  const manifest = JSON.parse(await readFile(merged.manifestPath, 'utf8'))
+  // One `computer` for both trees is an existing API limitation, not provenance:
+  // the caller must confirm the MAC and Linux runs are the same commit and attach a
+  // real provenance receipt. This test does not widen the API to express that.
+  assert.ok(Date.parse(manifest.generatedAt) >= Date.parse(prior.generatedAt))
+  assert.equal(manifest.results.length, 107)
+  assert.deepEqual(manifest.results.map(item => item.caseId), [...all107].sort())
+  assert.deepEqual(new Set(manifest.results.map(item => item.caseId)), new Set(all107))
+  // The Linux 98 are carried over unchanged; only the external 9 are simulated.
+  assert.deepEqual(manifest.results.filter(item => !item.caseId.startsWith('I')), prior.results)
+  assert.deepEqual(manifest.results.filter(item => item.caseId.startsWith('I')).map(item => item.simulated), ios9.map(() => true))
+  const html = await readFile(merged.indexPath, 'utf8')
+  for (const caseId of all107) assert.ok(html.includes(`<h2>${caseId} · pass`))
+  assert.equal(html.split('<section>').length - 1, 107)
+  for (const caseId of ios9) assert.ok(html.includes(`<h2>${caseId} · pass · SIMULATED / 模拟</h2>`))
+  for (const [caseId] of videos) {
+    for (const file of media.get(caseId)) assert.ok(html.includes(`href="${file}"`))
+  }
+  assert.ok(html.includes('href="receipts/I-sim-runtime.txt"'))
+  // W09 and U02 multi-capture sets still render as images, not just text links.
+  for (const caseId of ['W09', 'U02']) {
+    for (const file of screensFor(caseId)) assert.ok(html.includes(`<img loading="lazy" alt="${caseId}" src="${file}">`))
+  }
+  assert.ok(!html.includes('screens/I01_fixture_desktop'))
+  assert.ok(html.includes('width=device-width'))
+  assert.ok(html.includes('img{display:block;max-width:100%'))
+  assert.ok(html.includes('<img loading="lazy"'))
+  const hashed = new Map(manifest.files.map(file => [file.path, file]))
+  const iosPaths = ios9.flatMap(caseId => filesFor(caseId).map(path => [path, caseId]))
+  for (const [path, caseId] of iosPaths) {
+    const entry = hashed.get(path)
+    assert.ok(entry, `missing hash for ${path}`)
+    assert.deepEqual(entry.caseIds, [caseId])
+  }
+  // Arbitrary five of the iOS paths, re-hashed here independently of the manifest.
+  for (const path of ['screens/I01_fixture_iphone.png', 'screens/I09_fixture_iphone.png', 'videos/I_flow.mp4', 'videos/I_flow.chapters.txt', 'receipts/I-sim-runtime.txt']) {
+    const bytes = await readFile(join(out, path))
+    const entry = hashed.get(path)
+    assert.ok(entry, `missing hash for ${path}`)
+    assert.equal(entry.sha256, createHash('sha256').update(bytes).digest('hex'))
+    assert.equal(entry.size, bytes.length)
+  }
 })

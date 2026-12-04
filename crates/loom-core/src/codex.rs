@@ -165,6 +165,15 @@ pub(crate) struct CodexHost {
     ingress_fence: Mutex<()>,
     incoming: mpsc::UnboundedSender<CodexIncoming>,
     alive: AtomicBool,
+    /// Bounded, already-redacted tail of this child's own stderr. It is retained
+    /// because `initialize` is the only request sent before any thread route
+    /// exists, so the owner fan-out has nobody to deliver the child's only
+    /// explanation to during the handshake.
+    startup_stderr: Mutex<Vec<String>>,
+    /// Joined once, bounded, when `initialize` fails: a fast stdout EOF must not
+    /// replace the child's error line with an empty tail. Taking it only detaches
+    /// an unconfirmed reader; it never blocks or prolongs startup.
+    stderr_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     executable_path: PathBuf,
     #[cfg(windows)]
     windows_job_name: Option<String>,
@@ -374,6 +383,12 @@ async fn route_codex_stdout_ingress(
 // unbounded line across otherwise bounded pipe frames.
 const MAX_REMOTE_CODEX_LINE_BYTES: usize = 8 * 1024 * 1024;
 
+/// Handshake diagnostics only. Bounded on both axes so a noisy child can never
+/// grow a Core error message or a retained buffer without limit.
+const STARTUP_STDERR_LINES: usize = 4;
+const STARTUP_STDERR_LINE_BYTES: usize = 300;
+const STARTUP_STDERR_SETTLE: Duration = Duration::from_millis(250);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RemoteCodexLineFailure {
     OverBudget,
@@ -453,6 +468,21 @@ async fn read_codex_protocol_line<R: tokio::io::AsyncBufRead + Unpin>(
             RemoteCodexLineFailure::InvalidUtf8,
         )
     })
+}
+
+/// One retained stderr line, capped without splitting a codepoint. The marker
+/// keeps a truncated line honest instead of looking like a complete message.
+fn bounded_startup_line(text: &str) -> String {
+    if text.len() <= STARTUP_STDERR_LINE_BYTES {
+        return text.to_owned();
+    }
+    let mut end = STARTUP_STDERR_LINE_BYTES - 1;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut bounded = text[..end].to_owned();
+    bounded.push('~');
+    bounded
 }
 
 struct PendingRpc {
@@ -721,12 +751,15 @@ impl CodexHost {
             ingress_fence: Mutex::new(()),
             incoming,
             alive: AtomicBool::new(true),
+            startup_stderr: Mutex::new(Vec::new()),
+            stderr_task: Mutex::new(None),
             executable_path,
             builtin_tools,
             remote,
         });
         Self::spawn_stdout_reader(host.clone(), stdout);
-        Self::spawn_stderr_reader(host.clone(), stderr);
+        let stderr_task = Self::spawn_stderr_reader(host.clone(), stderr);
+        *host.stderr_task.lock().await = Some(stderr_task);
         Ok(host)
     }
 
@@ -756,10 +789,17 @@ impl CodexHost {
 
     async fn initialize(&self) -> Result<()> {
         self.initialized.get_or_try_init(|| async {
-            self.rpc("initialize", json!({
+            if let Err(error) = self.rpc("initialize", json!({
                 "clientInfo": {"name": "rovai", "title": "LOOM", "version": env!("CARGO_PKG_VERSION")},
                 "capabilities": {"experimentalApi": true}
-            })).await.context("Codex app-server initialize failed")?;
+            })).await {
+                // Only this request is sent before any thread route exists, so it
+                // is the only failure whose stderr fan-out had no owner. The
+                // original chain stays intact; the bounded retained tail is
+                // appended to this message only, never to other RPC failures.
+                let suffix = self.startup_stderr_suffix().await;
+                return Err(error.context(format!("Codex app-server initialize failed{suffix}")));
+            }
             self.notify("initialized", json!({})).await
                 .context("Codex app-server initialized notification failed")?;
             Ok::<_, anyhow::Error>(())
@@ -874,14 +914,17 @@ impl CodexHost {
         });
     }
 
-    fn spawn_stderr_reader(host: Arc<Self>, stderr: RuntimeStderr) {
+    fn spawn_stderr_reader(
+        host: Arc<Self>,
+        stderr: RuntimeStderr,
+    ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             loop {
                 match read_codex_protocol_line(&mut reader, host.is_remote()).await {
                     Ok(Some(line)) => {
                         if !line.trim().is_empty() {
-                            host.broadcast_stderr(line).await;
+                            host.observe_stderr(line).await;
                         }
                     }
                     Ok(None) => break,
@@ -993,6 +1036,36 @@ impl CodexHost {
                 .incoming
                 .send(owner.stderr(&self.host_instance_id, text.clone()));
         }
+    }
+
+    /// Retain the same line the fan-out delivers, redacted at capture time and
+    /// bounded, so a later `initialize` failure can report it.
+    async fn observe_stderr(&self, line: String) {
+        let retained = bounded_startup_line(&self.redact_text(&line));
+        {
+            let mut tail = self.startup_stderr.lock().await;
+            if tail.len() >= STARTUP_STDERR_LINES {
+                tail.remove(0);
+            }
+            tail.push(retained);
+        }
+        self.broadcast_stderr(line).await;
+    }
+
+    async fn settle_startup_stderr(&self) {
+        let task = self.stderr_task.lock().await.take();
+        if let Some(mut task) = task {
+            let _ = timeout(STARTUP_STDERR_SETTLE, &mut task).await;
+        }
+    }
+
+    async fn startup_stderr_suffix(&self) -> String {
+        self.settle_startup_stderr().await;
+        let tail = self.startup_stderr.lock().await;
+        if tail.is_empty() {
+            return String::new();
+        }
+        format!("; child stderr: {}", tail.join(" | "))
     }
 
     fn redact_text(&self, text: &str) -> String {
@@ -4304,7 +4377,22 @@ for line in sys.stdin:
                     })
                     .await;
                 if matches!(scenario, "init_failure" | "memory_rejected") {
-                    assert!(result.is_err());
+                    let error = result.unwrap_err();
+                    // The chain keeps the native/transport reason, and the child's
+                    // own pre-route stderr line is no longer dropped: the bounded
+                    // settle is deterministic, never a sleep race with stdout EOF.
+                    let chain = format!("{error:#}");
+                    assert!(
+                        chain.contains("Codex app-server initialize failed"),
+                        "{scenario}: {chain}"
+                    );
+                    match scenario {
+                        "memory_rejected" => assert!(
+                            chain.contains("memory configuration rejected"),
+                            "{scenario}: {chain}"
+                        ),
+                        _ => assert!(chain.contains("protocol incompatible"), "{scenario}: {chain}"),
+                    }
                 } else {
                     let runtime = result.unwrap();
                     let authenticated = runtime.authentication_available().await.unwrap();
@@ -5422,6 +5510,28 @@ mod remote_protocol_line_tests {
                 .unwrap_err()
                 .kind(),
             std::io::ErrorKind::InvalidData
+        );
+    }
+
+    // Owner: the retained handshake tail is bounded on both axes and never
+    // splits a codepoint, so an oversized or multi-byte stderr line cannot grow
+    // a Core error message or panic the reader.
+    #[test]
+    fn startup_stderr_tail_is_bounded_and_never_splits_a_codepoint() {
+        assert_eq!(bounded_startup_line("short line"), "short line");
+        let exact = "x".repeat(STARTUP_STDERR_LINE_BYTES);
+        assert_eq!(bounded_startup_line(&exact), exact);
+        let long = "x".repeat(STARTUP_STDERR_LINE_BYTES + 1);
+        let bounded = bounded_startup_line(&long);
+        assert_eq!(bounded.len(), STARTUP_STDERR_LINE_BYTES);
+        assert!(bounded.ends_with('~'));
+        // A multi-byte codepoint straddling the cap is dropped whole, not halved.
+        let straddling = format!("{}跨", "x".repeat(STARTUP_STDERR_LINE_BYTES - 2));
+        let bounded = bounded_startup_line(&straddling);
+        assert!(bounded.len() <= STARTUP_STDERR_LINE_BYTES);
+        assert_eq!(
+            bounded,
+            format!("{}~", "x".repeat(STARTUP_STDERR_LINE_BYTES - 2))
         );
     }
 }

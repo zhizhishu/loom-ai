@@ -283,7 +283,7 @@ describe('approval request (Mikka approval-card)', () => {
       agentRuns: [run({ status: 'waiting', waitReason: 'approval', endedAt: null })],
       approvals: [approval()]
     } })
-    expect(html).toContain('Nova正在处理')
+    expect(html).toContain('Nova · 等你回答')
     expect(html).not.toContain('ln-run-failure')
     expect(html).toContain('ln-approval-request')
     expect(html).toContain('data-state="pending"')

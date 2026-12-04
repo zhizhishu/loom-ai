@@ -50,6 +50,35 @@ test('process evidence matches per ps line only: owner and runtime on the same l
   assert.equal(lineHasOwnerProcess('loom-b1  444   111 0:01 pi\n', 'loom-b1', '(^|[ /])pi($|[ /])'), true)
 })
 
+test('R06 process evidence still proves ownership when the watch missed a short run but the mid-run ps has the line', () => {
+  // Run5 R06 shape: the sampler never landed inside the ~1.5 s claude run, so the delta
+  // carries loom-node only; the explicit mid-run ps (artefact log, not a boolean) does.
+  const delta = ['=== 2026-12-03 10:11:01 ===', 'loom-b1    900      1 20:14 loom-node', '-- work --', 'hello.md',
+    '=== 2026-12-03 10:11:02 ===', 'loom-b1    900      1 20:15 loom-node', '-- work --', 'hello.md'].join('\n')
+  const ps = ['USER       PID  PPID COMMAND', 'loom-b1   4242   900 claude', 'root      4243     1 claude'].join('\n')
+  assert.equal(lineHasOwnerProcess(delta, 'loom-b1', 'claude'), false, 'the watch delta alone proves nothing here')
+  assert.equal(lineHasOwnerProcess(`${delta}\n${ps}`, 'loom-b1', 'claude'), true, 'the case joins both captured sources with an explicit newline')
+  assert.equal(lineHasOwnerProcess(`${delta}\n${ps}`, 'loom-b1', 'codex'), false, 'a different runtime comm is never accepted')
+})
+
+test('R06 process evidence never accepts another owner or a cross-line join between the two sources', () => {
+  const delta = 'loom-b1    900      1 20:14 loom-node'
+  assert.equal(lineHasOwnerProcess(`${delta}\nUSER PID PPID COMMAND\nroot 4243 1 claude`, 'loom-b1', 'claude'), false,
+    'the claude line under another owner is reported by ps but never accepted')
+  assert.equal(lineHasOwnerProcess(`${delta}\n 4244 900 claude`, 'loom-b1', 'claude'), false,
+    'the explicit newline keeps the owner and the comm on separate lines')
+  assert.equal(lineHasOwnerProcess(`${delta} 4244 900 claude`, 'loom-b1', 'claude'), true,
+    'without that separator the two sources would collapse into one spoofable line - that is why it is there')
+})
+
+test('R watch cadence stays one ps instant per block and below a short CLI run', () => {
+  const { script } = rWatchOptions({ b1User: 'loom-b1', bWork: '/home/loom-b1/work' })
+  assert.match(script, /\bsleep 1\b/, 'the sampler period must stay at one second')
+  assert.equal(/\bsleep 2\b/.test(script), false, 'the 2 s period that missed Run5 R06 must not come back')
+  assert.equal(script.split('ps -eo').length, 2, 'exactly one ps sample per `=== ... ===` block, as R07 reads blocks as instants')
+  assert.ok(script.includes('user,pid,ppid,etime,comm'), 'comm only, never argv')
+})
+
 test('R watch parameters are fixed and regression-tested (log name never undefined)', () => {
   const topology = { b1User: 'loom-b1', bWork: '/home/loom-b1/work' }
   const options = rWatchOptions(topology)
@@ -112,4 +141,88 @@ test('R06 needs the explicit claude isolation switch; R12 needs in-session run r
   assertReceiptClock({ caseId: 'R03', startedAt: '2026-01-01T00:00:01Z', finishedAt: '2026-01-01T00:00:02Z' })
   assert.throws(() => assertReceiptClock({ caseId: 'R04', startedAt: null, finishedAt: null }), /not parseable/, 'null clocks never pass')
   assert.throws(() => assertReceiptClock({ caseId: 'R05', startedAt: '2026-01-01T00:00:02Z', finishedAt: '2026-01-01T00:00:01Z' }), /precedes/, 'end-before-start never passes')
+})
+
+// --- R06 end-to-end wiring: the real R06 -> sharedRuntimeCase path with a cached
+// rTopology/rBrowser and real temp terminal logs. Fixtures stay local to the test file; no
+// production seam is added for testing. The delta is the Run5 R06 shape (the claude.exe line
+// is owned by root, never by loom-b1), so the case can only pass by reading the captured
+// B1-PS artefact - reverting the wiring to delta-only fails this test. ---
+async function r06Case({ psLines, deltaLines }) {
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const dir = await mkdtemp(join(tmpdir(), 'loom-r06-wiring-'))
+  const calls = []
+  const item = { runtime: 'claude', memberId: 'member-claude', threadId: 'thread-claude', missionId: 'mission-claude',
+    workspaceId: 'workspace-b1', workspaceRoot: '/home/loom-b1/work', memberName: 'Claude member' }
+  // The composer text carries the run marker; the fake product echoes it back as the reply.
+  const marker = () => /\bloom-claude-[0-9a-f-]{36}\b/.exec(calls.join('\n'))?.[0]
+  const settled = () => ({ id: 'run-r06', agentId: item.memberId, status: 'succeeded', version: 1,
+    workspace: { path: item.workspaceRoot }, runtimeModel: { adapterKind: 'claude-code-cli', modelId: 'deepseek-v4.1-flash' } })
+  let selection = null, polls = 0
+  const rpc = async (operation, params) => {
+    calls.push(`rpc:${operation}`)
+    if (operation === 'members.executionTarget.get') {
+      return { revision: 1, selection, runtimeDescriptors: [{ adapterKind: 'claude-code-cli',
+        memberRuntimeDefaults: { permissions: { permission_mode: 'bypassPermissions' } } }] }
+    }
+    if (operation === 'members.executionTarget.save') { selection = params.selection; return {} }
+    if (operation !== 'threads.open') throw Error(`unexpected rpc ${operation}`)
+    polls += 1
+    if (polls === 1) return { agentRuns: [], messages: [] }
+    if (polls === 2) return { agentRuns: [{ ...settled(), status: 'running' }], messages: [] } // the poll that triggers B1-PS
+    return { agentRuns: [settled()], messages: [{ sourceAgentRunId: 'run-r06', authorType: 'agent', body: marker() }] }
+  }
+  const browser = {
+    async navigate(url) { calls.push(`navigate:${url}`) },
+    async wait(expression) { calls.push(`wait:${String(expression).slice(0, 60)}`); return true },
+    async click(selector) { calls.push(`click:${String(selector).slice(0, 60)}`) },
+    async evaluate(expression) { calls.push(String(expression)) }, // fill() records the composer text, hence the marker
+    async setCaseLabel(caseId) { calls.push(`label:${caseId}`) }
+  }
+  const terminalCommand = async (command, args, suffix) => {
+    calls.push(`terminal:${suffix}`)
+    const logPath = join(dir, `${suffix}.log`)
+    await writeFile(logPath, suffix === 'B1-PS' ? psLines : suffix === 'B1-CAT' ? `${marker()}\n` : 'ABSENT-FROM-A\n')
+    return { exitCode: 0, evidenceStatus: 'pass', logPath }
+  }
+  const content = () => `${marker()}\n`
+  const c = {
+    options: {}, out: dir, caseId: 'R06', files: [], secrets: [], cleanups: [],
+    rTopology: { endpoint: 'http://127.0.0.1:9', config: { claudeRuntimeEnabled: true, runTimeoutSeconds: 30 }, cases: [item],
+      fixture: { nodeId: 'node-B' }, rpc, b1User: 'loom-b1', aUser: 'loom-a', b2User: 'loom-b2',
+      client: { workspaceFiles: async () => ({ truncated: false, data: Buffer.from(content()).toString('base64'),
+        size: Buffer.byteLength(content()) }) } },
+    rBrowser: browser, browser,
+    rVideoState: { recording: true, watch: { offset: () => 0, deltaText: async () => deltaLines } },
+    shots: async name => { calls.push(`shot:${name}`) },
+    receipt: async name => { calls.push(`receipt:${name}`) },
+    terminalCommand
+  }
+  return { c, calls, cleanup: () => rm(dir, { recursive: true, force: true }) }
+}
+
+test('R06 wiring proves ownership from the explicit B1-PS log when the delta has no loom-b1 claude.exe line', async () => {
+  const deltaLines = ['=== 2026-12-03 10:11:01 ===', 'loom-b1    900      1 20:14 loom-node', 'root      4243      1 20:15 claude.exe',
+    '-- work --', 'hello.md'].join('\n')
+  const psLines = ['USER       PID  PPID COMMAND', 'loom-b1   4242   900 claude.exe', 'root      4243     1 claude.exe'].join('\n')
+  assert.equal(lineHasOwnerProcess(deltaLines, 'loom-b1', 'claude'), false, 'the Run5 delta shape cannot prove ownership on its own')
+  const { c, calls, cleanup } = await r06Case({ psLines, deltaLines })
+  try { await R06(c) } finally { await cleanup() }
+  assert.ok(calls.includes('terminal:B1-PS'), 'the mid-run ps artefact was captured')
+  assert.equal(c.rRuns.length, 1)
+  assert.equal(c.rRuns[0].runtime, 'claude')
+  assert.ok(calls.includes('terminal:B1-CAT'), 'the run reached the file evidence after the ownership proof')
+})
+
+test('R06 wiring fails when only another owner owns the claude.exe ps line', async () => {
+  const deltaLines = ['=== 2026-12-03 10:11:01 ===', 'loom-b1    900      1 20:14 loom-node', '-- work --', 'hello.md'].join('\n')
+  const psLines = ['USER       PID  PPID COMMAND', 'root      4243      1 claude.exe', 'loom-b1    900      1 loom-node'].join('\n')
+  const { c, calls, cleanup } = await r06Case({ psLines, deltaLines })
+  try {
+    await assert.rejects(() => R06(c), /b1 runtime process evidence missing/)
+  } finally { await cleanup() }
+  assert.equal(calls.includes('terminal:B1-CAT'), false, 'the failing case never reaches the file evidence')
+  assert.equal(c.rRuns, undefined, 'a failed ownership proof records no run')
 })

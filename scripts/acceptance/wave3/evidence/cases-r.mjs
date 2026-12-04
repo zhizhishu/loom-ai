@@ -154,8 +154,10 @@ export async function startWatch(c, { user, script, logName, panel = true }) {
   return { logPath, offset: () => transcript.length, deltaText: async from => transcript.slice(from), stop }
 }
 
-// comm-only ps: no argv, so no runtime secrets can reach disk or the panel.
-const b1WatchScript = workRoot => `while :; do echo "=== $(date '+%F %T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "loom-node|codex|claude|deepseek| dsh|MainThread|(^|[ /])pi($|[ /])" | grep -v grep; echo "-- work --"; ls ${JSON.stringify(workRoot)} 2>&1; sleep 2; done`
+// comm-only ps: no argv, so no runtime secrets can reach disk or the panel. One ps
+// instant per `=== ... ===` block (R07 reads blocks as instants); the period must stay
+// below a native CLI run or a fast run is never sampled (Run5 R06: ~1.5 s claude run).
+const b1WatchScript = workRoot => `while :; do echo "=== $(date '+%F %T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "loom-node|codex|claude|deepseek| dsh|MainThread|(^|[ /])pi($|[ /])" | grep -v grep; echo "-- work --"; ls ${JSON.stringify(workRoot)} 2>&1; sleep 1; done`
 
 export const R_WATCH_LOG = 'R-b1-live.log'
 /** Fixed parameter path so the watch log name can never be undefined (regression-tested). */
@@ -398,13 +400,14 @@ async function sharedRuntimeCase(c, runtime, caseId) {
   await openRoom(c, item.threadTitle ?? item.memberName ?? item.memberId)
   await sendComposer(c, `Real remote acceptance: use your native file tools to create hello.md in the current workspace with exactly this UTF-8 content (one trailing newline): ${JSON.stringify(content)} Read it back with your native tools. Then reply EXACTLY ${marker}, with no prose, quotes or formatting. Do not delegate or merely describe the work.`)
   const deadline = Date.now() + (topology.config.runTimeoutSeconds ?? 240) * 1000
-  let snapshot, psTaken = false
+  // The mid-run ps artefact itself is kept (not just a boolean): it is an independent
+  // owner+comm source when the sampler happened to miss a short CLI run.
+  let snapshot, psLogPath = null
   do {
     snapshot = await topology.rpc('threads.open', { threadId: item.threadId, traceId: randomUUID() })
     const fresh = (snapshot.agentRuns ?? []).filter(run => !baselineIds.has(run.id))
-    if (!psTaken && fresh.some(run => run.status === 'running')) {
-      await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'ps', '-eo', 'user,pid,ppid,comm'], 'B1-PS')
-      psTaken = true
+    if (psLogPath === null && fresh.some(run => run.status === 'running')) {
+      psLogPath = (await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'ps', '-eo', 'user,pid,ppid,comm'], 'B1-PS')).logPath
     }
     if (fresh.length && fresh.every(run => RUNTIME_KIND.has(run.status))) break
     assert.ok(Date.now() < deadline, `${caseId} run did not settle`)
@@ -415,11 +418,13 @@ async function sharedRuntimeCase(c, runtime, caseId) {
   await c.browser.wait(`document.querySelector(".ln-transcript")?.innerText.includes(${JSON.stringify(marker)})`, 15000)
   await c.shots(`${runtime}-on-b1`)
   // b1 process evidence: per-line owner match in the live watch delta (never a
-  // cross-line regex), else the explicit mid-run ps captured above.
-  if (watchBefore !== null) {
-    const delta = await c.rVideoState.watch.deltaText(watchBefore)
-    assert.ok(lineHasOwnerProcess(delta, topology.b1User, PROCESS_KEYWORDS[runtime]), 'b1 runtime process evidence missing from live loom-b1 transcript')
-  }
+  // cross-line regex) OR in the explicit mid-run ps captured above. Both captured texts
+  // are comm-only and joined with an explicit newline, so two sources can never form one
+  // spoofable line; the same strict rule decides, and a miss still fails closed.
+  const watchDelta = watchBefore === null ? '' : await c.rVideoState.watch.deltaText(watchBefore)
+  const psLog = psLogPath === null ? '' : await readFile(psLogPath, 'utf8')
+  assert.ok(lineHasOwnerProcess(`${watchDelta}\n${psLog}`, topology.b1User, PROCESS_KEYWORDS[runtime]),
+    'b1 runtime process evidence missing: neither the live loom-b1 transcript nor the explicit mid-run ps has one line with owner and runtime comm')
   const cat = await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'cat', join(item.workspaceRoot, 'hello.md')], 'B1-CAT')
   assert.ok((await readFile(cat.logPath, 'utf8')).includes(marker), 'b1 file content differs from the mission')
   const absent = await c.terminalCommand('runuser', ['-u', topology.aUser, '--', 'sh', '-c',

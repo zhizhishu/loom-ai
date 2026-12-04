@@ -287,6 +287,14 @@ export async function disableMemberA(c) {
   c.aDisabled = true
   await c.shots('supplement-admin-disabled-member')
 }
+// Fixed, content-free progress marker. It carries no token, UI text or fixture path,
+// so a failed run still reports exactly how far W14 got. Every stage writes its own
+// exclusively-created receipt: a shared name would fail on the second write.
+async function stage(c, name) { await c.receipt(`w14-stage-${name}`, { stage: name }) }
+// A cancelled download's .crdownload only vanishes asynchronously; "absent" is the
+// only acceptable silence, every other filesystem failure must surface.
+async function statOrAbsent(path) { try { return await stat(path) } catch (error) { if (error?.code === 'ENOENT') return null; throw error } }
+
 export async function W14(c) {
   requireValue(c.aRegistered && c.options.largeFile, 'W06 and --large-file (>=200 MiB registered member attachment) required')
   assert.ok((await stat(c.options.largeFile)).size >= 200 * 1024 * 1024, 'Large fixture too small')
@@ -299,10 +307,27 @@ export async function W14(c) {
   const dir = join(c.fixture.root, 'downloads'); await mkdir(dir, { recursive: true })
   await c.browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir, eventsEnabled: true })
   const previousFiles = new Set(await readdir(dir))
+  // The administrator signs in before the ticket is issued and before the shaper is
+  // switched on: the disable must land inside the ticket's admission window, so its
+  // cold browser start and asset loads never run against a globally throttled host.
+  const member = c.browser, memberIdentity = c.identity
+  const admin = await c.newBrowser('disable-admin')
+  c.browser = admin; c.identity = null
+  try { await navigate(c); await owner(c); await account(c) } catch (error) { c.browser = member; c.identity = memberIdentity; throw error }
+  const adminIdentity = c.identity
+  c.browser = member; c.identity = memberIdentity
+  await stage(c, 'admin-session-ready')
   c.browser.downloadObservation.url=null
-  await c.browser.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: 1024 * 1024, uploadThroughput: -1 })
-  c.fixture?.setServerToClientBps?.(2 * 1024 * 1024)
+  let throttle = 'shaper+cdp'
   try {
+    c.fixture?.setServerToClientBps?.(2 * 1024 * 1024)
+    try { await c.browser.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: 1024 * 1024, uploadThroughput: -1 }) }
+    catch (error) {
+      // A CDP emulation failure is only tolerable while the loopback shaper still
+      // throttles the transfer; never continue with no usable throttle at all.
+      requireValue(c.fixture?.setServerToClientBps, 'CDP download throttling failed and no server-side shaper is available')
+      throttle = 'shaper-only'
+    }
     await c.browser.click(`[...document.querySelectorAll('.ln-file-card')].find(e=>e.textContent.includes(${quoted(name)}))`)
     if (!c.browser.downloadObservation.url && await c.browser.wait('document.querySelector(".file-download-action:not(:disabled)")', 1500).then(() => true).catch(() => false)) {
       await click(c, '下载文件')
@@ -318,26 +343,40 @@ export async function W14(c) {
     assert.ok(partial, 'Must prove an active partial download before disabling')
     const beforeBytes = (await stat(join(dir,partial))).size
     assert.ok(beforeBytes > 0 && beforeBytes < (await stat(c.options.largeFile)).size)
-    const aToken = await session(c), a = c.browser, previous = c.identity
+    const aToken = await session(c)
     assert.ok(typeof aToken === 'string' && aToken.length > 0)
     c.secrets.push(aToken)
-    const admin = await c.newBrowser('disable-admin'); c.browser = admin; c.identity = null
-    try { await disableMemberA(c) } finally { c.browser = a; c.identity = previous }
-    await a.wait('document.querySelector(".web-login")', 15000)
+    await stage(c, 'download-in-progress')
+    c.browser = admin; c.identity = adminIdentity
+    try { await disableMemberA(c) } finally { c.browser = member; c.identity = memberIdentity }
+    // The disable response is only returned after the member's live sessions are
+    // revoked, so the interrupted ticket is re-requested here: before any UI wait
+    // that could outlast the 120 s admission window and turn this probe into a 410.
+    await statusEvidence(c, 'old-ticket', (await api(c, oldTicket.replace('/api/v1/', ''), { token: aToken })).status, 401)
+    await stage(c, 'old-ticket-401')
+    await member.wait('document.querySelector(".web-login")', 15000)
     await c.shots('disabled-download-interrupted')
-    await new Promise(resolve=>setTimeout(resolve,2000))
-    const partialStillExists = await stat(join(dir,partial)).catch(()=>null)
+    await stage(c, 'login-page-visible')
+    // Chrome removes the cancelled .crdownload asynchronously. Poll for the removal,
+    // but never relax the requirement: the partial must be gone and nothing completed.
+    const deadline = Date.now() + 15000
+    let partialStillExists = await statOrAbsent(join(dir,partial))
+    while (partialStillExists && Date.now() < deadline) {
+      await new Promise(resolve=>setTimeout(resolve,100))
+      partialStillExists = await statOrAbsent(join(dir,partial))
+    }
     const completed = (await readdir(dir)).filter(n=>!previousFiles.has(n) && !n.endsWith('.crdownload'))
     assert.equal(partialStillExists, null, 'Browser still downloading after disable')
     assert.equal(completed.length, 0, 'Revoked download must not complete')
-    await c.receipt('download-interruption', { beforeBytes, partialRemoved: true, completed: false })
-    await statusEvidence(c, 'old-ticket', (await api(c, oldTicket.replace('/api/v1/', ''), { token: aToken })).status, 401)
+    await c.receipt('download-interruption', { beforeBytes, partialRemoved: true, completed: false, throttle })
+    await stage(c, 'interrupted-proven')
   } finally {
     c.fixture?.setServerToClientBps?.(0)
     await c.browser.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }).catch(() => {})
   }
   c.identity = null
   await owner(c); await inspectA(c); await text(c, 'user.status', 'document.querySelector("#settings-admin-audit")')
+  await stage(c, 'audit-recorded')
 }
 export async function W15(c) {
   requireValue(c.aDisabled, 'W14 member disable prerequisite missing'); await inspectA(c)
