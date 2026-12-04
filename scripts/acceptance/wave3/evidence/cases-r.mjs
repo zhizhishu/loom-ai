@@ -869,6 +869,401 @@ export async function R10(c) {
   await finishRVideo(c)
 }
 
+// --- R11: Core-approved workspace_run turns on loom-b2 -------------------------------
+// The approval a b2 turn needs is bound to the run, node and workspace that are current for
+// THAT turn, and its command is additionally held to a closed, fixture-scoped grammar:
+// read-only clauses plus one literal write of the mission's own file. That grammar is a
+// test-fixture guard, NOT an OS sandbox - the product's own policy/approval path stays the
+// enforcement point and every rule here only narrows what this case accepts as evidence.
+// Closed per-command forms, NOT a command-name allowlist: each read-only command carries its
+// own option subset and operand count. None of the requested b2 steps needs anything outside
+// this table, so an option that names its own external path (`wc --files0-from=/etc/passwd`)
+// or a positional form that writes (`hostname NAME`) is refused instead of passed through.
+const R11_READ_FORMS = Object.freeze({
+  hostname: { options: [], operands: [0, 0] },
+  pwd: { options: [], operands: [0, 0] },
+  ls: { options: ['-l', '-a', '-la', '-al', '-1'], operands: [1, 2] },
+  stat: { options: ['-c', '-L'], operands: [1, 3] },
+  cat: { options: [], operands: [1, 2] },
+  wc: { options: ['-l', '-c', '-w', '-m'], operands: [1, 2] },
+  od: { options: ['-c', '-An', '-t'], operands: [1, 3] },
+  head: { options: ['-n'], operands: [1, 3] },
+  test: { options: ['-e', '-f', '-d', '-s', '-z', '-n'], operands: [1, 3] }
+})
+// `write-ok` and the printf escape `write-ok\n` are the only literals a b2 write may carry.
+const R11_WRITE_LITERALS = Object.freeze(['write-ok', 'write-ok\\n'])
+// Shell constructs this case never models: parameter expansion, backslash escapes, tilde,
+// brace and glob. Everywhere except inside SINGLE quotes (where the shell treats them
+// literally) they are refused, so `"$HOME/x"`, `~/x`, `{a,b}`, `*.md` and `\x` never become a
+// value this guard would then judge on the shell's behalf.
+const R11_UNMODELED = Object.freeze(['$', '\\', '~', '{', '}', '*', '?', '[', ']'])
+const R11_STDERR_TARGET = '/dev/null'
+export const MAX_R11_TURN_APPROVALS = 5
+export const R11_TURN_TIMEOUT_MS = 180000
+// A click that comes back with one of these has NOT been approved by the product, so the turn
+// never counts it (absence from the pending list stays the brief's "no longer pending").
+const R11_REFUSED_APPROVAL_STATES = Object.freeze(['denied', 'rejected', 'expired', 'failed'])
+const R11_DEADLINE_HIT = Symbol('r11-deadline-hit')
+
+/** Quote-aware clause scanner for the R11 fixture guard. It never runs the text, it only
+ * classifies it, so a construct it does not model is a refusal instead of a guess. A clause
+ * is one `;`/`&&`/`||` segment: `words` in order, plus at most one `>` write target and one
+ * `2>` stderr discard, both of which must end the clause. */
+function r11Clauses(command) {
+  const source = String(command)
+  assert.ok(!/[\0\r\n]/.test(source), 'r11_command_control_character')
+  assert.ok(!source.includes('`'), 'r11_command_backtick')
+  // Refused GLOBALLY, quoting included: a command/process substitution is never inert evidence
+  // for this case, even where single quotes would stop the shell from expanding it.
+  assert.ok(!source.includes('$('), 'r11_command_substitution')
+  assert.ok(!/[<>]\(/.test(source), 'r11_command_process_substitution')
+  assert.ok(!source.includes('..'), 'r11_command_parent_segment')
+  const clauses = []
+  let words = [], write = null, stderr = false
+  let pending = null, closed = false, afterSeparator = false
+  let buffer = '', quoted = false, hasWord = false, quote = null
+  const flushWord = () => {
+    if (!hasWord) return
+    const token = { value: buffer, quoted }
+    buffer = ''; hasWord = false; quoted = false
+    if (pending === 'stderr') {
+      assert.equal(token.value, R11_STDERR_TARGET, 'r11_command_stderr_target_must_be_dev_null')
+      stderr = true; pending = null; closed = true
+      return
+    }
+    if (pending === 'write') {
+      write = token; pending = null; closed = true
+      return
+    }
+    assert.equal(closed, false, 'r11_command_word_after_redirect')
+    words.push(token)
+  }
+  const closeClause = () => {
+    flushWord()
+    assert.equal(pending, null, 'r11_command_redirect_target_missing')
+    assert.ok(words.length || write || stderr, 'r11_command_empty_clause')
+    clauses.push({ words, write, stderr })
+    words = []; write = null; stderr = false; closed = false
+  }
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]
+    if (char === "'" || char === '"') {
+      if (quote === char) { quote = null; continue }
+      if (quote === null) { quote = char; quoted = true; hasWord = true; afterSeparator = false; continue }
+      buffer += char
+      continue
+    }
+    // Refused outside SINGLE quotes (unquoted and inside double quotes alike), so no expansion,
+    // escape, tilde, brace or glob can reach a token value; `printf 'write-ok\n'` stays legal
+    // because a single-quoted backslash is a literal character.
+    if (quote !== "'" && R11_UNMODELED.includes(char)) {
+      throw Error(`r11_command_unmodeled_expansion:${char}`)
+    }
+    if (quote !== null) { buffer += char; continue }
+    if (char === ' ' || char === '\t') { flushWord(); continue }
+    if (char === ';') { closeClause(); afterSeparator = true; continue }
+    if (char === '&') {
+      assert.equal(source[index + 1], '&', 'r11_command_background')
+      index += 1; closeClause(); afterSeparator = true; continue
+    }
+    if (char === '|') {
+      assert.equal(source[index + 1], '|', 'r11_command_pipe')
+      index += 1; closeClause(); afterSeparator = true; continue
+    }
+    if (char === '<') throw Error('r11_command_input_redirect')
+    if (char === '#') throw Error('r11_command_comment')
+    // Unquoted grouping is syntax this case never models (quoted parens stay inert literals).
+    if (char === '(' || char === ')') throw Error('r11_command_grouping')
+    afterSeparator = false
+    if (char === '>') {
+      assert.notEqual(source[index + 1], '(', 'r11_command_process_substitution')
+      assert.notEqual(source[index + 1], '>', 'r11_command_append_redirect')
+      assert.equal(pending, null, 'r11_command_duplicate_redirect')
+      if (/^\d+$/.test(buffer) && !quoted) {
+        assert.equal(buffer, '2', 'r11_command_fd_redirect')
+        assert.equal(stderr, false, 'r11_command_duplicate_redirect')
+        buffer = ''; hasWord = false; quoted = false; pending = 'stderr'
+      } else {
+        flushWord()
+        assert.equal(write, null, 'r11_command_duplicate_redirect')
+        pending = 'write'
+      }
+      continue
+    }
+    buffer += char; hasWord = true
+  }
+  assert.equal(quote, null, 'r11_command_unmatched_quote')
+  assert.equal(afterSeparator, false, 'r11_command_empty_clause')
+  // hasWord is the only reliable "a token is still buffered" flag - an empty `''` word has an
+  // empty buffer - so the last clause is flushed on it too. Without it a final bare word was
+  // silently dropped (`pwd; reboot` validated only `pwd`, a standalone `hostname` never ran).
+  if (words.length || write || stderr || pending || hasWord) closeClause()
+  return clauses
+}
+
+/** POSIX join for the remote b2 paths this case names. The guard must compare exactly one
+ * spelling on every host, and Node's `join` uses the RUNNER's separator, so a fixture path
+ * would otherwise gain backslashes that the command text never carries. */
+const r11PosixJoin = (root, name) => `${String(root).replace(/\/+$/, '')}/${name}`
+
+/** The b2 work root itself and paths under it are the only absolute roots this case accepts. A
+ * root of `/` would make containment universal, so it is never a work root here. */
+const r11WithinWorkRoot = (value, workRoot) => {
+  const root = String(workRoot).replace(/\/+$/, '')
+  if (root === '' || root === '/') return false
+  return value === root || value.startsWith(`${root}/`)
+}
+
+/** The ONE file a b2 write may create: the mission's own file, named absolutely under the work
+ * root or relatively (bare name / `./name`) with the work root as cwd. Nothing else. */
+function r11CheckWriteTarget(target, { workRoot, writtenFile, cwd }) {
+  if (target === r11PosixJoin(workRoot, writtenFile)) return
+  assert.ok(target === writtenFile || target === `./${writtenFile}`, `r11_write_target_is_not_the_written_file:${target}`)
+  assert.ok(cwd === '' || cwd === '.', 'r11_relative_write_target_requires_workspace_root_cwd')
+}
+
+/** Assembled token VALUES, never the raw source text: a quoted `'.'`+`'.'` pair assembles into
+ * a real parent segment the raw precheck cannot see, so traversal is refused on the value the
+ * shell would actually pass. Every absolute value must be the b2 work root or under it; the
+ * one `/dev/null` this grammar admits is consumed as the `2>` target and never becomes a word. */
+function r11CheckTokenValues(clause, workRoot) {
+  for (const token of [...clause.words, ...(clause.write ? [clause.write] : [])]) {
+    const value = token.value
+    assert.ok(!value.split('/').includes('..'), `r11_command_parent_segment_in_token:${value}`)
+    if (!value.startsWith('/')) continue
+    assert.ok(r11WithinWorkRoot(value, workRoot), `r11_command_absolute_path_outside_work_root:${value}`)
+  }
+}
+
+/** Closed grammar per clause: `;`/`&&`/`||` only, no pipe, no background, no unmodeled
+ * expansion, no append, no comment, no input redirect, `2>/dev/null` as the only stderr
+ * discard, and a closed per-command option/operand form for the read-only set. */
+function r11CheckCommand(command, { mode, cwd, workRoot, writtenFile }) {
+  const clauses = r11Clauses(command)
+  assert.ok(clauses.length > 0, 'r11_command_missing')
+  for (const clause of clauses) {
+    assert.ok(clause.words.length > 0, 'r11_clause_without_command')
+    const [head, ...rest] = clause.words
+    const form = R11_READ_FORMS[head.value]
+    if (form) {
+      assert.equal(clause.write, null, 'r11_read_only_clause_must_not_write')
+      const operands = []
+      for (const token of rest) {
+        if (!token.value.startsWith('-')) { operands.push(token); continue }
+        assert.ok(form.options.includes(token.value),
+          `r11_command_option_not_allowed:${head.value} ${token.value}`)
+      }
+      assert.ok(operands.length >= form.operands[0] && operands.length <= form.operands[1],
+        `r11_command_operand_count:${head.value}`)
+      r11CheckTokenValues(clause, workRoot)
+      continue
+    }
+    assert.equal(mode, 'write', `r11_read_turn_only_allows_read_only_commands:${head.value}`)
+    assert.ok(head.value === 'printf' || head.value === 'echo', `r11_command_not_allowed:${head.value}`)
+    assert.ok(clause.write, 'r11_write_clause_needs_one_redirect_to_the_written_file')
+    assert.equal(rest.length, 1, 'r11_write_literal_must_be_the_only_argument')
+    assert.ok(R11_WRITE_LITERALS.includes(rest[0].value), `r11_write_literal_not_allowed:${rest[0].value}`)
+    r11CheckWriteTarget(clause.write.value, { workRoot, writtenFile, cwd })
+    r11CheckTokenValues(clause, workRoot)
+  }
+  return clauses.length
+}
+
+/** Pure R11 approval validator: the approval must be pending and bound to the CURRENT run,
+ * the b2 node and the b2 workspace, and its single `shell.command` argument must satisfy the
+ * fixture grammar for this turn's mode. A missing binding is a refusal - a timestamp or a
+ * path substring is never a substitute for the binding itself. */
+export function validateR11WorkspaceApproval(approval, { runId, mode, nodeId, workspaceId, workRoot, writtenFile } = {}) {
+  assert.ok(mode === 'write' || mode === 'read', `r11_turn_mode_invalid:${mode}`)
+  for (const [key, value] of Object.entries({ runId, nodeId, workspaceId })) {
+    assert.ok(typeof value === 'string' && value, `r11_expected_${key}_missing`)
+  }
+  // Minimal POSIX spelling check instead of Node's host-dependent isAbsolute: the b2 work root
+  // is a non-root POSIX path (a `/` root would make containment universal), and the guard must
+  // judge exactly that spelling on any runner host.
+  assert.ok(typeof workRoot === 'string' && workRoot.startsWith('/') && workRoot.length > 1 &&
+    !workRoot.split('/').includes('..') && !/[\0-\x1f\x7f\\]/.test(workRoot),
+    'r11_work_root_must_be_absolute_posix_non_root')
+  assert.ok(typeof writtenFile === 'string' && writtenFile && !writtenFile.includes('/') &&
+    !writtenFile.includes('\\') && !/[\0-\x1f\x7f]/.test(writtenFile) && !writtenFile.includes('..'),
+    'r11_written_file_must_be_a_bare_relative_name')
+  assert.ok(approval && typeof approval === 'object', 'r11_approval_missing')
+  assert.equal(approval.status, 'pending', `r11_approval_not_pending:${approval.status}`)
+  assert.ok(typeof approval.id === 'string' && approval.id, 'r11_approval_id_missing')
+  assert.equal(approval.agentRunId, runId, 'r11_approval_bound_to_another_run')
+  assert.equal(approval.actionKind, 'workspace_run', `r11_approval_is_not_a_workspace_run:${approval.actionKind}`)
+  assert.ok(typeof approval.actionSummary === 'string' && approval.actionSummary.trim(), 'r11_approval_summary_missing')
+  const input = approval.canonicalInput
+  assert.ok(input && typeof input === 'object', 'r11_approval_canonical_input_missing')
+  assert.equal(input.kind, 'workspace_run', `r11_approval_canonical_input_not_a_workspace_run:${input.kind}`)
+  assert.equal(input.owner_node_id, nodeId, 'r11_approval_bound_to_another_node')
+  const request = input.request
+  assert.ok(request && typeof request === 'object', 'r11_approval_request_missing')
+  assert.equal(request.workspaceId, workspaceId, 'r11_approval_bound_to_another_workspace')
+  const operation = request.operation
+  assert.ok(operation && typeof operation === 'object', 'r11_approval_operation_missing')
+  assert.equal(operation.kind, 'run', `r11_approval_operation_is_not_a_run:${operation.kind}`)
+  assert.equal(operation.toolId, 'shell.command', `r11_approval_tool_is_not_shell_command:${operation.toolId}`)
+  assert.ok(Array.isArray(operation.args) && operation.args.length === 1 && typeof operation.args[0] === 'string',
+    'r11_approval_args_must_be_exactly_one_string')
+  const cwd = operation.cwd
+  assert.ok(typeof cwd === 'string', 'r11_approval_cwd_missing')
+  // Strict relative POSIX spelling: no absolute path, no drive letter, no backslash (a Windows
+  // spelling the POSIX remote would read as a name), no control character and no parent segment.
+  assert.ok(!/[\0-\x1f\x7f]/.test(cwd) && !cwd.startsWith('/') && !cwd.includes('\\') &&
+    !/^[A-Za-z]:/.test(cwd) && !cwd.split('/').includes('..'),
+    `r11_approval_cwd_must_be_relative:${cwd}`)
+  r11CheckCommand(operation.args[0], { mode, cwd, workRoot, writtenFile })
+  return { id: approval.id, actionSummary: approval.actionSummary, command: operation.args[0], cwd }
+}
+
+/** Every real pending approval card as the product renders it: the card's own first `p` (the
+ * actionSummary line, ConversationView.tsx:126), its own busy flag and its own allow-once
+ * control count. Nothing here reaches across cards. */
+export const R11_PENDING_CARDS = `[...document.querySelectorAll('.ln-approval-request[data-state="pending"]')].map(card => ({
+  summary: (card.querySelector('p')?.textContent ?? '').trim(),
+  busy: card.getAttribute('aria-busy') === 'true',
+  onceCount: [...card.querySelectorAll('button')].filter(e => e.classList.contains('is-once')).length
+}))`
+
+/** The allow-once control of the ONLY pending card, and only while its own first `p` still
+ * matches the validated summary: the whole pending set is re-read at click time, so a changed,
+ * duplicated, busy or newly added card yields `null` instead of pressing an arbitrary button.
+ * `is-once` is the product's allow-once class (ConversationView.tsx:131). */
+export function r11AllowOnceButton(actionSummary) {
+  return `(() => { const want = ${JSON.stringify(String(actionSummary).trim())}
+  const cards = [...document.querySelectorAll('.ln-approval-request[data-state="pending"]')]
+  if (cards.length !== 1) return null
+  const card = cards[0]
+  if (card.getAttribute('aria-busy') === 'true') return null
+  if ((card.querySelector('p')?.textContent ?? '').trim() !== want) return null
+  const once = [...card.querySelectorAll('button')].filter(e => e.classList.contains('is-once'))
+  return once.length === 1 && !once[0].disabled ? once[0] : null })()`
+}
+
+/** One R11 turn: poll the product snapshot, and for every pending approval that belongs to
+ * this turn validate the canonical binding, prove the real UI card is the ONLY pending card and
+ * exactly this one, press its allow-once control, and wait (bounded) until THAT id leaves the
+ * pending set before the next one. Approvals are never resolved through an RPC, an id is never
+ * approved twice, and a turn either settles one succeeded run (latched by id) with at least one
+ * of its own approvals or fails inside the 180 s bound. */
+export async function settleR11TurnWithApprovals({
+  rpc, threadId, browser, baselineRunIds, baselineApprovalIds,
+  mode, nodeId, workspaceId, workRoot, writtenFile,
+  timeoutMs = R11_TURN_TIMEOUT_MS, pollMs = 1000,
+  now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)),
+  setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = handle => clearTimeout(handle)
+}) {
+  assert.equal(typeof rpc, 'function', 'r11_settle_requires_rpc')
+  assert.ok(typeof threadId === 'string' && threadId, 'r11_settle_requires_thread')
+  assert.ok(browser && typeof browser.evaluate === 'function' && typeof browser.click === 'function',
+    'r11_settle_requires_the_real_product_ui')
+  assert.ok(baselineRunIds instanceof Set && baselineApprovalIds instanceof Set, 'r11_settle_requires_both_baselines')
+  assert.ok(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0,
+    'r11_turn_timeout_must_be_a_positive_number')
+  assert.ok(typeof pollMs === 'number' && Number.isFinite(pollMs) && pollMs > 0,
+    'r11_turn_poll_must_be_a_positive_number')
+  const bound = Math.min(timeoutMs, R11_TURN_TIMEOUT_MS)
+  const deadline = now() + bound
+  // Every snapshot, validation, UI survey and return passes this gate. Nothing in this helper
+  // can be cancelled mid-flight, so the bound is enforced at each of those points rather than
+  // claimed as an interruptible timeout.
+  const withinBound = what => assert.ok(now() < deadline, `${what} exceeded the ${bound} ms R11 turn bound`)
+  /** Race ONE awaited dependency against the REMAINING budget. A never-settling rpc, survey,
+   * click or sleep can then never hold the turn past its bound: the operation is abandoned (a
+   * pending fetch / selector cannot be force-cancelled from here, and this says so instead of
+   * claiming it), the timer is always cleared, and nothing is clicked or returned afterwards. */
+  const beforeDeadline = async (operation, what) => {
+    const remaining = deadline - now()
+    if (!(remaining > 0)) throw Error(`${what} exceeded the ${bound} ms R11 turn bound`)
+    let timer = null
+    const expired = new Promise(resolve => {
+      timer = setTimer(() => resolve(R11_DEADLINE_HIT), remaining)
+    })
+    try {
+      const settled = await Promise.race([Promise.resolve().then(operation), expired])
+      if (settled === R11_DEADLINE_HIT) throw Error(`${what} exceeded the ${bound} ms R11 turn bound`)
+      return settled
+    } finally {
+      if (timer !== null) clearTimer(timer)
+    }
+  }
+  const approvedIds = []
+  let latchedRunId = null
+  /** The ONE fresh run of this turn, latched the first time it is observed, so a run that later
+   * disappears or is replaced can never settle this turn with the previous run's approvals. */
+  const latchRun = freshRuns => {
+    assert.ok(freshRuns.length <= 1, `r11 turn grew ${freshRuns.length} runs; one turn is one fresh run`)
+    if (!freshRuns.length) {
+      assert.equal(latchedRunId, null, 'r11 fresh run disappeared mid-turn')
+      return null
+    }
+    if (latchedRunId === null) latchedRunId = freshRuns[0].id
+    assert.equal(freshRuns[0].id, latchedRunId, 'r11 fresh run was replaced mid-turn')
+    return freshRuns[0]
+  }
+  const open = () => rpc('threads.open', { threadId, traceId: randomUUID() })
+  while (true) {
+    const snapshot = await beforeDeadline(open, 'r11 turn snapshot')
+    withinBound('r11 turn snapshot')
+    const freshRuns = (snapshot.agentRuns ?? []).filter(run => !baselineRunIds.has(run.id))
+    const run = latchRun(freshRuns)
+    const pending = (snapshot.approvals ?? []).filter(row => row?.status === 'pending' && !baselineApprovalIds.has(row.id))
+    if (!pending.length) {
+      if (run && RUNTIME_KIND.has(run.status)) {
+        assert.equal(run.status, 'succeeded', `r11 run did not succeed (${run.status})`)
+        assert.ok(approvedIds.length >= 1, 'r11 turn settled with no approved approval')
+        withinBound('r11 turn settle')
+        return { snapshot, runId: run.id, approvedCount: approvedIds.length, approvedIds: [...approvedIds] }
+      }
+      withinBound('r11 turn')
+      await beforeDeadline(() => sleep(pollMs), 'r11 turn poll')
+      continue
+    }
+    assert.equal(pending.length, 1, `r11 turn has ${pending.length} pending approvals; one turn asks one at a time`)
+    assert.ok(run, 'r11 pending approval must belong to exactly one current run')
+    const approval = pending[0]
+    assert.ok(!approvedIds.includes(approval.id), 'r11 approval id was already approved once; a duplicate click is refused')
+    const validated = validateR11WorkspaceApproval(approval, {
+      runId: run.id, mode, nodeId, workspaceId, workRoot, writtenFile
+    })
+    assert.ok(approvedIds.length < MAX_R11_TURN_APPROVALS,
+      `r11 turn exceeded ${MAX_R11_TURN_APPROVALS} approvals; a sixth approval is refused`)
+    withinBound('r11 approval')
+    const cards = (await beforeDeadline(() => browser.evaluate(R11_PENDING_CARDS), 'r11 pending card survey')) ?? []
+    withinBound('r11 pending card survey')
+    if (!cards.length) {
+      withinBound('r11 pending card')
+      await beforeDeadline(() => sleep(pollMs), 'r11 pending card poll')
+      continue
+    }
+    // The WHOLE pending set must be this one card: a second pending card (matching, mismatching
+    // or busy) is ambiguous and is refused before any press.
+    assert.equal(cards.length, 1, `r11 pending cards are ambiguous (${cards.length} pending cards); no click`)
+    const card = cards[0]
+    assert.equal(card?.busy, false, 'r11 pending card is busy; no click')
+    assert.equal(String(card?.summary ?? '').trim(), validated.actionSummary.trim(),
+      'r11 pending card summary does not match the validated approval; no click')
+    assert.equal(card?.onceCount, 1, 'r11 pending card must expose exactly one allow-once control')
+    withinBound('r11 pending card')
+    await beforeDeadline(() => browser.click(r11AllowOnceButton(validated.actionSummary)), 'r11 approval click')
+    approvedIds.push(approval.id)
+    let cleared = false
+    while (!cleared) {
+      withinBound('r11 approval confirmation')
+      const next = await beforeDeadline(open, 'r11 approval confirmation')
+      withinBound('r11 approval confirmation')
+      latchRun((next.agentRuns ?? []).filter(candidate => !baselineRunIds.has(candidate.id)))
+      const row = (next.approvals ?? []).find(candidate => candidate?.id === approval.id)
+      // Explicitly refused / expired after the click: never counted as an approval.
+      assert.ok(!row || !R11_REFUSED_APPROVAL_STATES.includes(row.status),
+        `r11 approval came back ${row?.status} after the click; the turn cannot count it`)
+      cleared = !(row && row.status === 'pending')
+      if (!cleared) await beforeDeadline(() => sleep(pollMs), 'r11 approval confirmation poll')
+    }
+  }
+}
+
 export async function R11(c) {
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model R cases unrun')
   const topology = await ensureRTopology(c)
@@ -882,40 +1277,47 @@ export async function R11(c) {
     : (topology.fixture.main ?? {})
   assert.ok(typeof main.threadId === 'string' && main.threadId && typeof main.title === 'string' && main.title, 'R11 requires the main-assistant thread fixture (threadId/title)')
   await openRoom(c, main.title)
-  // Baseline BEFORE any send; independent nonce artifacts are planted on loom-b2 first,
-  // so the ls readback can only contain the stamp if the command really ran there, and
-  // the prompt never carries it.
-  const baselineIds = new Set(((await topology.rpc('threads.open', { threadId: main.threadId, traceId: randomUUID() })).agentRuns ?? []).map(run => run.id))
+  assert.ok(b2.workRoot.startsWith('/') && b2.workRoot.length > 1 && !b2.workRoot.split('/').includes('..'),
+    'R11 b2 workRoot must be a non-root absolute POSIX path without a parent segment')
+  // Baselines are per turn and taken BEFORE each send. Independent nonce artifacts are
+  // planted on loom-b2 first, so the ls readback can only contain the stamp if the command
+  // really ran there, and no prompt ever carries it.
+  const baselineOf = snapshot => ({
+    runIds: new Set((snapshot.agentRuns ?? []).map(run => run.id)),
+    approvalIds: new Set((snapshot.approvals ?? []).map(row => row.id))
+  })
+  const openThread = () => topology.rpc('threads.open', { threadId: main.threadId, traceId: randomUUID() })
+  const writeBaseline = baselineOf(await openThread())
   const stamp = `r11-${randomUUID().slice(0, 8)}.stamp`
   const written = `r11-write-${randomUUID().slice(0, 8)}.md`
-  await c.terminalCommand('runuser', ['-u', topology.b2User, '--', 'touch', join(b2.workRoot, stamp)], 'B2-NONCE-PREP')
-  const settle = async () => {
-    const deadline = Date.now() + 180000
-    let snapshot
-    do {
-      snapshot = await topology.rpc('threads.open', { threadId: main.threadId, traceId: randomUUID() })
-      const fresh = (snapshot.agentRuns ?? []).filter(run => !baselineIds.has(run.id))
-      if (fresh.length && fresh.every(run => RUNTIME_KIND.has(run.status))) break
-      assert.ok(Date.now() < deadline, 'R11 main-assistant run did not settle')
-      await sleep(2000)
-    } while (true)
-    return snapshot
-  }
-  // Write path: create a file on loom-b2; the bytes are proven by the b2-side cat below.
-  await sendComposer(c, `在 loom-b2 上创建文件 ${join(b2.workRoot, written)}，内容恰好一行：write-ok，完成后告诉我。`)
-  await c.browser.wait(`${approvalPendingButtons(true)}.length > 0`, 60000)
-  await c.browser.click(`${approvalPendingButtons(true)}[0]`)
-  const writeSnapshot = await settle()
-  const writeReply = (writeSnapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
+  const writeTarget = r11PosixJoin(b2.workRoot, written)
+  await c.terminalCommand('runuser', ['-u', topology.b2User, '--', 'touch', r11PosixJoin(b2.workRoot, stamp)], 'B2-NONCE-PREP')
+  const settleTurn = (baseline, mode) => settleR11TurnWithApprovals({
+    rpc: topology.rpc, threadId: main.threadId, browser: c.browser, mode,
+    baselineRunIds: baseline.runIds, baselineApprovalIds: baseline.approvalIds,
+    nodeId: b2.nodeId, workspaceId: b2.workspaceId, workRoot: b2.workRoot, writtenFile: written
+  })
+  // Write path: one literal write of the mission's own file; the b2-side cat below proves the
+  // bytes really landed there.
+  await sendComposer(c, `在 loom-b2 上创建文件 ${writeTarget}，内容恰好一行 write-ok（带一个结尾换行）。只允许用这条写命令：printf 'write-ok\\n' > ${writeTarget} ，然后用 wc -l ${writeTarget} 和 od -c ${writeTarget} 读回确认，最后告诉我结果。`)
+  const writeTurn = await settleTurn(writeBaseline, 'write')
+  const writeReply = (writeTurn.snapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(writeReply?.body?.length > 0, 'main assistant produced no agent reply for the b2 write')
-  const cat = await c.terminalCommand('runuser', ['-u', topology.b2User, '--', 'cat', join(b2.workRoot, written)], 'B2-CAT')
+  const cat = await c.terminalCommand('runuser', ['-u', topology.b2User, '--', 'cat', writeTarget], 'B2-CAT')
   assert.ok((await readFile(cat.logPath, 'utf8')).includes('write-ok'), 'b2 file content differs from the mission')
+  // The read baseline is refreshed from a fresh pre-send snapshot AFTER the write turn
+  // settled, so the write run is already inside it: the previous write can never settle (or
+  // be reported as) the read turn.
+  const readPreSend = await openThread()
+  const readBaseline = baselineOf(readPreSend)
+  const writeRuns = (readPreSend.agentRuns ?? []).filter(run => !writeBaseline.runIds.has(run.id))
+  assert.equal(writeRuns.length, 1, 'the write turn must leave exactly one run before the read send')
+  assert.ok(readBaseline.runIds.has(writeRuns[0].id), 'the read baseline must already contain the write run')
+  assert.equal(writeRuns[0].status, 'succeeded', 'the write run must still be the succeeded one at the read send')
   // Read path: ls the directory; the agent reply must contain the pre-planted stamp.
-  await sendComposer(c, `在 loom-b2 上执行 ls ${b2.workRoot}，并把输出原样告诉我。`)
-  await c.browser.wait(`${approvalPendingButtons(true)}.length > 0`, 60000)
-  await c.browser.click(`${approvalPendingButtons(true)}[0]`)
-  const readSnapshot = await settle()
-  const readReply = (readSnapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
+  await sendComposer(c, `在 loom-b2 上执行 ls -la ${b2.workRoot}，并把输出原样告诉我。`)
+  const readTurn = await settleTurn(readBaseline, 'read')
+  const readReply = (readTurn.snapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(readReply?.body?.includes(stamp), 'readback reply missing the pre-planted artifact; the ls output is not genuinely from loom-b2')
   await c.browser.wait('document.querySelector(".ln-transcript")', 15000)
   await c.shots('b2-hands-only')
@@ -936,10 +1338,19 @@ export async function R11(c) {
   }
   await assert.rejects(
     topology.rpc('members.executionTarget.save', { memberId: topology.cases[0].memberId, expectedRevision: target.revision, selection }),
-    error => /remote_adapter_not_supported|adapter.*unavailable|runtime.*unavailable|not_supported/i.test(JSON.stringify(error)),
+    // The rpc helper raises an AssertionError whose MESSAGE carries `rpc_failure:<code>`, so the
+    // surfaced message and code are part of the haystack (Error#message is not enumerable).
+    error => /remote_adapter_not_supported|adapter.*unavailable|runtime.*unavailable|not_supported/i
+      .test(`${error?.message ?? ''} ${error?.code ?? ''} ${JSON.stringify(error)}`),
     'b2 must refuse a runtime dispatch with a specific runtime-unavailable error'
   )
-  await c.receipt('r11-b2', { readWrite: true, runtimes: '未安装', runtimeDispatchToB2: 'refused with a specific runtime-unavailable error' })
+  await c.receipt('r11-b2', {
+    readWrite: true,
+    writeApprovals: { count: writeTurn.approvedCount, ids: writeTurn.approvedIds },
+    readApprovals: { count: readTurn.approvedCount, ids: readTurn.approvedIds },
+    runtimes: '未安装',
+    runtimeDispatchToB2: 'refused with a specific runtime-unavailable error'
+  })
 }
 
 /** R12 receipt clock contract: both times parseable and ordered; null clocks never pass. */

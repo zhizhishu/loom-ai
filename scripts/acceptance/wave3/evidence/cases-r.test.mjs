@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseProcessRow, fourRuntimesInOneBlock, watchFrames, watchRows, parseOrphanSamples, orphanResidual, unresolvedOrphanRows, parseSessionEnv, rWatchOptions, shQuote, b1PsScript, b1OrphanScript, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, R01, R06, R10, R11, R12 } from './cases-r.mjs'
+import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseProcessRow, fourRuntimesInOneBlock, watchFrames, watchRows, parseOrphanSamples, orphanResidual, unresolvedOrphanRows, parseSessionEnv, rWatchOptions, shQuote, b1PsScript, b1OrphanScript, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, validateR11WorkspaceApproval, settleR11TurnWithApprovals, r11AllowOnceButton, R11_PENDING_CARDS, MAX_R11_TURN_APPROVALS, R11_TURN_TIMEOUT_MS, R01, R06, R10, R11, R12 } from './cases-r.mjs'
 
 const item = { runtime: 'codex', memberId: 'member-c', threadId: 'thread-c', missionId: 'mission-c', workspaceId: 'workspace-c', workspaceRoot: '/home/loom-b1/work' }
 const fixture = { aBoundary: 'cloud:A', bBoundary: 'desk:B', nodeId: 'node-B', cases: [item, { ...item, runtime: 'claude' }, { ...item, runtime: 'pi' }, { ...item, runtime: 'dsh' }] }
@@ -439,4 +439,696 @@ test('R06 wiring fails when only another owner owns the claude.exe ps line', asy
   } finally { await cleanup() }
   assert.equal(calls.includes('terminal:B1-CAT'), false, 'the failing case never reaches the file evidence')
   assert.equal(c.rRuns, undefined, 'a failed ownership proof records no run')
+})
+
+// --- R11: Core approval binding plus the fixture-scoped command grammar (pure, no services) ---
+const r11B2 = { nodeId: 'node-b2', workspaceId: 'workspace-b2', workRoot: '/home/loom-b2/work' }
+const r11Written = 'r11-write-abcd1234.md'
+const r11Target = `${r11B2.workRoot}/${r11Written}`
+const r11Ctx = { runId: 'run-write', mode: 'write', nodeId: r11B2.nodeId, workspaceId: r11B2.workspaceId, workRoot: r11B2.workRoot, writtenFile: r11Written }
+// The Core's own summary format (action.rs workspace_run arm) plus the single shell.command arg.
+function r11Approval(command, cwd = '', overrides = {}) {
+  return {
+    id: 'approval-1', status: 'pending', agentRunId: 'run-write', actionKind: 'workspace_run',
+    actionSummary: `Run ${command} on ${r11B2.nodeId} in workspace ${r11B2.workspaceId} cwd ${cwd}`,
+    canonicalInput: {
+      kind: 'workspace_run', owner_node_id: r11B2.nodeId, policy_revision: 4,
+      request: { version: 1, requestId: 'req-1', workspaceId: r11B2.workspaceId, timeoutMs: 30000,
+        operation: { kind: 'run', toolId: 'shell.command', args: [command], cwd } }
+    },
+    ...overrides
+  }
+}
+const R11_WRITE_COMMAND = `printf 'write-ok\\n' > ${r11Target}`
+const R11_READ_COMMAND = `ls -la ${r11B2.workRoot}`
+const r11WithInput = patch => {
+  const approval = r11Approval(R11_WRITE_COMMAND)
+  return { ...approval, canonicalInput: { ...approval.canonicalInput, ...patch } }
+}
+const r11WithRequest = patch => {
+  const approval = r11Approval(R11_WRITE_COMMAND)
+  return { ...approval, canonicalInput: { ...approval.canonicalInput, request: { ...approval.canonicalInput.request, ...patch } } }
+}
+const r11WithOperation = patch => {
+  const approval = r11Approval(R11_WRITE_COMMAND)
+  return r11WithRequest({ operation: { ...approval.canonicalInput.request.operation, ...patch } })
+}
+
+test('R11 approval must be pending and bound to the current run, node and workspace', () => {
+  const valid = r11Approval(R11_WRITE_COMMAND)
+  const accepted = validateR11WorkspaceApproval(valid, r11Ctx)
+  assert.deepEqual(accepted, { id: 'approval-1', actionSummary: valid.actionSummary, command: R11_WRITE_COMMAND, cwd: '' })
+  assert.throws(() => validateR11WorkspaceApproval({ ...valid, status: 'approved' }, r11Ctx), /not_pending:approved/)
+  assert.throws(() => validateR11WorkspaceApproval({ ...valid, status: 'denied' }, r11Ctx), /not_pending:denied/)
+  assert.throws(() => validateR11WorkspaceApproval({ ...valid, id: '' }, r11Ctx), /approval_id_missing/)
+  assert.throws(() => validateR11WorkspaceApproval({ ...valid, agentRunId: 'run-previous' }, r11Ctx), /another_run/)
+  assert.throws(() => validateR11WorkspaceApproval({ ...valid, agentRunId: undefined }, r11Ctx), /another_run/,
+    'a missing binding is a refusal, never a timestamp or path fallback')
+  assert.throws(() => validateR11WorkspaceApproval({ ...valid, actionKind: 'shell_command' }, r11Ctx), /not_a_workspace_run/)
+  assert.throws(() => validateR11WorkspaceApproval({ ...valid, actionSummary: '   ' }, r11Ctx), /summary_missing/)
+  assert.throws(() => validateR11WorkspaceApproval({ ...valid, canonicalInput: undefined }, r11Ctx), /canonical_input_missing/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithInput({ kind: 'shell_command' }), r11Ctx), /canonical_input_not_a_workspace_run/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithInput({ owner_node_id: 'node-a' }), r11Ctx), /another_node/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithInput({ owner_node_id: undefined }), r11Ctx), /another_node/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithRequest({ workspaceId: 'workspace-a' }), r11Ctx), /another_workspace/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithRequest({ operation: undefined }), r11Ctx), /operation_missing/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithOperation({ kind: 'write' }), r11Ctx), /not_a_run/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithOperation({ toolId: 'file.write' }), r11Ctx), /not_shell_command/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithOperation({ toolId: 'shell.command ' }), r11Ctx),
+    /not_shell_command/, 'the tool id is exact')
+  for (const args of [[], [R11_WRITE_COMMAND, 'x'], [['x']], [null]]) {
+    assert.throws(() => validateR11WorkspaceApproval(r11WithOperation({ args }), r11Ctx), /exactly_one_string/)
+  }
+  assert.throws(() => validateR11WorkspaceApproval(r11WithOperation({ cwd: '/abs' }), r11Ctx), /cwd_must_be_relative/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithOperation({ cwd: 'a/../b' }), r11Ctx), /cwd_must_be_relative/)
+  assert.throws(() => validateR11WorkspaceApproval(r11WithOperation({ cwd: undefined }), r11Ctx), /cwd_missing/)
+  // Strict relative POSIX cwd: no Windows drive/backslash spelling, no control character.
+  for (const cwd of ['C:/tmp', 'c:\\tmp', 'a\\b', 'a\nb', 'a\tb']) {
+    assert.throws(() => validateR11WorkspaceApproval(r11WithOperation({ cwd }), r11Ctx), /cwd_must_be_relative/,
+      `refused cwd: ${JSON.stringify(cwd)}`)
+  }
+  // The expected-context itself is never guessed either.
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, mode: 'both' }), /turn_mode_invalid/)
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, workRoot: 'work' }), /work_root_must_be_absolute/)
+  // A `/` work root would make containment universal, so it is never accepted as one.
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, workRoot: '/' }), /work_root_must_be_absolute/)
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, workRoot: '/home/../etc' }), /work_root_must_be_absolute/)
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, workRoot: '\\home\\loom-b2\\work' }), /work_root_must_be_absolute/)
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, writtenFile: 'sub/x.md' }), /bare_relative_name/)
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, writtenFile: '../x.md' }), /bare_relative_name/)
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, writtenFile: 'a\\b.md' }), /bare_relative_name/)
+  assert.throws(() => validateR11WorkspaceApproval(valid, { ...r11Ctx, runId: '' }), /expected_runId_missing/)
+})
+
+test('R11 write turn allows the two-step read clauses and one literal write; the read turn only read-only clauses', () => {
+  const probeCommand = `hostname; pwd; ls -la ${r11B2.workRoot}`
+  assert.equal(validateR11WorkspaceApproval(r11Approval(probeCommand), r11Ctx).command, probeCommand,
+    'the probe step of a two-step write turn is a legal approval on its own')
+  const writeStep = `printf 'write-ok\\n' > ${r11Target} && wc -l ${r11Target} && od -c ${r11Target}`
+  assert.equal(validateR11WorkspaceApproval(r11Approval(writeStep), r11Ctx).command, writeStep)
+  assert.doesNotThrow(() => validateR11WorkspaceApproval(r11Approval(`echo write-ok > ${r11Target}`), r11Ctx))
+  assert.doesNotThrow(() => validateR11WorkspaceApproval(r11Approval(`ls -la ${r11B2.workRoot} 2>/dev/null`), r11Ctx))
+  assert.doesNotThrow(() => validateR11WorkspaceApproval(r11Approval(`test -e ${r11Target} && cat ${r11Target} 2>/dev/null`), r11Ctx))
+  assert.doesNotThrow(() => validateR11WorkspaceApproval(r11Approval(`printf 'write-ok\\n' > ${r11Written}`), r11Ctx),
+    'a bare file name is the written file when cwd is the workspace root')
+  assert.doesNotThrow(() => validateR11WorkspaceApproval(r11Approval(`printf 'write-ok\\n' > ./${r11Written}`), r11Ctx))
+  // Relative write targets are only meaningful from the workspace root.
+  assert.throws(() => validateR11WorkspaceApproval(r11Approval(`printf 'write-ok\\n' > ${r11Written}`, 'sub'), r11Ctx),
+    /relative_write_target/)
+  const readCtx = { ...r11Ctx, mode: 'read' }
+  assert.equal(validateR11WorkspaceApproval(r11Approval(R11_READ_COMMAND), readCtx).command, R11_READ_COMMAND)
+  assert.throws(() => validateR11WorkspaceApproval(r11Approval(R11_WRITE_COMMAND), readCtx), /only_allows_read_only_commands:printf/,
+    'the read turn never accepts a write clause')
+  assert.throws(() => validateR11WorkspaceApproval(r11Approval(`echo write-ok > ${r11Target}`), readCtx), /only_allows_read_only_commands:echo/)
+  // A standalone clause with no terminator is its own clause: the final bare word is flushed.
+  for (const command of ['hostname', 'pwd', `ls -la ${r11B2.workRoot}`]) {
+    assert.equal(validateR11WorkspaceApproval(r11Approval(command), readCtx).command, command,
+      `a standalone ${command} is a legal read turn`)
+  }
+  assert.equal(validateR11WorkspaceApproval(r11Approval(`printf 'write-ok\\n' > ${r11Target}`), r11Ctx).command,
+    `printf 'write-ok\\n' > ${r11Target}`, 'a standalone write clause with no terminator is legal too')
+  // A trailing bare word is validated, never dropped.
+  for (const [command, match] of [
+    ['pwd; reboot', /not_allowed:reboot/],
+    ['pwd; rm', /not_allowed:rm/],
+    ['hostname && curl', /not_allowed:curl/],
+    ['pwd; cat', /operand_count:cat/]
+  ]) assert.throws(() => validateR11WorkspaceApproval(r11Approval(command), r11Ctx), match, `refused: ${command}`)
+})
+
+test('R11 fixture guard refuses escapes, expansions, outside paths and every other write', () => {
+  const write = command => () => validateR11WorkspaceApproval(r11Approval(command), r11Ctx)
+  const cases = [
+    [`rm -rf ${r11B2.workRoot}`, /not_allowed:rm/],
+    [`curl http://127.0.0.1/`, /not_allowed:curl/],
+    ['cat /etc/passwd', /absolute_path_outside_work_root:\/etc\/passwd/],
+    ['cat /etc/passwd # root', /comment/],
+    [`ls ${r11B2.workRoot} | cat`, /pipe/],
+    [`ls ${r11B2.workRoot} &`, /background/],
+    ['ls $(hostname)', /substitution/],
+    [`cat '$(hostname)'`, /substitution/],
+    [`cat '<(hostname)'`, /process_substitution/],
+    ['cat (hostname)', /grouping/],
+    ['cat "$HOME/.ssh/id_rsa"', /unmodeled_expansion:\$/],
+    ['cat ~/.ssh/id_rsa', /unmodeled_expansion:~/],
+    [`cat {/etc/passwd,${r11Target}}`, /unmodeled_expansion:\{/],
+    [`ls ${r11B2.workRoot}/*.md`, /unmodeled_expansion:\*/],
+    ['cat \\etc\\passwd', /unmodeled_expansion:\\/],
+    ['ls `hostname`', /backtick/],
+    [`ls <(hostname)`, /input_redirect|process_substitution/],
+    [`ls 'x`, /unmatched_quote/],
+    [`ls "x`, /unmatched_quote/],
+    [`ls ${r11B2.workRoot}/..`, /parent_segment/],
+    // Quote-assembled traversal: the raw text has no `..`, the assembled value does.
+    [`cat ${r11B2.workRoot}/.'.'/etc/passwd`, /parent_segment_in_token/],
+    [`cat ${r11B2.workRoot}/'.'/.'.'/etc/passwd`, /parent_segment_in_token/],
+    // Closed per-command forms: no positional writer, no option that names its own path.
+    ['hostname NAME', /operand_count:hostname/],
+    ['hostname -F /etc/hosts', /option_not_allowed:hostname -F/],
+    ['wc --files0-from=/etc/passwd', /option_not_allowed:wc --files0-from=\/etc\/passwd/],
+    [`ls -R ${r11B2.workRoot}`, /option_not_allowed:ls -R/],
+    [`ls ${r11B2.workRoot} > /dev/null`, /read_only_clause_must_not_write/],
+    [`ls ${r11B2.workRoot} 2>&1`, /background/],
+    [`ls ${r11B2.workRoot} ;; pwd`, /empty_clause/],
+    ['hostname &&', /empty_clause/],
+    ['hostname;', /empty_clause/],
+    ['; hostname', /empty_clause/],
+    // A quoted empty word is a token, not an empty clause - and an empty command is refused.
+    ['hostname; ""', /not_allowed/],
+    ['""', /not_allowed/],
+    ['"hostname" ""', /operand_count:hostname/],
+    ['', /command_missing/],
+    ['   ', /command_missing/],
+    [`printf 'pwned' > ${r11Target}`, /write_literal_not_allowed:pwned/],
+    [`printf write-ok >> ${r11Target}`, /append_redirect/],
+    [`printf write-ok >| ${r11Target}`, /pipe/],
+    [`printf write-ok > ${r11B2.workRoot}/other.md`, /not_the_written_file/],
+    [`cat ${r11Target} > ${r11Target}`, /read_only_clause_must_not_write/],
+    [`printf write-ok`, /needs_one_redirect/],
+    [`printf write-ok extra > ${r11Target}`, /only_argument/],
+    [`printf write-ok > ${r11Target} wc -l ${r11Target}`, /word_after_redirect/],
+    [`printf write-ok > ${r11Target} > ${r11Target}`, /duplicate_redirect/],
+    [`printf write-ok 3> ${r11B2.workRoot}/x`, /fd_redirect/]
+  ]
+  for (const [command, match] of cases) assert.throws(write(command), match, `refused: ${command}`)
+  // The cwd-relative write only works from the workspace root, even in write mode.
+  assert.throws(() => validateR11WorkspaceApproval(r11Approval(`printf write-ok > ${r11Written}`, 'sub'), r11Ctx), /relative_write_target/)
+})
+
+test('R11 turn budget is five approvals inside a 180 s bound', () => {
+  assert.equal(MAX_R11_TURN_APPROVALS, 5)
+  assert.equal(R11_TURN_TIMEOUT_MS, 180000)
+})
+
+const r11Card = summary => ({ summary: String(summary).trim(), busy: false, onceCount: 1 })
+
+/** Injected dependencies only: a scripted snapshot source and a scripted product card survey.
+ * The virtual clock means every timeout is exercised without waiting. */
+function r11TurnHarness({ snapshots, cards = [], clock = { t: 0 }, onSurvey = null }) {
+  const calls = [], clicks = []
+  const queue = typeof snapshots === 'function' ? null : [...snapshots]
+  const cardQueue = [...cards]
+  const rpc = async (operation, params) => {
+    calls.push(operation)
+    assert.equal(operation, 'threads.open')
+    assert.equal(params.threadId, 'thread-main')
+    assert.ok(typeof params.traceId === 'string' && params.traceId, 'every poll carries a fresh trace id')
+    if (typeof snapshots === 'function') return snapshots()
+    assert.ok(queue.length > 0, 'the turn polled more snapshots than the script allows')
+    return queue.shift()
+  }
+  const browser = {
+    async evaluate(expression) {
+      assert.equal(expression, R11_PENDING_CARDS, 'the survey must be the product card reader')
+      if (onSurvey) onSurvey()
+      return cardQueue.length ? cardQueue.shift() : []
+    },
+    async click(expression) { clicks.push(expression) }
+  }
+  return { rpc, browser, calls, clicks, clock, now: () => clock.t, sleep: async ms => { clock.t += ms } }
+}
+
+const r11SettleArgs = harness => ({
+  rpc: harness.rpc, threadId: 'thread-main', browser: harness.browser,
+  baselineRunIds: new Set(['old-run']), baselineApprovalIds: new Set(['old-approval']),
+  nodeId: r11Ctx.nodeId, workspaceId: r11Ctx.workspaceId, workRoot: r11Ctx.workRoot,
+  writtenFile: r11Ctx.writtenFile, mode: r11Ctx.mode, now: harness.now, sleep: harness.sleep
+})
+
+test('R11 write turn presses each exact pending card once and settles one succeeded run', async () => {
+  const probe = r11Approval(`hostname; pwd; ls -la ${r11B2.workRoot}`, '', { id: 'approval-probe' })
+  // The full second command the mission asks for, not just the redirect: this is the shape the
+  // closed per-command grammar has to accept end to end.
+  const writeCommand = `printf 'write-ok\\n' > ${r11Target} && wc -l ${r11Target} && od -c ${r11Target}`
+  const write = r11Approval(writeCommand, '', { id: 'approval-write' })
+  const running = { id: 'run-write', status: 'running' }
+  const snapshots = [
+    { agentRuns: [{ id: 'old-run', status: 'succeeded' }], approvals: [] },
+    { agentRuns: [{ id: 'old-run', status: 'succeeded' }, running], approvals: [probe] },
+    { agentRuns: [running], approvals: [{ ...probe, status: 'approved' }] },
+    { agentRuns: [running], approvals: [{ ...probe, status: 'approved' }, write] },
+    { agentRuns: [running], approvals: [{ ...probe, status: 'approved' }, { ...write, status: 'approved' }] },
+    { agentRuns: [{ ...running, status: 'succeeded' }], approvals: [{ ...probe, status: 'approved' }, { ...write, status: 'approved' }],
+      messages: [{ authorType: 'agent', body: 'write-ok' }] }
+  ]
+  const harness = r11TurnHarness({ snapshots, cards: [[r11Card(probe.actionSummary)], [r11Card(write.actionSummary)]] })
+  const turn = await settleR11TurnWithApprovals(r11SettleArgs(harness))
+  assert.equal(turn.runId, 'run-write')
+  assert.deepEqual(turn.approvedIds, ['approval-probe', 'approval-write'])
+  assert.equal(turn.approvedCount, 2)
+  assert.equal(turn.snapshot.agentRuns.at(-1).status, 'succeeded')
+  assert.deepEqual(harness.clicks, [r11AllowOnceButton(probe.actionSummary), r11AllowOnceButton(write.actionSummary)],
+    'each press is the exact validated card, never the first button on the page')
+  for (const expression of harness.clicks) {
+    assert.ok(expression.includes("classList.contains('is-once')"), 'only the allow-once control is pressed')
+    assert.equal(expression.includes('.ln-approval-request[data-state="pending"]'), true, 'the press stays inside a pending card')
+  }
+  assert.deepEqual(harness.calls, Array(6).fill('threads.open'), 'approvals are never resolved through an RPC')
+})
+
+test('R11 read turn only sees its own run: the previous write run must already be in the baseline', async () => {
+  const read = r11Approval(R11_READ_COMMAND, '', { id: 'approval-read', agentRunId: 'run-read' })
+  const writeRun = { id: 'run-write', status: 'succeeded' }
+  const readRun = { id: 'run-read', status: 'running' }
+  const snapshots = [
+    { agentRuns: [writeRun], approvals: [] },
+    { agentRuns: [writeRun, readRun], approvals: [read] },
+    { agentRuns: [writeRun, readRun], approvals: [{ ...read, status: 'approved' }] },
+    { agentRuns: [writeRun, { ...readRun, status: 'succeeded' }], approvals: [{ ...read, status: 'approved' }] }
+  ]
+  const harness = r11TurnHarness({ snapshots, cards: [[r11Card(read.actionSummary)]] })
+  const turn = await settleR11TurnWithApprovals({ ...r11SettleArgs(harness), mode: 'read',
+    baselineRunIds: new Set(['run-write']), baselineApprovalIds: new Set(['approval-write']) })
+  assert.deepEqual(turn.approvedIds, ['approval-read'])
+  assert.equal(turn.approvedCount, 1)
+  // A stale baseline (the write run missing) sees two fresh runs and refuses the turn.
+  const stale = r11TurnHarness({ snapshots: [{ agentRuns: [writeRun, readRun], approvals: [read] }], cards: [] })
+  await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(stale), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set() }), /one turn is one fresh run/)
+  assert.deepEqual(stale.clicks, [])
+})
+
+test('R11 approvals fail closed before any click: wrong run, mismatch, ambiguity, busy and no allow-once', async () => {
+  const readRun = { id: 'run-read', status: 'running' }
+  const head = { agentRuns: [], approvals: [] }
+  const scenario = async ({ approval, cards, match, snapshots, timeoutMs }) => {
+    const harness = r11TurnHarness({ snapshots: snapshots ?? [head, { agentRuns: [readRun], approvals: [approval] }], cards: [cards] })
+    await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(harness), mode: 'read',
+      baselineRunIds: new Set(), baselineApprovalIds: new Set(), ...(timeoutMs ? { timeoutMs } : {}) }), match)
+    assert.deepEqual(harness.clicks, [], 'a refused approval is never clicked')
+  }
+  const read = r11Approval(R11_READ_COMMAND, '', { id: 'approval-read', agentRunId: 'run-read' })
+  await scenario({ approval: { ...read, agentRunId: 'run-previous' }, cards: [r11Card(read.actionSummary)], match: /another_run/ })
+  await scenario({ approval: { ...read, canonicalInput: { ...read.canonicalInput, owner_node_id: 'node-a' } },
+    cards: [r11Card(read.actionSummary)], match: /another_node/ })
+  await scenario({ approval: read, cards: [r11Card('Run ls /etc on node-b2')], match: /does not match/ })
+  await scenario({ approval: read, cards: [], match: /exceeded the 3000 ms R11 turn bound/, timeoutMs: 3000,
+    snapshots: () => ({ agentRuns: [readRun], approvals: [read] }) })
+  await scenario({ approval: read, cards: [r11Card(read.actionSummary), r11Card(read.actionSummary)], match: /ambiguous/ })
+  await scenario({ approval: read, cards: [{ ...r11Card(read.actionSummary), busy: true }], match: /busy/ })
+  await scenario({ approval: read, cards: [{ ...r11Card(read.actionSummary), onceCount: 2 }], match: /allow-once/ })
+  // A SECOND pending card makes the whole set ambiguous, matching or not: no press either way.
+  await scenario({ approval: read, cards: [r11Card(read.actionSummary), r11Card('Run cat /etc/passwd on node-b2')], match: /ambiguous/ })
+  await scenario({ approval: read, cards: [r11Card(read.actionSummary), { ...r11Card(read.actionSummary), busy: true }], match: /ambiguous/ })
+  // A pending approval without exactly one current run is a binding failure, not a click.
+  const orphan = r11TurnHarness({ snapshots: [{ agentRuns: [], approvals: [read] }], cards: [] })
+  await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(orphan), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set() }), /exactly one current run/)
+  assert.deepEqual(orphan.clicks, [])
+})
+
+test('R11 refuses duplicate ids, a sixth approval, zero approvals, a failed run and an unsettled turn', async () => {
+  const read = r11Approval(R11_READ_COMMAND, '', { id: 'approval-read', agentRunId: 'run-read' })
+  const running = { id: 'run-read', status: 'running' }
+  const head = { agentRuns: [], approvals: [] }
+  // Duplicate: the same id comes back pending after it was approved once.
+  const duplicate = r11TurnHarness({ snapshots: [head, { agentRuns: [running], approvals: [read] },
+    { agentRuns: [running], approvals: [{ ...read, status: 'approved' }] },
+    { agentRuns: [running], approvals: [read] }], cards: [[r11Card(read.actionSummary)]] })
+  await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(duplicate), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set() }), /already approved/)
+  assert.equal(duplicate.clicks.length, 1, 'the duplicate id is never pressed a second time')
+  // Sixth: five approvals are the budget, the sixth is refused.
+  const five = [{ agentRuns: [], approvals: [] }]
+  const done = []
+  for (let index = 1; index <= 5; index += 1) {
+    const approval = { ...read, id: `approval-${index}` }
+    five.push({ agentRuns: [running], approvals: [...done, approval] })
+    done.push({ ...approval, status: 'approved' })
+    five.push({ agentRuns: [running], approvals: [...done] })
+  }
+  five.push({ agentRuns: [running], approvals: [...done, { ...read, id: 'approval-6' }] })
+  const sixth = r11TurnHarness({ snapshots: five, cards: Array(5).fill([r11Card(read.actionSummary)]) })
+  await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(sixth), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set() }), /exceeded 5 approvals/)
+  assert.equal(sixth.clicks.length, 5, 'exactly five approvals were pressed and the sixth never was')
+  // Zero: a succeeded run with no approval at all never settles a turn.
+  const none = r11TurnHarness({ snapshots: [head, { agentRuns: [{ ...running, status: 'succeeded' }], approvals: [] }] })
+  await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(none), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set() }), /no approved approval/)
+  // Failed run.
+  const failed = r11TurnHarness({ snapshots: [{ agentRuns: [{ ...running, status: 'failed' }], approvals: [] }] })
+  await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(failed), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set() }), /did not succeed/)
+  // Two fresh runs in one turn.
+  const two = r11TurnHarness({ snapshots: [{ agentRuns: [{ id: 'run-a' }, { id: 'run-b' }], approvals: [] }] })
+  await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(two), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set() }), /one fresh run/)
+  // The turn is bounded: a run that never leaves `running` fails instead of polling forever.
+  const stuck = r11TurnHarness({ snapshots: () => ({ agentRuns: [running], approvals: [] }) })
+  await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(stuck), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set(), timeoutMs: 3000 }), /exceeded the 3000 ms R11 turn bound/)
+})
+
+// --- R11 end-to-end wiring: both turns go through the approval helper, the read baseline is
+// refreshed after the write turn settled (so the previous write can never settle the read),
+// and the receipt carries both approval records. Fixtures stay local; the product is replaced
+// by a scripted snapshot source and a scripted card survey. ---
+test('R11 wiring: two turns, two exact cards, refreshed read baseline and writeApprovals/readApprovals', async () => {
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const dir = await mkdtemp(join(tmpdir(), 'loom-r11-wiring-'))
+  const calls = [], receipts = []
+  const b2 = { nodeId: 'node-b2', workRoot: '/home/loom-b2/work', workspaceId: 'workspace-b2', workspaceRoot: '/home/loom-b2/work' }
+  const writtenFrom = () => /\br11-write-[0-9a-f]{8}\.md\b/.exec(calls.join('\n'))?.[0]
+  const approvalOf = (id, runIdValue, command) => ({
+    id, status: 'pending', agentRunId: runIdValue, actionKind: 'workspace_run',
+    actionSummary: `Run ${command} on ${b2.nodeId} in workspace ${b2.workspaceId} cwd `,
+    canonicalInput: { kind: 'workspace_run', owner_node_id: b2.nodeId, policy_revision: 2,
+      request: { version: 1, requestId: `req-${id}`, workspaceId: b2.workspaceId, timeoutMs: 30000,
+        operation: { kind: 'run', toolId: 'shell.command', args: [command], cwd: '' } } }
+  })
+  const writeCommand = () => `printf 'write-ok\\n' > ${b2.workRoot}/${writtenFrom()}`
+  const readCommand = () => `ls -la ${b2.workRoot}`
+  const approvalWrite = () => approvalOf('approval-write', 'run-write', writeCommand())
+  const approvalRead = () => approvalOf('approval-read', 'run-read', readCommand())
+  let stamp = null, step = 0, surveys = 0
+  const oldRun = { id: 'old-run', status: 'succeeded' }
+  const writeRun = { id: 'run-write', status: 'running' }
+  const readRun = { id: 'run-read', status: 'running' }
+  const steps = [
+    () => ({ agentRuns: [oldRun], approvals: [], messages: [] }),
+    () => ({ agentRuns: [oldRun, writeRun], approvals: [approvalWrite()] }),
+    () => ({ agentRuns: [oldRun, writeRun], approvals: [{ ...approvalWrite(), status: 'approved' }] }),
+    () => ({ agentRuns: [oldRun, { ...writeRun, status: 'succeeded' }], approvals: [{ ...approvalWrite(), status: 'approved' }],
+      messages: [{ authorType: 'agent', body: 'write-ok 已写入 loom-b2' }] }),
+    () => ({ agentRuns: [oldRun, { ...writeRun, status: 'succeeded' }], approvals: [{ ...approvalWrite(), status: 'approved' }] }),
+    () => ({ agentRuns: [oldRun, { ...writeRun, status: 'succeeded' }, readRun],
+      approvals: [{ ...approvalWrite(), status: 'approved' }, approvalRead()] }),
+    () => ({ agentRuns: [oldRun, { ...writeRun, status: 'succeeded' }, readRun],
+      approvals: [{ ...approvalWrite(), status: 'approved' }, { ...approvalRead(), status: 'approved' }] }),
+    () => ({ agentRuns: [oldRun, { ...writeRun, status: 'succeeded' }, { ...readRun, status: 'succeeded' }],
+      approvals: [{ ...approvalWrite(), status: 'approved' }, { ...approvalRead(), status: 'approved' }],
+      messages: [{ authorType: 'agent', body: `loom-b2 ${b2.workRoot} 列表：${stamp} ${writtenFrom()}` }] })
+  ]
+  const rpc = async (operation, params) => {
+    calls.push(`rpc:${operation}`)
+    if (operation === 'members.executionTarget.get') {
+      return { revision: 3, runtimeDescriptors: [{ adapterKind: 'codex-cli', memberRuntimeDefaults: { permissions: { sandbox_mode: 'workspace-write' } } }] }
+    }
+    if (operation === 'members.executionTarget.save') {
+      throw Object.assign(Error('rpc_failure:members.executionTarget.save:remote_adapter_not_supported'),
+        { code: 'remote_adapter_not_supported' })
+    }
+    assert.equal(operation, 'threads.open')
+    assert.equal(params.threadId, 'thread-main')
+    assert.ok(step < steps.length, `R11 polled more snapshots than the script allows (step ${step + 1})`)
+    return steps[step++]()
+  }
+  const browser = {
+    async navigate(url) { calls.push(`navigate:${url}`) },
+    async wait(expression) { calls.push(`wait:${String(expression).slice(0, 40)}`); return true },
+    async click(selector) { calls.push(`click:${String(selector)}`) },
+    async evaluate(expression) {
+      calls.push(String(expression))
+      if (expression !== R11_PENDING_CARDS) return undefined
+      const index = surveys++
+      if (index === 0) return [{ summary: approvalWrite().actionSummary.trim(), busy: false, onceCount: 1 }]
+      if (index === 1) return [{ summary: approvalRead().actionSummary.trim(), busy: false, onceCount: 1 }]
+      return []
+    },
+    async setCaseLabel(caseId) { calls.push(`label:${caseId}`) }
+  }
+  const terminalCommand = async (command, args, suffix) => {
+    calls.push(`terminal:${suffix}`)
+    if (suffix === 'B2-NONCE-PREP') stamp = args.at(-1).split('/').at(-1)
+    const logPath = join(dir, `${suffix}.log`)
+    await writeFile(logPath, suffix === 'B2-CAT' ? 'write-ok\n' : '')
+    return { exitCode: 0, evidenceStatus: 'pass', logPath }
+  }
+  const c = {
+    options: {}, out: dir, caseId: 'R11', files: [], secrets: [], cleanups: [],
+    rTopology: { endpoint: 'http://127.0.0.1:9', config: { runTimeoutSeconds: 30 },
+      fixture: { nodeId: 'node-b', b2: { ...b2, threadId: 'thread-main', title: '主助手 · 验收' }, main: { threadId: 'thread-main', title: '主助手 · 验收' } },
+      cases: [{ runtime: 'codex', memberId: 'member-main' }], rpc, b1User: 'loom-b1', b2User: 'loom-b2', aUser: 'loom-a', client: {} },
+    rBrowser: browser, browser, rVideoState: null,
+    shots: async name => { calls.push(`shot:${name}`) },
+    receipt: async (name, payload) => { calls.push(`receipt:${name}`); receipts.push({ name, payload }) },
+    terminalCommand
+  }
+  try { await R11(c) } finally { await rm(dir, { recursive: true, force: true }) }
+  assert.ok(calls.includes('terminal:B2-NONCE-PREP'), 'the nonce artifact is planted before the write send')
+  assert.ok(calls.includes('terminal:B2-CAT'), 'the write bytes are proven on the b2 side')
+  assert.ok(calls.some(entry => entry.includes(writtenFrom())), 'the write prompt names the exact target file')
+  assert.ok(calls.some(entry => /printf 'write-ok\\+n'/.test(entry)), 'the write prompt asks for the guarded literal command')
+  const allowClicks = calls.filter(entry => entry.startsWith('click:') && entry.includes("classList.contains('is-once')"))
+  assert.deepEqual(allowClicks, [
+    `click:${r11AllowOnceButton(approvalWrite().actionSummary)}`,
+    `click:${r11AllowOnceButton(approvalRead().actionSummary)}`
+  ], 'both turns pressed the exact validated card and nothing else')
+  assert.equal(calls.some(entry => /rpc:.*approval/i.test(entry)), false, 'no approval RPC was used')
+  const receipt = receipts.find(row => row.name === 'r11-b2')
+  assert.deepEqual(receipt.payload.writeApprovals, { count: 1, ids: ['approval-write'] })
+  assert.deepEqual(receipt.payload.readApprovals, { count: 1, ids: ['approval-read'] })
+  assert.equal(receipt.payload.runtimes, '未安装')
+  assert.equal(receipt.payload.runtimeDispatchToB2, 'refused with a specific runtime-unavailable error')
+  assert.equal(step, steps.length, 'both turns consumed exactly the scripted snapshots')
+})
+
+// --- R11 card selection is exercised, not just string-compared: the exact product selectors
+// are executed against an injected fake DOM, including the card-change race between the survey
+// and the press. ---
+test('R11 pending-card selectors are unambiguous at click time (executed against a fake DOM)', () => {
+  const want = `Run ls -la ${r11B2.workRoot} on node-b2 in workspace workspace-b2 cwd `
+  const fakeButton = (classes = ['is-once'], disabled = false) => ({
+    textContent: '允许', disabled,
+    classList: { contains: name => classes.includes(name) }
+  })
+  const fakeCard = ({ summary = want, busy = false, buttons = [fakeButton()] } = {}) => ({
+    getAttribute: name => (name === 'aria-busy' ? (busy ? 'true' : null) : null),
+    querySelector: selector => (selector === 'p' ? { textContent: summary } : null),
+    querySelectorAll: selector => (selector === 'button' ? buttons : [])
+  })
+  const fakeDom = specs => {
+    const nodes = specs.map(spec => fakeCard(spec))
+    return { nodes, querySelectorAll: selector => (selector === '.ln-approval-request[data-state="pending"]' ? nodes : []), querySelector: () => null }
+  }
+  const run = (expression, dom) => new Function('document', `return (${expression})`)(dom)
+  const single = fakeDom([{}])
+  assert.equal(run(r11AllowOnceButton(want), single), single.nodes[0].querySelectorAll('button')[0],
+    'the only matching card exposes ITS own allow-once button')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([{}, { summary: 'Run cat /etc/passwd' }])), null,
+    'a second mismatching pending card refuses the press')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([{}, { busy: true }])), null,
+    'a second busy pending card refuses the press')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([{}, {}])), null,
+    'a second identical pending card refuses the press')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([{ summary: 'changed between survey and press' }])), null,
+    'a card that changed after the survey refuses the press')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([])), null, 'a card that vanished refuses the press')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([{ busy: true }])), null, 'a busy card refuses the press')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([{ buttons: [fakeButton(), fakeButton()] }])), null,
+    'two allow-once controls refuse the press')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([{ buttons: [fakeButton(['is-once'], true)] }])), null,
+    'a disabled control refuses the press')
+  assert.equal(run(r11AllowOnceButton(want), fakeDom([{ buttons: [fakeButton(['is-persistent'])] }])), null,
+    'a persistent-only card never supplies the allow-once press')
+  assert.deepEqual(run(R11_PENDING_CARDS, fakeDom([{}, { summary: 'other', busy: true }])), [
+    { summary: want.trim(), busy: false, onceCount: 1 },
+    { summary: 'other', busy: true, onceCount: 1 }
+  ], 'the survey reports every pending card, so the settle can refuse the whole set')
+})
+
+test('R11 settle refuses wrong binding, traversal and write attempts before any click', async () => {
+  const running = { id: 'run-read', status: 'running' }
+  const head = { agentRuns: [], approvals: [] }
+  const attempt = async (command, { mode = 'write', approval = null, cwd = '', match } = {}) => {
+    // Every row is bound to the run this turn actually reports, so only the tested property
+    // can refuse it.
+    const row = approval ?? { ...r11Approval(command, cwd), agentRunId: running.id }
+    // The UI card matches, so the only thing that can refuse is the approval itself.
+    const harness = r11TurnHarness({ snapshots: [head, { agentRuns: [running], approvals: [row] }],
+      cards: [[r11Card(row.actionSummary)]] })
+    await assert.rejects(
+      settleR11TurnWithApprovals({ ...r11SettleArgs(harness), mode, baselineRunIds: new Set(), baselineApprovalIds: new Set() }),
+      match, `settle refused: ${command}`
+    )
+    assert.deepEqual(harness.clicks, [], `no click for: ${command}`)
+  }
+  const base = { ...r11Approval(R11_WRITE_COMMAND), agentRunId: running.id }
+  await attempt(R11_WRITE_COMMAND, { approval: { ...base, agentRunId: 'run-previous' }, match: /another_run/ })
+  await attempt(R11_WRITE_COMMAND, { approval: { ...base, canonicalInput: { ...base.canonicalInput, owner_node_id: 'node-a' } },
+    match: /another_node/ })
+  await attempt(R11_WRITE_COMMAND, { approval: { ...base,
+    canonicalInput: { ...base.canonicalInput, request: { ...base.canonicalInput.request, workspaceId: 'workspace-a' } } },
+  match: /another_workspace/ })
+  await attempt(R11_WRITE_COMMAND, { approval: { ...base, actionSummary: '' }, match: /summary_missing/ })
+  for (const [command, match] of [
+    [`rm -rf ${r11B2.workRoot}`, /not_allowed:rm/],
+    ['cat /etc/passwd', /absolute_path_outside_work_root/],
+    ['cat /etc/passwd # root', /comment/],
+    ['curl http://127.0.0.1/', /not_allowed:curl/],
+    ['ls $(hostname)', /substitution/],
+    [`cat '$(hostname)'`, /substitution/],
+    ['cat (hostname)', /grouping/],
+    ['cat "$HOME/.ssh/id_rsa"', /unmodeled_expansion/],
+    [`cat ~/.ssh/id_rsa`, /unmodeled_expansion/],
+    [`cat {/etc/passwd,${r11Target}}`, /unmodeled_expansion/],
+    [`cat ${r11B2.workRoot}/.'.'/etc/passwd`, /parent_segment_in_token/],
+    ['hostname NAME', /operand_count:hostname/],
+    [`printf 'write-ok\\n' > ${r11B2.workRoot}/other.md`, /not_the_written_file/],
+    // A trailing bare word is validated, never dropped (regression for the EOF flush).
+    ['pwd; reboot', /not_allowed:reboot/],
+    ['pwd; rm', /not_allowed:rm/],
+    ['hostname && curl', /not_allowed:curl/],
+    ['pwd; cat', /operand_count:cat/]
+  ]) await attempt(command, { match })
+  await attempt(R11_WRITE_COMMAND, { mode: 'read', match: /only_allows_read_only_commands:printf/ })
+})
+
+test('R11 turn latches its one fresh run: a replaced or vanished run never settles the turn', async () => {
+  const read = r11Approval(R11_READ_COMMAND, '', { id: 'approval-read', agentRunId: 'run-read' })
+  const head = { agentRuns: [], approvals: [] }
+  const args = harness => ({ ...r11SettleArgs(harness), mode: 'read', baselineRunIds: new Set(), baselineApprovalIds: new Set() })
+  const pending = { agentRuns: [{ id: 'run-read', status: 'running' }], approvals: [read] }
+  const replaced = r11TurnHarness({
+    snapshots: [head, pending, { agentRuns: [{ id: 'run-other', status: 'running' }], approvals: [{ ...read, status: 'approved' }] }],
+    cards: [[r11Card(read.actionSummary)]]
+  })
+  await assert.rejects(settleR11TurnWithApprovals(args(replaced)), /was replaced mid-turn/)
+  assert.equal(replaced.clicks.length, 1, 'the legitimate press happened; the turn still cannot settle on another run')
+  const vanished = r11TurnHarness({
+    snapshots: [head, pending, { agentRuns: [], approvals: [{ ...read, status: 'approved' }] }],
+    cards: [[r11Card(read.actionSummary)]]
+  })
+  await assert.rejects(settleR11TurnWithApprovals(args(vanished)), /disappeared mid-turn/)
+  assert.equal(vanished.clicks.length, 1)
+  const inner = r11TurnHarness({
+    snapshots: [head, pending, { agentRuns: [{ id: 'run-read', status: 'running' }, { id: 'run-extra', status: 'running' }],
+      approvals: [{ ...read, status: 'approved' }] }],
+    cards: [[r11Card(read.actionSummary)]]
+  })
+  await assert.rejects(settleR11TurnWithApprovals(args(inner)), /one turn is one fresh run/)
+  assert.equal(inner.clicks.length, 1)
+})
+
+test('R11 turn bound refuses a late snapshot and a late card survey before any return or click', async () => {
+  const read = r11Approval(R11_READ_COMMAND, '', { id: 'approval-read', agentRunId: 'run-read' })
+  const running = { id: 'run-read', status: 'running' }
+  const args = (harness, extra = {}) => ({ ...r11SettleArgs(harness), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set(), ...extra })
+  const lateClock = { t: 0 }
+  let polls = 0
+  const late = r11TurnHarness({
+    clock: lateClock,
+    snapshots: () => {
+      polls += 1
+      if (polls === 1) return { agentRuns: [running], approvals: [] }
+      lateClock.t = 190000
+      return { agentRuns: [{ ...running, status: 'succeeded' }], approvals: [] }
+    },
+    cards: []
+  })
+  await assert.rejects(settleR11TurnWithApprovals(args(late)),
+    /r11 turn snapshot exceeded the 180000 ms R11 turn bound/, 'a terminal snapshot after the bound is never returned')
+  assert.deepEqual(late.clicks, [])
+  const surveyClock = { t: 0 }
+  const survey = r11TurnHarness({
+    clock: surveyClock,
+    snapshots: () => ({ agentRuns: [running], approvals: [read] }),
+    cards: [[r11Card(read.actionSummary)]],
+    onSurvey: () => { surveyClock.t = 190000 }
+  })
+  await assert.rejects(settleR11TurnWithApprovals(args(survey)),
+    /r11 pending card survey exceeded the 180000 ms R11 turn bound/, 'no press once the bound elapsed')
+  assert.deepEqual(survey.clicks, [], 'the card was never pressed after the bound')
+  const quiet = r11TurnHarness({ snapshots: [{ agentRuns: [], approvals: [] }], cards: [] })
+  await assert.rejects(settleR11TurnWithApprovals(args(quiet, { timeoutMs: 0 })), /timeout_must_be_a_positive_number/)
+  await assert.rejects(settleR11TurnWithApprovals(args(quiet, { pollMs: -1 })), /poll_must_be_a_positive_number/)
+  await assert.rejects(settleR11TurnWithApprovals(args(quiet, { timeoutMs: Number.NaN })), /timeout_must_be_a_positive_number/)
+})
+
+// --- The 180 s bound has to hold for hangs, not only for slow-but-settling work: every awaited
+// dependency is raced against the REMAINING budget with an injected timer, so these tests never
+// wait 180 real seconds. The underlying operation is abandoned, never claimed cancellable. ---
+test('R11 turn races every awaited dependency against the remaining budget (injected timers)', async () => {
+  const read = r11Approval(R11_READ_COMMAND, '', { id: 'approval-read', agentRunId: 'run-read' })
+  const running = { id: 'run-read', status: 'running' }
+  const timers = () => {
+    const handles = []
+    return {
+      handles,
+      setTimer: (fn, ms) => {
+        const handle = { ms, cleared: false, timer: setTimeout(fn, 0) }
+        handles.push(handle)
+        return handle
+      },
+      clearTimer: handle => { handle.cleared = true; clearTimeout(handle.timer) }
+    }
+  }
+  const args = (harness, timer, extra = {}) => ({ ...r11SettleArgs(harness), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set(),
+    setTimer: timer.setTimer, clearTimer: timer.clearTimer, ...extra })
+  const hang = () => new Promise(() => {})
+  // (a) A snapshot poll that never settles.
+  const stuckRpc = timers()
+  await assert.rejects(settleR11TurnWithApprovals({
+    ...args(r11TurnHarness({ snapshots: () => ({ agentRuns: [running], approvals: [] }), cards: [] }), stuckRpc),
+    rpc: hang
+  }), /r11 turn snapshot exceeded the 180000 ms R11 turn bound/)
+  assert.ok(stuckRpc.handles.length >= 1 && stuckRpc.handles.every(handle => handle.cleared),
+    'the deadline timer is cleared even when the dependency never settles')
+  // (b) A card survey that never settles never presses the card.
+  const stuckSurvey = timers()
+  const survey = r11TurnHarness({ snapshots: () => ({ agentRuns: [running], approvals: [read] }), cards: [] })
+  survey.browser.evaluate = hang
+  await assert.rejects(settleR11TurnWithApprovals(args(survey, stuckSurvey)),
+    /r11 pending card survey exceeded the 180000 ms R11 turn bound/)
+  assert.deepEqual(survey.clicks, [], 'no press is attempted after the survey timed out')
+  assert.ok(stuckSurvey.handles.every(handle => handle.cleared))
+  // (c) A click that never settles is abandoned: no return, no second press.
+  const stuckClick = timers()
+  const click = r11TurnHarness({ snapshots: () => ({ agentRuns: [running], approvals: [read] }),
+    cards: [[r11Card(read.actionSummary)]] })
+  click.browser.click = hang
+  await assert.rejects(settleR11TurnWithApprovals(args(click, stuckClick)),
+    /r11 approval click exceeded the 180000 ms R11 turn bound/)
+  assert.ok(stuckClick.handles.every(handle => handle.cleared))
+  // (d) A poll sleep that never settles is abandoned too.
+  const stuckSleep = timers()
+  await assert.rejects(settleR11TurnWithApprovals({
+    ...args(r11TurnHarness({ snapshots: () => ({ agentRuns: [running], approvals: [] }), cards: [] }), stuckSleep),
+    sleep: hang
+  }), /r11 turn poll exceeded the 180000 ms R11 turn bound/)
+  assert.ok(stuckSleep.handles.every(handle => handle.cleared))
+  // (e) A caller-supplied timeout above the cap is clamped: the race uses 180 s, not the request.
+  const capped = timers()
+  await assert.rejects(settleR11TurnWithApprovals({
+    ...args(r11TurnHarness({ snapshots: () => ({ agentRuns: [running], approvals: [] }), cards: [] }), capped,
+      { timeoutMs: 999999 }),
+    rpc: hang
+  }), /exceeded the 180000 ms R11 turn bound/)
+  assert.equal(capped.handles[0].ms, 180000, 'the deadline race is given the capped remaining budget')
+  assert.ok(capped.handles.every(handle => handle.cleared))
+})
+
+test('R11 never counts an approval that comes back denied/expired after the click', async () => {
+  const head = { agentRuns: [], approvals: [] }
+  for (const status of ['denied', 'rejected', 'expired', 'failed']) {
+    const read = r11Approval(R11_READ_COMMAND, '', { id: 'approval-read', agentRunId: 'run-read' })
+    const harness = r11TurnHarness({
+      snapshots: [head,
+        { agentRuns: [{ id: 'run-read', status: 'running' }], approvals: [read] },
+        { agentRuns: [{ id: 'run-read', status: 'running' }], approvals: [{ ...read, status }] }],
+      cards: [[r11Card(read.actionSummary)]]
+    })
+    await assert.rejects(settleR11TurnWithApprovals({ ...r11SettleArgs(harness), mode: 'read',
+      baselineRunIds: new Set(), baselineApprovalIds: new Set() }), new RegExp(status),
+    `an approval that came back ${status} is never counted`)
+    assert.equal(harness.clicks.length, 1, 'the legitimate press happened once')
+  }
+  // Absence from the pending list stays "no longer pending": the turn settles on its own run.
+  const read = r11Approval(R11_READ_COMMAND, '', { id: 'approval-read', agentRunId: 'run-read' })
+  const absent = r11TurnHarness({
+    snapshots: [head,
+      { agentRuns: [{ id: 'run-read', status: 'running' }], approvals: [read] },
+      { agentRuns: [{ id: 'run-read', status: 'running' }], approvals: [] },
+      { agentRuns: [{ id: 'run-read', status: 'succeeded' }], approvals: [] }],
+    cards: [[r11Card(read.actionSummary)]]
+  })
+  const turn = await settleR11TurnWithApprovals({ ...r11SettleArgs(absent), mode: 'read',
+    baselineRunIds: new Set(), baselineApprovalIds: new Set() })
+  assert.deepEqual(turn.approvedIds, ['approval-read'])
+  assert.equal(turn.runId, 'run-read')
 })
