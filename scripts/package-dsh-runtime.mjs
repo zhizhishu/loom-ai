@@ -1,29 +1,21 @@
 // Stage the complete self-contained official DSH CLI from the committed public
-// npm lock, then verify the closed bundle manifest.
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync,
+// npm lock, then verify the closed bundle manifest. A staging run may replace
+// the generated shell launcher with a built native Linux launcher; its bytes
+// join the normal closed manifest and are verified like every other file.
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
   readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { archForNode, closureRequirements, demand, entryName, launcherName, listFiles,
   manifestName, nodePath, platformForNode, rootVersion, sha256, treeDigest, verifyBundle } from '../resources/dsh-runtime/verify.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const source = join(root, 'resources', 'dsh-runtime')
-const options = new Map()
-for (let i = 2; i < process.argv.length; i++) {
-  const key = process.argv[i]
-  if (key === '--verify') options.set(key, true)
-  else {
-    if (key !== '--destination' || !process.argv[i + 1]) throw new Error('unknown DSH packaging argument')
-    options.set(key, process.argv[++i])
-  }
-}
-const destination = resolve(options.get('--destination') ?? join(root, 'resources', 'runtime', 'dsh'))
 const packagedSources = ['verify.mjs', 'license-sources.json', 'package.json', 'package-lock.json',
   ...listFiles(source, 'licenses')]
-function verify() {
+function verify(destination) {
   const digest = sha256(readFileSync(join(destination, manifestName)))
   const result = verifyBundle(destination, digest)
   for (const name of packagedSources) {
@@ -45,7 +37,7 @@ function npmCli() {
   if (!found) throw new Error('npm CLI must accompany the selected Node')
   return found
 }
-function launcherText(platform) {
+export function launcherText(platform) {
   if (platform === 'windows') {
     return ['@echo off',
       'rem Run the bundled official DSH CLI with the bundled Node runtime.',
@@ -60,7 +52,41 @@ function launcherText(platform) {
     'root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)',
     'exec "$root/node/node" "$root/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"', ''].join('\n')
 }
-function installedPackages(lock) {
+/**
+ * Validate an optional built native launcher.
+ *
+ * Only Linux staging accepts one. The Windows bundle launcher is `dsh.cmd`,
+ * which Core admits as a bounded batch shim; copying a native image over that
+ * name would be knowingly unusable, so non-Linux staging refuses the flag
+ * before the destination is created or npm runs. On Linux the file must be an
+ * absolute, non-symlink regular file with ELF magic.
+ */
+export function validateLauncherBuilt(value, platform) {
+  demand(platform === 'linux', 'dsh_launcher_built_linux_only')
+  demand(typeof value === 'string' && isAbsolute(value), 'dsh_launcher_built_must_be_absolute')
+  let metadata = null
+  try { metadata = lstatSync(value) } catch { metadata = null }
+  demand(metadata !== null, 'dsh_launcher_built_is_missing')
+  demand(!metadata.isSymbolicLink(), 'dsh_launcher_built_must_not_be_a_link')
+  demand(metadata.isFile(), 'dsh_launcher_built_must_be_a_file')
+  const magic = readFileSync(value).subarray(0, 4)
+  demand(magic.length === 4 && magic[0] === 0x7f && magic[1] === 0x45
+    && magic[2] === 0x4c && magic[3] === 0x46, 'dsh_launcher_built_must_be_elf')
+  return value
+}
+/**
+ * Write the launcher into an existing destination tree. Default staging keeps
+ * the generated shell/cmd launcher; a supplied built launcher is revalidated
+ * and copied to the fixed Linux name `dsh`.
+ */
+export function writeLauncher({ destination, platform, launcherBuilt = null }) {
+  const launcher = join(destination, launcherName(platform))
+  if (launcherBuilt) copyFileSync(validateLauncherBuilt(launcherBuilt, platform), launcher)
+  else writeFileSync(launcher, launcherText(platform))
+  chmodSync(launcher, 0o755)
+  return launcher
+}
+function installedPackages(lock, destination) {
   const packages = [], missing = []
   for (const [path, locked] of Object.entries(lock.packages)) {
     if (!path) continue
@@ -83,10 +109,10 @@ function installedPackages(lock) {
   if (missing.length) throw new Error('DSH dependency closure is incomplete: ' + missing[0])
   return packages.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 }
-function writeNotices() {
+function writeNotices(destination) {
   const supplemental = JSON.parse(readFileSync(join(destination, 'license-sources.json'), 'utf8'))
   const lock = JSON.parse(readFileSync(join(destination, 'package-lock.json'), 'utf8'))
-  const packages = installedPackages(lock), withoutText = []
+  const packages = installedPackages(lock, destination), withoutText = []
   const notices = ['LOOM self-contained official DSH runtime - third-party notices',
     'The root CLI version is ' + rootVersion + '; every installed dependency version and registry integrity is recorded by the official lockfile.',
     'Installation scripts are disabled. Original package resources are retained. No global DSH is used.', '']
@@ -119,14 +145,34 @@ function writeNotices() {
   }
   writeFileSync(join(destination, 'THIRD-PARTY-NOTICES.txt'), notices.join('\n') + '\n')
 }
-if (options.get('--verify')) verify()
-else {
+function main(argv = process.argv.slice(2)) {
+  const options = new Map()
+  for (let i = 0; i < argv.length; i++) {
+    const key = argv[i]
+    if (key === '--verify') options.set(key, true)
+    else if ((key === '--destination' || key === '--launcher-built') && argv[i + 1]) {
+      options.set(key, argv[++i])
+    } else throw new Error('unknown DSH packaging argument')
+  }
+  const destination = resolve(options.get('--destination') ?? join(root, 'resources', 'runtime', 'dsh'))
+  if (options.get('--verify')) {
+    // Verification never stages or copies. Supplying the staging-only launcher
+    // flag here would silently verify an unrelated bundle, so refuse it on every
+    // host before reading the manifest.
+    demand(!options.has('--launcher-built'), 'dsh_launcher_built_not_applicable_to_verify')
+    verify(destination)
+    return
+  }
   const platform = platformForNode(process.platform)
   demand(platform === 'linux' || platform === 'windows', 'unsupported DSH runtime platform: ' + platform)
   const arch = archForNode(process.arch)
   demand(arch === 'x86_64', 'unsupported DSH runtime architecture: ' + arch)
   const [major, minor] = process.versions.node.split('.').map(Number)
   demand(major > 22 || (major === 22 && minor >= 19), 'use Node 22.19 or newer for packaging')
+  // Validate every optional input before the destination is created or npm runs.
+  const launcherBuilt = options.has('--launcher-built')
+    ? validateLauncherBuilt(options.get('--launcher-built'), platform)
+    : null
   if (existsSync(destination) && readdirSync(destination).length) throw new Error('destination must be empty')
   mkdirSync(destination, { recursive: true })
   const temporary = mkdtempSync(join(tmpdir(), 'loom-dsh-install-'))
@@ -165,10 +211,8 @@ else {
     if (nodeProbe.status !== 0 || nodeProbe.stdout.trim() !== process.version) {
       throw new Error('bundled Node did not report the packaging Node version')
     }
-    const launcher = join(destination, launcherName(platform))
-    writeFileSync(launcher, launcherText(platform))
-    chmodSync(launcher, 0o755)
-    writeNotices()
+    writeLauncher({ destination, platform, launcherBuilt })
+    writeNotices(destination)
     for (const name of closureRequirements(platform, arch)) {
       demand(existsSync(join(destination, name)), 'DSH runtime closure is incomplete: ' + name)
     }
@@ -184,8 +228,12 @@ else {
       lockSha256: sha256(readFileSync(join(destination, 'package-lock.json'))),
       treeSha256: treeDigest(files), files }
     writeFileSync(join(destination, manifestName), JSON.stringify(manifest, null, 2) + '\n')
-    verify()
+    verify(destination)
   } finally {
     rmSync(temporary, { recursive: true, force: true })
   }
 }
+
+const invokedDirectly = process.argv[1] !== undefined
+  && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+if (invokedDirectly) main()

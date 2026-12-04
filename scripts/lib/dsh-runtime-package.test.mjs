@@ -3,14 +3,15 @@
 // no real DSH tree, so the contracts stay testable on every runner.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync,
-  writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+  statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { archForNode, closureRequirements, entryName, launcherName, listFiles,
   manifestName, nodePath, platformForNode, rootVersion, sha256, treeDigest,
   verifyBundle } from '../../resources/dsh-runtime/verify.mjs'
+import { launcherText, validateLauncherBuilt, writeLauncher } from '../../scripts/package-dsh-runtime.mjs'
 
 const repository = resolve(import.meta.dirname, '../..')
 const read = path => readFileSync(join(repository, path), 'utf8')
@@ -249,4 +250,117 @@ test('managers default ROVAI_EMBEDDED_DSH_ROOT only when the user did not set it
   const powershell = read('scripts/manage-loom-personal.ps1')
   assert.ok(powershell.includes("if (-not $env:ROVAI_EMBEDDED_DSH_ROOT) { $env:ROVAI_EMBEDDED_DSH_ROOT = Join-Path $Root 'runtime\\dsh' }"))
   assert.ok(powershell.includes("'runtime/dsh/dsh-runtime-bundle.json', 'runtime/dsh/dsh.cmd'"))
+})
+
+const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46])
+function elfFixture(root, name) {
+  const path = join(root, name)
+  writeFileSync(path, Buffer.concat([ELF_MAGIC, Buffer.from('fixture launcher\n')]))
+  return path
+}
+
+test('packager keeps the generated launcher unless a built launcher is supplied', () => {
+  assert.match(packager, /if \(launcherBuilt\) copyFileSync\(validateLauncherBuilt\(launcherBuilt, platform\), launcher\)/)
+  assert.match(packager, /else writeFileSync\(launcher, launcherText\(platform\)\)/)
+  assert.match(packager, /chmodSync\(launcher, 0o755\)/)
+  assert.match(packager, /demand\(platform === 'linux', 'dsh_launcher_built_linux_only'\)/)
+  assert.match(packager, /demand\(!options\.has\('--launcher-built'\), 'dsh_launcher_built_not_applicable_to_verify'\)/)
+})
+
+test('default launcher logic writes the unchanged shell or cmd launcher', () => {
+  for (const platform of ['linux', 'windows']) {
+    const root = mkdtempSync(join(tmpdir(), 'loom-dsh-default-launcher-'))
+    created.push(root)
+    const destination = join(root, 'bundle')
+    mkdirSync(destination)
+    const launcher = writeLauncher({ destination, platform })
+    assert.equal(launcher, join(destination, launcherName(platform)))
+    assert.equal(readFileSync(launcher, 'utf8'), launcherText(platform))
+  }
+})
+
+test('Linux built launcher validation requires an ELF and copies it to dsh', () => {
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-built-launcher-'))
+  created.push(root)
+  const built = elfFixture(root, 'loom-dsh-launcher')
+  const bytes = readFileSync(built)
+  const destination = join(root, 'bundle')
+  mkdirSync(destination)
+  const launcher = writeLauncher({ destination, platform: 'linux', launcherBuilt: built })
+  assert.equal(launcher, join(destination, 'dsh'))
+  assert.deepEqual(readFileSync(launcher), bytes)
+  if (process.platform !== 'win32') assert.notEqual(statSync(launcher).mode & 0o111, 0)
+})
+
+test('built launcher validation refuses non-Linux, non-ELF and unsafe paths', () => {
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-launcher-validation-'))
+  created.push(root)
+  const built = elfFixture(root, 'loom-dsh-launcher')
+  const text = join(root, 'not-elf')
+  writeFileSync(text, '#!/bin/sh\n')
+  assert.throws(() => validateLauncherBuilt(built, 'windows'), /dsh_launcher_built_linux_only/)
+  assert.throws(() => validateLauncherBuilt('relative/launcher', 'linux'), /dsh_launcher_built_must_be_absolute/)
+  assert.throws(() => validateLauncherBuilt(join(root, 'missing'), 'linux'), /dsh_launcher_built_is_missing/)
+  assert.throws(() => validateLauncherBuilt(root, 'linux'), /dsh_launcher_built_must_be_a_file/)
+  assert.throws(() => validateLauncherBuilt(text, 'linux'), /dsh_launcher_built_must_be_elf/)
+  if (process.platform !== 'win32') {
+    const link = join(root, 'linked-launcher')
+    symlinkSync(built, link)
+    assert.throws(() => validateLauncherBuilt(link, 'linux'), /dsh_launcher_built_must_not_be_a_link/)
+  }
+})
+
+test('staging refuses --launcher-built on Windows before touching the destination', { skip: process.platform !== 'win32' }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-windows-refusal-'))
+  created.push(root)
+  const destination = join(root, 'bundle')
+  mkdirSync(destination)
+  const built = elfFixture(root, 'loom-dsh-launcher.exe')
+  const result = spawnSync(process.execPath,
+    [join(repository, 'scripts/package-dsh-runtime.mjs'), '--launcher-built', built, '--destination', destination],
+    { encoding: 'utf8', windowsHide: true })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /dsh_launcher_built_linux_only/)
+  assert.doesNotMatch(result.stdout, /"stage":"npm-ci"/)
+  assert.deepEqual(readdirSync(destination), [])
+})
+
+test('staging validates a Linux launcher before npm and preserves a non-empty destination', { skip: process.platform !== 'linux' }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-linux-refusal-'))
+  created.push(root)
+  const destination = join(root, 'bundle')
+  mkdirSync(destination)
+  const text = join(root, 'not-elf')
+  writeFileSync(text, '#!/bin/sh\n')
+  const invalid = spawnSync(process.execPath,
+    [join(repository, 'scripts/package-dsh-runtime.mjs'), '--launcher-built', text, '--destination', destination],
+    { encoding: 'utf8', windowsHide: true })
+  assert.notEqual(invalid.status, 0)
+  assert.match(invalid.stderr, /dsh_launcher_built_must_be_elf/)
+  assert.doesNotMatch(invalid.stdout, /"stage":"npm-ci"/)
+  assert.deepEqual(readdirSync(destination), [])
+  const built = elfFixture(root, 'loom-dsh-launcher')
+  writeFileSync(join(destination, 'occupied'), 'x')
+  const valid = spawnSync(process.execPath,
+    [join(repository, 'scripts/package-dsh-runtime.mjs'), '--launcher-built', built, '--destination', destination],
+    { encoding: 'utf8', windowsHide: true })
+  assert.notEqual(valid.status, 0)
+  assert.match(valid.stderr, /destination must be empty/)
+  assert.doesNotMatch(valid.stdout, /"stage":"npm-ci"/)
+})
+
+test('verify refuses --launcher-built without npm or destination mutation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'loom-dsh-verify-launcher-'))
+  created.push(root)
+  const destination = join(root, 'bundle')
+  mkdirSync(destination)
+  const built = elfFixture(root, 'loom-dsh-launcher')
+  const result = spawnSync(process.execPath,
+    [join(repository, 'scripts/package-dsh-runtime.mjs'), '--verify', '--launcher-built', built,
+      '--destination', destination],
+    { encoding: 'utf8', windowsHide: true })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /dsh_launcher_built_not_applicable_to_verify/)
+  assert.doesNotMatch(result.stdout, /"stage":"npm-ci"/)
+  assert.deepEqual(readdirSync(destination), [])
 })
