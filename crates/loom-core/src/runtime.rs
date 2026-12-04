@@ -4495,8 +4495,13 @@ impl ExecutionRuntimeService {
                     [&target.agent_run_id], |row| row.get(0),
                 )?;
                 if uncertain {
-                    return fail_lost_agent_run_in_tx(transaction, &target.agent_run_id, &envelope.actor,
-                        "Codex input outcome could not be reconciled after a nonterminal failure", None);
+                    return fail_lost_agent_run_in_tx(
+                        transaction,
+                        &target.agent_run_id,
+                        &envelope.actor,
+                        "Codex input outcome could not be reconciled after a nonterminal failure",
+                        envelope.payload.failure.as_ref(),
+                    );
                 }
             }
             if let Some(rejection) = validate_terminal_target(

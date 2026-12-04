@@ -3327,16 +3327,35 @@ fn detached_run_output(
     acceptance: Option<&ManagedNativeAcceptance>,
     terminal: Option<&ManagedTerminal>,
 ) -> Result<DetachedRunOutput> {
+    detached_run_output_with_launch(input, projection, None, acceptance, terminal)
+}
+fn detached_run_output_with_launch(
+    input: &DetachedExecInput,
+    projection: ToolProjection,
+    launch_id: Option<&str>,
+    acceptance: Option<&ManagedNativeAcceptance>,
+    terminal: Option<&ManagedTerminal>,
+) -> Result<DetachedRunOutput> {
     let contract = input.contract(projection.clone())?;
     use sha2::{Digest, Sha256};
+    let tool_projection_sha256 = projection.sha256()?;
     let mut receipt = json!({
         "contractVersion": loom_core::cospan::MANAGED_CONTRACT_VERSION,
         "runId": input.request.agent_run_id, "executionEpoch": input.request.execution_epoch,
-        "toolProjectionSha256": projection.sha256()?,
+        "toolProjectionSha256": tool_projection_sha256,
         "inputSha256": contract.input_digest, "executableSha256": contract.executable_sha256,
         "acceptance": acceptance.map(|a| json!({"proven":true,
             "nativeSessionId":a.native_session_id,"nativeTurnId":a.native_turn_id})),
     });
+    if let Some(launch_id) = launch_id {
+        receipt["binding"] = json!({
+            "launchId": launch_id,
+            "runId": input.request.agent_run_id,
+            "executionEpoch": input.request.execution_epoch,
+            "executableSha256": contract.executable_sha256,
+            "toolProjectionSha256": tool_projection_sha256,
+        });
+    }
     if let Some(terminal) = terminal {
         receipt["terminal"] = json!({"exitCode":terminal.exit_code,"signal":terminal.signal,
             "streamsDrained":terminal.streams_drained,"cleanup":terminal.cleanup_receipt,
@@ -3354,6 +3373,11 @@ fn detached_run_output(
                 Some("cospan_detached_native_binding_mismatch")
             } else if format!("{:x}", Sha256::digest(&terminal.final_bytes)) != terminal.final_sha256 {
                 Some("cospan_detached_final_digest_mismatch")
+            } else if terminal.error_code.as_deref() == Some("UNATTESTED_FINAL")
+                || terminal.truncated
+                || !terminal.streams_drained
+            {
+                Some("cospan_detached_terminal_unproven")
             } else if terminal.ensure_success().is_err() {
                 Some("cospan_detached_terminal_failed")
             } else if terminal.cleanup != CleanupStatus::Proven
@@ -15153,11 +15177,17 @@ impl Core {
     async fn run_delivery_recovery_pass(self: &Arc<Self>) -> (Option<tokio::time::Instant>, bool) {
         let outcome = {
             let mut database = self.database.lock().await;
+            let remote_sources = self.mcp_config().ok().map(|mcp_store| {
+                loom_core::delivery_queue::RemoteBundleCaptureContext {
+                    data_dir: &self.data_dir,
+                    mcp_store,
+                }
+            });
             loom_core::delivery_queue::run_delivery_recovery_pass(
                 &mut database,
                 DELIVERY_BATCH_SCHEDULER_PAGE_LIMIT,
                 &Default::default(),
-                None,
+                remote_sources.as_ref(),
             )
         };
         match outcome {
@@ -18338,7 +18368,7 @@ impl Core {
             tokio::task::spawn_blocking(move || adapter.wait_managed_terminal(&id, epoch, timeout))
                 .await.context("detached terminal wait worker failed")??;
             self.collect_detached_exec(execution, &input, started.tool_projection,
-                &credential, &delivery.id, binding, output).await
+                Some(&started.launch_id), &credential, &delivery.id, binding, output).await
         }.await;
         let adapter = self.cospan.as_ref().context("cospan is not configured")?.clone();
         let id = execution.agent_run_id.clone();
@@ -18398,6 +18428,7 @@ impl Core {
         execution: &AgentRunExecution,
         input: &DetachedExecInput,
         projection: ToolProjection,
+        launch_id: Option<&str>,
         credential: &BuiltinToolBindingCredential,
         delivery_id: &str,
         binding: RuntimeRouteBinding,
@@ -18418,8 +18449,8 @@ impl Core {
             Some(tokio::task::spawn_blocking(move || adapter.managed_final(&id, epoch, &accepted))
                 .await.context("detached terminal worker failed")??)
         } else { None };
-        self.settle_detached_exec(execution, input, projection, credential, delivery_id,
-            accepted.as_ref(), terminal.as_ref(), binding, output).await
+        self.settle_detached_exec_with_launch(execution, input, projection, launch_id, credential,
+            delivery_id, accepted.as_ref(), terminal.as_ref(), binding, output).await
     }
 
     /// Consume the adapter's checked terminal, preserving raw bytes in managed
@@ -18436,11 +18467,30 @@ impl Core {
         binding: RuntimeRouteBinding,
         output: &mpsc::UnboundedSender<String>,
     ) -> Result<()> {
+        self.settle_detached_exec_with_launch(
+            execution, input, projection, None, credential, delivery_id, acceptance, terminal, binding, output,
+        ).await
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "detached settlement passes explicit launch identity and Core-owned receipts")]
+    async fn settle_detached_exec_with_launch(
+        &self,
+        execution: &AgentRunExecution,
+        input: &DetachedExecInput,
+        projection: ToolProjection,
+        launch_id: Option<&str>,
+        credential: &BuiltinToolBindingCredential,
+        delivery_id: &str,
+        acceptance: Option<&ManagedNativeAcceptance>,
+        terminal: Option<&ManagedTerminal>,
+        binding: RuntimeRouteBinding,
+        output: &mpsc::UnboundedSender<String>,
+    ) -> Result<()> {
         anyhow::ensure!(input.request.agent_run_id == execution.agent_run_id
             && input.request.execution_epoch == execution.execution_epoch
             && input.request.adapter_kind == execution.runtime.adapter_kind,
             "detached Run binding mismatch");
-        let mut settled = detached_run_output(input, projection, acceptance, terminal)?;
+        let mut settled = detached_run_output_with_launch(input, projection, launch_id, acceptance, terminal)?;
         let mut runtime_route_permit = self.planned_shutdown.enter_runtime_route().await
             .context("detached Runtime route was fenced before terminal settlement")?;
         let outcome = if settled.final_output.is_some() { RuntimeTerminalOutcome::Succeeded }

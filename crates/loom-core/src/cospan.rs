@@ -451,6 +451,7 @@ pub struct ManagedProjectionInput {
 
 pub struct ManagedRunStarted {
     pub job_id: String,
+    pub launch_id: String,
     pub tool_projection: ToolProjection,
 }
 
@@ -663,6 +664,9 @@ impl std::fmt::Debug for CospanJobHandle {
 impl CospanJobHandle {
     pub fn id(&self) -> &str {
         &self.id
+    }
+    pub fn launch_id(&self) -> &str {
+        &self.launch_id
     }
 }
 #[derive(Debug, Serialize)]
@@ -1155,6 +1159,9 @@ fn runtime_action_payload(
             "reasonCode": reason_code,
         },
         "output": {
+            "binding": {
+                "launchId": launch_id.clone(),
+            },
             "cliExit": outcome.cli_exit,
             "reportedStatus": outcome.reported_status,
             "cancelAccepted": outcome.cli_exit == 0,
@@ -1555,7 +1562,7 @@ impl CospanClient {
             patch = serde_json::from_slice(&fs::read(&patch_path)?)?;
             let (path, digest) = write("native-patch.json", &patch)?;
             native_patch = Some((path.clone(), digest));
-            args = vec!["--profile".into(), "headless".into(), "--patch".into(), path.to_str().context("non-UTF8 native patch path")?.into(), "--json".into(), "--permission-mode".into(), "workspace-write".into(), "--approval-policy".into(), "never".into(), "--add-dir".into(), attachment.to_str().context("non-UTF8 attachment path")?.into(), "--add-dir".into(), builtin.run_tmp.to_str().context("non-UTF8 run tmp")?.into()];
+            args = vec!["--profile".into(), "headless".into(), "--patch".into(), path.to_str().context("non-UTF8 native patch path")?.into(), "--json".into()];
         }
         args.push("-".into());
         let (config_path, config_sha) = write("native-config.json", &json!({"args":args}))?;
@@ -2025,6 +2032,7 @@ impl CospanClient {
     pub(crate) fn projected_started(handle: &CospanJobHandle) -> Result<ManagedRunStarted> {
         Ok(ManagedRunStarted {
             job_id: handle.id.clone(),
+            launch_id: handle.launch_id.clone(),
             tool_projection: handle.managed.as_ref().context("not a managed launch")?.tool_projection.clone(),
         })
     }

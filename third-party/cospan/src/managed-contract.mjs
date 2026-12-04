@@ -193,6 +193,13 @@ export function managedStreamProof(spec,jobId,publish) {
         if(['turn.started','turn.completed'].includes(e.type)) { if(e.thread_id!==undefined && !bind(e.thread_id))return; const turn=e.turn_id??e.turn?.id; accept(e.type,turn); if(e.type==='turn.completed') { if (accepted && turn!==undefined) requireThat(turn===accepted.native_turn_id,'native terminal turn mismatch'); complete=true; } }
         if(e.type==='item.completed' && e.item?.type==='agent_message')capture(e.item.text);
       } else if(spec.target==='dsh') {
+        if(e.type==='session') bind(e.sessionId??e.session_id);
+        if(e.type==='status' && ['turn_start','turn_end'].includes(e.phase)) {
+          const rawTurn=e.turnId??e.turn_id??e.turn?.id??(Number.isSafeInteger(e.turn)&&e.turn>0?String(e.turn):undefined);
+          if((e.sessionId??e.session_id)!==undefined && !bind(e.sessionId??e.session_id))return;
+          if(e.phase==='turn_start') accept('turn/start',rawTurn);
+          if(e.phase==='turn_end') { if (accepted && rawTurn!==undefined) requireThat(rawTurn===accepted.native_turn_id,'native terminal turn mismatch'); complete=true; const t=e.text??e.result??e.response; if(typeof t==='string')capture(t); }
+        }
         if(['turn/start','turn/end'].includes(e.type)) {
           if(!bind(e.sessionId??e.session_id))return; accept(e.type,e.turnId??e.turn_id??e.turn?.id);
           if(e.type==='turn/end'){const turn=e.turnId??e.turn_id??e.turn?.id; if (accepted && turn!==undefined) requireThat(turn===accepted.native_turn_id,'native terminal turn mismatch'); complete=true; const t=e.text??e.result??e.response; if(typeof t==='string')capture(t);}

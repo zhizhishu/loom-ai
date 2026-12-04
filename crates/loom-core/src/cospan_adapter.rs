@@ -385,7 +385,7 @@ impl CospanRuntimeAdapter {
             let started = if contract.is_some() {
                 CospanClient::projected_started(&handle)?
             } else {
-                ManagedRunStarted { job_id: handle.id().into(), tool_projection: crate::cospan::ToolProjection::None }
+                ManagedRunStarted { job_id: handle.id().into(), launch_id: handle.launch_id().into(), tool_projection: crate::cospan::ToolProjection::None }
             };
             let recovery = client.managed_recovery_token(&handle);
             let owned = own_job(OwnedJob {

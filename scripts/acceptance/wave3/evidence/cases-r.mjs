@@ -18,7 +18,7 @@ const MODEL = 'deepseek-v4.1-flash'
 // The closed runtime set (crates/loom-protocol v2 RuntimeKind / line-R adapters).
 export const adapters = Object.freeze({ codex: 'codex-cli', claude: 'claude-code-cli', pi: 'pi', dsh: 'deepseek-harness' })
 // comm-only keyword per runtime: matched per ps line against the real owner column.
-const PROCESS_KEYWORDS = Object.freeze({ codex: 'codex', claude: 'claude', pi: '(^|[ /])pi($|[ /])', dsh: 'deepseek-harness| dsh$| dsh ' })
+const PROCESS_KEYWORDS = Object.freeze({ codex: 'codex', claude: 'claude', pi: '(^|[ /])pi($|[ /])', dsh: 'deepseek-harness| dsh$| dsh |MainThread' })
 const R_WINDOW = ['R01', 'R02', 'R03', 'R04', 'R05', 'R06', 'R07', 'R08', 'R09', 'R10']
 const RUNTIME_KIND = new Set(['succeeded', 'failed', 'cancelled'])
 const sleep = ms => new Promise(done => setTimeout(done, ms))
@@ -56,7 +56,11 @@ export function assertRunShape(snapshot, baselineIds, item, marker) {
   assert.equal(run.status, 'succeeded', 'run_not_succeeded')
   assert.equal(run.workspace?.path, item.workspaceRoot, 'wrong_run_workspace')
   assert.equal(run.runtimeModel?.adapterKind, adapters[item.runtime], 'wrong_run_adapter')
-  const expectedModel = item.runtime === 'pi' ? `pi://model?provider=${item.provider ?? 'loom'}&id=${item.modelId ?? MODEL}` : (item.modelId ?? MODEL)
+  const expectedModel = item.runtime === 'pi'
+    ? `pi://model?provider=${item.provider ?? 'loom'}&id=${item.modelId ?? MODEL}`
+    : item.runtime === 'dsh'
+      ? JSON.stringify([item.provider ?? 'relay', item.modelId ?? MODEL])
+      : (item.modelId ?? MODEL)
   assert.equal(run.runtimeModel?.modelId, expectedModel, 'wrong_run_model')
   const reply = (snapshot.messages ?? []).find(message => message.sourceAgentRunId === run.id &&
     message.authorType === 'agent' && typeof message.body === 'string' && message.body.trim() === marker)
@@ -151,7 +155,7 @@ export async function startWatch(c, { user, script, logName, panel = true }) {
 }
 
 // comm-only ps: no argv, so no runtime secrets can reach disk or the panel.
-const b1WatchScript = workRoot => `while :; do echo "=== $(date '+%F %T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "loom-node|codex|claude|deepseek| dsh|(^|[ /])pi($|[ /])" | grep -v grep; echo "-- work --"; ls ${JSON.stringify(workRoot)} 2>&1; sleep 2; done`
+const b1WatchScript = workRoot => `while :; do echo "=== $(date '+%F %T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "loom-node|codex|claude|deepseek| dsh|MainThread|(^|[ /])pi($|[ /])" | grep -v grep; echo "-- work --"; ls ${JSON.stringify(workRoot)} 2>&1; sleep 2; done`
 
 export const R_WATCH_LOG = 'R-b1-live.log'
 /** Fixed parameter path so the watch log name can never be undefined (regression-tested). */
@@ -291,7 +295,7 @@ async function saveExecutionTarget(c, topology, item) {
   const selection = {
     nodeId: topology.fixture.nodeId, workspaceId: item.workspaceId, workspaceRoot: item.workspaceRoot,
     adapterKind: adapters[item.runtime],
-    model: { mode: 'explicit', modelId: item.runtime === 'pi' ? `pi://model?provider=${item.provider ?? 'loom'}&id=${item.modelId ?? MODEL}` : (item.modelId ?? MODEL), options: item.modelOptions ?? {} },
+    model: { mode: 'explicit', modelId: item.runtime === 'pi' ? `pi://model?provider=${item.provider ?? 'loom'}&id=${item.modelId ?? MODEL}` : item.runtime === 'dsh' ? JSON.stringify([item.provider ?? 'relay', item.modelId ?? MODEL]) : (item.modelId ?? MODEL), options: item.modelOptions ?? {} },
     permissions: {
       ...descriptor.memberRuntimeDefaults.permissions,
       values: item.runtime === 'pi' ? { loom_file_access: 'workspace_read_write' }

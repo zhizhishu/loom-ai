@@ -348,7 +348,7 @@ fn copy_open_directory(
         }
         let mut child = open_child_without_following(source, name)?;
         let metadata = inspect_open_node(&child)?;
-        if fingerprint_volume(&metadata.fingerprint) != root_volume {
+        if !same_volume_or_overlayfs_regular_file(source, &metadata, root_volume) {
             return Err(anyhow::Error::new(LocalAttachmentError::Unsupported)
                 .context("Attachment directory contains a mount or volume escape"));
         }
@@ -562,7 +562,7 @@ fn inspect_open_directory_snapshot(
         }
         let mut child = open_child_without_following(source, name)?;
         let metadata = inspect_open_node(&child)?;
-        if fingerprint_volume(&metadata.fingerprint) != root_volume {
+        if !same_volume_or_overlayfs_regular_file(source, &metadata, root_volume) {
             return Err(anyhow::Error::new(LocalAttachmentError::Unsupported)
                 .context("Runtime Attachment directory contains a mount or volume escape"));
         }
@@ -879,6 +879,39 @@ fn inspect_open_node(file: &File) -> Result<OpenedNodeMetadata> {
 #[cfg(unix)]
 fn fingerprint_volume(fingerprint: &MetadataFingerprint) -> u64 {
     fingerprint.device
+}
+
+/// On Linux OverlayFS, merged directories report a virtual overlay `st_dev`
+/// while regular files opened inside them report the underlying upper/lower
+/// layer's `st_dev`. Permit that split ONLY for regular files opened via
+/// `openat(O_NOFOLLOW)` directly inside an OverlayFS directory; subdirectories
+/// and all non-OverlayFS filesystems keep the strict `st_dev == root_volume` check.
+#[cfg(target_os = "linux")]
+fn is_overlayfs_directory(directory: &File) -> bool {
+    const OVERLAYFS_SUPER_MAGIC: i64 = 0x794c_7630;
+    let mut statfs: libc::statfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::fstatfs(directory.as_raw_fd(), &mut statfs) };
+    rc == 0 && (statfs.f_type as i64) == OVERLAYFS_SUPER_MAGIC
+}
+
+#[cfg(any(unix, windows))]
+fn same_volume_or_overlayfs_regular_file(
+    parent_dir: &File,
+    child: &OpenedNodeMetadata,
+    root_volume: u64,
+) -> bool {
+    if fingerprint_volume(&child.fingerprint) == root_volume {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if child.kind == OpenedNodeKind::RegularFile && is_overlayfs_directory(parent_dir) {
+            return true;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = parent_dir;
+    false
 }
 
 #[cfg(windows)]

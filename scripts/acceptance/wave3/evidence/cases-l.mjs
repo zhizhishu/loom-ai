@@ -1062,7 +1062,7 @@ export async function L10(c) {
     await browser.wait('!!document.querySelector(".web-authenticated-shell:not([hidden])")', 30000)
     await browser.click(`[...document.querySelectorAll('.ln-conversation-row')].find(e => e.textContent.includes(${quoted(pi.roomTitle)}))`)
     await browser.wait('document.querySelector(".ln-composer textarea")', 20000)
-    const baseline = await requestAt(endpoint, session.token, 'threads.open', { threadId: pi.threadId })
+    const baseline = await requestAt(endpoint, session.token, 'threads.open', { threadId: pi.threadId, traceId: randomUUID() })
     const baselineIds = new Set((baseline.agentRuns ?? []).map(run => run.id))
     const marker = `LOOM-L10-${randomUUID()}`
     const startedAt = new Date().toISOString()
@@ -1089,7 +1089,7 @@ export async function L10(c) {
     let run = null
     const deadline = Date.now() + (pi.runTimeoutSeconds ?? 240) * 1000
     do {
-      const snapshot = await requestAt(endpoint, session.token, 'threads.open', { threadId: pi.threadId })
+      const snapshot = await requestAt(endpoint, session.token, 'threads.open', { threadId: pi.threadId, traceId: randomUUID() })
       const fresh = (snapshot.agentRuns ?? []).filter(item => !baselineIds.has(item.id))
       run = fresh.find(item => ['succeeded', 'failed', 'cancelled'].includes(item.status)) ?? null
       if (!run) assert.ok(Date.now() < deadline, 'L10 real model run did not settle')

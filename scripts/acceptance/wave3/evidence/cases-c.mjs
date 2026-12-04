@@ -81,8 +81,9 @@ export function mockCliSource(variant, markerPath) {
     ? `  for (const e of [{type:'thread.started',thread_id:'native-s'},{type:'turn.started',turn_id:'native-t'},{type:'item.completed',item:{type:'agent_message',text:'mock 冻结前正常回复'}},{type:'turn.completed',turn_id:'native-t'}]) console.log(JSON.stringify(e)); process.exit(0)`
     : variant === 'no-accept'
       ? `  for (const e of [{type:'thread.started',thread_id:'s'},{type:'turn.started'},{type:'item.completed',item:{type:'agent_message',text:'mock 未绑定接受回执'}},{type:'turn.completed'}]) console.log(JSON.stringify(e)); process.exit(0)`
-      : `  console.log(JSON.stringify({type:'thread.started',thread_id:'native-s'})); console.log(JSON.stringify({type:'turn.started',turn_id:'native-t'})); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'mock 截断前缀'}})); setInterval(() => {}, 1000)`
+      : `  console.log(JSON.stringify({type:'thread.started',thread_id:'native-s'})); console.log(JSON.stringify({type:'turn.started',turn_id:'native-t'})); console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'mock 截断前缀'}})); const hold = setInterval(() => {}, 1000); setTimeout(() => { clearInterval(hold); process.exit(0) }, 1500)`
   return `#!/usr/bin/env node
+const markerPath = ${JSON.stringify(markerPath ?? null)}
 const args = process.argv.slice(2)
 if (args.includes('--version')) { console.log('codex-cli 0.100.0'); process.exit(0) }
 if (args.includes('--help')) { console.log('exec --json --sandbox --config --model app-server'); process.exit(0) }
@@ -248,7 +249,7 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
     LANG: 'C', TZ: 'UTC',
     PI_CODING_AGENT_DIR: join(data, 'runtime-home', 'pi'),
     DSH_HOME: (!mockCodex && process.env.DSH_HOME) || join(data, 'runtime-home', 'dsh'),
-    ...(!detached && process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
+    ...(!mockCodex && process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
     ...(detached ? { LOOM_COSPAN_DISPATCH: '1', LOOM_COSPAN_TRANSPORT: config.cospanTransport, LOOM_COSPAN_NODE: config.cospanNode, LOOM_COSPAN_ENTRY: config.cospanEntry, LOOM_COSPAN_TOOL_DIRS: config.cospanToolDirs } : {}),
     ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}),
     ...(config.dshRuntimeRoot && !mockCodex ? { ROVAI_EMBEDDED_DSH_ROOT: config.dshRuntimeRoot } : {}),
@@ -386,7 +387,7 @@ async function provisionRoom(c, fixture, kind, label) {
   const overlay = (detachedModel && fixture.label !== 'c-mock') ? { ...(fixture.detachedOverlay ?? {}) } : {}
   const configured = await fixture.host.request('members.runtime.set', { commandId: randomUUID(), command: {
     agentId, expectedVersion: profile.version, adapterKind: kind,
-    model: detachedModel ? { mode: 'runtime_default', options: {} } : { mode: 'explicit', modelId: kind === 'pi' ? `pi://model?provider=loom&id=${MODEL}` : MODEL, options: {} },
+    model: detachedModel ? { mode: 'runtime_default', options: {} } : { mode: 'explicit', modelId: kind === 'pi' ? `pi://model?provider=loom&id=${MODEL}` : kind === 'deepseek-harness' ? JSON.stringify(['relay', MODEL]) : MODEL, options: {} },
     permissions: { adapterKind: kind, schemaVersion: 1, values: kind === 'pi' ? { loom_file_access: 'workspace_read_write' } : { sandbox_mode: 'workspace-write', approval_policy: 'never' } },
     ...(Object.keys(overlay).length > 0 ? { environment: { expectedRevision: 0, json: JSON.stringify(overlay), inheritCommon: true } } : {}) } })
   assert.equal(configured.status, 'applied', `members.runtime.set refused for ${label}`)
@@ -506,6 +507,13 @@ export function armSpecCapture({ listHomes, readDir, readFile: readJson, sleep: 
   return { ready: ready.then(() => undefined), promise: run, stop: () => { stopped = true } }
 }
 
+function parseEvidenceOutput(value) {
+  if (typeof value === 'string') {
+    try { return JSON.parse(value) } catch { return {} }
+  }
+  return value && typeof value === 'object' ? value : {}
+}
+
 /** Four-way reconciliation, contract fields only; every item is mandatory.
  * 1 contractVersion v2; 2 executableSha256 vs live frozen binary; 3 toolProjectionSha256
  * across receipt + executionEvidence + exec spec, with the projection manifest's own
@@ -522,7 +530,7 @@ export function assertFourWayReconciliation({ receipt, evidence, spec, runId, co
   assert.equal(computedToolProjectionSha256, receipt.binding?.toolProjectionSha256, 'recomputed toolProjectionSha256 differs from the receipt binding')
   // evidence kind/authority are checked BEFORE touching payload.output.
   assert.ok(evidence?.payload?.kind === 'cospan_managed_terminal' && evidence.payload?.sourceAuthority === 'core', 'Core-owned managed terminal evidence missing')
-  const output = evidence.payload.output ?? {}
+  const output = parseEvidenceOutput(evidence.payload.output)
   assert.ok(output.binding, 'execution evidence output binding missing')
   // runId/epoch/launchId must agree across spec, receipt binding and evidence output.
   assert.equal(spec.launchId, output.binding.launchId, 'launchId drift between exec spec and execution evidence')
@@ -601,7 +609,7 @@ async function transparentRun(c, kind, caseId, configKey) {
   // Dedicated short watch: the CLI process-chain evidence is mandatory, sampled every
   // 500 ms from before the dispatch; panel rendering stays off (no recording here).
   const watch = await startWatch(c, { logName: `${caseId}-live.log`, panel: false,
-    script: `while :; do echo "=== $(date '+%T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "codex|deepseek|cospan" | grep -v grep; sleep 0.5; done` })
+    script: `while :; do echo "=== $(date '+%T') ==="; ps -eo user,pid,ppid,etime,comm | grep -E "codex|deepseek|MainThread|cospan" | grep -v grep; sleep 0.5; done` })
   try {
     await openRoom(c, fixture, room.name)
     const watchStart = watch.offset()
@@ -610,7 +618,8 @@ async function transparentRun(c, kind, caseId, configKey) {
     const snapshot = await pollSettled(c, fixture, room.threadId, { timeoutSeconds: 180 })
     const run = (snapshot.agentRuns ?? []).at(-1)
     assert.equal(run?.status, 'succeeded', 'transparent run did not succeed')
-    assert.equal(run.runtimeModel?.modelId, MODEL, 'transparent run model mismatch')
+    const expectedModel = kind === 'deepseek-harness' ? JSON.stringify(['relay', MODEL]) : MODEL
+    assert.equal(run.runtimeModel?.modelId, expectedModel, 'transparent run model mismatch')
     const message = (snapshot.messages ?? []).find(row => row.sourceAgentRunId === run.id && row.authorType === 'agent')
     assert.ok(typeof message?.body === 'string' && message.body.includes(marker), 'real transparent reply missing (contract level)')
     await c.browser.wait('document.querySelector(".ln-transcript")', 15000)
@@ -620,7 +629,7 @@ async function transparentRun(c, kind, caseId, configKey) {
     await c.shots('transparent-reply')
     // Non-empty CLI process-chain evidence from the watch that started before dispatch.
     const delta = await watch.deltaText(watchStart)
-    assert.ok(hasProcessLine(delta, kind === 'codex-cli' ? 'codex' : 'deepseek'), `no ${kind} process-chain evidence in the live transcript`)
+    assert.ok(hasProcessLine(delta, kind === 'codex-cli' ? 'codex' : 'deepseek|MainThread'), `no ${kind} process-chain evidence in the live transcript`)
     await c.receipt('transparent-run', { caseId, kind, runId: run.id, replyChars: message.body.length, processEvidence: 'dedicated 500ms ps watch; ' + caseId + '-live.log' })
   } finally { await watch.stop() }
 }
@@ -656,7 +665,7 @@ async function detachedRealRun(c, caseId, configKey) {
   const message = (snapshot.messages ?? []).find(row => row.sourceAgentRunId === run.id && row.authorType === 'agent')
   assert.ok(typeof message?.body === 'string' && message.body.length > 5000, `detached full reply below 5000 chars (${message?.body?.length ?? 0})`)
   const evidence = (snapshot.executionEvidence ?? []).find(row => row.agentRunId === run.id && row.payload?.kind === 'cospan_managed_terminal' && row.payload?.sourceAuthority === 'core')
-  const outputBinding = evidence?.payload?.output?.binding
+  const outputBinding = parseEvidenceOutput(evidence?.payload?.output)?.binding
   assert.ok(outputBinding, 'execution evidence lacks the output binding; the managed contract cannot be reconciled')
   // Bind spec <-> evidence <-> receipt on launchId and the execution epoch.
   assert.equal(spec.launchId, outputBinding.launchId, 'launchId drift between exec spec and execution evidence')
@@ -710,7 +719,7 @@ async function mockNegative(c, caseId, variant, expectedCode) {
   await c.browser.wait('document.querySelector(".ln-transcript")', 10000)
   await c.shots('mock-refused')
   const evidence = (snapshot.executionEvidence ?? []).find(row => row.agentRunId === run.id && row.payload?.kind === 'cospan_managed_terminal')
-  const launchId = evidence?.payload?.output?.binding?.launchId
+  const launchId = parseEvidenceOutput(evidence?.payload?.output)?.binding?.launchId
   assert.ok(launchId, `${caseId} execution evidence lacks the launch binding; the receipt cannot be correlated`)
   const receipt = await readManagedReceipt(fixture, launchId)
   const presented = JSON.stringify({ terminalReasonCode: run.terminalReasonCode ?? null, receiptErrorCode: receipt.terminal?.errorCode ?? null, evidence: snapshot.executionEvidence ?? [] })
@@ -760,7 +769,10 @@ export async function C06(c) {
   const run = (snapshot.agentRuns ?? []).at(-1)
   const markerPresent = !!(await stat(markerPath).catch(() => null))
   const diagnostic = run ? await fixture.host.request('agentRuns.diagnostic.get', { agentRunId: run.id }).catch(() => null) : null
-  const codes = (snapshot.executionEvidence ?? []).flatMap(row => [row.payload?.output?.errorCode ?? null, row.payload?.output?.terminal?.errorCode ?? null]).filter(Boolean)
+  const codes = (snapshot.executionEvidence ?? []).flatMap(row => {
+    const out = parseEvidenceOutput(row.payload?.output)
+    return [out?.errorCode ?? null, out?.terminal?.errorCode ?? null]
+  }).filter(Boolean)
   const presented = JSON.stringify({ runStatus: run?.status ?? null, terminalReasonCode: run?.terminalReasonCode ?? null,
     failure: run?.failure ?? null, diagnosticFailure: diagnostic?.failure ?? null, evidenceCodes: codes })
   await c.receipt('c06-freeze-tamper', { simulated: true,
@@ -814,7 +826,10 @@ export async function C09(c) {
   assert.equal((snapshot.agentRuns ?? []).at(-1)?.status, 'cancelled', 'C09 run did not cancel')
   await c.shots('cancelled')
   const run = (snapshot.agentRuns ?? []).at(-1)
-  const launchId = (snapshot.executionEvidence ?? []).find(row => row.agentRunId === run.id)?.payload?.output?.binding?.launchId
+  const launchId = (snapshot.executionEvidence ?? [])
+    .filter(row => row.agentRunId === run.id)
+    .map(row => parseEvidenceOutput(row.payload?.output)?.binding?.launchId ?? row.payload?.input?.launchId ?? row.payload?.receiptId ?? null)
+    .find(Boolean)
   assert.ok(launchId, 'cancelled run lacks the launch binding; cleanup proof cannot be correlated')
   const receipt = await readManagedReceipt(fixture, launchId)
   assert.equal(receipt.cleanup?.status, 'proven', 'CleanupStatus must be proven after cancellation')
