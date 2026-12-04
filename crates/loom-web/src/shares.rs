@@ -124,6 +124,13 @@ fn owner_row_permitted(owner_user_id: &str, claimed_owner_ids: &[String]) -> boo
 /// row's own owner — a spoofed row in another identity's space never resolves,
 /// and a disabled or deleted sharer never leaves an anonymous back door
 /// (mikka store.ts:287-289).
+///
+/// The `Err` side is the finished 410 page/JSON refusal that the caller returns
+/// unchanged; boxing it would only add an unbox at each of the three call sites.
+#[expect(
+    clippy::result_large_err,
+    reason = "every caller returns the ready-made share refusal as-is"
+)]
 fn find_authorized_share(state: &WebState, token: &str) -> Result<LiveShare, Response> {
     if !share_token_shape(token) {
         return Err(share_unavailable());

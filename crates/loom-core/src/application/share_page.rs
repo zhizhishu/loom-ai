@@ -455,7 +455,7 @@ fn authorized_camp_path(base_path: &str, root_path: &str, raw_reference: &str) -
     let base = PathBuf::from(base_path);
     let root = PathBuf::from(root_path);
     ensure!(base.is_absolute() && root.is_absolute(), "the workspace roots must be absolute");
-    let candidate = base.join(&relative);
+    let candidate = base.join(relative);
     for ancestor in candidate.ancestors() {
         let metadata = std::fs::symlink_metadata(ancestor)
             .with_context(|| format!("the copy source {} is unavailable", relative))?;

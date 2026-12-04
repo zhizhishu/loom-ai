@@ -152,6 +152,10 @@ pub fn validate_builtin_tool_input(canonical_name: &str, input: &Value) -> Resul
         AUTOMATION_UPDATE_TOOL_NAME => {
             serde_json::from_value::<AutomationUpdateToolInput>(input.clone()).map(|_| ())
         }
+        // The three managed share-page operations are admitted exactly like the workspace ones: the
+        // closed camelCase shape above is the whole contract, and `application::share_page` re-reads
+        // the same fields with `deny_unknown_fields` before it touches the staged page.
+        "share.page.request" | "share.page.confirm" | "share.page.cancel" => Ok(()),
         name if crate::loom_tool::is_loom_tool(name) => {
             return crate::loom_tool::validate_input(name, input);
         }
@@ -1681,6 +1685,56 @@ mod tests {
         assert!(!serialized.contains("\"rovaiTeamReceipt\""));
         assert!(!serialized.contains("team.call_member"));
         assert!(!serialized.contains("rovai member call"));
+    }
+
+    /// The three managed share-page operations reach the same closed admission path as every other
+    /// built-in operation. `application::handle_builtin_operation` validates the CLI input through
+    /// this owner BEFORE dispatch, so an operation missing from the arms above refused every
+    /// `loom share-page …` call with `builtin_tool.invalid_input` (CLI exit 1) long before Core could
+    /// read the staged page — the L10 failure.
+    #[test]
+    fn share_page_operations_round_trip_through_the_closed_catalog() {
+        let request = json!({
+            "title": "本周总结",
+            "expiry": "7d",
+            "htmlPath": "/tmp/run-tmp/share-page-3a1f000000000000.html",
+            "htmlSha256": format!("3a1f{}", "0".repeat(60)),
+            "byteSize": 1024
+        });
+        validate_builtin_tool_input("share.page.request", &request).unwrap();
+        for operation in ["share.page.confirm", "share.page.cancel"] {
+            validate_builtin_tool_input(
+                operation,
+                &json!({"requestId": "f8d3a1c2-0000-4000-8000-000000000001"}),
+            )
+            .unwrap();
+            // One bounded Core-issued id, and never the user's decision as an input field.
+            for invalid in [
+                json!({}),
+                json!({"requestId": ""}),
+                json!({"requestId": "f8d3a1c2-0000-4000-8000-000000000001", "confirmed": true}),
+            ] {
+                assert!(validate_builtin_tool_input(operation, &invalid).is_err());
+            }
+        }
+        // The request shape stays closed: a missing, extra or out-of-range field is still refused.
+        let mut extra_field = request.clone();
+        extra_field["html"] = json!("<html><body>page</body></html>");
+        let mut oversized = request.clone();
+        oversized["byteSize"] = json!(2_097_153);
+        let mut short_digest = request.clone();
+        short_digest["htmlSha256"] = json!("3a1f");
+        let mut unknown_expiry = request.clone();
+        unknown_expiry["expiry"] = json!("forever");
+        for invalid in [
+            json!({"title": "本周总结"}),
+            extra_field,
+            oversized,
+            short_digest,
+            unknown_expiry,
+        ] {
+            assert!(validate_builtin_tool_input("share.page.request", &invalid).is_err());
+        }
     }
 
     /// The two LOOM control tools are admitted, validated and refused exactly like every other

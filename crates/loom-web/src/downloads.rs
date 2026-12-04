@@ -403,6 +403,83 @@ fn check_ticket_session(bound: &Arc<Session>, caller: &Arc<Session>) -> Result<(
     Ok(())
 }
 
+async fn pump(
+    file: std::fs::File,
+    size: u64,
+    tx: &mpsc::Sender<Option<Bytes>>,
+    sessions: &Sessions,
+    session: &Session,
+) -> Result<()> {
+    let mut reader = tokio::fs::File::from_std(file);
+    let mut remaining = size;
+    while remaining > 0 {
+        ensure!(sessions.is_live(session), "session_required");
+        let mut bytes = vec![0; remaining.min(CHUNK as u64) as usize];
+        tokio::time::timeout(IDLE_TIMEOUT, reader.read_exact(&mut bytes))
+            .await
+            .context("read")?
+            .context("read")?;
+        remaining -= bytes.len() as u64;
+        ensure!(sessions.is_live(session), "session_required");
+        tokio::time::timeout(IDLE_TIMEOUT, tx.send(Some(Bytes::from(bytes))))
+            .await
+            .context("send")?
+            .context("client_disconnected")?;
+    }
+    Ok(())
+}
+
+fn error_code(error_value: &anyhow::Error) -> &'static str {
+    let known = [
+        "session_required",
+        "source_not_authorized",
+        "file_not_found",
+        "not_regular_file",
+        "file_unreadable",
+        "download_too_large",
+        "download_expired",
+        "download_capacity",
+        "download_ticket_capacity",
+        "client_disconnected",
+        "core_unavailable",
+    ];
+    error_value
+        .chain()
+        .find_map(|error| {
+            known
+                .iter()
+                .copied()
+                .find(|code| error.to_string() == *code)
+        })
+        .unwrap_or_else(|| {
+            if error_value
+                .downcast_ref::<tokio::time::error::Elapsed>()
+                .is_some()
+            {
+                "download_timeout"
+            } else if error_value.downcast_ref::<std::io::Error>().is_some() {
+                "read_failed"
+            } else {
+                "download_unavailable"
+            }
+        })
+}
+fn failure(error_value: anyhow::Error) -> Response {
+    let code = error_code(&error_value);
+    let status = match code {
+        "session_required" => StatusCode::UNAUTHORIZED,
+        "source_not_authorized" => StatusCode::FORBIDDEN,
+        "file_not_found" => StatusCode::NOT_FOUND,
+        "download_expired" => StatusCode::GONE,
+        "download_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+        "download_capacity" | "download_ticket_capacity" => StatusCode::TOO_MANY_REQUESTS,
+        "core_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
+        "download_timeout" => StatusCode::GATEWAY_TIMEOUT,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    super::error(status, code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,81 +582,4 @@ mod tests {
         }
         std::fs::remove_dir_all(base).unwrap();
     }
-}
-
-async fn pump(
-    file: std::fs::File,
-    size: u64,
-    tx: &mpsc::Sender<Option<Bytes>>,
-    sessions: &Sessions,
-    session: &Session,
-) -> Result<()> {
-    let mut reader = tokio::fs::File::from_std(file);
-    let mut remaining = size;
-    while remaining > 0 {
-        ensure!(sessions.is_live(session), "session_required");
-        let mut bytes = vec![0; remaining.min(CHUNK as u64) as usize];
-        tokio::time::timeout(IDLE_TIMEOUT, reader.read_exact(&mut bytes))
-            .await
-            .context("read")?
-            .context("read")?;
-        remaining -= bytes.len() as u64;
-        ensure!(sessions.is_live(session), "session_required");
-        tokio::time::timeout(IDLE_TIMEOUT, tx.send(Some(Bytes::from(bytes))))
-            .await
-            .context("send")?
-            .context("client_disconnected")?;
-    }
-    Ok(())
-}
-
-fn error_code(error_value: &anyhow::Error) -> &'static str {
-    let known = [
-        "session_required",
-        "source_not_authorized",
-        "file_not_found",
-        "not_regular_file",
-        "file_unreadable",
-        "download_too_large",
-        "download_expired",
-        "download_capacity",
-        "download_ticket_capacity",
-        "client_disconnected",
-        "core_unavailable",
-    ];
-    error_value
-        .chain()
-        .find_map(|error| {
-            known
-                .iter()
-                .copied()
-                .find(|code| error.to_string() == *code)
-        })
-        .unwrap_or_else(|| {
-            if error_value
-                .downcast_ref::<tokio::time::error::Elapsed>()
-                .is_some()
-            {
-                "download_timeout"
-            } else if error_value.downcast_ref::<std::io::Error>().is_some() {
-                "read_failed"
-            } else {
-                "download_unavailable"
-            }
-        })
-}
-fn failure(error_value: anyhow::Error) -> Response {
-    let code = error_code(&error_value);
-    let status = match code {
-        "session_required" => StatusCode::UNAUTHORIZED,
-        "source_not_authorized" => StatusCode::FORBIDDEN,
-        "file_not_found" => StatusCode::NOT_FOUND,
-        "download_expired" => StatusCode::GONE,
-        "download_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
-        "download_capacity" | "download_ticket_capacity" => StatusCode::TOO_MANY_REQUESTS,
-        "core_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
-        "download_timeout" => StatusCode::GATEWAY_TIMEOUT,
-        _ => StatusCode::BAD_REQUEST,
-    };
-    super::error(status, code)
 }

@@ -277,7 +277,10 @@ async function seedOwnerSession(c) {
 
 async function openRoom(c, title) {
   await navigate(c, '')
-  await c.browser.click(`[...document.querySelectorAll('.ln-conversation-row')].find(e=>e.textContent.includes(${JSON.stringify(title)}))`)
+  // The sidebar row only exists after the conversation list has loaded; clicking first races the render.
+  const row = `[...document.querySelectorAll('.ln-conversation-row')].find(e => e.textContent.includes(${JSON.stringify(title)}))`
+  await c.browser.wait(row, 20000)
+  await c.browser.click(row)
   await c.browser.wait('document.querySelector(".ln-composer textarea")')
 }
 
@@ -595,6 +598,17 @@ export async function R09(c) {
   await c.receipt('r09-recovery', { runStatus: fresh[0].status, offlineObserved: true, reonlineObserved: true, resumedOrExplicitFailure: true })
 }
 
+/**
+ * R10 hard proof: a denied approval must be presented by the product UI, never silently ignored.
+ * The resolved-approval line (`ConversationView.tsx:521`) renders inside `.ln-composer-area`, a
+ * SIBLING of `.ln-transcript`, so checking the transcript alone misses the real refusal node.
+ */
+export const REFUSAL_PRESENTED = `[...document.querySelectorAll('.ln-approval-result[data-state="denied"]'), document.querySelector('.ln-transcript')].some(node => node?.innerText.includes("拒绝"))`
+
+export async function refusalPresented(browser, timeoutMs = 20000) {
+  return browser.wait(REFUSAL_PRESENTED, timeoutMs).then(() => true).catch(() => false)
+}
+
 export async function R10(c) {
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model R cases unrun')
   const topology = await ensureRTopology(c)
@@ -624,7 +638,7 @@ export async function R10(c) {
   assert.equal(await c.browser.evaluate(`${denyButtons}.length > 0`), true, 'Missing product UI: approval deny control absent')
   await c.browser.click(`${denyButtons}[0]`)
   // The real UI refusal presentation is the hard proof; a quiet ignore proves nothing.
-  const denied = await c.browser.wait('document.querySelector(".ln-transcript")?.innerText.includes("拒绝")', 20000).then(() => true).catch(() => false)
+  const denied = await refusalPresented(c.browser)
   assert.ok(denied, 'UI did not present the refusal; denied non-execution cannot be proven')
   await c.shots('deny')
   await sleep(4500) // let at least two 2-second ps samples pass before the side-effect check

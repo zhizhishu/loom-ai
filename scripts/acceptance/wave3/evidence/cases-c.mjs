@@ -550,6 +550,48 @@ export function assertFourWayReconciliation({ receipt, evidence, spec, runId, co
   assert.ok(typeof uiText === 'string' && uiText.length > 5000, `UI full text below 5000 chars (${uiText?.length ?? 0})`)
 }
 
+/** The rendered body region of exactly one contract message.
+ * The assistant bubble is `<article data-message-id>`; its rendered Markdown lives in the
+ * `[data-agent-markdown]` region, which excludes the author, the timestamp, the thinking
+ * bubbles and the copy/expand controls. The harness never compares the whole card, and never
+ * guesses the body by a length heuristic. */
+export function messageBodyScript(messageId) {
+  return `(() => {
+    const card = [...document.querySelectorAll('.ln-transcript article[data-message-id]')]
+      .find(element => element.dataset.messageId === ${JSON.stringify(String(messageId))})
+    return card?.querySelector('[data-agent-markdown]')?.textContent ?? ''
+  })()`
+}
+
+/** Rendered-text fidelity of one message body (`messageBodyScript`).
+ * Markdown renders "\n\n" as separate <p> blocks, so `textContent` keeps no block separators
+ * and one whole-body `includes()` fails on every multi-paragraph answer. Each non-empty
+ * contract paragraph must appear verbatim in order, and the region's normalized non-empty
+ * text must be exactly the contract's — so text missing, duplicated, reordered, injected
+ * before/between/after the paragraphs, or edited is refused. Byte fidelity is a separate
+ * check (receipt sha = managed-final.bin = message.body); this one is about the DOM. */
+export function assertUiCarriesContractText(uiBody, body, label = 'UI message body') {
+  const text = typeof uiBody === 'string' ? uiBody : ''
+  const contract = String(body ?? '').replace(/\r\n?/g, '\n')
+  const paragraphs = contract.split(/\n+/).map(part => part.trim()).filter(part => part.length > 0)
+  assert.ok(paragraphs.length > 0, `${label} carried no contract text`)
+  assert.ok(text.trim().length > 0, `${label} body region is missing or empty`)
+  let cursor = 0
+  for (const [index, paragraph] of paragraphs.entries()) {
+    const at = text.indexOf(paragraph, cursor)
+    assert.ok(at >= 0, `${label} does not carry contract paragraph ${index + 1}/${paragraphs.length} verbatim (${JSON.stringify(paragraph.slice(0, 60))}...)`)
+    cursor = at + paragraph.length
+  }
+  // Normalized non-empty content of the whole body region must be the contract itself: not a
+  // character may be added before, between or after the contract paragraphs, and none lost.
+  const nonEmpty = value => value.replace(/\s+/g, '')
+  const shown = nonEmpty(text)
+  const expected = nonEmpty(paragraphs.join(''))
+  assert.equal(shown.length, expected.length, `${label} shows ${shown.length} non-empty characters for ${expected.length} contract characters`)
+  assert.equal(shown, expected, `${label} non-empty body text differs from the contract text`)
+  return paragraphs.length
+}
+
 async function startCVideo(c) {
   if (c.cVideoState?.recording || !C_WINDOW.every(id => c.selected?.includes(id))) return
   const fixture = c.cDetached
@@ -623,9 +665,10 @@ async function transparentRun(c, kind, caseId, configKey) {
     const message = (snapshot.messages ?? []).find(row => row.sourceAgentRunId === run.id && row.authorType === 'agent')
     assert.ok(typeof message?.body === 'string' && message.body.includes(marker), 'real transparent reply missing (contract level)')
     await c.browser.wait('document.querySelector(".ln-transcript")', 15000)
-    // The rendered reply card must carry the contract reply verbatim.
-    const uiCard = await c.browser.evaluate('(() => { const cards = [...document.querySelectorAll(".ln-transcript [class*=message], .ln-transcript article, .ln-transcript li")].filter(e => e.textContent.trim().length > 20); return cards.at(-1)?.textContent ?? "" })()')
-    assert.ok(uiCard.includes(message.body), 'UI message card does not carry the transparent reply verbatim')
+    // The rendered reply body (never the card chrome) must carry the contract reply verbatim.
+    await c.browser.wait(`${messageBodyScript(message.id)}.length > 0`, 15000)
+    const uiBody = await c.browser.evaluate(messageBodyScript(message.id))
+    assertUiCarriesContractText(uiBody, message.body, 'C02/C03 transparent UI body')
     await c.shots('transparent-reply')
     // Non-empty CLI process-chain evidence from the watch that started before dispatch.
     const delta = await watch.deltaText(watchStart)
@@ -682,10 +725,11 @@ async function detachedRealRun(c, caseId, configKey) {
   const manifestSha256 = createHash('sha256').update(await readFile(spec.toolProjection.manifestPath)).digest('hex')
   const exeSha = createHash('sha256').update(await readFile(fixture.config[configKey])).digest('hex')
   assertFourWayReconciliation({ receipt, evidence, spec, runId: run.id, computedToolProjectionSha256, executableSha256: exeSha, manifestSha256, uiText: message.body })
-  // UI verbatim: the transcript message card must carry the final text as-is (author and
-  // timestamp chrome around it is tolerated; altered text is not).
-  const uiCard = await c.browser.evaluate('(() => { const cards = [...document.querySelectorAll(".ln-transcript [class*=message], .ln-transcript article, .ln-transcript li")].filter(e => e.textContent.trim().length > 1000); return cards.at(-1)?.textContent ?? "" })()')
-  assert.ok(uiCard.includes(message.body), 'UI message card does not carry the contract final text verbatim')
+  // UI verbatim: the rendered reply body of this exact message must carry the final text as-is
+  // (author, time and the copy/expand controls live outside the body region and are ignored).
+  await c.browser.wait(`${messageBodyScript(message.id)}.length > 0`, 15000)
+  const uiBody = await c.browser.evaluate(messageBodyScript(message.id))
+  assertUiCarriesContractText(uiBody, message.body, 'C05 detached UI body')
   await c.terminalCommand('sha256sum', [fixture.config[configKey]], 'EXE-SHA')
   const finalBytes = await readFile(receipt.terminal.finalBytesPath)
   assert.equal(createHash('sha256').update(finalBytes).digest('hex'), receipt.terminal.finalSha256, 'managed-final.bin bytes differ from the receipt sha')

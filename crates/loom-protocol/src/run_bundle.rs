@@ -346,13 +346,12 @@ pub fn pi_remote_settings(bundle: &RunBundleV1) -> Result<Option<PiRemoteSetting
             || (!grant.claim_id.is_empty() && (!grant.requires_claim || grant.fence_generation == 0 || grant.lease_expires_at_epoch_ms == 0))
         { return Err(BundleReject::Content); }
     }
-    if let Some(purge) = &settings.pi_purge {
-        if purge.mode != "append" || purge.persona.trim().is_empty()
+    if let Some(purge) = &settings.pi_purge
+        && (purge.mode != "append" || purge.persona.trim().is_empty()
             || purge.persona.len() > 16 * 1024 || purge.persona.contains('\0')
             || purge.persona_sha256 != format!("{:x}", Sha256::digest(purge.persona.as_bytes()))
-            || settings.file_grant.is_none()
-        { return Err(BundleReject::Content); }
-    }
+            || settings.file_grant.is_none())
+    { return Err(BundleReject::Content); }
     Ok(Some(settings))
 }
 

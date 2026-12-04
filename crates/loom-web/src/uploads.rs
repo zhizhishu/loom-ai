@@ -594,6 +594,17 @@ pub async fn reconcile(
     }
 }
 
+fn project_upload(intent: &UploadIntent, value: serde_json::Value) -> serde_json::Value {
+    use loom_core::web_upload::UploadTarget;
+    let operation = match intent.target {
+        UploadTarget::Camp | UploadTarget::PastedText => return value,
+        UploadTarget::SingleChat { .. } | UploadTarget::SingleChatPending { .. } => {
+            operations::Operation::SingleChatGet
+        }
+    };
+    operation.project(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,15 +624,4 @@ mod tests {
         assert!(Attempt::begin(&attempts, &b, &command).is_ok());
         assert_ne!(attempt_namespace("a:b", "c"), attempt_namespace("a", "b:c"));
     }
-}
-
-fn project_upload(intent: &UploadIntent, value: serde_json::Value) -> serde_json::Value {
-    use loom_core::web_upload::UploadTarget;
-    let operation = match intent.target {
-        UploadTarget::Camp | UploadTarget::PastedText => return value,
-        UploadTarget::SingleChat { .. } | UploadTarget::SingleChatPending { .. } => {
-            operations::Operation::SingleChatGet
-        }
-    };
-    operation.project(value)
 }

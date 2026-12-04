@@ -101,6 +101,9 @@ struct OwnedJob {
     collected: bool,
     cancelled: bool,
     managed: bool,
+    // A managed job that ended without a native turn has nothing left to collect, so
+    // proven cleanup is the only remaining fact that may release its slot and leases.
+    terminal_absent: bool,
     cleanup: CleanupStatus,
     // Leases survive terminal and cancellation until persisted cleanup proof.
     leases: Arc<Mutex<Vec<Box<dyn Send>>>>,
@@ -204,7 +207,8 @@ impl SlotState {
             let handle = recovering.client.recover_managed_launch(&mut recovering.pending)?;
             let job = own_job(OwnedJob {
                 client: recovering.client.clone(), handle, collected: false, cancelled: false,
-                managed: true, cleanup: CleanupStatus::Pending, leases: recovering.leases.clone(),
+                managed: true, terminal_absent: false, cleanup: CleanupStatus::Pending,
+                leases: recovering.leases.clone(),
             })?;
             self.job = Some(job);
             self.recovering = None;
@@ -390,7 +394,8 @@ impl CospanRuntimeAdapter {
             let recovery = client.managed_recovery_token(&handle);
             let owned = own_job(OwnedJob {
                 client: client.clone(), handle, collected: false, cancelled: false,
-                managed: contract.is_some(), cleanup: CleanupStatus::Pending, leases: leases.clone(),
+                managed: contract.is_some(), terminal_absent: false,
+                cleanup: CleanupStatus::Pending, leases: leases.clone(),
             });
             if owned.is_err() && let Some(pending) = recovery {
                 state.recovering = Some(RecoveringLaunch { client, pending, leases: leases.clone() });
@@ -468,6 +473,18 @@ impl CospanRuntimeAdapter {
             Ok(terminal)
         })
     }
+    /// Terminal-free cleanup probe for a managed job that ended without a collected
+    /// native terminal. A proven cleanup makes the slot releasable: the job has nothing
+    /// left to collect, and its builtin leases must not outlive it.
+    pub fn managed_cleanup(&self, id: &str, epoch: i64) -> Result<CleanupStatus> {
+        self.commands(id, epoch)?.call(|job| {
+            ensure!(job.managed && !job.cancelled, "not an active managed job");
+            let status = job.client.managed_cleanup(&job.handle)?;
+            job.cleanup = status;
+            if status == CleanupStatus::Proven && !job.collected { job.terminal_absent = true; }
+            Ok(status)
+        })
+    }
     pub fn observe_agent_run(&self, id: &str, epoch: i64) -> Result<String> {
         self.commands(id, epoch)?.call(|job| {
             job.client.observe_poll(&job.handle)?.context("cospan observation pending")
@@ -503,7 +520,7 @@ impl CospanRuntimeAdapter {
         if state.recover().is_err() { return; }
         if state.job.as_ref().is_some_and(|job| job.call(|job| {
             if job.managed { job.cleanup = job.client.managed_cleanup(&job.handle)?; }
-            Ok(job.collected && job.cleanup == CleanupStatus::Proven)
+            Ok(job.cleanup == CleanupStatus::Proven && (job.collected || job.terminal_absent))
         }).unwrap_or(false)) {
             state.stopping = true;
             lock(&self.live).remove_if(id, &slot);

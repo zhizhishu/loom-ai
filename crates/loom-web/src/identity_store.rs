@@ -256,11 +256,20 @@ pub struct AuditEvent {
 /// token, and it must not be returned verbatim to a browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdentityError {
+    /// Reserved refusal: the bootstrap door closes for good once the owner is
+    /// bound. Only the test-only `verify_bootstrap_code` path mints it today, so
+    /// the variant stays live for `code()`, `Display` and the HTTP mapping while
+    /// production reaches the same refusal through `claim_owner_github`.
+    #[allow(dead_code)]
     BootstrapLocked,
     OwnerAlreadyBound,
     OwnerMismatch,
     InvalidBootstrapCode,
     MemberLoginDisabled,
+    /// Reserved refusal: `public_registration` is a constant closed door, so no
+    /// route can mint this code yet. It stays in the taxonomy because `code()`,
+    /// `Display` and the exhaustive HTTP mapping already publish it.
+    #[allow(dead_code)]
     PublicRegistrationDisabled,
     UserDisabled,
     InvalidCredentials,
@@ -470,6 +479,11 @@ pub struct IdentityStore {
     path: Option<PathBuf>,
     owner_github_required: bool,
     pinned_owner_github_id: Option<String>,
+    /// Pinned owner GitHub login, normalized at open. Nothing reads it yet: the
+    /// pinned id is the admission fact and the stored login is the one the store
+    /// publishes, but the pin is part of the documented open contract, so the
+    /// field stays until a caller needs it.
+    #[allow(dead_code)] // open() validates the pinned login; no read path consumes it yet.
     pinned_owner_github_login: Option<String>,
     /// Fixed-cost verification target for unknown identifiers, built on first
     /// use so an unknown account costs the same PBKDF2 as a wrong password.
@@ -895,6 +909,9 @@ impl IdentityStore {
     ///
     /// Once the owner is bound the code is gone for good, so a leaked old value
     /// reports [`IdentityError::BootstrapLocked`] rather than working again.
+    /// Production claims through [`Self::claim_owner_github`], which verifies the
+    /// same digest inline; this read-only form is kept for the claim fixtures.
+    #[cfg(test)]
     pub fn verify_bootstrap_code(&self, code: &str) -> std::result::Result<(), IdentityError> {
         let document = self.state.lock().expect("identity store poisoned");
         if document.owner_github_id.is_some() {
@@ -2712,7 +2729,8 @@ mod tests {
         }).collect();
         assert!(!admit_bucket(&mut buckets, [255;32], now, MAIL_IP_WINDOW_MS, 10, true));
         assert_eq!(buckets.len(), MAX_MAIL_BUCKETS);
-        assert!(buckets.iter().all(|b| b.times == VecDeque::from([now])));
+        let expected_times = VecDeque::from([now]);
+        assert!(buckets.iter().all(|b| b.times == expected_times));
         assert!(!admit_bucket(&mut buckets, [254;32], now, MAIL_EMAIL_WINDOW_MS, 3, false));
         assert_eq!(buckets.len(), MAX_MAIL_BUCKETS);
         assert!(admit_bucket(&mut buckets, [255;32], now + MAIL_IP_WINDOW_MS, MAIL_IP_WINDOW_MS, 10, true));

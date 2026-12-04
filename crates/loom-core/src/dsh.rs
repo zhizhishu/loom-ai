@@ -17,7 +17,6 @@ use crate::{
 };
 
 pub const MINIMUM_VERSION: &str = "0.2.0-rc.2";
-pub(crate) const REMOTE_ACP_PLUGIN: &str = include_str!("dsh/remote-acp.mjs");
 
 pub(crate) use loom_protocol::run_bundle::DshRemoteSettingsV1;
 

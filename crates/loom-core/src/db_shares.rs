@@ -8,7 +8,7 @@
 //! - The migration records marker 188 (`rovai_data_contract.projection_schema_version`)
 //!   so a Wave 2 database (187) classifies as a supported migration source and is
 //!   migrated by the authority admission route instead of being opened unmigrated.
-//! - [`rollback_shares_migration`] drops only the `share` table, removes only the
+//! - [`crate::shares::rollback_shares_migration`] drops only the `share` table, removes only the
 //!   244 marker and restores marker 187, leaving every other table byte-identical.
 
 use super::*;
@@ -124,7 +124,7 @@ fn backup_before_shares_migration(database: &Database) -> Result<()> {
         .with_context(|| format!("shares migration backup file {}", backup_path.display()))?);
     let mut destination =
         Connection::open(&backup_path).with_context(|| format!("open {}", backup_path.display()))?;
-    let mut backup = rusqlite::backup::Backup::new(source, &mut destination)
+    let backup = rusqlite::backup::Backup::new(source, &mut destination)
         .context("shares migration backup start")?;
     let mut busy_retries = 0usize;
     let total_pages;
@@ -185,12 +185,6 @@ fn backup_before_shares_migration(database: &Database) -> Result<()> {
     Ok(())
 }
 
-/// The executable rollback: drops only the `share` table, removes only the 244
-/// marker and restores the old schema version, preserving all other data.
-pub(crate) fn rollback_shares_migration(connection: &Connection) -> Result<()> {
-    crate::shares::rollback_shares_migration(connection)
-}
-
 #[cfg(test)]
 pub(super) fn downgrade_shares_for_test(connection: &Connection) {
     connection
@@ -214,14 +208,13 @@ mod tests {
     use crate::authority_migration::AuthorityMigrationRunner;
     use crate::core_data_dir_lock::CoreDataDirLease;
     use crate::database_admission::{AdmissionAssessment, DatabaseAdmission};
-    use sha2::{Digest, Sha256};
 
     /// The Wave 2 old-database fixture: real member/session/message/attachment
     /// records in the real tables (camp, camp_member, conversation, camp_message,
     /// message_attachment), downgraded out of the shares migration so the file is
     /// exactly what Wave 2 shipped (marker 187, no `share` table).
     fn wave2_fixture(directory: &std::path::Path) -> Database {
-        let mut database = crate::test_support::fresh_schema_database_at(directory);
+        let database = crate::test_support::fresh_schema_database_at(directory);
         database
             .connection()
             .execute_batch(
@@ -241,14 +234,6 @@ mod tests {
             .unwrap();
         downgrade_shares_for_test(database.connection());
         database
-    }
-
-    /// BLOB values are compared by digest, not just length, so a swapped blob
-    /// cannot hide behind an equal size.
-    fn blob_fingerprint(bytes: &[u8]) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(bytes);
-        format!("{}:{}", bytes.len(), &format!("{:x}", hasher.finalize())[..16])
     }
 
 /// All tables that carry old-user data: every user table except the three the

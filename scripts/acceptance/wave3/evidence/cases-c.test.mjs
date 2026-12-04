@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
-import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, assertFourWayReconciliation, C01, C02, C04, C06, C09, C10, C11, C12,
+import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, assertFourWayReconciliation, assertUiCarriesContractText, messageBodyScript, C01, C02, C04, C06, C09, C10, C11, C12,
   c01LaunchEnvArgv, C01_ENV_KEYS, C01_ENV_SCRIPT, frozenExecutableRefusalPresented, FROZEN_EXECUTABLE_REFUSAL, SLOT_RETAIN_TEST, CARGO_TEST_RESULT_PATTERN } from './cases-c.mjs'
 
 test('mock protocol variants carry the contract lines, the started marker and never the real CLI', () => {
@@ -271,4 +271,56 @@ test('four-way reconciliation: recomputed projection hash, spec/epoch/launch bin
     { evidence: { payload: { ...evidence.payload, output: { ...evidence.payload.output, binding: { ...evidence.payload.output.binding, executionEpoch: undefined } } } } },
     { evidence: { payload: { ...evidence.payload, output: { ...evidence.payload.output, binding: { ...evidence.payload.output.binding, executionEpoch: 2 } } } } }
   ]) assert.throws(() => assertFourWayReconciliation({ ...base, ...patch }), undefined, `drift must refuse: ${JSON.stringify(Object.keys(patch))}`)
+})
+
+test('C05/C02 UI body extraction targets one message body, never the card chrome', () => {
+  const script = messageBodyScript('message-1')
+  assert.ok(script.includes('.ln-transcript article[data-message-id]'), 'the bubble must be found by its message identity')
+  assert.ok(script.includes('"message-1"'), 'the id is carried as a JSON string literal, not interpolated raw')
+  assert.ok(script.includes('[data-agent-markdown]'), 'only the rendered body region may be compared')
+  assert.ok(!script.includes('textContent.trim().length >'), 'no length heuristic may stand in for the message identity')
+  assert.equal(messageBodyScript('quote"and\backslash'), messageBodyScript('quote"and\backslash'), 'id quoting is deterministic')
+})
+
+test('C05 UI fidelity is per paragraph: markdown blocks keep every character, in order', () => {
+  const body = '第一段：分布式验收证据必须可复现。\n\n第二段：每一项结论都要绑定同一个 launchId。\n第三段（段内换行）：这一段也必须逐字出现。\n\n第四段：篡改任何一段都必须被拒绝。'
+  // The body region drops block separators: the DOM cannot keep "\n\n" between <p> blocks.
+  const uiBody = body.split(/\n+/).join('')
+  assert.equal(uiBody.includes(body), false, 'the old whole-body includes() is the bug: block separators never reach textContent')
+  assert.equal(assertUiCarriesContractText(uiBody, body), 4, 'every non-empty paragraph is accounted for')
+  assert.equal(assertUiCarriesContractText(body.split(/\n+/).join('\n \n'), body), 4, 'block whitespace between paragraphs is allowed')
+  assert.equal(assertUiCarriesContractText(uiBody, body.replace(/\n/g, '\r\n')), 4, 'CRLF contract text normalizes to the same paragraphs')
+  // A single-paragraph reply keeps exactly the strictness the old check had.
+  const single = '只有一段的回复'
+  assert.equal(assertUiCarriesContractText(single, single), 1)
+  assert.throws(() => assertUiCarriesContractText('只有一段的回覆', single), undefined, 'a changed character is refused')
+})
+
+test('C05 UI fidelity refuses a tampered, missing, reordered, duplicated or emptied body', () => {
+  const body = 'A 段：完整保留。\n\nB 段：改一个字也要拒绝。\n\nC 段：缺段必须被发现。'
+  const bodyOf = (...paragraphs) => paragraphs.join('')
+  assert.throws(() => assertUiCarriesContractText(bodyOf('A 段：完整保留。', 'B 段：改一个字也要拒绝！', 'C 段：缺段必须被发现。'), body),
+    /does not carry contract paragraph 2\/3 verbatim/, 'a tampered paragraph is refused')
+  assert.throws(() => assertUiCarriesContractText(bodyOf('A 段：完整保留。', 'C 段：缺段必须被发现。'), body),
+    /does not carry contract paragraph 2\/3 verbatim/, 'a missing paragraph is refused')
+  assert.throws(() => assertUiCarriesContractText(bodyOf('C 段：缺段必须被发现。', 'A 段：完整保留。', 'B 段：改一个字也要拒绝。'), body),
+    /does not carry contract paragraph 3\/3 verbatim/, 'reordered paragraphs are refused')
+  assert.throws(() => assertUiCarriesContractText('', body),
+    /body region is missing or empty/, 'an empty body region is refused')
+  assert.throws(() => assertUiCarriesContractText(bodyOf('A 段：完整保留。', 'B 段：改一个字也要拒绝。'), body),
+    /does not carry contract paragraph 3\/3 verbatim/, 'a truncated body is refused')
+  // The normalized non-empty body must be the contract: the DOM may neither add nor drop a
+  // character before, between or after the paragraphs (the four SHA checks only see message.body).
+  assert.throws(() => assertUiCarriesContractText('alpha篡改内容beta', 'alpha\n\nbeta'),
+    /non-empty characters for/, 'text injected between paragraphs is refused')
+  assert.throws(() => assertUiCarriesContractText('前缀alpha\n\nbeta', 'alpha\n\nbeta'),
+    /non-empty characters for/, 'text injected before the first paragraph is refused')
+  assert.throws(() => assertUiCarriesContractText('alpha\n\nbeta后缀', 'alpha\n\nbeta'),
+    /non-empty characters for/, 'text injected after the last paragraph is refused')
+  assert.throws(() => assertUiCarriesContractText('alpha\n\nalpha\n\nbeta', 'alpha\n\nbeta'),
+    /non-empty characters for/, 'a duplicated first paragraph is refused')
+  assert.throws(() => assertUiCarriesContractText('alpha\n\nbeta\n\nbeta', 'alpha\n\nbeta'),
+    /non-empty characters for/, 'a duplicated last paragraph is refused')
+  for (const empty of ['', '\n\n  \r\n', undefined])
+    assert.throws(() => assertUiCarriesContractText('一段正文', empty), /carried no contract text/, `an empty contract text is refused: ${JSON.stringify(empty)}`)
 })

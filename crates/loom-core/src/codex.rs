@@ -2404,6 +2404,9 @@ impl CodexCliRuntimeAdapter {
         }
     }
 
+    // Only the run-runtime fixtures build a Codex run runtime directly; production
+    // reaches it through `ensure_agent_run_runtime_with_relay`.
+    #[cfg(test)]
     pub async fn ensure_agent_run_runtime(
         &self,
         request: CodexAgentRunRuntimeRequest<'_>,

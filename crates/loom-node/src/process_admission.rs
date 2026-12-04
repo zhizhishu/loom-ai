@@ -321,7 +321,7 @@ mod provider_environment_tests {
                 ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"],
                 "{spelling}"
             );
-            assert!(claude.get(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")).is_none());
+            assert!(!claude.contains_key(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")));
         }
 
         // An unrelated runtime and an unknown spelling receive no provider name.
@@ -337,7 +337,7 @@ mod provider_environment_tests {
     fn absent_provider_values_stay_absent_and_oversized_values_refuse() {
         // A missing B-local variable is absent from the environment, never invented.
         let pi = environment_for("pi", &[("PATH", "/fixture/bin")]);
-        assert!(pi.get(OsStr::new("OCT_API_KEY")).is_none());
+        assert!(!pi.contains_key(OsStr::new("OCT_API_KEY")));
 
         let root = std::env::temp_dir().join(format!(
             "loom-provider-env-oversized-{}",
@@ -414,7 +414,7 @@ mod provider_environment_tests {
             ]),
         )
         .unwrap();
-        assert!(enabled.get(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")).is_none());
+        assert!(!enabled.contains_key(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")));
         // Other runtimes are unaffected: no flag, no refusal; and the flag is
         // not forwarded for them either.
         for adapter in ["codex-cli", "pi", "deepseek-harness", "kiro-cli"] {
@@ -427,7 +427,7 @@ mod provider_environment_tests {
                 ]),
             )
             .unwrap_or_else(|error| panic!("{adapter} must build without the gate: {error}"));
-            assert!(environment.get(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")).is_none());
+            assert!(!environment.contains_key(OsStr::new("LOOM_CLAUDE_RUNTIME_ENABLED")));
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

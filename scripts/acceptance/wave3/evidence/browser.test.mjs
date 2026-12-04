@@ -323,6 +323,51 @@ test('invalid frame timing and failed probe do not publish video, and close stil
   }
 })
 
+test('sub-100ms compositor jitter is dropped, while negative stamps and real rewinds stay fatal', async t => {
+  const h = await harness(t), browser = await h.create()
+  await browser.startRecording({ name: 'jitter', caseId: 'W01' })
+  h.advance(3000)
+  await h.emit('Page.screencastFrame', frame(10.105, 2))
+  await h.emit('Page.screencastFrame', frame(10.1, 3)) // Chrome 158: 5ms compositor reorder
+  await h.emit('Page.screencastFrame', frame(10.2, 4))
+  const result = await browser.stopRecording()
+  assert.equal(result.videoPath, join(h.out, 'videos', 'jitter.mp4'))
+  assert.equal(result.durationMs, 3000)
+  assert.match(h.state.concat, /duration 0\.105000/)
+  assert.match(h.state.concat, /duration 0\.095000/)
+  assert.ok(!h.state.concat.includes('000003.png'), 'the jitter frame must never become evidence')
+  assert.ok(h.calls.filter(call => call.method === 'Page.screencastFrameAck').length >= 4, 'dropped frames are still acknowledged')
+  await browser.close()
+  assert.deepEqual(await readdir(h.out), ['videos'])
+
+  // Float-second CDP stamps put an exactly-100ms rewind on 100.00000000000139: that is tolerated
+  // jitter, while 100.25ms and 101ms are already real rewinds.
+  const edge = await harness(t), bounded = await edge.create()
+  await bounded.startRecording({ name: 'boundary', caseId: 'W01' })
+  edge.advance(3000)
+  await edge.emit('Page.screencastFrame', frame(10.3, 2))
+  await edge.emit('Page.screencastFrame', frame(10.2, 3)) // exactly 100ms back -> dropped
+  await edge.emit('Page.screencastFrame', frame(10.4, 4))
+  const boundedResult = await bounded.stopRecording()
+  assert.equal(boundedResult.durationMs, 3000)
+  assert.match(edge.state.concat, /duration 0\.100000/)
+  assert.match(edge.state.concat, /duration 2\.600000/)
+  assert.ok(!edge.state.concat.includes('000003.png'), 'the 100ms boundary frame must never become evidence')
+  await bounded.close()
+  assert.deepEqual(await readdir(edge.out), ['videos'])
+
+  for (const [mode, previous, next] of [['negative', 9, null], ['rewind', 10.5, 10.2], ['rewind-edge', 10.3, 10.199], ['rewind-fraction', 10.3, 10.19975]]) {
+    const bad = await harness(t), failing = await bad.create()
+    await failing.startRecording({ name: mode, caseId: 'W01' })
+    bad.advance(4000)
+    await bad.emit('Page.screencastFrame', frame(previous, 2))
+    if (next !== null) await bad.emit('Page.screencastFrame', frame(next, 3)) // 100.25ms, 101ms and 300ms rewinds
+    await assert.rejects(failing.stopRecording(), /not increasing/)
+    await assert.rejects(failing.close())
+    assert.deepEqual(await readdir(bad.out), [])
+  }
+})
+
 test('five minute limit is explicit failure, never silent truncated acceptance', async t => {
   const h = await harness(t), browser = await h.create()
   await assert.rejects(browser.startRecording({ name: 'too-long', caseId: 'W01', maxDurationMs: 300001 }), /limits/)

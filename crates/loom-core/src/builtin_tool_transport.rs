@@ -30,7 +30,8 @@ pub const ROVAI_ATTACHMENT_OUTPUT_DIR_ENV: &str = "ROVAI_ATTACHMENT_OUTPUT_DIR";
 /// The Pi managed bridge sets this on the exact child process it spawns, derived from the provider
 /// tool-call id plus the authenticated Run binding and the operation. It is never read from model
 /// output, so a payload can never name its own command identity. The CLI accepts it for the managed
-/// operation set only; every other operation keeps its previous request-id behaviour.
+/// operations only (`accepts_managed_request_id`); every other operation keeps its previous
+/// request-id behaviour.
 pub const ROVAI_BUILTIN_REQUEST_ID_ENV: &str = "ROVAI_BUILTIN_REQUEST_ID";
 /// The complete operation set the managed workflow tool may reach: the ten LOOM business
 /// operations the CLI already ships, plus the three workspace RPC operations a managed Run needs
@@ -59,6 +60,24 @@ pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 17] = [
 
 pub fn is_managed_workflow_operation(operation: &str) -> bool {
     MANAGED_WORKFLOW_OPERATIONS.contains(&operation)
+}
+
+/// The three managed share-page operations the `rovai_share_page` tool reaches: request → user
+/// dialog → confirm/cancel. They are their own managed bridge, so they stay outside
+/// [`MANAGED_WORKFLOW_OPERATIONS`] — that set IS the workflow Host contract
+/// (`pi::managed_workflow_contract`) and its published fixture — while still taking their request
+/// identity from `ROVAI_BUILTIN_REQUEST_ID` exactly like the workflow tool.
+pub const MANAGED_SHARE_PAGE_OPERATIONS: [&str; 3] = [
+    "share.page.request",
+    "share.page.confirm",
+    "share.page.cancel",
+];
+
+/// Whether the CLI accepts a bridge-supplied request identity for this operation. A managed bridge
+/// names each call's request id through `ROVAI_BUILTIN_REQUEST_ID`; every other operation keeps its
+/// previous request-id behaviour, so an inherited value can never name another tool's command.
+pub fn accepts_managed_request_id(operation: &str) -> bool {
+    is_managed_workflow_operation(operation) || MANAGED_SHARE_PAGE_OPERATIONS.contains(&operation)
 }
 pub const COMPACTION_HOOK_IPC_PROTOCOL_VERSION: u32 = 1;
 pub const COMPACTION_OBSERVATION_IPC_KIND: &str = "compaction_observation";
@@ -1400,6 +1419,36 @@ mod tests {
                     .iter()
                     .any(|identity| identity.operation == operation),
                 "{operation} is not a shipped CLI operation"
+            );
+        }
+        // The managed share-page tool names its request identity the same way as the workflow tool,
+        // but it is its own managed bridge: the three share operations must NOT enter the workflow
+        // Host contract, and they must still accept the bridge-supplied request id (`rovai share-page`
+        // prints the managed envelope only then; without it the bridge reported invalid output).
+        for operation in [
+            "share.page.request",
+            "share.page.confirm",
+            "share.page.cancel",
+        ] {
+            assert!(
+                accepts_managed_request_id(operation),
+                "{operation} must accept the bridge-supplied request id"
+            );
+            assert!(
+                !is_managed_workflow_operation(operation),
+                "{operation} must stay outside the workflow Host contract"
+            );
+            assert!(
+                BUILTIN_TOOL_CLI_IDENTITIES
+                    .iter()
+                    .any(|identity| identity.operation == operation),
+                "{operation} is not a shipped CLI operation"
+            );
+        }
+        for operation in ["share.page", "shares.create", "bash", ""] {
+            assert!(
+                !accepts_managed_request_id(operation),
+                "{operation} must not take a bridge-supplied request id"
             );
         }
         // `run`, the poll/cancel controls, bash and every other operation stay outside the managed set.

@@ -13,6 +13,12 @@ const viewports = {
 const defaultMasks = ['input[type="password"]', '[autocomplete="current-password"]', '[autocomplete="new-password"]', '[name*="token" i]', '[id*="token" i]', '[name*="secret" i]', '[data-sensitive]']
 const defaultBusy = ['[aria-busy="true"]', '[role="progressbar"]', '.spinner', '.skeleton', '.web-login-spinner', '.ln-chat-loading', '.ln-spinner', '.animate-spin', '.animate-pulse', '[data-loading="true"]']
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+// Chrome 158 headless screencast timestamps can move a few ms backwards when the compositor
+// reorders frames; anything beyond this is a real non-monotonic recording and stays fatal.
+const MAX_FRAME_JITTER_MS = 100
+// Float-second CDP stamps show ~1e-12ms of representation noise on a 100ms difference. This
+// tolerance is orders of magnitude below any real frame interval, so a genuine 100.25ms rewind fails.
+const TIMESTAMP_PRECISION_MS = 1e-6
 const inside = (root, path) => { const part = relative(root, path); return part !== '' && part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part) }
 const safeName = value => {
   if (typeof value !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,160}$/u.test(value)) throw Error('Invalid evidence name')
@@ -423,8 +429,11 @@ export async function createBrowser(options, dependencies = {}) {
                 await updateBadge(current.badgeUntil)
               }
               const atMs = (timestamp - current.firstTimestamp) * 1000
-              if (atMs < 0 || (current.frames.length && atMs < current.frames.at(-1).atMs)) throw Error('Recording frame timestamps are not increasing')
-              if (current.frames.length && atMs === current.frames.at(-1).atMs) return
+              // Chrome 158's compositor re-emits frames with a timestamp a few ms behind the last
+              // one. A real rewind (or a negative stamp) is still fatal; sub-100ms jitter is dropped.
+              const rewindMs = current.frames.length ? current.frames.at(-1).atMs - atMs : 0
+              if (atMs < 0 || rewindMs > MAX_FRAME_JITTER_MS + TIMESTAMP_PRECISION_MS) throw Error('Recording frame timestamps are not increasing')
+              if (current.frames.length && atMs <= current.frames.at(-1).atMs) return
               if (atMs >= maxDurationMs) throw Error('Recording exceeded its duration limit')
               const bytes = Buffer.from(params.data, 'base64')
               pngSize(bytes)

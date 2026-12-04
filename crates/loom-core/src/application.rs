@@ -3400,6 +3400,21 @@ fn detached_run_output_with_launch(
     })
 }
 
+/// The lost-Runtime fallback exists only where the Run's own settlement is a failure.
+/// Single Chat owns its own interrupted-run settlement (a cancel), which must never
+/// replace the failed terminal a detached execution has to record.
+fn detached_settles_as_lost_runtime(
+    invocation_kind: &str,
+    input_verified: bool,
+    status: CommandResultStatus,
+    code: &str,
+) -> bool {
+    !input_verified
+        && invocation_kind != "single_chat"
+        && status == CommandResultStatus::Rejected
+        && matches!(code, "agent_run.terminal_fenced" | "agent_run.terminal_safety_blocked")
+}
+
 fn check_cospan_transport_contract(
     transport: Option<CospanTransport>, local: bool, kind: AdapterKind,
 ) -> Result<()> {
@@ -18499,17 +18514,21 @@ impl Core {
             &execution.agent_run_id, execution.execution_epoch, binding, outcome,
             &canonical_json_digest(&settled.receipt)?).await?;
         // Only bind and acknowledge a provider identity when it matches the checked
-        // terminal, even if the provider subsequently exits unsuccessfully.
-        if let (Some(accepted), Some(terminal)) = (acceptance, terminal)
-            && accepted == &terminal.acceptance
-            && settled.error_code != Some("cospan_detached_native_binding_mismatch")
-        {
+        // terminal, even if the provider subsequently exits unsuccessfully. A missing
+        // acceptance and an acceptance that is not this terminal's are equally unproven:
+        // the start input is never promoted to accepted and never replayed.
+        let verified = match (acceptance, terminal) {
+            (Some(accepted), Some(terminal)) if accepted == &terminal.acceptance
+                && settled.error_code != Some("cospan_detached_native_binding_mismatch") => Some(accepted),
+            _ => None,
+        };
+        if let Some(accepted) = verified {
             self.bind_prepared_native_session(execution, credential, &accepted.native_session_id).await?;
             self.acknowledge_runtime_input(delivery_id, &accepted.native_turn_id).await?;
         } else {
             let mut database = self.database.lock().await;
             ContextService.mark_input_delivery_unknown(&mut database, delivery_id,
-                "cospan_detached_acceptance_unproven")?;
+                settled.error_code.unwrap_or("cospan_detached_acceptance_unproven"))?;
         }
         let ending_git_observation = self.observe_run_git(
             &execution.project_binding_kind, &execution.project_path).await;
@@ -18531,10 +18550,16 @@ impl Core {
         let current = ExecutionRuntimeService::default().load_agent_run_execution(
             &database, &execution.agent_run_id, execution.execution_epoch)?
             .context("detached Run no longer active")?;
-        let cleanup_proven = terminal.is_some_and(|t| t.cleanup == CleanupStatus::Proven
-            && t.cleanup_receipt.status == CleanupStatus::Proven
-            && t.cleanup_receipt.remaining_descendants.is_none_or(|count| count == 0));
         drop(database);
+        // Without an accepted native turn there is no collected terminal to read the
+        // process-tree verdict from, so it must come from the job itself. The probe is
+        // blocking CLI work and never runs while the database lock is held.
+        let cleanup_proven = match terminal {
+            Some(terminal) => terminal.cleanup == CleanupStatus::Proven
+                && terminal.cleanup_receipt.status == CleanupStatus::Proven
+                && terminal.cleanup_receipt.remaining_descendants.is_none_or(|count| count == 0),
+            None => self.detached_cleanup_proven(execution).await,
+        };
         let terminal_payload = if let Some(permit) = terminal_admission.planned_permit()
             && outcome != RuntimeTerminalOutcome::Succeeded
         {
@@ -18575,6 +18600,9 @@ impl Core {
                 None => service.succeed_agent_run(&mut database, &envelope)?,
             }
         } else {
+            let error_code = settled.error_code.unwrap_or("cospan_detached_terminal_failed");
+            let ending_git_observation_json = ending_git_observation.as_ref()
+                .map(serde_json::to_string).transpose()?;
             let envelope = CommandEnvelope {
                 command_id: format!("cospan-terminal:{}:{}",current.agent_run_id,current.execution_epoch),
                 actor: ActorRef::System { component_id: "runtime-adapter:cospan-detached".into() },
@@ -18582,13 +18610,54 @@ impl Core {
                 payload: FailAgentRunCommand {
                     agent_run_id: current.agent_run_id.clone(), expected_version: current.version,
                     execution_epoch: current.execution_epoch,
-                    error_code: settled.error_code.unwrap_or("cospan_detached_terminal_failed").into(),
+                    error_code: error_code.into(),
                     error_detail: Some(serde_json::to_string(&settled.receipt)?), failure: None,
                     manual_retry_allowed: true, ending_git_observation,
                 },
             };
-            if cleanup_proven { service.fail_agent_run(&mut database, &envelope)? }
-            else { service.fail_agent_run_requiring_cleanup(&mut database, &envelope)? }
+            let failure = if cleanup_proven { service.fail_agent_run(&mut database, &envelope) }
+                else { service.fail_agent_run_requiring_cleanup(&mut database, &envelope) }?;
+            // No adapter terminal write is accepted while the start input is unproven: the
+            // settled delivery is 'delivery_unknown', which the terminal-safety gate treats as
+            // a blocker, and the Run is already 'waiting'. The managed job has exited, so
+            // waiting would strand the Run with no owner left. An input outcome Core could not
+            // verify is a lost Runtime, never a native terminal: settle it the way an ended
+            // one-shot worker is settled, keeping the input unreplayable and unaccepted.
+            // Single Chat owns its own interrupted-run settlement (a cancel), which must
+            // never replace the failed terminal this detached execution has to record.
+            let invocation_kind: String = database.connection().query_row(
+                "SELECT invocation_kind FROM agent_run WHERE id = ?1",
+                [&current.agent_run_id], |row| row.get(0))?;
+            let settlement = if detached_settles_as_lost_runtime(&invocation_kind,
+                verified.is_some(), failure.result.status, failure.result.code.as_str())
+            {
+                ActionSafetyService::default().reconcile_runtime_loss(&mut database,
+                    &CommandEnvelope {
+                        command_id: format!("cospan-terminal-loss:{}:{}",current.agent_run_id,current.execution_epoch),
+                        actor: ActorRef::System { component_id: "runtime-recovery-coordinator".into() },
+                        camp_id: Some(current.camp_id.clone()), expected_versions: Vec::new(), execution_epoch: None,
+                        payload: ReconcileRuntimeLossCommand {
+                            // The Run keeps LOOM's unknown-input classification, and the
+                            // detached failure stays a structured public failure code.
+                            failure: Some(RuntimeFailureView::new(
+                                current.runtime.adapter_kind, RuntimeFailureOrigin::Runtime,
+                                RuntimeFailurePhase::Terminal, error_code,
+                                "托管的分离式执行结束，但没有可验证的原生回合", None, false)),
+                            agent_run_id: current.agent_run_id.clone(),
+                            expected_version: current.version, execution_epoch: current.execution_epoch,
+                            reason: format!("cospan detached job ended without a proven native turn: {error_code} (receipt {}) (git {})",
+                                serde_json::to_string(&settled.receipt)?,
+                                ending_git_observation_json.as_deref().unwrap_or("none")),
+                        },
+                    })?
+            } else { failure };
+            // A proven cleanup must not leave a durable cleanup fence behind: the lost-Runtime
+            // settlement requested a stop, and Core releases the cospan owner right after this.
+            if cleanup_proven {
+                service.record_runtime_cleanup_completed(&database,
+                    &current.agent_run_id, current.execution_epoch)?;
+            }
+            settlement
         };
         anyhow::ensure!(result.result.status != CommandResultStatus::Rejected,
             "detached terminal settlement rejected: {}", result.result.code);
@@ -18608,6 +18677,19 @@ impl Core {
         self.delivery_batch_scheduler_notify.notify_one();
         self.execution_wake.runs.notify_one();
         Ok(())
+    }
+
+    /// A managed job that never produced an accepted native turn still owes Core a
+    /// process-tree verdict before its Run may be called cleaned up.
+    async fn detached_cleanup_proven(&self, execution: &AgentRunExecution) -> bool {
+        let Some(adapter) = self.cospan.as_ref() else { return false };
+        let adapter = adapter.clone();
+        let id = execution.agent_run_id.clone();
+        let epoch = execution.execution_epoch;
+        match tokio::task::spawn_blocking(move || adapter.managed_cleanup(&id, epoch)).await {
+            Ok(Ok(status)) => status == CleanupStatus::Proven,
+            _ => false,
+        }
     }
 
     async fn verified_camp_runtime_authorization(
@@ -37971,6 +38053,105 @@ done
         Ok(())
     }
 
+    // The unproven-acceptance seam: a managed job that ends without a native turn Core can
+    // verify must never leave its Run waiting on an input with no remaining owner. A missing
+    // acceptance and an acceptance that is not this terminal's are settled identically; only
+    // a proven cleanup may drop the cleanup fence.
+    #[cfg(all(target_os = "linux", feature = "slow-tests"))]
+    #[tokio::test]
+    async fn detached_unproven_acceptance_fails_the_run_and_keeps_the_input_unknown() -> Result<()> {
+        for (mode, expected_code, expected_cleanup_ack) in [
+            ("missing-acceptance", "cospan_detached_acceptance_unproven", false),
+            ("mismatched-acceptance", "cospan_detached_native_binding_mismatch", true),
+            ("missing-terminal", "cospan_detached_terminal_unproven", false),
+        ] {
+            let root = std::env::temp_dir().join(format!("loom-cospan-unproven-{}", uuid::Uuid::new_v4()));
+            let workspace = root.join("workspace");
+            fs::create_dir_all(&workspace)?;
+            let core = Arc::new(runtime_resolution_test_core(&root)?);
+            crate::test_support::seed_test_members(&*core.database.lock().await)?;
+            let (camp, run, _, epoch) = claimed_runtime_cleanup_test_run(&core, &workspace).await;
+            let execution = {
+                let db = core.database.lock().await;
+                ExecutionRuntimeService::default().load_agent_run_execution(&db, &run, epoch)?
+                    .context("claimed run missing")?
+            };
+            let credential = core.prepare_initial_builtin_tool_binding(
+                &execution, NativeSessionResumeDisposition::New).await?;
+            // Prepare exactly what the official detached entrance prepares: the Session
+            // bootstrap, the materialized Context and one 'prepared' start delivery.
+            let delivery_id = {
+                let mut database = core.database.lock().await;
+                let blobs = ManagedBlobStore::new(&core.data_dir);
+                ContextService.prepare_session_bootstrap(&mut database, &blobs,
+                    &run, epoch, CharterDeliveryMode::NativeAppend)?;
+                let materialization = ContextService.materialize(&mut database, &blobs,
+                    &MaterializeContextRequest { agent_run_id: &run, execution_epoch: epoch,
+                        charter_delivery_mode: CharterDeliveryMode::NativeAppend,
+                        max_payload_bytes: runtime_max_context_payload_bytes(&execution.runtime) })?;
+                let ContextMaterialization::Ready(context) = materialization else {
+                    anyhow::bail!("the detached input context was not ready in this fixture");
+                };
+                ContextService.prepare_input_delivery_for_context(&mut database, &run, epoch, &context)?.id
+            };
+            let (mut input, terminal) = detached_text_fixture();
+            input.request.agent_run_id = run.clone();
+            input.request.execution_epoch = epoch;
+            let binding = RuntimeRouteBinding { route_identity: "cospan-unproven".into(),
+                adapter_turn_correlation: "job".into(), provider_turn_id: None };
+            // Missing acceptance carries no terminal, a mismatched acceptance carries a real
+            // terminal whose cleanup is proven, and accepted input may still have no terminal.
+            let other_acceptance = ManagedNativeAcceptance { native_session_id: "session-other".into(),
+                native_turn_id: terminal.acceptance.native_turn_id.clone() };
+            let matching_acceptance = terminal.acceptance.clone();
+            let (acceptance, terminal) = match mode {
+                "missing-acceptance" => (None, None),
+                "mismatched-acceptance" => (Some(other_acceptance), Some(terminal)),
+                _ => (Some(matching_acceptance), None),
+            };
+            core.settle_detached_exec_with_launch(&execution, &input, ToolProjection::None,
+                Some("launch-unproven"), &credential, &delivery_id,
+                acceptance.as_ref(), terminal.as_ref(), binding, &core.output).await?;
+            let state: (String, String, String, String, bool, bool) = {
+                let db = core.database.lock().await;
+                db.connection().query_row(
+                    "SELECT agent_run.status, agent_run.last_error_code,
+                            COALESCE(json_extract(agent_run.public_runtime_failure_json, '$.code'), ''),
+                            runtime_input_delivery.status,
+                            agent_run.cancel_requested_at IS NOT NULL,
+                            agent_run.cancel_acknowledged_at IS NOT NULL
+                     FROM agent_run JOIN runtime_input_delivery ON runtime_input_delivery.agent_run_id = agent_run.id
+                     WHERE agent_run.id = ?1 AND runtime_input_delivery.id = ?2",
+                    rusqlite::params![&run, &delivery_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                )?
+            };
+            assert_eq!((state.0.as_str(), state.2.as_str(), state.3.as_str()),
+                ("failed", expected_code, "delivery_unknown"), "unproven acceptance must settle {expected_code}");
+            assert_eq!(state.1, "accepted_input_outcome_unknown",
+                "the Run keeps LOOM's unknown-input classification, never a fabricated native outcome");
+            assert!(state.4, "input that may have executed must keep a cleanup intent");
+            assert_eq!(state.5, expected_cleanup_ack,
+                "only a proven cleanup may acknowledge and drop the cleanup fence");
+            let successor_blocked = {
+                let db = core.database.lock().await;
+                ExecutionRuntimeService::default().runtime_cleanup_blocked_since(
+                    &db, &execution.conversation_id, "successor-run-probe")?
+            };
+            assert_eq!(successor_blocked.is_none(), expected_cleanup_ack,
+                "the next Run in this Conversation must not stay fenced after a proven cleanup");
+            ThreadAttachmentStore::new(&core.data_dir).remove_camp(&camp)?;
+            let view = core.attachment_views.root().join("camps").join(&camp);
+            drop(core);
+            use std::os::unix::fs::PermissionsExt;
+            for path in [&view, view.parent().unwrap(), view.parent().unwrap().parent().unwrap()] {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+            }
+            fs::remove_dir_all(root)?;
+        }
+        Ok(())
+    }
+
     fn detached_text_fixture() -> (DetachedExecInput, ManagedTerminal) {
         use sha2::{Digest, Sha256};
         let input = DetachedExecInput {
@@ -37989,6 +38170,29 @@ done
             truncated: false, error_code: None,
         };
         (input, terminal)
+    }
+    // The decision every unproven-acceptance settlement depends on: an unproven input may
+    // only be settled by the lost-Runtime owner, and never for Single Chat, whose own
+    // interrupted-run settlement is a cancel rather than the failed terminal required here.
+    #[test]
+    fn detached_loss_settlement_is_refused_for_single_chat_and_verified_input() {
+        let fenced = "agent_run.terminal_fenced";
+        let blocked = "agent_run.terminal_safety_blocked";
+        for kind in ["direct", "a2a", "gather_completion", "batch"] {
+            assert!(detached_settles_as_lost_runtime(kind, false, CommandResultStatus::Rejected, fenced),
+                "{kind} must settle an unproven input as a lost Runtime");
+            assert!(detached_settles_as_lost_runtime(kind, false, CommandResultStatus::Rejected, blocked),
+                "{kind} must settle a terminal-safety rejection as a lost Runtime");
+        }
+        assert!(!detached_settles_as_lost_runtime("single_chat", false, CommandResultStatus::Rejected, fenced),
+            "a Single Chat cancel must never replace this Run's failed terminal");
+        assert!(!detached_settles_as_lost_runtime("direct", true, CommandResultStatus::Rejected, fenced),
+            "a verified acceptance keeps its own terminal settlement");
+        assert!(!detached_settles_as_lost_runtime("direct", false, CommandResultStatus::Applied, fenced),
+            "an applied terminal is never re-settled");
+        assert!(!detached_settles_as_lost_runtime("direct", false, CommandResultStatus::Rejected,
+            "agent_run.version_conflict"),
+            "only the two input fences are settled here");
     }
     #[test]
     fn detached_plain_text_none_projects_complete_checked_output() -> Result<()> {

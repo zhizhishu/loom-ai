@@ -20,7 +20,7 @@ use loom_core::builtin_tool_transport::{
     COMPACTION_OBSERVATION_IPC_KIND, COMPACTION_OBSERVATION_OUTBOX_SCHEMA_VERSION,
     CompactionHookIpcRequest, CompactionHookIpcResponse, CompactionObservationOutboxRecord,
     LocalIpcEndpoint, ROVAI_BUILTIN_REQUEST_ID_ENV, ROVAI_CLI_CONTEXT_ENV, ROVAI_RUN_TMP_ENV,
-    builtin_tool_description, builtin_tool_identity_by_command, is_managed_workflow_operation,
+    accepts_managed_request_id, builtin_tool_description, builtin_tool_identity_by_command,
 };
 use loom_core::camp_message_send_teaching::{
     CAMP_MESSAGE_SEND_BODY_HELP, CAMP_MESSAGE_SEND_FILE_HELP, CAMP_MESSAGE_SEND_HELP_EXAMPLES,
@@ -178,8 +178,9 @@ async fn run() -> Result<u8> {
         }
         _ => bail!("invalid LOOM command; run `loom --help`"),
     };
-    // Only the existing nine-operation managed bridge asks for a machine receipt. This marker
-    // carries request identity, not authority; authentication and input validation stay unchanged.
+    // Only a managed bridge (the workflow tool and the share-page tool) asks for a machine receipt.
+    // This marker carries request identity, not authority; authentication and input validation stay
+    // unchanged.
     let managed_workflow_receipt = managed_workflow_request_id(
         &operation,
         env::var(ROVAI_BUILTIN_REQUEST_ID_ENV).ok().as_deref(),
@@ -2212,16 +2213,18 @@ fn invocation_request_id(operation: &str, input: &Value) -> Result<String> {
     Ok(Uuid::new_v4().to_string())
 }
 
-/// The managed LOOM workflow tool names each tool call's request identity through a per-child
-/// environment variable, never through the payload: a retry of the same provider call inside the same
-/// Run must replay in Core instead of executing the operation twice.
+/// The managed LOOM workflow tool and the managed share-page tool name each tool call's request
+/// identity through a per-child environment variable, never through the payload: a retry of the same
+/// provider call inside the same Run must replay in Core instead of executing the operation twice.
 ///
-/// Only the ten `loom.*` operations accept it. Every other operation keeps its previous behaviour,
-/// and a malformed value is an error rather than a silent fallback, so a broken bridge can never
-/// quietly turn a retry into a second execution. The value carries no authority: Core still derives the
-/// command identity from the authenticated Run plus this request id.
+/// Only the managed operations accept it — the `loom.*` business operations and the group send (the
+/// workflow bridge), plus the three `share.page.*` operations (the share-page bridge). Every other
+/// operation keeps its previous behaviour, and a malformed value is an error rather than a silent
+/// fallback, so a broken bridge can never quietly turn a retry into a second execution. The value
+/// carries no authority: Core still derives the command identity from the authenticated Run plus this
+/// request id.
 fn managed_workflow_request_id(operation: &str, raw: Option<&str>) -> Result<Option<String>> {
-    if !is_managed_workflow_operation(operation) {
+    if !accepts_managed_request_id(operation) {
         return Ok(None);
     }
     let Some(raw) = raw else { return Ok(None) };
@@ -3628,6 +3631,9 @@ mod managed_workflow_request_id_tests {
             "loom.workspace.run",
             "loom.workspace.poll",
             "loom.workspace.cancel",
+            "share.page.request",
+            "share.page.confirm",
+            "share.page.cancel",
             "thread.message.send",
         ] {
             assert_eq!(
@@ -3637,12 +3643,14 @@ mod managed_workflow_request_id_tests {
             );
         }
         // Every other operation keeps its previous request-id behaviour, so an inherited environment
-        // value can never change how another tool names its command.
+        // value can never change how another tool names its command. `share.page` is a near miss: the
+        // three real share operations are above, the family name itself is not managed.
         for operation in [
             "thread.list",
             "thread.read",
             "memory.write",
             "mission.update",
+            "share.page",
             "bash",
             "",
         ] {
@@ -3679,6 +3687,34 @@ mod managed_workflow_request_id_tests {
         let rejected = project_cli_envelope(rejection, true).unwrap();
         assert_eq!(rejected["error"]["code"], "builtin_tool.outcome_indeterminate");
         assert!(!rejected.to_string().contains("private-fixture"));
+    }
+
+    #[test]
+    fn the_managed_receipt_keeps_the_share_dialog_strings_intact() {
+        // The share bridge reads `envelope.result` and shows `dialogTitle`/`dialogMessage` verbatim.
+        // A receipt that dropped or rewrapped them would make the tool refuse with an unreadable
+        // result before the user ever saw a dialog, so the request projection is pinned here.
+        let prepared = json!({
+            "requestId": "f8d3a1c2-0000-4000-8000-000000000001",
+            "dialogTitle": "分享网页 · Share a web page",
+            "dialogMessage": "助手想把一个网页分享为公开链接，需要你确认。\nrovai-share-confirm:f8d3a1c2-0000-4000-8000-000000000001",
+            "title": "本周总结",
+            "expiry": "7d",
+            "sha256": format!("3a1f{}", "0".repeat(60)),
+            "byteSize": 1024,
+        });
+        let envelope = loom_core::builtin_tool_transport::BuiltinToolInvocationEnvelope::success(
+            "share.page.request",
+            ID,
+            prepared.clone(),
+        )
+        .unwrap();
+        let receipt = project_cli_envelope(envelope, true).unwrap();
+        assert_eq!(receipt["operation"], "share.page.request");
+        assert_eq!(receipt["requestId"], ID);
+        assert_eq!(receipt["contractVersion"], 2);
+        assert_eq!(receipt["ok"], true);
+        assert_eq!(receipt["result"], prepared);
     }
 
     #[test]

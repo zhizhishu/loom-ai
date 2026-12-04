@@ -324,6 +324,10 @@ pub struct TenantFileEntry {
 /// child process.
 #[derive(Clone)]
 pub enum TenantCore {
+    /// Reserved for the Owner's own embedded Core: every current caller opens a
+    /// managed child, so the variant stays constructed-by-nobody until the
+    /// embedded reuse line lands. Both arms of every match stay written out.
+    #[allow(dead_code)]
     Embedded(CoreService),
     Subprocess(Arc<SubprocessCoreClient>),
 }
@@ -369,6 +373,10 @@ impl TenantCore {
         }
     }
 
+    /// Whether this handle speaks to a managed child rather than the Owner's
+    /// embedded Core. Kept next to the match arms so a future reader has the
+    /// one-line answer; no caller asks yet.
+    #[allow(dead_code)]
     pub fn is_subprocess(&self) -> bool {
         matches!(self, Self::Subprocess(_))
     }
@@ -543,6 +551,10 @@ impl SubprocessCoreClient {
 /// One opened User tenant.
 #[derive(Clone)]
 pub struct TenantHandle {
+    /// The User this handle belongs to. The manager keys its map by the same id,
+    /// so nothing re-reads it from the handle today; it stays as the handle's own
+    /// identity for callers that only receive the handle.
+    #[allow(dead_code)]
     pub user_id: String,
     pub core: TenantCore,
     pub events: Arc<EventLog>,
@@ -580,7 +592,15 @@ fn now_millis() -> u64 {
 
 /// Owns the Owner's embedded core and every managed tenant child.
 pub struct TenantManager {
+    /// The Owner's own embedded service, kept owned here until the embedded
+    /// tenant line returns. Nothing reads it yet, and rustc reports both
+    /// retained fields as **one** dead_code diagnostic anchored on this field,
+    /// so the pair carries two item-level allows: an `#[expect]` on the second
+    /// field would stay unfulfilled and fail `-D warnings`.
+    #[allow(dead_code)]
     owner_core: CoreService,
+    /// The Owner's main event log; same reservation as `owner_core` above.
+    #[allow(dead_code)]
     owner_events: Arc<EventLog>,
     owner_data_dir: PathBuf,
     core_executable: PathBuf,
@@ -621,12 +641,16 @@ impl TenantManager {
         self
     }
 
-    /// The Owner's embedded core, unchanged.
+    /// The Owner's embedded core, unchanged. No caller reads it today: the
+    /// embedded tenant path is reserved, and the field/accessor pair keeps the
+    /// Owner's service owned by this manager rather than re-derived.
+    #[allow(dead_code)]
     pub fn owner_core(&self) -> &CoreService {
         &self.owner_core
     }
 
-    /// The Owner's main event log, unchanged.
+    /// The Owner's main event log, unchanged. Same reservation as [`Self::owner_core`].
+    #[allow(dead_code)]
     pub fn owner_events(&self) -> &Arc<EventLog> {
         &self.owner_events
     }
@@ -1540,9 +1564,7 @@ fn resolve_tenant_attachment_path(root: &Path, storage_path: &str) -> Result<Pat
     let attachments_root = root.join("core").join("camp-attachments");
     let raw = Path::new(storage_path);
     let relative = raw.strip_prefix(&attachments_root).map_err(|_| {
-        TenantError::PathEscape(format!(
-            "attachment path is outside tenant camp-attachments root"
-        ))
+        TenantError::PathEscape("attachment path is outside tenant camp-attachments root".into())
     })?;
     let relative_str = relative.to_str().ok_or_else(|| {
         TenantError::PathEscape("attachment path contains non-UTF-8 component".into())
@@ -1582,12 +1604,16 @@ fn sanitize_attachment_export_name(display_name: &str) -> String {
     }
 }
 
+/// One sent attachment of this tenant: source id, display name, media type,
+/// absolute verified path, sha256, byte size, modified-at.
+type SentCampSourceAttachment = (String, String, Option<String>, PathBuf, String, u64, u64);
+
 /// Sent `camp_message.source_attachments_json` entries backed by files strictly
 /// inside this tenant's `core/uploads` directory. Unsent uploads are never listed.
 fn sent_camp_source_attachments(
     connection: &rusqlite::Connection,
     root: &Path,
-) -> Result<Vec<(String, String, Option<String>, PathBuf, String, u64, u64)>> {
+) -> Result<Vec<SentCampSourceAttachment>> {
     let exists: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='camp_message')",
         [],

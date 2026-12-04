@@ -197,9 +197,7 @@ impl Multiuser {
     /// Return membership only for a visible room.
     pub fn visible_camp_members(&self, user: &str, camp_id: &str) -> Option<Vec<String>> {
         let state = self.state.lock().expect("cloud multi-user state poisoned");
-        let Some(camp) = state.camps.get(camp_id) else {
-            return None;
-        };
+        let camp = state.camps.get(camp_id)?;
         (camp.owner_user_id == user || camp.member_user_ids.iter().any(|id| id == user))
             .then(|| camp.member_user_ids.clone())
     }

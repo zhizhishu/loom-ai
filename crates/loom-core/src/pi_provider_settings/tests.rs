@@ -706,16 +706,14 @@ fn an_env_only_save_writes_gateway_configuration_without_persisting_a_key() {
     assert_eq!(saved["baseUrl"], "https://gateway.example/v1");
     assert_eq!(saved["modelId"], "oct-model");
     assert!(
-        common::current(database.connection(), AdapterKind::Pi)
+        !common::current(database.connection(), AdapterKind::Pi)
             .unwrap()
-            .get(API_KEY_ENV)
-            .is_none()
+            .contains_key(API_KEY_ENV)
     );
     assert!(
-        common::current(database.connection(), AdapterKind::DeepseekHarness)
+        !common::current(database.connection(), AdapterKind::DeepseekHarness)
             .unwrap()
-            .get(API_KEY_ENV)
-            .is_none()
+            .contains_key(API_KEY_ENV)
     );
 
     let written = std::fs::read_to_string(dsh_patch_file(&data).unwrap()).unwrap();

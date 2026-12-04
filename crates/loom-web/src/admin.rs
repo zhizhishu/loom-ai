@@ -49,23 +49,6 @@ const AUDIT_PAGE_LIMIT: usize = 200;
 /// `read_user_file` refuses anything above this size before reading: the route
 /// streams bytes into memory and must never buffer an unbounded file.
 const INSPECT_FILE_MAX_BYTES: u64 = 256 * 1024 * 1024;
-/// The nine allowlisted business tables the tenant seam exposes. This mirrors
-/// the private `tenants::BUSINESS_TABLES` (admin.rs cannot read that const);
-/// both lists must stay in step. Stated in every inspect/export response so a
-/// reader knows the coverage is exactly these tables and columns — never the
-/// whole original database, whose key-slot tables, sealed reasoning and free
-/// pages are never copied.
-const BUSINESS_TABLE_NAMES: [&str; 9] = [
-    "camp",
-    "camp_member",
-    "conversation",
-    "camp_message",
-    "conversation_message",
-    "memory",
-    "memory_revision",
-    "task",
-    "message_attachment",
-];
 
 /// The exact root file names this boundary never serves as file bytes. Matching
 /// is on the final path component, case-insensitive.
@@ -96,7 +79,7 @@ fn credential_shaped_path(rel_path: &str) -> bool {
     let Some(file_name) = components.last() else {
         return true;
     };
-    if DENIED_FILE_NAMES.contains(&file_name) {
+    if DENIED_FILE_NAMES.contains(file_name) {
         return true;
     }
     if DENIED_FILE_SUFFIXES
@@ -139,6 +122,13 @@ pub(crate) fn routes() -> Router<WebState> {
 
 /// Every handler calls this first. A non-owner receives the same small denial
 /// the rest of the boundary uses, before any store, tenant or file access.
+///
+/// The `Err` side is the ready-made JSON denial: the boundary returns it as-is,
+/// so boxing it would only move the allocation to every call site.
+#[expect(
+    clippy::result_large_err,
+    reason = "the owner gate hands back the boundary's own JSON denial unchanged"
+)]
 fn owner_id(session: &Session) -> Result<&str, Response> {
     if session.is_cloud_owner() {
         Ok(session.cloud_user_id.as_str())
@@ -149,12 +139,6 @@ fn owner_id(session: &Session) -> Result<&str, Response> {
 
 fn failure(status: StatusCode, code: &'static str) -> Response {
     (status, Json(json!({"error":{"code":code}}))).into_response()
-}
-
-/// A read whose audit row could not be persisted answers closed and empty:
-/// no content, no partial business data.
-fn audit_failed() -> Response {
-    StatusCode::SERVICE_UNAVAILABLE.into_response()
 }
 
 fn message_failure(status: StatusCode, code: &'static str, message: &str) -> Response {
@@ -191,12 +175,6 @@ struct AdminAudit<'a> {
 }
 
 impl AdminAudit<'_> {
-    /// Unchecked variant for supplementary rows on write paths, where the store
-    /// has already persisted the state change together with its own audit row.
-    fn record(&self, detail: Value) {
-        let _ = self.record_checked(detail);
-    }
-
     /// Checked variant for read paths: the caller must not return any content
     /// unless the audit row persisted.
     fn record_checked(&self, detail: Value) -> Result<(), IdentityError> {
@@ -238,13 +216,6 @@ fn audit<'a>(
         address,
         store,
     }
-}
-
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or_default()
 }
 
 /// A download response for bytes whose name is derived from a tenant path.

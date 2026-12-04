@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 const MAX_LEDGER_BYTES: usize = 1024 * 1024;
 const MAX_INSTALLATIONS: usize = 64;
 const MAX_GENERATION: u64 = (1_u64 << 53) - 1;
+/// The only admitted `@agentclientprotocol/sdk` ESM entry layouts. sdk 1.x
+/// declares `"main": "dist/acp.js"`; earlier builds shipped `dist/esm/acp.js`.
+/// Both stay package-relative: `main`, NODE_PATH and the workspace never widen this.
+const SDK_ACP_ENTRIES: [&str; 2] = ["dist/acp.js", "dist/esm/acp.js"];
 type CatalogResult<T> = Result<T, &'static str>;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,8 +92,11 @@ impl AdmittedInstallation {
             let root = root.canonicalize().map_err(|_| "dsh_native_modules_unavailable")?;
             for modules in [root.join("node_modules"), root.clone()] {
                 let official = modules.join("@deepseek-ai/dsh-acp/lib/index.js");
-                let sdk = modules.join("@agentclientprotocol/sdk/dist/esm/acp.js");
-                if !official.is_file() || !sdk.is_file() { continue; }
+                let sdk = SDK_ACP_ENTRIES.into_iter()
+                    .map(|entry| modules.join("@agentclientprotocol/sdk").join(entry))
+                    .find(|candidate| candidate.is_file());
+                if !official.is_file() { continue; }
+                let Some(sdk) = sdk else { continue; };
                 let official = admitted_dsh_module(&anchor, &official, "@deepseek-ai/dsh-acp")?;
                 let sdk = admitted_dsh_module(&anchor, &sdk, "@agentclientprotocol/sdk")?;
                 return Ok(DshNativeModules { root:anchor, official, sdk });
@@ -136,7 +143,13 @@ fn admitted_dsh_module(root: &Path, path: &Path, package: &str) -> CatalogResult
             if metadata.file_type().is_symlink() || metadata.len() > 64 * 1024 { return Err("dsh_native_module_package"); }
             let value: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).map_err(|_| "dsh_native_module_package")?)
                 .map_err(|_| "dsh_native_module_package")?;
-            if value["name"].as_str() == Some(package) { return Ok(canonical); }
+            match value.get("name") {
+                Some(name) if name.as_str() == Some(package) => return Ok(canonical),
+                // A named inner package is a boundary this walk never crosses; only a
+                // name-less marker such as {"type":"module"} keeps climbing.
+                Some(_) => return Err("dsh_native_module_package"),
+                None => {}
+            }
         }
         package_root = directory.parent();
     }
@@ -403,38 +416,53 @@ mod tests {
     }
     #[test]
     fn dsh_modules_resolve_only_under_admitted_installation_with_package_identity() {
-        let root = std::env::temp_dir().join(format!("loom-dsh-modules-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let root = root.canonicalize().unwrap();
-        let launcher = root.join("dsh"); fs::write(&launcher, b"launcher").unwrap();
-        for (name, entry) in [("@deepseek-ai/dsh-acp", "lib/index.js"), ("@agentclientprotocol/sdk", "dist/esm/acp.js")] {
-            let package = root.join("node_modules").join(name);
-            let file = package.join(entry); fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(&file, b"// module fixture").unwrap();
-            fs::write(package.join("package.json"), serde_json::json!({"name":name,"version":"1.0.0"}).to_string()).unwrap();
+        // Both admitted sdk entry layouts: 1.x declares "main": "dist/acp.js",
+        // earlier builds shipped dist/esm/acp.js. Neither is resolved via "main".
+        for sdk_entry in ["dist/acp.js", "dist/esm/acp.js"] {
+            let root = std::env::temp_dir().join(format!("loom-dsh-modules-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&root).unwrap();
+            let root = root.canonicalize().unwrap();
+            let launcher = root.join("dsh"); fs::write(&launcher, b"launcher").unwrap();
+            for (name, entry) in [("@deepseek-ai/dsh-acp", "lib/index.js"), ("@agentclientprotocol/sdk", sdk_entry)] {
+                let package = root.join("node_modules").join(name);
+                let file = package.join(entry); fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, b"// module fixture").unwrap();
+                fs::write(package.join("package.json"), serde_json::json!({"name":name,"version":"1.0.0"}).to_string()).unwrap();
+            }
+            let installation = AdmittedInstallation { program:launcher, #[cfg(windows)] script:None };
+            let modules = installation.dsh_modules().unwrap();
+            assert!(modules.official.starts_with(&root)); assert!(modules.sdk.starts_with(&root));
+            assert!(modules.sdk.ends_with(Path::new("node_modules/@agentclientprotocol/sdk").join(sdk_entry)));
+            // Actual packaged/npm layout: CLI under node_modules/@deepseek-ai/dsh,
+            // with ACP and SDK hoisted beside it, not nested below that package.
+            let package = root.join("node_modules/@deepseek-ai/dsh");
+            let script = package.join("lib/bin.js");
+            fs::create_dir_all(script.parent().unwrap()).unwrap(); fs::write(&script, b"// dsh CLI").unwrap();
+            fs::write(package.join("package.json"), b"{\"name\":\"@deepseek-ai/dsh\"}").unwrap();
+            #[cfg(windows)]
+            let npm_script = Some(loom_runtime_entrypoint::ResolvedNodeCmdShim {
+                interpreter:root.join("node.exe"), script:script.clone(),
+                package_json:package.join("package.json"), shim:root.join("dsh.cmd"),
+                package_manager:loom_runtime_entrypoint::PackageManagerShimKind::Npm,
+            });
+            let npm = AdmittedInstallation { program:script, #[cfg(windows)] script:npm_script };
+            let hoisted = npm.dsh_modules().unwrap();
+            assert_eq!(hoisted.official, modules.official); assert_eq!(hoisted.sdk, modules.sdk);
+            assert_eq!(hoisted.root, root);
+            // A name-less marker below the sdk package is not a package boundary:
+            // the walk still reaches node_modules/@agentclientprotocol/sdk.
+            let nested = root.join("node_modules/@agentclientprotocol/sdk/dist");
+            fs::write(nested.join("package.json"), b"{\"type\":\"module\"}").unwrap();
+            assert_eq!(installation.dsh_modules().unwrap().sdk, modules.sdk);
+            // An explicitly named inner package is never crossed, even though the
+            // sdk package root above it would match.
+            fs::write(nested.join("package.json"), b"{\"name\":\"sdk-dist-inner\"}").unwrap();
+            assert_eq!(installation.dsh_modules().unwrap_err(), "dsh_native_module_package");
+            fs::remove_file(nested.join("package.json")).unwrap();
+            fs::write(root.join("node_modules/@deepseek-ai/dsh-acp/package.json"), b"{\"name\":\"unofficial\"}").unwrap();
+            assert!(installation.dsh_modules().is_err());
+            fs::remove_dir_all(root).unwrap();
         }
-        let installation = AdmittedInstallation { program:launcher, #[cfg(windows)] script:None };
-        let modules = installation.dsh_modules().unwrap();
-        assert!(modules.official.starts_with(&root)); assert!(modules.sdk.starts_with(&root));
-        // Actual packaged/npm layout: CLI under node_modules/@deepseek-ai/dsh,
-        // with ACP and SDK hoisted beside it, not nested below that package.
-        let package = root.join("node_modules/@deepseek-ai/dsh");
-        let script = package.join("lib/bin.js");
-        fs::create_dir_all(script.parent().unwrap()).unwrap(); fs::write(&script, b"// dsh CLI").unwrap();
-        fs::write(package.join("package.json"), b"{\"name\":\"@deepseek-ai/dsh\"}").unwrap();
-        #[cfg(windows)]
-        let npm_script = Some(loom_runtime_entrypoint::ResolvedNodeCmdShim {
-            interpreter:root.join("node.exe"), script:script.clone(),
-            package_json:package.join("package.json"), shim:root.join("dsh.cmd"),
-            package_manager:loom_runtime_entrypoint::PackageManagerShimKind::Npm,
-        });
-        let npm = AdmittedInstallation { program:script, #[cfg(windows)] script:npm_script };
-        let hoisted = npm.dsh_modules().unwrap();
-        assert_eq!(hoisted.official, modules.official); assert_eq!(hoisted.sdk, modules.sdk);
-        assert_eq!(hoisted.root, root);
-        fs::write(root.join("node_modules/@deepseek-ai/dsh-acp/package.json"), b"{\"name\":\"unofficial\"}").unwrap();
-        assert!(installation.dsh_modules().is_err());
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(windows)]

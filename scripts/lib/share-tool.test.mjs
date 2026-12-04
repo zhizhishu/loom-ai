@@ -20,7 +20,10 @@
 //   7  a real `true` from the user mints through `share-page confirm`; `false`, an undefined
 //      answer (timeout) or a missing UI never mints, and the pending request is cancelled;
 //   8  managed-host registers the share tool only when the grant carries it; a workflow grant
-//      without it keeps loading exactly as before.
+//      without it keeps loading exactly as before;
+//   9  the three operations the bridge invokes share Core's one managed request-id decision, so
+//      `loom share-page …` answers with the managed envelope this bridge parses instead of the
+//      bare business document (a missing entry is exactly the L10 `builtin_tool.invalid_output`).
 //
 // The Rust side mirrors the marker constant (`SHARE_CONFIRM_MARKER_PREFIX`) and the grant tool
 // set (`file_grant.rs`); Core composes the dialog strings.
@@ -563,4 +566,51 @@ test('11 · the host registers the share tool only when the grant carries it', a
   assert.deepEqual(await load(['read', 'write', 'edit', LOOM_TOOL_NAME]), [LOOM_TOOL_NAME])
   assert.deepEqual(await load(['read', 'write', 'edit']), [])
   assert.deepEqual(await load(['read']), [])
+})
+
+// ---------------------------------------------------------------------------
+// 12 · the CLI contract the three invocations depend on
+// ---------------------------------------------------------------------------
+
+test('12 · the three invocations are managed operations, so the CLI answers with the envelope', () => {
+  // `rovai share-page request|confirm|cancel` runs the same trusted CLI as the workflow bridge: it
+  // sets ROVAI_BUILTIN_REQUEST_ID and reads {contractVersion, ok, operation, requestId, result|error}.
+  // The CLI prints that envelope only for operations in its managed request-id set — otherwise it
+  // prints the bare business document, which this bridge must refuse as `builtin_tool.invalid_output`
+  // (the L10 symptom). Pin the two sides together so the set can never silently lose an operation the
+  // bridge really calls.
+  const current = fixture()
+  mkdirSync(current.baseEnv[RUN_TMP], { recursive: true })
+  const followUp = argv => planShareFollowUp({
+    argv, requestId: CORE_REQUEST_ID, grant: current.grant, binding: current.binding,
+    nowMs: Date.now(), cliPath: current.cliPath, baseEnv: current.baseEnv,
+  })
+  const operations = [
+    planRequest(current, PAGE).plan.operation,
+    followUp(SHARE_CONFIRM_ARGV).plan.operation,
+    followUp(SHARE_CANCEL_ARGV).plan.operation,
+  ]
+  assert.deepEqual(operations, ['share.page.request', 'share.page.confirm', 'share.page.cancel'])
+  const transport = readFileSync(new URL('../../crates/loom-core/src/builtin_tool_transport.rs', import.meta.url), 'utf8')
+  const shareSet = transport.match(/pub const MANAGED_SHARE_PAGE_OPERATIONS: \[&str; \d+\] = \[([\s\S]*?)\];/u)
+  assert.ok(shareSet, 'Core must declare the managed share-page operation set')
+  for (const operation of operations) {
+    assert.ok(shareSet[1].includes(`"${operation}"`),
+      `${operation} must accept the bridge request id, or the CLI answers without the envelope this bridge parses`)
+  }
+  // The share operations are their own managed bridge: the workflow set is the published workflow
+  // Host contract (`scripts/fixtures/pi-workflow/core-input-contract.json`), so it keeps 17 entries
+  // and must not grow a share operation behind that contract's back.
+  const workflowSet = transport.match(/pub const MANAGED_WORKFLOW_OPERATIONS: \[&str; \d+\] = \[([\s\S]*?)\];/u)
+  assert.ok(workflowSet, 'Core must declare the managed CLI operation set')
+  for (const operation of operations) {
+    assert.ok(!workflowSet[1].includes(`"${operation}"`),
+      `${operation} belongs to the share bridge, not to the workflow Host contract`)
+  }
+  // One shared decision, never a second per-bridge list inside the CLI.
+  assert.match(transport, /pub fn accepts_managed_request_id\(operation: &str\) -> bool \{\s*is_managed_workflow_operation\(operation\) \|\| MANAGED_SHARE_PAGE_OPERATIONS\.contains\(&operation\)/u,
+    'Core must decide the managed request-id set in one place')
+  const cli = readFileSync(new URL('../../crates/loom-core/src/bin/rovai.rs', import.meta.url), 'utf8')
+  assert.match(cli, /fn managed_workflow_request_id\(operation: &str, raw: Option<&str>\) -> Result<Option<String>> \{\s*if !accepts_managed_request_id\(operation\)/u,
+    'the CLI must take its request identity from the shared managed request-id decision')
 })

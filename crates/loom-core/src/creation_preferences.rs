@@ -142,36 +142,6 @@ pub(crate) fn workspace_run_permission(connection: &Connection) -> Result<&'stat
     }
 }
 
-#[cfg(test)]
-mod workspace_run_tests {
-    use super::*;
-
-    #[test]
-    fn workspace_execution_defaults_to_ask_and_never_accepts_unbounded_allow() {
-        let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch("CREATE TABLE creation_preferences(singleton INTEGER PRIMARY KEY, state_json TEXT NOT NULL)").unwrap();
-        assert_eq!(workspace_run_permission(&connection).unwrap(), "ask");
-        for mode in ["ask", "deny"] {
-            assert!(valid_owner_permission("workspace_run", mode));
-            let mut snapshot = Snapshot::default();
-            snapshot.owner_permissions.insert("workspace_run".into(), mode.into());
-            snapshot.validate().unwrap();
-            write(&connection, &snapshot).unwrap();
-            assert_eq!(workspace_run_permission(&connection).unwrap(), mode);
-        }
-        for mode in ["allow", "full", "", "scoped"] {
-            assert!(!valid_owner_permission("workspace_run", mode));
-            let mut snapshot = Snapshot::default();
-            snapshot.owner_permissions.insert("workspace_run".into(), mode.into());
-            assert!(snapshot.validate().is_err());
-            write(&connection, &snapshot).unwrap();
-            assert!(workspace_run_permission(&connection).is_err());
-        }
-        connection.execute("UPDATE creation_preferences SET state_json='{bad'", []).unwrap();
-        assert!(workspace_run_permission(&connection).is_err());
-    }
-}
-
 pub fn bot_control_mode(data_dir: &Path, agent_id: &str) -> String {
     let database_path = data_dir.join("rovai.sqlite");
     if !database_path.exists() {
@@ -383,4 +353,34 @@ pub fn execute(
     }
     tx.commit()?;
     Ok((serde_json::to_value(next)?, changed))
+}
+
+#[cfg(test)]
+mod workspace_run_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_execution_defaults_to_ask_and_never_accepts_unbounded_allow() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch("CREATE TABLE creation_preferences(singleton INTEGER PRIMARY KEY, state_json TEXT NOT NULL)").unwrap();
+        assert_eq!(workspace_run_permission(&connection).unwrap(), "ask");
+        for mode in ["ask", "deny"] {
+            assert!(valid_owner_permission("workspace_run", mode));
+            let mut snapshot = Snapshot::default();
+            snapshot.owner_permissions.insert("workspace_run".into(), mode.into());
+            snapshot.validate().unwrap();
+            write(&connection, &snapshot).unwrap();
+            assert_eq!(workspace_run_permission(&connection).unwrap(), mode);
+        }
+        for mode in ["allow", "full", "", "scoped"] {
+            assert!(!valid_owner_permission("workspace_run", mode));
+            let mut snapshot = Snapshot::default();
+            snapshot.owner_permissions.insert("workspace_run".into(), mode.into());
+            assert!(snapshot.validate().is_err());
+            write(&connection, &snapshot).unwrap();
+            assert!(workspace_run_permission(&connection).is_err());
+        }
+        connection.execute("UPDATE creation_preferences SET state_json='{bad'", []).unwrap();
+        assert!(workspace_run_permission(&connection).is_err());
+    }
 }
