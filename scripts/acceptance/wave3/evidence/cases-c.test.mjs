@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { rm } from 'node:fs/promises'
 import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, assertFourWayReconciliation, assertUiCarriesContractText, messageBodyScript, C01, C02, C03, C04, C06, C09, C10, C11, C12,
   c01LaunchEnvArgv, C01_ENV_KEYS, C01_ENV_SCRIPT, frozenExecutableRefusalPresented, FROZEN_EXECUTABLE_REFUSAL, SLOT_RETAIN_TEST, CARGO_TEST_RESULT_PATTERN,
-  C09_RUNTIME, RUNTIME_CLI_COMMS, parseProcessRows, parseOrphanSamples, runtimeCliPids, launchPids, launchOrphans, managedReceiptForRun, launchReadyForRun, coreCancelLaunchBinding, withCVideo } from './cases-c.mjs'
+  C09_RUNTIME, RUNTIME_CLI_COMMS, parseProcessRows, parseOrphanSamples, runtimeCliPids, launchPids, launchOrphans, managedReceiptForRun, launchReadyForRun, coreCancelLaunchBinding, withCVideo,
+  ensureTransparent, retireTransparentFixture } from './cases-c.mjs'
 
 test('mock protocol variants carry the contract lines, the started marker and never the real CLI', () => {
   const ok = mockCliSource('ok', '/mock/marker')
@@ -307,6 +308,79 @@ test('C09 closes the C recording exactly once and never masks its own failure', 
 test('C09 targets the configured real DSH detached runtime, not codex', () => {
   assert.deepEqual(C09_RUNTIME, { kind: 'deepseek-harness', configKey: 'dshCli' })
   assert.ok(!('codexCli' in C09_RUNTIME), 'C09 must not fall back to codex: its contract does not require it')
+})
+
+test('C09 retires only the owned transparent fixture: idempotent, room cache dropped, browser/recording/captures intact', async () => {
+  const closed = []
+  const browser = {
+    close: async () => { throw Error('the shared evidence browser must never be closed by fixture retirement') },
+    stopRecording: async () => { throw Error('the continuous C recording must never be stopped by fixture retirement') }
+  }
+  const oldFixture = { label: 'c', closed: false, close: async () => { closed.push('c'); oldFixture.closed = true } }
+  const detached = { label: 'c-detached' }, mock = { label: 'c-mock' }
+  const captured = ['receipts/C02_transparent-run.json', 'screens/C02_transparent-reply_desktop.png', 'videos/C_detached.mp4']
+  const c = {
+    options: { c: { hostBinary: '/pkg/loom-host', uiDirectory: '/pkg/ui' } },
+    cFixture: oldFixture, cDetached: detached, cMock: mock,
+    cProvision: { c: { C02: { threadId: 'old-thread' }, C03: { threadId: 'old-thread-2' } }, 'c-detached': { C09: { threadId: 'detached-thread' } }, 'c-mock': { C06: { threadId: 'mock-thread' } } },
+    cBrowser: browser, browser,
+    cVideoState: { recording: true, watch: { stopped: false } },
+    files: [...captured],
+    newBrowser: async () => { throw Error('the shared browser already exists') }
+  }
+  const retired = await retireTransparentFixture(c)
+  assert.equal(retired, oldFixture, 'the owned transparent fixture is the one retired')
+  assert.deepEqual(closed, ['c'], 'only the transparent fixture is closed')
+  assert.equal(c.cFixture, null, 'no closed object may stay cached')
+  assert.equal(c.cProvision.c, undefined, 'the retired Host room/model memo is dropped')
+  assert.deepEqual(Object.keys(c.cProvision), ['c-detached', 'c-mock'], 'detached/mock provisions stay untouched')
+  assert.equal(c.cDetached, detached, 'the detached fixture is not retired')
+  assert.equal(c.cMock, mock, 'the mock fixture is not retired')
+  assert.equal(c.cBrowser, browser, 'the shared evidence browser is untouched')
+  assert.equal(c.browser, browser, 'browser usage stays valid')
+  assert.equal(c.cVideoState.recording, true, 'the continuous C recording is untouched')
+  assert.deepEqual(c.files, captured, 'already captured evidence is untouched')
+  // close() is idempotent and the cache is gone: a repeat retire is a no-op, never a second close.
+  assert.equal(await retireTransparentFixture(c), null)
+  assert.deepEqual(closed, ['c'])
+  // No transparent fixture at all is a no-op, never an error.
+  assert.equal(await retireTransparentFixture({}), null)
+  // Recreation: the later C11 call launches a fresh Host, reuses the same browser and starts
+  // with an empty provision bucket (no old thread/root can be addressed).
+  const freshFixture = { label: 'c', closed: false, host: { request: async () => { throw Error('pure test has no Host') } }, close: async () => {} }
+  const launched = []
+  const refreshed = await ensureTransparent(c, async (context, label, options) => {
+    launched.push({ sameContext: context === c, label, detached: options.detached })
+    return freshFixture
+  })
+  assert.equal(refreshed, freshFixture, 'C11 gets the freshly launched fixture')
+  assert.equal(c.cFixture, freshFixture)
+  assert.deepEqual(launched, [{ sameContext: true, label: 'c', detached: false }], 'exactly one real launch after retirement')
+  assert.equal(c.browser, browser, 'C11 still browses through the shared browser')
+  assert.equal(c.cProvision.c, undefined, 'C11 starts with no room from the retired Host')
+  assert.equal(c.cVideoState.recording, true, 'retirement/recreation never touches the recording state')
+})
+
+test('a failed transparent-fixture close still drops the cache; a closed cached fixture is never reused', async () => {
+  const failing = { label: 'c', closed: false, close: async () => { failing.closed = true; throw Error('fixture close failed') } }
+  const c = { cFixture: failing, cProvision: { c: { C11: { threadId: 'stale-thread' } } }, cBrowser: {}, browser: {} }
+  await assert.rejects(retireTransparentFixture(c), /fixture close failed/, 'the close failure must surface')
+  assert.equal(c.cFixture, null, 'even a failed close must not leave the dead Host cached')
+  assert.equal(c.cProvision.c, undefined, 'the stale room memo is dropped with the cache')
+  // A closed object that was cached some other way is also never handed to C11.
+  const closedFixture = { label: 'c', closed: true, close: async () => { throw Error('an already closed fixture must not be closed again') } }
+  const freshFixture = { label: 'c', closed: false, host: { request: async () => { throw Error('pure test has no Host') } }, close: async () => {} }
+  const browser = {}
+  const c2 = { options: { c: { hostBinary: '/pkg/loom-host', uiDirectory: '/pkg/ui' } }, cFixture: closedFixture,
+    cProvision: { c: { C02: { threadId: 'old-thread' } }, 'c-detached': { C09: {} } }, cBrowser: browser, browser: null }
+  const fixture = await ensureTransparent(c2, async () => freshFixture)
+  assert.equal(fixture, freshFixture, 'a closed cache entry is replaced, never returned')
+  assert.equal(c2.cFixture, freshFixture)
+  assert.equal(c2.browser, browser, 'the shared browser is reused')
+  assert.equal(c2.cProvision.c, undefined, 'the stale room memo cannot survive into the new fixture')
+  assert.deepEqual(Object.keys(c2.cProvision), ['c-detached'], 'other fixtures’ provisions stay untouched')
+  // An OPEN cached fixture is still memoized: no needless relaunch between C02/C03.
+  assert.equal(await ensureTransparent(c2, async () => { throw Error('must not relaunch while the fixture is open') }), freshFixture)
 })
 
 test('C06 outcome: the exact frozen-executable refusal is mandatory, a different refusal is not accepted', () => {

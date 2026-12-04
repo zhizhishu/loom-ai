@@ -909,15 +909,93 @@ export async function M06(c) {
   })
 }
 
-/** M07 "散群": end the shared group through the real membership API (camps.members.remove,
- * application.rs:12262) while KEEPING the camp so M11's historical retrieval evidence
- * survives. Returns the active member sets before and after. */
-async function endGroupSharing(c, fixture, leaving) {
-  const group = fixture.camps.group
-  const before = (await fixture.host.request('camps.snapshot', { threadId: group.threadId })).members ?? []
-  const activeBefore = before.filter(row => (row.membershipStatus ?? row.status) === 'active').map(row => row.agentId)
+/** M07 acceptance contract for the real `camps.members.remove` answer. The landed membership
+ * cutover commits an Accepted result with code `camp.member_removed` whose payload carries
+ * `membershipStatus: "left"`, `changed: true`, the advanced membership generation/version, a
+ * reconciliation id and `reconciliationStatus: "completed"` (collaboration.rs:2076-2091;
+ * end_camp_membership writes the completed reconciliation at :7040), and application.rs:12325
+ * returns exactly that `execution.result`; the landed Rust test pins Accepted + "completed"
+ * (collaboration.rs:9468/9472). A refusal (`rejected`), a still reconciling answer or
+ * "applied" is therefore a failure — this case never accepts "any non-throwing success". */
+export function assertRemovalCommandAccepted({ removed, preview, leaving, group } = {}) {
+  assert.ok(leaving?.agentId, 'the leaving assistant is required for the removal contract')
+  assert.ok(removed && typeof removed === 'object', 'camps.members.remove returned no command result')
+  assert.equal(removed.status, 'accepted', `the real camps.members.remove did not answer accepted (status=${quoted(removed.status ?? null)} code=${quoted(removed.code ?? null)})`)
+  assert.equal(removed.code, 'camp.member_removed', `camps.members.remove answered another result code (${quoted(removed.code ?? null)})`)
+  const payload = removed.payload ?? {}
+  if (group?.threadId) assert.equal(payload.threadId, group.threadId, 'the removal result belongs to another group')
+  assert.equal(payload.agentId, leaving.agentId, 'the removal result ended the membership of another assistant')
+  assert.equal(payload.membershipStatus, 'left', 'the removal result does not record the membership as left')
+  assert.equal(payload.changed, true, 'the removal result reports no membership change')
+  assert.equal(payload.reconciliationStatus, 'completed', `the membership reconciliation did not complete (${quoted(payload.reconciliationStatus ?? null)})`)
+  assert.ok(typeof payload.reconciliationId === 'string' && payload.reconciliationId.length > 0, 'the removal result carries no reconciliation id')
+  assert.ok(preview && Number.isInteger(preview.membershipGeneration) && Number.isInteger(preview.membershipVersion),
+    'the removal preview did not expose the membership generation/version')
+  // The transaction CASes on the previewed generation/version, so both advance by exactly one.
+  assert.equal(payload.membershipGeneration, preview.membershipGeneration + 1, 'the removal did not advance the membership generation')
+  assert.equal(payload.membershipVersion, preview.membershipVersion + 1, 'the removal did not advance the membership version')
+  return payload
+}
+
+/** M07 post-removal contract, read back from the real read model. The leaving membership row is
+ * retained as `left` (never deleted), exactly one assistant stays active — hard-pinned, so no
+ * caller can widen the criterion — so the group itself survives for M11, no reconciliation is
+ * still pending, every already recorded group message keeps its id AND its original body and
+ * the Thread (id/activation state) stays, and dissolving the sharing moved no memory to
+ * another owner or rewrote its body (camp-membership-v3.md keeps the Thread and its public
+ * history; the cutover never writes a camp_message row). */
+export function assertRemovalSettled({ before, after, leaving, memoriesBefore = [], memoriesAfter = [] } = {}) {
+  assert.ok(leaving?.agentId, 'the leaving assistant is required for the removal contract')
+  const statusOf = row => row.membershipStatus ?? row.status
+  const activeBefore = (before?.members ?? []).filter(row => statusOf(row) === 'active').map(row => row.agentId)
   assert.ok(activeBefore.includes(leaving.agentId), 'the leaving assistant is not an active group member')
   assert.equal(activeBefore.length, 2, 'the group must contain exactly the two assistants before it is dissolved')
+  const membersAfter = after?.members ?? []
+  const activeAfter = membersAfter.filter(row => statusOf(row) === 'active').map(row => row.agentId)
+  assert.ok(!activeAfter.includes(leaving.agentId), 'the leaving assistant is still an active group member')
+  assert.equal(activeAfter.length, 1, 'the group must keep exactly 1 active assistant so its history survives')
+  const leftRow = membersAfter.find(row => row.agentId === leaving.agentId)
+  assert.ok(leftRow, 'the leaving membership row disappeared; the history needs it retained as left')
+  assert.equal(statusOf(leftRow), 'left', `the leaving membership is not recorded as left (${quoted(statusOf(leftRow))})`)
+  // The read model only exposes `reconciling` rows, so a remaining row means "not settled".
+  const pending = (after?.membershipReconciliations ?? []).filter(row => row.agentId === leaving.agentId).map(row => row.status)
+  assert.deepEqual(pending, [], 'the leaving assistant still has a pending membership reconciliation')
+  const threadBefore = before?.thread ?? before?.camp
+  const threadAfter = after?.thread ?? after?.camp
+  assert.ok(threadBefore && threadAfter, 'a group snapshot carries no Thread read model')
+  assert.equal(threadAfter.id, threadBefore.id, 'the dissolution replaced the group instead of retaining it')
+  assert.equal(threadAfter.activationState, threadBefore.activationState, 'the dissolution changed the group activation state')
+  const messagesBefore = before?.messages ?? []
+  assert.ok(messagesBefore.length > 0, 'the group conversation has no message to retain')
+  const retained = new Map((after?.messages ?? []).map(message => [message.id, message.body ?? '']))
+  const dropped = messagesBefore.filter(message => !retained.has(message.id)).map(message => message.id)
+  assert.deepEqual(dropped, [], `the dissolution dropped group messages: ${dropped.slice(0, 4).join(',')}`)
+  // Retained history is the original text, not just the row ids: a body rewritten under the
+  // same id is not the history the user asked to keep.
+  const rewritten = messagesBefore.filter(message => retained.get(message.id) !== (message.body ?? '')).map(message => message.id)
+  assert.deepEqual(rewritten, [], `the dissolution rewrote retained group message bodies: ${rewritten.slice(0, 4).join(',')}`)
+  const beforeById = new Map(memoriesBefore.map(memory => { const row = normalizeMemory(memory); return [row.id, row] }))
+  const afterById = new Map(memoriesAfter.map(memory => { const row = normalizeMemory(memory); return [row.id, row] }))
+  for (const [id, row] of beforeById) {
+    const current = afterById.get(id)
+    assert.ok(current, `dissolving the group lost memory ${id}`)
+    assert.equal(memoryOwnerId(current), memoryOwnerId(row), `dissolving the group moved memory ${id} to another owner`)
+    assert.equal(current.body ?? '', row.body ?? '', `dissolving the group changed memory ${id}`)
+  }
+  return { activeBefore, activeAfter, retainedMessages: messagesBefore.length, memoryRows: beforeById.size }
+}
+
+/** M07 "散群": end the shared group through the real membership API (camps.members.remove,
+ * application.rs:12325) while KEEPING the camp so M11's historical retrieval evidence
+ * survives. Returns the accepted contract result, the active member sets and the retained
+ * history/memory proof. */
+async function endGroupSharing(c, fixture, leaving) {
+  const group = fixture.camps.group
+  const before = await fixture.host.request('camps.snapshot', { threadId: group.threadId })
+  const activeBefore = (before.members ?? []).filter(row => (row.membershipStatus ?? row.status) === 'active').map(row => row.agentId)
+  assert.ok(activeBefore.includes(leaving.agentId), 'the leaving assistant is not an active group member')
+  assert.equal(activeBefore.length, 2, 'the group must contain exactly the two assistants before it is dissolved')
+  const memoriesBefore = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory)
   const preview = await fixture.host.request('camps.members.removalPreview', { threadId: group.threadId, agentId: leaving.agentId })
   assert.ok(preview && Number.isInteger(preview.membershipGeneration) && Number.isInteger(preview.membershipVersion),
     `the removal preview did not expose the membership generation/version (${JSON.stringify(preview)?.slice(0, 300)})`)
@@ -931,12 +1009,12 @@ async function endGroupSharing(c, fixture, leaving) {
     // the named replacement lead from the same preview (collaboration.rs removal contract).
     ...(preview.isDefaultLead && preview.nextDefaultLeadAgentId ? { replacementDefaultLeadAgentId: preview.nextDefaultLeadAgentId } : {}),
     reason: 'Wave3 M07 accepted group dissolution; history is retained for M11' } })
-  assert.equal(removed.status, 'applied', 'the real camps.members.remove was refused')
-  const activeAfter = ((await fixture.host.request('camps.snapshot', { threadId: group.threadId })).members ?? [])
-    .filter(row => (row.membershipStatus ?? row.status) === 'active').map(row => row.agentId)
-  assert.ok(!activeAfter.includes(leaving.agentId), 'the leaving assistant is still an active group member')
-  assert.equal(activeAfter.length, 1, 'the group itself must stay so the M11 evidence survives')
-  return { activeBefore, activeAfter }
+  // The landed contract is Accepted + reconciliationStatus completed; "applied" is not it.
+  const payload = assertRemovalCommandAccepted({ removed, preview, leaving, group })
+  const after = await fixture.host.request('camps.snapshot', { threadId: group.threadId })
+  const memoriesAfter = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory)
+  const settled = assertRemovalSettled({ before, after, leaving, memoriesBefore, memoriesAfter })
+  return { ...settled, payload, status: removed.status, code: removed.code }
 }
 
 export async function M07(c) {
@@ -976,7 +1054,11 @@ export async function M07(c) {
     }
     await c.receipt('post-group-separate', { caseId: 'M07', writingMemories: contract[writing.agentId] ?? 0,
       codingMemories: contract[coding.agentId] ?? 0, otherAssistantBodiesRendered: false,
-      groupMembersActive: dissolved.activeAfter, groupRetainedForHistory: true })
+      groupMembersActive: dissolved.activeAfter, groupRetainedForHistory: true,
+      removal: { status: dissolved.status, code: dissolved.code, membershipStatus: dissolved.payload.membershipStatus,
+        reconciliationStatus: dissolved.payload.reconciliationStatus, membershipGeneration: dissolved.payload.membershipGeneration,
+        cancelledRunCount: dissolved.payload.cancelRequestedRunCount, releasedTaskCount: dissolved.payload.releasedTaskCount },
+      retainedMessages: dissolved.retainedMessages, memoryRowsUnchanged: dissolved.memoryRows })
   }, { always: true })
 }
 

@@ -12,7 +12,7 @@ import {
   assertSnapshotMatchesPreAssignment, assertNoRowsLost, missingMChapters, assignOperationSeen, orderMSegment, chooseLoginSurface, handoffProbes, M11_QUERY,
   parseM11Output, m11TerminalViolations, M01, M02, M03, M04, M05, M06, M07, M08, M09,
   M10, M11, M12, casesM, finishMVideo, withMVideoClose, agentScopedTurn, selectAssignTarget,
-  turnSettled, assertRenderedOwnerBodies, M_VIDEO_LIMIT_MS
+  turnSettled, assertRenderedOwnerBodies, assertRemovalCommandAccepted, assertRemovalSettled, M_VIDEO_LIMIT_MS
 } from './cases-m.mjs'
 
 const blocked = error => error?.blocked === true
@@ -332,6 +332,96 @@ test('M07 proves the unfiltered page: every rendered group lists exactly its own
   assert.throws(() => assertRenderedOwnerBodies({ memories, groups: [{ owner: 'agent-writing', bodies: [] }, owned[1]], agentIds }), /owner-body-count/)
   // A forgotten body is never part of the contract.
   assert.throws(() => assertRenderedOwnerBodies({ memories, groups: [{ owner: 'agent-writing', bodies: ['以后叫我宝宝', '已遗忘'] }, owned[1]], agentIds }), /foreign-body/)
+})
+
+test('M07 accepts only the real removal contract: accepted + reconciliation completed', () => {
+  const group = { threadId: 'camp-1' }
+  const leaving = { agentId: 'agent-coding' }
+  const preview = { membershipGeneration: 3, membershipVersion: 1, removable: true }
+  // The exact shape application.rs:12325 returns for camps.members.remove: execution.result of
+  // the landed membership cutover (collaboration.rs:2076-2091, landed test :9468/:9472).
+  const payload = { threadId: 'camp-1', agentId: 'agent-coding', membershipStatus: 'left', changed: true,
+    membershipVersion: 2, membershipGeneration: 4, cancelRequestedRunCount: 0, cancelledDeliveryCount: 0,
+    releasedTaskCount: 0, nextDefaultLeadAgentId: 'agent-writing', reconciliationId: 'membership-reconciliation-1',
+    reconciliationStatus: 'completed' }
+  const accepted = { status: 'accepted', code: 'camp.member_removed', payload }
+  assert.deepEqual(assertRemovalCommandAccepted({ removed: accepted, preview, leaving, group }), payload)
+  // "applied" was the wrong expectation: this command commits Accepted, so a green may come
+  // from the real contract only, never from "any non-throwing success".
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, status: 'applied' }, preview, leaving, group }), /did not answer accepted/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { status: 'rejected', code: 'camp.membership_generation_conflict',
+    payload: { message: 'Thread membership changed before this command was applied', currentMembershipGeneration: 9 } },
+  preview, leaving, group }), /did not answer accepted/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { code: 'camp.member_removed', payload }, preview, leaving, group }), /did not answer accepted/)
+  assert.throws(() => assertRemovalCommandAccepted({}), /the leaving assistant is required/)
+  // An incomplete or missing reconciliation is a failure, not a pass.
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, reconciliationStatus: 'reconciling' } }, preview, leaving, group }), /reconciliation did not complete/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, reconciliationStatus: undefined } }, preview, leaving, group }), /reconciliation did not complete/)
+  // The answer must be this command, for this assistant, with the membership really changed.
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, code: 'camp.member_added' }, preview, leaving, group }), /another result code/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, threadId: 'camp-2' } }, preview, leaving, group }), /another group/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, agentId: 'agent-writing' } }, preview, leaving, group }), /another assistant/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, membershipStatus: 'active' } }, preview, leaving, group }), /record the membership as left/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, changed: false } }, preview, leaving, group }), /no membership change/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, reconciliationId: '' } }, preview, leaving, group }), /no reconciliation id/)
+  // The previewed generation/version is CASed by the cutover, so both must really advance.
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, membershipGeneration: 3 } }, preview, leaving, group }), /advance the membership generation/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: { ...accepted, payload: { ...payload, membershipVersion: 1 } }, preview, leaving, group }), /advance the membership version/)
+  assert.throws(() => assertRemovalCommandAccepted({ removed: accepted, leaving, group }), /did not expose the membership generation/)
+})
+
+test('M07 proves the dissolution from the read model: left row kept, one active, history and owners intact', () => {
+  const leaving = { agentId: 'agent-coding' }
+  const before = {
+    thread: { id: 'camp-1', activationState: 'active' },
+    members: [{ agentId: 'agent-writing', membershipStatus: 'active' }, { agentId: 'agent-coding', membershipStatus: 'active' }],
+    messages: [{ id: 'msg-1', body: '今天下午三点开会。' }, { id: 'msg-2', body: '今天几点开会？' }],
+    membershipReconciliations: []
+  }
+  const after = {
+    thread: { id: 'camp-1', activationState: 'active' },
+    members: [{ agentId: 'agent-writing', membershipStatus: 'active' }, { agentId: 'agent-coding', membershipStatus: 'left' }],
+    messages: [{ id: 'msg-1', body: '今天下午三点开会。' }, { id: 'msg-2', body: '今天几点开会？' }, { id: 'msg-3', body: '@编程助手 今天几点开会？' }],
+    membershipReconciliations: []
+  }
+  const memoriesBefore = [
+    { id: 'w1', lifecycle: 'active', scope: 'companion', companionAgentId: 'agent-writing', body: '以后叫我宝宝' },
+    { id: 'c1', lifecycle: 'active', scope: 'companion', companionAgentId: 'agent-coding', body: '代码评审搭档' }
+  ]
+  const settled = values => assertRemovalSettled({ before, after, leaving, memoriesBefore, memoriesAfter: memoriesBefore, ...values })
+  assert.deepEqual(assertRemovalSettled({ before, after, leaving, memoriesBefore, memoriesAfter: memoriesBefore }),
+    { activeBefore: ['agent-writing', 'agent-coding'], activeAfter: ['agent-writing'], retainedMessages: 2, memoryRows: 2 })
+  // A removal that leaves the leaving assistant active is not a dissolution, even when the
+  // command itself answered accepted: the post-state is asserted separately.
+  assert.throws(() => settled({ after: { ...after, members: before.members } }), /still an active group member/)
+  // The group must keep exactly one active member so M11's historical evidence survives.
+  assert.throws(() => settled({ after: { ...after, members: [{ agentId: 'agent-coding', membershipStatus: 'left' }] } }), /keep exactly 1 active assistant/)
+  assert.throws(() => settled({ after: { ...after, members: [...after.members, { agentId: 'agent-main', membershipStatus: 'active' }] } }), /keep exactly 1 active assistant/)
+  // Deleting the membership row or using another status loses the retained relation.
+  assert.throws(() => settled({ after: { ...after, members: [after.members[0]] } }), /membership row disappeared/)
+  assert.throws(() => settled({ after: { ...after, members: [after.members[0], { agentId: 'agent-coding', membershipStatus: 'removed' }] } }), /not recorded as left/)
+  // A reconciliation that is still running for the leaving assistant is not settled.
+  assert.throws(() => settled({ after: { ...after, membershipReconciliations: [{ id: 'recon-1', agentId: 'agent-coding', status: 'reconciling', targetRunCount: 1, settledRunCount: 0 }] } }), /pending membership reconciliation/)
+  // The Thread and its already recorded conversation are retained, not recreated or emptied.
+  assert.throws(() => settled({ after: { ...after, thread: { id: 'camp-9', activationState: 'active' } } }), /replaced the group/)
+  assert.throws(() => settled({ after: { ...after, thread: { id: 'camp-1', activationState: 'pending' } } }), /activation state/)
+  assert.throws(() => settled({ after: { ...after, messages: after.messages.filter(message => message.id !== 'msg-1') } }), /dropped group messages/)
+  assert.throws(() => settled({ after: { ...after, messages: [] } }), /dropped group messages/)
+  // Retained history is the original text: the same ids with a rewritten body are not the
+  // history the user asked to keep.
+  assert.throws(() => settled({ after: { ...after, messages: after.messages.map(message => message.id === 'msg-1' ? { ...message, body: '今天下午四点开会。' } : message) } }),
+    /rewrote retained group message bodies: msg-1/)
+  // Dissolving the sharing must not move a body to the other assistant or rewrite it.
+  assert.throws(() => settled({ memoriesAfter: [{ ...memoriesBefore[0], companionAgentId: 'agent-coding' }, memoriesBefore[1]] }), /moved memory w1 to another owner/)
+  assert.throws(() => settled({ memoriesAfter: [{ ...memoriesBefore[0], body: '以后叫我宝宝（改过）' }, memoriesBefore[1]] }), /changed memory w1/)
+  assert.throws(() => settled({ memoriesAfter: [memoriesBefore[1]] }), /lost memory w1/)
+  // The pre-state must be the two-assistant group the case is about.
+  assert.throws(() => assertRemovalSettled({ before, after, leaving: { agentId: 'agent-main' }, memoriesBefore, memoriesAfter: memoriesBefore }), /not an active group member/)
+  // The one-active criterion is hard-pinned: an extra expectedActiveAfter argument is not a
+  // supported escape hatch, so two active members after the removal still fail.
+  const twoActive = { ...after, members: [...after.members, { agentId: 'agent-main', membershipStatus: 'active' }] }
+  assert.throws(() => assertRemovalSettled({ before, after: twoActive, leaving, memoriesBefore, memoriesAfter: memoriesBefore, expectedActiveAfter: 2 }),
+    /keep exactly 1 active assistant/)
 })
 
 test('the M09 assignment target is the memory that answers the configured question', () => {

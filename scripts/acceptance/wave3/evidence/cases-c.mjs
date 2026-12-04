@@ -288,7 +288,9 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
   }
   const provider = await startProviderFixture()
   let closed = false
-  const fixture = { label, config, root, home, data, bin, host: null, provider, origin: null, claimCode: null, launchArgs: null, env: null, detachedOverlay, close: null }
+  const fixture = { label, config, root, home, data, bin, host: null, provider, origin: null, claimCode: null, launchArgs: null, env: null, detachedOverlay, close: null,
+    // Read-only lifecycle state: ensureTransparent must never hand out a fixture whose Host is gone.
+    get closed() { return closed } }
   const close = async () => {
     if (closed) return
     closed = true
@@ -351,14 +353,42 @@ async function discoverReady(fixture, kind) {
   }
 }
 
-async function ensureTransparent(c) {
+/** Drop the transparent fixture cache and its room/model memo. `c.cProvision` is keyed by
+ * fixture label, so a room provisioned against the retired Host/root must never be handed
+ * to a later case (C11) as if it still lived in the new Host. */
+function forgetTransparentFixture(c, fixture) {
+  if (c.cFixture === fixture) c.cFixture = null
+  if (typeof fixture?.label === 'string' && c.cProvision && typeof c.cProvision === 'object') delete c.cProvision[fixture.label]
+}
+
+/** Retire ONLY the owned transparent fixture (label 'c') and every cache that pointed into
+ * its Host/data root. C02/C03's transparent relay keeps its CLI alive inside repo-c after
+ * the run settles, so that process can still be present when C09 starts its GLOBAL
+ * named-comm orphan watch; the watch rule itself stays global and unchanged, so our own
+ * process has to be gone instead. close() is idempotent, so the LIFO runner cleanup runs it
+ * again harmlessly. The shared evidence browser and the continuous C recording are NOT
+ * touched: only the Host, the OAuth provider fixture and repo-c are closed/removed. C11 later
+ * calls ensureTransparent again and must build a fresh Host, never reuse the closed object. */
+export async function retireTransparentFixture(c) {
+  const fixture = c.cFixture ?? null
+  if (!fixture) return null
+  // Drop the cache BEFORE awaiting close: a close failure must not leave a dead Host cached.
+  forgetTransparentFixture(c, fixture)
+  await fixture.close()
+  return fixture
+}
+
+export async function ensureTransparent(c, launch = launchCFixture) {
+  // A closed fixture is never a cache hit (C09 retires it before its orphan watch): drop it
+  // and its rooms so this call launches a fresh Host for C11.
+  if (c.cFixture?.closed) forgetTransparentFixture(c, c.cFixture)
   if (c.cFixture) {
     if (!c.cBrowser) c.cBrowser = await c.newBrowser('c-main')
     c.browser = c.cBrowser
     return c.cFixture
   }
   const config = c.options.c
-  c.cFixture = await launchCFixture(c, 'c', { detached: false })
+  c.cFixture = await launch(c, 'c', { detached: false })
   const supplied = [['codex-cli', 'codexCli'], ['deepseek-harness', 'dshCli']].filter(([, key]) => config[key])
   if (supplied.length) {
     for (const [, key] of supplied) {
@@ -938,6 +968,13 @@ async function cancelRun(c) {
   const fixture = await ensureDetached(c)
   if (!fixture.config[C09_RUNTIME.configKey]) blocked('Supply options.c.dshCli for the real cancellation run (C09 does not require codex)')
   if (c.gatewayFailed) blocked('Gateway protocol failure recorded by G01; real-model C cases unrun')
+  // C09's orphan rule is deliberately GLOBAL (named runtime comms in the LAST sample, any
+  // owner) and is never narrowed. C02/C03's transparent relay can keep its own CLI alive
+  // inside repo-c after the run settles, so retire that fixture here - before the pre-stop
+  // sample and the watch - instead of exempting it. This closes only the transparent
+  // Host/provider/root and its room cache: the shared browser and the C04->C09 recording
+  // stay up, and a later C11 rebuilds a fresh transparent fixture from scratch.
+  const retiredTransparent = await retireTransparentFixture(c)
   await ownerUi(c, fixture)
   await c.browser.setCaseLabel('C09')
   const room = await provisionRoom(c, fixture, C09_RUNTIME.kind, 'C09')
@@ -1004,6 +1041,7 @@ async function cancelRun(c) {
   await c.receipt('c09-cancel', { runtime: C09_RUNTIME.kind, cancelled: true, runId: run.id, launchId, cleanup: receipt.cleanup.status,
     remainingDescendants: receipt.cleanup?.remainingDescendants ?? null, cleanupPid: cliPid,
     launchPids: runPids, orphansInLastSample: residual.length, namedResidualInLastSample: named.length,
+    transparentFixtureRetired: retiredTransparent ? retiredTransparent.label : null,
     orphanWatch: 'five 1s ps pid/ppid/comm samples from the stop click; named runtime comms plus the run-bound receipt cleanup.pid and its descendants' })
 }
 
