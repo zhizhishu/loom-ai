@@ -15,4 +15,4 @@ name: D2 I07 background and resume
 - assertNotVisible: 'SERVER ADDRESS'
 - waitForAnimationToEnd:
     timeout: 3000
-- takeScreenshot: '${OUT_DIR}/screenshots/I07-resume'
+- takeScreenshot: I07-resume

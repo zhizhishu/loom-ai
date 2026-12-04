@@ -13,4 +13,4 @@ name: D2 I06 valid thread deep link
 - assertVisible: 'Message this thread'
 - waitForAnimationToEnd:
     timeout: 3000
-- takeScreenshot: '${OUT_DIR}/screenshots/I06-valid'
+- takeScreenshot: I06-valid

@@ -25,4 +25,4 @@ name: D2 I06 invalid deep link must land on home
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
-- takeScreenshot: '${OUT_DIR}/screenshots/I06-invalid'
+- takeScreenshot: I06-invalid

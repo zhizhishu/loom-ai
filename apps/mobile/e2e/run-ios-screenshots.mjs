@@ -75,7 +75,10 @@ export const BOOT_TIMEOUT_ENV = 'SIM_BOOT_TIMEOUT_MS';
 /**
  * The six contract flows (owned by the wave3 flows worker) in run order.
  * `03-oauth` runs last — it expects the signed-in thread list. `required`
- * names the exact screenshots the flow must produce in `${OUT_DIR}/screenshots/`.
+ * names the exact screenshots the flow must produce; the flows pass these as
+ * literal relative `takeScreenshot:` names and the runner points
+ * `--test-output-dir` at `<out>/screenshots`, so Maestro 2.13.0 never sees a
+ * path outside its output dir (it rejects those).
  */
 const FLOWS = [
   { id: '01-password', file: '01-password.yaml', items: 'I01/I02/I04', chapter: 'I01–I04 password sign-in（模拟 Host）', required: ['I01-sign-in.png', 'I02-password-masked.png', 'I02-list.png', 'I04-list-last.png'] },
@@ -282,6 +285,20 @@ export function chaptersText(milestones) {
   return `${sorted.map((m) => chapterLine(m.offsetMs, m.title)).join('\n')}\n`;
 }
 
+/**
+ * Maestro 2.13.0 rejects a `takeScreenshot` target outside `--test-output-dir`
+ * ("... is outside --test-output-dir"), so an absolute or variable path fails
+ * the run. A safe target is a literal, relative, separator-free basename: no
+ * `${VAR}` expansion, no leading `/`, no `..`, no nested directory.
+ */
+export function isSafeScreenshotTarget(target) {
+  const value = String(target ?? '');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) return false;
+  // Maestro appends `.png` itself, so an explicit extension would double it.
+  if (/\.png$/i.test(value)) return false;
+  return !value.includes('..') && !value.includes('/') && !value.includes('\\');
+}
+
 /** Maestro invocation shape, identical to rakazo's capture() call. */
 export function maestroArgs({ udid, flowPath, debugDir, testOutputDir, env }) {
   return [
@@ -482,6 +499,42 @@ async function statSize(file) {
   return stat(file).then((s) => s.size, () => 0);
 }
 
+/**
+ * Every `required` screenshot of the flow must be a regular, non-empty file at
+ * exactly `<out>/screenshots/<name>` before the flow counts as complete. The
+ * direct `--test-output-dir` normally puts it there; a layout that nests the
+ * shot one level down is moved into place first. Anything still missing is
+ * reported with what the dir does contain (the old behaviour only noticed at
+ * the very end of a long macOS run).
+ */
+async function collectRequiredShots({ shotsDir, names, workDir }) {
+  const missing = [];
+  for (const name of names) {
+    const target = path.join(shotsDir, name);
+    const direct = await stat(target).then((s) => s.isFile() && s.size > 0, () => false);
+    if (direct) continue;
+    let source = null;
+    for await (const file of walkFiles(shotsDir)) {
+      if (path.basename(file) !== name) continue;
+      if (await stat(file).then((s) => s.isFile() && s.size > 0, () => false)) {
+        source = file;
+        break;
+      }
+    }
+    if (!source) {
+      missing.push(name);
+      continue;
+    }
+    await rename(source, target);
+  }
+  if (missing.length > 0) {
+    const present = [];
+    for await (const file of walkFiles(shotsDir)) present.push(path.relative(shotsDir, file));
+    throw new Error(`takeScreenshot output missing or empty in ${shotsDir}: ${missing.join(', ')} (present: ${present.join(', ') || 'none'}; Maestro debug: ${path.join(workDir, 'debug')})`);
+  }
+  return names;
+}
+
 async function assertSimulatorApp(appPath, appName) {
   if (path.basename(appPath) !== `${appName}.app`) {
     throw new Error(`--app must be the simulator product ${appName}.app, got ${path.basename(appPath)}`);
@@ -671,14 +724,15 @@ async function main() {
 
   const runFlow = (flow) => step(`maestro ${flow.file}`, async () => {
     const work = path.join(workDir, 'maestro', flow.id);
-    await mkdir(path.join(work, 'debug'), { recursive: true });
-    await mkdir(path.join(work, 'out'), { recursive: true });
+    const debugDir = path.join(work, 'debug');
+    const shotsDir = path.join(outDir, 'screenshots');
+    await mkdir(debugDir, { recursive: true });
     if (flow.chapter && recording) milestones.push({ offsetMs: Date.now() - recording.startedAt, title: flow.chapter });
     const invocation = spawnLogged('maestro', maestroArgs({
       udid: sim.udid,
       flowPath: path.join(E2E_DIR, 'flows', flow.file),
-      debugDir: path.join(work, 'debug'),
-      testOutputDir: path.join(work, 'out'),
+      debugDir,
+      testOutputDir: shotsDir,
       env: flow.variables,
     }), { logPath: path.join(outDir, 'logs', `${flow.id}.log`), group: true });
     maestroChildren.add(invocation.child);
@@ -690,8 +744,9 @@ async function main() {
     } finally {
       maestroChildren.delete(invocation.child);
     }
-    flowResults.push({ id: flow.id, file: flow.file, shots: flow.required });
-    return 'flow green';
+    const shots = await collectRequiredShots({ shotsDir, names: flow.required, workDir: work });
+    flowResults.push({ id: flow.id, file: flow.file, shots });
+    return `${shots.length} screenshot(s) present`;
   });
 
   const finalizeRecording = async () => {

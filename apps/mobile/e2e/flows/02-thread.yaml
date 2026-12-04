@@ -25,4 +25,4 @@ name: D2 I05 thread send and mock reply
     timeout: 30000
 - waitForAnimationToEnd:
     timeout: 3000
-- takeScreenshot: '${OUT_DIR}/screenshots/I05-thread-reply'
+- takeScreenshot: I05-thread-reply

@@ -42,6 +42,7 @@ import {
   flowVariables,
   isAlreadyBooted,
   isRunningAsMain,
+  isSafeScreenshotTarget,
   maestroArgs,
   nextFreshOutputDir,
   parseArgs,
@@ -53,6 +54,16 @@ import {
 
 const E2E_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TMP_ROOT = path.join(E2E_DIR, '.tmp-e2e-test');
+
+/** The six contract flows in run order (03-oauth last: it needs the list). */
+const CONTRACT_FLOWS = ['01-password.yaml', '02-thread.yaml', '02b-resume.yaml', '03-oauth.yaml', '04-deep-link-valid.yaml', '05-deep-link-invalid.yaml'];
+const FLOWS_DIR = path.join(E2E_DIR, 'flows');
+
+/** `takeScreenshot:` targets of a flow file, quotes stripped. */
+async function takeScreenshotTargets(file) {
+  const raw = await readFile(path.join(FLOWS_DIR, file), 'utf8');
+  return [...raw.matchAll(/takeScreenshot:\s*(.+?)\s*$/gm)].map((match) => match[1].replace(/^'(.*)'$/, '$1').replace(/^"(.*)"$/, '$1'));
+}
 
 after(async () => {
   await rm(TMP_ROOT, { recursive: true, force: true });
@@ -288,6 +299,24 @@ test('chapter lines carry millisecond offsets and sort monotonically', () => {
   assert.match(text, /I07/);
 });
 
+test('isSafeScreenshotTarget accepts only literal relative names Maestro 2.13.0 keeps inside --test-output-dir', () => {
+  for (const good of ['I01-sign-in', 'I02-password-masked', 'I03-oauth-list', 'I06-valid']) {
+    assert.equal(isSafeScreenshotTarget(good), true, good);
+  }
+  for (const bad of [
+    '${OUT_DIR}/screenshots/I01-sign-in', // the rejected macOS-26 run
+    '/tmp/out/screenshots/I01-sign-in',
+    'screenshots/I01-sign-in',
+    '../I01-sign-in',
+    'I01-sign-in.png',
+    '',
+    null,
+    undefined,
+  ]) {
+    assert.equal(isSafeScreenshotTarget(bad), false, String(bad));
+  }
+});
+
 test('maestroArgs keeps the rakazo invocation shape with -e pairs before the flow', () => {
   const args = maestroArgs({
     udid: 'UDID',
@@ -455,7 +484,7 @@ test('importing the runner never starts the orchestrator, and the main guard is 
 
 test('contract flows parse as multi-document YAML and use only runner variables', { skip: skipFlowsCheck() }, async () => {
   const yaml = createRequire(import.meta.url)('yaml');
-  const files = ['01-password.yaml', '02-thread.yaml', '02b-resume.yaml', '03-oauth.yaml', '04-deep-link-valid.yaml', '05-deep-link-invalid.yaml'];
+  const files = CONTRACT_FLOWS;
   const allowed = new Set(['APP_ID', 'HOST_URL', 'FIXTURE_IDENTIFIER', 'FIXTURE_PASSWORD', 'OUT_DIR', 'OAUTH_CALLBACK_URL']);
   for (const file of files) {
     const raw = await readFile(path.join(E2E_DIR, 'flows', file), 'utf8');
@@ -466,15 +495,38 @@ test('contract flows parse as multi-document YAML and use only runner variables'
     const refs = [...raw.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]);
     assert.deepEqual(refs.filter((name) => !allowed.has(name)), [], `${file} references variables the runner does not provide`);
   }
-  // The flows' takeScreenshot targets must be exactly the required set.
+});
+
+// No yaml package needed: the screenshot contract holds even in a bare checkout.
+test('every takeScreenshot target is a literal relative name and the nine required shots are exact', async () => {
   const shotNames = [];
-  for (const file of files) {
-    const raw = await readFile(path.join(E2E_DIR, 'flows', file), 'utf8');
-    for (const match of raw.matchAll(/takeScreenshot:\s+'?\$\{OUT_DIR\}\/screenshots\/([^'"]+)'?/g)) {
-      shotNames.push(match[1].endsWith('.png') ? match[1] : `${match[1]}.png`);
+  for (const file of CONTRACT_FLOWS) {
+    if (!existsSync(path.join(FLOWS_DIR, file))) continue;
+    for (const target of await takeScreenshotTargets(file)) {
+      assert.equal(isSafeScreenshotTarget(target), true, `${file}: ${JSON.stringify(target)} resolves outside --test-output-dir (Maestro 2.13.0 rejects it)`);
+      shotNames.push(`${target}.png`);
     }
   }
   assert.deepEqual(shotNames.sort(), [...REQUIRED_SCREENSHOTS].sort());
+  assert.equal(shotNames.length, 9, 'exactly nine screenshots (I01, I02 x2, I03, I04, I05, I06 x2, I07)');
+});
+
+test('the runner writes the shots to the exact required path and verifies each flow before completing it', async () => {
+  const source = await readFile(path.join(E2E_DIR, 'run-ios-screenshots.mjs'), 'utf8');
+  // Direct output dir: --test-output-dir IS <out>/screenshots, so a relative
+  // `takeScreenshot: I01-sign-in` lands at <out>/screenshots/I01-sign-in.png.
+  assert.match(source, /testOutputDir: shotsDir/);
+  assert.match(source, /const shotsDir = path\.join\(outDir, 'screenshots'\)/);
+  // The per-flow Maestro debug dir stays unique and is retained for evidence.
+  assert.match(source, /const debugDir = path\.join\(work, 'debug'\)/);
+  assert.match(source, /debugDir,/);
+  assert.match(source, /path\.join\(workDir, 'maestro', flow\.id\)/);
+  // Each flow's own shots must be regular, non-empty files BEFORE the flow is
+  // recorded as complete (no silent gap discovered at the end of the run).
+  assert.match(source, /collectRequiredShots\(\{ shotsDir, names: flow\.required, workDir: work \}\)/);
+  assert.match(source, /stat\(target\)\.then\(\(s\) => s\.isFile\(\) && s\.size > 0/);
+  // The regression: no screenshot path is ever built from OUT_DIR.
+  assert.doesNotMatch(source, /OUT_DIR\}\/screenshots/);
 });
 
 function skipFlowsCheck() {

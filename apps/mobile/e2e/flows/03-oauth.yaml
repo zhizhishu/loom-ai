@@ -37,4 +37,4 @@ name: D2 I03 oauth one-time ticket (pasted same-origin callback)
     timeout: 30000
 - waitForAnimationToEnd:
     timeout: 3000
-- takeScreenshot: '${OUT_DIR}/screenshots/I03-oauth-list'
+- takeScreenshot: I03-oauth-list
