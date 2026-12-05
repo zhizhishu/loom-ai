@@ -25,7 +25,12 @@ describe('agent Markdown in the native conversation', () => {
     expect(html).toContain('<mfrac>')
   })
   it('keeps invalid formulas readable without crashing and refuses trusted HTML commands', () => {
-    expect(render('$\\notARealKatexCommand{x}$')).toContain('katex-error')
+    // A real parse error, so KaTeX falls back to its readable error span instead of throwing
+    // (katex 0.16.47 under rehype-katex 7.0.1, which forces throwOnError:true and retries without it).
+    expect(render('$\\frac{a}{b$')).toContain('katex-error')
+    // An undefined command is not a parse error to KaTeX: with throwOnError:false the formula still
+    // renders and the bad command is drawn in the error colour, which is the readable half of it.
+    expect(render('$\\notARealKatexCommand{x}$')).toContain('mathcolor="#cc0000"')
     const html = render('$\\href{javascript:alert(1)}{click}$')
     expect(html).not.toContain('href="javascript:')
   })
