@@ -29,14 +29,18 @@ pub const TOOLBOX_SKILLS: [&str; 5] = [
     "member-studio",
     "review-duo",
 ];
-pub const PUBLISHED_SKILLS: [&str; 9] = [
+pub const PUBLISHED_SKILLS: [&str; 13] = [
     "analyze-agent-codebase",
     "campfire",
     "cli-operations",
     "grill-duo",
     "grill-duo-with-docs",
+    "loom-canvas",
     "member-studio",
     "memory-stewardship",
+    "office-docx",
+    "office-pptx",
+    "office-xlsx",
     "review-duo",
     "worktree",
 ];

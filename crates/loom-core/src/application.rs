@@ -21873,7 +21873,9 @@ impl Core {
                     expected_version: current.version,
                     execution_epoch: execution.execution_epoch,
                     error_code: error_code.to_string(),
-                    error_detail: Some(format!("{error:#}")),
+                    error_detail: Some(loom_core::runtime_failure::mask_runtime_text(&format!(
+                        "{error:#}"
+                    ))),
                     failure: public_failure,
                     manual_retry_allowed: !execution.camp_turn_id.is_empty(),
                     ending_git_observation,
@@ -24028,6 +24030,283 @@ fn runtime_delta_batch_accepts_next(
             .is_some_and(|total| total <= RUNTIME_EVIDENCE_DELTA_BATCH_MAX_BYTES)
 }
 
+/// One streamed narration part, keyed by AgentRun, execution epoch and native part.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct StreamMaskKey {
+    agent_run_id: String,
+    execution_epoch: i64,
+    part: String,
+}
+
+/// A narration part whose credential-shaped tail is held back until the part or its Run
+/// ends. The structure keeps only public transport shape, never a private body.
+struct StreamMaskPart {
+    agent_run_id: String,
+    execution_epoch: i64,
+    event_type: &'static str,
+    adapter_kind: AdapterKind,
+    native_method: String,
+    /// The last frame minus its text, so a flushed tail keeps the native wire shape.
+    payload: Value,
+    masker: loom_core::runtime_failure::StreamSecretMasker,
+}
+
+/// Streamed narration is masked before any chunk is persisted or emitted. A credential
+/// that straddles two transport chunks therefore never leaves Core in fragments: the
+/// unsafe tail waits here until the part, the Run, or its cancel/exit closes it.
+static RUNTIME_STREAM_MASKS: std::sync::Mutex<BTreeMap<StreamMaskKey, StreamMaskPart>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+fn runtime_stream_masks() -> std::sync::MutexGuard<'static, BTreeMap<StreamMaskKey, StreamMaskPart>> {
+    RUNTIME_STREAM_MASKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn is_streamed_narration(event_type: &str) -> bool {
+    event_type == "agent.text.delta"
+}
+
+/// The events that genuinely close a narration part or its Run. A secret must never be
+/// split inside a live part, so only an explicit close (or an exit/cancel) finishes it.
+fn closes_streamed_part(event_type: &str) -> bool {
+    matches!(
+        event_type,
+        "agent.text.completed"
+            | "agent.text.boundary"
+            | "agent.text.block"
+            | "activity.completed"
+            | "runtime.turn.completed"
+            | "turn.state"
+    )
+}
+
+/// A native Turn terminal ends every part of that Run; a part close only ends its own.
+fn closes_streamed_run(event_type: &str, payload: &Value) -> bool {
+    event_type == "runtime.turn.completed"
+        || (event_type == "turn.state"
+            && matches!(
+                payload.get("status").and_then(Value::as_str),
+                Some("completed" | "failed" | "cancelled" | "interrupted")
+            ))
+}
+
+/// The native part a streamed narration frame belongs to. A closing frame only releases
+/// its own part, never a concurrently streaming one.
+fn stream_part_identity(payload: &Value) -> String {
+    payload
+        .get("itemId")
+        .or_else(|| payload.get("messageId"))
+        .or_else(|| payload.pointer("/item/id"))
+        .or_else(|| payload.get("sessionId"))
+        .and_then(Value::as_str)
+        .unwrap_or("anonymous")
+        .to_string()
+}
+
+/// Masks one streamed narration chunk in place, before it is persisted or emitted.
+/// Returns `false` when every byte is still held back, so the caller must not write or
+/// send an empty fragment.
+fn mask_streamed_runtime_text(
+    agent_run_id: &str,
+    execution_epoch: i64,
+    event_type: &'static str,
+    adapter_kind: AdapterKind,
+    native_method: &str,
+    payload: &mut Value,
+    redactor: Option<&loom_core::runtime_custom_api::CredentialRedactor>,
+) -> bool {
+    if !is_streamed_narration(event_type) {
+        return true;
+    }
+    let Some(text) = payload.get("delta").and_then(Value::as_str) else {
+        return true;
+    };
+    if text.is_empty() {
+        return false;
+    }
+    let text = text.to_string();
+    let part = stream_part_identity(payload);
+    let mut skeleton = payload.clone();
+    if let Some(object) = skeleton.as_object_mut() {
+        object.remove("delta");
+        object.remove("text");
+    }
+    let key = StreamMaskKey {
+        agent_run_id: agent_run_id.to_string(),
+        execution_epoch,
+        part: format!("{event_type}:{part}"),
+    };
+    let mut masks = runtime_stream_masks();
+    let redactor = redactor.cloned().unwrap_or_else(|| {
+        loom_core::runtime_custom_api::CredentialRedactor::from_values(Vec::new())
+    });
+    let entry = masks.entry(key).or_insert_with(|| StreamMaskPart {
+        agent_run_id: agent_run_id.to_string(),
+        execution_epoch,
+        event_type,
+        adapter_kind,
+        native_method: native_method.to_string(),
+        payload: skeleton.clone(),
+        masker: loom_core::runtime_failure::StreamSecretMasker::new(redactor),
+    });
+    entry.adapter_kind = adapter_kind;
+    entry.native_method = native_method.to_string();
+    entry.payload = skeleton;
+    let released = entry.masker.push(&text);
+    drop(masks);
+    let ready = !released.is_empty();
+    payload["delta"] = json!(released);
+    ready
+}
+
+/// A held tail that is now safe to persist and emit under its original event shape.
+struct StreamedRuntimeTail {
+    agent_run_id: String,
+    execution_epoch: i64,
+    event_type: &'static str,
+    adapter_kind: AdapterKind,
+    native_method: String,
+    payload: Value,
+}
+
+/// Closes held parts and reports their remaining safe text. `None` closes every Run, which
+/// is how a Runtime host loop guarantees it leaves no residue behind.
+fn take_streamed_runtime_tails(
+    agent_run_id: Option<&str>,
+    execution_epoch: Option<i64>,
+    part: Option<&str>,
+) -> Vec<StreamedRuntimeTail> {
+    let mut masks = runtime_stream_masks();
+    let keys: Vec<StreamMaskKey> = masks
+        .keys()
+        .filter(|key| {
+            agent_run_id.is_none_or(|run| key.agent_run_id == run)
+                && execution_epoch.is_none_or(|epoch| key.execution_epoch == epoch)
+                && part.is_none_or(|part| key.part == part)
+        })
+        .cloned()
+        .collect();
+    let mut tails = Vec::new();
+    for key in keys {
+        let Some(mut part) = masks.remove(&key) else {
+            continue;
+        };
+        let tail = part.masker.finish();
+        if tail.is_empty() {
+            continue;
+        }
+        part.payload["delta"] = json!(tail);
+        tails.push(StreamedRuntimeTail {
+            agent_run_id: part.agent_run_id,
+            execution_epoch: part.execution_epoch,
+            event_type: part.event_type,
+            adapter_kind: part.adapter_kind,
+            native_method: part.native_method,
+            payload: part.payload,
+        });
+    }
+    tails
+}
+
+async fn emit_streamed_runtime_tail(
+    core: &Core,
+    output: &mpsc::UnboundedSender<String>,
+    tail: StreamedRuntimeTail,
+) {
+    let StreamedRuntimeTail {
+        agent_run_id,
+        execution_epoch,
+        event_type,
+        adapter_kind,
+        native_method,
+        payload,
+    } = tail;
+    let recorded = persist_runtime_evidence(
+        core,
+        &agent_run_id,
+        execution_epoch,
+        None,
+        event_type,
+        &payload,
+        None,
+    )
+    .await;
+    let evidence = match recorded {
+        Ok(recorded) => {
+            for invalidation in &recorded.thought_invalidations {
+                emit_thought_block_invalidation(output, invalidation);
+            }
+            recorded.evidence
+        }
+        Err(error) => {
+            eprintln!(
+                "failed to persist held Runtime text for AgentRun {agent_run_id}: {error:#}"
+            );
+            if ExecutionEvidenceService::is_durable_runtime_evidence_event(event_type) {
+                return;
+            }
+            None
+        }
+    };
+    let event_type = evidence
+        .as_ref()
+        .map_or(event_type, |evidence| evidence.event_type.as_str());
+    emit(
+        output,
+        event_type,
+        json!({
+            "agentRunId": agent_run_id,
+            "executionEpoch": execution_epoch,
+            "adapterKind": adapter_kind,
+            "nativeMethod": native_method,
+            "evidenceId": evidence.as_ref().map(|evidence| evidence.id.as_str()),
+            "revision": evidence.as_ref().and_then(|evidence| evidence.revision),
+            "changeSequence": evidence.as_ref().and_then(|evidence| evidence.change_sequence),
+            "outputTruncated": evidence.as_ref().and_then(|evidence| evidence.output_truncated),
+            "payload": evidence.as_ref().map_or(&payload, |evidence| &evidence.payload),
+            "canonical": evidence.as_ref().and_then(|evidence| evidence.canonical.as_ref()),
+        }),
+    );
+}
+
+/// Flushes the safe tail of every held part for one Run. Called before a part-closing
+/// event, at Runtime exit and at cancel, so held text is never lost and never left behind.
+async fn flush_streamed_runtime_tails(
+    core: &Core,
+    output: &mpsc::UnboundedSender<String>,
+    agent_run_id: &str,
+    execution_epoch: i64,
+) {
+    for tail in take_streamed_runtime_tails(Some(agent_run_id), Some(execution_epoch), None) {
+        emit_streamed_runtime_tail(core, output, tail).await;
+    }
+}
+
+/// Closes only the part a closing frame names. A Run terminal closes every part of that
+/// Run; any other close never disturbs a part that is still streaming.
+async fn flush_closed_streamed_part(
+    core: &Core,
+    output: &mpsc::UnboundedSender<String>,
+    agent_run_id: &str,
+    execution_epoch: i64,
+    event_type: &str,
+    payload: &Value,
+) {
+    if closes_streamed_run(event_type, payload) {
+        flush_streamed_runtime_tails(core, output, agent_run_id, execution_epoch).await;
+        return;
+    }
+    if event_type == "turn.state" {
+        return;
+    }
+    let part = format!("agent.text.delta:{}", stream_part_identity(payload));
+    let tails = take_streamed_runtime_tails(Some(agent_run_id), Some(execution_epoch), Some(&part));
+    for tail in tails {
+        emit_streamed_runtime_tail(core, output, tail).await;
+    }
+}
+
 async fn process_codex_events(
     core: Arc<Core>,
     mut receiver: mpsc::UnboundedReceiver<CodexIncoming>,
@@ -24173,6 +24452,9 @@ async fn process_codex_events(
                 agent_run_id,
                 execution_epoch,
             } => {
+                // The native stream is over: release its held tail before the Run exits.
+                flush_streamed_runtime_tails(&core, &output, &agent_run_id, execution_epoch)
+                    .await;
                 process_agent_run_exit(
                     &core,
                     &output,
@@ -24249,6 +24531,9 @@ async fn process_pi_events(
                 execution_epoch,
                 failure,
             } => {
+                // The native stream is over: release its held tail before the Run exits.
+                flush_streamed_runtime_tails(&core, &output, &agent_run_id, execution_epoch)
+                    .await;
                 process_pi_agent_run_exit(
                     &core,
                     &output,
@@ -24446,7 +24731,24 @@ async fn process_agent_run_pi_message(
         )
         .await;
     }
-    for (event_type, payload) in runtime.normalize_events(&message).await {
+    for (event_type, mut payload) in runtime.normalize_events(&message).await {
+        // Mask the raw chunk before anything durable or public sees it; a credential that
+        // straddles this and the next chunk stays here until the part or the Run closes.
+        if !mask_streamed_runtime_text(
+            agent_run_id,
+            execution_epoch,
+            event_type,
+            AdapterKind::Pi,
+            &message_type,
+            &mut payload,
+            runtime.credential_redactor(),
+        ) {
+            continue;
+        }
+        if closes_streamed_part(event_type) {
+            flush_closed_streamed_part(core, output, agent_run_id, execution_epoch, event_type, &payload)
+                .await;
+        }
         let payload = runtime.redact_output(&payload);
         if event_type != "runtime.usage" {
             let recorded = persist_runtime_evidence(
@@ -25235,6 +25537,9 @@ async fn process_acp_events(
                 agent_run_id,
                 execution_epoch,
             } => {
+                // The native stream is over: release its held tail before the Run exits.
+                flush_streamed_runtime_tails(&core, &output, &agent_run_id, execution_epoch)
+                    .await;
                 if let Err(error) = {
                     let mut database = core.database.lock().await;
                     reconcile_compaction_observation_outbox(
@@ -25951,7 +26256,7 @@ async fn process_agent_run_acp_message(
             None
         }
     };
-    let (event_type, payload) = normalize_acp_event_with_completion(
+    let (event_type, mut payload) = normalize_acp_event_with_completion(
         adapter_kind,
         &method,
         &params,
@@ -25959,6 +26264,23 @@ async fn process_agent_run_acp_message(
     );
     if event_type == "runtime.usage" {
         return;
+    }
+    // Mask the raw chunk before anything durable or public sees it; a credential that
+    // straddles this and the next chunk stays here until the part or the Run closes.
+    if !mask_streamed_runtime_text(
+        agent_run_id,
+        execution_epoch,
+        event_type,
+        adapter_kind,
+        &method,
+        &mut payload,
+        runtime.credential_redactor(),
+    ) {
+        return;
+    }
+    if closes_streamed_part(event_type) {
+        flush_closed_streamed_part(core, output, agent_run_id, execution_epoch, event_type, &payload)
+            .await;
     }
     let payload = runtime.redact_output(&payload);
     let evidence = match persist_runtime_evidence(
@@ -27983,6 +28305,7 @@ async fn flush_runtime_usage(
 }
 
 async fn finish_runtime_monitoring_run(core: &Core, agent_run_id: &str, execution_epoch: i64) {
+    flush_streamed_runtime_tails(core, &core.output, agent_run_id, execution_epoch).await;
     core.runtime_usage
         .lock()
         .await
@@ -28386,8 +28709,25 @@ async fn process_agent_run_codex_message(
         )
         .await;
     }
-    let (event_type, payload) = codex::normalize_event(&method, &params);
+    let (event_type, mut payload) = codex::normalize_event(&method, &params);
     runtime.observe_agent_message(&method, &params).await;
+    // Mask the raw chunk before anything durable or public sees it; a credential that
+    // straddles this and the next chunk stays here until the part or the Run closes.
+    if !mask_streamed_runtime_text(
+        agent_run_id,
+        execution_epoch,
+        event_type,
+        AdapterKind::CodexCli,
+        &method,
+        &mut payload,
+        runtime.credential_redactor(),
+    ) {
+        return;
+    }
+    if closes_streamed_part(event_type) {
+        flush_closed_streamed_part(core, output, agent_run_id, execution_epoch, event_type, &payload)
+            .await;
+    }
     let payload = runtime.redact_output(&payload);
     let evidence = match persist_runtime_evidence(
         core,
@@ -28633,7 +28973,7 @@ async fn process_agent_run_codex_message(
             completed.turn_id, completed.status
         ),
     };
-    let error_detail = runtime.redact_text(&error_detail);
+    let error_detail = loom_core::runtime_failure::mask_runtime_text(&runtime.redact_text(&error_detail));
     let mut public_failure = (planned_outcome == RuntimeTerminalOutcome::Failed).then(|| {
         if completed.status == "failed" {
             loom_core::runtime_failure::public_codex_terminal_failure(
@@ -30037,6 +30377,8 @@ fn agent_run_public_failure(
     raw_detail: &str,
     sensitive_paths: &[(&Path, &str)],
 ) -> RuntimeFailureView {
+    // Public failure copy must never carry a credential from the raw Runtime detail.
+    let raw_detail = &loom_core::runtime_failure::mask_runtime_text(raw_detail);
     if error_code == "context_payload_too_large" {
         return loom_core::runtime_failure::context_payload_too_large_failure(runtime_kind);
     }

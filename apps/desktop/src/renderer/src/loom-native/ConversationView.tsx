@@ -28,7 +28,7 @@ import { splitQuote, type ArtifactQuote } from './artifact-quote'
 import { bottomUnreadCount, UnreadPill } from './UnreadPill'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia } from './EmptyState'
 import { useInterfaceLanguage, useUiText } from '../interface-language'
-import { runtimeFailureMessage } from '../RuntimeFailureNotice'
+import { RuntimeFailureNotice } from '../RuntimeFailureNotice'
 import { RuntimeInstallationGuide } from '../RuntimeInstallationGuide'
 import { runtimeInstallGuide } from '../runtime-install-guide'
 import { isNewConversationMemberAvailable, newConversationMemberStatus } from '../new-conversation-availability'
@@ -593,17 +593,19 @@ export function approvalStatusLabel(status: ActionApprovalView['status'], resolu
 
 /**
  * Mikka `components/workspace/issue-thread-panel.tsx:557-562` 的 `thread-failure`：失败是时间线里的
- * 一个条目，里面是「人话原因 + 错误码折叠 + 修复入口 + 重试」。原因取
- * `RuntimeFailureNotice.tsx` 的 `runtimeFailureMessage()`；没有结构化 failure 时退回共享的
+ * 一个条目，里面是「人话原因 + 错误码折叠 + 修复入口 + 重试」。有结构化 failure 时整块挂
+ * `RuntimeFailureNotice.tsx` 的 `RuntimeFailureNotice`（`agent-run` 版：原因一句、下一步一句、
+ * 折叠的技术诊断），技术诊断因此可达；没有结构化 failure 时退回共享的
  * `agentRunPresentation()` 短词（如「尚未配置 Runtime」），不自己另编一套。
  */
 export function RunFailure({ run, runs = [run], agent, sending, onRetry, onConfigure, onOpenRuntimeSetup, platform = null }: {
   run: AgentRunView; runs?: readonly AgentRunView[]; agent: AgentProfile | null; sending: boolean
   onRetry?(): void; onConfigure?(): void; onOpenRuntimeSetup?(): void; platform?: HostPlatformKey | null
 }) {
-  const reason = run.failure ? runtimeFailureMessage(run.failure) : agentRunPresentation(run).label
-  // 共享层状态不改：只把这一条用户可见短词换成可翻译文案，业务语义仍是「尚未配置」。
-  const reasonText = reason === '尚未配置运行端' ? uiAttribute('尚未配置 AI 引擎') : reason
+  // 没有结构化 failure 时的回退短词：共享层状态不改，只把这一条用户可见短词换成可翻译文案，
+  // 业务语义仍是「尚未配置」。
+  const fallbackReason = agentRunPresentation(run).label
+  const reasonText = fallbackReason === '尚未配置运行端' ? uiAttribute('尚未配置 AI 引擎') : fallbackReason
   const guidance = runRuntimeGuidance(agent)
   const adapter = agent?.runtimeConfiguration?.adapterKind ?? null
   // Mikka `messages/zh-CN.json:1047-1061`（`未检测到 Agent / 还没装 Agent / 怎么装 / 复制 {command}`）
@@ -613,7 +615,9 @@ export function RunFailure({ run, runs = [run], agent, sending, onRetry, onConfi
   const needsLogin = agent?.runtimeReadiness.blockers.some(blocker => /auth|login/.test(blocker.code)) ?? false
   const retryUx = manualRetryUx(run, runs)
   return <section className="ln-run-failure" role="alert" data-run-id={run.id} data-state="failed" aria-label="这次运行没有完成">
-    <p className="ln-run-failure-reason">{reasonText}</p>
+    {run.failure
+      ? <RuntimeFailureNotice failure={run.failure} presentation="agent-run"/>
+      : <p className="ln-run-failure-reason">{reasonText}</p>}
     {run.terminalReasonCode && <details className="ln-run-failure-code"><summary>错误码</summary><code>{run.terminalReasonCode}</code></details>}
     {guidance && !guidance.available && <p className="ln-run-failure-state">{uiAttribute('{0} · {1}。先配置好 AI 引擎，再重试这次请求。', agent?.displayName || uiAttribute('当前助手'), guidance.status)}</p>}
     {guide && guidance && !guidance.available && <details className="ln-run-failure-guide" data-slot="run-install-guide">
