@@ -3235,7 +3235,7 @@ mod secret_masker_tests {
         }
         output.push_str(&masker.finish());
         assert_eq!(output, "[REDACTED]");
-        assert!(!output.contains('A'));
+        assert!(!output.contains("AAA"));
     }
 
     #[test]
@@ -3253,7 +3253,7 @@ mod secret_masker_tests {
             output.push_str(&masker.push(" 后"));
             output.push_str(&masker.finish());
             assert_eq!(output, "前 [REDACTED] 后", "window {window}");
-            assert!(!output.contains('A'));
+            assert!(!output.contains("AAA"));
             assert_eq!(masker.finish(), "");
         }
     }
