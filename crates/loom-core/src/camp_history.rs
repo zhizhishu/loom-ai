@@ -297,7 +297,7 @@ impl ThreadHistoryService {
             .connection_mut()
             .transaction_with_behavior(TransactionBehavior::Deferred)?;
         let fence = load_run_fence(&transaction, run)?;
-        let mut camps = load_history_camps(&transaction, &fence)?;
+        let mut camps = load_history_camps(&transaction, &fence, &run.agent_id)?;
         if let Some(query) = query.as_deref() {
             let folded_query = fold_text(query);
             camps.retain(|camp| fold_text(&camp.camp_title).contains(&folded_query));
@@ -416,7 +416,7 @@ impl ThreadHistoryService {
             .connection_mut()
             .transaction_with_behavior(TransactionBehavior::Deferred)?;
         let fence = load_run_fence(&transaction, run)?;
-        let available = load_history_camps(&transaction, &fence)?;
+        let available = load_history_camps(&transaction, &fence, &run.agent_id)?;
         let available_ids = available
             .iter()
             .map(|camp| camp.camp_id.as_str())
@@ -698,16 +698,31 @@ fn load_run_fence(
         })
 }
 
+fn is_other_assistants_private_camp(
+    transaction: &Transaction<'_>,
+    camp_id: &str,
+    viewer_agent_id: &str,
+) -> Result<bool> {
+    let mut statement = transaction.prepare(
+        "SELECT agent_id FROM camp_member WHERE camp_id = ?1 AND status = 'active'",
+    )?;
+    let members = statement
+        .query_map([camp_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(members.len() == 1 && members[0] != viewer_agent_id)
+}
+
 fn load_history_camps(
     transaction: &Transaction<'_>,
     fence: &RunFence,
+    viewer_agent_id: &str,
 ) -> Result<Vec<HistoryThread>> {
-    if fence.live_directory {
-        return load_live_history_camps(transaction, &fence.current_camp_id);
-    }
-    let publication_cte = public_camp_message_publication_cte();
-    let sql = format!(
-        r#"
+    let mut camps = if fence.live_directory {
+        load_live_history_camps(transaction, &fence.current_camp_id)?
+    } else {
+        let publication_cte = public_camp_message_publication_cte();
+        let sql = format!(
+            r#"
         WITH {publication_cte}
         SELECT camp.id,
                COALESCE(snapshot.camp_title, camp.title),
@@ -734,25 +749,32 @@ fn load_history_camps(
           AND camp.deletion_operation_id IS NULL
         ORDER BY camp.id
         "#,
-    );
-    let mut statement = transaction.prepare(&sql)?;
-    statement
-        .query_map(
-            params![
-                fence.manifest_id,
-                fence.global_boundary,
-                fence.current_camp_id,
-            ],
-            |row| {
-                Ok(HistoryThread {
-                    camp_id: row.get(0)?,
-                    camp_title: row.get(1)?,
-                    last_visible_activity_at: row.get(2)?,
-                })
-            },
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(Into::into)
+        );
+        let mut statement = transaction.prepare(&sql)?;
+        statement
+            .query_map(
+                params![
+                    fence.manifest_id,
+                    fence.global_boundary,
+                    fence.current_camp_id,
+                ],
+                |row| {
+                    Ok(HistoryThread {
+                        camp_id: row.get(0)?,
+                        camp_title: row.get(1)?,
+                        last_visible_activity_at: row.get(2)?,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let mut visible = Vec::with_capacity(camps.len());
+    for camp in camps.drain(..) {
+        if !is_other_assistants_private_camp(transaction, &camp.camp_id, viewer_agent_id)? {
+            visible.push(camp);
+        }
+    }
+    Ok(visible)
 }
 
 // Same published public-message visibility as explicit history search (v10+):
@@ -803,7 +825,7 @@ fn resolve_camp_target(
             |_| Ok(()),
         )
         .optional()?;
-    if available.is_none() {
+    if available.is_none() || is_other_assistants_private_camp(transaction, camp_id, &run.agent_id)? {
         return Ok(None);
     }
     Ok(Some(ThreadTarget {
@@ -822,6 +844,11 @@ fn resolve_live_read_target(
     requested_camp_id: Option<&str>,
 ) -> Result<Option<ThreadTarget>> {
     let camp_id = requested_camp_id.unwrap_or(&fence.current_camp_id);
+    if camp_id != fence.current_camp_id
+        && is_other_assistants_private_camp(transaction, camp_id, &run.agent_id)?
+    {
+        return Ok(None);
+    }
     let boundary = transaction
         .query_row(
             "SELECT last_message_sequence FROM camp WHERE id = ?1 AND deletion_operation_id IS NULL",

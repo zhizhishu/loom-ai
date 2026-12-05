@@ -293,13 +293,21 @@ impl RuntimeProcessHost {
         }
     }
 
+    fn is_remote(&self) -> bool {
+        match self {
+            Self::Codex(host) => host.is_remote(),
+            Self::Acp(host) => host.is_remote(),
+            Self::Pi(host) => host.is_remote(),
+            #[cfg(all(test, feature = "extended-tests"))]
+            Self::Fake(_) => false,
+        }
+    }
+
     async fn shutdown_and_reap_until(&self, deadline: Instant) -> bool {
-        if let Self::Codex(host) = self
-            && host.is_remote()
-        {
+        if self.is_remote() {
             // One authenticated terminate/receipt operation owns the entire
             // budget; do not spend it on two consecutive network round trips.
-            return host.force_reap_until(deadline).await;
+            return self.force_reap_until(deadline).await;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         let reserve = std::cmp::min(Duration::from_millis(250), remaining / 4);
@@ -1003,7 +1011,7 @@ impl RuntimeOwnerRecordStore {
         // This file is an A-local OS recovery ledger. Remote process identity
         // and owner preparation are held by Core's remote tables and current
         // authenticated pipe receipts; a B PID/Job must never enter this ledger.
-        if matches!(host, RuntimeProcessHost::Codex(codex) if codex.is_remote()) {
+        if host.is_remote() {
             return Ok(());
         }
         let record = RuntimeOwnerRecord {
@@ -2212,8 +2220,10 @@ impl AgentRuntimeFleetManager {
                         && entry.compatibility.reuse_scope == compatibility.reuse_scope
                         && (entry.compatibility.policy != compatibility.policy
                             || (entry.state == FleetProcessState::Stopping
-                                && matches!(entry.host.as_ref(),
-                                    Some(RuntimeProcessHost::Codex(host)) if host.is_remote())))
+                                && entry
+                                    .host
+                                    .as_ref()
+                                    .is_some_and(RuntimeProcessHost::is_remote)))
                 })
                 .map(|(process_id, entry)| (process_id.clone(), entry.state))
                 .collect::<Vec<_>>();

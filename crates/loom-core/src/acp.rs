@@ -4131,6 +4131,10 @@ impl AcpHost {
         self.alive.load(Ordering::Acquire)
     }
 
+    pub(crate) fn is_remote(&self) -> bool {
+        self.remote_dsh.is_some()
+    }
+
     pub(crate) fn opencode_version_for_program(&self, identity: &str) -> Option<String> {
         (self.is_alive()
             && !self.protocol_violated.load(Ordering::Acquire)

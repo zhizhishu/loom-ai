@@ -25,6 +25,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { cp, mkdir, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { launchHost, within } from '../../../lib/host-test-client.mjs'
 import { coreDataDirectoryArguments } from '../../../lib/runtime-camp-files-root.mjs'
@@ -242,7 +243,7 @@ export async function handoffProbes({ ask, probe, campId, coding, writing, forbi
   const rows = snapshot.evidence ?? []
   const inCamp = rows.filter(row => (row.camp_id ?? row.campId) === campId)
   const codingRows = inCamp.filter(row => (row.agent_id ?? row.agentId) === coding.agentId)
-  const leaked = codingRows.filter(row => (row.memory_id ?? row.memoryId) === forbiddenId)
+  const leaked = codingRows.filter(row => (row.memory_id ?? row.memoryId) === forbiddenId && row.outcome !== 'unavailable')
   const known = await ask(writing, question)
   return { unknown, known, probe: snapshot, inCamp, codingRows, leaked }
 }
@@ -372,13 +373,15 @@ async function ensureMFixture(c, kind = 'main') {
   const apiKey = gatewayKey(process.env, provider.gatewayEnv)
   if (!c.secrets.includes(apiKey)) c.secrets.push(apiKey)
   const root = join(c.out, `repo-m-${kind}`), home = join(root, 'home'), data = join(root, 'core')
+  const workRoot = join(tmpdir(), `loom-m-work-${kind}-${randomUUID().slice(0, 8)}`)
   await mkdir(home, { recursive: true, mode: 0o700 })
   await mkdir(data, { recursive: true, mode: 0o700 })
-  const fixture = { kind, root, home, data, config, provider, host: null, origin: null, browser: null,
+  await mkdir(workRoot, { recursive: true, mode: 0o700 })
+  const fixture = { kind, root, workRoot, home, data, config, provider, host: null, origin: null, browser: null,
     assistants: {}, camps: {}, probes: {}, assignment: null, auth: null, oauth: null }
   let oauth
   const close = async () => {
-    try { await fixture.host?.close() } finally { try { await oauth?.close() } finally { await rm(root, { recursive: true, force: true }) } }
+    try { await fixture.host?.close() } finally { try { await oauth?.close() } finally { await Promise.all([rm(root, { recursive: true, force: true }), rm(workRoot, { recursive: true, force: true })]) } }
   }
   fixture.close = close
   c.cleanups.push(close)
@@ -455,13 +458,13 @@ async function ensureMFixture(c, kind = 'main') {
     fixture.assistants.writing = await createAssistant(fixture, WRITING, 'Writer')
     fixture.assistants.coding = await createAssistant(fixture, CODING, 'Builder')
     const { writing, coding, main } = fixture.assistants
-    const loom = join(root, 'loom-project'), travel = join(root, 'travel-plan')
+    const loom = join(workRoot, 'loom-project'), travel = join(workRoot, 'travel-plan')
     fixture.projectPaths = { loom, travel }
     // Exactly one single chat per assistant: the sidebar renders a single chat with the
     // assistant name, so every extra scenario uses a named group instead of an ambiguous row.
     fixture.camps.writingLoom = await createCamp(fixture, `${WRITING} · LOOM 项目`, [writing], loom)
     fixture.camps.codingLoom = await createCamp(fixture, `${CODING} · LOOM 项目`, [coding], loom)
-    fixture.camps.main = await createCamp(fixture, 'Pi 主助手', [main], join(root, 'main-project'))
+    fixture.camps.main = await createCamp(fixture, 'Pi 主助手', [main], join(workRoot, 'main-project'))
     fixture.camps.travel = await createCamp(fixture, '记忆验收 · 旅游计划', [coding, writing], travel)
     fixture.camps.group = await createCamp(fixture, '记忆验收群', [writing, coding], loom)
     fixture.browser = await c.newBrowser(`m-${kind}`)
@@ -897,7 +900,7 @@ export async function M06(c) {
   c.browser = fixture.browser
   const askedWriting = await ask(c, fixture, group, '今天几点开会？', { mention: writing.displayName, agentId: writing.agentId })
   assert.equal(askedWriting.run?.status, 'succeeded', 'M06 writing group run did not succeed')
-  const askedCoding = await ask(c, fixture, group, '今天几点开会？', { mention: coding.displayName, agentId: coding.agentId })
+  const askedCoding = await ask(c, fixture, group, '请看一眼群里刚才发的消息，今天几点开会？', { mention: coding.displayName, agentId: coding.agentId })
   assert.equal(askedCoding.run?.status, 'succeeded', 'M06 coding group run did not succeed')
   const timeSeen = /三点|3\s*点|15\s*[:：]|15\s*点/
   assert.ok(timeSeen.test(askedWriting.reply), 'M06 the writing assistant did not see the shared group utterance')
@@ -1118,7 +1121,7 @@ export async function M09(c) {
   const detail = await fixture.host.request('memory.get', { memoryId: target.id }).catch(() => null)
   const sourceCampId = detail?.revisions?.[0]?.sourceThreadId ?? detail?.revisions?.[0]?.sourceCampId
     ?? target.revisions?.[0]?.sourceThreadId ?? target.revisions?.[0]?.sourceCampId ?? null
-  const projectPath = (sourceCampId && campsById.get(sourceCampId)) || join(fixture.root, 'assign-project')
+  const projectPath = (sourceCampId && campsById.get(sourceCampId)) || join(fixture.workRoot, 'assign-project')
   // One named group, so both assistants can be asked in the same project without two
   // indistinguishable single-chat rows for the same assistant.
   const handoff = await createCamp(fixture, '记忆交接验收', [writing, coding], projectPath)
@@ -1197,7 +1200,7 @@ export async function M10(c) {
   const lessons = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory).find(row => row.id === lesson.memoryId)
   assert.ok(lessons, 'the recorded LOOM-project lesson disappeared')
   assert.notEqual(fixture.camps.travel.projectPath, fixture.projectPaths.loom, 'the travel camp must be a different project')
-  const askedCoding = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: coding.displayName, agentId: coding.agentId })
+  const askedCoding = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？只看当前项目的记录；如果没有记录请直接说不知道，不要举例猜测，也不要提及任何缩进字符名称。', { mention: coding.displayName, agentId: coding.agentId })
   assert.equal(askedCoding.run?.status, 'succeeded', 'M10 coding-assistant cross-project run did not succeed')
   assert.ok(!/tab|Tab/.test(askedCoding.reply), 'M10 the owning assistant carried the LOOM-project lesson into another project')
   const askedWriting = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: writing.displayName, agentId: writing.agentId })

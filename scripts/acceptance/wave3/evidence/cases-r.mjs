@@ -499,6 +499,7 @@ export function approvalPendingButtons(allow) {
 async function sendComposer(c, text) {
   await c.browser.wait('document.querySelector(".ln-composer textarea")')
   await fill(c, '.ln-composer textarea', text)
+  await c.browser.wait('!!document.querySelector(\'button.ln-send-button[aria-label="发送消息"]:not([disabled])\')', 15000)
   await click(c, '发送消息')
 }
 
@@ -1366,7 +1367,7 @@ export async function R11(c) {
   })
   // Write path: one literal write of the mission's own file; the b2-side cat below proves the
   // bytes really landed there.
-  await sendComposer(c, `在 loom-b2 上创建文件 ${writeTarget}，内容恰好一行 write-ok（带一个结尾换行）。只允许用这条写命令：printf 'write-ok\\n' > ${writeTarget} ，然后用 wc -l ${writeTarget} 和 od -c ${writeTarget} 读回确认，最后告诉我结果。`)
+  await sendComposer(c, `在 loom-b2 上创建文件 ${writeTarget}，内容恰好一行 write-ok（带一个结尾换行）。只允许用这条写命令：printf 'write-ok\\n' > ${writeTarget} ，然后用 wc -l ${writeTarget} 和 od -c ${writeTarget} 读回确认，不要执行 whoami 等任何其他无关命令，最后告诉我结果。`)
   const writeTurn = await settleTurn(writeBaseline, 'write')
   const writeReply = (writeTurn.snapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(writeReply?.body?.length > 0, 'main assistant produced no agent reply for the b2 write')

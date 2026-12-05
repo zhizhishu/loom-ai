@@ -1851,6 +1851,10 @@ impl PiHost {
         self.alive.load(Ordering::Acquire) && !self.poisoned.load(Ordering::Acquire)
     }
 
+    pub(crate) fn is_remote(&self) -> bool {
+        self.remote_settings.is_some()
+    }
+
     pub(crate) async fn is_quiescent(&self) -> bool {
         self.is_alive()
             && !self.streaming.load(Ordering::Acquire)

@@ -427,11 +427,16 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
 }
 
 async function discoverReady(fixture, kind) {
-  await fixture.host.request('runtime.product.check', { runtimeKind: kind })
   const deadline = Date.now() + 30000
+  let lastCheckAt = 0
   while (!(await fixture.host.request('runtime.installations.list')).some(row => row.adapterKind === kind && row.snapshot?.probeStatus === 'ready')) {
     assert.ok(Date.now() < deadline, `supplied ${kind} executable did not pass the real Core discovery`)
-    await sleep(100)
+    if (Date.now() - lastCheckAt >= 1500) {
+      lastCheckAt = Date.now()
+      const check = await fixture.host.request('runtime.product.check', { runtimeKind: kind }).catch(() => null)
+      if (check?.ready === true) continue
+    }
+    await sleep(200)
   }
 }
 
