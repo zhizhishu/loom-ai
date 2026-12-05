@@ -1,9 +1,7 @@
 # LOOM V2：参考项目固定版本、借鉴边界与索引
 
-> **REFERENCE_INDEX / 固定源码身份与借鉴边界。** 镜像原位只读，不自动更新。此页不维护实施状态；用户后来批准的受管 Pi Purge 适配/隔离封包与真实验证看 [当前实施](../../LOOM-IMPLEMENTATION.md)，不能用旧研究时点的“未运行”覆盖实测。
-> 所有 40 位 SHA 是通过本机 git rev-parse HEAD 验证的**本地快照**，不是宣称远端 main 最新。未来每次工兵参考必须用下面 pinned commit；URL 只用于溯源，不替代本地源码证据。
-> **2026-11-18 分级（用户决定）**：**Mikka、PiBot 是主体，源码直接复用**；其余条目是参考零件。每层具体用哪个文件见 [LOOM-ARCHITECTURE.md](LOOM-ARCHITECTURE.md) §3。
-> **PiBot 本机镜像注意**：`../_references/pibot` 的当前 checkout 已是 `6741737b8c0f0bfc45b92f1dcb0bb4d074f28666`（2026-11-18 更新），下表锁定的 `8b9f3d7…` 仍在其历史中；工兵引用以下表 pinned commit 为准，要改锁先报 Root。
+> **REFERENCE_INDEX / 源码身份与借鉴边界（2026-12-04 更新：一律以本机磁盘当前 HEAD 为准）。** 镜像原位只读，严禁联网 clone/fetch/pull。2026-11-18 下表 SHA 仅作历史溯源，**严禁按旧 SHA 回退或抄老代码**，全部以本机磁盘当前最新 HEAD 为准（同时纳入本地 MIT 仓 RokBot `_artifacts/reference-repos/rokbot` 用于互动画布与多端能力）。
+> **分级（用户决定）**：**Mikka、PiBot 是主体，DSH（Office 技能）、RokBot（Canvas 画布）、MOVO（图表 PPT）、cospan 等按需直接复用**；全部本地参考仓均为 MIT，放心复用不自研。
 >
 > 原总入口 [LOOM V2 MASTER](archive/plans-2026-11-18/LOOM-V2-MASTER-PLAN.md)（已归档），原始 27 页 PDF《LOOM 深度架构研究与正式开工计划》是用户认可的架构主蓝图；其原文件在当前 ChatGPT 对话附件中，**本地未发现同名 PDF 路径，不能假称已复制到 Windows**。本地 [原 2026-11-15 深度讨论](archive/plans-2026-11-18/research/architecture-discussion-master-plan-2026-11-15.md) 作为带源码依据的研究补充而非施工主计划。
 

@@ -1,17 +1,18 @@
-# LOOM 交接书（唯一现行版）
+# LOOM 交接书（历史参考 · 施工入口已迁至唯一总蓝图）
 
-> **下一位施工者从这里开始。** 读法：本页 → [LOOM-ARCHITECTURE.md](LOOM-ARCHITECTURE.md)（尤其 §3 复用总表）→ 根 `TASK.md` → `PROJECT_CONTEXT.md` → [参考锁](LOOM-V2-REFERENCE-LOCK.md) → [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)（进度唯一真源）→ 验收看 [LOOM-ACCEPTANCE.md](LOOM-ACCEPTANCE.md)。
->
-> 本页取代 `mindkit-handoff-2026-11-13.md`、`mindkit-handoff-2026-11-18.md`、`MASTER-HANDOFF-2026-10-28.md` 及各阶段交接（已归档到 [archive/plans-2026-11-18](archive/plans-2026-11-18/README.md)），其中已验证的事实不作废。
+> **⚠️ 2026-12-04 更新声明（已退役旧禁令）**：本页 2026-11-18 的若干临时限制已经由用户最新拍板更新并统一收口至本地唯一施工蓝图 `_handoff/LOOM-终极计划书.md` 与根记忆 `PROJECT_CONTEXT.md` / `TASK.md`：
+> - **四端测试放开**：Pi / Codex / DSH / **Claude Code** 四端在 **Colab 隔离机** 上全部放开测试（需同时配 `LOOM_CLAUDE_RUNTIME_ENABLED=1` 与验收 Runner `r.claudeRuntimeEnabled`）；**唯一禁区是用户本地 Win11**（本机不编译、不起服务、不装依赖、不调本机 Claude CLI）。
+> - **测试与开发机**：重编译与 Linux 验收在 **Colab 隔离机** 执行，终验打包走 GitHub Actions；DE-BERO 仅保留正式服务，不再作为日常开发容器。
+> - **依赖与参考**：npm/Python/Rust/LibreOffice/poppler/中文字体按需直装；本地开源参考仓全部为 MIT（含 Mikka、PiBot、DSH、RokBot、MOVO、cospan 等），**一律以本地磁盘当前 HEAD 为准**，严禁联网拉取参考仓。
+> - **唯一标准单仓**：`skill-cli/loom/` 为唯一项目根与活动 Git 仓，不再使用 `_worktrees/relay` 双仓套娃。
 
-## 1. 用户的话（不要再理解偏）
+## 1. 用户核心意图（以 2026-12 最新拍板为准）
 
-- “Mikka 和 PiBot 为主，其它是参考。”
-- “UI 就是我们现在这个，很满意了。”
+- “Mikka 和 PiBot 为主，其它是参考（并直接复用 DSH Office 技能、RokBot 互动画布等本地 MIT 仓）。”
+- “UI 就是我们现在这个，很满意了（聊天图表、文案词表、报错防泄 Key 直接学 Mikka）。”
 - “Pi 和 Pi Purge 是内置的，可以理解为主助手，也可以操控 B，四个端口。”
-- “之前老是说开源，不舍得用。”参考快照许可已统一为 MIT，**Mikka、PiBot 等上游代码可以整段照抄**，许可不确定不再是自己写的理由。
-- “Claude 依然禁用，Claude CLI 容易封号。”开发、测试、验收都不调用 Claude CLI。
-- “直接在 DE-BERO 沙箱那边模拟我环境实现。”“以 DE-BERO 验收吧，Bero 走通了 Win 不难，GitHub 镜像多构建一个。”“最终我希望跑到云上。”
+- “参考快照许可已统一为 MIT，**Mikka、PiBot、DSH、RokBot 等上游代码可以整段照抄复用，不要自己造轮子**。”
+- “四端在 Colab 隔离机上随便测，绝不动本机 Win11；DE-BERO 只留正式服务。”
 
 ## 2. 复用硬规则（每个施工 Agent 的 READ FIRST）
 
@@ -23,8 +24,8 @@
 6. **数据只进一个 Core。** 移植 Mikka/PiBot 逻辑时，存储落到 Rust Core + SQLite；不另跑 Postgres、不另起 PiBot Center、不建第二套调度。
 7. **依赖版本跟随用户实际安装版本**（DSH `0.2.0-rc.2`、固定 Pi 版本），仓内不另锁旧版。注意系统 PATH 上的 `dsh --version` 仍报 `0.1.5-rc.2`，不要误判。
 8. **既有纪律不变**：只认原始回执；失败记录不改写；不碰 64851 / 64852、日常 userData 和正式数据；DE-BERO 只用自己建的独立容器、不动已有容器；不 `reset`、不清理用户 WIP；未经用户同意不推送远端。
-9. **不调用 Claude CLI**：Claude Code 运行端禁用，开发与测试也不拿它当工兵或验收对象。
-10. **在 DE-BERO 沙箱开发和验收**（见 §3.1）；Windows 包走 GitHub 镜像 Actions；终态上云，Core 不依赖 Windows 本机路径。
+9. **四端测试（2026-12 更新）**：产品默认禁用 Claude Code，但在 **Colab 隔离机** 放开 Pi / Codex / DSH / Claude Code 四端全量测试（`LOOM_CLAUDE_RUNTIME_ENABLED=1` + Runner `r.claudeRuntimeEnabled`）；绝不动用户本地 Win11。
+10. **在 Colab 隔离机开发和验收**：重编译、Linux 测试与 118 项验收在 Colab 执行；Windows/iOS 打包走 GitHub Actions；DE-BERO 仅保留正式服务。
 11. 阶段结果只更新根 `TASK.md` / `LOG.md` / `LOOM-IMPLEMENTATION.md`，**不再新建计划书或交接书**；需要改计划就改本页三件套。
 
 ## 2.1 本轮候选分支合并闸
