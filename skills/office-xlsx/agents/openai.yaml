@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Office xlsx'
+  short_description: 'Create, edit and validate Office xlsx files'
+  default_prompt: 'Use $office-xlsx to create, edit, and verify the requested document.'

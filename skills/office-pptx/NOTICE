@@ -1,0 +1,6 @@
+DSH Office skills - MIT, Copyright (c) 2026 DeepSeek
+Upstream: deepseek-harness @ 3a3519f292c0a15a2567c56c48adc314d8177cbf
+Copied: packages/skill/skill-office/assets/office-pptx/SKILL.md
+Python environment: packages/skill/skill-office/src/index.ts (user environment)
+Workflow adapter: packages/document/tool-office/src/index.ts, formats.ts; packages/document/office-kit/src/output.ts
+Adaptation: Cordis/officeKit private npm service unavailable in LOOM; use installed Python authoring libraries and system soffice/pdftoppm. All authoring and self-check guidance retained. scripts/office.py is the thin CLI operation adapter, not a replacement Office engine.

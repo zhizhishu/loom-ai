@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Office docx'
+  short_description: 'Create, edit and validate Office docx files'
+  default_prompt: 'Use $office-docx to create, edit, and verify the requested document.'

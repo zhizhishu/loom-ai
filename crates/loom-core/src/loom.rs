@@ -1242,11 +1242,26 @@ pub struct LoomArtifactPreviewResult {
     pub size_bytes: i64,
     pub sha256: String,
     pub text: Option<String>,
-    /// Standard base64 of the archived bytes, only when `media_type` is set.
+    /// Standard base64 of the body `media_type` names: the archived bytes for a media hit, and the
+    /// rendered PDF for a DOCX hit (`media_type` is then `application/pdf`, never the source zip).
     pub bytes_base64: Option<String>,
     /// Canonical media type judged from the immutable `relative_path` extension, not from the
     /// recorded `content_type` (that stays display metadata, never a security boundary).
+    ///
+    /// A DOCX hit is judged from its own whitelisted MIME and then overwritten with
+    /// `application/pdf` once the conversion succeeded; a failed conversion keeps the judged MIME
+    /// so the field stays a pure function of the path, and `preview_error` says why there are no
+    /// PDF bytes. XLSX keeps its spreadsheet MIME and its archived bytes.
     pub media_type: Option<String>,
+    /// Standard base64 of the verified archived original, beside a rendered Office preview only:
+    /// DOCX (real PDF bytes above) and PPTX (per-page images). The Owner can still download the
+    /// source file when rendering is unavailable. `None` for every other kind, including XLSX,
+    /// whose archived bytes already ride `bytes_base64`.
+    pub original_bytes_base64: Option<String>,
+    /// Why an Office preview could not be rendered (missing LibreOffice/poppler, invalid package,
+    /// incomplete PDF, or a converter failure). `None` on success and for kinds that need no
+    /// conversion; it never replaces the original bytes, which stay downloadable above.
+    pub preview_error: Option<String>,
     pub unavailable_reason: Option<LoomArtifactPreviewUnavailableReason>,
 }
 
@@ -1256,17 +1271,32 @@ const MAX_ARTIFACT_PREVIEW_BYTES: i64 = 256 * 1024;
 /// previews, so a screenshot, short recording or PDF report is viewable without a second, larger budget.
 const MAX_ARTIFACT_MEDIA_PREVIEW_BYTES: i64 = 8 * 1024 * 1024;
 
-/// Canonical media type for an archived media file, or `None` when it is not on the whitelist.
+/// The Office document kinds that render through the isolated LibreOffice profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArtifactPreviewOffice {
+    Docx,
+    Pptx,
+}
+
+/// Office kind judged from the immutable `relative_path` extension only, last segment first.
 ///
-/// The immutable `relative_path` extension is the only input: extension whitelisting keeps SVG and
-/// HTML out (both can execute), and a missing or wrong recorded `content_type` never decides.
-fn artifact_preview_is_pptx(relative_path: &str) -> bool {
-    relative_path
+/// `docx` renders to real PDF bytes; `pptx` keeps the existing per-page image path.
+fn artifact_preview_office(relative_path: &str) -> Option<ArtifactPreviewOffice> {
+    // Judge the last segment only, so a directory named `report.docx/` cannot whitelist a text file.
+    let file_name = relative_path
         .rsplit(['/', '\\'])
         .next()
-        .unwrap_or(relative_path)
-        .rsplit_once('.')
-        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("pptx"))
+        .unwrap_or(relative_path);
+    let (_, extension) = file_name.rsplit_once('.')?;
+    if extension.is_empty() || extension.len() > 5 {
+        return None;
+    }
+    // ASCII-only folding: a non-ASCII "extension" is never one of these literals.
+    match extension.to_ascii_lowercase().as_str() {
+        "docx" => Some(ArtifactPreviewOffice::Docx),
+        "pptx" => Some(ArtifactPreviewOffice::Pptx),
+        _ => None,
+    }
 }
 
 fn artifact_preview_media_type(relative_path: &str) -> Option<&'static str> {
@@ -1288,6 +1318,9 @@ fn artifact_preview_media_type(relative_path: &str) -> Option<&'static str> {
         "webp" => Some("image/webp"),
         "gif" => Some("image/gif"),
         "pdf" => Some("application/pdf"),
+        // The DOCX MIME is the recognition result; a successful conversion is reported as
+        // `application/pdf` because that is what `bytesBase64` then holds.
+        "docx" => Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
         "xlsx" => Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         "mp4" => Some("video/mp4"),
         "mov" => Some("video/quicktime"),
@@ -3823,6 +3856,8 @@ pub fn artifact_preview(
                         pptx_preview: None,
                         bytes_base64: None,
                         media_type: None,
+                        original_bytes_base64: None,
+                        preview_error: None,
                         unavailable_reason: None,
                     },
                 ))
@@ -3844,10 +3879,13 @@ pub fn artifact_preview(
     // A whitelisted media file gets its own ceiling and its own body; everything else keeps the
     // text rules untouched. Judged from the recorded path, never from the recorded content type.
     let media_type = artifact_preview_media_type(&preview.relative_path);
+    // DOCX/PPTX are Office documents, not media bodies: the same input ceiling applies, but their
+    // bytes are rendered instead of handed out (DOCX) or paged (PPTX).
+    let office = artifact_preview_office(&preview.relative_path);
     // The judged type is a pure function of the immutable path, so it is reported even when the
     // bytes turn out to be missing or oversized: the client still learns what the file is.
     preview.media_type = media_type.map(str::to_string);
-    let size_limit = if media_type.is_some() || artifact_preview_is_pptx(&preview.relative_path) {
+    let size_limit = if media_type.is_some() || office.is_some() {
         MAX_ARTIFACT_MEDIA_PREVIEW_BYTES
     } else {
         MAX_ARTIFACT_PREVIEW_BYTES
@@ -3881,14 +3919,40 @@ pub fn artifact_preview(
         None => {
             preview.unavailable_reason = Some(LoomArtifactPreviewUnavailableReason::NotArchived);
         }
-        Some(bytes) if artifact_preview_is_pptx(&preview.relative_path) => {
+        Some(bytes) if office == Some(ArtifactPreviewOffice::Pptx) => {
             if bytes.len() as i64 != preview.size_bytes {
                 return Err(LoomCommandError::rejection(
                     LOOM_EVIDENCE_UNREADABLE,
                     format!("evidence {artifact_id} archived bytes do not match the registered size"),
                 ));
             }
+            // The page path keeps the archived source downloadable beside the slide images.
+            preview.original_bytes_base64 = Some(STANDARD.encode(&bytes));
             preview.pptx_preview = Some(pptx_preview::render_pptx_preview(&bytes));
+        }
+        // A DOCX hit answers with a real PDF: the judged MIME is replaced by `application/pdf`
+        // only when the converter produced validated PDF bytes, and any failure keeps the source
+        // downloadable instead of ever handing the archived zip over as "PDF".
+        Some(bytes) if office == Some(ArtifactPreviewOffice::Docx) => {
+            if bytes.len() as i64 != preview.size_bytes {
+                return Err(LoomCommandError::rejection(
+                    LOOM_EVIDENCE_UNREADABLE,
+                    format!("evidence {artifact_id} archived bytes do not match the registered size"),
+                ));
+            }
+            preview.original_bytes_base64 = Some(STANDARD.encode(&bytes));
+            match pptx_preview::render_docx_pdf(&bytes) {
+                pptx_preview::OfficePdfPreview::Ready(pdf) => {
+                    preview.media_type = Some("application/pdf".into());
+                    preview.bytes_base64 = Some(STANDARD.encode(&pdf));
+                }
+                pptx_preview::OfficePdfPreview::MissingDependency(missing) => {
+                    preview.preview_error = Some(format!("missing dependency: {missing}"));
+                }
+                pptx_preview::OfficePdfPreview::Failed(error) => {
+                    preview.preview_error = Some(format!("conversion failed: {error}"));
+                }
+            }
         }
         Some(bytes) => match media_type {
             // The verified channel already checked the digest; the length is checked again against
@@ -10577,6 +10641,8 @@ mod tests {
             pptx_preview: None,
             bytes_base64: None,
             media_type: None,
+            original_bytes_base64: None,
+            preview_error: None,
             unavailable_reason: None,
         };
         assert_eq!(preview(&database, &mission_id, &first.artifact_id).unwrap(), expected);
@@ -10803,6 +10869,9 @@ mod tests {
             ("recording.mov", b"video mov".to_vec(), "video/quicktime"),
             ("recording.webm", b"video webm".to_vec(), "video/webm"),
             ("recording.mkv", b"video mkv".to_vec(), "video/x-matroska"),
+            // XLSX stays exactly as it was: archived bytes in `bytesBase64`, no Office rendering
+            // and no original-bytes field to duplicate them.
+            ("table.xlsx", b"PK\x03\x04xlsx".to_vec(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         ] {
             std::fs::write(workspace.join(path), &bytes).unwrap();
             let artifact = register(&mut database, &mission_id, path);
@@ -10810,6 +10879,8 @@ mod tests {
             assert_eq!(result.media_type.as_deref(), Some(media_type), "{path}");
             assert_eq!(result.text, None, "{path} must not be served as text");
             assert_eq!(result.unavailable_reason, None, "{path}");
+            assert_eq!(result.original_bytes_base64, None, "{path} carries no rendered Office original");
+            assert_eq!(result.preview_error, None, "{path} needs no conversion");
             assert_eq!(
                 result.bytes_base64.as_deref(),
                 Some(base64::engine::general_purpose::STANDARD.encode(&bytes).as_str()),
@@ -10828,6 +10899,8 @@ mod tests {
             let result = preview(&database, &artifact.artifact_id);
             assert_eq!(result.media_type, None, "{path}");
             assert_eq!(result.bytes_base64, None, "{path}");
+            assert_eq!(result.original_bytes_base64, None, "{path}");
+            assert_eq!(result.preview_error, None, "{path}");
             assert_eq!(result.text, Some(format!("<p>{path}</p>")), "{path}");
         }
         // The media ceiling is 8 MiB and, like the text one, refuses before any storage read.
@@ -10841,6 +10914,8 @@ mod tests {
         .unwrap();
         let too_large = preview(&database, &huge.artifact_id);
         assert_eq!(too_large.bytes_base64, None);
+        assert_eq!(too_large.original_bytes_base64, None);
+        assert_eq!(too_large.preview_error, None);
         assert_eq!(
             too_large.media_type.as_deref(),
             Some("image/png"),
@@ -10871,10 +10946,187 @@ mod tests {
         let legacy = preview(&database, "legacy_media_artifact");
         assert_eq!(legacy.text, None);
         assert_eq!(legacy.bytes_base64, None);
+        assert_eq!(legacy.original_bytes_base64, None);
+        assert_eq!(legacy.preview_error, None);
         assert_eq!(legacy.media_type.as_deref(), Some("image/png"));
         assert_eq!(
             legacy.unavailable_reason,
             Some(LoomArtifactPreviewUnavailableReason::NotArchived)
+        );
+    }
+
+    /// `.docx` joins `.pptx` as a previewable Office document, judged from the immutable path
+    /// extension only: the DOCX MIME is recognized for the type/ceiling decision, while a
+    /// successful conversion is what turns `mediaType` into `application/pdf`.
+    #[test]
+    fn artifact_preview_recognizes_docx_as_an_office_document_by_extension() {
+        for path in ["report.docx", "REPORT.DOCX", "dir\\nested\\报告.Docx"] {
+            assert_eq!(
+                artifact_preview_office(path),
+                Some(ArtifactPreviewOffice::Docx),
+                "{path}"
+            );
+        }
+        for path in ["slides.pptx", "SLIDES.PPTX", "dir/slides.Pptx"] {
+            assert_eq!(
+                artifact_preview_office(path),
+                Some(ArtifactPreviewOffice::Pptx),
+                "{path}"
+            );
+        }
+        // A directory that merely looks like a document, a longer suffix and a bare word are not.
+        for path in ["report.docx/notes.md", "report.docx.bak", "docx", "", "report.pdf"] {
+            assert_eq!(artifact_preview_office(path), None, "{path}");
+        }
+        let docx_media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        assert_eq!(artifact_preview_media_type("report.docx"), Some(docx_media_type));
+        // Existing media recognition is unchanged, and SVG/HTML stay out of the whitelist.
+        assert_eq!(artifact_preview_media_type("report.pdf"), Some("application/pdf"));
+        assert_eq!(
+            artifact_preview_media_type("table.xlsx"),
+            Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        );
+        for path in ["diagram.svg", "page.html"] {
+            assert_eq!(artifact_preview_media_type(path), None, "{path}");
+        }
+    }
+
+    /// A DOCX hit that cannot be converted keeps the verified original downloadable and never
+    /// hands the source zip over as a PDF: `previewError` explains the failure, `bytesBase64` is
+    /// absent, and the judged DOCX MIME stays a pure function of the path.
+    #[test]
+    fn artifact_preview_docx_failure_keeps_the_archived_original_and_never_serves_pdf() {
+        use base64::Engine as _;
+
+        let mut database = fixture();
+        let mission_id = create_mission(&mut database, "LOOM artifact docx preview");
+        plan_import(&mut database, plan_input(&mission_id)).unwrap();
+        let preview = |database: &OwnedTestDatabase, artifact_id: &str| {
+            artifact_preview(
+                database,
+                database.directory(),
+                LoomArtifactPreviewInput {
+                    mission_id: mission_id.clone(),
+                    artifact_id: artifact_id.into(),
+                },
+            )
+            .unwrap()
+        };
+        let docx_media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let workspace = mission_workspace(database.connection(), &mission_id).unwrap();
+        // Not a ZIP at all: the package parse refuses this before any converter lookup, so the
+        // result is the same on a machine that happens to have LibreOffice installed.
+        let original = b"not an OOXML package".to_vec();
+        std::fs::write(workspace.join("report.docx"), &original).unwrap();
+        let artifact = register(&mut database, &mission_id, "report.docx");
+        let result = preview(&database, &artifact.artifact_id);
+        assert_eq!(
+            result.media_type.as_deref(),
+            Some(docx_media_type),
+            "assertion the judged DOCX MIME stays a pure function of the path"
+        );
+        assert_eq!(
+            result.bytes_base64, None,
+            "assertion the archived zip is never served as PDF bytes"
+        );
+        assert_eq!(result.text, None, "assertion a DOCX hit never falls back to text");
+        assert_eq!(result.unavailable_reason, None);
+        assert_eq!(
+            result.preview_error.as_deref(),
+            Some("conversion failed: office zip cannot be parsed")
+        );
+        assert_eq!(
+            result.original_bytes_base64.as_deref(),
+            Some(base64::engine::general_purpose::STANDARD.encode(&original).as_str()),
+            "assertion the verified original stays downloadable beside the failure"
+        );
+
+        // The 8 MiB ceiling still refuses before any conversion, and no preview field is filled.
+        let oversized = vec![0u8; MAX_ARTIFACT_MEDIA_PREVIEW_BYTES as usize + 1];
+        std::fs::write(workspace.join("huge.docx"), &oversized).unwrap();
+        let huge = register(&mut database, &mission_id, "huge.docx");
+        std::fs::remove_file(
+            database.directory().join("managed-blobs").join("sha256")
+                .join(&huge.sha256[..2]).join(&huge.sha256),
+        )
+        .unwrap();
+        let too_large = preview(&database, &huge.artifact_id);
+        assert_eq!(too_large.bytes_base64, None);
+        assert_eq!(too_large.original_bytes_base64, None);
+        assert_eq!(too_large.preview_error, None);
+        assert_eq!(too_large.media_type.as_deref(), Some(docx_media_type));
+        assert_eq!(
+            too_large.unavailable_reason,
+            Some(LoomArtifactPreviewUnavailableReason::TooLarge)
+        );
+
+        // An unarchived DOCX is not_archived: it is neither converted nor explained as a failure.
+        let (sha256, size_bytes) = artifact_digest(&workspace.join("report.docx")).unwrap();
+        database
+            .connection()
+            .execute(
+                "INSERT INTO loom_artifact(artifact_id,plan_id,task_id,agent_run_id,
+                     relative_path,sha256,size_bytes,content_type,creator_id,created_at)
+                 SELECT ?1, plan_id, NULL, NULL, 'legacy-report.docx', ?2, ?3, NULL, 'local_user', ?4
+                 FROM loom_plan WHERE mission_id=?5",
+                params![
+                    "legacy_docx_artifact",
+                    &sha256,
+                    size_bytes,
+                    chrono::Utc::now().to_rfc3339(),
+                    &mission_id
+                ],
+            )
+            .unwrap();
+        let legacy = preview(&database, "legacy_docx_artifact");
+        assert_eq!(
+            legacy.unavailable_reason,
+            Some(LoomArtifactPreviewUnavailableReason::NotArchived)
+        );
+        assert_eq!(legacy.bytes_base64, None);
+        assert_eq!(legacy.original_bytes_base64, None);
+        assert_eq!(legacy.preview_error, None);
+        assert_eq!(legacy.media_type.as_deref(), Some(docx_media_type));
+    }
+
+    /// The PPTX page path is unchanged: an unreadable package still answers through
+    /// `pptxPreview`, and the verified original rides `originalBytesBase64` without ever claiming
+    /// PDF bytes or a media-channel preview error.
+    #[test]
+    fn artifact_preview_pptx_keeps_the_page_path_and_the_archived_original() {
+        use base64::Engine as _;
+
+        let mut database = fixture();
+        let mission_id = create_mission(&mut database, "LOOM artifact pptx preview");
+        plan_import(&mut database, plan_input(&mission_id)).unwrap();
+        let workspace = mission_workspace(database.connection(), &mission_id).unwrap();
+        let original = b"not an OOXML package".to_vec();
+        std::fs::write(workspace.join("slides.pptx"), &original).unwrap();
+        let artifact = register(&mut database, &mission_id, "slides.pptx");
+        let result = artifact_preview(
+            &database,
+            database.directory(),
+            LoomArtifactPreviewInput {
+                mission_id: mission_id.clone(),
+                artifact_id: artifact.artifact_id.clone(),
+            },
+        )
+        .unwrap();
+        // Whether LibreOffice is installed decides which failure status this is; both carry no
+        // slides, so the assertion never depends on the machine's PATH or starts a process.
+        let pptx = result.pptx_preview.expect("the PPTX page path still answers");
+        assert!(
+            pptx.status == "missing_dependency" || pptx.status == "conversion_failed",
+            "{}",
+            pptx.status
+        );
+        assert!(pptx.slides.is_empty());
+        assert_eq!(result.bytes_base64, None);
+        assert_eq!(result.media_type, None);
+        assert_eq!(result.preview_error, None);
+        assert_eq!(
+            result.original_bytes_base64.as_deref(),
+            Some(base64::engine::general_purpose::STANDARD.encode(&original).as_str())
         );
     }
 
