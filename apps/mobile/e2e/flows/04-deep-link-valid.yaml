@@ -1,0 +1,16 @@
+appId: ${APP_ID}
+name: D2 I06 valid thread deep link
+---
+# Runner pre-step BEFORE this flow (app signed in, after 02b):
+#   xcrun simctl openurl booted 'loom://thread/ios-acceptance-02'
+# The valid link replaces the route with the second fixture thread.
+# This flow deliberately ENDS on the Notes detail screen: 05-deep-link-invalid
+# then opens the invalid link from a detail screen and must require home as
+# the outcome. No test-side navigation is performed here to set that up.
+- extendedWaitUntil:
+    visible: '.*Mock Host - Notes.*'
+    timeout: 20000
+- assertVisible: 'Message this thread'
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: I06-valid

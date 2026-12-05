@@ -37,7 +37,7 @@ permissions:
 
 concurrency:
   group: loom-v2-e3-linux-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   personal-linux:
@@ -220,7 +220,7 @@ jobs:
           name: loom-v2-e3-linux-node-pair-tls-${{ env.LOOM_SOURCE_COMMIT }}
           path: ${{ runner.temp }}/loom-v2-e3/node-pair-tls-tap.txt
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
       - name: Package the standalone Linux Node kit
         shell: bash
@@ -251,7 +251,7 @@ jobs:
           name: loom-node-linux-${{ env.LOOM_SOURCE_COMMIT }}
           path: out/loom-node-linux-${{ env.LOOM_SOURCE_COMMIT }}.tar.gz
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
       - name: Verify reviewed computer helper
         run: python3 -m unittest discover -s resources/computer -v
@@ -452,4 +452,4 @@ jobs:
           name: loom-paired-device-linux-${{ env.LOOM_SOURCE_COMMIT }}
           path: ${{ runner.temp }}/loom-paired-device-evidence
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7

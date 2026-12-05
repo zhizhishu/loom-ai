@@ -2,14 +2,9 @@ name: LOOM container candidate
 
 # Linux x64 Host+Web container candidate.
 #
-# Registration is deliberately narrow:
-#   * workflow_dispatch: builds the dispatched commit; publishes only when the
-#     `publish` input is true.
-#   * push: only on the approved candidate branch and only when the container
-#     files change. It never runs for main, pull requests, pull_request_target,
-#     merge queues, schedules or releases.
-# Nothing here creates or promotes a GitHub Release, moves a channel pointer or
-# merges branches. The pushed tag is an immutable, commit-addressed candidate.
+# Builds main and cand/* pushes, or an explicitly dispatched ref.
+# Publishing remains opt-in on workflow_dispatch; no release/channel promotion.
+# Uses the same release-profile server packaging entrypoint as full-check.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -19,9 +14,17 @@ on:
         default: false
   push:
     branches:
-      - rovai/loom-v2-personal-20261116
+      - main
+      - 'cand/*'
     paths:
       - docker/**
+      - crates/**
+      - apps/**
+      - Cargo.*
+      - scripts/build-server.mjs
+      - scripts/lib/**
+      - scripts/smoke-linux-server.py
+      - pnpm-lock.yaml
       - .github/workflows/loom-v2-container.yml
       - scripts/lib/loom-container-contract.test.mjs
       - scripts/lib/loom-container-healthcheck.test.mjs
@@ -30,11 +33,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: loom-container-candidate-${{ github.sha }}
-  cancel-in-progress: false
+  group: loom-container-candidate-${{ github.ref }}-${{ inputs.publish && 'publish' || 'check' }}
+  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish) }}
 
 env:
-  LOOM_ALLOWED_REF: refs/heads/rovai/loom-v2-personal-20261116
   LOOM_RUST_VERSION: 1.97.1
   LOOM_NODE_VERSION: 24.14.1
   LOOM_PNPM_VERSION: 11.20.0
@@ -56,14 +58,6 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
-      - name: Refuse any ref other than the approved candidate branch
-        if: github.ref != env.LOOM_ALLOWED_REF
-        env:
-          PUBLISH_INPUT: ${{ inputs.publish }}
-        run: |
-          echo "::error::This workflow only builds $LOOM_ALLOWED_REF; got $GITHUB_REF (event $GITHUB_EVENT_NAME, publish=$PUBLISH_INPUT)."
-          exit 1
-
       - name: Check out the dispatched commit without retained credentials
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -113,9 +107,8 @@ jobs:
           done
 
       - name: Build the native Linux x64 Server candidate package
-        # Same packaging entrypoint as the release workflow, in its explicit
-        # debug profile: the output records profile=debug and is never a release.
-        run: node scripts/build-server.mjs --target-key linux-x64 --debug
+        # Same release-profile packaging entrypoint as full-check.yml:348.
+        run: node scripts/build-server.mjs --target-key linux-x64
 
       - name: Refuse a dirty or mismatched package manifest
         run: |
@@ -127,7 +120,7 @@ jobs:
             if (manifest.dirty !== false) throw new Error("package manifest is dirty: refusing to build an image from uncommitted state");
             if (manifest.commit !== expected) throw new Error(`package commit ${manifest.commit} is not ${expected}`);
             if (manifest.target !== "linux-x64") throw new Error(`unexpected target ${manifest.target}`);
-            if (manifest.profile !== "debug") throw new Error(`unexpected profile ${manifest.profile}; this job builds the debug candidate only`);
+            if (manifest.profile !== "release") throw new Error(`unexpected profile ${manifest.profile}; this job requires the release-profile candidate`);
             if (manifest.qualification !== "development-preview") throw new Error(`unexpected qualification ${manifest.qualification}`);
             for (const required of ["loom-server", "loom-host", "loom", "web-ui/index.html", "skills/cli-operations/SKILL.md", "linux-abi.json", "LICENSE"]) {
               if (!(required in manifest.files)) throw new Error(`package is missing ${required}`);
@@ -193,7 +186,7 @@ jobs:
           docker build --progress=plain --target verify \
             --build-arg BASE_IMAGE="$LOOM_BASE_IMAGE" \
             --build-arg SOURCE_COMMIT="$GITHUB_SHA" \
-            --build-arg BUILD_PROFILE=debug \
+            --build-arg BUILD_PROFILE=release \
             -t "loom-server-candidate-verify:$GITHUB_SHA" \
             -f "$ctx/Dockerfile" "$ctx"
 
@@ -213,7 +206,7 @@ jobs:
             -v "$proof/gate-a:/proof" \
             "loom-server-candidate-verify:$GITHUB_SHA" \
             /opt/loom-verify/smoke-linux-server.py /opt/rovai \
-              --expected-source "$GITHUB_SHA" --expected-profile debug --output /proof/gate-a.json --startup-timeout 120
+              --expected-source "$GITHUB_SHA" --expected-profile release --output /proof/gate-a.json --startup-timeout 120
 
       - name: Build the runtime candidate image
         run: |
@@ -223,7 +216,7 @@ jobs:
           docker build --progress=plain --target runtime \
             --build-arg BASE_IMAGE="$LOOM_BASE_IMAGE" \
             --build-arg SOURCE_COMMIT="$GITHUB_SHA" \
-            --build-arg BUILD_PROFILE=debug \
+            --build-arg BUILD_PROFILE=release \
             -t "$local_image" \
             -f "$ctx/Dockerfile" "$ctx"
           echo "LOOM_LOCAL_IMAGE=$local_image" >> "$GITHUB_ENV"
@@ -296,7 +289,6 @@ jobs:
         run: |
           set -euo pipefail
           publish=false
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = "$LOOM_ALLOWED_REF" ]; then publish=true; fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$PUBLISH_INPUT" = true ]; then publish=true; fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "Publish decision: $publish (event $GITHUB_EVENT_NAME, ref $GITHUB_REF)"
@@ -363,7 +355,7 @@ jobs:
               schemaVersion: 1,
               channel: "container-candidate",
               release: false,
-              profile: "debug",
+              profile: "release",
               sourceCommit: process.env.GITHUB_SHA,
               ref: process.env.GITHUB_REF,
               event: process.env.GITHUB_EVENT_NAME,
@@ -400,7 +392,7 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "## LOOM container candidate (debug, not a release)"
+            echo "## LOOM container candidate (release profile, not a release)"
             echo
             echo "- source commit: \`$GITHUB_SHA\`"
             echo "- base image: \`$LOOM_BASE_IMAGE\`"
@@ -420,7 +412,7 @@ jobs:
             ${{ runner.temp }}/loom-container-proof/container-proof.json
             ${{ runner.temp }}/loom-container-proof/gate-a.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
       - name: Remove this run's container, volume and local images
         if: always()

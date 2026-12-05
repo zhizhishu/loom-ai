@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: loom-v2-e3-macos-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   macos-node-kit:
@@ -88,7 +88,7 @@ jobs:
           name: loom-node-macos-${{ env.LOOM_SOURCE_COMMIT }}
           path: out/loom-node-macos-${{ env.LOOM_SOURCE_COMMIT }}.tar.gz
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
       - name: 'Runner smoke: pair, online, kill offline, reconnect same nodeId'
         shell: bash
         run: |

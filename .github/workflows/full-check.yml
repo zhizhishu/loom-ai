@@ -33,8 +33,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: full-check-${{ github.ref }}-${{ inputs.scope }}-${{ inputs.server_target || 'all' }}
-  cancel-in-progress: true
+  group: full-check-${{ github.ref }}-${{ inputs.scope }}-${{ inputs.server_target || 'all' }}-${{ inputs.server_release_draft && 'release' || 'check' }}
+  cancel-in-progress: ${{ !inputs.server_release_draft }}
 
 jobs:
   linux-full:
@@ -404,7 +404,7 @@ jobs:
           name: rovai-server-preview-${{ matrix.target }}-${{ github.sha }}
           path: out/server/${{ matrix.target }}/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
   server-linux-os:
     name: Linux Server OS / ${{ matrix.os }}
@@ -433,6 +433,7 @@ jobs:
         run: python3 scripts/smoke-linux-server.py "$RUNNER_TEMP/rovai-linux/current" --expected-source "$GITHUB_SHA" --output out/server-evidence/${{ matrix.os }}.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          retention-days: 7
           name: rovai-server-os-${{ matrix.os }}-${{ github.sha }}
           path: out/server-evidence/${{ matrix.os }}.json
           if-no-files-found: error
@@ -457,6 +458,7 @@ jobs:
         run: bash scripts/smoke-debian-server-vm.sh out/server-downloads "$GITHUB_SHA" out/server-evidence/debian-12.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          retention-days: 7
           name: rovai-server-os-debian-12-${{ github.sha }}
           path: out/server-evidence/debian-12.json
           if-no-files-found: error

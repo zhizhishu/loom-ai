@@ -1,0 +1,35 @@
+appId: ${APP_ID}
+name: D2 I05 thread send and mock reply
+---
+# Chapter I05. Starts on the thread list from 01-password.yaml, scrolled to the
+# bottom, so scroll back to the first fixture thread first. Chapter start
+# timestamp = beginning of this flow (runner records it).
+- scrollUntilVisible:
+    element: '.*Mock Host - Planning.*'
+    direction: UP
+    timeout: 15000
+# Tap the row's accessibility label ('Open <title>', set on the Pressable) —
+# unique whether or not iOS also exposes the title Text child.
+- tapOn: 'Open Mock Host - Planning'
+- extendedWaitUntil:
+    visible: 'Message this thread'
+    timeout: 20000
+- tapOn:
+    id: 'thread-composer'
+- inputText: 'Hello from iOS'
+# The composer stays multiline: Enter must not send or alter the draft.
+# Its fixed header is outside the timeline and explicitly dismisses the keyboard.
+- tapOn:
+    id: 'thread-title'
+- waitForAnimationToEnd:
+    timeout: 3000
+- tapOn:
+    id: 'thread-send'
+# The Host replies; the SSE invalidation bumps the session revision and the
+# thread screen re-reads, so the reply appears without a manual refresh.
+- extendedWaitUntil:
+    visible: '.*Mock Host reply: Hello from iOS.*'
+    timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: I05-thread-reply

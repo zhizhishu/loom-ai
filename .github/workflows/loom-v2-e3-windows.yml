@@ -319,7 +319,7 @@ jobs:
           name: loom-node-windows-${{ env.LOOM_SOURCE_COMMIT }}
           path: ${{ runner.temp }}/loom-node-windows-${{ env.LOOM_SOURCE_COMMIT }}.zip
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
       - name: Test exact public brand routes over real Host HTTP
         shell: pwsh
@@ -499,7 +499,7 @@ jobs:
           name: loom-paired-device-windows-${{ env.LOOM_SOURCE_COMMIT }}
           path: ${{ runner.temp }}/loom-paired-device-evidence
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
       - name: Assemble isolated personal preview only after E3 passes
         if: success()
@@ -596,7 +596,7 @@ jobs:
           # Only the deliberately assembled credential-free package, never the checkout.
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
       - name: Wait for this immutable upload to appear in artifact metadata
         if: success()
@@ -712,4 +712,4 @@ jobs:
             ${{ runner.temp }}/loom-v2-e3/delivery-manifest.json
             ${{ runner.temp }}/loom-hook-executor-evidence.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
