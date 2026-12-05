@@ -57,6 +57,7 @@ export async function recordTerminal({ out, caseId, command, args = [], cwd, env
   out = await prepareOutput(out)
   const directory = await prepareOutput(join(out, 'terminal'))
   const castPath = join(directory, `${caseId}.cast`), logPath = join(directory, `${caseId}.log`)
+  const stderrPath = join(directory, `${caseId}.stderr.log`)
   const statusPath = join(tmpdir(), `loom-terminal-${randomUUID()}.status`)
   const statusFile = await open(statusPath, 'wx', 0o600)
   await statusFile.close()
@@ -100,7 +101,7 @@ export async function recordTerminal({ out, caseId, command, args = [], cwd, env
   } finally { await unlink(statusPath).catch(error => { if (error.code !== 'ENOENT') throw error }) }
   const values = [...new Set([...sensitiveValues,...environmentSecrets(env)])].sort((a, b) => b.length - a.length)
   const rawCapture = redactEvidence(Buffer.concat(chunks).toString('utf8'), values).text
-    await writeEvidenceFile(join(directory, `${caseId}.stderr.log`), redactEvidence(recorderStderr,values).text, true)
+  const stderrLog = () => redactEvidence(recorderStderr, values).text
   const fail = async (reason, extra = {}) => {
     const diagnostics = {
       caseId, exitCode, signal: completion.signal ?? null, evidenceStatus: 'fail', reason,
@@ -112,7 +113,11 @@ export async function recordTerminal({ out, caseId, command, args = [], cwd, env
       },
       ...extra
     }
-    await writeEvidenceFile(join(directory, `${caseId}.capture.log`), rawCapture, true)
+    // Failure evidence is diagnostic, never accepted output: keep it exclusive, and let the
+    // original failure stay authoritative if a repeated case already wrote it.
+    for (const [path, content] of [[join(directory, `${caseId}.capture.log`), rawCapture], [stderrPath, stderrLog()]]) {
+      try { await writeEvidenceFile(path, content, true) } catch { /* the original failure stays authoritative */ }
+    }
     console.error(JSON.stringify(diagnostics))
     const diagnosticsPath = await writeDiagnostics(diagnostics)
     return { caseId, exitCode, signal: completion.signal ?? null, evidenceStatus: 'fail', reason,
@@ -185,6 +190,7 @@ export async function recordTerminal({ out, caseId, command, args = [], cwd, env
     // Exclusive writes: repeated case IDs cannot silently replace old evidence.
     await writeEvidenceFile(castPath, cast, true)
     await writeEvidenceFile(logPath, log, true)
+    await writeEvidenceFile(stderrPath, stderrLog(), true)
   } catch (error) {
     return fail('evidence-write-failed', { writeError: errorDetails(error, values) })
   }

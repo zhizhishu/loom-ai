@@ -323,7 +323,9 @@ export async function createBrowser(options, dependencies = {}) {
           await mkdir(join(output, 'videos'), { recursive: true })
           await writeFile(failurePath, JSON.stringify(record, null, 2) + '\n')
         } catch { /* the original failure stays authoritative */ }
-        throw Object.assign(Error(current.error?.message ?? details.message ?? 'Evidence recording finalization failed'), { details, failurePath })
+        // The surfaced message stays fixed for encoder/probe failures: external tool stderr may
+        // carry data, so it is retained only in the failure receipt, never echoed as the error.
+        throw Object.assign(Error(current.error?.message ?? 'Evidence recording finalization failed'), { details, failurePath })
       } finally {
         current.unsubscribe()
         await current.queue

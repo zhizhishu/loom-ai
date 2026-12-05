@@ -173,6 +173,7 @@ test('refuses symlink destinations without overwriting target', async t => {
 
 test('validates case identities, statuses and evidence-relative paths', async t => {
   const out = await fixture(t)
+  await gitReceipt(out)
   for (const results of [
     [result('S01', ['../escape'])], [result('S01', ['/absolute'])], [result('S01', ['C:\\escape'])],
     [result('S01', ['missing.txt'])], [result('S01', [], { status: 'skipped' })],
