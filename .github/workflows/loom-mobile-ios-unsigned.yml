@@ -34,7 +34,7 @@ name: LOOM mobile iOS unsigned IPA (manual)
 # the JS bundle, so the app never needs a Metro server at capture time; the optional Debug
 # simulator product above is untouched), installs Maestro via the official installer
 # (only ever on this GitHub macOS runner, never a project dependency), and runs
-# apps/mobile/e2e/run-ios-screenshots.mjs to produce I01–I09 evidence (screenshots,
+# apps/mobile/e2e/run-ios-screenshots.mjs to produce I01–I09 evidence (screens/,
 # videos/I_flow.mp4 + chapters, receipts) against a loopback mock Host on 127.0.0.1:3110
 # — all of it simulated, indexed as 模拟 Host. The evidence uploads as the
 # loom-ios-capture-evidence artifact also when the capture fails (always()), so a red
@@ -55,7 +55,7 @@ on:
         default: false
         type: boolean
       capture_screens:
-        description: Also capture I01–I09 screenshots/video on the simulator (模拟 Host; slow)
+        description: Also capture I01–I09 screens/video on the simulator (模拟 Host; slow)
         required: false
         default: false
         type: boolean
@@ -75,7 +75,7 @@ env:
 
 concurrency:
   group: loom-mobile-ios-unsigned-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   unsigned-ipa:
@@ -86,13 +86,13 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Check out the branch being built
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 1
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           cache: npm
@@ -431,8 +431,9 @@ jobs:
           ( cd "$RUNNER_TEMP" && shasum -a 256 LOOM-unsigned.ipa | tee SHA256SUMS )
           echo "Unsigned on purpose: not installable on a stock iPhone until a recipient re-signs it with their own identity."
 
+      # Candidate acceptance artifact (the unsigned IPA): 7 days.
       - name: Upload the unsigned IPA and its checksum
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: loom-ios-unsigned-ipa
           path: |
@@ -495,11 +496,24 @@ jobs:
       - name: Install Maestro (official installer, macOS runner only)
         if: ${{ inputs.capture_screens }}
         shell: bash
+        env:
+          # The official installer honours MAESTRO_VERSION; pin it so a new
+          # release cannot change takeScreenshot/--test-output-dir behaviour
+          # under an unchanged LOOM commit.
+          MAESTRO_VERSION: '2.13.0'
         run: |
           set -euo pipefail
           curl -fsSL "https://get.maestro.mobile.dev" | bash
           printf '%s\n' "$HOME/.maestro/bin" >> "$GITHUB_PATH"
-          "$HOME/.maestro/bin/maestro" --version
+          version="$("$HOME/.maestro/bin/maestro" --version 2>&1)"
+          printf 'maestro --version: %s\n' "$version"
+          case "$version" in
+            *"$MAESTRO_VERSION"*) ;;
+            *)
+              echo "::error title=Maestro version drift::expected $MAESTRO_VERSION, got: $version"
+              exit 1
+              ;;
+          esac
 
       - name: Run the iOS screenshot capture (I01–I09, 模拟 Host)
         if: ${{ inputs.capture_screens }}
@@ -519,10 +533,12 @@ jobs:
             --out "$RUNNER_TEMP/loom-ios-capture"
 
       # Capture evidence — uploaded with always() so a failed capture still
-      # ships its receipts, logs and partial screenshots.
+      # ships its receipts, logs and partial screens. This bundle mixes candidate
+      # acceptance evidence (screens/video) with logs, so it keeps the acceptance
+      # retention of 7 days; a logs-only artifact would use 3.
       - name: Upload the iOS capture evidence (also on failure)
         if: ${{ always() && inputs.capture_screens }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: loom-ios-capture-evidence
           path: ${{ runner.temp }}/loom-ios-capture

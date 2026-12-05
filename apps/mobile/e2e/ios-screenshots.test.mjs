@@ -20,7 +20,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { finished } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,7 @@ import {
   REQUIRED_SCREENSHOTS,
   THREAD_SECOND,
   appIdentityFromExpoConfig,
+  attemptFlowPlan,
   bootTimeoutMs,
   buildIndexText,
   chapterLine,
@@ -243,7 +244,7 @@ test('nextFreshOutputDir never deletes: an existing non-empty dir is left untouc
 test('collectRequiredShots keeps a direct shot and leaves the debug copy untouched', async () => {
   const base = path.join(TMP_ROOT, 'collect-direct');
   const workDir = path.join(base, 'flow');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   const debugShot = path.join(workDir, 'debug', 'D2 I01-I04 password sign-in', 'takeScreenshot', 'I01-sign-in.png');
   await mkdir(shotsDir, { recursive: true });
   await mkdir(path.dirname(debugShot), { recursive: true });
@@ -259,7 +260,7 @@ test('collectRequiredShots keeps a direct shot and leaves the debug copy untouch
 test('collectRequiredShots recovers the nested Maestro takeScreenshot file by copying it', async () => {
   const base = path.join(TMP_ROOT, 'collect-nested');
   const workDir = path.join(base, 'flow');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   // CI 47274736677: the shot lands under debug/<flow name>/takeScreenshot/.
   const debugShot = path.join(workDir, 'debug', 'D2 I05 thread send and mock reply', 'takeScreenshot', 'I05-thread-reply.png');
   await mkdir(shotsDir, { recursive: true });
@@ -272,10 +273,86 @@ test('collectRequiredShots recovers the nested Maestro takeScreenshot file by co
   assert.equal(await readFile(debugShot, 'utf8'), 'nested maestro evidence\n');
 });
 
-test('collectRequiredShots rejects missing and empty shots in shotsDir and debug', async () => {
+test('collectRequiredShots recovers a shot nested under the output dir screens/ tree', async () => {
+  const base = path.join(TMP_ROOT, 'collect-output-nested');
+  const workDir = path.join(base, 'work', 'maestro', '01-password');
+  const shotsDir = path.join(base, 'screens');
+  // Maestro 2.13 verified layout: a `takeScreenshot/` dir below the test-output dir.
+  const outputShot = path.join(shotsDir, 'D2 I01-I04 password sign-in', 'takeScreenshot', 'I01-sign-in.png');
+  await mkdir(workDir, { recursive: true });
+  await mkdir(shotsDir, { recursive: true });
+  await mkdir(path.dirname(outputShot), { recursive: true });
+  await writeFile(outputShot, 'test-output nested evidence\n');
+
+  assert.deepEqual(await collectRequiredShots({ shotsDir, names: ['I01-sign-in.png'], workDir }), ['I01-sign-in.png']);
+  assert.equal(await readFile(path.join(shotsDir, 'I01-sign-in.png'), 'utf8'), 'test-output nested evidence\n');
+  assert.equal(await readFile(outputShot, 'utf8'), 'test-output nested evidence\n');
+});
+
+test('collectRequiredShots reads the fresh flow work dir (Maestro cwd) but never the repo cwd', async () => {
+  const base = path.join(TMP_ROOT, 'collect-work-cwd');
+  const workDir = path.join(base, 'work', 'maestro', '02-thread');
+  const shotsDir = path.join(base, 'screens');
+  await mkdir(shotsDir, { recursive: true });
+  // (a) a direct cwd-root artifact
+  await mkdir(workDir, { recursive: true });
+  await writeFile(path.join(workDir, 'I05-thread-reply.png'), 'cwd root evidence\n');
+  assert.deepEqual(await collectRequiredShots({ shotsDir, names: ['I05-thread-reply.png'], workDir }), ['I05-thread-reply.png']);
+  assert.equal(await readFile(path.join(shotsDir, 'I05-thread-reply.png'), 'utf8'), 'cwd root evidence\n');
+
+  // (b) the cwd's own takeScreenshot/ dir
+  const baseTwo = path.join(TMP_ROOT, 'collect-work-cwd-two');
+  const workDirTwo = path.join(baseTwo, 'work', 'maestro', '02b-resume');
+  const shotsDirTwo = path.join(baseTwo, 'screens');
+  const cwdShot = path.join(workDirTwo, 'takeScreenshot', 'I07-resume.png');
+  await mkdir(shotsDirTwo, { recursive: true });
+  await mkdir(path.dirname(cwdShot), { recursive: true });
+  await writeFile(cwdShot, 'cwd takeScreenshot evidence\n');
+  assert.deepEqual(await collectRequiredShots({ shotsDir: shotsDirTwo, names: ['I07-resume.png'], workDir: workDirTwo }), ['I07-resume.png']);
+  assert.equal(await readFile(path.join(shotsDirTwo, 'I07-resume.png'), 'utf8'), 'cwd takeScreenshot evidence\n');
+});
+
+test('collectRequiredShots keeps the legacy screenshots/ dir as a source', async () => {
+  const base = path.join(TMP_ROOT, 'collect-legacy');
+  const workDir = path.join(base, 'work', 'maestro', '03-oauth');
+  const shotsDir = path.join(base, 'screens');
+  const legacyShot = path.join(base, 'screenshots', 'I03-oauth-list.png');
+  await mkdir(workDir, { recursive: true });
+  await mkdir(shotsDir, { recursive: true });
+  await mkdir(path.dirname(legacyShot), { recursive: true });
+  await writeFile(legacyShot, 'legacy evidence\n');
+
+  assert.deepEqual(await collectRequiredShots({ shotsDir, names: ['I03-oauth-list.png'], workDir }), ['I03-oauth-list.png']);
+  assert.equal(await readFile(path.join(shotsDir, 'I03-oauth-list.png'), 'utf8'), 'legacy evidence\n');
+});
+
+test('collectRequiredShots refuses the same name from two different source roots', async () => {
+  const base = path.join(TMP_ROOT, 'collect-cross-root');
+  const workDir = path.join(base, 'work', 'maestro', '01-password');
+  const shotsDir = path.join(base, 'screens');
+  const cwdShot = path.join(workDir, 'takeScreenshot', 'I02-list.png');
+  const debugShot = path.join(workDir, 'debug', 'D2 I01-I04 password sign-in', 'takeScreenshot', 'I02-list.png');
+  await mkdir(shotsDir, { recursive: true });
+  await mkdir(path.dirname(cwdShot), { recursive: true });
+  await mkdir(path.dirname(debugShot), { recursive: true });
+  await writeFile(cwdShot, 'cwd evidence\n');
+  await writeFile(debugShot, 'debug evidence\n');
+
+  await assert.rejects(
+    collectRequiredShots({ shotsDir, names: ['I02-list.png'], workDir }),
+    (error) => {
+      assert.match(error.message, /ambiguous takeScreenshot output for I02-list\.png/);
+      assert.ok(error.message.includes(cwdShot) && error.message.includes(debugShot), 'both source roots are named');
+      return true;
+    },
+  );
+  assert.equal(existsSync(path.join(shotsDir, 'I02-list.png')), false);
+});
+
+test('collectRequiredShots rejects missing and empty shots in screens and debug', async () => {
   const base = path.join(TMP_ROOT, 'collect-empty');
   const workDir = path.join(base, 'flow');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   const takeScreenshotDir = path.join(workDir, 'debug', 'D2 I01-I04 password sign-in', 'takeScreenshot');
   await mkdir(shotsDir, { recursive: true });
   await mkdir(takeScreenshotDir, { recursive: true });
@@ -286,7 +363,7 @@ test('collectRequiredShots rejects missing and empty shots in shotsDir and debug
     collectRequiredShots({ shotsDir, names: ['I01-sign-in.png', 'I02-list.png'], workDir }),
     (error) => {
       assert.match(error.message, /missing or empty in .*I01-sign-in\.png, I02-list\.png/);
-      assert.match(error.message, /takeScreenshot files in .*: none/);
+      assert.match(error.message, /takeScreenshot files: none/);
       return true;
     },
   );
@@ -298,7 +375,7 @@ test('collectRequiredShots rejects missing and empty shots in shotsDir and debug
 test('collectRequiredShots claims only exact takeScreenshot children of the current flow', async () => {
   const base = path.join(TMP_ROOT, 'collect-wrong');
   const workDir = path.join(base, 'work', 'maestro', '02-thread');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   const flowDebug = path.join(workDir, 'debug', 'D2 I05 thread send and mock reply');
   await mkdir(shotsDir, { recursive: true });
   await mkdir(path.join(flowDebug, 'screenshots'), { recursive: true }); // wrong parent name
@@ -320,7 +397,7 @@ test('collectRequiredShots claims only exact takeScreenshot children of the curr
 test('collectRequiredShots refuses duplicate candidates instead of picking one', async () => {
   const base = path.join(TMP_ROOT, 'collect-duplicate');
   const workDir = path.join(base, 'flow');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   const first = path.join(workDir, 'debug', 'D2 I07 background and resume', 'takeScreenshot', 'I07-resume.png');
   const second = path.join(workDir, 'debug', 'rerun', 'takeScreenshot', 'I07-resume.png');
   await mkdir(shotsDir, { recursive: true });
@@ -344,7 +421,7 @@ test('collectRequiredShots refuses duplicate candidates instead of picking one',
 
 test('collectRequiredShots never follows symlinked shots, takeScreenshot dirs or debug roots', async (t) => {
   const base = path.join(TMP_ROOT, 'collect-links');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   const realShot = path.join(base, 'elsewhere', 'takeScreenshot', 'I06-valid.png');
   await mkdir(shotsDir, { recursive: true });
   await mkdir(path.dirname(realShot), { recursive: true });
@@ -386,7 +463,7 @@ test('collectRequiredShots never follows symlinked shots, takeScreenshot dirs or
 test('collectRequiredShots lets a direct shot win over duplicate debug candidates', async () => {
   const base = path.join(TMP_ROOT, 'collect-direct-duplicates');
   const workDir = path.join(base, 'flow');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   const first = path.join(workDir, 'debug', 'D2 I05 thread send and mock reply', 'takeScreenshot', 'I05-thread-reply.png');
   const second = path.join(workDir, 'debug', 'rerun', 'takeScreenshot', 'I05-thread-reply.png');
   await mkdir(shotsDir, { recursive: true });
@@ -407,7 +484,7 @@ test('collectRequiredShots lets a direct shot win over duplicate debug candidate
 test('collectRequiredShots refuses to copy over a symlinked direct target', async (t) => {
   const base = path.join(TMP_ROOT, 'collect-target-link');
   const workDir = path.join(base, 'flow');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   const external = path.join(base, 'external', 'keep.txt');
   const fallback = path.join(workDir, 'debug', 'D2 I05 thread send and mock reply', 'takeScreenshot', 'I05-thread-reply.png');
   await mkdir(shotsDir, { recursive: true });
@@ -431,8 +508,8 @@ test('collectRequiredShots refuses to copy over a symlinked direct target', asyn
 
 test('collectRequiredShots rejects a linked shotsDir root instead of traversing it', async (t) => {
   const base = path.join(TMP_ROOT, 'collect-shots-root-link');
-  const realShots = path.join(base, 'real-screenshots');
-  const linkedShots = path.join(base, 'scope', 'screenshots');
+  const realShots = path.join(base, 'real-screens');
+  const linkedShots = path.join(base, 'scope', 'screens');
   const linkType = process.platform === 'win32' ? 'junction' : 'dir';
   await mkdir(realShots, { recursive: true });
   await mkdir(path.dirname(linkedShots), { recursive: true });
@@ -445,7 +522,7 @@ test('collectRequiredShots rejects a linked shotsDir root instead of traversing 
   // The direct shot is visible only through the link; it must not be claimed.
   await assert.rejects(
     collectRequiredShots({ shotsDir: linkedShots, names: ['I01-sign-in.png'], workDir: path.join(base, 'flow') }),
-    /screenshots dir must be a real directory/,
+    /screens dir must be a real directory/,
   );
   assert.equal((await lstat(linkedShots)).isSymbolicLink(), true);
   assert.equal(await readFile(path.join(realShots, 'I01-sign-in.png'), 'utf8'), 'real shots evidence\n');
@@ -455,7 +532,7 @@ test('collectRequiredShots rejects a linked workDir root only when the fallback 
   const base = path.join(TMP_ROOT, 'collect-work-root-link');
   const realWork = path.join(base, 'real-work');
   const linkedWork = path.join(base, 'scope', 'flow');
-  const shotsDir = path.join(base, 'screenshots');
+  const shotsDir = path.join(base, 'screens');
   const realShot = path.join(realWork, 'debug', 'D2 I07 background and resume', 'takeScreenshot', 'I07-resume.png');
   const linkType = process.platform === 'win32' ? 'junction' : 'dir';
   await mkdir(shotsDir, { recursive: true });
@@ -613,6 +690,17 @@ test('spawnLogged runs a real child, appends its stdout to the log, and rejects 
   });
 });
 
+test('spawnLogged runs the child in the given cwd so relative Maestro output stays in the flow work dir', async () => {
+  const cwd = path.join(TMP_ROOT, 'spawn-cwd');
+  await mkdir(cwd, { recursive: true });
+  const logPath = path.join(cwd, 'cwd.log');
+  const child = spawnLogged(process.execPath, ['-e', 'process.stdout.write(process.cwd())'], { logPath, cwd });
+  await child.done;
+  await finished(child.log);
+  const printed = (await readFile(logPath, 'utf8')).trim();
+  assert.equal(await realpath(printed), await realpath(cwd));
+});
+
 test('spawnLogged keeps stderr and stops an overrunning child with its output attached', async () => {
   const logDir = path.join(TMP_ROOT, 'spawn-timeout');
   await mkdir(logDir, { recursive: true });
@@ -675,7 +763,7 @@ test('the index labels every I-item as 模拟 Host and marks missing shots', () 
     sim: { name: 'iPhone 15', version: '17.5', udid: 'UDID' },
     present: new Set(REQUIRED_SCREENSHOTS.slice(0, 8)), // I03-oauth-list.png missing
     videoNote: 'ffmpeg remux (-c copy)',
-    problems: ['screenshots/I03-oauth-list.png missing or empty'],
+    problems: ['screens/I03-oauth-list.png missing or empty'],
   });
   for (const item of ['I01', 'I02', 'I03', 'I04', 'I05', 'I06', 'I07', 'I08', 'I09']) {
     assert.ok(text.includes(`| ${item} |`), item);
@@ -686,7 +774,7 @@ test('the index labels every I-item as 模拟 Host and marks missing shots', () 
   assert.match(text, /receipts\/I08-widget-check\.txt/);
   assert.match(text, /receipts\/I09-ipa-check\.txt/);
   assert.match(text, /I03-oauth-list\.png \(missing\)/);
-  assert.match(text, /screenshots\/I01-sign-in\.png/);
+  assert.match(text, /screens\/I01-sign-in\.png/);
   assert.match(text, /问题清单.*I03-oauth-list\.png missing/s);
 });
 
@@ -818,34 +906,73 @@ test('every takeScreenshot target is a literal relative name and the nine requir
   assert.equal(shotNames.length, 9, 'exactly nine screenshots (I01, I02 x2, I03, I04, I05, I06 x2, I07)');
 });
 
-test('the runner writes the shots to the exact required path and verifies each flow before completing it', async () => {
+test('the runner writes the shots to the exact screens path and verifies each flow before completing it', async () => {
   const source = await readFile(path.join(E2E_DIR, 'run-ios-screenshots.mjs'), 'utf8');
-  // Direct output dir: --test-output-dir IS <out>/screenshots, so a relative
-  // `takeScreenshot: I01-sign-in` lands at <out>/screenshots/I01-sign-in.png.
+  // Direct output dir: --test-output-dir IS <out>/screens, so a relative
+  // `takeScreenshot: I01-sign-in` lands at <out>/screens/I01-sign-in.png.
   assert.match(source, /testOutputDir: shotsDir/);
-  assert.match(source, /const shotsDir = path\.join\(outDir, 'screenshots'\)/);
-  // The per-flow Maestro debug dir stays unique and is retained for evidence.
+  assert.match(source, /const shotsDir = path\.join\(outDir, 'screens'\)/);
+  // Every flow runs in its own fresh work dir, which is also Maestro's cwd.
+  assert.match(source, /const work = path\.join\(workDir, 'maestro', flow\.id\)/);
+  assert.match(source, /cwd: work/);
   assert.match(source, /const debugDir = path\.join\(work, 'debug'\)/);
   assert.match(source, /debugDir,/);
-  assert.match(source, /path\.join\(workDir, 'maestro', flow\.id\)/);
   // Each flow's own shots must be regular, non-empty files BEFORE the flow is
   // recorded as complete (no silent gap discovered at the end of the run).
   assert.match(source, /collectRequiredShots\(\{ shotsDir, names: flow\.required, workDir: work \}\)/);
   assert.match(source, /isPositiveRegularFile\(target\)/);
-  // Missing shots are recovered only from the current flow's debug dir, only
-  // from an exact takeScreenshot child, and by copy (the debug file stays).
-  assert.match(source, /async function takeScreenshotFiles\(debugDir\)/);
+  // Missing shots are recovered only from exact takeScreenshot children of
+  // this run's own dirs, and by copy (the source file stays).
+  assert.match(source, /async function takeScreenshotFiles\(root\)/);
   assert.match(source, /path\.basename\(dir\) === 'takeScreenshot'/);
-  assert.match(source, /copyFile\(candidates\[0\], target\)/);
+  assert.match(source, /copyFile\(candidates\[0\]\.file, target\)/);
   assert.match(source, /candidates\.length > 1/);
   assert.doesNotMatch(source, /rename\(source, target\)/);
-  // The debug scan is lazy: a complete direct shot never reads the debug dir.
-  assert.doesNotMatch(source, /const debugShots = await takeScreenshotFiles\(debugDir\)/);
+  // The scan is lazy and cached: a complete direct shot never reads a
+  // fallback root, and the repository cwd is never a source.
+  assert.match(source, /scans\.has\(root\)/);
+  assert.doesNotMatch(source, /process\.cwd\(\)/);
+  assert.match(source, /legacy screenshots dir/);
   // Linked scope roots are refused rather than traversed.
-  assert.match(source, /screenshots dir must be a real directory/);
+  assert.match(source, /screens dir must be a real directory/);
   assert.match(source, /flow work dir must be a real directory/);
   // The regression: no screenshot path is ever built from OUT_DIR.
-  assert.doesNotMatch(source, /OUT_DIR\}\/screenshots/);
+  assert.doesNotMatch(source, /OUT_DIR\}\/(?:screenshots|screens)/);
+});
+
+test('the runner attempts EVERY flow even after a failure and still fails the run', async () => {
+  const source = await readFile(path.join(E2E_DIR, 'run-ios-screenshots.mjs'), 'utf8');
+  // One shared attempt-all helper drives all three batches.
+  assert.equal((source.match(/attemptFlowPlan\(/g) ?? []).length, 4, 'declaration + three flow batches');
+  assert.match(source, /recordFlowOutcomes\(await attemptFlowPlan\(/);
+  assert.match(source, /status: 'failed'/);
+  assert.match(source, /status: 'ok'/);
+  assert.match(source, /stepFailed = true/);
+  // A failed flow never skips the recording stop or the later batches.
+  assert.match(source, /await attemptStep\('stop recording/);
+  assert.doesNotMatch(source, /await runFlow\(FLOWS/);
+  // Missing shots are still a real failure at the end of the run.
+  assert.match(source, /screens\/\$\{name\} missing or empty/);
+  assert.match(source, /const verdict = stepFailed \|\| problems\.length > 0 \? 'FAILED' : 'GREEN'/);
+});
+
+// -- attempt-all behaviour ---------------------------------------------------
+
+test('attemptFlowPlan attempts every entry and keeps the failure instead of throwing', async () => {
+  const calls = [];
+  const outcomes = await attemptFlowPlan([
+    { id: '01-password' },
+    { id: '02-thread' },
+    { id: '02b-resume' },
+  ], async (entry) => {
+    calls.push(entry.id);
+    if (entry.id === '01-password') throw new Error('maestro exited with 1');
+    return { shots: [`${entry.id}.png`] };
+  });
+  assert.deepEqual(calls, ['01-password', '02-thread', '02b-resume']);
+  assert.deepEqual(outcomes.map((outcome) => outcome.ok), [false, true, true]);
+  assert.match(outcomes[0].error.message, /exited with 1/);
+  assert.deepEqual(outcomes[1].value.shots, ['02-thread.png']);
 });
 
 function skipFlowsCheck() {

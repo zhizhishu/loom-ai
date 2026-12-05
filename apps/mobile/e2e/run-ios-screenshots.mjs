@@ -21,10 +21,17 @@
  * Host's wire API itself: POST /api/v1/login-ticket must answer HTTP 401 with
  * `oauthRedemptions` still 1 (the flows do not assert the replay). Finally it
  * validates the exact required screenshot filenames, writes `manifest.json` +
- * `index.md` (every item labelled 模拟 Host) and the run status receipt. Any
- * failure keeps all receipts/logs/screenshots and exits nonzero. Nothing
- * deletes user data (a non-empty `--out` is never cleared — the run moves to
+ * `index.md` (every item labelled 模拟 Host) and the run status receipt.
+ * Screenshots land in `<out>/screens/`. EVERY flow is attempted: a failing
+ * flow is recorded and the next flow still runs; a failed flow, a missing shot
+ * or a missing video still keeps the exit code nonzero. Nothing deletes user
+ * data (a non-empty `--out` is never cleared — the run moves to
  * `<out>-run-<timestamp>`), and no bundle is ever altered to pass a check.
+ *
+ * Screenshot collection never reads the repository working directory: every
+ * flow gets a fresh `<out>/work/maestro/<id>/` directory, Maestro runs with
+ * THAT directory as its cwd, and only it plus `<out>/screens/` (and a legacy
+ * `<out>/screenshots/` dir) are searched for the exact required names.
  *
  * Simulator choice is always by exact device UDID, never an ambiguous
  * "booted" device. The boot itself is `simctl boot` plus `simctl bootstatus
@@ -39,8 +46,9 @@
  * Adapted from the rakazo iOS screenshot runner (MIT,
  * packages/testkit/src/screenshots/ios-app-screenshots.ts at commit
  * b6b3ec69b6dd5b1711437d86527082353c987982): simulator selection, safe-output
- * validation, Maestro invocation shape, failure description. See root
- * THIRD_PARTY_NOTICES.md section 13.
+ * validation, Maestro invocation shape, failure description. See
+ * apps/mobile/e2e/README.md for the Rakazo attribution and the full MIT text
+ * that ships with this directory.
  */
 
 import { execFile, spawn } from 'node:child_process';
@@ -77,8 +85,8 @@ export const BOOT_TIMEOUT_ENV = 'SIM_BOOT_TIMEOUT_MS';
  * `03-oauth` runs last — it expects the signed-in thread list. `required`
  * names the exact screenshots the flow must produce; the flows pass these as
  * literal relative `takeScreenshot:` names and the runner points
- * `--test-output-dir` at `<out>/screenshots`, so Maestro 2.13.0 never sees a
- * path outside its output dir (it rejects those).
+ * `--test-output-dir` at `<out>/screens`, so Maestro 2.13.0 never sees a path
+ * outside its output dir (it rejects those).
  */
 const FLOWS = [
   { id: '01-password', file: '01-password.yaml', items: 'I01/I02/I04', chapter: 'I01–I04 password sign-in（模拟 Host）', required: ['I01-sign-in.png', 'I02-password-masked.png', 'I02-list.png', 'I04-list-last.png'] },
@@ -328,7 +336,7 @@ export function appIdentityFromExpoConfig(config) {
 
 /** Every indexed item is labelled 模拟 Host; missing evidence says so. */
 export function buildIndexText({ appId, sim, present = new Set(), videoNote = '', problems = [] } = {}) {
-  const shot = (name) => (present.has(name) ? `screenshots/${name}` : `screenshots/${name} (missing)`);
+  const shot = (name) => (present.has(name) ? `screens/${name}` : `screens/${name} (missing)`);
   const lines = [
     '# wave3 D2 · iOS 截图索引（I01–I09）— 全程模拟 Host',
     '',
@@ -381,16 +389,18 @@ function pushTail(tail, chunk) {
 
 /** Run a child with stdout/stderr appended to a log file; keep a small tail.
  * Exported for the spawn smoke test; the child inherits `process.env`.
+ * `cwd` is forwarded to spawn, so a flow can run inside its own fresh work
+ * dir and every relative Maestro artifact lands there instead of the repo.
  * `timeoutMs` stops an overrunning child (SIGTERM, then SIGKILL after 5 s) and
  * rejects with the logged tail, so a timed-out `simctl bootstatus` still reports
  * every line it printed, on stdout and stderr alike. The rejection deliberately
  * carries only that tail: a caller that needs the whole log awaits the returned
  * `log` stream and reads `logPath` back (`startSimulator` does exactly that). */
-export function spawnLogged(cmd, args, { logPath, group = false, timeoutMs } = {}) {
+export function spawnLogged(cmd, args, { logPath, group = false, timeoutMs, cwd } = {}) {
   const log = createWriteStream(logPath);
   // `detached` puts maestro/xcrun in their own process group so the signal
   // handler can stop everything they spawned, not just the top process.
-  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: group });
+  const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: group, cwd });
   const tail = [];
   // A non-detached child is not a process-group leader: signalling `-pid` could
   // reach an unrelated group, so it only ever gets its own pid.
@@ -515,17 +525,17 @@ async function isPositiveRegularFile(file) {
 
 /**
  * Positive regular files directly inside a directory named exactly
- * `takeScreenshot`, anywhere below the current flow's Maestro debug dir. That
- * exact parent is the whole contract: CI 47274736677 put the shots in
+ * `takeScreenshot`, anywhere below `root`. That exact parent is the whole
+ * contract: CI 47274736677 put the shots in
  * `debug/<flow name>/takeScreenshot/` instead of `--test-output-dir`. Directory
  * and file symlinks are never followed, so a link cannot contribute another
  * flow's or an old run's evidence.
  */
-async function takeScreenshotFiles(debugDir) {
+async function takeScreenshotFiles(root) {
   const found = [];
-  // The debug root itself must be a real directory, not a link to one.
-  const root = await lstatOrNull(debugDir);
-  if (!root?.isDirectory()) return found;
+  // The scan root itself must be a real directory, not a link to one.
+  const rootInfo = await lstatOrNull(root);
+  if (!rootInfo?.isDirectory()) return found;
   const visit = async (dir) => {
     let entries;
     try {
@@ -539,65 +549,123 @@ async function takeScreenshotFiles(debugDir) {
       else if (path.basename(dir) === 'takeScreenshot' && await isPositiveRegularFile(full)) found.push(full);
     }
   };
-  await visit(debugDir);
+  await visit(root);
   return found;
 }
 
 /**
  * Every `required` screenshot of the flow must be a regular, non-empty file at
- * exactly `<out>/screenshots/<name>` before the flow counts as complete. An
- * existing direct shot always wins (the direct `--test-output-dir` layout), so
- * the debug scan is lazy and cached: a flow whose direct shots are all valid
- * never reads its debug dir. When Maestro 2.13.0 writes a missing shot to
- * `<workDir>/debug/<flow name>/takeScreenshot/<name>` instead, that ONE nested
- * file is copied into place — copy, never move, so the debug dir keeps the
- * original evidence. Only the current flow's debug dir is searched, only under
- * a parent named exactly `takeScreenshot`, and only an exact basename match
- * counts; `step-*.png` diagnostics and arbitrary nesting never do. Two
- * candidates for one name are refused instead of first-picked. The supplied
- * `shotsDir` (always) and `workDir` (once the fallback is needed) must be real
- * directories: a symlinked or junctioned scope root is rejected, not traversed.
- * Anything still missing is reported with both dirs' contents (the old
- * behaviour only noticed at the very end of a long macOS run).
+ * exactly `<out>/screens/<name>` before the flow counts as complete. A direct
+ * shot in that target dir wins, so a flow whose direct shots are all valid
+ * never reads a fallback. Missing names are searched for in, in order:
+ *
+ *   1. dirs named exactly `takeScreenshot` below `<out>/screens/` (the
+ *      `--test-output-dir` layout Maestro 2.13.0 may nest);
+ *   2. dirs named exactly `takeScreenshot` below the flow's fresh work dir
+ *      (Maestro's cwd), plus a direct `<work>/<name>` in that cwd root;
+ *   3. the flow debug dir `debug/<flow name>/takeScreenshot/<name>`
+ *      (CI 47274736677);
+ *   4. the same layouts below the legacy `<out>/screenshots/` dir.
+ *
+ * The repository working directory is deliberately NOT a source: every work
+ * dir is created fresh under `<out>/work/maestro/<id>/`, so a fallback can
+ * only ever see this run's own artifacts, never an old run's screenshot in the
+ * checkout. A candidate is copied (never moved) into `<out>/screens/`, so the
+ * source stays as evidence. Two candidates for one name are refused instead
+ * of first-picked. `shotsDir` and `workDir` must be real directories: a
+ * symlinked or junctioned scope root is rejected, not traversed. The optional
+ * legacy dir is skipped when absent.
  */
 export async function collectRequiredShots({ shotsDir, names, workDir }) {
   const shotsRoot = await lstatOrNull(shotsDir);
   if (!shotsRoot?.isDirectory()) {
-    throw new Error(`screenshots dir must be a real directory (missing, file or symlink): ${shotsDir}`);
+    throw new Error(`screens dir must be a real directory (missing, file or symlink): ${shotsDir}`);
   }
-  let debugShots;
-  const scanDebugShots = async () => {
-    if (debugShots) return debugShots;
+  const outDir = path.dirname(shotsDir);
+  const legacyDir = path.join(outDir, 'screenshots');
+  const legacyInfo = await lstatOrNull(legacyDir);
+  const legacyIsRealDir = Boolean(legacyInfo?.isDirectory());
+  const debugDir = path.join(workDir, 'debug');
+  let workChecked = false;
+  const ensureWorkDir = async () => {
+    if (workChecked) return;
     const workRoot = await lstatOrNull(workDir);
     if (!workRoot?.isDirectory()) {
       throw new Error(`flow work dir must be a real directory (missing, file or symlink): ${workDir}`);
     }
-    debugShots = await takeScreenshotFiles(path.join(workDir, 'debug'));
-    return debugShots;
+    workChecked = true;
   };
-  const debugDir = path.join(workDir, 'debug');
+  const scans = new Map();
+  const scan = async (root) => {
+    if (!scans.has(root)) scans.set(root, await takeScreenshotFiles(root));
+    return scans.get(root);
+  };
+  let allShots;
+  const scanAll = async () => {
+    await ensureWorkDir();
+    const roots = [
+      { label: 'test-output dir', dir: shotsDir },
+      { label: 'flow work dir (maestro cwd)', dir: workDir },
+      { label: 'legacy screenshots dir', dir: legacyDir },
+    ];
+    const found = [];
+    for (const { label, dir } of roots) {
+      for (const file of await scan(dir)) found.push({ file, label });
+    }
+    return found;
+  };
+  const candidatesFor = async (name) => {
+    allShots ??= await scanAll();
+    const found = [];
+    const seen = new Set();
+    const add = (file, label) => {
+      const key = path.resolve(file);
+      if (seen.has(key)) return;
+      seen.add(key);
+      found.push({ file, label });
+    };
+    // Direct exact-name files: only the required basename is ever probed, and
+    // never in the repository cwd — only in this run's own directories.
+    const directDirs = [
+      { label: 'test-output dir', dir: shotsDir },
+      { label: 'flow work dir (maestro cwd)', dir: workDir },
+      ...(legacyIsRealDir ? [{ label: 'legacy screenshots dir', dir: legacyDir }] : []),
+    ];
+    for (const { label, dir } of directDirs) {
+      const direct = path.join(dir, name);
+      if (await isPositiveRegularFile(direct)) add(direct, label);
+    }
+    for (const { file, label } of allShots) {
+      if (path.basename(file) === name) add(file, label);
+    }
+    return found;
+  };
   const missing = [];
+  const recovered = [];
   for (const name of names) {
     const target = path.join(shotsDir, name);
     if (await isPositiveRegularFile(target)) continue;
-    const candidates = (await scanDebugShots()).filter((file) => path.basename(file) === name);
+    const candidates = await candidatesFor(name);
     if (candidates.length === 0) {
       missing.push(name);
       continue;
     }
     if (candidates.length > 1) {
-      throw new Error(`ambiguous takeScreenshot output for ${name} in ${debugDir}: ${candidates.join(', ')} — refusing to pick one; remove the stale duplicate and rerun the flow`);
+      throw new Error(`ambiguous takeScreenshot output for ${name}: ${candidates.map((candidate) => `${candidate.file} (${candidate.label})`).join(', ')} — refusing to pick one; remove the stale duplicate and rerun the flow`);
     }
     if ((await lstatOrNull(target))?.isSymbolicLink()) {
-      throw new Error(`refusing to copy ${candidates[0]} over symlink ${target}`);
+      throw new Error(`refusing to copy ${candidates[0].file} over symlink ${target}`);
     }
-    await copyFile(candidates[0], target);
+    await copyFile(candidates[0].file, target);
+    recovered.push(name);
   }
   if (missing.length > 0) {
     const present = [];
     for await (const file of walkFiles(shotsDir)) present.push(path.relative(shotsDir, file));
-    const debugFound = (debugShots ?? []).map((file) => path.relative(debugDir, file));
-    throw new Error(`takeScreenshot output missing or empty in ${shotsDir}: ${missing.join(', ')} (present: ${present.join(', ') || 'none'}; takeScreenshot files in ${debugDir}: ${debugFound.join(', ') || 'none'})`);
+    const searched = (allShots ?? []).map((entry) => path.relative(outDir, entry.file));
+    const error = new Error(`takeScreenshot output missing or empty in ${shotsDir}: ${missing.join(', ')} (present: ${present.join(', ') || 'none'}; searched dirs: ${path.relative(outDir, shotsDir)}/, ${path.relative(outDir, workDir) || 'work'}/, ${path.relative(outDir, legacyDir)}/; takeScreenshot files: ${searched.join(', ') || 'none'})`);
+    error.copied = recovered;
+    throw error;
   }
   return names;
 }
@@ -733,6 +801,24 @@ async function* walkFiles(dir) {
   }
 }
 
+/**
+ * Attempt EVERY entry of a flow plan, in order, even when an earlier entry
+ * throws. The return value keeps the same order and records `{ok, value}` or
+ * `{ok: false, error}` per entry, so one flow's failure can be reported and the
+ * next flow still attempted. Pure apart from `attempt`; unit-tested.
+ */
+export async function attemptFlowPlan(plan, attempt) {
+  const outcomes = [];
+  for (const entry of plan) {
+    try {
+      outcomes.push({ entry, ok: true, value: await attempt(entry) });
+    } catch (error) {
+      outcomes.push({ entry, ok: false, error });
+    }
+  }
+  return outcomes;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const { appId, appName } = appIdentityFromExpoConfig(JSON.parse(await readFile(path.join(APP_DIR, 'app.json'), 'utf8')));
@@ -750,7 +836,7 @@ async function main() {
     isEmpty: await dirIsEmpty(claim),
   });
   await mkdir(path.join(outDir, 'receipts'), { recursive: true });
-  await mkdir(path.join(outDir, 'screenshots'), { recursive: true });
+  await mkdir(path.join(outDir, 'screens'), { recursive: true });
   await mkdir(path.join(outDir, 'videos'), { recursive: true });
   await mkdir(path.join(outDir, 'logs'), { recursive: true });
   const workDir = path.join(outDir, 'work');
@@ -789,10 +875,24 @@ async function main() {
     }
   };
 
-  const runFlow = (flow) => step(`maestro ${flow.file}`, async () => {
+  const attemptStep = async (name, fn) => {
+    try {
+      return await step(name, fn);
+    } catch {
+      // `step` already journalled the failure; keep the run going.
+      stepFailed = true;
+      return undefined;
+    }
+  };
+
+  const shotsDir = path.join(outDir, 'screens');
+
+  const runFlow = async (flow) => {
     const work = path.join(workDir, 'maestro', flow.id);
     const debugDir = path.join(work, 'debug');
-    const shotsDir = path.join(outDir, 'screenshots');
+    // Fresh per-flow work dir: Maestro runs HERE (cwd), so every relative
+    // artifact it writes lands under this run's own out dir, never the checkout.
+    await rm(work, { recursive: true, force: true });
     await mkdir(debugDir, { recursive: true });
     if (flow.chapter && recording) milestones.push({ offsetMs: Date.now() - recording.startedAt, title: flow.chapter });
     const invocation = spawnLogged('maestro', maestroArgs({
@@ -801,20 +901,61 @@ async function main() {
       debugDir,
       testOutputDir: shotsDir,
       env: flow.variables,
-    }), { logPath: path.join(outDir, 'logs', `${flow.id}.log`), group: true });
+    }), { logPath: path.join(outDir, 'logs', `${flow.id}.log`), group: true, cwd: work });
     maestroChildren.add(invocation.child);
+    let maestroError = null;
     try {
       await invocation.done;
     } catch (error) {
       error.message = `${error.message}\n${await describeFailure(work)}`;
-      throw error;
+      maestroError = error;
     } finally {
       maestroChildren.delete(invocation.child);
     }
-    const shots = await collectRequiredShots({ shotsDir, names: flow.required, workDir: work });
-    flowResults.push({ id: flow.id, file: flow.file, shots });
-    return `${shots.length} screenshot(s) present`;
-  });
+    // A flow that failed midway may still have produced some of its shots, so
+    // collection is always attempted; a missing name is a real failure.
+    let shots = [];
+    let shotError = null;
+    try {
+      shots = await collectRequiredShots({ shotsDir, names: flow.required, workDir: work });
+    } catch (error) {
+      shotError = error;
+      shots = error.copied ?? [];
+    }
+    if (maestroError || shotError) {
+      const present = [];
+      for (const name of flow.required) {
+        if (await isPositiveRegularFile(path.join(shotsDir, name))) present.push(name);
+      }
+      const parts = [];
+      if (maestroError) parts.push(maestroError.message);
+      if (shotError) parts.push(`screenshot collection: ${shotError.message}`);
+      const combined = new Error(parts.join('\n'));
+      combined.shots = present;
+      throw combined;
+    }
+    return { shots };
+  };
+
+  const recordFlowOutcomes = (outcomes) => {
+    for (const outcome of outcomes) {
+      const { flow } = outcome.entry;
+      if (outcome.ok) {
+        flowResults.push({ id: flow.id, file: flow.file, shots: outcome.value.shots, status: 'ok' });
+        journal.push(`ok    maestro ${flow.file} — ${outcome.value.shots.length} screenshot(s) present`);
+        console.log(`[ok] maestro ${flow.file}`);
+        continue;
+      }
+      stepFailed = true;
+      const message = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
+      const shots = outcome.error?.shots ?? [];
+      flowResults.push({ id: flow.id, file: flow.file, shots, status: 'failed', error: message.split('\n')[0] });
+      journal.push(`FAIL  maestro ${flow.file} — ${message}`);
+      console.error(`[FAIL] maestro ${flow.file}: ${message}`);
+    }
+  };
+
+  const flowCompleted = (id) => flowResults.some((result) => result.id === id && result.status === 'ok');
 
   const finalizeRecording = async () => {
     if (!recording || recording.finalized) return;
@@ -982,7 +1123,7 @@ async function main() {
     for (const flow of FLOWS) flow.variables = variables;
     journal.push(`ok    flow variables: ${Object.keys(variables).join(', ')}`);
 
-    recording = await step('start screen recording', () => {
+    recording = (await attemptStep('start screen recording', () => {
       const rawPath = path.join(workDir, 'I_flow-raw.mp4');
       const { child, done } = spawnLogged(
         'xcrun',
@@ -992,26 +1133,52 @@ async function main() {
       done.catch(() => { /* reaped by finalizeRecording; never unhandled */ });
       milestones.push({ offsetMs: 0, title: 'wave3 D2 iOS capture start（模拟 Host）' });
       return { child, done, rawPath, startedAt: Date.now(), finalized: false, note: '' };
-    });
+    })) ?? null;
 
-    // Recording spans I01 → I05 → I07 (the three recorded flows, in order).
-    await runFlow(FLOWS[0]);
-    await runFlow(FLOWS[1]);
-    await runFlow(FLOWS[2]);
-    await step('stop recording → videos/I_flow.mp4 + chapters', finalizeRecording);
+    // Recording spans I01 → I05 → I07. Every flow is attempted even when an
+    // earlier one failed; a failure still keeps the final verdict FAILED.
+    recordFlowOutcomes(await attemptFlowPlan(
+      [{ flow: FLOWS[0] }, { flow: FLOWS[1] }, { flow: FLOWS[2] }],
+      ({ flow }) => runFlow(flow),
+    ));
 
-    await step('I06 deep links (runner-driven openurl)', async () => {
-      await exec('xcrun', ['simctl', 'openurl', sim.udid, DEEP_LINK_VALID_URL]);
-      journal.push(`ok    openurl ${DEEP_LINK_VALID_URL} (second fixture thread ${THREAD_SECOND})`);
-      await runFlow(FLOWS[3]);
-      await exec('xcrun', ['simctl', 'openurl', sim.udid, DEEP_LINK_INVALID_URL]);
-      journal.push(`ok    openurl ${DEEP_LINK_INVALID_URL} (invalid, opened from the Notes detail screen 04 left)`);
-      await runFlow(FLOWS[4]);
-      return 'valid + invalid captured';
-    });
+    await attemptStep('stop recording → videos/I_flow.mp4 + chapters', finalizeRecording);
 
-    await step('I03 ticket consumed once + replay refused (runner check)', async () => {
-      await runFlow(FLOWS[5]);
+    const openUrl = async (url) => {
+      await exec('xcrun', ['simctl', 'openurl', sim.udid, url]);
+      journal.push(`ok    openurl ${url}`);
+    };
+    recordFlowOutcomes(await attemptFlowPlan(
+      [
+        { flow: FLOWS[3], openUrl: DEEP_LINK_VALID_URL, note: `second fixture thread ${THREAD_SECOND}` },
+        { flow: FLOWS[4], openUrl: DEEP_LINK_INVALID_URL, note: 'invalid, opened from the Notes detail screen 04 left' },
+      ],
+      async ({ flow, openUrl: url, note }) => {
+        let openUrlError = null;
+        if (url) {
+          try {
+            await openUrl(url);
+            journal.push(`ok    openurl note: ${note}`);
+          } catch (error) {
+            openUrlError = error;
+            journal.push(`FAIL  openurl ${url} — ${error.message.split('\n')[0]}`);
+            console.error(`[FAIL] openurl ${url}: ${error.message}`);
+          }
+        }
+        // The flow is attempted even if its deep link could not be delivered.
+        const value = await runFlow(flow);
+        if (openUrlError) {
+          const error = new Error(`openurl ${url} failed before ${flow.file}: ${openUrlError.message}`);
+          error.shots = value.shots;
+          throw error;
+        }
+        return value;
+      },
+    ));
+
+    recordFlowOutcomes(await attemptFlowPlan([{ flow: FLOWS[5] }], ({ flow }) => runFlow(flow)));
+
+    const verifyOauthReplay = async () => {
       const receipts = mock.receipts();
       if (receipts.oauthRedemptions !== 1) {
         throw new Error(`the UI must consume the predefined OAuth ticket exactly once, mock receipts report oauthRedemptions=${String(receipts.oauthRedemptions)}`);
@@ -1039,7 +1206,13 @@ async function main() {
       ];
       await writeFile(path.join(outDir, 'receipts', 'I03-oauth-ticket.txt'), `${lines.join('\n')}\n`);
       return `redemptions=1, replay HTTP ${replay.status}`;
-    });
+    };
+    if (flowCompleted('03-oauth')) {
+      await attemptStep('I03 ticket consumed once + replay refused (runner check)', verifyOauthReplay);
+    } else {
+      journal.push('warn  I03 wire check skipped — 03-oauth.yaml did not complete (see logs/03-oauth.log)');
+      console.warn('[warn] I03 wire check skipped: 03-oauth.yaml did not complete');
+    }
   } catch (error) {
     stepFailed = true;
     journal.push(`FAIL  run aborted — ${error.message}`);
@@ -1056,13 +1229,13 @@ async function main() {
   // never claim GREEN when the validation below fails.
   const problems = [];
   for (const flow of FLOWS) {
-    if (!flowResults.some((r) => r.id === flow.id)) problems.push(`flow ${flow.file} never completed (see logs/${flow.id}.log)`);
+    if (!flowResults.some((r) => r.id === flow.id && r.status === 'ok')) problems.push(`flow ${flow.file} did not complete (see logs/${flow.id}.log)`);
   }
   const present = new Set();
   for (const name of REQUIRED_SCREENSHOTS) {
-    const ok = await stat(path.join(outDir, 'screenshots', name)).then((s) => s.size > 0, () => false);
+    const ok = await stat(path.join(outDir, 'screens', name)).then((s) => s.size > 0, () => false);
     if (ok) present.add(name);
-    else problems.push(`screenshots/${name} missing or empty`);
+    else problems.push(`screens/${name} missing or empty`);
   }
   for (const receipt of ['I-sim-runtime.txt', 'I03-oauth-ticket.txt', 'I08-widget-check.txt', 'I09-ipa-check.txt']) {
     if (!(await stat(path.join(outDir, 'receipts', receipt)).then((s) => s.size > 0, () => false))) problems.push(`receipts/${receipt} missing or empty`);

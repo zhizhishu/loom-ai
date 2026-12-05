@@ -2,7 +2,8 @@
 
 Maestro flows for the iOS screenshot acceptance run. Structure and command
 patterns follow the rakazo iOS screenshot catalog
-(`apps/mobile/e2e/ios-screenshots`, MIT; see LICENSES.md): every
+(`apps/mobile/e2e/ios-screenshots`, MIT; attribution and the full MIT text are
+in `apps/mobile/e2e/README.md`): every
 `takeScreenshot` is preceded by `waitForAnimationToEnd`, waits are
 `extendedWaitUntil`, and each capture has a deterministic name.
 
@@ -51,7 +52,7 @@ Metro bundler URL (same reason rakazo's launch subflow avoids it).
 | `FIXTURE_IDENTIFIER` | `ios@example.test` |
 | `FIXTURE_PASSWORD` | `ios-screenshot-password` |
 | `OAUTH_CALLBACK_URL` | `http://127.0.0.1:3110/#login-ticket=` + 64 lowercase hex chars. Same origin as `HOST_URL`, ticket in the fragment, never in the query (`src/loom/login-ticket.mjs` refuses query-string tickets and binds web links to the selected server). |
-| `OUT_DIR` | Absolute output directory; screenshots land in `${OUT_DIR}/screenshots/`. |
+| `OUT_DIR` | Absolute output directory; screenshots land in `${OUT_DIR}/screens/`. |
 
 ## testID additions the flows rely on
 
