@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseProcessRow, fourRuntimesInOneBlock, watchFrames, watchRows, parseOrphanSamples, orphanResidual, unresolvedOrphanRows, evaluateR08StopProof, b1OrphanSnapshotScript, parseSessionEnv, rWatchOptions, shQuote, b1PsScript, b1OrphanScript, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, validateR11WorkspaceApproval, settleR11TurnWithApprovals, r11AllowOnceButton, R11_PENDING_CARDS, MAX_R11_TURN_APPROVALS, R11_TURN_TIMEOUT_MS, R01, R06, R09, R10, R11, R12, claudeRuntimeEnabled } from './cases-r.mjs'
+import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseProcessRow, fourRuntimesInOneBlock, watchFrames, watchRows, parseOrphanSamples, orphanResidual, unresolvedOrphanRows, evaluateR08StopProof, b1OrphanSnapshotScript, parseSessionEnv, rWatchOptions, shQuote, b1PsScript, b1OrphanScript, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, validateR11WorkspaceApproval, settleR11TurnWithApprovals, r11AllowOnceButton, R11_PENDING_CARDS, MAX_R11_TURN_APPROVALS, R11_TURN_TIMEOUT_MS, isR11RuntimeUnavailableError, R01, R06, R09, R10, R11, R12, claudeRuntimeEnabled } from './cases-r.mjs'
 
 const item = { runtime: 'codex', memberId: 'member-c', threadId: 'thread-c', missionId: 'mission-c', workspaceId: 'workspace-c', workspaceRoot: '/home/loom-b1/work' }
 const fixture = { aBoundary: 'cloud:A', bBoundary: 'desk:B', nodeId: 'node-B', cases: [item, { ...item, runtime: 'claude' }, { ...item, runtime: 'pi' }, { ...item, runtime: 'dsh' }] }
@@ -1305,4 +1305,13 @@ test('R08 stop proof isolates the stopped runtime while still catching un-reaped
   const snap = b1OrphanSnapshotScript('loom-b1')
   assert.ok(snap.includes('readlink "/proc/$pid/exe"'))
   assert.equal(/cmdline|environ|--forest/.test(snap), false)
+})
+
+test('R11 refusal matcher accepts real Core remote_catalog_program_unavailable while still rejecting workspace/generic errors', () => {
+  assert.equal(isR11RuntimeUnavailableError(new Error('rpc_failure:members.executionTarget.save:remote_catalog_program_unavailable')), true)
+  assert.equal(isR11RuntimeUnavailableError(new Error('rpc_failure:members.executionTarget.save:remote_catalog_installation_unavailable')), true)
+  assert.equal(isR11RuntimeUnavailableError(new Error('rpc_failure:members.executionTarget.save:remote_adapter_not_supported')), true)
+  assert.equal(isR11RuntimeUnavailableError(new Error('rpc_failure:members.executionTarget.save:remote_target_workspace_unavailable')), false)
+  assert.equal(isR11RuntimeUnavailableError(new Error('rpc_failure:members.executionTarget.save:remote_target_storage_unavailable')), false)
+  assert.equal(isR11RuntimeUnavailableError(new Error('internal server error')), false)
 })

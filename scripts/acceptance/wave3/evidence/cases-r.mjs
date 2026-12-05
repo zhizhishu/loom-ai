@@ -1468,7 +1468,8 @@ export async function R11(c) {
   assert.ok(notInstalled, 'Missing product UI: b2 runtime list does not render 未安装')
   // Runtime dispatch to b2 must be refused with a SPECIFIC runtime-unavailable error:
   // current revision, legal b2 workspace, complete permission shape - never a catch-all.
-  const target = await topology.rpc('members.executionTarget.get', { memberId: topology.cases[0].memberId })
+  const r11TargetMemberId = (typeof b2.memberId === 'string' && b2.memberId) ? b2.memberId : topology.cases[0].memberId
+  const target = await topology.rpc('members.executionTarget.get', { memberId: r11TargetMemberId })
   const descriptor = (target.runtimeDescriptors ?? []).find(row => row.adapterKind === adapters.codex)
   assert.ok(descriptor?.memberRuntimeDefaults?.permissions, 'codex runtime descriptor missing on the A side')
   const selection = {
@@ -1478,11 +1479,10 @@ export async function R11(c) {
     permissions: { ...descriptor.memberRuntimeDefaults.permissions, values: { sandbox_mode: 'workspace-write', approval_policy: 'never' } }
   }
   await assert.rejects(
-    topology.rpc('members.executionTarget.save', { memberId: topology.cases[0].memberId, expectedRevision: target.revision, selection }),
+    topology.rpc('members.executionTarget.save', { memberId: r11TargetMemberId, expectedRevision: target.revision, selection }),
     // The rpc helper raises an AssertionError whose MESSAGE carries `rpc_failure:<code>`, so the
     // surfaced message and code are part of the haystack (Error#message is not enumerable).
-    error => /remote_adapter_not_supported|adapter.*unavailable|runtime.*unavailable|not_supported/i
-      .test(`${error?.message ?? ''} ${error?.code ?? ''} ${JSON.stringify(error)}`),
+    isR11RuntimeUnavailableError,
     'b2 must refuse a runtime dispatch with a specific runtime-unavailable error'
   )
   await c.receipt('r11-b2', {
@@ -1494,7 +1494,13 @@ export async function R11(c) {
   })
 }
 
+export function isR11RuntimeUnavailableError(error) {
+  return /remote_catalog_program_unavailable|remote_catalog_installation_unavailable|remote_adapter_not_supported|adapter.*unavailable|runtime.*unavailable|not_supported/i
+    .test(`${error?.message ?? ''} ${error?.code ?? ''} ${JSON.stringify(error)}`)
+}
+
 /** R12 receipt clock contract: both times parseable and ordered; null clocks never pass. */
+
 export function assertReceiptClock(record) {
   const started = Date.parse(record.startedAt), finished = Date.parse(record.finishedAt)
   assert.ok(Number.isFinite(started) && Number.isFinite(finished), `R12 ${record.caseId} start/end times are not parseable`)
