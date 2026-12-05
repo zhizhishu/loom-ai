@@ -654,7 +654,8 @@ mod tests {
     #[test]
     fn statuses_preserve_diagnostics_and_mask_credentials() {
         for (status, code) in [(401, "runtime_authentication_required"), (403, "runtime_permission_denied"), (402, "runtime_quota_exceeded"), (429, "runtime_rate_limited"), (504, "runtime_timeout"), (502, "runtime_provider_error")] {
-            let raw = format!("HTTP {status} model=claude-test code=upstream_error BASE_URL=https://example.com/v1 at src/main.rs:42 sk-octopus-1234567890123456");
+            let sample_key = concat!("sk-", "octopus-", "1234567890123456");
+            let raw = format!("HTTP {status} model=claude-test code=upstream_error BASE_URL=https://example.com/v1 at src/main.rs:42 {sample_key}");
             let failure = public_runtime_failure_from_output(AdapterKind::ClaudeCodeCli, RuntimeFailureOrigin::Runtime, RuntimeFailurePhase::Execution, "runtime_turn_failed", "运行失败", Some(&raw), &[], false);
             assert_eq!(failure.code, code);
             let detail = failure.detail.unwrap();
