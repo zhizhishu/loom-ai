@@ -1,4 +1,6 @@
-import { createElement } from 'react'
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { AgentOpenUi, sortTableRows, tableRows, tabItems, toggleSort, type SortState } from './AgentOpenUi'
@@ -8,13 +10,81 @@ import { AgentOpenUi, sortTableRows, tableRows, tabItems, toggleSort, type SortS
  * `components/ui/chart.tsx` + `components/workspace/agent-report.tsx` (MIT, HEAD
  * a7d2d4c8932a09993ccf1daa88065df73b000746).
  *
- * These are static and pure-seam assertions: `renderToStaticMarkup` (no DOM, no jsdom in this repo) shows the
- * markup and the Recharts data it was built from, and the sort cycle is exercised through its exported
- * function. They are NOT browser-interaction proof: a header click, a tab switch and reduced-motion
+ * Two seams, because the two kinds of block need different ones:
+ * - Charts are drawn by Recharts 3.10.1, which learns its plot size from an effect
+ *   (`ReportChartSize` → `dispatch(setChartSize)`) and measures tick labels through a hidden
+ *   span. Under `renderToStaticMarkup` no effect runs, so every chart renders as an empty
+ *   `.recharts-wrapper` — the SVG only exists after mount. They are therefore rendered into a
+ *   real DOM here (`createRoot` + `act`, happy-dom) with the sizes stubbed below, which
+ *   exercises the same Recharts code path the window uses.
+ * - The report blocks are plain markup with no measurement, so `renderToStaticMarkup` still
+ *   shows exactly what they draw.
+ *
+ * Neither seam is browser-interaction proof: a header click, a tab switch and reduced-motion
  * behaviour still need a real window (E3/lane run).
  */
-// AgentMarkdown removes the fence before passing source to AgentOpenUi.
+
+/**
+ * happy-dom has no layout engine: every rect is 0×0 and `ResizeObserver` never reports a size.
+ * Recharts' ResponsiveContainer bails out entirely when `ResizeObserver` is undefined and takes
+ * its first size from `getBoundingClientRect()`, and `getStringSize` measures tick text through
+ * a hidden span. So: a silent observer to keep the measuring path alive, a plot-sized rect for
+ * the chart container, and a glyph-sized rect for everything measured as text (reporting the
+ * plot size for text would make Recharts drop ticks it thinks do not fit — e.g. the `A`/`B`
+ * category labels, and a 0×0 rect would make them all vanish).
+ */
+const PLOT = { width: 320, height: 240 }
+const GLYPH = { width: 24, height: 12 }
+const box = (size: { width: number; height: number }): DOMRect => ({
+  ...size, x: 0, y: 0, top: 0, left: 0, right: size.width, bottom: size.height, toJSON: () => size,
+})
+
+class SilentResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+Object.assign(globalThis, { ResizeObserver: SilentResizeObserver })
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+  return box(this.classList.contains('recharts-responsive-container') ? PLOT : GLYPH)
+}
+// Reduced motion, as the component's own `useReducedMotion` asks for: the charts then render at
+// their final geometry instead of waiting for an enter animation, which keeps the markup stable.
+window.matchMedia = ((query: string) => ({
+  matches: query.includes('prefers-reduced-motion'),
+  media: query,
+  onchange: null,
+  addEventListener() {},
+  removeEventListener() {},
+  addListener() {},
+  removeListener() {},
+  dispatchEvent: () => false,
+})) as unknown as typeof window.matchMedia
+
+/** AgentMarkdown removes the fence before passing source to AgentOpenUi. */
 const render = (source: string): string => renderToStaticMarkup(createElement(AgentOpenUi, { text: source }))
+
+/** A chart needs a mounted DOM (see the file header), so this one is asynchronous. */
+const renderChart = async (source: string): Promise<string> => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  await act(async () => { root.render(createElement(AgentOpenUi, { text: source })) })
+  const html = container.innerHTML
+  await act(async () => { root.unmount() })
+  container.remove()
+  return html
+}
+
+/**
+ * React's client renderer numbers `useId` per root and Recharts numbers its clip paths globally,
+ * so two renders of the same chart differ only in those generated ids.
+ */
+const withoutGeneratedIds = (html: string): string => html
+  .replace(/_r_[0-9a-z]+_/g, 'R')
+  .replace(/recharts[0-9]+/g, 'RC')
 
 const bar = 'root = BarChart(["Q1", "Q2", "Q3"], [{name: "Revenue", values: [12, 18, 9]}, {name: "Cost", values: [8, 9, 7]}], true, "k")'
 const line = 'root = LineChart(["Mon", "Tue", "Wed"], [{name: "Visits", values: [120, 180, 150]}], "%")'
@@ -23,8 +93,8 @@ const donut = 'root = DonutChart([{name: "Direct", value: 42}, {name: "Search", 
 const radial = 'root = RadialChart("Quota", 60, 100, "k")'
 
 describe('the five chat charts draw real Recharts markup from the reply data', () => {
-  it('draws a vertical and a horizontal bar chart with the theme series colour', () => {
-    const html = render('root = BarChart(["A", "B"], [{name: "Done", values: [3, 5]}])')
+  it('draws a vertical and a horizontal bar chart with the theme series colour', async () => {
+    const html = await renderChart('root = BarChart(["A", "B"], [{name: "Done", values: [3, 5]}])')
     expect(html).toContain('data-slot="chart"')
     expect(html).toContain('var(--ln-chart-1)')
     expect(html).toMatch(/<(?:rect|path)[^>]*class="[^"]*recharts-rectangle/)
@@ -32,14 +102,14 @@ describe('the five chat charts draw real Recharts markup from the reply data', (
     expect(html).toContain('aria-label="Done"')
     // Vertical bars keep the fixed 15rem plot; horizontal rows grow with the row count (agent-chart.tsx:37-40).
     expect(html).toContain('ln-chart-h60')
-    const horizontal = render(bar)
+    const horizontal = await renderChart(bar)
     expect(horizontal).toContain('ln-chart-h64')
     expect(horizontal).toContain('role="img"')
     expect(horizontal).toContain('aria-label="Revenue, Cost (k)"')
   })
 
-  it('draws one monotone line per series with no dots', () => {
-    const html = render(line)
+  it('draws one monotone line per series with no dots', async () => {
+    const html = await renderChart(line)
     expect(html).toContain('data-slot="chart"')
     expect(html).toMatch(/<path[^>]*class="[^"]*recharts-curve/)
     expect(html).toContain('stroke="var(--color-s0)"')
@@ -48,8 +118,8 @@ describe('the five chat charts draw real Recharts markup from the reply data', (
     expect(html).toContain('>Mon<')
   })
 
-  it('stacks the area chart with one gradient per series, first series solid', () => {
-    const html = render(area)
+  it('stacks the area chart with one gradient per series, first series solid', async () => {
+    const html = await renderChart(area)
     expect(html).toContain('data-slot="chart"')
     expect(html).toMatch(/<linearGradient[^>]*id="[^"]+-s0"/)
     expect(html).toMatch(/<linearGradient[^>]*id="[^"]+-s1"/)
@@ -57,8 +127,8 @@ describe('the five chat charts draw real Recharts markup from the reply data', (
     expect(html).toContain('var(--ln-chart-2)')
   })
 
-  it('draws a donut with the total in the centre and status colour for an outcome slice', () => {
-    const html = render(donut)
+  it('draws a donut with the total in the centre and status colour for an outcome slice', async () => {
+    const html = await renderChart(donut)
     expect(html).toContain('data-slot="chart"')
     expect(html).toContain('var(--ln-chart-success)')
     expect(html).toContain('var(--ln-chart-1)')
@@ -67,23 +137,24 @@ describe('the five chat charts draw real Recharts markup from the reply data', (
     expect(html).toMatch(/<path[^>]*class="[^"]*recharts-sector/)
   })
 
-  it('draws a progress ring with used and limit, clamped to the limit', () => {
-    const html = render(radial)
+  it('draws a progress ring with used and limit, clamped to the limit', async () => {
+    const html = await renderChart(radial)
     expect(html).toContain('data-slot="chart"')
     expect(html).toContain('var(--ln-chart-1)')
     expect(html).toContain('>60k<')
     expect(html).toContain('>Quota<')
-    expect(render('root = RadialChart("Quota", 400, 100)')).toContain('>100<')
+    expect(await renderChart('root = RadialChart("Quota", 400, 100)')).toContain('>100<')
   })
 
-  it('draws a plain pie from the same renderer, and a radial bar under its other name', () => {
-    const pie = render('root = PieChart([{name: "Direct", value: 42}, {name: "Search", value: 36}], false, "", "Total")')
+  it('draws a plain pie from the same renderer, and a radial bar under its other name', async () => {
+    const pie = await renderChart('root = PieChart([{name: "Direct", value: 42}, {name: "Search", value: 36}], false, "", "Total")')
     expect(pie).toContain('data-slot="chart"')
     expect(pie).toContain('var(--ln-chart-1)')
     expect(pie).toMatch(/<path[^>]*class="[^"]*recharts-sector/)
     // No ring and no centre figure on a plain pie; the donut keeps both.
-    expect(render(donut)).toContain('>78<')
-    expect(render('root = RadialBarChart("Quota", 60, 100, "k")')).toBe(render(radial))
+    expect(await renderChart(donut)).toContain('>78<')
+    expect(withoutGeneratedIds(await renderChart('root = RadialBarChart("Quota", 60, 100, "k")')))
+      .toBe(withoutGeneratedIds(await renderChart(radial)))
   })
 
   it('draws a metric whose precision would make Intl.NumberFormat throw', () => {
@@ -93,7 +164,7 @@ describe('the five chat charts draw real Recharts markup from the reply data', (
     expect(render('root = BeStat("A", 1.6, "", -5)')).toContain('2')
   })
 
-  it('draws a chart the schema would reject instead of throwing', () => {
+  it('draws a chart the schema would reject instead of throwing', async () => {
     // A ragged series, a non-numeric value and an empty slice list: upstream keeps drawing (agent-chart.tsx:18).
     for (const source of [
       'root = BarChart(["A", "B"], [{name: "S", values: [1]}])',
@@ -101,8 +172,8 @@ describe('the five chat charts draw real Recharts markup from the reply data', (
       'root = DonutChart([])',
       'root = RadialChart("Q", 5, 0)',
       'root = AreaChart([], [])',
-    ]) expect(() => render(source)).not.toThrow()
-    expect(render('root = BarChart(["A", "B"], [{name: "S", values: [1]}])')).toContain('data-slot="chart"')
+    ]) expect(await renderChart(source)).toEqual(expect.any(String))
+    expect(await renderChart('root = BarChart(["A", "B"], [{name: "S", values: [1]}])')).toContain('data-slot="chart"')
   })
 })
 
@@ -153,14 +224,16 @@ describe('the report blocks', () => {
     expect(render('root = BeAlert("Note", "Detail", "loud")')).toContain('data-variant="default"')
   })
 
-  it('draws a metric card with its unit and keeps the saved-reply class', () => {
+  it('draws a metric card with its unit and keeps the saved-reply class', async () => {
     const html = render('root = BeStat("已完成", 3, "项")')
     // AgentOpenUi.test.tsx asserts this class and the words; the native metric keeps both.
     expect(html).toContain('ln-openui-plain')
     expect(html).toContain('已完成')
     expect(html).toContain('项')
     expect(render('root = MetricCard("Budget", 12.5, "%", 1)')).toContain('12.5%')
-    expect(render('root = ShadcnProgress("Quota", 60)')).toContain('>60%<')
+    // The progress ring is a Recharts radial chart (AgentOpenUi:116), so its centre figure needs
+    // the mounted seam like the charts above; a static render has no ring and no label.
+    expect(await renderChart('root = ShadcnProgress("Quota", 60)')).toContain('>60%<')
   })
 
   it('draws a badge from a current or a retired tone name', () => {
