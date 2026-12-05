@@ -226,7 +226,7 @@ export async function createBrowser(options, dependencies = {}) {
     }
     throw Object.assign(Error(`Evidence page condition timed out after ${timeoutMs}ms: ${expression}`), {cause:lastError})
   }
-  const screenshot = async ({ caseId = label, description = 'page', viewport: shotViewport = 'desktop' } = {}) => {
+  const screenshot = async ({ caseId = label, description = 'page', viewport: shotViewport = 'desktop', quietMs } = {}) => {
     validCase(caseId); safeName(description)
     const shotMetrics = viewports[shotViewport]
     if (!shotMetrics) throw Error('Unsupported screenshot viewport')
@@ -237,7 +237,7 @@ export async function createBrowser(options, dependencies = {}) {
     const path = join(output, 'screens', `${caseId}_${description}_${shotViewport}.png`)
     try {
       await send('Emulation.setDeviceMetricsOverride', shotMetrics)
-      await waitForStable()
+      await waitForStable(quietMs !== undefined ? { quietMs } : undefined)
       await updateBadge(0)
       await evaluate('window.__wave3Evidence.refresh(); new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
       await mkdir(dirname(path), { recursive: true })
@@ -399,9 +399,15 @@ export async function createBrowser(options, dependencies = {}) {
     }
     const { targetInfo } = await send('Target.getTargetInfo')
     events = await connect({ profileDirectory: profile, debuggingPort: ownedPort, targetId: targetInfo.targetId, fetchImpl: dependencies.fetch, Socket: dependencies.Socket })
-    subscriptions.push(events.on('Network.requestWillBeSent', ({ requestId, type, loaderId, request }) => {
+    let mainFrameId = (await send('Page.getFrameTree').catch(() => null))?.frameTree?.frame?.id ?? null
+    subscriptions.push(events.on('Network.requestWillBeSent', ({ requestId, type, loaderId, frameId, request }) => {
       lastNetwork = now()
-      if (type === 'WebSocket' || type === 'EventSource') requests.delete(requestId)
+      // Dedicated worker bootstrap scripts (loaderId === '') and cross-origin OOPIF
+      // subframe document navigations complete on their own CDP targets, never emitting
+      // Network.loadingFinished on the parent page session.
+      const workerScript = type === 'Script' && loaderId === ''
+      const subframeDoc = type === 'Document' && Boolean(frameId && mainFrameId && frameId !== mainFrameId)
+      if (type === 'WebSocket' || type === 'EventSource' || workerScript || subframeDoc) requests.delete(requestId)
       else requests.set(requestId, { loaderId: loaderId ?? null, type: type ?? null, url: typeof request?.url === 'string' ? request.url.split('?')[0].slice(0, 140) : null })
     }))
     const finished = ({ requestId }) => { if (requests.delete(requestId)) lastNetwork = now() }
@@ -411,6 +417,7 @@ export async function createBrowser(options, dependencies = {}) {
     }))
     subscriptions.push(events.on('Page.frameNavigated', ({ frame }) => {
       if (!frame || frame.parentId || !frame.loaderId) return
+      if (frame.id) mainFrameId = frame.id
       let cleared = false
       for (const [id, info] of requests) {
         const loader = typeof info === 'object' && info ? info.loaderId : info

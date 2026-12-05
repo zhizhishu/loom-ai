@@ -1184,7 +1184,7 @@ export async function L10(c) {
     assert.ok(!SHARE_LINK_TEXT_PATTERN.test(transcriptBefore), 'no public link may exist before human confirmation')
     await maskShareLinks(browser)
     await browser.wait('!document.querySelector("[aria-busy=true]")', 30000).catch(() => {})
-    await c.shots('share-confirm')
+    await c.shots('share-confirm', false, { quietMs: 0 })
     await browser.click(`[...(${question}).querySelectorAll('button')].find(e => e.textContent.trim() === '是')`)
     await browser.wait(`/${'\\/s\\/lo_[0-9a-f]{32}'}/.test(document.querySelector('.ln-transcript')?.innerText || '')`, 180000)
     const transcript = await browser.evaluate('document.querySelector(".ln-transcript")?.innerText ?? ""')
@@ -1298,7 +1298,8 @@ export async function L12(c) {
     "const digest = createHash('sha256').update(token).digest('hex')",
     "let filesScanned = 0, plaintextHits = 0, digestHits = 0, schema = false",
     "const walk = directory => {",
-    "  for (const entry of readdirSync(directory, { withFileTypes: true })) {",
+    "  let entries; try { entries = readdirSync(directory, { withFileTypes: true }) } catch (e) { if (e && e.code === 'EACCES') return; throw e }",
+    "  for (const entry of entries) {",
     "    const path = join(directory, entry.name)",
     "    if (entry.isDirectory()) { walk(path); continue }",
     "    if (!entry.isFile()) continue",

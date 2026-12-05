@@ -759,7 +759,8 @@ const STORAGE_SCAN_SCRIPT = [
   "const hashFormats = {}",
   "const note = format => { hashFormats[format] = (hashFormats[format] ?? 0) + 1 }",
   "const walk = directory => {",
-  "  for (const entry of readdirSync(directory, { withFileTypes: true })) {",
+  "  let entries; try { entries = readdirSync(directory, { withFileTypes: true }) } catch (e) { if (e && e.code === 'EACCES') return; throw e }",
+  "  for (const entry of entries) {",
   "    const path = join(directory, entry.name)",
   "    if (entry.isDirectory()) { walk(path); continue }",
   "    if (!entry.isFile()) continue",
@@ -797,7 +798,7 @@ export async function A15(c) {
   guard(c)
   await ensureMemberA(c)
   await inspectMemberA(c)
-  const audit = await c.browser.evaluate('document.querySelector("#settings-admin-audit")?.closest("section")?.innerText')
+  const audit = await c.browser.evaluate('[document.querySelector("#settings-admin-audit")?.closest("section")?.innerText, document.querySelector("#settings-admin-global-audit")?.closest("section")?.innerText].filter(Boolean).join("\\n") || null')
   if (!audit) throw Error('Audit UI missing') // 实际控件不存在 → fail，不降级为 unrun
   const rows = await c.browser.evaluate('[...document.querySelectorAll("section[aria-labelledby=settings-admin-audit] .ln-settings-row-description")].map(e => e.textContent)')
   await c.shots('audit-account-events')

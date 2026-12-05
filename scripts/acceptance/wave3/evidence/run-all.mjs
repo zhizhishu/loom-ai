@@ -206,9 +206,10 @@ export async function run(options, dependencies = {}) {
     })
     return browser
   }
-  c.shots = async (description,mobile=false) => {
-    add(await c.browser.screenshot({caseId:c.caseId,description,viewport:'desktop'}))
-    if(mobile)add(await c.browser.screenshot({caseId:c.caseId,description,viewport:'mobile'}))
+  c.shots = async (description,mobile=false,opts={}) => {
+    const extra = opts && typeof opts === 'object' ? opts : {}
+    add(await c.browser.screenshot({caseId:c.caseId,description,viewport:'desktop',...extra}))
+    if(mobile)add(await c.browser.screenshot({caseId:c.caseId,description,viewport:'mobile',...extra}))
   }
   c.terminalScreenshot = async (logs,description) => {
     // A dedicated transcript browser: the business page — and especially a page inside a
