@@ -124,7 +124,7 @@ export function RuntimeFailureNotice({
         aria-label={title}
         role="status"
       >
-        <p className="runtime-failure-reason">{title}</p>
+        <p className="runtime-failure-reason ln-run-failure-reason">{title}</p>
         {body.length > 0 && body !== title && <p className="runtime-failure-next-step">{body}</p>}
         {diagnostics}
       </section>
@@ -155,7 +155,7 @@ function RuntimeFailureDiagnostics({ failure }: { failure: RuntimeFailureView })
     .split('\n')
     .filter(line => line.trim().length > 0)
   return (
-    <details className="runtime-failure-diagnostics">
+    <details className="runtime-failure-diagnostics ln-run-failure-code">
       <summary>{uiAttribute('技术诊断（已脱敏）')}</summary>
       <dl className="runtime-failure-facts">
         <dt>{uiAttribute('诊断代码')}</dt>

@@ -121,6 +121,7 @@ async function generateOffice(c, config, extension) {
   assert.equal(existing, false, 'Office output must be a fresh model-generated file, not an existing artifact')
   await sendMessage(c, config.prompt)
   await browser.wait(`[...document.querySelectorAll('button.ln-artifact-card')].some(node => node.innerText.includes(${quoted(config.fileName)}))`, Number(config.timeoutMs ?? 240000))
+  await browser.wait('!document.querySelector("[aria-busy=true]")', 60000).catch(() => {})
   await c.receipt('office-generation', { runtime: 'dsh', fileName: config.fileName, prompt: config.prompt, freshArtifact: true })
 }
 async function openArtifact(c, config) {

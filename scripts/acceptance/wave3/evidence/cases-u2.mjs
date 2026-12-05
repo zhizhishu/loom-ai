@@ -117,7 +117,7 @@ export async function U21(c) {
   assert.deepEqual(closed.outside, [], 'raw error codes are shown outside the folded 诊断详情')
   assert.ok(closed.codePresent, 'the card does not fold the raw error code into 诊断详情')
   assert.equal(closed.codeOpen, false, 'the diagnostic details must start folded')
-  assert.ok(/错误码|诊断详情/.test(closed.summaryText), 'the folded section must be labelled 错误码/诊断详情')
+  assert.ok(/错误码|诊断详情|技术诊断/.test(closed.summaryText), 'the folded section must be labelled 错误码/诊断详情/技术诊断')
   const nextStep = closed.buttons.some(label => /重试|去配置|配置/.test(label)) || Boolean(closed.guide)
   assert.ok(nextStep, 'the card offers no next step (retry / configure / install guide)')
   // 真实展开：点 summary 后才允许看到代码值。

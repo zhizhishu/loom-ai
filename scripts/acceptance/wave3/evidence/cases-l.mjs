@@ -1176,6 +1176,7 @@ export async function L10(c) {
     const transcriptBefore = await browser.evaluate('document.querySelector(".ln-transcript")?.innerText ?? ""')
     assert.ok(!SHARE_LINK_TEXT_PATTERN.test(transcriptBefore), 'no public link may exist before human confirmation')
     await maskShareLinks(browser)
+    await browser.wait('!document.querySelector("[aria-busy=true]")', 30000).catch(() => {})
     await c.shots('share-confirm')
     await browser.click(`[...(${question}).querySelectorAll('button')].find(e => e.textContent.trim() === '是')`)
     await browser.wait(`/${'\\/s\\/lo_[0-9a-f]{32}'}/.test(document.querySelector('.ln-transcript')?.innerText || '')`, 180000)
