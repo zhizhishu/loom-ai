@@ -69,6 +69,7 @@ export function ArtifactPdfPage({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   // 已渲染过的真实页高按 scale 记住：再次离屏/回屏时占位与真实页一致，滚动条不跳。
   const [rendered, setRendered] = useState<{ scale: number; height: number } | null>(null)
+  const [pageText, setPageText] = useState('')
   const renderedHeight = rendered !== null && rendered.scale === scale ? rendered.height : null
 
   useEffect(() => {
@@ -77,6 +78,7 @@ export function ArtifactPdfPage({
     if (pdfDocument === null || !live) {
       // 未就绪或离屏：只留占位，位图立即放手。
       releaseCanvas(canvas)
+      setPageText('')
       return
     }
     let cancelled = false
@@ -98,6 +100,20 @@ export function ArtifactPdfPage({
         setRendered({ scale, height: geometry.css.height })
         // 用局部常量 await：`task` 会被 cleanup 闭包读写，控制流分析不保留它的收窄结果。
         await renderTask.promise
+        if (!cancelled) {
+          try {
+            const content = await page.getTextContent()
+            if (!cancelled) {
+              const extracted = content.items
+                .map(item => ('str' in item && typeof item.str === 'string' ? item.str : ''))
+                .join('')
+                .trim()
+              setPageText(extracted)
+            }
+          } catch {
+            // Text extraction is best-effort for accessibility; canvas already rendered.
+          }
+        }
       } catch (cause) {
         if (cancelled) return
         // 取消是滚动/缩放导致的，不是错误；其余失败必须显示出来，不能留白冒充成功。
@@ -130,6 +146,7 @@ export function ArtifactPdfPage({
     style={{ height: `${renderedHeight ?? slot.height}px`, width: `${slot.width}px` }}
   >
     <canvas ref={canvasRef} aria-hidden="true"/>
+    {pageText && <span className="ln-artifact-pdf-page-text">{pageText}</span>}
     <span className="ln-artifact-pdf-page-number">{pageNumber}</span>
   </div>
 }

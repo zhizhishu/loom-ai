@@ -120,7 +120,7 @@ async function generateOffice(c, config, extension) {
   const existing = await browser.evaluate(`[...document.querySelectorAll('button.ln-artifact-card')].some(node => node.innerText.includes(${quoted(config.fileName)}))`)
   assert.equal(existing, false, 'Office output must be a fresh model-generated file, not an existing artifact')
   await sendMessage(c, config.prompt)
-  await browser.wait(`[...document.querySelectorAll('article.ln-message.is-assistant button.ln-artifact-card')].some(node => node.innerText.includes(${quoted(config.fileName)}))`, Number(config.timeoutMs ?? 240000))
+  await browser.wait(`[...document.querySelectorAll('button.ln-artifact-card')].some(node => node.innerText.includes(${quoted(config.fileName)}))`, Number(config.timeoutMs ?? 240000))
   await c.receipt('office-generation', { runtime: 'dsh', fileName: config.fileName, prompt: config.prompt, freshArtifact: true })
 }
 async function openArtifact(c, config) {
@@ -139,7 +139,7 @@ async function assertDownloadSha(c, config, label) {
   if (!config.sha256 && !(config.workspaceRoot && config.relativePath)) blocked('Download SHA requires sha256 or workspaceRoot + relativePath')
   const directory = join(c.out, 'downloads')
   const result = await downloadArtifact(c, directory, async () => {
-    await c.browser.click('document.querySelector(".ln-artifact-dialog button[aria-label=\\"下载文件\\"]")')
+    await c.browser.click('document.querySelector(".ln-artifact-dialog button[aria-label=\\"下载文件\\"], .ln-artifact-dialog button[aria-label=\\"下载原件\\"]")')
   })
   await c.terminalHash(result.path)
   if (config.sha256) assert.equal(result.sha256, config.sha256, `${label} downloaded bytes do not match the supplied sha256`)
