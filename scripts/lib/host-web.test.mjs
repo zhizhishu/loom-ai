@@ -21,6 +21,8 @@ const uiDirectory = process.env.ROVAI_WEB_UI ?? join(repository, 'out/web')
 // anonymous default label, and no assertion or threshold moves with it.
 const FIXTURE_WAIT_MS = 15_000
 const waitFor = (promise, step) => within(promise, FIXTURE_WAIT_MS, `host-web/${step}`)
+// host.request rejects parsed RPC objects, not Error instances. Validate their
+// wire code explicitly rather than relying on Node's Error-object comparison.
 
 // Owns the real Desktop pipe + HTTP + unique Core lifetime seam. It uses only
 // isolated directories and public record mutations, never a model or daily data.
@@ -58,14 +60,14 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
       // The actual Host/IPC seam must retain typed failures, never bootstrap a
       // new Token after a failed read. All credentials here are synthetic.
       await writeFile(authPath, '{broken')
-      await assert.rejects(host.request('host.web.token'), { code: 'HOST_WEB_AUTH_INVALID_CONTENT' })
+      await assert.rejects(host.request('host.web.token'), error => error?.code === 'HOST_WEB_AUTH_INVALID_CONTENT')
       assert.equal(await readAssetFile(authPath, 'utf8'), '{broken')
       inheritedBytes = JSON.stringify({ version: 1, administratorToken: 'a'.repeat(64), sessions: [] })
       await writeFile(authPath, inheritedBytes)
       const originalAcl = fixtureAcl('([IO.File]::GetAccessControl($p)).Sddl')
       fixtureAcl(`$acl=[IO.File]::GetAccessControl($p); $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'ReadData','Deny')); [IO.File]::SetAccessControl($p,$acl)`)
       try {
-        await assert.rejects(host.request('host.web.token'), { code: 'HOST_WEB_AUTH_READ_FAILED' })
+        await assert.rejects(host.request('host.web.token'), error => error?.code === 'HOST_WEB_AUTH_READ_FAILED')
       } finally {
         fixtureAcl(`$acl=[IO.File]::GetAccessControl($p); $acl.SetSecurityDescriptorSddlForm($env:ROVAI_AUTH_SDDL,[Security.AccessControl.AccessControlSections]::Access); [IO.File]::SetAccessControl($p,$acl)`, originalAcl)
       }
@@ -103,7 +105,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     const occupied = createServer()
     await new Promise((resolve, reject) => { occupied.once('error', reject); occupied.listen(0, '127.0.0.1', resolve) })
     try {
-      await assert.rejects(host.request('host.web.start', { listen: `127.0.0.1:${occupied.address().port}`, uiDirectory: ownedUiDirectory }), { code: 'HOST_WEB_START_FAILED' })
+      await assert.rejects(host.request('host.web.start', { listen: `127.0.0.1:${occupied.address().port}`, uiDirectory: ownedUiDirectory }), error => error?.code === 'HOST_WEB_START_FAILED')
       assert.equal((await host.request('host.web.status')).enabled, false)
       assert.ok((await host.request('app.info')).dataDir)
     } finally {
@@ -176,7 +178,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.ok(status.addresses.some(address => address.origin === origin))
     assert.equal(status.addresses.some(address => address.origin.includes('198.18.')), false)
     assert.equal(origin.includes('198.18.'), false, 'the default address comes from filtered discovery')
-    await assert.rejects(host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: ownedUiDirectory }), { code: 'HOST_WEB_START_FAILED' })
+    await assert.rejects(host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: ownedUiDirectory }), error => error?.code === 'HOST_WEB_START_FAILED')
     const request = (path, options = {}) => fetch(`${origin}/api/v1/${path}`, { ...options, redirect: 'error', signal: AbortSignal.timeout(10_000) })
     // Fetch normalizes Host to its URL. Use HTTP directly to exercise the
     // configured proxy authority without changing this machine's interfaces.
@@ -1197,7 +1199,7 @@ test('Desktop and Web share one Core while listener failure, revocation and stop
     assert.equal(host.child.exitCode, null, 'stopping Web must leave Core alive')
     assert.equal((await host.request('app.info')).name, info.name)
     await assert.rejects(fetch(origin, { signal: AbortSignal.timeout(2000) }))
-    await assert.rejects(host.request('host.web.start', { listen: '0.0.0.0:0', uiDirectory: ownedUiDirectory }), { code: 'HOST_WEB_START_FAILED' })
+    await assert.rejects(host.request('host.web.start', { listen: '0.0.0.0:0', uiDirectory: ownedUiDirectory }), error => error?.code === 'HOST_WEB_START_FAILED')
     assert.equal((await host.request('host.web.status')).enabled, false)
     const restarted = await host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: ownedUiDirectory })
     assert.equal(restarted.enabled, true)
