@@ -3,10 +3,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { connect as connectNet, createServer as createNetServer } from 'node:net'
-import { chmod, lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { join, relative, resolve, isAbsolute } from 'node:path'
 import { launchHost, within } from '../../../lib/host-test-client.mjs'
 import { coreDataDirectoryArguments } from '../../../lib/runtime-camp-files-root.mjs'
+import { errorDetails, redactText } from './diagnostics.mjs'
 
 export function inside(root, path) {
   const rel = relative(resolve(root), resolve(path))
@@ -153,5 +154,30 @@ export async function startCloudFixture({ out, binary, uiDirectory, uploadMaxByt
       await new Promise(resolve => setTimeout(resolve, 25))
     } throw Error('Claim code unavailable') })(), 30000, 'claim readiness')
     return { root, home, data, origin: shaper.origin, claimCode, legacyToken: web.administratorToken, provider, setServerToClientBps: shaper.setServerToClientBps, close }
-  } catch { await close(); throw Error('Cloud fixture startup failed (raw diagnostics suppressed)') }
+  } catch (error) {
+    // Startup diagnostics are retained locally instead of suppressed: the packaged Host's
+    // stderr tail, the real error name/message/stack and any HTTP/exit facts are written to
+    // a redacted JSON file BEFORE teardown. Only exact credential values and the one-time
+    // claim code are replaced; the manifest inventories this file as GLOBAL evidence.
+    const fixtureSecrets = [provider?.clients?.github?.secret, provider?.clients?.google?.secret]
+      .filter(value => typeof value === 'string' && value)
+    const claimCodePattern = /(one-time Owner GitHub claim code:\s*)[A-Za-z0-9_-]+/g
+    let hostStderrTail = ''
+    try {
+      hostStderrTail = redactText(String(host?.stderr?.() ?? '').slice(-8192), fixtureSecrets)
+        .replace(claimCodePattern, '$1[REDACTED]')
+    } catch { /* the Host stderr is diagnostic only */ }
+    let details
+    try {
+      details = JSON.parse(JSON.stringify(errorDetails(error, fixtureSecrets)).replace(claimCodePattern, '$1[REDACTED]'))
+    } catch { details = { name: 'Error', message: 'Cloud fixture startup failed' } }
+    let diagnosticsPath = null
+    try {
+      await mkdir(join(out, 'logs'), { recursive: true })
+      diagnosticsPath = join(out, 'logs', 'cloud-fixture-startup.json')
+      await writeFile(diagnosticsPath, JSON.stringify({ at: new Date().toISOString(), fixture: 'cloud', error: details, hostStderrTail }, null, 2) + '\n')
+    } catch { diagnosticsPath = null }
+    await close().catch(() => {})
+    throw Object.assign(Error(`Cloud fixture startup failed${diagnosticsPath ? `; diagnostics: ${diagnosticsPath}` : ''}`), { details, diagnosticsPath, cause: error })
+  }
 }

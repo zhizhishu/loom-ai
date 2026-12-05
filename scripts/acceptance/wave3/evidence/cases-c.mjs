@@ -16,6 +16,7 @@ import { launchHost, within } from '../../../lib/host-test-client.mjs'
 import { coreDataDirectoryArguments } from '../../../lib/runtime-camp-files-root.mjs'
 import { startProviderFixture } from './cloud-fixture.mjs'
 import { SECRET_MARKERS, writeEvidenceFile } from './manifest.mjs'
+import { errorDetails, isSensitiveEnvName, redactText } from './diagnostics.mjs'
 import { click, fill } from './cases-w.mjs'
 
 const MODEL = 'deepseek-v4.1-flash'
@@ -57,6 +58,18 @@ export function validateEnvPassthrough(names) {
     if (CLI_CONTRACT_ENV.includes(name)) throw blocked(`envPassthrough may not override the cospan/CLI contract env: ${name}`)
     if (!/^(OCT_|ANTHROPIC_|OPENAI_|DEEPSEEK_)/.test(name)) throw blocked(`envPassthrough is restricted to model gateway variables (OCT_/ANTHROPIC_/OPENAI_/DEEPSEEK_), got ${name}`)
   }
+}
+/** Values of passthrough names that are genuine credential material. `*_BASE_URL` and the
+ * other endpoint/switch names are configuration: their values still reach the Host env but
+ * are never treated as secrets (so a URL in a log never forces an evidence refusal). */
+export function sensitivePassthroughValues(names, env = process.env) {
+  const values = []
+  for (const name of Array.isArray(names) ? names : []) {
+    if (!isSensitiveEnvName(name)) continue
+    const value = env?.[name]
+    if (typeof value === 'string' && value.trim().length >= 8) values.push(value)
+  }
+  return [...new Set(values)]
 }
 const blocked = message => { throw Object.assign(Error(message), { blocked: true }) }
 /** The comm a runtime's own CLI can show. dsh runs as `node <pkg>/lib/bin.js`
@@ -313,9 +326,11 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
   const passthroughNames = Array.isArray(config.envPassthrough) ? config.envPassthrough : []
   validateEnvPassthrough(passthroughNames)
   const passedEnv = {}
+  // Only real credential values become secrets; *_BASE_URL stays plain configuration.
+  c.secrets.push(...sensitivePassthroughValues(passthroughNames))
   for (const name of passthroughNames) {
     const value = process.env[name]
-    if (value !== undefined) { passedEnv[name] = value; c.secrets.push(value) }
+    if (value !== undefined) passedEnv[name] = value
   }
   const detachedAmbientHidden = new Set(['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL'])
   const hostPassedEnv = detached
@@ -383,7 +398,31 @@ async function launchCFixture(c, label, { detached, mockCodex } = {}) {
       throw Error('Claim code unavailable')
     })(), 30000, 'claim readiness')
     c.secrets.push(fixture.claimCode)
-  } catch { await close(); throw blocked('C fixture startup failed (raw diagnostics suppressed)') }
+  } catch (error) {
+    // Retain the real startup failure: Core stderr tail plus the redacted error facts are
+    // written to a local JSON log and registered as evidence; only exact credential values
+    // and the one-time claim code are replaced. Missing assets still block.
+    const fixtureSecrets = [provider.clients.github.secret, provider.clients.google.secret]
+    const claimCodePattern = /(one-time Owner GitHub claim code:\s*)[A-Za-z0-9_-]+/g
+    let hostStderrTail = ''
+    try {
+      hostStderrTail = redactText(String(fixture.host?.stderr?.() ?? '').slice(-8192), fixtureSecrets)
+        .replace(claimCodePattern, '$1[REDACTED]')
+    } catch { /* Core stderr is diagnostic only */ }
+    let details
+    try {
+      details = JSON.parse(JSON.stringify(errorDetails(error, fixtureSecrets)).replace(claimCodePattern, '$1[REDACTED]'))
+    } catch { details = { name: 'Error', message: 'C fixture startup failed' } }
+    let diagnosticsPath = null
+    try {
+      await mkdir(join(c.out, 'logs'), { recursive: true })
+      diagnosticsPath = join(c.out, 'logs', `c-fixture-startup-${label}.json`)
+      await writeFile(diagnosticsPath, JSON.stringify({ at: new Date().toISOString(), fixture: 'c', label, error: details, hostStderrTail }, null, 2) + '\n')
+      c.addFile?.(diagnosticsPath)
+    } catch { diagnosticsPath = null }
+    await close()
+    throw Object.assign(blocked(`C fixture startup failed${diagnosticsPath ? `; diagnostics: ${diagnosticsPath}` : ''}`), { details, diagnosticsPath, cause: error })
+  }
   return fixture
 }
 

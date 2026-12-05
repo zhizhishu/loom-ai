@@ -6,7 +6,7 @@ import { rm } from 'node:fs/promises'
 import { mockCliSource, toolProjectionSha256, validateEnvPassthrough, armSpecCapture, awaitDetachedSettlementAndSpec, assertFourWayReconciliation, assertUiCarriesContractText, messageBodyScript, C01, C02, C03, C04, C06, C09, C10, C11, C12,
   c01LaunchEnvArgv, C01_ENV_KEYS, C01_ENV_SCRIPT, frozenExecutableRefusalPresented, FROZEN_EXECUTABLE_REFUSAL, SLOT_RETAIN_TEST, CARGO_TEST_RESULT_PATTERN,
   C09_RUNTIME, RUNTIME_CLI_COMMS, parseProcessRows, parseOrphanSamples, runtimeCliPids, launchPids, launchOrphans, managedReceiptForRun, launchReadyForRun, coreCancelLaunchBinding, withCVideo,
-  ensureTransparent, retireTransparentFixture } from './cases-c.mjs'
+  sensitivePassthroughValues, ensureTransparent, retireTransparentFixture } from './cases-c.mjs'
 
 test('mock protocol variants carry the contract lines, the started marker and never the real CLI', () => {
   const ok = mockCliSource('ok', '/mock/marker')
@@ -115,6 +115,19 @@ test('envPassthrough is a closed channel: model variables only, never contract s
   for (const name of ['LOOM_COSPAN_DISPATCH', 'LOOM_COSPAN_TRANSPORT', 'ROVAI_CODEX_BIN', 'CODEX_BIN', 'DSH_BIN', 'FOO_BAR', 'oct_api_key']) {
     assert.throws(() => validateEnvPassthrough([name]), Error, `${name} must be refused`)
   }
+})
+
+test('passthrough secrets are the credential values only: *_BASE_URL is configuration', () => {
+  const env = {
+    OCT_API_KEY: 'oct-secret-value-123', ANTHROPIC_AUTH_TOKEN: 'anthropic-token-value',
+    ANTHROPIC_BASE_URL: 'https://relay.example.test/v1', OPENAI_BASE_URL: 'https://relay.example.test/openai',
+    DEEPSEEK_BASE_URL: 'https://relay.example.test/ds', LOOM_CLAUDE_RUNTIME_ENABLED: '1'
+  }
+  const values = sensitivePassthroughValues(Object.keys(env), env)
+  assert.deepEqual(values.sort(), ['anthropic-token-value', 'oct-secret-value-123'].sort(),
+    'only credential values become secrets; every BASE_URL value stays plain configuration')
+  assert.equal(values.some(value => value.includes('relay.example.test')), false)
+  assert.deepEqual(sensitivePassthroughValues(['ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL'], env), [])
 })
 
 test('missing prerequisites block C cases, never pass and never reach the network', async () => {

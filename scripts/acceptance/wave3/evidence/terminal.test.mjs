@@ -76,13 +76,17 @@ test('drops command/environment/header secrets without writing raw cast', async 
   assert.ok(!text.includes(secret)); assert.ok(!text.includes(SECRET_MARKERS[0]))
 })
 
-for (const secret of [...SECRET_MARKERS, 'runtime-sensitive-value']) test(`rejects sensitive output pattern ${[...SECRET_MARKERS, 'runtime-sensitive-value'].indexOf(secret)}`, async t => {
+for (const secret of [...SECRET_MARKERS, 'runtime-sensitive-value']) test(`redacts sensitive output pattern ${[...SECRET_MARKERS, 'runtime-sensitive-value'].indexOf(secret)} and keeps the recording`, async t => {
   const out = await fixture(t)
   const events = [[0, 'o', secret.slice(0, 2)], [1, 'o', secret.slice(2) + 'not-a-real-credential']]
   const result = await recordTerminal({ out, caseId: 'S01', command: 'tool', cwd: out,
     sensitiveValues: ['runtime-sensitive-value'], spawn: fakeSpawn(cast(events), 4) })
-  assert.equal(result.exitCode, 4); assert.equal(result.reason, 'unsafe-capture')
-  assert.equal(result.castPath, null); assert.deepEqual(await readdir(join(out, 'terminal')), [])
+  // The real exit code survives; the recording is retained and only the matched value removed.
+  assert.equal(result.exitCode, 4); assert.equal(result.evidenceStatus, 'pass')
+  const text = await readFile(result.castPath, 'utf8'), log = await readFile(result.logPath, 'utf8')
+  if (secret === 'runtime-sensitive-value') {
+    assert.ok(!text.includes(secret)); assert.ok(!log.includes(secret)); assert.ok(result.redactions > 0)
+  } else assert.ok(log.includes(secret), 'pattern-only strings must remain intact')
 })
 
 test('checks rendered output and writes ANSI-free plain log', async t => {
@@ -90,9 +94,11 @@ test('checks rendered output and writes ANSI-free plain log', async t => {
   const clean = await recordTerminal({ out, caseId: 'S01', command: 'tool', cwd: out,
     spawn: fakeSpawn(cast([[0, 'o', '\u001b[31mred\u001b[0m\r\n']])) })
   assert.equal(await readFile(clean.logPath, 'utf8'), 'red\n')
-  const blocked = await recordTerminal({ out, caseId: 'S02', command: 'tool', cwd: out,
+  const masked = await recordTerminal({ out, caseId: 'S02', command: 'tool', cwd: out,
     spawn: fakeSpawn(cast([[0, 'o', 'Bear\u001b[31mer hidden']])) })
-  assert.equal(blocked.reason, 'unsafe-capture')
+  // A marker-shaped line remains reviewable; it is not an actual known credential.
+  assert.equal(masked.evidenceStatus, 'pass')
+  assert.equal(await readFile(masked.logPath, 'utf8'), 'Bearer hidden')
 })
 
 for (const text of ['not-json', cast([[0, 'i', 'typed input']]), cast([[2, 'o', 'later'], [1, 'o', 'earlier']])])

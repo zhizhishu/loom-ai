@@ -4,6 +4,7 @@
 // 首字 = 流式响应里第一段非空内容，测到即取消，不等整个响应结束。输出只含协议、HTTP 状态与首字耗时。
 // 任一协议不通：本用例 fail、置 c.gatewayFailed=true，不换网关不换模型。
 import assert from 'node:assert/strict'
+import { errorDetails, redactText } from './diagnostics.mjs'
 import { LIVE_ORIGIN, TARGET_MODEL, resolveLiveOrigin } from '../../../verify-cospan-octopus-local.mjs'
 
 export { LIVE_ORIGIN }
@@ -79,18 +80,17 @@ const classifyProbeError = error => {
   return name === 'TimeoutError' || name === 'AbortError' || cause === 'TimeoutError' || cause === 'AbortError' ? 'timeout' : 'network'
 }
 
-// 首字探测：读取流直到第一段内容出现即取消。失败原因只用本文件固定码，绝不透传响应体文本。
+// 首字探测：失败保留响应体/异常，只精准替换实际 API key。
 export async function probeGateway(protocol, { origin = LIVE_ORIGIN, apiKey, model = TARGET_MODEL, fetchImpl = globalThis.fetch, timeoutMs = 30000, now = Date.now } = {}) {
   let request
   try { request = buildStreamRequest(protocol, { origin, apiKey, model }) }
-  catch { return { protocol, status: null, firstTokenMs: null, ok: false, reason: 'request' } }
+  catch(error) { return { protocol, status: null, firstTokenMs: null, ok: false, reason: 'request', error: errorDetails(error,[apiKey]) } }
   const started = now()
   try {
     const response = await fetchImpl(request.url, { ...request.init, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
     const status = Number.isInteger(response?.status) ? response.status : null
     if (status === null) { await cancelQuietly(response); return { protocol, status, firstTokenMs: null, ok: false, reason: 'network' } }
-    if (status >= 300 && status < 400) { await cancelQuietly(response); return { protocol, status, firstTokenMs: null, ok: false, reason: 'redirect' } }
-    if (status !== 200) { await cancelQuietly(response); return { protocol, status, firstTokenMs: null, ok: false, reason: 'status' } }
+    if (status !== 200) return { protocol, status, statusText: response.statusText, body: redactText(await response.text(),[apiKey]), firstTokenMs: null, ok: false, reason: status>=300 && status<400?'redirect':'status' }
     const reader = response.body?.getReader?.()
     if (!reader) return { protocol, status, firstTokenMs: null, ok: false, reason: 'no-stream' }
     const decoder = new TextDecoder()
@@ -121,15 +121,15 @@ export async function probeGateway(protocol, { origin = LIVE_ORIGIN, apiKey, mod
       return { protocol, status, firstTokenMs: null, ok: false, reason: 'no-first-token' }
     } finally { await reader.cancel().catch(() => {}) }
   } catch (error) {
-    return { protocol, status: null, firstTokenMs: null, ok: false, reason: classifyProbeError(error) }
+    return { protocol, status: null, firstTokenMs: null, ok: false, reason: classifyProbeError(error), error: errorDetails(error,[apiKey]) }
   }
 }
 
-// 终端展示行：只含协议、状态、首字耗时与 ok。回执另存固定码 reason，供排查。
+// 终端和回执均保留失败诊断。
 export function formatProbeRow(result) {
   const status = Number.isInteger(result?.status) ? result.status : 'none'
   const ms = Number.isFinite(result?.firstTokenMs) && result.firstTokenMs !== null ? result.firstTokenMs : 'none'
-  return `protocol=${result?.protocol ?? 'unknown'} status=${status} first_token_ms=${ms} ok=${result?.ok === true}`
+  return `protocol=${result?.protocol ?? 'unknown'} status=${status} first_token_ms=${ms} ok=${result?.ok === true}${result?.ok?'':` diagnostics=${JSON.stringify(result)}`}`
 }
 
 export async function G01(c) {
@@ -143,7 +143,7 @@ export async function G01(c) {
   const failed = results.filter(result => !result.ok)
   // 先置标志：后拍 terminal/receipt 若因 recorder 缺失等抛 blocked，也绝不能让后段真模型 case 照跑。
   if (failed.length) c.gatewayFailed = true
-  await c.receipt('gateway-first-token', results.map(({ protocol, status, firstTokenMs, ok, reason }) => ({ protocol, status, firstTokenMs, ok, reason })))
+  await c.receipt('gateway-first-token', results)
   const lines = results.map(formatProbeRow)
   const terminal = await c.terminalCommand(process.execPath, ['-e', `console.log(${JSON.stringify(lines.join('\n'))})`], 'GATEWAY-PROBE')
   await c.terminalScreenshot([terminal.logPath], 'gateway-first-token')

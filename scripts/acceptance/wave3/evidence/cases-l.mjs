@@ -714,29 +714,88 @@ export async function L03(c) {
 }
 
 // L04: real curl headers + sandbox/CSP + real console/network block probe.
-// Requires options.l.endpoint and options.l.pageShare (a kind=page share on that Host).
+// The single-file HTML fixture is supplied by the PRODUCT, never by a runner-owned HTTP
+// server: it is written into a real Mission workspace, registered through
+// loom.artifact.register (or a supplied register command) and shared through
+// POST /api/v1/shares. The Host answers the CSP/headers that curl and the guest probe read.
+// A pre-existing options.l.pageShare stays supported; L10 is never required.
+export const L04_FIXTURE_HTML = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>LOOM L04 CSP fixture</title><style>body{font:16px system-ui;margin:2rem}</style><h1>LOOM L04 CSP fixture</h1><p>Independent single-file page registered through the real Host artifact/share path.</p><script>document.documentElement.dataset.fixtureScript='ran'</script></html>`
+/** Resolve and contain the fixture target inside the authorized disposable workspace. */
+export function l04FixtureTarget(workspaceRoot, relativePath = 'l04-csp-fixture.html') {
+  if (typeof workspaceRoot !== 'string' || !workspaceRoot) throw Error('l04Fixture.workspaceRoot is required')
+  if (typeof relativePath !== 'string' || !relativePath || isAbsolute(relativePath) || relativePath.split(/[\\/]/).includes('..')) {
+    throw Error('l04Fixture.relativePath must stay inside the workspace')
+  }
+  const root = resolve(workspaceRoot), target = resolve(root, relativePath)
+  if (!insidePath(root, target)) throw Error('l04Fixture target escapes the workspace')
+  return { workspaceRoot: root, relativePath, target }
+}
+/** Write + register + share the independent HTML fixture through the real Host. */
+async function l04FixtureShare(c, config, endpoint) {
+  const fixture = requireValue(config.l04Fixture, 'L04 requires options.l.l04Fixture {workspaceRoot, missionId, relativePath?}')
+  requireValue(fixture.missionId, 'L04 l04Fixture.missionId is required (a real Mission workspace)')
+  const plan = l04FixtureTarget(fixture.workspaceRoot, fixture.relativePath)
+  if (!(await stat(plan.workspaceRoot).catch(() => null))?.isDirectory()) blocked('L04 l04Fixture.workspaceRoot is unavailable; supply a disposable real Mission workspace root')
+  const bytes = Buffer.from(L04_FIXTURE_HTML, 'utf8'), digest = sha256(bytes)
+  await writeFile(plan.target, bytes, { flag: 'w' })
+  const session = ownerSession(c, config.ownerSessionEnv ?? 'LOOM_ACCEPTANCE_OWNER_SESSION')
+  let registered
+  if (fixture.registerCommand) {
+    const cmd = fixture.registerCommand
+    if (typeof cmd.command !== 'string' || !Array.isArray(cmd.args)) blocked('L04 l04Fixture.registerCommand requires {command, args}')
+    const args = cmd.args.map(arg => String(arg).replaceAll('{missionId}', fixture.missionId)
+      .replaceAll('{relativePath}', plan.relativePath).replaceAll('{contentType}', 'text/html'))
+    const reply = await c.exec(cmd.command, args)
+    assert.equal(reply.code, 0, 'L04 host artifact register command must succeed')
+    registered = JSON.parse(String(reply.stdout ?? '').trim())
+  } else {
+    registered = await requestAt(endpoint, session.token, 'loom.artifact.register', {
+      missionId: fixture.missionId, relativePath: plan.relativePath, contentType: 'text/html' })
+  }
+  const artifact = registered?.artifact ?? {}
+  assert.ok(typeof artifact.artifactId === 'string' && artifact.artifactId, 'artifact registration must return a real artifactId')
+  assert.equal(artifact.sha256, digest, 'the Host must hash the fixture bytes on disk (never a client digest)')
+  const creation = await apiAt(endpoint, 'shares', { method: 'POST', token: session.token,
+    body: { source: { kind: 'artifact', missionId: fixture.missionId, artifactId: artifact.artifactId }, expiresInDays: null } })
+  assert.equal(creation.status, 200, 'artifact share creation must succeed')
+  const share = readCreationShare(creation.json, endpoint)
+  if (!c.secrets.includes(share.token)) c.secrets.push(share.token)
+  return { fixture: 'artifact-registration', token: share.token, path: share.path, expectedKind: 'artifact',
+    artifactId: artifact.artifactId, sha256: artifact.sha256, workspaceFile: plan.target, shareId: creation.json?.share?.id ?? null }
+}
 export async function L04(c) {
   guard(c)
   const { config, endpoint } = requireExternal(c, 'L04')
-  const configured = requireValue(config.pageShare, 'L04 requires options.l.pageShare (an existing kind=page share)')
-  const parsed = typeof configured === 'string' && configured.startsWith('http')
-    ? (() => { const url = new URL(configured); assert.equal(url.origin, endpoint, 'pageShare must belong to l.endpoint'); return parseSharePath(url.pathname) })()
-    : parseSharePath(configured)
-  // The configured token is plaintext credential material: keep it in memory only,
-  // so receipts/terminal capture fail closed instead of printing it.
-  if (!c.secrets.includes(parsed.token)) c.secrets.push(parsed.token)
-  const metadata = await apiAt(endpoint, `shares/public/${parsed.token}`, { token: '' })
-  if (metadata.status !== 200) blocked('Configured l.pageShare is not live on l.endpoint; L04 stays unrun')
-  assert.equal(metadata.json?.kind, 'page', 'L04 needs a page share')
-  const framePath = requireValue(metadata.json?.framePath, 'Configured page share must expose framePath')
-  const pagePath = parsed.path
+  let provenance
+  if (config.pageShare !== undefined) {
+    const configured = requireValue(config.pageShare, 'L04 requires options.l.pageShare (an existing kind=page share)')
+    const parsed = typeof configured === 'string' && configured.startsWith('http')
+      ? (() => { const url = new URL(configured); assert.equal(url.origin, endpoint, 'pageShare must belong to l.endpoint'); return parseSharePath(url.pathname) })()
+      : parseSharePath(configured)
+    if (!c.secrets.includes(parsed.token)) c.secrets.push(parsed.token)
+    provenance = { fixture: 'pageShare', token: parsed.token, path: parsed.path, expectedKind: 'page', shareId: null }
+  } else if (config.l04Fixture !== undefined) {
+    provenance = await l04FixtureShare(c, config, endpoint)
+  } else {
+    blocked('L04 requires options.l.pageShare (existing page share) or options.l.l04Fixture {workspaceRoot,missionId,relativePath?}: an independent HTML fixture must be registered and shared by the real Host')
+  }
+  const token = provenance.token, pagePath = provenance.path
+  const metadata = await apiAt(endpoint, `shares/public/${token}`, { token: '' })
+  if (metadata.status !== 200) blocked('L04 configured share is not live on l.endpoint; L04 stays unrun')
+  assert.equal(metadata.json?.kind, provenance.expectedKind, `L04 needs a ${provenance.expectedKind} share`)
+  const framePath = requireValue(metadata.json?.framePath, 'Configured share must expose framePath (text/html object)')
   const frameUrl = endpoint + framePath
-  const metadataCurl = await c.terminalCommand('curl', ['-sS', '--max-time', '20', '-D', '-', '-o', '/dev/null', endpoint + `/api/v1/shares/public/${parsed.token}`], 'L04-CURL-METADATA')
+  const metadataCurl = await c.terminalCommand('curl', ['-sS', '--max-time', '20', '-D', '-', '-o', '/dev/null', endpoint + `/api/v1/shares/public/${token}`], 'L04-CURL-METADATA')
   const frameCurl = await c.terminalCommand('curl', ['-sS', '--max-time', '20', '-D', '-', '-o', '/dev/null', frameUrl], 'L04-CURL-FRAME')
   const metadataHeaders = parseResponseHeaders(await readFile(metadataCurl.logPath, 'utf8'))
   const frameHeaders = parseResponseHeaders(await readFile(frameCurl.logPath, 'utf8'))
   assert.equal(metadataHeaders.status, 200)
   assert.equal(frameHeaders.status, 200)
+  // The frame body must be the registered fixture, served by the product itself.
+  const frameBody = await fetch(frameUrl, { signal: AbortSignal.timeout(30000) })
+  assert.equal(frameBody.status, 200, 'the product must serve the fixture frame')
+  assert.ok(Buffer.from(await frameBody.arrayBuffer()).toString('utf8').includes('LOOM L04 CSP fixture'),
+    'the frame must be the registered fixture bytes')
   assert.ok(String(metadataHeaders.headers['cache-control'] ?? '').includes('no-store'), 'public metadata must be no-store')
   const policy = assertFrameHeaders(frameHeaders.headers)
   const report = await withGuest(c, 'l04-guest', async guest => {
@@ -786,7 +845,9 @@ export async function L04(c) {
       const afterForm = await guest.evaluate('location.href')
       assert.equal(fetchOutcome, 'blocked:TypeError', 'connect-src none must reject fetch')
       assert.equal(beforeForm, afterForm, 'form-action none must block navigation')
-      const consoleText = redactShareToken(consoleEntries.map(entry => entry.text).join('\n'), parsed.token)
+      const scriptRan = await guest.evaluate("document.documentElement.dataset.fixtureScript === 'ran'")
+      assert.equal(scriptRan, true, 'sandbox allow-scripts must really run the fixture inline script')
+      const consoleText = redactShareToken(consoleEntries.map(entry => entry.text).join('\n'), token)
       assert.ok(/Content Security Policy|CSP/i.test(consoleText), 'the browser console must record a real CSP violation')
       assert.ok(/connect-src|form-action|sandbox/i.test(consoleText), 'the recorded violation must name the blocking directive')
       // Only claim the network was not sent when a probe request was observable AND
@@ -806,6 +867,8 @@ export async function L04(c) {
   c.addFile?.(logPath)
   await c.terminalScreenshot([logPath], 'csp-console-transcript')
   await c.receipt('csp-frame', {
+    fixture: provenance.fixture, productServedFrame: true, artifactId: provenance.artifactId ?? null,
+    artifactSha256: provenance.sha256 ?? null, shareId: provenance.shareId ?? null,
     status: frameHeaders.status, csp: policy.csp, cacheControl: frameHeaders.headers['cache-control'],
     fetchOutcome: report.fetchOutcome, socketOutcome: report.socketOutcome,
     formBlocked: report.formBlocked, probePort: L04_PROBE_PORT, probeRequests: report.probeRequests,

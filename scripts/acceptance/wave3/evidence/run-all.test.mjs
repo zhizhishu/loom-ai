@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseArgs, selectCases, registry, hooks, run, orderSegment, transcriptPages, configureLocale, REAL_MODEL_CASES } from './run-all.mjs'
+import { parseArgs, selectCases, registry, hooks, run, orderSegment, transcriptPages, configureLocale, REAL_MODEL_CASES, ledger } from './run-all.mjs'
 import { casesM, orderMSegment } from './cases-m.mjs'
 import { casesL } from './cases-l.mjs'
 import { generateManifest } from './manifest.mjs'
@@ -91,8 +91,12 @@ test('canonical A04b/c survive runner receipts, manifest and INDEX without upper
     assert.equal(outcome.status,'unrun');assert.notEqual(outcome.reason,'not-implemented')
   }finally{await rm(out,{recursive:true,force:true})}
 })
-test('hooks: 75 named functions; empty context blocks without network including M/L', async () => {
-  assert.equal(Object.keys(hooks).length,75)
+test('hooks: 86 named functions; Linux 109 plus iOS 9 ledger; empty context blocks', async () => {
+  assert.equal(Object.keys(hooks).length,86)
+  assert.deepEqual(ledger,{linux:109,ios:9,total:118})
+  assert.deepEqual(selectCases('U2'),['S01','U20','U21'])
+  assert.deepEqual(selectCases('U'),['S01','U01','U02','U03','U04'])
+  assert.deepEqual(selectCases('V'),['S01','V01','V02','V03','V04','V05','V06','V07','V08','V09'])
   for(const [id,fn]of Object.entries(hooks))assert.equal(fn.name,id)
   // One representative per segment with an EMPTY context: the missing-prerequisite path
   // must block. No hook may reach the network from a bare call.
