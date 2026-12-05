@@ -15,18 +15,21 @@ const readme = read('docker/README.md')
 // This suite is a static contract only: it needs no Docker daemon, no network
 // and no Server binary, so it can run before any build work is spent.
 
-test('the container workflow registers only dispatch plus the one candidate branch', () => {
+test('the container workflow checks main and candidate branches with opt-in dispatch publishing', () => {
   assert.match(workflow, /^on:\s*$/m)
   assert.match(workflow, /^  workflow_dispatch:\s*$/m)
   assert.match(workflow, /^  push:\s*$/m)
-  assert.match(workflow, /^      - rovai\/loom-v2-personal-20261116\s*$/m, 'push must name the exact candidate branch')
+  const branches = workflow.match(/^    branches:\n((?:      - [^\n]+\n)+)/m)?.[1]
+  assert.ok(branches, 'push must declare its branch allowlist')
+  assert.deepEqual(branches.trim().split('\n').map(line => line.trim()), ['- main', "- 'cand/*'"])
   assert.match(workflow, /^    paths:\s*$/m)
   for (const path of ['docker/**', '.github/workflows/loom-v2-container.yml', 'scripts/lib/loom-container-contract.test.mjs']) {
     assert.ok(workflow.includes(`      - ${path}`), `push paths must include ${path}`)
   }
   assert.doesNotMatch(workflow, /^  (?:pull_request|pull_request_target|pull_request_review|merge_group|schedule|release|workflow_run|repository_dispatch|issues):/m)
-  assert.match(workflow, /LOOM_ALLOWED_REF: refs\/heads\/rovai\/loom-v2-personal-20261116/)
-  assert.match(workflow, /if: github\.ref != env\.LOOM_ALLOWED_REF/)
+  assert.match(workflow, /if \[ "\$GITHUB_EVENT_NAME" = workflow_dispatch \] && \[ "\$PUBLISH_INPUT" = true \]/)
+  assert.match(workflow, /publish=false/)
+  assert.equal((workflow.match(/if: steps\.publish\.outputs\.publish == 'true'/g) || []).length, 3)
 })
 
 test('the container workflow cannot release, merge or widen repository access', () => {
@@ -42,7 +45,7 @@ test('the container workflow cannot release, merge or widen repository access', 
   }
 })
 
-test('the container workflow pins the toolchain and builds the debug candidate only', () => {
+test('the container workflow pins the toolchain and builds a release-profile candidate', () => {
   assert.match(workflow, /runs-on: ubuntu-22\.04/)
   assert.match(workflow, /LOOM_RUST_VERSION: 1\.97\.1/)
   assert.match(workflow, /LOOM_NODE_VERSION: 24\.14\.1/)
@@ -50,9 +53,10 @@ test('the container workflow pins the toolchain and builds the debug candidate o
   assert.match(workflow, /^          version: 11\.20\.0$/m)
   assert.match(workflow, /rustup toolchain install "\$LOOM_RUST_VERSION" --profile minimal/)
   assert.match(workflow, /node-version: \$\{\{ env\.LOOM_NODE_VERSION \}\}/)
-  assert.match(workflow, /node scripts\/build-server\.mjs --target-key linux-x64 --debug/)
-  assert.doesNotMatch(workflow, /--release/)
-  assert.match(workflow, /manifest\.profile !== "debug"/)
+  assert.match(workflow, /^        run: node scripts\/build-server\.mjs --target-key linux-x64$/m)
+  assert.doesNotMatch(workflow, /build-server\.mjs[^\n]*--debug/)
+  assert.match(workflow, /manifest\.profile !== "release"/)
+  assert.equal((workflow.match(/--build-arg BUILD_PROFILE=release/g) || []).length, 2)
   assert.match(workflow, /manifest\.dirty !== false/)
 })
 
@@ -80,12 +84,12 @@ test('the base image is resolved to a digest and recorded with the source commit
 test('every gate runs before the push step', () => {
   const order = [
     'node --test scripts/lib/loom-container-contract.test.mjs',
-    'node scripts/build-server.mjs --target-key linux-x64 --debug',
+    'run: node scripts/build-server.mjs --target-key linux-x64',
     'Refuse a dirty or mismatched package manifest',
     'node --test --test-concurrency=1 scripts/lib/host-lifecycle.test.mjs',
     'scripts/lib/server-install.test.mjs',
     'Run the repository Gate A smoke as uid 10001 inside the image',
-    'Assert the runtime image is unprivileged, toolchain-free and Pi-free',
+    'Assert the runtime image is unprivileged,',
     'SIGTERM stop exited',
     'docker manifest inspect "$LOOM_IMAGE:$tag"',
     'docker push "$LOOM_IMAGE:$tag"'
@@ -98,7 +102,7 @@ test('every gate runs before the push step', () => {
   }
 })
 
-test('the Dockerfile ships an unprivileged Host+Web runtime with no toolchain', () => {
+test('the Dockerfile ships unprivileged Host+Web with bundled Pi, Canvas and Office tools', () => {
   assert.match(dockerfile, /^FROM \$\{BASE_IMAGE\} AS runtime$/m)
   assert.match(dockerfile, /^FROM runtime AS verify$/m)
   assert.match(dockerfile, /--uid 10001/)
@@ -108,9 +112,25 @@ test('the Dockerfile ships an unprivileged Host+Web runtime with no toolchain', 
   assert.match(dockerfile, /^ENTRYPOINT \["\/usr\/local\/bin\/loom-entrypoint"\]$/m)
   assert.match(dockerfile, /^ENV HOME=\/home\/loom \\$/m)
   assert.match(dockerfile, /^VOLUME \["\/data"\]$/m)
-  assert.match(dockerfile, /dev\.loom\.bundle\.pi="absent"/)
+  assert.match(dockerfile, /dev\.loom\.bundle\.pi="bundled"/)
   assert.match(dockerfile, /dev\.loom\.build\.profile="\$\{BUILD_PROFILE\}"/)
-  assert.match(dockerfile, /! command -v node/)
+  assert.match(dockerfile, /test -x \/opt\/rovai\/runtime\/pi\/node\/node/)
+  assert.match(dockerfile, /test -f \/opt\/rovai\/runtime\/pi\/pi-bundle\.json/)
+  assert.match(dockerfile, /ln -s \/opt\/rovai\/runtime\/pi\/node\/node \/usr\/local\/bin\/node/)
+  assert.match(dockerfile, /&& command -v node/)
+  assert.doesNotMatch(dockerfile, /! command -v node/)
+  assert.match(dockerfile, /node --check \/opt\/rovai\/scripts\/loom-canvas\/compile-canvas\.mjs/)
+  assert.match(dockerfile, /test -f \/opt\/rovai\/node_modules\/esbuild\/package\.json/)
+  assert.match(dockerfile, /ROVAI_EMBEDDED_PI_ROOT=\/opt\/rovai\/runtime\/pi/)
+  for (const tool of ['libreoffice', 'pdftoppm']) {
+    assert.ok(dockerfile.includes(`&& command -v ${tool}`))
+  }
+  for (const tool of ['pnpm', 'cargo']) {
+    assert.ok(dockerfile.includes(`&& ! command -v ${tool}`))
+  }
+  for (const pkg of ['libreoffice-writer', 'libreoffice-impress', 'libreoffice-calc', 'poppler-utils', 'fonts-noto-cjk']) {
+    assert.ok(dockerfile.includes(pkg), `Office runtime must include ${pkg}`)
+  }
   assert.doesNotMatch(dockerfile, /apt-get install[^\n]*\bnode(js)?\b/)
   assert.doesNotMatch(dockerfile, /:latest/)
   // python3 exists only in the verification stage.
@@ -158,9 +178,7 @@ test('the container acceptance publishes the same port the Server listens on', (
   assert.match(workflow, /origin_not_allowed/)
 })
 
-test('the shipped image declares its non-claims, including Pi', () => {
-  assert.match(readme, /NOT bundled/i)
-  assert.match(readme, /Pi runtime is NOT bundled/)
+test('the container documentation retains manual authentication and candidate non-claims', () => {
   assert.match(readme, /no automatic authentication|No automatic authentication/)
   assert.match(readme, /127\.0\.0\.1:\d+:8767/)
   assert.match(readme, /candidate/i)
@@ -175,10 +193,11 @@ test('the repository-level dockerignore excludes everything by default', () => {
 })
 
 
-test('native package smoke preserves release default and explicitly labels debug acceptance', () => {
+test('native package smoke preserves release default and the workflow selects release acceptance', () => {
   const smoke = read('scripts/smoke-linux-server.py')
   assert.match(smoke, /--expected-profile.*choices=\('release', 'debug'\), default='release'/)
   assert.match(smoke, /manifest\['profile'\] == args.expected_profile/)
   assert.match(smoke, /'releaseProfileVerified': manifest\['profile'\] == 'release'/)
-  assert.match(workflow, /--expected-profile debug/)
+  assert.match(workflow, /--expected-profile release/)
+  assert.doesNotMatch(workflow, /--expected-profile debug/)
 })
