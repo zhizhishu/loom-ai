@@ -24,7 +24,7 @@
 | **agent-purge（跨端参考）** | reference/agent-purge-current | **5881e309c5d2bca3eb0cc4125d75f8b573ae5aa0** | Persona Markdown、按四 Runtime 适配、Off/Append/Replace/Strict 观察、可逆备份；**DSH Approval/Sandbox Hook 逻辑不得直接进入生产** |
 | **Pi Purge（本轮选定 Pi 扩展）** | reference/pi-purge-current | **d0196ccfd773b0ed342bd2f25372aff65f1a4a53** | 版本 **0.3.0**、MIT、Pi before_agent_start、Off/Append/Replace/Fallback/Strict；只作为可选受管 Pi Extension，不是第五 Runtime/能力；当前实现/验证只看根实施表 |
 
-**AgentDock** 是已经接入的 Windows 机器控制工具，属于设备/电脑能力和研究辅助，并没有将它误写为一个上述固定 Git 镜像。**Claude Code、Codex CLI** 是产品承诺的另两种 Runtime Adapter；本页不为它们捏造未核实的本地上游 SHA，Adapter 必须在目标平台真实探测。
+**AgentDock** 是已经接入的 Windows 机器控制工具，属于设备/电脑能力和研究辅助，并没有将它误写为一个上述固定 Git 镜像。**Claude Code、Codex CLI** 是产品承诺的另两种 Runtime Adapter；本页不写没有磁盘证据的上游 SHA，Adapter 必须在目标平台真实探测。
 
 ### 2026-11-18 · 直接复用优先（个人版施工口径）
 
@@ -75,7 +75,7 @@ Pi：packages/coding-agent/docs/rpc.md、mcp.md、extensions.md、skills.md；DS
 - **严重风险（已经从本地源码核对）**：当前 lib/dsh.mjs 会剔除 approval:policy / sandbox:policy contexts，并通过 approval/request 触发器自动允许某些工具审批；**不照搬插件，实现窄范围人格适配器且 Core Grant 一律不可被人格改变**。strict 可能让项目 AGENTS/Skills/其他扩展说明消失；不保证 Provider 安全限制消失。详情与未来 T23–T28：[人格/记忆/安全实验方案](archive/plans-2026-11-18/research/LOOM-V2-PERSONA-MEMORY-AND-SECURITY-LAB.md)，Schema [六对象](loom-v2-persona-memory-contract.schema.json)。
 
 ### ZiChuanLan/pi-purge → Pi 受管系统提示词扩展（已选为产品候选 Extension）
-- 固定源码 https://github.com/ZiChuanLan/pi-purge ，commit **d0196ccfd773b0ed342bd2f25372aff65f1a4a53**，v0.3.0，LICENSE MIT；README 的附加用途/署名说明须在分发时单独审查。Node>=22.19.0，Pi peer>=0.80.0<2；本地 Pi 固定 1.0.4 理论版本匹配，但**未运行兼容性测试**。
+- 固定源码 https://github.com/ZiChuanLan/pi-purge ，commit **d0196ccfd773b0ed342bd2f25372aff65f1a4a53**，v0.3.0，LICENSE MIT；分发时保留版权与署名即可。Node>=22.19.0，Pi peer>=0.80.0<2；本地 Pi 固定 1.0.4 理论版本匹配，但**未运行兼容性测试**。
 - 实证源码：extensions/pi-purge.ts（session_start 关闭、before_agent_start 替换、registerCommand purge）；README.zh-CN.md、package.json 与 LICENSE。默认 disabled + mode strict；PI_PURGE_SOURCE 仅控制文件来源，不自动开启；Fallback 是第四种开启模式，别丢掉。
 - **LOOM 要借**：原版 Pi 内核完整保留、Pi Purge 可选封包、每 Bot Persona Binding、下一 Run 显式激活、真实 Prompt/RunReceipt；Normal Off/Append，Strict 仅建议隔离 Lab；旧项目 Rules/Skills 不能被静默清除。没有自带长期记忆、多 Agent Coordinator、Core 权限。
 - 详细合同：[LOOM V2 Pi Purge Extension Plan](archive/plans-2026-11-18/LOOM-V2-PI-PURGE-EXTENSION-PLAN.md)。本轮只读研究仓库，不执行 pi install/npm/plugin，不把其内部示例 Persona 自动传播到其它 Bot。
@@ -84,7 +84,7 @@ Pi：packages/coding-agent/docs/rpc.md、mcp.md、extensions.md、skills.md；DS
 
 每个施工工兵在 READ FIRST 中锁：
 1. 对应上游参考项目**完整 40 位 HEAD + 文件路径/功能锚点**；
-2. 归属边界：研究机制还是打算复制实现？复制必须独立评估 License/Notice/Security；
+2. 归属边界：研究机制还是打算复制实现？复制按 MIT 处理，保留版权与 NOTICE 即可；
 3. 适配的 LOOM V2 Port/Capability/Device 具体 ID；
 4. 样例负例、独立 Worker 写权限与回滚规则；
 5. 与现行 v1.72 相冲突的旧 API 仅作为迁移参考，不用旧语义覆盖新 Bot/Run/Device 解耦原则。

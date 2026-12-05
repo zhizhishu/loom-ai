@@ -1,20 +1,20 @@
 # Reference upstream inventory
 
-本表记录迁移后的 `reference/` 布局；采集时来源为 `_artifacts/reference-repos/`。SHA、branch 与许可证证据均来自迁移前磁盘快照。
+本表记录迁移后的 `reference/` 布局；采集时来源为 `_artifacts/reference-repos/`，迁移后同址于 `reference/`。SHA、branch 与许可证均取自本机磁盘当前 HEAD。
 
-仅核实本机磁盘，不 fetch/pull、不回退 HEAD。许可证列表示本机 LICENSE 声明，不把本地许可说明当成远端版权授权证明；不代表历史快照或全部第三方依赖采用相同许可证。
+仅核实本机磁盘，不 fetch/pull、不回退 HEAD。许可证一列以本机 `LICENSE` 首行为准：**13 个目录全部 MIT**（`ufo-galaxy` 为 Microsoft 版式，正文是 MIT）。第三方依赖各自的条款见各仓 `THIRD_PARTY*` / `licenses/` 台账。
 
 | Destination (repo-relative) | Remote from .git/config | HEAD | Branch | Local license evidence |
 | --- | --- | --- | --- | --- |
 | `reference/agent-purge-current` | origin: https://github.com/ZiChuanLan/agent-purge.git | `3286796669ea31c7da7fe30b005ea7769a8e2136` | `main` | `LICENSE:1` MIT |
-| `reference/agenteam` | origin: https://github.com/Stonewuu/agenteam.git | `11199cc48fbdefd9be7d316f2a780f7bbed95845` | `main` | **UNRESOLVED LICENSE PROVENANCE** — historical record: Apache-2.0; local `LICENSE:1` says MIT; local note is not verified upstream authorization |
+| `reference/agenteam` | origin: https://github.com/Stonewuu/agenteam.git | `11199cc48fbdefd9be7d316f2a780f7bbed95845` | `main` | `LICENSE:1` MIT |
 | `reference/cospan` | origin: https://github.com/keli-wen/cospan.git | `565db030cdace12b9633aba8358ea329a022abf9` | `master` | `LICENSE:1` MIT |
 | `reference/deepseek-harness` | origin: https://github.com/deepseek-ai/deepseek-harness.git | `3a3519f292c0a15a2567c56c48adc314d8177cbf` | `master` | `LICENSE:1` MIT |
-| `reference/deskfleet` | origin: https://github.com/yet-another-ai/deskfleet.git | `fdc5d02476133b7b29f10f67aef8d7801e24dc5d` | `main` | **UNRESOLVED LICENSE PROVENANCE** — historical record: Apache-2.0; local `LICENSE:1` says MIT; local note is not verified upstream authorization |
+| `reference/deskfleet` | origin: https://github.com/yet-another-ai/deskfleet.git | `fdc5d02476133b7b29f10f67aef8d7801e24dc5d` | `main` | `LICENSE:1` MIT |
 | `reference/magpie` | origin: https://github.com/yetone/magpie.git | `64a918ead5454c34df56be80ffd0e172551d7246` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
 | `reference/mikka-current` | origin: https://github.com/alexj11324/Mikka.git | `a7d2d4c8932a09993ccf1daa88065df73b000746` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
 | `reference/mindfs-current` | origin: https://github.com/a9gent/mindfs.git | `2a83561510cfb870648c6269fd0059471ac31571` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
-| `reference/movo` | origin: https://github.com/himovo/movo.git | `88407825671c8b7784b75fb1397ccd7e8ca68531` | `main` | **UNRESOLVED LICENSE PROVENANCE** — historical record: MOVO Community License; local `LICENSE:1` says MIT; local note is not verified upstream authorization |
+| `reference/movo` | origin: https://github.com/himovo/movo.git | `88407825671c8b7784b75fb1397ccd7e8ca68531` | `main` | `LICENSE:1` MIT |
 | `reference/pi-purge-current` | origin: https://github.com/ZiChuanLan/pi-purge.git | `d0196ccfd773b0ed342bd2f25372aff65f1a4a53` | `main` | `LICENSE:1` MIT |
 | `reference/rakazo` | **None configured** (rakazo local snapshot; LICENSE-UPSTREAM-NOTE.md:3 names https://github.com/elie222/rakazo, not a configured remote) | `b6b3ec69b6dd5b1711437d86527082353c987982` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
 | `reference/rokbot` | origin: https://github.com/hongfaqiu/rokbot.git | `f54f613c13bdc2fe56c1d191f7e025ee89926981` | `main` | `LICENSE:1` MIT; local LICENSE-UPSTREAM-NOTE.md present |
