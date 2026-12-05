@@ -125,7 +125,7 @@ status = queued|accepted|executing|completed|rejected|cancelled|expired|unknown_
 
 **并行上限**：按各模块独占 write allowlist，无共享文件并发写。研究/审查工兵可以随时跑，但不能把 `start` 在 AgentDock 托管进程里当可靠后台；严格采用 `pi-skill run` + AgentDock async session，查 `session_observe` 和 Pi `status`。工兵先报告方案，主管审查后同 session 才允许写。任何提交和远端部署由主管集成；保护 64851。
 
-**项目/参考代码导航**：`docs/loom/architecture-discussion-master-plan-2026-11-15.md`、`docs/loom/pi-work-orders-architecture-proposal-2026-11-15.md`；`_artifacts/reference-repos/{mikka-current,mindfs-current,deskfleet,ufo-galaxy,movo,agenteam,deepseek-harness}` 已有固定源码参考。外部源码学习机制、记录 SHA；许可证只限制实际代码复用与发布，不限制研究。
+**项目/参考代码导航**：`docs/loom/architecture-discussion-master-plan-2026-11-15.md`、`docs/loom/pi-work-orders-architecture-proposal-2026-11-15.md`；`reference/{mikka-current,mindfs-current,deskfleet,ufo-galaxy,movo,agenteam,deepseek-harness}` 已有固定源码参考。外部源码学习机制、记录 SHA；许可证只限制实际代码复用与发布，不限制研究。
 
 ## 5. 必须遵循的技术边界
 

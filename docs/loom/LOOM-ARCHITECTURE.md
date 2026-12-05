@@ -98,7 +98,7 @@ flowchart TB
 
 ## 3. 每一层直接用什么（复用总表）
 
-路径相对各参考仓库根；版本见 [参考锁](LOOM-V2-REFERENCE-LOCK.md)。Mikka 本机镜像 `_artifacts/reference-repos/mikka-current`，PiBot 本机镜像 `../_references/pibot`。“LOOM 只写”是允许新增的全部范围，超出就是造轮子。
+路径相对各参考仓库根；版本见 [参考锁](LOOM-V2-REFERENCE-LOCK.md)。Mikka 本机镜像 `reference/mikka-current`，PiBot 本机镜像 `../_references/pibot`。“LOOM 只写”是允许新增的全部范围，超出就是造轮子。
 
 | 层 | 主体来源（直接复用） | 参考零件 | LOOM 已有、要对齐的 | LOOM 只写 |
 |---|---|---|---|---|

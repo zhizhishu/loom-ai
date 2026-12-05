@@ -8,8 +8,8 @@
 
 | 来源 | 本机路径（相对 LOOM） | 参考 HEAD | 许可证及风险 |
 | --- | --- | --- | --- |
-| Stonewuu/agenteam | `_artifacts/reference-repos/agenteam/` | `d12b50760b091d8783eca7bf8c11f113d063e4cb` | Apache-2.0；Java/AgentScope 2.0，后端 Java 模块不能无成本移植到 Rust |
-| himovo/movo | `_artifacts/reference-repos/movo/` | `e16174acc4edeb30534d87d9f7f5ff8806854955` | **MOVO Community License，非原版 Apache-2.0**；未经书面许可限制多租户 SaaS、白标/OEM 平台销售和 MOVO 前端品牌修改；未来 LOOM 要做独立产品，**只研究思想，不直接复制其前端或业务源码** |
+| Stonewuu/agenteam | `reference/agenteam/` | `d12b50760b091d8783eca7bf8c11f113d063e4cb` | Apache-2.0；Java/AgentScope 2.0，后端 Java 模块不能无成本移植到 Rust |
+| himovo/movo | `reference/movo/` | `e16174acc4edeb30534d87d9f7f5ff8806854955` | **MOVO Community License，非原版 Apache-2.0**；未经书面许可限制多租户 SaaS、白标/OEM 平台销售和 MOVO 前端品牌修改；未来 LOOM 要做独立产品，**只研究思想，不直接复制其前端或业务源码** |
 | DeepSeek Harness | 既有本机 DSH 安装 + 上游文档 | 当前本机现有安装及官方 docs；MOVO Host 锁 `0.2.2-rc.2` | 上游 MIT；插件接口尚有不稳定性，接入应锁版本并通过兼容门禁 |
 | 现有 LOOM | `docs/architecture/cross-host-execution.md`、`docs/contracts/workspace-rpc-v1.md`、`docs/loom/ultimate-interface-contracts.md` | 本次调研前开发分支 `65fcb852...` | Core 已有跨节点 R1、R2、B7、ComputerPort 和内置 Pi 规划；禁止重建已有业务事实 |
 

@@ -20,7 +20,7 @@ A＝**Rust Core + 一个 Agent Harness**：规划、记忆、分工、审查、�
 ## 可恢复证据与当前运行状态
 
 - 统一根：`_artifacts/loom-single-brain-20261115/`。
-- 研究：`source-deskfleet-scout.txt`、`source-ufo3-scout.txt`，源码根 `_artifacts/reference-repos/deskfleet`、`ufo-galaxy`（均浅克隆且在忽略目录）。
+- 研究：`source-deskfleet-scout.txt`、`source-ufo3-scout.txt`，源码根 `reference/deskfleet`、`ufo-galaxy`（均浅克隆且在忽略目录）。
 - H1 Rust 实验：`h1-node-worker-result.txt`、`h1-node-unit-test.log`（只有 test 进程正常结束后才会落盘，未结束前不是失败证据）；`h1-rustfmt-check.log` 目前第一次在 Rust 编译锁上耗时150s退出，没有产生格式结果，不能计 PASS/FAIL。
 - H4 UI：`ui-typecheck.log`（0）、`ui-web-build.log`（0）、`ui-preview-static-deploy.json`（ok）；静态文件部署时读取 Host 逻辑 `crates/rovai-web/src/lib.rs:801-857`，验证插值后的 `index.html` 及 JS/CSS。旧静态资源保留供现有浏览器标签页延迟加载，不能删除备份。用户刷新浏览器可看到新 Hero；`127.0.0.1` 是 Windows 本机地址，不是手机外网入口。
 - 原有 WIP 始终保留，不用 `git reset`/`clean`，不改生产 DSH/Octopus 进程、不上传凭据、不操作用户日常客户端目录。未提交/推送代码，不将服务打包或注册系统自启动。

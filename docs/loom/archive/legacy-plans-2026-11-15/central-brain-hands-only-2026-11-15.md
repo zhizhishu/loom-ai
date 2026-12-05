@@ -15,7 +15,7 @@
 
 ### DeskFleet：协议、终端、媒体值得借；并非天然 A 单脑
 
-- 本次浅克隆固定 `yet-another-ai/deskfleet` HEAD `098485a4c4024ff33fb37e8635e2b1b1bba857da`；仓库根 `LICENSE` 为 Apache-2.0。来源：`_artifacts/reference-repos/deskfleet/`（忽略目录，不复制该仓源码进入产品）。
+- 本次浅克隆固定 `yet-another-ai/deskfleet` HEAD `098485a4c4024ff33fb37e8635e2b1b1bba857da`；仓库根 `LICENSE` 为 Apache-2.0。来源：`reference/deskfleet/`（忽略目录，不复制该仓源码进入产品）。
 - `agents/docs/architecture.md`、`README.md` 明确：中央 Rust Actix Web + PostgreSQL 维护用户、设备/共享目录、注册、信令、历史；B/C TS daemon 保存执行事实/本机 SQLite，Node SEA/ Electron 运行；原生 Rust napi-rs 提供 PTY、图形、输入、WebRTC；客户端和设备**直接** WebRTC 数据/媒体通道，TURN 只是可选中继。
 - **不完全符合严格定义**：其常见 Agent Session 是设备 daemon 在本机启动和管理 ACP Agent 进程，中央 Rust Server 本身**不**充当唯一 LLM Brain；WebRTC data peer 也不是自动等价于“Cloud Harness 已获 B/C 工具授权”。
 - 可借鉴：出站设备登记/状态、身份绑定、信令和断线代次、按用途授权的短期 peer grant、无显示屏 PTY/文件能力仍可用、桌面媒体单独能力检测、借用户已有账户身份许可而非传递任意 Node token。需要时为桌面图像引入 P2P/TURN，但**首期直接复用 LOOM 现有 WSS Node 连接，不移植 WebRTC 整套技术栈**。
@@ -29,7 +29,7 @@ Root 已独立重读 `apps/server/src/search.rs:1`（源文件开头明确「中
 
 ### UFO³ Galaxy：中央 DAG、设备画像值得借；默认设备 Agent 仍可能自主推理
 
-- 本次浅克隆固定 `microsoft/UFO` HEAD `eae3c0a8d168c47cb10df0652e293e092eda1078`；根 `LICENSE` 是 MIT。源码 `_artifacts/reference-repos/ufo-galaxy/`。
+- 本次浅克隆固定 `microsoft/UFO` HEAD `eae3c0a8d168c47cb10df0652e293e092eda1078`；根 `LICENSE` 是 MIT。源码 `reference/ufo-galaxy/`。
 - 官方 `documents/docs/galaxy/overview.md` 与 `galaxy/client/constellation_client.py`、`galaxy/client/device_manager.py` 定义：ConstellationAgent 负责在 A 拆分 DAG；ConstellationClient/DeviceManager 持有设备 registry（能力、连接、状态/负载），通过 WebSocket AIP 与 Agent Server 转发 TASK、COMMAND_RESULTS、TASK_END、心跳；中心 Orchestrator 调度依赖与并发。
 - **不完全符合严格定义**：Galaxy 的 Windows UFO² `HostAgent/AppAgent` 和 Linux Agent 可在 B/C 各自做应用级/模型驱动执行，远多于“不含模型的确定性 daemon”。要借它的**DeviceRegistry / DAG / 事件/设备能力**概念，而不照搬本地多层 Agent。
 - 协议对接应保持现有 LOOM Core 的 Task/Mission/Run 与证据模型为唯一事实，不导入另一套星座编辑器数据库，也不直接复制 AIP 或 Python UI。

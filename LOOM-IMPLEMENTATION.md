@@ -77,7 +77,7 @@
 
 > 下面是 User 给任何来仓干活的 Agent（含云上长跑任务）的三条建议。**是建议、不是规范；User 明说可能讲错**——与仓内文档或实测证据冲突时，以文档和实测为准，并把冲突点在交付报告里指出来，别静默二选一。
 
-1. **放心学参考项目，别不舍得花时间。** 已批准的 13 个参考项目与"借什么、不许借什么"逐条写在 [docs/loom/LOOM-V2-REFERENCE-LOCK.md](docs/loom/LOOM-V2-REFERENCE-LOCK.md)，施工前把对应条目读透再动手，研究比闷头写代码值钱。注意：固定镜像在本机 `_artifacts/reference-repos/` 与父仓 `_references/`、**不随仓库分发**；云上环境若读不到镜像，以锁定文件里的固定 SHA 和第二节研究结论为准，能溯源公开上游时自行核对。
+1. **放心学参考项目，别不舍得花时间。** 已批准的 13 个参考项目与"借什么、不许借什么"逐条写在 [docs/loom/LOOM-V2-REFERENCE-LOCK.md](docs/loom/LOOM-V2-REFERENCE-LOCK.md)，施工前把对应条目读透再动手，研究比闷头写代码值钱。注意：固定镜像在本机 `reference/` 与父仓 `_references/`、**不随仓库分发**；云上环境若读不到镜像，以锁定文件里的固定 SHA 和第二节研究结论为准，能溯源公开上游时自行核对。
 2. **别把本机环境当成通用平台事实。** 本机 Claude/Codex/DSH/Pi 四端的 Skill/MCP/Hook/Rule 是以本机 `~/.claude` 为源本定制适配过的，行为特殊。你在本机观察到的某个端的行为（如原生 skill()/hook 不触发）可能是这份适配造成的；给 Runtime 接入或探测下结论时按目标端的官方文档和通用默认环境判断。
 3. **Runtime 对接优先走 ACP 通用协议。** 尽量按 ACP（Agent Client Protocol）公开文档的通用规范实现，ACP 覆盖不到的端能力再考虑该端私有 SDK。注意 **ACP ≠ ACCP**：ACP 是线协议，ACCP 只是参考项目里的协作控制面，两者不得合并成"第五 Runtime"。
 

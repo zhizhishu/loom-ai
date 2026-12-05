@@ -4,7 +4,7 @@
 // - The upstream mirror is read-only input. This module never writes to it, never
 //   executes its code, never installs it into a Pi runtime, and never touches the
 //   real user Pi state (~/.pi), a user database, or a deployment target.
-// - The locked mirror lives at loom/_artifacts/reference-repos/pi-purge-current.
+// - The locked mirror lives at loom/reference/pi-purge-current.
 //   --source has NO default: guessing a parent path would silently stage the wrong
 //   tree, so the operator must pass the mirror explicitly.
 // - Only package.json, LICENSE and extensions/pi-purge.ts are copied. `.git`,
@@ -79,7 +79,7 @@ export const USAGE = [
   '  node scripts/loom-v2-pi-purge-stage.mjs --source <locked mirror dir> --output <dir> --output-root <isolated root> [--apply] [--commit <sha40>] [--tree-sha256 <hex64>]',
   '  node scripts/loom-v2-pi-purge-stage.mjs --verify <staged dir>',
   '',
-  '--source has no default: the locked mirror is loom/_artifacts/reference-repos/pi-purge-current and must be passed explicitly.',
+  '--source has no default: the locked mirror is loom/reference/pi-purge-current and must be passed explicitly.',
   'Without --apply the run is a dry-run plan and writes nothing.',
   '--output must be a child of --output-root; the root must be an isolated sandbox such as skill-cli/_artifacts/loom-v2-20261115/p1b-sandbox.',
   'Only package.json, LICENSE and extensions/pi-purge.ts are copied. No upstream code is executed.'

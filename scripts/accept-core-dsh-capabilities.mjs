@@ -287,7 +287,7 @@ export const DSH_PROVIDER_NAME = 'relay'
 
 /**
  * SOURCE_ADOPTED: the ACP profile accepts a default `{provider, model}` declaration.
- * _artifacts/reference-repos/deepseek-harness apps/web/tests/session-log-upload.e2e.ts:19-24 and
+ * reference/deepseek-harness apps/web/tests/session-log-upload.e2e.ts:19-24 and
  * scripts/smoke-dsh-model-availability.mjs:143-154,:360 write
  * `[{id:'llm-pi-ai',config:{providers:{relay:…}}},{id:'acp',config:{provider:'relay',model:'same-model'}}]`
  * and that run resolves dshSource:'native'. Nothing here invents a new shape.

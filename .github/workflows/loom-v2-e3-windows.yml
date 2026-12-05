@@ -117,13 +117,13 @@ jobs:
         with:
           repository: ZiChuanLan/pi-purge
           ref: d0196ccfd773b0ed342bd2f25372aff65f1a4a53
-          path: _artifacts/reference-repos/pi-purge-current
+          path: reference/pi-purge-current
           persist-credentials: false
 
       - name: Verify Pi Purge source and managed adapter without a model
         shell: pwsh
         run: |
-          $source = (Resolve-Path '_artifacts/reference-repos/pi-purge-current').Path
+          $source = (Resolve-Path 'reference/pi-purge-current').Path
           $commit = (git -C $source rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $commit -ne 'd0196ccfd773b0ed342bd2f25372aff65f1a4a53') { throw 'Pi Purge reference moved' }
           # The accepted Windows source pin uses CRLF; normalize only this isolated checkout.
@@ -541,7 +541,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Copied candidate Pi bundle failed verification' }
           $purge = Join-Path $kit 'runtime/extensions/pi-purge'
           New-Item -ItemType Directory -Path $purge -Force | Out-Null
-          node scripts/loom-v2-pi-purge-stage.mjs --source (Resolve-Path '_artifacts/reference-repos/pi-purge-current').Path --output (Join-Path $purge 'upstream') --output-root $purge --apply
+          node scripts/loom-v2-pi-purge-stage.mjs --source (Resolve-Path 'reference/pi-purge-current').Path --output (Join-Path $purge 'upstream') --output-root $purge --apply
           if ($LASTEXITCODE -ne 0) { throw 'Optional Pi Purge fixed-source staging failed' }
           node scripts/loom-v2-pi-purge-stage.mjs --verify (Join-Path $purge 'upstream')
           if ($LASTEXITCODE -ne 0) { throw 'Optional Pi Purge staged closure mismatch' }

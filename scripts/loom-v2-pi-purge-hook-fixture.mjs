@@ -2,7 +2,7 @@
 // 合同：docs/loom/LOOM-V2-P1B-PI-RUNTIME-INTEGRATION-2026-11-15.md（Lane D 行）。
 // 边界：ExtensionAPI 全部为本地 mock 收集器；绝不提供真实 model/callTool/exec/network，
 // 绝不写用户文件；只读加载 Git SHA d0196ccfd773b0ed342bd2f25372aff65f1a4a53 的原版
-// loom/_artifacts/reference-repos/pi-purge-current/extensions/pi-purge.ts。
+// loom/reference/pi-purge-current/extensions/pi-purge.ts。
 // Hook 在 mock 宿主被真执行 ≠ Provider 收到 Prompt（receipt.providerPromptSeen 恒为 false）。
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -19,8 +19,7 @@ const fixtureDir = path.dirname(fileURLToPath(import.meta.url));
 export const PI_PURGE_EXTENSION_PATH = path.resolve(
   fixtureDir,
   "..",
-  "_artifacts",
-  "reference-repos",
+  "reference",
   "pi-purge-current",
   "extensions",
   "pi-purge.ts",

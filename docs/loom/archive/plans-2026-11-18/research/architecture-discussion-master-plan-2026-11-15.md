@@ -22,7 +22,7 @@
 
 ## 1. 已经直接核对的来源和镜像（只读研究证据）
 
-GitHub 参考放在 `_artifacts/reference-repos/`（LOOM `.gitignore` 忽略，不进产品 Git）；2026-11-15 通过 `git ls-remote origin/main` 验证四个用户指定的参考仓与远端相同。没有执行任何参考仓程序或安装其依赖。
+GitHub 参考放在 `reference/`（LOOM `.gitignore` 忽略，不进产品 Git）；2026-11-15 通过 `git ls-remote origin/main` 验证四个用户指定的参考仓与远端相同。没有执行任何参考仓程序或安装其依赖。
 
 | 参考 | 本机固定版本/路径 | 可学的轮子 | 不能照搬 |
 |---|---|---|---|

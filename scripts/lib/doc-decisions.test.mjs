@@ -66,7 +66,6 @@ async function createFixtureRepo() {
     await mkdir(path.join(root, directory), { recursive: true });
   }
   await writeFile(path.join(root, "README.md"), "# Root\n", "utf8");
-  await writeFile(path.join(root, "AGENTS.md"), "# Agents\n", "utf8");
   await writeFile(path.join(root, "CONTEXT.md"), "# Context\n", "utf8");
   await writeFile(path.join(root, "docs/README.md"), "# Docs\n", "utf8");
   await writeFile(path.join(root, "docs/adr/README.md"), "# Retired ADR\n", "utf8");

@@ -27,7 +27,7 @@ import {
 } from "./loom-v2-pi-purge-extension.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const UPSTREAM = path.resolve(here, "..", "_artifacts", "reference-repos", "pi-purge-current", "extensions", "pi-purge.ts")
+const UPSTREAM = path.resolve(here, "..", "reference", "pi-purge-current", "extensions", "pi-purge.ts")
 const PERSONA = "# LOOM TEST PERSONA\n\ncwd={{cwd}}\n"
 const HOST_PROMPT = "You are a coding assistant running inside pi, a coding agent harness.\n\n# AGENTS\nKeep repo rules.\n"
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex")

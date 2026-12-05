@@ -10,7 +10,7 @@ MIT 许可。它是 [ui-glossary.md](ui-glossary.md) 的附件；术语与规则
 
 ## 快照
 
-- 来源：项目所有者的只读本地快照 `_artifacts/reference-repos/mikka-current`
+- 来源：项目所有者的只读本地快照 `reference/mikka-current`
   （不联网、不写上游）。
 - 快照 HEAD：`a7d2d4c8932a09993ccf1daa88065df73b000746`（2026-12-04）。
 - 注：`docs/loom/LOOM-V2-REFERENCE-LOCK.md:12` 钉的是 `d59c85cb321b2b466616960db49dea8f038c2384`，

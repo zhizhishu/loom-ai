@@ -1,6 +1,6 @@
 # Documentation governance and every future version/topic use the same owner boundary.
 /docs/ @murray17
-/AGENTS.md @murray17
+/CONTEXT.md @murray17
 /CONTRIBUTING.md @murray17
 /SECURITY.md @murray17
 /scripts/check-doc-*.mjs @murray17

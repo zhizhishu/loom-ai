@@ -205,7 +205,7 @@ for (const row of indexRows) {
 
 const markdownFiles = [
   path.join(repoRoot, "README.md"),
-  path.join(repoRoot, "AGENTS.md"),
+  path.join(repoRoot, "CONTEXT.md"),
   ...(await listMarkdownFiles(path.join(repoRoot, "docs"))),
 ];
 const pointerLocations = [];

@@ -7,7 +7,7 @@
 //   the only import is node:crypto. Safe to run under `node --test`.
 // - Never imports or executes upstream pi-purge code. Behavior mirrored here is
 //   transcribed from the read-only reference mirror
-//   _artifacts/reference-repos/pi-purge-current/extensions/pi-purge.ts
+//   reference/pi-purge-current/extensions/pi-purge.ts
 //   (pinned at d0196ccfd773b0ed342bd2f25372aff65f1a4a53, package 0.3.0).
 // - Session semantics: upstream resets `enabled = false` on every session_start
 //   (pi-purge.ts:191-193) and PI_PURGE_SOURCE only seeds the persona source —

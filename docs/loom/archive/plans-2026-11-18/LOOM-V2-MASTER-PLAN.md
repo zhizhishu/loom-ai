@@ -157,7 +157,7 @@ PDF T0–T18 原验收全部保留；增加多 Agent 定向 T19–T22：
 - 当前仓库仍是 Rovai v1.72（docs/versions/README.md）；**本轮不是切换 current_version**。
 - 现存五处历史未提交 WIP：Inspector.tsx、product.css、crates/loom-node/src/lib.rs/process_wire.rs/session.rs，全部保留；既有 64851 不重启。
 - E3 的真实证据仍在 _artifacts/loom-execution-20261115/pure-device-runs/.../e3-proof.json；Node 新构建/Protocol 33/33 属旧小切片。Bot→Artifact E4、Linux→另一物理 Win E5、E6 未签收。旧 3/8 AgentDock 板**仅代表当时局部任务**，不得重标为本总计划 P0–P14 完成率。
-- 参考项目只读位于 _artifacts/reference-repos/ 和 ../_references/，不能被工兵直接替换到产品或自动升级 Git HEAD；许可证/安全与二进制散列需单独审查。现有项目功能可以选择性复用，但**旧接口保留并非产品要求**。
+- 参考项目只读位于 reference/ 和 ../_references/，不能被工兵直接替换到产品或自动升级 Git HEAD；许可证/安全与二进制散列需单独审查。现有项目功能可以选择性复用，但**旧接口保留并非产品要求**。
 - 正式替换须先做数据导出/影子读取/迁移 dry-run/feature flag/回滚演练，不允许在当前日常用户数据上直接演练。
 - DE-BERO 可用余量曾在批准清理两处旧 Rust target 后恢复约 23.4 GiB；不是今天部署资源/长期存储额度的承诺，实际施工前重新测 df 和运行容器。GitHub push/build image **仅是后续批准实施阶段的可选交付通道**，不在本轮操作。
 

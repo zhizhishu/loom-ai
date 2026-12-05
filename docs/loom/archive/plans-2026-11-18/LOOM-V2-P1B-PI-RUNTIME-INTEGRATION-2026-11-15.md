@@ -6,7 +6,7 @@
 ## 安全与前置事实（G0）
 
 - 本地已知 Pi Package **0.85.1**，`resources/runtime/pi/` 保留且`node scripts/package-embedded-pi.mjs --verify --destination resources/runtime/pi` 已 exit0，树 SHA256 `5692cc77a900ec7fccc8b6e9dcc6648b8ec42d81e83b627cd06c21fd0707c871`；此自检不发送 Prompt。打包器固定 Pi 0.85.1，不可擅自升到参考仓 1.0.4。
-- Pi Purge 来自只读 `_artifacts/reference-repos/pi-purge-current`，源码 commit **d0196ccfd773b0ed342bd2f25372aff65f1a4a53**，package 0.3.0、MIT、Node>=22.19.0、Pi peer>=0.80.0<2；其源码 `session_start` 清零 enabled，只有 `before_agent_start` 修改模型提示词；`/purge` 是 Extension 命令不是用户聊天命令。**本轮若实际执行上游 JS/TS，只能在独立测试进程（无模型、无公网、无生产认证或目录）**，并记录当前真实 Hook 输入/输出，不得说 Provider 收到了 Prompt。
+- Pi Purge 来自只读 `reference/pi-purge-current`，源码 commit **d0196ccfd773b0ed342bd2f25372aff65f1a4a53**，package 0.3.0、MIT、Node>=22.19.0、Pi peer>=0.80.0<2；其源码 `session_start` 清零 enabled，只有 `before_agent_start` 修改模型提示词；`/purge` 是 Extension 命令不是用户聊天命令。**本轮若实际执行上游 JS/TS，只能在独立测试进程（无模型、无公网、无生产认证或目录）**，并记录当前真实 Hook 输入/输出，不得说 Provider 收到了 Prompt。
 - **不可动**：原 `resources/runtime/pi` 打包产物（可只读 verify）、`scripts/package-embedded-pi.mjs`、用户 `~/.pi` 和 DSH、Claude/Codex 的全局配置、真实 DB/64851/用户真实 Chrome、GitHub/Bero、五处原已存在 UI/Node WIP、旧 dirty worktree。对于 staging/copy，只写本轮明确创建的 `skill-cli/_artifacts/loom-v2-20261115/p1b-sandbox` 私有目录。
 - 界限：E3 原生 Extension Hook 的**隔离模拟事件**不等于 E4 真 Pi SDK+Provider 模型请求；Loaded、Activated、PromptSeen 必须分别报告。即使 Hook 测试成功，真人审批/文件权限仍由 Core/DevicePort，不能被 Pi Purge 掩盖。
 - 这轮仍不动用户喜欢的 UI / 正式 Core 数据库。Rust 新模块 `lib.rs` 注册由 Root 单点进行，不让四 Worker 并写已有文件。

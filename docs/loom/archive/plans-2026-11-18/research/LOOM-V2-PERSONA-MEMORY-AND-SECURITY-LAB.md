@@ -16,7 +16,7 @@
 
 ## 二、agent-purge 的实际机制（来自固定本地源码，不是我独立运行得出的验收结论）
 
-固定参考：**ZiChuanLan/agent-purge，MIT，commit 5881e309c5d2bca3eb0cc4125d75f8b573ae5aa0**，只读目录 _artifacts/reference-repos/agent-purge-current；源码入口：lib/personas.mjs、lib/activation.mjs、lib/extension.mjs、lib/dsh.mjs、lib/restore.mjs、lib/project.mjs、backends/index.mjs、matrix.json、docs/reference/compatibility.md、docs/guide/personas-and-modes.md。
+固定参考：**ZiChuanLan/agent-purge，MIT，commit 5881e309c5d2bca3eb0cc4125d75f8b573ae5aa0**，只读目录 reference/agent-purge-current；源码入口：lib/personas.mjs、lib/activation.mjs、lib/extension.mjs、lib/dsh.mjs、lib/restore.mjs、lib/project.mjs、backends/index.mjs、matrix.json、docs/reference/compatibility.md、docs/guide/personas-and-modes.md。
 
 | 可借鉴点 | 仓库中可见的事实 | LOOM 的设计结论 |
 |---|---|---|

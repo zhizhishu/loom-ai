@@ -57,7 +57,7 @@ P8 组织/多用户（后置）
 ### R01｜Mikka Bot / 右栏 / 注意力系统（只读 Scout）
 
 - **目标**：用源码还原 Mikka Bot vs Agent、Bot Overview/`@ui-slot`、Factory 派工、Question/Attention、Memory、Computer broker、Local/Cloud routing；说明公开仓和私有 UI 的边界。
-- **READ**：`_artifacts/reference-repos/mikka-current/docs/design/glossary.md`、`components/nav/context-panel.tsx`、`bot-overview.tsx`、`lib/coordinator`、`lib/factory`、`lib/profile/memory.ts`、`packages/daemon/src`。
+- **READ**：`reference/mikka-current/docs/design/glossary.md`、`components/nav/context-panel.tsx`、`bot-overview.tsx`、`lib/coordinator`、`lib/factory`、`lib/profile/memory.ts`、`packages/daemon/src`。
 - **WRITE**：仅 `_artifacts/loom-architecture-20261115/pi-mikka-scout.txt`（由主管保存工兵回执）。
 - **DONE**：至少 12 个 `path:line`、一条 Bot 目标→Agent Run→结果回 Bot 的源码调用链、两项需注意的风险（默认电脑授权等）；标明未能看到的私有 overlay。
 - **禁止**：执行 Mikka、在共享环境安装依赖。代码本身许可可用，可直接复制到 LOOM。
@@ -65,14 +65,14 @@ P8 组织/多用户（后置）
 ### R02｜MindFS / DeskFleet / UFO³ 设备控制（只读 Scout）
 
 - **目标**：区分 Tool Node 和 Local Runner，查设备注册、连接方向、FS/PTY/Browser/Screen 能力、认证与授权边界；纠正“MindFS 有通用远端 PTY/桌面”的无证据说法。
-- **READ**：`_artifacts/reference-repos/{mindfs-current,deskfleet,ufo-galaxy}` 的相关 `server/internal`、`apps/daemon`、`galaxy`、`ufo`。
+- **READ**：`reference/{mindfs-current,deskfleet,ufo-galaxy}` 的相关 `server/internal`、`apps/daemon`、`galaxy`、`ufo`。
 - **WRITE**：仅保存只读回执；不运行任何仓库服务。
 - **DONE**：每个项目至少 6 个 `path:line`，输出 T/R/H 设备模式可复用的设计，说明未知/未验证的鉴权路径；安全漏洞静态推断须单列 `UNVERIFIED`，不冒充真实攻击复现。
 
 ### R03｜DSH / Pi / MOVO / AgenTeam 能力与许可（只读 Scout）
 
 - **目标**：核对 DSH Cordis Plugin/Profile/Tool guard/沙箱强制、Pi RPC/Extensions/MCP/Skills/Rule/Hook、MOVO Host 封包、AgenTeam Approval 与 Workspace 根；许可证清单。
-- **READ**：`_artifacts/reference-repos/{deepseek-harness,movo,agenteam}`、父级 `_references/pi-agent`。
+- **READ**：`reference/{deepseek-harness,movo,agenteam}`、父级 `_references/pi-agent`。
 - **WRITE**：仅只读回执。
 - **DONE**：输出 `Skill/MCP/Rule/Hook` × `Pi/DSH/Codex/Claude` 的 `native/adapter/unsupported/unknown` 矩阵；**不能**把 Pi fork 的 MCP 功能说成缺失，也不能把 DSH Windows ACL partial 说成 full。
 

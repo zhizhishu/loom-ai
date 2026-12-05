@@ -1,4 +1,4 @@
-// 抄自 mikka-current@250d2451（Win11 loom\_artifacts\reference-repos\mikka-current，或 Bero /bundles/refs/mikka-current）：components/workspace-menu.tsx
+// 抄自 mikka-current@250d2451（Win11 loom\reference\mikka-current，或 Bero /bundles/refs/mikka-current）：components/workspace-menu.tsx
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { currentUserDisplayName } from '@contracts'
 import { useCurrentUserProfile } from '../CurrentUserProfile'

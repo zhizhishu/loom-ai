@@ -8,7 +8,7 @@
 
 ## 0. 术语权威（照抄/适配自 Mikka；来源见 [mikka-LICENSE.md](mikka-LICENSE.md)）
 
-上游 = 只读快照 `_artifacts/reference-repos/mikka-current`（HEAD `a7d2d4c8`）的
+上游 = 只读快照 `reference/mikka-current`（HEAD `a7d2d4c8`）的
 `docs/design/glossary.md:13-17`、`:92-110`、`:116-131`、`:255` 与 `docs/design/copy.md:9-91`。
 「LOOM 现状」列是本轮 `grep` + JSON 基础检查读到的真实文案与真实计数，**不是迁移完成的证据**。
 

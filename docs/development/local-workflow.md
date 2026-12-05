@@ -49,7 +49,7 @@ Windows 的 `--user-data-dir=<root>` 是隔离 data-root 开关，不直接等�
 
 任何 AI Agent 在启动 Electron、Core 或真实 Runtime 前必须完成以下判断：
 
-1. 先读取根目录 `AGENTS.md`、[开发者指南](README.md)和本文；
+1. 先读取根目录 `CONTEXT.md`、[开发者指南](README.md)和本文；
 2. 执行 `git status --short`，保留不属于当前任务的并行改动；
 3. 明确本次属于“开发版”“打包产物”还是“自动验收”，并在更新中写出目标通道；
 4. 在命令执行前解析精确、绝对的 `userData` 和隔离 Skill Library；没有两者的独立目录证据时不得

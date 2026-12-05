@@ -191,7 +191,7 @@ function markdownDestinations(tree) {
 
 export async function validateMarkdownLinks(repoRoot) {
   const diagnostics = [];
-  const roots = ["README.md", "AGENTS.md", "CONTEXT.md"]
+  const roots = ["README.md", "CONTEXT.md"]
     .map((item) => path.join(repoRoot, item))
     .filter(Boolean);
   const markdownFiles = [

@@ -1,6 +1,6 @@
 /**
  * LOOM's copy gate. An adapted port of Mikka's `scripts/check-copy.mjs`
- * (read-only snapshot `_artifacts/reference-repos/mikka-current`, HEAD
+ * (read-only snapshot `reference/mikka-current`, HEAD
  * a7d2d4c8932a09993ccf1daa88065df73b000746, MIT; see docs/loom/mikka-LICENSE.md).
  * Run it with `node scripts/check-copy.mjs`; it exits non-zero and lists every
  * offender.

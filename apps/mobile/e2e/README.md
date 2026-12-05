@@ -179,7 +179,7 @@ query-string tickets) and cross-checks it against the host's own
 ## Rakazo attribution and MIT license (applies to `apps/mobile/e2e/`)
 
 The wave3 D2 iOS evidence lane adapts patterns from the project owner's local
-rakazo reference snapshot (`loom/_artifacts/reference-repos/rakazo`, MIT per
+rakazo reference snapshot (`loom/reference/rakazo`, MIT per
 that snapshot's root `LICENSES.md`; working copy at commit
 `b6b3ec69b6dd5b1711437d86527082353c987982`). Copyright in rakazo remains with
 the Rakazo contributors. This file carries the upstream MIT license text in

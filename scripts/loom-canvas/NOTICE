@@ -2,7 +2,7 @@ LOOM canvas compiler and canvas SDK.
 
 Origin:
 - Project: RokBot
-- Upstream repository: local MIT reference snapshot at _artifacts/reference-repos/rokbot
+- Upstream repository: local MIT reference snapshot at reference/rokbot
 - Upstream revision: f54f613c13bdc2fe56c1d191f7e025ee89926981
 - Upstream paths:
   - host/server/canvas-compile.mjs

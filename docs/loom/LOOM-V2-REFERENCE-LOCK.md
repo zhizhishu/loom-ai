@@ -1,6 +1,6 @@
 # LOOM V2：参考项目固定版本、借鉴边界与索引
 
-> **REFERENCE_INDEX / 源码身份与借鉴边界（2026-12-04 更新：一律以本机磁盘当前 HEAD 为准）。** 镜像原位只读，严禁联网 clone/fetch/pull。2026-11-18 下表 SHA 仅作历史溯源，**严禁按旧 SHA 回退或抄老代码**，全部以本机磁盘当前最新 HEAD 为准（同时纳入本地 MIT 仓 RokBot `_artifacts/reference-repos/rokbot` 用于互动画布与多端能力）。
+> **REFERENCE_INDEX / 源码身份与借鉴边界（2026-12-04 更新：一律以本机磁盘当前 HEAD 为准）。** 镜像原位只读，严禁联网 clone/fetch/pull。2026-11-18 下表 SHA 仅作历史溯源，**严禁按旧 SHA 回退或抄老代码**，全部以本机磁盘当前最新 HEAD 为准（同时纳入本地 MIT 仓 RokBot `reference/rokbot` 用于互动画布与多端能力）。
 > **分级（用户决定）**：**Mikka、PiBot 是主体，DSH（Office 技能）、RokBot（Canvas 画布）、MOVO（图表 PPT）、cospan 等按需直接复用**；全部本地参考仓均为 MIT，放心复用不自研。
 >
 > 原总入口 [LOOM V2 MASTER](archive/plans-2026-11-18/LOOM-V2-MASTER-PLAN.md)（已归档），原始 27 页 PDF《LOOM 深度架构研究与正式开工计划》是用户认可的架构主蓝图；其原文件在当前 ChatGPT 对话附件中，**本地未发现同名 PDF 路径，不能假称已复制到 Windows**。本地 [原 2026-11-15 深度讨论](archive/plans-2026-11-18/research/architecture-discussion-master-plan-2026-11-15.md) 作为带源码依据的研究补充而非施工主计划。
@@ -9,20 +9,20 @@
 
 | 参考 | 本机相对路径（相对 LOOM root） | HEAD SHA-1（40 位） | 借鉴重点 |
 |---|---|---|---|
-| **Mikka** | _artifacts/reference-repos/mikka-current | d59c85cb321b2b466616960db49dea8f038c2384 | 长期 Bot/Coordinator/群聊分配/任务委托/Attention/人机接管 |
-| **MindFS** | _artifacts/reference-repos/mindfs-current | 6768bc1e5180bea0c16b435bdc6e87c40c51602b | File/Terminal/Relay 设备工具与 Agent Runtime 区分 |
-| **DSH** | _artifacts/reference-repos/deepseek-harness | 39163dd30f703a79079e2d2446545cff3c453738 | Cordis 组件、Profiles/Bundles/SDK/ACP、Tool Hooks/沙箱/审批 |
-| **AgenTeam** | _artifacts/reference-repos/agenteam | d12b50760b091d8783eca7bf8c11f113d063e4cb | 企业 AI 员工/团队/岗位/资源/能力管理 |
-| **MOVO** | _artifacts/reference-repos/movo | e16174acc4edeb30534d87d9f7f5ff8806854955 | 企业控制面、管理员/配额/审计、DSH Host 受管组合与生效证据 |
-| **DeskFleet** | _artifacts/reference-repos/deskfleet | 098485a4c4024ff33fb37e8635e2b1b1bba857da | daemon/ACP Agent 分层、native WebRTC/PTy/File/Desktop、人类接管 |
-| **UFO³ Galaxy** | _artifacts/reference-repos/ufo-galaxy | eae3c0a8d168c47cb10df0652e293e092eda1078 | Constellation/DAG 任务计划、设备 Registry/Manager、调度解耦 |
+| **Mikka** | reference/mikka-current | d59c85cb321b2b466616960db49dea8f038c2384 | 长期 Bot/Coordinator/群聊分配/任务委托/Attention/人机接管 |
+| **MindFS** | reference/mindfs-current | 6768bc1e5180bea0c16b435bdc6e87c40c51602b | File/Terminal/Relay 设备工具与 Agent Runtime 区分 |
+| **DSH** | reference/deepseek-harness | 39163dd30f703a79079e2d2446545cff3c453738 | Cordis 组件、Profiles/Bundles/SDK/ACP、Tool Hooks/沙箱/审批 |
+| **AgenTeam** | reference/agenteam | d12b50760b091d8783eca7bf8c11f113d063e4cb | 企业 AI 员工/团队/岗位/资源/能力管理 |
+| **MOVO** | reference/movo | e16174acc4edeb30534d87d9f7f5ff8806854955 | 企业控制面、管理员/配额/审计、DSH Host 受管组合与生效证据 |
+| **DeskFleet** | reference/deskfleet | 098485a4c4024ff33fb37e8635e2b1b1bba857da | daemon/ACP Agent 分层、native WebRTC/PTy/File/Desktop、人类接管 |
+| **UFO³ Galaxy** | reference/ufo-galaxy | eae3c0a8d168c47cb10df0652e293e092eda1078 | Constellation/DAG 任务计划、设备 Registry/Manager、调度解耦 |
 | **Pi** | ../_references/pi-agent | ddaa0a0341a84b073a087a3d89b9b9e7fbdaf6ba | 薄 JSONL RPC、Agent Skills、原生 MCP、Extension/Hooks，优先受管封包 |
 | **PiBot** | ../_references/pibot | 8b9f3d7ab62e407ce635bb1150bc96c58dc36dc4 | 长期 Bot、每 Bot 能力配置/技能来源、中心服务、多客户端连续性 |
 | **ACCP** | ../_references/accp | 77f05778e194b3dca04cc14851c2b8e1aafdce65 | Task DAG、context snapshot、claim/lease/fencing、交接/审查/候选结果 |
 | **ROVAI** | ../_references/rovai-ai | f5f4cb26feaba2d09ee5a6e0d73ac53371a2e246 | 当前项目 UI / Team/Thread/Mission/Artifact 的实用体验与数据迁移素材 |
-| **cospan**（2026-11-18 加入，运行端派活主来源） | ../_references/cospan | 45ab14d1e44687cecbfa3272029cdd4c176e040b | MIT；job 协议 send/wait/observe/continue/result/cancel、codex/dsh 原生 CLI 驱动、独立 worker、git 差异证据、零 token 契约检查；claude/agy 驱动不启用 |
-| **agent-purge（跨端参考）** | _artifacts/reference-repos/agent-purge-current | **5881e309c5d2bca3eb0cc4125d75f8b573ae5aa0** | Persona Markdown、按四 Runtime 适配、Off/Append/Replace/Strict 观察、可逆备份；**DSH Approval/Sandbox Hook 逻辑不得直接进入生产** |
-| **Pi Purge（本轮选定 Pi 扩展）** | _artifacts/reference-repos/pi-purge-current | **d0196ccfd773b0ed342bd2f25372aff65f1a4a53** | 版本 **0.3.0**、MIT、Pi before_agent_start、Off/Append/Replace/Fallback/Strict；只作为可选受管 Pi Extension，不是第五 Runtime/能力；当前实现/验证只看根实施表 |
+| **cospan**（2026-11-18 加入，运行端派活主来源） | reference/cospan | 45ab14d1e44687cecbfa3272029cdd4c176e040b | MIT；job 协议 send/wait/observe/continue/result/cancel、codex/dsh 原生 CLI 驱动、独立 worker、git 差异证据、零 token 契约检查；claude/agy 驱动不启用 |
+| **agent-purge（跨端参考）** | reference/agent-purge-current | **5881e309c5d2bca3eb0cc4125d75f8b573ae5aa0** | Persona Markdown、按四 Runtime 适配、Off/Append/Replace/Strict 观察、可逆备份；**DSH Approval/Sandbox Hook 逻辑不得直接进入生产** |
+| **Pi Purge（本轮选定 Pi 扩展）** | reference/pi-purge-current | **d0196ccfd773b0ed342bd2f25372aff65f1a4a53** | 版本 **0.3.0**、MIT、Pi before_agent_start、Off/Append/Replace/Fallback/Strict；只作为可选受管 Pi Extension，不是第五 Runtime/能力；当前实现/验证只看根实施表 |
 
 **AgentDock** 是已经接入的 Windows 机器控制工具，属于设备/电脑能力和研究辅助，并没有将它误写为一个上述固定 Git 镜像。**Claude Code、Codex CLI** 是产品承诺的另两种 Runtime Adapter；本页不为它们捏造未核实的本地上游 SHA，Adapter 必须在目标平台真实探测。
 

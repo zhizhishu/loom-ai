@@ -52,7 +52,7 @@
 #     .github/workflows/full-check.yml) and the server package's own manifest. It
 #     is not the live Bero acceptance path. CI personal artifacts legitimately
 #     record dirty=true because their workflow checks out pinned reference repos
-#     inside the worktree (_artifacts/reference-repos/pi-purge-current) before
+#     inside the worktree (reference/pi-purge-current) before
 #     building the server package. This runner therefore uses the CI-produced
 #     binaries as delivered and makes no Gate A provenance claim; it rewrites no
 #     manifest and only warns.

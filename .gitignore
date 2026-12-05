@@ -38,18 +38,12 @@ Desktop.ini
 /apps/desktop/.impeccable/config.local.json
 /apps/desktop/.impeccable/mocks/decision/
 
-# LOOM local-only state, evidence, launchers and Mindkit memory
+# LOOM local-only state, evidence and launchers
 /_artifacts/
 /root_artifacts/
 /.oce-client/
 /.oceignore
 /Start-LOOM.cmd
-/PROJECT_ID.md
-/PROJECT_CONTEXT.md
-/PROJECT_MAP.md
-/PROJECT_MAP.md.bak-*
-/TASK.md
-/LOG.md
 __pycache__/
 *.py[cod]
 

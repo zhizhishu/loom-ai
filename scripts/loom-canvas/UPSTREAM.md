@@ -4,7 +4,7 @@ The offline canvas compiler and its SDK are reused from RokBot (MIT). Nothing he
 was reimplemented from a reading of the upstream; bodies were copied, then adapted
 only where LOOM differs.
 
-- Project: RokBot (`_artifacts/reference-repos/rokbot`)
+- Project: RokBot (`reference/rokbot`)
 - License: MIT (`LICENSE.rokbot` in this directory is the upstream license verbatim)
 - Revision: `f54f613c13bdc2fe56c1d191f7e025ee89926981` (local disk HEAD; the
   reference directory's `LICENSE-UPSTREAM-NOTE.md` still names the older snapshot

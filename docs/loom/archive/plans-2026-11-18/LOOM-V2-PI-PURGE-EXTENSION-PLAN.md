@@ -6,7 +6,7 @@
 
 ## 1. 真实上游来源与兼容事实
 
-- 来源：ZiChuanLan/pi-purge — https://github.com/ZiChuanLan/pi-purge 。本机只读参考镜像：_artifacts/reference-repos/pi-purge-current。
+- 来源：ZiChuanLan/pi-purge — https://github.com/ZiChuanLan/pi-purge 。本机只读参考镜像：reference/pi-purge-current。
 - HEAD：**d0196ccfd773b0ed342bd2f25372aff65f1a4a53**；package 版本 **0.3.0**；LICENSE：MIT；Node >=22.19.0；声明 Pi peer：@earendil-works/pi-coding-agent >=0.80.0 <2。
 - 真正阅读过的源码：extensions/pi-purge.ts、package.json、README.zh-CN.md、LICENSE。官方 Pi 本地参考 ../_references/pi-agent HEAD ddaa0a0341a84b073a087a3d89b9b9e7fbdaf6ba、package **1.0.4**：版本落入 peer 范围，但**未实测 Pi 1.0.4 + pi-purge 0.3.0 一起执行**，不可称“兼容 PASS”。
 - 真实 Extension 使用 session_start、before_agent_start、registerCommand("purge")；它不创建自己的完整 Agent Loop，不是独立 Runner，也不提供长期记忆。GitHub README 声称无持久写入及自带测试，本轮**没有运行第三方代码或其测试**。

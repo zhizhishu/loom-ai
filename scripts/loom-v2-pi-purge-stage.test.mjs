@@ -4,7 +4,7 @@
 // - Every fixture lives under a fresh mkdtemp directory; nothing here reads or
 //   writes the real user ~/.pi, a user database, or a deployment target.
 // - The only non-fixture read is a dry-run plan against the locked read-only
-//   mirror _artifacts/reference-repos/pi-purge-current (skipped when absent).
+//   mirror reference/pi-purge-current (skipped when absent).
 //   That test writes nothing and asserts the target directory is never created.
 // - No upstream pi-purge code is imported or executed, no model is called, no
 //   network is used, no shell/MCP/device tool is touched.
@@ -41,7 +41,7 @@ import {
 } from './loom-v2-pi-purge-stage.mjs'
 
 const COMMIT = PI_PURGE_SOURCE_LOCK.sourceCommit
-const MIRROR = resolve(fileURLToPath(new URL('..', import.meta.url)), '_artifacts', 'reference-repos', 'pi-purge-current')
+const MIRROR = resolve(fileURLToPath(new URL('..', import.meta.url)), 'reference', 'pi-purge-current')
 
 const LICENSE_TEXT = [
   'MIT License',

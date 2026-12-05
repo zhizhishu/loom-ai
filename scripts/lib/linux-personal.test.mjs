@@ -21,7 +21,7 @@ test('linux personal workflow ships one linux x64 artifact and verifies the deli
   assert.match(workflow, /repository: ZiChuanLan\/pi-purge/)
   assert.match(workflow, /ref: d0196ccfd773b0ed342bd2f25372aff65f1a4a53/)
   assert.match(workflow, /983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d/)
-  assert.match(workflow, /--pi-purge-file _artifacts\/reference-repos\/pi-purge-current\/extensions\/pi-purge\.ts/)
+  assert.match(workflow, /--pi-purge-file reference\/pi-purge-current\/extensions\/pi-purge\.ts/)
   assert.match(workflow, /LOOM_COMPUTER_AGENT_PI_MCP='1'/)
 })
 

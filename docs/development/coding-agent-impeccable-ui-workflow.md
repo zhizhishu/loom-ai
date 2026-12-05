@@ -8,7 +8,7 @@ last_updated: 2026-10-25
 
 ## 读取顺序
 
-1. 读 `AGENTS.md`、[文档导航](../README.md)、[DESIGN.md](../../DESIGN.md)与[UI 索引](../ui/README.md)。
+1. 读 `CONTEXT.md`、[文档导航](../README.md)、[DESIGN.md](../../DESIGN.md)与[UI 索引](../ui/README.md)。
 2. 按目标读取主题合同、组件合同和匹配的 surface brief；只在涉及产品用途、术语或品牌时读 `PRODUCT.md`。
 3. 检查对应生产组件、CSS、Token 和测试。发现文档—实现漂移时，标明已确认规则、实际实现和本次修复范围。
 4. 保持现有视觉系统；仅在用户明确要求重设计时更换方向。
