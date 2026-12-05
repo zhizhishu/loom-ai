@@ -209,6 +209,9 @@ impl StreamSecretMasker {
         }
         self.pending.push_str(delta);
         self.drain_continuation();
+        if self.continuation {
+            return String::new();
+        }
         let hold = self.redactor.raw_holdback(&self.pending);
         if hold > self.tail_window {
             let scan = self.redactor.mask_scan(&self.pending, "[REDACTED]");

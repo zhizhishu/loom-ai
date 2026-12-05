@@ -307,6 +307,7 @@ impl CredentialRedactor {
         }
         hold.max(label_holdback(text))
             .max(header_value_holdback(text))
+            .max(self.masked_holdback(text))
     }
     pub(crate) fn max_form_len(&self) -> usize {
         self.needles.iter().map(String::len).max().unwrap_or(0)
