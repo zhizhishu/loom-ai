@@ -2,27 +2,37 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { AgentMarkdown } from './AgentMarkdown'
-import { AgentMermaid } from './AgentMermaid'
 import { AgentCitationContext } from './AgentCitations'
 
 const render = (text: string, isStreaming = false): string => renderToStaticMarkup(createElement(AgentMarkdown, { text, isStreaming }))
 const mermaidFence = '```mermaid\ngraph LR\n  A-->B\n```'
 
 describe('agent Markdown in the native conversation', () => {
-  it('keeps a Mermaid fence as a labelled source block while no diagram renderer is installed', () => {
+  it('routes Mermaid fences to the real client renderer, not a permanent unsupported shell', () => {
     const html = render(mermaidFence)
-    expect(html).toContain('role="status"')
-    expect(html).toContain('图表暂时无法渲染，已保留源码。')
-    expect(html).toContain('graph LR')
-    expect(html).not.toContain('ln-mermaid-surface')
+    expect(html).toContain('ln-agent-mermaid')
+    expect(html).not.toContain('图表暂时无法渲染')
+    // SVG rendering runs after mount; success and parse-error fallback are covered in AgentMermaid.test.tsx.
   })
-  it('says a diagram is still being drawn while the reply streams', () => {
-    expect(render(mermaidFence, true)).toContain('图表生成中，完成后显示预览。')
+  it('keeps streaming diagrams busy until their source is complete', () => {
+    expect(render(mermaidFence, true)).toContain('aria-busy="true"')
   })
-  it('keeps Mermaid source visible when the diagram component is used directly', () => {
-    const html = renderToStaticMarkup(createElement(AgentMermaid, { source: 'flowchart TD\n  A-->B' }))
-    expect(html).toContain('已保留源码')
-    expect(html).toContain('flowchart TD')
+  it('renders inline and display formulas with real KaTeX HTML and MathML', () => {
+    const html = render('行内 $E=mc^2$。\n\n$$\n\\frac{a}{b}\n$$')
+    expect(html).toContain('class="katex"')
+    expect(html).toContain('class="katex-display"')
+    expect(html).toContain('<math')
+    expect(html).toContain('<mfrac>')
+  })
+  it('keeps invalid formulas readable without crashing and refuses trusted HTML commands', () => {
+    expect(render('$\\notARealKatexCommand{x}$')).toContain('katex-error')
+    const html = render('$\\href{javascript:alert(1)}{click}$')
+    expect(html).not.toContain('href="javascript:')
+  })
+  it('does not interpret formula delimiters inside code', () => {
+    const html = render('`$x$`\n\n```text\n$$x$$\n```')
+    expect(html).toContain('$x$')
+    expect(html).not.toContain('class="katex"')
   })
   it('keeps the fence language on non-Mermaid code', () => {
     const html = render('```ts\nconst a = 1\n```')

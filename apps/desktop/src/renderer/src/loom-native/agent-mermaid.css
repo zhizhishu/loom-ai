@@ -1,0 +1,41 @@
+/* Mermaid diagrams (Mikka components/workspace/agent-mermaid.tsx, components/agents/mermaid-surface.tsx and
+   app/globals.css:209-213; MIT, a7d2d4c8932a09993ccf1daa88065df73b000746).
+   Upstream's diagram tokens are declared here, scoped to the diagram, instead of in the global sheet: the
+   renderer emits `var(--diagram-*)` inside each SVG, so day/night is a variable change and no re-render. */
+
+.ln-agent-mermaid,
+.ln-agent-mermaid-surface{
+  --diagram-bg:var(--ln-card);
+  --diagram-fg:var(--ln-text);
+  --diagram-accent:var(--ln-blue);
+  --diagram-muted:var(--ln-muted);
+  --diagram-line:color-mix(in oklch,var(--ln-blue) 30%,var(--ln-muted));
+  --diagram-surface:color-mix(in oklch,var(--ln-blue) 6%,var(--ln-card));
+  --diagram-border:color-mix(in oklch,var(--ln-blue) 30%,var(--ln-line));
+  --diagram-focus-fill:color-mix(in oklch,var(--ln-blue) 14%,var(--ln-card));
+  --diagram-success:var(--ln-success);
+  --diagram-success-fill:color-mix(in oklch,var(--ln-success) 12%,var(--ln-card));
+  --diagram-warning:#a67635;
+  --diagram-warning-fill:color-mix(in oklch,#a67635 12%,var(--ln-card));
+}
+
+.ln-app[data-theme=night] :is(.ln-agent-mermaid,.ln-agent-mermaid-surface){
+  --diagram-warning:#f4c56b;
+  --diagram-warning-fill:color-mix(in oklch,#f4c56b 14%,var(--ln-card));
+}
+
+/* Upstream's figure: a card that scrolls its diagram sideways instead of widening the reply. */
+.ln-agent-mermaid-surface{margin:0;display:flex;max-width:100%;flex-direction:column;gap:12px;overflow-x:auto;border-radius:14px;background:var(--ln-card);padding:16px}
+.ln-agent-mermaid-surface:focus-visible{outline:2px solid var(--ln-blue);outline-offset:3px}
+.ln-mermaid-canvas{min-width:0}
+/* Upstream's [&_svg]:mx-auto h-auto max-w-full, with the shrink native.css sets on every shell svg undone. */
+.ln-agent-mermaid-surface .ln-mermaid-canvas svg{display:block;margin:0 auto;height:auto;max-width:100%;flex-shrink:1}
+
+.ln-mermaid-source{border-top:1px solid var(--ln-line);padding-top:8px;color:var(--ln-muted);font-size:12px}
+.ln-mermaid-source>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;min-height:22px;border-radius:7px;padding:0 4px;margin:0 -4px}
+.ln-mermaid-source>summary::-webkit-details-marker{display:none}
+.ln-mermaid-source>summary::before{content:"";width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid currentColor;transition:transform .12s ease}
+.ln-mermaid-source[open]>summary::before{transform:rotate(90deg)}
+.ln-mermaid-source>summary:hover{background:var(--ln-hover);color:var(--ln-text)}
+.ln-mermaid-source .ln-agent-code{margin-top:8px}
+@media (prefers-reduced-motion:reduce){.ln-mermaid-source>summary::before{transition:none}}
