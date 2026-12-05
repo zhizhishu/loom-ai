@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { launchAcceptanceBrowser, pause } from '../../../lib/host-web-browser.mjs'
+import { errorDetails } from './diagnostics.mjs'
 
 const execute = promisify(execFile)
 const viewports = {
@@ -37,35 +38,23 @@ const chapterTime = ms => {
   return `${String(Math.floor(value / 3600000)).padStart(2, '0')}:${String(Math.floor(value / 60000) % 60).padStart(2, '0')}:${String(Math.floor(value / 1000) % 60).padStart(2, '0')}.${String(value % 1000).padStart(3, '0')}`
 }
 
-// Injected in every document/frame. CSS hides matching content synchronously;
-// opaque overlays follow layout without modifying passwords or application state.
+// Injected in every document/frame. CSS hides matching content synchronously and only the
+// value pixels are removed: no opaque rectangle is painted over login fields, so a
+// screenshot keeps the real form chrome while the entered credential stays invisible.
+// Hiding (not covering) the value also preserves hit-testing/focus for real login interactions.
 function installMasks(selectors) {
   if (window.__wave3Evidence) return
   for (const selector of selectors) document.querySelectorAll(selector)
   const root = document.createElement('div')
   root.setAttribute('data-wave3-evidence', '')
   const style = document.createElement('style')
-  // Opacity preserves hit-testing/focus for real login interactions; an opaque
-  // sibling overlay covers the pixels without blocking pointer events.
-  style.textContent = `:is(${selectors.join(',')}) { opacity:0!important; }`
+  style.textContent = `:is(${selectors.join(',')}) { color:transparent!important; -webkit-text-fill-color:transparent!important; text-shadow:none!important; caret-color:transparent!important; }`
   root.append(style)
-  const overlays = new Map()
   let frame, badge, badgeTimer
   const render = () => {
     frame = undefined
     if (!document.documentElement) return
     if (!root.isConnected) document.documentElement.append(root)
-    const elements = new Set(selectors.flatMap(selector => [...document.querySelectorAll(selector)]))
-    for (const [element, overlay] of overlays) {
-      if (!elements.has(element)) { overlay.remove(); overlays.delete(element) }
-    }
-    for (const element of elements) {
-      const rect = element.getBoundingClientRect()
-      let overlay = overlays.get(element)
-      if (!overlay) { overlay = document.createElement('div'); root.append(overlay); overlays.set(element, overlay) }
-      const css = `position:fixed!important;left:${rect.left}px!important;top:${rect.top}px!important;width:${rect.width}px!important;height:${rect.height}px!important;background:#111!important;z-index:2147483647!important;pointer-events:none!important;`
-      if (overlay.style.cssText !== css) overlay.style.cssText = css
-    }
   }
   const schedule = () => { if (frame === undefined) frame = requestAnimationFrame(render) }
   const observer = new MutationObserver(records => { if (records.some(record => !root.contains(record.target))) schedule() })
@@ -220,11 +209,12 @@ export async function createBrowser(options, dependencies = {}) {
   }
   const wait = async (expression, timeoutMs = 12000) => {
     const deadline = now() + timeoutMs
+    let lastError
     while (now() < deadline) {
-      try { if (await evaluate(`Boolean((${expression}))`)) return } catch { /* Bounded navigation retry; never dump page text. */ }
+      try { if (await evaluate(`Boolean((${expression}))`)) return } catch(error) { lastError = error }
       await sleep(100)
     }
-    throw Error('Evidence page condition timed out')
+    throw Object.assign(Error(`Evidence page condition timed out after ${timeoutMs}ms: ${expression}`), {cause:lastError})
   }
   const screenshot = async ({ caseId = label, description = 'page', viewport: shotViewport = 'desktop' } = {}) => {
     validCase(caseId); safeName(description)
@@ -246,7 +236,12 @@ export async function createBrowser(options, dependencies = {}) {
       const size = pngSize(await readFile(path))
       if (size.width !== shotMetrics.width * shotMetrics.deviceScaleFactor || size.height !== shotMetrics.height * shotMetrics.deviceScaleFactor) throw Error('Screenshot viewport mismatch')
       return path
-    } catch (error) { await rm(path, { force: true }); throw error }
+    } catch (error) {
+      // Preserve even a failed capture for local diagnosis; never destroy evidence.
+      // Keep the structured cause reviewable without changing the established message.
+      if (error && typeof error === 'object' && !error.details) { try { error.details = errorDetails(error) } catch { /* original error stays authoritative */ } }
+      throw error
+    }
     finally { await send('Emulation.setDeviceMetricsOverride', metrics) }
   }
   const stopRecording = () => {
@@ -256,6 +251,7 @@ export async function createBrowser(options, dependencies = {}) {
     current.done = (async () => {
       clearTimer(current.limitTimer)
       const stoppedAt = now()
+      current.stage = 'finalize'
       try {
         await events.send('Page.stopScreencast')
         current.unsubscribe()
@@ -277,13 +273,32 @@ export async function createBrowser(options, dependencies = {}) {
         const concat = join(current.directory, 'frames.txt')
         await writeFile(concat, lines.join('\n') + '\n')
         const encoded = join(current.directory, 'encoded.mp4')
-        await run(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '1', '-i', concat,
-          '-vf', `scale=1440:900:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1440:900:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${current.fps},format=yuv420p`,
-          '-t', (durationMs / 1000).toFixed(6), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-movflags', '+faststart', encoded], { timeout: 180000, maxBuffer: 256 * 1024, windowsHide: true })
-        const { stdout } = await run(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,avg_frame_rate:format=duration', '-of', 'json', encoded], { timeout: 15000, maxBuffer: 65536, windowsHide: true })
-        const probed = JSON.parse(stdout), stream = probed.streams?.[0]
-        const [numerator, denominator = '1'] = String(stream?.avg_frame_rate ?? '').split('/')
-        const measuredFps = Number(numerator) / Number(denominator), measuredMs = Number(probed.format?.duration) * 1000
+        // ffmpeg/ffprobe are external processes: a failure here is not evidence of an
+        // incomplete flow. The raw frames are copied out of the temporary profile and
+        // kept (never deleted), so the recording stays reconstructable.
+        let stream, measuredFps, measuredMs
+        try {
+          current.stage = 'ffmpeg'
+          await run(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '1', '-i', concat,
+            '-vf', `scale=1440:900:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1440:900:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${current.fps},format=yuv420p`,
+            '-t', (durationMs / 1000).toFixed(6), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-movflags', '+faststart', encoded], { timeout: 180000, maxBuffer: 256 * 1024, windowsHide: true })
+          current.stage = 'ffprobe'
+          const { stdout } = await run(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,avg_frame_rate:format=duration', '-of', 'json', encoded], { timeout: 15000, maxBuffer: 65536, windowsHide: true })
+          const probed = JSON.parse(stdout)
+          stream = probed.streams?.[0]
+          const [numerator, denominator = '1'] = String(stream?.avg_frame_rate ?? '').split('/')
+          measuredFps = Number(numerator) / Number(denominator)
+          measuredMs = Number(probed.format?.duration) * 1000
+        } catch (encodeError) {
+          current.encodeFailure = true
+          try {
+            await mkdir(join(output, 'videos'), { recursive: true })
+            const framesCopy = join(output, 'videos', `${current.name}.frames`)
+            await cp(current.directory, framesCopy, { recursive: true })
+            current.framesCopy = framesCopy
+          } catch (copyError) { current.framesCopyError = errorDetails(copyError).message }
+          throw encodeError
+        }
         if (stream?.codec_name !== 'h264' || !(stream.width >= 1280) || !(stream.height >= 800) || !(measuredFps >= 10) || !(measuredMs > 0) || measuredMs > current.maxDurationMs || Math.abs(measuredMs - durationMs) > 250) throw Error('Encoded recording does not meet evidence requirements')
         await mkdir(join(output, 'videos'), { recursive: true })
         const path = join(output, 'videos', `${current.name}.mp4`)
@@ -295,15 +310,27 @@ export async function createBrowser(options, dependencies = {}) {
         await writeFile(chaptersPath, current.chapters.map(chapter => `${chapterTime(chapter.atMs)} ${chapter.caseId}`).join('\n') + '\n', { flag: 'wx' })
         current.publishedChapters = chaptersPath
         return await artifact(path, { videoPath: path, caseId: current.caseId, chaptersPath, durationMs: measuredMs, fps: measuredFps, width: stream.width, height: stream.height, chapters: current.chapters })
-      } catch {
-        if (current.published) await rm(current.published, { force: true })
-        if (current.publishedChapters) await rm(current.publishedChapters, { force: true })
-        throw Error(current.error?.message ?? 'Evidence recording finalization failed')
+      } catch (error) {
+        // Published media is never deleted on a later failure: the recording stays as
+        // evidence (manifest inventory) with an explicit failure receipt beside it, and
+        // the case still fails because no unverified video may be presented as proof.
+        const details = errorDetails(error)
+        const failurePath = join(output, 'videos', `${current.name}.failure.json`)
+        const record = { name: current.name, caseId: current.caseId, stage: current.stage ?? null,
+          videoPath: current.published ?? null, chaptersPath: current.publishedChapters ?? null,
+          framesPath: current.framesCopy ?? null, framesCopyError: current.framesCopyError ?? null, error: details }
+        try {
+          await mkdir(join(output, 'videos'), { recursive: true })
+          await writeFile(failurePath, JSON.stringify(record, null, 2) + '\n')
+        } catch { /* the original failure stays authoritative */ }
+        throw Object.assign(Error(current.error?.message ?? details.message ?? 'Evidence recording finalization failed'), { details, failurePath })
       } finally {
         current.unsubscribe()
         await current.queue
         await updateBadge(0).catch(() => {})
-        await rm(current.directory, { recursive: true, force: true })
+        // Keep the ffmpeg/ffprobe failure frames (already copied out above); every other
+        // path removes only the temporary frame directory, never a published video.
+        if (!current.encodeFailure) await rm(current.directory, { recursive: true, force: true })
       }
     })()
     // The automatic duration limit must not create an unhandled rejection.

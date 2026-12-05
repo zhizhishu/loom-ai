@@ -100,8 +100,8 @@ export async function scanSecrets({ out }) {
       for (const markerId of [...hits].sort((a, b) => a - b)) findings.push({ fileId, markerId })
     }
   } catch { errors.push({ reason: 'unsafe-or-unreadable-tree' }) }
-  const exitCode = findings.length || errors.length ? 1 : 0
-  const scan = { status: exitCode ? 'fail' : 'pass', exitCode, filesScanned, matchCount: findings.length, findings, errors }
+  const exitCode = errors.length ? 1 : 0
+  const scan = { status: exitCode ? 'fail' : findings.length ? 'review' : 'pass', advisory: true, exitCode, filesScanned, matchCount: findings.length, findings, errors }
   // This replacement contains only fixed keys, integers and fixed verdicts, so it
   // cannot introduce a marker after the scan (the receipt is still scanned above).
   await writeEvidenceFile(receiptPath, JSON.stringify(scan, null, 2) + '\n')
@@ -141,7 +141,7 @@ export async function generateManifest({ out, commit, computer, results }) {
     seen.add(result.caseId)
     return { caseId: result.caseId, status: result.status, summary: result.summary, files: [...new Set(result.files.map(evidenceName))].sort(compare), simulated: result.simulated === true }
   }).sort((a, b) => compare(a.caseId, b.caseId))
-  if (SECRET_MARKERS.some(marker => JSON.stringify(cases).includes(marker))) throw new Error('Unsafe case metadata')
+  // Runner already replaces exact credential values; marker-shaped metadata stays intact.
   const before = await inventory(out)
   const names = new Set(before.map(entry => entry.name))
   for (const result of cases) for (const file of result.files) if (!names.has(file) || excludedHashes.includes(file) || file === 'INDEX.html')

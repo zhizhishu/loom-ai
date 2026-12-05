@@ -12,9 +12,15 @@ import { randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import { HostClient } from '../../../lib/accept-cross-device-node.mjs'
 import { SECRET_MARKERS, writeEvidenceFile } from './manifest.mjs'
+import { errorDetails, redactText, redactValue } from './diagnostics.mjs'
 import { click, fill } from './cases-w.mjs'
 
 const MODEL = 'deepseek-v4.1-flash'
+/** Claude on the controlled end needs an explicit switch: the config flag OR the
+ * isolation-machine environment variable `LOOM_CLAUDE_RUNTIME_ENABLED=1`. */
+export function claudeRuntimeEnabled(config, env = process.env) {
+  return config?.claudeRuntimeEnabled === true || env?.LOOM_CLAUDE_RUNTIME_ENABLED === '1'
+}
 // The closed runtime set (crates/loom-protocol v2 RuntimeKind / line-R adapters).
 export const adapters = Object.freeze({ codex: 'codex-cli', claude: 'claude-code-cli', pi: 'pi', dsh: 'deepseek-harness' })
 // Closed runtime identity per ps row: the owner is the real user column and the runtime is
@@ -200,15 +206,17 @@ const panelSource = title => `(() => {
 const R_PANEL_TITLE = 'R · loom-b1 TERMINAL TRANSCRIPT (live)'
 
 /** Continuous loom-b1 side transcript. The runner owns every byte BEFORE it lands on
- * disk: watch stdout is checked against markers/secrets first, then appended to the
- * log and pushed to the panel. Only minimal non-sensitive fields are collected
- * (user/pid/ppid/etime/comm — never argv). Spawn errors and child exit are tracked;
- * cleanup kills the whole process group. Unsafe output fails closed via cleanup. */
+ * disk: exact secret values (and any residual marker line) are redacted per chunk, then
+ * the sanitized text is appended to the log and pushed to the panel. A matched marker
+ * never kills the watcher or drops the transcript: the recording stays as evidence and
+ * the final whole-tree scan remains the publication gate. Only minimal non-sensitive
+ * fields are collected (user/pid/ppid/etime/comm — never argv). Spawn errors and child
+ * exit are tracked; cleanup kills the whole process group. */
 export async function startWatch(c, { user, script, logName, panel = true }) {
   await mkdir(join(c.out, 'terminal'), { recursive: true })
   const logPath = join(c.out, 'terminal', logName)
-  let transcript = '', unsafe = null, spawnFailed = null, exitCode
-  let tail = '' // markers can straddle chunk boundaries; carry a fixed 63-byte tail
+  let transcript = '', spawnFailed = null, exitCode, redactions = 0, redactedLines = 0
+  let stderrTail = ''
   let writeQueue = Promise.resolve(), writeFailed = null
   const killTree = signal => {
     try { if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal) } catch { try { child.kill(signal) } catch {} }
@@ -216,22 +224,27 @@ export async function startWatch(c, { user, script, logName, panel = true }) {
   const child = spawn(user ? 'runuser' : 'sh', user ? ['-u', user, '--', 'sh', '-c', script] : ['-c', script],
     { stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
   child.on('error', error => { spawnFailed = error.message })
-  child.stderr.resume()
+  child.stderr.on('data', chunk => { if (stderrTail.length < 8192) stderrTail += chunk.toString('utf8').slice(0, 8192 - stderrTail.length) })
   child.on('close', code => { exitCode = code })
+  const sanitize = text => {
+    const needles = [...SECRET_MARKERS, ...c.secrets]
+    const redacted = redactText(text, c.secrets)
+    const lines = redacted.split('\n').map(line => {
+      if (!needles.some(marker => line.includes(marker))) return line
+      redactedLines += 1
+      return '[UNSAFE-LINE-REDACTED]'
+    })
+    return lines.join('\n')
+  }
   child.stdout.on('data', chunk => {
-    if (unsafe) return
-    const text = tail + chunk.toString('utf8')
-    tail = text.slice(-63)
-    if ([...SECRET_MARKERS, ...c.secrets].some(secret => text.includes(secret))) {
-      unsafe = 'Unsafe live transcript refused'
-      killTree('SIGTERM')
-      return
-    }
-    transcript += chunk.toString('utf8') // the raw chunk only; the tail is for detection
+    const before = chunk.toString('utf8')
+    const clean = sanitize(before)
+    if (clean !== before) redactions += 1
+    transcript += clean
     // Deliberately minimal comm-only capture; the queued append is flushed and checked
     // at stop so an I/O failure is never swallowed.
-    writeQueue = writeQueue.then(() => appendFile(logPath, chunk)).catch(error => { writeFailed = writeFailed ?? error })
-    if (panel) c.browser.evaluate(`window.__wave3TranscriptPanel?.append(${JSON.stringify(chunk.toString('utf8'))})`).catch(() => {})
+    writeQueue = writeQueue.then(() => appendFile(logPath, clean)).catch(error => { writeFailed = writeFailed ?? error })
+    if (panel) c.browser.evaluate(`window.__wave3TranscriptPanel?.append(${JSON.stringify(clean)})`).catch(() => {})
   })
   const stop = async () => {
     killTree('SIGTERM')
@@ -240,12 +253,12 @@ export async function startWatch(c, { user, script, logName, panel = true }) {
     if (exitCode === undefined) killTree('SIGKILL')
     await writeQueue
     if (writeFailed) throw writeFailed
-    if (unsafe) throw Error(unsafe)
     if (spawnFailed) throw Error(`watch spawn failed: ${spawnFailed}`)
     return logPath
   }
   c.cleanups.push(stop)
-  return { logPath, offset: () => transcript.length, deltaText: async from => transcript.slice(from), stop }
+  return { logPath, offset: () => transcript.length, deltaText: async from => transcript.slice(from), stop,
+    redactions: () => ({ chunks: redactions, lines: redactedLines }), stderrTail: () => redactText(stderrTail, c.secrets) }
 }
 
 /** POSIX single-quote escaping. JSON.stringify is NOT shell escaping: double quotes still
@@ -645,7 +658,7 @@ export async function R04(c) { await sharedRuntimeCase(c, 'codex', 'R04') }
 export async function R05(c) { await sharedRuntimeCase(c, 'dsh', 'R05') }
 export async function R06(c) {
   const topology = await ensureRTopology(c)
-  if (!topology.config.claudeRuntimeEnabled) blocked('Supply options.r.claudeRuntimeEnabled=true: Claude on the controlled end requires the explicit isolation-machine switch')
+  if (!claudeRuntimeEnabled(topology.config)) blocked('Supply options.r.claudeRuntimeEnabled=true or set LOOM_CLAUDE_RUNTIME_ENABLED=1: Claude on the controlled end requires the explicit isolation-machine switch')
   await sharedRuntimeCase(c, 'claude', 'R06')
 }
 
@@ -751,6 +764,32 @@ export async function R09(c) {
   await c.browser.setCaseLabel('R09')
   const restart = topology.config.nodeRestart
   if (!restart || typeof restart.command !== 'string' || !Array.isArray(restart.args)) blocked('Supply options.r.nodeRestart {command,args} for the topology restart hook (runner never invents launch commands)')
+  // loom-node's own stdout and stderr are captured in SEPARATE files, never merged into the
+  // runner terminal. Both paths are mandatory: a failed reconnect must be debuggable from the
+  // node's own output, and the runner never invents a redirection the hook did not supply.
+  for (const key of ['stdoutPath', 'stderrPath']) {
+    if (typeof restart[key] !== 'string' || !isAbsolute(restart[key])) {
+      blocked(`Supply options.r.nodeRestart.${key} (absolute loom-node ${key === 'stdoutPath' ? 'stdout' : 'stderr'} log file): loom-node output must stay in its own file`)
+    }
+  }
+  const nodeLog = async path => {
+    let bytes
+    try { bytes = await readFile(path) } catch (error) { return { path, available: false, reason: errorDetails(error).message, tail: '' } }
+    const text = redactText(bytes.toString('utf8'), c.secrets)
+    return { path, available: true, bytes: bytes.length, tail: text.split('\n').slice(-80).join('\n').slice(-8192) }
+  }
+  const nodeTails = async () => ({ stdout: await nodeLog(restart.stdoutPath), stderr: await nodeLog(restart.stderrPath) })
+  const echoTail = tails => `loom-node stdout tail: ${JSON.stringify(tails.stdout.tail)}; stderr tail: ${JSON.stringify(tails.stderr.tail)}`
+  const persistTails = async () => {
+    const tails = await nodeTails(), recorded = {}
+    for (const kind of ['stdout', 'stderr']) {
+      const target = join(c.out, 'logs', `R09-loom-node.${kind}.tail.log`)
+      await writeEvidenceFile(target, tails[kind].tail.endsWith('\n') || !tails[kind].tail ? tails[kind].tail : `${tails[kind].tail}\n`, true)
+      try { c.addFile?.(target) } catch { /* inventory failure is surfaced by the manifest */ }
+      recorded[kind] = { path: tails[kind].path, available: tails[kind].available, bytes: tails[kind].bytes ?? null, evidence: target }
+    }
+    return { tails, recorded }
+  }
   const item = topology.cases[0]
   await openRoom(c, item.threadTitle ?? item.memberName ?? item.memberId)
   // Baseline BEFORE the send so the new run can never be swallowed by it.
@@ -785,21 +824,32 @@ export async function R09(c) {
     if (!offline) await sleep(1000)
   }
   assert.ok(offline, 'A never observed loom-b1 going offline after the kill')
-  await c.terminalCommand(restart.command, restart.args, 'B1-RESTART-NODE')
+  try {
+    await c.terminalCommand(restart.command, restart.args, 'B1-RESTART-NODE')
+  } catch (error) {
+    const tails = await nodeTails()
+    throw Object.assign(error, { message: `${error.message}; ${echoTail(tails)}`, nodeTails: tails })
+  }
   let reonline = false
   for (let i = 0; i < 60 && !reonline; i++) {
     const node = (await topology.client.listNodes()).nodes?.find(row => row.nodeId === topology.fixture.nodeId)
     reonline = node?.status === 'online'
     if (!reonline) await sleep(1000)
   }
-  assert.ok(reonline, 'loom-b1 did not come back online after the restart hook')
+  if (!reonline) {
+    const tails = await nodeTails()
+    assert.fail(`loom-b1 did not come back online after the restart hook; ${echoTail(tails)}`)
+  }
   const deadline = Date.now() + (topology.config.runTimeoutSeconds ?? 240) * 1000
   let snapshot
   do {
     snapshot = await topology.rpc('threads.open', { threadId: item.threadId, traceId: randomUUID() })
     const fresh = (snapshot.agentRuns ?? []).filter(run => !baselineIds.has(run.id))
     if (fresh.length && fresh.every(run => RUNTIME_KIND.has(run.status))) break
-    assert.ok(Date.now() < deadline, 'R09 neither resumed nor reported an explicit failure (stuck)')
+    if (Date.now() >= deadline) {
+      const tails = await nodeTails()
+      assert.fail(`R09 neither resumed nor reported an explicit failure (stuck); ${echoTail(tails)}`)
+    }
     await sleep(2000)
   } while (true)
   const fresh = (snapshot.agentRuns ?? []).filter(run => !baselineIds.has(run.id))
@@ -810,6 +860,16 @@ export async function R09(c) {
     assert.ok(lineHasOwnerProcess(delta, topology.b1User, 'loom-node'), 'reconnect evidence missing from live loom-b1 transcript')
   }
   await c.receipt('r09-recovery', { runStatus: fresh[0].status, offlineObserved: true, reonlineObserved: true, resumedOrExplicitFailure: true })
+  // Independent loom-node logs must exist and stay readable; a missing file is an explicit
+  // error, never a silent pass. The redacted tails are persisted as evidence and inventoried.
+  const captured = await persistTails()
+  for (const kind of ['stdout', 'stderr']) {
+    if (!captured.tails[kind].available) {
+      assert.fail(`loom-node ${kind} log is unavailable at ${captured.tails[kind].path}: ${captured.tails[kind].reason}`)
+    }
+  }
+  await c.receipt('r09-node-restart', { stdoutPath: restart.stdoutPath, stderrPath: restart.stderrPath,
+    logs: captured.recorded, stdoutTail: captured.tails.stdout.tail, stderrTail: captured.tails.stderr.tail })
 }
 
 /**
@@ -1381,8 +1441,7 @@ export async function R12(c) {
     for (const field of ['runtime', 'computer', 'changedFiles']) assert.ok(record[field] != null, `R12 receipt field missing: ${field}`)
     assertReceiptClock(record)
     const path = join(c.out, 'receipts', `R0${index + 3}-run.json`)
-    const text = JSON.stringify({ ...record, model: MODEL }, null, 2) + '\n'
-    if ([...SECRET_MARKERS, ...c.secrets].some(secret => text.includes(secret))) throw Error('Unsafe receipt refused')
+    const text = JSON.stringify(redactValue({ ...record, model: MODEL }, c.secrets), null, 2) + '\n'
     await writeEvidenceFile(path, text, true)
     c.addFile(path)
   }

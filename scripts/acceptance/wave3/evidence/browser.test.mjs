@@ -110,7 +110,7 @@ test('screenshots switch mobile DPR, restore desktop, remove badge and return a 
   const h = await harness(t), browser = await h.create({ maskSelectors: ['.invitation', '[data-cookie]'] })
   const init = h.calls.find(call => call.method === 'Page.addScriptToEvaluateOnNewDocument').params.source
   assert.ok(init.includes('input[type=\\"password\\"]'))
-  assert.ok(init.includes('.invitation')); assert.ok(init.includes('MutationObserver')); assert.ok(init.includes('opacity:0!important'))
+  assert.ok(init.includes('.invitation')); assert.ok(init.includes('MutationObserver')); assert.ok(init.includes('color:transparent!important'))
   const path = await browser.screenshot({ caseId: 'W01', description: '登录', viewport: 'mobile' })
   assert.equal(path, join(h.out, 'screens', 'W01_登录_mobile.png'))
   const data = await readFile(path)
@@ -156,21 +156,25 @@ test('installed masking script hides dynamic content without changing credential
   runInNewContext(source, environment)
   const overlayRoot = document.documentElement.children[0]
   assert.equal(password.value, 'private-credential')
-  assert.equal(overlayRoot.children.length, 2) // stylesheet + password overlay
-  assert.match(overlayRoot.children[0].textContent, /opacity:0!important/)
-  assert.match(overlayRoot.children[1].style.cssText, /background:#111/)
+  // Stylesheet only: the masked pixels are hidden, no opaque black rectangle is painted
+  // over the login field (a screenshot must keep the real form chrome).
+  assert.equal(overlayRoot.children.length, 1)
+  assert.match(overlayRoot.children[0].textContent, /color:transparent!important/)
+  assert.match(overlayRoot.children[0].textContent, /caret-color:transparent!important/)
+  assert.ok(!overlayRoot.children[0].textContent.includes('background:#111'))
   const token = new Element(); token.selector = '.token'; elements.push(token)
   observers[0].callback([{ target: token }])
   for (const [id, callback] of [...callbacks]) { callbacks.delete(id); callback() }
-  assert.equal(overlayRoot.children.length, 3)
+  // Refreshing a mask keeps exactly one stylesheet and never adds a cover rectangle.
+  assert.equal(overlayRoot.children.length, 1)
   window.__wave3Evidence.badge('W01', Date.now() + 3000)
   assert.equal(overlayRoot.children.at(-1).textContent, 'W01')
   assert.equal(timers.size, 1)
   for (const callback of timers.values()) callback()
-  assert.equal(overlayRoot.children.length, 3)
+  assert.equal(overlayRoot.children.length, 2)
   window.__wave3Evidence.badge('W02', Date.now() + 3000)
   window.__wave3Evidence.badge('', 0)
-  assert.equal(overlayRoot.children.length, 3)
+  assert.equal(overlayRoot.children.length, 2)
   window.__wave3Evidence.close()
   assert.equal(document.documentElement.children.length, 0)
   assert.equal(observers[0].disconnected, true)

@@ -4,7 +4,10 @@ import { readFile, readdir, mkdir, copyFile, lstat } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { recordTerminal } from './terminal.mjs'
-import { generateManifest, prepareOutput, writeEvidenceFile, SECRET_MARKERS } from './manifest.mjs'
+import { generateManifest, prepareOutput, writeEvidenceFile } from './manifest.mjs'
+import { redactText, redactValue, errorDetails, environmentSecrets } from './diagnostics.mjs'
+import { casesV } from './cases-v.mjs'
+import { casesU2 } from './cases-u2.mjs'
 import { casesS } from './cases-s.mjs'
 import { casesW } from './cases-w.mjs'
 import { casesG } from './cases-g.mjs'
@@ -19,7 +22,7 @@ import { startCloudFixture } from './cloud-fixture.mjs'
 
 export const { M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12 } = casesM
 export const { L01, L02, L03, L04, L05, L06, L07, L08, L09, L10, L11, L12, L13 } = casesL
-export const hooks = { ...casesG, ...casesX, ...casesA, ...casesM, ...casesL, ...casesC, ...casesU, ...casesR }
+export const hooks = { ...casesG, ...casesX, ...casesA, ...casesM, ...casesL, ...casesC, ...casesU, ...casesR, ...casesV, ...casesU2 }
 // Named per-case re-exports keep the original import surface (`import { R01 } from './run-all.mjs'`).
 export const { G01 } = casesG
 export const { X01, X02, X03, X04 } = casesX
@@ -27,11 +30,15 @@ export const { A01, A02, A03, A04, A04b, A04c, A05, A06, A07, A08, A09, A10, A11
 export const { R01, R02, R03, R04, R05, R06, R07, R08, R09, R10, R11, R12 } = casesR
 export const { C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, C11, C12 } = casesC
 export const { U01, U02, U03, U04 } = casesU
-export const registry = { ...casesS, ...casesW, ...casesG, ...casesR, ...casesX, ...casesA, ...casesM, ...casesL, ...casesC, ...casesU }
+export const { V01, V02, V03, V04, V05, V06, V07, V08, V09 } = casesV
+export const { U20, U21 } = casesU2
+export const registry = { ...casesS, ...casesW, ...casesG, ...casesR, ...casesX, ...casesA, ...casesM, ...casesL, ...casesC, ...casesU, ...casesV, ...casesU2 }
+// iOS is a separate device-runner ledger, never fabricated Linux results.
+export const ledger = { linux: Object.keys(registry).length, ios: 9, total: Object.keys(registry).length + 9 }
 export function selectCases(selection = 'S,W') {
   const ids = new Set(['S01'])
   for (const value of selection.split(',').map(s=>s.trim()).filter(Boolean)) {
-    const matches = registry[value] ? [value] : /^[SWXAMLCURG]$/.test(value) ? Object.keys(registry).filter(k=>k.startsWith(value)) : []
+    const matches = registry[value] ? [value] : value === 'U2' ? Object.keys(casesU2) : /^[SWXAMLCURGV]$/.test(value) ? Object.keys(registry).filter(k=>k.startsWith(value) && (value !== 'U' || !Object.hasOwn(casesU2,k))) : []
     if (!matches.length) throw Error('Unknown case selection')
     for (const id of matches) ids.add(id)
   }
@@ -42,7 +49,7 @@ export function selectCases(selection = 'S,W') {
 // exact positions: only the C block is replaced in place, never globally resorted.
 // Cases whose evidence depends on a real model answer: they all stop when the G01
 // gateway probe failed or when G was selected but did not pass (key missing included).
-export const REAL_MODEL_CASES = new Set(['R03','R04','R05','R06','R07','R08','R09','R10','R11','C02','C03','C04','C05','C09','C11','M01','M02','M03','M04','M05','M06','M07','M09','M10','L10'])
+export const REAL_MODEL_CASES = new Set(['R03','R04','R05','R06','R07','R08','R09','R10','R11','C02','C03','C04','C05','C09','C11','M01','M02','M03','M04','M05','M06','M07','M09','M10','L10','V04','V05','V06','V07'])
 export function orderSegment(ids) {
   if (!['C04','C05','C06','C07','C08','C09'].every(id => ids.includes(id))) return ids
   const firstC = ids.findIndex(id => /^C/.test(id))
@@ -59,16 +66,19 @@ export function parseArgs(args) {
   if (!values.out) throw Error('--out is required')
   return values
 }
-// Captures remain in memory until sanitized; raw command output is never a receipt.
+// Keep both streams and process diagnostics; only exact credential values are redacted at persistence.
 export async function execute(command, args, { cwd, input, env = process.env } = {}) {
   return new Promise(resolveResult => {
-    let stdout = '', size = 0, overflow = false
+    let stdout = '', stderr = '', timedOut = false, failure = null
     const child = spawn(command, args, { cwd, env, stdio: ['pipe','pipe','pipe'], shell: false })
-    const timer = setTimeout(()=>child.kill('SIGKILL'), 120000)
-    child.stdout.on('data', chunk=>{ size+=chunk.length; if(size>32*1024*1024){overflow=true;child.kill('SIGKILL')} else stdout+=chunk })
-    child.stderr.resume(); child.stdin.on('error',()=>{}); child.stdin.end(input)
-    child.on('error',()=>{clearTimeout(timer);resolveResult({code:null,stdout:''})})
-    child.on('close',code=>{clearTimeout(timer);resolveResult({code:overflow?null:code,stdout:overflow?'':stdout})})
+    const timer = setTimeout(()=>{timedOut=true;child.kill('SIGKILL')}, 120000)
+    child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8')
+    child.stdout.on('data', chunk=>{stdout+=chunk})
+    child.stderr.on('data', chunk=>{stderr+=chunk})
+    child.stdin.on('error',error=>{failure ??= errorDetails(error)})
+    child.stdin.end(input)
+    child.on('error',error=>{failure=errorDetails(error)})
+    child.on('close',(code,signal)=>{clearTimeout(timer);resolveResult({code,signal,stdout,stderr,timedOut,error:failure})})
   })
 }
 const blocked = message => Object.assign(Error(message), { blocked: true })
@@ -110,10 +120,19 @@ export async function run(options, dependencies = {}) {
   const selected = orderMSegment(orderSegment(selectCases(options.cases))), results = [], browsers = []
   let s01Captured = false
   let fixture, mainBrowser, transcriptBrowser, recording = false, setupFailure = false
-  const c = { options, cwd, out, commit: null, caseId: 'S01', files: [], secrets: [], cleanups: [], selected: null,
+  const c = { options, cwd, out, commit: null, caseId: 'S01', files: [], secrets: environmentSecrets(), cleanups: [], selected: null,
     aAccount: 'acceptance-a', aPassword: randomUUID(), bPassword: randomUUID(),
     identity: null, browser: null, fixture: null,
-    exec: (command,args,opts={})=>(dependencies.execute ?? execute)(command,args,{cwd,...opts}) }
+    exec: async (command,args,opts={})=>{
+      c.secrets.push(...environmentSecrets(opts.env ?? {}))
+      const result=await (dependencies.execute ?? execute)(command,args,{cwd,...opts})
+      c.execCounter=(c.execCounter ?? 0)+1
+      await c.receipt(`command-${c.execCounter}`,{command,args,...result})
+      const log=join(out,'terminal',`${c.caseId}-exec-${c.execCounter}.log`)
+      await writeEvidenceFile(log,redactText(`$ ${command} ${args.join(' ')}\n${result.stdout ?? ''}\n${result.stderr ?? ''}\nexitCode=${result.code}; signal=${result.signal ?? ''}\n${result.error?JSON.stringify(result.error):''}`,c.secrets));add(log)
+      if(result.code!==0 && !(command==='git' && args.includes('grep') && result.code===1))console.error(redactText(`${command}: exit ${result.code}\n${result.stderr ?? ''}\n${result.stdout ?? ''}\n${result.error?JSON.stringify(result.error):''}`,c.secrets))
+      return result
+    } }
   c.secrets.push(c.aPassword,c.bPassword)
   c.selected = selected
   c.addFile = path => add(path)
@@ -129,8 +148,7 @@ export async function run(options, dependencies = {}) {
   if(options.colabId)c.secrets.push(options.colabId)
   const add = path => { const name = relativeFile(out,path); if(!c.files.includes(name)) c.files.push(name); return path }
   c.receipt = async (name,data) => {
-    const text = JSON.stringify(data,null,2)+'\n'
-    if ([...SECRET_MARKERS,...c.secrets].some(secret=>text.includes(secret))) throw Error('Unsafe receipt refused')
+    const text = JSON.stringify(redactValue(data,c.secrets),null,2)+'\n'
     const path=join(out,'receipts',`${c.caseId}_${name}.json`);await writeEvidenceFile(path,text,true);add(path)
   }
   c.terminalCommand = async (command,args,suffix,{allowNonzero=false,...extra}={}) => {
@@ -138,9 +156,9 @@ export async function run(options, dependencies = {}) {
     c.terminalCounter=(c.terminalCounter ?? 0)+1
     const result = await (dependencies.recordTerminal ?? recordTerminal)({out,caseId:`${c.caseId}-${suffix}-${c.terminalCounter}`,command,args,cwd, sensitiveValues:c.secrets,...extra})
     if(result.castPath)add(result.castPath);if(result.logPath)add(result.logPath)
-    await c.receipt(`exit-${suffix}-${c.terminalCounter}`, {exitCode:result.exitCode,evidenceStatus:result.evidenceStatus})
+    await c.receipt(`exit-${suffix}-${c.terminalCounter}`, result)
     if(result.evidenceStatus!=='pass')throw blocked('Terminal recorder missing or evidence invalid')
-    if(!allowNonzero && result.exitCode!==0)throw Error('Recorded command failed')
+    if(!allowNonzero && result.exitCode!==0)throw Object.assign(Error(`Recorded command failed: ${command}; exitCode=${result.exitCode}; log=${result.logPath}`),{exitCode:result.exitCode,command,args,logPath:result.logPath})
     return result
   }
   c.currentTerminalLogs = ()=>c.files.filter(f=>f.endsWith('.log')).map(f=>join(out,f))
@@ -196,8 +214,7 @@ export async function run(options, dependencies = {}) {
     // A dedicated transcript browser: the business page — and especially a page inside a
     // continuous recording — is never navigated to about:blank for transcript rendering.
     if(!transcriptBrowser)transcriptBrowser=await c.newBrowser('transcript')
-    const transcript=(await Promise.all(logs.map(p=>readFile(p,'utf8')))).join('\n')
-    if([...SECRET_MARKERS,...c.secrets].some(s=>transcript.includes(s)))throw Error('Unsafe transcript refused')
+    const transcript=redactText((await Promise.all(logs.map(p=>readFile(p,'utf8')))).join('\n'),c.secrets)
     const pages = transcriptPages(transcript)
     const businessBrowser = c.browser; c.browser = transcriptBrowser
     try {
@@ -217,6 +234,12 @@ export async function run(options, dependencies = {}) {
     await mkdir(join(out,'screens'),{recursive:true});const target=join(out,'screens','W09_before_desktop.png');await copyFile(path,target);add(target)
     await c.receipt('before-provenance',{commit:options.w09BeforeCommit,sha256:createHash('sha256').update(bytes).digest('hex'),imported:true})
   }
+  const recordingFailure = async (caseId,error,simulated=false) => {
+    const diagnostic=errorDetails(error,c.secrets), path=join(out,'receipts',`${caseId}_failure.json`)
+    await writeEvidenceFile(path,JSON.stringify(diagnostic,null,2)+'\n')
+    console.error(JSON.stringify({caseId,...diagnostic}))
+    results.push({caseId,status:'fail',summary:diagnostic.message,files:[relativeFile(out,path)],simulated})
+  }
   const finishRecording = async()=>{
     if(!recording)return
     recording=false
@@ -226,7 +249,7 @@ export async function run(options, dependencies = {}) {
       const labels=(await readFile(evidence.chaptersPath,'utf8')).split('\n')
       const complete=Array.from({length:15},(_,i)=>`W${String(i+1).padStart(2,'0')}`).every(id=>labels.some(line=>line.endsWith(' '+id)))
       if(!complete)results.push({caseId:'W-RECORDING',status:'fail',summary:'Continuous flow incomplete: required chapters missing',files,simulated:true})
-    } catch {results.push({caseId:'W-RECORDING',status:'fail',summary:'Continuous recording failed; no fabricated replacement',files:[],simulated:true})}
+    } catch(error) {await recordingFailure('W-RECORDING',error,true)}
   }
   try {
     for(const id of selected){
@@ -239,7 +262,7 @@ export async function run(options, dependencies = {}) {
         if(id.startsWith('W')){
           if(!fixture && !setupFailure){
             try {fixture=await (dependencies.startCloudFixture ?? startCloudFixture)({out,binary:options.host,uiDirectory:options.ui,uploadMaxBytes:options.uploadMaxBytes,mailSink:options.auth?.mailSink});c.fixture=fixture;c.secrets.push(...[fixture.claimCode,fixture.legacyToken].filter(Boolean));if(!mainBrowser)mainBrowser=await c.newBrowser('main')}
-            catch {setupFailure=true;throw blocked('Packaged Linux Host/UI/browser setup unavailable')}
+            catch(error) {setupFailure=true;throw Object.assign(blocked(`Packaged Linux Host/UI/browser setup unavailable: ${error.message}`),{cause:error})}
           }
           if(!fixture || !mainBrowser)throw blocked('W fixture unavailable')
           c.browser = mainBrowser // Re-entering W always switches back to its own page.
@@ -256,11 +279,11 @@ export async function run(options, dependencies = {}) {
         await registry[id](c)
       }catch(error){
         status=error.unsupported?'unsupported':error.blocked?'unrun':'fail'
-        // Assertion/CDP errors can contain entered credentials or raw page text.
-        const missingLegacyUi = error.code === 'W02_LEGACY_UI_MISSING'
-        summary=missingLegacyUi?'Missing product UI: legacy administrator-token login entry absent; real API 404 is not a UI error':error.unsupported?'Named case hook: not implemented':error.blocked?'Blocked: missing prerequisite or evidence capability (see README/input contract)':'Actual operation/assertion failed; raw error suppressed'
+        const diagnostic=errorDetails(error,c.secrets)
+        summary=diagnostic.message
+        console.error(redactText(`[${id}] ${status}\n${diagnostic.stack ?? diagnostic.message}\n${JSON.stringify(diagnostic)}`,c.secrets))
         if(status==='fail' && id.startsWith('W') && c.browser){try{await c.shots('actual-failure', ['W01','W03','W06','W07','W08','W09','W16'].includes(id))}catch{}}
-        await c.receipt('outcome',{status,reason:missingLegacyUi?'missing-product-ui-legacy-token-login':error.blocked?String(error.message).replace(/[^a-zA-Z0-9 .,_:;()>=/-]/g,''):status==='fail'?'operation-or-assertion-failed':'not-implemented'})
+        await c.receipt('outcome',{status,reason:diagnostic.message,error:diagnostic})
       }
       if(id==='S01')s01Captured=c.files.some(f=>f.startsWith('screens/S01_'))
       // Simulated segments: W/A/M (loopback OAuth, mail sink), X and fixture-backed L
@@ -274,16 +297,19 @@ export async function run(options, dependencies = {}) {
     await finishRecording()
     // Continuous R/C recordings are owned by their modules: finalize BEFORE teardown;
     // a recording that never reached its own finish must produce a recording failure.
-    if(c.rVideoState?.recording){try{await finishRVideo(c)}catch{results.push({caseId:'R-RECORDING',status:'fail',summary:'Continuous R recording failed or incomplete; no fabricated replacement',files:[],simulated:false})}}
-    if(c.cVideoState?.recording){try{await finishCVideo(c)}catch{results.push({caseId:'C-RECORDING',status:'fail',summary:'Continuous C recording failed or incomplete; no fabricated replacement',files:[],simulated:false})}}
-    if(c.mVideoState?.recording){try{await finishMVideo(c)}catch{results.push({caseId:'M-RECORDING',status:'fail',summary:'Continuous M recording failed or incomplete; no fabricated replacement',files:[],simulated:true})}}
+    if(c.rVideoState?.recording){try{await finishRVideo(c)}catch(error){await recordingFailure('R-RECORDING',error)}}
+    if(c.cVideoState?.recording){try{await finishCVideo(c)}catch(error){await recordingFailure('C-RECORDING',error)}}
+    if(c.mVideoState?.recording){try{await finishMVideo(c)}catch(error){await recordingFailure('M-RECORDING',error,true)}}
     if(c.mVideoFiles)for(const result of results.filter(r=>['M01','M02','M05','M06','M07'].includes(r.caseId)))for(const path of c.mVideoFiles){const name=relativeFile(out,path);if(!result.files.includes(name))result.files.push(name)}
     let clean=true, firstCleanupError=null
     // Module-owned cleanups (R/C fixtures, watches) run before any browser closes.
     for(const cleanup of c.cleanups.reverse())try{await cleanup()}catch(error){clean=false;firstCleanupError ??= error}
-    for(const browser of browsers.reverse())try{await browser.close()}catch{clean=false}
-    try{await fixture?.close()}catch{clean=false}
-    if(!clean)throw Error(`Cleanup incomplete; manifest/publication refused${firstCleanupError?`; first cause: ${firstCleanupError.message}`:''}`)
+    for(const browser of browsers.reverse())try{await browser.close()}catch(error){clean=false;firstCleanupError ??= error}
+    try{await fixture?.close()}catch(error){clean=false;firstCleanupError ??= error}
+    if(!clean){
+      await c.receipt('cleanup-error',errorDetails(firstCleanupError,c.secrets))
+      throw Object.assign(Error(`Cleanup incomplete; manifest/publication refused; first cause: ${firstCleanupError?.message}`),{cause:firstCleanupError})
+    }
   }
   // Never manifest profiles/Host state, including after partial startup failures.
   if(await lstat(join(out,'repo')).catch(()=>null))throw Error('Fixture root remains; manifest refused')
@@ -306,4 +332,4 @@ export async function main(args=process.argv.slice(2)){
   const result=await run(options);process.exitCode=result.exitCode
   console.log(JSON.stringify({evidenceStatus:result.evidenceStatus,exitCode:result.exitCode}))
 }
-if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(()=>{console.error('Evidence runner failed; raw diagnostics suppressed. Inspect sanitized receipts.');process.exitCode=1})
+if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(error=>{console.error(JSON.stringify(errorDetails(error,environmentSecrets()),null,2));process.exitCode=1})
