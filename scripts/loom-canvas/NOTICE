@@ -1,0 +1,18 @@
+LOOM canvas compiler and canvas SDK.
+
+Origin:
+- Project: RokBot
+- Upstream repository: local MIT reference snapshot at _artifacts/reference-repos/rokbot
+- Upstream revision: f54f613c13bdc2fe56c1d191f7e025ee89926981
+- Upstream paths:
+  - host/server/canvas-compile.mjs
+  - host/server/canvas-sdk/{index.jsx,mount.jsx,theme.js,hooks.js,ui.jsx,forms.jsx,charts.jsx,extras.jsx,dag.js,guide.mjs}
+  - host/server/canvas-http.mjs (frame template only)
+  - host/server/public/tokens.css
+
+The canvas SDK modules and tokens.css are byte-identical copies. The compiler and
+the HTML template are copied with the adaptations listed in UPSTREAM.md. The MIT
+license text is preserved verbatim in LICENSE.rokbot.
+
+RokBot is MIT licensed. LOOM-specific adaptations and additions in this directory
+are covered by the repository's applicable project terms.

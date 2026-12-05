@@ -1,0 +1,14 @@
+loom-canvas teaches how to author, compile and share one offline LOOM canvas.
+
+Origin:
+- Project: RokBot (local MIT reference snapshot)
+- Upstream revision: f54f613c13bdc2fe56c1d191f7e025ee89926981
+- Upstream paths: host/server/canvas-sdk/guide.mjs (SDK surface text), host/server/canvas-compile.mjs,
+  host/server/canvas-http.mjs (frame template), host/server/public/tokens.css
+- Runtime code: scripts/loom-canvas/ (see scripts/loom-canvas/UPSTREAM.md)
+
+The SDK source itself is vendored, not restated here: this Skill's SDK reference
+reorganises the upstream `canvas-sdk/guide.mjs` text so an author can look up a prop,
+and the authoring and compile references add LOOM-specific procedure (compiler flags,
+offline policy, artifact page sharing). RokBot is MIT licensed; LOOM additions are
+covered by the repository's applicable project terms.

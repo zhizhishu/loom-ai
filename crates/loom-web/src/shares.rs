@@ -7,8 +7,8 @@
 //! Upstream: mikka-current `app/api/artifacts/shared/[token]/route.ts` (private
 //! headers) and `app/api/artifacts/shared/[token]/frame/route.ts` (frame route),
 //! MIT, recorded for the lead's THIRD_PARTY_NOTICES entry. LOOM differences: the
-//! generic 410 `share_unavailable` (no expired/revoked distinction for strangers),
-//! `no-store` instead of the five-minute cache, no `allow-popups`, and tokens
+//! generic 404 `share_unavailable` (no expired/revoked/unknown distinction for
+//! strangers), `no-store` instead of the five-minute cache, no `allow-popups`, and tokens
 //! resolved by a read-only scan over the Owner/Member database roots (bounded,
 //! indexed probes — no second index store).
 //!
@@ -50,22 +50,29 @@ pub struct CreateShareBody {
     pub expires_in_days: Option<u32>,
 }
 
+/// A share that is expired, revoked or was never minted is gone for every
+/// stranger, so the public endpoints answer a plain 404 (`share_unavailable`):
+/// revoking stops the old link immediately, without telling visitors whether the
+/// row was stopped or simply never existed.
 fn share_unavailable() -> Response {
     (
-        StatusCode::GONE,
+        StatusCode::NOT_FOUND,
         Json(json!({"error": {"code": "share_unavailable"}})),
     )
         .into_response()
 }
 
+/// The same 404 for the sandboxed frame route, which can only be reached from the
+/// share page: the parent already shows its own not-found/revoked card, so this
+/// body is the last-resort document instead of a second explanation.
 fn share_unavailable_page() -> Response {
     let html = concat!(
         "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">",
-        "<title>链接已失效</title></head><body>",
-        "<p>链接已失效</p><p>This link is no longer available.</p></body></html>"
+        "<title>链接不存在或已失效</title></head><body>",
+        "<p>链接不存在或已失效。</p><p>This link does not exist or is no longer available.</p></body></html>"
     );
     (
-        StatusCode::GONE,
+        StatusCode::NOT_FOUND,
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::HeaderName::from_static("x-robots-tag"), "noindex"),
@@ -125,7 +132,7 @@ fn owner_row_permitted(owner_user_id: &str, claimed_owner_ids: &[String]) -> boo
 /// and a disabled or deleted sharer never leaves an anonymous back door
 /// (mikka store.ts:287-289).
 ///
-/// The `Err` side is the finished 410 page/JSON refusal that the caller returns
+/// The `Err` side is the finished 404 page/JSON refusal that the caller returns
 /// unchanged; boxing it would only add an unbox at each of the three call sites.
 #[expect(
     clippy::result_large_err,
@@ -367,7 +374,7 @@ pub(crate) async fn revoke_share(
 /// exactly the S2 `PublicShareContent` — title, kind, inline markdown body for
 /// markdown shares, the frame path for page shares, and the copy's frozen
 /// entry list with same-origin `/s/.../file/...` hrefs. Expired, revoked and
-/// unknown tokens all answer the same generic 410.
+/// unknown tokens all answer the same generic 404.
 pub(crate) async fn public_metadata(
     State(state): State<WebState>,
     Path(token): Path<String>,
@@ -611,12 +618,16 @@ mod tests {
         assert!(!share_token_shape(""));
     }
 
+    /// One owner for the public refusal status of both shapes (JSON metadata/file
+    /// and the frame document): a revoked link must stop working as a 404 right
+    /// away, not linger as a 410 "Gone" that browsers, proxies and the SPA card
+    /// historically treated as a separate state.
     #[test]
-    fn unavailable_responses_are_generic_410() {
+    fn unavailable_responses_are_generic_404() {
         let response = share_unavailable();
-        assert_eq!(response.status(), StatusCode::GONE);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let page = share_unavailable_page();
-        assert_eq!(page.status(), StatusCode::GONE);
+        assert_eq!(page.status(), StatusCode::NOT_FOUND);
     }
 
     #[test]
