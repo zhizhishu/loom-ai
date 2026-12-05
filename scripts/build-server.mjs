@@ -9,6 +9,8 @@ import { archiveServerPackage } from './lib/server-archive.mjs'
 import { inspectLinuxServerAbi } from './lib/linux-server-abi.mjs'
 import { makeWebUiWorldReadable } from './lib/server-package-permissions.mjs'
 import { installPreRenameProgramAliases } from './lib/server-compat-programs.mjs'
+import { serverPiRuntime, stageCanvasRuntime, stageServerPiRuntime } from './lib/server-canvas-runtime.mjs'
+import { makeRuntimeDirectoriesTraversable } from './lib/server-package-permissions.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const arguments_ = process.argv.slice(2)
@@ -32,6 +34,8 @@ function run(command, args) {
   const result = spawnSync(command, args, { cwd: repository, stdio: 'inherit', shell: process.platform === 'win32' })
   if (result.status !== 0) throw new Error(`Server build step failed: ${command}`)
 }
+// Fail before expensive builds if the native portable Pi closure was not staged.
+const piRuntime = await serverPiRuntime(repository, target)
 // A Desktop build may empty out/web while native Rust compilation runs.
 // Own this UI build directory until the matching package has been copied.
 const webBuildDirectory = mkdtempSync(join(tmpdir(), 'loom-server-web-'))
@@ -60,6 +64,13 @@ try {
   // beside the Server executables so a release works outside this checkout.
   cpSync(join(repository, 'skills'), join(destination, 'skills'), { recursive: true })
   if (target.platform === 'linux') stageCospanRuntime(repository, destination)
+  stageCanvasRuntime(repository, destination)
+  stageServerPiRuntime(piRuntime, destination)
+  if (target.platform !== 'win32') {
+    makeRuntimeDirectoriesTraversable(join(destination, 'runtime'))
+    makeWebUiWorldReadable(join(destination, 'scripts'))
+    makeRuntimeDirectoriesTraversable(join(destination, 'node_modules'))
+  }
   copyFileSync(join(repository, 'LICENSE'), join(destination, 'LICENSE'))
   const version = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8')).version
   writeFileSync(join(destination, 'package-info'), `schema=1\nversion=${version}\ntarget=${target.key}\n`)

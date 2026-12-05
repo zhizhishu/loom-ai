@@ -5,11 +5,10 @@
 # Scope and non-claims:
 #   * Ships the standalone Server (`loom-server`) plus its matching WebUI and
 #     bundled Skill library. Host+Web only.
-#   * The Pi runtime is NOT bundled. `scripts/build-server.mjs` packages no Pi
-#     assets, so this image cannot start a Pi agent. Do not claim otherwise
-#     until a separately verified Pi bundle exists.
+#   * Ships the verified native Pi bundle and the offline Canvas compiler closure.
+#     Node comes from that portable bundle, not Ubuntu's outdated Node package.
 #   * No automatic authentication, no default token, no seeded Owner session.
-#   * No agent Runtime (Claude Code, Codex, …) is installed here. Core never
+#   * No external agent Runtime (Claude Code, Codex, …) is installed here. Core never
 #     installs Runtimes (docs/development/server-preview.md).
 #   * Not a release channel: no `latest`, no draft Release, no channel pointer.
 #
@@ -35,21 +34,22 @@ ARG SOURCE_COMMIT=unknown
 ARG BUILD_PROFILE=debug
 
 LABEL org.opencontainers.image.title="LOOM Host + Web (candidate)" \
-      org.opencontainers.image.description="Standalone Rovai Server host+web candidate build. Pi runtime is NOT bundled; authentication is a manually retrieved Owner token." \
+      org.opencontainers.image.description="Standalone LOOM Server with Pi, offline Canvas and Office; authentication is a manually retrieved Owner token." \
       org.opencontainers.image.revision="${SOURCE_COMMIT}" \
       org.opencontainers.image.licenses="MIT" \
       dev.loom.channel="candidate" \
       dev.loom.build.profile="${BUILD_PROFILE}" \
-      dev.loom.bundle.pi="absent" \
+      dev.loom.bundle.pi="bundled" \
       dev.loom.auth="manual-owner-token" \
       dev.loom.release="not-a-release"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 # curl exists only for the container health probe (`GET /` is public and
-# returns the WebUI index, crates/rovai-web/src/lib.rs:317,782).
+# returns the WebUI index, crates/loom-web/src/lib.rs:2475-2476).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
+      libreoffice-writer libreoffice-impress libreoffice-calc poppler-utils fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 
 # Dedicated unprivileged identity. The Server must never run as root: opening an
@@ -74,14 +74,25 @@ RUN chmod 0755 /usr/local/bin/loom-entrypoint \
  && test -f /opt/rovai/skills/cli-operations/SKILL.md \
  && test -f /opt/rovai/manifest.json \
  && test -f /opt/rovai/linux-abi.json \
- && ! command -v node \
+ && test -x /opt/rovai/runtime/pi/node/node \
+ && test -f /opt/rovai/runtime/pi/pi-bundle.json \
+ && test -f /opt/rovai/scripts/loom-canvas/compile-canvas.mjs \
+ && test -f /opt/rovai/skills/loom-canvas/SKILL.md \
+ && test -f /opt/rovai/node_modules/esbuild/package.json \
+ && ln -s /opt/rovai/runtime/pi/node/node /usr/local/bin/node \
+ && command -v node \
+ && node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' \
+ && node --check /opt/rovai/scripts/loom-canvas/compile-canvas.mjs \
+ && command -v libreoffice \
+ && command -v pdftoppm \
  && ! command -v pnpm \
  && ! command -v cargo
 
 ENV HOME=/home/loom \
     DATA_DIR=/data \
     LISTEN=0.0.0.0:8767 \
-    LANG=C.UTF-8
+    LANG=C.UTF-8 \
+    ROVAI_EMBEDDED_PI_ROOT=/opt/rovai/runtime/pi
 
 EXPOSE 8767
 # /data is pre-owned by uid 10001, so a named or anonymous volume inherits that

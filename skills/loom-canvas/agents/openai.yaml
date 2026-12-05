@@ -1,0 +1,4 @@
+interface:
+  display_name: "互动画布"
+  short_description: "把数据写成单文件离线画布，含图表、表格、流程图与表单交互"
+  default_prompt: "使用 $loom-canvas，把这份数据做成一张可交互的离线画布，并编译成单个网页文件。"

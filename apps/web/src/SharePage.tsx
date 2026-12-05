@@ -1,8 +1,10 @@
 // 公开分享页（线 S·S2，照 mikka-current@1cdc4575 components/artifacts/artifact-shared.tsx 的
 // 匿名只读结构）。路由 `/s/<token>` 由 S1 的 shares 路由回本 SPA 入口；本页不做任何登录初始化，
-// 只用一次匿名 fetch 读 `/api/v1/shares/public/{token}`；失效/撤销/未知一律同一个 410 人话页，
-// 不区分也不猜测原因（与 S1 合同一致：`share_unavailable`）。
-// 网页成果走 S1 的 `/s/<token>/frame` 沙箱（allow-scripts，无同源/弹窗/表单），本页只负责挂 iframe。
+// 只用一次匿名 fetch 读 `/api/v1/shares/public/{token}`；失效/撤销/未知一律同一个 404 人话页，
+// 不区分也不猜测原因（与 S1 合同一致：`share_unavailable`）。`/s/<token>` 外壳本身仍是 SPA 的
+// 200 页面（lib.rs 的 index 路由），404 只发生在 metadata/frame/file 三个公开端点上。
+// 网页成果（Canvas：单文件 text/html）走 S1 的 `/s/<token>/frame` 沙箱（allow-scripts，无同源/
+// 弹窗/表单），本页只负责挂 iframe，并按视口定高把可交互页面整块留给访客。
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -19,6 +21,14 @@ type PublicPageState =
   | { phase: 'unavailable' }
   | { phase: 'error' }
 
+/** Canvas 分享（单文件网页）按视口定高：`100dvh` 是收起地址栏后的真实可视高度，手机上不会把页面
+ *  底部压进浏览器工具栏（那里点不到指针事件）。不支持 `dvh` 的浏览器会忽略这两条内联声明，回落到
+ *  shares.css 的 `min-height:100vh`；markdown/副本清单等文档类分享不套这个高度，保持自然流式布局。 */
+const CANVAS_VIEWPORT_STYLE = {
+  height: '100dvh',
+  minHeight: '100dvh',
+}
+
 function SharePage({ token }: { token: string }): React.JSX.Element {
   const t = useUiText()
   // 公开访客的语言偏好只读本机保存的那份（与登录页同一来源），读不到就中文。
@@ -31,7 +41,7 @@ function SharePage({ token }: { token: string }): React.JSX.Element {
     setState({ phase: 'reading' })
     void fetch(`/api/v1/shares/public/${encodeURIComponent(token)}`, { cache: 'no-store', credentials: 'omit' })
       .then(async response => {
-        if (response.status === 410) {
+        if (response.status === 404) {
           await response.body?.cancel().catch(() => {})
           return { unavailable: true as const }
         }
@@ -49,7 +59,8 @@ function SharePage({ token }: { token: string }): React.JSX.Element {
     return () => { live = false }
   }, [token, attempt])
 
-  return <main className="public-share" data-testid="public-share">
+  return <main className="public-share" data-testid="public-share"
+    style={state.phase === 'ready' && state.content.framePath !== null ? CANVAS_VIEWPORT_STYLE : undefined}>
     {state.phase === 'ready'
       ? <>
           <header className="public-share-head">
