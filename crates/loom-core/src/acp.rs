@@ -4209,6 +4209,7 @@ impl AcpHost {
 
     pub(crate) async fn force_reap_until(&self, deadline: tokio::time::Instant) -> bool {
         self.alive.store(false, Ordering::Release);
+        let remote = self.is_remote();
         let (host_reaped, terminals_reaped) = tokio::join!(
             async {
                 let Ok(mut child) = tokio::time::timeout_at(deadline, self.child.lock()).await
@@ -4220,6 +4221,13 @@ impl AcpHost {
                     return false;
                 }
                 let terminated = child.force_terminate_tree().is_ok();
+                if remote {
+                    // The authenticated receipt is the proof and may land after the budget.
+                    let budget = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    let receipt = child.confirm_remote_cleanup(budget.max(Duration::from_secs(2)));
+                    drop(child);
+                    return receipt.await.is_ok();
+                }
                 terminated
                     && matches!(
                         tokio::time::timeout_at(deadline, child.wait()).await,
@@ -4238,10 +4246,13 @@ impl AcpHost {
                     == Ok(true)
             }
         );
-        let native_groups_reaped = match tokio::time::timeout_at(deadline, self.child.lock()).await
-        {
-            Ok(child) => self.confirm_native_cleanup(&child, deadline).await,
-            Err(_) => false,
+        let native_groups_reaped = if remote {
+            true
+        } else {
+            match tokio::time::timeout_at(deadline, self.child.lock()).await {
+                Ok(child) => self.confirm_native_cleanup(&child, deadline).await,
+                Err(_) => false,
+            }
         };
         host_reaped && terminals_reaped && native_groups_reaped
     }

@@ -92,17 +92,28 @@ export async function V04(c) {
   const config = requireConfig(c.options.v?.image, ['endpoint', 'sessionEnv', 'prompt', 'marker'], 'v.image')
   const browser = await openSessionPage(c, 'v-image', config)
   const images = []
-  browser.on('Network.responseReceived', ({ response }) => {
-    if (response && /^image\//.test(response.mimeType ?? '')) images.push({ status: response.status, mimeType: response.mimeType, fromCache: Boolean(response.fromDiskCache) })
+  const imageFailures = []
+  browser.on('Network.loadingFailed', ({ type, errorText }) => {
+    if (type === 'Image') imageFailures.push({ errorText })
+  })
+  browser.on('Network.responseReceived', ({ response, type }) => {
+    if (response && (type === 'Image' || /^image\//.test(response.mimeType ?? ''))) images.push({ status: response.status, mimeType: response.mimeType, fromCache: Boolean(response.fromDiskCache) })
   })
   await sendMessage(c, config.prompt)
-  await waitMessage(c, config.marker, Number(config.timeoutMs ?? 240000))
-  const loaded = await c.browser.wait(`(() => { const nodes = [...document.querySelectorAll('article.ln-message.is-assistant img')]; return nodes.some(image => image.complete && image.naturalWidth > 0 && image.src && !image.src.startsWith('data:image/gif')) })()`, Number(config.timeoutMs ?? 240000)).then(() => true).catch(() => false)
+  // waitMessage also accepts the USER prompt containing the marker; require an assistant reply.
+  const assistantMarked = `[...document.querySelectorAll('article.ln-message.is-assistant')].some(node => (node.innerText || '').includes(${quoted(config.marker)}))`
+  const assistantReady = await browser.wait(assistantMarked, Number(config.timeoutMs ?? 240000)).then(() => true).catch(() => false)
+  const loaded = assistantReady
+    ? await c.browser.wait(`(() => { const nodes = [...document.querySelectorAll('article.ln-message.is-assistant img')]; return nodes.some(image => image.complete && image.naturalWidth > 0 && image.src && !image.src.startsWith('data:image/gif')) })()`, Number(config.timeoutMs ?? 240000)).then(() => true).catch(() => false)
+    : false
+  const imageState = await browser.evaluate(`({ assistantCount: document.querySelectorAll('article.ln-message.is-assistant').length, imageNodes: document.querySelectorAll('article.ln-message.is-assistant img').length, imageErrors: document.querySelectorAll('article.ln-message.is-assistant .ln-agent-image-error').length, rejectedSources: document.querySelectorAll('article.ln-message.is-assistant .ln-markdown-image-note, article.ln-message.is-assistant .ln-agent-image-missing').length })`)
+  await c.receipt('image-reply-state', { assistantReady, ...imageState, imageFailures, imageResponses: images })
+  assert.ok(assistantReady, 'V04 no assistant reply carrying the configured marker; the user prompt is not completion evidence')
   await c.shots('generated-image', true)
   const rendered = await c.browser.evaluate(`(() => { const nodes = [...document.querySelectorAll('article.ln-message.is-assistant img')].filter(image => image.complete && image.naturalWidth > 0); return nodes.map(image => ({ width: image.naturalWidth, height: image.naturalHeight, source: image.currentSrc.slice(0, 120) })) })()`)
-  const ok = images.filter(row => row.status === 200)
+  const ok = images.filter(row => row.status === 200 && /^image\//.test(row.mimeType ?? ''))
   await c.receipt('image-generation', { loaded, rendered: rendered.map(row => ({ width: row.width, height: row.height })), imageResponses: ok.length, runtime: config.runtime ?? null })
-  assert.ok(loaded, 'Missing product UI: the real model produced no decoded image in the assistant message')
+  assert.ok(loaded, 'V04 no decoded assistant image; inspect assistant output, URL acceptance and browser loading failures before attributing a product UI defect')
   assert.ok(rendered.some(row => row.width >= 64 && row.height >= 64), 'the rendered image is a placeholder-sized picture, not a generated drawing')
   assert.ok(ok.length >= 1, 'no real 200 image/* response was observed for the generated picture')
 }

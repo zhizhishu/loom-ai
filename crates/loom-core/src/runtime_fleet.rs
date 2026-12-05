@@ -305,8 +305,10 @@ impl RuntimeProcessHost {
 
     async fn shutdown_and_reap_until(&self, deadline: Instant) -> bool {
         if self.is_remote() {
-            // One authenticated terminate/receipt operation owns the entire
-            // budget; do not spend it on two consecutive network round trips.
+            // Remote: no graceful stage — the host issues its force request, then one
+            // authenticated receipt. Only the Pi and ACP Hosts give that receipt a 2s floor, so
+            // `deadline` is a soft bound for them; an outer caller may still time out while this
+            // detached stop keeps running.
             return self.force_reap_until(deadline).await;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());

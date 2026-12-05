@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseProcessRow, fourRuntimesInOneBlock, watchFrames, watchRows, parseOrphanSamples, orphanResidual, unresolvedOrphanRows, parseSessionEnv, rWatchOptions, shQuote, b1PsScript, b1OrphanScript, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, validateR11WorkspaceApproval, settleR11TurnWithApprovals, r11AllowOnceButton, R11_PENDING_CARDS, MAX_R11_TURN_APPROVALS, R11_TURN_TIMEOUT_MS, R01, R06, R09, R10, R11, R12, claudeRuntimeEnabled } from './cases-r.mjs'
+import { adapters, validateTopology, assertRunShape, assertRemoteBytes, assertReceiptClock, lineHasOwnerProcess, parseProcessRow, fourRuntimesInOneBlock, watchFrames, watchRows, parseOrphanSamples, orphanResidual, unresolvedOrphanRows, evaluateR08StopProof, b1OrphanSnapshotScript, parseSessionEnv, rWatchOptions, shQuote, b1PsScript, b1OrphanScript, R_WATCH_LOG, RUNTIME_CLI_COMMS, REFUSAL_PRESENTED, refusalPresented, roomButton, roomSelected, approvalPendingButtons, validateR11WorkspaceApproval, settleR11TurnWithApprovals, r11AllowOnceButton, R11_PENDING_CARDS, MAX_R11_TURN_APPROVALS, R11_TURN_TIMEOUT_MS, R01, R06, R09, R10, R11, R12, claudeRuntimeEnabled } from './cases-r.mjs'
 
 const item = { runtime: 'codex', memberId: 'member-c', threadId: 'thread-c', missionId: 'mission-c', workspaceId: 'workspace-c', workspaceRoot: '/home/loom-b1/work' }
 const fixture = { aBoundary: 'cloud:A', bBoundary: 'desk:B', nodeId: 'node-B', cases: [item, { ...item, runtime: 'claude' }, { ...item, runtime: 'pi' }, { ...item, runtime: 'dsh' }] }
@@ -1274,4 +1274,35 @@ test('R11 never counts an approval that comes back denied/expired after the clic
     baselineRunIds: new Set(), baselineApprovalIds: new Set() })
   assert.deepEqual(turn.approvedIds, ['approval-read'])
   assert.equal(turn.runId, 'run-read')
+})
+
+test('R08 stop proof isolates the stopped runtime while still catching un-reaped or newly spawned target PIDs', () => {
+  const beforeRows = [
+    { pid: 240666, comm: '15', exe: 'codex' },
+    { pid: 245136, comm: 'node', exe: 'dsh' },
+    { pid: 269699, comm: '27', exe: 'codex' },
+    { pid: 271353, comm: 'node', exe: 'dsh' }
+  ]
+  const afterReaped = [
+    { pid: 245136, comm: 'node', exe: 'dsh' },
+    { pid: 269699, comm: '27', exe: 'codex' },
+    { pid: 271353, comm: 'node', exe: 'dsh' }
+  ]
+  const ok = evaluateR08StopProof({ beforeRows, afterRows: afterReaped, runtime: 'codex' })
+  assert.deepEqual(ok.reapedTargetPids, [240666])
+  assert.deepEqual(ok.spawnedTargetResiduals, [])
+  assert.deepEqual(ok.otherRuntimeRows.map(r => r.pid), [245136, 271353])
+
+  // Real bug: stop click failed to kill any codex process.
+  const unReaped = evaluateR08StopProof({ beforeRows, afterRows: beforeRows, runtime: 'codex' })
+  assert.deepEqual(unReaped.reapedTargetPids, [])
+
+  // Real bug: a newly spawned codex process survived five seconds after stop.
+  const spawned = evaluateR08StopProof({ beforeRows, afterRows: [...afterReaped, { pid: 999999, comm: '28', exe: 'codex' }], runtime: 'codex' })
+  assert.deepEqual(spawned.spawnedTargetResiduals.map(r => r.pid), [999999])
+
+  // Snapshot script uses the same POSIX-quoted comm + kernel exe format without argv.
+  const snap = b1OrphanSnapshotScript('loom-b1')
+  assert.ok(snap.includes('readlink "/proc/$pid/exe"'))
+  assert.equal(/cmdline|environ|--forest/.test(snap), false)
 })

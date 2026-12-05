@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   M_ORDER, M_RECORDING_WINDOW, resolveMProvider, gatewayKey, normalizeMemory, isUnassignedMemory,
-  memoryOwnerId, memoryOwnerCounts, memoryOwnershipViolations, parseDbProbe, assertUpgradePreserved,
+  memoryOwnerId, memoryOwnerCounts, memoryOwnershipViolations, isDeniedRetrieval, forbiddenRetrievalRows, parseDbProbe, assertUpgradePreserved,
   assertSnapshotMatchesPreAssignment, assertNoRowsLost, missingMChapters, assignOperationSeen, orderMSegment, chooseLoginSurface, handoffProbes, M11_QUERY,
   parseM11Output, m11TerminalViolations, M01, M02, M03, M04, M05, M06, M07, M08, M09,
   M10, M11, M12, casesM, finishMVideo, withMVideoClose, agentScopedTurn, selectAssignTarget,
@@ -97,6 +97,27 @@ test('retrieval ownership violations catch every leak the book forbids', () => {
   assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], ignoreOwnerlessIds: ['legacy-shape'], evidence: [{ agent_id: 'a1', memory_id: 'missing' }] })), ['unknown-memory'])
   assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], evidence: [] })), ['ownerless-memory'])
   assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], ignoreOwnerlessIds: ['legacy-shape'], evidence: [] })), [])
+})
+
+test('a refused read is a denial audit on every shared judgment path (F11)', () => {
+  const memories = [
+    { id: 'own', lifecycle: 'active', scope: 'companion', companionAgentId: 'a1' },
+    { id: 'foreign', lifecycle: 'active', scope: 'companion', companionAgentId: 'a2' }
+  ]
+  const denied = { agent_id: 'a1', memory_id: 'foreign', outcome: 'unavailable' }
+  const kinds = rows => rows.map(row => row.kind)
+  assert.equal(isDeniedRetrieval(denied), true)
+  assert.deepEqual(memoryOwnershipViolations({ memories, agentIds: ['a1'], evidence: [denied] }), [])
+  assert.deepEqual(forbiddenRetrievalRows([denied], { forbidden: ['foreign'] }), [])
+  for (const outcome of ['returned', 'current', undefined]) {
+    const row = { agent_id: 'a1', memory_id: 'foreign', outcome }
+    assert.equal(isDeniedRetrieval(row), false, `outcome ${String(outcome)} is not a denial`)
+    assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], evidence: [row] })), ['foreign-memory-retrieved'])
+    assert.equal(forbiddenRetrievalRows([row], { forbidden: ['foreign'] }).length, 1)
+  }
+  const missing = { agent_id: 'a1', memory_id: 'foreign' }
+  assert.deepEqual(kinds(memoryOwnershipViolations({ memories, agentIds: ['a1'], evidence: [missing] })), ['foreign-memory-retrieved'], 'a missing outcome still fails closed')
+  assert.equal(forbiddenRetrievalRows([missing], { forbidden: ['foreign'] }).length, 1)
 })
 
 test('parseDbProbe reads the last JSON line and normalises SQLite rows', () => {
@@ -198,6 +219,12 @@ test('M09 asks the assistant that must NOT know first and scopes the leak proof 
   const leaked = await handoffProbes({ campId: 'camp-1', coding, writing, forbiddenId: 'legacy-1', question: 'Q',
     ask: async () => ({ reply: 'x' }), probe: async () => ({ evidence: [...rows, { agent_id: 'agent-coding', camp_id: 'camp-1', memory_id: 'legacy-1' }] }) })
   assert.equal(leaked.leaked.length, 1, 'a foreign memory in the coding assistant\'s own evidence is a leak')
+  for (const [outcome, leaks] of [['unavailable', 0], ['returned', 1], ['current', 1], [undefined, 1]]) {
+    const probe = await handoffProbes({ campId: 'camp-1', coding, writing, forbiddenId: 'legacy-1', question: 'Q',
+      ask: async () => ({ reply: 'x' }),
+      probe: async () => ({ evidence: [...rows, { agent_id: 'agent-coding', camp_id: 'camp-1', memory_id: 'legacy-1', outcome }] }) })
+    assert.equal(probe.leaked.length, leaks, `handoff must judge ${String(outcome)} as ${leaks ? 'a leak' : 'a denial audit'}`)
+  }
 })
 
 test('M12 refuses to waive the rollback hook, and a count mismatch still fails', async () => {
@@ -229,6 +256,12 @@ test('M11 terminal evidence is a real projected query, never a pointer (R4)', ()
   assert.ok(m11TerminalViolations(foreign, { codingAgentId: 'agent-coding', campId: 'camp-1' }).some(value => /does not own/.test(value)))
   const wrongCamp = log + '\nevidence agent=agent-coding camp=camp-2 kind=view memory=mem-1 owner=agent-coding'
   assert.ok(m11TerminalViolations(wrongCamp, { codingAgentId: 'agent-coding', campId: 'camp-1' }).some(value => /outside the group camp/.test(value)))
+  // A refusal is a denial audit row: the query drops exactly those and nothing else.
+  assert.equal(M11_QUERY.split("e.outcome IS NOT \\'unavailable\\'").length, 2, 'the query must drop denial audit rows exactly once')
+  assert.ok(M11_QUERY.includes("WHERE e.camp_id = ? AND e.outcome IS NOT \\'unavailable\\' ORDER BY e.created_at"), 'the exclusion must stay in the camp predicate')
+  // Every group row refused leaves no genuine retrieval line: that is a failure, not a pass.
+  const refusedOnly = 'memory mem-1 scope=companion owner=agent-coding'
+  assert.ok(m11TerminalViolations(refusedOnly, { codingAgentId: 'agent-coding', campId: 'camp-1' }).includes('no per-run retrieval lines for the group camp'))
 })
 
 test('resolveMProvider never reads the gateway key out of the options file', () => {

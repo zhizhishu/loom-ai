@@ -1873,7 +1873,9 @@ impl PiHost {
             Ok(Ok(_))
         );
         if self.remote_settings.is_some() {
-            return child.confirm_remote_cleanup(deadline.saturating_duration_since(tokio::time::Instant::now())).await.is_ok();
+            // A remote receipt can land after the stop budget: give it a 2s floor.
+            let budget = deadline.saturating_duration_since(tokio::time::Instant::now());
+            return child.confirm_remote_cleanup(budget.max(Duration::from_secs(2))).await.is_ok();
         }
         let _ = std::fs::remove_dir_all(&self.config_root);
         reaped

@@ -41,7 +41,7 @@ export function AgentImage({ src, alt, caption, title, source, author, license, 
   </span>
   return <span className="ln-agent-image" data-compact={compact ? 'true' : undefined}>
     <ImageGeneration status={loadedSrc === imageSrc ? 'complete' : 'generating'} statusText="正在加载图片…">
-      <img className="ln-agent-image-media" src={imageSrc} alt={alt} loading="lazy"
+      <img className="ln-agent-image-media" src={imageSrc} alt={alt} loading="eager"
         onLoad={() => setLoadedSrc(imageSrc)} onError={() => setFailedSrc(imageSrc)} />
     </ImageGeneration>
     {(caption || credit) && <span className="ln-agent-image-caption">

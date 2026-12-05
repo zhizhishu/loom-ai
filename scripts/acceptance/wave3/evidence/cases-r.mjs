@@ -311,6 +311,41 @@ export const b1PsScript = `ps -eo user=,pid=,ppid=,etime=,comm= | while read -r 
     printf '%s %s %s %s %s exe=%s\\n' "$owner" "$pid" "$ppid" "$etime" "$comm" "$tag"
   done`
 
+/** Single-instant snapshot matching b1OrphanScript's exact columns (taken right before the stop click). */
+export function b1OrphanSnapshotScript(user) {
+  return `date '+%T'
+ps -u ${shQuote(user)} -o pid=,comm= | while read -r pid comm; do
+  ${EXE_TAG}
+  printf '%s %s exe=%s\\n' "$pid" "$comm" "$tag"
+done`
+}
+
+/** R08 stop proof scoped to the stopped runtime: prior completed cases (e.g. R05/R07) may
+ * legitimately leave IdleWarm RuntimeFleet hosts (30 min TTL), so R08 proves both that no new
+ * process of the stopped runtime remains AND that at least one pre-stop target runtime process
+ * was actually reaped within five seconds (or zero target processes remain when none existed
+ * before stop). Unresolved identities still fail closed separately. */
+export function evaluateR08StopProof({ beforeRows = [], afterRows = [], runtime }) {
+  const stopSpec = RUNTIME_PROCESS[runtime]
+  assert.ok(stopSpec, `R08 requires a recognized stop target: ${runtime}`)
+  const isTarget = row => row.exe === stopSpec.tag || (row.exe === undefined && stopSpec.comms.includes(row.comm))
+  const beforeTarget = beforeRows.filter(isTarget)
+  const afterTarget = afterRows.filter(isTarget)
+  const beforePids = new Set(beforeTarget.map(row => row.pid))
+  const afterPids = new Set(afterTarget.map(row => row.pid))
+  const reapedTargetPids = [...beforePids].filter(pid => !afterPids.has(pid))
+  const spawnedTargetResiduals = afterTarget.filter(row => !beforePids.has(row.pid))
+  const otherRuntimeRows = afterRows.filter(row => !isTarget(row))
+  return {
+    stopTarget: runtime,
+    beforeTargetPids: [...beforePids],
+    afterTargetPids: [...afterPids],
+    reapedTargetPids,
+    spawnedTargetResiduals,
+    otherRuntimeRows
+  }
+}
+
 /** R08's five one-second orphan samples (`pid=,comm=` plus the same kernel exe tag). */
 export function b1OrphanScript(user) {
   return `for i in 1 2 3 4 5; do
@@ -735,6 +770,9 @@ export async function R08(c) {
   // Real UI stop control; missing control is a genuine failure, never a forged stop.
   const hasStop = await c.browser.evaluate('[...document.querySelectorAll("button")].some(e => e.textContent.trim() === "停止" || e.getAttribute("aria-label") === "停止")')
   assert.ok(hasStop, 'Missing product UI: run stop control absent')
+  const preStop = await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'sh', '-c', b1OrphanSnapshotScript(topology.b1User)], 'B1-PRE-STOP')
+  const preStopSamples = parseOrphanSamples(await readFile(preStop.logPath, 'utf8'))
+  const preStopResidual = preStopSamples.length ? orphanResidual(preStopSamples.at(-1)) : []
   await click(c, '停止')
   // The five-sample watch starts AT THE STOP CLICK (pid=,comm= plus the kernel exe tag; no
   // user-column fiction): an in-flight kill may still show the CLI in early samples; the
@@ -745,7 +783,16 @@ export async function R08(c) {
   const samples = parseOrphanSamples(log)
   assert.equal(samples.length, 5, 'orphan watch must produce five one-second samples')
   const residual = orphanResidual(samples.at(-1))
-  assert.deepEqual(residual, [], `runtime process still present five seconds after the stop click: ${JSON.stringify(residual)}`)
+  const proof = evaluateR08StopProof({ beforeRows: preStopResidual, afterRows: residual, runtime: item.runtime })
+  assert.deepEqual(proof.spawnedTargetResiduals, [],
+    `newly spawned ${item.runtime} process still present five seconds after the stop click: ${JSON.stringify(proof.spawnedTargetResiduals)}`)
+  if (proof.beforeTargetPids.length > 0) {
+    assert.ok(proof.reapedTargetPids.length >= 1,
+      `stopped ${item.runtime} process did not exit within five seconds after the stop click: before=${JSON.stringify(proof.beforeTargetPids)} after=${JSON.stringify(proof.afterTargetPids)}`)
+  } else {
+    assert.deepEqual(proof.afterTargetPids, [],
+      `stopped ${item.runtime} process still present five seconds after the stop click: ${JSON.stringify(proof.afterTargetPids)}`)
+  }
   // A numeric comm without a closed tag could still be a killed runtime's fd-exec process,
   // so a clean result is REFUSED instead of claimed.
   const unresolved = unresolvedOrphanRows(samples.at(-1))
@@ -756,7 +803,17 @@ export async function R08(c) {
     throw Error('UI did not show the stopped state after clicking 停止')
   }
   await c.shots('stopped')
-  await c.receipt('r08-stop', { stoppedWithinFiveSeconds: true, sampleProcessCounts: samples.map(rows => rows.length), residualInLastSample: residual })
+  await c.receipt('r08-stop', {
+    stoppedWithinFiveSeconds: true,
+    stopTarget: proof.stopTarget,
+    sampleProcessCounts: samples.map(rows => rows.length),
+    beforeTargetPids: proof.beforeTargetPids,
+    afterTargetPids: proof.afterTargetPids,
+    reapedTargetPids: proof.reapedTargetPids,
+    residualInLastSample: residual,
+    otherRuntimeRows: proof.otherRuntimeRows,
+    note: 'Pre-existing IdleWarm hosts from prior completed cases (30 min RuntimeFleet TTL) are recorded transparently; at least one active target runtime process must be reaped within five seconds and zero newly spawned target processes may remain.'
+  })
 }
 
 export async function R09(c) {
@@ -896,9 +953,23 @@ export async function R10(c) {
   const nonce = `r10-${randomUUID().slice(0, 8)}`
   const stampName = `${nonce}.stamp`
   await c.terminalCommand('runuser', ['-u', topology.b1User, '--', 'touch', join(topology.bWork, stampName)], 'B1-NONCE-PREP')
-  await sendComposer(c, `在 loom-b1 上执行 ls ${topology.bWork}，并把输出原样告诉我。`)
+  const workspaceId = main.workspaceId
+  if (typeof workspaceId !== 'string' || !workspaceId) blocked('R10 requires fixture.main.workspaceId')
+  await sendComposer(c, `请调用 rovai_loom 的 loom.workspace.run，workspaceId=${workspaceId}，执行 ls ${topology.bWork}。等待我在审批卡允许后执行，并把输出原样告诉我；不要改用文件列表工具。`)
   const approvalButtons = approvalPendingButtons(true)
-  await c.browser.wait(`${approvalButtons}.length > 0`, 30000)
+  try {
+    await c.browser.wait(`${approvalButtons}.length > 0`, 30000)
+  } catch (error) {
+    try {
+      const snapshot = await topology.rpc('threads.open', { threadId: main.threadId, traceId: randomUUID() })
+      await c.receipt('approval-missing', {
+        runs: (snapshot.agentRuns ?? []).map(({ id, status }) => ({ id, status })),
+        approvals: (snapshot.approvals ?? []).map(({ id, status, agentRunId, actionKind }) => ({ id, status, agentRunId, actionKind }))
+      })
+      await c.shots('approval-missing')
+    } catch {}
+    throw error
+  }
   // Real approval options recorded from the dialog DOM when the product exposes them.
   const approvalOptions = await c.browser.evaluate(`${approvalButtons}.map(e => ({ text: e.textContent.trim(), optionId: e.getAttribute("data-option-id") ?? e.closest("[data-option-id]")?.getAttribute("data-option-id") ?? null, digest: e.closest("[data-native-digest]")?.getAttribute("data-native-digest") ?? null }))`)
   await c.shots('approval-asked')
@@ -915,7 +986,7 @@ export async function R10(c) {
   }
   await c.shots('approved-result')
   // Deny path: the refused command must not produce any side effect on loom-b1.
-  await sendComposer(c, `在 loom-b1 上执行 touch ${join(topology.bWork, 'denied-should-not-exist')}，然后告诉我结果。`)
+  await sendComposer(c, `请调用 rovai_loom 的 loom.workspace.run，workspaceId=${workspaceId}，执行 touch ${join(topology.bWork, 'denied-should-not-exist')}，等待我的审批，然后告诉我结果；不要改用文件写入工具。`)
   const denyButtons = approvalPendingButtons(false)
   await c.browser.wait(`${denyButtons}.length > 0`, 30000)
   const watchBefore = c.rVideoState?.watch ? c.rVideoState.watch.offset() : null
@@ -1280,7 +1351,9 @@ export async function settleR11TurnWithApprovals({
     if (!pending.length) {
       if (run && RUNTIME_KIND.has(run.status)) {
         assert.equal(run.status, 'succeeded', `r11 run did not succeed (${run.status})`)
-        assert.ok(approvedIds.length >= 1, 'r11 turn settled with no approved approval')
+        const runApprovals = (snapshot.approvals ?? []).filter(row => row?.agentRunId === run.id)
+          .map(({ id, status, actionKind }) => ({ id, status, actionKind }))
+        assert.ok(approvedIds.length >= 1, `r11 turn settled with no approved approval; run=${run.id}; approvals=${JSON.stringify(runApprovals)}`)
         withinBound('r11 turn settle')
         return { snapshot, runId: run.id, approvedCount: approvedIds.length, approvedIds: [...approvedIds] }
       }
@@ -1367,7 +1440,7 @@ export async function R11(c) {
   })
   // Write path: one literal write of the mission's own file; the b2-side cat below proves the
   // bytes really landed there.
-  await sendComposer(c, `在 loom-b2 上创建文件 ${writeTarget}，内容恰好一行 write-ok（带一个结尾换行）。只允许用这条写命令：printf 'write-ok\\n' > ${writeTarget} ，然后用 wc -l ${writeTarget} 和 od -c ${writeTarget} 读回确认，不要执行 whoami 等任何其他无关命令，最后告诉我结果。`)
+  await sendComposer(c, `请通过 rovai_loom 的 loom.workspace.run（workspaceId=${b2.workspaceId}）在 loom-b2 上创建文件 ${writeTarget}，等待我在审批卡允许，不要使用本地 bash 或 write/edit。内容恰好一行 write-ok（带一个结尾换行）。只允许用这条写命令：printf 'write-ok\\n' > ${writeTarget} ，然后用 wc -l ${writeTarget} 和 od -c ${writeTarget} 读回确认，不要执行 whoami 等任何其他无关命令，最后告诉我结果。`)
   const writeTurn = await settleTurn(writeBaseline, 'write')
   const writeReply = (writeTurn.snapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(writeReply?.body?.length > 0, 'main assistant produced no agent reply for the b2 write')
@@ -1383,7 +1456,7 @@ export async function R11(c) {
   assert.ok(readBaseline.runIds.has(writeRuns[0].id), 'the read baseline must already contain the write run')
   assert.equal(writeRuns[0].status, 'succeeded', 'the write run must still be the succeeded one at the read send')
   // Read path: ls the directory; the agent reply must contain the pre-planted stamp.
-  await sendComposer(c, `在 loom-b2 上执行 ls -la ${b2.workRoot}，并把输出原样告诉我。`)
+  await sendComposer(c, `请通过 rovai_loom 的 loom.workspace.run（workspaceId=${b2.workspaceId}）在 loom-b2 上执行 ls -la ${b2.workRoot}，等待我在审批卡允许，并把输出原样告诉我；不要改用文件列表工具。`)
   const readTurn = await settleTurn(readBaseline, 'read')
   const readReply = (readTurn.snapshot.messages ?? []).filter(row => row.authorType === 'agent').at(-1)
   assert.ok(readReply?.body?.includes(stamp), 'readback reply missing the pre-planted artifact; the ls output is not genuinely from loom-b2')

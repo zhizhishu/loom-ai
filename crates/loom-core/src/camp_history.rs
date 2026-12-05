@@ -703,9 +703,11 @@ fn is_other_assistants_private_camp(
     camp_id: &str,
     viewer_agent_id: &str,
 ) -> Result<bool> {
-    let mut statement = transaction.prepare(
-        "SELECT agent_id FROM camp_member WHERE camp_id = ?1 AND status = 'active'",
-    )?;
+    // Historical membership, not live membership: DISTINCT agent_id over every
+    // camp_member row, because leaving or being removed only marks the row 'left'.
+    // A departure must neither publish a 1:1 Thread nor privatise a former group.
+    let mut statement = transaction
+        .prepare("SELECT DISTINCT agent_id FROM camp_member WHERE camp_id = ?1")?;
     let members = statement
         .query_map([camp_id], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -2484,6 +2486,76 @@ mod slow_tests {
     use rusqlite::Connection;
 
     use super::*;
+
+    // The private-Thread predicate answers a shape question — how many distinct Agents
+    // ever belonged here — never a liveness question. Each camp id below is one branch
+    // of that truth table.
+    #[test]
+    fn private_thread_classification_uses_historical_identity_not_liveness() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE camp_member(camp_id TEXT, agent_id TEXT, status TEXT,
+                    leave_requested_at TEXT);",
+            )
+            .unwrap();
+        let transaction = connection.transaction().unwrap();
+        for (camp_id, agent_id, status, leave_requested_at) in [
+            ("own_active", "agent_1", "active", None),
+            ("own_left", "agent_1", "left", None),
+            ("other_active", "agent_2", "active", None),
+            ("other_left", "agent_2", "left", None),
+            ("other_leaving", "agent_2", "active", Some("2026-10-03T12:00:00Z")),
+            // Synthetic duplicate rows defensively test identity-set semantics.
+            ("other_two_lifetimes", "agent_2", "active", None),
+            ("other_two_lifetimes", "agent_2", "left", None),
+            // A group keeps its shape once a member leaves, is removed, or asks to leave.
+            ("group_half_left", "agent_2", "active", None),
+            ("group_half_left", "agent_3", "left", None),
+            ("group_left_together", "agent_2", "left", None),
+            ("group_left_together", "agent_3", "left", None),
+            ("group_viewer_left", "agent_1", "left", None),
+            ("group_viewer_left", "agent_3", "left", None),
+            ("group_member_leaving", "agent_2", "active", None),
+            ("group_member_leaving", "agent_3", "active", Some("2026-10-03T12:00:00Z")),
+        ] {
+            transaction
+                .execute(
+                    "INSERT INTO camp_member(camp_id,agent_id,status,leave_requested_at)
+                     VALUES (?1,?2,?3,?4)",
+                    params![camp_id, agent_id, status, leave_requested_at],
+                )
+                .unwrap();
+        }
+        // Only another Agent's 1:1 Thread is private; groups and Threads with no recorded
+        // membership keep the readable shape they have today.
+        for (camp_id, private) in [
+            ("own_active", false),
+            ("own_left", false),
+            ("other_active", true),
+            ("other_left", true),
+            ("other_leaving", true),
+            ("other_two_lifetimes", true),
+            ("group_half_left", false),
+            ("group_left_together", false),
+            ("group_viewer_left", false),
+            ("group_member_leaving", false),
+            ("no_membership_rows", false),
+        ] {
+            assert_eq!(
+                is_other_assistants_private_camp(&transaction, camp_id, "agent_1").unwrap(),
+                private,
+                "{camp_id}",
+            );
+        }
+        let before = transaction.total_changes();
+        assert!(is_other_assistants_private_camp(&transaction, "other_left", "agent_1").unwrap());
+        assert_eq!(
+            transaction.total_changes(),
+            before,
+            "the predicate is a pure read"
+        );
+    }
 
     #[test]
     fn literal_helpers_are_bounded_and_reference_aware() {

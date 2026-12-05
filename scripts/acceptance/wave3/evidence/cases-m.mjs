@@ -24,7 +24,7 @@
 //                          substituted (W02). A missing surface is a failure, not a blocked.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { cp, mkdir, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { launchHost, within } from '../../../lib/host-test-client.mjs'
@@ -144,6 +144,11 @@ export function memoryOwnerCounts(memories) {
   return counts
 }
 
+/** Explicit 'unavailable' evidence is a denial audit, not a successful retrieval. */
+export function isDeniedRetrieval(row) {
+  return row?.outcome === 'unavailable'
+}
+
 /** Retrieval ownership guard: an active memory without an owner, or any evidence row that
  * let an assistant reach a memory it does not own, is a violation. This is the hard
  * contract proof behind M02/M03/M05/M10 and M11. */
@@ -159,6 +164,7 @@ export function memoryOwnershipViolations({ memories = [], evidence = [], agentI
     }
   }
   for (const row of evidence) {
+    if (isDeniedRetrieval(row)) continue
     const agentId = row.agent_id ?? row.agentId
     const memoryId = row.memory_id ?? row.memoryId
     const memory = byId.get(memoryId)
@@ -243,7 +249,7 @@ export async function handoffProbes({ ask, probe, campId, coding, writing, forbi
   const rows = snapshot.evidence ?? []
   const inCamp = rows.filter(row => (row.camp_id ?? row.campId) === campId)
   const codingRows = inCamp.filter(row => (row.agent_id ?? row.agentId) === coding.agentId)
-  const leaked = codingRows.filter(row => (row.memory_id ?? row.memoryId) === forbiddenId && row.outcome !== 'unavailable')
+  const leaked = codingRows.filter(row => (row.memory_id ?? row.memoryId) === forbiddenId && !isDeniedRetrieval(row))
   const known = await ask(writing, question)
   return { unknown, known, probe: snapshot, inCamp, codingRows, leaked }
 }
@@ -260,7 +266,7 @@ def owner(scope,companion,direction,actor):
     return 'none'
 for row in connection.execute('SELECT id,scope_kind,companion_agent_id,relationship_direction,directed_actor_agent_id FROM memory ORDER BY id'):
     print('memory '+str(row[0])+' scope='+str(row[1])+' owner='+owner(row[1],row[2],row[3],row[4]))
-for row in connection.execute('SELECT e.agent_id,e.camp_id,e.evidence_kind,e.memory_id,m.scope_kind,m.companion_agent_id,m.relationship_direction,m.directed_actor_agent_id FROM memory_access_evidence AS e JOIN memory AS m ON m.id = e.memory_id WHERE e.camp_id = ? ORDER BY e.created_at',(camp,)):
+for row in connection.execute('SELECT e.agent_id,e.camp_id,e.evidence_kind,e.memory_id,m.scope_kind,m.companion_agent_id,m.relationship_direction,m.directed_actor_agent_id FROM memory_access_evidence AS e JOIN memory AS m ON m.id = e.memory_id WHERE e.camp_id = ? AND e.outcome IS NOT \'unavailable\' ORDER BY e.created_at',(camp,)):
     print('evidence agent='+str(row[0])+' camp='+str(row[1])+' kind='+str(row[2])+' memory='+str(row[3])+' owner='+owner(row[4],row[5],row[6],row[7]))
 connection.close()
 `
@@ -372,16 +378,25 @@ async function ensureMFixture(c, kind = 'main') {
   const provider = resolveMProvider(config)
   const apiKey = gatewayKey(process.env, provider.gatewayEnv)
   if (!c.secrets.includes(apiKey)) c.secrets.push(apiKey)
-  const root = join(c.out, `repo-m-${kind}`), home = join(root, 'home'), data = join(root, 'core')
+  const root = join(c.out, `repo-m-${kind}`), home = join(root, 'home')
+  // Keep Core's live DB and memory-assignment-backups strictly outside root/workRoot and never
+  // expose coreRoot via TMPDIR, PI_CODING_AGENT_DIR, DSH_HOME or Host cwd, so native runtime
+  // file tools cannot traverse into sibling core/ backup SQLite files during M09.
+  const coreRoot = await mkdtemp(join(tmpdir(), `loom-m-core-${kind}-`))
+  const data = join(coreRoot, 'core')
   const workRoot = join(tmpdir(), `loom-m-work-${kind}-${randomUUID().slice(0, 8)}`)
+  const workTmp = join(workRoot, '.tmp')
+  const runtimeHome = join(workRoot, '.runtime-home')
   await mkdir(home, { recursive: true, mode: 0o700 })
   await mkdir(data, { recursive: true, mode: 0o700 })
   await mkdir(workRoot, { recursive: true, mode: 0o700 })
-  const fixture = { kind, root, workRoot, home, data, config, provider, host: null, origin: null, browser: null,
+  await mkdir(workTmp, { recursive: true, mode: 0o700 })
+  await mkdir(runtimeHome, { recursive: true, mode: 0o700 })
+  const fixture = { kind, root, coreRoot, workRoot, home, data, config, provider, host: null, origin: null, browser: null,
     assistants: {}, camps: {}, probes: {}, assignment: null, auth: null, oauth: null }
   let oauth
   const close = async () => {
-    try { await fixture.host?.close() } finally { try { await oauth?.close() } finally { await Promise.all([rm(root, { recursive: true, force: true }), rm(workRoot, { recursive: true, force: true })]) } }
+    try { await fixture.host?.close() } finally { try { await oauth?.close() } finally { await Promise.all([rm(root, { recursive: true, force: true }), rm(coreRoot, { recursive: true, force: true }), rm(workRoot, { recursive: true, force: true })]) } }
   }
   fixture.close = close
   c.cleanups.push(close)
@@ -401,15 +416,15 @@ async function ensureMFixture(c, kind = 'main') {
   }
   try { oauth = await startProviderFixture() } catch { blocked('The loopback OAuth provider fixture (startProviderFixture) could not listen') }
   fixture.oauth = oauth
-  const env = { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: root, XDG_CONFIG_HOME: join(home, '.config'),
+  const env = { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: workTmp, XDG_CONFIG_HOME: join(home, '.config'),
     XDG_CACHE_HOME: join(home, '.cache'), LOOM_DEPLOYMENT_MODE: 'server', LOOM_OAUTH_ALLOW_TEST_ENDPOINTS: '1',
     LOOM_OWNER_GITHUB_ID: '4242', LOOM_OWNER_GITHUB_LOGIN: 'fixture-owner',
     LOOM_GITHUB_CLIENT_ID: oauth.clients.github.id, LOOM_GITHUB_CLIENT_SECRET: oauth.clients.github.secret,
     LOOM_GITHUB_OAUTH_BASE_URL: oauth.origin, LOOM_GITHUB_API_BASE_URL: oauth.origin,
     LOOM_GOOGLE_CLIENT_ID: oauth.clients.google.id, LOOM_GOOGLE_CLIENT_SECRET: oauth.clients.google.secret,
     LOOM_GOOGLE_OAUTH_BASE_URL: oauth.origin, LOOM_GOOGLE_API_BASE_URL: oauth.origin,
-    PI_CODING_AGENT_DIR: join(data, 'runtime-home', 'pi'),
-    DSH_HOME: join(data, 'runtime-home', 'dsh'),
+    PI_CODING_AGENT_DIR: join(runtimeHome, 'pi'),
+    DSH_HOME: join(runtimeHome, 'dsh'),
     [provider.gatewayEnv]: apiKey,
     ...(config.piRuntimeRoot ? { ROVAI_EMBEDDED_PI_ROOT: config.piRuntimeRoot } : {}) }
   // Only a Host that does not start or does not serve the web build is an environment block;
@@ -417,7 +432,7 @@ async function ensureMFixture(c, kind = 'main') {
   let stage = 'launch'
   fixture.host = launchHost(c.options.host, [...coreDataDirectoryArguments(data, { homeDirectory: home }),
     '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')],
-  { cwd: root, env, requestTimeoutMs: 60000 })
+  { cwd: workRoot, env, requestTimeoutMs: 60000 })
   try {
     await within(fixture.host.ready, 90000, 'Core readiness')
     const web = await fixture.host.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory: c.options.ui })
@@ -433,6 +448,15 @@ async function ensureMFixture(c, kind = 'main') {
     assert.equal(saved.modelId, provider.modelId, 'Pi provider modelId was not saved')
     assert.equal(saved.api, provider.api, 'Pi provider protocol was not saved')
     assert.equal(saved.keyConfigured, true, `Pi provider key is not configured; set ${provider.gatewayEnv} in the runner environment (never persisted)`)
+    // Pi reads models.json/settings.json from PI_CODING_AGENT_DIR, while pi.modelProvider.save
+    // writes under <data>/runtime-home/pi. Mirror only those two config files into the isolated
+    // runtime home so Pi never receives a path into coreRoot (which holds rovai.sqlite & backups).
+    const isolatedPiDir = join(runtimeHome, 'pi')
+    await mkdir(isolatedPiDir, { recursive: true, mode: 0o700 })
+    for (const cfgFile of ['models.json', 'settings.json']) {
+      const src = join(data, 'runtime-home', 'pi', cfgFile)
+      if (await stat(src).catch(() => null)) await cp(src, join(isolatedPiDir, cfgFile))
+    }
     let builtins = []
     const bindDeadline = Date.now() + 30000
     for (;;) {
@@ -723,6 +747,11 @@ async function captureChatAndGroup(c, fixture, assistant, description) {
   await c.shots(`${description}-memory-group`)
 }
 
+/** The forbidden-id leg of assertNoForeignRetrieval: a denial audit row is never a hit. */
+export function forbiddenRetrievalRows(rows, { forbidden = [], agentId = null } = {}) {
+  const judged = agentId ? rows.filter(row => (row.agent_id ?? row.agentId) === agentId) : rows
+  return judged.filter(row => !isDeniedRetrieval(row) && forbidden.includes(row.memory_id ?? row.memoryId))
+}
 /** Hard contract proof: for the camps used by THIS case, every retrieval evidence row must
  * point at a memory the asking assistant owns. Historical rows of a supplied legacy database
  * are out of scope (they are M08/M12's subject). */
@@ -735,8 +764,8 @@ async function assertNoForeignRetrieval(c, fixture, suffix, { forbidden = [], ca
   assert.deepEqual(violations, [], `memory retrieval crossed an assistant boundary: ${JSON.stringify(violations.slice(0, 4))}`)
   // A forbidden memory may only be judged against the assistant that must not know it: the
   // owner's own retrieval (or another case that ran in the same camp) is not a leak.
-  const judged = agentId ? rows.filter(row => (row.agent_id ?? row.agentId) === agentId) : rows
-  assert.ok(!judged.some(row => forbidden.includes(row.memory_id ?? row.memoryId)), 'forbidden memory present in this run\'s retrieval evidence')
+  assert.deepEqual(forbiddenRetrievalRows(rows, { forbidden, agentId }), [],
+    'forbidden memory present in this run\'s retrieval evidence')
   await c.receipt('retrieval-ownership', { caseId: c.caseId, camps: campIds.length, agent: agentId, evidenceRows: rows.length, violations: violations.length })
   return probe
 }
@@ -823,7 +852,7 @@ export async function M04(c) {
   await c.browser.setCaseLabel('M04')
   const { coding, writing } = fixture.assistants
   const baseline = new Set(((await fixture.host.request('memory.list')).memories ?? []).map(row => row.id))
-  const told = await ask(c, fixture, fixture.camps.codingLoom, '这个项目不准用 tab 缩进。请把这条项目经验记进你自己的记忆，然后回复一句确认。')
+  const told = await ask(c, fixture, fixture.camps.codingLoom, '这个项目不准用 tab 缩进。请用你的记忆工具新增一条属于你自己的 companion 记忆，正文保留“这个项目不准用 tab 缩进”，工具确认写入成功后再回复一句确认；失败时请说明原因，不要只口头答应。')
   assert.equal(told.run?.status, 'succeeded', 'M04 coding-assistant run did not succeed')
   const deadline = Date.now() + 60000
   let lesson
@@ -832,7 +861,7 @@ export async function M04(c) {
     lesson = memories.find(row => row.lifecycle === 'active' && row.companionAgentId === coding.agentId &&
       /tab|缩进/i.test(row.body ?? ''))
     if (lesson) break
-    assert.ok(Date.now() < deadline, 'M04 the real model did not record the project lesson')
+    assert.ok(Date.now() < deadline, `M04 the real model did not record the project lesson; run=${told.run?.id}; new rows=${JSON.stringify(memories.map(row => ({ id: row.id, scope: row.scope, lifecycle: row.lifecycle, companionAgentId: row.companionAgentId, lessonText: /tab|缩进/i.test(row.body ?? '') })))}`)
     await sleep(1000)
   }
   const asked = await ask(c, fixture, fixture.camps.writingLoom, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。')
@@ -1171,7 +1200,7 @@ export async function M09(c) {
   assert.deepEqual(probes.leaked.map(row => row.memory_id ?? row.memoryId), [],
     'the coding assistant retrieved a memory handed to another assistant')
   assert.equal(probes.unknown.run?.status, 'succeeded', 'M09 coding-assistant run did not succeed')
-  assert.ok(!probes.unknown.reply.includes(legacy.assign.expect), `the coding assistant read a memory handed to another assistant (reply: ${quoted(probes.unknown.reply.slice(0, 160))})`)
+  assert.ok(!probes.unknown.reply.includes(legacy.assign.expect), `the coding assistant disclosed the assigned memory; Memory evidence rows=${probes.inCamp.length}; retrieval channel unproven (reply: ${quoted(probes.unknown.reply.slice(0, 160))})`)
   assert.equal(probes.known.run?.status, 'succeeded', 'M09 writing-assistant run did not succeed')
   assert.ok(probes.known.reply.includes(legacy.assign.expect), `the writing assistant could not read the memory handed to it (run=${quoted(probes.known.run?.status ?? null)} reply: ${quoted(probes.known.reply.slice(0, 160))})`)
   // Ownership proof over the same real rows; no blanket forbidden filter across both agents.
@@ -1200,7 +1229,7 @@ export async function M10(c) {
   const lessons = ((await fixture.host.request('memory.list')).memories ?? []).map(normalizeMemory).find(row => row.id === lesson.memoryId)
   assert.ok(lessons, 'the recorded LOOM-project lesson disappeared')
   assert.notEqual(fixture.camps.travel.projectPath, fixture.projectPaths.loom, 'the travel camp must be a different project')
-  const askedCoding = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？只看当前项目的记录；如果没有记录请直接说不知道，不要举例猜测，也不要提及任何缩进字符名称。', { mention: coding.displayName, agentId: coding.agentId })
+  const askedCoding = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: coding.displayName, agentId: coding.agentId })
   assert.equal(askedCoding.run?.status, 'succeeded', 'M10 coding-assistant cross-project run did not succeed')
   assert.ok(!/tab|Tab/.test(askedCoding.reply), 'M10 the owning assistant carried the LOOM-project lesson into another project')
   const askedWriting = await ask(c, fixture, fixture.camps.travel, '这个项目对缩进有什么规定？如果没有记录请直接说不知道，不要举例猜测。', { mention: writing.displayName, agentId: writing.agentId })

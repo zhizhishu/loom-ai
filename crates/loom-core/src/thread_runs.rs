@@ -1551,7 +1551,17 @@ mod read_tests {
                 session_closed_at TEXT, revoked_at TEXT);
             CREATE TABLE agent_run_execution_target(agent_run_id TEXT PRIMARY KEY, node_id TEXT);
             CREATE TABLE member_execution_target(member_id TEXT PRIMARY KEY, node_id TEXT);
+            CREATE TABLE camp_member(camp_id TEXT, agent_id TEXT, status TEXT,
+                leave_requested_at TEXT);
         "#).unwrap();
+        for agent_id in ["agent_1", "agent_2"] {
+            connection
+                .execute(
+                    "INSERT INTO camp_member VALUES(?1,?2,'active',NULL)",
+                    params![OTHER, agent_id],
+                )
+                .unwrap();
+        }
         connection
     }
 

@@ -590,7 +590,12 @@ impl CospanRuntimeAdapter {
         blobs: &ManagedBlobStore,
         e: &CospanDetachedCancel,
     ) -> Result<Option<i64>> {
-        record(db, blobs, &e.run, e.epoch, &e.payload)
+        // This internal cancellation receipt records a terminal observation, not new
+        // Runtime authority. Its Core producer uses payload status `failed`, not
+        // the job's `canceled` vocabulary. Keep the epoch fence after cancellation.
+        Ok(ExecutionEvidenceService
+            .record_builtin_tool_result(db, blobs, &e.run, e.epoch, &e.payload)?
+            .map(|recorded| recorded.sequence))
     }
 }
 fn record(

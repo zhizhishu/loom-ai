@@ -3627,6 +3627,53 @@ mod tests {
             )?
             .is_none()
         );
+        // The detached lifecycle owner must persist its actual cancel result after
+        // business cancellation, without admitting ordinary late Runtime events.
+        database.connection().execute(
+            "UPDATE agent_run SET status = 'cancelled', cancel_requested_at = ?1, ended_at = ?1 WHERE id = 'cospan-run-1'",
+            [now],
+        )?;
+        receipt.job_id = Some("codex-job-2".into());
+        let mut payload = runtime_action_payload(&receipt, &outcome, "cancel");
+        payload["cleanup"] = json!({"status":"proven"});
+        let mut detached = crate::cospan_adapter::CospanDetachedCancel {
+            run: receipt.agent_run_id.clone(),
+            epoch: 1,
+            payload,
+            terminal: true,
+            accepted: true,
+            settlement_failed: false,
+            cleanup: CleanupStatus::Proven,
+        };
+        let sequence = crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
+            &mut database, &blob_store, &detached,
+        )?.context("detached cancellation evidence must survive its own cancel fence")?;
+        assert_eq!(crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
+            &mut database, &blob_store, &detached,
+        )?, Some(sequence), "retrying the same producer identity must be idempotent");
+        let evidence_id: String = database.connection().query_row(
+            "SELECT id FROM agent_run_execution_evidence WHERE agent_run_id = 'cospan-run-1' AND sequence = ?1",
+            [sequence],
+            |row| row.get(0),
+        )?;
+        let payload = ExecutionEvidenceService.read_full_payload(
+            &database, &blob_store, "cospan-camp", &evidence_id,
+        )?;
+        assert_eq!(payload["kind"], "cospan_cancel");
+        assert_eq!(payload["sourceAuthority"], "core");
+        let output: Value = serde_json::from_str(
+            payload["output"].as_str().context("cancel output must be JSON text")?,
+        )?;
+        assert_eq!(output["binding"]["launchId"], receipt.launch_id);
+        assert_eq!(output["cancelAccepted"], true);
+        detached.epoch = 2;
+        assert!(crate::cospan_adapter::CospanRuntimeAdapter::record_detached_cancel_evidence(
+            &mut database, &blob_store, &detached,
+        )?.is_none(), "a stale epoch still grants no evidence authority");
+        assert!(ExecutionEvidenceService.record_runtime_event(
+            &mut database, &blob_store, &receipt.agent_run_id, 1,
+            "runtime.action", &runtime_action_payload(&receipt, &outcome, "cancel"),
+        )?.is_none(), "ordinary late Runtime ingress must stay closed");
         drop(database);
         fs::remove_dir_all(&directory)?;
         Ok(())
