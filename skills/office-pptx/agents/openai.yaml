@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Office pptx'
+  short_description: 'Create, edit and validate Office pptx files'
+  default_prompt: 'Use $office-pptx to create, edit, and verify the requested document.'

@@ -93,9 +93,11 @@ export function ArtifactPdfPage({
         canvas.height = geometry.pixels.height
         canvas.style.width = `${geometry.css.width}px`
         canvas.style.height = `${geometry.css.height}px`
-        task = page.render({ canvas, viewport, transform: geometry.transform })
+        const renderTask = page.render({ canvas, viewport, transform: geometry.transform })
+        task = renderTask
         setRendered({ scale, height: geometry.css.height })
-        await task.promise
+        // 用局部常量 await：`task` 会被 cleanup 闭包读写，控制流分析不保留它的收窄结果。
+        await renderTask.promise
       } catch (cause) {
         if (cancelled) return
         // 取消是滚动/缩放导致的，不是错误；其余失败必须显示出来，不能留白冒充成功。

@@ -618,6 +618,11 @@ impl Operation {
                     "bytesBase64",
                     "mediaType",
                     "pptxPreview",
+                    // A converted DOCX preview carries the real PDF in `bytesBase64`. The original
+                    // bytes the download keeps and the conversion failure reason are named here on
+                    // purpose, in the same admission list that already admits the body they accompany.
+                    "originalBytesBase64",
+                    "previewError",
                     "unavailableReason",
                 ],
             ),
@@ -1210,6 +1215,35 @@ mod tests {
             preview.project(media_with_private_field),
             media_result,
             "media bytes are admitted through the same field list"
+        );
+        // A converted DOCX preview is one read with three bodies: the converted PDF, the original
+        // bytes the download keeps, and the conversion reason when no PDF could be produced.
+        let converted_docx = json!({
+            "artifactId":"artifact_fixture", "relativePath":"out/report.docx",
+            "contentType":null, "sizeBytes":8, "sha256":"fixture_digest",
+            "text":null, "bytesBase64":"JVBERi0=", "mediaType":"application/pdf",
+            "pptxPreview":null, "originalBytesBase64":"UEsDBBQ=", "previewError":null,
+            "unavailableReason":null
+        });
+        let mut converted_with_private_field = converted_docx.clone();
+        converted_with_private_field["archivePath"] = json!("private-archive");
+        converted_with_private_field["futureCredentialField"] = json!("future-secret");
+        assert_eq!(
+            preview.project(converted_with_private_field),
+            converted_docx,
+            "the converted PDF and the original bytes are admitted; a private locator and a future field are not"
+        );
+        let failed_docx = json!({
+            "artifactId":"artifact_fixture", "relativePath":"out/report.docx",
+            "contentType":null, "sizeBytes":8, "sha256":"fixture_digest",
+            "text":null, "bytesBase64":null, "mediaType":null,
+            "pptxPreview":null, "originalBytesBase64":"UEsDBBQ=",
+            "previewError":"soffice is not installed", "unavailableReason":null
+        });
+        assert_eq!(
+            preview.project(failed_docx.clone()),
+            failed_docx,
+            "a failed conversion still hands out the original bytes and its reason"
         );
         for unregistered in ["loom.artifacts.preview", "loom.artifact.read"] {
             assert!(serde_json::from_value::<Operation>(json!(unregistered)).is_err());

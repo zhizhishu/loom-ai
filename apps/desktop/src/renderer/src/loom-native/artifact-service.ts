@@ -38,14 +38,30 @@ import { uiAttribute } from '../interface-language'
 /** RPC 端口：只要求 request，方便把 useThreadClient() 的返回直接传进来。 */
 export type LoomRpc = Pick<ThreadClient, 'request'>
 
+/**
+ * Core 在 `loom.artifact.preview` 结果上追加的两个字段（S3 cross-worker 协议）。
+ * 合同包由 Core 侧单独拥有，本轮不改 `@contracts`，这里用本地结构化扩展对齐；
+ * `crates/loom-web/src/operations.rs` 的 `LoomArtifactPreview` 白名单同步放行这两个字段。
+ */
+export type LoomArtifactPreviewPayload = LoomArtifactPreviewResult & {
+  /** 原件字节（标准 base64）：docx 转 PDF 前的 docx、pptx 的原始 pptx。 */
+  originalBytesBase64?: string | null
+  /** 预览降级原因（缺 LibreOffice、转换失败等）：有它时没有可用的转换产物。 */
+  previewError?: string | null
+}
+
+/** 界面手里的原件字节：转换产物（docx→PDF）和逐页截图（pptx）都不是原件本身。 */
+export type ArtifactOriginal = { bytes: Uint8Array }
+
 /** 一次预览的在途/结果状态；错误独立保留，可单条重试，不折算成「没有归档」。 */
 export type ArtifactPreviewState =
   | { status: 'reading' }
   | { status: 'ready'; text: string }
-  | { status: 'media'; media: ArtifactMedia }
-  | { status: 'pptx'; pptx: LoomArtifactPptxPreview }
-  | { status: 'unavailable'; reason: 'too_large' | 'binary' | 'not_archived' }
-  | { status: 'error'; message: string }
+  /** `converted` 表示当前字节是 Core 转出的 PDF（docx），原件另放在 `original`。 */
+  | { status: 'media'; media: ArtifactMedia; original?: ArtifactOriginal; converted?: true }
+  | { status: 'pptx'; pptx: LoomArtifactPptxPreview; original?: ArtifactOriginal }
+  | { status: 'unavailable'; reason: 'too_large' | 'binary' | 'not_archived'; original?: ArtifactOriginal }
+  | { status: 'error'; message: string; original?: ArtifactOriginal }
 
 /** Core 归一后的媒体类型：白名单与 Core 一一对应，多一个都不认。 */
 export type ArtifactMediaType =
@@ -134,24 +150,133 @@ export function artifactSizeLabel(bytes: number): string {
  * 文本之前——即便字节恰好是 UTF-8 也走媒体，不能退回文本。媒体命中了却没有可用字节
  * 就是读失败，不猜测、不降级成文本。
  */
-export function previewStateFromResult(result: LoomArtifactPreviewResult): ArtifactPreviewState {
+/** 扩展名判定：仅 docx 的在线预览是 Core 用 LibreOffice 转出的 PDF，不是原件。 */
+export function isConvertedWordPreview(relativePath: string): boolean {
+  const name = relativePath.split(/[\\/]/u).filter(part => part !== '').pop() ?? relativePath
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return false
+  const extension = name.slice(dot + 1).toLowerCase()
+  return extension === 'docx'
+}
+
+/**
+ * PDF 文件头 `%PDF-`：转换产物必须自己证明是 PDF，绝不把 docx 二进制喂给 pdf.js。
+ * 上游同一判据见 DSH `packages/skill/skill-office/assets/office/SKILL.md`
+ * （PDF 导出后先确认非空且以 `%PDF-` 开头，SHA 3a3519f292c0a15a2567c56c48adc314d8177cbf）。
+ */
+export function hasPdfMagic(bytes: Uint8Array): boolean {
+  return bytes.length >= 5
+    && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d
+}
+
+/** 原件只认严格标准 base64；解不开就没有原件可下载，绝不放半份文件出去。 */
+function decodeArtifactOriginal(value: unknown): ArtifactOriginal | null {
+  const bytes = decodeArtifactBase64(value)
+  return bytes === null || bytes.length === 0 ? null : { bytes }
+}
+
+/** 原件是可选事实：没有就不写这个键，旧回执的形状保持不变。 */
+function withOriginal(original: ArtifactOriginal | null): { original?: ArtifactOriginal } {
+  return original === null ? {} : { original }
+}
+
+/**
+ * DOCX 的媒体分支（DSH ui-sidebar-documentpreview `src/client/office/index.ts` 的同一分流：
+ * Office 文档走 Host 转出的 PDF，再进既有 PDF 查看器）。Core 成功时 `bytesBase64` 是真正的 PDF
+ * （mediaType=application/pdf）；失败时没有 PDF 字节，只有 `previewError` 与原件。
+ * 媒体类型与文件头双证，原件永远不走 PDF 查看器。
+ */
+function convertedWordPreviewState(
+  result: LoomArtifactPreviewPayload,
+  original: ArtifactOriginal | null,
+  previewError: string | null
+): ArtifactPreviewState {
+  const mediaType = normalizeArtifactMediaType(result.mediaType)
+  const bytes = decodeArtifactBase64(result.bytesBase64)
+  if (mediaType === 'application/pdf' && bytes !== null && bytes.length > 0 && hasPdfMagic(bytes)) {
+    return { status: 'media', media: { mediaType, kind: 'pdf', bytes }, converted: true, ...withOriginal(original) }
+  }
+  // 失败原因按可诊断性排序：Core 的原话 > 类型不对 > 没有字节 > 文件头不对。
+  const message = previewError
+    ?? (mediaType !== null && mediaType !== 'application/pdf'
+      ? 'DOCX 预览只能渲染 Core 转出的 PDF。'
+      : bytes === null || bytes.length === 0
+        ? 'DOCX 转换没有返回可用的 PDF 字节。'
+        : 'DOCX 转换产物没有 PDF 文件头，已停止渲染。')
+  return { status: 'error', message, ...withOriginal(original) }
+}
+
+/**
+ * 预览回执 → 界面状态。只认契约里的取值：形状不认识就是读失败，
+ * 绝不把「读不到」伪装成 not_archived。
+ *
+ * 优先级是刻意的：Core 命中媒体白名单就只给 `bytesBase64`，所以媒体分支必须排在
+ * 文本之前——即便字节恰好是 UTF-8 也走媒体，不能退回文本。媒体命中了却没有可用字节
+ * 就是读失败，不猜测、不降级成文本。docx 有单独分支：它的 `bytesBase64` 是转换产物。
+ */
+export function previewStateFromResult(result: LoomArtifactPreviewPayload): ArtifactPreviewState {
   const reason = result.unavailableReason
+  const original = decodeArtifactOriginal(result.originalBytesBase64)
   if (reason === 'too_large' || reason === 'binary' || reason === 'not_archived') {
-    return { status: 'unavailable', reason }
+    return { status: 'unavailable', reason, ...withOriginal(original) }
   }
   if (result.pptxPreview && typeof result.pptxPreview === 'object') {
-    return { status: 'pptx', pptx: result.pptxPreview }
+    return { status: 'pptx', pptx: result.pptxPreview, ...withOriginal(original) }
+  }
+  const previewError = typeof result.previewError === 'string' && result.previewError.trim() !== ''
+    ? result.previewError.trim() : null
+  if (isConvertedWordPreview(result.relativePath)) {
+    return convertedWordPreviewState(result, original, previewError)
   }
   const mediaType = normalizeArtifactMediaType(result.mediaType)
   if (mediaType !== null) {
     const bytes = decodeArtifactBase64(result.bytesBase64)
     if (bytes === null || bytes.length === 0) {
-      return { status: 'error', message: '媒体预览没有可用的归档字节' }
+      return { status: 'error', message: '媒体预览没有可用的归档字节', ...withOriginal(original) }
     }
-    return { status: 'media', media: { mediaType, kind: artifactMediaKind(mediaType), bytes } }
+    return { status: 'media', media: { mediaType, kind: artifactMediaKind(mediaType), bytes }, ...withOriginal(original) }
   }
   if (typeof result.text === 'string') return { status: 'ready', text: result.text }
-  return { status: 'error', message: '预览没有返回正文' }
+  return { status: 'error', message: '预览没有返回正文', ...withOriginal(original) }
+}
+
+/** 下载载荷：文件名只跟真实文件走，PDF 转换产物不会被命名成 .docx。 */
+export type ArtifactDownload = {
+  name: string
+  mediaType: string
+  bytes: Uint8Array
+  /** original = Core 另给的原件字节（转换/逐页预览之外的那份文件）。 */
+  source: 'original' | 'archived'
+}
+
+/** 原件按二进制交付：文件名扩展名说了算，不猜 Blob 类型。 */
+const ORIGINAL_DOWNLOAD_MEDIA_TYPE = 'application/octet-stream'
+
+/**
+ * 下载与预览分开：有原件就只下发原件。
+ * - 文本：正文按 UTF-8 原件下发（与既往行为一致）
+ * - 媒体：普通媒体字节就是原件；docx 的 PDF 只是渲染代理，没有原件时宁可不给下载
+ * - pptx：逐页 JPEG 不是原件，只有原件可下载（ready/失败/缺依赖都一样）
+ * - error：Core 给了原件就仍可下载
+ */
+export function artifactDownload(preview: ArtifactPreviewState, fileName: string): ArtifactDownload | null {
+  if (preview.status === 'ready') {
+    return { name: fileName, mediaType: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(preview.text), source: 'archived' }
+  }
+  if (preview.status === 'media') {
+    if (preview.original !== undefined) {
+      return { name: fileName, mediaType: ORIGINAL_DOWNLOAD_MEDIA_TYPE, bytes: preview.original.bytes, source: 'original' }
+    }
+    return preview.converted === true
+      ? null
+      : { name: fileName, mediaType: preview.media.mediaType, bytes: preview.media.bytes, source: 'archived' }
+  }
+  if (preview.status === 'pptx' || preview.status === 'unavailable' || preview.status === 'error') {
+    return preview.original === undefined
+      ? null
+      : { name: fileName, mediaType: ORIGINAL_DOWNLOAD_MEDIA_TYPE, bytes: preview.original.bytes, source: 'original' }
+  }
+  return null
 }
 
 /** 真实预览调用：loom.artifact.preview。只读已归档文本，不写任何核验/验收状态。 */
@@ -161,7 +286,7 @@ export async function readArtifactPreview(
   artifactId: string
 ): Promise<ArtifactPreviewState> {
   try {
-    const result = await rpc.request<LoomArtifactPreviewResult>('loom.artifact.preview', {
+    const result = await rpc.request<LoomArtifactPreviewPayload>('loom.artifact.preview', {
       missionId,
       artifactId
     })

@@ -18,6 +18,7 @@ import type { ArtifactSelection } from './types'
 import {
   acceptanceLabel,
   artifactCandidateFacts,
+  artifactDownload,
   artifactFileName,
   artifactPreviewKind,
   artifactReviewLabel,
@@ -262,15 +263,13 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
     }
   }
 
-  // 下载只对已取到的快照成立：没有正文/字节就没有按钮，避免点了没反应的假动作。
-  const download = preview.status === 'ready'
-    ? { name: fileName, blob: new Blob([preview.text], { type: 'text/plain;charset=utf-8' }) }
-    : preview.status === 'media'
-      ? { name: fileName, blob: new Blob([preview.media.bytes as BlobPart], { type: preview.media.mediaType }) }
-      : null
+  // 下载与预览分开（DSH ui-sidebar-documentpreview `src/client/office/index.ts` 同一条分流：
+  // 文档预览走 PDF，原件单独交付）。docx 的 PDF 只是渲染产物、pptx 的逐页图不是原件，
+  // 有原件就只下发原件；转换产物缺原件时宁可不给下载，也不把 PDF 字节命名成 .docx。
+  const download = useMemo(() => artifactDownload(preview, fileName), [preview, fileName])
   const startDownload = (): void => {
     if (download === null) return
-    const url = URL.createObjectURL(download.blob)
+    const url = URL.createObjectURL(new Blob([download.bytes as BlobPart], { type: download.mediaType }))
     const anchor = document.createElement('a')
     anchor.href = url
     anchor.download = download.name
@@ -366,6 +365,7 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
       : preview.status === 'error'
         ? <div className="ln-artifact-state" data-state="error" role="alert">
             <span>{uiAttribute("内容读取失败：")}{preview.message}</span>
+            {download?.source === 'original' && <p className="ln-artifact-fact-note">{uiAttribute("此文件暂不支持在线预览，可下载到本机查看。")}</p>}
             <button type="button" className="ln-artifact-retry" onClick={() => setRetry(value => value + 1)}>{uiAttribute("重试")}</button>
           </div>
         : preview.status === 'pptx'
@@ -453,9 +453,11 @@ export function ArtifactView({ selection, onClose, onRefresh, fallbackFocus = nu
                 onClick={() => setComparing(value => !value)}
               ><span>{comparing ? uiAttribute("关闭对比") : uiAttribute("版本对比")}</span></button>}
               {download !== null && <button
-                type="button" className="ln-artifact-download" title={uiAttribute("下载文件")} aria-label={uiAttribute("下载文件")}
+                type="button" className="ln-artifact-download" data-source={download.source}
+                title={download.source === 'original' ? uiAttribute("下载原件") : uiAttribute("下载文件")}
+                aria-label={download.source === 'original' ? uiAttribute("下载原件") : uiAttribute("下载文件")}
                 onClick={startDownload}
-              ><Icon name="download" size={16}/><span>{uiAttribute("下载")}</span></button>}
+              ><Icon name="download" size={16}/><span>{download.source === 'original' ? uiAttribute("下载原件") : uiAttribute("下载")}</span></button>}
               <Dialog.Close asChild>
                 <button type="button" className="ln-artifact-close" data-testid="artifact-close" title={uiAttribute("关闭")} aria-label={uiAttribute("关闭成果正文")}>
                   <Icon name="close" size={16}/>
