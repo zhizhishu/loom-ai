@@ -138,21 +138,28 @@ export function redactShareToken(text, token) {
   return text.split(token).join('lo_[redacted]')
 }
 
-/** Parse the last HTTP response block from `curl -D -` output. */
+/** Parse the last HTTP response block from `curl -D -` output (tolerant of PTY `\r\n` -> `\n\n`). */
 export function parseResponseHeaders(text) {
   if (typeof text !== 'string') throw Error('header text required')
-  const blocks = text.replace(/\r/g, '').split(/\n\n+/).filter(block => /^HTTP\//m.test(block))
+  const normalized = text.replace(/\r/g, '')
+  const blocks = normalized.split(/(?=^HTTP\/\d)/m).filter(block => /^HTTP\/\d/.test(block))
   if (!blocks.length) throw Error('no HTTP response block')
   const block = blocks[blocks.length - 1]
   const lines = block.split('\n')
   const status = Number(/^HTTP\/\S+\s+(\d{3})/.exec(lines[0])?.[1])
   if (!Number.isInteger(status)) throw Error('invalid status line')
   const headers = {}
+  let sawHeader = false
   for (const line of lines.slice(1)) {
-    const index = line.indexOf(':')
-    if (index <= 0) continue
-    const name = line.slice(0, index).trim().toLowerCase()
-    const value = line.slice(index + 1).trim()
+    if (!line.trim()) continue
+    const match = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):\s*(.*)$/.exec(line)
+    if (!match) {
+      if (sawHeader) break
+      continue
+    }
+    sawHeader = true
+    const name = match[1].toLowerCase()
+    const value = match[2].trim()
     headers[name] = headers[name] === undefined ? value : `${headers[name]}, ${value}`
   }
   return { status, headers }

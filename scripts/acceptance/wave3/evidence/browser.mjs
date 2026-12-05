@@ -205,7 +205,17 @@ export async function createBrowser(options, dependencies = {}) {
       } else stableSince = undefined
       await sleep(50)
     }
-    throw Error('Evidence page did not reach network/DOM stability')
+    let domDiag = null
+    try {
+      domDiag = await evaluate(`(() => ({ readyState: document.readyState, fonts: document.fonts ? document.fonts.status : 'none', busy: ${JSON.stringify(busySelectors)}.flatMap(selector => [...document.querySelectorAll(selector)].filter(element => { const rect = element.getBoundingClientRect(), style = getComputedStyle(element); return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0' }).map(element => ({ selector, tag: element.tagName, cls: String(element.className || '').slice(0, 80), text: (element.innerText || '').trim().slice(0, 60) }))) }))()`)
+    } catch { /* best-effort diagnostic */ }
+    throw Object.assign(Error('Evidence page did not reach network/DOM stability'), {
+      details: {
+        pendingRequests: [...requests.entries()].slice(0, 12).map(([id, info]) => ({ id, ...(typeof info === 'object' && info ? info : { loaderId: info }) })),
+        lastNetworkAgoMs: Math.round(now() - lastNetwork),
+        dom: domDiag
+      }
+    })
   }
   const wait = async (expression, timeoutMs = 12000) => {
     const deadline = now() + timeoutMs
@@ -389,10 +399,10 @@ export async function createBrowser(options, dependencies = {}) {
     }
     const { targetInfo } = await send('Target.getTargetInfo')
     events = await connect({ profileDirectory: profile, debuggingPort: ownedPort, targetId: targetInfo.targetId, fetchImpl: dependencies.fetch, Socket: dependencies.Socket })
-    subscriptions.push(events.on('Network.requestWillBeSent', ({ requestId, type, loaderId }) => {
+    subscriptions.push(events.on('Network.requestWillBeSent', ({ requestId, type, loaderId, request }) => {
       lastNetwork = now()
       if (type === 'WebSocket' || type === 'EventSource') requests.delete(requestId)
-      else requests.set(requestId, loaderId ?? null)
+      else requests.set(requestId, { loaderId: loaderId ?? null, type: type ?? null, url: typeof request?.url === 'string' ? request.url.split('?')[0].slice(0, 140) : null })
     }))
     const finished = ({ requestId }) => { if (requests.delete(requestId)) lastNetwork = now() }
     subscriptions.push(events.on('Network.loadingFinished', finished), events.on('Network.loadingFailed', finished))
@@ -402,7 +412,8 @@ export async function createBrowser(options, dependencies = {}) {
     subscriptions.push(events.on('Page.frameNavigated', ({ frame }) => {
       if (!frame || frame.parentId || !frame.loaderId) return
       let cleared = false
-      for (const [id, loader] of requests) {
+      for (const [id, info] of requests) {
+        const loader = typeof info === 'object' && info ? info.loaderId : info
         if (loader !== frame.loaderId) { requests.delete(id); cleared = true }
       }
       if (cleared) lastNetwork = now()

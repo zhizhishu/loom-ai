@@ -11,7 +11,10 @@ import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const FROM = join(ROOT, 'node_modules', 'pdfjs-dist')
-const TO = join(ROOT, 'apps', 'desktop', 'src', 'renderer', 'public', 'pdfjs')
+const TARGETS = [
+  join(ROOT, 'apps', 'desktop', 'src', 'renderer', 'public', 'pdfjs'),
+  join(ROOT, 'apps', 'web', 'public', 'pdfjs')
+]
 
 /** 少一项，PDF 预览就会出现字体、编码或解码失败；这里的清单就是最低要求。 */
 const ASSETS = [
@@ -36,19 +39,21 @@ if (missing.length > 0) {
   process.exit(1)
 }
 
-rmSync(TO, { recursive: true, force: true })
-mkdirSync(TO, { recursive: true })
-for (const [source, destination] of ASSETS) {
-  cpSync(join(FROM, source), join(TO, destination), { recursive: true })
+for (const destinationRoot of TARGETS) {
+  rmSync(destinationRoot, { recursive: true, force: true })
+  mkdirSync(destinationRoot, { recursive: true })
+  for (const [source, destination] of ASSETS) {
+    cpSync(join(FROM, source), join(destinationRoot, destination), { recursive: true })
+  }
+
+  const empty = ASSETS
+    .map(([, destination]) => destination)
+    .filter((destination) => !existsSync(join(destinationRoot, destination)))
+
+  if (empty.length > 0) {
+    console.error(`pdf.js assets were not copied to ${destinationRoot}: ${empty.join(', ')}`)
+    process.exit(1)
+  }
+
+  console.log(`pdf.js runtime assets copied to ${destinationRoot}`)
 }
-
-const empty = ASSETS
-  .map(([, destination]) => destination)
-  .filter((destination) => !existsSync(join(TO, destination)))
-
-if (empty.length > 0) {
-  console.error(`pdf.js assets were not copied: ${empty.join(', ')}`)
-  process.exit(1)
-}
-
-console.log(`pdf.js runtime assets copied to ${TO}`)

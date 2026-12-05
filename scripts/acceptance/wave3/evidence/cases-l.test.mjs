@@ -168,6 +168,11 @@ test('curl header blocks parse and the public frame policy is exact', () => {
   assert.throws(() => assertFrameHeaders({ ...parsed.headers, 'content-security-policy': `${csp} allow-same-origin` }), /allow-same-origin/)
   assert.throws(() => assertFrameHeaders({ ...parsed.headers, 'content-security-policy': csp.replace("form-action 'none'; ", '') }), /form-action/)
   assert.throws(() => parseResponseHeaders('not an http response'))
+  const ptyText = `HTTP/1.1 200 OK\n\ncontent-type: application/json\n\ncache-control: no-store\n\nx-content-type-options: nosniff\n\nreferrer-policy: no-referrer\n\ncontent-security-policy: ${csp}\n\n{"ok":true}`
+  const ptyParsed = parseResponseHeaders(ptyText)
+  assert.equal(ptyParsed.status, 200)
+  assert.equal(ptyParsed.headers['cache-control'], 'no-store')
+  assert.equal(assertFrameHeaders(ptyParsed.headers).connectSrc, 'none')
 })
 
 test('guest isolation only accepts a fresh profile with no auth material', () => {

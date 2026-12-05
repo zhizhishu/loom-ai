@@ -121,7 +121,7 @@ async function generateOffice(c, config, extension) {
   assert.equal(existing, false, 'Office output must be a fresh model-generated file, not an existing artifact')
   await sendMessage(c, config.prompt)
   await browser.wait(`[...document.querySelectorAll('button.ln-artifact-card')].some(node => node.innerText.includes(${quoted(config.fileName)}))`, Number(config.timeoutMs ?? 240000))
-  await browser.wait('!document.querySelector("[aria-busy=true]")', 60000).catch(() => {})
+  await browser.wait('!document.querySelector("[aria-busy=true]")', 120000).catch(() => {})
   await c.receipt('office-generation', { runtime: 'dsh', fileName: config.fileName, prompt: config.prompt, freshArtifact: true })
 }
 async function openArtifact(c, config) {
@@ -192,6 +192,10 @@ export async function V07(c) {
   const config = requireConfig(c.options.v?.office?.docx, ['endpoint', 'sessionEnv', 'fileName', 'marker'], 'v.office.docx')
   await generateOffice(c, config, 'docx')
   await openArtifact(c, config)
+  await c.browser.wait(
+    '(() => { const d = document.querySelector(".ln-artifact-dialog"); if (!d) return false; if (d.querySelector(".ln-artifact-state[data-state=error], .ln-artifact-state[data-state=unavailable]")) return true; if (d.querySelector(".ln-artifact-state[data-state=reading]")) return false; if (d.querySelector(".ln-artifact-pdf")) return [...d.querySelectorAll(".ln-artifact-pdf-page-text")].some(el => (el.textContent || "").trim().length > 0); return (d.innerText || "").trim().length > 0 })()',
+    60000
+  )
   const body = await c.browser.evaluate(`(() => { const dialog = document.querySelector('.ln-artifact-dialog'); if (!dialog) return null; const state = dialog.querySelector('.ln-artifact-state[data-state]'); return { text: (dialog.innerText || '').slice(0, 6000), state: state ? (state.getAttribute('data-state') || '') + ':' + (state.innerText || '').slice(0, 120) : null, markdown: Boolean(dialog.querySelector('.ln-markdown')), pre: Boolean(dialog.querySelector('pre.ln-artifact-text')) } })()`)
   await c.shots('docx-preview', true)
   await c.receipt('docx-preview', { state: body?.state, markdown: body?.markdown, pre: body?.pre, markerFound: (body?.text ?? '').includes(config.marker) })

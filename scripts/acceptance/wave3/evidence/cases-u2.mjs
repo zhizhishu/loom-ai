@@ -74,7 +74,14 @@ export async function U20(c) {
   await c.receipt('stream-boundaries', {inputChunkLengths:stream.inputChunks.map(chunk=>chunk.length),outputChunkLengths:stream.outputChunks.map(chunk=>chunk.length),flushed:stream.flushed})
   if (config.prompt) {
     await sendMessage(c, config.prompt)
-    if (config.marker) await waitMessage(c, config.marker, Number(config.timeoutMs ?? 180000))
+    if (config.marker) {
+      const ok = await browser.wait(
+        `[...document.querySelectorAll('article.ln-message.is-assistant')].some(node => (node.innerText || '').includes(${JSON.stringify(config.marker)}))`,
+        Number(config.timeoutMs ?? 180000)
+      ).then(() => true).catch(() => false)
+      assert.ok(ok, `real assistant message containing ${config.marker} never appeared in the transcript`)
+    }
+    await browser.wait('!document.querySelector("[aria-busy=true]")', 60000).catch(() => {})
   }
   // 真实运行页全文（含思考气泡、失败卡、执行记录）——渲染器不做二次清洗，原文即是 Core 下发值。
   surfaces.push({ surface: 'chat-dom', text: await browser.evaluate('document.body.innerText') })

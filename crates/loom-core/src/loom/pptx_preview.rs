@@ -238,6 +238,96 @@ fn opc_target(target: &str, external: bool) -> Option<String> {
 #[derive(Clone)]
 struct SlideInfo { name: String, hidden: bool }
 
+fn decode_xml_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        if let Some(semi) = after.find(';') {
+            let entity = &after[..semi];
+            match entity {
+                "amp" => out.push('&'),
+                "lt" => out.push('<'),
+                "gt" => out.push('>'),
+                "quot" => out.push('"'),
+                "apos" => out.push('\''),
+                _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                    if let Ok(code) = u32::from_str_radix(&entity[2..], 16) {
+                        if let Some(ch) = char::from_u32(code) { out.push(ch); }
+                    }
+                }
+                _ if entity.starts_with('#') => {
+                    if let Ok(code) = entity[1..].parse::<u32>() {
+                        if let Some(ch) = char::from_u32(code) { out.push(ch); }
+                    }
+                }
+                _ => {
+                    out.push('&');
+                    out.push_str(entity);
+                    out.push(';');
+                }
+            }
+            rest = &after[semi + 1..];
+        } else {
+            out.push('&');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn extract_paragraph_text(paragraph_xml: &str) -> String {
+    let mut buf = String::new();
+    let mut rest = paragraph_xml;
+    while let Some(pos) = rest.find("<a:t") {
+        let after = &rest[pos + 4..];
+        let Some(first) = after.as_bytes().first().copied() else { break };
+        if !matches!(first, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/') {
+            rest = after;
+            continue;
+        }
+        let Some(open_end) = after.find('>') else { break };
+        if after[..open_end].ends_with('/') {
+            rest = &after[open_end + 1..];
+            continue;
+        }
+        let content = &after[open_end + 1..];
+        let Some(close_pos) = content.find("</a:t>") else { break };
+        buf.push_str(&decode_xml_entities(&content[..close_pos]));
+        rest = &content[close_pos + 6..];
+    }
+    buf.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn extract_slide_title(xml: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(xml);
+    let mut rest = text.as_ref();
+    while let Some(pos) = rest.find("<a:p") {
+        let after = &rest[pos + 4..];
+        let Some(first) = after.as_bytes().first().copied() else { break };
+        if !matches!(first, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/') {
+            rest = after;
+            continue;
+        }
+        let Some(open_end) = after.find('>') else { break };
+        if after[..open_end].ends_with('/') {
+            rest = &after[open_end + 1..];
+            continue;
+        }
+        let body = &after[open_end + 1..];
+        let Some(close_pos) = body.find("</a:p>") else { break };
+        let candidate = extract_paragraph_text(&body[..close_pos]);
+        if !candidate.is_empty() {
+            let trimmed: String = candidate.chars().take(160).collect();
+            return Some(trimmed);
+        }
+        rest = &body[close_pos + 6..];
+    }
+    None
+}
+
 fn slide_info(bytes: &[u8]) -> Result<Vec<SlideInfo>, String> {
     let rels = read_zip_entry(bytes, "ppt/_rels/presentation.xml.rels").ok_or("missing presentation relationships")?;
     let rels = String::from_utf8_lossy(&rels);
@@ -271,7 +361,9 @@ fn slide_info(bytes: &[u8]) -> Result<Vec<SlideInfo>, String> {
                 let root_end = head[root_start..].find('>').map(|end| root_start + end).unwrap_or(head.len());
                 let root = &head[root_start..root_end];
                 let hidden = root.contains("show=\"0\"") || root.contains("show='0'") || root.contains("show=\"false\"") || root.contains("show='false'");
-                out.push(SlideInfo { name: part.rsplit('/').next().unwrap_or(part).to_string(), hidden });
+                let fallback_name = part.rsplit('/').next().unwrap_or(part).to_string();
+                let name = extract_slide_title(&xml).unwrap_or(fallback_name);
+                out.push(SlideInfo { name, hidden });
             }
         }
         rest = &after[end + 1..];
@@ -895,5 +987,16 @@ mod tests {
             super::render_docx_pdf(b"not a zip at all"),
             OfficePdfPreview::Failed("office zip cannot be parsed".into())
         );
+    }
+
+    #[test]
+    fn extract_slide_title_merges_cjk_runs_decodes_entities_and_handles_empty_slides() {
+        let slide = r#"<p:sld><p:cSld><p:spTree><p:sp><p:txBody>
+            <a:p><a:r><a:t>   </a:t></a:r></a:p>
+            <a:p><a:r><a:t>&#x6838;&#x5FC3;</a:t></a:r><a:r><a:t>架构&amp;路线</a:t></a:r></a:p>
+            <a:p><a:r><a:t>副标题</a:t></a:r></a:p>
+        </p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#.as_bytes();
+        assert_eq!(super::extract_slide_title(slide).as_deref(), Some("核心架构&路线"));
+        assert_eq!(super::extract_slide_title(b"<p:sld><p:cSld/></p:sld>"), None);
     }
 }

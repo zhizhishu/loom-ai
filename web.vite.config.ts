@@ -1,8 +1,37 @@
 import { resolve } from 'node:path'
-import { readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { defineConfig, type Plugin } from 'vite'
 import { createHash } from 'node:crypto'
 import react from '@vitejs/plugin-react'
+
+const PDFJS_ASSETS: readonly [string, string][] = [
+  ['legacy/build/pdf.worker.min.mjs', 'pdf.worker.min.mjs'],
+  ['cmaps', 'cmaps'],
+  ['standard_fonts', 'standard_fonts'],
+  ['wasm', 'wasm'],
+  ['iccs', 'iccs']
+]
+
+function pdfjsWebAssets(): Plugin {
+  return {
+    name: 'rovai-pdfjs-web-assets',
+    apply: 'build',
+    async writeBundle(options) {
+      if (!options.dir) return
+      const sourceRoot = resolve(import.meta.dirname, 'node_modules/pdfjs-dist')
+      const targetRoot = resolve(options.dir, 'pdfjs')
+      if (!existsSync(sourceRoot)) return
+      await rm(targetRoot, { recursive: true, force: true })
+      await mkdir(targetRoot, { recursive: true })
+      for (const [src, dst] of PDFJS_ASSETS) {
+        const from = resolve(sourceRoot, src)
+        if (!existsSync(from)) throw new Error(`pdfjs-dist is missing required asset: ${src}`)
+        await cp(from, resolve(targetRoot, dst), { recursive: true })
+      }
+    }
+  }
+}
 
 // Only emitted, content-addressed build outputs enter the cache inventory.
 // Public/copied files and page entries do not gain caching from their directory.
@@ -24,7 +53,7 @@ function assetCacheManifest(): Plugin {
 
 export default defineConfig({
   root: resolve(import.meta.dirname, 'apps/web'),
-  plugins: [react(), assetCacheManifest()],
+  plugins: [react(), pdfjsWebAssets(), assetCacheManifest()],
   resolve: { alias: { '@contracts': resolve(import.meta.dirname, 'packages/contracts/src/index.ts') } },
   build: { outDir: resolve(import.meta.dirname, 'out/web'), emptyOutDir: true }
 })

@@ -824,6 +824,7 @@ fn routes(state: WebState) -> Router {
             "/preview-assets/{token}/{*path}",
             get(resources::preview_asset),
         )
+        .route("/pdfjs/{*path}", get(pdfjs_asset))
         .route("/assets/{*path}", get(asset))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), boundary))
@@ -870,6 +871,8 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
     };
     let member_export_query = *req.method() == axum::http::Method::GET
         && req.uri().path() == "/api/v1/auth/me/export";
+    let pdfjs_worker_query =
+        is_pdfjs_worker_query(req.method(), req.uri().path(), settings_query);
     let mut response = if !state.network.allows(host, checked_origin)
         || origin.is_some_and(|value| value.to_str().is_err())
     {
@@ -880,6 +883,7 @@ async fn boundary(State(state): State<WebState>, req: Request, next: Next) -> Re
         && !oauth_callback
         && !admin_inspect_file
         && !member_export_query
+        && !pdfjs_worker_query
     {
         // Ordinary credentials and API parameters have no query representation.
         // Download capabilities use a separate, short-lived token route. The one
@@ -986,6 +990,22 @@ fn is_settings_deep_link(method: &Method, path: &str, query: &str) -> bool {
     section
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// The PDF.js worker script is loaded with a version cache-buster (`?v=<pdfjs version>`).
+/// Only that exact worker path with a single bounded ASCII version token is admitted.
+fn is_pdfjs_worker_query(method: &Method, path: &str, query: &str) -> bool {
+    if path != "/pdfjs/pdf.worker.min.mjs" || !matches!(*method, Method::GET | Method::HEAD) {
+        return false;
+    }
+    let Some(version) = query.strip_prefix("v=") else {
+        return false;
+    };
+    !version.is_empty()
+        && version.len() <= 32
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
 }
 
 /// The provider redirect is the second and last query the boundary admits: `GET
@@ -2489,6 +2509,9 @@ async fn preview_shell(State(state): State<WebState>) -> Response {
 async fn asset(State(state): State<WebState>, Path(path): Path<String>) -> Response {
     static_file(&state, &format!("assets/{path}")).await
 }
+async fn pdfjs_asset(State(state): State<WebState>, Path(path): Path<String>) -> Response {
+    static_file(&state, &format!("pdfjs/{path}")).await
+}
 async fn favicon_png(State(state): State<WebState>) -> Response {
     static_file(&state, "loom-favicon-9bd461c1.png").await
 }
@@ -2540,6 +2563,14 @@ async fn static_file(state: &WebState, relative: &str) -> Response {
             "text/html; charset=utf-8"
         }
         Some("js") => "text/javascript; charset=utf-8",
+        Some("mjs") if relative.starts_with("pdfjs/") => "text/javascript; charset=utf-8",
+        Some("wasm") if relative.starts_with("pdfjs/") => "application/wasm",
+        Some("bcmap" | "icc" | "pfb") if relative.starts_with("pdfjs/") => {
+            "application/octet-stream"
+        }
+        Some("ttf") if relative.starts_with("pdfjs/") => "font/ttf",
+        Some("otf") if relative.starts_with("pdfjs/") => "font/otf",
+        Some("ttc") if relative.starts_with("pdfjs/") => "font/collection",
         Some("css") => "text/css; charset=utf-8",
         Some("woff2") => "font/woff2",
         Some("png") => "image/png",
@@ -3849,6 +3880,40 @@ mod tests {
             &Method::GET,
             "/assets/index.js",
             "section=account"
+        ));
+    }
+
+    #[test]
+    fn pdfjs_worker_query_admits_only_bounded_version_on_worker_script() {
+        assert!(super::is_pdfjs_worker_query(
+            &Method::GET,
+            "/pdfjs/pdf.worker.min.mjs",
+            "v=6.4.299"
+        ));
+        assert!(super::is_pdfjs_worker_query(
+            &Method::HEAD,
+            "/pdfjs/pdf.worker.min.mjs",
+            "v=6.4.299-rc.1"
+        ));
+        assert!(!super::is_pdfjs_worker_query(
+            &Method::POST,
+            "/pdfjs/pdf.worker.min.mjs",
+            "v=6.4.299"
+        ));
+        assert!(!super::is_pdfjs_worker_query(
+            &Method::GET,
+            "/pdfjs/pdf.worker.min.mjs",
+            "v="
+        ));
+        assert!(!super::is_pdfjs_worker_query(
+            &Method::GET,
+            "/pdfjs/pdf.worker.min.mjs",
+            "v=6.4.299&token=abc"
+        ));
+        assert!(!super::is_pdfjs_worker_query(
+            &Method::GET,
+            "/assets/index.js",
+            "v=6.4.299"
         ));
     }
 }
