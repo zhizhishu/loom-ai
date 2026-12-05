@@ -116,7 +116,12 @@ export function RuntimeFailureNotice({
   const guidance = runtimeFailureGuidance(failure)
   const title = guidance?.headline ?? runtimeFailureTitle(failure)
   const body = guidance?.nextStep ?? readableRuntimeSummary(failure)
-  const diagnostics = <RuntimeFailureDiagnostics failure={failure} />
+  const diagnostics = (
+    <RuntimeFailureDiagnostics
+      failure={failure}
+      className={presentation === 'agent-run' ? 'runtime-failure-diagnostics ln-run-failure-code' : 'runtime-failure-diagnostics'}
+    />
+  )
   if (presentation === 'agent-run') {
     return (
       <section
@@ -150,12 +155,18 @@ export function runtimeFailureMessage(failure: RuntimeFailureView): string {
   return `${guidance.headline}${separator}${guidance.nextStep}`
 }
 
-function RuntimeFailureDiagnostics({ failure }: { failure: RuntimeFailureView }): React.JSX.Element {
+function RuntimeFailureDiagnostics({
+  failure,
+  className = 'runtime-failure-diagnostics'
+}: {
+  failure: RuntimeFailureView
+  className?: string
+}): React.JSX.Element {
   const detailLines = readableRuntimeDetail(failure)
     .split('\n')
     .filter(line => line.trim().length > 0)
   return (
-    <details className="runtime-failure-diagnostics ln-run-failure-code">
+    <details className={className}>
       <summary>{uiAttribute('技术诊断（已脱敏）')}</summary>
       <dl className="runtime-failure-facts">
         <dt>{uiAttribute('诊断代码')}</dt>
