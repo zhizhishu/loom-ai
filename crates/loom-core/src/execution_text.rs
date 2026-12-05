@@ -159,6 +159,122 @@ struct ThoughtBlock {
     text: String,
 }
 
+/// Streamed masking tail window, matching Mikka's credential holdback cap.
+const STREAM_TAIL_WINDOW: usize = 4096;
+
+/// Bounded streaming masker for one streamed part.
+///
+/// Ported from Mikka's MIT-licensed `lib/secrets/mask.ts` + `lib/secrets/stream-mask.ts`
+/// (commit a7d2d4c8932a09993ccf1daa88065df73b000746). Copyright (c) Mikka contributors,
+/// MIT license. A credential-shaped token that grows past the tail window is replaced once
+/// and its continuation is dropped until a delimiter, so no post-window suffix is released.
+pub struct StreamSecretMasker {
+    redactor: CredentialRedactor,
+    pending: String,
+    tail_window: usize,
+    continuation: bool,
+    finished: bool,
+}
+
+impl std::fmt::Debug for StreamSecretMasker {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StreamSecretMasker")
+            .field("pending", &self.pending.len())
+            .field("tailWindow", &self.tail_window)
+            .field("continuation", &self.continuation)
+            .finish()
+    }
+}
+
+impl StreamSecretMasker {
+    pub fn new(redactor: CredentialRedactor) -> Self {
+        Self::with_tail_window(redactor, STREAM_TAIL_WINDOW)
+    }
+    /// The effective window never shrinks below the longest known form, so every raw,
+    /// URL-encoded or Base64 form can be held whole at any split.
+    pub fn with_tail_window(redactor: CredentialRedactor, tail_window: usize) -> Self {
+        let known = redactor.max_form_len().saturating_sub(1);
+        Self {
+            redactor,
+            pending: String::new(),
+            tail_window: tail_window.max(known).max(64),
+            continuation: false,
+            finished: false,
+        }
+    }
+    pub fn push(&mut self, delta: &str) -> String {
+        if self.finished {
+            self.finished = false;
+        }
+        self.pending.push_str(delta);
+        self.drain_continuation();
+        let hold = self.redactor.raw_holdback(&self.pending);
+        if hold > self.tail_window {
+            let scan = self.redactor.mask_scan(&self.pending, "[REDACTED]");
+            if scan.open {
+                self.pending.clear();
+                self.continuation = true;
+                return scan.text;
+            }
+        }
+        let split = floor_char_boundary(&self.pending, self.pending.len() - hold.min(self.pending.len()));
+        let tail = self.pending.split_off(split);
+        let scan = self.redactor.mask_scan(&self.pending, "[REDACTED]");
+        let open = scan.open;
+        let mut release = scan.text;
+        let keep = if open {
+            0
+        } else {
+            self.redactor.masked_holdback(&release)
+        };
+        let split = floor_char_boundary(&release, release.len().saturating_sub(keep));
+        let held = release.split_off(split);
+        self.continuation = open;
+        let mut pending = held;
+        pending.push_str(&tail);
+        self.pending = pending;
+        release
+    }
+    pub fn finish(&mut self) -> String {
+        if self.finished {
+            return String::new();
+        }
+        self.finished = true;
+        self.drain_continuation();
+        let scan = self.redactor.mask_scan(&self.pending, "[REDACTED]");
+        self.pending.clear();
+        self.continuation = false;
+        scan.text
+    }
+    fn drain_continuation(&mut self) {
+        if !self.continuation {
+            return;
+        }
+        let end = self
+            .pending
+            .bytes()
+            .position(|byte| !is_stream_continuation_byte(byte))
+            .unwrap_or(self.pending.len());
+        self.pending.drain(..end);
+        if !self.pending.is_empty() {
+            self.continuation = false;
+        }
+    }
+}
+
+fn is_stream_continuation_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(byte, b'_' | b'-' | b'.' | b'~' | b'+' | b'/' | b'=')
+}
+
+fn floor_char_boundary(text: &str, mut index: usize) -> usize {
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
 #[derive(Default)]
 struct Body {
     memory: String,
@@ -3016,6 +3132,147 @@ mod thought_tests {
         assert_eq!(payloads.len(), 2);
         assert_eq!(payloads[0]["text"], "thought of msg-a");
         assert_eq!(payloads[1]["text"], "thought of msg-b");
+    }
+}
+
+#[cfg(test)]
+mod secret_masker_tests {
+    use super::*;
+
+    fn stream(redactor: &CredentialRedactor, chunks: &[&str], window: Option<usize>) -> String {
+        let mut masker = match window {
+            Some(window) => StreamSecretMasker::with_tail_window(redactor.clone(), window),
+            None => StreamSecretMasker::new(redactor.clone()),
+        };
+        let mut output = String::new();
+        for chunk in chunks {
+            output.push_str(&masker.push(chunk));
+        }
+        output.push_str(&masker.finish());
+        output
+    }
+
+    #[test]
+    fn streamed_known_forms_match_one_shot_masking_at_every_two_and_three_way_split() {
+        use base64::Engine as _;
+        let value = "sk_live_a+b/c=d?e&f";
+        let redactor = CredentialRedactor::from_values(vec![value.to_string()]);
+        let encoded: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+        let forms = [
+            value.to_string(),
+            encoded,
+            base64::engine::general_purpose::STANDARD.encode(value),
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value),
+        ];
+        for form in forms {
+            let text = format!("前 {form} 后");
+            let expected = redactor.mask(&text);
+            assert_eq!(expected, "前 [REDACTED] 后");
+            for split in 1..text.len() {
+                if !text.is_char_boundary(split) {
+                    continue;
+                }
+                assert_eq!(
+                    stream(&redactor, &[&text[..split], &text[split..]], None),
+                    expected,
+                    "split {split}"
+                );
+            }
+            for first in (1..text.len()).step_by(5) {
+                if !text.is_char_boundary(first) {
+                    continue;
+                }
+                for second in ((first + 1)..text.len()).step_by(7) {
+                    if !text.is_char_boundary(second) {
+                        continue;
+                    }
+                    assert_eq!(
+                        stream(
+                            &redactor,
+                            &[&text[..first], &text[first..second], &text[second..]],
+                            None
+                        ),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn streamed_generic_tokens_and_header_values_never_release_a_fragment() {
+        let redactor = CredentialRedactor::from_values(Vec::new());
+        let installation = "ghs_1234567_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.abcdefghij";
+        let text = format!("token {installation} ok");
+        assert_eq!(redactor.mask(&text), "token [REDACTED] ok");
+        for split in [1, 3, 7, 13, text.len() - 2] {
+            assert_eq!(
+                stream(&redactor, &[&text[..split], &text[split..]], None),
+                "token [REDACTED] ok",
+                "split {split}"
+            );
+        }
+        assert_eq!(
+            stream(
+                &redactor,
+                &["Authorization: Bear", "er abcdefg", "hijklmnop", " tail"],
+                None
+            ),
+            "Authorization: Bearer [REDACTED] tail"
+        );
+    }
+
+    #[test]
+    fn char_by_char_token_past_the_window_starts_with_the_prefix_in_view() {
+        let redactor = CredentialRedactor::from_values(Vec::new());
+        let mut masker = StreamSecretMasker::with_tail_window(redactor, 64);
+        let mut output = String::new();
+        for character in ["s", "k", "-"].into_iter().chain(std::iter::repeat_n("A", 80)) {
+            output.push_str(&masker.push(character));
+        }
+        output.push_str(&masker.finish());
+        assert_eq!(output, "[REDACTED]");
+        assert!(!output.contains('A'));
+    }
+
+    #[test]
+    fn generic_token_beyond_the_tail_window_never_releases_its_suffix() {
+        let redactor = CredentialRedactor::from_values(Vec::new());
+        for window in [64, 4096] {
+            let mut masker = StreamSecretMasker::with_tail_window(redactor.clone(), window);
+            assert!(masker.tail_window >= 64);
+            let mut output = String::new();
+            output.push_str(&masker.push("前 sk-"));
+            let chunk = "A".repeat(100);
+            for _ in 0..100 {
+                output.push_str(&masker.push(&chunk));
+            }
+            output.push_str(&masker.push(" 后"));
+            output.push_str(&masker.finish());
+            assert_eq!(output, "前 [REDACTED] 后", "window {window}");
+            assert!(!output.contains('A'));
+            assert_eq!(masker.finish(), "");
+        }
+    }
+
+    #[test]
+    fn streamed_known_prefix_is_held_and_finish_flushes_utf8_diagnostics() {
+        let redactor = CredentialRedactor::from_values(vec!["sk_live_streamsecret_42".into()]);
+        let mut masker = StreamSecretMasker::new(redactor);
+        let mut output = String::new();
+        output.push_str(&masker.push("before sk_live_stream"));
+        assert!(!output.contains("sk_live"));
+        output.push_str(&masker.push("secret_42 after"));
+        output.push_str(&masker.finish());
+        assert_eq!(output, "before [REDACTED] after");
+
+        let plain = CredentialRedactor::from_values(Vec::new());
+        let text = "中文 GET https://api.example.com/v1 401 invalid_request_error at /Users/echo/src/main.rs:42:13 结束";
+        let split = text.char_indices().nth(6).map(|(index, _)| index).unwrap();
+        assert_eq!(
+            stream(&plain, &[&text[..split], &text[split..]], None),
+            text
+        );
     }
 }
 

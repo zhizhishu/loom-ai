@@ -5,6 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{agent_profile::AdapterKind, network_recovery::classify_network_failure};
 
+pub use crate::execution_text::StreamSecretMasker;
+
+/// Precise Mikka credential rules, without erasing URLs, codes or stack locations.
+pub fn mask_runtime_text(text: &str) -> String {
+    crate::runtime_custom_api::CredentialRedactor::from_values(Vec::new()).mask(text)
+}
+
 pub const PUBLIC_RUNTIME_ERROR_MAX_CHARS: usize = 2048;
 const PUBLIC_RUNTIME_ERROR_MAX_LINES: usize = 4;
 const PUBLIC_RUNTIME_ERROR_SUMMARY_MAX_CHARS: usize = 240;
@@ -213,7 +220,11 @@ pub fn public_codex_terminal_failure(
         // A structured, non-authentication error wins over misleading text.
         let (code, summary) = match (info.as_str(), status) {
             (Some("usageLimitExceeded"), _) => ("runtime_quota_exceeded", "运行时额度不足"),
+            (_, Some(402)) => ("runtime_quota_exceeded", "账户额度不足，请检查账单或余额。"),
+            (_, Some(403)) => ("runtime_permission_denied", "账号没有访问权限，请检查模型权限。"),
             (_, Some(429)) => ("runtime_rate_limited", "请求过于频繁"),
+            (_, Some(408 | 504)) => ("runtime_timeout", "等待响应超时，请稍后重试。"),
+            (_, Some(500..=599)) => ("runtime_provider_error", "上游服务暂时异常，请稍后重试。"),
             _ => (default_code, "Codex CLI 未能完成运行"),
         };
         return RuntimeFailureView::new(
@@ -257,6 +268,27 @@ fn classify_high_value_runtime_error(
     bool,
 ) {
     let runtime_name = runtime_display_name(runtime_kind);
+    // Mikka run-failure.ts (MIT), a7d2d4c8932a09993ccf1daa88065df73b000746:
+    // provider status/code evidence precedes generic prose. Keep the existing wire shape.
+    let status = runtime_http_status(lower);
+    let classified = match status {
+        Some(401) => Some(("runtime_authentication_required", "账号认证未通过，请重新登录或更新访问凭据后重试。", true)),
+        Some(403) => Some(("runtime_permission_denied", "账号没有访问权限，请确认模型权限或更换账号。", false)),
+        Some(402) => Some(("runtime_quota_exceeded", "账户额度不足，请检查订阅、账单或 Provider 余额。", false)),
+        Some(429) => Some(("runtime_rate_limited", "请求过于频繁，请稍等一会儿再重试。", true)),
+        Some(408 | 504) => Some(("runtime_timeout", "等待响应超时，请检查网络后重试，或缩短输入。", true)),
+        Some(500..=599) => Some(("runtime_provider_error", "上游服务暂时异常，请稍后重试或更换模型。", true)),
+        _ => None,
+    };
+    if let Some((code, summary, retryable)) = classified {
+        return (RuntimeFailureOrigin::Runtime,
+            if status == Some(401) { RuntimeFailurePhase::Authentication } else { default_phase },
+            code.into(), summary.into(), retryable);
+    }
+    if contains_any(lower, &["request timed out", "request timeout", "timeout_error", "etimedout", "esockettimedout", "connect timeout", "connection timed out"]) {
+        return (RuntimeFailureOrigin::Runtime, default_phase, "runtime_timeout".into(),
+            "等待响应超时，请检查网络后重试，或缩短输入。".into(), true);
+    }
     if runtime_kind == AdapterKind::DeepseekHarness
         && contains_any(
             lower,
@@ -404,6 +436,21 @@ fn classify_high_value_runtime_error(
         default_summary.to_string(),
         default_retryable,
     )
+}
+
+fn runtime_http_status(text: &str) -> Option<u16> {
+    for marker in ["http status code", "http status", "status code", "http", "status", "api error"] {
+        for (offset, matched) in text.match_indices(marker) {
+            let rest = text[offset + matched.len()..].trim_start_matches(|c: char| c.is_ascii_whitespace() || matches!(c, ':' | '=' | '"' | '\''));
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).take(4).collect();
+            if digits.len() == 3 {
+                if let Ok(status) = digits.parse::<u16>() {
+                    if (400..=599).contains(&status) { return Some(status); }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn runtime_display_name(runtime_kind: AdapterKind) -> &'static str {
@@ -586,96 +633,8 @@ fn contains_private_payload_label(line: &str) -> bool {
     .any(|label| normalized.contains(label))
 }
 
-pub(crate) fn redact_secret_values(mut value: String) -> String {
-    let mut bearer_search_from = 0;
-    loop {
-        let lower = value.to_ascii_lowercase();
-        let Some(relative) = lower[bearer_search_from..].find("bearer ") else {
-            break;
-        };
-        let start = bearer_search_from + relative + "bearer ".len();
-        let end = value[start..]
-            .find(char::is_whitespace)
-            .map(|offset| start + offset)
-            .unwrap_or(value.len());
-        if start < end {
-            value.replace_range(start..end, "[redacted]");
-        }
-        bearer_search_from = start + "[redacted]".len();
-    }
-    const MARKERS: &[&str] = &[
-        "authorization",
-        "api_key",
-        "api-key",
-        "apikey",
-        "cookie",
-        "credential",
-        "secret",
-        "token",
-    ];
-    for marker in MARKERS {
-        let mut search_from = 0;
-        loop {
-            let lower = value.to_ascii_lowercase();
-            let Some(relative) = lower[search_from..].find(marker) else {
-                break;
-            };
-            let marker_start = search_from + relative;
-            let marker_end = marker_start + marker.len();
-            let Some((value_start, value_end)) =
-                secret_assignment_bounds(&value, marker, marker_end)
-            else {
-                search_from = marker_end;
-                continue;
-            };
-            value.replace_range(value_start..value_end, "[redacted]");
-            search_from = value_start + "[redacted]".len();
-        }
-    }
-    value
-}
-
-fn secret_assignment_bounds(
-    value: &str,
-    marker: &str,
-    marker_end: usize,
-) -> Option<(usize, usize)> {
-    let suffix = &value[marker_end..];
-    let mut delimiter_end = marker_end;
-    for (offset, character) in suffix.char_indices() {
-        if character.is_whitespace() || matches!(character, '"' | '\'') {
-            continue;
-        }
-        if !matches!(character, ':' | '=') {
-            return None;
-        }
-        delimiter_end = marker_end + offset + character.len_utf8();
-        break;
-    }
-    if delimiter_end == marker_end {
-        return None;
-    }
-    let mut start = delimiter_end;
-    for (offset, character) in value[delimiter_end..].char_indices() {
-        if character.is_whitespace() || matches!(character, '"' | '\'') {
-            start = delimiter_end + offset + character.len_utf8();
-            continue;
-        }
-        start = delimiter_end + offset;
-        break;
-    }
-    let end = if marker == "authorization" {
-        value.len()
-    } else {
-        value[start..]
-            .char_indices()
-            .find(|(_, character)| {
-                character.is_whitespace() || matches!(character, '"' | '\'' | ',' | ';' | '}' | ']')
-            })
-            .map(|(offset, _)| start + offset)
-            .unwrap_or(value.len())
-    };
-    (start < end).then_some((start, end))
+pub(crate) fn redact_secret_values(value: String) -> String {
+    crate::runtime_custom_api::CredentialRedactor::from_values(Vec::new()).text(&value)
 }
 
 fn truncate_chars(value: &str, limit: usize) -> String {
@@ -691,6 +650,20 @@ fn truncate_chars(value: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statuses_preserve_diagnostics_and_mask_credentials() {
+        for (status, code) in [(401, "runtime_authentication_required"), (403, "runtime_permission_denied"), (402, "runtime_quota_exceeded"), (429, "runtime_rate_limited"), (504, "runtime_timeout"), (502, "runtime_provider_error")] {
+            let raw = format!("HTTP {status} model=claude-test code=upstream_error BASE_URL=https://example.com/v1 at src/main.rs:42 sk-octopus-1234567890123456");
+            let failure = public_runtime_failure_from_output(AdapterKind::ClaudeCodeCli, RuntimeFailureOrigin::Runtime, RuntimeFailurePhase::Execution, "runtime_turn_failed", "运行失败", Some(&raw), &[], false);
+            assert_eq!(failure.code, code);
+            let detail = failure.detail.unwrap();
+            assert!(detail.contains(&format!("HTTP {status}")));
+            assert!(detail.contains("https://example.com/v1"));
+            assert!(detail.contains("src/main.rs:42"));
+            assert!(!detail.contains("1234567890123456"));
+        }
+    }
 
     #[test]
     fn codex_terminal_classification_prefers_protocol_evidence() {
@@ -760,7 +733,7 @@ mod tests {
         assert!(!sanitized.contains("/Users/tester/project"));
         assert!(!sanitized.contains("/Applications/Claude.app"));
         assert!(!sanitized.contains("runtime-private"));
-        assert!(sanitized.contains("authorization: [redacted]"));
+        assert!(sanitized.contains("authorization: Bearer [redacted]"));
         assert!(sanitized.contains("<project>/<private-runtime>/log"));
         assert!(sanitized.lines().count() <= PUBLIC_RUNTIME_ERROR_MAX_LINES);
     }
