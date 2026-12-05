@@ -427,6 +427,8 @@ export async function createBrowser(options, dependencies = {}) {
     }))
     await events.send('Page.enable')
     await events.send('Network.enable')
+    await events.send('Log.enable').catch(() => {})
+    await events.send('Runtime.enable').catch(() => {})
     await send('Emulation.setDeviceMetricsOverride', metrics)
     const source = `(${installMasks.toString()})(${JSON.stringify(masks)})`
     maskScript = (await send('Page.addScriptToEvaluateOnNewDocument', { source })).identifier

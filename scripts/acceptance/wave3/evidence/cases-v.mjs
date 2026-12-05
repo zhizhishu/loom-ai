@@ -122,6 +122,7 @@ async function generateOffice(c, config, extension) {
   await sendMessage(c, config.prompt)
   await browser.wait(`[...document.querySelectorAll('button.ln-artifact-card')].some(node => node.innerText.includes(${quoted(config.fileName)}))`, Number(config.timeoutMs ?? 240000))
   await browser.wait('!document.querySelector("[aria-busy=true]")', 120000).catch(() => {})
+  await new Promise(resolve => setTimeout(resolve, 1000))
   await c.receipt('office-generation', { runtime: 'dsh', fileName: config.fileName, prompt: config.prompt, freshArtifact: true })
 }
 async function openArtifact(c, config) {

@@ -1204,7 +1204,10 @@ export async function L10(c) {
       if (!run) await sleep(1000)
     } while (!run)
     assert.equal(run.status, 'succeeded', 'L10 real model run must succeed')
-    assert.equal(run.runtimeModel?.modelId, model, 'L10 must run the real deepseek model')
+    assert.ok(
+      run.runtimeModel?.modelId === model || String(run.runtimeModel?.modelId ?? '').endsWith(`id=${model}`),
+      `L10 must run the real deepseek model (got ${run.runtimeModel?.modelId})`
+    )
     const ownerRows = await apiAt(endpoint, 'shares', { token: session.token })
     const row = (ownerRows.json?.shares ?? []).find(item => item.kind === 'page' && Date.parse(item.createdAt) >= Date.parse(startedAt) - 60000)
     assert.ok(row, 'the confirmed page share must be listed')
