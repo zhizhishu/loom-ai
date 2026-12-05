@@ -1,6 +1,10 @@
 # LOOM 当前实现与 E0–E7 验收
 
 > **CURRENT IMPLEMENTATION STATUS · 2026-11-17 续开发，未签收；2026-11-30 当前基线 `b628f71`（`m/integrate`，2026-11-29 四轮合并后的主线头；此前 `1ea3bff` 为 2026-11-28 rebase 基线，其 parent/base 链项为 `2843cbe`）。** 本页是 LOOM V2 **实现进度、失败和真实验收唯一汇总**，不是架构规范、第二开发书、发布声明或用户审批。最新状态看下面续开发实测；原固定 SHA 的历史证据保留，不冒充本次全量回归。
+>
+> **2026-12-05 Wave 3 收官交付总账（唯一冻结实测提交 `f674e00d` + 治理收口 `bc215488` / `b81d8695`）**：
+> - **Linux 109/109 真浏览器 + 真模型验收（PASS）**：在 Colab 隔离机以唯一冻结提交 `f674e00d9b6c27c6f111106d17d87d28b5c04da1`（`cand/cospan-integration`）单轮 12 段全绿通关 **109/109 PASS**（`strictGate=true`、`videoGate=true`、4 段 MP4 录屏 `h264 1440×900 10fps ≤300s`、双零密钥扫描 0 命中），覆盖聊天图表/Mermaid/KaTeX/生图（V01–V04）、Office 三件套生成与预览（V05–V07）、RokBot 互动画布与公开分享（V08–V09）、Mikka 流式脱敏与人话报错（U20–U21）、Pi/Codex/DSH/Claude 四端实跑及纯手设备 b2（R03–R06, R11）与每助手记忆隔离。完整证据包已锁存 Drive（`loom-wave3-final-109-f674e00d.tar.gz`，md5 `df90c3414843548794b7658aadaa6b0f`）并拉回本机 `_artifacts/acceptance-wave3-final-109-f674e00d/`（2,538 文件哈希 0 差异）。
+> - **单仓治理与远端试编推送**：`bc215488` 完成 13 参考仓归位 `reference/`、`AGENTS.md` 退出公开跟踪并保留本地、`CONTEXT.md` 公开权威收口；`b81d8695` 完成 `reference/UPSTREAMS.md` 13 仓 MIT 核实收口；均通过 `docs:test / docs:check / docs:check:ci`（基线 `f674e00d`）。主线试编 `cand/cospan-integration` 与独立 iOS 试编仓 `cand/ios-rakazo-trial-v2`（`4975f5ce`，64/64 单测 PASS）已推送至 `zhizhishu/loom-ai`（不动 `main`），并触发 macOS 云端截图工作流 `438459460`（Run `47546484366`）；远端 382 条陈年旧分支已完成 8 批原子安全清理（双份 `R.bundle`/`RL.bundle` 100% 兜底，精确保留 10 条受保护分支）。
 
 产品要做什么看 [PRODUCT.md](PRODUCT.md)，已选 Mikka/PiBot 三栏 UI 与用户指定猫耳品牌看 [DESIGN.md](DESIGN.md)，架构与每层复用来源看 [LOOM-ARCHITECTURE](docs/loom/LOOM-ARCHITECTURE.md)，交接与施工规则看 [LOOM-HANDOFF](docs/loom/LOOM-HANDOFF.md)，验收标准看 [LOOM-ACCEPTANCE](docs/loom/LOOM-ACCEPTANCE.md)，参考项目看 [参考锁](docs/loom/LOOM-V2-REFERENCE-LOCK.md)。旧计划（含 P0–P14 原设计）已归档于 [plans-2026-11-18](docs/loom/archive/plans-2026-11-18/README.md)，不在本页重复叙述。
 

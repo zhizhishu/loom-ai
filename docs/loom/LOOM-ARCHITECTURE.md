@@ -1,8 +1,14 @@
 # LOOM 架构计划书（唯一现行版）
 
-> **现行文档 · 2026-11-18 起生效。** LOOM 计划只认三份：本页（架构）、[LOOM-HANDOFF.md](LOOM-HANDOFF.md)（交接与施工规则）、[LOOM-ACCEPTANCE.md](LOOM-ACCEPTANCE.md)（验收）。参考项目的固定版本在 [LOOM-V2-REFERENCE-LOCK.md](LOOM-V2-REFERENCE-LOCK.md)；实际进度只看根目录 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)。旧计划书全部在 [archive/plans-2026-11-18](archive/plans-2026-11-18/README.md)，只作溯源，不作施工依据。
+> **现行文档 · 2026-11-18 起生效（2026-12-05 现行架构对齐）。** LOOM 现行文档只认三份：本页（唯一架构权威）、[LOOM-HANDOFF.md](LOOM-HANDOFF.md)（交接与施工规则）、[LOOM-ACCEPTANCE.md](LOOM-ACCEPTANCE.md)（验收标准）。参考项目清单见 [LOOM-V2-REFERENCE-LOCK.md](LOOM-V2-REFERENCE-LOCK.md) 与 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)；实际进度与验收结果只看根目录 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)。历史计划书保留最小溯源锚点于 [archive/plans-2026-11-18](archive/plans-2026-11-18/README.md)，不再保留并行施工计划书。
 >
-> 本页不记录完成度。写着“目标”的地方都不等于已交付。
+> **2026-12-05 现行落地架构总览**：
+> - **唯一大脑与仓库拓扑**：`crates/loom-core`（Rust Core + SQLite 唯一事实与权限中心）+ `crates/loom-web`（Web API 与公开分享 `/s/<token>`）+ `crates/loom-node`（跨平台设备节点）+ `crates/loom-protocol`；前端为 `apps/desktop`（`loom-native` 三栏工作台）、`apps/web`（复用 `loom-native`）与独立试编的 `apps/mobile`（iOS）。`skill-cli/loom/` 为唯一标准单仓（代码 + 本地私有 `mindfile` 记忆 `PROJECT_ID.md`/`AGENTS.md`/`PROJECT_CONTEXT.md`/`TASK.md`/`LOG.md` + `reference/` 13 个 MIT 参考仓 + `archive/` 仅留冷备）。
+> - **核心复用与已落地能力**：协作/派工/聊天图表（Recharts/Mermaid/KaTeX/生图）/词表/流式精准脱敏与人话报错复用 **Mikka**；设备节点/每助手记忆隔离与学习插件复用 **PiBot**；Office 三件套（`.xlsx`/`.pptx`/`.docx` 生成与预览，`.pptx`/`.docx` 经 LibreOffice 转 PDF 逐页预览）复用 **DSH `skill-office`**；互动成果画布离线编译（`scripts/loom-canvas/`）与公开分享（撤销即 404）复用 **RokBot**；运行端 job 派活复用 **cospan**；主助手内置 **Pi + Pi Purge**。
+> - **四端与隔离边界**：支持 Pi、DSH、Codex、Claude Code 四运行端及纯手设备（Tool Node 只装 `loom-node`，明确拒派远端 Agent Run）。Claude Code 产品默认禁用（`runtime_disabled_by_policy`），仅在 Colab 隔离验收环境显式开启 `LOOM_CLAUDE_RUNTIME_ENABLED=1`（配 Runner `r.claudeRuntimeEnabled`）实测；用户本机 Win11 禁编译、禁起服、禁调本机 Claude CLI。
+> - **开发与验收管线**：重编译与 Linux 全量验收在 **Colab 隔离机**，终验与 Windows/iOS 打包走 **GitHub Actions**，DE-BERO 仅保留正式服务。
+>
+> 本页只定义架构口径；具体交付数据与通过率一律看根目录 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)。
 
 ## 0. 一句话
 
@@ -18,13 +24,13 @@
 | 2 | **Mikka + PiBot 是主体** | Bot/群聊/唤醒/派工/审查照 Mikka；中心管 Bot 与能力、设备本地执行、Bot 看板、虚拟屏、Bot 学习与记忆插件照 PiBot。两者源码直接复用。 |
 | 3 | **其余只是参考** | ACCP、DSH 内部机制、DeskFleet、MindFS、UFO³、AgentDock、agent-purge、ROVAI、AgenTeam、MOVO：取具体零件或规则，不当骨架。 |
 | 4 | **主助手 = 内置 Pi + Pi Purge** | LOOM 自带、开箱即用；Pi Purge 给主助手人格/提示词。主助手既能**直接操控 B/C 电脑**（经 Tool Broker），也能**把活派给四个运行端**。 |
-| 5 | **只有四个运行端，Claude Code 禁用** | Pi、DSH、Codex、Claude Code。ACP 是线协议，ACCP 是协作规则来源，都不是第五个运行端。**Claude Code 只识别、不执行**（用户 2026-11-18 拍板：自动化开发调用 Claude CLI 容易封号）；开发与测试也不得调用 Claude CLI。 |
+| 5 | **四个运行端，Claude 产品默认禁用 + 隔离机显式放开验收** | Pi、DSH、Codex、Claude Code。ACP 是线协议，ACCP 是协作规则来源，都不是第五个运行端。**Claude Code 产品默认策略禁用**（`runtime_disabled_by_policy`，只识别不启动）；仅允许在 Colab 隔离机显式设 `LOOM_CLAUDE_RUNTIME_ENABLED=1`（配验收 Runner `r.claudeRuntimeEnabled`）做隔离实测；用户本机 Win11 仍严禁调用本机 Claude CLI。 |
 | 6 | **一个 Core，一个库** | Rust Core + SQLite 是唯一事实与权限中心。不另跑 Mikka 的 Postgres，不另起 PiBot Center，不建第二套调度或数据库。 |
 | 7 | **四能力一处勾选** | Skill / MCP / Rule / Hook；记忆是独立第五层。勾选 ≠ 加载 ≠ 真调用，后两步要运行端回执。 |
 | 8 | **电脑和大脑分开** | B/C 可以只装 LOOM Node（文件/终端/浏览器/屏幕），不强制装任何 Agent；重活再选装本地 Runner。 |
 | 9 | **人格不扩权** | 换人格、换大脑都不改变 Bot 身份与授权；Pi Purge Strict 只在隔离实验用。 |
 | 10 | **开源直接用，可以整段照抄** | 参考快照许可已统一为 MIT。Mikka、PiBot 等上游代码可以整段照抄/移植/原样运行，保留版权与出处即可；LOOM 只写最薄适配层（规则见交接书 §2）。 |
-| 11 | **开发与验收都在 DE-BERO** | 在 DE-BERO 独立容器里模拟用户环境开发、跑测试、做验收，不碰用户电脑上的服务、数据和全局配置。Windows 包由 GitHub 镜像仓库的 Actions 多构建一份（`windows-package.yml`），Bero 走通后再出 Windows 版。 |
+| 11 | **开发与验收用隔离机（Colab + GitHub Actions）** | 重编译与 Linux 验收在 **Colab 隔离机** 执行，终验与 Windows/iOS 打包走 **GitHub Actions**，DE-BERO 仅保留正式服务；始终不碰用户电脑上的服务、数据和全局配置。 |
 | 13 | **运行端派活直接用 cospan** | 主助手/Factory 把活交给 Codex、DSH 时，设备上的执行层直接用 cospan（MIT）的 job 协议与驱动：send / wait / observe（≤8 KiB）/ continue / result / cancel，后台独立 worker，原生 CLI 无头调用，运行前后 git 差异作为改动证据。事实仍只记在 Core；cospan 自己的 `~/.cospan` 状态只是设备本地缓存。它的 claude、agy 驱动不启用。开发 LOOM 时也用它在 Bero 上派 Codex/DSH 工兵。 |
 | 12 | **最终跑在云上** | 终态是云端：Linux Core + Web 登录 + 各设备 LOOM Node 连上来。DE-BERO 上的部署就是云端形态的第一版，所以 Core 不得依赖 Windows 本机路径或桌面进程。 |
 
@@ -61,7 +67,7 @@ flowchart TB
         PURGE["Pi Purge · 原生扩展<br/>Off / Append / Replace<br/>Fallback / Strict"]
         DSH["DSH · 独立 Adapter"]
         CODEX["Codex · Native Adapter"]
-        CLAUDE["Claude Code · 禁用<br/>只识别不执行"]
+        CLAUDE["Claude Code · 产品默认禁用<br/>隔离验收显式 opt-in"]
         PURGE --> PI
     end
 
@@ -98,7 +104,7 @@ flowchart TB
 
 ## 3. 每一层直接用什么（复用总表）
 
-路径相对各参考仓库根；版本见 [参考锁](LOOM-V2-REFERENCE-LOCK.md)。Mikka 本机镜像 `reference/mikka-current`，PiBot 本机镜像 `../_references/pibot`。“LOOM 只写”是允许新增的全部范围，超出就是造轮子。
+路径相对各参考仓库根；13 个归位本仓 `reference/` 的 MIT 参考镜像当前 HEAD 见 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)，历史参考版本与外部 `../_references/`（`pi-agent`、`pibot`、`accp`、`rovai-ai`）溯源见 [参考锁](LOOM-V2-REFERENCE-LOCK.md)。仓内 crate 已统一命名：`crates/rovai-core/*` → `crates/loom-core/*`，`crates/rovai-web/*` → `crates/loom-web/*`（下表保留原对照行按此映射读取）。“LOOM 只写”是允许新增的全部范围，超出就是造轮子。
 
 | 层 | 主体来源（直接复用） | 参考零件 | LOOM 已有、要对齐的 | LOOM 只写 |
 |---|---|---|---|---|
@@ -143,7 +149,7 @@ flowchart TB
 | Pi | 第一优先，内置；主助手默认大脑 | 固定 Node + Pi + launcher + 校验清单 | Pi Purge 原生扩展，默认 Off，普通任务 Append |
 | DSH | 第二优先，可插拔 | 官方 Host + Profile，跟随用户实际安装版本 | Hook 用原生，不用私有执行器 |
 | Codex | 原生适配 | 不封包，探测已装实例 | 能力矩阵逐项实测 |
-| Claude Code | **禁用**，只识别 | 不封包 | 不执行、不在开发测试中调用（封号风险）；现行代码 `agent_runtime_adapter.rs` 判为可用，须改成禁用（交接书 P0 附带） |
+| Claude Code | 产品默认**禁用**（隔离验收可显式放开） | 不封包 | 产品默认按 `runtime_disabled_by_policy` 只发现不启动；Colab 隔离验收可显式开启 `LOOM_CLAUDE_RUNTIME_ENABLED=1`（配 Runner `r.claudeRuntimeEnabled`）实测；用户本机 Win11 严禁调用本机 Claude CLI |
 
 ## 6. 阶段路线
 
@@ -171,12 +177,13 @@ flowchart TB
 
 | 参考 | 定位 | 直接用 | 借鉴（不整块搬） | 不要 |
 |---|---|---|---|---|
-| **Mikka** | 主体·协作 | 群聊路由、wake-after-commit 唤醒与恢复、Factory 派工/claim/reconcile/watchdog、Attention、成果审查与独立检查、电脑接管租约的算法，整段移植进 Rust Core | Bot/Agent/Run 术语与数据模型 | Postgres 第二套库；accept 时自动合并 PR；computer 缺省 ask→allow |
+| **Mikka** | 主体·协作与富体验 | 群聊路由、wake-after-commit 唤醒与恢复、Factory 派工/claim/reconcile/watchdog、Attention、成果审查与独立检查、电脑接管租约、聊天图表/Mermaid/KaTeX 富渲染、词表检查、流式精准脱敏与结构化人话报错 | Bot/Agent/Run 术语与数据模型 | Postgres 第二套库；accept 时自动合并 PR；computer 缺省 ask→allow |
 | **PiBot** | 主体·落地 | 插件/能力管理（内容指纹与授权指纹）、turn-sync 预备/确认/回滚、Bot 看板协议、Bot 学习与 Hindsight 记忆插件、Shower 虚拟屏、Host 设备运行方式 | Center 的部署方式（云端 P13 照它）；跨设备 Room | 第二个权威 Harness 库；另起一个 Center 服务 |
 | **Pi** | 主助手内核 + 运行端 | 受管包、原生 JSONL RPC、Agent Skills、原生 MCP、Extension/Hooks，原样运行 | pi-mcp、pi-durable 只在 Pi 内部评估 | 自己写模拟 Pi 的桥接层 |
 | **Pi Purge** | 主助手人格 | `extensions/pi-purge.ts` 原样加载，Off/Append/Replace/Fallback/Strict | — | 改写成 LOOM 版“仿 Purge” |
 | **agent-purge** | 跨运行端人格 | Persona Markdown 解析、按运行端适配与恢复模块 | — | 它的 DSH 自动放行审批 Hook |
-| **DSH** | 运行端 | 官方 Host、Cordis、ACP、Profile/Bundle、原生 Hook、沙箱与审批，原样运行 | — | 本地自写 hook executor（回归原生） |
+| **DSH** | 运行端 + Office 技能 | 官方 Host、Cordis、ACP、Profile/Bundle、原生 Hook、沙箱与审批、`skill-office`（`.xlsx`/`.pptx`/`.docx` 真生成） | — | 本地自写 hook executor（回归原生） |
+| **RokBot** | 互动画布与公开分享 | `scripts/loom-canvas/` 离线编译单页互动 HTML 画布与 `canvas-sdk`、接 `/s/<token>/frame` 公开分享（撤销即 404） | — | 另起独立前端站点 |
 | **ACCP** | 规则 | claim/lease/fencing 不变量和测试用例，照抄为 Core 的约束与测试 | Task DAG、context snapshot、交接/候选结果 | 再跑一个 ACCP 服务或第二调度器 |
 | **DeskFleet** | 设备零件 | 终端 PTY、文件、桌面通道里能直接接进 loom-node 的组件 | daemon/ACP Agent 分层、人类接管手感 | 整套 WebRTC 替换 loom-node |
 | **MindFS** | 设备零件 | 文件/终端/Relay 组件可直接接 | 设备工具与 Agent Runtime 区分 | 替换设备层 |

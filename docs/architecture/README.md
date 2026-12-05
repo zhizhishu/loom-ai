@@ -61,3 +61,10 @@ last_updated: 2026-11-05
 | [Runtime File Change Observation](runtime-file-change-observation.md) | Runtime 文件操作、Command Diff、每 AgentRun/epoch 的版本化文件变化归约、exact managed-output exclusion、Managed Blob、迟到事实重算、恢复与授权读取边界；不扫描工作区或依赖 Git |
 | [消息选文引用](message-quotes.md) | 正文选择、owner 隔离与 Context 投影 |
 <!-- architecture-index:end -->
+
+## LOOM 顶层产品架构入口
+
+| 文档 | 说明 |
+| --- | --- |
+| [LOOM 架构总览](../loom/LOOM-ARCHITECTURE.md) | 统一 Rust Core + SQLite 唯一大脑、Mikka / PiBot / DSH / RokBot / cospan 复用边界、四端运行端与设备隔离拓扑 |
+| [LOOM 实现与验收总账](../../LOOM-IMPLEMENTATION.md) | 唯一真实进度、验收证据包与交付提交追踪入口 |

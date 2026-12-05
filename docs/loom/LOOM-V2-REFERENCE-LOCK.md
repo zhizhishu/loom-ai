@@ -24,6 +24,8 @@
 | **agent-purge（跨端参考）** | reference/agent-purge-current | **5881e309c5d2bca3eb0cc4125d75f8b573ae5aa0** | Persona Markdown、按四 Runtime 适配、Off/Append/Replace/Strict 观察、可逆备份；**DSH Approval/Sandbox Hook 逻辑不得直接进入生产** |
 | **Pi Purge（本轮选定 Pi 扩展）** | reference/pi-purge-current | **d0196ccfd773b0ed342bd2f25372aff65f1a4a53** | 版本 **0.3.0**、MIT、Pi before_agent_start、Off/Append/Replace/Fallback/Strict；只作为可选受管 Pi Extension，不是第五 Runtime/能力；当前实现/验证只看根实施表 |
 
+**2026-12-05 `reference/` 归位说明**：本仓 `reference/` 下 13 个 MIT 参考镜像目录的磁盘当前 HEAD 与许可证清单见 [reference/UPSTREAMS.md](../../reference/UPSTREAMS.md)；Pi、PiBot、ACCP、ROVAI 仍在父级 `../_references/`。实际复用一律以本机磁盘当前 HEAD 为准（严禁按旧 SHA 回退或联网拉取），上表历史固定 SHA 仅作溯源。
+
 **AgentDock** 是已经接入的 Windows 机器控制工具，属于设备/电脑能力和研究辅助，并没有将它误写为一个上述固定 Git 镜像。**Claude Code、Codex CLI** 是产品承诺的另两种 Runtime Adapter；本页不写没有磁盘证据的上游 SHA，Adapter 必须在目标平台真实探测。
 
 ### 2026-11-18 · 直接复用优先（个人版施工口径）

@@ -1,6 +1,6 @@
-# LOOM 交接书（历史参考 · 施工入口已迁至唯一总蓝图）
+# LOOM 交接与施工规则（2026-12-05 收官更新）
 
-> **⚠️ 2026-12-04 更新声明（已退役旧禁令）**：本页 2026-11-18 的若干临时限制已经由用户最新拍板更新并统一收口至本地唯一施工蓝图 `_handoff/LOOM-终极计划书.md` 与根记忆 `PROJECT_CONTEXT.md` / `TASK.md`：
+> **⚠️ 2026-12-05 收官声明（已退役旧禁令与并行施工计划书）**：历史临时施工计划书已归档并清除，现行架构统一收口至 [LOOM-ARCHITECTURE.md](LOOM-ARCHITECTURE.md)，实测进度与交付数据统一收口至根目录 [LOOM-IMPLEMENTATION.md](../../LOOM-IMPLEMENTATION.md)，本地项目记忆见根目录 `PROJECT_CONTEXT.md` / `TASK.md` / `LOG.md`：
 > - **四端测试放开**：Pi / Codex / DSH / **Claude Code** 四端在 **Colab 隔离机** 上全部放开测试（需同时配 `LOOM_CLAUDE_RUNTIME_ENABLED=1` 与验收 Runner `r.claudeRuntimeEnabled`）；**唯一禁区是用户本地 Win11**（本机不编译、不起服务、不装依赖、不调本机 Claude CLI）。
 > - **测试与开发机**：重编译与 Linux 验收在 **Colab 隔离机** 执行，终验打包走 GitHub Actions；DE-BERO 仅保留正式服务，不再作为日常开发容器。
 > - **依赖与参考**：npm/Python/Rust/LibreOffice/poppler/中文字体按需直装；本地开源参考仓全部为 MIT（含 Mikka、PiBot、DSH、RokBot、MOVO、cospan 等），**一律以本地磁盘当前 HEAD 为准**，严禁联网拉取参考仓。

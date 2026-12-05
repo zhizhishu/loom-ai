@@ -131,4 +131,4 @@ WorkMap 当前是**真实数据的只读关系视图**：依赖来自 `loom.depe
 - **Node 与授权不同层**：Node 在线、TLS 通、真实配对、工作区 Grant、工具可执行和远程屏幕控制分别要有回执。File/PTY/Browser/Computer 是独立 DevicePort 能力，屏幕 Provider/人工接管需要单独许可；断线后的未知副作用不换 requestId 无条件重试。
 - **ACCP 借协作机制，不加新运行端**：Goal/Step → Claim/Lease/Fence → Run/Artifact → Independent Review → Owner Acceptance 分别持久记录；ACP 是协议，与 ACCP 不是同一事物。
 - **未来企业化隔离（未实现，不得宣传为已交付）**：Tenant/Organization/User/Role/Resource/Permission/Quota/Audit，前提是实际的租户边界、权限拒绝、数据和凭据隔离，以及可测审计。参考 [AgenTeam/MOVO](../../LOOM-V2-REFERENCE-LOCK.md) 的思路；MOVO Community 代码不提供完整企业 ACL。
-- 借鉴 [DeskFleet、MindFS、UFO³ Galaxy](../../LOOM-V2-REFERENCE-LOCK.md) 的设备目录、daemon、工具分离和多设备调度；不等于已经接入它们的线协议或可以直接操控任意用户电脑。规划历史保留在 [V2 设计基线](LOOM-V2-MASTER-PLAN.md)，未冻结细节在 [研究](research/loom-v2-universal-architecture-and-ports-proposal-2026-11-15.md)。
+- 借鉴 [DeskFleet、MindFS、UFO³ Galaxy](../../LOOM-V2-REFERENCE-LOCK.md) 的设备目录、daemon、工具分离和多设备调度；不等于已经接入它们的线协议或可以直接操控任意用户电脑。规划历史保留在 [V2 设计基线](LOOM-V2-MASTER-PLAN.md)，未冻结细节在 研究（已清除历史计划书）。
