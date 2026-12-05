@@ -29,6 +29,43 @@ const SIGNATURES: Record<string, string[]> = {
   TaskChip: ['id'],
   RunChip: ['id'],
   SourceChip: ['url', 'label'],
+  // Report and chart components: positional order copied from Mikka `lib/agent-ui-catalog.ts` and its own
+  // samples (`tests/agent-ui-report.test.tsx:20-34`, `lib/agent-demo.ts:70,86,87`), MIT,
+  // HEAD a7d2d4c8932a09993ccf1daa88065df73b000746. The aliases marked 别名 are LOOM-declared names for the
+  // same renderer: Mikka's OpenUI built-ins hide them from the model, so their own argument order is not
+  // in that repository and is not claimed here.
+  BarChart: ['labels', 'series', 'horizontal', 'unit'],
+  LineChart: ['labels', 'series', 'unit'],
+  AreaChart: ['labels', 'series', 'unit'],
+  DonutChart: ['slices', 'unit', 'total'],
+  RadialChart: ['label', 'used', 'limit', 'unit'],
+  PieChart: ['slices', 'donut', 'unit', 'total'], // 显式 donut:false 画普通饼图
+  RadialBarChart: ['label', 'used', 'limit', 'unit'], // 别名 → RadialChart
+  Separator: [],
+  BeAlert: ['title', 'description', 'variant'],
+  Callout: ['title', 'description', 'variant'], // 别名 → BeAlert
+  BeStat: ['label', 'value', 'unit', 'precision'],
+  MetricCard: ['label', 'value', 'unit', 'precision'], // 别名 → BeStat
+  StatCard: ['label', 'value', 'unit', 'precision'], // 别名 → BeStat
+  KpiCard: ['label', 'value', 'unit', 'precision'], // 别名 → BeStat
+  BeTable: ['columns', 'rows'],
+  DataTable: ['columns', 'rows'], // 别名 → BeTable
+  Table: ['columns', 'rows'], // 别名 → BeTable
+  ShadcnTable: ['columns', 'rows'], // 旧回复 → BeTable
+  BeTabs: ['items'],
+  Tabs: ['items'], // 别名 → BeTabs
+  ShadcnTabs: ['items'], // 旧回复 → BeTabs
+  TabItem: ['title', 'children'],
+  Badge: ['text', 'tone'], // 别名 → BeBadge
+  Tag: ['text', 'value', 'size', 'tone'],
+  BeBadge: ['text', 'status'],
+  ShadcnBadge: ['text', 'variant'], // 旧回复 → BeBadge
+  ReuiBadge: ['text', 'variant'], // 旧回复 → BeBadge
+  ShadcnCard: ['title', 'children', 'description'], // 旧回复 → BeCard
+  ReuiFrame: ['title', 'children', 'description'], // 旧回复 → BeCard
+  ShadcnAlert: ['title', 'description', 'variant'], // 旧回复 → BeAlert
+  ReuiAlert: ['title', 'description', 'variant'], // 旧回复 → BeAlert
+  ShadcnProgress: ['label', 'value'], // 旧回复 → RadialChart
 }
 
 /** Image search words the server accepts (agentImageQuery in lib/agent-images.ts): 2–160 characters, no line breaks, tags or links. */

@@ -1,6 +1,9 @@
 import { Children, createContext, isValidElement, memo, use, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import 'katex/dist/katex.min.css'
 import { AgentCodeBlock } from './AgentCodeBlock'
 import { AgentImage } from './AgentImage'
 import { AgentMermaid } from './AgentMermaid'
@@ -10,7 +13,12 @@ import { parseOpenUI } from './openui-lang'
 import { remarkCitations, withoutPartialCitation } from './citations'
 import { CitationAnchor } from './AgentCitations'
 
-const MARKDOWN_PLUGINS = [remarkGfm, remarkCitations]
+const MARKDOWN_PLUGINS = [remarkGfm, remarkCitations, remarkMath]
+// Mikka components/workspace/agent-math-markdown.tsx (MIT, a7d2d4c8932a09993ccf1daa88065df73b000746).
+// Reuse its bounded, untrusted KaTeX configuration directly in LOOM's existing Markdown pipeline.
+const REHYPE_PLUGINS: NonNullable<ComponentProps<typeof ReactMarkdown>['rehypePlugins']> = [
+  [rehypeKatex, { trust: false, strict: 'ignore', throwOnError: false, maxExpand: 1000, maxSize: 20 }],
+]
 
 export type AgentMarkdownProps = {
   text: string
@@ -22,8 +30,8 @@ const MarkdownStreaming = createContext(false)
 
 /**
  * Counterpart of Mikka `components/workspace/agent-markdown.tsx`, cut down to what this round carries:
- * GFM Markdown, Mermaid fences, OpenUI card fences, citation chips and message pictures. Upstream's math split (`agent-math-markdown`, KaTeX)
- * is not part of LOOM yet and is left out instead of stubbed. `img` is upstream's
+ * GFM Markdown, Mermaid fences, OpenUI card fences, citation chips, KaTeX math and message pictures.
+ * Upstream's math plugins are composed here rather than in a separate Next.js wrapper. `img` is upstream's
  * `MarkdownImage` (agent-markdown.tsx:37-40) with one difference: upstream can refuse the picture because it
  * ships a lookup-driven illustration component, LOOM has no such lookup, so a message's own https URL is shown
  * and only an unusable one degrades to its alt text.
@@ -32,7 +40,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({ text, isStreaming = f
   const shown = isStreaming ? withoutPartialCitation(text) : text
   return <div data-agent-markdown className="ln-markdown">
     <MarkdownStreaming value={isStreaming}>
-      <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} skipHtml components={components}>{shown}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={REHYPE_PLUGINS} skipHtml components={components}>{shown}</ReactMarkdown>
     </MarkdownStreaming>
   </div>
 })

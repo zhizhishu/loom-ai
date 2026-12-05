@@ -1,0 +1,67 @@
+/*
+ * LOOM chat charts.
+ * Copied from Mikka `app/globals.css` chart tokens + `components/ui/chart.tsx` container styling
+ * (MIT, HEAD a7d2d4c8932a09993ccf1daa88065df73b000746). Tailwind utilities are rewritten as the
+ * `.ln-chart*` rules below; no new design tokens, the series colours are Mikka's own --chart-1…5
+ * values, scoped to `.ln-chart` so nothing global changes.
+ */
+.ln-chart{
+  --ln-chart-1:oklch(0.546 0.215 262.9);
+  --ln-chart-2:oklch(0.6 0.105 185);
+  --ln-chart-3:oklch(0.64 0.19 41);
+  --ln-chart-4:oklch(0.558 0.22 304);
+  --ln-chart-5:oklch(0.66 0.135 85);
+  /* Donut slices that are an outcome take the status colour, as upstream's statusColor does. */
+  --ln-chart-success:var(--ln-success,#297c5b);
+  --ln-chart-destructive:var(--ln-danger,#b33540);
+  --ln-chart-warning:oklch(0.72 0.15 70);
+  --ln-chart-neutral:var(--ln-muted,#707070);
+}
+[data-theme=night] .ln-chart{
+  --ln-chart-1:oklch(0.68 0.16 259);
+  --ln-chart-2:oklch(0.72 0.12 182);
+  --ln-chart-3:oklch(0.72 0.17 45);
+  --ln-chart-4:oklch(0.68 0.18 304);
+  --ln-chart-5:oklch(0.84 0.15 90);
+  --ln-chart-warning:oklch(0.8 0.14 78);
+}
+
+.ln-chart{display:flex;justify-content:center;width:100%;min-width:0;aspect-ratio:auto;font-size:12px;color:var(--ln-muted)}
+.ln-chart-axis-unit{display:flex;width:100%;min-width:0;flex-direction:column;gap:4px}
+.ln-chart-axis-unit>p{margin:0;font-size:12px;line-height:1.5;color:var(--ln-muted)}
+
+/* Height ladder: fixed chart heights, and horizontal bars that grow with their rows (agent-chart.tsx). */
+.ln-chart-h48{height:12rem}
+.ln-chart-h60{height:15rem}
+.ln-chart-h64{height:16rem}
+.ln-chart-h80{height:20rem}
+.ln-chart-h96{height:24rem}
+.ln-chart-h128{height:32rem}
+.ln-chart-h160{height:40rem}
+.ln-chart-square{margin:0 auto;aspect-ratio:1/1;max-height:17.5rem;width:100%}
+.ln-chart-ring{margin:0 auto;aspect-ratio:1/1;max-height:14rem;width:100%}
+
+.ln-chart .recharts-cartesian-axis-tick-value,.ln-chart .recharts-cartesian-axis-tick text{fill:var(--ln-muted);font-size:11px}
+.ln-chart .recharts-cartesian-grid line{stroke:var(--ln-line,#e9e9e9)}
+.ln-chart .recharts-curve.recharts-tooltip-cursor,.ln-chart .recharts-rectangle.recharts-tooltip-cursor{stroke:var(--ln-line,#e9e9e9);fill:var(--ln-card,#f7f7f7)}
+.ln-chart .recharts-radial-bar-background-sector{fill:var(--ln-line,#e9e9e9)}
+.ln-chart .recharts-surface,.ln-chart .recharts-sector,.ln-chart .recharts-layer{outline:none}
+.ln-chart .recharts-sector[stroke='var(--background)']{stroke:var(--ln-bg,#fff)}
+.ln-chart .recharts-dot[stroke='#fff']{stroke:transparent}
+
+/* Tooltip and legend: the markup is upstream's, the surfaces are LOOM's cards. */
+.ln-chart-tooltip{display:grid;min-width:8rem;align-items:flex-start;gap:6px;border-radius:10px;background:var(--ln-glass-raised,#fff);color:var(--ln-text,#161616);box-shadow:0 4px 18px #0000001f;padding:6px 10px;font-size:12px}
+.ln-chart-tooltip.is-wide{min-width:10rem;gap:10px}
+.ln-chart-tooltip-label{font-weight:500;margin-bottom:2px}
+.ln-chart-tooltip-row{display:flex;width:100%;align-items:center;gap:8px}
+.ln-chart-tooltip-rows{display:grid;gap:6px}
+.ln-chart-tooltip-name{display:flex;flex:1;justify-content:space-between;align-items:center;gap:8px;color:var(--ln-muted)}
+.ln-chart-tooltip-value{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:500;color:var(--ln-text);font-variant-numeric:tabular-nums}
+.ln-chart-tooltip-dot{width:10px;height:10px;flex:0 0 auto;border-radius:2px}
+.ln-chart-tooltip-dot.is-line{width:4px;height:10px}
+.ln-chart-tooltip-dot.is-dashed{width:0;height:10px;border:1.5px dashed;background:transparent}
+.ln-chart-legend{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px;padding-top:12px}
+.ln-chart-legend-item{display:flex;align-items:center;gap:6px;color:var(--ln-muted)}
+.ln-chart-legend-swatch{width:8px;height:8px;flex:0 0 auto;border-radius:2px}
+.ln-chart-label-value{fill:var(--ln-text,#161616);font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.ln-chart-label-meta{fill:var(--ln-muted,#707070);font-size:12px;font-variant-numeric:tabular-nums}
