@@ -2,7 +2,7 @@
 //
 // 合同正本（只读参考，未复制源代码）：
 // - `_worktrees/w3-s/crates/loom-web/src/shares.rs`：`/api/v1/shares` CRUD、公开元数据、
-//   `/s/<token>` 页面、沙箱 frame 与冻结文件；失效/撤销/未知统一 410 `share_unavailable`。
+//   `/s/<token>` 页面、沙箱 frame 与冻结文件；失效/撤销/未知统一 404 `share_unavailable`。
 // - `_worktrees/w3-s/apps/web/src/shares-client.ts`：`ShareRow` 字段与 `/s/lo_` 链接形状。
 // - `_worktrees/w3-s/crates/loom-core/src/db_shares.rs`：迁移 244、迁移前备份、回退；
 //   表里只有 `token_hash`，没有明文 token。
@@ -1019,18 +1019,18 @@ export async function L07(c) {
   const after = afterRows.find(item => item.id === row.id)
   assert.ok(after?.revokedAt, 'revoke must be recorded immediately')
   const metadata = await apiAt(c.fixture.origin, `shares/public/${created.token}`, { token: '' })
-  assert.equal(metadata.status, 410)
+  assert.equal(metadata.status, 404)
   assert.equal(metadata.json?.error?.code, 'share_unavailable')
-  await statusEvidence(c, 'revoked-public', metadata.status, 410)
+  await statusEvidence(c, 'revoked-public', metadata.status, 404)
   const unavailable = await withGuest(c, 'l07-guest', async guest => {
     const text = await expectUnavailable(guest, c.fixture.origin, created.path)
     await c.shots('link-revoked', true)
     return text
   })
-  await c.receipt('revoke', { shareId: row.id, revokedAt: after.revokedAt, publicStatus: 410, unavailableText: unavailable })
+  await c.receipt('revoke', { shareId: row.id, revokedAt: after.revokedAt, publicStatus: 404, unavailableText: unavailable })
 }
 
-// L08: approved Colab test SQL moves one share's expiry into the past; guest sees 410.
+// L08: approved Colab test SQL moves one share's expiry into the past; guest sees 404.
 export async function L08(c) {
   guard(c)
   const approved = c.options.l?.expiry?.approved === true
@@ -1063,14 +1063,14 @@ export async function L08(c) {
   assert.equal(stored.code, 0)
   assert.equal(stored.stdout.trim(), '2000-01-01T00:00:00Z')
   const metadata = await apiAt(c.fixture.origin, `shares/public/${created.token}`, { token: '' })
-  assert.equal(metadata.status, 410)
-  await statusEvidence(c, 'expired-public', metadata.status, 410)
+  assert.equal(metadata.status, 404)
+  await statusEvidence(c, 'expired-public', metadata.status, 404)
   const unavailable = await withGuest(c, 'l08-guest', async guest => {
     const text = await expectUnavailable(guest, c.fixture.origin, created.path)
     await c.shots('link-expired', true)
     return text
   })
-  await c.receipt('expiry-sql', { shareId: row.id, expiresAtBefore: row.expiresAt, expiresAtAfter: '2000-01-01T00:00:00Z', publicStatus: 410, unavailableText: unavailable })
+  await c.receipt('expiry-sql', { shareId: row.id, expiresAtBefore: row.expiresAt, expiresAtAfter: '2000-01-01T00:00:00Z', publicStatus: 404, unavailableText: unavailable })
 }
 
 // L09: never-expiring share shows 永不过期, opens, and dies only on manual stop.
@@ -1103,7 +1103,7 @@ export async function L09(c) {
   const revoked = await api(c, `shares/${row.id}`, { method: 'DELETE', token })
   assert.equal(revoked.status, 200)
   const metadata = await apiAt(c.fixture.origin, `shares/public/${created.token}`, { token: '' })
-  assert.equal(metadata.status, 410)
+  assert.equal(metadata.status, 404)
   await withGuest(c, 'l09-guest-after-stop', async guest => {
     await expectUnavailable(guest, c.fixture.origin, created.path)
     await c.shots('never-stopped', true)
