@@ -171,10 +171,12 @@ test('installed masking script hides dynamic content without changing credential
   assert.equal(overlayRoot.children.at(-1).textContent, 'W01')
   assert.equal(timers.size, 1)
   for (const callback of timers.values()) callback()
-  assert.equal(overlayRoot.children.length, 2)
+  // The badge timer removes only the badge; the single stylesheet stays.
+  assert.equal(overlayRoot.children.length, 1)
   window.__wave3Evidence.badge('W02', Date.now() + 3000)
   window.__wave3Evidence.badge('', 0)
-  assert.equal(overlayRoot.children.length, 2)
+  // badge('', 0) clears the badge too, so nothing but the stylesheet may remain.
+  assert.equal(overlayRoot.children.length, 1)
   window.__wave3Evidence.close()
   assert.equal(document.documentElement.children.length, 0)
   assert.equal(observers[0].disconnected, true)
@@ -322,7 +324,10 @@ test('invalid frame timing and failed probe do not publish video, and close stil
     else h.state.probeFailure = true
     await assert.rejects(browser.stopRecording())
     await assert.rejects(browser.close())
-    assert.deepEqual(await readdir(h.out), [])
+    // De-blinded contract: no unverified video is published, and the explicit failure receipt
+    // stays in videos/ so the failure is reviewable instead of silently erased.
+    assert.deepEqual(await readdir(h.out), ['videos'])
+    assert.deepEqual(await readdir(join(h.out, 'videos')), [`${mode}.failure.json`])
     assert.equal(h.state.closed, 1)
   }
 })
@@ -368,7 +373,8 @@ test('sub-100ms compositor jitter is dropped, while negative stamps and real rew
     if (next !== null) await bad.emit('Page.screencastFrame', frame(next, 3)) // 100.25ms, 101ms and 300ms rewinds
     await assert.rejects(failing.stopRecording(), /not increasing/)
     await assert.rejects(failing.close())
-    assert.deepEqual(await readdir(bad.out), [])
+    assert.deepEqual(await readdir(bad.out), ['videos'])
+    assert.deepEqual(await readdir(join(bad.out, 'videos')), [`${mode}.failure.json`])
   }
 })
 
@@ -380,10 +386,12 @@ test('five minute limit is explicit failure, never silent truncated acceptance',
   for (const callback of [...h.timers]) callback()
   await assert.rejects(browser.stopRecording(), /duration limit/)
   await assert.rejects(browser.close())
-  assert.deepEqual(await readdir(h.out), [])
+  // A truncated recording is never presented as acceptance: no mp4 exists, only the receipt.
+  assert.deepEqual(await readdir(h.out), ['videos'])
+  assert.deepEqual(await readdir(join(h.out, 'videos')), ['limit.failure.json'])
 })
 
-test('start failure, missing timestamps, short clips and encoder errors clean raw captures', async t => {
+test('start failure, missing timestamps, short clips and encoder errors publish no video and keep a failure receipt', async t => {
   for (const mode of ['start', 'timestamp', 'short', 'encoder']) {
     const h = await harness(t)
     if (mode === 'encoder') h.dependencies.run = async () => { throw Error('private encoder stderr') }
@@ -402,7 +410,12 @@ test('start failure, missing timestamps, short clips and encoder errors clean ra
     await assert.rejects(browser.close())
     assert.equal(h.timers.size, 0)
     assert.equal(h.listeners.get('Page.screencastFrame').size, 0)
-    assert.deepEqual(await readdir(h.out), [])
+    const published = await readdir(join(h.out, 'videos'))
+    // Never a fabricated video: only the explicit receipt, plus raw frames for the
+    // encoder failure path so the recording stays reconstructable.
+    assert.deepEqual(published.filter(name => name.endsWith('.mp4')), [])
+    assert.ok(published.includes(`${mode}.failure.json`), 'every failure keeps a reviewable receipt')
+    assert.equal(published.includes(`${mode}.frames`), mode === 'encoder', 'only encoder failures retain raw frames')
   }
 })
 

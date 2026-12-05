@@ -123,7 +123,15 @@ for (const status of [null, '', 'garbage\n', '1.5\n', '-1\n', '256\n', '0\n0\n',
     spawn: fakeSpawn(cast(), 0, (_command, args) => { path = statusPathFrom(args) }, null, status) })
   assert.equal(result.exitCode, null); assert.equal(result.reason, 'command-completion-unproven')
   assert.equal(existsSync(path), false)
-  assert.deepEqual(await readdir(join(out, 'terminal')), [])
+  // De-blinded contract: an unproven status publishes no accepted cast/log evidence, but the
+  // raw capture, recorder stderr and redacted failure diagnostics stay reviewable.
+  assert.deepEqual((await readdir(join(out, 'terminal'))).sort(), ['S01.capture.log', 'S01.diag.json', 'S01.stderr.log'])
+  const diagnostics = JSON.parse(await readFile(join(out, 'terminal', 'S01.diag.json'), 'utf8'))
+  assert.equal(diagnostics.exitCode, null); assert.equal(diagnostics.signal, null)
+  assert.equal(diagnostics.reason, 'command-completion-unproven'); assert.equal(diagnostics.evidenceStatus, 'fail')
+  // Recorder stderr is retained for diagnosis, but only inside terminal evidence, never published as output.
+  assert.equal(diagnostics.recorder.stderrTail, 'diagnostics must never be published')
+  assert.equal(result.castPath, null); assert.equal(result.logPath, null)
 })
 
 test('recorder failure cannot use a private zero as completion proof', async t => {

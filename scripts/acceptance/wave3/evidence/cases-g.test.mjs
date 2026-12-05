@@ -57,10 +57,12 @@ test('each protocol extracts its first streamed content', async () => {
 })
 
 test('non-200, redirect and stream-without-content are failures with fixed reasons', async () => {
-  const status = await probeGateway('chat', { apiKey: FAKE_KEY, fetchImpl: async () => ({ status: 500, body: sseBody([]) }) })
+  // De-blinded: a failed probe keeps status, statusText and body so the real cause stays reviewable.
+  const status = await probeGateway('chat', { apiKey: FAKE_KEY, fetchImpl: async () => ({ status: 500, statusText: 'Internal Server Error', text: async () => 'upstream said no', body: sseBody([]) }) })
   assert.deepEqual({ ok: status.ok, reason: status.reason, status: status.status }, { ok: false, reason: 'status', status: 500 })
-  const redirect = await probeGateway('chat', { apiKey: FAKE_KEY, fetchImpl: async () => ({ status: 302, body: sseBody([]) }) })
-  assert.equal(redirect.reason, 'redirect')
+  assert.equal(status.body, 'upstream said no'); assert.equal(status.statusText, 'Internal Server Error')
+  const redirect = await probeGateway('chat', { apiKey: FAKE_KEY, fetchImpl: async () => ({ status: 302, statusText: 'Found', text: async () => 'moved', body: sseBody([]) }) })
+  assert.equal(redirect.reason, 'redirect'); assert.equal(redirect.status, 302); assert.equal(redirect.body, 'moved')
   const empty = await probeGateway('chat', { apiKey: FAKE_KEY, fetchImpl: async () => ({ status: 200, body: sseBody(['data: {"choices":[{"delta":{}}]}\\n\\n']) }) })
   assert.equal(empty.reason, 'no-first-token')
   assert.equal(empty.ok, false)
@@ -88,9 +90,13 @@ test('gemini request keeps the key in the header only; origin policy stays fixed
   assert.throws(() => buildStreamRequest('chat', { apiKey: '' }))
 })
 
-test('formatProbeRow prints only protocol, status, latency and ok', () => {
+test('formatProbeRow prints protocol, status, latency and ok, plus redacted failure diagnostics', () => {
   assert.equal(formatProbeRow({ protocol: 'chat', status: 200, firstTokenMs: 42, ok: true }), 'protocol=chat status=200 first_token_ms=42 ok=true')
-  assert.equal(formatProbeRow({ protocol: 'gemini', status: 500, firstTokenMs: null, ok: false }), 'protocol=gemini status=500 first_token_ms=none ok=false')
+  const failure = { protocol: 'gemini', status: 500, statusText: 'Internal Server Error', body: 'upstream said no', firstTokenMs: null, ok: false, reason: 'status' }
+  assert.equal(formatProbeRow(failure), `protocol=gemini status=500 first_token_ms=none ok=false diagnostics=${JSON.stringify(failure)}`)
+  // The real HTTP status/reason/body stay reviewable instead of collapsing into one fixed short code.
+  assert.ok(formatProbeRow(failure).includes('"reason":"status"'))
+  assert.ok(formatProbeRow(failure).includes('"body":"upstream said no"'))
 })
 
 test('G01 passes on four healthy protocols, records status/latency only and never leaks the key', async () => {
