@@ -791,7 +791,7 @@ fn routes(state: WebState) -> Router {
         .route("/api/v1/shares/public/{token}", get(shares::public_metadata))
         // Same-origin content hrefs for the public page's frozen entry list.
         .route("/s/{token}/file/{*path}", get(shares::public_file))
-        .route("/s/{token}", get(index))
+        .route("/s/{token}", get(share_index))
         .route("/s/{token}/frame", get(shares::public_frame))
         .route("/api/v1/login", post(login))
         .route("/api/v1/login-ticket", post(redeem_login_ticket))
@@ -2474,6 +2474,14 @@ async fn member_events(state: WebState, session: Arc<Session>, headers: HeaderMa
 
 async fn index(State(state): State<WebState>) -> Response {
     static_file(&state, "index.html").await
+}
+async fn share_index(State(state): State<WebState>, Path(token): Path<String>) -> Response {
+    let available = shares::is_public_share_available(&state, &token);
+    let mut response = static_file(&state, "index.html").await;
+    if !available && response.status() == StatusCode::OK {
+        *response.status_mut() = StatusCode::NOT_FOUND;
+    }
+    response
 }
 async fn preview_shell(State(state): State<WebState>) -> Response {
     static_file(&state, "preview.html").await

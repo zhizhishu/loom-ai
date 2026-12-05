@@ -370,6 +370,11 @@ pub(crate) async fn revoke_share(
     }
 }
 
+/// True when `token` resolves to an active, unrevoked, unexpired public share.
+pub(crate) fn is_public_share_available(state: &WebState, token: &str) -> bool {
+    find_authorized_share(state, token).is_ok()
+}
+
 /// `GET /api/v1/shares/public/{token}`: public metadata for the share page,
 /// exactly the S2 `PublicShareContent` — title, kind, inline markdown body for
 /// markdown shares, the frame path for page shares, and the copy's frozen
