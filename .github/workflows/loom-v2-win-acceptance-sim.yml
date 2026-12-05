@@ -19,30 +19,9 @@
 # It never publishes, releases, deploys or promotes a channel. Inputs name an existing run
 # and its commit; the artifact id is resolved read-only from that run's artifact metadata.
 #
-# Two event shapes, two sources of the package, never a third:
-#   * workflow_dispatch - the operator names package_commit + source_run_id; that exact run
-#     must be completed and must carry loom-personal-preview-windows-<package_commit>.
-#   * push to loom/trial-* - there are no inputs, and the only acceptable package is the one
-#     built FROM THIS PUSH. So package_commit is github.sha (never the dispatch default) and
-#     the source run is discovered: the "LOOM V2 Windows isolated E3" run whose head_sha is
-#     this commit. The preflight then WAITS for that E3 run to reach
-#     status=completed/conclusion=success and only afterwards resolves its exact
-#     loom-personal-preview-windows-<github.sha> artifact. A missing run, a failed E3, a
-#     timeout or a missing/expired artifact fails fast; an artifact of another run or another
-#     commit is never substituted.
-#
-# Do not try to express "empty on push" as a GitHub expression. Expressions treat '' as falsy,
-# so `github.event_name == 'push' && '' || inputs.source_run_id` returns the dispatch default
-# on a push and the pushed commit would be tested against the old preview. The job env maps
-# LOOM_SOURCE_RUN_ID straight to inputs.source_run_id, and the preflight DROPS it whenever
-# GITHUB_EVENT_NAME is push before it can be used.
-#
-# Why waiting cannot loop or wedge: this workflow is push-triggered too, but it waits on the
-# E3 workflow (workflow-file path + name + head_sha filtered), never on itself, and the loop
-# is bounded by LOOM_E3_WAIT_TIMEOUT_SECONDS (default 6000 s) and fails when that budget is
-# spent. E3 has its own concurrency group with cancel-in-progress: true, so a superseded E3
-# for an older loom/trial-* push is cancelled rather than run alongside this wait; only a
-# success conclusion is ever accepted.
+# Manual only: the operator must supply the candidate commit and source run.
+# Historical push-resolution code below remains inert; no push trigger is registered.
+# No default may silently select an obsolete candidate.
 #
 # The four timeouts are one arithmetic and
 # scripts/lib/loom-v2-win-acceptance-harness.test.mjs pins it in seconds:
@@ -58,38 +37,24 @@
 name: LOOM V2 Windows install-only acceptance
 
 on:
-  # workflow_dispatch needs the workflow on the default branch, so a trial branch
-  # could never be dispatched. A push to loom/trial-* runs the same install-only acceptance;
-  # push carries no inputs, so the push path resolves the package from the event itself
-  # (github.sha) and discovers the E3 run for that head sha in the preflight step, discarding
-  # any source_run_id input it may have been handed. Only workflow_dispatch uses the inputs
-  # declared below.
-  push:
-    branches:
-      - 'loom/trial-*'
   workflow_dispatch:
     inputs:
       package_commit:
         description: Candidate commit embedded in loom-personal-preview-windows-<commit>
         type: string
         required: true
-        default: '864537843aefe88b45b677a50841e776d397ad00'
       source_run_id:
         description: Existing Actions run that uploaded that personal preview artifact
         type: string
         required: true
-        default: '46141704596'
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  # A dispatch is identified by the run+commit the operator named; a push by the commit it
-  # tested. Concurrency groups cannot reference the job env, so the event split is repeated
-  # inline: on push package_commit is github.sha, so the group is per-commit.
-  group: loom-win-acceptance-install-only-${{ github.event_name == 'push' && github.sha || inputs.package_commit }}-${{ github.event_name == 'push' && github.run_id || inputs.source_run_id }}
-  cancel-in-progress: false
+  group: loom-win-acceptance-install-only-${{ inputs.package_commit }}-${{ inputs.source_run_id }}
+  cancel-in-progress: true
 
 jobs:
   windows-install-only-acceptance:
@@ -471,7 +436,7 @@ jobs:
           name: loom-win-acceptance-install-only-${{ github.event_name == 'push' && github.sha || inputs.package_commit }}
           path: ${{ runner.temp }}/loom-win-acceptance-install-only/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 7
 
       - name: Summarize the install-only acceptance
         if: always()

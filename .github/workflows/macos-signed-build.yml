@@ -229,7 +229,7 @@ jobs:
             dist/latest-mac.yml
             dist/signing-report-*.txt
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
 
   assemble:
     needs: build

@@ -1,0 +1,28 @@
+appId: ${APP_ID}
+name: D2 I06 invalid deep link must land on home
+---
+# Runner pre-step BEFORE this flow: while the app sits on the Notes DETAIL
+# screen left by 04-deep-link-valid, run:
+#   xcrun simctl openurl booted 'loom://thread/not/valid'
+#
+# Requirement under test (I06, invalid id): an invalid thread id opened from a
+# detail screen must send the app back to HOME — it must not stay parked on
+# the detail screen and must not crash. The list header (SIGN OUT) plus the
+# first fixture row prove the home screen; no test-side Back/openLink is used,
+# so the link itself has to produce home.
+#
+# NOTE: this assertion can expose an existing app failure. The current app
+# code returns early on unrecognized routes (apps/mobile/app/_layout.tsx,
+# visit()), which parks the app on the Notes detail screen; that business
+# fix is out of scope for these flows and was deliberately not made here.
+# Validated statically only — unrun, not accepted until the macOS runner.
+- extendedWaitUntil:
+    visible: 'SIGN OUT|Sign out'
+    timeout: 20000
+- scrollUntilVisible:
+    element: '.*Mock Host - Planning.*'
+    direction: UP
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: I06-invalid

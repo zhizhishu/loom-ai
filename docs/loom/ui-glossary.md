@@ -1,14 +1,122 @@
-# LOOM 界面术语对照表（线 U · 已批准实施版）
+# LOOM 界面术语与文案权威表（线 U · U1 落地稿）
 
-**状态：用户已批准术语与实施；最终以用户审阅为准，尚非最终验收通过。** 扫描器互审通过；UI 互审提出 3 项实质问题，正在返工。本表固定用词和扫描规则，不代表所有页面已经迁移。
+**状态：未获用户批准，不代表验收通过。** 本表由 U1 按上游 Mikka 文案规范照抄/适配整理；旧稿里「用户已批准术语与实施」「已批准实施版」一类说法已删除，没有任何用户批准记录支持它们。本轮实跑项与仍待跑项分开列在文末检查记录里；旧段是 w3-u 线的历史记录，本轮未重跑。
+
+**术语权威是本文件。** 上游来源、SHA-256 与完整 MIT 许可见 [mikka-LICENSE.md](mikka-LICENSE.md)。机器可读的禁用词表仍只在 §禁用词清单 的 JSON 块里，`scripts/acceptance/wave3/ui-term-scan.mjs` 从那里读取；U1 不改该脚本，也不复制第二份词表。
 
 范围：`apps/web/src`、`apps/desktop/src/renderer/src/loom-native`、`apps/desktop/src/renderer/src/locales`；报错入口另查 `apps/desktop/src/renderer/src/error-message.ts`。下表保留旧词作为对照基线，位置已按本次读到的当前代码更新：第一阶段指向新文案，第二阶段仍指向待改旧文案；旧全局译文不是已迁移证据。UI 正在返工，最终由总指挥重跑并补记。
+
+## 0. 术语权威（照抄/适配自 Mikka；来源见 [mikka-LICENSE.md](mikka-LICENSE.md)）
+
+上游 = 只读快照 `_artifacts/reference-repos/mikka-current`（HEAD `a7d2d4c8`）的
+`docs/design/glossary.md:13-17`、`:92-110`、`:116-131`、`:255` 与 `docs/design/copy.md:9-91`。
+「LOOM 现状」列是本轮 `grep` + JSON 基础检查读到的真实文案与真实计数，**不是迁移完成的证据**。
+
+| 词 | 中文 | English | 是什么 | LOOM 现状（未迁移即待办） | 上游依据 |
+| --- | --- | --- | --- | --- | --- |
+| **Bot** | Bot | Bot | 跟人聊天、按任务派出线程的实体；一个群聊里可以有多个 | 界面仍叫「助手 / Assistant」（`PRODUCT.md:11`；`en.json` 198 个含「助手」的键）。`en.json` 另有「渠道 Bot」= 对外发布身份（如 `en.json:1336`），语义不同，两者不得混用 | `glossary.md:13` |
+| **群聊** | 群聊 | Group chat | 一个群里多个 Bot 对话 | 已用：`loom-native/RoomDialog.tsx:407`「群聊成员」、`:226`「开始一段新协作」 | `glossary.md:15` |
+| **Agent** | Agent | Agent | 真正跑线程的编码 Agent（Claude Code、Codex…）；Bot 不跑线程，只派出 | 混用：「智能体」与「Agent」并存（`shared/execution-presentation/index.ts:363-380`）；另有「运行端 / AI engine」55 个键指同一执行方 | `glossary.md:123` |
+| **线程** | 线程 | Thread | 人打开、命名、回复的那一条；由若干「运行」组成 | 仍叫「对话」（99 键）与「会话」（136 键），英文混用 chat/thread/conversation。目录英文沿用 Conversations（与上游一致） | `glossary.md:14`；`copy.md:34`（C-09） |
+| **运行** | 运行 | Run | 一次执行；线程 = 根运行 + 续跑/重试 | 协议 `status` 6 值不改（见 §1）；显示词混用「执行中/运行中」 | `glossary.md:17`；`:92-110` |
+| **任务** | 任务 | Task | 有编号、标题、负责人和状态的工作项 | 已用「任务」；任务状态词与运行结果词不得互借（上游 `glossary.md:66-90`） | `glossary.md:16` |
+| **成果** | 成果 | Artifact | 线程产出、供人查看或接受的东西（验收、PR、文档、网页） | **LOOM 指定覆盖**：上游 `glossary.md:122` 要求 Artifact 不译并明确排除「成果」；本仓产品词是「成果」（`PRODUCT.md:27`），故中文用「成果」、英文仍用 Artifact。本轮将 55 个含「成果」的键里 43 个的英文值逐条改为 Artifact，12 个本来就写 artifact/artifacts；另有 8 个「产物」键本来就用 Artifact。`交付/交付物` 是另一个词，本轮不动 | `glossary.md:122`（覆盖已注明） |
+| **电脑** | 电脑 | Computer | Bot 的云端桌面；**不是**浏览器 | 已用「电脑」（100 键）；旧说法 Host/主机 见历史段 | `glossary.md:127` |
+| **设备** | 设备 | Device | 人自己的电脑/服务器，跑自己的 Agent；**不是**电脑（云端桌面） | 已用「设备」（87 键）；旧说法 执行节点/Node 见历史段 | `glossary.md:255` |
+
+**不要用的词**（`glossary.md:132-150` 适配）：「对话」「会话」都不指线程（会话只留登录会话）；
+「执行器 / harness」不指 Agent（R-43，门禁会拦）；「E2B」不指机器；「Bot 的线程 / 所属 Bot」错，
+写「<Bot> 派出的线程」；「尝试 / attempt」不出现在 UI；「运行中 / 排队中」不是任务状态。
+
+## 1. 运行结果 8 态（协议枚举不改）
+
+上游 `glossary.md:92-110` 的 8 态表。LOOM 的协议枚举仍是 `queued | running | waiting | succeeded |
+failed | cancelled`（Core 合同，U1 不改），本节只定义**显示词**与它的映射。现用标签位置：
+`apps/desktop/src/shared/execution-presentation/index.ts:262-310`（`agentRunPresentation`）、
+`:362-380`（`agentRunWaitDetail`），测试 `run-wait.test.ts:8-15`。
+
+| 结果 | 中文 | English | LOOM 协议判据（不改枚举） | 现用标签 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| running | 运行中 | Running | `status='running'`（开始时先显示启动中；恢复中另标） | 执行中 / 启动中… / 正在恢复 | 词表已定，标签待跨队改 |
+| queued | 排队中 | Queued | `status='queued'` | 启动中… / 执行中 | 同上 |
+| waiting | 等你回复 | Needs your reply | `status='waiting'` 且不命中下方 blocked 的判据 → 默认「等你回复」；原因已知时用更具体的词（`approval` → 等待审批，`user_input` → 等待用户）；未列出的 `waitReason` 落到这个默认值，不得空白 | 等待审批 / 等待用户 / 等待处理 | 同上 |
+| done | 完成 | Done | `status='succeeded'` | 已完成 | 同上 |
+| failed | 失败 | Failed | `status='failed'` 的**终态优先**：先判 failed，任何 `terminalReasonCode`（含 `runtime_interrupted`）都归这里，只是原因词不同；不让 `runtime_interrupted` 把终态改写成别的结果 | 失败 + 原因（现状：`runtime_interrupted` 先命中，显示「执行已中断」，属跨队标签待改） | 同上 |
+| blocked | 受阻 | Blocked | **仅限** `status='waiting'` 且 `waitReason ∈ recovery_blocked / network_recovery_blocked / unknown_action_outcome`；不接收 `failed` 终态 | 需要处理 / 结果待确认 | 同上 |
+| idle | 暂不处理 | On hold | LOOM 协议没有「空转」态，不推断；`context_compaction`、`skill_projection_drain` 不是 idle，仍属运行中 | 无（不造键） | 无对应协议状态 |
+| ended | 已结束 | Ended | `status='cancelled'`（`planned_shutdown_cancelled` 显示「已停止」） | 已取消 / 已停止 | 同上 |
+
+两条硬规则照抄上游：
+
+- 运行结果不是任务状态，任务状态也不是运行结果（`glossary.md:88`）。任务状态词不在本单元范围。
+- 请求抛错 ≠ 成功 ≠ 失败：`delivery_unknown` / `unknown_action_outcome` / `recovery_blocked` 一律说
+  「未确认 / 待确认」，不写「失败」或「已成功」（`copy.md:53-64`）。LOOM 已有同款写法：
+  `en.json`「撤回结果尚未确认，请恢复连接后重试。」、「消息发送结果未确认。请先查看会话…」。
+
+## 2. 文案规则（C-01…C-09，逐条适配）
+
+| 规则 | 要求（LOOM 适配后） | 上游 | 机器可查 |
+| --- | --- | --- | --- |
+| C-01 | 状态行不是句子：写当前状态或结果，不写过程、不解释原因 | `copy.md:9` | 人工 |
+| C-02 | 不口语化：不写「没能」「没发出去」「打不开了」，句末不写「吧/呢/哦/啊」 | `copy.md:11` | `scripts/check-copy.mjs` |
+| C-03 | 不道歉、不卖萌、不幽默：不写「抱歉」「请稍等」「请稍候」「Oops」 | `copy.md:13` | `scripts/check-copy.mjs` |
+| C-04 | 「请」按场景：旁边有重试或对应按钮 → 不写「请重试」，只留状态+影响；要用户去界面外做 → 保留并写完整；没有按钮也没有下一步 → 保留「请稍后重试」；按钮/标签/占位/标题 → 不写「请」 | `copy.md:15-28` | 部分（显式名单，见 §4） |
+| C-05 | 不指责用户：写「标题不能为空」，不写「你忘了填」 | `copy.md:29` | 人工 |
+| C-06 | 用界面上同一个词：触发是「分享」，反馈就用「分享」；LOOM 里等于复用同一个中文键 | `copy.md:30` | 人工 |
+| C-07 | 现在时写仍然成立的状态，过去时写已经发生的事件 | `copy.md:31` | 人工 |
+| C-08 | 具体：能写数字、对象就写；「出错」「异常」只作确实无法归因时的兜底 | `copy.md:32` | 人工 |
+| C-09 | 线程不写「对话」：线程、Bot 的聊天、目录、新建入口一律「线程」；「群聊」仍是群聊；只有「对话框」保留两个字；「会话」只指登录会话 | `copy.md:34` | 人工 + 词表（§0）；暂不塞进 `forbiddenTerms`，否则会和他线未迁移页面冲突 |
+
+错误状态照抄 `copy.md:38-51`：**发生了什么 + 影响 + 下一步**，「影响」不能省；下一步由谁承担看 C-04。
+
+| 场景 | 现文案 | 判定 |
+| --- | --- | --- |
+| 读取失败，旁边没有按钮 | `loom-native/ControlPanel.tsx:101`「自动协作状态读取失败，请重试。」 | C-04 第 3 类，合法 |
+| 失败，同块里就有重试按钮 | `loom-native/ConversationView.tsx:513`「请求失败，请稍后重试。」+ 按钮「重试此回复」 | C-04 第 1 类，违反；该文件属禁区，进 §3 |
+
+空状态与按钮照抄 `copy.md:66-79`：一句话说这里会有什么 + 一个动作；按钮写具体动作
+（「停止分享」「重新复制」「打开设置」），不写「确定/是/好」；破坏性动作在右并与取消成对。
+
+## 3. 跨队待改（本单元不改，逐条证据）
+
+U1 只拥有术语/文案文档、`scripts/check-copy.mjs`、`locales/en.json` 与译文运行时。下面每条都要
+对应文件的所有者改，**不得**当成 U1 已修：
+
+| 问题 | 位置 | 建议 |
+| --- | --- | --- |
+| C-04 第 1 类（有重试按钮还写「请稍后重试」） | `loom-native/ConversationView.tsx:513`（禁区文件） | 改「请求失败，输入已保留。」，动作交给「重试此回复」按钮；另外这句原文**不是** `en.json` 的键（全仓 `grep` 未见），英文界面会直接显示中文，补键或改文案时一并处理 |
+| C-04 第 1 类（旁边是「刷新」按钮） | `loom-native/my-shares.tsx:54-56` | 改「分享列表读取失败。」，动作交给「刷新」 |
+| C-03「请稍候」当状态 | `loom-native/ComputerPanel.tsx:223`、`loom-native/startup-shell.tsx:336` | 改「正在连接屏幕…」「正在准备…」这类状态行 |
+| C-03「请稍候」在错误正文 | `apps/web/src/WebConnectionRecovery.tsx:54`、`apps/web/src/main.tsx:385,395` | 改「正在恢复未完成的操作，完成后会自动继续。」 |
+| C-02 口语（已是孤儿键，全仓无调用） | `en.json:2018`「还没能完成首次配置」、`en.json:5676`「没能确认这台电脑的状态；请重新检查连接。」 | 按 `docs/ui/README.md:19` 不删既有键，去留由主线决定 |
+| R-44 标题写问候 | `loom-native/FirstRunOnboarding.tsx:228` `<h1>欢迎来到 LOOM</h1>` | 标题写这里是什么（「首次配置」「LOOM」），不写欢迎 |
+| 术语迁移 | 「对话」99 键、「助手」198 键、「运行端」55 键、「会话」136 键（`en.json` 本轮计数） | 涉及禁区 `ConversationView.tsx`、`LoomApp.tsx` 等；按 §0 分批迁移，中文键改了必须同时补英文 |
+| 8 态标签落地 | `shared/execution-presentation/index.ts:262-310` + `run-wait.test.ts:8-15` | 共享给 mobile/feishu，U1 不扩范围；改标签要同步测试 |
+| 文案绕过翻译路径 | `FirstRunOnboarding.tsx:25` `label:'欢迎'`、`ConversationView.tsx:491` `title/aria-label="复制消息"`、`LoomApp.tsx:460` `title="保留能力修改？"`、`PanelResizeHandle.tsx:68`、`PendingInbox.tsx:59`、`RoomDialog.tsx:226,407`、`SettingsPage.tsx:445` | 接 `t()`/`uiAttribute`/`UiText`，再补英文键 |
+
+## 4. 门禁 `scripts/check-copy.mjs`（Mikka `scripts/check-copy.mjs` 的 LOOM 移植）
+
+`node scripts/check-copy.mjs`。只拦脚本能确定的违规，不猜「请」该不该写（同上游 `copy.md:129-148`）。
+
+查：`locales/en.json` 解析失败、顶层重复键、键首尾空格、空键/空值、值含汉字、`{0}` 占位符与中文键
+不一致（即「断键/缺译」的脚本可查部分）；C-02 口语、C-03 道歉（中文键与英文值）、R-40 感叹号、
+R-43 `harness`/「执行器」；显式名单 `retryTexts`（旁边有重试或对应按钮的文案不得写「请重试」/
+`try again`，名单里的键必须存在）、`labelTexts`（按钮/标签/占位/标题不得含祈使「请」）、
+`headlineTexts`（标题不写问候）；并校验本文件 §禁用词清单 的 JSON 块仍可解析、仍含 `runtime` 与
+`导出数据库快照`（防止改文档时弄坏禁区扫描器的唯一输入）。
+
+不查：完整句里「请」该留不该留（看组件里有没有按钮，人工按 C-04）、英文缩写、状态行有没有给出
+下一步、术语迁移（那是 §0 与 `ui-term-scan.mjs` 的 `forbiddenTerms` 的事，本脚本不复制第二份词表）、
+源码提取（`ui-term-scan.mjs` 用 TypeScript AST 负责，本脚本不建第二套解析器）。
+
+退出码：0 无问题；1 有违例（跨队文件里的照样列出，不做文件级豁免）；2 解析/配置错误。唯一的语义
+豁免是 R-43 的产品名 `DeepSeek Harness`（逐项白名单 + 原因），它是产品名，不是「执行器」的别名。
 
 ## 用词与出现位置
 
 为便于阅读，表中 `N/` = `apps/desktop/src/renderer/src/loom-native/`，`W/` = `apps/web/src/`，`L/` = `apps/desktop/src/renderer/src/locales/`。
 
-| 旧词基线 | 已批准中文 | 已批准英文 | 当前代码位置（文件:行） | 阶段与说明 |
+| 旧词基线 | 目标中文 | 目标英文 | 当前代码位置（文件:行） | 阶段与说明 |
 | --- | --- | --- | --- | --- |
 | 业务原文检查 / 检查业务原文 | 查看成员内容 | View member content | `W/AdminConsole.tsx:323,335,337`；`L/en.json:6318` | 第二阶段；B 线文件只记录，不修改 |
 | 业务表原文 | 内容明细 | Content details | `W/AdminConsole.tsx:360` | 第二阶段 |
@@ -34,7 +142,7 @@
 - 用户名字、路径、模型名、消息、原始诊断、API 字段、代码标识不翻译。不能把调用异常直接判定为“保存失败”；结果未确认要保留“未确认”。
 - 第一阶段不写 `AdminConsole.tsx`、`AuthAccountSection.tsx`、`WebLogin.tsx`、`MemoryLibrary.tsx`、`MemoryReviewDialog.tsx`、`apps/web/src/client.ts`、`apps/web/src/main.tsx`；它们的命中仍需报告，不伪装成诊断白名单。
 
-## 禁用词清单（已批准，扫描器唯一输入）
+## 禁用词清单（机器可读唯一输入；U1 未获用户批准，也不改这份词表）
 
 `scripts/acceptance/wave3/ui-term-scan.mjs` 从下列 JSON 代码块读取，不在脚本中维护第二份词表。仅匹配界面文案，英文不区分大小写、按独立单词匹配（不命中 `runtimeKind`、`NodeJS`、`host_name`）；不是代码重命名清单。Host/Core/Node 命中后按上表语境人工判断，不能批量替换。
 
@@ -144,7 +252,7 @@
 | `N/settings-sections.test.ts:32` | 同步分组搜索名称，保持四个设置分区的匹配断言。 |
 | `S/ui-term-scan.mjs:22,77,136-180` | 从本表读规则，仅提取 UI 文案并输出真实行号，遗留命中保持非零。 |
 | `S/ui-term-scan.test.mjs:9-108` | 用内存夹具覆盖词边界、提取范围、行号、白名单与报告退出码。 |
-| `docs/loom/ui-glossary.md:1-28` 及下列检查记录 | 固定已批准映射，补当前代码位置、逐文件原因、待办和真实证据。 |
+| `docs/loom/ui-glossary.md:1-28` 及下列检查记录 | 固定 w3-u 线的映射，补当前代码位置、逐文件原因、待办和真实证据。 |
 
 ## 参考与复用依据
 
@@ -154,7 +262,7 @@
 - 仓内 `apps/desktop/src/renderer/src/interface-language-catalog.test.ts:13-49`：复用 TypeScript AST 遍历与 `t`、`uiAttribute`、`UiText` 入口识别方式；`translateUi` 按实际签名取第二参数。所需 TypeScript 已存在，无需新依赖。
 - 附录 R 仅查线 U：采用同动作同词、状态/影响/下一步、产品与内部术语分开；不照搬 Mikka 的线程/Bot 分层。worktree 的 `reference/` 不存在，使用派工指定本地只读快照。MIT 依据根 `LICENSES.md`。
 
-## 检查与互审记录（返工后已重跑，待总指挥批准）
+## 检查与互审记录（w3-u 线记录，由该线执行；U1 本轮未重跑）
 
 以下由队长在当前工作树实际运行；文档工兵只核对代码与清单，扫描配置和脚本在互审后未改。
 
@@ -224,7 +332,7 @@ Web 第二次落盘后又出现 4 个键，已当轮补上：`导出覆盖这个
 
 | 当前文件 | 一句话原因 |
 | --- | --- |
-| `L/en.json` | 禁词清零与双语补齐：281 行旧值改写，新增键全部由本工兵写入（含 Web 动态错误），另四处结果性翻译与 14 行复数一致原位修；当前 6699 个键、HEAD 6582，净增 117。 |
+| `L/en.json` | 禁词清零与双语补齐：281 行旧值改写，新增键全部由本工兵写入（含 Web 动态错误），另四处结果性翻译与 14 行复数一致原位修；**以下数字是该线收尾时点的历史快照，不是当前值**：当时 6699 个键、HEAD 6582，净增 117；现行 catalog 为 6705 键（U1 本轮实测，键与顺序未变）。 |
 | `N/AssistantCapabilityEditor.tsx` | 配置预览提示由运行端改 AI 引擎（`当前 AI 引擎不提供统一配置预览…`），未新增诊断内容。 |
 | `N/AssistantCapabilityPicker.tsx` | 原生发现失败句与创建时的 hook 校验提示由运行端改 AI 引擎，并接入 `uiAttribute`。 |
 | `N/CapabilityLibrary.tsx` | Hook 帮助句把运行端改 AI 引擎（`分配前仍需审阅正文、工作区和 AI 引擎`），同文件其他标签未改。 |
@@ -255,3 +363,21 @@ Web 第二次落盘后又出现 4 个键，已当轮补上：`导出覆盖这个
 | `W/AdminConsole.test.tsx`（新增） | 管理台新文案与诊断详情测试。 |
 | `W/AuthAccountSection.test.tsx`（新增） | 账号页表单/解绑/错误展示测试。 |
 | `docs/loom/ui-glossary.md` | 第二阶段记录与 31 文件附表（本工兵）。 |
+
+## U1 检查记录（2026-12-05，本轮实跑，就在 w7-a3-delivery）
+
+上面各段是 w3-u 线的历史记录，U1 未重跑也没改它们的结论；本节只记 U1 本轮的真实输出。
+
+**已跑（真实退出码）**：
+
+- `node --check scripts/check-copy.mjs`：退出 0。
+- `node scripts/check-copy.mjs`：**退出 1，7 条**，全部在 §3 跨队清单里，`en.json` 本身 0 条：C-03「正在恢复未完成的操作，请稍候。」「请稍候」；R-44「欢迎来到 LOOM」；C-02「还没能完成首次配置」「没能确认这台电脑的状态；请重新检查连接。」；C-04「分享列表读取失败，请重试。」（中英各一条）。门禁不自带文件级豁免，所以跨队命中如实报红。
+- `git diff --check`：退出 0。`git diff --numstat`：`en.json` 43/43（纯值改写，键与顺序不变），本文件 114 增 6 删。
+- JSON 基础验证（本轮）：`en.json` 6705 键（改前改后同数）；`grep -o '^  "[^"]*":' | sort | uniq -d` 无输出（无重复键；有一个键含 `"` 字符，grep 计数为 6704，以 JSON 解析的 6705 为准）；值含汉字 0、占位符不一致 0、空值 0、键首尾空格 0（后四项由门禁脚本逐键检查）。
+- 机读契约：禁用词 JSON 块与 HEAD 逐字节相同（45 行，SHA-256 `304de1f1dde251e0f271eac125f8b4c192686813292e00b27e2961ca687cc9c4`），仍含 `runtime`、`导出数据库快照` 与 3 条 `diagnosticAllowlist`。
+
+**没跑（不冒充通过）**：
+
+- `pnpm typecheck`、`pnpm exec vitest run apps/desktop/src/renderer/src/interface-language-catalog.test.ts`：本工作树没有 `node_modules`，且本轮授权只到基础检查。**静态调用点“无断键/无缺译”仍未验证**，只证了 catalog 结构与值本身；由能装依赖的主线重跑。
+- `node --test scripts/acceptance/wave3/ui-term-scan.test.mjs` 与 `node scripts/acceptance/wave3/ui-term-scan.mjs`：在全局禁区 `scripts/acceptance/wave3/` 内，U1 不改也不跑；JSON 块未变是间接保护，仍需该线重跑确认。
+- 未跑 cargo、服务、真机 UI；未新增依赖；未 push、未 commit。
