@@ -128,6 +128,36 @@ jobs:
             echo "::error::Expected at least two passing runtime missing-install hint tests, got ${passed:-none}." >&2
             exit 1
           fi
+      # Server packaging needs this same native Pi closure and refuses to start without it; stage
+      # it in RUNNER_TEMP so the recorded Server manifest never sees an in-repo Pi tree. The full
+      # helper build stays after the Server preview (scripts/lib/linux-personal.test.mjs:583).
+      - name: Build the native Pi launcher
+        run: cargo +1.97.1 build --locked -p loom-pi-launcher --bins
+      - name: Install pinned Pi source
+        run: |
+          set -euo pipefail
+          : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
+          pi_source="$RUNNER_TEMP/loom-pi-source"
+          mkdir -p "$pi_source"
+          cp scripts/runtime/pi-source/package.json scripts/runtime/pi-source/package-lock.json "$pi_source/"
+          ( cd "$pi_source" && npm ci --ignore-scripts --no-audit --no-fund )
+      - name: Stage and verify embedded Linux Pi runtime
+        run: |
+          set -euo pipefail
+          : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
+          pi_runtime="$RUNNER_TEMP/loom-pi-runtime"
+          node scripts/package-embedded-pi.mjs \
+            --source "$RUNNER_TEMP/loom-pi-source/node_modules/@earendil-works/pi-coding-agent" \
+            --node "$(readlink -f "$(command -v node)")" \
+            --launcher-built target/debug/loom-pi-launcher \
+            --destination "$pi_runtime"
+          node scripts/package-embedded-pi.mjs --verify --destination "$pi_runtime"
+      - name: Build Linux server preview
+        env:
+          LOOM_PI_RUNTIME_DIR: ${{ runner.temp }}/loom-pi-runtime
+        run: node scripts/build-server.mjs --target-key linux-x64 --debug
+      - name: Build Linux LOOM helper binaries
+        run: cargo +1.97.1 build --locked -p loom-core -p loom-node -p loom-pi-launcher --bins
       - name: Install poppler tools for bundled office preview
         run: |
           sudo apt-get update
@@ -149,10 +179,6 @@ jobs:
           set -euo pipefail
           test "$(git -C reference/pi-purge-current rev-parse HEAD)" = "d0196ccfd773b0ed342bd2f25372aff65f1a4a53"
           python3 -c "from hashlib import sha256; from pathlib import Path; p = Path('reference/pi-purge-current/extensions/pi-purge.ts'); data = p.read_bytes().replace(b'\\r\\n', b'\\n').replace(b'\\n', b'\\r\\n'); assert sha256(data).hexdigest() == '983a3c3cc3011928a33805d84414060729fd2aa81822bc7ba94008943a65d71d', 'Pi Purge source byte pin mismatch'; p.write_bytes(data)"
-      - name: Build Linux server preview
-        run: node scripts/build-server.mjs --target-key linux-x64 --debug
-      - name: Build Linux LOOM helper binaries
-        run: cargo +1.97.1 build --locked -p loom-core -p loom-node -p loom-pi-launcher --bins
       # The Linux half of the same E3 node-channel proof: the production Host this job built,
       # the real TLS hop, run natively instead of under Windows.
       # Shape taken from (no code copied): the Windows step
@@ -255,20 +281,6 @@ jobs:
 
       - name: Verify reviewed computer helper
         run: python3 -m unittest discover -s resources/computer -v
-      - name: Install pinned Pi source
-        run: |
-          mkdir -p out/pi-source
-          cp scripts/runtime/pi-source/package.json scripts/runtime/pi-source/package-lock.json out/pi-source/
-          cd out/pi-source
-          npm ci --ignore-scripts --no-audit --no-fund
-      - name: Stage and verify embedded Linux Pi runtime
-        run: |
-          node scripts/package-embedded-pi.mjs \
-            --source out/pi-source/node_modules/@earendil-works/pi-coding-agent \
-            --node "$(readlink -f "$(command -v node)")" \
-            --launcher-built target/debug/loom-pi-launcher \
-            --destination resources/runtime/pi
-          node scripts/package-embedded-pi.mjs --verify --destination resources/runtime/pi
       - name: Stage and verify Linux computer runtime
         run: |
           rm -rf resources/runtime/computer-linux
@@ -285,7 +297,7 @@ jobs:
           mkdir -p out/linux-personal
           node scripts/package-linux-personal.mjs \
             --server-dir out/server/linux-x64 \
-            --pi-dir resources/runtime/pi \
+            --pi-dir "$RUNNER_TEMP/loom-pi-runtime" \
             --dsh-dir resources/runtime/dsh \
             --computer-dir resources/runtime/computer-linux \
             --office-dir resources/runtime/office-linux \

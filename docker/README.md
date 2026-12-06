@@ -1,9 +1,9 @@
 # LOOM Host + Web container — candidate
 
 A Linux x64 container for the **standalone Rovai Server**: the native
-`loom-server` Host plus its matching WebUI and bundled Skill library.
+`loom-server` Host plus its matching WebUI, bundled Skill library and native Pi runtime.
 
-This is a **candidate (`--debug`) build, not a release**, and it is deliberately
+This is a **release-profile candidate build, not a release**, and it is deliberately
 narrow. Read the non-claims before relying on it.
 
 ## What is in the image
@@ -14,19 +14,25 @@ narrow. Read the non-claims before relying on it.
 | `/opt/rovai/loom-host`, `/opt/rovai/loom` | Compatibility binary and the `loom` Agent CLI |
 | `/opt/rovai/web-ui/` | Matching WebUI build (the Server requires it beside the binary) |
 | `/opt/rovai/skills/` | Bundled Skill resources (`cli-operations/SKILL.md` is required at startup) |
+| `/opt/rovai/runtime/pi/` | Verified native Pi bundle, including `pi-bundle.json` and executable `node/node` |
+| `/usr/local/bin/node` | Symlink to the bundled Node runtime (Node ≥ 22) |
+| `/opt/rovai/scripts/loom-canvas/`, `/opt/rovai/node_modules/` | Canvas compiler and its packaged dependencies |
 | `/opt/rovai/manifest.json`, `linux-abi.json` | Package provenance and the recorded GLIBC ≤ 2.35 ABI report |
 | `/data` | Data root, pre-owned by uid 10001 (mount a volume here) |
 
 Runtime identity: **uid/gid 10001**, `HOME=/home/loom`, `STOPSIGNAL SIGTERM`,
 port **8767**, `HEALTHCHECK` on the public `GET /`.
+`ROVAI_EMBEDDED_PI_ROOT=/opt/rovai/runtime/pi` selects the bundled Pi runtime.
+Office preview tools (LibreOffice and Poppler) are included; build tools
+`npm`, `pnpm`, `cargo`, `rustc` and `python3` are absent from the runtime image.
 
 ## Non-claims (do not overstate)
 
-- **The Pi runtime is NOT bundled.** `scripts/build-server.mjs` packages no Pi
-  assets, so this image cannot start a Pi agent. Enable and claim Pi only after a
-  separately built and separately verified Pi bundle exists.
-- **No agent Runtime is installed.** Core never installs Claude Code, Codex or
-  any other Runtime; with none present the assistant list stays “not detected”.
+- **Pi is bundled, not model-qualified.** The native bundle is verified before
+  packaging; image checks validate embedded Node and Canvas syntax, not a model
+  call or an end-to-end Pi agent turn.
+- **Other agent Runtimes are not bundled.** Core does not install Claude Code or
+  Codex; their availability still depends on separate installation.
 - **No automatic authentication.** There is no default token, no token accepted
   from the environment, and no seeded Owner session. The entrypoint refuses
   `ROVAI_TOKEN`, `ROVAI_SERVER_TOKEN`, `ROVAI_WEB_TOKEN` and `ADMIN_TOKEN`.
@@ -43,21 +49,30 @@ fixed commit, on an `ubuntu-22.04` runner:
 
 1. `actions/checkout` at `github.sha`, then pinned Rust 1.97.1, Node 24.14.1,
    pnpm 11.20.0.
-2. `node scripts/build-server.mjs --target-key linux-x64 --debug` — the same
-   packaging entrypoint as the release workflow, in its debug profile. Its
-   `manifest.json` must record `dirty=false` for that exact commit, and its ABI
-   gate rejects GLIBC > 2.35.
-3. The allowlisted package plus `docker/Dockerfile`, `docker/entrypoint.sh` and
-   `scripts/smoke-linux-server.py` are staged into a temporary directory. The
-   Docker context contains **no source checkout, no `.git` and no credential**.
-4. `--target verify` runs `scripts/smoke-linux-server.py --expected-profile debug` inside the image as
-   uid 10001; `--target runtime` is the artifact.
-5. `ubuntu:22.04` is pulled and its digest resolved; the build uses
+2. Copy `scripts/runtime/pi-source/package.json` and `package-lock.json` into
+   `$RUNNER_TEMP/loom-pi-source`; install with
+   `npm ci --ignore-scripts --no-audit --no-fund`. Build the native launcher with
+   `cargo build --locked -p loom-pi-launcher --release`, then stage the native
+   Node and Pi closure with `scripts/package-embedded-pi.mjs` into
+   `$RUNNER_TEMP/loom-pi-runtime` and run its `--verify` check. Both source install
+   and bundle stay outside the checkout so they do not dirty package provenance.
+3. Set `LOOM_PI_RUNTIME_DIR` to that verified bundle and run
+   `node scripts/build-server.mjs --target-key linux-x64` (release profile).
+   Its `manifest.json` must record `dirty=false` for that exact commit, and its
+   ABI gate rejects GLIBC > 2.35.
+4. Resolve `ubuntu:22.04` to an immutable digest; the image build uses
    `--build-arg BASE_IMAGE=ubuntu@sha256:…` and records that digest.
+5. The allowlisted package plus `docker/Dockerfile`, `docker/entrypoint.sh`,
+   `docker/healthcheck.sh` and `scripts/smoke-linux-server.py` are staged into a
+   temporary directory. The Docker context contains **no source checkout,
+   no `.git` and no credential**.
+6. `--target verify` runs `scripts/smoke-linux-server.py --expected-profile release`
+   inside the image as uid 10001; `--target runtime` is the artifact.
 
 Trigger: `workflow_dispatch` (publishes only when `publish` is true) or a push to
-`rovai/loom-v2-personal-20261116` that touches `docker/**`, the workflow file or
-the contract test. Never on `main`, pull requests, schedules or releases.
+`main` or `cand/*` that touches the workflow's allowlisted build inputs,
+including Docker files, Pi packaging and the pinned Pi source lockfile.
+Never on pull requests, schedules or releases.
 
 Tag: `ghcr.io/<owner>/<repo>-server-candidate:sha-<full 40-hex commit>`.
 Tags are immutable — a pre-push `docker manifest inspect` refuses to reuse an
@@ -126,12 +141,16 @@ Container contract test, package `manifest.json` commit/dirty/profile refusal,
 the existing Server entry/lifecycle/Web/install tests, the packaged ABI gate,
 `scripts/smoke-linux-server.py` as uid 10001 inside the image (WebUI, auth,
 bundled Skills, exclusive data root, durable SIGTERM, restart persistence),
-runtime image unprivileged/toolchain-free/Pi-free assertions, and container
+runtime image uid 10001, Pi manifest and executable Node presence, Node ≥ 22,
+`node --check /opt/rovai/scripts/loom-canvas/compile-canvas.mjs`, absence of
+`npm pnpm cargo rustc python3`, and container
 acceptance (unauthenticated `GET /` = 200, unauthenticated API = 401,
 `docker stop` exit 0). A run is only evidence for the commit it names; nothing
 in this document promotes a candidate smoke result to release qualification. The smoke
-keeps `release` as its default and records `packageProfile=debug` /
-`releaseProfileVerified=false` for this explicitly selected candidate.
+keeps `release` as its default and records `packageProfile=release` /
+`releaseProfileVerified=true` for this candidate. `container-proof.json` records
+`agentRuntimeBundled: true` and `piBundled: true`; the Step Summary also reports
+bundled Pi, without claiming model-call qualification.
 
 Not covered here: any agent Runtime execution, any model call, real-phone
 acceptance, and container-specific qualification. The Server-level Gate B

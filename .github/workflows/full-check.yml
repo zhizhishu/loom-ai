@@ -344,7 +344,45 @@ jobs:
           run_install: false
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      # build-server refuses to start without the native Pi closure; stage it in RUNNER_TEMP so
+      # the recorded manifest stays clean for scripts/prepare-server-release.mjs.
+      - name: Build the native Pi launcher
+        run: cargo build --locked -p loom-pi-launcher --bins
+      - name: Stage the native Pi runtime outside the checkout
+        if: matrix.target != 'windows-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
+          source_root="$RUNNER_TEMP/loom-pi-source"
+          runtime="$RUNNER_TEMP/loom-pi-runtime"
+          mkdir -p "$source_root"
+          cp scripts/runtime/pi-source/package.json scripts/runtime/pi-source/package-lock.json "$source_root/"
+          ( cd "$source_root" && npm ci --ignore-scripts --no-audit --no-fund )
+          node scripts/package-embedded-pi.mjs \
+            --source "$source_root/node_modules/@earendil-works/pi-coding-agent" \
+            --node "$(node -p 'process.execPath')" \
+            --launcher-built target/debug/loom-pi-launcher \
+            --destination "$runtime"
+          node scripts/package-embedded-pi.mjs --verify --destination "$runtime"
+      - name: Stage the native Pi runtime outside the checkout (Windows)
+        if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceRoot = Join-Path $env:RUNNER_TEMP 'loom-pi-source'
+          $runtime = Join-Path $env:RUNNER_TEMP 'loom-pi-runtime'
+          New-Item -ItemType Directory -Force -Path $sourceRoot | Out-Null
+          Copy-Item scripts/runtime/pi-source/package.json, scripts/runtime/pi-source/package-lock.json -Destination $sourceRoot
+          npm ci --prefix $sourceRoot --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Locked Pi 0.85.1 source install failed' }
+          node scripts/package-embedded-pi.mjs --source (Join-Path $sourceRoot 'node_modules/@earendil-works/pi-coding-agent') --node (Get-Command node).Source --launcher-built (Resolve-Path 'target/debug/loom-pi-launcher.exe').Path --destination $runtime
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned native Pi staging failed' }
+          node scripts/package-embedded-pi.mjs --verify --destination $runtime
+          if ($LASTEXITCODE -ne 0) { throw 'Pi manifest verification failed' }
       - name: Build native matching Host and WebUI package
+        env:
+          LOOM_PI_RUNTIME_DIR: ${{ runner.temp }}/loom-pi-runtime
         run: node scripts/build-server.mjs --target-key ${{ matrix.target }}
       - name: Verify Linux ABI rejection cases
         if: matrix.target == 'linux-x64'

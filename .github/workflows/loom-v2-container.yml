@@ -22,10 +22,14 @@ on:
       - apps/**
       - Cargo.*
       - scripts/build-server.mjs
+      - scripts/package-embedded-pi.mjs
+      - scripts/runtime/pi-source/**
       - scripts/lib/**
       - scripts/smoke-linux-server.py
       - pnpm-lock.yaml
       - .github/workflows/loom-v2-container.yml
+      - .github/workflows/loom-v2-e3-linux.yml
+      - .github/workflows/full-check.yml
       - scripts/lib/loom-container-contract.test.mjs
       - scripts/lib/loom-container-healthcheck.test.mjs
 
@@ -94,7 +98,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Verify the container contract before spending build time
-        run: node --test scripts/lib/loom-container-contract.test.mjs scripts/lib/loom-container-healthcheck.test.mjs
+        run: node --test scripts/lib/loom-container-contract.test.mjs scripts/lib/loom-container-healthcheck.test.mjs scripts/lib/embedded-pi.test.mjs scripts/lib/server-pi-runtime.test.mjs
 
       - name: Verify actual Core pre-execution claims and Persona admission
         run: |
@@ -106,8 +110,26 @@ jobs:
             grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log" || { echo 'Required test owner did not execute exactly once'; exit 1; }
           done
 
+      - name: Stage and verify the native Linux Pi bundle outside the checkout
+        run: |
+          set -euo pipefail
+          source="$RUNNER_TEMP/loom-pi-source"
+          bundle="$RUNNER_TEMP/loom-pi-runtime"
+          mkdir -p "$source"
+          cp scripts/runtime/pi-source/package.json scripts/runtime/pi-source/package-lock.json "$source/"
+          (cd "$source" && npm ci --ignore-scripts --no-audit --no-fund)
+          cargo build --locked -p loom-pi-launcher --release
+          node scripts/package-embedded-pi.mjs \
+            --source "$source/node_modules/@earendil-works/pi-coding-agent" \
+            --node "$(readlink -f "$(command -v node)")" \
+            --launcher-built target/release/loom-pi-launcher \
+            --destination "$bundle"
+          node scripts/package-embedded-pi.mjs --verify --destination "$bundle"
+
       - name: Build the native Linux x64 Server candidate package
-        # Same release-profile packaging entrypoint as full-check.yml:348.
+        # Same release-profile packaging entrypoint as full-check.yml.
+        env:
+          LOOM_PI_RUNTIME_DIR: ${{ runner.temp }}/loom-pi-runtime
         run: node scripts/build-server.mjs --target-key linux-x64
 
       - name: Refuse a dirty or mismatched package manifest
@@ -122,7 +144,7 @@ jobs:
             if (manifest.target !== "linux-x64") throw new Error(`unexpected target ${manifest.target}`);
             if (manifest.profile !== "release") throw new Error(`unexpected profile ${manifest.profile}; this job requires the release-profile candidate`);
             if (manifest.qualification !== "development-preview") throw new Error(`unexpected qualification ${manifest.qualification}`);
-            for (const required of ["loom-server", "loom-host", "loom", "web-ui/index.html", "skills/cli-operations/SKILL.md", "linux-abi.json", "LICENSE"]) {
+            for (const required of ["loom-server", "loom-host", "loom", "web-ui/index.html", "skills/cli-operations/SKILL.md", "runtime/pi/pi-bundle.json", "runtime/pi/pi", "runtime/pi/node/node", "scripts/loom-canvas/compile-canvas.mjs", "linux-abi.json", "LICENSE"]) {
               if (!(required in manifest.files)) throw new Error(`package is missing ${required}`);
             }
             console.log(`manifest ok: ${manifest.commit} ${manifest.target} ${manifest.profile} dirty=${manifest.dirty}`);
@@ -224,7 +246,7 @@ jobs:
           echo "LOOM_IMAGE=$image" >> "$GITHUB_ENV"
           echo "Candidate tag will be: $image:sha-$GITHUB_SHA"
 
-      - name: Assert the runtime image is unprivileged, toolchain-free and Pi-free
+      - name: Assert the runtime image is unprivileged, toolchain-free and bundles Pi
         run: |
           set -euo pipefail
           uid=$(docker run --rm --entrypoint /usr/bin/id "$LOOM_LOCAL_IMAGE" -u)
@@ -233,11 +255,17 @@ jobs:
             set -eu
             test -f /opt/rovai/web-ui/index.html
             test -f /opt/rovai/skills/cli-operations/SKILL.md
-            test ! -e /opt/rovai/pi
-            for tool in node npm pnpm cargo rustc python3; do
+            test -f /opt/rovai/runtime/pi/pi-bundle.json
+            test -x /opt/rovai/runtime/pi/pi
+            test -x /opt/rovai/runtime/pi/node/node
+            test "$(command -v node)" = /usr/local/bin/node
+            test "$(readlink -f /usr/local/bin/node)" = /opt/rovai/runtime/pi/node/node
+            test "$(node -p "process.versions.node.split(\".\")[0]")" -ge 22
+            node --check /opt/rovai/scripts/loom-canvas/compile-canvas.mjs
+            for tool in npm pnpm cargo rustc python3; do
               if command -v "$tool" >/dev/null 2>&1; then echo "unexpected toolchain entry: $tool"; exit 1; fi
             done
-            echo "runtime image: uid 10001, no Node, no Rust, no Python, no Pi bundle"
+            echo "runtime image: uid 10001, embedded Pi and Node >= 22, Canvas syntax checked, no build toolchain"
           '
 
       - name: Container HTTP, unauthenticated-API and durable-stop acceptance
@@ -367,9 +395,9 @@ jobs:
               user: "10001:10001",
               dataRoot: "/data",
               authentication: "manual owner token only; no default, no env token, no auto session",
-              agentRuntimeBundled: false,
-              piBundled: false,
-              piNote: "Pi runtime is NOT bundled. scripts/build-server.mjs packages no Pi assets; enable only after a separately verified Pi bundle exists.",
+              agentRuntimeBundled: true,
+              piBundled: true,
+              piNote: "Native Pi bundle verified before packaging; embedded Node and Canvas syntax checked in the runtime image. No model call or agent execution qualification is claimed.",
               gateA: sanitized.status,
               gates: [
                 "container contract test",
@@ -377,7 +405,7 @@ jobs:
                 "existing server entry/lifecycle/web/install tests",
                 "native ABI gate inside scripts/build-server.mjs (GLIBC <= 2.35)",
                 "Gate A smoke as uid 10001 inside the verify image",
-                "runtime image uid 10001, no toolchain, no Pi",
+                "runtime image uid 10001, embedded Pi and Node >= 22, Canvas syntax checked, no build toolchain",
                 "container unauthenticated root 200 and API 401",
                 "durable SIGTERM exit 0"
               ]
@@ -399,7 +427,7 @@ jobs:
             echo "- image: \`$LOOM_IMAGE:sha-$GITHUB_SHA\`"
             echo "- digest: \`${LOOM_PUSHED_DIGEST:-not pushed (publish=false)}\`"
             echo "- runtime user: 10001:10001, data root \`/data\`, port 8767"
-            echo "- Pi runtime: **NOT bundled** (host+web candidate only)"
+            echo "- Pi runtime: **bundled** at \`/opt/rovai/runtime/pi\`; embedded Node >= 22, Canvas syntax checked; no model-call qualification"
             echo "- authentication: manual owner token via \`loom-server token\`; no default and no env token"
           } >> "$GITHUB_STEP_SUMMARY"
 

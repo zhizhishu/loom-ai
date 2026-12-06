@@ -2,7 +2,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
-import { verifyBundledPi } from '../package-embedded-pi.mjs'
+import { hostArch, hostPlatform, verifyBundledPi } from '../package-embedded-pi.mjs'
 
 export function stageCanvasRuntime(repository, destination) {
   const require = createRequire(join(resolve(repository), 'package.json'))
@@ -40,9 +40,12 @@ export async function serverPiRuntime(repository, target, configured = process.e
   }
   // Reuse the existing manifest, closure and secret-path verifier; never launch an agent while packaging.
   const { manifest } = await verifyBundledPi({ root, launchCheck: false })
-  const platform = target.platform === 'win32' ? 'windows' : target.platform === 'darwin' ? 'macos' : target.platform
-  if (manifest.platform !== platform || manifest.arch !== process.arch || !manifest.closureComplete) {
-    throw new Error('Server Pi bundle must be a complete native-platform closure')
+  // The manifest records the Rust target names (`x86_64`/`aarch64`, `windows`/`macos`) that
+  // package-embedded-pi.mjs and Core verify, never Node's `x64`/`arm64`, `win32`/`darwin` spelling.
+  const platform = hostPlatform(target.platform)
+  const arch = hostArch(target.arch)
+  if (manifest.platform !== platform || manifest.arch !== arch || !manifest.closureComplete) {
+    throw new Error(`Server Pi bundle must be a complete native-platform closure (bundle ${manifest.platform}-${manifest.arch}, server target ${platform}-${arch})`)
   }
   return root
 }

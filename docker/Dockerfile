@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 #
-# LOOM Host + Web container — CANDIDATE (`--debug`) build only.
+# LOOM Host + Web container — release-profile CANDIDATE, not a release.
 #
 # Scope and non-claims:
 #   * Ships the standalone Server (`loom-server`) plus its matching WebUI and
-#     bundled Skill library. Host+Web only.
+#     bundled Skill library.
 #   * Ships the verified native Pi bundle and the offline Canvas compiler closure.
 #     Node comes from that portable bundle, not Ubuntu's outdated Node package.
 #   * No automatic authentication, no default token, no seeded Owner session.
@@ -17,7 +17,7 @@
 #   Dockerfile, entrypoint.sh, healthcheck.sh, smoke-linux-server.py, package/
 # There is no source checkout, no `.git`, no credential and no whole working
 # tree in the context. `package/` is the native Server package built by
-# `node scripts/build-server.mjs --target-key linux-x64 --debug`, whose
+# `node scripts/build-server.mjs --target-key linux-x64`, whose
 # manifest.json must record dirty=false for the exact source commit.
 #
 # BASE_IMAGE must be an immutable digest reference
@@ -31,7 +31,7 @@ FROM ${BASE_IMAGE} AS runtime
 
 # Recorded provenance; no secret and no user identity is baked in.
 ARG SOURCE_COMMIT=unknown
-ARG BUILD_PROFILE=debug
+ARG BUILD_PROFILE=release
 
 LABEL org.opencontainers.image.title="LOOM Host + Web (candidate)" \
       org.opencontainers.image.description="Standalone LOOM Server with Pi, offline Canvas and Office; authentication is a manually retrieved Owner token." \
