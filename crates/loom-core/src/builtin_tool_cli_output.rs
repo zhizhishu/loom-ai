@@ -1266,25 +1266,25 @@ mod tests {
         for leaked in ["task", "focus", "model", "cwd", "toolId", "agentRunId"] {
             let mut result = base.clone();
             result[leaked] = json!("leak");
-            let envelope = BuiltinToolInvocationEnvelope::success(
+            let projected = BuiltinToolInvocationEnvelope::success(
                 "loom.subagent.run",
                 "7b5db24c-4a43-4cab-9217-d982b08f7691",
                 result,
             )
-            .unwrap();
+            .and_then(project_envelope);
             assert!(
-                project_envelope(envelope).is_err(),
+                projected.is_err(),
                 "{leaked} must not be accepted as Agent output"
             );
         }
         let mut negative_usage = base.clone();
         negative_usage["usage"]["costUsd"] = json!(-0.01);
-        let envelope = BuiltinToolInvocationEnvelope::success(
+        let projected = BuiltinToolInvocationEnvelope::success(
             "loom.subagent.run",
             "7b5db24c-4a43-4cab-9217-d982b08f7691",
             negative_usage,
         )
-        .unwrap();
-        assert!(project_envelope(envelope).is_err());
+        .and_then(project_envelope);
+        assert!(projected.is_err());
     }
 }

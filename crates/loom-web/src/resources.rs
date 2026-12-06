@@ -1829,6 +1829,7 @@ mod tests {
         let b = base.join("b");
         for root in [&a, &b] {
             std::fs::create_dir_all(root.join("workspaces/project/docs")).unwrap();
+            std::fs::create_dir_all(root.join("core")).unwrap();
             std::fs::write(root.join("workspaces/project/docs/a.md"), b"own").unwrap();
             std::fs::write(root.join("core/loom.sqlite"), b"db").unwrap();
         }

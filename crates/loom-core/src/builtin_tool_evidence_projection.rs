@@ -1705,7 +1705,16 @@ mod workspace_rpc_evidence_tests {
             },
             "artifactRef": null
         });
-        let projected = projection("loom.subagent.run", input, result);
+        let input_digest = canonical_json_digest(&input).unwrap();
+        let result_digest = canonical_json_digest(&result).unwrap();
+        let projected = project_builtin_tool_invocation(
+            "loom.subagent.run",
+            &input,
+            Some(&result),
+            &input_digest,
+            Some(&result_digest),
+        )
+        .unwrap();
         let serialized = serde_json::to_string(&projected).unwrap();
         for text in ["private task text", "private focus text", "private summary text"] {
             assert!(!serialized.contains(text), "{text} must never enter evidence");

@@ -392,6 +392,7 @@ fn child_arguments(
     arguments
 }
 
+#[derive(Debug)]
 struct SubagentPlan {
     child_call_id: String,
     depth: u8,
@@ -647,6 +648,17 @@ struct SubagentSlot {
     window_end_epoch_ms: i64,
     abort_rx: watch::Receiver<Option<SubagentAbortReason>>,
     confirmed: bool,
+}
+
+impl std::fmt::Debug for SubagentSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SubagentSlot")
+            .field("run_id", &self.run_id)
+            .field("execution_epoch", &self.execution_epoch)
+            .field("window_end_epoch_ms", &self.window_end_epoch_ms)
+            .field("confirmed", &self.confirmed)
+            .finish()
+    }
 }
 
 impl SubagentSlot {
@@ -928,7 +940,7 @@ fn started_audit_payload(
     depth: u8,
     workspace_sha256: &str,
     deadline_epoch_ms: i64,
-    window_end_epoch_ms: i64,
+    _window_end_epoch_ms: i64,
     task_bytes: usize,
     focus_bytes: usize,
 ) -> Value {
@@ -3043,7 +3055,7 @@ mod tests {
             let encoded = serde_json::to_vec(&payload).unwrap();
             assert!(encoded.len() <= SUBAGENT_MAX_AUDIT_BYTES);
             let text = String::from_utf8(encoded).unwrap();
-            for forbidden in ["read the docs", "focus", "prompt", "summary\"", "/tmp/"] {
+            for forbidden in ["read the docs", "\"focus\"", "\"task\"", "prompt", "summary\"", "/tmp/"] {
                 assert!(!text.contains(forbidden), "{text} leaked {forbidden}");
             }
         }

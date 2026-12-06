@@ -348,7 +348,7 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
     // Every managed operation without a local path argument is allowed. `loom.workspace.read/write`
     // name a workspace-relative path that Core's RPC validates, and `thread.message.send` names local
     // attachment sources that Core's `camp_attachment` resolves (workspace or LOOM_RUN_TMP only).
-    for (const operation of ['loom.status', 'loom.skill_suggest', 'loom.plan', 'loom.release', 'loom.claim', 'loom.submit', 'loom.inspect', 'loom.stage-review', 'loom.subagent.run', 'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write', 'thread.message.send']) {
+    for (const operation of ['loom.status', 'loom.skill_suggest', 'loom.plan', 'loom.release', 'loom.claim', 'loom.claim_heartbeat', 'loom.submit', 'loom.inspect', 'loom.stage-review', 'loom.subagent.run', 'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write', 'loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel', 'thread.message.send']) {
       assert.equal(
         workflow(toolEvent('loom_loom', `op_${operation}`, { operation, input: {} }), ctx),
         undefined,
@@ -356,9 +356,8 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
       )
     }
 
-    // `run`, the poll/cancel controls and every operation outside the bridge stay unreachable, even
-    // with a plausible looking name.
-    for (const operation of ['loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel', 'loom.accept', 'thread.list', 'bash', 'memory.write', '']) {
+    // Operations outside the managed workflow bridge stay unreachable, even with a plausible name.
+    for (const operation of ['loom.accept', 'thread.list', 'bash', 'memory.write', '']) {
       const outcome = workflow(toolEvent('loom_loom', `op_bad_${operation}`, { operation, input: {} }), ctx)
       assert.equal(outcome?.block, true, `${operation} must be refused`)
       assert.match(String(outcome.reason), /loom_operation_not_allowed/)

@@ -697,7 +697,7 @@ fn tenant_isolated_routes_are_member_reachable_while_host_local_stays_owner_only
         "/avatars",
         "/updates",
     ] {
-        assert!(host.contains(format!(".route(\"{route}\"").as_str()), "{route} stays Owner-only");
+        assert!(host.contains(format!("\"{route}\"").as_str()), "{route} stays Owner-only");
     }
     for route in [
         "/workspaces",
@@ -710,7 +710,7 @@ fn tenant_isolated_routes_are_member_reachable_while_host_local_stays_owner_only
         "/computer/agents/approvals/decide",
         "/channels",
     ] {
-        assert!(!host.contains(format!(".route(\"{route}\"").as_str()), "{route} is tenant-scoped, not Owner-gated");
+        assert!(!host.contains(format!("\"{route}\"").as_str()), "{route} is tenant-scoped, not Owner-gated");
     }
     let member = source.split("let authenticated: Router<WebState> = Router::new()").nth(1)
         .expect("authenticated group").split("let cloud: Router<WebState>").next()

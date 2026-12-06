@@ -6767,7 +6767,8 @@ fn pi_purge_selection_roundtrips_without_entering_runtime_permissions() {
             json!({ "loom_file_access": { "mode": "workspace_workflow" } }),
             false,
         ),
-        (json!({}), true),
+        // Absent `loom_file_access` now defaults to guarded `workspace_read_write`.
+        (json!({}), false),
         (json!({ "loom_file_access": "native" }), true),
         (json!({ "loom_file_access": { "mode": "native" } }), true),
         (json!({ "loom_file_access": "workspace" }), true),

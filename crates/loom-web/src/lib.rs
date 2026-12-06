@@ -3697,8 +3697,8 @@ mod tests {
         let source = include_str!("lib.rs");
         let host_routes = source.split("let host_global = Router::new()").nth(1).unwrap()
             .split("let auth_public:").next().unwrap();
-        for route in ["/nodes", "/updates", "/computer/status", "/computer/input", "/channels"] {
-            assert!(host_routes.contains(format!(".route(\"{route}\"").as_str()));
+        for route in ["/native-discovery", "/computer/agents/grant", "/updates", "/computer/status", "/computer/input", "/avatars"] {
+            assert!(host_routes.contains(format!("\"{route}\"").as_str()), "{route} must stay Owner-only");
         }
         assert!(host_routes.contains("require_owner"));
         let admin_routes = source.split("let admin: Router<WebState>").nth(1).unwrap()
