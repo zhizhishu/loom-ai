@@ -3,17 +3,27 @@
  * `apps/mobile/e2e/flows/*.yaml`. NOT a YAML parser, and it must not grow into
  * one. Accepted shapes: document 0 = flat `appId`/`name` scalars; one `---` at
  * column 0; document 1 = a block sequence at column 0 of single-key command
- * maps (`- key:` / `- key: scalar`) with nested block maps at 4 and 6 spaces;
- * scalars = quoted, plain, integer, true/false, null, empty.
+ * maps (`- key:` / `- key: scalar`) with nested block maps at 4, 6, 8 and 10
+ * spaces; scalars = quoted, plain, integer, true/false, null, empty.
+ *
+ * ONE list-in-a-command is allowed: `runFlow.commands`, the conditional
+ * wrapper the deep-link chapters use. Its `- key:` items sit at 6 and their
+ * option map at 10 (`runFlow` → `commands` → `tapOn` → `text`).
  *
  * Everything else fails closed with a line-numbered error: tabs, `[] {}`,
  * `& * !`, `| >`, inline comments, `key: a: b`, duplicate keys, odd indentation,
- * nested sequences, `...`, and any document count other than two. A flow that
- * needs more YAML has to extend this file and its tests on purpose.
+ * a list anywhere except `runFlow.commands`, `...`, and any document count other
+ * than two. A flow that needs more YAML has to extend this file and its tests on
+ * purpose.
  */
 
 const HEADER_KEYS = new Set(['appId', 'name']);
 const KEY_LINE = /^([A-Za-z][A-Za-z0-9_-]*):(?: +(.+))?$/;
+/** The one nested list the flows contain: `runFlow`'s inline `commands`. */
+const SEQUENCE_PARENT = 'runFlow';
+const SEQUENCE_KEY = 'commands';
+/** Deepest indent in use: `runFlow` 0 → `commands` 4 → `- tapOn` 6 → `text` 10. */
+const MAX_INDENT = 10;
 
 function fail(what, line) {
   throw new Error(`unsupported flow YAML at line ${line}: ${what}`);
@@ -55,13 +65,16 @@ function lines(docLines) {
     .map(({ text, line }) => {
       const indent = text.length - text.trimStart().length;
       if (indent % 2 !== 0) fail('odd indentation', line);
-      if (indent > 6) fail('deeper than the supported 6 spaces', line);
+      if (indent > MAX_INDENT) fail(`deeper than the supported ${MAX_INDENT} spaces`, line);
       return { line, indent, text: text.slice(indent) };
     });
 }
 
-/** A block map at `indent`; a key without a value opens an `indent + 2` map. */
-function mapping(entries, start, indent) {
+/**
+ * A block map at `indent`; a key without a value opens an `indent + 2` block,
+ * which is a map — or, for `runFlow.commands` only, a list (`parentKey`).
+ */
+function mapping(entries, start, indent, parentKey = null) {
   const map = {};
   let index = start;
   while (index < entries.length && entries[index].indent === indent) {
@@ -73,7 +86,16 @@ function mapping(entries, start, indent) {
     if (inline === undefined) {
       const next = entries[index + 1];
       if (next === undefined || next.indent !== indent + 2) fail(`"${key}" needs a nested block of its own`, entry.line);
-      const [child, after] = mapping(entries, index + 1, indent + 2);
+      let child;
+      let after;
+      if (next.text.startsWith('- ')) {
+        if (parentKey !== SEQUENCE_PARENT || key !== SEQUENCE_KEY) {
+          fail(`"${key}" does not take a list (only ${SEQUENCE_PARENT}.${SEQUENCE_KEY} does)`, next.line);
+        }
+        [child, after] = sequence(entries, index + 1, indent + 2);
+      } else {
+        [child, after] = mapping(entries, index + 1, indent + 2, key);
+      }
       map[key] = child;
       index = after;
     } else {
@@ -85,15 +107,15 @@ function mapping(entries, start, indent) {
   return [map, index];
 }
 
-/** The commands document: a block sequence of single-key command maps. */
-function commands(entries) {
+/**
+ * A block sequence of single-key command maps at `indent`. An item's nested map
+ * sits at `indent + 4` because the item's key starts two columns in after "- ".
+ */
+function sequence(entries, start, indent) {
   const list = [];
-  let index = 0;
-  while (index < entries.length) {
+  let index = start;
+  while (index < entries.length && entries[index].indent === indent && entries[index].text.startsWith('- ')) {
     const entry = entries[index];
-    if (entry.indent !== 0 || !entry.text.startsWith('- ')) {
-      fail(`a command must be a "- key:" item at column 0, found ${JSON.stringify(entry.text)}`, entry.line);
-    }
     const body = entry.text.slice(2).trim();
     const match = KEY_LINE.exec(body);
     if (match === null) fail(`expected "key: value" after "- ", found ${JSON.stringify(body)}`, entry.line);
@@ -101,8 +123,8 @@ function commands(entries) {
     const item = {};
     if (inline === undefined) {
       const next = entries[index + 1];
-      if (next === undefined || next.indent !== 4) fail(`command "${key}" needs a nested block at 4 spaces`, entry.line);
-      const [child, after] = mapping(entries, index + 1, 4);
+      if (next === undefined || next.indent !== indent + 4) fail(`command "${key}" needs a nested block at ${indent + 4} spaces`, entry.line);
+      const [child, after] = mapping(entries, index + 1, indent + 4, key);
       item[key] = child;
       index = after;
     } else {
@@ -111,6 +133,17 @@ function commands(entries) {
     }
     list.push(item);
   }
+  if (index < entries.length && entries[index].indent > indent) fail('unexpected indentation', entries[index].line);
+  return [list, index];
+}
+
+/** The commands document: one block sequence of single-key command maps. */
+function commands(entries) {
+  if (entries.length === 0 || entries[0].indent !== 0 || !entries[0].text.startsWith('- ')) {
+    fail(`a command must be a "- key:" item at column 0, found ${JSON.stringify(entries[0]?.text ?? '')}`, entries[0]?.line ?? 1);
+  }
+  const [list, after] = sequence(entries, 0, 0);
+  if (after !== entries.length) fail('the command document must be one list of commands', entries[after].line);
   if (list.length === 0) fail('a flow needs at least one command', 1);
   return list;
 }

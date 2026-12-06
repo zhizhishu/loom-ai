@@ -15,13 +15,31 @@ name: D2 I03 oauth one-time ticket (pasted same-origin callback)
 # This chapter runs right after the deep-link batch. A system dialog left over
 # from it (`Open in “LOOM”?`) hides the entire app from the accessibility tree,
 # so it is cleared here too instead of poisoning this chapter; the wait accepts
-# the home screen as well, so a runtime without the dialog is not delayed.
+# the home screen as well, so a runtime without the dialog is not delayed. The
+# dismissal is conditional and repeated once with `retryTapIfNoChange` (a bare
+# `optional: true` tap was reported COMPLETED while the dialog stayed up), and
+# the runner cancels a dialog left by a FAILED 05 before this flow starts.
 - extendedWaitUntil:
     visible: 'Open in [“"]LOOM[”"]\?|SIGN OUT|Sign out'
     timeout: 30000
-- tapOn:
-    text: '^Open$'
-    optional: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: 'Open in [“"]LOOM[”"]\?'
+    commands:
+      - tapOn:
+          text: '^Open$'
+          retryTapIfNoChange: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: 'Open in [“"]LOOM[”"]\?'
+    commands:
+      - tapOn:
+          text: '^Open$'
+          retryTapIfNoChange: true
 - extendedWaitUntil:
     notVisible: 'Open in [“"]LOOM[”"]\?'
     timeout: 15000

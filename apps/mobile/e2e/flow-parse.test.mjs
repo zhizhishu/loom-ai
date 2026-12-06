@@ -100,6 +100,12 @@ test('the subset parser refuses every YAML construct the flows do not use', () =
     ['duplicate key', `${header}- extendedWaitUntil:\n    visible: a\n    visible: b`],
     ['odd indentation', `${header}- extendedWaitUntil:\n   visible: a`],
     ['nested sequence', `${header}- extendedWaitUntil:\n  - visible: a`],
+    // A list is allowed ONLY as `runFlow.commands`, never under another key.
+    ['list under a non-runFlow key', `${header}- tapOn:\n    commands:\n      - text: x`],
+    ['list under runFlow.when', `${header}- runFlow:\n    when:\n      - visible: a`],
+    ['list under runFlow without the commands key', `${header}- runFlow:\n    when:\n      visible: a\n    steps:\n      - tapOn: x`],
+    ['command item nested too shallowly', `${header}- runFlow:\n    commands:\n      - tapOn:\n        text: x`],
+    ['deeper than the supported 10 spaces', `${header}- runFlow:\n    commands:\n      - tapOn:\n          text: x\n            extra: y`],
     ['unterminated quote', `${header}- tapOn: 'x`],
     ['bare sequence item', `${header}- tapOn`],
     ['document end marker', `${header}- tapOn: x\n...`],
@@ -112,11 +118,19 @@ test('the subset parser refuses every YAML construct the flows do not use', () =
     assert.throws(() => parseFlow(source), /unsupported flow YAML/, `${what} must fail closed`);
   }
   // The same shapes ARE accepted when written in the subset grammar.
-  const ok = parseFlow(`${header}- extendedWaitUntil:\n    visible: '.*a.*'\n    timeout: 45000\n- tapOn:\n    text: '^Open$'\n    optional: true\n`);
+  const ok = parseFlow(`${header}- extendedWaitUntil:\n    visible: '.*a.*'\n    timeout: 45000\n- tapOn:\n    id: 'x'\n`);
   assert.deepEqual(ok.commands, [
     { extendedWaitUntil: { visible: '.*a.*', timeout: 45000 } },
-    { tapOn: { text: '^Open$', optional: true } },
+    { tapOn: { id: 'x' } },
   ]);
+  // The one nested list in the subset: `runFlow` → `when` map + `commands` list.
+  const conditional = parseFlow(`${header}- runFlow:\n    when:\n      visible: 'Open in [“"]LOOM[”"]\\?'\n    commands:\n      - tapOn:\n          text: '^Open$'\n          retryTapIfNoChange: true\n`);
+  assert.deepEqual(conditional.commands, [{
+    runFlow: {
+      when: { visible: 'Open in [“"]LOOM[”"]\\?' },
+      commands: [{ tapOn: { text: '^Open$', retryTapIfNoChange: true } }],
+    },
+  }]);
 });
 
 test('no chapter restarts the app, and only I01 launches it with stopApp:true', async () => {
@@ -174,23 +188,51 @@ test('I05 still sends in the Planning thread and waits for the mock reply', asyn
   assert.deepEqual(commands.at(-1), { takeScreenshot: 'I05-thread-reply' });
 });
 
-test('the deep-link chapters clear the iOS system dialog before any business assertion', async () => {
+test('the deep-link chapters dismiss the iOS system dialog conditionally, never with a bare optional tap', async () => {
   const targets = {
     '04-deep-link-valid.yaml': (commands) => indexOf(commands, (command) => command.extendedWaitUntil?.visible === 'Mock Host - Notes'),
     '05-deep-link-invalid.yaml': (commands) => indexOf(commands, (command) => command.extendedWaitUntil?.visible === 'SIGN OUT|Sign out'),
     '03-oauth.yaml': (commands) => indexOf(commands, (command) => command.tapOn === 'SIGN OUT|Sign out'),
   };
+  // The only activation shape the chapters may use: gated on the dialog itself,
+  // and `retryTapIfNoChange` because run 47649793568's single tap on the exact
+  // `Open` element (`debug/maestro.log`: bounds [205,450][345,498]) reported
+  // COMPLETED and left the dialog up for the whole 15s gate.
+  const conditional = {
+    runFlow: {
+      when: { visible: DIALOG },
+      commands: [{ tapOn: { text: '^Open$', retryTapIfNoChange: true } }],
+    },
+  };
+  const preludes = [];
   for (const [file, target] of Object.entries(targets)) {
     const { commands } = await parsed(file);
+    // No unguarded `^Open$` tap and no `optional: true` anywhere: both were the
+    // original defect (a skipped tap and a tap that did nothing look identical).
+    assert.deepEqual(commands.filter((command) => command.tapOn?.text === '^Open$'), [], `${file}: no unconditional ^Open$ tap`);
+    assert.equal(has(commands, (command) => command.tapOn?.optional === true), false, `${file}: no bare optional tap`);
+    const attempts = commands
+      .map((command, index) => ({ command, index }))
+      .filter(({ command }) => command.runFlow?.when?.visible === DIALOG);
+    assert.equal(attempts.length, 2, `${file}: exactly two bounded conditional attempts (no unbounded retry loop)`);
+    for (const { command } of attempts) assert.deepEqual(command, conditional, `${file}: the conditional activation is the shared shape`);
     const wait = indexOf(commands, (command) => [`${DIALOG}|SIGN OUT|Sign out`, `${DIALOG}|Mock Host - Notes`]
       .includes(command.extendedWaitUntil?.visible));
-    const tap = indexOf(commands, (command) => keyOf(command) === 'tapOn' && command.tapOn.text === '^Open$' && command.tapOn.optional === true);
     const gone = indexOf(commands, (command) => command.extendedWaitUntil?.notVisible === DIALOG);
     const business = target(commands);
-    assert.ok(wait !== -1 && tap !== -1 && gone !== -1, `${file}: the dialog is awaited, tapped exactly, then proven gone`);
-    assert.ok(wait < tap && tap < gone && gone < business, `${file}: dialog handling precedes the business assertion`);
+    assert.ok(wait !== -1 && gone !== -1, `${file}: the dialog is awaited and then proven gone`);
+    // Order: wait for dialog-or-destination → settle → tap → settle → tap → gate → business.
+    assert.deepEqual(commands[attempts[0].index - 1], { waitForAnimationToEnd: { timeout: 3000 } }, `${file}: the dialog settles before the first attempt`);
+    assert.deepEqual(commands[attempts[1].index - 1], { waitForAnimationToEnd: { timeout: 3000 } }, `${file}: and again between the two attempts`);
+    assert.ok(wait < attempts[0].index && attempts[1].index < gone && gone < business, `${file}: dialog handling precedes the business assertion`);
     assert.ok(!has(commands, (command) => keyOf(command) === 'openLink'), `${file}: the link still comes from the runner, not the flow`);
+    preludes.push(commands.slice(wait + 1, gone + 1));
   }
+  // The first wait names each chapter's own destination, so the shared part is
+  // everything after it: settle → tap → settle → tap → gate.
+  for (const prelude of preludes) assert.deepEqual(prelude, preludes[0], 'the three chapters handle the dialog identically');
+  assert.deepEqual(preludes[0].map(keyOf), ['waitForAnimationToEnd', 'runFlow', 'waitForAnimationToEnd', 'runFlow', 'extendedWaitUntil']);
+  assert.equal(preludes[0].length, 5, 'the prelude is bounded: no third attempt and no extra action');
 });
 
 test('I06-invalid reaches home from the detail screen without test-side navigation', async () => {

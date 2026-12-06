@@ -79,6 +79,13 @@ const VIDEO_GRACE_MS = 10_000;
 // 8 minutes: `bootstatus` for a never-booted runtime on macos-26 takes 4–6.
 const DEFAULT_BOOT_TIMEOUT_MS = 480_000;
 export const BOOT_TIMEOUT_ENV = 'SIM_BOOT_TIMEOUT_MS';
+/** Byte-identical to the title selector of 04/05/03 (curly or straight quote). */
+export const DIALOG_TITLE = 'Open in [“"]LOOM[”"]\\?';
+/** PlistBuddy is a macOS tool; the write is best effort, so a slow disk cannot hang the run. */
+const PLIST_BUDDY = '/usr/libexec/PlistBuddy';
+const SCHEME_APPROVAL_TIMEOUT_MS = 20_000;
+/** A bounded, separate Maestro run that only cancels a STALE dialog. */
+const DIALOG_CLEANUP_TIMEOUT_MS = 240_000;
 
 /**
  * The six contract flows (owned by the wave3 flows worker) in run order.
@@ -258,6 +265,91 @@ export function flowVariables({ appId, hostUrl = HOST_URL, fixtureIdentifier, fi
   };
 }
 
+/**
+ * iOS 26 answers an external `simctl openurl` with SpringBoard's
+ * `Open in “LOOM”?` (`Cancel` / `Open`). In run 47649793568 a single Maestro tap
+ * on that `Open` button was observed NOT to dismiss it, even though the tap
+ * reached the exact element (`work/maestro/04-deep-link-valid/debug/maestro.log`:
+ * `accessibilityText=Open`, `bounds=[205,450][345,498]`) and reported COMPLETED
+ * while the dialog stayed up until the 15s `notVisible` gate expired. A
+ * best-effort mitigation is to pre-approve the scheme in the simulator's
+ * LaunchServices approval plist, so the runner writes that entry right BEFORE
+ * each `simctl openurl`. This is a mitigation, not a guarantee: the plist may be
+ * cached or ignored by the runtime, which is why the flows keep their own
+ * conditional dialog step as the fallback.
+ *
+ * Pure: the plist path and the PlistBuddy argv for one URL. `supported: false`
+ * is a best-effort skip with a reason — the caller logs it and still delivers
+ * the link.
+ */
+export function schemeApprovalPlan({ udid, url, bundleId, home = homedir() } = {}) {
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(String(url ?? ''))?.[1];
+  if (!scheme) return { supported: false, reason: `not an absolute scheme URL: ${String(url)}` };
+  if (!/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(String(udid ?? ''))) {
+    return { supported: false, reason: `not a simulator UDID: ${String(udid)}` };
+  }
+  if (!/^[A-Za-z0-9_.]+$/.test(String(bundleId ?? ''))) return { supported: false, reason: `unusable bundle id: ${String(bundleId)}` };
+  // LaunchServices keys the approval as "<CoreSimulator bridge>--><scheme>".
+  const key = `com.apple.CoreSimulator.CoreSimulatorBridge-->${scheme.toLowerCase()}`;
+  const plistPath = path.join(home, 'Library', 'Developer', 'CoreSimulator', 'Devices', udid, 'data', 'Library', 'Preferences', 'com.apple.launchservices.schemeapproval.plist');
+  return {
+    supported: true,
+    scheme: scheme.toLowerCase(),
+    key,
+    bundleId,
+    plistPath,
+    // `Add` creates the entry; `Set` repairs one an earlier attempt created.
+    addArgs: ['-c', `Add :${key} string ${bundleId}`, plistPath],
+    setArgs: ['-c', `Set :${key} ${bundleId}`, plistPath],
+    printArgs: ['-c', `Print :${key}`, plistPath],
+  };
+}
+
+/**
+ * The generated Maestro flow that dismisses a STALE `Open in “LOOM”?` dialog
+ * before the next deep link is delivered. It only ever taps `Cancel`: `Open`
+ * would confirm the link the FAILED flow left behind, which is exactly the
+ * contamination run 47649793568 showed — 05 and 03 opened with 04's dialog still
+ * up, so neither ever confirmed its own link.
+ *
+ * Two conditional taps with settles in between (a single tap can merely move
+ * focus), then a MANDATORY `notVisible` gate: the flow only completes when the
+ * dialog is really gone, so the runner never reports a cancellation that did not
+ * happen.
+ */
+export function dialogCleanupFlowYaml({ appId, dialog = DIALOG_TITLE } = {}) {
+  if (!/^[A-Za-z0-9_.]+$/.test(String(appId ?? ''))) throw new Error(`unusable app id for the dialog cleanup flow: ${String(appId)}`);
+  const cancel = [
+    '    commands:',
+    '      - tapOn:',
+    "          text: '^Cancel$'",
+    '          retryTapIfNoChange: true',
+  ];
+  return [
+    `appId: ${appId}`,
+    'name: D2 stale deep-link dialog cleanup (Cancel only)',
+    '---',
+    '- waitForAnimationToEnd:',
+    '    timeout: 3000',
+    '- runFlow:',
+    '    when:',
+    `      visible: '${dialog}'`,
+    ...cancel,
+    '- waitForAnimationToEnd:',
+    '    timeout: 3000',
+    '- runFlow:',
+    '    when:',
+    `      visible: '${dialog}'`,
+    ...cancel,
+    '- waitForAnimationToEnd:',
+    '    timeout: 3000',
+    '- extendedWaitUntil:',
+    `    notVisible: '${dialog}'`,
+    '    timeout: 15000',
+    '',
+  ].join('\n');
+}
+
 /** I09: exactly 16.4 or 16.1. The caller records the raw value BEFORE this. */
 export function checkMinimumOSVersion(value) {
   if (typeof value !== 'string' || !/^\d+(\.\d+)*$/.test(value)) {
@@ -385,6 +477,79 @@ function exec(cmd, args, opts = {}) {
 function pushTail(tail, chunk) {
   tail.push(chunk);
   while (tail.length > 0 && tail.join('').length > 8_000) tail.shift();
+}
+
+/**
+ * Pre-approve the deep link's scheme in the booted simulator (see
+ * schemeApprovalPlan). Best effort by contract: a non-macOS host, a missing
+ * PlistBuddy or a refused write is journalled and never throws, because the
+ * flows' conditional `^Open$` step is the fallback.
+ *
+ * `exec`, `platform` and `home` are injectable so the best-effort paths (Add →
+ * Set fallback, tool failure, read-back mismatch) are unit-tested with a mocked
+ * executable instead of a Mac. Every failure shape is normalised: a synchronous
+ * throw from a non-async executable and a non-Error rejection value both become
+ * an `Error`, so neither can turn a refused write into an apparent success or
+ * escape as a rejection.
+ */
+export async function preapproveScheme({
+  udid,
+  url,
+  bundleId,
+  journal,
+  exec: runCommand = exec,
+  platform = process.platform,
+  home = homedir(),
+}) {
+  if (platform !== 'darwin') {
+    journal.push(`warn  scheme approval prewrite skipped on ${platform} — PlistBuddy is macOS-only`);
+    return 'skipped-platform';
+  }
+  const plan = schemeApprovalPlan({ udid, url, bundleId, home });
+  if (!plan.supported) {
+    journal.push(`warn  scheme approval prewrite skipped — ${plan.reason}`);
+    return 'skipped';
+  }
+  const asError = (thrown) => {
+    if (thrown instanceof Error) return thrown;
+    if (typeof thrown === 'string' && thrown.trim()) return new Error(thrown);
+    const detail = thrown?.stderr || thrown?.message || thrown?.code;
+    return new Error(detail ? String(detail) : `non-Error PlistBuddy failure: ${String(thrown)}`);
+  };
+  // async try/catch (not `.then` callbacks): a synchronous throw from an
+  // injected executable and a non-Error rejection both land here as an Error.
+  const plistBuddy = async (args) => {
+    try {
+      const result = await runCommand(PLIST_BUDDY, args, { timeout: SCHEME_APPROVAL_TIMEOUT_MS });
+      return String(result?.stdout ?? '').trim();
+    } catch (thrown) {
+      return asError(thrown);
+    }
+  };
+  const failure = (error) => String(error?.stderr || error?.message).trim().split('\n')[0];
+  let how = 'Add';
+  let written = await plistBuddy(plan.addArgs);
+  if (written instanceof Error) {
+    how = 'Set';
+    written = await plistBuddy(plan.setArgs);
+  }
+  if (written instanceof Error) {
+    journal.push(`warn  scheme approval prewrite failed (${plan.key} in ${plan.plistPath}) — ${failure(written)}; continuing with the flow's conditional dialog step`);
+    return 'failed';
+  }
+  // Only a read-back that MATCHES the bundle id confirms the write; anything
+  // else is reported as unconfirmed, never as a successful pre-approval.
+  const readBack = await plistBuddy(plan.printArgs);
+  if (readBack instanceof Error) {
+    journal.push(`warn  scheme approval prewrite unconfirmed: ${plan.key} written with ${how} but Print failed — ${failure(readBack)}`);
+    return 'unverified';
+  }
+  if (readBack !== plan.bundleId) {
+    journal.push(`warn  scheme approval prewrite unconfirmed: ${plan.key} reads back ${JSON.stringify(readBack)} instead of ${plan.bundleId}`);
+    return 'unverified';
+  }
+  journal.push(`ok    scheme approval prewrite (${how}): ${plan.key} = ${plan.bundleId} (read-back confirmed)`);
+  return 'written';
 }
 
 /** Run a child with stdout/stderr appended to a log file; keep a small tail.
@@ -819,6 +984,37 @@ export async function attemptFlowPlan(plan, attempt) {
   return outcomes;
 }
 
+/**
+ * The deep-link batch. 04 and 05 are two attempts of ONE `attemptFlowPlan` run,
+ * whose outcomes only exist after the whole batch resolves — so a
+ * `flowResults`/`flowCompleted()` lookup while the batch is still running always
+ * reports "not complete" and would cancel a dialog that a SUCCESSFUL 04 already
+ * dismissed. The previous attempt's real outcome is tracked locally instead:
+ * `attempt` receives `cancelStale`, which is true exactly when this entry asks
+ * for it (`cancelStaleFrom`) and the PREVIOUS attempt failed.
+ *
+ * Returns `{ outcomes, lastFailed }` — `lastFailed` is the last attempt's
+ * outcome, for the cleanup decision that has to happen before the next batch.
+ * The plans' failures are preserved untouched.
+ */
+export async function attemptDeepLinks(plan, attempt) {
+  let previousFailed = false;
+  const outcomes = await attemptFlowPlan(plan, async (entry) => {
+    const cancelStale = Boolean(entry.cancelStaleFrom) && previousFailed;
+    let ok = false;
+    try {
+      const value = await attempt(entry, { cancelStale });
+      ok = true;
+      return value;
+    } finally {
+      // `finally` so an attempt that throws still records its own failure for
+      // the NEXT entry (and for the batch-level cleanup decision).
+      previousFailed = !ok;
+    }
+  });
+  return { outcomes, lastFailed: previousFailed };
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const { appId, appName } = appIdentityFromExpoConfig(JSON.parse(await readFile(path.join(APP_DIR, 'app.json'), 'utf8')));
@@ -1105,6 +1301,9 @@ async function main() {
     await step('install + launch app', async () => {
       await exec('xcrun', ['simctl', 'install', sim.udid, appPath], { timeout: 300_000 });
       await exec('xcrun', ['simctl', 'launch', sim.udid, appId]);
+      // Optional warm write: the bundle now exists, so the LaunchServices
+      // approval entry can be created before the first deep link (best effort).
+      await preapproveScheme({ udid: sim.udid, url: DEEP_LINK_VALID_URL, bundleId: appId, journal });
       return appId;
     });
 
@@ -1145,15 +1344,72 @@ async function main() {
     await attemptStep('stop recording → videos/I_flow.mp4 + chapters', finalizeRecording);
 
     const openUrl = async (url) => {
+      // Immediately before delivery, best effort: SpringBoard showed a dialog in
+      // run 47649793568 whose `Open` button a single Maestro tap did not dismiss
+      // (see schemeApprovalPlan), so pre-approve the scheme first.
+      await preapproveScheme({ udid: sim.udid, url, bundleId: appId, journal });
       await exec('xcrun', ['simctl', 'openurl', sim.udid, url]);
       journal.push(`ok    openurl ${url}`);
     };
-    recordFlowOutcomes(await attemptFlowPlan(
+    // A dialog left by a FAILED flow is the contamination run 47649793568 showed:
+    // 04 failed with its dialog up, 05 then matched that STALE dialog and tapped
+    // its `Open`, so 05 and 03 never confirmed their own link. Best-effort
+    // mitigation: `Cancel` it (never `Open`, which would confirm the stale link)
+    // in a bounded, separate Maestro run before the next link is delivered. The
+    // failing flow keeps its FAILED status; no app reset, no navigation, no
+    // assumption that Cancel changes the underlying screen.
+    // Warning-only: EVERYTHING (dir/file setup, spawn, run) is inside the try, so
+    // a cleanup problem can never abort the flow that comes next.
+    const clearStaleDialog = async (flow, reason) => {
+      const work = path.join(workDir, 'maestro', `${flow.id}-dialog-cleanup`);
+      let invocation = null;
+      try {
+        const debugDir = path.join(work, 'debug');
+        const flowPath = path.join(work, 'dialog-cleanup.yaml');
+        await rm(work, { recursive: true, force: true });
+        await mkdir(debugDir, { recursive: true });
+        await writeFile(flowPath, dialogCleanupFlowYaml({ appId }));
+        invocation = spawnLogged('maestro', maestroArgs({
+          udid: sim.udid,
+          flowPath,
+          debugDir,
+          testOutputDir: shotsDir,
+          env: variables,
+        }), {
+          logPath: path.join(outDir, 'logs', `dialog-cleanup-${flow.id}.log`),
+          group: true,
+          cwd: work,
+          timeoutMs: DIALOG_CLEANUP_TIMEOUT_MS,
+        });
+        maestroChildren.add(invocation.child);
+        await invocation.done;
+        // The generated flow ends with a `notVisible` gate, so "completed" means
+        // the stale dialog is really gone — not merely that a tap was delivered.
+        journal.push(`ok    dialog cleanup flow completed before ${flow.file} — ${reason}`);
+      } catch (error) {
+        const detail = String(error?.message ?? error).split('\n')[0];
+        journal.push(`warn  dialog cleanup before ${flow.file} failed — ${detail} (${reason})`);
+        console.warn(`[warn] dialog cleanup before ${flow.file}: ${detail}`);
+      } finally {
+        if (invocation) maestroChildren.delete(invocation.child);
+      }
+    };
+    const deepLinkBatch = await attemptDeepLinks(
       [
         { flow: FLOWS[3], openUrl: DEEP_LINK_VALID_URL, note: `second fixture thread ${THREAD_SECOND}` },
-        { flow: FLOWS[4], openUrl: DEEP_LINK_INVALID_URL, note: 'invalid, opened from the Notes detail screen 04 left' },
+        { flow: FLOWS[4], openUrl: DEEP_LINK_INVALID_URL, note: 'invalid, opened from the Notes detail screen 04 left', cancelStaleFrom: FLOWS[3] },
       ],
-      async ({ flow, openUrl: url, note }) => {
+      async ({ flow, openUrl: url, note }, { cancelStale }) => {
+        // 04's Maestro process has already ENDED here: attemptDeepLinks awaits each
+        // attempt and runFlow awaits invocation.done, which resolves on the
+        // child's `close` event — so a new link can never race the previous
+        // flow's driver (test: 'a flow only starts after the previous child closed').
+        // `cancelStale` is the PREVIOUS attempt's real outcome: `flowCompleted()`
+        // cannot answer this, because recordFlowOutcomes() only runs once the
+        // whole batch has resolved.
+        if (cancelStale) {
+          await clearStaleDialog(flow, `${FLOWS[3].file} did not complete, so its dialog may still be up`);
+        }
         let openUrlError = null;
         if (url) {
           try {
@@ -1174,8 +1430,13 @@ async function main() {
         }
         return value;
       },
-    ));
-
+    );
+    recordFlowOutcomes(deepLinkBatch.outcomes);
+    if (deepLinkBatch.lastFailed) {
+      // 05 can leave its dialog up exactly like 04 did; cancel it before 03-oauth
+      // pastes its ticket, otherwise 03 taps the STALE dialog's `Open`.
+      await clearStaleDialog(FLOWS[5], `${FLOWS[4].file} did not complete, so its dialog may still be up`);
+    }
     recordFlowOutcomes(await attemptFlowPlan([{ flow: FLOWS[5] }], ({ flow }) => runFlow(flow)));
 
     const verifyOauthReplay = async () => {

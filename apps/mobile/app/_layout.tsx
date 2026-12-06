@@ -1,3 +1,6 @@
+// Secure random first: `newCommandId()` in src/loom/client.mjs needs it before any
+// screen can mint a command id. Nothing else uses this import.
+import '../src/ui/install-secure-crypto'
 import { Redirect, Stack, usePathname, useRouter, useSegments } from 'expo-router'
 import { useEffect, useRef } from 'react'
 import { isAuthCallbackLink, parseLoomDeepLink } from '../src/loom/deep-link.mjs'

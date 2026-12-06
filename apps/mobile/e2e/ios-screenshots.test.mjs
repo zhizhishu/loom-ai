@@ -30,9 +30,11 @@ import {
   BOOT_TIMEOUT_ENV,
   DEEP_LINK_INVALID_URL,
   DEEP_LINK_VALID_URL,
+  DIALOG_TITLE,
   REQUIRED_SCREENSHOTS,
   THREAD_SECOND,
   appIdentityFromExpoConfig,
+  attemptDeepLinks,
   attemptFlowPlan,
   bootTimeoutMs,
   buildIndexText,
@@ -42,6 +44,7 @@ import {
   chooseSimulator,
   collectRequiredShots,
   countCodeSignaturePaths,
+  dialogCleanupFlowYaml,
   flowVariables,
   isAlreadyBooted,
   isRunningAsMain,
@@ -50,7 +53,9 @@ import {
   nextFreshOutputDir,
   parseArgs,
   pickRuntime,
+  preapproveScheme,
   runtimeVersionFromIdentifier,
+  schemeApprovalPlan,
   spawnLogged,
   validateOutputDirClaim,
 } from './run-ios-screenshots.mjs';
@@ -591,6 +596,221 @@ test('the runner-driven deep links target the second fixture thread and a malfor
   assert.equal(DEEP_LINK_INVALID_URL, 'loom://thread/not/valid');
 });
 
+test('the deep-link scheme is pre-approved in the simulator LaunchServices plist before every openurl', () => {
+  const udid = 'C231B9E7-0AAD-424B-AE62-E5FDB90E8C57';
+  const home = path.join(path.sep, 'Users', 'runner');
+  const plan = schemeApprovalPlan({ udid, url: DEEP_LINK_VALID_URL, bundleId: 'com.loom.mobile', home });
+  assert.equal(plan.supported, true);
+  assert.equal(plan.scheme, 'loom');
+  assert.equal(plan.key, 'com.apple.CoreSimulator.CoreSimulatorBridge-->loom');
+  assert.equal(plan.plistPath, path.join(home, 'Library', 'Developer', 'CoreSimulator', 'Devices', udid, 'data', 'Library', 'Preferences', 'com.apple.launchservices.schemeapproval.plist'));
+  // The exact PlistBuddy invocations: Add creates, Set repairs, Print reads back.
+  assert.deepEqual(plan.addArgs, ['-c', 'Add :com.apple.CoreSimulator.CoreSimulatorBridge-->loom string com.loom.mobile', plan.plistPath]);
+  assert.deepEqual(plan.setArgs, ['-c', 'Set :com.apple.CoreSimulator.CoreSimulatorBridge-->loom com.loom.mobile', plan.plistPath]);
+  assert.deepEqual(plan.printArgs, ['-c', 'Print :com.apple.CoreSimulator.CoreSimulatorBridge-->loom', plan.plistPath]);
+  // Both fixture links share the one scheme entry.
+  assert.equal(schemeApprovalPlan({ udid, url: DEEP_LINK_INVALID_URL, bundleId: 'com.loom.mobile', home }).key, plan.key);
+  // Best-effort skips: a reason, never a half-built write and never a throw.
+  const skips = [
+    { udid, url: 'not-a-url', bundleId: 'com.loom.mobile' },
+    { udid: 'booted', url: DEEP_LINK_VALID_URL, bundleId: 'com.loom.mobile' },
+    { udid, url: DEEP_LINK_VALID_URL, bundleId: '../../etc/passwd' },
+  ];
+  for (const skip of skips) {
+    const unsupported = schemeApprovalPlan({ ...skip, home });
+    assert.equal(unsupported.supported, false);
+    assert.match(unsupported.reason, /not an absolute scheme URL|not a simulator UDID|unusable bundle id/);
+    assert.equal(unsupported.addArgs, undefined, 'a skipped plan never carries a PlistBuddy command');
+  }
+});
+
+test('the stale-dialog cleanup flow cancels twice, conditionally, and gates on the dialog being gone', async () => {
+  const source = dialogCleanupFlowYaml({ appId: 'com.loom.mobile' });
+  const { header, commands } = parseFlow(source);
+  assert.equal(header.appId, 'com.loom.mobile');
+  const cancel = {
+    runFlow: { when: { visible: DIALOG_TITLE }, commands: [{ tapOn: { text: '^Cancel$', retryTapIfNoChange: true } }] },
+  };
+  // Same focus-only hazard as `Open`: one tap can merely move focus, so the
+  // cleanup retries once and then REQUIRES the dialog to be gone. A cleanup that
+  // still sees the dialog fails (warn, never a claimed cancellation).
+  assert.deepEqual(commands, [
+    { waitForAnimationToEnd: { timeout: 3000 } },
+    cancel,
+    { waitForAnimationToEnd: { timeout: 3000 } },
+    cancel,
+    { waitForAnimationToEnd: { timeout: 3000 } },
+    { extendedWaitUntil: { notVisible: DIALOG_TITLE, timeout: 15000 } },
+  ], 'two conditional Cancel taps with settles, then a mandatory notVisible gate');
+  assert.doesNotMatch(source, /\^Open\$/, 'the cleanup must never confirm the STALE link');
+  assert.throws(() => dialogCleanupFlowYaml({ appId: 'com.loom mobile' }), /unusable app id/);
+  // One selector, byte for byte, shared by the runner and the chapters.
+  const flow = await readFile(path.join(FLOWS_DIR, '04-deep-link-valid.yaml'), 'utf8');
+  assert.ok(flow.includes(`'${DIALOG_TITLE}'`), 'the generated cleanup and the flows use the same dialog selector');
+});
+
+test('scheme pre-approval is best effort: platform skip, Add, Set fallback, failure and read-back', async () => {
+  const journal = [];
+  const calls = [];
+  const okExec = (stdout) => async (command, args) => {
+    calls.push({ command, args });
+    return { stdout, stderr: '' };
+  };
+  const base = {
+    udid: 'C231B9E7-0AAD-424B-AE62-E5FDB90E8C57',
+    url: DEEP_LINK_VALID_URL,
+    bundleId: 'com.loom.mobile',
+    journal,
+    home: path.join(path.sep, 'Users', 'runner'),
+  };
+  const verbs = () => calls.map(({ args }) => args[1].split(' ')[0]);
+
+  // Non-macOS: logged, and PlistBuddy is never spawned.
+  assert.equal(await preapproveScheme({ ...base, exec: okExec(''), platform: 'win32' }), 'skipped-platform');
+  assert.match(journal.at(-1), /^warn {2}scheme approval prewrite skipped on win32/);
+  assert.deepEqual(verbs(), [], 'a non-macOS host never shells out');
+
+  journal.length = 0; calls.length = 0;
+  assert.equal(await preapproveScheme({ ...base, exec: okExec('com.loom.mobile'), platform: 'darwin' }), 'written');
+  assert.deepEqual(verbs(), ['Add', 'Print'], 'Add creates the entry, then the read-back confirms it');
+  assert.equal(calls[0].command, '/usr/libexec/PlistBuddy');
+  assert.match(journal.at(-1), /^ok {4}scheme approval prewrite \(Add\): .*read-back confirmed\)$/);
+
+  // An entry an earlier attempt created: Add fails, Set repairs, read-back confirms.
+  journal.length = 0; calls.length = 0;
+  const addFails = async (command, args) => {
+    calls.push({ command, args });
+    if (args[1].startsWith('Add ')) throw Object.assign(new Error('Command failed'), { stderr: 'Entry Already Exists\n' });
+    return { stdout: 'com.loom.mobile', stderr: '' };
+  };
+  assert.equal(await preapproveScheme({ ...base, exec: addFails, platform: 'darwin' }), 'written');
+  assert.deepEqual(verbs(), ['Add', 'Set', 'Print']);
+  assert.match(journal.at(-1), /^ok {4}scheme approval prewrite \(Set\)/);
+
+  // Tool failure: one warning, no throw, no read-back.
+  journal.length = 0;
+  const alwaysFails = async () => { throw Object.assign(new Error('Command failed'), { stderr: "File Doesn't Exist\n" }); };
+  assert.equal(await preapproveScheme({ ...base, exec: alwaysFails, platform: 'darwin' }), 'failed');
+  assert.equal(journal.length, 1, 'a tool failure produces exactly one warning and no read-back');
+  assert.match(journal[0], /^warn {2}scheme approval prewrite failed .*File Doesn't Exist/);
+
+  // A write whose read-back is missing or different is UNCONFIRMED, never "ok".
+  journal.length = 0;
+  const printFails = async (command, args) => {
+    if (args[1].startsWith('Print ')) throw new Error('Print: Entry, ":com.apple..." Does Not Exist');
+    return { stdout: '', stderr: '' };
+  };
+  assert.equal(await preapproveScheme({ ...base, exec: printFails, platform: 'darwin' }), 'unverified');
+  assert.match(journal.at(-1), /^warn {2}scheme approval prewrite unconfirmed: .*Print failed/);
+  assert.equal(journal.some((line) => line.startsWith('ok')), false, 'an unconfirmed write is never logged as ok');
+
+  journal.length = 0; calls.length = 0;
+  assert.equal(await preapproveScheme({ ...base, exec: okExec('com.other.app'), platform: 'darwin' }), 'unverified');
+  assert.match(journal.at(-1), /reads back "com\.other\.app" instead of com\.loom\.mobile/);
+  assert.equal(journal.some((line) => line.startsWith('ok')), false);
+
+  // An unusable URL is skipped before any tool call.
+  journal.length = 0; calls.length = 0;
+  assert.equal(await preapproveScheme({ ...base, url: 'not-a-url', exec: okExec(''), platform: 'darwin' }), 'skipped');
+  assert.match(journal.at(-1), /skipped — not an absolute scheme URL/);
+  assert.deepEqual(verbs(), []);
+});
+
+test('scheme pre-approval normalises a synchronous throw and a non-Error rejection', async () => {
+  // A production `execFile` rejects, but an injected/replaced executable can
+  // throw before returning a promise, or reject with a plain value. Neither may
+  // escape as a rejection, and a non-Error rejection must not be mistaken for
+  // success output (it used to bypass `instanceof Error`).
+  const base = {
+    udid: 'C231B9E7-0AAD-424B-AE62-E5FDB90E8C57',
+    url: DEEP_LINK_VALID_URL,
+    bundleId: 'com.loom.mobile',
+    home: path.join(path.sep, 'Users', 'runner'),
+    platform: 'darwin',
+  };
+
+  // 1. Synchronous throw (non-async executable) → one warn, no rejection.
+  const syncJournal = [];
+  const syncThrow = () => { throw 'PlistBuddy: not available'; };
+  await assert.doesNotReject(() => preapproveScheme({ ...base, journal: syncJournal, exec: syncThrow }));
+  assert.equal(await preapproveScheme({ ...base, journal: syncJournal, exec: syncThrow }), 'failed');
+  assert.equal(syncJournal.filter((line) => line.startsWith('warn')).length, 2, 'each call warns once (Add then Set)');
+  assert.equal(syncJournal.some((line) => line.startsWith('ok')), false);
+  assert.match(syncJournal.at(-1), /^warn {2}scheme approval prewrite failed .*PlistBuddy: not available/);
+
+  // 2. Non-Error rejection on Add, success on Set: the string is a FAILURE, and
+  //    the Set fallback still writes and is confirmed by the read-back.
+  const stringJournal = [];
+  const stringReject = async (command, args) => {
+    if (args[1].startsWith('Add ')) throw 'denied';
+    return { stdout: args[1].startsWith('Print ') ? 'com.loom.mobile' : '', stderr: '' };
+  };
+  await assert.doesNotReject(() => preapproveScheme({ ...base, journal: stringJournal, exec: stringReject }));
+  assert.equal(await preapproveScheme({ ...base, journal: stringJournal, exec: stringReject }), 'written');
+  assert.match(stringJournal.at(-1), /^ok {4}scheme approval prewrite \(Set\): .*read-back confirmed\)$/);
+
+  // 3. A plain object rejection is normalised too; its `code` keeps the detail.
+  const objectJournal = [];
+  const objectReject = async () => { throw { code: 'EPERM' }; };
+  assert.equal(await preapproveScheme({ ...base, journal: objectJournal, exec: objectReject }), 'failed');
+  assert.equal(objectJournal.length, 1);
+  assert.match(objectJournal[0], /^warn {2}scheme approval prewrite failed .*EPERM; continuing/);
+
+  // 4. A valueless rejection still produces a readable warning, never `Promise`.
+  const emptyJournal = [];
+  const emptyReject = async () => { throw undefined; };
+  assert.equal(await preapproveScheme({ ...base, journal: emptyJournal, exec: emptyReject }), 'failed');
+  assert.match(emptyJournal[0], /non-Error PlistBuddy failure/);
+  assert.doesNotMatch(emptyJournal[0], /\[object |Promise\b|\{ \}/);
+});
+
+test('a successful 04 cancels nothing, a failed 04 cancels before 05, and the failure is preserved', async () => {
+  // run 47649793568 regression guard: `flowCompleted()` cannot answer this
+  // inside the batch (recordFlowOutcomes runs only after the whole batch), so a
+  // successful 04 must not trigger a cleanup that would Cancel a live dialog.
+  const run = async (validLinkFails) => {
+    const calls = [];
+    const batch = await attemptDeepLinks([
+      { id: '04-deep-link-valid' },
+      { id: '05-deep-link-invalid', cancelStaleFrom: '04-deep-link-valid' },
+    ], async (entry, { cancelStale }) => {
+      calls.push(`${entry.id}:cancel=${cancelStale}`);
+      if (entry.id === '04-deep-link-valid' && validLinkFails) throw new Error('maestro exited with 1');
+      return { shots: [] };
+    });
+    return { calls, batch };
+  };
+  const good = await run(false);
+  assert.deepEqual(good.calls, ['04-deep-link-valid:cancel=false', '05-deep-link-invalid:cancel=false'],
+    'a successful 04 must NOT trigger the cleanup');
+  assert.deepEqual(good.batch.outcomes.map((outcome) => outcome.ok), [true, true]);
+  assert.equal(good.batch.lastFailed, false);
+
+  const bad = await run(true);
+  assert.deepEqual(bad.calls, ['04-deep-link-valid:cancel=false', '05-deep-link-invalid:cancel=true'],
+    'a failed 04 is cancelled BEFORE 05 runs');
+  assert.deepEqual(bad.batch.outcomes.map((outcome) => outcome.ok), [false, true], '04 stays failed and 05 is still attempted');
+  assert.match(bad.batch.outcomes[0].error.message, /exited with 1/);
+  assert.equal(bad.batch.lastFailed, false, '05 succeeded → nothing to cancel before 03');
+
+  const lastFails = await attemptDeepLinks([{ id: '04' }, { id: '05', cancelStaleFrom: '04' }], async (entry) => {
+    throw new Error(`${entry.id} failed`);
+  });
+  assert.equal(lastFails.lastFailed, true, 'a failed 05 triggers the pre-03 cleanup');
+  assert.deepEqual(lastFails.outcomes.map((outcome) => outcome.ok), [false, false]);
+
+  // The 05 decision happens only after 04's attempt has fully ended.
+  const order = [];
+  await attemptDeepLinks([{ id: '04' }, { id: '05', cancelStaleFrom: '04' }], async (entry) => {
+    order.push(`${entry.id}-start`);
+    await new Promise((resolve) => setTimeout(resolve, entry.id === '04' ? 25 : 0));
+    order.push(`${entry.id}-end`);
+    if (entry.id === '04') throw new Error('boom');
+    return {};
+  });
+  assert.deepEqual(order, ['04-start', '04-end', '05-start', '05-end'], 'no cleanup or link can race the previous attempt');
+});
+
 // -- I03/I09 checks -----------------------------------------------------------
 
 test('checkMinimumOSVersion accepts exactly 16.4 or 16.1', () => {
@@ -939,11 +1159,43 @@ test('the runner writes the shots to the exact screens path and verifies each fl
   assert.doesNotMatch(source, /OUT_DIR\}\/(?:screenshots|screens)/);
 });
 
+test('the next deep link is only attempted after the previous flow child closed', async () => {
+  // The runner delivers a link inside its attempt callback, and attemptFlowPlan
+  // awaits that callback; runFlow awaits spawnLogged's `done`, which resolves on
+  // the child's `close` event. So no openurl can race the previous flow's driver
+  // and no extra "is it really finished?" wait is needed.
+  const dir = path.join(TMP_ROOT, 'flow-order');
+  await mkdir(dir, { recursive: true });
+  const marker = path.join(dir, 'flow-04-exited.txt');
+  const logPath = path.join(dir, 'flow-04.log');
+  const states = [];
+  let child = null;
+  const outcomes = await attemptFlowPlan([{ id: 'flow-04' }, { id: 'flow-05' }], async (entry) => {
+    if (entry.id === 'flow-04') {
+      const script = `const fs = require('node:fs'); process.on('exit', () => fs.writeFileSync(${JSON.stringify(marker)}, 'exited')); console.log('flow-04 running'); setTimeout(() => {}, 120);`;
+      const invocation = spawnLogged(process.execPath, ['-e', script], { logPath });
+      child = invocation.child;
+      await invocation.done;
+      return { shots: [] };
+    }
+    // This is the point where the invalid deep link would be delivered.
+    states.push({ exitCode: child.exitCode, signal: child.signalCode, exitHandlerRan: existsSync(marker) });
+    return { shots: [] };
+  });
+  assert.deepEqual(outcomes.map((outcome) => outcome.ok), [true, true]);
+  assert.deepEqual(states, [{ exitCode: 0, signal: null, exitHandlerRan: true }],
+    'the previous flow had exited (its exit handler ran) before the next attempt started');
+});
+
 test('the runner attempts EVERY flow even after a failure and still fails the run', async () => {
   const source = await readFile(path.join(E2E_DIR, 'run-ios-screenshots.mjs'), 'utf8');
-  // One shared attempt-all helper drives all three batches.
-  assert.equal((source.match(/attemptFlowPlan\(/g) ?? []).length, 4, 'declaration + three flow batches');
+  // One shared attempt-all helper drives every batch: its declaration, the call
+  // inside attemptDeepLinks (which owns the 04→05 previous-outcome decision) and
+  // the two remaining direct batches (01/02/02b and 03). No batch may bypass it.
+  assert.equal((source.match(/attemptFlowPlan\(/g) ?? []).length, 4, 'declaration + attemptDeepLinks + two direct batches');
   assert.match(source, /recordFlowOutcomes\(await attemptFlowPlan\(/);
+  assert.match(source, /const deepLinkBatch = await attemptDeepLinks\(/);
+  assert.match(source, /recordFlowOutcomes\(deepLinkBatch\.outcomes\)/);
   assert.match(source, /status: 'failed'/);
   assert.match(source, /status: 'ok'/);
   assert.match(source, /stepFailed = true/);
@@ -953,6 +1205,54 @@ test('the runner attempts EVERY flow even after a failure and still fails the ru
   // Missing shots are still a real failure at the end of the run.
   assert.match(source, /screens\/\$\{name\} missing or empty/);
   assert.match(source, /const verdict = stepFailed \|\| problems\.length > 0 \? 'FAILED' : 'GREEN'/);
+});
+
+test('the runner pre-approves the scheme before each openurl and only cancels a stale dialog after a failure', async () => {
+  const source = await readFile(path.join(E2E_DIR, 'run-ios-screenshots.mjs'), 'utf8');
+  // PlistBuddy first, THEN the link: SpringBoard's dialog cannot be activated by
+  // a Maestro tap (run 47649793568), so the approval has to exist up front.
+  const prewrite = source.indexOf('await preapproveScheme({ udid: sim.udid, url, bundleId: appId, journal });');
+  const deliver = source.indexOf("await exec('xcrun', ['simctl', 'openurl', sim.udid, url]);");
+  assert.ok(prewrite !== -1, 'openUrl pre-approves the scheme');
+  assert.ok(deliver !== -1 && prewrite < deliver, 'the pre-approval is immediately before the openurl');
+  // Best effort: platform/tool errors are journalled, never thrown.
+  assert.match(source, /platform !== 'darwin'/);
+  assert.match(source, /return 'skipped-platform'/);
+  assert.match(source, /return 'failed'/);
+  assert.match(source, /return 'unverified'/);
+  assert.match(source, /plistBuddy\(plan\.setArgs\)/);
+  assert.match(source, /plistBuddy\(plan\.printArgs\)/);
+  assert.match(source, /journal\.push\(`warn  scheme approval prewrite failed/);
+  assert.match(source, /journal\.push\(`warn  scheme approval prewrite unconfirmed/);
+  // Cleanup is gated on the PREVIOUS attempt's real outcome (a local flag from
+  // attemptDeepLinks) — never on flowCompleted(), which cannot answer inside the
+  // batch because recordFlowOutcomes() runs only afterwards.
+  assert.match(source, /async \(\{ flow, openUrl: url, note \}, \{ cancelStale \}\) => \{/);
+  assert.match(source, /if \(cancelStale\) \{\s*await clearStaleDialog\(flow/);
+  assert.match(source, /if \(deepLinkBatch\.lastFailed\) \{\s*\/\/[\s\S]*?await clearStaleDialog\(FLOWS\[5\]/);
+  assert.doesNotMatch(source, /cancelStaleFrom && !flowCompleted/);
+  assert.doesNotMatch(source, /if \(!flowCompleted\(FLOWS\[4\]\.id\)\)/);
+  assert.match(source, /dialogCleanupFlowYaml\(\{ appId \}\)/);
+  const cleanupStart = source.indexOf('const clearStaleDialog');
+  const cleanup = source.slice(cleanupStart, source.indexOf('const deepLinkBatch', cleanupStart));
+  assert.ok(cleanup.length > 0, 'the cleanup helper is where the deep-link batch expects it');
+  assert.doesNotMatch(cleanup, /simctl/, 'the cleanup never resets, relaunches or navigates the app');
+  assert.doesNotMatch(cleanup, /DEEP_LINK/, 'the cleanup never re-delivers a deep link');
+  assert.doesNotMatch(cleanup, /flowResults\.push/, 'the failing flow keeps its FAILED status');
+  assert.match(cleanup, /dialog-cleanup-\$\{flow\.id\}\.log/);
+  // Warn-only must cover setup too: rm/mkdir/writeFile/spawn/await are guarded,
+  // otherwise a cleanup failure could abort the flow that comes next.
+  const guard = cleanup.indexOf('try {');
+  assert.ok(guard !== -1, 'the helper body is wrapped in try/catch');
+  for (const call of ['await rm(work', 'await mkdir(debugDir', 'await writeFile(flowPath', 'spawnLogged(', 'await invocation.done']) {
+    assert.ok(cleanup.indexOf(call) > guard, `${call} runs inside the guarded block`);
+  }
+  // The catch normalises anything thrown (a non-Error value included) before it
+  // is journalled, so a cleanup problem can only ever produce a warning.
+  assert.match(cleanup, /catch \(error\) \{\s*const detail = String\(error\?\.message \?\? error\)\.split\('\\n'\)\[0\];\s*journal\.push\(`warn  dialog cleanup before/);
+  // The success line only claims the flow completed (its own notVisible gate).
+  assert.match(cleanup, /dialog cleanup flow completed before/);
+  assert.doesNotMatch(cleanup, /stale dialog cancelled/, 'no unwarranted cancellation claim');
 });
 
 // -- attempt-all behaviour ---------------------------------------------------

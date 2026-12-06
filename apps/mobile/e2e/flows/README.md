@@ -48,18 +48,36 @@ tree — every app query sees only the dialog and the status bar. One un-dismiss
 dialog therefore fails every following chapter, which is exactly what the macOS
 run 47546484366 showed for `04`, `05` and `03`.
 
-Each chapter that runs after a link (or right after the link batch) starts with
-the same three steps, in this order:
+The runner best-effort pre-approves `loom` with macOS PlistBuddy before
+`simctl openurl`. If the system dialog still appears, each affected chapter
+waits for animation, taps conditionally with retry enabled, and allows one
+additional conditional attempt. Run 47649793568 showed that the former bare
+`optional: true` tap could merely move focus and leave the dialog up.
 
 ```yaml
 - extendedWaitUntil:
-    visible: 'Open in [“"]LOOM[”"]\?|SIGN OUT|Sign out'  # our dialog, or the screen already opened
+    visible: 'Open in [“"]LOOM[”"]\?|SIGN OUT|Sign out'
     timeout: 30000
-- tapOn:
-    text: '^Open$'                            # anchored: never matches `Open Mock Host - …`
-    optional: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: 'Open in [“"]LOOM[”"]\?'
+    commands:
+      - tapOn:
+          text: '^Open$'
+          retryTapIfNoChange: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: 'Open in [“"]LOOM[”"]\?'
+    commands:
+      - tapOn:
+          text: '^Open$'
+          retryTapIfNoChange: true
 - extendedWaitUntil:
-    notVisible: 'Open in [“"]LOOM[”"]\?'                  # the dialog must be GONE
+    notVisible: 'Open in [“"]LOOM[”"]\?'
     timeout: 15000
 ```
 
@@ -70,9 +88,10 @@ confirmation dialog is never waited for, tapped or treated as ours; the exact
 
 The first wait is not an immediate "when visible" check because the dialog can
 appear a beat after `openurl` returns. On a runtime without the dialog the first
-wait matches the destination screen and the optional tap is a no-op. The
-business assertion that follows is unchanged and still the only thing that can
-make the chapter green.
+wait matches the destination screen and the conditional taps are no-ops. The
+business assertions that follow remain mandatory. If 04 or 05 fails, a bounded,
+Cancel-only cleanup flow attempts to dismiss its stale dialog before 05 or 03
+starts; cleanup never changes the failed chapter's result or resets the app.
 
 ## Scroll budgets
 

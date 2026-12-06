@@ -72,6 +72,8 @@ additionally bounds frames at 64 KiB, the same bound the web decoder applies.
 
 The transport modules in `src/loom/` are plain ES modules with no package dependencies. Their Node contract tests use `node:test` and an owned loopback HTTP server. The native UI is a separate Expo/React Native application; its dependencies are declared in the mobile `package.json`.
 
+The secure-random seam is the one place a Web-standard global is supplied by a native package: `src/ui/ensure-crypto.mjs` writes `crypto.getRandomValues` and `crypto.randomUUID` onto the runtime only when Hermes lacks them, taking both functions from `expo-crypto 58.0.9` (MIT, The Expo Authors, <https://github.com/expo/expo>), declared in that `package.json`. No upstream source is vendored or modified; the package's own license text ships inside it, and the repository-wide npm dependency records are the root notices (section 6).
+
 ## 4. Rakazo iOS config plugins and native inputs (adapted)
 
 `apps/mobile/plugins/pbx-group.js`, `apps/mobile/plugins/with-app-intents.js`,

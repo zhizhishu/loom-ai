@@ -15,13 +15,33 @@ name: D2 I06 invalid deep link must land on home
 # early for non-`loom://` schemes, so an invalid loom route replaces the route
 # with `/` — `tests/ios-blockers.test.mjs` asserts it against the shipped
 # visit(). The system dialog below, left un-dismissed, is what used to block
-# this flow (it replaces the app's accessibility tree — see 04).
+# this flow (it replaces the app's accessibility tree — see 04): a bare
+# `optional: true` tap on `Open` was reported COMPLETED while the dialog stayed
+# up (run 47649793568), so the dialog is dismissed conditionally, twice, with
+# `retryTapIfNoChange`. The runner also cancels any dialog a FAILED 04 left
+# behind before this flow's own link is delivered, and pre-approves `loom://`
+# in the simulator, so this prelude normally finds nothing to tap.
 - extendedWaitUntil:
     visible: 'Open in [“"]LOOM[”"]\?|SIGN OUT|Sign out'
     timeout: 30000
-- tapOn:
-    text: '^Open$'
-    optional: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: 'Open in [“"]LOOM[”"]\?'
+    commands:
+      - tapOn:
+          text: '^Open$'
+          retryTapIfNoChange: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: 'Open in [“"]LOOM[”"]\?'
+    commands:
+      - tapOn:
+          text: '^Open$'
+          retryTapIfNoChange: true
 - extendedWaitUntil:
     notVisible: 'Open in [“"]LOOM[”"]\?'
     timeout: 15000

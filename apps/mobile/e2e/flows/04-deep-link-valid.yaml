@@ -11,17 +11,40 @@ name: D2 I06 valid thread deep link
 # iOS 26 answers an external `simctl openurl` with a system confirmation dialog
 # (`Open in “LOOM”?`, buttons `Cancel` / `Open`). The dialog replaces the app's
 # accessibility tree, so the first wait accepts either the dialog or the screen
-# the link already opened (a runtime without the dialog); the exact `^Open$`
-# button is tapped only when it is there; then the dialog must be GONE before
-# anything is asserted, so a swallowed or late dialog cannot look like progress.
-# The dialog can appear a beat after `simctl openurl` returns, which is why the
-# wait below is not a single immediate "when visible" check.
+# the link already opened (a runtime without the dialog, or a run whose scheme
+# was pre-approved by the runner); then the dialog must be GONE before anything
+# is asserted, so a swallowed or late dialog cannot look like progress. The
+# dialog can appear a beat after `simctl openurl` returns, which is why the wait
+# below is not a single immediate "when visible" check.
+#
+# The activation is CONDITIONAL and repeated once — never a bare
+# `optional: true` tap. Run 47649793568 tapped the exact element once
+# (debug/maestro.log: accessibilityText=Open, bounds [205,450][345,498]),
+# reported COMPLETED and left the dialog up for the whole 15s gate: one tap can
+# merely move focus onto the button. `retryTapIfNoChange` re-taps while the
+# hierarchy does not change, and the bounded second attempt covers a tap that
+# arrived before the dialog was interactive.
 - extendedWaitUntil:
     visible: 'Open in [“"]LOOM[”"]\?|Mock Host - Notes'
     timeout: 30000
-- tapOn:
-    text: '^Open$'
-    optional: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: 'Open in [“"]LOOM[”"]\?'
+    commands:
+      - tapOn:
+          text: '^Open$'
+          retryTapIfNoChange: true
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: 'Open in [“"]LOOM[”"]\?'
+    commands:
+      - tapOn:
+          text: '^Open$'
+          retryTapIfNoChange: true
 - extendedWaitUntil:
     notVisible: 'Open in [“"]LOOM[”"]\?'
     timeout: 15000
