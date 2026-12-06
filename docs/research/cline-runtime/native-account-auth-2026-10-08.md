@@ -112,14 +112,14 @@ Run/Binding 标识和安装身份，不收录 token、完整 Provider、认证 U
 当前三次基本请求的脚手架负例为 `account-single-02`；修正后扩展矩阵为 `account-extended-03`；BYOK 为 `auth-byok-regression-05`。
 公开[封闭证据](native-account-auth-2026-10-08.evidence.json)仅列真实 Run 状态与已知限制。
 当前权威见 [Runtime Launch v52](../../contracts/runtime-launch-and-verification-v52.md#cline-native-hub)及
-[V1.72-D28](../../versions/v1.72/decisions.md#v1-72-d28)。本报告不提升 Preview 为完整认证/刷新资格。
+V1.72-D28。本报告不提升 Preview 为完整认证/刷新资格。
 
 ## 最终主干合流与 App 复验
 
 认证交付提交为 `232ecaf7`（路径与验收）、`1a2255cd`（凭据与所有权）、`728ff463`（显式登录及选择来源）。
 随后合入主干 `ed90fa9b`，运行代码提交为 **`95ded2d2c7c43aa51d4c8ed33bc331d31d2e014e`**。
 主干与 Preview 独立使用 Migration 184，按精确结构区分两种已存在来源，并由 185/186 合流至 schema 136；
-原因与保留边界见[当前版本说明](../../versions/v1.72/README.md#主干与-preview-数据合流2026-10-08)。
+原因与保留边界见 V1.72 版本概览（历史）。
 
 该提交重新构建的 macOS arm64 App 通过 ad-hoc 签名；`account-packaged-final-13` 经真实
 Renderer→preload→Core 完成首次、同 Session 续接和 App/Core cold 三轮 succeeded，Binding、generation、
@@ -143,3 +143,5 @@ Windows 编译通过不构成 Cline Windows Runtime 资格。
 最终扫描 **1131** 个账号验收文件与 **96** 个公开变更文件，真实 access/refresh/id token 匹配为零。
 源凭据未复制到 Host；本轮真实源没有变化，仍允许今后由 Cline 原生刷新写回。实际刷新、首次完整产品
 授权和跨外部 Cline 进程刷新并发依然未获资格；本次复验不改变这些结论。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

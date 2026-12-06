@@ -717,10 +717,10 @@ fn open_object() -> Value {
 }
 
 /// The ten closed tool definitions, in `TEAM_TOOL_NAMES` order. Model-visible text follows the
-/// confirmed revision of `docs/versions/v1.72/model-context-change-loom-accp.md` (the `loom.plan`
-/// description is r3), and the two control tools follow the confirmed r1 of
-/// `docs/versions/v1.72/model-context-change-loom-control.md`. Edit that text only through a new
-/// revision.
+/// confirmed revision of the `model-context-change-loom-accp` change note (v1.72 history, not a
+/// current document; the `loom.plan` description is r3), and the two control tools follow the
+/// confirmed r1 of `model-context-change-loom-control`. Edit that text only through a new revision
+/// under `docs/development/model-context-change-governance.md`.
 pub fn tool_definitions() -> Vec<Value> {
     let criterion = json!({
         "type": "object", "additionalProperties": false, "required": ["criterionId", "text"],

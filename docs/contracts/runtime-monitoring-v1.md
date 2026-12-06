@@ -12,7 +12,7 @@ last_updated: 2026-08-17
 本合同冻结 v0.96 的 Monitoring Collection、Runtime Usage Observation、Native Session fact、单一只读
 快照、Coverage、Tool Duration 和 Cost layer。架构组合见
 [Runtime Monitoring](../architecture/runtime-monitoring.md)，长期来源与 clean-break 决策见
-[ADR-0201](../versions/v0.96/decisions.md#adr-0201)。
+ADR-0201。
 
 本合同只服务 Core → Electron Main → Renderer 的应用级运行监控。它不进入 Agent Built-in CLI、Runtime
 tool catalog、Camp/Conversation Message、Native Session Bootstrap、AgentRun Dynamic Context、Memory、FTS
@@ -548,12 +548,14 @@ Coverage、source/quality、受控 Runtime/model label 和 diagnostic code；保
 
 ## References
 
-- [ADR-0201](../versions/v0.96/decisions.md#adr-0201)
+- ADR-0201
 - [Runtime Monitoring architecture](../architecture/runtime-monitoring.md)
-- [v0.96 implementation plan](../versions/v0.96/implementation-plan.md)
+- v0.96 implementation plan
 - [Runtime monitoring feasibility audit](../research/runtime-monitoring/README.md)
-- [ADR-0013](../versions/v0.06/decisions.md#adr-0013)
-- [ADR-0111](../versions/v0.41/decisions.md#adr-0111)
-- [ADR-0112](../versions/v0.41/decisions.md#adr-0112)
-- [ADR-0117](../versions/v0.41/decisions.md#adr-0117)
-- [ADR-0148](../versions/v0.51/decisions.md#adr-0148)
+- ADR-0013
+- ADR-0111
+- ADR-0112
+- ADR-0117
+- ADR-0148
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

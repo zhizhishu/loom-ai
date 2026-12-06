@@ -19,8 +19,8 @@ last_updated: 2026-08-26
 > 当前架构说明（2026-08-06）：下文的隔离 Home 修复是本次事故的历史解决方案，
 > 不是当前产品合同。v0.43 已用 Codex Native Home、app-server `config/read`、
 > `NativeWinsSkip` 和 thread-scoped additive MCP 取代该方案；参见
-> [ADR-0125](../versions/v0.43/decisions.md#adr-0125) 与
-> [ADR-0126](../versions/v0.43/decisions.md#adr-0126)。
+> ADR-0125 与
+> ADR-0126。
 
 ## 摘要
 
@@ -246,9 +246,11 @@ Runtime 的有效视图验证。持久 Session 状态与活跃进程复用是不
 
 ## 参考资料
 
-- [ADR-0107：Camp-Member Isolated Codex Home 与 AgentRun-Scoped App Server](../versions/v0.39/decisions.md#adr-0107)
-- [v0.39 Codex Isolated Home 实现合同](../versions/v0.39/codex-home-isolation.md)
-- [v0.39 实现与验收证据](../versions/v0.39/implementation-plan.md)
-- [ADR-0103：Canonical MCP JSON 与 Stable Assignment Identity](../versions/v0.37/decisions.md#adr-0103)
-- [ADR-0104：Rovai-Preferred MCP Projection 与 Non-Blocking External Degradation](../versions/v0.37/decisions.md#adr-0104)
+- ADR-0107：Camp-Member Isolated Codex Home 与 AgentRun-Scoped App Server
+- v0.39 Codex Isolated Home 实现合同
+- v0.39 实现与验收证据
+- ADR-0103：Canonical MCP JSON 与 Stable Assignment Identity
+- ADR-0104：Rovai-Preferred MCP Projection 与 Non-Blocking External Degradation
 - [修复 commit `efc50da`](https://github.com/murray17/rovai-ai/commit/efc50daee7a95a078aaa25b8e5fc6cc1e2fa7cc3)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

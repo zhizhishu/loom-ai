@@ -9,7 +9,7 @@ last_updated: 2026-08-11
 # Durable Task v3
 
 本合同冻结 v0.54 起当前 Task authority、字段 mutation 与 Camp-wide read wire shape。领域理由见
-[ADR-0152](../versions/v0.54/decisions.md#adr-0152)。v2 仅保留
+ADR-0152。v2 仅保留
 historical 解释，不是当前 Runtime、CLI 或恢复兼容入口。
 
 ## Task 定位
@@ -25,7 +25,7 @@ Task-linked responsibility admission 只冻结 Task identity、version 与 Assig
 全文。触发 CampMessage 或 ConversationMessage 的正文是该 AgentRun 唯一的自然语言执行指令，并以
 `CURRENT_INPUT` 交付；`purpose` 只保留为 Core 审计与责任描述。AgentRun 不保存或暴露
 `expectedOutput`，也不根据自由文本输出条件判断成功。该边界由
-[ADR-0157](../versions/v0.58/decisions.md#adr-0157)局部替代
+ADR-0157局部替代
 ADR-0137 的旧 instruction ownership 条款。
 
 ## Create
@@ -96,3 +96,5 @@ List/Get 是只读操作，不产生审计写入、轮询或 Task freshness wate
 每 Camp 最多 512 个非终态 Task；每 source AgentRun 最多创建 32 个 Task。它们只是安全上限，不是
 创建建议。Task 与 Camp 级联删除；membership removal 释放未完成 assignment；Task-linked Run 的
 已接受责任准入继续使用 admission 时冻结的 Task version/Assignee，不被后续变更 retarget。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

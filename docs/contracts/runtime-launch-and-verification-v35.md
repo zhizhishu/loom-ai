@@ -120,7 +120,9 @@ process LRU key。
 ## References
 
 - [Runtime Launch and Verification v34（historical）](runtime-launch-and-verification-v34.md)
-- [V1.44-D01](../versions/v1.44/decisions.md#v1-44-d01)
-- [V1.44-D02](../versions/v1.44/decisions.md#v1-44-d02)
-- [V1.45-D04](../versions/v1.45/decisions.md#v1-45-d04)
-- [V1.45-D05](../versions/v1.45/decisions.md#v1-45-d05)
+- V1.44-D01
+- V1.44-D02
+- V1.45-D04
+- V1.45-D05
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

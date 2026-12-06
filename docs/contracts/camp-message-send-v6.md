@@ -207,10 +207,12 @@ authority; no family-level teaching alias is added.
 
 ## References
 
-- [ADR-0182: Core-Resolved Current-Camp Display-Name Inline Addressing Alias](../versions/v0.75/decisions.md#adr-0182)
-- [ADR-0163: Explicit Caller Return and Core-Managed Reply Reference](../versions/v0.62/decisions.md#adr-0163)
+- ADR-0182: Core-Resolved Current-Camp Display-Name Inline Addressing Alias
+- ADR-0163: Explicit Caller Return and Core-Managed Reply Reference
 - [Current User Attention v3](current-user-attention-v3.md)
 - [Message Delivery v2](message-delivery-v2.md)
 - [Built-in Tool Transport v10](builtin-tool-transport-v10.md)
 - [Camp Message Send v5 (historical)](camp-message-send-v5.md)
 - [Public A2A Message and Message Delivery architecture](../architecture/public-a2a-message-delivery.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

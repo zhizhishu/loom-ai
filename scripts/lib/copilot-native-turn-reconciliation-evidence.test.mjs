@@ -7,9 +7,8 @@ import test from 'node:test'
 const root = resolve(import.meta.dirname, '..', '..')
 const evidenceRoot = join(
   root,
-  'docs',
-  'versions',
-  'v0.64',
+  'qualification',
+  'runtime-platform',
   'evidence',
   'copilot-native-turn-reconciliation-2026-08-12'
 )

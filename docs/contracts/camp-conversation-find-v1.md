@@ -76,5 +76,7 @@ query 与最新 request generation 的响应；乱序响应必须丢弃。新增
 - [Camp Open Projection v1](camp-open-projection-v1.md)
 - [Camp Open Read Path](../architecture/camp-open-read-path.md)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
-- [ADR-0013](../versions/v0.06/decisions.md#adr-0013)
-- [ADR-0108](../versions/v0.40/decisions.md#adr-0108)
+- ADR-0013
+- ADR-0108
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

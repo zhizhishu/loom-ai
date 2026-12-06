@@ -1636,7 +1636,8 @@ fn task_family_help_text() -> &'static str {
     "loom task\n\nUse Tasks for responsibility that spans Runs and needs independent handoff or acceptance.\nUse messages for one-time coordination. Update Task state before a required handoff, request or result.\n\n  create  Create a durable task.\n  get     Read task details.\n  list    List task summaries.\n  update  Update an existing task.\n\nUse loom task <command> --help for arguments.\n"
 }
 
-/// Confirmed r1 text of `docs/versions/v1.72/model-context-change-loom-accp.md`.
+/// Confirmed r1 text of the `model-context-change-loom-accp` change note (v1.72 history, not a
+/// current document; the governing rule is `docs/development/model-context-change-governance.md`).
 fn loom_family_help_text() -> &'static str {
     "loom loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n\nUse loom loom <command> --help for arguments.\n"
 }

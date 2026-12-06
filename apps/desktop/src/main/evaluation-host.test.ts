@@ -11,7 +11,7 @@ import { digest } from '../../../../packages/evaluation/src/daily'
 // Synthetic worker result: proves Host ownership/lifecycle only, never Agent quality.
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'rovai-evaluation-host-test-')), source = join(root, 'source'), workspace = join(root, 'workspace')
-  for (const path of ['scripts/lib', 'packages/evaluation', 'docs/contracts/schemas', 'docs/versions/v0.34/schemas', 'docs/versions/v0.36/schemas']) await mkdir(join(source, path), { recursive: true })
+  for (const path of ['scripts/lib', 'packages/evaluation', 'docs/contracts/schemas', 'qualification/schemas/v0.34', 'qualification/schemas/v0.36']) await mkdir(join(source, path), { recursive: true })
   await mkdir(workspace)
   await writeFile(join(source, 'package.json'), JSON.stringify({ name: 'loom-ai', type: 'module' }))
   await writeFile(join(source, 'pnpm-lock.yaml'), 'fixture: true')

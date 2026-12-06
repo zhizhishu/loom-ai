@@ -135,4 +135,6 @@ Skill 或 Runtime input。`runtime_deferred` 没有合成第四页或 starter。
 - [首次训练 UI](../ui/components/first-run-onboarding.md)
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
 - [Camp Composer Draft v2](camp-composer-draft-v2.md)
-- [V1.27-D08](../versions/v1.27/decisions.md#v1-27-d08)
+- V1.27-D08
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

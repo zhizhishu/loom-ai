@@ -38,7 +38,9 @@ new collecting Gathers freeze schema v2.
 
 ## References
 
-- [ADR-0196](../versions/v0.90/decisions.md#adr-0196)
+- ADR-0196
 - [Gather v2](gather-v2.md)
 - [ContextManifest Evidence v13 (historical)](context-manifest-evidence-v13.md)
 - [Context Delivery Profile v3](context-delivery-profile-v3.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

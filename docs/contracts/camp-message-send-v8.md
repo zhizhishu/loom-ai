@@ -33,7 +33,9 @@ Public return evidence does not close a GatherItem. Item settlement, fallback an
 
 ## References
 
-- [ADR-0193](../versions/v0.89/decisions.md#adr-0193)
+- ADR-0193
 - [Camp Message Send v7 (historical)](camp-message-send-v7.md)
 - [Message Delivery v3](message-delivery-v3.md)
 - [Gather v1](gather-v1.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

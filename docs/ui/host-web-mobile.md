@@ -18,7 +18,7 @@ last_updated: 2026-10-25
 [Host Web v3](../contracts/host-web-v3.md)，领域操作继续由同一个 Rust Host / Core 处理。
 
 本文记录已实施的页面适配与验证边界。此前单文件 HTML 为评审历史，仍通过 Camp 附件取得，
-[旧示例证据](../versions/v1.59/evidence/mobile-review/validation.json)不证明生产能力；本地原型继续按
+旧示例证据不证明生产能力；本地原型继续按
 [仓库规则](../README.md#本地原型)忽略，产品构建不依赖 `docs/prototypes/`。
 
 ## 入口与视觉
@@ -175,10 +175,10 @@ Server 更新通过统一 Rust Host 的认证接口完成，使用独立 Server 
 
 ## 验证
 
-生产入口验证见 [Mobile 自动验收](../versions/v1.59/evidence/mobile-compact/validation.json)，
-[执行组件验证](../versions/v1.59/evidence/mobile-compact/execution-validation.json)和
-[独立 Server 验证](../versions/v1.59/evidence/mobile-compact/server-validation.json)。
-最终紧凑稿的包级检查和本机安装交接见[验收记录](../versions/v1.59/evidence/mobile-compact/README.md)。
+生产入口验证见 Mobile 自动验收，
+执行组件验证和
+独立 Server 验证。
+最终紧凑稿的包级检查和本机安装交接见验收记录。
 
 `pnpm build:web` 仍是现行构建入口；历史 `test:host-web-mobile` 已随旧壳退役，不是现行命令。旧验收需要本机已构建的 `rovai-host`、`rovai-server`、macOS Chrome 和已安装的 Codex CLI。
 新建使命用例在隔离数据内配置队员使用 Runtime 默认模型，只保存使命，并断言没有启动 Run。
@@ -210,3 +210,5 @@ Server 更新通过统一 Rust Host 的认证接口完成，使用独立 Server 
 历史自动验收曾沿用 `test:composer-input` 与 `test:run-presence-ui`；两者已随旧壳退役，不是现行命令。其覆盖范围包括中英文、日夜主题、
 375 / 390 / 430px 竖屏、844×390 横屏、缩小可视高度、搜索多选、职责展开与空字段。
 Electron / Chrome 视口模拟不替代实体手机键盘和安全区验收。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

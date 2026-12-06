@@ -131,5 +131,7 @@ stop 或替换后的迟到 callback 不进入 Core。Robot/Card handler 仍先 A
 
 - [钉钉渠道架构](../architecture/dingtalk-channel.md)
 - [Channel Storage v2](channel-storage-v2.md)
-- [V1.36-D05](../versions/v1.36/decisions.md#v1-36-d05)
+- V1.36-D05
 - [本地验收边界](../development/local-workflow.md#钉钉-web-session-验收前置)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

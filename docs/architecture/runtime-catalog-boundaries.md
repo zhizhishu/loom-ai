@@ -76,13 +76,13 @@ Command 的入口/指纹验证和必要刷新只在 Fleet cold spawn 执行；wa
 Bootstrap 的 `managed_system_prompt` 语义不变：完整冻结 B 经官方 `appendSystemPrompt({state})`
 追加到原生 System，user 只有 P。每 Host 一个 Mod，正文通过已有 ACP 的 `/rovai-bootstrap` 控制命令
 保存在 Mod 内存；初始化只校验一次 revision/局部 nonce/PID 归属并删除 ready 文件。没有 Bootstrap
-正文文件、HOME fallback、专属池/锁/缓存。原输入确认见 [revision 5](../versions/v1.72/model-context-change-command-code-acp.md)；
+正文文件、HOME fallback、专属池/锁/缓存。原输入确认见 revision 5；
 其中旧物理交付描述由 v72 替代，冻结内容、选择、上下文版本和证据边界不变。
 每个 Run 发送前交付该 Run 已冻结的 B，控制成功后才发送业务输入；warm 与 cold 使用相同交付时点。
 控制失败停止准备，不使用旧正文继续执行；控制回复不形成业务终态或用量。
 成员编辑不回写正在执行的 Run；后继 Run 使用其准备的新身份，同 Run 重试仍用原冻结字节。
 不比较历史正文、不触发 Host 退役或额外补发，也不另建冻结管理器；具体时点见
-[实施记录](../versions/v1.72/command-code-native-simplification.md#成员身份与长期指令何时生效)。
+实施记录。
 大小预算只作用于正文，不因 JSON 转义增长而拒绝有效内容。状态检查与其他 ACP 共用错误分类和脱敏，
 不将认证、协议或网络错误统一改写成 provider 配置提示。
 
@@ -100,8 +100,8 @@ schema 与拒绝调用，不追加 fallback 或原生问卷界面。Skills 发�
 Migration 185 的闭集 identity 与既有历史保持。2026-10-25 按 User 要求开放 macOS Apple Silicon、Intel 与
 Windows x64，Linux x64 随独立目标机验收后开放；四行均采用既有 Preview 准入，可发现、配置、检查和执行；最低版本仍为 1.88.0 稳定版。
 Cline 的暂缓公开不变。Preview 不代表完整平台资格验收通过；不绑定虚构证据，
-不显示常驻实验标签。Linux 取舍见 [V1.72-D61](../versions/v1.72/decisions.md#v1-72-d61)，macOS/Windows 取舍见 [V1.72-D60](../versions/v1.72/decisions.md#v1-72-d60)。旧 1.74.1/1.79.1 BYOK
-目录缺口属于历史证据；1.88 的原生证据与尚未覆盖范围见[实施记录](../versions/v1.72/command-code-native-simplification.md)。
+不显示常驻实验标签。Linux 取舍见 V1.72-D61，macOS/Windows 取舍见 V1.72-D60。旧 1.74.1/1.79.1 BYOK
+目录缺口属于历史证据；1.88 的原生证据与尚未覆盖范围见实施记录。
 官方 1.88 Windows 原生 ACP 的 MCP executable 含空格路径／复杂 argv 限制在不经过 Rovai 时同样可复现；
 普通 `node` 与简单参数可用。拒绝写权限会阻止文件修改，原生可能直接结束该轮而不发公开最终回复，
 此时 Core 如实报告缺失最终输出。上述边界不通过修改上游包、复制原生配置或新建进程机制掩盖。
@@ -128,9 +128,9 @@ warm 使用正常 Fleet，cold 按广告能力 session/load/resume，重放进�
 方法、Rule、认证、模型请求与冷恢复的既有证据按实际安装保留。当前范围见
 [Runtime Launch v54](../contracts/runtime-launch-and-verification-v54.md#cline-official-acp)、
 [ACP 退役验收](../research/cline-runtime/acp-retirement-2026-10-08.md)及
-[输入说明](../versions/v1.72/model-context-change-cline-acp.md)，理由见
-[V1.72-D30](../versions/v1.72/decisions.md#v1-72-d30)与
-[V1.72-D31](../versions/v1.72/decisions.md#v1-72-d31)。
+输入说明，理由见
+V1.72-D30与
+V1.72-D31。
 
 ## 可执行准入
 
@@ -215,7 +215,7 @@ Host 的程序指纹与 Native Session 的协议／存储来源分别判断，�
 全局和这两个 Agent 的规则末尾统一拒绝 `question`，由原生过滤模型工具集合；V1 不变。
 其他自定义／子 agent 仍有原生规则。问卷策略只进入 V2 Host compatibility，不改变会话绑定。
 细节与测试边界见
-[OpenCode V1/V2 实施记录](../versions/v1.72/opencode-v1-v2-implementation.md)。
+OpenCode V1/V2 实施记录。
 
 启动、rescan 与主动单项检查共用 Core 的基础 PATH 采集策略：macOS/Linux 使用有界交互式登录 shell，
 Windows 沿用 Registry／PATH 规则；只采集 PATH，失败仍走既有回退。主动检查即使旧入口存在也刷新，
@@ -661,7 +661,7 @@ warm resume 不刷新 MCP，所以集合变化不能沿用旧 Host。协议、Fi
 
 Windows x64 与 macOS arm64 分别以平台专属冻结证据标记 Qualified；macOS x64 同时开放为可执行 Preview，
 没有 Intel Mac 真机资格。管理页不显示测试、试运行或实验性标签，保留机器检查、错误和具体能力限制；
-平台晋升不等于完整 First-Class Checklist 已完成，证据与尚未覆盖范围见[当前实施记录](../versions/v1.57/implementation-plan.md)。
+平台晋升不等于完整 First-Class Checklist 已完成，证据与尚未覆盖范围见 V1.57 实施记录（历史）。
 
 
 ## DeepSeek Harness ACP
@@ -741,7 +741,7 @@ llm-pi-ai 的局部 Provider 集合作为全部原生插件的白名单。请求
 校验全部原始文件。等待准备结果、结果有效性与路由校验仍保留，不增加全局锁或无限重试。
 Web 模型文件纳入已有 Host 摘要；可解析的非模型 Web 设置、临时路径与生成时间不引起 Host 重建。
 能力检查失败不收窄既有 DSH 最低版本；已运行的 Run 沿用 Fleet 现有退役规则。
-实现及验收范围见[当前记录](../versions/v1.72/implementation-plan.md#dsh-native-web-models)。
+实现及验收范围见 V1.72 实施记录（历史）。
 历史旧版工具请求证据仍见[Responses 工具兼容验收](../research/deepseek-harness-runtime/responses-tools-2026-10-04.md)。
 
 共享 ACP Host/Fleet 拥有 resident_multi_session、租约、LRU 与停止。Run-local MCP evidence 与 Session 模型
@@ -800,7 +800,7 @@ Windows x64 分别经独立目标机验证进入 Qualified，各自绑定
 [Windows 证据](../../qualification/runtime-platform/windows-x64-minimax-code-v1.json)。
 各平台资格不增加未记录的目标机结果或继承其他平台证据。
 实现和实测边界见[接入对照](../research/minimax-code-runtime/README.md)，
-初始 Preview 取舍见 [V1.72-D50](../versions/v1.72/decisions.md#v1-72-d50)。
+初始 Preview 取舍见 V1.72-D50。
 
 完整 Bootstrap 通过私有 `--append-system-prompt-file` 追加到原生 System。文件由 Host 持有，
 相同内容继续复用；内容真实变化时替换 Host，并恢复同一 Native Session。Bootstrap digest 只参与
@@ -859,4 +859,6 @@ Router、回复和回执。按调用时归属，不追溯旧后台程序最初�
 FirstPayload 只保留首次及真实规则更新，不进行压缩补发。未确认的 MCP 撤销、原生工具终止和
 增强详情不声明成功；未知输入不自动重放。具体合同见
 [Hermes Managed Runtime v1](../contracts/hermes-managed-runtime-v1.md)，理由见
-[原生会话定位决定](../versions/v1.72/decisions.md#v1-72-d67)。
+原生会话定位决定。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

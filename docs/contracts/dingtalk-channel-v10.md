@@ -68,4 +68,6 @@ Robot recall；不把排队卡更新成“已开始”或“状态已结束”�
 - [钉钉渠道架构](../architecture/dingtalk-channel.md)
 - [渠道设置](../ui/components/channel-settings.md)
 - [Feishu Channel v15](feishu-channel-v15.md)
-- [V1.37-D15](../versions/v1.37/decisions.md#v1-37-d15)
+- V1.37-D15
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

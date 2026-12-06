@@ -40,4 +40,6 @@ Outcome 和 Process 可以读取独立 `task_source` 段。来源仅为同一隔
 
 ## 验证与升级
 
-来源投影策略进入 evaluator digest；源补充、Judge profile、配置、评分和报告全部保留版本身份。重评在同一新标准下覆盖目标任务集，原始执行证据与旧评价保留，不把新 Judge 调用描述为新 Runtime 执行。实现范围和验证见[来源材料闭合](../versions/v1.58/evaluation-source-materials.md)。
+来源投影策略进入 evaluator digest；源补充、Judge profile、配置、评分和报告全部保留版本身份。重评在同一新标准下覆盖目标任务集，原始执行证据与旧评价保留，不把新 Judge 调用描述为新 Runtime 执行。实现范围和验证见来源材料闭合。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

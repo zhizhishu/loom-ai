@@ -147,5 +147,5 @@ adapter-scoped digest-bound evidence revision 逐行准入；设置页范围外�
 
 - [Windows Desktop Platform](../architecture/windows-desktop-platform.md)
 - [Windows Interaction Delta](../ui/windows-interaction-delta.md)
-- [v1.15 实施计划](../versions/v1.15/implementation-plan.md)
+- 历史 v1.15 实施计划已随版本文档退役，仅从 Git 历史追溯；现行验收见 [LOOM 验收规范](../loom/LOOM-ACCEPTANCE.md)。
 - [桌面 UI 验收](ui-acceptance.md)

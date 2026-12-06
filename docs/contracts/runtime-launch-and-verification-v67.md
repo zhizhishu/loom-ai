@@ -39,4 +39,6 @@ ZCode、OpenCode V2 的 Host compatibility 分别包含
 
 以实际模型请求的工具集合证明禁用，另验证普通工具效果、公开发送、同会话后继输入与 Core 重启恢复。
 确定性 owner 覆盖配置合并、权限模式、原生创建／恢复参数和 Host 摘要；真实原生版本、平台与
-未验证范围记录在 [v1.72 验证记录](../versions/v1.72/native-questionnaire-verification.md#zcodeopencode-v2-禁用增量2026-10-20)。
+未验证范围记录在 v1.72 验证记录。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

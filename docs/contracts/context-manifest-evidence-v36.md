@@ -28,7 +28,9 @@ Native Binding，并由有效 accepted ACK 推进水位；新旧 Input 都不因
 后续 Binding 变化沿用本 Run 启动内容，避免再次扩大已冻结批次。正常 Bootstrap 是否出现
 仍按 accepted digest 和 delivery mode 判断。其他既有 Evidence 和恢复规则保持。
 
-范围、确认和验证记录见 [R1](../versions/v1.72/model-context-change-bootstrap-claim-budget.md)。
+范围、确认和验证记录见 R1。
 
 新 ContextManifest 的目录模式与正文 fence 分离，参见 [Camp History v14](camp-history-v14.md)。
 新 Run 不再保存整份跨会话目录；旧 Manifest、目录行、正文与 Blob 不转换。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

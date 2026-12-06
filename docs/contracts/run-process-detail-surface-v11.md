@@ -102,4 +102,6 @@ model ID 使用等宽字体与单行省略，不能使 Drawer 或 App 出现水�
 - [Camp Open Projection v3](camp-open-projection-v3.md)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
-- [V1.13-D01](../versions/v1.13/decisions.md#v1-13-d01)
+- V1.13-D01
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

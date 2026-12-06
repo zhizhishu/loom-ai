@@ -169,4 +169,6 @@ switch, copy budget, quota system or new cross-cutting path-redaction framework.
 - [Camp Open Projection v17](camp-open-projection-v17.md)
 - [File Preview v11](file-preview-v11.md)
 - [Camp attachment architecture](../architecture/camp-published-attachment-view.md)
-- [V1.58-D06](../versions/v1.58/decisions.md#v1-58-d06)
+- V1.58-D06
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

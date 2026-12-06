@@ -66,4 +66,6 @@ Migration 213 / projection schema 163 创建 `team`、`creation_preferences`、`
 
 Migration 214 / projection schema 164 将 Team 和 Thread 启动材料的指引上限扩大至 10000，
 两张表原数据、不可变触发器及外键保留；升级失败原子回滚。已有 Thread 原文不变，不触发补发。
-确认与兼容边界见 [长度上限 R1](../versions/v1.72/model-context-change-team-guidance-limit.md)。
+确认与兼容边界见 长度上限 R1。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

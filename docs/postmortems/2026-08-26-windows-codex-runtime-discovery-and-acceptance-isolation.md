@@ -319,7 +319,7 @@ App 测试；若先重启，恰好会抹掉该功能需要处理的环境差异�
 
 - [PR #64：Windows Codex 默认 discovery](https://github.com/murray17/rovai-ai/pull/64)
 - [Merge commit `faadd804`](https://github.com/murray17/rovai-ai/commit/faadd804bcf0c70fefd19a587a61ba0725940a61)
-- [V1.28-D11：Windows Runtime discovery](../versions/v1.28/decisions.md#v1-28-d11)
+- V1.28-D11：Windows Runtime discovery
 - [Windows Desktop Platform 架构](../architecture/windows-desktop-platform.md)
 - [Runtime catalog 与 Installation 不变量](../architecture/foundational-invariants.md#runtime-catalog-installation)
 - [Runtime process verification 不变量](../architecture/foundational-invariants.md#runtime-process-verification)
@@ -329,3 +329,5 @@ App 测试；若先重启，恰好会抹掉该功能需要处理的环境差异�
 - [跨平台 Runtime discovery 实现](../../crates/loom-core/src/runtime_discovery.rs)
 - [Windows Runtime entrypoint identity](../../crates/loom-core/src/windows_runtime_entrypoint.rs)
 - [官方 Codex CLI 安装文档](https://learn.chatgpt.com/docs/codex/cli)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

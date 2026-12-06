@@ -59,4 +59,6 @@ resolved 仍必须有 binding、Camp、完成时间，其余 pending/cancelled/e
 - [飞书渠道架构](../architecture/feishu-channel.md)
 - [渠道 UI](../ui/components/channel-settings.md)
 - [渠道 Camp 命名](channel-camp-naming-v1.md)
-- [v1.36 实施计划](../versions/v1.36/implementation-plan.md)
+- v1.36 实施计划
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

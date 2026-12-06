@@ -86,5 +86,6 @@ reservation, tombstone and Delivery gate constraints without rewriting historica
 - [Camp Published Attachment View v2](camp-published-attachment-view-v2.md)
 - [Camp Attachment v3](camp-attachment-v3.md)
 - [Runtime Launch and Verification v12](runtime-launch-and-verification-v12.md)
-- [V1.17-D01](../versions/v1.17/decisions.md#v1-17-d01)
+- V1.17-D01
 
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

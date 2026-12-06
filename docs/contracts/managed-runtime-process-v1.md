@@ -9,12 +9,12 @@ last_updated: 2026-09-04
 # Managed Runtime Process v1
 
 本合同拥有 Core-managed Runtime/Probe 进程的跨平台启动接口与 Windows 原子 Job 语义。决策理由见
-[ADR-0211](../versions/v1.05/decisions.md#adr-0211)。Runtime terminal 与领域终态仍由既有 AgentRun、
+ADR-0211。Runtime terminal 与领域终态仍由既有 AgentRun、
 Fleet 与 Planned Shutdown 合同拥有；进程退出不是 Provider outcome。macOS User Automation credential 隔离的
-修正理由见[V1.21-D03](../versions/v1.21/decisions.md#v1-21-d03)。Windows command shim 扩展见
-[V1.28-D11](../versions/v1.28/decisions.md#v1-28-d11)。ACP Terminal derived child 的最终请求上下文解析理由见
-[V1.39-D08](../versions/v1.39/decisions.md#v1-39-d08)；旧 Pi MCP bridge 对普通 capture 的 portable command 扩展已由
-[V1.39-D09](../versions/v1.39/decisions.md#v1-39-d09)撤销。
+修正理由见V1.21-D03。Windows command shim 扩展见
+V1.28-D11。ACP Terminal derived child 的最终请求上下文解析理由见
+V1.39-D08；旧 Pi MCP bridge 对普通 capture 的 portable command 扩展已由
+V1.39-D09撤销。
 
 ## 1. Module interface
 
@@ -168,9 +168,11 @@ pipe handle。Main 被强制终止后，Core 必须在 deadline 内通过 stdin 
 
 ## References
 
-- [ADR-0211](../versions/v1.05/decisions.md#adr-0211)
-- [V1.28-D11](../versions/v1.28/decisions.md#v1-28-d11)
-- [V1.39-D08](../versions/v1.39/decisions.md#v1-39-d08)
-- [V1.39-D09](../versions/v1.39/decisions.md#v1-39-d09)
+- ADR-0211
+- V1.28-D11
+- V1.39-D08
+- V1.39-D09
 - [Windows Desktop Platform](../architecture/windows-desktop-platform.md)
 - [Planned Shutdown](../architecture/planned-shutdown.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

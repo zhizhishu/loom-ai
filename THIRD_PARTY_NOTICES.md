@@ -56,11 +56,12 @@ claim ownership of those marks.
 
 ## 5. Codex Schema
 
-`docs/versions/v0.01/schemas/codex-app-server/0.144.5` derives from OpenAI Codex tag
-`rust-v0.144.5`, peeled commit
-`87db9bc18ba5bc82c1cb4e4381b44f693ee35623`, under Apache-2.0. The local 267
-files contain formatting-only JSON serialization differences and zero
-semantic differences after normalized comparison. See
+The historical Codex App-Server 0.144.5 schema snapshot was removed with the
+retired version documentation; it is no longer shipped in this source tree.
+It derived from OpenAI Codex tag `rust-v0.144.5`, peeled commit
+`87db9bc18ba5bc82c1cb4e4381b44f693ee35623`, under Apache-2.0. The historical audit
+of 267 files found formatting-only JSON serialization differences and zero
+semantic differences after normalized comparison. Retained provenance and license: see
 `legal/provenance/codex-schema.md` and `legal/licenses/codex/LICENSE`.
 
 ## 6. JavaScript Dependencies

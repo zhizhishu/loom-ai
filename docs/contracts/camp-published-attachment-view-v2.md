@@ -172,4 +172,6 @@ force. Runtime still receives only the exact current Camp `attachments` root and
 - [Camp Published Attachment View v1](camp-published-attachment-view-v1.md)
 - [ContextManifest Evidence v21](context-manifest-evidence-v21.md)
 - [Runtime Launch and Verification v11](runtime-launch-and-verification-v11.md)
-- [V1.15-D06](../versions/v1.15/decisions.md#v1-15-d06)
+- V1.15-D06
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

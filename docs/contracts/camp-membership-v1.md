@@ -123,4 +123,6 @@ source 字段；Agent built-in 不提供名册 mutation。
 
 - [动态 Camp 队员关系](../architecture/dynamic-camp-membership.md)
 - [Collaboration State v2](collaboration-state-v2.md)
-- [v1.29 决策记录](../versions/v1.29/decisions.md)
+- v1.29 决策记录
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

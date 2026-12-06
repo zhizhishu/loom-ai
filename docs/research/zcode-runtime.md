@@ -20,7 +20,7 @@ App 内核 SHA-256：`e9f1868c0fdb863537ed910ee3828b9be96b8c2fd805473f63b439e111
 “产品验证”仅指经过 Rovai Core 的真实 AgentRun；原始协议实验与单元测试分别标注，不相互替代。
 v7 当前交付为 Windows x64 / macOS arm64 Qualified 与 macOS x64 可执行 Preview；两份 Qualified 记录各有自身平台证据。
 下表原有功能流主要来自 macOS arm64 v3–v6；Windows v7 的真实 App CLI 范围与未覆盖组合见
-[当前实施记录](../versions/v1.57/implementation-plan.md)，不将既有 Mac 功能流当作 Windows 或 Intel Mac 的实测。
+V1.57 实施记录（历史），不将既有 Mac 功能流当作 Windows 或 Intel Mac 的实测。
 
 | 能力轴 | 实现与证据 | 一致性与差异 |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ bundle 身份定位，不能把对它的发现误解为启动 GUI。与 Pi 的 w
 `options.apiKey` 和 `models` 由 ZCode 拥有。也支持原生 main 对象及 model alias；Rovai 不写入 provider 文件。
 秘密只传内存 RPC，不放 argv、Prompt、产品数据库、公开 Evidence 或日志；测试使用独立 Home、Core data、Skill Library。
 
-当前权威与最终验收见 [v1.57](../versions/v1.57/README.md)、[Runtime Launch v37](../contracts/runtime-launch-and-verification-v37.md)
+当时权威与最终验收见 V1.57 实施记录（历史）、[Runtime Launch v37](../contracts/runtime-launch-and-verification-v37.md)
 及 [Runtime Compatibility](../runtime-compatibility.md)。本文记录来源与比较，不授予平台资格。
 
 
@@ -115,3 +115,5 @@ Adapter 明确拒绝未完成的运行时验证请求，不提取验证码结果
 `imageProcessorPort.prepareForModel` 读取并处理图片，`formatModelContent` 输出原生 image 内容给模型。
 所以不能因为 Rovai `session/prompt` 只发送 text，就断言 ZCode 无法看图。图片继续使用现有授权路径；
 本次撤回预上传、Core 图片字节通道及额外证据表方案，不改共享 Runtime 或上下文合同。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

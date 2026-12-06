@@ -82,16 +82,18 @@ source. A non-leading or repeated Current User segment fails closed to the plain
 
 Exact `camp.read(mode="item")` continues to return separated `effectiveAgentRecipients` and
 `mentionsCurrentUser`. For the current Run's own accepted send, the exact item can use the narrowly bounded
-receipt-verification exception in [ADR-0170](../versions/v0.67/decisions.md#adr-0170). All collection
+receipt-verification exception in ADR-0170. All collection
 reads and all other post-boundary messages remain unavailable. Locator-absent recovery still cannot search, guess or
 resend.
 
 ## References
 
-- [ADR-0165: Core-Owned Current-User Message Attention](../versions/v0.65/decisions.md#adr-0165)
-- [ADR-0170: Current-Run Committed Self-Write Exact Read](../versions/v0.67/decisions.md#adr-0170)
+- ADR-0165: Core-Owned Current-User Message Attention
+- ADR-0170: Current-Run Committed Self-Write Exact Read
 - [Current User Attention v1 (historical)](current-user-attention-v1.md)
 - [Camp Message Send v4](camp-message-send-v4.md)
 - [Built-in Tool Transport v7](builtin-tool-transport-v7.md)
 - [Structured Mention UI contract](../ui/components/structured-mentions.md#current-user-mention)
-- [v0.67 current version](../versions/v0.67/README.md)
+- v0.67 当时版本概览（历史）
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

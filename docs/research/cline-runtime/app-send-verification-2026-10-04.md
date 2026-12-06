@@ -12,7 +12,7 @@ last_updated: 2026-10-04
 按 User 消息 `33c5ae08-46e3-40ed-92ae-533dd4353b68` 构建并保留 arm64 ad-hoc App，
 在独立 userData 中配置既有测试队员甲、队员乙。Cline 使用完整官方 npm 3.0.65 安装、
 自身的 OpenAI-compatible provider 配置与已授权的 sub2api/gpt-6-sol。全局 CLI 与日常 App 未改动。
-平台使用 [V1.72-D23](../../versions/v1.72/decisions.md#v1-72-d23) 的 Preview；本记录不是资格证书。
+平台使用 V1.72-D23 的 Preview；本记录不是资格证书。
 
 ## 路径与核验
 
@@ -74,3 +74,5 @@ JSON 分别保留验收时和最终交付的 asar 摘要。最终包重启后再
 本轮未切换 Cline 的上下文方案，Plugin Rule 提案仍独立待确认；Command Code 仍未进入 Product
 AgentRun/App 路径。因此本次仅证明 Cline 开发预览的真实配置、收发、工具、监控、warm 与 cold 主路径，
 不能宣布整个双 Runtime Mission 或 First-Class 接入完成。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

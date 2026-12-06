@@ -43,4 +43,6 @@ Core 启动与新 Run 准备继续通过既有 ManagedSkills 同步安装包拥�
 新版程序带来的正文和 references 可直接读取；已经进入 Session 历史的旧文字不会被替换。
 不新增远程版本服务、上下文刷新消息或原生 Harness 热重载承诺。
 
-完整文本见[已确认 r2](../versions/v1.72/model-context-change-principal-user.md)和[前后对照](../versions/v1.72/principal-user-context-comparison.md)。
+完整文本见已确认 r2和前后对照。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

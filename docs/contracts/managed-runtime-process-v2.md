@@ -9,12 +9,12 @@ last_updated: 2026-10-25
 # Managed Runtime Process v2
 
 本合同拥有 Core-managed Runtime/Probe 进程的跨平台启动接口与 Windows 原子 Job 语义。决策理由见
-[ADR-0211](../versions/v1.05/decisions.md#adr-0211)。Runtime terminal 与领域终态仍由既有 AgentRun、
+ADR-0211。Runtime terminal 与领域终态仍由既有 AgentRun、
 Fleet 与 Planned Shutdown 合同拥有；进程退出不是 Provider outcome。macOS User Automation 改为 CLI 防误调用、移除外层沙箱的
-理由见[V1.58-D05](../versions/v1.58/decisions.md#v1-58-d05)。Windows command shim 扩展见
-[V1.28-D11](../versions/v1.28/decisions.md#v1-28-d11)。ACP Terminal derived child 的最终请求上下文解析理由见
-[V1.39-D08](../versions/v1.39/decisions.md#v1-39-d08)；旧 Pi MCP bridge 对普通 capture 的 portable command 扩展已由
-[V1.39-D09](../versions/v1.39/decisions.md#v1-39-d09)撤销。
+理由见V1.58-D05。Windows command shim 扩展见
+V1.28-D11。ACP Terminal derived child 的最终请求上下文解析理由见
+V1.39-D08；旧 Pi MCP bridge 对普通 capture 的 portable command 扩展已由
+V1.39-D09撤销。
 
 ## 1. Module interface
 
@@ -181,7 +181,7 @@ Core 在开放 readiness 前处理前代 ledger；仅同次系统启动且原 ow
 
 这是既有 Unix 回收的补强，不是 Windows Job/cgroup：未观测且已消失的中间祖先、跨 UID 后代、Core 停止后
 直到再次启动前的空窗不受此记录保证。macOS 使用 XNU libproc 的固定结构与 PID-version signal 接口，
-字段大小/能力不符即失败；平台与目标版本仍必须分别验收。选择理由见 [V1.72-D26](../versions/v1.72/decisions.md#v1-72-d26)。
+字段大小/能力不符即失败；平台与目标版本仍必须分别验收。选择理由见 V1.72-D26。
 
 Linux ACP Host 在原生 cancel、graceful stop 或强制回收之前，先由 Managed Process 捕获同 UID 后代的
 父子关系与启动身份，并持有 pidfd。原生取消使父进程退出或后代重新挂靠后，仍通过已捕获的 pidfd 终止后代；
@@ -244,10 +244,10 @@ pipe handle。Main 被强制终止后，Core 必须在 deadline 内通过 stdin 
 
 ## References
 
-- [ADR-0211](../versions/v1.05/decisions.md#adr-0211)
-- [V1.28-D11](../versions/v1.28/decisions.md#v1-28-d11)
-- [V1.39-D08](../versions/v1.39/decisions.md#v1-39-d08)
-- [V1.39-D09](../versions/v1.39/decisions.md#v1-39-d09)
+- ADR-0211
+- V1.28-D11
+- V1.39-D08
+- V1.39-D09
 - [Windows Desktop Platform](../architecture/windows-desktop-platform.md)
 - [Planned Shutdown](../architecture/planned-shutdown.md)
 - [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
@@ -264,3 +264,5 @@ pipe handle。Main 被强制终止后，Core 必须在 deadline 内通过 stdin 
 即使客户端首次启动 Gateway，后者也不变为 Run 私有资源。其他 purpose 的树所有权不变。
 当前该连接模式仅在 Unix 实现，Hermes Windows 尚未准入；不降低其他 Windows Runtime 的 Job 保证。
 根进程退出只证明连接结束，原生执行未知仍按任务合同处理。用户授权取消通过官方协议进行。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

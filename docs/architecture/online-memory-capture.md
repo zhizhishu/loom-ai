@@ -18,7 +18,7 @@ live-authorized retrieval 与用户审核面。长期决策见
 [Built-in Tool Transport v15](../contracts/builtin-tool-transport-v15.md)。
 
 Architecture/Contract `accepted` 不表示代码已实现；当前完成度只从
-[v0.78 实施计划](../versions/v0.78/implementation-plan.md)判断。
+v0.78 实施计划判断。
 
 ## 总体路径
 
@@ -240,4 +240,6 @@ Skill prose or FTS.
 - [Built-in Tool Runtime](builtin-tool-runtime.md)
 - [Memory 读取与投影不变量](foundational-invariants.md#memory-read-projection)
 - [Memory 读取与投影不变量](foundational-invariants.md#memory-read-projection)
-- [v0.78 implementation plan](../versions/v0.78/implementation-plan.md)
+- v0.78 implementation plan
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

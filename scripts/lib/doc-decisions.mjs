@@ -1,92 +1,215 @@
-import { createHash } from "node:crypto";
+/**
+ * Current documentation and decision governance.
+ *
+ * 2026-12-05 clean break: `docs/versions/` and the one-time
+ * `docs/decisions/ADR-MIGRATION-MANIFEST.json` are retired, and with them the
+ * old numbered-ADR migration system. Nothing here walks version directories,
+ * hashes historical ADR bodies, freezes "historical statuses", or compares a
+ * Git base diff. The gate validates only what the repository still ships:
+ *
+ *   1. active documents exist, are non-empty and have exactly one title;
+ *   2. required level-2 sections and explicit anchors are present;
+ *   3. `CURRENT.md` records the five decided products with live authority links;
+ *   4. `AUTHORITY-COVERAGE.md` routes current topics to exact authority anchors;
+ *   5. `LEGACY-MAP.md` stays short retirement / Git-history guidance;
+ *   6. retired carriers (`docs/versions/`, the migration manifest, numbered
+ *      ADRs) cannot come back;
+ *   7. every relative Markdown link and fragment in active docs resolves.
+ *
+ * Reading rules: the active document inventory comes from `git ls-files`; link
+ * targets are checked against that tracked inventory (never by walking the
+ * working tree), untracked/forbidden roots are refused, and enumeration fails
+ * closed when Git is unavailable. Temp-fixture mode is explicit.
+ *
+ * The implementation is dependency-free on purpose (Node core only): the
+ * previous gate needed `unified` + `yaml`, which tied the documentation gate to
+ * the full JavaScript workspace install.
+ */
+
 import { execFileSync } from "node:child_process";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
-import { isMap, parseDocument } from "yaml";
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm);
-const VERSION_PATTERN = /^v\d+\.\d+$/;
-const LEGACY_ID_PATTERN = /^ADR-\d{4}$/;
-const VERSION_DECISION_ID_PATTERN = /^V(\d+)\.(\d+)-D(\d{2,})$/;
+export const RETIRED_DOCUMENT_PREFIXES = ["docs/versions/"];
+export const RETIRED_DOCUMENT_FILES = [
+  "docs/decisions/ADR-MIGRATION-MANIFEST.json",
+];
+export const RETIRED_SOURCE_PREFIXES = ["docs/loom/archive/"];
+export const DECISIONS_GATE_FLAG = "--require-base";
 
-export function sha256(value) {
-  return createHash("sha256").update(value).digest("hex");
+const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
+const ALLOWED_LINK_PROTOCOLS = new Set(["http", "https", "mailto"]);
+const MAX_RETIRED_SCAN_ENTRIES = 5000;
+
+/** Current core model-context change records (no version traversal). */
+const CONTEXT_CHANGE_DIRECTORY = "docs/development/context-changes/";
+const CONTEXT_CHANGE_SECTIONS = ["变更前", "变更后", "明确不变", "二次确认", "验证"];
+const CONTEXT_CHANGE_PLACEHOLDERS =
+  /^(?:tbd|todo|unknown|none|n\/?a|placeholder|example|\u5f85\u5b9a|\u5f85\u8865|\u5360\u4f4d)$/i;
+const CONTEXT_CHANGE_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+/** Untracked scratch roots that the gate must never enumerate or read. */
+const FORBIDDEN_TARGET_PREFIXES = [
+  "_artifacts/",
+  "_worktrees/",
+  ".env.loom-local/",
+  "_secrets/",
+  "node_modules/",
+  "reference/",
+  "archive/",
+];
+
+const DIRECTORY_SKIP_NAMES = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "out",
+  ".codex-worktrees",
+  "prototypes",
+]);
+
+/** The five decided products. `CURRENT.md` must keep these keys stable. */
+const DECIDED_PRODUCTS = [
+  { id: "D1", key: "builtin-pi" },
+  { id: "D2", key: "db-zero-migration" },
+  { id: "D3", key: "retire-docs-versions" },
+  { id: "D4", key: "loom-hard-cut" },
+  { id: "D5", key: "multi-platform-validation" },
+];
+
+const AUTHORITY_ROOTS = new Map([
+  ["Architecture", "docs/architecture/"],
+  ["Contract", "docs/contracts/"],
+  ["UI", "docs/ui/"],
+  ["Development", "docs/development/"],
+  ["Context", "CONTEXT.md"],
+]);
+
+const TOPIC_COVERAGE_HEADER = ["当前主题", "权威类型", "当前权威章节", "说明"];
+
+const REQUIRED_DOCUMENTS = [
+  { path: "README.md" },
+  { path: "CONTEXT.md" },
+  { path: "LOOM-IMPLEMENTATION.md" },
+  {
+    path: "docs/README.md",
+    headings: ["从这里开始", "权威性与冲突处理"],
+    crossLinks: ["docs/decisions/CURRENT.md", "docs/decisions/README.md"],
+  },
+  {
+    path: "docs/decisions/CURRENT.md",
+    headings: ["已决策产品与治理", "治理边界", "当前规范主题导航"],
+    anchors: ["decided-products", "governance-boundary"],
+    crossLinks: [
+      "docs/decisions/README.md",
+      "docs/decisions/AUTHORITY-COVERAGE.md",
+      "docs/decisions/LEGACY-MAP.md",
+    ],
+    decidedProducts: true,
+  },
+  {
+    path: "docs/decisions/README.md",
+    headings: [
+      "文档模型",
+      "决定准入",
+      "当前规范同步",
+      "已退役的历史载体",
+      "自动治理",
+    ],
+    crossLinks: [
+      "docs/decisions/CURRENT.md",
+      "docs/decisions/AUTHORITY-COVERAGE.md",
+      "docs/decisions/LEGACY-MAP.md",
+    ],
+  },
+  {
+    path: "docs/decisions/AUTHORITY-COVERAGE.md",
+    headings: ["当前主题覆盖"],
+    topicCoverage: true,
+  },
+  {
+    path: "docs/decisions/LEGACY-MAP.md",
+    headings: ["退役与 Git 历史"],
+    requiredText: ["docs/versions", "git log"],
+  },
+  {
+    path: "docs/adr/README.md",
+    crossLinks: ["docs/decisions/CURRENT.md", "docs/decisions/README.md"],
+  },
+  {
+    path: "docs/loom/LOOM-ARCHITECTURE.md",
+    headings: ["已拍板"],
+    crossLinks: ["docs/loom/LOOM-HANDOFF.md", "docs/loom/LOOM-ACCEPTANCE.md"],
+  },
+  {
+    path: "docs/loom/LOOM-HANDOFF.md",
+    crossLinks: ["docs/loom/LOOM-ARCHITECTURE.md"],
+  },
+  {
+    path: "docs/loom/LOOM-ACCEPTANCE.md",
+    crossLinks: ["docs/loom/LOOM-ARCHITECTURE.md"],
+  },
+  {
+    path: "docs/loom/README.md",
+    crossLinks: ["docs/loom/LOOM-ARCHITECTURE.md", "docs/decisions/CURRENT.md"],
+  },
+  { path: "docs/architecture/README.md", architectureIndex: true },
+  { path: "docs/contracts/README.md" },
+  { path: "docs/ui/README.md" },
+  { path: "docs/development/README.md" },
+];
+
+const PACKAGE_GATE_WIRING = [
+  {
+    name: "docs:check:version",
+    includes: ["scripts/check-doc-version.mjs"],
+    reason: "the active-document structure gate must stay wired",
+  },
+  {
+    name: "docs:check:decisions",
+    includes: ["scripts/check-doc-decisions.mjs"],
+    reason: "the decision governance gate must stay wired",
+  },
+  {
+    name: "docs:check:ci",
+    includes: [
+      "scripts/check-doc-version.mjs",
+      "scripts/check-doc-decisions.mjs",
+      DECISIONS_GATE_FLAG,
+    ],
+    reason: "CI must run one unified documentation gate over both scripts",
+  },
+  {
+    name: "docs:test",
+    includes: ["scripts/lib/doc-decisions.test.mjs"],
+    reason: "the governance gate keeps its own regression suite",
+  },
+  {
+    name: "docs:check",
+    includes: ["docs:check:version", "docs:check:decisions"],
+    reason: "the local documentation gate must run both scripts",
+  },
+  {
+    name: "test",
+    includes: ["pnpm docs:test", "pnpm docs:check"],
+    reason: "the repository test entry point must keep the documentation gates",
+  },
+];
+
+function diagnostic(rule, filePath, message, details = {}) {
+  return { rule, path: filePath, message, ...details };
 }
 
 export function toRepoPath(repoRoot, filePath) {
   return path.relative(repoRoot, filePath).split(path.sep).join("/");
 }
 
-function diagnostic(rule, filePath, message, details = {}) {
-  return { rule, path: filePath, message, ...details };
+function blank(value) {
+  return value.replace(/[^\n]/g, " ");
 }
 
-export function splitFrontMatter(text, filePath) {
-  const normalized = text.replace(/\r\n?/g, "\n");
-  const match = normalized.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
-  if (!match) {
-    return {
-      data: null,
-      body: normalized,
-      frontMatterText: "",
-      diagnostics: [diagnostic("DOC_FRONT_MATTER", filePath, "Missing YAML Front Matter")],
-    };
-  }
-  const document = parseDocument(match[1], {
-    maxAliasCount: 0,
-    prettyErrors: false,
-    strict: true,
-    uniqueKeys: true,
-    version: "1.2",
-  });
-  const diagnostics = document.errors.map((error) =>
-    diagnostic("DOC_YAML_PARSE", filePath, error.message.split("\n")[0])
-  );
-  let data = null;
-  if (document.errors.length === 0 && isMap(document.contents)) {
-    data = document.toJS({ maxAliasCount: 0 });
-  } else if (document.errors.length === 0) {
-    diagnostics.push(diagnostic("DOC_YAML_ROOT", filePath, "Front Matter must be a mapping"));
-  }
-  return {
-    data,
-    body: normalized.slice(match[0].length),
-    frontMatterText: match[1],
-    diagnostics,
-  };
-}
-
-export function parseMarkdown(text, filePath = "<markdown>") {
-  try {
-    return { tree: markdownParser.parse(text), diagnostics: [] };
-  } catch (error) {
-    return {
-      tree: null,
-      diagnostics: [diagnostic("MARKDOWN_PARSE", filePath, error.message)],
-    };
-  }
-}
-
-function walkMarkdown(node, callback) {
-  callback(node);
-  for (const child of node?.children ?? []) walkMarkdown(child, callback);
-}
-
-function markdownText(node) {
-  if (!node || typeof node !== "object") return "";
-  if (typeof node.value === "string") return valueWithoutHtml(node.value, node.type);
-  if (node.type === "image" && typeof node.alt === "string") return node.alt;
-  return (node.children ?? []).map(markdownText).join("");
-}
-
-function valueWithoutHtml(value, type) {
-  return type === "html" ? "" : value;
-}
-
-function gfmSlug(value) {
+export function gfmSlug(value) {
   return value
     .trim()
     .toLowerCase()
@@ -94,71 +217,307 @@ function gfmSlug(value) {
     .replace(/\s/g, "-");
 }
 
-function documentAnchors(tree) {
+function cleanHeadingText(raw) {
+  return raw
+    .replace(/\s+#+\s*$/, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+    .replace(/<[^>]*>/g, "")
+    .replace(/[*_~`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function fencedLines(text) {
+  const lines = text.split("\n");
+  const fenced = new Array(lines.length).fill(false);
+  let open = null;
+  for (const [index, line] of lines.entries()) {
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (open) {
+      fenced[index] = true;
+      if (fence && fence[1][0] === open[0] && fence[1].length >= open.length) {
+        open = null;
+      }
+      continue;
+    }
+    if (fence) {
+      open = fence[1];
+      fenced[index] = true;
+    }
+  }
+  return fenced;
+}
+
+function commentRanges(text) {
+  const ranges = [];
+  for (const match of text.matchAll(/<!--[\s\S]*?-->/g)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  return ranges;
+}
+
+function insideRanges(offset, ranges) {
+  return ranges.some(([start, end]) => offset >= start && offset < end);
+}
+
+function blankInlineCode(line) {
+  let result = "";
+  let index = 0;
+  while (index < line.length) {
+    if (line[index] !== "`") {
+      result += line[index];
+      index += 1;
+      continue;
+    }
+    let run = 1;
+    while (line[index + run] === "`") run += 1;
+    const ticks = line.slice(index, index + run);
+    const close = line.indexOf(ticks, index + run);
+    if (close < 0) {
+      result += ticks;
+      index += run;
+      continue;
+    }
+    result += " ".repeat(close + run - index);
+    index = close + run;
+  }
+  return result;
+}
+
+/** Blank fenced code, inline code and HTML comments; offsets are preserved. */
+function maskedText(text) {
+  const fenced = fencedLines(text);
+  let masked = text
+    .split("\n")
+    .map((line, index) => (fenced[index] ? blank(line) : blankInlineCode(line)))
+    .join("\n");
+  for (const [start, end] of commentRanges(text)) {
+    masked = masked.slice(0, start) + blank(masked.slice(start, end)) + masked.slice(end);
+  }
+  return masked;
+}
+
+/** Blank only fenced code and HTML comments; inline code stays readable. */
+function maskedForLinks(text) {
+  const fenced = fencedLines(text);
+  let masked = text
+    .split("\n")
+    .map((line, index) => (fenced[index] ? blank(line) : line))
+    .join("\n");
+  for (const [start, end] of commentRanges(text)) {
+    masked = masked.slice(0, start) + blank(masked.slice(start, end)) + masked.slice(end);
+  }
+  return masked;
+}
+
+function inlineCodeRanges(text) {
+  const ranges = [];
+  let lineStart = 0;
+  for (const line of text.split("\n")) {
+    let index = 0;
+    while (index < line.length) {
+      if (line[index] !== "`") {
+        index += 1;
+        continue;
+      }
+      let run = 1;
+      while (line[index + run] === "`") run += 1;
+      const ticks = line.slice(index, index + run);
+      const close = line.indexOf(ticks, index + run);
+      if (close < 0) {
+        index += run;
+        continue;
+      }
+      ranges.push([lineStart + index, lineStart + close + run]);
+      index = close + run;
+    }
+    lineStart += line.length + 1;
+  }
+  return ranges;
+}
+
+export function parseHeadings(text) {
+  const fenced = fencedLines(text);
+  const comments = commentRanges(text);
+  const headings = [];
   const counts = new Map();
+  let offset = 0;
+  for (const [index, line] of text.split("\n").entries()) {
+    const lineOffset = offset;
+    offset += line.length + 1;
+    if (fenced[index] || insideRanges(lineOffset, comments)) continue;
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    if (!heading) continue;
+    const label = cleanHeadingText(heading[2]);
+    if (!label) continue;
+    const base = gfmSlug(label);
+    const count = counts.get(base) ?? 0;
+    counts.set(base, count + 1);
+    headings.push({
+      depth: heading[1].length,
+      text: label,
+      slug: count === 0 ? base : `${base}-${count}`,
+      line: index + 1,
+    });
+  }
+  return headings;
+}
+
+/**
+ * Anchors that GitHub actually exposes for a document: heading slugs plus
+ * explicit `id=` / `<a name=>` attributes. Explicit anchors inside fenced code,
+ * inline code or HTML comments are not anchors and are ignored.
+ */
+export function documentAnchors(text) {
   const anchors = new Set();
-  walkMarkdown(tree, (node) => {
-    if (node.type === "heading") {
-      const base = gfmSlug(markdownText(node));
-      const count = counts.get(base) ?? 0;
-      counts.set(base, count + 1);
-      anchors.add(count === 0 ? base : `${base}-${count}`);
-    }
-    if (node.type === "html" && typeof node.value === "string") {
-      for (const match of node.value.matchAll(/\bid=["']([^"']+)["']/gi)) {
-        anchors.add(match[1].toLowerCase());
-      }
-      for (const match of node.value.matchAll(/<a\s+name=["']([^"']+)["']/gi)) {
-        anchors.add(match[1].toLowerCase());
-      }
-    }
-  });
+  for (const heading of parseHeadings(text)) anchors.add(heading.slug);
+  const masked = maskedText(text);
+  for (const match of masked.matchAll(/\bid=["']([^"']+)["']/gi)) {
+    anchors.add(match[1].toLowerCase());
+  }
+  for (const match of masked.matchAll(/<a\s+name=["']([^"']+)["']/gi)) {
+    anchors.add(match[1].toLowerCase());
+  }
   return anchors;
 }
 
-function explicitLevelTwoSection(text, tree, fragment) {
-  const escaped = fragment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const anchorPattern = new RegExp(`\\bid=["']${escaped}["']`, "gi");
-  const anchorIndexes = [];
-  for (const [index, node] of (tree?.children ?? []).entries()) {
-    walkMarkdown(node, (child) => {
-      if (child.type !== "html" || typeof child.value !== "string") return;
-      for (const _match of child.value.matchAll(anchorPattern)) anchorIndexes.push(index);
+/** Exact lowercase anchor equality; `#foobar` never matches `#foo-bar`. */
+export function anchorMatches(anchors, fragment) {
+  return anchors.has(fragment.toLowerCase());
+}
+
+export function splitFrontMatter(text) {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const match = normalized.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+  if (!match) return { data: {}, body: normalized };
+  const data = {};
+  for (const line of match[1].split("\n")) {
+    if (!line.trim() || /^\s/.test(line) || line.trim().startsWith("-")) continue;
+    const field = line.match(/^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$/);
+    if (!field) continue;
+    data[field[1]] = field[2].replace(/^(['"])(.*)\1$/, "$2").trim();
+  }
+  return { data, body: normalized.slice(match[0].length) };
+}
+
+function hasLinkLabel(masked, closeBracketIndex) {
+  let depth = 0;
+  const stop = Math.max(0, closeBracketIndex - 500);
+  for (let index = closeBracketIndex; index >= stop; index -= 1) {
+    const character = masked[index];
+    if (character === "]") depth += 1;
+    else if (character === "[") {
+      depth -= 1;
+      if (depth === 0) return true;
+    }
+  }
+  return false;
+}
+
+/** Parse a destination after `](`, honouring balanced parentheses and <> form. */
+function parseDestination(masked, start) {
+  let cursor = start;
+  while (cursor < masked.length && /\s/.test(masked[cursor])) cursor += 1;
+  if (masked[cursor] === "<") {
+    const close = masked.indexOf(">", cursor);
+    if (close < 0) return null;
+    return masked.slice(cursor + 1, close);
+  }
+  let depth = 0;
+  let end = cursor;
+  while (end < masked.length) {
+    const character = masked[end];
+    if (character === "\\") {
+      end += 2;
+      continue;
+    }
+    if (character === "(") {
+      depth += 1;
+      end += 1;
+      continue;
+    }
+    if (character === ")") {
+      if (depth === 0) break;
+      depth -= 1;
+      end += 1;
+      continue;
+    }
+    if (/\s/.test(character) && depth === 0) break;
+    end += 1;
+  }
+  if (end === cursor) return null;
+  return masked.slice(cursor, end);
+}
+
+export function parseMarkdownLinks(text) {
+  const masked = maskedForLinks(text);
+  const code = inlineCodeRanges(masked);
+  const lineOf = (offset) => masked.slice(0, offset).split("\n").length;
+  const links = [];
+
+  for (const match of masked.matchAll(/\]\(/g)) {
+    const bracketIndex = match.index;
+    if (insideRanges(bracketIndex, code)) continue;
+    if (!hasLinkLabel(masked, bracketIndex)) continue;
+    const url = parseDestination(masked, bracketIndex + 2);
+    if (url === null) continue;
+    links.push({ url, line: lineOf(bracketIndex) });
+  }
+
+  for (const match of masked.matchAll(/^ {0,3}\[([^\]]+)\]:\s*(<[^>\n]*>|\S+)/gm)) {
+    if (insideRanges(match.index, code)) continue;
+    links.push({
+      url: match[2].replace(/^<(.*)>$/, "$1"),
+      line: lineOf(match.index),
     });
   }
-  if (anchorIndexes.length !== 1) return null;
-  const anchorIndex = anchorIndexes[0];
-  const headingIndex = tree.children.findIndex(
-    (node, index) => index > anchorIndex && node.type === "heading" && node.depth === 2
-  );
-  if (headingIndex < 0) return null;
-  const nextHeadingIndex = tree.children.findIndex(
-    (node, index) => index > headingIndex && node.type === "heading" && node.depth === 2
-  );
-  const start = tree.children[anchorIndex].position?.start?.offset;
-  const end = nextHeadingIndex < 0
-    ? text.length
-    : tree.children[nextHeadingIndex].position?.start?.offset;
-  if (start === undefined || end === undefined) return null;
-  return text.slice(start, end);
+
+  return links;
 }
 
-async function listFiles(directory, predicate) {
-  const files = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if ([".git", "node_modules", "dist", "out", ".codex-worktrees"].includes(entry.name)) continue;
-    const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...(await listFiles(entryPath, predicate)));
-    else if (entry.isFile() && predicate(entryPath)) files.push(entryPath);
+function splitLocalUrl(rawUrl) {
+  const hashIndex = rawUrl.indexOf("#");
+  const queryIndex = rawUrl.indexOf("?");
+  const cuts = [hashIndex, queryIndex].filter((value) => value >= 0);
+  const end = cuts.length ? Math.min(...cuts) : rawUrl.length;
+  return {
+    pathname: rawUrl.slice(0, end),
+    fragment: hashIndex >= 0 ? rawUrl.slice(hashIndex + 1) : "",
+  };
+}
+
+function retiredReason(repoRelativePath) {
+  for (const prefix of RETIRED_DOCUMENT_PREFIXES) {
+    if (
+      repoRelativePath === prefix.slice(0, -1) ||
+      repoRelativePath.startsWith(prefix)
+    ) {
+      return `${prefix} is retired; the history lives in Git`;
+    }
   }
-  return files;
+  if (RETIRED_DOCUMENT_FILES.includes(repoRelativePath)) {
+    return `${repoRelativePath} was a one-time migration carrier and is retired`;
+  }
+  if (/^docs\/adr\/\d{4}-.*\.md$/.test(repoRelativePath)) {
+    return "numbered ADRs are retired";
+  }
+  return null;
 }
 
-async function exactPathExists(repoRoot, absolutePath, cache) {
+function isForbiddenTarget(repoRelativePath) {
+  const [head, ...rest] = repoRelativePath.split("/");
+  return rest.length > 0 && FORBIDDEN_TARGET_PREFIXES.includes(`${head}/`);
+}
+
+async function pathExistsExact(repoRoot, absolutePath, cache = new Map()) {
   const relative = path.relative(repoRoot, absolutePath);
   if (relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return false;
+  if (relative && isForbiddenTarget(relative.split(path.sep).join("/"))) return false;
   let cursor = repoRoot;
   for (const component of relative.split(path.sep).filter(Boolean)) {
+    if (DIRECTORY_SKIP_NAMES.has(component)) return false;
     let entries = cache.get(cursor);
     if (!entries) {
       try {
@@ -179,819 +538,1192 @@ async function exactPathExists(repoRoot, absolutePath, cache) {
   }
 }
 
-function markdownDestinations(tree) {
-  const destinations = [];
-  walkMarkdown(tree, (node) => {
-    if (["link", "image", "definition"].includes(node.type) && typeof node.url === "string") {
-      destinations.push({ url: node.url, line: node.position?.start?.line ?? null });
-    }
-  });
-  return destinations;
+async function readTextFile(absolutePath) {
+  return (await readFile(absolutePath, "utf8")).replace(/^\uFEFF/, "");
 }
 
-export async function validateMarkdownLinks(repoRoot) {
-  const diagnostics = [];
-  const roots = ["README.md", "CONTEXT.md"]
-    .map((item) => path.join(repoRoot, item))
-    .filter(Boolean);
-  const markdownFiles = [
-    ...roots,
-    ...(await listFiles(path.join(repoRoot, "docs"), (file) => file.endsWith(".md"))),
-    ...(await listFiles(path.join(repoRoot, "skills"), (file) => file.endsWith(".md"))),
-  ];
-  const cache = new Map();
-  const directoryCache = new Map();
+function git(repoRoot, args) {
+  return execFileSync("git", ["-C", repoRoot, ...args], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+}
 
-  async function parsed(filePath) {
-    if (!cache.has(filePath)) {
-      cache.set(filePath, parseMarkdown(await readFile(filePath, "utf8"), toRepoPath(repoRoot, filePath)));
+function sameDirectory(left, right) {
+  const normalize = (value) => {
+    const resolved = path.resolve(value).split(path.sep).join("/");
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(left) === normalize(right);
+}
+
+/** Tracked files and their ancestor directories, or null outside Git. */
+function buildInventory(repoRoot) {
+  let topLevel;
+  try {
+    topLevel = git(repoRoot, ["rev-parse", "--show-toplevel"]).trim();
+  } catch {
+    return null;
+  }
+  if (!topLevel || !sameDirectory(topLevel, repoRoot)) return null;
+  let output;
+  try {
+    output = git(repoRoot, ["ls-files", "-z"]);
+  } catch {
+    return null;
+  }
+  const files = new Set();
+  const dirs = new Set([""]);
+  for (const entry of output.split("\0")) {
+    if (!entry) continue;
+    files.add(entry);
+    let directory = path.posix.dirname(entry);
+    while (directory && directory !== "." && !dirs.has(directory)) {
+      dirs.add(directory);
+      directory = path.posix.dirname(directory);
     }
-    return cache.get(filePath);
+  }
+  return { files, dirs };
+}
+
+async function loadIndex(repoRoot, { mode = "auto", index = null } = {}) {
+  if (index) return { ...index, diagnostics: [] };
+  if (mode === "fixture") {
+    return { inventory: null, diagnostics: [], failClosed: false };
+  }
+  const inventory = buildInventory(repoRoot);
+  if (inventory) return { inventory, diagnostics: [], failClosed: false };
+  return {
+    inventory: null,
+    diagnostics: [
+      diagnostic(
+        "DOC_GIT_INVENTORY",
+        "<repository>",
+        "Unable to read the tracked file inventory with git; refusing to scan the working tree",
+      ),
+    ],
+    failClosed: true,
+  };
+}
+
+async function listMarkdownFiles(directory) {
+  const files = [];
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return files;
+    throw error;
+  }
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    if (DIRECTORY_SKIP_NAMES.has(entry.name)) continue;
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...(await listMarkdownFiles(entryPath)));
+    else if (entry.isFile() && entry.name.endsWith(".md")) files.push(entryPath);
+  }
+  return files;
+}
+
+function isRetiredSource(repoRelativePath) {
+  return RETIRED_SOURCE_PREFIXES.some((prefix) => repoRelativePath.startsWith(prefix));
+}
+
+function isRetiredDocumentPath(repoRelativePath) {
+  return RETIRED_DOCUMENT_PREFIXES.some((prefix) =>
+    repoRelativePath.startsWith(prefix),
+  );
+}
+
+function isActiveSource(repoRelativePath) {
+  if (!repoRelativePath.endsWith(".md")) return false;
+  if (isRetiredSource(repoRelativePath)) return false;
+  if (isRetiredDocumentPath(repoRelativePath)) return false;
+  return (
+    repoRelativePath === "README.md" ||
+    repoRelativePath === "CONTEXT.md" ||
+    repoRelativePath === "LOOM-IMPLEMENTATION.md" ||
+    repoRelativePath.startsWith("docs/") ||
+    repoRelativePath.startsWith("skills/")
+  );
+}
+
+/**
+ * Active Markdown inventory.
+ *
+ * `auto` (production) only trusts `git ls-files` and fails closed otherwise.
+ * `fixture` is the explicit temp-directory mode used by the gate's own tests;
+ * even then only `docs/`, `skills/` and the two root routing files are visited.
+ */
+export async function collectActiveMarkdownFiles(
+  repoRoot,
+  { mode = "auto", index = null } = {},
+) {
+  const loaded = await loadIndex(repoRoot, { mode, index });
+  if (loaded.inventory) {
+    return [...loaded.inventory.files]
+      .filter(isActiveSource)
+      .sort()
+      .map((repoRelative) => path.join(repoRoot, repoRelative));
+  }
+  if (!loaded.failClosed && mode === "fixture") {
+    const files = [];
+    for (const rootFile of ["README.md", "CONTEXT.md", "LOOM-IMPLEMENTATION.md"]) {
+      const absolute = path.join(repoRoot, rootFile);
+      if (!isActiveSource(rootFile)) continue;
+      if (await pathExistsExact(repoRoot, absolute)) files.push(absolute);
+    }
+    for (const directory of ["docs", "skills"]) {
+      for (const file of await listMarkdownFiles(path.join(repoRoot, directory))) {
+        if (isActiveSource(toRepoPath(repoRoot, file))) files.push(file);
+      }
+    }
+    return files;
+  }
+  return [];
+}
+
+async function existsInRepo(context, absolutePath) {
+  const repoRelative = toRepoPath(context.repoRoot, absolutePath);
+  if (repoRelative.startsWith("..") || path.isAbsolute(repoRelative)) return false;
+  if (context.inventory) {
+    return (
+      context.inventory.files.has(repoRelative) ||
+      context.inventory.dirs.has(repoRelative)
+    );
+  }
+  return pathExistsExact(context.repoRoot, absolutePath, context.pathCache);
+}
+
+async function resolveLinkTarget(repoRoot, sourcePath, rawUrl) {
+  if (!rawUrl) return { kind: "empty" };
+  if (rawUrl.startsWith("//")) return { kind: "remote" };
+  const scheme = rawUrl.match(/^([A-Za-z][A-Za-z0-9+.-]*):/);
+  if (scheme) {
+    const protocol = scheme[1].toLowerCase();
+    if (ALLOWED_LINK_PROTOCOLS.has(protocol)) return { kind: "remote" };
+    return { kind: "protocol", protocol };
+  }
+  const { pathname, fragment } = splitLocalUrl(rawUrl);
+  let decodedPath;
+  let decodedFragment;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+    decodedFragment = decodeURIComponent(fragment);
+  } catch {
+    return { kind: "encoding" };
+  }
+  const targetPath = decodedPath
+    ? path.resolve(path.dirname(sourcePath), decodedPath)
+    : sourcePath;
+  const relative = path.relative(repoRoot, targetPath);
+  if (relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    return { kind: "escape" };
+  }
+  return {
+    kind: "local",
+    absolutePath: targetPath,
+    repoRelative: relative.split(path.sep).join("/"),
+    fragment: decodedFragment,
+  };
+}
+
+export async function validateMarkdownLinks(
+  repoRoot,
+  { files = null, mode = "auto", index = null, reportIndexDiagnostics = true } = {},
+) {
+  const diagnostics = [];
+  const loaded = await loadIndex(repoRoot, { mode, index });
+  if (reportIndexDiagnostics) diagnostics.push(...loaded.diagnostics);
+  const context = {
+    repoRoot,
+    inventory: loaded.inventory,
+    pathCache: new Map(),
+  };
+  const markdownFiles =
+    files ?? (await collectActiveMarkdownFiles(repoRoot, { mode, index: loaded }));
+  const anchorCache = new Map();
+
+  async function anchorsFor(absolutePath) {
+    if (!anchorCache.has(absolutePath)) {
+      anchorCache.set(absolutePath, documentAnchors(await readTextFile(absolutePath)));
+    }
+    return anchorCache.get(absolutePath);
   }
 
   for (const sourcePath of markdownFiles) {
     const sourceRepoPath = toRepoPath(repoRoot, sourcePath);
-    const source = await parsed(sourcePath);
-    diagnostics.push(...source.diagnostics);
-    if (!source.tree) continue;
-    for (const destination of markdownDestinations(source.tree)) {
-      const raw = destination.url.trim();
-      const scheme = raw.match(/^([A-Za-z][A-Za-z0-9+.-]*):/);
-      if (scheme) {
-        const protocol = scheme[1].toLowerCase();
-        if (!["http", "https", "mailto"].includes(protocol)) {
-          diagnostics.push(
-            diagnostic("MARKDOWN_LINK_PROTOCOL", sourceRepoPath, `Unsupported link protocol: ${protocol}`, {
-              line: destination.line,
-              actual: raw,
-            })
-          );
-        }
-        continue;
-      }
-      const hashIndex = raw.indexOf("#");
-      const queryIndex = raw.indexOf("?");
-      const cut = [hashIndex, queryIndex].filter((index) => index >= 0);
-      const pathEnd = cut.length ? Math.min(...cut) : raw.length;
-      let targetText = raw.slice(0, pathEnd);
-      const fragmentText = hashIndex >= 0 ? raw.slice(hashIndex + 1) : "";
-      try {
-        targetText = decodeURIComponent(targetText);
-      } catch {
-        diagnostics.push(diagnostic("MARKDOWN_LINK_ENCODING", sourceRepoPath, `Invalid URL: ${raw}`));
-        continue;
-      }
-      const targetPath = targetText ? path.resolve(path.dirname(sourcePath), targetText) : sourcePath;
-      const relative = path.relative(repoRoot, targetPath);
-      if (relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-        diagnostics.push(diagnostic("MARKDOWN_LINK_ESCAPE", sourceRepoPath, `Link escapes repository: ${raw}`));
-        continue;
-      }
-      if (!(await exactPathExists(repoRoot, targetPath, directoryCache))) {
+    let text;
+    try {
+      text = await readTextFile(sourcePath);
+    } catch (error) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_ACTIVE_UNREADABLE",
+          sourceRepoPath,
+          `Tracked active document cannot be read: ${error.message}`,
+        ),
+      );
+      continue;
+    }
+    for (const link of parseMarkdownLinks(text)) {
+      const rawUrl = link.url.trim();
+      const resolved = await resolveLinkTarget(repoRoot, sourcePath, rawUrl);
+      if (resolved.kind === "empty" || resolved.kind === "remote") continue;
+      if (resolved.kind === "protocol") {
         diagnostics.push(
-          diagnostic("MARKDOWN_LINK_MISSING", sourceRepoPath, `Local link target does not exist: ${raw}`, {
-            line: destination.line,
-          })
+          diagnostic(
+            "MARKDOWN_LINK_PROTOCOL",
+            sourceRepoPath,
+            `Unsupported link protocol: ${resolved.protocol}`,
+            { line: link.line, actual: rawUrl },
+          ),
         );
         continue;
       }
-      if (fragmentText && targetPath.toLowerCase().endsWith(".md")) {
-        let fragment;
-        try {
-          fragment = decodeURIComponent(fragmentText).toLowerCase();
-        } catch {
-          diagnostics.push(diagnostic("MARKDOWN_LINK_ENCODING", sourceRepoPath, `Invalid fragment: ${raw}`));
-          continue;
-        }
-        const target = await parsed(targetPath);
-        if (target.tree && !documentAnchors(target.tree).has(fragment)) {
-          diagnostics.push(
-            diagnostic("MARKDOWN_FRAGMENT_MISSING", sourceRepoPath, `Fragment does not exist: ${raw}`, {
-              line: destination.line,
-            })
-          );
-        }
+      if (resolved.kind === "encoding") {
+        diagnostics.push(
+          diagnostic(
+            "MARKDOWN_LINK_ENCODING",
+            sourceRepoPath,
+            `Invalid URL encoding: ${rawUrl}`,
+            { line: link.line },
+          ),
+        );
+        continue;
+      }
+      if (resolved.kind === "escape") {
+        diagnostics.push(
+          diagnostic(
+            "MARKDOWN_LINK_ESCAPE",
+            sourceRepoPath,
+            `Link escapes repository: ${rawUrl}`,
+            { line: link.line },
+          ),
+        );
+        continue;
+      }
+      const retired = retiredReason(resolved.repoRelative);
+      if (retired) {
+        diagnostics.push(
+          diagnostic(
+            "DOC_RETIRED_LINK",
+            sourceRepoPath,
+            `Retired documentation target ${resolved.repoRelative}: ${retired}`,
+            { line: link.line, actual: rawUrl },
+          ),
+        );
+        continue;
+      }
+      if (!(await existsInRepo(context, resolved.absolutePath))) {
+        diagnostics.push(
+          diagnostic(
+            "MARKDOWN_LINK_MISSING",
+            sourceRepoPath,
+            `Local link target does not exist: ${rawUrl}`,
+            { line: link.line },
+          ),
+        );
+        continue;
+      }
+      if (!resolved.fragment) continue;
+      if (!resolved.repoRelative.toLowerCase().endsWith(".md")) continue;
+      if (!anchorMatches(await anchorsFor(resolved.absolutePath), resolved.fragment)) {
+        diagnostics.push(
+          diagnostic(
+            "MARKDOWN_FRAGMENT_MISSING",
+            sourceRepoPath,
+            `Fragment does not exist: ${rawUrl}`,
+            { line: link.line },
+          ),
+        );
       }
     }
   }
   return { diagnostics, markdownFiles };
 }
 
-function markdownUrlSpan(raw, nodeType) {
-  if (nodeType === "definition") {
-    const marker = raw.indexOf(":");
-    if (marker < 0) return null;
-    let start = marker + 1;
-    while (/\s/.test(raw[start] ?? "")) start += 1;
-    const angled = raw[start] === "<";
-    if (angled) start += 1;
-    let end = start;
-    while (end < raw.length && (angled ? raw[end] !== ">" : !/\s/.test(raw[end]))) end += 1;
-    return { start, end };
-  }
-  const marker = raw.indexOf("](");
-  if (marker < 0) return null;
-  let start = marker + 2;
-  while (/\s/.test(raw[start] ?? "")) start += 1;
-  const angled = raw[start] === "<";
-  if (angled) start += 1;
-  let end = start;
-  while (end < raw.length && (angled ? raw[end] !== ">" : !/[\s)]/.test(raw[end]))) end += 1;
-  return { start, end };
-}
-
-function withoutMarkdownLinkTargets(body) {
-  const { tree } = parseMarkdown(body);
-  if (!tree) return body;
-  const spans = [];
-  walkMarkdown(tree, (node) => {
-    if (!["link", "image", "definition"].includes(node.type) || !node.position) return;
-    const { start, end } = node.position;
-    const span = markdownUrlSpan(body.slice(start.offset, end.offset), node.type);
-    if (span) spans.push({ start: start.offset + span.start, end: start.offset + span.end });
-  });
-  let normalized = body;
-  for (const span of spans.sort((left, right) => right.start - left.start)) {
-    normalized = normalized.slice(0, span.start) + "LINK" + normalized.slice(span.end);
-  }
-  return normalized;
-}
-
-function relativeMarkdownPath(fromFile, toFile) {
-  const relative = path.posix.relative(path.posix.dirname(fromFile), toFile);
-  return relative || path.posix.basename(toFile);
-}
-
-function splitLocalUrl(rawUrl) {
-  const hashIndex = rawUrl.indexOf("#");
-  const queryIndex = rawUrl.indexOf("?");
-  const positions = [hashIndex, queryIndex].filter((value) => value >= 0);
-  const end = positions.length ? Math.min(...positions) : rawUrl.length;
-  return {
-    pathname: rawUrl.slice(0, end),
-    suffix: rawUrl.slice(end),
-    fragment: hashIndex >= 0 ? rawUrl.slice(hashIndex + 1) : "",
-  };
-}
-
-function rewriteLegacyUrl(rawUrl, entry, bySourcePath) {
-  if (rawUrl === "" || rawUrl.startsWith("//") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(rawUrl)) {
-    return rawUrl;
-  }
-  if (rawUrl.startsWith("#")) {
-    const fragment = rawUrl.slice(1);
-    return fragment ? `#${entry.legacy_id.toLowerCase()}-${fragment.toLowerCase()}` : rawUrl;
-  }
-  const { pathname, suffix, fragment } = splitLocalUrl(rawUrl);
-  let decoded = pathname;
-  try {
-    decoded = decodeURIComponent(pathname);
-  } catch {
-    // Preserve invalid legacy spelling; the link checker will report it.
-  }
-  const sourceTarget = path.posix.normalize(path.posix.join(path.posix.dirname(entry.source_path), decoded));
-  const legacyTarget = bySourcePath.get(sourceTarget);
-  if (legacyTarget) {
-    const relative = relativeMarkdownPath(entry.target_file, legacyTarget.target_file);
-    const targetFragment = fragment
-      ? `${legacyTarget.legacy_id.toLowerCase()}-${fragment.toLowerCase()}`
-      : legacyTarget.target_anchor;
-    return `${relative}#${targetFragment}`;
-  }
-  const retiredRoutes = new Map([
-    ["docs/adr/README.md", "docs/decisions/README.md"],
-    ["docs/adr/CURRENT.md", "docs/decisions/CURRENT.md"],
-    ["docs/adr/HISTORY.md", "docs/decisions/LEGACY-MAP.md"],
-    ["docs/adr/TEMPLATE.md", "docs/decisions/README.md"],
-  ]);
-  const routed = retiredRoutes.get(sourceTarget) ?? sourceTarget;
-  return `${relativeMarkdownPath(entry.target_file, routed)}${suffix}`;
-}
-
-export function normalizeLegacyBody(originalBody, entry, bySourcePath) {
-  const normalized = originalBody.replace(/\r\n?/g, "\n");
-  const parsed = parseMarkdown(normalized, entry.source_path);
-  if (!parsed.tree) throw new Error(`Unable to parse ${entry.source_path}`);
-  const replacements = [];
-  walkMarkdown(parsed.tree, (node) => {
-    if (!["link", "image", "definition"].includes(node.type) || !node.position) return;
-    const startOffset = node.position.start.offset;
-    const endOffset = node.position.end.offset;
-    if (!Number.isInteger(startOffset) || !Number.isInteger(endOffset)) return;
-    const raw = normalized.slice(startOffset, endOffset);
-    const span = markdownUrlSpan(raw, node.type);
-    if (!span) return;
-    const originalUrl = raw.slice(span.start, span.end);
-    const rewritten = rewriteLegacyUrl(originalUrl, entry, bySourcePath);
-    if (rewritten !== originalUrl) {
-      replacements.push({ start: startOffset + span.start, end: startOffset + span.end, value: rewritten });
-    }
-  });
-  let rewritten = normalized;
-  for (const replacement of replacements.sort((left, right) => right.start - left.start)) {
-    rewritten = rewritten.slice(0, replacement.start) + replacement.value + rewritten.slice(replacement.end);
-  }
-  const lines = rewritten.split("\n");
-  const firstHeading = lines.findIndex((line) => /^#\s+/.test(line));
-  if (firstHeading < 0) throw new Error(`${entry.source_path} has no H1`);
-  lines.splice(firstHeading, 1);
-  const transformed = [];
-  const headingCounts = new Map();
-  for (const line of lines) {
-    const heading = line.match(/^(#{1,5})\s+(.+)$/);
-    if (!heading) {
-      transformed.push(line);
-      continue;
-    }
-    const base = gfmSlug(heading[2]);
-    const count = headingCounts.get(base) ?? 0;
-    headingCounts.set(base, count + 1);
-    const unique = count === 0 ? base : `${base}-${count}`;
-    transformed.push(`<a id="${entry.legacy_id.toLowerCase()}-${unique}"></a>`);
-    transformed.push(`${heading[1]}# ${heading[2]}`);
-  }
-  return transformed.join("\n").replace(/^\n+/, "").replace(/\n*$/, "\n");
-}
-
-export function decisionKernels(body, title) {
-  const match = body.match(/\n## Decision\s*\n([\s\S]*?)(?=\n## Consequences\s*\n)/i);
-  if (!match) return null;
-  const decision = match[1].trim();
-  const headings = [...decision.matchAll(/^###\s+(.+)$/gm)];
-  if (headings.length === 0) return [title];
-  const kernels = [];
-  if (decision.slice(0, headings[0].index).trim()) kernels.push(`${title} — decision baseline`);
-  for (const heading of headings) kernels.push(heading[1].trim());
-  return kernels;
-}
-
-function isCurrentLegacy(entry) {
-  return (
-    entry.status === "accepted" &&
-    entry.decision_scope === "cross-version" &&
-    entry.superseded_by === null
+function hasHeading(headings, needle) {
+  const lowered = needle.toLowerCase();
+  return headings.some(
+    (heading) => heading.slug === lowered || heading.text.toLowerCase().includes(lowered),
   );
 }
 
-function parseCoverageRows(text) {
-  const rows = [];
-  for (const [index, line] of text.split(/\r?\n/).entries()) {
-    if (!/^\| ADR-\d{4} \|/.test(line)) continue;
-    const cells = [];
-    let value = "";
-    let escaped = false;
-    for (const char of line.slice(1, -1)) {
-      if (escaped) {
-        value += char;
-        escaped = false;
-      } else if (char === "\\") {
-        escaped = true;
-      } else if (char === "|") {
-        cells.push(value.trim());
-        value = "";
-      } else {
-        value += char;
-      }
-    }
-    cells.push(value.trim());
-    if (cells.length !== 7) continue;
-    const target = cells[5].match(/^\[[^\]]+\]\(([^)]+)\)$/)?.[1] ?? null;
-    rows.push({
-      id: cells[0],
-      topic: cells[1].replace(/^`|`$/g, ""),
-      kernel: cells[2],
-      current: cells[3],
-      authority: cells[4],
-      target,
-      action: cells[6].replace(/^`|`$/g, ""),
-      line: index + 1,
-    });
-  }
-  return rows;
-}
-
-function parseAuthorityResolutionRows(text, filePath) {
+async function validateDecidedProducts(context, repoRelativePath, text) {
   const diagnostics = [];
-  const blocks = [...text.matchAll(/<!-- authority-resolution:begin -->([\s\S]*?)<!-- authority-resolution:end -->/g)];
-  if (blocks.length !== 1) {
-    diagnostics.push(diagnostic("DECISION_RESOLUTION_BLOCK", filePath, "Exactly one authority-resolution block is required"));
-  }
-  const rows = [];
-  for (const block of blocks) {
-    for (const line of block[1].split(/\r?\n/)) {
-      if (!/^\| ADR-\d{4} \|/.test(line)) continue;
-      const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
-      if (cells.length !== 4) continue;
-      const action = cells[2].replace(/^`|`$/g, "");
-      if (!["replaced", "retired"].includes(action)) continue;
-      rows.push({ id: cells[0], kernels: cells[1], action });
-    }
-  }
-  return {
-    diagnostics,
-    rows,
-    block: blocks.length === 1 ? blocks[0][0] : null,
-    valid: blocks.length === 1,
-  };
-}
-
-async function versionLifecycle(repoRoot, version) {
-  const file = path.join(repoRoot, "docs", "versions", version, "README.md");
-  const parsed = splitFrontMatter(await readFile(file, "utf8"), toRepoPath(repoRoot, file));
-  return parsed.data?.lifecycle;
-}
-
-function findLegacyBody(text, id) {
-  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(
-    `<!-- legacy-adr-body:begin id=${escaped} -->\\n([\\s\\S]*?)<!-- legacy-adr-body:end id=${escaped} -->`,
-    "g"
-  );
-  const matches = [...text.matchAll(pattern)];
-  return matches.length === 1 ? matches[0][1] : null;
-}
-
-function manifestDiagnostics(manifest, manifestText, repoRoot) {
-  const diagnostics = [];
-  const filePath = "docs/decisions/ADR-MIGRATION-MANIFEST.json";
-  if (manifest.schema_version !== 1 || manifest.migration_kind !== "numbered-adr-clean-break") {
-    diagnostics.push(diagnostic("DECISION_MANIFEST_SCHEMA", filePath, "Unsupported manifest schema"));
-    return diagnostics;
-  }
-  if (!/^[0-9a-f]{40}$/.test(manifest.baseline_commit ?? "")) {
-    diagnostics.push(diagnostic("DECISION_MANIFEST_BASELINE", filePath, "Invalid baseline commit"));
-  }
-  if (!Array.isArray(manifest.entries) || manifest.source_count !== manifest.entries?.length) {
-    diagnostics.push(diagnostic("DECISION_MANIFEST_COUNT", filePath, "source_count must equal entries length"));
-    return diagnostics;
-  }
-  const seenIds = new Set();
-  const seenPaths = new Set();
-  const seenTargets = new Set();
-  const bySourcePath = new Map(manifest.entries.map((entry) => [entry.source_path, entry]));
-  for (const entry of manifest.entries) {
-    if (!LEGACY_ID_PATTERN.test(entry.legacy_id ?? "")) {
-      diagnostics.push(diagnostic("DECISION_MANIFEST_ID", filePath, `Invalid legacy ID: ${entry.legacy_id}`));
-    }
-    for (const [set, value, rule] of [
-      [seenIds, entry.legacy_id, "DECISION_MANIFEST_DUPLICATE_ID"],
-      [seenPaths, entry.source_path, "DECISION_MANIFEST_DUPLICATE_PATH"],
-      [seenTargets, `${entry.target_file}#${entry.target_anchor}`, "DECISION_MANIFEST_DUPLICATE_TARGET"],
-    ]) {
-      if (set.has(value)) diagnostics.push(diagnostic(rule, filePath, `Duplicate manifest value: ${value}`));
-      set.add(value);
-    }
-    const reconstructed = `---\n${entry.original_front_matter}\n---\n${entry.original_body}`;
-    if (sha256(reconstructed) !== entry.source_file_sha256) {
-      diagnostics.push(diagnostic("DECISION_MANIFEST_FILE_HASH", filePath, `${entry.legacy_id} source file hash mismatch`));
-    }
-    if (sha256(entry.original_body ?? "") !== entry.source_body_sha256) {
-      diagnostics.push(diagnostic("DECISION_MANIFEST_BODY_HASH", filePath, `${entry.legacy_id} source body hash mismatch`));
-    }
-    let normalized;
-    try {
-      normalized = normalizeLegacyBody(entry.original_body, entry, bySourcePath);
-    } catch (error) {
-      diagnostics.push(diagnostic("DECISION_MANIFEST_NORMALIZE", filePath, `${entry.legacy_id}: ${error.message}`));
+  const rows = new Map();
+  for (const [index, line] of text.split("\n").entries()) {
+    const row = line.match(/^\|\s*(D\d+)\s*\|\s*`([a-z0-9-]+)`\s*\|(.*)$/);
+    if (!row) continue;
+    const [, id, key, rest] = row;
+    if (rows.has(id)) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_DECIDED_PRODUCTS",
+          repoRelativePath,
+          `Duplicate decided product row ${id}`,
+          { line: index + 1 },
+        ),
+      );
       continue;
     }
-    if (normalized !== entry.normalized_migrated_body) {
-      diagnostics.push(diagnostic("DECISION_MANIFEST_EQUIVALENCE", filePath, `${entry.legacy_id} normalized body is not an allowed transformation`));
-    }
-    if (sha256(entry.normalized_migrated_body ?? "") !== entry.normalized_migrated_body_sha256) {
-      diagnostics.push(diagnostic("DECISION_MANIFEST_NORMALIZED_HASH", filePath, `${entry.legacy_id} normalized body hash mismatch`));
-    }
+    rows.set(id, { id, key, rest, line: index + 1 });
   }
-  return diagnostics;
-}
 
-async function validateVersionDecisionFiles(repoRoot, manifest) {
-  const diagnostics = [];
-  const versionRoot = path.join(repoRoot, "docs", "versions");
-  const files = await listFiles(versionRoot, (file) => path.basename(file) === "decisions.md");
-  const byTarget = new Map();
-  for (const entry of manifest.entries) {
-    if (!byTarget.has(entry.target_file)) byTarget.set(entry.target_file, []);
-    byTarget.get(entry.target_file).push(entry);
-  }
-  for (const target of byTarget.keys()) {
-    if (!files.some((file) => toRepoPath(repoRoot, file) === target)) {
-      diagnostics.push(diagnostic("DECISION_TARGET_MISSING", target, "Manifest target file is missing"));
-    }
-  }
-  for (const file of files) {
-    const repoFile = toRepoPath(repoRoot, file);
-    const version = path.basename(path.dirname(file));
-    const text = (await readFile(file, "utf8")).replace(/\r\n?/g, "\n");
-    const parsed = splitFrontMatter(text, repoFile);
-    diagnostics.push(...parsed.diagnostics);
-    if (parsed.data) {
-      if (parsed.data.document_type !== "version-decisions") {
-        diagnostics.push(diagnostic("DECISION_DOCUMENT_TYPE", repoFile, "document_type must be version-decisions"));
-      }
-      if (parsed.data.version !== version) {
-        diagnostics.push(diagnostic("DECISION_VERSION", repoFile, `version must equal ${version}`));
-      }
-      const lifecycle = await versionLifecycle(repoRoot, version);
-      if (parsed.data.lifecycle !== lifecycle) {
-        diagnostics.push(diagnostic("DECISION_LIFECYCLE", repoFile, `lifecycle must equal ${lifecycle}`));
-      }
-    }
-    const seenIds = new Set();
-    const legacyEntries = byTarget.get(repoFile) ?? [];
-    const allowedLegacyIds = new Set(legacyEntries.map((entry) => entry.legacy_id));
-    for (const match of text.matchAll(/^##\s+(ADR-\d{4})(?=\s*[:：])/gm)) {
-      if (!allowedLegacyIds.has(match[1])) {
-        diagnostics.push(
-          diagnostic(
-            "DECISION_NEW_LEGACY_ID",
-            repoFile,
-            `${match[1]} is not a migrated ID from the immutable manifest`
-          )
-        );
-      }
-    }
-    for (const match of text.matchAll(/^##\s+(V\d+\.\d+-D\d{2,})(?=\s*[:：])/gm)) {
-      const id = match[1];
-      if (seenIds.has(id)) diagnostics.push(diagnostic("DECISION_ID_DUPLICATE", repoFile, `Duplicate ${id}`));
-      seenIds.add(id);
-      const idMatch = id.match(VERSION_DECISION_ID_PATTERN);
-      if (`v${idMatch[1]}.${idMatch[2]}` !== version) {
-        diagnostics.push(diagnostic("DECISION_ID_VERSION", repoFile, `${id} does not match ${version}`));
-      }
-      const anchor = id.toLowerCase().replaceAll(".", "-");
-      const anchorCount = text.split(`id="${anchor}"`).length - 1;
-      if (anchorCount !== 1) {
-        diagnostics.push(
-          diagnostic("DECISION_ID_ANCHOR", repoFile, `${id} must have exactly one explicit id="${anchor}" anchor`)
-        );
-      }
-    }
-    for (const entry of legacyEntries) {
-      const body = findLegacyBody(text, entry.legacy_id);
-      if (body === null) {
-        diagnostics.push(diagnostic("DECISION_LEGACY_BLOCK", repoFile, `${entry.legacy_id} must have exactly one migrated body block`));
-      } else if (
-        body !== entry.normalized_migrated_body &&
-        withoutMarkdownLinkTargets(body) !== withoutMarkdownLinkTargets(entry.normalized_migrated_body)
-      ) {
-        diagnostics.push(diagnostic("DECISION_LEGACY_BODY", repoFile, `${entry.legacy_id} migrated body differs from the manifest`));
-      }
-      const anchorCount = text.split(`id="${entry.target_anchor}"`).length - 1;
-      if (anchorCount !== 1) {
-        diagnostics.push(diagnostic("DECISION_LEGACY_ANCHOR", repoFile, `${entry.target_anchor} must appear exactly once`));
-      }
-    }
-  }
-  return { diagnostics, files };
-}
-
-async function validateLegacyMap(repoRoot, manifest) {
-  const file = path.join(repoRoot, "docs", "decisions", "LEGACY-MAP.md");
-  const text = await readFile(file, "utf8");
-  const rows = [];
-  for (const line of text.split(/\r?\n/)) {
-    const match = line.match(/^\| (ADR-\d{4}) \| `([^`]+)` \| `([^`]+)` \| `([^`]+)` \| \[[^\]]+\]\(([^)]+)\) \|$/);
-    if (match) rows.push({ id: match[1], source: match[2], version: match[3], status: match[4], target: match[5] });
-  }
-  const diagnostics = [];
-  const byId = new Map();
-  for (const row of rows) {
-    if (byId.has(row.id)) diagnostics.push(diagnostic("DECISION_MAP_DUPLICATE", toRepoPath(repoRoot, file), `Duplicate ${row.id}`));
-    byId.set(row.id, row);
-  }
-  for (const entry of manifest.entries) {
-    const row = byId.get(entry.legacy_id);
+  const expected = new Map(DECIDED_PRODUCTS.map((item) => [item.id, item.key]));
+  for (const [id, key] of expected) {
+    const row = rows.get(id);
     if (!row) {
-      diagnostics.push(diagnostic("DECISION_MAP_MISSING", toRepoPath(repoRoot, file), `Missing ${entry.legacy_id}`));
+      diagnostics.push(
+        diagnostic(
+          "DOC_DECIDED_PRODUCTS",
+          repoRelativePath,
+          `Missing decided product row ${id} (${key})`,
+        ),
+      );
       continue;
     }
-    const expected = `../versions/${entry.source_version}/decisions.md#${entry.target_anchor}`;
-    if (row.source !== entry.source_path || row.version !== entry.source_version || row.status !== entry.status || row.target !== expected) {
-      diagnostics.push(diagnostic("DECISION_MAP_MISMATCH", toRepoPath(repoRoot, file), `${entry.legacy_id} mapping differs from manifest`));
+    if (row.key !== key) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_DECIDED_PRODUCTS",
+          repoRelativePath,
+          `Decided product ${id} must keep the stable key \`${key}\`, found \`${row.key}\``,
+          { line: row.line },
+        ),
+      );
+    }
+    const statement = row.rest
+      .split("|")[0]
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .trim();
+    if (!statement) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_DECIDED_PRODUCTS",
+          repoRelativePath,
+          `Decided product ${id} needs a statement`,
+          { line: row.line },
+        ),
+      );
+    }
+    let liveAuthority = 0;
+    for (const link of parseMarkdownLinks(row.rest)) {
+      const resolved = await resolveLinkTarget(
+        context.repoRoot,
+        path.join(context.repoRoot, repoRelativePath),
+        link.url.trim(),
+      );
+      if (resolved.kind !== "local") continue;
+      if (retiredReason(resolved.repoRelative)) continue;
+      if (await existsInRepo(context, resolved.absolutePath)) liveAuthority += 1;
+    }
+    if (liveAuthority === 0) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_DECIDED_PRODUCTS",
+          repoRelativePath,
+          `Decided product ${id} must link at least one live authority document`,
+          { line: row.line },
+        ),
+      );
     }
   }
-  if (rows.length !== manifest.entries.length) {
-    diagnostics.push(diagnostic("DECISION_MAP_COUNT", toRepoPath(repoRoot, file), `Expected ${manifest.entries.length} rows; found ${rows.length}`));
+
+  for (const [id, row] of rows) {
+    if (!expected.has(id)) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_DECIDED_PRODUCTS",
+          repoRelativePath,
+          `Unknown decided product row ${id}; the decided set is fixed at five`,
+          { line: row.line },
+        ),
+      );
+    }
   }
   return diagnostics;
 }
 
-async function validateCoverage(repoRoot, manifest) {
-  const file = path.join(repoRoot, "docs", "decisions", "AUTHORITY-COVERAGE.md");
-  const text = await readFile(file, "utf8");
-  const repoFile = toRepoPath(repoRoot, file);
-  const parsedCoverage = splitFrontMatter(text, repoFile);
-  const rows = parseCoverageRows(text);
-  const diagnostics = [...parsedCoverage.diagnostics];
-  const currentEntries = manifest.entries.filter(isCurrentLegacy);
-  const expectedIds = new Set(currentEntries.map((entry) => entry.legacy_id));
-  const rowsById = new Map();
-  const rowKeys = new Set();
-  const resolutionKeys = new Set();
-  const authorityRoots = new Map([
-    ["Architecture", "docs/architecture/"],
-    ["Contract", "docs/contracts/"],
-    ["UI", "docs/ui/"],
-    ["Development", "docs/development/"],
-    ["Context", "CONTEXT.md"],
-  ]);
-  for (const row of rows) {
-    if (!rowsById.has(row.id)) rowsById.set(row.id, []);
-    rowsById.get(row.id).push(row);
-    if (!expectedIds.has(row.id)) diagnostics.push(diagnostic("DECISION_COVERAGE_EXTRA", repoFile, `Coverage contains non-current ${row.id}`));
-    if (!new Set(["migrated", "replaced", "retired"]).has(row.action)) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_ACTION", repoFile, `${row.id} has invalid action ${row.action}`));
-    }
-    const expectedCurrent = row.action === "migrated" ? "是" : "否";
-    if (row.current !== expectedCurrent) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_CURRENT", repoFile, `${row.id} ${row.action} must use 当前有效=${expectedCurrent}`, { line: row.line }));
-    }
-    if (["replaced", "retired"].includes(row.action)) resolutionKeys.add(`${row.id}:${row.action}`);
-    const rowKey = `${row.id}\u0000${row.kernel}`;
-    if (rowKeys.has(rowKey)) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_DUPLICATE", repoFile, `${row.id} duplicates kernel ${row.kernel}`, { line: row.line }));
-    }
-    rowKeys.add(rowKey);
-    if (!row.target || !row.target.includes("#")) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_TARGET", repoFile, `${row.id} lacks an exact authority anchor`, { line: row.line }));
+async function validateTopicCoverage(context) {
+  const repoRelativePath = "docs/decisions/AUTHORITY-COVERAGE.md";
+  const absolutePath = path.join(context.repoRoot, repoRelativePath);
+  const text = await readTextFile(absolutePath);
+  const diagnostics = [];
+  const lines = text.split("\n");
+
+  const headerIndex = lines.findIndex((line) => line.trim().startsWith("| 当前主题 |"));
+  if (headerIndex < 0) {
+    return [
+      diagnostic(
+        "DECISION_COVERAGE_HEADER",
+        repoRelativePath,
+        `Missing topic coverage header: | ${TOPIC_COVERAGE_HEADER.join(" | ")} |`,
+      ),
+    ];
+  }
+  const headerCells = lines[headerIndex]
+    .split("|")
+    .slice(1, -1)
+    .map((cell) => cell.trim());
+  if (JSON.stringify(headerCells) !== JSON.stringify(TOPIC_COVERAGE_HEADER)) {
+    diagnostics.push(
+      diagnostic(
+        "DECISION_COVERAGE_HEADER",
+        repoRelativePath,
+        `Topic coverage header must be exactly: | ${TOPIC_COVERAGE_HEADER.join(" | ")} |`,
+        { line: headerIndex + 1 },
+      ),
+    );
+  }
+
+  const anchorCache = new Map();
+  const topics = new Set();
+  let rows = 0;
+  for (const [index, line] of lines.entries()) {
+    if (index <= headerIndex) continue;
+    if (!line.trim().startsWith("|")) continue;
+    if (/^\|\s*-{2,}\s*\|/.test(line.trim())) continue;
+    const cells = line
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    if (cells.length !== TOPIC_COVERAGE_HEADER.length) {
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_ROW",
+          repoRelativePath,
+          `Topic row must have ${TOPIC_COVERAGE_HEADER.length} cells, found ${cells.length}`,
+          { line: index + 1 },
+        ),
+      );
       continue;
     }
-    const [rawTargetPath, rawFragment] = row.target.split("#", 2);
+    rows += 1;
+    const [topic, authority, targetCell, note] = cells;
+    if (!topic) {
+      diagnostics.push(
+        diagnostic("DECISION_COVERAGE_ROW", repoRelativePath, "Topic must not be empty", {
+          line: index + 1,
+        }),
+      );
+    }
+    if (topics.has(topic)) {
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_DUPLICATE",
+          repoRelativePath,
+          `Duplicate topic: ${topic}`,
+          { line: index + 1 },
+        ),
+      );
+    }
+    topics.add(topic);
+    if (!note) {
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_ROW",
+          repoRelativePath,
+          `${topic} needs a routing note`,
+          { line: index + 1 },
+        ),
+      );
+    }
+    const target = targetCell.match(/^\[[^\]]+\]\(([^)]+)\)$/)?.[1];
+    if (!target || !target.includes("#")) {
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_TARGET",
+          repoRelativePath,
+          `${topic} must link an exact authority anchor`,
+          { line: index + 1 },
+        ),
+      );
+      continue;
+    }
+    const [rawTargetPath, rawFragment] = target.split("#");
     let targetPathText;
     let fragment;
     try {
       targetPathText = decodeURIComponent(rawTargetPath);
-      fragment = decodeURIComponent(rawFragment).toLowerCase();
+      fragment = decodeURIComponent(rawFragment);
     } catch {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_TARGET", repoFile, `${row.id} has an invalid encoded authority target`, { line: row.line }));
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_TARGET",
+          repoRelativePath,
+          `${topic} has an invalid encoded authority target`,
+          { line: index + 1 },
+        ),
+      );
       continue;
     }
-    const targetPath = path.resolve(path.dirname(file), targetPathText);
-    const repoTarget = toRepoPath(repoRoot, targetPath);
-    const expectedRoot = authorityRoots.get(row.authority);
-    if (!expectedRoot || (expectedRoot.endsWith("/") ? !repoTarget.startsWith(expectedRoot) : repoTarget !== expectedRoot)) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_AUTHORITY", repoFile, `${row.id} authority ${row.authority} does not match ${repoTarget}`, { line: row.line }));
+    const targetPath = path.resolve(path.dirname(absolutePath), targetPathText);
+    const repoTarget = toRepoPath(context.repoRoot, targetPath);
+    const expectedRoot = AUTHORITY_ROOTS.get(authority);
+    if (
+      !expectedRoot ||
+      (expectedRoot.endsWith("/")
+        ? !repoTarget.startsWith(expectedRoot)
+        : repoTarget !== expectedRoot)
+    ) {
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_AUTHORITY",
+          repoRelativePath,
+          `${topic} authority ${authority} does not match ${repoTarget}`,
+          { line: index + 1 },
+        ),
+      );
       continue;
     }
-    if (!(await exactPathExists(repoRoot, targetPath, new Map()))) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_TARGET", repoFile, `${row.id} authority file does not exist: ${row.target}`, { line: row.line }));
+    const retired = retiredReason(repoTarget);
+    if (retired) {
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_TARGET",
+          repoRelativePath,
+          `${topic} authority target is retired: ${retired}`,
+          { line: index + 1 },
+        ),
+      );
       continue;
     }
-    const parsedTarget = parseMarkdown(await readFile(targetPath, "utf8"), repoTarget);
-    diagnostics.push(...parsedTarget.diagnostics);
-    if (parsedTarget.tree && !documentAnchors(parsedTarget.tree).has(fragment)) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_TARGET", repoFile, `${row.id} authority fragment does not exist: ${row.target}`, { line: row.line }));
+    if (!(await existsInRepo(context, targetPath))) {
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_TARGET",
+          repoRelativePath,
+          `${topic} authority file does not exist: ${target}`,
+          { line: index + 1 },
+        ),
+      );
+      continue;
+    }
+    if (!anchorCache.has(targetPath)) {
+      anchorCache.set(targetPath, documentAnchors(await readTextFile(targetPath)));
+    }
+    if (!anchorMatches(anchorCache.get(targetPath), fragment)) {
+      diagnostics.push(
+        diagnostic(
+          "DECISION_COVERAGE_TARGET",
+          repoRelativePath,
+          `${topic} authority fragment does not exist: ${target}`,
+          { line: index + 1 },
+        ),
+      );
     }
   }
-  for (const entry of currentEntries) {
-    const actual = rowsById.get(entry.legacy_id) ?? [];
-    const expectedKernels = decisionKernels(entry.original_body, entry.title);
-    if (!expectedKernels) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_DECISION", repoFile, `${entry.legacy_id} has no Decision section in the manifest`));
-      continue;
-    }
-    if (actual.length === 0) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_MISSING", repoFile, `Missing ${entry.legacy_id}`));
-      continue;
-    }
-    const actualKernels = actual.map((row) => row.kernel).sort();
-    const expectedSorted = [...expectedKernels].sort();
-    if (JSON.stringify(actualKernels) !== JSON.stringify(expectedSorted)) {
-      diagnostics.push(diagnostic("DECISION_COVERAGE_KERNELS", repoFile, `${entry.legacy_id} kernel coverage differs from its Decision sections`));
-    }
-  }
-  const resolutionSource = parsedCoverage.data?.resolution_source;
-  const resolutionSourceMatch = typeof resolutionSource === "string"
-    ? resolutionSource.match(/^(docs\/versions\/v\d+\.\d+\/decisions\.md)#([A-Za-z0-9][A-Za-z0-9._-]*)$/)
-    : null;
-  let resolutionRows = null;
-  if (!resolutionSourceMatch) {
+
+  if (rows < 8) {
     diagnostics.push(
       diagnostic(
-        "DECISION_RESOLUTION_SOURCE",
-        repoFile,
-        "resolution_source must be docs/versions/vX.Y/decisions.md#fragment"
-      )
+        "DECISION_COVERAGE_COUNT",
+        repoRelativePath,
+        `Topic coverage must route the current topics; found ${rows} rows (>= 8 required)`,
+      ),
     );
-  } else {
-    const [, sourceRepoPath, sourceFragment] = resolutionSourceMatch;
-    const sourceFile = path.resolve(repoRoot, sourceRepoPath);
-    if (!(await exactPathExists(repoRoot, sourceFile, new Map()))) {
-      diagnostics.push(
-        diagnostic("DECISION_RESOLUTION_SOURCE", repoFile, `Resolution source does not exist: ${resolutionSource}`)
-      );
+  }
+  return diagnostics;
+}
+
+async function listEveryEntry(directory, budget) {
+  const found = [];
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return { found, overflow: false };
+    throw error;
+  }
+  for (const entry of entries) {
+    if (budget.count >= MAX_RETIRED_SCAN_ENTRIES) return { found, overflow: true };
+    budget.count += 1;
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      const nested = await listEveryEntry(entryPath, budget);
+      found.push(...nested.found);
+      if (nested.overflow) return { found, overflow: true };
     } else {
-      const sourceText = await readFile(sourceFile, "utf8");
-      const parsedSource = parseMarkdown(sourceText, sourceRepoPath);
-      diagnostics.push(...parsedSource.diagnostics);
-      if (!parsedSource.tree || !documentAnchors(parsedSource.tree).has(sourceFragment.toLowerCase())) {
+      found.push(entryPath);
+    }
+  }
+  return { found, overflow: false };
+}
+
+/** Targeted probe of the retired roots only; nothing else is enumerated. */
+async function validateRetiredCarriers(context) {
+  const diagnostics = [];
+  for (const prefix of RETIRED_DOCUMENT_PREFIXES) {
+    const directory = path.join(context.repoRoot, prefix.replace(/\/$/, ""));
+    const { found, overflow } = await listEveryEntry(directory, { count: 0 });
+    if (overflow) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_RETIRED_PATH",
+          prefix.slice(0, -1),
+          `${prefix} is retired but still holds more than ${MAX_RETIRED_SCAN_ENTRIES} entries`,
+        ),
+      );
+      continue;
+    }
+    for (const file of found.map((entry) => toRepoPath(context.repoRoot, entry)).sort()) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_RETIRED_PATH",
+          file,
+          `${prefix} is retired; delete the file and keep the history in Git`,
+        ),
+      );
+    }
+  }
+  for (const retiredFile of RETIRED_DOCUMENT_FILES) {
+    if (await existsInRepo(context, path.join(context.repoRoot, retiredFile))) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_RETIRED_PATH",
+          retiredFile,
+          "The one-time ADR migration manifest is retired; frozen provenance lives in Git history",
+        ),
+      );
+    }
+  }
+  const adrRoot = path.join(context.repoRoot, "docs", "adr");
+  try {
+    for (const entry of await readdir(adrRoot, { withFileTypes: true })) {
+      if (entry.name === "README.md") continue;
+      diagnostics.push(
+        diagnostic(
+          "DECISION_ADR_RETIRED_ENTRY",
+          `docs/adr/${entry.name}`,
+          "docs/adr may contain only README.md; numbered ADRs are retired",
+        ),
+      );
+    }
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  return diagnostics;
+}
+
+async function validateArchitectureIndex(context) {
+  const root = path.join(context.repoRoot, "docs", "architecture");
+  const diagnostics = [];
+  let files;
+  try {
+    files = (await readdir(root, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+      .map((entry) => `docs/architecture/${entry.name}`)
+      .sort();
+  } catch (error) {
+    if (error?.code === "ENOENT") return diagnostics;
+    throw error;
+  }
+  const readmePath = path.join(root, "README.md");
+  if (!(await existsInRepo(context, readmePath))) return diagnostics;
+  const readme = await readTextFile(readmePath);
+  const block = readme.match(
+    /<!-- architecture-index:begin -->([\s\S]*?)<!-- architecture-index:end -->/,
+  )?.[1];
+  if (!block) {
+    return [
+      diagnostic(
+        "ARCHITECTURE_INDEX_MARKER",
+        "docs/architecture/README.md",
+        "Missing architecture-index markers",
+      ),
+    ];
+  }
+  const targets = [...block.matchAll(/\]\(([^)]+)\)/g)]
+    .map((match) => match[1].split("#")[0])
+    .filter((target) => target.endsWith(".md"))
+    .map((target) => path.posix.normalize(path.posix.join("docs/architecture", target)))
+    .sort();
+  const expected = files.filter((file) => file !== "docs/architecture/README.md");
+  for (const file of expected) {
+    if (!targets.includes(file)) {
+      diagnostics.push(
+        diagnostic(
+          "ARCHITECTURE_INDEX_MISSING",
+          "docs/architecture/README.md",
+          `Missing architecture index entry for ${file}`,
+        ),
+      );
+    }
+  }
+  for (const target of targets) {
+    if (!files.includes(target)) {
+      diagnostics.push(
+        diagnostic(
+          "ARCHITECTURE_INDEX_EXTRA",
+          "docs/architecture/README.md",
+          `Architecture index entry has no file: ${target}`,
+        ),
+      );
+    }
+  }
+  if (new Set(targets).size !== targets.length) {
+    diagnostics.push(
+      diagnostic(
+        "ARCHITECTURE_INDEX_DUPLICATE",
+        "docs/architecture/README.md",
+        "Duplicate architecture index entry",
+      ),
+    );
+  }
+  return diagnostics;
+}
+
+async function validateGateWiring(repoRoot) {
+  const diagnostics = [];
+  let packageJson = null;
+  try {
+    packageJson = JSON.parse(await readTextFile(path.join(repoRoot, "package.json")));
+  } catch (error) {
+    diagnostics.push(
+      diagnostic(
+        "DOC_GATE_WIRING",
+        "package.json",
+        `Unable to read package scripts: ${error.message}`,
+      ),
+    );
+  }
+  if (packageJson) {
+    const scripts = packageJson.scripts ?? {};
+    for (const requirement of PACKAGE_GATE_WIRING) {
+      const value = scripts[requirement.name];
+      if (typeof value !== "string" || !value.trim()) {
         diagnostics.push(
-          diagnostic("DECISION_RESOLUTION_SOURCE", repoFile, `Resolution source fragment does not exist: ${resolutionSource}`)
+          diagnostic(
+            "DOC_GATE_WIRING",
+            "package.json",
+            `Missing package script ${requirement.name}: ${requirement.reason}`,
+          ),
         );
-      } else {
-        const sourceSection = explicitLevelTwoSection(sourceText, parsedSource.tree, sourceFragment);
-        if (!sourceSection) {
+        continue;
+      }
+      for (const token of requirement.includes) {
+        if (!value.includes(token)) {
           diagnostics.push(
             diagnostic(
-              "DECISION_RESOLUTION_SOURCE",
-              repoFile,
-              `Resolution source must identify one explicit level-two decision: ${resolutionSource}`
-            )
+              "DOC_GATE_WIRING",
+              "package.json",
+              `Package script ${requirement.name} no longer contains ${token} (${requirement.reason})`,
+            ),
           );
-        } else {
-          const parsedResolutions = parseAuthorityResolutionRows(sourceText, sourceRepoPath);
-          diagnostics.push(...parsedResolutions.diagnostics);
-          if (parsedResolutions.valid && !sourceSection.includes(parsedResolutions.block)) {
-            diagnostics.push(
-              diagnostic(
-                "DECISION_RESOLUTION_SOURCE",
-                repoFile,
-                `The authority-resolution block is outside ${resolutionSource}`
-              )
-            );
-          } else if (parsedResolutions.valid) {
-            resolutionRows = parsedResolutions.rows;
-          }
         }
       }
     }
   }
-  if (resolutionRows) {
-    const actualResolutionKeys = new Set();
-    for (const row of resolutionRows) {
-      const key = `${row.id}:${row.action}`;
-      if (actualResolutionKeys.has(key)) {
-        diagnostics.push(diagnostic("DECISION_RESOLUTION_DUPLICATE", repoFile, `Duplicate migration resolution for ${key}`));
-      }
-      actualResolutionKeys.add(key);
-    }
-    for (const key of resolutionKeys) {
-      if (!actualResolutionKeys.has(key)) {
-        diagnostics.push(diagnostic("DECISION_RESOLUTION_MISSING", repoFile, `${key} is not recorded in the migration resolution source`));
-      }
-    }
-    for (const key of actualResolutionKeys) {
-      if (!resolutionKeys.has(key)) {
-        diagnostics.push(diagnostic("DECISION_RESOLUTION_EXTRA", repoFile, `${key} has no matching coverage action`));
-      }
-    }
-  }
-  return { diagnostics, rows, currentCount: currentEntries.length };
-}
 
-async function validateNoNumberedAdr(repoRoot) {
-  const diagnostics = [];
-  const adrRoot = path.join(repoRoot, "docs", "adr");
+  let workflow = null;
   try {
-    for (const entry of await readdir(adrRoot, { withFileTypes: true })) {
-      if (entry.isFile() && /^\d{4}-.*\.md$/.test(entry.name)) {
-        diagnostics.push(diagnostic("DECISION_NUMBERED_ADR", `docs/adr/${entry.name}`, "Numbered ADR files are retired"));
-      }
-      if (entry.name !== "README.md") {
-        diagnostics.push(diagnostic("DECISION_ADR_RETIRED_ENTRY", `docs/adr/${entry.name}`, "docs/adr may contain only README.md"));
-      }
-    }
+    workflow = await readTextFile(path.join(repoRoot, CI_WORKFLOW_PATH));
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    diagnostics.push(
+      diagnostic(
+        "DOC_GATE_WIRING",
+        CI_WORKFLOW_PATH,
+        `Unable to read the CI workflow: ${error.message}`,
+      ),
+    );
   }
-  return diagnostics;
-}
-
-async function validateArchitectureIndex(repoRoot) {
-  const root = path.join(repoRoot, "docs", "architecture");
-  const files = (await readdir(root, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md") && entry.name !== "README.md")
-    .map((entry) => `docs/architecture/${entry.name}`)
-    .sort();
-  const readme = await readFile(path.join(root, "README.md"), "utf8");
-  const block = readme.match(/<!-- architecture-index:begin -->([\s\S]*?)<!-- architecture-index:end -->/)?.[1];
-  if (!block) return [diagnostic("ARCHITECTURE_INDEX_MARKER", "docs/architecture/README.md", "Missing architecture index markers")];
-  const targets = [...block.matchAll(/\]\(([^)]+\.md)\)/g)]
-    .map((match) => path.posix.normalize(`docs/architecture/${match[1]}`))
-    .sort();
-  const diagnostics = [];
-  for (const file of files) if (!targets.includes(file)) diagnostics.push(diagnostic("ARCHITECTURE_INDEX_MISSING", "docs/architecture/README.md", `Missing ${file}`));
-  for (const target of targets) if (!files.includes(target)) diagnostics.push(diagnostic("ARCHITECTURE_INDEX_EXTRA", "docs/architecture/README.md", `Invalid ${target}`));
-  if (new Set(targets).size !== targets.length) diagnostics.push(diagnostic("ARCHITECTURE_INDEX_DUPLICATE", "docs/architecture/README.md", "Duplicate architecture entry"));
-  return diagnostics;
-}
-
-function git(repoRoot, args, options = {}) {
-  return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", ...options });
-}
-
-function normalizeFrozenDecision(block) {
-  return block
-    .replace(/^last_updated:.*$/gm, "")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "[$1](LINK)")
-    .replace(/[ \t]+$/gm, "")
-    .trim();
-}
-
-function versionDecisionBlocks(text) {
-  const matches = [...text.matchAll(/^##\s+(V\d+\.\d+-D\d{2,})(?=\s*[:：])/gm)];
-  const blocks = new Map();
-  const errataIndex = text.search(/^##\s+历史勘误/m);
-  for (let index = 0; index < matches.length; index += 1) {
-    const start = matches[index].index;
-    const nextDecisionIndex = matches[index + 1]?.index ?? text.length;
-    const end = errataIndex >= 0 && errataIndex > start
-      ? Math.min(nextDecisionIndex, errataIndex)
-      : nextDecisionIndex;
-    blocks.set(matches[index][1], text.slice(start, end));
-  }
-  return blocks;
-}
-
-async function validateDiffFreeze(repoRoot, baseRef) {
-  const diagnostics = [];
-  if (!baseRef) return diagnostics;
-  const manifestPath = "docs/decisions/ADR-MIGRATION-MANIFEST.json";
-  try {
-    const baseManifest = git(repoRoot, ["show", `${baseRef}:${manifestPath}`]);
-    const currentManifest = await readFile(path.join(repoRoot, manifestPath), "utf8");
-    if (`${baseManifest.trimEnd()}\n` !== currentManifest.replace(/\r\n?/g, "\n")) {
-      diagnostics.push(diagnostic("DECISION_MANIFEST_FROZEN", manifestPath, "Migration manifest is immutable after introduction"));
+  if (workflow) {
+    const invocations = workflow.match(/pnpm docs:check:ci/g)?.length ?? 0;
+    if (invocations !== 1) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_GATE_WIRING",
+          CI_WORKFLOW_PATH,
+          `CI must invoke the unified documentation gate exactly once; found ${invocations}`,
+        ),
+      );
     }
-  } catch {
-    // The clean-break change introduces the manifest.
+    for (const separate of ["pnpm docs:check:version", "pnpm docs:check:decisions"]) {
+      if (workflow.includes(separate)) {
+        diagnostics.push(
+          diagnostic(
+            "DOC_GATE_WIRING",
+            CI_WORKFLOW_PATH,
+            `CI must not bypass the unified gate with ${separate}`,
+          ),
+        );
+      }
+    }
+    // `DOCS_BASE_REF` is no longer required: the historical diff freeze it fed
+    // is retired, so the workflow may pass it or not without changing the gate.
   }
-  let changed = [];
-  try {
-    changed = git(repoRoot, ["diff", "--name-only", `${baseRef}...HEAD`, "--", "docs/versions/*/decisions.md"])
-      .split(/\r?\n/)
-      .filter(Boolean);
-  } catch {
-    return diagnostics;
+  return diagnostics;
+}
+
+function sectionBody(text, label) {
+  const lines = text.split("\n");
+  const headingIndex = lines.findIndex((line) => {
+    const heading = line.match(/^##\s+(.+)$/);
+    return heading && cleanHeadingText(heading[1]).includes(label);
+  });
+  if (headingIndex < 0) return null;
+  const body = [];
+  for (let index = headingIndex + 1; index < lines.length; index += 1) {
+    if (/^#{1,2}\s+/.test(lines[index])) break;
+    body.push(lines[index]);
   }
-  for (const repoFile of changed) {
-    const version = repoFile.split("/")[2];
-    if ((await versionLifecycle(repoRoot, version)) !== "historical") continue;
-    let baseText;
+  return body.join("\n");
+}
+
+function isSubstantiveSection(body) {
+  if (typeof body !== "string") return false;
+  const withoutComments = body.replace(/<!--[\s\S]*?-->/g, " ");
+  if (withoutComments.replace(/[\s|>*_`#:-]+/g, "").length < 2) return false;
+  const firstValue = withoutComments
+    .split("\n")
+    .map((line) => line.trim().replace(/^[-*+]\s*/, "").replace(/[`*_]/g, "").trim())
+    .find((line) => line);
+  return !(firstValue && CONTEXT_CHANGE_PLACEHOLDERS.test(firstValue));
+}
+
+/**
+ * Current core model-context change records.
+ *
+ * The retired version gate required a separate `model-context-change*.md`
+ * statement with `confirmation_status: confirmed` for the current version. That
+ * check is migrated to the current layout instead of dropped: every tracked
+ * `docs/development/context-changes/<slug>.md` must be a confirmed record. The
+ * directory may be absent when no current model-context change exists.
+ *
+ * Fail-closed: an unconfirmed proposal may be edited, but it must not be a
+ * tracked record here until the developer has confirmed that exact revision.
+ */
+async function validateContextChanges(context, { mode = "auto" } = {}) {
+  const diagnostics = [];
+  let files;
+  if (context.inventory) {
+    files = [...context.inventory.files]
+      .filter(
+        (repoRelative) =>
+          repoRelative.startsWith(CONTEXT_CHANGE_DIRECTORY) &&
+          repoRelative.endsWith(".md"),
+      )
+      .sort();
+  } else if (mode === "fixture") {
+    // Explicit temp-fixture mode only: the single directory is probed, nothing
+    // else in the tree is enumerated.
+    const directory = path.join(context.repoRoot, CONTEXT_CHANGE_DIRECTORY);
+    files = (await listMarkdownFiles(directory))
+      .map((file) => toRepoPath(context.repoRoot, file))
+      .sort();
+  } else {
+    // Production mode could not read the tracked inventory: fail closed and do
+    // not scan the working tree (the caller reports DOC_GIT_INVENTORY).
+    return { diagnostics, files: [] };
+  }
+
+  for (const repoRelative of files) {
+    let text;
     try {
-      baseText = git(repoRoot, ["show", `${baseRef}:${repoFile}`]);
-    } catch {
+      text = await readTextFile(path.join(context.repoRoot, repoRelative));
+    } catch (error) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_CONTEXT_UNREADABLE",
+          repoRelative,
+          `Tracked model-context record cannot be read: ${error.message}`,
+        ),
+      );
       continue;
     }
-    const currentText = await readFile(path.join(repoRoot, repoFile), "utf8");
-    const baseBlocks = versionDecisionBlocks(baseText);
-    const currentBlocks = versionDecisionBlocks(currentText);
-    for (const [id, baseBlock] of baseBlocks) {
-      const currentBlock = currentBlocks.get(id);
-      if (!currentBlock || normalizeFrozenDecision(baseBlock) !== normalizeFrozenDecision(currentBlock)) {
-        diagnostics.push(diagnostic("DECISION_HISTORICAL_FROZEN", repoFile, `${id} semantic body changed; append an explicit erratum instead`));
+    const { data } = splitFrontMatter(text);
+    const revision = (data.revision ?? "").trim();
+    const confirmedRevision = (data.confirmed_revision ?? "").trim();
+    const confirmedBy = (data.confirmed_by ?? "").trim();
+    const confirmedAt = (data.confirmed_at ?? "").trim();
+
+    if (data.document_type !== "model-context-change") {
+      diagnostics.push(
+        diagnostic(
+          "DOC_CONTEXT_METADATA",
+          repoRelative,
+          `Front Matter must declare document_type: model-context-change, found ${data.document_type || "nothing"}`,
+        ),
+      );
+    }
+    if (!/^\d+$/.test(revision)) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_CONTEXT_METADATA",
+          repoRelative,
+          `revision must be a number, found ${revision || "nothing"}`,
+        ),
+      );
+    }
+    if (confirmedRevision !== revision) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_CONTEXT_REVISION_MISMATCH",
+          repoRelative,
+          `confirmed_revision (${confirmedRevision || "missing"}) must equal revision (${revision || "missing"})`,
+        ),
+      );
+    }
+    if (data.confirmation_status !== "confirmed") {
+      diagnostics.push(
+        diagnostic(
+          "DOC_CONTEXT_UNCONFIRMED",
+          repoRelative,
+          `confirmation_status must be confirmed before the record is tracked, found ${data.confirmation_status || "nothing"}`,
+        ),
+      );
+    }
+    if (!confirmedBy || CONTEXT_CHANGE_PLACEHOLDERS.test(confirmedBy)) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_CONTEXT_UNCONFIRMED",
+          repoRelative,
+          `confirmed_by must identify the developer who confirmed this revision, found ${confirmedBy || "nothing"}`,
+        ),
+      );
+    }
+    if (!CONTEXT_CHANGE_TIMESTAMP.test(confirmedAt)) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_CONTEXT_METADATA",
+          repoRelative,
+          `confirmed_at must be an ISO date or timestamp, found ${confirmedAt || "nothing"}`,
+        ),
+      );
+    }
+    for (const section of CONTEXT_CHANGE_SECTIONS) {
+      const body = sectionBody(text, section);
+      if (body === null) {
+        diagnostics.push(
+          diagnostic("DOC_CONTEXT_SECTION", repoRelative, `Missing section: ## ${section}`),
+        );
+      } else if (!isSubstantiveSection(body)) {
+        diagnostics.push(
+          diagnostic(
+            "DOC_CONTEXT_SECTION",
+            repoRelative,
+            `Section ## ${section} needs concrete content instead of a placeholder`,
+          ),
+        );
       }
     }
-    for (const id of currentBlocks.keys()) {
-      if (!baseBlocks.has(id)) diagnostics.push(diagnostic("DECISION_HISTORICAL_ADDITION", repoFile, `${id} was added to a historical version`));
+  }
+
+  return { diagnostics, files };
+}
+
+export async function validateContextChangeRecords(
+  repoRoot,
+  { mode = "auto", index = null } = {},
+) {
+  const loaded = await loadIndex(repoRoot, { mode, index });
+  const context = { repoRoot, inventory: loaded.inventory, pathCache: new Map() };
+  const result = loaded.failClosed
+    ? { diagnostics: [], files: [] }
+    : await validateContextChanges(context, { mode });
+  return {
+    ...result,
+    diagnostics: [...loaded.diagnostics, ...result.diagnostics],
+  };
+}
+
+async function validateDocumentSpec(context, spec, activeRepoPaths) {
+  const diagnostics = [];
+  const absolutePath = path.join(context.repoRoot, spec.path);
+  if (!(await existsInRepo(context, absolutePath))) {
+    return [
+      diagnostic("DOC_ACTIVE_MISSING", spec.path, "Required active document is missing"),
+    ];
+  }
+  const text = await readTextFile(absolutePath);
+  const { body } = splitFrontMatter(text);
+  if (!body.replace(/[\s>|*_`#-]+/g, "").trim()) {
+    return [
+      diagnostic(
+        "DOC_ACTIVE_EMPTY",
+        spec.path,
+        "Document has no substantive body after its Front Matter",
+      ),
+    ];
+  }
+
+  const headings = parseHeadings(text);
+  const levelOne = headings.filter((heading) => heading.depth === 1);
+  if (levelOne.length !== 1) {
+    diagnostics.push(
+      diagnostic(
+        "DOC_TITLE",
+        spec.path,
+        `Document must have exactly one level-1 title; found ${levelOne.length}`,
+      ),
+    );
+  }
+  for (const needle of spec.headings ?? []) {
+    if (!hasHeading(headings, needle)) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_REQUIRED_HEADING",
+          spec.path,
+          `Required section is missing: ${needle}`,
+        ),
+      );
     }
+  }
+  const anchors = documentAnchors(text);
+  for (const anchor of spec.anchors ?? []) {
+    if (!anchors.has(anchor.toLowerCase())) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_REQUIRED_ANCHOR",
+          spec.path,
+          `Required explicit anchor is missing: id="${anchor}"`,
+        ),
+      );
+    }
+  }
+  for (const token of spec.requiredText ?? []) {
+    if (!text.includes(token)) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_REQUIRED_TEXT",
+          spec.path,
+          `Required current statement is missing: ${token}`,
+        ),
+      );
+    }
+  }
+
+  const links = parseMarkdownLinks(text);
+  for (const target of spec.crossLinks ?? []) {
+    const found = links.some((link) => {
+      const cleaned = link.url.trim().split("#")[0].split("?")[0];
+      if (!cleaned || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(cleaned)) return false;
+      let decoded = cleaned;
+      try {
+        decoded = decodeURIComponent(cleaned);
+      } catch {
+        return false;
+      }
+      const normalized = path.posix.normalize(
+        path.posix.join(path.posix.dirname(spec.path), decoded),
+      );
+      return normalized === target;
+    });
+    if (!found) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_ROUTING",
+          spec.path,
+          `Active document must route readers to ${target}`,
+        ),
+      );
+    } else if (activeRepoPaths && !activeRepoPaths.has(target)) {
+      diagnostics.push(
+        diagnostic(
+          "DOC_ROUTING",
+          spec.path,
+          `Routing target is not an active document: ${target}`,
+        ),
+      );
+    }
+  }
+
+  if (spec.architectureIndex) {
+    diagnostics.push(...(await validateArchitectureIndex(context)));
+  }
+  if (spec.topicCoverage) {
+    diagnostics.push(...(await validateTopicCoverage(context)));
+  }
+  if (spec.decidedProducts) {
+    diagnostics.push(...(await validateDecidedProducts(context, spec.path, text)));
   }
   return diagnostics;
 }
 
-export async function validateDecisionRepository(repoRoot, { baseRef = null, requireBase = false, includeLinks = true } = {}) {
+export async function validateCurrentDocuments(
+  repoRoot,
+  { mode = "auto", index = null, reportIndexDiagnostics = true } = {},
+) {
+  const loaded = await loadIndex(repoRoot, { mode, index });
   const diagnostics = [];
-  if (requireBase && !baseRef) {
-    diagnostics.push(diagnostic("DECISION_BASE_REQUIRED", "<environment>", "DOCS_BASE_REF is required"));
+  if (reportIndexDiagnostics) diagnostics.push(...loaded.diagnostics);
+  const context = { repoRoot, inventory: loaded.inventory, pathCache: new Map() };
+  const markdownFiles = await collectActiveMarkdownFiles(repoRoot, {
+    mode,
+    index: loaded,
+  });
+  const activeRepoPaths = new Set(
+    markdownFiles.map((file) => toRepoPath(repoRoot, file)),
+  );
+  for (const spec of REQUIRED_DOCUMENTS) {
+    diagnostics.push(...(await validateDocumentSpec(context, spec, activeRepoPaths)));
   }
-  const manifestPath = path.join(repoRoot, "docs", "decisions", "ADR-MIGRATION-MANIFEST.json");
-  let manifest;
-  let manifestText;
-  try {
-    manifestText = await readFile(manifestPath, "utf8");
-    manifest = JSON.parse(manifestText);
-  } catch (error) {
-    return {
-      diagnostics: [diagnostic("DECISION_MANIFEST_READ", toRepoPath(repoRoot, manifestPath), error.message)],
-      manifest: null,
-      coverageRows: [],
-    };
-  }
-  diagnostics.push(...manifestDiagnostics(manifest, manifestText, repoRoot));
-  const versions = await validateVersionDecisionFiles(repoRoot, manifest);
-  diagnostics.push(...versions.diagnostics);
-  diagnostics.push(...(await validateLegacyMap(repoRoot, manifest)));
-  const coverage = await validateCoverage(repoRoot, manifest);
-  diagnostics.push(...coverage.diagnostics);
-  diagnostics.push(...(await validateNoNumberedAdr(repoRoot)));
-  diagnostics.push(...(await validateArchitectureIndex(repoRoot)));
-  diagnostics.push(...(await validateDiffFreeze(repoRoot, baseRef)));
-  if (includeLinks) {
-    const links = await validateMarkdownLinks(repoRoot);
-    diagnostics.push(...links.diagnostics);
-  }
+  diagnostics.push(...(await validateRetiredCarriers(context)));
   return {
     diagnostics,
-    manifest,
-    coverageRows: coverage.rows,
-    currentLegacyCount: coverage.currentCount,
-    decisionFiles: versions.files,
+    activeDocuments: [...activeRepoPaths].sort(),
+    activeDocumentCount: activeRepoPaths.size,
+    decidedProducts: DECIDED_PRODUCTS.map((product) => ({ ...product })),
+    mode,
+  };
+}
+
+export async function validateDecisionRepository(
+  repoRoot,
+  {
+    baseRef = null,
+    requireBase = false,
+    includeLinks = true,
+    mode = "auto",
+  } = {},
+) {
+  const loaded = await loadIndex(repoRoot, { mode });
+  // `baseRef`/`requireBase` stay accepted for CLI and CI compatibility. The
+  // historical diff freeze they used to drive is retired, so the value is only
+  // echoed back as provenance: it is never validated, resolved or compared.
+  const diagnostics = [...loaded.diagnostics];
+  const structure = await validateCurrentDocuments(repoRoot, {
+    mode,
+    index: loaded,
+    reportIndexDiagnostics: false,
+  });
+  diagnostics.push(...structure.diagnostics);
+  diagnostics.push(...(await validateGateWiring(repoRoot)));
+  const contextChangeRecords = loaded.failClosed
+    ? { diagnostics: [], files: [] }
+    : await validateContextChanges(
+        { repoRoot, inventory: loaded.inventory, pathCache: new Map() },
+        { mode },
+      );
+  diagnostics.push(...contextChangeRecords.diagnostics);
+  const links = includeLinks
+    ? await validateMarkdownLinks(repoRoot, {
+        mode,
+        index: loaded,
+        reportIndexDiagnostics: false,
+      })
+    : { diagnostics: [], markdownFiles: [] };
+  diagnostics.push(...links.diagnostics);
+  return {
+    diagnostics,
+    activeDocuments: structure.activeDocuments,
+    activeDocumentCount: structure.activeDocumentCount,
+    decidedProducts: structure.decidedProducts,
+    markdownFileCount: links.markdownFiles.length,
+    contextChangeFiles: contextChangeRecords.files,
+    baseRef,
+    requireBase,
+    mode,
   };
 }
 
 export function formatDiagnostics(diagnostics) {
   return diagnostics
-    .map((item) => `${item.path}${item.line ? `:${item.line}` : ""} [${item.rule}] ${item.message}`)
+    .map(
+      (item) =>
+        `${item.path}${item.line ? `:${item.line}` : ""} [${item.rule}] ${item.message}`,
+    )
     .join("\n");
 }

@@ -124,7 +124,7 @@ Core 在每个 Command Code AgentRun（包括按完整 UUID 恢复的 Run）把�
 
 ## 版本、迁移与兼容
 
-确认后实施新增 Runtime 时，按届时唯一 current 版本的范围规则记录普通用户 Prompt 的产品差异，并由 Version Decision 明确接受它与[Runtime 接入 Checklist](../../development/runtime-integration-checklist.md#34-bootstrap-与-context)高权限 Bootstrap 要求的偏差。复用现有 `first_payload` 不要求新增 Charter delivery mode、Context Formatter/Manifest/Profile 版本或其 Schema 枚举值；如后续证据要求改变投递频率、marker、预算、恢复语义或现有 Context 合同，先递增本 revision 并按[核心模型上下文变更治理](../../development/model-context-change-governance.md)重新确认，必要时执行[版本切换清单](../../versions/README.md#版本切换清单)。
+确认后实施新增 Runtime 时，按届时唯一 current 版本的范围规则记录普通用户 Prompt 的产品差异，并由 Version Decision 明确接受它与[Runtime 接入 Checklist](../../development/runtime-integration-checklist.md#34-bootstrap-与-context)高权限 Bootstrap 要求的偏差。复用现有 `first_payload` 不要求新增 Charter delivery mode、Context Formatter/Manifest/Profile 版本或其 Schema 枚举值；如后续证据要求改变投递频率、marker、预算、恢复语义或现有 Context 合同，先递增本 revision 并按[核心模型上下文变更治理](../../development/model-context-change-governance.md)重新确认，必要时执行版本切换清单（该清单随版本索引退役，只能从 Git 历史取得）。
 
 生产接入只生成新 Command Code Binding/Delivery；旧 staged transport 测试没有持久化的产品状态。既有公开 Manifest 28 及更早的冻结输入只保留审计原字节，不转换为 29 或重新派发。这个提案不授权把未经真实验证的平台标成 `qualified`。
 

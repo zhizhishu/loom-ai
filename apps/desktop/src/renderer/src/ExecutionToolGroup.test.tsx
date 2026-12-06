@@ -302,7 +302,7 @@ describe('command disclosure presentation', () => {
       payload: {
         runtimeFileOperation: {
           schemaVersion: 2, status: 'available', operationKind: 'write',
-          path: 'docs/versions/v1.69/proposal.md'
+          path: 'docs/contracts/execution-evaluation-v8.md'
         }
       },
       contentBlobId: null,

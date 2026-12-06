@@ -26,6 +26,8 @@ Migration **199** 将 schema **148 → 149**，仅扩展 Manifest、RunInput 及
 新 public RunInput 写 38；35/36 及更旧的已保存输入和 Manifest 原样保留。新旧快照读入不回填名称，
 旧成功工具回执不重新生成。新 Run 不依赖 Session 年龄，既有 accepted 水位和恢复策略保持。
 
-确认与验证见 [R2](../versions/v1.72/model-context-change-message-senders.md)。
+确认与验证见 R2。
 
 新 Run 的目录模式独立于正文边界，见 [Camp History v14](camp-history-v14.md)。不复制目录，不迁移旧 Context。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

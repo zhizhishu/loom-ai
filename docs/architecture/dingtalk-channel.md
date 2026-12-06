@@ -14,16 +14,16 @@ last_updated: 2026-10-13
 模型输入分别继续由 provider-neutral 渠道核心、
 [Camp Membership v3](../contracts/camp-membership-v3.md)和
 [ContextManifest Evidence v27](../contracts/context-manifest-evidence-v27.md)拥有。取舍理由见
-[v1.36 决策记录](../versions/v1.36/decisions.md)和
-[V1.37-D09](../versions/v1.37/decisions.md#v1-37-d09)、
-[V1.37-D10](../versions/v1.37/decisions.md#v1-37-d10)、
-[V1.37-D11](../versions/v1.37/decisions.md#v1-37-d11)、
-[V1.37-D12](../versions/v1.37/decisions.md#v1-37-d12)、
-[V1.37-D13](../versions/v1.37/decisions.md#v1-37-d13)、
-[V1.37-D14](../versions/v1.37/decisions.md#v1-37-d14)、
-[V1.37-D15](../versions/v1.37/decisions.md#v1-37-d15)、
-[V1.38-D01](../versions/v1.38/decisions.md#v1-38-d01)与
-[V1.38-D02](../versions/v1.38/decisions.md#v1-38-d02)。
+v1.36 决策记录和
+V1.37-D09、
+V1.37-D10、
+V1.37-D11、
+V1.37-D12、
+V1.37-D13、
+V1.37-D14、
+V1.37-D15、
+V1.38-D01与
+V1.38-D02。
 
 ## 组件与权威
 
@@ -291,13 +291,15 @@ DingTalk Snapshot 另外只投影 inbound collecting/ready/overdue 与 Card crea
 - [Channel Storage v3](../contracts/channel-storage-v3.md)
 - [Camp Membership v3](../contracts/camp-membership-v3.md)
 - [渠道设置](../ui/components/channel-settings.md)
-- [v1.36 决策记录](../versions/v1.36/decisions.md)
-- [V1.37-D09](../versions/v1.37/decisions.md#v1-37-d09)
-- [V1.37-D10](../versions/v1.37/decisions.md#v1-37-d10)
-- [V1.37-D11](../versions/v1.37/decisions.md#v1-37-d11)
-- [V1.37-D12](../versions/v1.37/decisions.md#v1-37-d12)
-- [V1.37-D13](../versions/v1.37/decisions.md#v1-37-d13)
-- [V1.37-D14](../versions/v1.37/decisions.md#v1-37-d14)
-- [V1.37-D15](../versions/v1.37/decisions.md#v1-37-d15)
-- [V1.38-D01](../versions/v1.38/decisions.md#v1-38-d01)
-- [V1.38-D02](../versions/v1.38/decisions.md#v1-38-d02)
+- v1.36 决策记录
+- V1.37-D09
+- V1.37-D10
+- V1.37-D11
+- V1.37-D12
+- V1.37-D13
+- V1.37-D14
+- V1.37-D15
+- V1.38-D01
+- V1.38-D02
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

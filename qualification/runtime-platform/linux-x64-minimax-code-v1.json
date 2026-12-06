@@ -834,8 +834,8 @@
     "request": "Maintainer requested completion of Linux MiniMax Code admission on 2026-10-18.",
     "authority": "docs/development/runtime-integration-checklist.md",
     "existingBoundaries": [
-      "docs/versions/v1.72/decisions.md#v1-72-d50",
-      "docs/versions/v1.72/decisions.md#v1-72-d36",
+      "historical v1-72-d50 (git history; not current governance)",
+      "historical v1-72-d36 (git history; not current governance)",
       "docs/contracts/runtime-usage-monitoring-v11.md",
       "docs/architecture/runtime-catalog-boundaries.md#minimax-code-acp-实施边界"
     ]

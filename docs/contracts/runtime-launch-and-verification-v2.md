@@ -11,8 +11,8 @@ last_updated: 2026-08-17
 
 本合同继承 v1 的 Product Runtime 启动目的、静态 Installation 证据和执行期验证边界，并新增 ACP
 Session 续接、历史 replay 隔离、Prompt fencing 与 warm Host 复用规则。决策理由见
-[ADR-0192](../versions/v0.87/decisions.md#adr-0192)和
-[ADR-0123](../versions/v0.41/decisions.md#adr-0123)，组件边界见
+ADR-0192和
+ADR-0123，组件边界见
 [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)。
 
 ## 1. Launch purpose
@@ -151,3 +151,5 @@ response 产生 `InputNotAccepted`；无明确 Prompt correlation 的事件不�
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
 - [Built-in Tool Runtime](../architecture/builtin-tool-runtime.md)
 - [Accepted Input Recovery v1](accepted-input-recovery-v1.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

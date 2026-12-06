@@ -107,5 +107,7 @@ authenticated/ready，两次 Bash 分别返回 execution root cwd 与 `ROVAI_KIM
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
 - [Managed Runtime Process v1](managed-runtime-process-v1.md)
 - [Runtime Launch and Verification v28](runtime-launch-and-verification-v28.md)
-- [V1.29-D10](../versions/v1.29/decisions.md#v1-29-d10)
-- [V1.39-D08](../versions/v1.39/decisions.md#v1-39-d08)
+- V1.29-D10
+- V1.39-D08
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

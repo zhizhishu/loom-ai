@@ -89,4 +89,6 @@ evidence 缺失或并发 cancellation 必须 rejected；不得静默接受另一
 禁止把 accepted input 改回 prepared/delivery-unknown、自动重发、增加 execution epoch、伪造 final output、
 标记 succeeded，或仅凭 `session/load` 发出“input resumed”。未来 `native_turn.reconcile.v1` 不属于本合同的
 P0 实现；它必须先通过
-[Copilot Native Turn Reconciliation 实验](../versions/v0.64/copilot-native-turn-reconciliation-experiment.md)。
+Copilot Native Turn Reconciliation 实验。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

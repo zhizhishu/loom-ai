@@ -7,7 +7,7 @@ last_updated: 2026-09-10
 
 # 双轨评测与每日 Trace 分析
 
-2026-09-10 实施路由：当前规范已转入 [Execution Evaluation v1](../contracts/execution-evaluation-v1.md) 与[操作指南](../development/evaluation.md)，实施事实见[v1.57](../versions/v1.58/README.md)。下文保留实现前调研与候选推演，不回写成实测收益。
+2026-09-10 实施路由：当前规范已转入 [Execution Evaluation v1](../contracts/execution-evaluation-v1.md) 与[操作指南](../development/evaluation.md)，实施事实见v1.57。下文保留实现前调研与候选推演，不回写成实测收益。
 
 本文是[四项治理愿景](agent-governance-vision.md)第二项的源码调研与候选设计。源码基线为
 `4235e68a446addd4284e9f58e084a4e6ea821be6`；本文未运行真实 Runtime 评测，也未读取用户日常执行
@@ -328,3 +328,5 @@ Hard Outcome 与 Gate decision 分开：确定性失败不被语义评价补偿�
 完成判断必须同时有：来源过滤和计数可复算、图表与 JSON 一致、权限边界成立、规则及 Judge
 各自证据闭合、报告绑定真实代码/方案/配置、实际运行留存。本文及文档检查通过均不满足这些
 运行验收条件；本次真实双轨评测状态为 `not_run`。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

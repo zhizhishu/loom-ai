@@ -26,7 +26,7 @@ last_updated: 2026-09-28
 [Channel Message Bridge v1](../contracts/channel-message-bridge-v1.md)，credential 与 Developer Session 持久化见
 [Channel Storage v3](../contracts/channel-storage-v3.md)，模型输入证据见
 [ContextManifest Evidence v27](../contracts/context-manifest-evidence-v27.md)，取舍理由见
-[v1.35 决策记录](../versions/v1.35/decisions.md)。
+v1.35 决策记录。
 
 ## 组件与权威
 
@@ -391,3 +391,5 @@ identity 都先摘要，消息正文与外部用户 ID 不进入日志。当前 
 一次 `channels.credentials.listPublished` 批量加载所有 Provider 的 published Bot credential，并把运行期对象分发给各 Host；
 普通收发与重连不逐 Bot 查询。旧 `.bin` 不读取、不解密，只允许 Main 按严格已知文件名 best-effort 删除。断开账号只删除
 Developer Session；已发布 Bot credential 与 WebSocket 生命周期保持独立。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

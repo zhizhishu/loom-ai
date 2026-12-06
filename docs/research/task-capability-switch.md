@@ -21,8 +21,8 @@ Task 专用内容。Send 在所有状态下使用同一份不含 Task 关联的�
 开启后提供 Task 创建、查询和更新；关闭后包括已有 Task 在内均不可新读取或更新，仅保留记录供重新开启后管理。
 历史消息/审计、已提交回执与已冻结输入沿连续性规则保留，新消息不再建立 Task 关联。
 
-本 R4 已获 User 实施授权；完整确认说明见 [当前版本变更说明](../versions/v1.72/model-context-change-task-capability.md)。当前版本从
-[版本索引](../versions/README.md)解析。后续确认实施时，将本稿确认过的完整模型输入对照和兼容规则
+本 R4 已获 User 实施授权；完整确认说明见 V1.72 模型上下文变更说明（历史来源已退役，只能从 Git 历史取得）。版本范围从
+[当前决定导航](../decisions/CURRENT.md)进入。后续确认实施时，将本稿确认过的完整模型输入对照和兼容规则
 纳入该版本独立的 `model-context-change-task-capability.md`，记录确认的 revision，再进行编码；
 本稿不代替[模型上下文变更治理](../development/model-context-change-governance.md)。
 
@@ -772,3 +772,5 @@ Case、Judge、预算和判定标准。Task 关闭时的缺失能力按该模式
 模型/Runtime/预算配置须在正式执行计划中明确，本提案不把尚未运行的评测写成通过。
 
 本 R4 文档完成只代表方案可审阅；产品实现、真实 Runtime Gate、升级与 UI 验收均在确认后的实施阶段。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

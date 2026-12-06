@@ -10,7 +10,7 @@ last_updated: 2026-08-16
 # Runtime Launch and Verification v1
 
 本合同冻结 Product Runtime 的启动目的、静态 Installation 证据、执行期验证和用户状态投影。决策理由见
-[ADR-0192](../versions/v0.87/decisions.md#adr-0192)，组件边界见
+ADR-0192，组件边界见
 [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)。
 
 ## 1. Launch purpose
@@ -115,3 +115,5 @@ AgentRun 不得启动 replacement、version、Probe 或 diagnostic TRAE process�
 - frozen Runtime 与 AgentRun 的 `reportedVersion` 接受 `null`；
 - 现有 SQLite 列已允许 nullable version 和文本状态，本合同不要求 schema migration 或历史数据重写；
 - 既有 Ready、authentication-required、incompatible、missing、transient 与其他 Runtime 行为保持兼容。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

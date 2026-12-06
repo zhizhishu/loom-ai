@@ -386,7 +386,7 @@ Provider 对账不应阻塞 v0.96 的本地可信监控。
 - Compaction observation：
   [`crates/rovai-core/src/compaction.rs`](../../../crates/loom-core/src/compaction.rs)
 - Copilot 真实 ACP Usage ledger：
-  [`docs/versions/v0.64/evidence/copilot-native-turn-reconciliation-2026-08-12/`](../../versions/v0.64/evidence/copilot-native-turn-reconciliation-2026-08-12/)
+  Copilot native turn reconciliation 证据包（v0.64 原始证据，现维护于 [qualification 证据目录](../../../qualification/runtime-platform/evidence/copilot-native-turn-reconciliation-2026-08-12/)）
 - 当前 Runtime 兼容性证据：
   [`docs/runtime-compatibility.md`](../../runtime-compatibility.md)
 

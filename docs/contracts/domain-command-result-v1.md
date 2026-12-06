@@ -93,4 +93,6 @@ Core，必须先停止新写入，并在隔离验证后的显式流程中把所�
 
 - [当前基础架构不变量](../architecture/foundational-invariants.md#core-command-transaction)
 - [Availability-first Runtime](../architecture/availability-first-runtime.md#migration-switch)
-- [V1.53-D06](../versions/v1.53/decisions.md#v1-53-d06)
+- V1.53-D06
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

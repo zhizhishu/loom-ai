@@ -92,4 +92,6 @@ response delivery 流程；用户决定属于 Runtime 原生交互，不产生 C
 - [Runtime Launch and Verification v27](runtime-launch-and-verification-v27.md)
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
 - [当前基础架构不变量](../architecture/foundational-invariants.md#runtime-platform-security)
-- [v1.29 decisions](../versions/v1.29/decisions.md#v1-29-d10)
+- v1.29 decisions
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

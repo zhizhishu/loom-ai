@@ -16,7 +16,7 @@ Bootstrap 5、Charter 22、Redelivery 2 与 Native Binding compatibility 保持�
 普通输入和 Steer 使用同一 DynamicInputContext Builder、Formatter 和 RUN_INPUT 消息投影。
 每次只取本次 Delivery 来源；作者、提及、引用、附件和 Skill 链接从同一来源集合构建。
 Steer 不插入专用指导、标签、技术字段或裁剪策略。四种 historyHint 单句见
-[已确认 R3 的紧邻前后对比](../versions/v1.72/model-context-change-steer-shared-input.md)。
+已确认 R3 的紧邻前后对比。
 
 启动 Run 的 AgentRunInput、claim 快照与初始 Manifest 不被后续输入改写。新投递读取当时的协作、
 Tasks、Mission 与 Additional Skills；模型、权限、实际工作区和 Bootstrap 沿用 Run 的冻结环境。
@@ -34,3 +34,5 @@ Migration **199** 将 schema **148 → 149**。不增加消息表或 RunSuppleme
 ACK 必须关联精确输入；同一 Run 内较旧 ACK 不覆盖较新输入已接受的动态标记。迟到 ACK 仅补证据，
 不复活结束执行、不推进后继 Run 水位。只有匹配当前 Run／epoch／binding 的有效接受回执推进动态标记。
 重复 ACK 幂等；accepted／delivery_unknown 不自动重发。投递和终态规则见 [Delivery v13](message-delivery-v13.md)。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

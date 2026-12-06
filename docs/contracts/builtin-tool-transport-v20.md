@@ -27,7 +27,7 @@ Context Formatter = 21; ContextManifest = 21; Profile = 4
 ## Session Charter delta
 
 The exact before/after Charter is frozen in
-[v1.23 model-context revision 3](../versions/v1.23/model-context-change-cli-help-reuse.md). It replaces only:
+v1.23 model-context revision 3. It replaces only:
 
 1. three Principal definition lines with one definition covering `@Principal` and `--to-principal`;
 2. the negative “fifteen fixed / never MCP” catalog sentence with a positive local CLI route;
@@ -60,5 +60,7 @@ There is no database Migration or v19/v20 dual stack.
 ## References
 
 - [Built-in Tool Transport v19](builtin-tool-transport-v19.md)
-- [v1.23 model-context revision 3](../versions/v1.23/model-context-change-cli-help-reuse.md)
+- v1.23 model-context revision 3
 - [Built-in Tool Runtime](../architecture/builtin-tool-runtime.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

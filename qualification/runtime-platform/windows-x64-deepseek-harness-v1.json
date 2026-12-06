@@ -189,7 +189,7 @@
   "qualificationBasis": {
     "type": "reproducible-target-host-golden-flows",
     "decision": "All 14 Runtime integration axes are independently verified on the stated Windows x64 host envelope. This is Adapter behavior qualification, not a packaged application release or a cross-platform claim.",
-    "versionDecision": "docs/versions/v1.59/decisions.md#v1-59-d10"
+    "versionDecision": "historical v1-59-d10 (git history; not current governance)"
   },
   "notQualified": [
     {

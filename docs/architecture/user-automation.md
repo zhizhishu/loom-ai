@@ -10,7 +10,7 @@ last_updated: 2026-09-11
 
 本文说明普通用户终端自动化与 Runtime Diagnostic Trial 的长期组件边界。字段、命令、错误和 bundle 以
 [User Automation v6](../contracts/user-automation-v6.md)为准；决定理由见
-[v1.21 决策](../versions/v1.21/decisions.md)。
+v1.21 决策。
 
 ## 进程结构
 
@@ -97,7 +97,7 @@ connection context 与连接 IPC 前结束误调用。该约定覆盖正常继�
 
 Core 不再配置 protected tree 或通过 `sandbox-exec` 包装 Runtime；Managed Process 只拥有既有进程启动、
 stdio 和回收语义，Runtime 原生权限保持由 Runtime 控制。本机私有文件 mode 不被描述成同 UID Agent
-隔离。变更理由见 [V1.58-D05](../versions/v1.58/decisions.md#v1-58-d05)。
+隔离。变更理由见 V1.58-D05。
 
 ## 平台与演进
 
@@ -112,3 +112,5 @@ dispatcher、Contract、CLI help、错误/安全测试与版本影响记录；�
 ## 评测宿主
 
 `eval.*` 调用 Main 的封闭 EvaluationHostService，不透传 Core method 或 shell。服务只管理用户注册的开发者 Runner、活动进程和本地 job 文件；评测 Case、评分与尝试历史仍由既有 Qualification/Gate 模块拥有。定时任务仍由 Core 创建普通 AutomationRun/Camp，Host 观察其权威身份并执行，Agent 读取该 Camp 的报告回执。此能力与 Diagnostic Trial 保持独立，不能把 Trial bundle 直接提升为 Gate 结果。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

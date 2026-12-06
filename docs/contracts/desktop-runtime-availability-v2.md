@@ -272,5 +272,7 @@ Main 在 Runtime storage 准备之前就接收准确的 admitted/migration_requi
 - [Availability-first Runtime Architecture](../architecture/availability-first-runtime.md)
 - [First-run Onboarding v3](first-run-onboarding-v3.md)
 - [Bootstrap Shell UI](../ui/components/bootstrap-shell.md)
-- [V1.31 Decisions](../versions/v1.31/decisions.md)
-- [V1.36-D07](../versions/v1.36/decisions.md#v1-36-d07)
+- V1.31 Decisions
+- V1.36-D07
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

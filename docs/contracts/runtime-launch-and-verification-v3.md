@@ -11,7 +11,7 @@ last_updated: 2026-08-17
 
 本合同继承 v2 的 launch purpose、TRAE execution-deferred verification、ACP continuation、Prompt fencing 与
 response-only input ACK，并新增启动浅检测、显式深检、manager-owned attempt 和统一 Probe process lifecycle。
-决策理由见 [ADR-0204](../versions/v0.98/decisions.md#adr-0204)。
+决策理由见 ADR-0204。
 
 ## 1. Light discovery
 
@@ -134,4 +134,6 @@ fingerprint；不匹配时作为 superseded 收口，不提交 snapshot。
 
 - [Runtime Launch and Verification v2（历史）](runtime-launch-and-verification-v2.md)
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
-- [ADR-0192](../versions/v0.87/decisions.md#adr-0192)
+- ADR-0192
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

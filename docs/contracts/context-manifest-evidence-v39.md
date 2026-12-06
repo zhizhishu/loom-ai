@@ -46,7 +46,7 @@ Managed Blob；不恢复已退役的 Profile、Run Facts、任务／A2A 证据�
 Delivery 只增加目标／顺序关联，回执不复制输入正文；`canSteer` 及不可用原因读取时计算，不另存资格快照。
 执行输出继续使用[紧凑操作存储](execution-record-storage-v3.md)，不因插话创建另一套活动或原始事件副本。
 
-逐段模型输入对照见[合并前后对照](../versions/v1.72/model-context-change-steer-merge.md)。
+逐段模型输入对照见合并前后对照。
 
 
 ## 当前 Run Facts 的历史提示
@@ -61,3 +61,5 @@ Delivery 只增加目标／顺序关联，回执不复制输入正文；`canStee
 | P = 0／有 | `There are additional visible messages in this Thread beyond RUN_INPUT and messages written by you.` |
 
 没有新增“快照如何覆盖”的解释；历史 Manifest 的旧提示按原字节恢复。Facts 10 仍是内部版本，不进入模型正文。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

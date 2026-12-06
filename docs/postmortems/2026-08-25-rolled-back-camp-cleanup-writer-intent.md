@@ -343,8 +343,10 @@ evidence，并不要求保留一个旧 gate。
 - [Camp Published Attachment View v4 合同](../contracts/camp-published-attachment-view-v4.md)
 - [Camp Permanent Deletion v2 合同](../contracts/camp-permanent-deletion-v2.md)
 - [Camp Attachment v5 合同](../contracts/camp-attachment-v5.md)
-- [V1.28-D10：attachment-local integrity degradation](../versions/v1.28/decisions.md#v1-28-d10)
+- V1.28-D10：attachment-local integrity degradation
 - [Cleanup lifecycle 实现与回归](../../crates/loom-core/src/camp_attachment_view.rs)
 - [Writer-intent admission predicate](../../crates/loom-core/src/camp_attachment_publication.rs)
 - Pending-Camp leave lifecycle（`apps/desktop/src/renderer/src/ThreadWorkspace.tsx`，已于 bb49b56d 退役）
 - [Pending-Camp discard caller](../../apps/desktop/src/renderer/src/App.tsx)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

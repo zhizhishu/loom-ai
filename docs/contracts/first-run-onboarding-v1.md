@@ -132,10 +132,12 @@ an explicit user action through the normal Draft-only message contract.
 
 ## References
 
-- [ADR-0202: Desktop-Owned Pre-Core First-Run Admission and Checkpointed Product Provisioning](../versions/v0.97/decisions.md#adr-0202)
-- [Configured Camp Creation and Lazy Conversations](../versions/v0.22/decisions.md#adr-0071)
-- [Quick Chat Ubiquitous Language](../versions/v0.24/decisions.md#adr-0074)
-- [Background Runtime Checks](../versions/v0.26/decisions.md#adr-0083)
-- [Atomic Member Runtime Configuration](../versions/v0.43/decisions.md#adr-0127)
-- [Structured Draft-only User Message Submission](../versions/v0.43/decisions.md#adr-0128)
+- ADR-0202: Desktop-Owned Pre-Core First-Run Admission and Checkpointed Product Provisioning
+- Configured Camp Creation and Lazy Conversations
+- Quick Chat Ubiquitous Language
+- Background Runtime Checks
+- Atomic Member Runtime Configuration
+- Structured Draft-only User Message Submission
 - [Camp Composer Draft v2](camp-composer-draft-v2.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -10,7 +10,7 @@ last_updated: 2026-08-27
 
 本合同定义 Runtime File Operation、Command Diff 与 AgentRun File Changes 的准入、Evidence、归约、读取和
 presentation。accepted 只表示目标语义已冻结；实现状态由
-[v1.29 实施计划](../versions/v1.29/implementation-plan.md)拥有。
+v1.29 实施计划拥有。
 
 ## 1. Closed product layers
 
@@ -247,4 +247,6 @@ ID 或 AgentRun ID 单独读取。detail blob 是 sensitive Managed Blob，并�
 - [Runtime File Change Observation 架构](../architecture/runtime-file-change-observation.md)
 - [Execution Evidence 与 Canonical Activity 不变量](../architecture/foundational-invariants.md#evidence-canonical-activity)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
-- [V1.29-D08–D10](../versions/v1.29/decisions.md#v1-29-d08)
+- V1.29-D08–D10
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

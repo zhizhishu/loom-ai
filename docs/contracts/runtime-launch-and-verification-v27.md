@@ -138,4 +138,6 @@ Execution Budget 使用独立的进程内非倒退 observation：取当前 wall 
 - [Evidence 与 Canonical Activity](../architecture/foundational-invariants.md#evidence-canonical-activity)
 - [Runtime Activity Mapping Registry](../runtime-activity/registry.md)
 - [Run Process Detail Surface v20](run-process-detail-surface-v20.md)
-- [v1.28 model-context change revision 2](../versions/v1.28/model-context-change-grok-native-rules.md)
+- v1.28 model-context change revision 2
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

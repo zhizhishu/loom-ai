@@ -118,9 +118,9 @@ Web 与独立 Server 不提供该 API，因此桌面侧栏和移动端设置索�
 空地址禁用复制和二维码、窄宽屏及减少动效。
 该稿使用模拟 API，不能替代实际网络验收。真实 `pnpm test:host-web` 证明无预授权目录的 HTTP 项目操作、
 令牌重复读取不撤销登录，以及已有草稿/上传/回执/撤销/关闭边界。真实 Desktop/Web 页面验收由
-`pnpm test:host-web-live` 拥有；结果与剩余缺口见[当前实施计划](../versions/v1.59/implementation-plan.md)。
+`pnpm test:host-web-live` 拥有；结果与剩余缺口见 V1.59 实施计划（历史）。
 
-本轮外观见[日间](../versions/v1.59/evidence/retained-token/remote-day.png)与
-[夜间](../versions/v1.59/evidence/retained-token/remote-night.png)与
-[复制反馈](../versions/v1.59/evidence/retained-token/remote-copied.png)；
-[交互/产物哈希记录](../versions/v1.59/evidence/retained-token/remote-connection-review.json)明确标记模拟 API。
+历史外观证据为日间、夜间与复制反馈截图（随版本证据退役，只能从 Git 历史取得）；
+交互/产物哈希记录明确标记模拟 API。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

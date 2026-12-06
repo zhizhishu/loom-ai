@@ -156,9 +156,11 @@ Delivery。Renderer 可以用当前 Draft projection 提前禁用发送并聚焦
 
 ## References
 
-- [ADR-0185](../versions/v0.77/decisions.md#adr-0185)
-- [ADR-0080](../versions/v0.25/decisions.md#adr-0080)
-- [ADR-0128](../versions/v0.43/decisions.md#adr-0128)
+- ADR-0185
+- ADR-0080
+- ADR-0128
 - [Camp Attachment v1](camp-attachment-v1.md)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
 - [结构化 Mention](../ui/components/structured-mentions.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -9,8 +9,8 @@ last_updated: 2026-10-26
 当前接入是 User sequence 56/60 确认的官方 ACP、原生 Home、原生 Session 定位。
 CLI 单次业务请求由 Core 查现有 Conversation/活动 Run/lease，不增加表或模型参数。
 原生版本 0.22.4，源码 `4d04303818b61bf3aa09278af48356315515965b`；macOS arm64 保持 Preview。
-当前合同见 [Hermes Runtime](../../contracts/hermes-managed-runtime-v1.md)，取舍见 [D67](../../versions/v1.72/decisions.md#v1-72-d67)。
-最新执行结果见 [实施记录](../../versions/v1.72/hermes-first-input-implementation.md)。
+当前合同见 [Hermes Runtime](../../contracts/hermes-managed-runtime-v1.md)，取舍见 D67。
+最近一次执行结果见 V1.72 实施记录（历史）。
 此前 [原生会话定位验收](native-session-acceptance-2026-10-25.json)记录两个真实成员、12 个受控 Run、
 两次原生压缩、原 Session 冷恢复、MCP 部分失败/恢复、取消隔离及 Core 强杀不重放。
 此前 [真实模型验收](real-model-acceptance-2026-10-25.json)在生产 `37f017b68` 上通过 5 个 Run、
@@ -112,16 +112,16 @@ MCP resume 空列表不是已确认撤销。原生 memory/Skills/system 配置�
 此前[客户端环境修复](client-env-feasibility-2026-10-24.md)、[中间件研究](middleware-feasibility-2026-10-25.md)
 和[原生边界探针](native-acp-boundaries-2026-10-24.md)均为历史探索，不参与当前生产路径。
 其旧逐执行身份目标不再是本方案约束；原 [R2 提案](first-input-r2-proposal.md) 的迁移/插件探索被
-[已确认 R2](../../versions/v1.72/model-context-change-hermes-first-input.md)替代。
+已确认 R2替代。
 
 ## 与 Command 简化原则及 Checklist 的当前对照（2026-10-25）
 
 按 User sequence 93，读取参考 Thread `rvcamp_01m5pwm8ptf0rarmhgg3ckegm0` 的相关记录，
 重点采用 sequence 45/46 的内存直传替换和 48 的收口结论；Command 当前实现已合入本分支基线
 `1028095f6`。此次核对 Hermes `34dd2e2f9`，不把参考 Thread 早期已删除的正文文件、恢复前 list
-或旧更新时机继续算作 Command 当前行为。对应[Command 收口记录](../../versions/v1.72/command-code-native-simplification.md)。
+或旧更新时机继续算作 Command 当前行为。对应Command 收口记录。
 随后同步主线 `4d8625c94`，保留 Command 的 Windows 进程所有权修复；本表所述 Hermes 接入边界未变。
-主线迁移编号整合及合流后回归见[实施记录](../../versions/v1.72/hermes-first-input-implementation.md#主线集成)。
+主线迁移编号整合及合流后回归见实施记录。
 再同步 `3425e7c1e` 的 Command macOS/Windows Preview 开放；Hermes 仍仅 macOS arm64 Preview。
 观测验证后同步 `c99db24da` 的 Command Linux Preview；保留主线 D61，未合入的 Hermes 决策引用顺延为 D62–D67。
 
@@ -178,7 +178,7 @@ MCP resume 空列表不是已确认撤销。原生 memory/Skills/system 配置�
 不承诺成员长期记忆隔离。完整 Diff、逐 Run 用量、MCP 自定义 cwd/明确撤销和其他终端后端属于
 能力缺口，不应包装成“必须再增加封装”的整改理由。
 
-当前 [D67](../../versions/v1.72/decisions.md#v1-72-d67) 和 Hermes 合同明确接受 user 规则、共享 Gateway
+当前 D67 和 Hermes 合同明确接受 user 规则、共享 Gateway
 及调用时 Run 归属等产品选择；这些优先于 proposed Checklist 的通用默认。通用清单里的高权限
 Bootstrap、压缩连续性、全部执行树回收和旧执行来源隔离不能在 Hermes 行勾成已通过。
 保持 Preview，不把局部简化和一次真实恢复验收表述为 First-Class 全部闭合。
@@ -245,3 +245,5 @@ ManagedProcess 取消 owners：初始/真实更新、旧 pending 停止消费、
 - [官方 ACP](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp/)
 - [原生终端 Session 环境](https://github.com/NousResearch/hermes-agent/blob/4d04303818b61bf3aa09278af48356315515965b/tools/environments/local.py)
 - [原生压缩调用方上下文](https://github.com/NousResearch/hermes-agent/blob/4d04303818b61bf3aa09278af48356315515965b/agent/compression_facade.py)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

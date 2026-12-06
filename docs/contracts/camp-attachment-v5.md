@@ -106,4 +106,6 @@ Prepared image preview remains available only to the current Composer Draft and 
 
 - [Camp Attachment v4](camp-attachment-v4.md)
 - [Camp Published Attachment View v4](camp-published-attachment-view-v4.md)
-- [V1.20-D01](../versions/v1.20/decisions.md#v1-20-d01)
+- V1.20-D01
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

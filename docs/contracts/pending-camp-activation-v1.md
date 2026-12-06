@@ -58,6 +58,8 @@ after the database deletion succeeds.
 
 ## References
 
-- [ADR-0145](../versions/v0.49/decisions.md#adr-0145)
-- [ADR-0080](../versions/v0.25/decisions.md#adr-0080)
-- [ADR-0128](../versions/v0.43/decisions.md#adr-0128)
+- ADR-0145
+- ADR-0080
+- ADR-0128
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

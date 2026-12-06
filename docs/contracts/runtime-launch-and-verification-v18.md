@@ -115,4 +115,6 @@ failure. Renderer may continue showing a serviceable stale LKG while describing 
 
 - [Runtime Launch and Verification v17](runtime-launch-and-verification-v17.md)
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
-- [V1.24-D01](../versions/v1.24/decisions.md#v1-24-d01)
+- V1.24-D01
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

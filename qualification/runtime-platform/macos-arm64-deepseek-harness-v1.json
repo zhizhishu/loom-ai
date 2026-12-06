@@ -190,7 +190,7 @@
   "qualificationBasis": {
     "type": "reproducible-target-host-golden-flows",
     "decision": "All 14 Runtime integration axes are verified on macOS arm64; upstream ACP interface differences are accepted by V1.59-D08. This is Adapter behavior qualification, not a packaged application release or a cross-platform claim.",
-    "versionDecision": "docs/versions/v1.59/decisions.md#v1-59-d08"
+    "versionDecision": "historical v1-59-d08 (git history; not current governance)"
   },
   "implementationSourceSha256": {
     "crates/rovai-core/src/dsh.rs": "4332983897051924f957f6284e7a208377028bd67e1fb634df25db621a31b3ee",

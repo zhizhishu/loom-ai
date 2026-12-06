@@ -46,7 +46,7 @@ bundle复用原Bootstrap renderer，不创造新模型可见section；只对已�
 
 当前Claude支持已验证的原生instructions/MCP/hooks参数；Codex instructions/MCP可交付，选中hooks仍在缺乏原生定义信任注册时明确拒绝，不能添加信任绕过参数。带凭据的MCP/env/header和未实现路径映射继续受明确准入限制，不借“远程控制”扩大秘密运输或权限。
 
-B7模型上下文变更、技术复核与人工确认事实保留在[原变更记录](../versions/v1.72/model-context-change-loom-run-bundle.md)。当前会话授权持续实施，不等于用户已另行阅读该文件；confirmed_*未获真实依据时保持原值。
+B7模型上下文变更、技术复核与人工确认事实保留在原变更记录。当前会话授权持续实施，不等于用户已另行阅读该文件；confirmed_*未获真实依据时保持原值。
 
 ## Unknown、控制链和进程树
 
@@ -62,4 +62,6 @@ R2的连接代数检查必须与实际发送/接受事件保持同一fence。过
 
 当前Windows进程边界、B7原生CLI投递、R2协议/journal/private-storage owner和Node生产crate check已有分项证据。全体当前Core/Web/native helper构建、真实A+B的正反角色业务、A本地同Run R2、active取消、断线恢复与最终产物链仍需各自实际结果；模块PASS不等于已部署或整体E通过。Linux/Darwin原生矩阵、完整ACP Client FS/Terminal和未实现文件方向均不扩张声明。
 
-理由见 [V1.72-D68](../versions/v1.72/decisions.md#v1-72-d68)，实施记录见[LOOM集成交接](../loom/archive/legacy-plans-2026-11-15/integration-handoff-2026-11-04.md)与[R2实施证据](../loom/archive/legacy-plans-2026-11-15/workspace-rpc-v1-implementation-2026-11-04.md)。这些记录与人工治理门禁分别记账，不通过改写确认字段来消除实际未满足项。
+理由见 V1.72-D68，实施记录见[LOOM集成交接](../loom/archive/legacy-plans-2026-11-15/integration-handoff-2026-11-04.md)与[R2实施证据](../loom/archive/legacy-plans-2026-11-15/workspace-rpc-v1-implementation-2026-11-04.md)。这些记录与人工治理门禁分别记账，不通过改写确认字段来消除实际未满足项。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

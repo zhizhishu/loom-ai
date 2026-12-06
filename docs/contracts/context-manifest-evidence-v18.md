@@ -70,7 +70,9 @@ Data Contract v1.10 store to projection schema 50.
 
 ## References
 
-- [v1.10 model-context revision 1](../versions/v1.10/model-context-change.md)
+- v1.10 model-context revision 1
 - [ContextManifest Evidence v17](context-manifest-evidence-v17.md)
 - [Camp Identity v1](camp-identity-v1.md)
-- [ADR-0219 的迁移后决定正文](../versions/v1.10/decisions.md#adr-0219)
+- ADR-0219 的迁移后决定正文
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

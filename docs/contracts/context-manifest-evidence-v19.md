@@ -85,7 +85,9 @@ data-contract admission and quarantine policy.
 
 ## References
 
-- [v1.15 confirmed model-context revision 1](../versions/v1.15/model-context-change-self-authored-recent-messages.md)
+- v1.15 confirmed model-context revision 1
 - [ContextManifest Evidence v18](context-manifest-evidence-v18.md)
 - [Context Delivery Profile v4](context-delivery-profile-v4.md)
-- [V1.15-D03](../versions/v1.15/decisions.md#v1-15-d03)
+- V1.15-D03
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

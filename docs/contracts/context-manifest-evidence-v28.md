@@ -13,7 +13,7 @@ last_updated: 2026-09-23
 Single Chat 新输入使用 Formatter/Manifest 26、Profile 6、内部 Run Facts 5。新 Bootstrap 使用
 合同 v4/Formatter 4，Session Charter revision 12 不变。Section 顺序、选择、预算、引用闭合和
 读写权威继承 [v27](context-manifest-evidence-v27.md) 与 [v25](context-manifest-evidence-v25.md)
-的当前业务语义；[revision 3](../versions/v1.67/model-context-change-task-versionless.md) 提供完整前后
+的当前业务语义；revision 3 提供完整前后
 结构和省略规则。
 
 模型正文中的 `MEMBER_IDENTITY` 保留六个身份业务字段，空字符串/数组仍输出；
@@ -28,3 +28,5 @@ Single Chat 新输入使用 Formatter/Manifest 26、Profile 6、内部 Run Facts
 
 旧 Bootstrap Evidence、ContextManifest、冻结 Runtime payload、命令回执和历史审计原样保存。
 旧冻结执行不再派发、转换、双读或自动重播；必要时开始新执行或新 Session。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

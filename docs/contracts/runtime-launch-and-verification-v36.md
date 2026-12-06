@@ -84,5 +84,7 @@ capability snapshot 的 permission options 归一为空列表、profile 与非�
 ## References
 
 - [Runtime Launch and Verification v35（historical）](runtime-launch-and-verification-v35.md)
-- [V1.48-D01](../versions/v1.48/decisions.md#v1-48-d01)
+- V1.48-D01
 - [Pi Runtime 重新接入 Parity Matrix](../research/pi-runtime-reintegration-parity-matrix.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

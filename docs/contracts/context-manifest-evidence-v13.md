@@ -38,7 +38,9 @@ new mandatory trigger shape and 48 KiB Gather input bound are owned by Gather v1
 
 ## References
 
-- [ADR-0194](../versions/v0.89/decisions.md#adr-0194)
+- ADR-0194
 - [Gather v1](gather-v1.md)
 - [ContextManifest Evidence v12 (historical)](context-manifest-evidence-v12.md)
 - [Context Delivery Profile v3](context-delivery-profile-v3.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

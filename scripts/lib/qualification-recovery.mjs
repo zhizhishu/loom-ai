@@ -121,8 +121,8 @@ export async function computeQualificationEvaluatorDigest() {
   const repositoryRoot = resolve(import.meta.dirname, '../..')
   const files = [
     join(repositoryRoot, 'pnpm-lock.yaml'),
-    join(repositoryRoot, 'docs', 'versions', 'v0.34', 'schemas', 'schema-catalog.json'),
-    join(repositoryRoot, 'docs', 'versions', 'v0.36', 'schemas', 'schema-catalog.json'),
+    join(repositoryRoot, 'qualification', 'schemas', 'v0.34', 'schema-catalog.json'),
+    join(repositoryRoot, 'qualification', 'schemas', 'v0.36', 'schema-catalog.json'),
     join(repositoryRoot, 'docs', 'contracts', 'schemas', 'schema-catalog.json'),
     join(repositoryRoot, 'scripts', 'qualification-runner.mjs'),
     join(repositoryRoot, 'scripts', 'qualification-evaluate.mjs'),

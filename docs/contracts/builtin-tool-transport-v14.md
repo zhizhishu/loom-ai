@@ -68,7 +68,9 @@ own Runtime Platform Admission evidence includes v14 discovery, read, mutation, 
 
 ## References
 
-- [ADR-0212](../versions/v1.05/decisions.md#adr-0212)
+- ADR-0212
 - [Built-in Tool Transport v13 (historical)](builtin-tool-transport-v13.md)
 - [Built-in Tool Runtime](../architecture/builtin-tool-runtime.md)
 - [Tokio Named Pipe API](https://docs.rs/tokio/latest/tokio/net/windows/named_pipe/struct.ServerOptions.html)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -7,11 +7,11 @@ last_updated: 2026-10-06
 # Native Session Bootstrap Redelivery
 
 本文维护 Native Session context compaction 后 Bootstrap 补发的长期组件边界、Runtime policy、
-detector transport 与输入时序。detector 基线实施以 [v0.48](../versions/v0.48/README.md)为准，Kimi
-completion-frame 扩展以 [v1.27](../versions/v1.27/README.md)为准；目标 Runtime smoke 见
+detector transport 与输入时序。detector 基线实施以 v0.48为准，Kimi
+completion-frame 扩展以 v1.27为准；目标 Runtime smoke 见
 [Runtime 兼容性清单](../runtime-compatibility.md)。Grok structured completion 扩展以
-[v1.28](../versions/v1.28/README.md)为准。当前 Redelivery v2 实施状态以
-[v0.50](../versions/v0.50/README.md)为准。
+v1.28为准。当前 Redelivery v2 实施状态以
+v0.50为准。
 Bootstrap v3 的 Self/Peer identity 边界和当前 Dynamic Context ACK 见
 [成员投影不变量](foundational-invariants.md#member-projection)与
 [Collaboration State v4](../contracts/collaboration-state-v4.md)。Redelivery Envelope/Formatter v2 和
@@ -75,7 +75,7 @@ Bootstrap baseline；同一 epoch 重启幂等。尚未接受输入的新 Bindin
 | --- | --- | --- | --- |
 | GitHub Copilot | `preCompact` / `imminent_edge` | 隔离官方 Plugin `preCompact` Hook | 目标 CLI 没有对等 completed Hook；该 edge 一次性推进 revision，accepted redelivery 后即结束，不等待 post event |
 | Cline | 无当前准入信号 | ACP 私有原生 System Rule/只读 Plugin | 补发 detector disabled；ACP compact 缺口保留，只观察真实原生事件，不合成进度，见[ACP 验收](../research/cline-runtime/acp-retirement-2026-10-08.md) |
-| OpenCode V1 | `session.compacted` / `completed` | 隔离 native Plugin event；prompt 仍走 ACP | V1 ACP 不转发内部 native event；Rovai 不再强加 `--pure`，原生外部插件可加载。保留用户显式 OPENCODE_PURE，主动禁用插件时该监听同样不可用；工具权限不构成插件沙箱。复核见 [V1/V2 实施记录](../versions/v1.72/opencode-v1-v2-implementation.md#v1---pure-与真实自动压缩复核) |
+| OpenCode V1 | `session.compacted` / `completed` | 隔离 native Plugin event；prompt 仍走 ACP | V1 ACP 不转发内部 native event；Rovai 不再强加 `--pure`，原生外部插件可加载。保留用户显式 OPENCODE_PURE，主动禁用插件时该监听同样不可用；工具权限不构成插件沙箱。复核见 V1/V2 实施记录 |
 | OpenCode V2 | `opencode.acp.compaction.completed.v2` / `completed` | ACP `session_info_update._meta["opencode/compaction"]` | V2 不生成／注入 V1 插件；根 Session completed＋messageId 进入既有 Observer，历史 quarantine 和原生 occurrence 去重；不声明 summary/patch capability |
 | Kiro | `_kiro.dev/compaction/status` 且 `params.status.type=completed` | 当前 ACP inbound route | 目标版本真实 compact 明确发出 started 后 completed；started 与 summary 不参与 admission |
 | Kimi Code | `kimi.acp.compaction.completed_text.v1` / `completed` | Kimi-only Prompt lifecycle correlation + idle/detached completion compatibility route | Kimi native ACP server 把内部 lifecycle 降格为同形 `agent_message_chunk`；Active Prompt 只有 exact started 建立 pending 后的 exact completed 才准入，blocked 保持 pending，cancelled 清除 pending；idle/detached 保留 exact completion detector |
@@ -181,7 +181,7 @@ Bootstrap；Core ACK 后删除。若 submission result unknown，Core restart �
 `requestedRevision > acknowledgedRevision` 的派生状态。输入路径为：
 
 > 下列 Envelope v2 / Formatter v2 已由 v0.50 实现；实施与验收状态见
-> [v0.50 概览](../versions/v0.50/README.md)。
+> v0.50 概览。
 
 ```text
 [ROVAI_BOOTSTRAP_REDELIVERY reason="context_compaction"]
@@ -233,7 +233,7 @@ Gate 后到达的更高 requested revision。
 
 ## Hermes 完成通知与下一普通输入
 
-Hermes 已按 [R2](../versions/v1.72/model-context-change-hermes-first-input.md) 取消压缩补发。
+Hermes 已按 R2 取消压缩补发。
 不注册 Hook、不准入 Hermes observer/完成事件、不消费旧 pending；历史要求不伪造为 acknowledged。
 下一普通输入仅在完整 B 实际变化时携带更新块，否则只提交 P。冷恢复也不重复首次规则。
 不保证多次原生压缩后完整 B 仍存在，不以隐藏提醒替代补发。其他 Runtime 的本架构不变。
@@ -250,3 +250,5 @@ Hermes 已按 [R2](../versions/v1.72/model-context-change-hermes-first-input.md)
 - [Session 与 Bootstrap 不变量](foundational-invariants.md#context-session-bootstrap)：non-blocking detector。
 - [ContextManifest 与 Run Facts 不变量](foundational-invariants.md#context-manifest-run-facts)：Redelivery
   v2 marker/wording 与模型投影、Manifest、Delivery Evidence 分层。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

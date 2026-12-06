@@ -48,4 +48,6 @@ message and ordered attachment facts as Composer; provenance is the only ingress
 - [Camp Attachment v3](camp-attachment-v3.md)
 - [Camp Message Send v12](camp-message-send-v12.md)
 - [Camp Published Attachment View v3](camp-published-attachment-view-v3.md)
-- [V1.19-D01](../versions/v1.19/decisions.md#v1-19-d01)
+- V1.19-D01
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

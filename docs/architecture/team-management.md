@@ -30,7 +30,7 @@ Team 保存、删除和 Thread 创建复用 Domain Command Gateway；CAS 版本�
 
 Migration 213 从主线 schema 162 升至 163，沿用 v1.72 Data Contract；新表与 Bootstrap 准入扩展整体提交，
 不清理绑定、不重写历史输入、不自动把旧默认队伍升级成 Team。真实模型回归和 UI 夹具验收的能力边界
-分别记录在[实施记录](../versions/v1.72/team-management-implementation.md)。
+分别记录在实施记录。
 
 Migration 214 从 schema 163 升至 164，仅扩宽两张指引表的长度约束至 10000 个 Unicode scalar；
 复用原事务迁移及表重建机制，保留正文、回执、默认配置和 Thread 启动材料的不可变性。
@@ -38,3 +38,5 @@ Migration 214 从 schema 163 升至 164，仅扩宽两张指引表的长度约�
 Mission 的创建入口复用同一 `create_camp_in_tx`，先解析 Team 权威 roster/Lead，再并入描述提及的
 额外成员，Mission 与冻结指引原子提交。不从 Renderer 名册重建 Team；没有 Mission 专用启动材料。
 User 创建 Mission 不更新全局默认偏好，生命周期与上下文仍归既有 Thread owner。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

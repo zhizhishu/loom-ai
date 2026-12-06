@@ -26,4 +26,6 @@ v11 继承 [v10](semantic-judge-views-v10.md)，新增 `generic-task-v11` / `cla
 
 新 CLI 配置每请求 360 秒、最多 2 次运输尝试、退避 3 秒；有效输出不重试，低分不重试，已完成但格式错误的响应不当作运输失败重试。超时明确记录 `semantic_judge_view.timed_out`。既有有限分歧复核政策保持，旧冻结配置不被改写。
 
-双副本结论仍必须满足原规则；失败副本不能用另一份高分替代。所有副本、尝试、失败原因与有效响应保留。评分执行故障按 [Execution Evaluation v14](execution-evaluation-v14.md) 单列；来源不足或有效 Judge 分歧仍保持证据问题。变更与实测见[正式交付与有限恢复](../versions/v1.58/evaluation-delivery-recovery.md)。
+双副本结论仍必须满足原规则；失败副本不能用另一份高分替代。所有副本、尝试、失败原因与有效响应保留。评分执行故障按 [Execution Evaluation v14](execution-evaluation-v14.md) 单列；来源不足或有效 Judge 分歧仍保持证据问题。变更与实测见正式交付与有限恢复。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

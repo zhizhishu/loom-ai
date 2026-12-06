@@ -37,5 +37,7 @@ Cursor Agent 仍在三个平台 `not_qualified` 且不进入普通产品表面�
 
 - [Runtime Launch and Verification v30（historical）](runtime-launch-and-verification-v30.md)
 - [Runtime Platform Admission v2](runtime-platform-admission-v2.md)
-- [V1.39-D06](../versions/v1.39/decisions.md#v1-39-d06)
+- V1.39-D06
 - [Pi parity matrix](../research/pi-runtime-reintegration-parity-matrix.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

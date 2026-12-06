@@ -118,7 +118,9 @@ Budget cost is frozen as: Gather forward `acceptedA2a=1/runResponsibility=1`; or
 
 ## References
 
-- [ADR-0193](../versions/v0.89/decisions.md#adr-0193)
-- [ADR-0194](../versions/v0.89/decisions.md#adr-0194)
+- ADR-0193
+- ADR-0194
 - [Message Delivery v3](message-delivery-v3.md)
 - [ContextManifest Evidence v13](context-manifest-evidence-v13.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

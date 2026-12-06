@@ -7,7 +7,7 @@ last_updated: 2026-09-24
 
 # `camp.read` 最新读取与撤回占位：方案草案
 
-本文保留实施前方案的推导；当前规范由 [Camp History v10](../contracts/camp-history-v10.md) 拥有，实施范围与验收见 [v1.69](../versions/v1.69/README.md)。目标是让队员主动读取或搜索公屏时找到已发布消息；本地用户在首个目标 claim 前仍可撤回，即使 Agent 曾通过读取或搜索看到原文。撤回后的下一次读取返回英文状态项。
+本文保留实施前方案的推导；当前规范由 [Camp History v10](../contracts/camp-history-v10.md) 拥有，实施范围与验收见 v1.69。目标是让队员主动读取或搜索公屏时找到已发布消息；本地用户在首个目标 claim 前仍可撤回，即使 Agent 曾通过读取或搜索看到原文。撤回后的下一次读取返回英文状态项。
 
 ## 实施前已核对的现状
 
@@ -28,5 +28,7 @@ last_updated: 2026-09-24
 ## 改动位置与验收
 
 - **Core 与输出合同**：在 `camp_history.rs` 为显式读取和搜索放宽 `recallable` 与本队员 `waiting` 过滤，不改变冻结输入；时间线、按 ID、线程选页和投影处理正常项与撤回状态项，在 `team_tool_catalog.rs` 为两种 read item shape 更新输出 Schema，并同步 CLI 帮助。撤回事务和 claim 条件不变。
-- **当前权威**：实施以 [Camp History v10](../contracts/camp-history-v10.md)、[公共历史不变量](../architecture/foundational-invariants.md#context-public-history)和[消息与 Delivery 架构](../architecture/public-a2a-message-delivery.md)固定“显式读取／搜索可见”与“冻结输入仍隔离”；版本范围见 [v1.69](../versions/v1.69/README.md)。显式工具输出改变需按[双轨评测 Gate](../development/evaluation.md#上下文改动-gate)保存前后对照与验证证据。
+- **当前权威**：实施以 [Camp History v10](../contracts/camp-history-v10.md)、[公共历史不变量](../architecture/foundational-invariants.md#context-public-history)和[消息与 Delivery 架构](../architecture/public-a2a-message-delivery.md)固定“显式读取／搜索可见”与“冻结输入仍隔离”；版本范围见 v1.69。显式工具输出改变需按[双轨评测 Gate](../development/evaluation.md#上下文改动-gate)保存前后对照与验证证据。
 - **验证**：同一 Run 中新消息发布后无游标读取、claim 前按 ID 读取原文与当前 Camp 搜索命中、读取或搜索后仍能撤回、撤回后再次读取 ID 与 `--limit 1` 都得到 `Message withdrawn` 且搜索不再命中、旧游标翻页、跨 Camp 搜索不越过冻结发布边界、首个 claim 后撤回失败；检查状态项无原正文／引用／附件／寻址泄漏，且冻结输入与引用来源过滤未被误放宽。先按[Rust 测试准入规则](../development/testing.md#rust-测试准入与退役门槛)选择既有 owner 测试，文档运行通用门禁。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

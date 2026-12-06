@@ -8,7 +8,7 @@
   "qualificationBasis": {
     "type": "recorded-target-host-evidence-and-maintainer-release-approval",
     "decision": "The maintainer requested macOS arm64 qualification alongside Windows acceptance, without testing, trial or experimental labels. This row uses its own existing macOS arm64 evidence, not Windows results.",
-    "source": "docs/versions/v1.57/evidence/zcode-macos-arm64-2026-09-10.json",
+    "source": "qualification/runtime-platform/evidence/zcode-macos-arm64-2026-09-10.json",
     "sourceSha256": "534d2dc9e5656a473130c2d2f27031877e87ddbb1743737d9445c0c632a9258e"
   },
   "runtimeEvidence": {

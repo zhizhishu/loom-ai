@@ -75,7 +75,7 @@ ZCode 内核 `glm/zcode.cjs` 本轮重新计算的 SHA-256 为
 | 共同上下文 | 相同 Builder／Formatter，Steer RUN_INPUT 只有本条，初始 Manifest 不被覆盖，普通 waiting 消息不夹带；引用投影、不可用 Skill 不扩权、实际字节预算失败无半份 Manifest 均有断言 |
 | 结构化输入 | 共享引用／附件／授权 Skill 投影 owner 保留；本轮真实 Codex 纯附件可插话。没有给 Runtime 拼接 Steer 专用提示词 |
 
-普通输入和 Steer 合并主线发送者投影的[逐段前后对照](../../versions/v1.72/model-context-change-steer-merge.md)
+普通输入和 Steer 合并主线发送者投影的逐段前后对照
 保持相邻排列。没有新增快照教学、协议标签或上下文裁剪策略。
 
 合并回归还修复了历史 Formatter 38 恢复断言遗漏，以及主线 Antigravity binding 意外随 Tool Transport
@@ -150,3 +150,5 @@ Host 检查分别误认 launcher 名称、包含无关 warm Host。它们标为�
 
 TRAE 产品适配已完成。更早 Codex／Kiro 的协议适配仍为后续扩展，不通过删参数、放宽回执或降低全局
 门槛冒充兼容。本轮没有重构消息存储为另一套 Steer 指令，也没有替换已确认的降级合同。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -96,4 +96,6 @@ attachment storage schema or compatibility reconciler.
 - [Camp Membership v1](camp-membership-v1.md)
 - [Camp Published Attachment View v4](camp-published-attachment-view-v4.md)
 - [Public A2A architecture](../architecture/public-a2a-message-delivery.md)
-- [V1.29-D05](../versions/v1.29/decisions.md#v1-29-d05)
+- V1.29-D05
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

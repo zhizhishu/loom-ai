@@ -1,6 +1,6 @@
 # LOOM 文档导航
 
-> **本页只负责找文件。** LOOM V2 是正在施工的下一代产品；仓库已发布版本仍由 [versions](../versions/README.md) 的 `current_version` 管理（当前 v1.72），整理文档不修改它。
+> **本页只负责找文件。** LOOM 当前产品决定由 [CURRENT](../decisions/CURRENT.md) 管理；历史版本目录与 ADR 冻结体系已退役，实际交付状态仍以[实施记录](../../LOOM-IMPLEMENTATION.md)的证据为准。
 
 外层 `skill-cli/` 是独立的 Skill/Hook/Rule/MCP/CLI 治理仓；本仓 `loom/` 是独立产品仓。父仓的技能源不是 LOOM 的业务事实，LOOM 不修改用户 `~/.claude` 配置、凭据或父仓任务。
 
@@ -32,4 +32,4 @@
 
 - 阶段结果直接更新 `LOOM-IMPLEMENTATION.md`，原始回执存 `_artifacts/` 并引用。
 - **不再新建** `*-handoff.md`、`*-master-plan.md`、阶段计划书或“最新进度”第二真源；要改计划就改上面三份。
-- 改协议、安全、当前版本的正式 Architecture/Contract/Decision，仍遵守 [长期架构](../architecture/README.md)、[Contracts](../contracts/README.md)、[当前决定](../decisions/CURRENT.md)与[版本治理](../versions/README.md)。
+- 改协议、安全、当前版本的正式 Architecture/Contract/Decision，仍遵守 [长期架构](../architecture/README.md)、[Contracts](../contracts/README.md)、[当前决定](../decisions/CURRENT.md)与[现行文档治理](../decisions/README.md)。

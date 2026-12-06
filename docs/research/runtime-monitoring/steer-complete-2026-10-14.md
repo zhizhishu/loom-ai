@@ -112,5 +112,7 @@ TRAE 仍使用平台拥有的原生认证/Session 存储。Antigravity 虽设置
 接入时仍需遵守现有 Run/epoch、取消 fence、逐来源回执和 unknown 不自动重发规则，不能只把能力开关改成 true。
 
 本轮**没有上下文或提示词改动**：共同 Builder、Formatter、RUN_INPUT、R3 historyHint 和 37/14/10 版本均保持原样，
-也没有新消息身份或存储结构。因此没有新增前后文案差异；此前[紧邻前后对比](../../versions/v1.72/model-context-change-steer-shared-input.md)
+也没有新消息身份或存储结构。因此没有新增前后文案差异；此前紧邻前后对比
 继续有效。完整 12 Case 上下文语义 Gate 的未测状态不变。本轮只修改研究证据及索引；文档测试 10/10、docs:check、带基线的 docs:check:ci 及证据断言通过，不重复宣称 Rust 或产品回归。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

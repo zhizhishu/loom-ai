@@ -62,4 +62,6 @@ Tab 顺序变化不创建新的 surface、不复制过程列表，也不改变�
 - [Run Process Detail Surface v14（历史）](run-process-detail-surface-v14.md)
 - [产品/Renderer 基础不变量](../architecture/foundational-invariants.md#product-execution-surface)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
-- [V1.15-D05](../versions/v1.15/decisions.md#v1-15-d05)
+- V1.15-D05
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -118,7 +118,9 @@ unchanged from v6.
 - [Camp Message Send v4](camp-message-send-v4.md)
 - [Current User Attention v1](current-user-attention-v1.md)
 - [Built-in Tool Transport v6 (historical)](builtin-tool-transport-v6.md)
-- [ADR-0165](../versions/v0.65/decisions.md#adr-0165)
-- [ADR-0166](../versions/v0.65/decisions.md#adr-0166)
-- [ADR-0167](../versions/v0.65/decisions.md#adr-0167)
+- ADR-0165
+- ADR-0166
+- ADR-0167
 - [Built-in Tool Runtime architecture](../architecture/builtin-tool-runtime.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

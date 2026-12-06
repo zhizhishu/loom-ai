@@ -87,5 +87,7 @@ Migration、双写、历史回填、Bootstrap/Binding 轮换或 formatter versio
 - [Feishu Channel v10](feishu-channel-v10.md)
 - [飞书渠道架构](../architecture/feishu-channel.md)
 - [ContextManifest Evidence v22](context-manifest-evidence-v22.md)
-- [v1.37 模型上下文变更 revision 1](../versions/v1.37/model-context-change-feishu-ingress-normalization.md)
-- [V1.37-D06](../versions/v1.37/decisions.md#v1-37-d06)
+- v1.37 模型上下文变更 revision 1
+- V1.37-D06
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

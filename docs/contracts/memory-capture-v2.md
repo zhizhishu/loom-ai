@@ -213,10 +213,12 @@ retention、publication reconciliation、Forget 与 migration 规则原样继承
 
 ## References
 
-- [ADR-0183: Scope-Identified Agent Memory Revision Targets](../versions/v0.75/decisions.md#adr-0183)
-- [ADR-0001: Core Transaction](../versions/v0.02/decisions.md#adr-0001)
-- [ADR-0026: Explicit Memory Supersession](../versions/v0.10/decisions.md#adr-0026)
-- [ADR-0068: Brokered Memory Retrieval](../versions/v0.21/decisions.md#adr-0068)
-- [ADR-0178: Best-Effort Online Memory Capture](../versions/v0.73/decisions.md#adr-0178)
+- ADR-0183: Scope-Identified Agent Memory Revision Targets
+- ADR-0001: Core Transaction
+- ADR-0026: Explicit Memory Supersession
+- ADR-0068: Brokered Memory Retrieval
+- ADR-0178: Best-Effort Online Memory Capture
 - [Memory Capture v1 (historical)](memory-capture-v1.md)
 - [Built-in Tool Transport v10](builtin-tool-transport-v10.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

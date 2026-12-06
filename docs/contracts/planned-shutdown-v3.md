@@ -156,4 +156,6 @@ Desktop outer watchdog 只在 Core 失去响应时执行平台级强制结束。
 - [Planned Shutdown architecture](../architecture/planned-shutdown.md)
 - [Runtime recovery and shutdown invariants](../architecture/foundational-invariants.md#runtime-recovery-shutdown)
 - [AgentRun Recovery](../architecture/agent-run-recovery.md)
-- [V1.29-D07](../versions/v1.29/decisions.md#v1-29-d07)
+- V1.29-D07
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

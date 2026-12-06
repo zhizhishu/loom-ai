@@ -146,4 +146,6 @@ Installer UX。缺少真机证据时，对应 Checkpoint 保持未完成。
 - [Renderer 无障碍基线](qa/accessibility.md)
 - [Renderer 主题覆盖矩阵](qa/theme-matrix.md)
 - [Windows Desktop Platform](../architecture/windows-desktop-platform.md)
-- [v1.05 实施计划](../versions/v1.05/implementation-plan.md)
+- v1.05 实施计划
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -42,4 +42,6 @@ Envelope **2**、capability `builtin_cli.transport.v39` 保持；Bootstrap/Chart
 旧成功 read 的 addressing、mentions 两版与旧 search 回执仍按各自封闭结构校验，保留原字节和摘要。
 新调用与新 Run 使用当前格式，包括旧 Session 中的新内容，不要求 Session 重建或升级。
 
-确认与验证见 [R2](../versions/v1.72/model-context-change-message-senders.md)。
+确认与验证见 R2。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -83,4 +83,6 @@ timeline 的真实顺序：公开 narration/plan/diagnostic/最终正文及逐�
 - [飞书渠道架构](../architecture/feishu-channel.md)
 - [渠道 UI](../ui/components/channel-settings.md#飞书执行卡)
 - [Channel Storage v2](channel-storage-v2.md)
-- [v1.36 实施计划](../versions/v1.36/implementation-plan.md)
+- v1.36 实施计划
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

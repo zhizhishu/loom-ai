@@ -9,7 +9,7 @@
 认证简化提交为 `4e635b78`；合并主干 `a77b537d` 后的最终运行代码为 `b9a43fb9`。
 合并只拼接 Hub/执行 driver 导入和保留两份版本说明，保留主干的新唤醒、预算与用户信息展示。
 当前合同为 [Runtime Launch v53](https://github.com/murray17/rovai-ai/blob/ada6f6c16630872f21610a66cd842cd684545465/docs/contracts/runtime-launch-and-verification-v53.md#cline-native-hub)，
-取舍见 [V1.72-D29](../../versions/v1.72/decisions.md#v1-72-d29)。
+取舍见 V1.72-D29。
 原始私有结果的摘要与受限字段见[证据 JSON](native-auth-warm-parallel-2026-10-08.evidence.json)。
 
 ## 实现
@@ -85,3 +85,5 @@ all-targets/all-features check、typecheck、Vitest 2607、Node 335 通过/2 跳
 测试退役与 successor owner 见[测试指南](../../development/testing.md#cline-认证简化的测试变更2026-10-08user-89)。
 
 最终扫描本轮 60 个公开变更文件及 945 个验收文件，实际源中的 Key、access/refresh/id token 与私有端点匹配为零。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

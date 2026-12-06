@@ -57,7 +57,7 @@ Rovai 检查 Run/epoch、Session/Prompt、取消 fence，并回收发生过插�
 - 事实和执行环境：**前**刷新动态事实，冻结执行身份、配置、Bootstrap；**后**相同。
 - 存储/版本：**前**复用 CampMessage/Delivery/Manifest，public 37/14/10；**后**相同，无 Migration 或新消息身份。
 
-此前 R3 的完整对照仍见[原报告](../../versions/v1.72/model-context-change-steer-shared-input.md)。
+此前 R3 的完整对照仍见原报告。
 此前未运行的 12 Case 语义 Gate 不在本轮被宣称通过，本轮不声称提升模型质量。
 
 ## 失败记录与限制
@@ -70,10 +70,12 @@ Rovai 检查 Run/epoch、Session/Prompt、取消 fence，并回收发生过插�
 
 后续成功不覆盖前述失败。原生登录、模型和网络服务沿用用户实际环境，本轮不声明其他平台或最低版本兼容。
 共 17 次真实产品尝试：11 通过、6 失败；成功覆盖上述功能，失败全部留档。每次报告的冻结 Core
-SHA-256、原始 JSON 和结果分类见[验收索引](../../versions/v1.72/steer-five-runtimes-verification.json)。
+SHA-256、原始 JSON 和结果分类见验收索引。
 较早成功尝试使用当时冻结的候选二进制；后续生产修正只涉及 ACP 的初始 ACK、Grok 扩展响应、
 有界写入和 Qwen callback ID，未改写 Claude/Pi 成功后的生产路径。Qwen 04/05 使用最终二进制。
 
 本轮自动回归：默认 Rust workspace 471 通过、1 既有 ignored；ACP 68 通过/2 ignored、Pi 24 通过/1 ignored、
 Claude 45 通过/1 ignored；最终 active_input 3 项及原 Codex Steer Host owner 1 项通过，定向组之间有重叠。
 `cargo check`、`cargo fmt --all --check`、脚本语法、文档 10 项及带基线治理通过；未重跑完整 extended 集。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

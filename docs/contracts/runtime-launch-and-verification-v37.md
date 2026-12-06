@@ -114,7 +114,7 @@ cacheWrite/reasoning 原生缺值可能被补零，因此保持 NULL；不能由
 账号登录与 BYOK 均在范围内。图片沿用附件路径与原生 Read；GUI 浏览器/Computer Use 回调未接入。
 Windows x64 与 macOS arm64 为 Qualified，各自绑定平台专属冻结证据；macOS x64 为可执行 Preview，仍缺少
 目标主机资格证据。管理页只展示版本和机器状态，不显示测试、试运行或实验性标签；该呈现不把 Preview 升为 Qualified，
-也不宣称完整 First-Class 接入 Checklist 完成。逐平台证据见[当前实施记录](../versions/v1.57/implementation-plan.md)。Read/Write/Edit 与 Diff 见
+也不宣称完整 First-Class 接入 Checklist 完成。逐平台证据见 V1.57 实施记录（历史）。Read/Write/Edit 与 Diff 见
 [File Change v5](runtime-file-change-observation-v5.md)。
 
 
@@ -149,3 +149,5 @@ Bootstrap、Formatter、Profile 或 Schema。Pi 的 `prompt.images` 属于其既
 原生配置的 `models.<id>.supportsImages` 经 runtimeModel 保留；未声明时由原生能力决定，Rovai 不伪造支持。
 读取图片产生正常 Read 活动和文件路径，不形成 Files Changed 或修改 Diff，也不成为图片生成的公开发布来源。
 原生读取失败或模型不能理解图片时保留真实错误，不能把看到路径等同于已成功看图。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -58,5 +58,7 @@ HTTPS、Owner 身份认证或通用远程访问能力。
 - [Feishu Channel v11](feishu-channel-v11.md)
 - [飞书渠道架构](../architecture/feishu-channel.md)
 - [渠道 UI](../ui/components/channel-settings.md)
-- [v1.37 实施计划](../versions/v1.37/implementation-plan.md)
-- [V1.37-D08](../versions/v1.37/decisions.md#v1-37-d08)
+- v1.37 实施计划
+- V1.37-D08
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

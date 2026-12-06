@@ -12,8 +12,8 @@ last_updated: 2026-08-15
 本合同冻结 Desktop 打开 Camp 的有界 wire shape。它只属于 Renderer → Electron Main → Core 的
 typed IPC，不进入 Agent Built-in CLI、Runtime tool catalog、Bootstrap 或模型上下文。
 
-长期权威继续遵守 [ADR-0013](../versions/v0.06/decisions.md#adr-0013) 的 SQLite Read Side / high-water
-边界与 [ADR-0058](../versions/v0.15/decisions.md#adr-0058) 的 enter-before-read Default Lead
+长期权威继续遵守 ADR-0013 的 SQLite Read Side / high-water
+边界与 ADR-0058 的 enter-before-read Default Lead
 reconcile。完整 `camps.snapshot` 保留为纯读兼容与诊断接口，但不是普通打开或事件刷新入口。
 
 ## Methods
@@ -154,5 +154,7 @@ payload 或其他稳定实体 ID；未知或非法 trace ID 直接拒绝，不�
 
 - [Camp Open Read Path](../architecture/camp-open-read-path.md)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
-- [v0.81 实施计划](../versions/v0.81/implementation-plan.md)
-- [v0.82 实施计划](../versions/v0.82/implementation-plan.md)
+- v0.81 实施计划
+- v0.82 实施计划
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -1,8 +1,12 @@
-# Codex App-Server Schema 0.144.5
+# Codex App-Server Schema 0.144.5 — historical provenance
+
+The unused snapshot was removed with the retired version documentation. This
+record and the upstream license remain for attribution and Git-history audits;
+they do not describe a currently distributed schema asset.
 
 | Field | Value |
 |---|---|
-| Local path | `docs/versions/v0.01/schemas/codex-app-server/0.144.5` |
+| Former snapshot | v0.01 Codex App-Server schema 0.144.5 (retired; recoverable from Git history) |
 | Upstream | `https://github.com/openai/codex` |
 | Version/tag | `rust-v0.144.5` |
 | Annotated tag object | `efea0e66996d4e7f4f805f3df32a169d327f2f73` |
@@ -15,7 +19,7 @@ The local schema first appeared in Rovai AI commit `f9c6393c` as a checked-in
 protocol snapshot. Repository history does not retain an import script, so the
 comparison to the exact upstream tag is the provenance authority.
 
-At the pinned upstream revision, both trees contain 267 JSON files with
+At the time of the historical audit against the pinned upstream revision, both trees contained 267 JSON files with
 identical relative paths. Sixteen files are byte-identical. The other 251 have
 JSON serialization/key-order formatting differences only. Recursively sorting
 object keys and comparing JSON values produces 0 semantic differences. The

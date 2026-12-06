@@ -9,9 +9,9 @@ last_updated: 2026-10-18
 
 Single Chat 是现有执行基础设施上的一种私有 Conversation 模式。字段级合同见
 [Single Chat v9](../contracts/single-chat-v9.md)，当前选择理由见
-[V1.50-D01](../versions/v1.50/decisions.md#v1-50-d01)至
-[V1.50-D04](../versions/v1.50/decisions.md#v1-50-d04)及
-[V1.58-D06](../versions/v1.58/decisions.md#v1-58-d06)。
+V1.50-D01至
+V1.50-D04及
+V1.58-D06。
 
 ## 组件职责
 
@@ -127,7 +127,7 @@ Memory Entrypoint；Dynamic Context 选择专用 Charter/Guidance，排除 Self 
 `single_chat.history` 外，只增加全局只读 `mission.list/get`。Mission read 不切换当前 Camp/Mission，也不取得
 写权限。历史 version 1 Run 保留原三项 allowlist；terminal/history 路径接受两种已知冻结版本，未知版本
 fail closed。Charter revision 9 引入该入口；revision 10 只轮换共享 Binding compatibility。
-Charter revision 22 按 [R2](../versions/v1.72/model-context-change-charter-memory-concision.md)
+Charter revision 22 按 R2
 精简 Single Chat 教学，保留当前请求、引用定位、显式修改条件、封闭白名单与读取范围。
 共享 Binding compatibility 保持 16，已有单聊继续使用冻结 Bootstrap。
 revision 23 扩展公共会话渠道文件提示，当前 revision 24 删除公共 Task 教学；Single Chat 文案及排除规则保持。
@@ -170,3 +170,5 @@ predecessor ended 后 successor 使用全新 Conversation/Binding/Session，因�
 Desktop 使用 [Single Chat v5](../contracts/single-chat-v5.md) 的双 revision 事务，将 canonical Pending refs/quotes
 覆盖到普通 Draft 并取消队列项；正文由成功回执进入该 Conversation 的窗口内草稿。编辑不再占 FIFO 位置，
 重新发送进入当前队尾。旧 session API 只保留兼容边界，界面不创建独立编辑器。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

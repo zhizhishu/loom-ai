@@ -8,7 +8,7 @@ last_updated: 2026-10-12
 
 > 2026-10-12：以下保留 v58 会话环境实现的历史验收证据。当前方案 A 已由
 > [Runtime Launch v59](../contracts/runtime-launch-and-verification-v59.md)替代其生命周期语义；
-> 新结果与验证边界见[当前实施记录](../versions/v1.72/implementation-plan.md#队员环境按进程启动读取2026-10-12)。
+> 新结果与验证边界见 V1.72 实施记录（历史）。
 
 
 当前合同为 [Runtime Launch v58](../contracts/runtime-launch-and-verification-v58.md)，在 `e53665264` 基础上收敛为
@@ -143,3 +143,5 @@ Claude 现有进程 owner 另验证实际 Adapter 收到冻结环境、凭据只
 已执行 typecheck、五个相关 Vitest 文件（25 项）、Desktop/Web 构建、Rust workspace 默认回归（465 项通过、
 1 项既有人工测试忽略），以及环境、迁移、原生配置保存、Check Manager、Warm、Claude、Antigravity 定向回归。
 Windows 大小写规则有解析覆盖；Windows 真机、打包安装和各 Runtime 原生账号优先级不属于本轮实测结果。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

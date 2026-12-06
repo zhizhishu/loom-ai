@@ -11,10 +11,10 @@ last_updated: 2026-08-23
 
 本文冻结普通用户从终端控制正在运行的 Rovai Desktop，以及执行一次 Runtime Diagnostic Trial 的 V1
 边界。它不是调试接口，也不是 Agent Runtime 的 Built-in Tool transport。决定理由见
-[V1.21-D01](../versions/v1.21/decisions.md#v1-21-d01)和
-[V1.21-D02](../versions/v1.21/decisions.md#v1-21-d02)。Runtime 隔离与原子发送的修正理由见
-[V1.21-D03](../versions/v1.21/decisions.md#v1-21-d03)和
-[V1.21-D04](../versions/v1.21/decisions.md#v1-21-d04)。
+V1.21-D01和
+V1.21-D02。Runtime 隔离与原子发送的修正理由见
+V1.21-D03和
+V1.21-D04。
 
 ## 1. 一个 binary、两条运输
 
@@ -252,3 +252,5 @@ Shell 退出码闭集为：
 
 V1 明确延后 Windows User Automation transport、App launch、成员身份更新/删除、Camp delete、通用
 AgentRun/Evidence 浏览、input export、pending execution、正式 Benchmark/Eval、远程 automation 和 daemon。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

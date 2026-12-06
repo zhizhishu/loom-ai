@@ -237,4 +237,6 @@ content cache 与精确详情请求拥有。两个窗口同用 Run 原生滚动�
 薄索引保留全 Run 元数据扫描与有序候选索引成本，折叠组传输量与子项数脱钩；不把这项优化声称为常数时间数据库查询。初次短内容
 有界自动补齐，失败原位恢复，历史阅读锚点优先于后台更新。协议和预算见
 [Run Process Detail Surface v43](../contracts/run-process-detail-surface-v43.md)，取舍见
-[V1.72-D10](../versions/v1.72/decisions.md#v1-72-d10)。
+V1.72-D10。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

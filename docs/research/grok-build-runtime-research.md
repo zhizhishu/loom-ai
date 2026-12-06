@@ -62,7 +62,7 @@ CLI、历史 attachment、External MCP 同名矩阵与 `.grok/skills` 原生发�
   `AdditivePerRun / NativeWinsSkip`、两个 native 同名 Server 保留并启动、两个冲突 Assignment skip、第三个
   不同名 Server 被 MiniMax-M3 调用，以及 Plugin cleanup；
 - `_meta.rules` 在 `session/new` 上是追加型原生 system rules，并随 exact load 保留。开发者已确认
-  [model-context revision 2](../versions/v1.28/model-context-change-grok-native-rules.md)；生产保持完整 Bootstrap
+  model-context revision 2；生产保持完整 Bootstrap
   bytes 不变并改为 `native_append`，首轮 user payload 不再携带 Bootstrap，且不使用 `systemPromptOverride`；
 - MiniMax `<think>` 可作为普通 `agent_message_chunk` 出现；产品不再做 provider-specific sanitizer，Kimi/Grok
   均按 generic ACP agent-text 路径原样投影到执行台、final 与 Missing-Send；
@@ -435,3 +435,5 @@ Recommended admission decision: not_qualified；先完成官方 ACP 的 macOS ar
 - https://docs.x.ai/build/features/skills-plugins-marketplaces
 - https://github.com/multica-ai/multica/blob/main/server/pkg/agent/grok.go
 - https://github.com/deepcoldy/botmux/blob/master/src/adapters/cli/grok.ts
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

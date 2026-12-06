@@ -7,7 +7,7 @@ last_updated: 2026-10-23
 
 # 消息选文引用
 
-[Message Quotes v1](../contracts/message-quotes-v1.md)拥有字段和可测试边界；[V1.56-D01](../versions/v1.56/decisions.md#v1-56-d01)解释为何与 Reply/路由分离。
+[Message Quotes v1](../contracts/message-quotes-v1.md)拥有字段和可测试边界；V1.56-D01解释为何与 Reply/路由分离。
 
 Renderer 只在单条真实消息正文中捕获选区，排除作者、操作、文件、附件、引用卡片与过程。短期选区映射和源版本提交给 Core；Core 根据当前 owner 权限和源消息解析作者、验证可读投影并签发不可变快照。剪贴板不参与准入。
 
@@ -31,3 +31,5 @@ Renderer 先将 raw 节点转为文本再替换可信 Mention，Core 将 HTML in
 关联规范正文中的链接范围；Core 从 structured_content_json 按同一段类型构造选文投影。
 原始 bodyAtSelection 仍先校验来源版本，引用 URI 继续用于模型正文与整条复制。
 旧 quote 快照和已冻结输入不重新投影；此修复不改变 Context、Native Binding 或恢复流程。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

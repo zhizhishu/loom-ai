@@ -11,7 +11,7 @@ last_updated: 2026-08-09
 
 Collaboration State v2 是 AgentRun Dynamic Context 中唯一的 peer routing identity 合同。它不拥有
 self identity、寻址准入或 Runtime 资格。Self/peer 生命周期的决策理由见
-[ADR-0146](../versions/v0.50/decisions.md#adr-0146)。
+ADR-0146。
 
 ## 1. Model-visible shape
 
@@ -172,3 +172,5 @@ Run/Turn 业务历史保留。新表只接受当前 axes 和非空 inclusion。
 - `delivery_unknown` 不推进 watermark，随后 accepted ACK 推进冻结完整 digest；
 - v68 保留完成业务历史、删除旧技术 projection、失败旧非终态执行，并可重复启动；
 - 数据库拒绝旧 Bootstrap/formatter 和 nullable inclusion。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

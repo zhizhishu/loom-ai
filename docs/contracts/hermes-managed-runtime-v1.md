@@ -46,7 +46,7 @@ Run 冻结配置的审计摘要与下述 B 内容摘要继续使用，不作为 
 完整 Core Bootstrap B 与原任务 P 的 Formatter 不变：首次实际任务是 `[Rovai 协作规则]` B 块加 P；
 同 Session 后继仅 P；B 内容真实变化时使用 `[Rovai 协作规则更新]` B 块加 P。同一次 prompt 提交，
 不额外调用模型。首次/更新以既有接受账本和完整 B 摘要判断，不以 PID、Run 或重连次数判断。
-准确正文与授权见 [已确认 R2](../versions/v1.72/model-context-change-hermes-first-input.md)。
+准确正文与授权见 已确认 R2。
 这是 **user 层规则**，不承诺 system/developer 优先级或多次压缩后完整保留。
 
 不注册 `post_compaction` Hook、不建立 Hermes observer、不生成或消费 Hermes 压缩补发需求。
@@ -155,3 +155,5 @@ ACP 图片沿原生媒体流程，能力取决于配置及模型。
 
 macOS arm64 保持 Preview，其他平台 Not Qualified。具体执行证据与未覆盖路径见
 [验证记录](../research/hermes-runtime/README.md)。本轮不新增数据库迁移；既有迁移、输入账本及历史证据保留。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

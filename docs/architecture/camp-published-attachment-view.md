@@ -10,7 +10,7 @@ last_updated: 2026-10-21
 
 新用户输入和新 Agent 发布复用 `LocalAttachmentSourceRef`；历史 Managed/Prepared/Message Attachment 保留原位读取。
 [Camp Attachment v12](../contracts/camp-attachment-v12.md) 拥有当前合同；
-[V1.59-D08](../versions/v1.59/decisions.md#v1-59-d08) 解释从复制快照转为原路径的选择。
+V1.59-D08 解释从复制快照转为原路径的选择。
 
 ## 发布和身份
 
@@ -77,3 +77,5 @@ Run 结束、消息删除、预览关闭/LRU 不删除永久输出。外部原�
 只有访问历史记录时进入 Managed/legacy 定位、必要恢复和原完整性校验。历史文件不迁移、不批量 chmod，
 消息引用与已冻结 Context 不重写。数据库 Migration 156 仅放宽新 Context 的明确版本/可选旧回执组合，
 保留原约束分支；新记录不为适配旧表制造摘要。用户旧 Prepared Draft 的原互斥兼容流程保持。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

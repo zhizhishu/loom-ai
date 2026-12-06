@@ -164,7 +164,7 @@ Lark 入站消息与飞书使用同一资源提取、持久等待队列和消息
 
 ## 7. 模型上下文
 
-按 User 已确认的 [R3](../versions/v1.72/model-context-change-send-file-guidance.md)，新公共 Session Bootstrap
+按 User 已确认的 R3，新公共 Session Bootstrap
 对 active `feishu | lark | dingtalk` 绑定统一追加既有文件交付提示；正文见
 [Send v27](camp-message-send-v27.md#agent-文件引用与发送教学)。提示只要求在收件人需要文件本身时使用 `--file`，
 与普通引用优先 Markdown 一致。Single Chat、closed、无绑定和未知 provider 不追加。
@@ -198,3 +198,5 @@ Bot 只能通过 Lark 渠道新建。
   所有 SDK 构造点的 domain 断言；可信域拒绝对方站点；一个实例启动失败不影响另一个。
 - Renderer 与 Web：三个 Provider 页签、Lark 标志与文案、未验收提示、`kind: "lark"` 的发布与重试。
 - 真实环境：按第 8 节逐项记录，未完成的项保持未验证。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

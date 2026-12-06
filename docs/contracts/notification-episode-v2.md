@@ -172,6 +172,8 @@ Journal 结构无需因 heads-up signal 水合而复制 presentation fields。
 ## References
 
 - [Notification Episode v1 (historical)](notification-episode-v1.md)
-- [ADR-0175](../versions/v0.71/decisions.md#adr-0175)
+- ADR-0175
 - [Current User Attention v3](current-user-attention-v3.md)
 - [Notification Episode 架构](../architecture/notification-episodes.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

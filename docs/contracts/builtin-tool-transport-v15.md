@@ -130,7 +130,9 @@ Socket/IPC2. Windows requires the same matrix over its secured Named Pipe for ea
 
 ## References
 
-- [ADR-0217](../versions/v1.07/decisions.md#adr-0217)
+- ADR-0217
 - [Built-in Tool Transport v14 (accepted predecessor)](builtin-tool-transport-v14.md)
 - [Camp Message Send v10](camp-message-send-v10.md)
 - [Built-in Tool Agent Output Projection v1](builtin-tool-agent-output-projection-v1.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

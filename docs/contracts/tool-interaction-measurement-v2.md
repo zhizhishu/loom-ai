@@ -107,8 +107,10 @@ Task linkage，让模型看见反馈链，但 reply/task/time adjacency 仍只�
 
 ## References
 
-- [ADR-0171](../versions/v0.68/decisions.md#adr-0171)
+- ADR-0171
 - [Tool Interaction Measurement v1（历史）](tool-interaction-measurement-v1.md)
 - [Semantic Judge Views v1](semantic-judge-views-v1.md)
 - [Paired Collaboration Experiment v1](paired-collaboration-experiment-v1.md)
 - [Benchmark Protocol 架构](../architecture/benchmark-protocol.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

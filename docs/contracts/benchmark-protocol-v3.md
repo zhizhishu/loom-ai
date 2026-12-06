@@ -10,7 +10,7 @@ last_updated: 2026-08-10
 # Benchmark Protocol v3
 
 Benchmark Protocol v3 是跨版本 Benchmark Run 的字段级合同。JSON Schema 位于
-[`benchmark-run-v3.schema.json`](../versions/v0.53/schemas/benchmark-run-v3.schema.json)，运行时 Writer/Validator
+[`benchmark-run-v3.schema.json`](../../qualification/schemas/v0.53/benchmark-run-v3.schema.json)，运行时 Writer/Validator
 位于 `scripts/benchmark/protocol/`。本合同不改变 v0.34 Hard Outcome，也不把 Trial、Verifier 或成绩迁入
 Rust Core。
 
@@ -82,7 +82,9 @@ Prompt、withheld verifier 和 reference answer 字段。私有 Bundle 继续由
 
 ## References
 
-- [ADR-0151](../versions/v0.53/decisions.md#adr-0151)
+- ADR-0151
 - [Benchmark Protocol architecture](../architecture/benchmark-protocol.md)
 - [Semantic Judge Views v1](semantic-judge-views-v1.md)
-- [v0.53 overview](../versions/v0.53/README.md)
+- v0.53 overview
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

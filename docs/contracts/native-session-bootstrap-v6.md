@@ -10,7 +10,7 @@ last_updated: 2026-10-25
 # Native Session Bootstrap v6
 
 在既有 Session Charter、Member Identity、Platform Skills、Memory Entrypoint 合同上，只增加可选的
-Team 指引。确认的完整前后说明见 [R1](../versions/v1.72/model-context-change-team-guidance.md)。
+Team 指引。确认的完整前后说明见 R1。
 
 ## 唯一新增模型内容
 
@@ -48,5 +48,7 @@ Profile **15/16** 均不变；完整动态合同见 [ContextManifest v42](contex
 Hermes 复用本合同完整 B，按[Hermes Managed Runtime v1](hermes-managed-runtime-v1.md#session-与输入)
 仅在首次、真实规则更新的普通输入前置投递；压缩不触发补发；不注入 system/developer，不读取或改写原生 personality/system overlay。
 它以完整 B digest 和接受回执去重，并在既有输入账本引用包含完整规则的冻结 Managed Blob；
-这是 [Hermes R2](../versions/v1.72/model-context-change-hermes-first-input.md) 确认的运输/证据例外，
+这是 Hermes R2 确认的运输/证据例外，
 不改变其他 Adapter、不改变 B 的 section/formatter 或 Team 指引的固定来源。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

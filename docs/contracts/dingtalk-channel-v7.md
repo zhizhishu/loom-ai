@@ -45,4 +45,6 @@ completed credential 恢复均不得为了更新描述而重建或修改远端�
 - [钉钉渠道架构](../architecture/dingtalk-channel.md)
 - [渠道设置](../ui/components/channel-settings.md)
 - [Feishu Channel v13](feishu-channel-v13.md)
-- [V1.37-D10](../versions/v1.37/decisions.md#v1-37-d10)
+- V1.37-D10
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

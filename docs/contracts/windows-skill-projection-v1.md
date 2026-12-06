@@ -125,6 +125,8 @@ other Skill names, or macOS links.
 
 ## References
 
-- [ADR-0214](../versions/v1.05/decisions.md#adr-0214)
+- ADR-0214
 - [Skill Projection Reconciliation](../architecture/skill-projection-reconciliation.md)
 - [Microsoft: Moving Directories](https://learn.microsoft.com/en-us/windows/win32/fileio/moving-directories)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -9,7 +9,7 @@ last_updated: 2026-08-24
 # Runtime Platform Admission v1
 
 本合同拥有 Product Runtime 在精确主机平台上的产品级准入字段、错误和消费规则。准入理由见
-[ADR-0210](../versions/v1.05/decisions.md#adr-0210)；本机 discovery、Installation、Probe 与
+ADR-0210；本机 discovery、Installation、Probe 与
 Ready 仍由 [Runtime Launch and Verification v7](runtime-launch-and-verification-v7.md)拥有。
 
 ## 1. Closed types
@@ -100,6 +100,8 @@ Grok Build 使用独立的 `macos-arm64-grok-build-v2`、`macos-x64-grok-build-v
 
 ## References
 
-- [ADR-0210](../versions/v1.05/decisions.md#adr-0210)
+- ADR-0210
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
 - [Runtime compatibility register](../runtime-compatibility.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

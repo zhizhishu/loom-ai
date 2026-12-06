@@ -21,7 +21,7 @@ last_updated: 2026-09-07
 `Verified + Implemented` 或“可靠证明上游 Unsupported 且由当前版本接受差异”才能通过。deterministic fixture 只证明
 Core parser、fence 和状态机，不替代目标版本真实 Runtime smoke。下表最后一列冻结 2026-09-03 Preview 阶段的
 补强清单；维护者随后确认三个目标平台的验收均已完成并批准发布，2026-09-05 的精确平台 artifact 与
-[V1.49-D02](../versions/v1.49/decisions.md#v1-49-d02)已把三行晋升为 `qualified`。尚列出的项目继续作为回归和能力
+V1.49-D02已把三行晋升为 `qualified`。尚列出的项目继续作为回归和能力
 增强清单，不被改写成这次提交重新跑出的证据。
 
 | 核心能力轴 | 当前 main 的标准 | 旧 Pi 分支做法 | Pi 0.84.4 真实能力 | 本次实现 | Preview 阶段补强清单 |
@@ -75,3 +75,5 @@ Core parser、fence 和状态机，不替代目标版本真实 Runtime smoke。�
 - [Pi security model](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)
 - [Pi skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)
 - [Pi compaction](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

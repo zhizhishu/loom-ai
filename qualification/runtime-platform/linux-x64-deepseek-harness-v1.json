@@ -220,7 +220,7 @@
   "qualificationBasis": {
     "type": "reproducible-target-host-golden-flows",
     "decision": "All 14 Runtime integration axes are independently verified on GNU Linux x86_64. This is Adapter behavior qualification, separate from Server OS and packaged release qualification.",
-    "versionDecision": "docs/versions/v1.59/decisions.md#v1-59-d10"
+    "versionDecision": "historical v1-59-d10 (git history; not current governance)"
   },
   "notQualified": [
     {

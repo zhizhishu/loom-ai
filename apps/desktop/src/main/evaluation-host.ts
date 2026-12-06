@@ -76,7 +76,7 @@ export async function evaluationSourceDigest(source: string): Promise<string> {
       if (files.length > 8000) throw new Error('Evaluation installation exceeds the file limit')
     }
   }
-  for (const directory of ['scripts', 'packages/evaluation', 'docs/contracts/schemas', 'docs/versions/v0.34/schemas', 'docs/versions/v0.36/schemas']) await visit(directory)
+  for (const directory of ['scripts', 'packages/evaluation', 'docs/contracts/schemas', 'qualification/schemas/v0.34', 'qualification/schemas/v0.36']) await visit(directory)
   for (const path of ['package.json', 'pnpm-lock.yaml']) files.push([path, await fileDigest(join(source, path))])
   return digest(files)
 }

@@ -82,5 +82,7 @@ Episode 推荐动作或持久历史恢复浮层。
 
 - [Notification Episode v3 (historical)](notification-episode-v3.md)
 - [Current User Attention v4](current-user-attention-v4.md)
-- [ADR-0175](../versions/v0.71/decisions.md#adr-0175)
+- ADR-0175
 - [Notification Episode 架构](../architecture/notification-episodes.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

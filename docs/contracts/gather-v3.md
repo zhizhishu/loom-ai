@@ -99,7 +99,9 @@ inputs only.
 
 ## References
 
-- [v1.07 model-context revision 1](../versions/v1.07/model-context-change-a2a-public-only.md)
+- v1.07 model-context revision 1
 - [Gather v2 (accepted predecessor)](gather-v2.md)
 - [ContextManifest Evidence v17](context-manifest-evidence-v17.md)
-- [ADR-0218](../versions/v1.07/decisions.md#adr-0218)
+- ADR-0218
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

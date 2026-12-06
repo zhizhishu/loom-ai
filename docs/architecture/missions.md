@@ -117,12 +117,12 @@ branch in place. Optional cleanup records its intent in the same transaction tha
 the card immediately, and exposes only failed orphan work through the existing cleanup route; retained resources
 never enter that route. Protocol and failure behavior live in [Mission v13](../contracts/mission-v13.md); UI in
 [Mission board](../ui/components/mission-board.md). Reasons for the durable workspace and simplified model
-interface are in [V1.59-D11](../versions/v1.59/decisions.md#v1-59-d11); the explicit minimal cleanup choice is in
-[V1.59-D14](../versions/v1.59/decisions.md#v1-59-d14). Global discovery and current-only mutation are explained
-by [V1.61-D01](../versions/v1.61/decisions.md#v1-61-d01). Status/message decoupling is explained by
-[V1.62-D01](../versions/v1.62/decisions.md#v1-62-d01); asynchronous cleanup ordering is explained by
-[V1.62-D02](../versions/v1.62/decisions.md#v1-62-d02); managed branch and observed checkout separation is
-explained by [V1.62-D04](../versions/v1.62/decisions.md#v1-62-d04).
+interface are in V1.59-D11; the explicit minimal cleanup choice is in
+V1.59-D14. Global discovery and current-only mutation are explained
+by V1.61-D01. Status/message decoupling is explained by
+V1.62-D01; asynchronous cleanup ordering is explained by
+V1.62-D02; managed branch and observed checkout separation is
+explained by V1.62-D04.
 
 
 ## Inline member references
@@ -147,3 +147,5 @@ authoritative roster and Lead, adds distinct mentioned members, and freezes none
 the Thread. Mission insertion remains in the same transaction. There is no live Team binding or Mission-specific
 Bootstrap path; editing/deleting Teams cannot change existing Mission Threads. General defaults only initialize
 the dialog; Mission creation never writes one-click preferences. See [Mission v13](../contracts/mission-v13.md).
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

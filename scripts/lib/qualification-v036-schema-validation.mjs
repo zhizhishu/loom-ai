@@ -5,7 +5,7 @@ import Ajv2020 from 'ajv/dist/2020.js'
 
 const SCHEMA_DIRECTORY = resolve(
   import.meta.dirname,
-  '../../docs/versions/v0.36/schemas'
+  '../../qualification/schemas/v0.36'
 )
 
 let registry = null

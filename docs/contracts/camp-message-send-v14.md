@@ -41,5 +41,7 @@ and `snapshot_unavailable` after `builtin_tool.attachment_`. Messages contain no
 Outcome-indeterminate transport retains its existing exit code and recovery semantics; it is not converted into a safe retry.
 
 The complete confirmed help/summary/example changes are recorded in
-[v1.32 model-context revision 1](../versions/v1.32/model-context-change-send-external-files.md). Existing artifacts should be
+v1.32 model-context revision 1. Existing artifacts should be
 passed directly; workspace/runTmp are preferred creation locations when selectable, not mandatory manual-copy destinations.
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

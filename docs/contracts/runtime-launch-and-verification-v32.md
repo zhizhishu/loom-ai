@@ -59,5 +59,7 @@ tool-call、approval、Server lifecycle 或 bridge diagnostics。
 
 - [Runtime Launch and Verification v31（historical）](runtime-launch-and-verification-v31.md)
 - [Managed Runtime Process v1](managed-runtime-process-v1.md)
-- [V1.39-D09](../versions/v1.39/decisions.md#v1-39-d09)
+- V1.39-D09
 - [Pi parity matrix](../research/pi-runtime-reintegration-parity-matrix.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

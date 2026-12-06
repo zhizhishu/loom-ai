@@ -33,7 +33,7 @@ last_updated: 2026-10-20
 - 状态区分工具已禁用、请求已取消、原生降级已验证、验证范围内未暴露、尚未验证；原生冒烟与确定性测试分开记录。
 
 当前原生问卷治理见 [Runtime Launch v67](../contracts/runtime-launch-and-verification-v67.md)，
-版本证据见 [v1.72 验证记录](../versions/v1.72/native-questionnaire-verification.md)。
+历史 v1.72 验证记录已随版本文档退役，仅从 Git 历史追溯，不证明现行平台资格；当前准入以 `qualification/runtime-platform/` 的证据及测试为准。
 
 ## 1. 完成定义
 

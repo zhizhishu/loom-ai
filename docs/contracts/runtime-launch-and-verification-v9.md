@@ -145,9 +145,11 @@ TRAE 使用同一 cache status、Picker-open、60 秒/24 小时、Availability C
 
 - [Runtime Launch and Verification v8（历史）](runtime-launch-and-verification-v8.md)
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
-- [ADR-0127 的迁移后决定正文](../versions/v0.43/decisions.md#adr-0127)
-- [ADR-0192 的迁移后决定正文](../versions/v0.87/decisions.md#adr-0192)
-- [ADR-0204 的迁移后决定正文](../versions/v0.98/decisions.md#adr-0204)
-- [ADR-0208 的迁移后决定正文](../versions/v1.03/decisions.md#adr-0208)
-- [ADR-0220 的迁移后决定正文](../versions/v1.11/decisions.md#adr-0220)
-- [v1.11 版本范围](../versions/v1.11/README.md)
+- ADR-0127 的迁移后决定正文
+- ADR-0192 的迁移后决定正文
+- ADR-0204 的迁移后决定正文
+- ADR-0208 的迁移后决定正文
+- ADR-0220 的迁移后决定正文
+- v1.11 版本范围
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

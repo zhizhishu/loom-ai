@@ -193,7 +193,7 @@ DomainCommand 网关，网关的默认契约是"每命令一条永久回执"。�
    中断恢复保留。瞬时错误独立 250/750/1500ms 重试，不占 crash budget；任何失败不得初始化空库。
    规范由 [Desktop Runtime Availability v2](../contracts/desktop-runtime-availability-v2.md)、
    [Channel/Main Schema Join v2](../contracts/channel-main-schema-join-v2.md) 与
-   [V1.36-D07](../versions/v1.36/decisions.md#v1-36-d07) 拥有。
+   V1.36-D07 拥有。
 5. **审计修正历史迁移事务边界**：72/90/96/97 的事务外 DDL 并入本步 IMMEDIATE 事务；25 处提交后的
    全库 FK 检查改为提交前局部检查。
 6. **历史数据不动**：不清理历史 tick 回执或 delta 行，不执行 VACUUM；删除索引释放的页供 SQLite
@@ -230,7 +230,7 @@ DomainCommand 网关，网关的默认契约是"每命令一条永久回执"。�
 | CPP-01 | 渠道 tick 走独立维护接口，不再产生 `channel_host.tick` 永久回执 | Channel Runtime | P0 | 已完成 | `cbae7eff`；[Channel Host Maintenance v1](../contracts/channel-host-maintenance-v1.md) |
 | CPP-02 | 维护事务保留：FIFO admission、delivery lease、settlement 幂等与整笔回滚 | Channel Runtime | P0 | 已完成 | `host_ticks_are_ephemeral_and_reject_untrusted_or_invalid_requests` 及 FIFO fixture 扩展 |
 | CPP-03 | Migration 129 验证等价唯一索引后原子删除重复索引 | Core Data | P0 | 已完成 | `v129_removes_only_the_redundant_index_atomically_and_keeps_sequence_uniqueness` |
-| CPP-04 | 普通升级改为原位逐版本事务，停止整库复制/备份/manifest | Core Data | P0 | 已完成 | [V1.36-D07](../versions/v1.36/decisions.md#v1-36-d07)；[Desktop Runtime Availability v2](../contracts/desktop-runtime-availability-v2.md) |
+| CPP-04 | 普通升级改为原位逐版本事务，停止整库复制/备份/manifest | Core Data | P0 | 已完成 | V1.36-D07；[Desktop Runtime Availability v2](../contracts/desktop-runtime-availability-v2.md) |
 | CPP-05 | 迁移失败/重试不得初始化空库；瞬时错误独立重试不占 crash budget | Core Data | P0 | 已完成 | `--require-existing-authority` 真实 Core 隔离进程验证（8 项） |
 | CPP-06 | 为 event_log 增长率 vs 业务事件率的常规诊断（不含内容） | Core Observability | P1 | 已计划 | 建议纳入 Diagnostics 规划 |
 | CPP-07 | 迁移备份目录保留策略（至少一份 + 数量/期限上限） | Core Data | P1 | 已计划 | 依赖旧 manifest 生命周期收口 |
@@ -262,9 +262,11 @@ DomainCommand 网关，网关的默认契约是"每命令一条永久回执"。�
 - [Channel Host Maintenance v1](../contracts/channel-host-maintenance-v1.md)
 - [Channel/Main Schema Join v2](../contracts/channel-main-schema-join-v2.md)
 - [Desktop Runtime Availability v2](../contracts/desktop-runtime-availability-v2.md)
-- [V1.36-D07：严格准入后原位事务升级](../versions/v1.36/decisions.md#v1-36-d07)
-- [v1.36 实施计划：渠道轮询与索引优化](../versions/v1.36/implementation-plan.md)
-- [v1.36 实施计划：普通升级原位事务与启动反馈](../versions/v1.36/implementation-plan.md)
+- V1.36-D07：严格准入后原位事务升级
+- v1.36 实施计划：渠道轮询与索引优化
+- v1.36 实施计划：普通升级原位事务与启动反馈
 - [INC-2026-08-25：Codex 命令输出增量放大](2026-08-25-codex-command-output-delta-camp-open-amplification.md)（delta 遗留行的既往修复）
 - [SQLite 查询规划：避免冗余索引](https://sqlite.org/queryplanner.html)
 - [SQLite VACUUM](https://sqlite.org/lang_vacuum.html)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -137,7 +137,9 @@ Runtime and non-public A2A events never qualify. No migration or event-log backf
 
 ## References
 
-- [ADR-0215](../versions/v1.06/decisions.md#adr-0215)
+- ADR-0215
 - [Built-in Tool Runtime architecture](../architecture/builtin-tool-runtime.md)
 - [Public A2A Message and Message Delivery architecture](../architecture/public-a2a-message-delivery.md)
 - [Camp Attachment v1](camp-attachment-v1.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -138,8 +138,10 @@ stdout and never exposes credentials, socket/context paths, request identity or 
 - [Memory Capture v1](memory-capture-v1.md)
 - [Built-in Tool Transport v8 (historical)](builtin-tool-transport-v8.md)
 - [Camp Message Send v5](camp-message-send-v5.md)
-- [ADR-0124](../versions/v0.42/decisions.md#adr-0124)
-- [ADR-0135](../versions/v0.46/decisions.md#adr-0135)
-- [ADR-0180](../versions/v0.73/decisions.md#adr-0180)
+- ADR-0124
+- ADR-0135
+- ADR-0180
 - [Built-in Tool Runtime architecture](../architecture/builtin-tool-runtime.md)
 - [Online Memory Capture architecture](../architecture/online-memory-capture.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

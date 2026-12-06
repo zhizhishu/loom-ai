@@ -13,7 +13,7 @@ last_updated: 2026-09-12
 本合同拥有独立 Host 的初始 CLI 准入与停止适配。Core 的 authority、lease、恢复与关闭事务继续由
 [Desktop Runtime Availability v2](desktop-runtime-availability-v2.md)及
 [Planned Shutdown v6](planned-shutdown-v6.md)拥有。新增 Host 入口不改变 Desktop 的 Renderer 退出前保存门禁。
-实现进度与平台资格见[当前版本](../versions/README.md)，不得由合同 accepted 推断可发布。
+实现进度与平台资格从[当前决定导航](../decisions/CURRENT.md)进入；原版本索引已退役，版本实施与资格证据只能从 Git 历史取得，不得由合同 accepted 推断可发布。
 
 ## CLI 与唯一运行层
 

@@ -230,7 +230,9 @@ pending candidate migration、导出或确认步骤。
 
 ## References
 
-- [ADR-0186: Complete Exact-Scope Memory View](../versions/v0.78/decisions.md#adr-0186)
+- ADR-0186: Complete Exact-Scope Memory View
 - [Memory Capture v2 (historical)](memory-capture-v2.md)
 - [Built-in Tool Transport v14](builtin-tool-transport-v14.md)
 - [Online Memory Capture architecture](../architecture/online-memory-capture.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

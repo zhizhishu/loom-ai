@@ -89,7 +89,7 @@ user prompt             = exact frozen Dynamic Context bytes
 ```
 
 `native_session_bootstrap_evidence.delivery_mode = managed_system_prompt`。extension 在返回 system prompt 前必须提交
-[revision 1](../versions/v1.39/model-context-change-pi-managed-system-prompt.md)定义的 closed receipt；Core 核对
+revision 1定义的 closed receipt；Core 核对
 Host/binding generation、run/epoch、delivery/prompt/session、canonical cwd、private session-file digest、base/effective
 prompt、Bootstrap evidence/payload、Skill exposure/catalog/model visibility、active tool names、MCP catalog/projection 与
 binding document digest。nonce 必须是 exact canonical receipt digest；unknown field、ordering drift、missing field、
@@ -169,4 +169,6 @@ Pi-specific digest-bound artifact 把某一平台晋升为 `qualified`。
 - [v29](runtime-launch-and-verification-v29.md)
 - [Runtime Platform Admission v1](runtime-platform-admission-v1.md)
 - [Pi Parity Matrix](../research/pi-runtime-reintegration-parity-matrix.md)
-- [v1.39 decisions](../versions/v1.39/decisions.md)
+- v1.39 decisions
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

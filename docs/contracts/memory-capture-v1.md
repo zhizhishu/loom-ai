@@ -10,11 +10,11 @@ last_updated: 2026-08-13
 
 本合同拥有在线 Agent Memory 捕获、actor-bounded mutation、Hearth Review Item、审核并发、候选隔离与
 清除的字段级语义。Memory Search/Read 的 Entrypoint、授权、cache state、FTS fail-closed 与 guessed-ID
-anti-oracle 继续由 [ADR-0068](../versions/v0.21/decisions.md#adr-0068)拥有；Agent CLI
+anti-oracle 继续由 ADR-0068拥有；Agent CLI
 presentation 与 stdout 由 [Built-in Tool Transport v9](builtin-tool-transport-v9.md)拥有。
 
 `accepted` 表示设计成立，不表示 v0.73 已完成实现。当前交付事实只从
-[v0.73 实施计划](../versions/v0.73/implementation-plan.md)判断。
+v0.73 实施计划判断。
 
 ## 1. 服务等级与 Actor
 
@@ -374,9 +374,11 @@ revise 或 Forget，但 v0.73 之后 Agent mutation guard 禁止继续修改。
 
 ## References
 
-- [ADR-0178: Best-Effort Online Memory Capture](../versions/v0.73/decisions.md#adr-0178)
-- [ADR-0179: Normalized Memory Store v3](../versions/v0.73/decisions.md#adr-0179)
-- [ADR-0180: Single Agent Memory Write Command](../versions/v0.73/decisions.md#adr-0180)
+- ADR-0178: Best-Effort Online Memory Capture
+- ADR-0179: Normalized Memory Store v3
+- ADR-0180: Single Agent Memory Write Command
 - [Built-in Tool Transport v9](builtin-tool-transport-v9.md)
 - [Online Memory Capture architecture](../architecture/online-memory-capture.md)
-- [v0.73 implementation plan](../versions/v0.73/implementation-plan.md)
+- v0.73 implementation plan
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

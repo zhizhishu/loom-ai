@@ -29,4 +29,6 @@ The same current serializer serves claim sizing and final projection. Mentions p
 UTF-8 input bytes, the existing complete RUN_INPUT digest and exact rendered payload digest. No additional
 budget/evidence system, body clipping or partial input is added.
 
-The confirmed change and validation plan are in [revision 1](../versions/v1.72/model-context-change-message-mentions.md).
+The confirmed change and validation plan are in revision 1.
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -12,7 +12,7 @@ const executable = process.env.ROVAI_P1_COPILOT_PATH ?? '/opt/homebrew/bin/copil
 const experimentRoot = await mkdtemp(join(tmpdir(), 'rovai-copilot-turn-reconciliation-'))
 const outputRoot = cli.output
   ? resolve(cli.output)
-  : join(root, 'docs', 'versions', 'v0.64', 'evidence', `copilot-native-turn-reconciliation-${timestampStem()}`)
+  : join(root, 'qualification', 'runtime-platform', 'evidence', `copilot-native-turn-reconciliation-${timestampStem()}`)
 const startedAt = new Date().toISOString()
 
 async function main() {

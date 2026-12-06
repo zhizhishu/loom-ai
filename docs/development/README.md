@@ -169,9 +169,10 @@ ThreadWorkspace、Lexical 与 CSS，覆盖确认跨期、刷新／重启不续�
 | 维护设计规则、页面 brief 或 Agent UI 工作流 | [Coding Agent UI 与设计文档工作流](coding-agent-impeccable-ui-workflow.md) |
 | 处理 Core、Runtime、Git、签名、测试卡住或 Rust `target/` 膨胀 | [常见问题排查](troubleshooting.md) |
 
-具体版本的页面矩阵、Schema 版本、Migration 路径和验收证据属于
-[`docs/versions/`](../versions/README.md)。唯一当前版本指针由
-[`docs/versions/README.md`](../versions/README.md)声明，[文档导航](../README.md)只负责路由。
+现行产品边界由 [CURRENT](../decisions/CURRENT.md) 与 [LOOM 架构](../loom/LOOM-ARCHITECTURE.md)拥有，
+验收事实见[实施记录](../../LOOM-IMPLEMENTATION.md)。历史版本目录和 ADR 冻结链已退役；
+Schema 与 Runtime 测试证据分别归属 `qualification/schemas/` 与 `qualification/runtime-platform/evidence/`。
+[文档导航](../README.md)只负责路由。
 
 ## 真源与维护边界
 
@@ -184,7 +185,7 @@ ThreadWorkspace、Lexical 与 CSS，覆盖确认跨期、刷新／重启不续�
   [`AdapterKind::ALL`](../../crates/loom-core/src/agent_profile.rs)。
 - Runtime 实测兼容性：
   [`runtime-compatibility.md`](../runtime-compatibility.md)。
-- 当前版本验收口径：当前版本的 `implementation-plan.md`。
+- 现行验收口径：[LOOM 验收规范](../loom/LOOM-ACCEPTANCE.md)，完成状态必须对照实施证据。
 
 常青开发文档不记录某台机器的即时版本，不把历史 Schema 编号写成永久要求，也不把
 版本专属视觉结果提升为通用规则。新增、删除或重命名 `smoke:*`、`accept:*`、

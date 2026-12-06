@@ -4,9 +4,9 @@ authority: documentation-routing
 last_updated: 2026-11-16
 ---
 
-# Rovai-ai 文档导航
+# LOOM 文档导航
 
-> **LOOM V2 下一代开发线**：从 [LOOM 文档导航](loom/README.md) 查找唯一的产品、UI、接口、参考项目与历史入口；当前实际验收及未通过门槛只看 [LOOM-IMPLEMENTATION.md](../LOOM-IMPLEMENTATION.md)。用户选定的品牌与三栏 UI 属于 [DESIGN.md](../DESIGN.md)，勿把过时的交接文件当成新命令。已发布的当前 v1.72 仍按本页的版本/架构/合同治理管理。
+> **LOOM V2 下一代开发线**：从 [LOOM 文档导航](loom/README.md) 查找唯一的产品、UI、接口、参考项目与历史入口；当前实际验收及未通过门槛只看 [LOOM-IMPLEMENTATION.md](../LOOM-IMPLEMENTATION.md)。用户选定的品牌与三栏 UI 属于 [DESIGN.md](../DESIGN.md)，勿把过时的交接文件当成新命令。历史版本目录与 ADR 冻结链已退役；现行产品决定由 [CURRENT](decisions/CURRENT.md) 管理，实施状态必须有独立证据。
 
 人类用户统一称 User，旧 Session 与别名规则见 [User Naming v1](contracts/user-naming-v1.md)。
 
@@ -24,7 +24,7 @@ last_updated: 2026-11-16
 | 参与开发 | [开发者指南](development/README.md) |
 | 理解当前架构 | [长期架构](architecture/README.md) |
 | 查看当前决策 | [当前决定](decisions/CURRENT.md) |
-| 查看当前版本 | [版本记录](versions/README.md) |
+| 查看当前交付与验证状态 | [实施记录](../LOOM-IMPLEMENTATION.md) |
 
 ## 维护者与 Coding Agent 按任务读取
 
@@ -32,20 +32,20 @@ last_updated: 2026-11-16
 |---|---|
 | 修改 Team 模板、创建默认配置或团队指引 | [Team 管理架构](architecture/team-management.md)、[Team Templates v1](contracts/team-templates-v1.md)、[Bootstrap v6](contracts/native-session-bootstrap-v6.md)及[Team 工作区](ui/components/team-workspace.md) |
 | 修改 Mission、使命工作区、累计 Git Diff、使命上下文或桌面使命板 | [使命架构](architecture/missions.md)、[Mission v12](contracts/mission-v12.md)、[ContextManifest v42](contracts/context-manifest-evidence-v42.md)及[使命板 UI](ui/components/mission-board.md) |
-| 修改跨主机运行、持续原生控制、逐工具工作区调用或成员能力选择 | [跨主机执行](architecture/cross-host-execution.md)、[Workspace RPC v1](contracts/workspace-rpc-v1.md)、[Built-in Tool Transport v46](contracts/builtin-tool-transport-v46.md)、[当前理由](versions/v1.72/decisions.md#v1-72-d68)及[B7模型上下文变更](versions/v1.72/model-context-change-loom-run-bundle.md) |
-| 修改共享 Core 运行层、Host、Desktop Web 或独立 Server | [统一 Rust Host](architecture/unified-rust-host.md)、[当前版本](versions/README.md)、[Availability-first Runtime](architecture/availability-first-runtime.md)与[本地隔离流程](development/local-workflow.md) |
-| 修改 Runtime 结构化图片、原生生图自动展示准入、混合临时文件生命周期、Run 图片读取、图片附件 Gallery、消息附件分区/几何或本地图片与飞书显式文件交付边界 | [Runtime 图片架构](architecture/runtime-images.md)、[Runtime Images v5](contracts/runtime-images-v5.md)、[Camp Open Projection v30](contracts/camp-open-projection-v30.md)、[v1.53 交付范围](versions/v1.53/README.md)及[统一图片与文件展示](ui/components/conversation-workspace.md#runtime-图片与消息图片) |
+| 修改跨主机运行、持续原生控制、逐工具工作区调用或成员能力选择 | [跨主机执行](architecture/cross-host-execution.md)、[Workspace RPC v1](contracts/workspace-rpc-v1.md)、[Built-in Tool Transport v46](contracts/builtin-tool-transport-v46.md)、[当前决定](decisions/CURRENT.md)及[上下文变更治理](development/model-context-change-governance.md) |
+| 修改共享 Core 运行层、Host、Desktop Web 或独立 Server | [统一 Rust Host](architecture/unified-rust-host.md)、[当前决定](decisions/CURRENT.md)、[Availability-first Runtime](architecture/availability-first-runtime.md)与[本地隔离流程](development/local-workflow.md) |
+| 修改 Runtime 结构化图片、原生生图自动展示准入、混合临时文件生命周期、Run 图片读取、图片附件 Gallery、消息附件分区/几何或本地图片与飞书显式文件交付边界 | [Runtime 图片架构](architecture/runtime-images.md)、[Runtime Images v5](contracts/runtime-images-v5.md)、[Camp Open Projection v30](contracts/camp-open-projection-v30.md)、[现行交付记录](../LOOM-IMPLEMENTATION.md)及[统一图片与文件展示](ui/components/conversation-workspace.md#runtime-图片与消息图片) |
 | 修改 Thread 成员 Fast、二态控件、可空偏好、绑定代次或单次执行档位 | [Camp Member Fast v3](contracts/camp-member-fast-v3.md)、[Runtime Launch v63](contracts/runtime-launch-and-verification-v63.md)、[Usage v9](contracts/runtime-usage-monitoring-v9.md)、[Thread 会话工作区](ui/components/conversation-workspace.md) |
-| 判断长期架构约束或修改领域、持久化、安全、Runtime 边界 | 先读[当前 Architecture 索引](architecture/README.md)和相关当前 Contract；需要理解取舍时再从[当前决定导航](decisions/CURRENT.md)进入版本理由 |
-| 修改 Domain Command Gateway、`command.result` 持久回放、事件 payload/订阅、`event_log` 回执存储或幂等结果 | [Domain Command Result v1](contracts/domain-command-result-v1.md)、[Core 事务与 Read Side 不变量](architecture/foundational-invariants.md#core-command-transaction)、[Availability-first Runtime](architecture/availability-first-runtime.md)及[v1.53 实施计划](versions/v1.53/implementation-plan.md) |
-| 新增或修改 Version Decision、Architecture、Contract、版本文档或文档路由 | [决策治理与准入](decisions/README.md)、[当前决定导航](decisions/CURRENT.md)、对应目录 README，并运行通用文档门禁；禁止新增数字 ADR |
-| 判断当前版本目标、范围、进度或验收口径 | 从[版本索引中的唯一 `current` 条目](versions/README.md)进入对应版本概览与实施计划 |
+| 判断长期架构约束或修改领域、持久化、安全、Runtime 边界 | 先读[当前 Architecture 索引](architecture/README.md)和相关当前 Contract；需要理解取舍时再从[当前决定导航](decisions/CURRENT.md)读取现行理由 |
+| 修改 Domain Command Gateway、`command.result` 持久回放、事件 payload/订阅、`event_log` 回执存储或幂等结果 | [Domain Command Result v1](contracts/domain-command-result-v1.md)、[Core 事务与 Read Side 不变量](architecture/foundational-invariants.md#core-command-transaction)、[Availability-first Runtime](architecture/availability-first-runtime.md)及[现行实施记录](../LOOM-IMPLEMENTATION.md) |
+| 新增或修改现行决定、Architecture、Contract、验收记录或文档路由 | [决策治理与准入](decisions/README.md)、[当前决定导航](decisions/CURRENT.md)、对应目录 README，并运行通用文档门禁；禁止新增数字 ADR |
+| 判断当前产品目标、范围、进度或验收口径 | 读取[LOOM 架构](loom/LOOM-ARCHITECTURE.md)、[验收规范](loom/LOOM-ACCEPTANCE.md)和[实施记录](../LOOM-IMPLEMENTATION.md) |
 | 修改 public Thread 输入框、发送失败保留、撤回、附件 source refs 或 Desktop-local 编辑状态 | [Camp Composer Draft v19](contracts/camp-composer-draft-v19.md)、[Public Thread Composer 架构](architecture/camp-composer-draft.md)、[Camp Message Send v26](contracts/camp-message-send-v26.md)、[结构化 Mention 与 Atom](ui/components/structured-mentions.md)及[Thread 会话工作区](ui/components/conversation-workspace.md) |
-| 修改公共/单聊输入框上下键历史、本轮内容提取或草稿预览 | [Input History v1](contracts/input-history-v1.md)、[Public Thread Composer 架构](architecture/camp-composer-draft.md)、[Single Chat Architecture](architecture/single-chat.md)及[本版实施与验收](versions/v1.72/input-history-implementation.md) |
+| 修改公共/单聊输入框上下键历史、本轮内容提取或草稿预览 | [Input History v1](contracts/input-history-v1.md)、[Public Thread Composer 架构](architecture/camp-composer-draft.md)、[Single Chat Architecture](architecture/single-chat.md)及[现行实施与验收](../LOOM-IMPLEMENTATION.md) |
 | 修改撤回消息两分钟重新编辑、本机恢复副本或撤回回执核对 | [Message Reedit v1](contracts/message-reedit-v1.md)、[Public Thread Composer 架构](architecture/camp-composer-draft.md)、[Domain Command Result v1](contracts/domain-command-result-v1.md)及[输入历史](contracts/input-history-v1.md) |
 | 修改 Thread 内单聊、私有 Conversation、Single Chat Context/Built-in policy、私有 terminal 路由、结束/取消、Conversation 级待发送队列或单聊 UI | [Single Chat v9](contracts/single-chat-v9.md)、[Single Chat Architecture](architecture/single-chat.md)、[Camp Attachment v11](contracts/camp-attachment-v11.md)、[Thread 会话工作区](ui/components/conversation-workspace.md#camp-内单聊) |
 | 查询已接入与候选 Agent Runtime 的实测兼容性 | [Runtime 兼容性清单](runtime-compatibility.md) |
-| 新增 Agent Runtime、建立真实 Probe、判断 Settings Preview 或主机平台准入边界 | [Agent Runtime 接入与准入 Checklist](development/runtime-integration-checklist.md)、[Runtime Catalog Boundaries](architecture/runtime-catalog-boundaries.md)、[Runtime Platform Admission v2](contracts/runtime-platform-admission-v2.md)、[Runtime 平台安全不变量](architecture/foundational-invariants.md#runtime-platform-security)、[当前 Pi Runtime 版本](versions/v1.39/README.md)、[Pi Parity Matrix](research/pi-runtime-reintegration-parity-matrix.md)、[Kimi Research](research/kimi-code-runtime-research.md)、[Cursor Research](research/cursor-agent-runtime-research.md)及[TRAE Research/Probe](research/trae-cli-runtime/README.md) |
+| 新增 Agent Runtime、建立真实 Probe、判断 Settings Preview 或主机平台准入边界 | [Agent Runtime 接入与准入 Checklist](development/runtime-integration-checklist.md)、[Runtime Catalog Boundaries](architecture/runtime-catalog-boundaries.md)、[Runtime Platform Admission v2](contracts/runtime-platform-admission-v2.md)、[Runtime 平台安全不变量](architecture/foundational-invariants.md#runtime-platform-security)、[内置 Pi 产品决定](decisions/CURRENT.md)、[Pi Parity Matrix](research/pi-runtime-reintegration-parity-matrix.md)、[Kimi Research](research/kimi-code-runtime-research.md)、[Cursor Research](research/cursor-agent-runtime-research.md)及[TRAE Research/Probe](research/trae-cli-runtime/README.md) |
 | 修改 Runtime Usage、监控 collection、Coverage、成本层或设置页运行监控 | [Evidence 与 Usage 不变量](architecture/foundational-invariants.md#evidence-usage)、[Runtime Monitoring 架构](architecture/runtime-monitoring.md)、[Runtime Usage Monitoring v11](contracts/runtime-usage-monitoring-v11.md)及[可采集性审计](research/runtime-monitoring/README.md) |
 | 修改执行台 Run 用量入口或原生 Session 上下文圆环 | [Runtime Execution Metrics v7](contracts/runtime-execution-metrics-v7.md)、[Runtime Monitoring 架构](architecture/runtime-monitoring.md)、[Thread 会话工作区](ui/components/conversation-workspace.md#camp-执行过程)及[最新原生格式兼容验收](research/runtime-monitoring/native-format-compatibility-2026-10-02.md) |
 | 修改 Runtime 子进程启动、主机平台准入、ACP Client FS/Terminal、Thread attachment root、Run tmp writable root、浅检测/深检、模型目录缓存、检查 attempt、公开 Runtime failure/command、运行中 Runtime diagnostic、Session continuation/cold resume、replay quarantine、静态 Installation、`light_ready`/`installed_unverified`、执行期验证或 nullable Runtime version | [Runtime 平台安全不变量](architecture/foundational-invariants.md#runtime-platform-security)、[Runtime 进程与校验不变量](architecture/foundational-invariants.md#runtime-process-verification)、[Runtime 恢复与关闭不变量](architecture/foundational-invariants.md#runtime-recovery-shutdown)、[Managed Runtime Process v2](contracts/managed-runtime-process-v2.md)、[ACP Client Terminal v3](contracts/acp-client-terminal-v3.md)、[Runtime Platform Admission v2](contracts/runtime-platform-admission-v2.md)、[Runtime Launch and Verification v73](contracts/runtime-launch-and-verification-v73.md)、[Thread Published Attachment View](architecture/camp-published-attachment-view.md)及[Runtime Catalog Boundaries](architecture/runtime-catalog-boundaries.md) |
@@ -58,7 +58,7 @@ last_updated: 2026-11-16
 | 修改渠道 Thread 自动命名、来源前缀或手动重命名展示 | [Channel Camp Naming v1](contracts/channel-camp-naming-v1.md)、[Thread 命名不变量](architecture/foundational-invariants.md#camp-lifecycle)、[App Shell 与统一侧栏](ui/components/app-shell-navigation.md) |
 | 新增或修改 Runtime Activity 映射规则 | [Runtime Activity Mapping 维护指南](runtime-activity/README.md)及[Registry](runtime-activity/registry.md) |
 | 修改内置 Agent CLI、IPC、Envelope、receipt、完整结果运输、Single Chat history、定时 Automation、Mission、队员创建、Agent Send 或幂等合同 | [Built-in Tool Transport v46](contracts/builtin-tool-transport-v46.md)、[Built-in 运输不变量](architecture/foundational-invariants.md#skills-builtin-transport)、[Skill Library 与投影不变量](architecture/foundational-invariants.md#skills-library-projection)、[Camp Message Send v26](contracts/camp-message-send-v26.md)及[Current User Attention v10](contracts/current-user-attention-v10.md) |
-| 修改普通用户 `rovai app`、Workspace inspection、Thread/Run 终端自动化、Diagnostic Trial、双 cursor 或诊断 bundle | [User Automation v6](contracts/user-automation-v6.md)、[User Automation Architecture](architecture/user-automation.md)、[Workspace 与动态 Git 不变量](architecture/foundational-invariants.md#camp-workspace)及[当前版本](versions/v1.54/README.md) |
+| 修改普通用户 `rovai app`、Workspace inspection、Thread/Run 终端自动化、Diagnostic Trial、双 cursor 或诊断 bundle | [User Automation v6](contracts/user-automation-v6.md)、[User Automation Architecture](architecture/user-automation.md)、[Workspace 与动态 Git 不变量](architecture/foundational-invariants.md#camp-workspace)及[当前决定](decisions/CURRENT.md) |
 | 修改 Desktop 定时任务、Automation 定义/快照、started/skipped(overlap)、普通 Delivery claim、结果、Owner 通知或 Automation 工作区 | [Scheduled Automation v5](contracts/scheduled-automation-v5.md)、[Scheduled Automation Architecture](architecture/scheduled-automation.md)、[Scheduled Automation 不变量](architecture/foundational-invariants.md#scheduled-automation)及[Automation 工作区](ui/components/automation-workspace.md) |
 | 修改 `camp.search`、`camp.read`、`history.search`、公共读取范围、实时可见性、recipient suppression、撤回过滤、Thread message publication fence 或 Agent read 附件输出 | [Camp History v16](contracts/camp-history-v16.md)、[公共上下文不变量](architecture/foundational-invariants.md#context-public-history)、[History 与寻址不变量](architecture/foundational-invariants.md#collaboration-history-addressing)、[Message Delivery 不变量](architecture/foundational-invariants.md#collaboration-delivery)、[Built-in Tool Runtime](architecture/builtin-tool-runtime.md)及[Public Thread Message/Delivery 架构](architecture/public-a2a-message-delivery.md) |
 | 修改 Memory 在线捕获、complete exact-Scope View、Agent mutation、copyable target、Hearth Review、active body quota、clean break、候选清除、Forget 闭包或审核并发 | [Online Memory Capture 架构](architecture/online-memory-capture.md)、[Memory Capture v3](contracts/memory-capture-v3.md)、[Memory 写入与存储不变量](architecture/foundational-invariants.md#memory-write-store)及[Memory 读取与投影不变量](architecture/foundational-invariants.md#memory-read-projection) |
@@ -81,8 +81,8 @@ last_updated: 2026-11-16
 | 修改 waiting Delivery、目标 Conversation 路由、FIFO batch claim、多输入 AgentRun、input budget、accepted 增量窗口或投递 Profile | [Public Thread Message/Delivery 架构](architecture/public-a2a-message-delivery.md)、[Message Delivery v18](contracts/message-delivery-v18.md)、[ContextManifest 与 Run Facts 不变量](architecture/foundational-invariants.md#context-manifest-run-facts)、[Context Delivery Profile v15](contracts/context-delivery-profile-v15.md)及[ContextManifest v42](contracts/context-manifest-evidence-v42.md) |
 | 修改 Native Session Bootstrap、AgentRun Dynamic Context、`RUN_INPUT`、增量公共窗口、模型可见字段/JSON、遗漏、ContextManifest Evidence、Runtime Input Delivery Evidence 或 Formatter/Manifest/Profile 版本边界 | 先按[核心模型上下文变更治理](development/model-context-change-governance.md)建立独立说明并取得二次确认，再读[Context 当前规范](architecture/foundational-invariants.md#context-session-bootstrap)、[ContextManifest v42](contracts/context-manifest-evidence-v42.md)、[Run Facts v10](contracts/run-facts-v10.md)及当前版本实施计划 |
 | 修改 AgentRun 局部停止入口、直接提交、权威停止状态，实际模型观测、命令/搜索详情、Tool 聚合、持久化输出预算、Runtime Compaction 本地展示、运行中 Runtime diagnostic、首值冻结、默认策略回退、执行台位置偏好、进入恢复或模型展示 | [Runtime Catalog 与 Installation 不变量](architecture/foundational-invariants.md#runtime-catalog-installation)、[产品/执行表面不变量](architecture/foundational-invariants.md#product-execution-surface)、[Runtime Catalog Boundaries](architecture/runtime-catalog-boundaries.md)、[Run Process Detail Surface v57](contracts/run-process-detail-surface-v57.md)、[Camp Open Projection v30](contracts/camp-open-projection-v30.md)及[Thread 会话工作区](ui/components/conversation-workspace.md) |
-| 修改 Runtime-reported 文件操作、阅读操作、Command Diff、AgentRun 文件变化卡片、managed output 排除、归约/读取授权或文件变化呈现 | [Runtime File Change Observation v9](contracts/runtime-file-change-observation-v9.md)、[Runtime File Change Observation 架构](architecture/runtime-file-change-observation.md)、[Evidence/Activity 不变量](architecture/foundational-invariants.md#evidence-canonical-activity)、[Thread 会话工作区](ui/components/conversation-workspace.md)及[v1.64 实施计划](versions/v1.64/implementation-plan.md) |
-| 修改 Thread 文件预览、Files Changed 预览路由、执行过程文件入口、消息文件链接、路径呈现或解析基准、窗口内 Tab 恢复、项目内子文件独立恢复、owner-scoped 附件打开、具体文件能力、预览句柄/分页/Root Grant、HTML 沙箱、root watcher、文件 Tabs 或刷新 | [File Preview v23](contracts/file-preview-v23.md)、[File Preview Architecture](architecture/file-preview.md)、[Thread 文件预览区](ui/components/file-preview.md)、[Thread 会话工作区](ui/components/conversation-workspace.md)、[v1.64 交付范围](versions/v1.64/README.md)及[v1.30 初始实施](versions/v1.30/implementation-plan.md) |
+| 修改 Runtime-reported 文件操作、阅读操作、Command Diff、AgentRun 文件变化卡片、managed output 排除、归约/读取授权或文件变化呈现 | [Runtime File Change Observation v9](contracts/runtime-file-change-observation-v9.md)、[Runtime File Change Observation 架构](architecture/runtime-file-change-observation.md)、[Evidence/Activity 不变量](architecture/foundational-invariants.md#evidence-canonical-activity)、[Thread 会话工作区](ui/components/conversation-workspace.md)及[现行实施记录](../LOOM-IMPLEMENTATION.md) |
+| 修改 Thread 文件预览、Files Changed 预览路由、执行过程文件入口、消息文件链接、路径呈现或解析基准、窗口内 Tab 恢复、项目内子文件独立恢复、owner-scoped 附件打开、具体文件能力、预览句柄/分页/Root Grant、HTML 沙箱、root watcher、文件 Tabs 或刷新 | [File Preview v23](contracts/file-preview-v23.md)、[File Preview Architecture](architecture/file-preview.md)、[Thread 文件预览区](ui/components/file-preview.md)、[Thread 会话工作区](ui/components/conversation-workspace.md)及[现行实施记录](../LOOM-IMPLEMENTATION.md) |
 | 修改 `MEMBER_IDENTITY`、`COLLABORATION_STATE`、peer 选择、Lead 引用、projection digest/inclusion 或 accepted ACK 水位 | [成员投影不变量](architecture/foundational-invariants.md#member-projection)、[Collaboration State v4](contracts/collaboration-state-v4.md)及[Built-in Tool Runtime 架构](architecture/builtin-tool-runtime.md) |
 | 修改诊断自检、单项修复、三态分类、Recovery 或 v5 导出/脱敏 | [Runtime 平台安全不变量](architecture/foundational-invariants.md#runtime-platform-security)、[Diagnostics Center v2](contracts/diagnostics-center-v2.md)及[诊断中心架构](architecture/diagnostics-center.md) |
 | 修改上下文 Gate、内置 Skill 回归、每周任务评测、每日 Trace 导出／统计／分析 | [双轨评测流程](development/evaluation.md)、[Execution Evaluation v15](contracts/execution-evaluation-v15.md)、[User Automation v6](contracts/user-automation-v6.md)与[双轨架构](architecture/execution-evaluation.md) |
@@ -92,10 +92,10 @@ last_updated: 2026-11-16
 | 修改取消、Runtime 清理、Input 发送边界或半取消恢复 | [Cancellation Settlement v2](contracts/cancellation-settlement-v2.md)、[Runtime 恢复与关闭](architecture/foundational-invariants.md#runtime-recovery-shutdown)，再读对应 Input、成员、渠道或退出合同 |
 | 修改运行中网络中断分类、固定退避、online/resume wake、Core 重启、accepted Runtime input、Session/Turn 恢复、失败后隔离门禁或精确 Run Stop | [AgentRun Recovery 架构](architecture/agent-run-recovery.md)、[Runtime 恢复与关闭不变量](architecture/foundational-invariants.md#runtime-recovery-shutdown)、[Network Interruption Recovery v2](contracts/network-interruption-recovery-v2.md)及[Accepted Input Recovery v8](contracts/accepted-input-recovery-v8.md) |
 | 修改主动退出/重启/更新、Core drain、launch/terminal admission、Runtime planned stop、durable shutdown fence、shutdown deadline 或 Desktop child-exit wait | [Camp Composer Draft v19](contracts/camp-composer-draft-v19.md)、[Planned Shutdown 架构](architecture/planned-shutdown.md)、[Runtime 恢复与关闭不变量](architecture/foundational-invariants.md#runtime-recovery-shutdown)及[Planned Shutdown v8](contracts/planned-shutdown-v8.md)；public Composer 不再有 Core Draft fence |
-| 理解历史设计与演进原因 | [版本索引](versions/README.md)及对应历史版本；历史内容不能作为当前约束 |
+| 理解历史设计与演进原因 | 通过 Git 历史追溯；历史内容不能作为当前约束，现行理由见 [CURRENT](decisions/CURRENT.md) |
 | 修改 Renderer UI/UX | 先读根目录[全局设计系统](../DESIGN.md)和[UI 规范索引](ui/README.md)，再按目标读取对应主题、复杂组件、`apps/desktop/.impeccable/surfaces/` brief 与 QA |
 | 修改当前用户名称/头像、个人资料保存或历史作者/结构化提及展示 | [Current User Profile v1](contracts/current-user-profile-v1.md)、[个人资料 UI](ui/components/member-identity.md#当前用户个人资料)与[Current User Mention](ui/components/structured-mentions.md#current-user-mention) |
-| 修改 Windows x64 Desktop、Named Pipe、Job、DACL、data root、Runtime Files Root、Skill copy、NSIS、签名或 Windows 交互差异 | [Windows Desktop Platform](architecture/windows-desktop-platform.md)、[Windows Private Storage v2](contracts/windows-private-storage-v2.md)、[Runtime 平台安全不变量](architecture/foundational-invariants.md#runtime-platform-security)、[v1.05](versions/v1.05/README.md)、[Windows Interaction Delta](ui/windows-interaction-delta.md)及相应当前 Contract |
+| 修改 Windows x64 Desktop、Named Pipe、Job、DACL、data root、Runtime Files Root、Skill copy、NSIS、签名或 Windows 交互差异 | [Windows Desktop Platform](architecture/windows-desktop-platform.md)、[Windows Private Storage v2](contracts/windows-private-storage-v2.md)、[Runtime 平台安全不变量](architecture/foundational-invariants.md#runtime-platform-security)、[Windows Interaction Delta](ui/windows-interaction-delta.md)及相应当前 Contract |
 | 本地运行、测试、Smoke Test 或 macOS 构建 | [开发者指南](development/README.md) |
 | 创建、复用、交接或清理开发用 Git worktree | [Git Worktree 生命周期与清理](development/worktrees.md) |
 
@@ -105,24 +105,19 @@ last_updated: 2026-11-16
 
 ### `docs/decisions/`
 
-保存版本决定的治理、当前理由导航、数字 ADR clean-break 证据与旧 ID 映射。Version Decisions 回答“为什么在该版本作出这个改变、拒绝了什么、主要后果是什么”。
+保存现行决定及其权威路由。复用 `CURRENT.md` 记录用户已经拍板的产品边界，不新建平行决策真源。
 
-- Decisions 不是当前规范或实现真源；当前规范由 Architecture、Contracts、Context、UI 和 Development 直接拥有。
-- 当前版本使用版本内决定 ID；禁止新增数字 ADR 或全局替代图。
-- 历史版本决定冻结，只允许明确勘误、链接或元数据修复。
-- `CURRENT.md` 是人工导航，Manifest/Coverage/Legacy Map 只证明本次迁移和追溯，不创造产品约束。
+- 当前产品取舍由 [CURRENT](decisions/CURRENT.md) 明确；详细结构、字段、UI 与开发流程仍由对应 Architecture、Contracts、UI 和 Development 文档拥有。
+- 决定不是实现或验收结果；每个完成声明必须有代码、测试或实测依据。
+- 不再新增数字 ADR、版本内决定冻结链或历史迁移清单。
 
-完整规则见[版本决策治理](decisions/README.md)。`docs/adr/README.md` 仅为旧目录退役说明。
+完整规则见[现行决策治理](decisions/README.md)。
 
-### `docs/versions/`
+### 历史版本退役
 
-保存各版本的目标、版本内设计过程、实施计划、验收记录和发布范围。
-
-- `lifecycle: current` 的版本可以随实施事实更新。
-- `lifecycle: historical` 的版本是历史快照，不约束当前实现。
-- 重要取舍记录在版本 `decisions.md`；跨版本当前语义必须同时写入真正拥有它的当前权威文档。
-
-完整规则与当前版本指针见 [版本索引](versions/README.md)。
+`docs/versions/` 与旧 220 条历史 ADR 冻结体系已按用户决定正式退役，禁止重新创建文件。
+旧版本背景仅通过 Git 历史追溯，不作为当前约束，也不再执行相对主分支的历史冻结校验。
+真正的测试依赖已迁入 `qualification/schemas/` 和 `qualification/runtime-platform/evidence/`。
 
 ### 其他文档
 
@@ -133,7 +128,7 @@ last_updated: 2026-11-16
 真源。本地开发统一从 [开发者指南](development/README.md) 进入。
 
 `docs/contracts/` 保存字段级、可测试的长期接口合同；`docs/architecture/` 保存跨版本系统结构、
-组件职责和权威边界。版本文档只引用它们，不复制完整协议或长期架构。
+组件职责和权威边界。现行决定只引用它们，不复制完整协议或长期架构。
 
 `docs/postmortems/` 保存中文无责事故复盘、证据与纠正措施跟踪。复盘解释故障如何发生、如何
 降低复发风险；它们不能替代当前架构与合同、当前版本范围或实现证据。
@@ -149,10 +144,10 @@ last_updated: 2026-11-16
 
 不存在一个覆盖所有问题的单一优先级，必须先判断问题类型：
 
-- “为什么选择某个长期边界”：从 Decisions CURRENT 进入相关版本决定。
+- “为什么选择某个长期边界”：读取 Decisions CURRENT 及其现行权威路由。
 - “当前接受设计如何组合”：读取 Architecture；稳定不变量必须由 Architecture、当前 Contract 或其他明确当前权威直接拥有。
 - “精确字段、wire shape、错误和幂等语义”：读取当前 Contract。
-- “当前版本要交付什么、进展如何”：读取当前版本文档。
+- “当前产品要交付什么、进展如何”：读取 LOOM 架构、验收规范和实施记录。
 - “仓库现在实际实现了什么”：检查代码、Migration、测试和可复现验收证据。
 
 如果这些来源不一致，必须明确报告“文档—实现漂移”，指出冲突位置和缺失证据；禁止静默
@@ -161,11 +156,11 @@ last_updated: 2026-11-16
 ## AI 使用规则
 
 1. 先读取本文，再按任务选择最小必要文档集。
-2. 从 Architecture/Contracts 读取当前规范；需要理由时从 Decisions CURRENT 选择相关版本决定，不默认加载全部历史。
-3. 只把版本索引标记的当前版本用于当前范围和状态判断。
-4. 历史版本可用于解释背景，不得覆盖当前权威或当前代码事实。
-5. 引用决定时使用版本内 ID或迁移保留的旧 ADR ID；引用实施状态时同时给出代码、Migration、测试或验收依据。
-6. 新版本、新决定或任何主题文档都使用同一动态门禁；不得为某个 Skill、功能名或版本新增通配例外。
+2. 从 Architecture/Contracts 读取当前规范；需要理由时读取 Decisions CURRENT，不默认加载历史。
+3. 当前范围按 LOOM 架构与用户决定判断，实际状态按实施证据判断。
+4. Git 历史仅解释背景，不得覆盖当前权威或当前代码事实。
+5. 引用现行决定时使用 CURRENT 中的稳定章节；引用实施状态时同时给出代码、测试或验收依据。
+6. 现行文档使用统一门禁：核心文档结构、站内链接完整性与历史目录防回潮；不得添加主题通配例外。
 
 
-消息选文引用变更：先读[已确认上下文说明](versions/v1.56/model-context-change-partial-message-quotes.md)、[Message Quotes v1](contracts/message-quotes-v1.md)与[架构](architecture/message-quotes.md)，再读 Composer/Pending/Single Chat 及会话 UI 合同。
+消息选文引用变更：先读[上下文变更治理](development/model-context-change-governance.md)、[Message Quotes v1](contracts/message-quotes-v1.md)与[架构](architecture/message-quotes.md)，再读 Composer/Pending/Single Chat 及会话 UI 合同。

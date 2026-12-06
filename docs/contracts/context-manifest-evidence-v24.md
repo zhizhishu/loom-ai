@@ -21,4 +21,6 @@ CURRENT_INPUT.attachments 保持 string[]。Shared Message evidence 保存记录
 Migration 156/schema 106 在 v1.59/schema 105 上扩展约束及插入守卫，保留历史内容和回执。
 已冻结 v22/v23 可以按原始 bytes/digest 精确继续；新建必须为 v24。v24 恢复仍校验 Context 本身完整性和绑定身份，
 不能因为附件原文件编辑重新构造冻结消息或 Bootstrap。Runtime 的实际输出目录配置参与现有兼容判断，文件内容不参与。
-Bootstrap v3/Formatter 3 与 Charter revision 6 不变。字段确认及版本轴见[revision 2](../versions/v1.59/model-context-change-editable-attachments.md)。
+Bootstrap v3/Formatter 3 与 Charter revision 6 不变。字段确认及版本轴见revision 2。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

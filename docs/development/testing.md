@@ -124,19 +124,19 @@ Hermes 入口/逻辑 Session、Ready、接受账本、compaction 禁用、lease�
 当前原生验证入口 `node scripts/smoke-hermes-native-session.mjs <official-source> <prepared-python>`
 使用未补丁官方源码、共享测试用户 Home、预先启动 Gateway、隔离 Core/data/Skills/MCP 与受控 Provider。
 最低 Rust 命令 `cargo test --workspace` 与 `cargo test -p rovai-core --features slow-tests,extended-tests --lib hermes`。
-实际结果见 [实施记录](../versions/v1.72/hermes-first-input-implementation.md)，不等同真实付费模型或跨平台验收。
+实际结果见 历史 Hermes 首输入实施记录（版本文档已退役，仅从 Git 历史追溯），不等同真实付费模型或跨平台验收。
 
 Web 长粘贴扩展既有 Host HTTP 与浏览器适配/恢复 owners；schema 161→162 的 DDL 失败回滚
 无法由 HTTP 测试证明，新增一个复用 schema-only fixture 的迁移 owner。准入与最小命令见
-[Web 长粘贴实施记录](../versions/v1.72/web-pasted-text-implementation.md#验证归属)。
+历史 Web 长粘贴实施记录（版本文档已退役，仅从 Git 历史追溯）。
 
 通用环境配置扩展既有环境合并、启动设置事务、检测环境和 Renderer owner；仅 schema 160→161 的
 新增表事务增加独立 owner，覆盖无 key 升级、失败回滚和旧凭据保留。准入理由、fixture 边界及最小命令见
-[通用配置实施记录](../versions/v1.72/shared-environment-implementation.md#验证归属)。
+历史通用配置实施记录（版本文档已退役，仅从 Git 历史追溯）。
 
 退出提醒沿用通知事务/Thread 确认及批量查询规模 owner；本次在原 owner 内覆盖 schema 160、
 手动停止退出候选及按 Thread 展示确认，删除随短亮接口退役的描述断言，不增加 Rust 测试函数。
-修复前失败输入、fixture 成本及最小命令见[中断注意力验收](../versions/v1.72/interruption-attention-validation.md#验证边界与-owner)。
+修复前失败输入、fixture 成本及最小命令见历史中断注意力验收（版本文档已退役，仅从 Git 历史追溯）。
 已存在的单聊终态、retention 和 Portal owner 原地扩展，不新增等价覆盖。
 
 Send 文件输入改动先运行 `cargo test -p rovai-core --bin rovai send_file_`，再运行
@@ -534,7 +534,7 @@ macOS `killpg` 的已退出进程组修正扩展既有
 最小命令：`cargo test -p rovai-core --features extended-tests --lib` 后分别过滤以上 owner，以及
 `managed_process::`、`claude::`、`antigravity::`、`acp::`、`planned_shutdown::`、`continuation_`。
 真实模型、透明代理终止原生进程和隔离数据目录的验收单列于
-[续做可靠性验收](../versions/v1.72/continuation-reliability-verification.md)，不以协议夹具替代真实结果。
+历史续做可靠性验收（版本文档已退役，仅从 Git 历史追溯），不以协议夹具替代真实结果。
 
 ## Run 思考反馈
 
@@ -643,7 +643,7 @@ Open API grant 兑换、独立 CDN 请求无 token、取消与丢失 grant 的 s
 同参数的 `runtime_startup::` 与 `runtime_check_environment::tests::`；冻结 seam 属于 `slow-tests`，
 按既有 owner 单独执行。UI 复用 历史 `test:settings-workspace`（已随旧壳退役，非现行命令），覆盖两种智能体无连接表单、保存一次请求、
 立即结束加载、失败草稿、主题及缩放。已删除专用 API UI/CLI smoke，原生执行回归仍由 Claude/Codex owner 拥有。
-完整退役清单及证据见 [v1.72 实施计划](../versions/v1.72/implementation-plan.md#2026-10-07-移除自定义-api-配置)。
+完整退役清单及证据见 历史 v1.72 实施计划（版本文档已退役，仅从 Git 历史追溯）。
 
 ## 测试层级
 
@@ -1045,7 +1045,7 @@ Electron 夹具验证 Camp-local 草稿在业务投影刷新和重挂载后保�
 
 公共/单聊输入历史曾由 CampOpen 与 `single-chat-panel` Electron 夹具的 `--input-history` 模式验证固定浏览列表、零历史请求、结构化预览、原草稿/Undo 保留、有效输入驱动发送及 pending 变化。旧壳夹具已退役，不再给出可执行的最小命令。现行 `input-history.test.ts` 覆盖独立内容提取、筛选、固定数组、导航边界和退出恢复。
 历史专用 Core 查询及两个 SQLite 测试随生产路径一起退役；消息读取与草稿保存继续由原 owner 覆盖。
-退役依据和验证命令见[实施记录](../versions/v1.72/input-history-implementation.md#验证归属)。
+退役依据和验证命令见历史输入记录实施说明（版本文档已退役，仅从 Git 历史追溯）。
 
 ### Core 可选功能启动回归
 
@@ -1284,7 +1284,7 @@ Vitest owner 负责，窗口/代际释放由 Main 既有 service owner 负责，
 `ROVAI_TEST_CHROME` 指定普通 Chrome 路径；缺失时该项标记未运行，不能宣称跨端验收已通过。
 `ROVAI_HTML_HISTORY_SAMPLE` 和 `ROVAI_HTML_CANVAS_SAMPLE` 可提供两份独立原稿，测试仅复制、核验摘要并验证实际正文与
 子画布联动；`ROVAI_KEEP_HTML_PREVIEW_FIXTURE=1` 保留临时资源和截图。详见
-[v1.58 记录](../versions/v1.58/html-preview-http.md)。
+历史 v1.58 HTML 预览记录（版本文档已退役，仅从 Git 历史追溯）。
 
 ### Web 标签页恢复
 
@@ -1832,7 +1832,7 @@ owner 不经过 MCP wire，`runtime_mcp` 的原生文件 owner 也不拥有 Comm
 非空覆盖、未知/异路径回执、未完成与失败仍无 Diff。修复前成功 write 行数案例失败；无新增 Rust owner。
 Node Mod owner 验证过滤问卷且保留其余 active tools。
 固定官方 1.88 的 active-tools、真实文件回执、warm B 更新和 cold 同 ID 证据记录在
-[实施报告](../versions/v1.72/command-code-native-simplification.md#run-边界与原生能力补齐2026-10-25)。
+历史 Command Code 原生简化实施报告（版本文档已退役，仅从 Git 历史追溯）。
 最小命令沿用 `cargo test -p rovai-core --features extended-tests --lib <owner>`、Node Mod owner 与默认 workspace。
 真实 cwd 与进程父子关系由隔离官方 1.88 控制探针验证：CLI 初始 cwd 与 Session cwd 不同，分别执行
 `session/new` 和同 ID 的 `session/load`，检查 MCP `tools/list` 回执及停止后回收；这不替代历史恢复、

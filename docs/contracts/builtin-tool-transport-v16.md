@@ -57,4 +57,6 @@ an incompatible pre-release store is quarantined rather than mapped.
 - [Camp Identity v1](camp-identity-v1.md)
 - [Camp History Retrieval v3](camp-history-v3.md)
 - [ContextManifest Evidence v18](context-manifest-evidence-v18.md)
-- [ADR-0219 的迁移后决定正文](../versions/v1.10/decisions.md#adr-0219)
+- ADR-0219 的迁移后决定正文
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

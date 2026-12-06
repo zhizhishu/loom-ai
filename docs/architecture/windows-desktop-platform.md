@@ -140,9 +140,11 @@ Signed release qualification requires real Windows 10 22H2 and Windows 11 machin
 
 ## References
 
-- [v1.05 overview](../versions/v1.05/README.md)
+- v1.05 overview
 - [Runtime 平台安全不变量](foundational-invariants.md#runtime-platform-security)
 - [Runtime 平台安全不变量](foundational-invariants.md#runtime-platform-security)
 - [Built-in 运输不变量](foundational-invariants.md#skills-builtin-transport)
 - [Runtime 平台安全不变量](foundational-invariants.md#runtime-platform-security)
 - [Skill Library 与投影不变量](foundational-invariants.md#skills-library-projection)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

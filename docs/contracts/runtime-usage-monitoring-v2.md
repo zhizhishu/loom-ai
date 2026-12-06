@@ -9,7 +9,7 @@ last_updated: 2026-08-17
 # Runtime Usage Monitoring v2
 
 本合同定义 `monitoring.snapshot`、Runtime Usage 解析、五表持久化和 Renderer 的当前长期边界。设计理由见
-[ADR-0205](../versions/v0.99/decisions.md#adr-0205)，组件组合见
+ADR-0205，组件组合见
 [Runtime Monitoring 架构](../architecture/runtime-monitoring.md)。v1 是历史合同，不再是兼容入口。
 
 ## 产品范围
@@ -132,3 +132,5 @@ Tool 内容、路径、credential、native ID 或 Runtime payload。
 Migration 92 删除 Runtime Monitoring v1 的表、trigger 和索引，创建新五表及新 collection epoch。旧数据
 不回填、不双写、不提供 compatibility view；AgentRun、Execution Evidence、Approval、Context、Delivery、
 Recovery 与其他 Core 权威事实完全不受影响。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

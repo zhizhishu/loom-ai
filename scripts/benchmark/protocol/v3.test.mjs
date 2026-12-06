@@ -33,7 +33,7 @@ test('v3 round-trip and content identity are deterministic', async () => {
 })
 
 test('v3 fixture validates against the published JSON Schema', async () => {
-  const schema = JSON.parse(await readFile('docs/versions/v0.53/schemas/benchmark-run-v3.schema.json', 'utf8'))
+  const schema = JSON.parse(await readFile('qualification/schemas/v0.53/benchmark-run-v3.schema.json', 'utf8'))
   const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(schema)
   const run = benchmarkRunFixture()
   assert.equal(validate(run), true, JSON.stringify(validate.errors))

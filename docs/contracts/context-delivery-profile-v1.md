@@ -15,7 +15,7 @@ last_updated: 2026-08-06
 
 本文冻结 AgentRun 公共消息上下文的第一版数值配置、字符计量、选择顺序、模型可见字段和
 ContextManifest 证据。架构理由与替代关系见
-[ADR-0129](../versions/v0.44/decisions.md#adr-0129)。
+ADR-0129。
 
 ## 1. 所有权与版本
 
@@ -245,3 +245,5 @@ payload，不从当前 Profile、消息或 Runtime 限制重新选择。
 10. ACK 跨过省略区间，后续同 Session 不自动补投；
 11. 新 Native Session previous boundary 为 0；
 12. `camp.search` / `camp.read` 可读取 Manifest 上限内已投递和未投递旧消息，但看不到边界后消息。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

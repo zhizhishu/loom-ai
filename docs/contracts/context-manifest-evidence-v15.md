@@ -63,8 +63,10 @@ Session and freshly materialized v15 Manifest are required for later work.
 
 ## References
 
-- [ADR-0200](../versions/v0.94/decisions.md#adr-0200)
+- ADR-0200
 - [Run Facts v1](run-facts-v1.md)
 - [ContextManifest Evidence v14 (historical)](context-manifest-evidence-v14.md)
 - [Context Delivery Profile v3](context-delivery-profile-v3.md)
 - [Gather v2](gather-v2.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

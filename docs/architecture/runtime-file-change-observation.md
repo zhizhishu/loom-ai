@@ -207,8 +207,8 @@ read/write/edit 的唯一原生路径可补齐相对 location；共享 normalize
 - [Runtime File Change Observation v9](../contracts/runtime-file-change-observation-v9.md)
 - [Execution Evidence 与 Canonical Activity 不变量](foundational-invariants.md#evidence-canonical-activity)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
-- [v1.29 决定](../versions/v1.29/decisions.md#v1-29-d08)
-- [V1.29-D13 managed output exclusion](../versions/v1.29/decisions.md#v1-29-d13)
+- v1.29 决定
+- V1.29-D13 managed output exclusion
 
 ### ZCode 原生 NDJSON
 
@@ -216,3 +216,5 @@ read/write/edit 的唯一原生路径可补齐相对 location；共享 normalize
 结构化路径产生 typed operation；只有 Edit 原生 display 中完整、路径一致且 hunk/counter 校验通过的 patch 产生
 unified Diff。Write 参数与 Shell git diff 不能证明已应用的文件 Diff。Native success=true 仍须检查 Shell exitCode
 和 timeout。后续文件汇总、managed output 排除与不可变 Review 读取复用现有 projector，来源保持 ZCode 协议。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

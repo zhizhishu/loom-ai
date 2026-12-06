@@ -102,4 +102,6 @@ can prove at the existing schema.
 - [Camp Published Attachment View v3](camp-published-attachment-view-v3.md)
 - [Camp Attachment v5](camp-attachment-v5.md)
 - [Camp Published Attachment View architecture](../architecture/camp-published-attachment-view.md)
-- [V1.28-D10](../versions/v1.28/decisions.md#v1-28-d10)
+- V1.28-D10
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -24,4 +24,6 @@ Migration **197** 将 schema **146 → 147**：事务内扩展 Manifest、RunInp
 
 完整 payload 容量与领取预算见 [Profile 11/12](context-delivery-profile-v11.md)。这次提升内部字节限额，
 不宣称任何真实 Runtime 或模型已支持未验证的输入量；真实投递记录和未覆盖范围在
-[R4 实施记录](../versions/v1.72/model-context-change-member-routing.md)。
+R4 实施记录。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

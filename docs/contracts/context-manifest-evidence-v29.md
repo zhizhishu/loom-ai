@@ -32,4 +32,6 @@ Manifest 29 冻结 Profile 9 JSON/digest、执行前已接受公屏边界、本�
 
 新写入的公开 AgentRunInput 与 ContextManifest 必须为 29，非 batch（含 Single Chat）仍使用 Formatter/Manifest 26、Profile 6、Run Facts 5。旧 [Manifest 28](context-manifest-evidence-v28.md) 及 payload 只保留审计原字节，不继续派发、恢复、迁移、双读或自动重播；必要时开始新执行或新 Session。Schema migration 172 仅扩展当前写入约束并保留业务行，不回填历史执行。
 
-[独立变更说明 revision 1](../versions/v1.68/model-context-change-public-history-hint.md)固定完整前后结构、兼容策略与二次确认。
+独立变更说明 revision 1固定完整前后结构、兼容策略与二次确认。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -164,4 +164,6 @@ camp_attachment_view_recovery_required
 
 - [Camp Published Attachment View architecture](../architecture/camp-published-attachment-view.md)
 - [Camp Attachment v2](camp-attachment-v2.md)
-- [V1.15-D04](../versions/v1.15/decisions.md#v1-15-d04)
+- V1.15-D04
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

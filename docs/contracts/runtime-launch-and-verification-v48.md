@@ -12,7 +12,7 @@ last_updated: 2026-10-06
 继承 [v47](runtime-launch-and-verification-v47.md) 的启动、审批、平台准入、真实 Host 初始化和恢复边界；
 Claude 模型目录准入以下节为准。本版亦扩展 [v40](runtime-launch-and-verification-v40.md) 的启动设置，
 仅为 Claude Code 与 Codex 提供原生连接配置的读取、编辑和执行接入，不认证中转或模型能力。
-连接配置证据见[本期验收](../versions/v1.72/runtime-custom-api-verification.md)。
+连接配置证据见本期验收。
 
 ## 模型发现与探测容量
 
@@ -218,3 +218,5 @@ Key 只存在原生凭据位置和必要的运行内存／子进程环境中；�
 写入输入不实现 Debug/Serialize，不进入命令回执；解析错误不嵌入原文。输出边界清除已知当前 Key；未知来源不冒充已验证。
 模型能力声明、目录解析成功、本地假服务实测和真实中转能力必须分别记录。没有新增真实服务验收不阻止保存。
 Kimi/Grok 的既有路径、平台准入、Skills、MCP、协作工具、审批与取消保持原合同。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

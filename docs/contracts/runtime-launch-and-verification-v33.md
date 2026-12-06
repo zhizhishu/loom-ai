@@ -128,6 +128,8 @@ Pi 三个平台继续是 `preview / runtime_platform.qualification_evidence_miss
 ## References
 
 - [Runtime Launch and Verification v32（historical）](runtime-launch-and-verification-v32.md)
-- [V1.39-D10](../versions/v1.39/decisions.md#v1-39-d10)
-- [Pi model-context revision 3](../versions/v1.39/model-context-change-pi-managed-system-prompt.md)
+- V1.39-D10
+- Pi model-context revision 3
 - [Pi parity matrix](../research/pi-runtime-reintegration-parity-matrix.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

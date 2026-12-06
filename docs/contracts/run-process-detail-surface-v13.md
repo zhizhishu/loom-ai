@@ -90,4 +90,6 @@ Escape 只把焦点返回对应 Tool `summary`，不关闭 Drawer。底部与 In
 - [Run Process Detail Surface v8（历史）](run-process-detail-surface-v8.md)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
 - [Camp Open Projection v5](camp-open-projection-v5.md)
-- [v1.15 决策记录](../versions/v1.15/decisions.md#v1-15-d02)
+- v1.15 决策记录
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

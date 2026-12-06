@@ -112,9 +112,11 @@ socket/context path、request identity 或完整 Envelope。
 
 ## References
 
-- [ADR-0183: Scope-Identified Agent Memory Revision Targets](../versions/v0.75/decisions.md#adr-0183)
+- ADR-0183: Scope-Identified Agent Memory Revision Targets
 - [Memory Capture v2](memory-capture-v2.md)
 - [Built-in Tool Transport v9 (historical)](builtin-tool-transport-v9.md)
 - [Camp Message Send v6](camp-message-send-v6.md)
 - [Built-in Tool Runtime architecture](../architecture/builtin-tool-runtime.md)
 - [Online Memory Capture architecture](../architecture/online-memory-capture.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

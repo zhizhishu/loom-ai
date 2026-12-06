@@ -19,7 +19,7 @@ Codex MCP 等其他结构化图片同样可以保存，但来源保持未确认�
 conversation/step 的结构化 generatedMedia；最终仍由响应中的 step type/status 和关联字段确认来源。
 固定 loopback、只读、两秒有界，无账号凭据或新进程；查询失败略过图片，不阻止 Run 结算。
 不读 transcript 正文，不扫描 brain、workspace 或 generated_images。真实 wire 与验收边界见
-[v1.37 图片验收](../versions/v1.37/runtime-image-acceptance.md)。
+v1.37 图片验收。
 
 Camp Snapshot/Open 的唯一图片 metadata 查询先过滤 `public_display_source` 闭合集，再执行既有同摘要附件
 过滤与 Run/epoch 分组。历史及当前未确认来源的行保留但不进入 Renderer；因此实时刷新、重开和终态无消息兜底
@@ -50,5 +50,7 @@ CampMessage 或 AgentRun。飞书原生消息和附件可独立重试；这次�
 接口与限额见 [Runtime Images v5](../contracts/runtime-images-v5.md)、投影见
 [Camp Open Projection v25](../contracts/camp-open-projection-v25.md)、展示见
 [Camp 会话工作区](../ui/components/conversation-workspace.md#runtime-图片与消息图片)。混合保存的理由见
-[V1.37-D01](../versions/v1.37/decisions.md#v1-37-d01)，原生生图闭合集与历史 fail-closed 的理由见
-[V1.53-D01](../versions/v1.53/decisions.md#v1-53-d01)。
+V1.37-D01，原生生图闭合集与历史 fail-closed 的理由见
+V1.53-D01。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

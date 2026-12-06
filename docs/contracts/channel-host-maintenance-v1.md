@@ -71,4 +71,6 @@ Main 测试只验证两种 Host 发送直接参数并消费直接响应，不复
 - [Core 权威写入与幂等事务](../architecture/foundational-invariants.md#core-command-transaction)
 - [飞书渠道架构](../architecture/feishu-channel.md)
 - [钉钉渠道架构](../architecture/dingtalk-channel.md)
-- [v1.36 实施记录](../versions/v1.36/implementation-plan.md)
+- v1.36 实施记录
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

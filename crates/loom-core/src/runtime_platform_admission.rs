@@ -8,7 +8,7 @@ use crate::{agent_profile::AdapterKind, platform::HostPlatformKey};
 /// that evidence even when their Adapter identity exists in the Product Catalog.
 /// Every register revision receives a new digest.
 pub const MACOS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION: &str =
-    "sha256:e2c3587b6a605564815e288564b2d53d4bfb406ca9bef8040993c7f93816fb78";
+    "sha256:d5ea2891549d606d3b6f6c384d8fc085cfb467bfa8fa1ebb1d812a0e8f186138";
 
 /// Immutable digest of the sanitized, adapter-scoped Windows x64 evidence.
 /// The source qualifies only the Runtime rows named in that evidence; shared
@@ -34,21 +34,21 @@ pub const PI_WINDOWS_X64_EVIDENCE_REVISION: &str =
 pub const MINIMAX_CODE_MACOS_X64_EVIDENCE_REVISION: &str =
     "sha256:906e763f1cace769603565a07a2cef020b3d47a36030312997eec9be7947a703";
 pub const MINIMAX_CODE_LINUX_X64_EVIDENCE_REVISION: &str =
-    "sha256:f2cb42090a713acf38ca2c98bf374f1c307e0db004a5de2ea6893735075ca06f";
+    "sha256:3658c79fa5afa73f029eaa90208f0e268d9f9f43e6e0fa1b366ac34329404930";
 pub const MINIMAX_CODE_WINDOWS_X64_EVIDENCE_REVISION: &str =
     "sha256:8e6eddd306b3e1d145767f0912facefe4cd255f1e5768e3f2369bc900a566426";
 
 pub const DSH_MACOS_ARM64_EVIDENCE_REVISION: &str =
-    "sha256:017f63a62ceb33a8c03e881e9ace29b9710cb94006f87a2def529c6a31276394";
+    "sha256:dd71b2f77ac67a15edb202515b1577faae25a862d03e6cb7cb05204e181e3071";
 pub const DSH_MACOS_X64_EVIDENCE_REVISION: &str =
     "sha256:de01e77a089da05a3b1f129cdeecd9941628a78bd7a5cd65ccb6baf98f7fb9ac";
 pub const DSH_LINUX_X64_EVIDENCE_REVISION: &str =
-    "sha256:f18337a37996cc0427d23130ae2ce079d4c0946afeb727e9fa4d218a792a48e2";
+    "sha256:650152f89baf1fd4eeff8a8cab753538118b1416aea1bd643f60bd915045f197";
 pub const DSH_WINDOWS_X64_EVIDENCE_REVISION: &str =
-    "sha256:39c8037edac69b899a382e569f2b92135e9f48490b16321726b35375dc6444f0";
+    "sha256:b9487ab252e464c4f3b8b23b5b88bfb1d3d821d83a7d500c1aeef106c63f59a0";
 
 pub const ZCODE_MACOS_ARM64_EVIDENCE_REVISION: &str =
-    "sha256:4c4134d5f68f0633e02d3ade061725d5ff5cfc372d85c345fae10b71ad2badc2";
+    "sha256:562fdd8f53df752832dce2c1cd2e9ffd6a664c6cadd5100feaff294657a56a4b";
 pub const ZCODE_WINDOWS_X64_EVIDENCE_REVISION: &str =
     "sha256:9c40aa1c943bc3b2e823ea2a9a48ac41441a3924190ec46d493135a46b0b00b0";
 
@@ -318,7 +318,7 @@ mod tests {
             format!(
                 "{:x}",
                 Sha256::digest(include_bytes!(
-                    "../../../docs/versions/v1.57/evidence/zcode-macos-arm64-2026-09-10.json"
+                    "../../../qualification/runtime-platform/evidence/zcode-macos-arm64-2026-09-10.json"
                 ))
             )
         );

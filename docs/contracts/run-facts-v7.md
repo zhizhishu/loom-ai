@@ -33,4 +33,6 @@ No public-message boundary from a previous run is recorded for you in this Camp.
 
 `N` 是当前 `(CampId, AgentId)` 上一次有效 accepted ACK 对应 Run **执行前**冻结的公屏尾 sequence。未记录有效边界时使用第二句；内部零值不作为消息序号输出。提示不是已读、已处理或工作完成水位，不是 `camp.read --before` 游标。Core 在新 Run 构造时冻结这句话；同一 Run 恢复复用原始 facts 与 payload。有效 accepted ACK 后即使 Run 被停止，边界也不回退；无效、迟到或非 accepted ACK 不推进。
 
-[独立变更说明 revision 1](../versions/v1.68/model-context-change-public-history-hint.md)记录了完整前后结构与二次确认。
+独立变更说明 revision 1记录了完整前后结构与二次确认。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

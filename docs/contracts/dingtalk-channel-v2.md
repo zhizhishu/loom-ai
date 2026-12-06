@@ -271,4 +271,6 @@ Outbox、Context 或 Attachment。旧 Feishu rows 通过 directory view 原样�
 - [钉钉渠道架构](../architecture/dingtalk-channel.md)
 - [Camp Membership v1](camp-membership-v1.md)
 - [ContextManifest Evidence v22](context-manifest-evidence-v22.md)
-- [v1.36 决策记录](../versions/v1.36/decisions.md)
+- v1.36 决策记录
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

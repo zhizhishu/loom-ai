@@ -11,7 +11,7 @@ last_updated: 2026-10-22
 
 继承 [v68](runtime-launch-and-verification-v68.md)。本版替代环境编辑器的凭据遮蔽、保留标记和独立数量／名称长度限制；
 输入转换只由 Renderer 公共解析函数拥有，Core 持续使用字符串映射。决定理由见
-[V1.72-D56](../versions/v1.72/decisions.md#v1-72-d56)。
+V1.72-D56。
 
 ## Owner 环境读取与保存
 
@@ -44,3 +44,5 @@ Owner Desktop/Web 访问边界、AES-256-GCM 私有存储、revision 冲突、�
 通用与队员合并结果也须满足总容量限制。名称仍须满足 `[A-Za-z_][A-Za-z0-9_]*`，拒绝重复名、NUL 和应用保留名。
 Windows 名称按大写持久化；Claude 显式模型与合并后的 `ANTHROPIC_MODEL` 仍互斥。
 三层优先级、关闭继承、Host 字面值、新进程读取和健康 Warm 生命周期沿用 v68，不进行 Shell 展开。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

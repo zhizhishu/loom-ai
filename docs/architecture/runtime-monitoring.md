@@ -174,7 +174,7 @@ epoch、Database contract `v0.99` 与 projection schema `47`。不存在回填�
 
 - [Evidence 与 Usage 不变量](foundational-invariants.md#evidence-usage)
 - [Runtime Usage Monitoring v11](../contracts/runtime-usage-monitoring-v11.md)
-- [v0.99 implementation plan](../versions/v0.99/implementation-plan.md)
+- v0.99 implementation plan
 - [Runtime monitoring feasibility audit](../research/runtime-monitoring/README.md)
 - [Core 受管内容不变量](foundational-invariants.md#core-managed-content)
 - [Canonical Activity 不变量](foundational-invariants.md#evidence-canonical-activity)
@@ -192,4 +192,6 @@ used/window 不再互为入口条件。支持时机与真实 App 范围见[可�
 
 Run 终态只确认业务已结束，`finalized_at` 不代表统计冻结。Migration 194（schema 144）保留终态去重
 checkpoint，不改写已有数值；失败的后台批次保留待重试。此取舍与正文后台收尾见
-[V1.72-D36](../versions/v1.72/decisions.md#v1-72-d36)。
+V1.72-D36。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

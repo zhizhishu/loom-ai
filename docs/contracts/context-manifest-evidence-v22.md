@@ -136,4 +136,6 @@ digest only admits 21. Native Session Bootstrap bytes, Bootstrap Formatter and S
 - [Feishu Channel v1](feishu-channel-v1.md)
 - [Context Delivery Profile v4](context-delivery-profile-v4.md)
 - [Run Facts v2](run-facts-v2.md)
-- [v1.35 模型上下文变更说明](../versions/v1.35/model-context-change-feishu-external-principal.md)
+- v1.35 模型上下文变更说明
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

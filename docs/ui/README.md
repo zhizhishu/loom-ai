@@ -75,7 +75,7 @@ Brief 只补充页面信息优先级、构图与局部约束。没有匹配 brie
 ## 权威边界
 
 - Architecture / Contract 拥有领域、权限、持久化、Runtime 与恢复语义；从[当前决定路由](../decisions/CURRENT.md)进入。
-- [当前版本](../versions/README.md)拥有范围、进度和实施证据；Version Decisions 保存决定理由。
+- 版本范围、进度和实施证据的原版本索引已退役，只能从 Git 历史取得；当前入口见[当前决定导航](../decisions/CURRENT.md)。Version Decisions 保存决定理由。
 - `DESIGN.md` 拥有全局设计；主题合同拥有完整 Token；组件合同拥有复杂交互；brief 拥有局部构图。
 - 代码与测试证明实现。发现文档—实现漂移时指出双方与本次修复范围；`accepted` 不代表已完成验收。
 

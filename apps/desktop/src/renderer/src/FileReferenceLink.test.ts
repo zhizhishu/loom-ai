@@ -5,7 +5,7 @@ import { FileReferenceText } from './FileReferenceLink'
 import { SafeMarkdown } from './SafeMarkdown'
 
 const examples = [
-  '- Markdown：[v1.30 方案](docs/versions/v1.30/README.md)',
+  '- Markdown：[执行评测契约](docs/contracts/execution-evaluation-v8.md)',
   '- HTML：[成员管理原型](docs/prototypes/camp-member-management/index.html)',
   '- 代码：[预览实现](apps/desktop/src/renderer/src/FilePreviewPane.tsx:1)',
   '- 图片：[Thread 会话截图](docs/assets/readme/camp-conversation.png)',
@@ -33,7 +33,7 @@ describe.each(renderers)('file-link presentation in $name', ({ render }) => {
     expect(markup.match(/<a /gu)).toHaveLength(5)
     expect(markup).not.toContain('<button')
     for (const [label, target] of [
-      ['v1.30 方案', 'docs/versions/v1.30/README.md'],
+      ['执行评测契约', 'docs/contracts/execution-evaluation-v8.md'],
       ['成员管理原型', 'docs/prototypes/camp-member-management/index.html'],
       ['预览实现', 'apps/desktop/src/renderer/src/FilePreviewPane.tsx:1'],
       ['Thread 会话截图', 'docs/assets/readme/camp-conversation.png'],

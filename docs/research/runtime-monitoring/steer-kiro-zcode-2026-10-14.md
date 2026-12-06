@@ -109,7 +109,7 @@ ZCode 在同一原 input/turn 内发送 guide，以精确 queued/drained 事件�
 - Host 收尾后检查自有进程；不启动或写入日常 Rovai 数据。
 
 提示词、Builder、Formatter、RUN_INPUT、historyHint、消息正文、数据库 Schema、UI 均未改变。
-因此没有新的上下文前后差异；已确认的 [R3 对比报告](../../versions/v1.72/model-context-change-steer-shared-input.md)继续适用。
+因此没有新的上下文前后差异；已确认的 R3 对比报告继续适用。
 当前运输合同为 [Message Delivery v15](../../contracts/message-delivery-v15.md)。
 
 ## 失败记录与验证范围
@@ -139,3 +139,5 @@ ZCode 在同一原 input/turn 内发送 guide，以精确 queued/drained 事件�
 
 首次 workspace 回归发现基线中 Runtime 兼容登记摘要与文件不一致，未绕过该门槛；随当前兼容登记
 一起更新摘要后，全量重跑通过。本次只扩展已有 Rust 合同 owner，没有新增或删除 Rust 测试。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

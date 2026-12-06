@@ -9,7 +9,7 @@ last_updated: 2026-08-17
 # Runtime Usage Monitoring v3
 
 本合同定义 `monitoring.snapshot`、Runtime Usage 解析、五表持久化和 Renderer 的当前长期边界。设计理由见
-[ADR-0205](../versions/v0.99/decisions.md#adr-0205)，组件组合见
+ADR-0205，组件组合见
 [Runtime Monitoring 架构](../architecture/runtime-monitoring.md)。v1、v2 是历史合同；v3 不改变持久表或
 Snapshot wire shape，只收紧 OpenCode Token/Cache 语义并增加 Codex public-price projection。
 
@@ -176,3 +176,5 @@ v3 沿用 Migration 92 建立的 Usage schema 2 五表和 Snapshot schema 2；�
 重置 collection epoch。v2 创建的 finalized rows 保持原样；新 Usage 只按 parser version 4 和 v3
 Eligibility 解释。AgentRun、Execution Evidence、Approval、Context、Delivery、Recovery 与其他 Core 权威
 事实完全不受影响。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

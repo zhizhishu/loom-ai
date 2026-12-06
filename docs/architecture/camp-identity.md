@@ -6,7 +6,7 @@ last_updated: 2026-08-27
 
 # Camp Identity Architecture
 
-本架构组合 [ADR-0219 的迁移后决定正文](../versions/v1.10/decisions.md#adr-0219)与
+本架构组合 ADR-0219 的迁移后决定正文与
 [Camp Identity v1](../contracts/camp-identity-v1.md)，说明唯一 Camp identity 在创建、持久化、模型输入、工具、
 本机路径与 Native Session 之间如何流动。字段级格式与拒绝规则归 Contract；选择理由归版本决定。
 
@@ -68,3 +68,5 @@ Run、Turn、Delivery 与 Gather。
 - [Built-in Tool Transport v20](../contracts/builtin-tool-transport-v20.md)
 - [AgentRun Recovery](agent-run-recovery.md)
 - [Built-in Tool Runtime](builtin-tool-runtime.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

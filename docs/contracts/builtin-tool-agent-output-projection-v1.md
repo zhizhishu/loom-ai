@@ -46,6 +46,8 @@ Failure to write diagnostics never expands Agent stdout or changes the safe erro
 
 ## References
 
-- [ADR-0135: Compact Agent Output](../versions/v0.46/decisions.md#adr-0135)
+- ADR-0135: Compact Agent Output
 - [Built-in Tool Runtime architecture](../architecture/builtin-tool-runtime.md)
 - [Camp History Retrieval v1](camp-history-v1.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

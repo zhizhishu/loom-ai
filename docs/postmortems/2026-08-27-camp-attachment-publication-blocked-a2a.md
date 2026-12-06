@@ -392,8 +392,10 @@ projection 或兼容层名义重新引入同一种等待。
 - [Camp Message Send v13](../contracts/camp-message-send-v13.md)
 - [Message Delivery v8](../contracts/message-delivery-v8.md)
 - [Legacy Camp Published Attachment View v4](../contracts/camp-published-attachment-view-v4.md)
-- [v1.29 决定 V1.29-D06](../versions/v1.29/decisions.md#v1-29-d06)
+- v1.29 决定 V1.29-D06
 - [Managed v2 ingest、恢复与回归](../../crates/loom-core/src/managed_attachment.rs)
 - [Agent send 与 14 MiB nonblocking 回归](../../crates/loom-core/src/team_tool.rs)
 - [Runtime attachment admission 与 publication worker](../../crates/loom-core/src/main.rs)
 - [Message Delivery FIFO 与 dispatch](../../crates/loom-core/src/message_delivery.rs)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

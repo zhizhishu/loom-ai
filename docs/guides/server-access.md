@@ -41,7 +41,7 @@ sh install-server.sh --version 0.4.1
 
 0.4.0 已安装程序的更新通道为 `scripts/server-channel.txt`；0.4.1 安装器与程序使用 `scripts/server-release-tag.txt`。本教程固定版本，更新时应同时检查实际 Release 附件与对应渠道指针。
 
-Linux 发布目标为 **GNU x86_64、glibc 2.35，Ubuntu 22.04+ / Debian 12+**，暂不包含 Alpine/musl 和 Linux ARM64。平台与 Runtime 支持状态分别记录，见[当前版本](../versions/README.md)和 [Runtime 兼容性清单](../runtime-compatibility.md)。
+Linux 发布目标为 **GNU x86_64、glibc 2.35，Ubuntu 22.04+ / Debian 12+**，暂不包含 Alpine/musl 和 Linux ARM64。平台与 Runtime 支持状态分别记录：Runtime 状态见 [Runtime 兼容性清单](../runtime-compatibility.md)，当前入口见[当前决定导航](../decisions/CURRENT.md)；原版本索引已退役，版本实施与资格证据只能从 Git 历史取得。
 
 ### 运行账号与数据目录
 

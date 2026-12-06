@@ -26,7 +26,7 @@ MessageDelivery 增加可选 requestedMode 与 inputDeliveryStatus，正文和�
 
 ## Agent 文件引用与发送教学
 
-按已确认的 [R3](../versions/v1.72/model-context-change-send-file-guidance.md)，`rovai send --help`
+按已确认的 R3，`rovai send --help`
 将简单单行正文（包括 Markdown）交给 `--body`；多行或复杂正文通过 `--input-file` 读取。
 发送成功后，Agent 清理自己创建且仅用于本次发送的临时输入；CLI 不自动删除文件。
 附件、正文链接目标、用户已有文件及发送失败或结果未知时的输入不因该规则删除。
@@ -45,3 +45,5 @@ This Thread is connected to an external channel. Local file paths and Runtime im
 Quick Chat/项目共用 Thread 绑定判断，不按当前客户端分支。Single Chat、closed、无绑定和未知 provider 不追加。
 Charter revision 为 23，Binding compatibility 保持 16；已有 Bootstrap 不回写或强制轮换。
 Send 输入/输出 Schema、原路径附件引用、纯附件消息、顺序、权限、生命周期和渠道重试规则保持。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -55,4 +55,6 @@ Claude Code、CodeBuddy 的普通会话与 Single Chat 在用户指令／授权�
 本条替代 [Single Chat v9](single-chat-v9.md) 中对这两个 Runtime 的“专用 Charter 保持原字节”限制，
 其余 Single Chat 输入、权限和历史边界不变。
 
-验证与已确认的完整前后对照见 [v1.72 实施记录](../versions/v1.72/model-context-change-native-background-policy.md)。
+验证与已确认的完整前后对照见 v1.72 实施记录。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

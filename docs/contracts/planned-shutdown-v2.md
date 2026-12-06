@@ -141,7 +141,9 @@ watchdog timing and forced-signal escalation remain v1-compatible.
 ## References
 
 - [Planned Shutdown v1 (historical)](planned-shutdown-v1.md)
-- [ADR-0177](../versions/v0.71/decisions.md#adr-0177)
+- ADR-0177
 - [Planned Shutdown architecture](../architecture/planned-shutdown.md)
 - [Accepted Input Recovery v1](accepted-input-recovery-v1.md)
 - [Run Process Detail Surface v5](run-process-detail-surface-v5.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

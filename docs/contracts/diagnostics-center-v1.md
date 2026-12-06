@@ -10,7 +10,7 @@ last_updated: 2026-08-21
 # Diagnostics Center v1
 
 本文冻结设置诊断中心的 Core Read Model、状态分类、显式修复映射与 v5 导出边界。决策理由见
-[ADR-0148](../versions/v0.51/decisions.md#adr-0148)。
+ADR-0148。
 
 ## 1. `diagnostics.check`
 
@@ -123,3 +123,5 @@ DACL）。Renderer 只可请求宿主文件管理器显示当前 Main session �
 - 修复请求失败：保持报告和问题，不显示成功；
 - Runtime 有界等待到期：保持 `unknown`，不得转换为 `attention` 或 `ok`；
 - Core 无法启动：不构造 DiagnosticsReport，继续使用 Startup Recovery。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

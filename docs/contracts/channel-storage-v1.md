@@ -132,4 +132,6 @@ Migration 124 只接受完整 `Data Contract v1.36 / projection schema 77` 且 M
 - [飞书渠道架构](../architecture/feishu-channel.md)
 - [钉钉渠道架构](../architecture/dingtalk-channel.md)
 - [渠道设置](../ui/components/channel-settings.md)
-- [v1.36 决策记录](../versions/v1.36/decisions.md#v1-36-d04)
+- v1.36 决策记录
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

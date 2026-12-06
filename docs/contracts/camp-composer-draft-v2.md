@@ -162,9 +162,11 @@ schema migration 85 / projection schema 40 增加三个字段。旧 Draft 不伪
 
 ## References
 
-- [ADR-0187](../versions/v0.80/decisions.md#adr-0187)
-- [ADR-0185](../versions/v0.77/decisions.md#adr-0185)
+- ADR-0187
+- ADR-0185
 - [Camp Composer Draft v1（historical）](camp-composer-draft-v1.md)
 - [Camp Attachment v1](camp-attachment-v1.md)
 - [Camp 会话工作区](../ui/components/conversation-workspace.md)
 - [结构化 Mention](../ui/components/structured-mentions.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

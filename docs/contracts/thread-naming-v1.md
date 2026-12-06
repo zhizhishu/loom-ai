@@ -30,4 +30,6 @@ Thread ID 保持 `rvcamp_` + UUIDv7 编码，既有 SQL 表／列、外键、目
 
 Bundled Skills 沿用 [Skills Rebuild v1](skills-rebuild-v1.md) 的启动同步，在原路径更新为随包版本。旧 Bootstrap 里的 Skill 路径仍有效；已冻结投递的 Skill 索引不回写，新 Run 按新版本选取。Skill 名和权限不变。
 
-上下文版本见 [ContextManifest v32](context-manifest-evidence-v32.md)，CLI 见 [Built-in Tool Transport v33](builtin-tool-transport-v33.md)。完整提示词和 Skill 前后文本见[确认稿 r2](../versions/v1.72/thread-rename-comparison.md)，理由见 [V1.72-D07](../versions/v1.72/decisions.md#v1-72-d07)。
+上下文版本见 [ContextManifest v32](context-manifest-evidence-v32.md)，CLI 见 [Built-in Tool Transport v33](builtin-tool-transport-v33.md)。完整提示词和 Skill 前后文本见确认稿 r2，理由见 V1.72-D07。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

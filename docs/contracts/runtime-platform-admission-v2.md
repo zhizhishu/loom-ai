@@ -105,8 +105,8 @@ macOS arm64 保持 Preview；Linux x64 的独立资格见下一节。能力差�
 
 ## References
 
-- [V1.39-D06](../versions/v1.39/decisions.md#v1-39-d06)
-- [V1.49-D02](../versions/v1.49/decisions.md#v1-49-d02)
+- V1.39-D06
+- V1.49-D02
 - [Runtime Launch and Verification v31](runtime-launch-and-verification-v31.md)
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
 - [Runtime compatibility register](../runtime-compatibility.md)
@@ -122,7 +122,7 @@ macOS arm64 保持 Preview；Linux x64 的独立资格见下一节。能力差�
 [Linux x64 目标主机验收归档](../../qualification/runtime-platform/linux-x64-deepseek-harness-v1.json)。macOS arm64、
 Windows 与 Linux 记录各自的独立证据；macOS x64 按仓库既有维护者目标主机验收先例记录明确的实测确认与发布批准，
 不伪称本次提交重跑私密模型会话。普通 Settings/成员选择仍须通过 Machine Installation、认证、版本、模型、Probe 与
-Ready 检查。取舍见 [V1.59-D10](../versions/v1.59/decisions.md#v1-59-d10)。
+Ready 检查。取舍见 V1.59-D10。
 
 ## 7. MiniMax Code Linux x64 qualification
 
@@ -145,8 +145,8 @@ Windows 补验后，Windows x64 同样采用 Preview；Linux x64 的独立 Previ
 
 使用现有公开产品目录与官方安装说明入口，不增加 Renderer 平台白名单、专属门禁或实验标签。
 Command 原生接入及 1.88.0 稳定版下限保持；本次开放不宣称已完成完整 Core/App、Intel 或子代理资格。
-理由见 [V1.72-D60](../versions/v1.72/decisions.md#v1-72-d60)，既有实测与此次验证见
-[Command Code 实施记录](../versions/v1.72/command-code-native-simplification.md)。
+理由见 V1.72-D60，既有实测与此次验证见
+Command Code 实施记录。
 
 ## 9. Command Code Linux Preview
 
@@ -159,7 +159,7 @@ reason 为 `runtime_platform.qualification_evidence_missing`，evidenceRevision 
 [Linux 验收](../research/command-code-runtime/linux-acceptance-2026-10-25.md)。验收范围不继承到其他发行版、
 ARM64、Windows、子代理或未来版本；Preview 不冒充完整平台资格。
 已接受的原生命令非零退出状态差异及公开范围理由见
-[V1.72-D61](../versions/v1.72/decisions.md#v1-72-d61)。
+V1.72-D61。
 
 ## Hermes 初始准入
 
@@ -168,5 +168,7 @@ ARM64、Windows、子代理或未来版本；Preview 不冒充完整平台资格
 安装；兼容策略为 >=0.22.4，不锁 commit，具体能力仍由运行时检查确认。
 [当前合同](hermes-managed-runtime-v1.md)与[验证记录](../research/hermes-runtime/README.md)区分原生共享
 Gateway 的受控验收、此前实现的真实 LLM 证据和未完成矩阵；不由一次 Ready 探测推断完整平台资格。
-初始准入理由见 [V1.72-D62](../versions/v1.72/decisions.md#v1-72-d62)，当前接入边界见
-[V1.72-D67](../versions/v1.72/decisions.md#v1-72-d67)。
+初始准入理由见 V1.72-D62，当前接入边界见
+V1.72-D67。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

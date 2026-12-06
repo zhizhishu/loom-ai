@@ -74,7 +74,8 @@ preflight 必须共用同一个 recent selector、omission predicate 和 Profile
 
 ## References
 
-- [v1.15 已确认模型上下文变更](../versions/v1.15/model-context-change-self-authored-recent-messages.md)
+- v1.15 已确认模型上下文变更
 - [Context Delivery Profile v3](context-delivery-profile-v3.md)
 - [ContextManifest Evidence v19](context-manifest-evidence-v19.md)
 
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

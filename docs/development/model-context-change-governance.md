@@ -26,12 +26,11 @@ Native Session Bootstrap 与 AgentRun Dynamic Context 是 Rovai-ai 的核心模�
 
 ## 实施前必备文件
 
-触发本规则的当前版本必须在 `docs/versions/<current>/` 下保存独立的
-`model-context-change.md`；同一版本存在多个互不相干的调整时可使用
-`model-context-change-<slug>.md`。版本概览 Front Matter 必须声明
-`model_context_change: true`；没有此类变化时声明 `false`。
+触发本规则的变更必须在 `docs/development/context-changes/` 下保存独立的
+`<slug>.md`，并从相关现行合同或实施记录链接进入；不得重建已经退役的历史版本目录。
+PR/实施记录必须显式声明是否影响模型上下文，有影响时引用具体说明与 revision。
 
-每份说明必须独立于版本概览和实施计划，并至少包含：
+每份说明必须独立于现行决定摘要和实施记录，并至少包含：
 
 1. 精确“变更前”内容或结构；
 2. 精确“变更后”内容或结构；
@@ -55,15 +54,19 @@ Native Session Bootstrap 与 AgentRun Dynamic Context 是 Rovai-ai 的核心模�
 - Coding Agent、自动化或实现者不能替开发者自我确认；
 - 未取得确认时可以继续调查和编辑提案文档，但不得修改实现、Schema、当前合同或执行 clean break。
 
-`pnpm docs:check` 会验证当前版本是否显式声明该影响，并在声明为 `true` 时拒绝缺失、未确认、revision
-不一致或缺少前后对照章节的说明。门禁只验证记录完整性；代码评审仍必须核对实际 diff 是否与已确认说明一致。
+`pnpm docs:check` 校验现行核心文档、站内链接和历史目录防回潮，不再遍历版本概览或冻结历史 ADR。
+同时校验 `docs/development/context-changes/` 下已跟踪的现行说明：`document_type: model-context-change`、
+数字 revision、相同的 confirmed_revision、confirmed 状态、非占位确认人、ISO 确认时间，以及非空的
+“变更前／变更后／明确不变／二次确认／验证”章节。没有此类变更时不要求创建空目录。
+未确认提案可以在工作区编辑，但进入现行已跟踪记录时必须满足确认门槛；门禁通过不能替代真实二次确认，
+代码评审仍必须核对实际 diff 与已确认说明一致，禁止用填写字段伪造用户授权。
 
-## 版本收口
+## 变更收口
 
 实现完成后，同一份说明追加实际版本号、迁移结论和验证结果，不重写已经确认的前后合同。若实现偏离说明，先
-更新 revision 并重新二次确认。版本概览的九范围影响表、ADR、Contract、Architecture 与领域词汇仍按各自
+更新 revision 并重新二次确认。现行决定、Contract、Architecture 与领域词汇仍按各自
 治理规则同步；本文件不替代这些长期权威。
 
 ## 真实任务 Gate
 
-上下文选择／截断、模型可见工具输出、共享 Skill 注入或核心 Skill 语义变化使用[双轨评测流程](evaluation.md#上下文改动-gate)的通用集；其他内置 Skill 使用专属小集，共享影响升级通用集。方案中冻结 Case、通过标准、版本和预算，PR 前保留新旧实际执行对照。已有 Skill 引导文档维护与二次确认，CLI 仅验证版本记录，不替开发者作出确认。实现偏差可在有限预算内修正；方案语义改变仍按上文更新 revision 和重新确认。
+上下文选择／截断、模型可见工具输出、共享 Skill 注入或核心 Skill 语义变化使用[双轨评测流程](evaluation.md#上下文改动-gate)的通用集；其他内置 Skill 使用专属小集，共享影响升级通用集。方案中冻结 Case、通过标准、版本和预算，PR 前保留新旧实际执行对照。已有 Skill 引导文档维护与二次确认，CLI 不替开发者作出确认。实现偏差可在有限预算内修正；方案语义改变仍按上文更新 revision 和重新确认。

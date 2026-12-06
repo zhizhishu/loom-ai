@@ -517,13 +517,13 @@ Session Charter 只说明：
 公开 Charter 使用各 Runtime 共用的发送规则，不按 Adapter 追加最终答复提示。Codex binding compatibility
 不再包含专属最终答复指导版本字段；历史冻结 evidence 保持原样。
 
-Charter revision 22 按已确认的 [R2](../versions/v1.72/model-context-change-charter-memory-concision.md)
+Charter revision 22 按已确认的 R2
 精简公共、Single Chat 及 Memory 入口教学。模型文案不要求理解 Core 内部组件；
 发送成功不证明接收者执行的解释留在 `rovai send --help`。Single Chat 仍以当前请求、显式修改条件、
 封闭操作白名单和冻结读取范围约束行为。Memory 索引只提供 locator，依赖条目前用完整 CLI 读取；
 空索引描述启动时点并引导按需搜索，不更改筛选、预算或授权。
 
-Charter revision 23 按已确认的 [R3](../versions/v1.72/model-context-change-send-file-guidance.md)
+Charter revision 23 按已确认的 R3
 将文件交付提示扩展到 Lark、钉钉，正文保持。创建 Bootstrap evidence 时，Core 为存在 active
 `feishu | lark | dingtalk` conversation binding 的 Thread，在静态 CLI Charter 最后一条后、可选 Mission
 约定前追加一条文件交付提示。Quick Chat/Project 共用该 Thread 级判断；Single Chat、closed、无绑定或
@@ -757,3 +757,5 @@ Hermes 在共享 Gateway 的工具侧取得逻辑 Session ID，CLI 不依赖 ACP
 Router、领域校验、回复和回执。没有额外映射表、逐 Session 文件或凭据查询握手。
 当前 Run 在调用受理时固定；旧后台命令首次调用可归后继 Run。未找到唯一活动执行就拒绝。
 其他 Runtime 继续 context.json/lease 运输，细节见 [运输合同](../contracts/builtin-tool-transport-v43.md#hermes-原生会话来源)。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

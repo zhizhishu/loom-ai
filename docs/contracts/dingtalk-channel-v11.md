@@ -96,5 +96,7 @@ Cookie、URL、access token 或远端响应正文。业务恢复仍以原表和 
 - [DingTalk Channel v10](dingtalk-channel-v10.md)
 - [钉钉渠道架构](../architecture/dingtalk-channel.md)
 - [渠道设置](../ui/components/channel-settings.md)
-- [V1.38-D01](../versions/v1.38/decisions.md#v1-38-d01)
+- V1.38-D01
 - [Feishu Channel v15](feishu-channel-v15.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

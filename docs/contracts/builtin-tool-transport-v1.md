@@ -16,7 +16,7 @@ last_updated: 2026-08-07
 describe`、Bootstrap 示例和版本验收必须引用或由本合同生成，不能各自维护变体。
 
 长期架构见 [Built-in Tool Runtime](../architecture/builtin-tool-runtime.md)，决策理由见
-[ADR-0124](../versions/v0.42/decisions.md#adr-0124)。
+ADR-0124。
 
 ## 1. 版本常量
 
@@ -296,3 +296,5 @@ CLI 默认对连接/读取中断使用相同 request 最多重试两次。标准
 v1 不包含 `rovai_team` MCP Server、MCP aliases、MCP schema dialect、Antigravity attachment、
 内置 MCP permission bundle 或 `mcp_legacy`。用户外部 MCP 继续使用 Runtime-native Projection，
 不进入本协议。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

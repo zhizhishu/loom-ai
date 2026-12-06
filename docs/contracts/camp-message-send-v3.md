@@ -157,8 +157,10 @@ The `--to` field description is: `Optional Agent to wake; repeat for multiple re
 
 ## References
 
-- [ADR-0163: Explicit Caller Return and Core-Managed Reply Reference](../versions/v0.62/decisions.md#adr-0163)
+- ADR-0163: Explicit Caller Return and Core-Managed Reply Reference
 - [Message Delivery v2](message-delivery-v2.md)
 - [Built-in Tool Transport v6](builtin-tool-transport-v6.md)
 - [Camp Message Send v2 (historical)](camp-message-send-v2.md)
 - [Public A2A Message and Message Delivery architecture](../architecture/public-a2a-message-delivery.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -115,4 +115,6 @@ Main 复用原 Bot 的 SDK client 发送 `interactive`，使用由 delivery ID �
 - [飞书官方卡片回传交互](https://open.feishu.cn/document/feishu-cards/card-callback-communication)
 - [飞书 Card 2.0 Markdown 与原生 mention](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/content-components/rich-text)
 - [飞书消息创建、大小限制与 UUID 去重](https://open.feishu.cn/document/server-docs/im-v1/message/create)
-- [v1.36 实施计划](../versions/v1.36/implementation-plan.md)
+- v1.36 实施计划
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -151,7 +151,9 @@ display-name alias 和 external MCP boundary 原样继承。
 
 ## References
 
-- [ADR-0191: Agent-Mediated Member Creation and Thirteen-Skill Inventory](../versions/v0.85/decisions.md#adr-0191)
+- ADR-0191: Agent-Mediated Member Creation and Thirteen-Skill Inventory
 - [Built-in Tool Transport v11 (historical)](builtin-tool-transport-v11.md)
 - [Built-in Tool Runtime architecture](../architecture/builtin-tool-runtime.md)
-- [ADR-0056: Controlled Member Avatar Assets](../versions/v0.14/decisions.md#adr-0056)
+- ADR-0056: Controlled Member Avatar Assets
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

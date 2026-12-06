@@ -194,7 +194,7 @@ missing 使用默认；损坏或不可读使用内存默认/规范化结果、�
 - [Desktop Runtime Availability v3](../contracts/desktop-runtime-availability-v3.md)
 - [First-run Onboarding](first-run-onboarding.md)
 - [Bootstrap Shell UI](../ui/components/bootstrap-shell.md)
-- [V1.31 Decisions](../versions/v1.31/decisions.md)
+- V1.31 Decisions
 
 
 ### DeepSeek Harness 闭集迁移
@@ -202,3 +202,5 @@ missing 使用默认；损坏或不可读使用内存默认/规范化结果、�
 Migration 157 只接受精确 v1.59/schema 106 和完整旧 receipt/schema，扩充 Runtime 与 Skill group 闭集后发布
 schema 107。重建保留原行、索引与跨表 trigger，检查受影响表及入向外键；receipt/schema 与数据在同一事务提交。
 新闭集的 metadata 与 receipt 共同参与准入，失败回滚到可重试的旧来源，不重新分配既有自定义 Skills。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

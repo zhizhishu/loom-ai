@@ -75,4 +75,6 @@ Agents 环境变量编辑退役后，Core 为每个非空归档生成独立的 `
 
 - [Runtime 平台安全不变量](foundational-invariants.md#runtime-platform-security)
 - [Diagnostics Center v2](../contracts/diagnostics-center-v2.md)
-- [v0.51 production design](../versions/v0.51/production-design.md)
+- v0.51 production design
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -15,9 +15,9 @@ Runtime Input Delivery accepted evidence 是独立的合同/权威边界，不�
 shape 由 Formatter version 所有，Evidence shape 由 Manifest version 所有；Runtime Input Delivery 是
 投递/ACK authority，并继续携带既有投递 metadata，而不是新的内容版本轴。公共消息、Delivery 和 Context gate 的
 长期边界见 [Public A2A Message 与 Message Delivery](../architecture/public-a2a-message-delivery.md)，
-决策见 [ADR-0132](../versions/v0.45/decisions.md#adr-0132)；权责分层见
-[ADR-0147](../versions/v0.50/decisions.md#adr-0147)，当前 omission Evidence
-shape 见 [ADR-0149](../versions/v0.52/decisions.md#adr-0149) 与
+决策见 ADR-0132；权责分层见
+ADR-0147，当前 omission Evidence
+shape 见 ADR-0149 与
 [ContextManifest Evidence v9](context-manifest-evidence-v9.md)。
 
 ## 1. 不可变配置
@@ -222,3 +222,5 @@ Manifest 的 current boundary，即使部分消息只通过 omission 呈现。Cl
 - 仅正文截断时 omission count 不变化；
 - ACK 后 boundary 单调推进，restart/retry 使用同一 Manifest bytes；
 - Public A2A reply 与普通用户 reply 都遵守同一最多 3 条 closure 上限，不扩大原 recipients。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

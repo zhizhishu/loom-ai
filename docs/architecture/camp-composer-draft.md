@@ -136,4 +136,6 @@ Migration 163 一次性删除旧 **Core** public Composer Draft、未公开 Pend
 
 公开 `@` picker 复用成员交互，完整目录搜索与游标分页不读取来源历史。选中 Atom 的可用性批量查询，
 不会改写其身份或产生草稿 dirty。消息段是发布权威，Context/Steer/History 使用同一个现有正文 projector
-输出定位链接；源删除与 owner 删除各走自身生命周期。取舍见 [V1.72-D58](../versions/v1.72/decisions.md#v1-72-d58)。
+输出定位链接；源删除与 owner 删除各走自身生命周期。取舍见 V1.72-D58。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

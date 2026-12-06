@@ -12,7 +12,7 @@ last_updated: 2026-09-12
 
 本合同拥有当前共享 Axum 网络入口与 Desktop 管理入口。当前只开放只读能力；accepted 不等于
 草稿、上传、真实 Runtime 或三平台安全资格已完成。目标结构与隔离前置条件见
-[统一 Host](../architecture/unified-rust-host.md)，实际完成范围见[版本计划](../versions/v1.59/implementation-plan.md)。
+[统一 Host](../architecture/unified-rust-host.md)，实际完成范围见版本计划。
 
 本文件为被 v2 替代的历史协议。一次性令牌、唯一公开地址与同 UID 隔离前置均不再属于当前模型；
 以 [Host Web v2](host-web-v2.md) 的明确替代条款为准，原证据不改写为通过。
@@ -79,3 +79,5 @@ endpoint、env、headers 或源文件。只读结果清除 availableActions，�
 - `apps/web/src/client.test.ts`：浏览器固定 origin、显式头、拒绝重定向、连接代次与分帧；HTTP 服务测试不能证明客户端行为。
 - `scripts/lib/host-web.test.mjs`：真实 Host 父管道/HTTP/SSE/同一 Core/stop seam，临时目录且不调用模型；纯内存测试不能证明进程所有权。
 - 原 Core transport 测试继续拥有已准入请求、乱序回执与事件缓冲；未创建平行数据库 fixture，也未禁用测试。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

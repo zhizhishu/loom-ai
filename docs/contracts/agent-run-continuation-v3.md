@@ -39,4 +39,6 @@ Migration 190 / schema 140 收敛内部队列来源与序号，既有续做 Deli
 已生成的公开记录不批量删除、隐藏或改写索引；原事件、旧 Run、冻结 Manifest、Runtime 输入和工具回执保留。
 未领取请求继续排队，不重新授权、不重复发布。旧 Core 拒绝新 schema。
 模型模板、字段和会话兼容版本轴保持，不清空原生会话。范围与前后对照见
-[r3](../versions/v1.72/model-context-change-quiet-continuation.md)。
+r3。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

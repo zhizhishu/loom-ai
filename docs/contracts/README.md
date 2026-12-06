@@ -117,7 +117,7 @@ Architecture 解释组件如何组成，Version 概览记录交付范围；它�
 
 ## v1.07 模型上下文确认
 
-[模型上下文 revision 1](../versions/v1.07/model-context-change-a2a-public-only.md) 已二次确认；其五份合同现已
+模型上下文 revision 1 已二次确认；其五份合同现已
 接受并成为下方 current 入口。历史版本继续解释旧 wire，不提供当前产品 reader 或双写兼容。
 
 | 合同 | 权威范围 |
@@ -743,3 +743,5 @@ Architecture 解释组件如何组成，Version 概览记录交付范围；它�
 | [Run Process Detail Surface v1 (historical)](run-process-detail-surface-v1.md) | Scheme C 的逐 AgentRun Run Pulse/Drawer 与四 Tab Inspector；不作为当前 Renderer 入口 |
 
 - [Message Quotes v1](message-quotes-v1.md)：多段消息选文、草稿与不可变输入快照。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

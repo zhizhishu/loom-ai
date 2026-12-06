@@ -87,4 +87,6 @@ AgentRun Formatter 22, ContextManifest 22, Delivery Profile 4, Built-in Tool Tra
 IPC, Envelope, receipt and Agent Output versions are unchanged. The v19 document identity is not a wire-version bump.
 
 Implementation authorization:
-[confirmed revision 1](../versions/v1.37/model-context-change-inline-addressing-teaching.md).
+confirmed revision 1.
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

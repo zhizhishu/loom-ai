@@ -396,7 +396,7 @@ test('task v3 includes unchanged captured files and Gather public returns with e
     const segments = await buildTaskJudgeSegments(args)
     assert.equal(segments.length, 2)
     assert.equal(segments[0].path, 'src/source.mjs')
-    const envelope = JSON.parse(await readFile(new URL('../../docs/versions/v0.34/schemas/artifact-envelope.schema.json', import.meta.url)))
+    const envelope = JSON.parse(await readFile(new URL('../../qualification/schemas/v0.34/artifact-envelope.schema.json', import.meta.url)))
     assert.match(segments[0].segmentId, new RegExp(envelope.$defs.stableId.pattern))
     assert.equal(segments[1].content, body)
     assert.doesNotMatch(JSON.stringify(segments), /FOREIGN_CANARY/)

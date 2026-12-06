@@ -350,9 +350,9 @@ App Shell 在不抢夺焦点的全局浮层中短暂显示实际缩放比例，�
 - [Camp Workspace 不变量](../../architecture/foundational-invariants.md#camp-workspace)
 - [产品与导航不变量](../../architecture/foundational-invariants.md#product-navigation)
 - [Camp 生命周期不变量](../../architecture/foundational-invariants.md#camp-lifecycle)
-- [v0.57 Project remove 实施计划](../../versions/v0.57/implementation-plan.md)
-- [v0.58 实施计划](../../versions/v0.58/implementation-plan.md)
-- [v0.61 实施计划](../../versions/v0.61/implementation-plan.md)
+- v0.57 Project remove 实施计划
+- v0.58 实施计划
+- v0.61 实施计划
 
 ## Jump search and overlay closure
 
@@ -368,3 +368,5 @@ App Shell 在不抢夺焦点的全局浮层中短暂显示实际缩放比例，�
 技能目录。状态/改名不重排，成员/排序变化由 Core 返回相关组完整窗口和总数，删除后正确补位。置顶 Camp
 按 ID 定位，查看更多只读所在组。窗口聚焦/低频完整性恢复仍可读取摘要完整快照，后台完成独立更新所属行。
 接口与恢复边界见 [Navigation Read v1](../../contracts/navigation-read-v1.md)。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

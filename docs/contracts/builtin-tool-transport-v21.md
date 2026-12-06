@@ -55,5 +55,7 @@ committed messages and historical terminal evidence are not rewritten; there is 
 
 - [Camp Attachment v7](camp-attachment-v7.md)
 - [Camp Message Send v14](camp-message-send-v14.md)
-- [Confirmed model-context revision 1](../versions/v1.32/model-context-change-send-external-files.md)
+- Confirmed model-context revision 1
 - [Built-in Tool Runtime](../architecture/builtin-tool-runtime.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

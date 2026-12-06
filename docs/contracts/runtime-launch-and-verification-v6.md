@@ -11,7 +11,7 @@ last_updated: 2026-08-18
 
 本合同继承 [v5](runtime-launch-and-verification-v5.md) 的 launch purpose、light discovery、显式检查、
 execution-deferred verification、权限默认、Prompt fence 与 response-only input ACK，并按
-[ADR-0209](../versions/v1.04/decisions.md#adr-0209)增加 TRAE 冷 Session 恢复。
+ADR-0209增加 TRAE 冷 Session 恢复。
 
 ## 1. Continuation selection
 
@@ -96,6 +96,8 @@ HistoryRestore/ACP resume 失败且当前 prompt 尚未发送时，Core 必须�
 ## References
 
 - [Runtime Launch and Verification v5（历史）](runtime-launch-and-verification-v5.md)
-- [ADR-0209](../versions/v1.04/decisions.md#adr-0209)
+- ADR-0209
 - [Built-in Tool Runtime](../architecture/builtin-tool-runtime.md)
 - [TRAE ACP Probe](../research/trae-cli-runtime/probe/README.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

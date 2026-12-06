@@ -64,7 +64,7 @@ cold resume、Missing-Send、安全和 usage；确定性模型只用于 MCP 生�
 验证并发、A/B/A、Core crash、idle eviction 后 exact resume 与 planned shutdown。全部步骤串行运行在 4 GiB
 cgroup 内，并以 2 GiB 整机可用内存、swap 和 OOM 为停止条件；测试期间没有触发停止条件。
 
-下表逐轴记录当前实现和真实验收；协议未暴露的入口单列为差异，由 [V1.59-D10](../../versions/v1.59/decisions.md#v1-59-d10)接受。
+下表逐轴记录当前实现和真实验收；协议未暴露的入口单列为差异，由 V1.59-D10接受。
 受控 overflow 是错误注入后调用真实原生 summarizer/retry，不宣称自然耗尽 Provider 窗口。
 
 | 能力轴 | 当前证据 / 实现 | 已核对结果 | 明确差异与范围 |
@@ -211,3 +211,5 @@ Missing-Send protocol、Runtime picker 和 configured Camp 共 9 项通过；后
 2026-09-17 的 Linux x64 目标机使用上面的 Linux 构建入口，逐项复跑同一验收集合。平台资格绑定独立
 Linux 归档；它记录实际所测 `0.1.5-rc.2`，产品兼容门槛仍为 `>=0.1.5-rc.2`。这不承诺所有未来版本自动
 通过相同行为，也不外推到 Linux ARM64、musl、macOS x64 或 Windows x64。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -11,7 +11,7 @@ last_updated: 2026-08-17
 
 本合同继承 v3 的 light discovery、按需深检、manager-owned attempt、Probe process owner、TRAE
 execution-deferred verification、ACP continuation、Prompt fence 与 response-only input ACK，并按
-[ADR-0207](../versions/v1.01/decisions.md#adr-0207)冻结 TRAE/Kiro 的队员权限默认与
+ADR-0207冻结 TRAE/Kiro 的队员权限默认与
 Kiro Host 启动映射。
 
 ## 1. Member permission defaults
@@ -116,6 +116,8 @@ permission schema digest 改变时，Core 用新的 `light_ready`（TRAE 仍用 
 ## References
 
 - [Runtime Launch and Verification v3（历史）](runtime-launch-and-verification-v3.md)
-- [ADR-0207](../versions/v1.01/decisions.md#adr-0207)
+- ADR-0207
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
 - [Runtime compatibility evidence](../runtime-compatibility.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

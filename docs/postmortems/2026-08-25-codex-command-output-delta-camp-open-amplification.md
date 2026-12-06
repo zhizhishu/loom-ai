@@ -352,7 +352,7 @@ Cardinality 控制应放在能够安全分类 event、又不会阻断 control �
 - [PR #69：让 command output delta 成为瞬态数据](https://github.com/murray17/rovai-ai/pull/69)
 - [PR #72：在 ingress 丢弃 Codex command output delta](https://github.com/murray17/rovai-ai/pull/72)
 - [PR #63：连续 Tool 分组与两级结果披露](https://github.com/murray17/rovai-ai/pull/63)
-- [V1.28-D12：Command output delta Host-ingress clean break](../versions/v1.28/decisions.md#v1-28-d12)
+- V1.28-D12：Command output delta Host-ingress clean break
 - [当前 Execution Evidence 与 Canonical Activity 不变量](../architecture/foundational-invariants.md#evidence-canonical-activity)
 - [Camp Open Read Path](../architecture/camp-open-read-path.md)
 - [Camp Open Projection v6](../contracts/camp-open-projection-v6.md)
@@ -360,3 +360,5 @@ Cardinality 控制应放在能够安全分类 event、又不会阻断 control �
 - [Runtime Activity Mapping Registry](../runtime-activity/registry.md#command-output-durability-audit)
 - [Codex ingress 实现](../../crates/loom-core/src/codex.rs)
 - [Camp open read-model 实现](../../crates/loom-core/src/read_model.rs)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

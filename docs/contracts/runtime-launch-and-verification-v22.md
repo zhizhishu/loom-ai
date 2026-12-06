@@ -84,4 +84,6 @@ discovery、检查和 AgentRun 均不准入。Settings 的 Agent Runtime 目录�
 - [Runtime Platform Admission v1](runtime-platform-admission-v1.md)
 - [Runtime Catalog Boundaries](../architecture/runtime-catalog-boundaries.md)
 - [Kimi Code Runtime Research](../research/kimi-code-runtime-research.md)
-- [V1.27-D04](../versions/v1.27/decisions.md#v1-27-d04)
+- V1.27-D04
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

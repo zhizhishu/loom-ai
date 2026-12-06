@@ -10,7 +10,7 @@ last_updated: 2026-10-12
 # Runtime Usage Monitoring v9
 
 继承 [v8](runtime-usage-monitoring-v8.md) 的数值语义、去重、归属和读取 wire；以下规则替代同步
-terminal Flush、400ms 尾读和终态删除 checkpoint。取舍见 [V1.72-D36](../versions/v1.72/decisions.md#v1-72-d36)。
+terminal Flush、400ms 尾读和终态删除 checkpoint。取舍见 V1.72-D36。
 
 ## Run 与后台统计
 
@@ -37,3 +37,5 @@ Migration 194 将 projection schema 143 升到 144，只替换终态触发器并
 
 Usage 刷盘锁被占用时，原生终态仍能结算并取得后继 lease。失败刷盘在终态后重试，不丢待写数据；
 同一迟到观察重复到达不增加总量。完成回包本身缺失时仍由用户停止并按需继续，本合同不把静默推断为成功。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

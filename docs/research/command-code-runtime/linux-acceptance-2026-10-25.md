@@ -14,7 +14,7 @@ Host SHA-256 为 `93f86f90195dc4bfc49d4aba872165b01c9e825f3fa64f5423e2ec64c479de
 生产 Server、历史、token、原生配置、QQPW、Sub2API 和 Caddy 均未改变。
 
 本轮目标主机验收完成。公开范围采用既有 Preview，最低要求为官方稳定版 ≥1.88.0；不绑定虚构的 qualified evidenceRevision。
-取舍见 [V1.72-D61](../../versions/v1.72/decisions.md#v1-72-d61)。本页逐项报告已测范围，
+取舍见 V1.72-D61。本页逐项报告已测范围，
 不把单机验收外推为其他发行版、musl、ARM64、Windows、子代理或未来版本的资格。
 
 ## 证据边界
@@ -73,3 +73,5 @@ SQLite null-prototype row 与 JSON object 的断言差异，始终逐字段比�
 
 测试结束后所属 Runtime、MCP 与探测进程为零，临时认证/Provider 配置已删除；原生认证源未改变。
 生产 Server PID 未变化，HTTPS 与 Sub2API、QQPW、Caddy 均正常。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

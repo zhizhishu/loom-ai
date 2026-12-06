@@ -136,4 +136,6 @@ HTTP/路径/权限/状态响应由共享包测试负责；Main 生命周期由 F
 `pnpm test:html-preview` 通过正式 Provider/Pane、Main service、真实 Electron 及普通 Chrome iframe 分别验证 History
 初始化、query 子画布、依赖与诊断。原始两个交互稿通过显式 sample 路径分别验收，摘要、可见内容和画布联动分别记录；
 `pnpm test:file-preview-layout` 保留文件 Tabs、查找、阅读位置及布局回归。具体证据见
-[v1.58 HTML 预览验证](../versions/v1.58/html-preview-http.md)。
+v1.58 HTML 预览验证。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

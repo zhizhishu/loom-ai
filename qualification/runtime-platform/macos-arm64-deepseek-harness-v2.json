@@ -28,7 +28,7 @@
     "platformScope": "macos-arm64 only",
     "priorStableEvidence": {
       "evidenceId": "macos-arm64-deepseek-harness-v1",
-      "sha256": "1ffbc11ca99a2430212153bea02b6982ba03df9952ad299c66c99a2cf94c14c5",
+      "sha256": "44593b888a3d8f217c5f641c56221060a24ff944a26840e1721a5be29f59fad8",
       "preservedAxes": "The original 14-axis Host, Session, Bootstrap, compaction, Skills, MCP, permissions, CLI, usage, recovery and cleanup qualification remains immutable historical evidence."
     },
     "hostFleetNativeLock": {
@@ -77,7 +77,7 @@
     }
   },
   "evidenceSourceSha256": {
-    "qualification/runtime-platform/macos-arm64-deepseek-harness-v1.json": "1ffbc11ca99a2430212153bea02b6982ba03df9952ad299c66c99a2cf94c14c5",
+    "qualification/runtime-platform/macos-arm64-deepseek-harness-v1.json": "44593b888a3d8f217c5f641c56221060a24ff944a26840e1721a5be29f59fad8",
     "docs/research/deepseek-harness-runtime/acp-0.1.5-convergence-evidence.json": "a12a0d461d62fde1dd3a2ec86da4c07ba757c64ae9c72c440cab8519b67ee80a"
   },
   "implementationSourceSha256": {
@@ -103,7 +103,7 @@
   "qualificationBasis": {
     "type": "incremental-target-host-golden-flows",
     "decision": "The v1 14-axis qualification remains the stable base; this v2 artifact binds the 2026-09-16 native-authority, Host-lock and common-Diff convergence without expanding platform scope.",
-    "versionDecision": "docs/versions/v1.59/decisions.md#v1-59-d10"
+    "versionDecision": "historical v1-59-d10 (git history; not current governance)"
   },
   "notQualified": [
     {

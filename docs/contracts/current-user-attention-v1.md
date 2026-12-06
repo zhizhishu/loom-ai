@@ -218,8 +218,10 @@ With an authoritative message locator, callers may verify the boolean through ex
 
 ## References
 
-- [ADR-0165](../versions/v0.65/decisions.md#adr-0165)
+- ADR-0165
 - [Camp Message Send v4](camp-message-send-v4.md)
-- [ADR-0087: Durable In-App Notification Inbox](../versions/v0.28/decisions.md#adr-0087)
+- ADR-0087: Durable In-App Notification Inbox
 - [Current User Mention UI contract](../ui/components/structured-mentions.md#current-user-mention)
-- [v0.65 implementation specification](../versions/v0.65/implementation-spec.md)
+- v0.65 implementation specification
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

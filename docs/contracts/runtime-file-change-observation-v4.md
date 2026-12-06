@@ -58,4 +58,6 @@ Read Side 按 v4、v3、v2、v1 的确定性优先级读取。只有 activity-v4
 - [Runtime File Change Observation v3](runtime-file-change-observation-v3.md)
 - [Runtime File Change Observation 架构](../architecture/runtime-file-change-observation.md)
 - [Runtime Activity Registry](../runtime-activity/registry.md)
-- [v1.55 实施与验收](../versions/v1.55/implementation-plan.md)
+- v1.55 实施与验收
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

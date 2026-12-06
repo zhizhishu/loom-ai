@@ -13,7 +13,7 @@ last_updated: 2026-11-28
 v2 replaces [v1](host-web-v1.md) for new Web sessions. One Core, local management, renewable browser Bearer credentials and tab-scoped editors, bounded admission, CSP and invalidation SSE remain.
 The single-Owner model, directory access, local token rereading and multiple interface origins below supersede v1 restrictions.
 This contract admits the shared Camp write path; it does **not** qualify a platform for secure network release.
-Implementation and remaining acceptance evidence belong to the [version plan](../versions/v1.59/implementation-plan.md).
+Implementation and remaining acceptance evidence belong to the version plan.
 
 ## Product and network trust model
 
@@ -472,3 +472,5 @@ backups are retained; this is not database/schema rollback and does not promise 
 Core admission. The browser retains its ordinary Session and reloads the matching UI after observing a
 changed version. Network interruption is not proof of installation success. Official Release delivery and
 native Windows/Linux restart qualification must be recorded independently of fixture tests.
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

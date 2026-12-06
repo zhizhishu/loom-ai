@@ -38,7 +38,7 @@ Command Code 1.74.1、Cline 3.0.65、两者各自的 sub2api/gpt-6-sol BYOK；�
 macOS 所用 ABI 与身份校验依据 Apple 的
 [libproc 实现](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.c)和
 [内核 proc_info](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c)。
-设计选择与限制由 [V1.72-D26](../../versions/v1.72/decisions.md#v1-72-d26)及
+设计选择与限制由 V1.72-D26及
 [Managed Runtime Process v2](../../contracts/managed-runtime-process-v2.md#macos-acp-descendants)拥有。
 
 ## Packaged App 真实故障矩阵
@@ -88,3 +88,5 @@ Run 正确 failed、retryable=false；未重放原输入，也未把已发送当
 实际调用、显式 set_model、结构化非零退出、可归属 reasoning/Run 费用；overflow+retry、完整 20/200 Host
 压力、完整认证轮换、Linux/Windows/macOS x64 真机矩阵。Windows 交叉检查还被本机缺失 C SDK `assert.h`
 阻断，没有宣称已跨平台编译或验证。以上是明确的剩余范围，不以 fixture、成功握手或单次生成替代。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -9,7 +9,7 @@ last_updated: 2026-10-23
 
 # Message Quotes v1
 
-补充 Camp Composer Draft v12、Pending Camp Input v3、Single Chat v3 与消息读取合同。已确认输入说明：[v1.56 revision 6](../versions/v1.56/model-context-change-partial-message-quotes.md)。
+补充 Camp Composer Draft v12、Pending Camp Input v3、Single Chat v3 与消息读取合同。已确认输入说明：v1.56 revision 6。
 
 ## 归属与快照
 
@@ -54,3 +54,5 @@ CURRENT_INPUT 的 message 保持本轮问题，quotes 为 skills/attachments 同
 无 locator 的旧快照沿用唯一完整匹配；有 locator 但版本不支持、摘要变化或选文不符时，不降级为文本搜索或模糊定位。
 来源仍存在时照常跳到该消息，定位失败只取消精确高亮并给出反馈，不影响引用内容展示、草稿保留、发送或重放。
 布局重排重新计算行矩形；装饰层不改变可复制文本或选区准入。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

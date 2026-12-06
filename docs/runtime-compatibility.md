@@ -29,7 +29,7 @@ owner，不新增 Rust 测试函数；真实二进制验证只覆盖本次启动
 
 当前生产代码已替换私有 Home/专用 Gateway/Hook；用户原生 Home + 官方 ACP + Core 调用时 Run 解析。
 历史条目的旧控制入口、进程树回收与补发保证不再适用。现行边界见
-[合同](contracts/hermes-managed-runtime-v1.md)，本轮验证结果见 [实施记录](versions/v1.72/hermes-first-input-implementation.md)。
+[合同](contracts/hermes-managed-runtime-v1.md)，本轮验证结果见 实施记录。
 macOS arm64 保持 Preview；不使用下面历史路径的通过结果补全本轮未验证能力。
 同日[原生 ACP 观测验证](research/hermes-runtime/README.md#原生-acp-观测验证2026-10-25)确认当前
 官方 0.22.4 未暴露实时压缩完成，usage 是可重置的驻留 Agent 累计值且失败响应缺失；这两项尚未
@@ -44,12 +44,12 @@ Ready 目录已与 FirstPayload 对齐：首条 user 规则、signal-driven/best
 旧输入不重放，原 Session 接受新任务，没有重复公开 Send，受管后代全部回收。
 入口为用户 CLI `hermes-inspect` / `hermes-discard --acknowledge-effects`，未新增聊天恢复按钮。
 证据与失败尝试分别记录在[脱敏恢复摘要](research/hermes-runtime/explicit-unknown-recovery-2026-10-23.json)
-和[实施验证](versions/v1.72/hermes-first-input-implementation.md#合入前补修与显式恢复)。Hermes 仍为 Preview。
+和实施验证。Hermes 仍为 Preview。
 
 ## 2026-10-23 Hermes 首次输入规则
 
 当前 user 层规则投递与完成通知后的下一普通输入恢复，见
-[实施验证](versions/v1.72/hermes-first-input-implementation.md)。下节系统层压缩资格属于调整前路径，
+实施验证。下节系统层压缩资格属于调整前路径，
 不能转移为首条 user 规则永久保留的保证。进程、取消、文件与 usage 的既有证据仍各自保留。
 该阶段真实 Core 的 Steer/取消/Send 通过；强杀后的原生 admission 为 unknown，续轮被安全拒绝。
 该次崩溃续接仍不计通过，保留[原始脱敏记录](research/hermes-runtime/first-input-core-recovery-2026-10-23.json)；
@@ -80,7 +80,7 @@ macOS arm64、ZCode App **3.14.5** / 内核 **0.16.9** 的 create/resume `toolDe
 每组维持同一原生会话。ZCode 后继输入实际重建 Host，OpenCode 后继输入复用 Host。
 这是实际内核加本地脚本化 Provider 的协议验证，不扩大平台或外部模型资格；
 旧版本及自定义 Agent 未实测，OpenCode V1 保持原状。详见
-[本轮验证记录](versions/v1.72/native-questionnaire-verification.md#zcodeopencode-v2-禁用增量2026-10-20)。
+V1.72 验证记录（历史）。
 
 ## 2026-10-20 Qwen 原生问卷禁用
 
@@ -88,7 +88,7 @@ macOS arm64、Qwen **0.25.0** 的 ACP 实测确认 `--exclude-tools=ask_user_que
 移除问卷，普通 Shell 和原生 Session 恢复保留。正式 Core 的新建、后继原生恢复与 Core 重启恢复均通过；
 Kimi **2.1.1** 的 Skip/取消不终止原生整轮执行，Rovai 的未承接问卷失败规则保持。
 这是本地脚本化 Provider 配合真实 CLI 的协议验证，不扩大外部模型或跨平台资格。
-范围、启动 wire 和证据见[本轮增量记录](versions/v1.72/native-questionnaire-verification.md#qwen-启动禁用增量2026-10-20)。
+范围、启动 wire 和证据见 V1.72 增量验证记录（历史）。
 
 ## 2026-10-18 MiniMax Code Linux x64 准入
 
@@ -237,12 +237,12 @@ Claude 新会话的保存指引随关闭消失；旧会话恢复仍可能保留�
 当前实现改为原生 HOME、官方 `--mod`、标准 ACP MCP 与共享 Fleet 的 Native Binding 身份策略。
 上游已支持自定义 BYOK 目录与标准显式选模，旧 1.74/1.79 的该项缺口不再代表 1.88。
 本轮真实 sub2api/gpt-6-sol 的 ACP stdio/HTTP 工具调用与随机回执闭环通过；System Bootstrap 由官方 Mod
-交付。原生同名优先、cwd、env/header 字面量及缺失恢复 ID 的实测见[简化记录](versions/v1.72/command-code-native-simplification.md)。
+交付。原生同名优先、cwd、env/header 字面量及缺失恢复 ID 的实测见简化记录。
 用户原生配置与历史由 CLI 拥有；真实模型证据未覆盖完整 App/平台资格。
 2026-10-25 按 User seq61 开放 macOS arm64 与 x64，采用既有 Preview 准入，保留 1.88.0 稳定版下限；
 同日 Windows x64 与 Linux x64 分别经独立实测后采用 Preview；Linux 的实际范围见
 [Linux 验收](research/command-code-runtime/linux-acceptance-2026-10-25.md)。Windows 的实测和原生 MCP 路径／
-参数、拒绝后无公开最终回复等边界见[实施记录](versions/v1.72/command-code-native-simplification.md#windows-preview-开放2026-10-25)。本次开放没有新增 Intel 或子代理实测结论。
+参数、拒绝后无公开最终回复等边界见实施记录。本次开放没有新增 Intel 或子代理实测结论。
 以下带日期的旧结果作为历史证据保留。
 
 ## 2026-10-09 Cline / Command Code 暂缓公开（User 105）
@@ -313,7 +313,7 @@ Cline 3.0.65 改用 managed System Rule；真实 System B 恰好一次/user B �
 
 ## Command Code 接入实施状态
 
-Command Code 1.64.0 已在 macOS arm64 隔离 Home 与本机模型 fixture 下观察到 headless NDJSON、完整 UUID 精确恢复、Mod 缺失/异常后的继续请求，以及部分原生 Tool/权限事件；细节和复现入口见[研究记录](research/command-code-runtime/README.md)与[Parity Matrix](research/command-code-runtime/parity-matrix.md)。2026-09-25 又用官方 1.65.2、隔离的现有 BYOK 配置和 `sub2api/gpt-6-sol` 真实完成原生生成、同 UUID 续接、read/edit/command 与手动 compact 后恢复；范围及失败语义见[真实 Smoke](research/command-code-runtime/real-byok-smoke-2026-09-25.md)。这些调用没有经过 Rovai AgentRun 或 App Camp。其曾在 v1.68 基线确认的普通 Prompt 引导见[研究提案 revision 3](research/command-code-runtime/prompt-guidance-proposal.md)；合并后的 [revision 4](versions/v1.72/model-context-change-command-code.md)已在 2026-09-27 确认，复用共享 first_payload。以上属于旧 headless 路径；当前产品路径见下段。
+Command Code 1.64.0 已在 macOS arm64 隔离 Home 与本机模型 fixture 下观察到 headless NDJSON、完整 UUID 精确恢复、Mod 缺失/异常后的继续请求，以及部分原生 Tool/权限事件；细节和复现入口见[研究记录](research/command-code-runtime/README.md)与[Parity Matrix](research/command-code-runtime/parity-matrix.md)。2026-09-25 又用官方 1.65.2、隔离的现有 BYOK 配置和 `sub2api/gpt-6-sol` 真实完成原生生成、同 UUID 续接、read/edit/command 与手动 compact 后恢复；范围及失败语义见[真实 Smoke](research/command-code-runtime/real-byok-smoke-2026-09-25.md)。这些调用没有经过 Rovai AgentRun 或 App Camp。其曾在 v1.68 基线确认的普通 Prompt 引导见[研究提案 revision 3](research/command-code-runtime/prompt-guidance-proposal.md)；合并后的 revision 4已在 2026-09-27 确认，复用共享 first_payload。以上属于旧 headless 路径；当前产品路径见下段。
 
 2026-10-04 使用官方 1.66.0 经 Core headless transport 完成真实首次、精确恢复与多工具调用：四个 token 桶的逐调用和与原生 result 完全对齐，最新调用输入独立形成运行中的 Context used。窗口/比例/成本未知；仍无 Product AgentRun 和 App 证据。见[数值验收](research/runtime-monitoring/command-cline-verification-2026-10-04.md)。
 
@@ -543,7 +543,7 @@ Runtime Evidence，不使用 Git 或工作区扫描；因此 path-only、标准 
 `config.toml` 的 `native-fixture`，目录只有配置的原生模型，没有 env 临时模型；TOML 字节保持不变。
 2.1.1 的 resume 成功响应没有 `sessionId` 字段，沿用共享 ACP 对已请求 ID 的处理，不伪造返回字段。
 全程无 `session/prompt`、真实 Key 或模型生成；该结果只证明原生配置、目录与恢复入口，不新增平台资格。
-Core 的旧 env 忽略、变量不注入及正式冷恢复由扩展测试拥有，见[当前实施记录](versions/v1.72/implementation-plan.md#2026-10-10-kimi-官方-provider-配置)。
+Core 的旧 env 忽略、变量不注入及正式冷恢复由扩展测试拥有，见 V1.72 实施记录（历史）。
 
 ### 2026-08-24 Kimi Code macOS x64 准入晋升
 
@@ -1169,7 +1169,7 @@ Skill pass 均覆盖 managed projection、私有 marker、exact task/send help�
 
 这组追溯证据的结论是两类矩阵各 `8/9 pass + 1 blocked`，不是完整 `9/9`。它也不能倒推 v0.70
 在关闭时满足发布门槛；版本状态继续是 `closed_incomplete`。完整执行口径和 smoke 假阴性修正记录在
-[v0.70 实施计划](versions/v0.70/implementation-plan.md)。
+v0.70 实施计划。
 
 ### 历史 v0.47 Transport v4 基线
 
@@ -1228,7 +1228,7 @@ history replay 没有造成第二次 Tool Call 或 nonce，但也不能证明 Pr
 不暴露该计数。该实测是目标 executable/version 的负向 capability 证据，不影响 Copilot 其他已通过的
 Runtime admission 能力，也不把 Session load 提升为旧 Turn reattach。协议、逐 case artifact、raw 脱敏
 ledger 和 digest manifest 见
-[v0.64 P1 实验](versions/v0.64/copilot-native-turn-reconciliation-experiment.md)。
+v0.64 P1 实验。
 
 ## Claude Code 与 ACP 输入确认
 
@@ -1456,9 +1456,9 @@ TRAE 0.120.52 的 builtin Output 与 Copilot 1.0.79 的 binaryResultsForLlm 已�
 Codex、Antigravity、Claude、OpenCode、TRAE、Copilot 六种 Runtime 的图片结果通过隔离 Core 入库/读取。
 Qwen 当前 ACP 只回文字；CodeBuddy/Kimi/Grok 本机工具配置没有返回图片；Kiro/Qoder 本机 Prompt 上游失败。
 Cursor 本机仍为不支持 ACP 的旧版，不升级、不提高准入资格，也不猜测非标准通知中的建议路径。
-各构建、真实生图与读图的区别、失败边界见 [v1.37 验收记录](versions/v1.37/runtime-image-acceptance.md)。
+各构建、真实生图与读图的区别、失败边界见 v1.37 验收记录。
 本观察能力不改变 Session、Usage、活动分类或 Built-in/External MCP 资格。规范见
-[Runtime Images v2](contracts/runtime-images-v2.md)，状态见 [v1.37](versions/v1.37/implementation-plan.md)。
+[Runtime Images v2](contracts/runtime-images-v2.md)，状态见 v1.37。
 
 ## 历史：内置 MCP / Antigravity 专项复核
 
@@ -1477,8 +1477,8 @@ Cursor 本机仍为不支持 ACP 的旧版，不升级、不提高准入资格�
 
 这些历史证据不证明当前 CLI 合同；旧 Plugin、Bridge、permission bundle、`rovai_team`
 保留名与 ambient built-in MCP attachment 都已在 v0.42 删除。单工具历史验收见
-[v0.30](versions/v0.30/README.md)，完整十三工具与 Qualification 结果见
-[v0.31](versions/v0.31/README.md)。
+v0.30，完整十三工具与 Qualification 结果见
+v0.31。
 
 ## 未接入候选与 Settings Preview
 
@@ -1547,8 +1547,8 @@ ADR-0189 只允许 Runtime 设置页追加严格 presentation-only 的 Preview�
 - 平台：macOS arm64 保持 Preview，macOS x64/Windows x64 保持 NotQualified；未冻结的全部资格轴不能由
   已通过的功能流替代，也不把 Preview 称为 First-Class 完成。
 
-逐项证据与剩余资格项见 [v1.57 验收](versions/v1.57/implementation-plan.md)、
-[脱敏证据清单](versions/v1.57/evidence/zcode-macos-arm64-2026-09-10.json)和[接入矩阵](research/zcode-runtime.md)。
+逐项证据与剩余资格项见 v1.57 验收、
+[脱敏证据清单](../qualification/runtime-platform/evidence/zcode-macos-arm64-2026-09-10.json)和[接入矩阵](research/zcode-runtime.md)。
 
 
 ### PR #323 v4：原生环境 Probe 与后台任务生命周期
@@ -1570,7 +1570,7 @@ ADR-0189 只允许 Runtime 设置页追加严格 presentation-only 的 Preview�
 v4 的文件矩阵已重新通过：Read、Write、Edit、空文件与历史投影；Edit 的原生 Diff 为真实 +1/-1，
 Read 不进入 Files Changed，缺少原生 patch 的 Write 不编造行数。独立 Node 进程回归验证 shell close 后的后代仍被管理，
 关闭 Host 回收这些确切组且不触及夹具外独立进程；该测试不等同于任意自行脱离已登记进程组的后代都可回收。
-实际执行记录与长后台服务验收见 [v4 修订证据](versions/v1.57/evidence/zcode-macos-arm64-2026-09-10.json)。
+实际执行记录与长后台服务验收见 [v4 修订证据](../qualification/runtime-platform/evidence/zcode-macos-arm64-2026-09-10.json)。
 本次没有重跑全部历史 Golden Flows，也未验证 x64/Windows 或授予新的平台资格。
 
 
@@ -1591,7 +1591,7 @@ Read 活动可查询，不产生 Files Changed 或修改 Diff；重启 Core 后�
 首轮使用低分辨率点阵字体时，原生 Read 成功但模型误读一个数字，因此该次答案断言失败，未算通过。
 改用清晰系统字体后保留相同准确识别断言并通过。此前撤回的上传方案测试也不计入路径方案证据。
 这只证明当前模型/图片夹具和恢复流程，不代表全部图片格式、上限尺寸或所有模型均完成视觉资格化。
-最终路径实现的本地门禁与脱敏运行摘要见 [v5 修订证据](versions/v1.57/evidence/zcode-macos-arm64-2026-09-10.json)。
+最终路径实现的本地门禁与脱敏运行摘要见 [v5 修订证据](../qualification/runtime-platform/evidence/zcode-macos-arm64-2026-09-10.json)。
 
 ### PR #323 v6：App 账号配置与失败终态
 
@@ -1611,7 +1611,7 @@ Read 活动可查询，不产生 Files Changed 或修改 Diff；重启 Core 后�
 
 `smoke-zcode-account.mjs` 默认要求真实随机 nonce 回复；`--expect-auth-failure` 只验证不可重试的鉴权拒绝
 及没有成功 Final，明确不计为账号生成通过。最终执行结果和未覆盖项见
-[v6 修订证据](versions/v1.57/evidence/zcode-macos-arm64-2026-09-10.json)。用户随后确认免费账号并接受按 zcode-acp
+[v6 修订证据](../qualification/runtime-platform/evidence/zcode-macos-arm64-2026-09-10.json)。用户随后确认免费账号并接受按 zcode-acp
 当前边界先交付 Preview：个人 Coding Plan 原生凭据透传、Start Plan 验证回调明确拒绝。Z.ai/BigModel 的
 配置回归覆盖签名凭据不改写、显式套餐选择、禁用态与公开目录脱敏；个人 Coding Plan 仍无真实订阅验收，
 Start Plan 仍无成功模型回复，不因允许交付而提升能力证据或平台资格。
@@ -1639,3 +1639,5 @@ Windows 与 Linux 的 bundle 资源路径由确定性布局测试覆盖；本轮
 本机日常 ZCode 目前选择 Start Plan。新版独立 app-server 不自动收到官方桌面 App 的账号 Provider snapshot，
 并且人机验证回调未接入，因此该账号不能因 BYOK 成功而标为已验收。旧版 Windows x64 资格证据仍绑定
 当时的官方版本和协议，不构成新版 Windows 结果。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

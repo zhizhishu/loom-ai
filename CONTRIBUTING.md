@@ -45,7 +45,7 @@ and which are historical evidence.
 | [`docs/architecture/`](docs/architecture/) | Long-lived component responsibilities and ownership boundaries |
 | [`docs/contracts/`](docs/contracts/) | Versioned fields, states, errors, wire shapes, and testable behavior |
 | [`docs/decisions/`](docs/decisions/) | Why important decisions were made |
-| [`docs/versions/`](docs/versions/) | Current version scope, implementation plan, and historical versions |
+| [`docs/decisions/CURRENT.md`](docs/decisions/CURRENT.md) | Current product decisions and authority routing; delivery evidence lives in `LOOM-IMPLEMENTATION.md` |
 | [`docs/development/`](docs/development/) | Local development, testing, packaging, and Runtime integration guides |
 | [`docs/ui/`](docs/ui/) | Renderer and interaction contracts |
 | [`docs/research/`](docs/research/) | Runtime research and evidence; not a support promise |

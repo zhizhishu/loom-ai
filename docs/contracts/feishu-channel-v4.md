@@ -132,4 +132,6 @@ Migration 125 将 `Data Contract v1.37 / projection schema 78` 升到 `v1.38 / s
 - [飞书官方 Card JSON 2.0 折叠面板](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/containers/collapsible-panel)
 - [飞书官方 Card JSON 2.0 Markdown](https://open.feishu.cn/document/feishu-cards/card-json-v2-components/content-components/rich-text)
 - [Desktop Runtime Availability v1](desktop-runtime-availability-v1.md)
-- [v1.36 实施计划](../versions/v1.36/implementation-plan.md)
+- v1.36 实施计划
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

@@ -6,7 +6,7 @@ import { validateCatalogedV036Artifact } from './qualification-v036-schema-valid
 
 const SCHEMA_DIRECTORY = resolve(
   import.meta.dirname,
-  '../../docs/versions/v0.34/schemas'
+  '../../qualification/schemas/v0.34'
 )
 const CONTRACT_SCHEMA_DIRECTORY = resolve(
   import.meta.dirname,

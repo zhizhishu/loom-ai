@@ -38,7 +38,7 @@ User 消息 80（`c023f19a-9f1c-4558-b4d4-1bbab3ddffe9`）授权将 Cline 改为
   Bootstrap 字节摘要和原生配置摘要。Run-local 审计字段不参与兼容摘要。临时配置与持久 Session 历史分开。
 - 冻结 Bootstrap B 沿现有 `ContextService` 生成，原样放入原生 Rule；两个 HTML 注释仅保护首尾空白。
   动态 P 仍使用共享 formatter。beforeModel hook 核验完整 B 在 System 恰好一次，所有 hook 返回空控制对象；
-  不贡献 compaction implementation、工具目录或另一份 Charter。见 [模型输入变更记录](../../versions/v1.72/model-context-change-cline-native-hub.md)。
+  不贡献 compaction implementation、工具目录或另一份 Charter。见 模型输入变更记录。
 - cold 从原生 `session.get/messages` 读取完整 ID 和历史，再原样交给 `session.create(initialMessages,
   sessionConfig.sessionId)`；attach-only 不算恢复。缺历史或 ID 不一致直接失败，不猜测旧输入或跨 ACP 迁移。
 - `beforeRun.snapshot.runId` 才承认原生接纳；`run.started` 不作为接纳证据。终态只接受匹配请求的
@@ -221,3 +221,5 @@ Vitest 2605 passed、Node 337 passed / 2 skipped，typecheck、fmt 与面向 `or
 | 其他 ACP Runtime | 官方 ACP | 各自 session/new/load 与权限能力 | 共享 ACP Host；模型/压缩/工具细节和资格仍逐 Runtime 判断 |
 
 以上运输差异不会建立第二套 Thread、身份、Memory、ActionSafety、builtin CLI 或 Usage 产品体系。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

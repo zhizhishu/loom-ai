@@ -80,5 +80,7 @@ body-lookalike fallback remains.
 - [Current User Attention v1](current-user-attention-v1.md)
 - [ContextManifest Evidence v11 (historical)](context-manifest-evidence-v11.md)
 - [Context Delivery Profile v3](context-delivery-profile-v3.md)
-- [ADR-0165](../versions/v0.65/decisions.md#adr-0165)
+- ADR-0165
 - [Built-in Tool Runtime architecture](../architecture/builtin-tool-runtime.md)
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。

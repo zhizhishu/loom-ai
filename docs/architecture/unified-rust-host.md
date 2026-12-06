@@ -6,8 +6,8 @@ last_updated: 2026-10-22
 
 # 统一 Rust Host
 
-本文拥有已确认的 Host 目标结构。实施与平台资格见[当前版本](../versions/README.md)及
-[Runtime 兼容性](../runtime-compatibility.md)，不能由目标结构推断完成。
+本文拥有已确认的 Host 目标结构。实施与平台资格的当前入口见[当前决定导航](../decisions/CURRENT.md)及
+[Runtime 兼容性](../runtime-compatibility.md)，不能由目标结构推断完成；原版本索引已退役，版本实施与资格证据只能从 Git 历史取得。
 现有准入、事务、Runtime 与关闭合同继续有效；新增 wire 合同随对应实现明确发布。
 原生 Server 数据根、初始 CLI 兼容、初始化准入和停止适配由[Host Lifecycle v2](../contracts/host-lifecycle-v2.md)拥有；
 当前受控网络入口由[Host Web v9](../contracts/host-web-v9.md)拥有；未变更的详细边界继续由其继承的 v2 章节定义。
@@ -34,7 +34,7 @@ HTTP 并发不改变领域调度，SSE 不占命令队列，取消与审批不�
 业务事务提交成功后，正文定稿只向既有文本维护任务发出唤醒；命令及回执 replay 不同步读 Run、
 保存正文 Blob 或更新正文 revision。运行期首次定稿及失败重试均由该后台任务拥有，沿用有界退避并发布
 正文更新。正常退出另由[关闭监督器](planned-shutdown.md#6-deadline-与-runtime-reap)提供有界末次落盘机会。正文暂未完成不改变已提交命令或 Run 的结果；执行结束也不等待 Usage 刷盘，详见
-[Usage v11](../contracts/runtime-usage-monitoring-v11.md)与[V1.72-D36](../versions/v1.72/decisions.md#v1-72-d36)。
+[Usage v11](../contracts/runtime-usage-monitoring-v11.md)与V1.72-D36。
 默认新对话队伍、队长和一键创建开关由 Core 在当前数据根统一保存；Desktop 的旧值只导入一次，
 两端经共享偏好适配读取，窗口、外观与导航展示偏好继续各端保存。细节见 [Host Web v2](../contracts/host-web-v2.md#shared-creation-preferences)。
 Desktop-only 窗口、原生交互与更新保留 Electron；基础 Server 不要求 Electron 或 Node。
@@ -196,3 +196,5 @@ Desktop 托管页只读展示版本说明，不提供 Electron updater 代理。
 Server 成功检查后按版本坐标归属发布信息：等于运行版本的日志进入 `currentRelease`，严格高于运行版本的
 候选进入 `availableRelease`，更旧版本不成为候选；失败检查保留已知的新版本。Web 适配器也按版本身份
 归一化旧 Server 的快照，日志页签只选择阅读内容，不决定下载或官方发布页链接的目标。
+
+> 历史来源说明：本文引用的版本决定、实施计划与验收证据原属已退役的 docs/versions 目录，当前文档树不再提供，只能从 Git 历史取得；这些历史标签与结论不代表当前实现、验收或资格状态。
