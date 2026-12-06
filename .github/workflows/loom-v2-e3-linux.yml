@@ -118,7 +118,7 @@ jobs:
             exit 1
           fi
           tap=/tmp/runtime-missing-hint.tap
-          ROVAI_TEST_CHROME="$chrome" NODE_OPTIONS='--test-reporter=tap' node --test scripts/lib/runtime-missing-hint.test.mjs | tee "$tap"
+          LOOM_TEST_CHROME="$chrome" NODE_OPTIONS='--test-reporter=tap' node --test scripts/lib/runtime-missing-hint.test.mjs | tee "$tap"
           if ! grep -Eq '^# skipped 0$' "$tap"; then
             echo "::error::The runtime missing-install hint acceptance was skipped; a skipped browser test is not a pass." >&2
             exit 1
@@ -207,7 +207,7 @@ jobs:
           mkdir -p "$evidence"
           tap="$evidence/node-pair-tls-tap.txt"
           rm -f "$tap"
-          export ROVAI_HOST_BIN="$PWD/target/debug/loom-host"
+          export LOOM_HOST_BIN="$PWD/target/debug/loom-host"
           # set +e so the pipeline's exit code is inspected instead of aborting the step.
           set +e
           node --test --test-force-exit --test-reporter=tap --test-timeout=420000 scripts/lib/loom-v2-node-pair-tls.test.mjs 2>&1 | tee "$tap"
@@ -342,7 +342,7 @@ jobs:
           grep -q 'LOOM_COMPUTER_HELPER=' out/linux-personal-verify/loom-personal-linux-x64/Manage-Loom.sh
           grep -q 'LOOM_COMPUTER_AGENT_PYTHON=' out/linux-personal-verify/loom-personal-linux-x64/Manage-Loom.sh
           grep -q 'LOOM_COMPUTER_AGENT_BRIDGE=' out/linux-personal-verify/loom-personal-linux-x64/Manage-Loom.sh
-          grep -q 'ROVAI_EMBEDDED_DSH_ROOT' out/linux-personal-verify/loom-personal-linux-x64/Manage-Loom.sh
+          grep -q 'LOOM_EMBEDDED_DSH_ROOT' out/linux-personal-verify/loom-personal-linux-x64/Manage-Loom.sh
           test -x out/linux-personal-verify/loom-personal-linux-x64/runtime/dsh/dsh
           test -f out/linux-personal-verify/loom-personal-linux-x64/runtime/dsh/dsh-runtime-bundle.json
           test -x out/linux-personal-verify/loom-personal-linux-x64/runtime/dsh/node/node
@@ -441,10 +441,10 @@ jobs:
           rm -rf "$evidence"
           mkdir -p "$evidence"
           tap="$evidence/paired-device.tap"
-          ROVAI_HOST_BIN="$PWD/target/debug/loom-host" \
-          ROVAI_WEB_UI="$PWD/out/server/linux-x64/web-ui" \
-          ROVAI_TEST_CHROME="$chrome" \
-          ROVAI_PAIRED_OUTPUT="$evidence" \
+          LOOM_HOST_BIN="$PWD/target/debug/loom-host" \
+          LOOM_WEB_UI="$PWD/out/server/linux-x64/web-ui" \
+          LOOM_TEST_CHROME="$chrome" \
+          LOOM_PAIRED_OUTPUT="$evidence" \
           NODE_OPTIONS='--test-reporter=tap' \
           node --test scripts/lib/host-web-paired-device.test.mjs | tee "$tap"
           if ! grep -Eq '^# skipped 0$' "$tap"; then

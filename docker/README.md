@@ -1,6 +1,6 @@
 # LOOM Host + Web container — candidate
 
-A Linux x64 container for the **standalone Rovai Server**: the native
+A Linux x64 container for the **standalone LOOM Server**: the native
 `loom-server` Host plus its matching WebUI, bundled Skill library and native Pi runtime.
 
 This is a **release-profile candidate build, not a release**, and it is deliberately
@@ -10,19 +10,19 @@ narrow. Read the non-claims before relying on it.
 
 | Path | Content |
 | --- | --- |
-| `/opt/rovai/loom-server` | Native standalone Server entrypoint (root-owned, read-only) |
-| `/opt/rovai/loom-host`, `/opt/rovai/loom` | Compatibility binary and the `loom` Agent CLI |
-| `/opt/rovai/web-ui/` | Matching WebUI build (the Server requires it beside the binary) |
-| `/opt/rovai/skills/` | Bundled Skill resources (`cli-operations/SKILL.md` is required at startup) |
-| `/opt/rovai/runtime/pi/` | Verified native Pi bundle, including `pi-bundle.json` and executable `node/node` |
+| `/opt/loom/loom-server` | Native standalone Server entrypoint (root-owned, read-only) |
+| `/opt/loom/loom-host`, `/opt/loom/loom` | Host entrypoint and the `loom` Agent CLI |
+| `/opt/loom/web-ui/` | Matching WebUI build (the Server requires it beside the binary) |
+| `/opt/loom/skills/` | Bundled Skill resources (`cli-operations/SKILL.md` is required at startup) |
+| `/opt/loom/runtime/pi/` | Verified native Pi bundle, including `pi-bundle.json` and executable `node/node` |
 | `/usr/local/bin/node` | Symlink to the bundled Node runtime (Node ≥ 22) |
-| `/opt/rovai/scripts/loom-canvas/`, `/opt/rovai/node_modules/` | Canvas compiler and its packaged dependencies |
-| `/opt/rovai/manifest.json`, `linux-abi.json` | Package provenance and the recorded GLIBC ≤ 2.35 ABI report |
+| `/opt/loom/scripts/loom-canvas/`, `/opt/loom/node_modules/` | Canvas compiler and its packaged dependencies |
+| `/opt/loom/manifest.json`, `linux-abi.json` | Package provenance and the recorded GLIBC ≤ 2.35 ABI report |
 | `/data` | Data root, pre-owned by uid 10001 (mount a volume here) |
 
 Runtime identity: **uid/gid 10001**, `HOME=/home/loom`, `STOPSIGNAL SIGTERM`,
 port **8767**, `HEALTHCHECK` on the public `GET /`.
-`ROVAI_EMBEDDED_PI_ROOT=/opt/rovai/runtime/pi` selects the bundled Pi runtime.
+`LOOM_EMBEDDED_PI_ROOT=/opt/loom/runtime/pi` selects the bundled Pi runtime.
 Office preview tools (LibreOffice and Poppler) are included; build tools
 `npm`, `pnpm`, `cargo`, `rustc` and `python3` are absent from the runtime image.
 
@@ -33,11 +33,19 @@ Office preview tools (LibreOffice and Poppler) are included; build tools
   call or an end-to-end Pi agent turn.
 - **Other agent Runtimes are not bundled.** Core does not install Claude Code or
   Codex; their availability still depends on separate installation.
-- **No automatic authentication.** There is no default token, no token accepted
-  from the environment, and no seeded Owner session. The entrypoint refuses
-  `ROVAI_TOKEN`, `ROVAI_SERVER_TOKEN`, `ROVAI_WEB_TOKEN` and `ADMIN_TOKEN`.
+- **No automatic authentication.** There is no default token, no token
+  environment variable is read at all, and no seeded Owner session. The Owner
+  token is minted on first start and lives only in `/data/web-auth.json`;
+  nothing in the image consumes a token from the environment.
 - **Not a release channel.** No `latest` tag, no draft GitHub Release, no channel
   pointer promotion, no upgrade path from `scripts/server-release-tag.txt`.
+- **New installation only.** This candidate is not an upgrade of any earlier
+  installation and performs no data migration: it never adopts, reads, repairs
+  or deletes a data root from an earlier installation, and the database, Owner
+  token, sessions, pairings and node identities stored there are not reused.
+  Start from a new, empty volume and sign in / pair again. The exclusion applies
+  only to that earlier generation: a later LOOM candidate may keep using this
+  candidate's data root.
 - **Single Owner, trusted self-hosted Host.** No same-UID isolation claim.
 - Feishu/DingTalk channels are Desktop-only; they do not exist on the standalone
   Server.
@@ -80,11 +88,16 @@ existing tag. No `latest`.
 
 ## Run
 
+This is a fresh installation, not an upgrade. The image and this document have
+no path from an earlier installation generation: nothing here imports that
+database, Owner token, session, pairing or node identity, and nothing cleans it
+up either. Mount a **new, empty** volume at `/data`.
+
 Publish only to host loopback; the Server speaks plain HTTP on 8767 unless you
 put TLS or a private network (Tailscale, VPN) in front of it:
 
 ```sh
-docker volume create loom-data
+docker volume create loom-data          # a new, empty volume
 docker run -d --name loom \
   -p 127.0.0.1:8767:8767 \
   -v loom-data:/data \
@@ -94,6 +107,11 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8767/   # 200, publi
 
 Then open `http://127.0.0.1:8767/` and log in with the Owner token.
 
+On a host that already has a `loom-data` volume from an earlier installation,
+create a differently named volume (for example `loom-data-2026`), mount that at
+`/data` instead, and start from scratch: the old volume's contents are neither
+read, migrated nor deleted.
+
 ### Read the Owner token
 
 The token is created on first start and stored only in
@@ -101,7 +119,7 @@ The token is created on first start and stored only in
 banner never prints it, and the workflow never reads it:
 
 ```sh
-docker exec loom /opt/rovai/loom-server --data-dir /data token
+docker exec loom /opt/loom/loom-server --data-dir /data token
 ```
 
 Treat that stdout as a secret: do not paste it into CI logs, issues, URLs or
@@ -122,7 +140,7 @@ subcommands (`token`, `paths`, `node-*`).
 
 ### Behaviour you can rely on
 
-- `/data` holds `rovai.sqlite`, `mcp.json`, `skills/`, `instances/<key>/runtime-files/`,
+- `/data` holds `loom.sqlite`, `mcp.json`, `skills/`, `instances/<key>/runtime-files/`,
   `logs/server.log` and `web-auth.json`. Back up the whole root, not just the
   database, while the Server is stopped.
 - A second Host on the same data root refuses to start (`owned_by_active_core`).
@@ -142,7 +160,7 @@ the existing Server entry/lifecycle/Web/install tests, the packaged ABI gate,
 `scripts/smoke-linux-server.py` as uid 10001 inside the image (WebUI, auth,
 bundled Skills, exclusive data root, durable SIGTERM, restart persistence),
 runtime image uid 10001, Pi manifest and executable Node presence, Node ≥ 22,
-`node --check /opt/rovai/scripts/loom-canvas/compile-canvas.mjs`, absence of
+`node --check /opt/loom/scripts/loom-canvas/compile-canvas.mjs`, absence of
 `npm pnpm cargo rustc python3`, and container
 acceptance (unauthenticated `GET /` = 200, unauthenticated API = 401,
 `docker stop` exit 0). A run is only evidence for the commit it names; nothing

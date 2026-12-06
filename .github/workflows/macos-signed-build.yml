@@ -92,11 +92,11 @@ jobs:
             exit 1
           }
 
-          P12_PATH="$RUNNER_TEMP/rovai-release-signing.p12"
-          CERT_PEM="$RUNNER_TEMP/rovai-release-signing.pem"
-          API_KEY_PATH="$RUNNER_TEMP/rovai-notarization-key.p8"
-          G2_CERT_PATH="$RUNNER_TEMP/rovai-developer-id-g2.cer"
-          KEYCHAIN_PATH="$RUNNER_TEMP/rovai-signing.keychain-db"
+          P12_PATH="$RUNNER_TEMP/loom-release-signing.p12"
+          CERT_PEM="$RUNNER_TEMP/loom-release-signing.pem"
+          API_KEY_PATH="$RUNNER_TEMP/loom-notarization-key.p8"
+          G2_CERT_PATH="$RUNNER_TEMP/loom-developer-id-g2.cer"
+          KEYCHAIN_PATH="$RUNNER_TEMP/loom-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
           DEFAULT_KEYCHAIN="$(security default-keychain -d user | tr -d '"')"
 
@@ -190,11 +190,11 @@ jobs:
           set +x
           set +e
 
-          P12_PATH="$RUNNER_TEMP/rovai-release-signing.p12"
-          CERT_PEM="$RUNNER_TEMP/rovai-release-signing.pem"
-          API_KEY_PATH="$RUNNER_TEMP/rovai-notarization-key.p8"
-          G2_CERT_PATH="$RUNNER_TEMP/rovai-developer-id-g2.cer"
-          KEYCHAIN_PATH="$RUNNER_TEMP/rovai-signing.keychain-db"
+          P12_PATH="$RUNNER_TEMP/loom-release-signing.p12"
+          CERT_PEM="$RUNNER_TEMP/loom-release-signing.pem"
+          API_KEY_PATH="$RUNNER_TEMP/loom-notarization-key.p8"
+          G2_CERT_PATH="$RUNNER_TEMP/loom-developer-id-g2.cer"
+          KEYCHAIN_PATH="$RUNNER_TEMP/loom-signing.keychain-db"
           DEFAULT_KEYCHAIN="$(
             security default-keychain -d user 2>/dev/null |
               tr -d '"'

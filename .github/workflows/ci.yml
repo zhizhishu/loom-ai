@@ -61,7 +61,7 @@ jobs:
           fi
 
           BASE_SHA="${{ github.event.pull_request.base.sha }}"
-          changed_file_list="$RUNNER_TEMP/rovai-ci-changed-files"
+          changed_file_list="$RUNNER_TEMP/loom-ci-changed-files"
           git diff --name-only "$BASE_SHA" HEAD > "$changed_file_list"
 
           node=false
@@ -115,20 +115,27 @@ jobs:
           printf 'Fast-check scopes: node=%s rust=%s docs=%s skills=%s\n' \
             "$node" "$rust" "$docs" "$skills"
 
+      # pnpm and Node are set up for every run, not only for a node/docs/skills
+      # diff scope: the brand guard below always needs them.
       - name: Install pnpm
-        if: steps.changes.outputs.node == 'true' || steps.changes.outputs.docs == 'true' || steps.changes.outputs.skills == 'true'
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 11.20.0
           run_install: false
 
       - name: Set up Node.js
-        if: steps.changes.outputs.node == 'true' || steps.changes.outputs.docs == 'true' || steps.changes.outputs.skills == 'true'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+
+      # Unconditional by design: this guard is not a diff-aware fast check. A
+      # legacy brand string in a doc-only or rust-only diff must still fail the
+      # run, so it never sits behind steps.changes.outputs.*. The script uses
+      # Node built-ins only, so it needs no installed dependency.
+      - name: Run LOOM brand cleanliness guard
+        run: node scripts/check-brand-clean.mjs
 
       - name: Install locked Node dependencies
         if: steps.changes.outputs.node == 'true' || steps.changes.outputs.docs == 'true' || steps.changes.outputs.skills == 'true'

@@ -59,30 +59,30 @@ RUN groupadd --gid 10001 loom \
  && useradd --uid 10001 --gid 10001 --home-dir /home/loom --create-home \
       --shell /usr/sbin/nologin loom \
  && install -d -o 10001 -g 10001 -m 0700 /data \
- && install -d -o root -g root -m 0755 /opt/rovai
+ && install -d -o root -g root -m 0755 /opt/loom
 
 # Program files stay root-owned and read-only to the runtime user; only /data
 # and HOME are writable.
-COPY --chown=root:root package/ /opt/rovai/
+COPY --chown=root:root package/ /opt/loom/
 COPY --chown=root:root entrypoint.sh /usr/local/bin/loom-entrypoint
 COPY --chown=root:root healthcheck.sh /usr/local/bin/loom-healthcheck
 
 RUN chmod 0755 /usr/local/bin/loom-entrypoint \
  && chmod 0755 /usr/local/bin/loom-healthcheck \
- && chmod 0755 /opt/rovai/loom-server /opt/rovai/loom-host /opt/rovai/loom \
- && test -f /opt/rovai/web-ui/index.html \
- && test -f /opt/rovai/skills/cli-operations/SKILL.md \
- && test -f /opt/rovai/manifest.json \
- && test -f /opt/rovai/linux-abi.json \
- && test -x /opt/rovai/runtime/pi/node/node \
- && test -f /opt/rovai/runtime/pi/pi-bundle.json \
- && test -f /opt/rovai/scripts/loom-canvas/compile-canvas.mjs \
- && test -f /opt/rovai/skills/loom-canvas/SKILL.md \
- && test -f /opt/rovai/node_modules/esbuild/package.json \
- && ln -s /opt/rovai/runtime/pi/node/node /usr/local/bin/node \
+ && chmod 0755 /opt/loom/loom-server /opt/loom/loom-host /opt/loom/loom \
+ && test -f /opt/loom/web-ui/index.html \
+ && test -f /opt/loom/skills/cli-operations/SKILL.md \
+ && test -f /opt/loom/manifest.json \
+ && test -f /opt/loom/linux-abi.json \
+ && test -x /opt/loom/runtime/pi/node/node \
+ && test -f /opt/loom/runtime/pi/pi-bundle.json \
+ && test -f /opt/loom/scripts/loom-canvas/compile-canvas.mjs \
+ && test -f /opt/loom/skills/loom-canvas/SKILL.md \
+ && test -f /opt/loom/node_modules/esbuild/package.json \
+ && ln -s /opt/loom/runtime/pi/node/node /usr/local/bin/node \
  && command -v node \
  && node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' \
- && node --check /opt/rovai/scripts/loom-canvas/compile-canvas.mjs \
+ && node --check /opt/loom/scripts/loom-canvas/compile-canvas.mjs \
  && command -v libreoffice \
  && command -v pdftoppm \
  && ! command -v pnpm \
@@ -92,7 +92,7 @@ ENV HOME=/home/loom \
     DATA_DIR=/data \
     LISTEN=0.0.0.0:8767 \
     LANG=C.UTF-8 \
-    ROVAI_EMBEDDED_PI_ROOT=/opt/rovai/runtime/pi
+    LOOM_EMBEDDED_PI_ROOT=/opt/loom/runtime/pi
 
 EXPOSE 8767
 # /data is pre-owned by uid 10001, so a named or anonymous volume inherits that
@@ -103,7 +103,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
   CMD ["/usr/local/bin/loom-healthcheck"]
 
 STOPSIGNAL SIGTERM
-WORKDIR /opt/rovai
+WORKDIR /opt/loom
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/loom-entrypoint"]
 
@@ -120,4 +120,4 @@ RUN apt-get update \
 COPY --chown=root:root smoke-linux-server.py /opt/loom-verify/smoke-linux-server.py
 RUN chmod 0755 /opt/loom-verify/smoke-linux-server.py
 USER 10001:10001
-WORKDIR /opt/rovai
+WORKDIR /opt/loom

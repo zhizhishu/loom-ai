@@ -37,7 +37,30 @@ concurrency:
   cancel-in-progress: ${{ !inputs.server_release_draft }}
 
 jobs:
+  # Runs for every workflow_dispatch scope. It is deliberately its own job so no
+  # scope filter (full / server / server-updates / desktop-windows /
+  # windows-runtime / windows-check) can skip it, and it needs no installed
+  # dependency: the guard uses Node built-ins only.
+  brand-clean:
+    name: Brand cleanliness guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+
+      - name: Run LOOM brand cleanliness guard
+        run: node scripts/check-brand-clean.mjs
+
   linux-full:
+    needs: brand-clean
     if: inputs.scope == 'full'
     name: Linux full
     runs-on: ubuntu-latest
@@ -71,10 +94,11 @@ jobs:
 
       - name: Run real Electron integration suite
         env:
-          ROVAI_REQUIRE_ELECTRON_INTEGRATION: '1'
+          LOOM_REQUIRE_ELECTRON_INTEGRATION: '1'
         run: xvfb-run -a pnpm test:desktop:integration
 
   desktop-windows:
+    needs: brand-clean
     name: Windows Desktop
     if: inputs.scope == 'full' || inputs.scope == 'desktop-windows'
     runs-on: windows-2022
@@ -95,18 +119,19 @@ jobs:
         run: pnpm exec vitest run apps/desktop/src/main/windows-window-close.test.ts apps/desktop/src/main/window-close-preferences.test.ts apps/desktop/src/main/window-close-ipc.test.ts apps/desktop/src/preload/window-close-api.test.ts apps/desktop/src/main/app-quit-coordinator.test.ts apps/desktop/src/main/app-updates.test.ts
       - name: Exercise Windows close choice and native tray
         env:
-          ROVAI_REQUIRE_ELECTRON_INTEGRATION: '1'
+          LOOM_REQUIRE_ELECTRON_INTEGRATION: '1'
         run: pnpm test:windows-close
       - name: Preserve standalone window close
         env:
-          ROVAI_REQUIRE_ELECTRON_INTEGRATION: '1'
+          LOOM_REQUIRE_ELECTRON_INTEGRATION: '1'
         run: pnpm test:window-close
       - name: Verify the isolated production bridge
         env:
-          ROVAI_REQUIRE_ELECTRON_INTEGRATION: '1'
+          LOOM_REQUIRE_ELECTRON_INTEGRATION: '1'
         run: pnpm test:desktop-bridge
 
   rust-full:
+    needs: brand-clean
     if: inputs.scope == 'full'
     name: Rust full
     runs-on: ubuntu-latest
@@ -149,6 +174,7 @@ jobs:
         run: cargo test --workspace --all-features
 
   windows-check:
+    needs: brand-clean
     if: inputs.scope == 'windows-check'
     name: Windows compile
     runs-on: windows-2022
@@ -173,6 +199,7 @@ jobs:
           --target x86_64-pc-windows-msvc
 
   windows-full:
+    needs: brand-clean
     if: inputs.scope == 'full' || inputs.scope == 'windows-runtime'
     name: Windows full
     runs-on: windows-2022
@@ -283,6 +310,7 @@ jobs:
           mcp::slow_tests::
 
   server-updates:
+    needs: brand-clean
     name: Server update tests / ${{ matrix.target }}
     if: inputs.scope == 'server-updates'
     strategy:
@@ -312,6 +340,7 @@ jobs:
         run: cargo test --locked -p loom-core --lib windows_attachment_directory_rejects_junctions_and_cleans_only_owned_tree
 
   server-native:
+    needs: brand-clean
     name: Server preview / ${{ matrix.target }}
     if: inputs.scope == 'server'
     strategy:
@@ -401,21 +430,21 @@ jobs:
           cargo test -p loom-core --lib storage_layout
       - name: Verify packaged Host and shared Web lifecycle
         env:
-          ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/loom-host${{ matrix.target == 'windows-x64' && '.exe' || '' }}
-          ROVAI_SERVER_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/loom-server${{ matrix.target == 'windows-x64' && '.exe' || '' }}
-          ROVAI_SERVER_RELEASE_DIR: ${{ github.workspace }}/out/server/releases/${{ matrix.target }}
-          ROVAI_WEB_UI: ${{ github.workspace }}/out/server/${{ matrix.target }}/web-ui
+          LOOM_HOST_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/loom-host${{ matrix.target == 'windows-x64' && '.exe' || '' }}
+          LOOM_SERVER_BIN: ${{ github.workspace }}/out/server/${{ matrix.target }}/loom-server${{ matrix.target == 'windows-x64' && '.exe' || '' }}
+          LOOM_SERVER_RELEASE_DIR: ${{ github.workspace }}/out/server/releases/${{ matrix.target }}
+          LOOM_WEB_UI: ${{ github.workspace }}/out/server/${{ matrix.target }}/web-ui
         run: node --test scripts/lib/host-lifecycle.test.mjs scripts/lib/host-web.test.mjs scripts/lib/host-web-channels.test.mjs scripts/lib/server-entry.test.mjs scripts/lib/server-install.test.mjs
       - name: Verify packaged Linux cloud identities and tenant isolation
         if: matrix.target == 'linux-x64'
         env:
-          ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-host
-          ROVAI_WEB_UI: ${{ github.workspace }}/out/server/linux-x64/web-ui
+          LOOM_HOST_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-host
+          LOOM_WEB_UI: ${{ github.workspace }}/out/server/linux-x64/web-ui
         run: node --test scripts/lib/cloud-member-lifecycle.test.mjs
       - name: Upload checksummed native archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: rovai-server-archive-${{ matrix.target }}-${{ github.sha }}
+          name: loom-server-archive-${{ matrix.target }}-${{ github.sha }}
           path: out/server/releases/${{ matrix.target }}/
           if-no-files-found: error
           retention-days: 7
@@ -430,7 +459,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: rovai-server-boundary-${{ matrix.target }}-${{ github.sha }}
+          name: loom-server-boundary-${{ matrix.target }}-${{ github.sha }}
           path: out/server-evidence/${{ matrix.target }}.json
           if-no-files-found: warn
           retention-days: 3
@@ -439,7 +468,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: rovai-server-preview-${{ matrix.target }}-${{ github.sha }}
+          name: loom-server-preview-${{ matrix.target }}-${{ github.sha }}
           path: out/server/${{ matrix.target }}/
           if-no-files-found: error
           retention-days: 7
@@ -460,19 +489,19 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: rovai-server-archive-linux-x64-${{ github.sha }}
+          name: loom-server-archive-linux-x64-${{ github.sha }}
           path: out/server-downloads
       - name: Install the unchanged Ubuntu 22.04 archive
         shell: bash
         run: |
           version=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
-          sh scripts/install-server.sh --version "$version" --from-dir "$PWD/out/server-downloads" --prefix "$RUNNER_TEMP/rovai-linux" --bin-dir "$RUNNER_TEMP/rovai-linux-bin" --no-modify-path
+          sh scripts/install-server.sh --version "$version" --from-dir "$PWD/out/server-downloads" --prefix "$RUNNER_TEMP/loom-linux" --bin-dir "$RUNNER_TEMP/loom-linux-bin" --no-modify-path
       - name: Exercise Server with no development tools on its PATH
-        run: python3 scripts/smoke-linux-server.py "$RUNNER_TEMP/rovai-linux/current" --expected-source "$GITHUB_SHA" --output out/server-evidence/${{ matrix.os }}.json
+        run: python3 scripts/smoke-linux-server.py "$RUNNER_TEMP/loom-linux/current" --expected-source "$GITHUB_SHA" --output out/server-evidence/${{ matrix.os }}.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           retention-days: 7
-          name: rovai-server-os-${{ matrix.os }}-${{ github.sha }}
+          name: loom-server-os-${{ matrix.os }}-${{ github.sha }}
           path: out/server-evidence/${{ matrix.os }}.json
           if-no-files-found: error
 
@@ -488,7 +517,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: rovai-server-archive-linux-x64-${{ github.sha }}
+          name: loom-server-archive-linux-x64-${{ github.sha }}
           path: out/server-downloads
       - name: Prepare Debian VM tooling
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
@@ -497,7 +526,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           retention-days: 7
-          name: rovai-server-os-debian-12-${{ github.sha }}
+          name: loom-server-os-debian-12-${{ github.sha }}
           path: out/server-evidence/debian-12.json
           if-no-files-found: error
 
@@ -523,7 +552,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: rovai-server-archive-*-${{ github.sha }}
+          pattern: loom-server-archive-*-${{ github.sha }}
           path: out/server-downloads
       - name: Check matched native archives and assemble checksums
         run: node scripts/prepare-server-release.mjs out/server-downloads out/server-release
@@ -534,4 +563,4 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p 'require("./package.json").version')
-          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Rovai AI v$version" --notes-file out/server-release/RELEASE-NOTES.md out/server-release/*.tar.gz out/server-release/*.zip out/server-release/SHA256SUMS scripts/install-server.sh scripts/install-server.ps1
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "LOOM v$version" --notes-file out/server-release/RELEASE-NOTES.md out/server-release/*.tar.gz out/server-release/*.zip out/server-release/SHA256SUMS scripts/install-server.sh scripts/install-server.ps1

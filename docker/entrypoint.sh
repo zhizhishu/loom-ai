@@ -3,15 +3,15 @@
 #
 # It only builds the documented `loom-server` argv from the environment and
 # then `exec`s the native binary, so the Server is PID 1 and keeps its own
-# SIGTERM/SIGHUP handlers (crates/rovai-host/src/signals.rs). There is no
+# SIGTERM/SIGHUP handlers (crates/loom-host/src/signals.rs). There is no
 # automatic authentication: the container never accepts or prints a token.
 set -eu
 umask 077
 
 fail() { printf 'loom-container: %s\n' "$*" >&2; exit 64; }
 
-program=/opt/rovai/loom-server
-ui=/opt/rovai/web-ui/index.html
+program=/opt/loom/loom-server
+ui=/opt/loom/web-ui/index.html
 data_dir=${DATA_DIR:-/data}
 listen=${LISTEN:-0.0.0.0:8767}
 public_origin=${PUBLIC_ORIGIN:-}
@@ -19,16 +19,13 @@ verbose=${VERBOSE:-0}
 
 # The entrypoint owns the argv; it must not silently swallow a caller's command.
 if [ "$#" -gt 0 ]; then
-  fail "this entrypoint takes no arguments (got: $*); use 'docker exec <container> /opt/rovai/loom-server --data-dir ${data_dir} token' to read the token"
+  fail "this entrypoint takes no arguments (got: $*); use 'docker exec <container> /opt/loom/loom-server --data-dir ${data_dir} token' to read the token"
 fi
 
-# No implicit credential: a token in the environment would be mergeable from
-# `docker inspect` and would fake an authenticated instance.
-for name in ROVAI_TOKEN ROVAI_SERVER_TOKEN ROVAI_WEB_TOKEN ADMIN_TOKEN; do
-  if [ -n "$(printenv "$name" 2>/dev/null || true)" ]; then
-    fail "refusing $name: this image has no automatic authentication; run 'loom-server token' instead"
-  fi
-done
+# No implicit credential: the Server mints its Owner token on first start and
+# reads it only from <DATA_DIR>/web-auth.json. It has no token environment
+# input, so a token in the environment is inert and cannot fake an
+# authenticated instance.
 
 # The data root must be an explicit, existing, private directory. The Server
 # itself refuses files, symlinks and non-normalized paths (storage_layout.rs).
@@ -45,8 +42,8 @@ data_dir=${data_dir%/}
 [ ! -L "$data_dir" ] || fail 'DATA_DIR must be a real directory, not a symbolic link'
 [ -w "$data_dir" ] || fail "DATA_DIR $data_dir is not writable by uid $(id -u)"
 
-[ -x "$program" ] || fail 'matching Server package is missing /opt/rovai/loom-server'
-[ -f "$ui" ] || fail 'matching WebUI is missing /opt/rovai/web-ui/index.html'
+[ -x "$program" ] || fail 'matching Server package is missing /opt/loom/loom-server'
+[ -f "$ui" ] || fail 'matching WebUI is missing /opt/loom/web-ui/index.html'
 
 case "$listen" in
   *:?*) ;;
@@ -61,7 +58,7 @@ esac
 
 case "$host" in
   # Loopback stays the default contract. Anything else is unencrypted LAN HTTP
-  # and needs the Server's own explicit switch (rovai-web refuses it otherwise).
+  # and needs the Server's own explicit switch (loom-web refuses it otherwise).
   localhost|127.*|::1|\[::1\]) set -- --data-dir "$data_dir" --listen "$listen" ;;
   *) set -- --data-dir "$data_dir" --listen "$listen" --allow-insecure-lan ;;
 esac

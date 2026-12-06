@@ -44,8 +44,8 @@ env:
   LOOM_RUST_VERSION: 1.97.1
   LOOM_NODE_VERSION: 24.14.1
   LOOM_PNPM_VERSION: 11.20.0
-  # The published host port must equal the container port: rovai-web builds its
-  # allowed origins from the listen port (crates/rovai-web/src/network.rs:102-112)
+  # The published host port must equal the container port: loom-web builds its
+  # allowed origins from the listen port (crates/loom-web/src/network.rs:102-112)
   # and answers 403 origin_not_allowed when Host/Origin name another port.
   LOOM_SMOKE_PORT: '8767'
 
@@ -152,10 +152,10 @@ jobs:
 
       - name: Run the existing Server entry, lifecycle and install tests
         env:
-          ROVAI_HOST_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-host
-          ROVAI_SERVER_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-server
-          ROVAI_SERVER_RELEASE_DIR: ${{ github.workspace }}/out/server/releases/linux-x64
-          ROVAI_WEB_UI: ${{ github.workspace }}/out/server/linux-x64/web-ui
+          LOOM_HOST_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-host
+          LOOM_SERVER_BIN: ${{ github.workspace }}/out/server/linux-x64/loom-server
+          LOOM_SERVER_RELEASE_DIR: ${{ github.workspace }}/out/server/releases/linux-x64
+          LOOM_WEB_UI: ${{ github.workspace }}/out/server/linux-x64/web-ui
         run: |
           node --test --test-concurrency=1 scripts/lib/host-lifecycle.test.mjs scripts/lib/host-web.test.mjs \
             scripts/lib/host-web-channels.test.mjs scripts/lib/server-entry.test.mjs \
@@ -227,7 +227,7 @@ jobs:
           docker run --rm --network none --user 10001:10001 --entrypoint python3 \
             -v "$proof/gate-a:/proof" \
             "loom-server-candidate-verify:$GITHUB_SHA" \
-            /opt/loom-verify/smoke-linux-server.py /opt/rovai \
+            /opt/loom-verify/smoke-linux-server.py /opt/loom \
               --expected-source "$GITHUB_SHA" --expected-profile release --output /proof/gate-a.json --startup-timeout 120
 
       - name: Build the runtime candidate image
@@ -253,15 +253,15 @@ jobs:
           [ "$uid" = 10001 ] || { echo "::error::runtime user is $uid, expected 10001"; exit 1; }
           docker run --rm --entrypoint /bin/sh "$LOOM_LOCAL_IMAGE" -c '
             set -eu
-            test -f /opt/rovai/web-ui/index.html
-            test -f /opt/rovai/skills/cli-operations/SKILL.md
-            test -f /opt/rovai/runtime/pi/pi-bundle.json
-            test -x /opt/rovai/runtime/pi/pi
-            test -x /opt/rovai/runtime/pi/node/node
+            test -f /opt/loom/web-ui/index.html
+            test -f /opt/loom/skills/cli-operations/SKILL.md
+            test -f /opt/loom/runtime/pi/pi-bundle.json
+            test -x /opt/loom/runtime/pi/pi
+            test -x /opt/loom/runtime/pi/node/node
             test "$(command -v node)" = /usr/local/bin/node
-            test "$(readlink -f /usr/local/bin/node)" = /opt/rovai/runtime/pi/node/node
+            test "$(readlink -f /usr/local/bin/node)" = /opt/loom/runtime/pi/node/node
             test "$(node -p "process.versions.node.split(\".\")[0]")" -ge 22
-            node --check /opt/rovai/scripts/loom-canvas/compile-canvas.mjs
+            node --check /opt/loom/scripts/loom-canvas/compile-canvas.mjs
             for tool in npm pnpm cargo rustc python3; do
               if command -v "$tool" >/dev/null 2>&1; then echo "unexpected toolchain entry: $tool"; exit 1; fi
             done
@@ -427,7 +427,7 @@ jobs:
             echo "- image: \`$LOOM_IMAGE:sha-$GITHUB_SHA\`"
             echo "- digest: \`${LOOM_PUSHED_DIGEST:-not pushed (publish=false)}\`"
             echo "- runtime user: 10001:10001, data root \`/data\`, port 8767"
-            echo "- Pi runtime: **bundled** at \`/opt/rovai/runtime/pi\`; embedded Node >= 22, Canvas syntax checked; no model-call qualification"
+            echo "- Pi runtime: **bundled** at \`/opt/loom/runtime/pi\`; embedded Node >= 22, Canvas syntax checked; no model-call qualification"
             echo "- authentication: manual owner token via \`loom-server token\`; no default and no env token"
           } >> "$GITHUB_STEP_SUMMARY"
 

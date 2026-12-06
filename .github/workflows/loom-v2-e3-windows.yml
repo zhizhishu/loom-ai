@@ -64,7 +64,7 @@ jobs:
     timeout-minutes: 90
     env:
       CI: 'true'
-      ROVAI_REQUIRE_ELECTRON_INTEGRATION: '1'
+      LOOM_REQUIRE_ELECTRON_INTEGRATION: '1'
       CARGO_BUILD_JOBS: '2'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -139,10 +139,9 @@ jobs:
       - name: Fresh official Host and native Pi launcher
         shell: pwsh
         run: |
-          # User-visible program names are loom-*; crate/package names stay rovai-*. The
-          # workspace owns the [bin] declarations that rename src/bin/rovai-server.rs and
-          # src/bin/rovai.rs to loom-server/loom; this gate fails closed (never falls back)
-          # until those target/debug names exist.
+          # Every shipped program is LOOM-named: the workspace [bin] declarations map
+          # src/bin/loom-server.rs and src/bin/loom.rs to loom-server/loom, and this gate
+          # fails closed (never falls back) until those target/debug names exist.
           cargo build --locked -p loom-host -p loom-core -p loom-pi-launcher -p loom-node --bins --jobs 2
           if ($LASTEXITCODE -ne 0) { throw 'Fresh Host/launcher build failed' }
           if (!(Test-Path target/debug/loom-host.exe)) { throw 'Fresh Host binary missing' }
@@ -150,7 +149,7 @@ jobs:
           if (!(Test-Path target/debug/loom-pi-launcher.exe)) { throw 'Native Pi launcher missing' }
           if (!(Test-Path target/debug/loom-node.exe)) { throw 'Same-source device Node missing' }
           if (!(Test-Path target/debug/loom-core.exe) -or !(Test-Path target/debug/loom.exe)) { throw 'Same-source Core/helper binaries missing' }
-          # User-visible names are loom-*; the crate/package names stay rovai-*.
+          # No legacy alias is accepted: each of these four LOOM programs is probed as a native PE32+ image.
           foreach ($name in @('loom-host', 'loom-server', 'loom-core', 'loom')) {
             $stream = [System.IO.File]::OpenRead((Resolve-Path "target/debug/$name.exe").Path)
             $reader = [System.IO.BinaryReader]::new($stream)
@@ -324,8 +323,8 @@ jobs:
       - name: Test exact public brand routes over real Host HTTP
         shell: pwsh
         run: |
-          $env:ROVAI_HOST_BIN = (Resolve-Path 'target/debug/loom-host.exe').Path
-          $env:ROVAI_WEB_UI = (Resolve-Path 'out/web').Path
+          $env:LOOM_HOST_BIN = (Resolve-Path 'target/debug/loom-host.exe').Path
+          $env:LOOM_WEB_UI = (Resolve-Path 'out/web').Path
           node --test --test-force-exit --test-timeout=180000 --test-name-pattern="Desktop and Web share one Core" scripts/lib/host-web.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Real Host HTTP brand/auth regression failed' }
 
@@ -335,7 +334,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'RUNNER_TEMP is required for the node pairing TLS evidence' }
           if (!(Test-Path -LiteralPath 'target/debug/loom-host.exe' -PathType Leaf)) { throw 'The node pairing TLS acceptance needs the debug loom-host.exe built by this job' }
-          $env:ROVAI_HOST_BIN = (Resolve-Path 'target/debug/loom-host.exe').Path
+          $env:LOOM_HOST_BIN = (Resolve-Path 'target/debug/loom-host.exe').Path
           $evidence = Join-Path $env:RUNNER_TEMP 'loom-v2-e3'
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
           $tapFile = Join-Path $evidence 'node-pair-tls-tap.txt'
@@ -402,8 +401,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $evidence = Join-Path $env:RUNNER_TEMP 'loom-v2-e3'
           New-Item -ItemType Directory -Force -Path $evidence | Out-Null
-          $env:ROVAI_HOST_BIN = (Resolve-Path 'target/debug/loom-host.exe').Path
-          $env:ROVAI_WEB_UI = (Resolve-Path 'out/web').Path
+          $env:LOOM_HOST_BIN = (Resolve-Path 'target/debug/loom-host.exe').Path
+          $env:LOOM_WEB_UI = (Resolve-Path 'out/web').Path
           $tapFile = Join-Path $evidence 'e3-tap.txt'
           node --test --test-force-exit --test-reporter=tap --test-timeout=900000 scripts/lib/loom-v2-official-host-electron-review.test.mjs 2>&1 | Tee-Object -FilePath $tapFile
           $exit = $LASTEXITCODE
@@ -415,7 +414,7 @@ jobs:
           if ($tap -match '(?im)(authorization:\s*bearer\s+\S+|api[_-]?key\s*[:=]\s*\S+)') {
             throw 'Potential credential-shaped output in TAP; evidence upload refused'
           }
-          $hostSha = (Get-FileHash $env:ROVAI_HOST_BIN -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hostSha = (Get-FileHash $env:LOOM_HOST_BIN -Algorithm SHA256).Hash.ToLowerInvariant()
           $piSha = (Get-FileHash 'resources/runtime/pi/pi.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           $piManifestPath = 'resources/runtime/pi/pi-bundle.json'
           $piManifest = Get-Content -LiteralPath $piManifestPath -Raw | ConvertFrom-Json
@@ -474,12 +473,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:ROVAI_HOST_BIN = (Resolve-Path 'target/debug/loom-host.exe').Path
-          $env:ROVAI_WEB_UI = (Resolve-Path 'out/web').Path
+          $env:LOOM_HOST_BIN = (Resolve-Path 'target/debug/loom-host.exe').Path
+          $env:LOOM_WEB_UI = (Resolve-Path 'out/web').Path
           $evidence = Join-Path $env:RUNNER_TEMP 'loom-paired-device-evidence'
           if (Test-Path -LiteralPath $evidence) { Remove-Item -LiteralPath $evidence -Recurse -Force }
           New-Item -ItemType Directory -Path $evidence | Out-Null
-          $env:ROVAI_PAIRED_OUTPUT = $evidence
+          $env:LOOM_PAIRED_OUTPUT = $evidence
           $tapFile = Join-Path $evidence 'paired-device.tap.txt'
           node --test --test-force-exit --test-reporter=tap --test-timeout=900000 scripts/lib/host-web-paired-device.test.mjs 2>&1 | Tee-Object -FilePath $tapFile
           $exit = $LASTEXITCODE
@@ -690,7 +689,7 @@ jobs:
             if (!(Test-Path -LiteralPath (Join-Path $kit $relative) -PathType Leaf)) { throw "Delivered computer file missing: $relative" }
           }
           $deliveredManager = Get-Content -LiteralPath (Join-Path $kit 'Manage-Loom.ps1') -Raw
-          foreach ($requiredEnv in @('LOOM_COMPUTER_PYTHON', 'LOOM_COMPUTER_HELPER', 'LOOM_COMPUTER_AGENT_PYTHON', 'LOOM_COMPUTER_AGENT_BRIDGE', 'LOOM_COMPUTER_AGENT_PI_MCP', 'ROVAI_EMBEDDED_DSH_ROOT')) {
+          foreach ($requiredEnv in @('LOOM_COMPUTER_PYTHON', 'LOOM_COMPUTER_HELPER', 'LOOM_COMPUTER_AGENT_PYTHON', 'LOOM_COMPUTER_AGENT_BRIDGE', 'LOOM_COMPUTER_AGENT_PI_MCP', 'LOOM_EMBEDDED_DSH_ROOT')) {
             if ($deliveredManager -cnotmatch [regex]::Escape('$env:' + $requiredEnv)) { throw "Delivered launcher does not configure $requiredEnv" }
           }
           node scripts/loom-v2-pi-purge-stage.mjs --verify (Join-Path $kit 'runtime/extensions/pi-purge/upstream')
