@@ -10,7 +10,7 @@
 
 ## 2026-11-30 主线合入与云端验收（`m/integrate` = `b628f71b`；本轮只改文档，未重跑验收）
 
-> 本节按 Hark 2026-11-30 指令记 2026-11-29 实际合入与实测事实，每条带提交号与证据位置；证据不在本仓的路径照实写原始位置，`待回填` 项不伪造。本轮合入均为 SWE 互审 + exact-head Linux/Windows E3 双绿 + Hark 核闸后合并，合并提交本身在 git log 可查。
+> 本节按 用户 2026-11-30 指令记 2026-11-29 实际合入与实测事实，每条带提交号与证据位置；证据不在本仓的路径照实写原始位置，`待回填` 项不伪造。本轮合入均为 SWE 互审 + exact-head Linux/Windows E3 双绿 + 用户 核闸后合并，合并提交本身在 git log 可查。
 
 - **Pi 根修（seeded Pi 升级漂移）—— 已合 `adf7acb7`**：`e6cedddf`（fix seeded Pi upgrade drift recovery）、`32d27459`（allow managed Pi upgrade path rotation）、`a4e91def`（repair seeded Pi upgrade recovery）、`40911a4c`（test seeded pi upgrade waits for managed discovery）。修的是种子/受管 Pi 升级后安装路径漂移导致的恢复失败。证据：SWE-2 互审通过；exact-head E3 双绿 Linux run `46246562302` / Windows run `46246565258`；diff 触及 `crates/rovai-core/src/application.rs`、`crates/rovai-core/src/pi/host.rs`、`scripts/lib/server-install.test.mjs`、`scripts/lib/server-package-permissions.mjs` 等。
 - **思考过程展示 —— 已合 `4a00695c`**：`c4a6668b`（feat(chat): show masked thinking in assistant bubbles）+ `1a1726ff`（纯格式化）。只显示运行端真实 thinking/reasoning 块；完整块封口后整块过 `CredentialRedactor` 遮蔽再截断，无可信遮蔽的远端运行端（Codex/ACP 等）继续隐藏（fail-closed）；默认收起、在同一助手聊天气泡内，标题「思考过程」；正文不进日志/推送/导出/诊断/通用执行证据；存储复用既有 `agent_run_execution_evidence` 字段（前缀 `chat-masked-thought:v1:`），**迁移数 0、无新字段**；历史未遮蔽旧块三重准入 fail-closed 不误显示。证据：SWE-1 互审通过；exact-head E3 双绿 Linux run `46268155483` / Windows run `46268155481`；Core 实跑 `cargo test -p rovai-core --lib` 846 passed / 0 failed / 1 ignored；前后截图（1280/390 × 折叠/展开）在 Windows 主机 `C:\Users\echo\Downloads\claude\skill-cli\loom\_artifacts\handoff-20261129\chat-thinking\ui-v2\`。
@@ -329,7 +329,7 @@ LOOM V2 已有 Windows 隔离预览、双真实 Core→Pi Worker、Codex 原生�
 - **Purge 配置与反例**：当前通过用例显式使用 Core workspace 文件 Grant；Append 与无 Grant 的原生权限组合仍是运行时拒绝，配置期反馈待补。只读审查提出激活回执缺专属代次、Core 未将 applied 回执作为强制门禁的风险，尚未完成相关故障反例；不以本次正向通过消除此风险。
 - **DSH/跨机恢复**：DSH 原生 0.1.5-rc.2 的自动压力压缩、溢出重试、用量、取消/失败隔离及冷恢复 **六类通过**；`CoreIntegrated=false`。跨机配对/工作区 Grant/真实工具任务与运行中故障恢复依然缺证。
 - **治理门禁**：Windows E3 与 Linux 容器对 `e4a0aea` 均通过；通用 [CI #43864920977](https://github.com/zhizhishu/loom-ai/actions/runs/43864920977) **failure**，两份旧 v1.72 `model-context-change-loom-{productization,run-bundle}.md` 缺真实人工确认元数据，不得伪造 `confirmed_*` 消红。
-- **b2_resume 验收测试债**：CI full-check「Run all-features Rust tests」首次暴露 `b2_resume` 确定性失败（"node was still online 45s after the process exited"）——测试仍按心跳模型写（`crates/loom-node/tests/b2_resume.rs:205-219`），产品在线判定已改为设备会话列对（`crates/rovai-core/src/device_presence.rs:47-57` 明写无心跳时钟）；对照实验基线 a9d31206 2/2 同败，属基线既有红非回归。按 Hark 08:09 裁量记债，本轮不改不重写。
+- **b2_resume 验收测试债**：CI full-check「Run all-features Rust tests」首次暴露 `b2_resume` 确定性失败（"node was still online 45s after the process exited"）——测试仍按心跳模型写（`crates/loom-node/tests/b2_resume.rs:205-219`），产品在线判定已改为设备会话列对（`crates/rovai-core/src/device_presence.rs:47-57` 明写无心跳时钟）；对照实验基线 a9d31206 2/2 同败，属基线既有红非回归。按 用户 08:09 裁量记债，本轮不改不重写。
 - **发布边界**：GitHub 候选与 GHCR Linux debug Host/Web **不等于正式 Release**，镜像不含 Pi。最近 64851 监听缺失原因未明，不因文档整理启动替换日常进程；User Owner 必须亲自审阅。
 
 ## 证据、历史与更新规则

@@ -376,7 +376,7 @@ Optional: `acceptanceCriteriaVersion` (top level), `description` and `assigneeAg
 
 ## r4 修订（2026-11-26，已二次确认）
 
-起因：个人版最终验收证明新装包 `loom_control_policy_count=0`，Lead 继续按旧手工流程放行、私信并亲自动工，受控工兵与阶段审查没有发生。用户/Hark 明确指示：首次导入计划时按 Mikka factory 默认建立控制策略，不加迁移，初版求快。
+起因：个人版最终验收证明新装包 `loom_control_policy_count=0`，Lead 继续按旧手工流程放行、私信并亲自动工，受控工兵与阶段审查没有发生。用户 明确指示：首次导入计划时按 Mikka factory 默认建立控制策略，不加迁移，初版求快。
 
 ### r4 变更后（精确合同）
 
@@ -392,7 +392,7 @@ Pi managed workflow tool 的说明同步为同一规则。inputSchema/outputSche
 
 ### r4 二次确认
 
-用户/Hark 于 2026-11-26 10:45 明确指示“按现有代码路径补上默认策略（照 Mikka factory 默认，不新增表），让主助手真的派 WorkerA/队员甲 各自独立 run，Review 能落库”。该指令即本 revision 的实施确认。
+用户 于 2026-11-26 10:45 明确指示“按现有代码路径补上默认策略（照 Mikka factory 默认，不新增表），让主助手真的派 WorkerA/队员甲 各自独立 run，Review 能落库”。该指令即本 revision 的实施确认。
 
 ### r4 验证
 
@@ -400,7 +400,7 @@ Pi managed workflow tool 的说明同步为同一规则。inputSchema/outputSche
 
 ## r5 修订（2026-11-26，已二次确认）
 
-起因：真包 §5 证明首版控制策略已能自动派工和 Review，但计划级验收快照复制到每个任务后形成循环依赖：上游 worker 的用户验收要求下游 final artifact 已存在，而 final 又等待 worker done。Hark 明确指示对照 Mikka factory，约束“任务的验收条件只能引用本任务产出”。
+起因：真包 §5 证明首版控制策略已能自动派工和 Review，但计划级验收快照复制到每个任务后形成循环依赖：上游 worker 的用户验收要求下游 final artifact 已存在，而 final 又等待 worker done。用户 明确指示对照 Mikka factory，约束“任务的验收条件只能引用本任务产出”。
 
 ### r5 变更后（精确合同）
 
@@ -414,7 +414,7 @@ Import the current Mission's one LOOM plan. Default Lead only. A Mission accepts
 
 ### r5 二次确认
 
-用户/Hark 于 2026-11-26 12:15 明确指示“查本地 Mikka factory……怎么约束「任务的验收条件只能引用本任务产出」——照抄它的约束（导入时校验并拒绝/或提示词规则，参考怎样就怎样）”。Mikka 本地参考没有 Plan-import 表单向校验；其验收 criteria 属于当前 candidate/check 视图，结构性按任务/候选验收，因此本 revision 采用任务级 schema + 提示词规则，不伪造可验证的语义拒绝。
+用户 于 2026-11-26 12:15 明确指示“查本地 Mikka factory……怎么约束「任务的验收条件只能引用本任务产出」——照抄它的约束（导入时校验并拒绝/或提示词规则，参考怎样就怎样）”。Mikka 本地参考没有 Plan-import 表单向校验；其验收 criteria 属于当前 candidate/check 视图，结构性按任务/候选验收，因此本 revision 采用任务级 schema + 提示词规则，不伪造可验证的语义拒绝。
 
 ### r5 验证
 

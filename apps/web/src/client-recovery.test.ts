@@ -133,7 +133,7 @@ describe('global Web connection recovery', () => {
     client.clear()
   })
 
-  // 退回重做（Hark 的受阻视图写 `loom.task.release`）：只在已登录的 Owner 会话里原样发出
+  // 退回重做（受阻视图写 `loom.task.release`）：只在已登录的 Owner 会话里原样发出
   // Mission 和 Task 两个身份，不带 commandId，也不被当成断线去 reconcile。
   it('sends the Owner task release unchanged and never reconciles it', async () => {
     const bodies: Array<{ operation: string; params: unknown }> = []

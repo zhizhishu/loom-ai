@@ -33,7 +33,7 @@
       "feishu rovaiAction cards, dingtalk rovai.v1. action ids, structured clipboard HTML and installers — sibling B0 samples",
       "real row history, row ids, applied_at values and the receipt gaps of an actual install",
       "any real credential, account, node or path outside the fixture identity",
-      "the sqlite/wal/shm bytes themselves: Hark forbids committing runtime databases, so they are rebuilt per test run"
+      "the sqlite/wal/shm bytes themselves: the project forbids committing runtime databases, so they are rebuilt per test run"
     ],
     "why": "a complete production database needs a running baseline binary; this sample freezes the exact state the B5 hard cut must refuse without pretending to be a user backup, and without checking a runtime database into git"
   },

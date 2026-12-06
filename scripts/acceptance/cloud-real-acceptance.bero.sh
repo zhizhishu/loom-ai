@@ -1,7 +1,7 @@
 #!/bin/sh
 # LOOM cloud real acceptance - Bero-side helper only.
 #
-# This file is NOT an acceptance run. It is a handful of POSIX sh helpers that Hark
+# This file is NOT an acceptance run. It is a handful of POSIX sh helpers that the operator
 # runs (or sources) by hand on the Bero box to read the two secrets the Win11 side
 # needs: the Owner token and a one-time node pairing code. It never starts, stops or
 # recreates anything, never edits a file, and never writes a secret to disk.

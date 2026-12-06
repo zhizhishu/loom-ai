@@ -209,7 +209,7 @@ Existing Bootstrap renderer sections and bytes, the local AgentRun formatter, Co
 
 ## 二次确认
 
-The User confirmed this document on 2026-11-30 09:55 (UTC+08:00) in the Hark conversation with the reply "好的 可以". Front Matter now records `confirmation_status: confirmed`, `confirmed_revision: 2`, `confirmed_by: owner` and `confirmed_at: 2026-11-30T09:55:00+08:00`; the documentation confirmation gate is satisfied. The earlier record stays as background: current-session implementation authorization and a separate verbatim human sign-off are not the same fact, and root supervisor technical approval of revision 2 is recorded below. The checker was not modified and no exception was added for this change.
+The User confirmed this document on 2026-11-30 09:55 (UTC+08:00) in conversation with the reply "好的 可以". Front Matter now records `confirmation_status: confirmed`, `confirmed_revision: 2`, `confirmed_by: owner` and `confirmed_at: 2026-11-30T09:55:00+08:00`; the documentation confirmation gate is satisfied. The earlier record stays as background: current-session implementation authorization and a separate verbatim human sign-off are not the same fact, and root supervisor technical approval of revision 2 is recorded below. The checker was not modified and no exception was added for this change.
 
 ## 技术复核
 

@@ -1,4 +1,4 @@
-# Loom (Hark 2.6) Windows Node kit: connect or reconnect this machine.
+# Loom Windows Node kit: connect or reconnect this machine.
 #
 # Pure ASCII on purpose: Windows PowerShell 5.1 reads a BOM-less script as ANSI.
 #

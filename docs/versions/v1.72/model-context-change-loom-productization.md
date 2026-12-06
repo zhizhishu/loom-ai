@@ -173,4 +173,4 @@ Core 的权限、消息发布、CLI 操作语义、租约、同 Run 冻结输入
 
 ## 二次确认
 
-用户已于 2026-11-30 09:55（北京时间）在 Hark 对话回复「好的 可以」，确认本文件。Front Matter 现记录 `confirmation_status: confirmed`、`confirmed_revision: 1`、`confirmed_by: owner`、`confirmed_at: 2026-11-30T09:55:00+08:00`，通用文档确认门已满足。此前的会话内实施授权与单独逐字签署不是同一事实，该历史说明保留作背景；检查器未修改，也未为本功能添加例外。
+用户已于 2026-11-30 09:55（北京时间）在对话中回复「好的 可以」，确认本文件。Front Matter 现记录 `confirmation_status: confirmed`、`confirmed_revision: 1`、`confirmed_by: owner`、`confirmed_at: 2026-11-30T09:55:00+08:00`，通用文档确认门已满足。此前的会话内实施授权与单独逐字签署不是同一事实，该历史说明保留作背景；检查器未修改，也未为本功能添加例外。

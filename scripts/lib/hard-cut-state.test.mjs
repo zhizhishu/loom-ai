@@ -41,8 +41,8 @@ const MANIFEST_PATH = join(STATE_DIR, 'manifest.json')
 // Freeze anchor for the manifest itself: editing the manifest or the committed
 // token sample has to re-pin these two lines on purpose instead of silently
 // re-freezing.
-const FROZEN_MANIFEST_SHA256 = '5eafff73cc6d58c060742523d28f82abf7cc9c8ec2478d1f15bc81850b628a5c'
-const FROZEN_MANIFEST_BYTES = 12238
+const FROZEN_MANIFEST_SHA256 = 'a57028eafaccc6f9f0f049fc8ee013ce432d40c07f6c878776efd3f5ef5b8575'
+const FROZEN_MANIFEST_BYTES = 12245
 /** The sample was captured at this commit and must keep describing it. */
 const BASELINE_COMMIT = 'e13b6f8e35dcab611c76eeae90e44b29f50a7fe6'
 /** Build products: generated at test time and never committed. */
@@ -631,7 +631,7 @@ function fixtureManifest (measurement, sqliteVersion, generatedAt) {
         'feishu rovaiAction cards, dingtalk rovai.v1. action ids, structured clipboard HTML and installers — sibling B0 samples',
         'real row history, row ids, applied_at values and the receipt gaps of an actual install',
         'any real credential, account, node or path outside the fixture identity',
-        'the sqlite/wal/shm bytes themselves: Hark forbids committing runtime databases, so they are rebuilt per test run'
+        'the sqlite/wal/shm bytes themselves: the project forbids committing runtime databases, so they are rebuilt per test run'
       ],
       why: 'a complete production database needs a running baseline binary; this sample freezes the exact state the B5 hard cut must refuse without pretending to be a user backup, and without checking a runtime database into git'
     },
@@ -732,7 +732,7 @@ test('B0: the fixture directory is text-only and no runtime database is committe
   assert.deepEqual(readdirSync(STATE_DIR).sort(), [...COMMITTED_FILES].sort(),
     'the fixture directory may hold only the committed text samples')
   assert.equal(readdirSync(STATE_DIR).some(name => SQLITE_STATE_FILE_PATTERN.test(name)), false,
-    'sqlite/wal/shm files must never be committed (Hark red line)')
+    'sqlite/wal/shm files must never be committed (project red line)')
   assert.deepEqual(manifest.committed_files.map(file => file.path), ['node-tokens.json'])
   for (const file of manifest.committed_files) {
     const path = join(STATE_DIR, file.path)

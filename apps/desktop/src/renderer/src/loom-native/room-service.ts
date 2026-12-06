@@ -648,7 +648,7 @@ export async function removeRoomMembers(
 // ----------------------------------------------------------------- hidden
 
 /**
- * 退出群聊 = 把这个群从**我的列表**隐藏（M9-1c，Hark 拍板；即 Mikka 群行的 `hidden`）。
+ * 退出群聊 = 把这个群从**我的列表**隐藏（M9-1c，用户 拍板；即 Mikka 群行的 `hidden`）。
  *
  * 群、成员、消息、附件与历史全部保留；助手不会因此离队 —— 把一个助手移出群聊仍然走
  * `threads.members.remove`（`camp_member.status = 'left'`），不经过这里。

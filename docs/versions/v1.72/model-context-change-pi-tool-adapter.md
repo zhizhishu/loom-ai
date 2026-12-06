@@ -15,7 +15,7 @@ last_updated: 2026-11-17
 
 ## 二次确认
 
-用户已于 2026-11-30 09:55（北京时间）在 Hark 对话回复「好的 可以」，确认本文件。Front Matter 现记录 `confirmation_status: confirmed`、`confirmed_revision: 2`、`confirmed_by: owner`、`confirmed_at: 2026-11-30T09:55:00+08:00`，通用文档确认门已满足。此前按会话内实施授权推进的事实保留作背景：该授权与单独逐字签署不是同一事实；检查器未修改，也未为本功能添加例外。
+用户已于 2026-11-30 09:55（北京时间）在对话中回复「好的 可以」，确认本文件。Front Matter 现记录 `confirmation_status: confirmed`、`confirmed_revision: 2`、`confirmed_by: owner`、`confirmed_at: 2026-11-30T09:55:00+08:00`，通用文档确认门已满足。此前按会话内实施授权推进的事实保留作背景：该授权与单独逐字签署不是同一事实；检查器未修改，也未为本功能添加例外。
 
 ## 基线与依据
 

@@ -1758,7 +1758,7 @@ fn camp_hidden_column_present(connection: &Connection) -> rusqlite::Result<bool>
 
 /// Migration 241 (M9-1c): 「退出群聊」= 把这个群从我的列表**隐藏**。
 ///
-/// Hark's decision, and Mikka's own wording: a hidden group is not an archived group. Upstream puts
+/// The user's decision, and Mikka's own wording: a hidden group is not an archived group. Upstream puts
 /// the person's own 隐藏 on the group row itself (`hidden?: boolean`, `lib/group-messages.ts:130`) and
 /// keeps the hidden rows out of the main list, listed apart (`components/nav/bot-list.tsx:54-55`;
 /// `153-155` is the 隐藏 / 取消隐藏 menu). The group, its roster, its history and its attachments stay
