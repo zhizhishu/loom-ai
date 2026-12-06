@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { verifyRunningHostSchema } from './loom-host-schema.mjs'
+import { CURRENT_HOST_SCHEMA, CURRENT_HOST_MIGRATION, verifyRunningHostSchema } from './loom-host-schema.mjs'
 
 const windows = process.platform === 'win32'
 const hasOwn = (value, key) => Object.hasOwn(value, key)
@@ -58,8 +58,12 @@ const PROGRAM_GENERATIONS = {
   rovai: ['rovai-server.exe', 'rovai-host.exe', 'rovai-core.exe', 'rovai.exe']
 }
 const COMMON_FILES = ['loom-node.exe', 'web-ui/index.html', 'Start-Loom.cmd', 'LICENSE']
+// The contract every *current* package in this file declares. It must equal the
+// zero-migration baseline the acceptance verifies on the running Host; the
+// historical 184/185/187/188/200 fixtures below stay old on purpose.
+const CURRENT_PACKAGE_CONTRACT = Object.freeze({ version: 'v1.72', projectionSchema: 189 })
 
-function makePackage(root, letter, contract = { version: 'v1.72', projectionSchema: 184 },
+function makePackage(root, letter, contract = CURRENT_PACKAGE_CONTRACT,
   { generation = 'loom' } = {}) {
   const directory = join(root, 'package-' + letter)
   mkdirSync(directory)
@@ -466,6 +470,36 @@ test('the launcher derives the Claude opt-in from the effective runtime selectio
 // manifest file list, never from an assumed program spelling and never from a
 // new installation.json field. Mirrored here so a regression is caught on every
 // host, not only on the Windows job that can execute the manager.
+test('the current personal package declares the 189/245 zero-migration baseline', () => {
+  // Static contract only: no package is copied, no manager or Host is started.
+  assert.equal(CURRENT_HOST_SCHEMA, 189)
+  assert.equal(CURRENT_HOST_MIGRATION, 245)
+  assert.deepEqual(CURRENT_PACKAGE_CONTRACT, { version: 'v1.72', projectionSchema: CURRENT_HOST_SCHEMA })
+  // The historical fixtures stay explicit and old; only the shared default moved.
+  const source = readFileSync(fileURLToPath(import.meta.url), 'utf8')
+  assert.ok(source.includes('contract = CURRENT_PACKAGE_CONTRACT'), 'the shared default stays the current contract')
+  for (const old of ['projectionSchema: 184', 'projectionSchema: 185', 'projectionSchema: 200']) {
+    assert.ok(source.includes(old), `the historical ${old} fixture stays explicit`)
+  }
+})
+
+test('the manager refuses every changed data contract before a version boots', () => {
+  // Reads the shipped manager source; it never runs PowerShell or a Server.
+  const managerText = readFileSync(manager, 'utf8')
+  const start = managerText.slice(managerText.indexOf("$Action -eq 'Start'"))
+  assert.ok(start.length > 0, 'the Start branch must exist')
+  // Zero migration: an *equal* declared contract is the only one accepted. The old
+  // `-lt` allowance let a newer package upgrade an older store; that is gone.
+  assert.doesNotMatch(start, /projectionSchema -lt/)
+  assert.match(start, /\$selectedContract -cne \$lastContract/)
+  assert.match(start, /LOOM does not migrate personal data/)
+  assert.match(start, /cannot safely open data/)
+  const rollback = managerText.slice(managerText.indexOf("$Action -eq 'Rollback'"))
+  assert.match(rollback, /\$currentContract -cne \$previousContract/)
+  assert.match(rollback, /LOOM does not migrate personal data/)
+  assert.doesNotMatch(managerText, /verified data migration recovery/)
+})
+
 test('the manager resolves program names from each version manifest', () => {
   const managerText = readFileSync(manager, 'utf8')
   const resolve = managerText.slice(managerText.indexOf('function Get-ProgramKey'),
@@ -1043,6 +1077,30 @@ test('installing an older package cannot bypass the startup data-format guard', 
   assert.equal(existsSync(f.data), false)
 })
 
+test('a newer or relabelled data contract cannot start over started personal data', { skip: !windows }, t => {
+  const f = fixture(t)
+  // The started store belongs to the current 189 baseline package.
+  installPackage(makePackage(f.root, 'a'), f)
+  markStarted(f.install)
+  // A newer projection is refused too: 189 must never upgrade an older store, and
+  // an older store is never opened by a newer package. Reinstall into a new directory.
+  installPackage(makePackage(f.root, 'b', { version: 'v2', projectionSchema: 190 }), f)
+  const newer = run('Start', f.install)
+  assert.notEqual(newer.status, 0)
+  assert.match(newer.stderr, /cannot safely open data/)
+  assert.match(newer.stderr, /LOOM does not migrate personal data/)
+  assert.equal(state(f.install).lastStarted, 'a'.repeat(40))
+  assert.equal(existsSync(f.data), false)
+  // Same projection number but a different declared contract version is still a
+  // different data format: only an equal declaration is accepted.
+  installPackage(makePackage(f.root, 'c', { version: 'v2', projectionSchema: 189 }), f)
+  const relabelled = run('Start', f.install)
+  assert.notEqual(relabelled.status, 0)
+  assert.match(relabelled.stderr, /cannot safely open data/)
+  assert.equal(state(f.install).lastStarted, 'a'.repeat(40))
+  assert.equal(existsSync(f.data), false)
+})
+
 
 test('declared computer runtime must be complete and damaged helpers cannot start', { skip: !windows }, t => {
   const f = fixture(t)
@@ -1301,8 +1359,8 @@ test('installed real candidate starts, persists its data and restarts at the sam
         assert.equal(preferences.oneClickNewConversationEnabled, true)
         assert.deepEqual(preferences.newConversationDefaults, savedPreference)
       }
-      // The database the running Host reports must be this isolated one, at
-      // projection schema 186 with migration 236 already applied.
+      // The database the running Host reports must be this isolated one: the
+      // zero-migration baseline at projection schema 189 with the single 245 receipt.
       const hostSchema = await verifyRunningHostSchema({
         request, databasePath: join(f.data, 'rovai.sqlite')
       })

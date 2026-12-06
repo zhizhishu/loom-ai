@@ -5422,8 +5422,6 @@ mod tests {
                 .unwrap()
         });
         assert_eq!(started_command.sequence, 1);
-        crate::db::assert_unified_activity_upgrade(&mut database);
-        crate::db::assert_execution_storage_upgrade(&mut database);
 
         let evidence = ExecutionEvidenceService
             .record_runtime_event(
@@ -5481,9 +5479,9 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             ).unwrap();
         assert!(!payload_preview.contains(discarded_output_marker));
-        assert_ne!(
+        assert_eq!(
             payload_preview, "{}",
-            "legacy in-flight rows keep their combined preview"
+            "v2 split storage keeps result preview out of payload_preview_json"
         );
 
         assert!(!result_preview.unwrap().contains(discarded_output_marker));

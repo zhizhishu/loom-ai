@@ -18463,11 +18463,10 @@ mod tests {
         }
     }
 
-    // The migration owner uses real pending/resolved rows and their FIFO/Outbox
-    // dependents; a blank-schema fixture cannot prove that FK cascades kept them.
+    // Current baseline reopen preserves real pending/resolved rows and FIFO/Outbox dependents.
     #[test]
-    fn pending_picker_upgrade_keeps_history_rolls_back_failure_and_reuses_the_old_card() {
-        // Seed current service operations before converting to the historical source.
+    fn pending_picker_baseline_reopen_keeps_history_and_reuses_the_card() {
+        // Seed actual current service operations before reopening the baseline.
         let mut database = crate::test_support::seeded_runtime_database_owned();
         let service = ChannelService::default();
         connect_account(&service, &mut database);
@@ -18486,7 +18485,6 @@ mod tests {
             .unwrap();
         assert_eq!(bound.result.code, "channel.binding.resolved");
         let mut pending = pending_workspace_picker(&service, &mut database, "topic", "oc_upgrade");
-        crate::db::downgrade_current_schema_to_v131_source_for_test(database.connection());
         // Compare the same source-schema columns across upgrade and rollback.
         // Later migrations may add fields without changing retained history.
         let source_columns = [
@@ -18561,53 +18559,13 @@ mod tests {
             })
         };
         let before = snapshot(database.connection());
-        database.connection().execute_batch(
-            "CREATE TRIGGER fail_picker_upgrade BEFORE INSERT ON schema_migration
-             WHEN NEW.version = 132 BEGIN SELECT RAISE(ABORT, 'fixture picker upgrade failure'); END;",
-        ).unwrap();
         let directory = database.directory().to_path_buf();
         database.close();
-        let error = Database::open(&directory)
-            .err()
-            .expect("the injected migration must fail");
-        assert!(format!("{error:#}").contains("fixture picker upgrade failure"));
-        let failed = rusqlite::Connection::open(directory.join("rovai.sqlite")).unwrap();
-        assert_eq!(
-            snapshot(&failed),
-            before,
-            "failed migration must roll back rows and FK dependents"
-        );
-        assert_eq!(failed.query_row(
-            "SELECT contract_version, projection_schema_version FROM rovai_data_contract WHERE singleton = 1",
-            [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))).unwrap(), ("v1.41".to_string(), 82));
-        assert_eq!(
-            failed
-                .query_row(
-                    "SELECT COUNT(*) FROM schema_migration WHERE version = 132",
-                    [],
-                    |row| row.get::<_, i64>(0)
-                )
-                .unwrap(),
-            0
-        );
-        let schema: String = failed
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE name = 'pending_camp_binding'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(schema.contains("status = 'resolved' AND project_id IS NOT NULL"));
-        failed
-            .execute_batch("DROP TRIGGER fail_picker_upgrade")
-            .unwrap();
-        drop(failed);
-
         let mut upgraded = Database::open(&directory).unwrap();
         assert_eq!(
             snapshot(upgraded.connection()),
             before,
-            "successful migration must preserve all existing rows"
+            "baseline reopen must preserve all existing rows"
         );
         assert_eq!(
             upgraded
@@ -18642,13 +18600,13 @@ mod tests {
         assert_eq!(
             snapshot(reopened.connection()),
             after,
-            "reopen cannot repeat the migration or callback"
+            "reopen cannot repeat the callback"
         );
         assert_eq!(
             reopened
                 .connection()
                 .query_row(
-                    "SELECT COUNT(*) FROM schema_migration WHERE version = 132",
+                    "SELECT COUNT(*) FROM schema_migration WHERE version = 245",
                     [],
                     |row| row.get::<_, i64>(0)
                 )

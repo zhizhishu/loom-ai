@@ -711,7 +711,7 @@ try {
             $currentContract = Data-Contract $current
             $previousContract = Data-Contract $previous
             if (-not $currentContract -or $currentContract -cne $previousContract) {
-                throw 'The versions do not declare the same data format. Automatic rollback was not performed; keep both versions and use the verified data migration recovery.'
+                throw 'The versions do not declare the same data format. Automatic rollback was not performed; LOOM does not migrate personal data, so keep this program or install a fresh data directory.'
             }
         }
         $from = $state.current
@@ -737,10 +737,12 @@ try {
             if ($lastServer -cne $selectedServer) {
                 $selectedContract = Data-Contract $selected
                 $lastContract = Data-Contract $last
-                if (-not $selectedContract -or -not $lastContract -or
-                    $selected.dataContract.projectionSchema -lt $last.dataContract.projectionSchema -or
-                    ($selected.dataContract.projectionSchema -eq $last.dataContract.projectionSchema -and $selectedContract -cne $lastContract)) {
-                    throw 'This program cannot safely open data from the last-started version. Keep the newer program or use verified migration recovery.'
+                # Zero migration: the selected program may only open a store created by
+                # exactly the same declared data contract (version + projection schema).
+                # A newer projection is refused too, so a 189 package never upgrades a
+                # 184/187/188 store; the owner reinstalls into a fresh data directory.
+                if (-not $selectedContract -or -not $lastContract -or $selectedContract -cne $lastContract) {
+                    throw 'This program cannot safely open data from the last-started version. LOOM does not migrate personal data: install the same data format or choose a new data directory for a fresh installation.'
                 }
             }
         }

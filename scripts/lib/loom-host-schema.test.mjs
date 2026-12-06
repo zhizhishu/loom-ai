@@ -4,27 +4,24 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { verifyRunningHostSchema } from './loom-host-schema.mjs'
+import { CURRENT_HOST_SCHEMA, CURRENT_HOST_MIGRATION, verifyRunningHostSchema } from './loom-host-schema.mjs'
 
-// Migration 241 (the LOOM camp hidden timestamp that「退出群聊」writes) is the current receipt,
-// so a current database also carries 235, 236, 237, 238 (the Delivery wake persistence), 239
-// (the device session columns) and 240 (the watchdog state on the durable recovery ledger).
-// 238, 239, 240 and 241 add columns only, so the projection schema stays 187.
-const priorReceipts = migration => migration >= 241 ? [235, 236, 237, 238, 239, 240]
-  : migration >= 240 ? [235, 236, 237, 238, 239]
-  : migration >= 239 ? [235, 236, 237, 238]
-  : migration >= 238 ? [235, 236, 237]
-  : migration >= 237 ? [235, 236] : migration >= 236 ? [235] : []
+// Wave 3 is zero migration: a fresh data directory is initialized directly at
+// one baseline projection schema and records exactly one schema_migration
+// receipt. There is no historical 1..244 replay and no older supported pair:
+// a database at 188 or older is refused by the product, never upgraded.
+assert.equal(CURRENT_HOST_SCHEMA, 189)
+assert.equal(CURRENT_HOST_MIGRATION, 245)
 
-async function fixture (t, schema = 187, migration = 241, previousReceipts = priorReceipts(migration)) {
+async function fixture (t, schema = CURRENT_HOST_SCHEMA,
+  receipts = [CURRENT_HOST_MIGRATION], contractVersion = 'v1.72') {
   const dir = await mkdtemp(join(tmpdir(), 'loom-host-schema-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const path = join(dir, 'rovai.sqlite')
   const database = new DatabaseSync(path)
   database.exec('CREATE TABLE rovai_data_contract(singleton INTEGER, contract_version TEXT, projection_schema_version INTEGER, classifier_version INTEGER); CREATE TABLE schema_migration(version INTEGER PRIMARY KEY)')
-  database.prepare('INSERT INTO rovai_data_contract VALUES(1, ?, ?, 1)').run('v1.72', schema)
-  for (const previous of previousReceipts) database.prepare('INSERT INTO schema_migration VALUES(?)').run(previous)
-  database.prepare('INSERT INTO schema_migration VALUES(?)').run(migration)
+  database.prepare('INSERT INTO rovai_data_contract VALUES(1, ?, ?, 1)').run(contractVersion, schema)
+  for (const receipt of receipts) database.prepare('INSERT INTO schema_migration VALUES(?)').run(receipt)
   database.close()
   const methods = []
   return { path, methods, request: async method => {
@@ -33,72 +30,74 @@ async function fixture (t, schema = 187, migration = 241, previousReceipts = pri
   } }
 }
 
-test('the running Host actual schema is verified read-only, with no runtime or standalone Core calls', async t => {
+test('the running Host zero-migration baseline is verified read-only, with no runtime or standalone Core calls', async t => {
   const f = await fixture(t)
   const before = await readFile(f.path)
   const evidence = await verifyRunningHostSchema({ request: f.request, databasePath: f.path })
   assert.equal(evidence.verified, true)
-  assert.equal(evidence.projectionSchema, 187)
-  assert.equal(evidence.latestMigrationVersion, 241)
-  assert.equal(evidence.localHookMigrationPresent, true)
-  assert.equal(evidence.recoveryLedgerMigrationPresent, true)
-  assert.equal(evidence.watchdogStateMigrationPresent, true)
-  assert.equal(evidence.campHiddenMigrationPresent, true)
-  assert.equal(evidence.deviceSessionMigrationPresent, true)
-  assert.equal(evidence.deliveryWakeMigrationPresent, true)
+  assert.equal(evidence.contractVersion, 'v1.72')
+  assert.equal(evidence.projectionSchema, 189)
+  assert.deepEqual(evidence.migrationReceipts, [245])
+  assert.equal(evidence.latestMigrationVersion, 245)
+  assert.equal(evidence.baselineOnly, true)
   assert.equal(evidence.source, 'running-host-health-and-read-only-database')
   assert.deepEqual(f.methods, ['health.check'])
   assert.deepEqual(await readFile(f.path), before)
-  // The previous pair stays a supported source: its ledger receipt is simply absent.
-  const hook = await fixture(t, 186, 236)
-  const hookBefore = await readFile(hook.path)
-  const hookEvidence = await verifyRunningHostSchema({ request: hook.request, databasePath: hook.path,
-    expectedProjectionSchema: 186, expectedMigrationVersion: 236 })
-  assert.equal(hookEvidence.verified, true)
-  assert.equal(hookEvidence.projectionSchema, 186)
-  assert.equal(hookEvidence.latestMigrationVersion, 236)
-  assert.equal(hookEvidence.localHookMigrationPresent, true)
-  assert.equal(hookEvidence.recoveryLedgerMigrationPresent, false)
-  assert.equal(hookEvidence.deviceSessionMigrationPresent, false)
-  assert.equal(hookEvidence.watchdogStateMigrationPresent, false)
-  assert.equal(hookEvidence.artifactVersionMigrationPresent, true)
-  assert.deepEqual(await readFile(hook.path), hookBefore)
 })
 
-test('an old embedded Core fails even when standalone Core build metadata claims the new version', async t => {
-  const f = await fixture(t, 186, 236)
-  await assert.rejects(verifyRunningHostSchema({
-    request: f.request, databasePath: f.path, standaloneCoreProjectionSchema: 187
-  }), error => error.hostSchema.verified === false && error.hostSchema.projectionSchema === 186
-    && error.hostSchema.latestMigrationVersion === 236)
+test('only the current 189/245 baseline is a supported pair', async t => {
+  const f = await fixture(t)
+  for (const [expectedProjectionSchema, expectedMigrationVersion] of
+    [[185, 235], [186, 236], [187, 237], [187, 241], [188, 244], [189, 244], [188, 245], [189, 241], [246, 245]]) {
+    await assert.rejects(verifyRunningHostSchema({ request: f.request, databasePath: f.path,
+      expectedProjectionSchema, expectedMigrationVersion }),
+    error => error.hostSchema.verified === false && /zero-migration baseline 189\/245/.test(error.message))
+  }
+  // The pair check runs before any Host call, so a stale expectation never probes.
+  assert.deepEqual(f.methods, [])
 })
 
-test('a current schema marker without its immutable-version migration receipt is rejected', async t => {
-  // 186/236 is a supported pair, but this fixture kept only its own receipt.
-  const f = await fixture(t, 186, 236, [])
-  await assert.rejects(verifyRunningHostSchema({ request: f.request, databasePath: f.path,
-    expectedProjectionSchema: 186, expectedMigrationVersion: 236 }),
-    error => error.hostSchema.projectionSchema === 186 && error.hostSchema.artifactVersionMigrationPresent === false)
-  const missingHistory = await fixture(t, 187, 238, [])
-  await assert.rejects(verifyRunningHostSchema({ request: missingHistory.request, databasePath: missingHistory.path,
-    expectedProjectionSchema: 187, expectedMigrationVersion: 238 }),
-    error => error.hostSchema.latestMigrationVersion === 238 && error.hostSchema.artifactVersionMigrationPresent === false)
-  // A current marker whose history stops at the local Hook migration is an old Core.
-  const wrongReceipt = await fixture(t, 187, 236, [235])
-  await assert.rejects(verifyRunningHostSchema({ request: wrongReceipt.request, databasePath: wrongReceipt.path,
-    expectedProjectionSchema: 187, expectedMigrationVersion: 238 }), /migration history differs/)
-  // The local Hook receipt is required even when the newest receipt is present.
-  const missingLocalHook = await fixture(t, 187, 238, [235, 237])
-  await assert.rejects(verifyRunningHostSchema({ request: missingLocalHook.request, databasePath: missingLocalHook.path,
-    expectedProjectionSchema: 187, expectedMigrationVersion: 238 }), /local Hook migration is absent/)
+test('a historical receipt chain is refused even when the marker and newest receipt are current', async t => {
+  const chained = await fixture(t, 189, [235, 236, 244, 245])
+  await assert.rejects(verifyRunningHostSchema({ request: chained.request, databasePath: chained.path }), error => {
+    assert.equal(error.hostSchema.projectionSchema, 189)
+    assert.equal(error.hostSchema.latestMigrationVersion, 245)
+    assert.deepEqual(error.hostSchema.migrationReceipts, [235, 236, 244, 245])
+    assert.equal(error.hostSchema.baselineOnly, false)
+    return /only schema_migration receipt/.test(error.message)
+  })
+  const staleReceipt = await fixture(t, 189, [244])
+  await assert.rejects(verifyRunningHostSchema({ request: staleReceipt.request, databasePath: staleReceipt.path }),
+    /migration history differs/)
+  const noReceipt = await fixture(t, 189, [])
+  await assert.rejects(verifyRunningHostSchema({ request: noReceipt.request, databasePath: noReceipt.path }), error =>
+    error.hostSchema.latestMigrationVersion === null && /migration history differs/.test(error.message))
+})
+
+test('an old marker or a different data contract cannot pass as the baseline', async t => {
+  const old = await fixture(t, 188, [245])
+  await assert.rejects(verifyRunningHostSchema({ request: old.request, databasePath: old.path }),
+    /old or unexpected projection schema/)
+  const contract = await fixture(t, 189, [245], 'v1.71')
+  await assert.rejects(verifyRunningHostSchema({ request: contract.request, databasePath: contract.path }),
+    /data contract differs/)
 })
 
 test('health from a different database cannot validate the selected isolated Host', async t => {
   const expected = await fixture(t), foreign = await fixture(t)
   await assert.rejects(verifyRunningHostSchema({ request: foreign.request, databasePath: expected.path }),
     /different database/)
-  for (const [expectedProjectionSchema, expectedMigrationVersion] of [[185, 235], [186, 237], [187, 236], [188, 240], [189, 239]]) {
-    await assert.rejects(verifyRunningHostSchema({ request: expected.request, databasePath: expected.path,
-      expectedProjectionSchema, expectedMigrationVersion }), /requires a supported projection\/migration pair/)
+})
+
+test('an unhealthy or unidentified running Host is refused before the database is read', async t => {
+  const f = await fixture(t)
+  for (const reply of [
+    { core: { ok: false }, database: { ok: true, path: f.path } },
+    { core: { ok: true }, database: { ok: false, path: f.path } },
+    { core: { ok: true }, database: { ok: true, path: 'relative/rovai.sqlite' } }
+  ]) {
+    await assert.rejects(verifyRunningHostSchema({ request: async () => reply, databasePath: f.path }))
   }
+  await assert.rejects(verifyRunningHostSchema({ request: f.request, databasePath: 'relative/rovai.sqlite' }),
+    /explicitly selected/)
 })

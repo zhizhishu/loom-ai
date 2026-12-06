@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
 import {
   L_CASES, casesL, L11, openRoom, lRoomButton, lRoomSelected, L_MASK_SELECTORS, SHARE_PATH_PATTERN,
   parseSharePath, parseShareUrl, validateExpiryDays, parseResponseHeaders,
   assertFrameHeaders, assertGuestIsolation, redactShareToken, expirySql,
-  insidePath, rollbackInvocation, readCreationShare, validateShareSource, L04_PROBE_PORT,
-  L13_READY_SELECTOR, assertPublicShareReady, withLaunchCleanup, l10SharePrompt
+  insidePath, readCreationShare, validateShareSource, L04_PROBE_PORT,
+  L13_READY_SELECTOR, assertPublicShareReady, withLaunchCleanup, l10SharePrompt,
+  L13_OLD_SCHEMAS, L13_BASELINE, assertL13FreshBaseline, assertL13OldDataRefused
 } from './cases-l.mjs'
 
 const TOKEN = `lo_${'a'.repeat(32)}`
@@ -207,17 +207,55 @@ test('expiry SQL is a single shaped statement and cannot be injected', () => {
   assert.throws(() => expirySql('share_1', "2000-01-01T00:00:00Z' OR 1=1 --"), /timestamp/)
 })
 
-test('rollback runs only on the disposable fixture database, without a shell', () => {
-  const dataDir = '/tmp/loom-evidence/repo-l13/core'
-  const accepted = rollbackInvocation({ command: '/opt/loom/bin/loom-rollback', args: ['--database', '{database}', '--data-dir={dataDir}'] }, dataDir)
-  assert.equal(accepted.args[1], join(dataDir, 'rovai.sqlite'))
-  assert.equal(accepted.args[2], `--data-dir=${dataDir}`)
-  assert.throws(() => rollbackInvocation({ command: 'sh', args: ['-c', 'echo {database}'] }, dataDir), /shell/)
-  assert.throws(() => rollbackInvocation({ command: '/opt/loom/bin/loom-rollback', args: ['--database', '{database}', '--other', '/etc/other.sqlite'] }, dataDir), /disposable/)
-  assert.throws(() => rollbackInvocation({ command: '/opt/loom/bin/loom-rollback', args: ['--database'] }, dataDir), /address/)
-  assert.throws(() => rollbackInvocation({ command: '', args: [] }, dataDir))
-  assert.equal(insidePath(dataDir, join(dataDir, 'rovai.sqlite')), true)
-  assert.equal(insidePath(dataDir, '/tmp/other/rovai.sqlite'), false)
+test('L13 fresh baseline is 189 with exactly one 245 receipt and the share table', () => {
+  assert.deepEqual(L13_OLD_SCHEMAS, ['187', '188'])
+  assert.deepEqual(L13_BASELINE, { projectionSchema: '189', migration: '245' })
+  const good = { marker: '189', receipts: ['245'], shareTable: '1', shareRows: '0' }
+  assert.deepEqual(assertL13FreshBaseline(good), good)
+  assert.equal(assertL13FreshBaseline({ ...good, marker: ' 189\n' }).marker, ' 189\n')
+  for (const bad of [null, {}, { ...good, marker: '188' }, { ...good, marker: 'nothing' },
+    { ...good, receipts: [] }, { ...good, receipts: ['244', '245'] }, { ...good, receipts: ['244'] },
+    { ...good, receipts: [244] }, { ...good, shareTable: '0' }, { ...good, shareTable: 'yes' }]) {
+    assert.throws(() => assertL13FreshBaseline(bad), /projection schema 189|receipt|share table/)
+  }
+})
+
+test('L13 refuses old 187/188 data instead of upgrading it, byte for byte', () => {
+  const good = { ready: false, exitCode: 1, markerBefore: '187', markerAfter: '187',
+    shareTableBefore: '0', shareTable: '0', backupDirectories: 0,
+    databaseHashBefore: 'a'.repeat(64), databaseHashAfter: 'a'.repeat(64),
+    refusal: 'Core authority is unavailable: {"kind":"core_startup","status":"blocked","error":{"code":"authority_legacy_upgrade_unsupported","message":"Move the old data directory aside and reinstall into a new, empty directory."}}' }
+  assert.deepEqual(assertL13OldDataRefused(good), good)
+  // The alternative admission code and the localized reinstall sentence are accepted.
+  const localized = { ...good, refusal: 'authority_database_version_unsupported 不支持旧库升级，请使用全新数据目录重装。' }
+  assert.equal(assertL13OldDataRefused(localized).ready, false)
+  // A 188 fixture may already carry its own share table; the refusal must not change it.
+  const withShares = { ...good, markerBefore: '188', markerAfter: '188', shareTableBefore: '1', shareTable: '1' }
+  assert.equal(assertL13OldDataRefused(withShares).shareTable, '1')
+  for (const bad of [
+    { ...good, ready: true },
+    { ...good, exitCode: 0 },
+    { ...good, exitCode: null },
+    { ...good, markerAfter: '189' },
+    { ...good, markerAfter: '186' },
+    { ...good, markerAfter: '188' },
+    { ...good, shareTable: '1' },
+    { ...good, markerBefore: '188', markerAfter: '188', shareTable: '1' },
+    { ...good, backupDirectories: 1 },
+    { ...good, databaseHashAfter: 'b'.repeat(64) },
+    { ...good, databaseHashBefore: '' },
+    { ...good, refusal: '   ' },
+    { ...good, refusal: undefined },
+    // A missing library, bad arguments or a crash is not a refusal.
+    { ...good, refusal: 'Error: cannot open shared object file: libsqlite3.so' },
+    { ...good, refusal: 'the following required arguments were not provided: --data-dir' },
+    { ...good, refusal: 'error: unrecognized subcommand' },
+    // The machine code alone is not enough: the owner must be told to reinstall.
+    { ...good, refusal: 'authority_legacy_upgrade_unsupported' }
+  ]) assert.throws(() => assertL13OldDataRefused(bad),
+    /refuse old data|zero when it refuses|187 or 188|changed the old projection|share table|upgrade backup|bytes unchanged|not a silent stop|machine code|reinstall into a new data directory/)
+  assert.equal(insidePath('/tmp/loom-evidence/repo-l13/fresh-core', '/tmp/loom-evidence/repo-l13/fresh-core/rovai.sqlite'), true)
+  assert.equal(insidePath('/tmp/loom-evidence/repo-l13/fresh-core', '/tmp/other/rovai.sqlite'), false)
 })
 
 test('mask selectors cover the dialog input, anchors and wrapped link text', () => {

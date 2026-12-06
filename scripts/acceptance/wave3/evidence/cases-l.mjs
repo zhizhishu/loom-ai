@@ -4,8 +4,8 @@
 // - `_worktrees/w3-s/crates/loom-web/src/shares.rs`：`/api/v1/shares` CRUD、公开元数据、
 //   `/s/<token>` 页面、沙箱 frame 与冻结文件；失效/撤销/未知统一 404 `share_unavailable`。
 // - `_worktrees/w3-s/apps/web/src/shares-client.ts`：`ShareRow` 字段与 `/s/lo_` 链接形状。
-// - `_worktrees/w3-s/crates/loom-core/src/db_shares.rs`：迁移 244、迁移前备份、回退；
-//   表里只有 `token_hash`，没有明文 token。
+// - `crates/loom-core/src/db_shares.rs` / `crates/loom-core/src/shares.rs`：`share` 表直接
+//   并入 zero-migration baseline；表里只有 `token_hash`，没有明文 token，也没有升级/回退。
 // - `_worktrees/w3-s/_artifacts/wave3-s/s1-contract.md`：路由与字段的唯一合同文本。
 //
 // 分段夹具（缺一即 unrun，绝不伪造通过）：
@@ -14,20 +14,23 @@
 // - L04/L05/L06/L10 使用操作员准备好的外部 Host（`options.l.endpoint` + 真实 owner session），
 //   因为新建的 W 夹具里没有 mission/camp 工作区，也没有可复用的 page share。
 //   L04 只接受配置里的 `options.l.pageShare`，不依赖 L10 的先后顺序。
-// - L13 自己起一个一次性 Host，把 Wave2 旧库复制进 `<out>/repo-l13` 后升级；回退命令只能
-//   作用于这个一次性目录，绝不碰外部库。
+// - L13 自己起一个一次性 Host：先把 Wave2 旧库复制进 `<out>/repo-l13` 并证明当前 Host 明确
+//   拒绝它（数据库字节不变、没有自动升级备份目录），再在干净目录里直接初始化
+//   zero-migration baseline（投影 189、唯一 245 回执、share 表）；真实 UI 认领 Owner、
+//   建群并上传附件、用真实分享对话框创建分享、访客读取公开页；最后重启 Host 复读同一份
+//   数据与同一条分享。
 //
 // 敏感信息：明文 token 只进 `c.secrets`，不进回执、终端日志或截图；分享链接在截图前由
 // `L_MASK_SELECTORS`（以及本文件内的文本包裹脚本）遮罩。浏览器永远用全新 profile 当访客。
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { api, click, fill } from './cases-w.mjs'
 import { writeEvidenceFile } from './manifest.mjs'
 import { cleanupFixture, inside, startProviderFixture } from './cloud-fixture.mjs'
 import { launchHost, within } from '../../../lib/host-test-client.mjs'
-import { coreDataDirectoryArguments, runtimeCampFilesRootForDataDirectory } from '../../../lib/runtime-camp-files-root.mjs'
+import { coreDataDirectoryArguments } from '../../../lib/runtime-camp-files-root.mjs'
 
 const blocked = message => { throw Object.assign(Error(message), { blocked: true }) }
 const quoted = JSON.stringify
@@ -213,27 +216,55 @@ export function insidePath(root, candidate) {
   try { inside(root, candidate); return true } catch { return false }
 }
 
-/** Rollback runs only on the copied disposable DB, with no shell and no outside path. */
-export function rollbackInvocation(config, dataDir) {
-  const database = join(dataDir, 'rovai.sqlite')
-  if (!config || typeof config.command !== 'string' || !config.command || !Array.isArray(config.args)) throw Error('rollbackCommand {command,args} required')
-  if (/^(sh|bash|zsh|dash|cmd|powershell|pwsh)(\.exe)?$/i.test(basename(config.command))) throw Error('rollback command must not be a shell')
-  let substituted = false
-  const args = config.args.map(argument => {
-    if (typeof argument !== 'string' || argument.includes('\0')) throw Error('invalid rollback argument')
-    if (!argument.includes('{database}') && !argument.includes('{dataDir}')) return argument
-    substituted = true
-    return argument.replaceAll('{database}', database).replaceAll('{dataDir}', dataDir)
-  })
-  if (!substituted) throw Error('rollback arguments must address {database} or {dataDir}')
-  for (const argument of args) {
-    for (const part of argument.split('=')) {
-      if (isAbsolute(part) && /\.(sqlite|db)(-wal|-shm)?$/i.test(part) && !insidePath(dataDir, part)) {
-        throw Error('rollback may only touch the disposable fixture database')
-      }
-    }
+// L13 (zero migration): the two schema markers a Wave 2 fixture may still carry and the
+// single baseline a fresh data directory must be created at. These are pure contracts so
+// `node --test` proves them without a Host.
+export const L13_OLD_SCHEMAS = Object.freeze(['187', '188'])
+export const L13_BASELINE = Object.freeze({ projectionSchema: '189', migration: '245' })
+
+/** Pure fresh-baseline contract: 189, exactly one schema_migration receipt (245), share table. */
+export function assertL13FreshBaseline(snapshot) {
+  const marker = String(snapshot?.marker ?? '').trim()
+  if (marker !== L13_BASELINE.projectionSchema) {
+    throw Error(`a fresh data directory must initialize at projection schema ${L13_BASELINE.projectionSchema}, got ${marker || 'nothing'}`)
   }
-  return { command: config.command, args }
+  const receipts = (snapshot?.receipts ?? []).map(value => String(value).trim())
+  if (receipts.length !== 1 || receipts[0] !== L13_BASELINE.migration) {
+    throw Error(`a fresh data directory must record exactly one schema_migration receipt (${L13_BASELINE.migration}), got ${receipts.join(',') || 'none'}`)
+  }
+  if (String(snapshot?.shareTable ?? '') !== '1') throw Error('a fresh data directory must contain the share table')
+  return snapshot
+}
+
+/** Pure refusal contract: the current Host refuses old data instead of upgrading it. */
+export function assertL13OldDataRefused(snapshot) {
+  if (snapshot?.ready === true) throw Error('the current Host must refuse old data instead of upgrading it')
+  if (!Number.isInteger(snapshot?.exitCode) || snapshot.exitCode === 0) {
+    throw Error('the current Host must exit non-zero when it refuses old data')
+  }
+  const before = String(snapshot?.markerBefore ?? '').trim(), after = String(snapshot?.markerAfter ?? '').trim()
+  if (!L13_OLD_SCHEMAS.includes(after)) throw Error('the old fixture must stay at projection schema 187 or 188')
+  if (before !== after) throw Error('the refused launch changed the old projection marker')
+  const shareTable = String(snapshot?.shareTable ?? '').trim()
+  const shareTableBefore = String(snapshot?.shareTableBefore ?? shareTable).trim()
+  if (shareTable !== shareTableBefore) throw Error('the refused launch must not change the old share table')
+  if (after === '187' && shareTable !== '0') throw Error('a 187 fixture must have no share table before or after the refusal')
+  if (Number(snapshot?.backupDirectories ?? 0) !== 0) throw Error('the refused launch must not leave an automatic upgrade backup directory')
+  if (!snapshot?.databaseHashBefore || snapshot.databaseHashBefore !== snapshot.databaseHashAfter) {
+    throw Error('the refused launch must leave the old database bytes unchanged')
+  }
+  if (typeof snapshot?.refusal !== 'string' || snapshot.refusal.trim() === '') {
+    throw Error('the refusal must be reported by the Host, not a silent stop')
+  }
+  // A missing library, bad arguments or a crash must not pass as a refusal: the
+  // Host has to name the zero-migration machine code and the reinstall step.
+  if (!/authority_legacy_upgrade_unsupported|authority_database_version_unsupported/.test(snapshot.refusal)) {
+    throw Error('the refusal must carry the authority_legacy_upgrade_unsupported (or authority_database_version_unsupported) machine code')
+  }
+  if (!/reinstall into a new, empty directory|new data directory|\u5168\u65b0\u6570\u636e\u76ee\u5f55\u91cd\u88c5/i.test(snapshot.refusal)) {
+    throw Error('the refusal must tell the owner to reinstall into a new data directory')
+  }
+  return snapshot
 }
 
 const guard = c => {
@@ -588,7 +619,6 @@ async function assertCleanTree(root) {
   if (!info) blocked(`Fixture data path is unavailable: ${basename(root)}`)
   if (info.isSymbolicLink() || !info.isDirectory()) blocked('Fixture data roots must be plain directories (no symlinks)')
   for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (entry.name === '.rovai-shares-migration-backups') continue
     const path = join(root, entry.name)
     if (entry.isSymbolicLink()) blocked('Fixture data tree contains a symlink')
     if (entry.isDirectory()) await assertCleanTree(path)
@@ -596,16 +626,42 @@ async function assertCleanTree(root) {
   }
 }
 
-async function copyTree(source, target, { skipBackups = false } = {}) {
+async function copyTree(source, target) {
   const info = await lstat(source).catch(() => null)
   if (!info || info.isSymbolicLink() || !info.isDirectory()) blocked('Fixture data root must be a plain directory')
   await mkdir(target, { recursive: true, mode: 0o700 })
   for (const entry of await readdir(source, { withFileTypes: true })) {
-    if (skipBackups && entry.name === '.rovai-shares-migration-backups') continue
     const from = join(source, entry.name), to = join(target, entry.name)
     if (entry.isSymbolicLink()) blocked('Fixture data tree contains a symlink')
-    if (entry.isDirectory()) await copyTree(from, to, { skipBackups })
+    if (entry.isDirectory()) await copyTree(from, to)
     else if (entry.isFile()) await copyFile(from, to)
+  }
+}
+
+/** One read-only SQLite scalar from a disposable fixture database (sqlite3 CLI). */
+async function sqliteValue(c, database, sql) {
+  const reply = await c.exec('sqlite3', ['-readonly', database, sql])
+  assert.equal(reply.code, 0, 'the read-only fixture query must succeed')
+  return reply.stdout.trim()
+}
+
+/** One read-only SQLite column as trimmed strings (empty result -> []). */
+async function sqliteColumn(c, database, sql) {
+  const value = await sqliteValue(c, database, sql)
+  return value === '' ? [] : value.split('\n').map(line => line.trim()).filter(Boolean)
+}
+
+/** Launch the current Host once against old data and capture how it refuses to open it. */
+async function refuseHost(binary, args, options) {
+  const child = launchHost(binary, args, options)
+  let becameReady = false
+  let readyError = null
+  child.ready.then(() => { becameReady = true }, error => { readyError = error?.message ?? String(error) })
+  try {
+    const closed = await within(child.closed, 120000, 'L13 current Host refusal')
+    return { becameReady, exitCode: closed.code, readyError, stderr: child.stderr() }
+  } finally {
+    await child.close().catch(() => {})
   }
 }
 
@@ -1329,146 +1385,168 @@ export async function L12(c) {
   await c.receipt('token-storage', { filesScanned: report.filesScanned, plaintextHits: report.plaintextHits, digestHits: report.digestHits, tokenHashColumn: report.schema })
 }
 
-// L13: Wave2 old data upgrade with automatic backup, counts, usable share, approved rollback.
-// Requires options.host/--ui and options.l13 {wave2DataDir, shareSource, extraRoots?,
-// rollbackCommand:{command,args}, oldBinary}; all copied/rollback targets stay inside
-// <out>/repo-l13 and every fixture database must be cleanly closed (no -wal/-shm).
+// L13: the Wave 3 zero-migration boundary, proven end to end on one disposable Host.
+// - The authorized Wave 2 data directory is copied into <out>/repo-l13/old-core; the current
+//   Host must explicitly refuse that old database (187/188) without upgrading it: the bytes
+//   stay identical and no automatic upgrade backup directory appears.
+// - A clean directory initializes directly at the baseline (projection 189, exactly one
+//   schema_migration receipt 245, share table present).
+// - The real UI claims the Owner, creates a room with an uploaded fixture attachment, and
+//   creates the public share through the real share dialog; a fresh guest reads
+//   `.public-share-content` with anonymous metadata 200.
+// - The Host is restarted on the same data directory and the same data rows plus the same
+//   share (owner list and public page) are read again.
+// Requires options.host/--ui, options.l13 {wave2DataDir, ownerGithubId?, ownerGithubLogin?}
+// and --pdf (a real attachment). Every fixture stays inside <out>/repo-l13.
 export async function L13(c) {
   guard(c)
   const config = requireValue(c.options.l13, 'L13 requires options.l13')
   const wave2DataDir = requireValue(config.wave2DataDir, 'L13 l13.wave2DataDir required (authorized old data directory, not a single DB)')
-  const shareSource = requireValue(config.shareSource, 'L13 l13.shareSource required')
-  try { validateShareSource(shareSource) } catch {
-    blocked('L13 shareSource must be the S2 ShareSource shape (OpenFilePreviewRequest or {kind:artifact,missionId,artifactId})')
-  }
-  const oldBinary = requireValue(config.oldBinary, 'L13 l13.oldBinary required')
   const hostBinary = requireValue(c.options.host, 'L13 needs --host')
   const uiDirectory = requireValue(c.options.ui, 'L13 needs --ui')
+  const attachment = requireValue(c.options.pdf, 'L13 needs --pdf: a real attachment for the fresh share')
   if (process.platform !== 'linux') blocked('L13 requires the Linux acceptance runner')
   if (!(await stat(hostBinary).catch(() => null))?.isFile()) blocked('L13 host binary is unavailable')
   if (!(await stat(uiDirectory).catch(() => null))?.isDirectory()) blocked('L13 UI directory is unavailable')
-  if (!(await stat(oldBinary).catch(() => null))?.isFile()) blocked('L13 old binary is unavailable')
+  if (!(await stat(attachment).catch(() => null))?.isFile()) blocked('L13 --pdf attachment is unavailable')
   if (!(await stat(wave2DataDir).catch(() => null))?.isDirectory()) blocked('L13 wave2DataDir is unavailable')
   if (!(await stat(join(wave2DataDir, 'rovai.sqlite')).catch(() => null))?.isFile()) blocked('L13 wave2DataDir must contain rovai.sqlite')
   if (resolve(wave2DataDir) === resolve(c.out) || insidePath(wave2DataDir, c.out)) blocked('L13 wave2DataDir must not contain the evidence output')
-  const extraRoots = config.extraRoots ?? []
-  if (!Array.isArray(extraRoots)) blocked('L13 l13.extraRoots must be an array of {source,target}')
-  for (const item of extraRoots) {
-    if (!item || typeof item.source !== 'string' || !item.source || typeof item.target !== 'string' || !item.target) {
-      blocked('L13 extraRoots entries need source and target strings')
-    }
-  }
   const root = inside(c.out, join(c.out, 'repo-l13'))
   if ((await readdir(root).catch(() => null))?.length) blocked('L13 repo-l13 must be fresh; use a fresh evidence output')
-  const home = join(root, 'home'), data = join(root, 'core')
-  const database = join(data, 'rovai.sqlite')
-  let provider = null, host = null, oldHost = null, browser = null
+  const home = join(root, 'home'), oldData = join(root, 'old-core'), freshData = join(root, 'fresh-core')
+  const oldDatabase = join(oldData, 'rovai.sqlite'), freshDatabase = join(freshData, 'rovai.sqlite')
+  const attachmentName = basename(attachment)
+  const roomTitle = 'L13 验收房间'
+  let provider = null, host = null, browser = null
   const savedBrowser = c.browser
   try {
     await mkdir(home, { recursive: true, mode: 0o700 })
-    await mkdir(data, { recursive: true, mode: 0o700 })
-    // Copy the authorized old data directory (DB + member cores + uploads/attachments), not
-    // just rovai.sqlite, so an attachment-backed shareSource still resolves after upgrade.
+    await mkdir(oldData, { recursive: true, mode: 0o700 })
+    await mkdir(freshData, { recursive: true, mode: 0o700 })
     await assertCleanTree(wave2DataDir)
-    await copyTree(wave2DataDir, data, { skipBackups: true })
-    const runtimeFilesRoot = runtimeCampFilesRootForDataDirectory(data, { homeDirectory: home })
-    const placeholders = {
-      dataDir: data, home, runtimeFilesRoot,
-      attachmentsRoot: join(dirname(runtimeFilesRoot), 'attachments'),
-      instanceRoot: dirname(runtimeFilesRoot)
-    }
-    for (const item of extraRoots) {
-      const source = resolve(item.source)
-      if (!(await stat(source).catch(() => null))?.isDirectory()) blocked('L13 extraRoots source is unavailable')
-      const target = resolve(item.target.replace(/\{(dataDir|home|runtimeFilesRoot|attachmentsRoot|instanceRoot)\}/g, (_, key) => placeholders[key]))
-      if (!insidePath(home, target) && !insidePath(data, target)) blocked('L13 extraRoots target must stay inside the disposable home/data directories')
-      if (insidePath(source, target) || insidePath(target, source)) blocked('L13 extraRoots source and target must not overlap')
-      await assertCleanTree(source)
-      await copyTree(source, target)
-    }
-    const sqlite3 = await c.exec('sqlite3', ['-version'])
-    if (sqlite3.code !== 0) blocked('sqlite3 is required for L13 table counts')
-    const markerOf = async () => (await c.exec('sqlite3', ['-readonly', database, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1'])).stdout.trim()
-    const hasShare = async () => (await c.exec('sqlite3', ['-readonly', database, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'"])).stdout.trim()
-    const countsOf = async () => {
-      const names = (await c.exec('sqlite3', ['-readonly', database, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"])).stdout.split('\n').filter(Boolean)
-      const counts = {}
-      for (const name of names) {
-        if (!/^[A-Za-z0-9_]+$/.test(name) || ['share', 'schema_migration', 'rovai_data_contract', 'adapter_installation', 'runtime_executable_identity', 'camp_attachment_view_operation'].includes(name)) continue
-        counts[name] = Number((await c.exec('sqlite3', ['-readonly', database, `SELECT COUNT(*) FROM "${name}"`])).stdout.trim())
-        assert.ok(Number.isSafeInteger(counts[name]), `table count unreadable: ${name}`)
-      }
-      return counts
-    }
-    const before = { marker: await markerOf(), shareTable: await hasShare(), counts: await countsOf() }
-    assert.equal(before.marker, '187', 'Wave2 fixture must be pre-shares schema 187')
-    assert.equal(before.shareTable, '0', 'Wave2 fixture must not have a share table')
-    const rollback = rollbackInvocation(requireValue(config.rollbackCommand, 'L13 l13.rollbackCommand required'), data)
+    // The authorized fixture is only ever read: the Host sees a copy, never the original.
+    await copyTree(wave2DataDir, oldData)
+    const oldest = await sqliteValue(c, oldDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1')
+    assert.ok(L13_OLD_SCHEMAS.includes(oldest), `L13 wave2DataDir must be an old 187/188 database, got ${oldest || 'nothing'}`)
+    const originalBefore = await hashOf(c, join(wave2DataDir, 'rovai.sqlite'), 'L13-ORIGINAL-SHA-BEFORE')
+    const databaseHashBefore = await hashOf(c, oldDatabase, 'L13-OLD-SHA-BEFORE')
+    const markerBefore = oldest
+    const shareTableBefore = await sqliteValue(c, oldDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'")
+    if (markerBefore === '187') assert.equal(shareTableBefore, '0', 'a 187 Wave 2 fixture must predate the share table')
     provider = await startProviderFixture()
-    const launch = async (binary, web) => {
-      const options = { cwd: root, requestTimeoutMs: 60000, env: {
-        HOME: home, PATH: '/usr/bin:/bin', TMPDIR: root, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'),
-        LOOM_DEPLOYMENT_MODE: 'server', LOOM_OAUTH_ALLOW_TEST_ENDPOINTS: '1', LOOM_OWNER_GITHUB_ID: String(config.ownerGithubId ?? 4242), LOOM_OWNER_GITHUB_LOGIN: config.ownerGithubLogin ?? 'fixture-owner',
-        LOOM_GITHUB_CLIENT_ID: provider.clients.github.id, LOOM_GITHUB_CLIENT_SECRET: provider.clients.github.secret,
-        LOOM_GITHUB_OAUTH_BASE_URL: provider.origin, LOOM_GITHUB_API_BASE_URL: provider.origin,
-        LOOM_GOOGLE_CLIENT_ID: provider.clients.google.id, LOOM_GOOGLE_CLIENT_SECRET: provider.clients.google.secret,
-        LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin
-      } }
-      const args = [...coreDataDirectoryArguments(data, { homeDirectory: home }), '--skill-library-root', join(data, 'skills'), '--mcp-config-path', join(data, 'mcp.json')]
-      const child = launchHost(binary, args, options)
+    const env = () => ({
+      HOME: home, PATH: '/usr/bin:/bin', TMPDIR: root, XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'),
+      LOOM_DEPLOYMENT_MODE: 'server', LOOM_OAUTH_ALLOW_TEST_ENDPOINTS: '1', LOOM_OWNER_GITHUB_ID: String(config.ownerGithubId ?? 4242), LOOM_OWNER_GITHUB_LOGIN: config.ownerGithubLogin ?? 'fixture-owner',
+      LOOM_GITHUB_CLIENT_ID: provider.clients.github.id, LOOM_GITHUB_CLIENT_SECRET: provider.clients.github.secret,
+      LOOM_GITHUB_OAUTH_BASE_URL: provider.origin, LOOM_GITHUB_API_BASE_URL: provider.origin,
+      LOOM_GOOGLE_CLIENT_ID: provider.clients.google.id, LOOM_GOOGLE_CLIENT_SECRET: provider.clients.google.secret,
+      LOOM_GOOGLE_OAUTH_BASE_URL: provider.origin, LOOM_GOOGLE_API_BASE_URL: provider.origin
+    })
+    const launchOptions = () => ({
+      cwd: root, requestTimeoutMs: 60000, env: env()
+    })
+    const coreArguments = dataDirectory => [...coreDataDirectoryArguments(dataDirectory, { homeDirectory: home }),
+      '--skill-library-root', join(dataDirectory, 'skills'), '--mcp-config-path', join(dataDirectory, 'mcp.json')]
+    // 1. The current Host must refuse the old database, not migrate it.
+    //    The legacy desktop arg path returns Ok on a blocked startup (exit 0), so the
+    //    refusal is probed through the non-desktop lifecycle: `run` waits for Core
+    //    readiness and bails non-zero with the structured block on stderr.
+    const refused = await refuseHost(hostBinary, ['run', ...coreArguments(oldData)], launchOptions())
+    const markerAfter = await sqliteValue(c, oldDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1')
+    const databaseHashAfter = await hashOf(c, oldDatabase, 'L13-OLD-SHA-AFTER')
+    const originalAfter = await hashOf(c, join(wave2DataDir, 'rovai.sqlite'), 'L13-ORIGINAL-SHA-AFTER')
+    assert.equal(originalAfter, originalBefore, 'the authorized Wave 2 fixture itself must stay untouched')
+    const backupDirectories = (await readdir(oldData, { withFileTypes: true })).filter(entry => entry.isDirectory() && /backup|migration/i.test(entry.name)).length
+    const shareTableAfter = await sqliteValue(c, oldDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'")
+    const refusal = {
+      ready: refused.becameReady, exitCode: refused.exitCode,
+      markerBefore, markerAfter, shareTableBefore, shareTable: shareTableAfter,
+      backupDirectories, databaseHashBefore, databaseHashAfter,
+      refusal: `${refused.readyError ?? ''}\n${refused.stderr ?? ''}`.trim()
+    }
+    assertL13OldDataRefused(refusal)
+    await c.receipt('old-data-refused', refusal)
+    // 2. A clean directory initializes directly at the zero-migration baseline.
+    assert.deepEqual(await readdir(freshData), [], 'L13 fresh-core must start empty')
+    const launch = async web => {
+      const child = launchHost(hostBinary, coreArguments(freshData), launchOptions())
       return withLaunchCleanup(child, async () => {
-        await within(child.ready, 90000, 'L13 Host readiness')
-        let origin = null
+        await within(child.ready, 120000, 'L13 Host readiness')
+        let nextOrigin = null
         if (web) {
           const started = await within(child.request('host.web.start', { listen: '127.0.0.1:0', uiDirectory }), 90000, 'L13 web start')
           if (new URL(started.origin).hostname !== '127.0.0.1') throw Error('L13 non-loopback Host refused')
-          origin = started.origin
+          nextOrigin = started.origin
         }
-        return { host: child, origin }
+        return { host: child, origin: nextOrigin }
       })
     }
-    const current = await launch(hostBinary, true)
-    host = current.host
-    const origin = current.origin
-    await c.terminalCommand('ls', ['-la', data], 'L13-DATA-DIR')
-    const backupRoot = join(data, '.rovai-shares-migration-backups')
-    const backupDirs = (await readdir(backupRoot, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory())
-    assert.ok(backupDirs.length >= 1, 'the upgrade must leave an automatic backup directory')
-    const backupPath = join(backupRoot, backupDirs[0].name)
-    const manifest = JSON.parse(await readFile(join(backupPath, 'backup-manifest.json'), 'utf8'))
-    assert.equal(manifest.reason, 'shares_migration_244')
-    assert.equal(manifest.integrity, 'ok')
-    const backupFiles = (await readdir(backupPath)).filter(name => name.endsWith('.sqlite') || name.endsWith('.db'))
-    assert.ok(backupFiles.length >= 1, 'the backup must contain a database copy')
-    const backupDatabase = join(backupPath, backupFiles[0])
-    const integrity = await c.exec('sqlite3', ['-readonly', backupDatabase, 'PRAGMA integrity_check'])
-    assert.equal(integrity.stdout.trim(), 'ok', 'the automatic backup must pass integrity_check')
-    assert.ok(Number.isSafeInteger(manifest.sourceBytes) && manifest.sourceBytes > 0, 'backup manifest must record a positive source size')
-    assert.ok(String(manifest.sourceFile).includes('rovai.sqlite'), 'backup manifest must name the source database')
-    await c.terminalCommand('sha256sum', [backupDatabase], 'L13-BACKUP-SHA')
-    const after = { marker: await markerOf(), shareTable: await hasShare(), counts: await countsOf() }
-    assert.equal(after.marker, '188', 'the upgrade must record schema 188')
-    assert.equal(after.shareTable, '1', 'the upgrade must create the share table')
-    assert.deepEqual(after.counts, before.counts, 'no old table row count may change during the upgrade')
-    // Real session for the NEW Host: provider claim/login through the real UI. An external
-    // session from another database cannot authorize this new session store.
+    const fresh = await launch(true)
+    host = fresh.host
+    let origin = fresh.origin
+    // The fresh Host is driven through the legacy stdio adapter (the only path that
+    // speaks JSON-RPC on stdout). That adapter initializes only when Core confirms the
+    // authority is absent unless --require-existing-authority is passed; the next
+    // assertions prove the initialization landed on the 189/245 baseline.
+    const freshBaseline = {
+      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1'),
+      receipts: await sqliteColumn(c, freshDatabase, 'SELECT version FROM schema_migration ORDER BY version'),
+      shareTable: await sqliteValue(c, freshDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'"),
+      shareRows: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM share')
+    }
+    assertL13FreshBaseline(freshBaseline)
+    assert.equal(freshBaseline.shareRows, '0', 'a fresh baseline must start with no share row')
+    // 3. Real UI Owner claim/login on the fresh baseline.
     browser = await c.newBrowser('l13-main', { maskSelectors: [...L_MASK_SELECTORS] })
     c.browser = browser
     await maskShareLinks(browser)
     const token = await l13OwnerLogin(c, { browser, origin, host, provider })
     const listed = await apiAt(origin, 'shares', { token })
-    assert.equal(listed.status, 200, 'the upgraded owner session must read the share list')
-    const sharePath = shareSource.kind === 'artifact' ? 'shares' : 'shares/copy'
-    const creation = await apiAt(origin, sharePath, { method: 'POST', token, body: { source: shareSource, expiresInDays: 7 } })
-    assert.equal(creation.status, 200, 'share creation must work after the upgrade')
-    const share = readCreationShare(creation.json, origin)
+    assert.equal(listed.status, 200, 'the fresh owner session must read the share list')
+    assert.deepEqual(listed.json?.shares, [], 'a fresh baseline must list no shares yet')
+    // 4. Real UI business content: a second member (accepted setup helper, recorded apart),
+    //    a room, and the fixture attachment sent through the composer.
+    const memberSetup = await apiAt(origin, 'request', { method: 'POST', token, body: {
+      operation: 'members.create',
+      params: { commandId: randomUUID(), command: { displayName: 'L13 同伴', teamRole: '助手', professionalResponsibilities: '协助验收。', personalityTraits: ['严谨'], workingPrinciples: '如实回应。', growthTopic: '' } }
+    } })
+    assert.equal(memberSetup.status, 200, 'the owner must be able to create the room companion through the product API')
+    await c.browser.navigate(origin + '/')
+    await click(c, '新建群聊')
+    await c.browser.wait('document.querySelector("[data-testid=room-mode-group]")', 20000)
+    await c.browser.wait('document.querySelectorAll(".ln-room-person input").length >= 2', 20000)
+    await c.browser.click('document.querySelector("[data-testid=room-mode-group]")')
+    await fill(c, 'input[aria-label="群聊名称"]', roomTitle)
+    await c.browser.evaluate(`(() => { const boxes = [...document.querySelectorAll('.ln-room-person input')]; for (const box of boxes) { if (document.querySelectorAll('.ln-room-person input:checked').length >= 2) break; if (!box.checked) box.click() } })()`)
+    await c.browser.click('document.querySelector("[data-testid=room-submit]")')
+    await c.browser.wait(`(document.querySelector(".ln-chat-header")?.innerText ?? '').includes(${quoted(roomTitle)})`, 30000)
+    await c.browser.setFiles('.ln-composer input[type=file]', [attachment])
+    await c.browser.wait('document.querySelectorAll(".ln-pending-attachment").length >= 1', 60000)
+    await click(c, '发送消息')
+    await c.browser.wait(`[...document.querySelectorAll('.ln-message-file')].some(e => e.textContent.includes(${quoted(attachmentName)}))`, 120000)
+    await c.browser.wait('!!document.querySelector(".ln-message-file [data-testid=message-attachment-share]")', 30000)
+    // 5. Real share dialog: the public link comes from the product, not from a request body.
+    await c.browser.click(`(() => { const card = [...document.querySelectorAll('.ln-message-file')].find(e => e.textContent.includes(${quoted(attachmentName)})); return card?.querySelector('[data-testid=message-attachment-share]') ?? null })()`)
+    await c.browser.wait('document.querySelector(".ln-share-dialog")', 20000)
+    const share = await createShareViaDialog(c, '7 天后失效')
+    const rows = (await apiAt(origin, 'shares', { token })).json?.shares ?? []
+    const row = rows.filter(item => item.kind === 'copy' && item.title === attachmentName)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? rows[0]
+    assert.ok(row, 'the real share dialog must create an owner share row')
+    assert.match(String(row.id), /^[A-Za-z0-9_-]{1,64}$/, 'the share row id must be bounded before any diagnostic SQL')
+    const sharedId = row.id
+    assert.equal(row.revokedAt, null, 'the fresh share must stay active')
     if (!c.secrets.includes(share.token)) c.secrets.push(share.token)
+    await closeDialog(c)
+    // 6. Fresh guest: the real public page and anonymous metadata.
+    let publicMetadataBefore = null
     await withGuest(c, 'l13-guest', async guest => {
       await guest.navigate(origin + share.path)
-      // `.public-share-content` is the ready container; the outer testid also exists while loading/error.
       await guest.wait(`document.querySelector(${quoted(L13_READY_SELECTOR)})`, 25000)
       const metadata = await apiAt(origin, `shares/public/${share.token}`, { token: '' })
-      assert.equal(metadata.status, 200, 'anonymous metadata must answer 200 for the upgraded share')
+      assert.equal(metadata.status, 200, 'anonymous metadata must answer 200 for the fresh share')
+      publicMetadataBefore = metadata.json
       const snapshot = await guest.evaluate(`(() => {
         const section = document.querySelector(${quoted(L13_READY_SELECTOR)})
         return {
@@ -1480,36 +1558,93 @@ export async function L13(c) {
         }
       })()`)
       assertPublicShareReady({ ...snapshot, metadataTitle: metadata.json?.title ?? '' })
-      await c.shots('upgraded-share', true)
+      await c.shots('fresh-share', true)
     })
-    // Rollback must preserve every row written after the upgrade too, so snapshot
-    // immediately before rollback and compare after it.
-    const beforeRollback = { counts: await countsOf() }
+    const beforeRestart = {
+      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1'),
+      receipts: await sqliteColumn(c, freshDatabase, 'SELECT version FROM schema_migration ORDER BY version'),
+      shareTable: await sqliteValue(c, freshDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'"),
+      shareRows: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM share'),
+      camps: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM camp'),
+      attachments: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM message_attachment'),
+      shareKind: await sqliteValue(c, freshDatabase, `SELECT kind FROM share WHERE id='${sharedId}'`),
+      shareHasExpiry: await sqliteValue(c, freshDatabase, `SELECT expires_at IS NOT NULL FROM share WHERE id='${sharedId}'`),
+      shareTokenHash: await sqliteValue(c, freshDatabase, `SELECT token_hash FROM share WHERE id='${sharedId}'`),
+      attachmentDigests: await sqliteColumn(c, freshDatabase, 'SELECT content_digest FROM message_attachment ORDER BY id'),
+      campTitles: await sqliteColumn(c, freshDatabase, 'SELECT title FROM camp ORDER BY id'),
+      shareMetadata: sha256(Buffer.from(JSON.stringify(publicMetadataBefore), 'utf8'))
+    }
+    assertL13FreshBaseline(beforeRestart)
+    assert.equal(beforeRestart.shareRows, '1', 'exactly one fresh share must exist before the restart')
+    assert.ok(Number(beforeRestart.camps) >= 1, 'the real room must exist in the fresh database')
+    assert.ok(Number(beforeRestart.attachments) >= 1, 'the real attachment must exist in the fresh database')
+    assert.equal(beforeRestart.shareKind, 'copy', 'the fresh share row must stay a copy')
+    assert.equal(beforeRestart.shareHasExpiry, '1', 'the 7-day fresh share must keep an expiry')
+    // Material metadata, not just counts: the token digest, content-addressed
+    // attachment digests, room titles and the public metadata body are compared.
+    assert.match(beforeRestart.shareTokenHash, /^[a-f0-9]{64}$/, 'the share row must carry a sha256 token digest')
+    assert.ok(beforeRestart.attachmentDigests.length >= 1, 'the attachment must carry a content digest')
+    for (const digest of beforeRestart.attachmentDigests) assert.match(digest, /^[a-f0-9]{64}$/, 'every attachment digest must be sha256')
+    assert.ok(beforeRestart.campTitles.includes(roomTitle), 'the room title must be stored')
+    // 7. Restart the Host on the same data directory: data and the public share stay readable.
     await host.close()
     host = null
-    await c.terminalCommand('ls', ['-la', backupPath], 'L13-BACKUP-LIST')
-    await c.terminalCommand(rollback.command, rollback.args, 'L13-ROLLBACK')
-    const rolledBack = { marker: await markerOf(), shareTable: await hasShare(), counts: await countsOf() }
-    assert.equal(rolledBack.marker, '187', 'rollback must restore schema 187')
-    assert.equal(rolledBack.shareTable, '0', 'rollback must drop the share table')
-    assert.deepEqual(rolledBack.counts, beforeRollback.counts, 'rollback must preserve every row written after the upgrade')
-    const oldVersion = await c.terminalCommand(oldBinary, ['--version'], 'L13-OLD-VERSION', { allowNonzero: true })
-    const old = await launch(oldBinary, false)
-    oldHost = old.host
-    await oldHost.close()
-    oldHost = null
-    await c.receipt('upgrade-rollback', {
-      wave2Marker: before.marker, upgradedMarker: after.marker, rolledBackMarker: rolledBack.marker,
-      backupDirectory: backupDirs[0].name, backupIntegrity: manifest.integrity, backupSourceFile: manifest.sourceFile,
-      copiedDataDir: true, extraRoots: extraRoots.length, tableCountsEqual: true, shareCreated: true,
-      rolledBack: true, oldBinaryExit: oldVersion.exitCode, ownerSessionVia: 'provider-claim-login-ui'
+    const restarted = await launch(true)
+    host = restarted.host
+    origin = restarted.origin
+    const metadataAfter = await apiAt(origin, `shares/public/${share.token}`, { token: '' })
+    assert.equal(metadataAfter.status, 200, 'the public metadata must stay 200 after the restart')
+    const afterRestart = {
+      marker: await sqliteValue(c, freshDatabase, 'SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1'),
+      receipts: await sqliteColumn(c, freshDatabase, 'SELECT version FROM schema_migration ORDER BY version'),
+      shareTable: await sqliteValue(c, freshDatabase, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='share'"),
+      shareRows: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM share'),
+      camps: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM camp'),
+      attachments: await sqliteValue(c, freshDatabase, 'SELECT COUNT(*) FROM message_attachment'),
+      shareKind: await sqliteValue(c, freshDatabase, `SELECT kind FROM share WHERE id='${sharedId}'`),
+      shareHasExpiry: await sqliteValue(c, freshDatabase, `SELECT expires_at IS NOT NULL FROM share WHERE id='${sharedId}'`),
+      shareTokenHash: await sqliteValue(c, freshDatabase, `SELECT token_hash FROM share WHERE id='${sharedId}'`),
+      attachmentDigests: await sqliteColumn(c, freshDatabase, 'SELECT content_digest FROM message_attachment ORDER BY id'),
+      campTitles: await sqliteColumn(c, freshDatabase, 'SELECT title FROM camp ORDER BY id'),
+      shareMetadata: sha256(Buffer.from(JSON.stringify(metadataAfter.json), 'utf8'))
+    }
+    assert.deepEqual(afterRestart, beforeRestart, 'a Host restart must preserve the same baseline, business rows, token digest, content digests and share metadata')
+    assert.deepEqual(metadataAfter.json, publicMetadataBefore, 'the public share metadata body must be identical after the restart')
+    const relisted = await apiAt(origin, 'shares', { token })
+    assert.equal(relisted.status, 200, 'the same owner session must read its shares after the restart')
+    assert.ok((relisted.json?.shares ?? []).some(item => item.id === row.id && item.revokedAt === null),
+      'the same share row must still be listed after the restart')
+    await withGuest(c, 'l13-guest-after-restart', async guest => {
+      await guest.navigate(origin + share.path)
+      await guest.wait(`document.querySelector(${quoted(L13_READY_SELECTOR)})`, 25000)
+      const snapshot = await guest.evaluate(`(() => {
+        const section = document.querySelector(${quoted(L13_READY_SELECTOR)})
+        return {
+          ready: !!section,
+          heading: (document.querySelector('[data-testid=public-share] h1')?.innerText || '').trim(),
+          text: (section?.innerText || '').trim(),
+          hasFrame: !!section?.querySelector('iframe'),
+          entries: section?.querySelectorAll('.public-share-entry').length ?? 0
+        }
+      })()`)
+      assertPublicShareReady({ ...snapshot, metadataTitle: metadataAfter.json?.title ?? '' })
+      await c.shots('restarted-share', true)
+    })
+    await c.receipt('fixture-setup', { memberCreated: true, room: roomTitle, attachment: attachmentName, ownerSessionVia: 'provider-claim-login-ui' })
+    await c.receipt('zero-migration', {
+      wave2Marker: markerBefore, wave2Refused: true, wave2RefusalExit: refusal.exitCode,
+      wave2DatabaseUnchanged: databaseHashBefore === databaseHashAfter, originalFixtureUnchanged: originalBefore === originalAfter,
+      automaticUpgradeBackups: backupDirectories,
+      freshMarker: freshBaseline.marker, freshMigrationReceipts: freshBaseline.receipts, freshShareTable: freshBaseline.shareTable,
+      shareCreatedVia: 'message-attachment-dialog', shareId: row.id, shareKind: row.kind,
+      publicMetadataStatus: 200, restarted: true, restartMarker: afterRestart.marker,
+      restartShareRows: afterRestart.shareRows, restartCamps: afterRestart.camps, restartAttachments: afterRestart.attachments
     })
   } finally {
     let clean = true, firstCleanupError = null
     const attempt = async action => { try { await action() } catch (error) { clean = false; firstCleanupError ??= error } }
     await attempt(() => browser?.close())
     c.browser = savedBrowser
-    await attempt(() => oldHost?.close())
     await attempt(() => host?.close())
     await attempt(() => provider?.close())
     await attempt(() => cleanupFixture(root))

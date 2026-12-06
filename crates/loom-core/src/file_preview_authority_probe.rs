@@ -223,17 +223,11 @@ pub(super) fn verify_upgraded_file_reads() {
                     [&ids[1].0],
                 )
                 .unwrap();
-            crate::db::assert_unified_activity_upgrade(&mut database);
-            export_old_app_fixture(&database, &data, &ids[0].0, &ids[0].1);
         }
         if version == 1 {
             let all_old = measure(&database, &data, &ids[0].0, &ids[0].1);
             let append_only = measure(&database, &data, &ids[1].0, &ids[1].1);
             report = json!({"allOld":all_old,"appendOnlyOld":append_only});
-        }
-        if version == 3 {
-            // The last released schema, with real unified rows and large old bodies.
-            crate::db::assert_compact_storage_upgrade(&mut database);
         }
     }
     let mixed_old = measure(&database, &data, &old[0].0, &old[0].1);
@@ -278,108 +272,4 @@ pub(super) fn verify_upgraded_file_reads() {
         );
     }
     clean_run_workspace_fixture(database, data, root);
-}
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target)
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-fn export_old_app_fixture(database: &Database, data: &Path, evidence: &str, path: &str) {
-    let Ok(destination) = std::env::var("ROVAI_STORAGE_UPGRADE_FIXTURE") else {
-        return;
-    };
-    let root = Path::new(&destination);
-    assert!(root.is_absolute());
-    let user_data = root.join("user-data");
-    std::fs::create_dir_all(&user_data).unwrap();
-    let target = user_data.join("rovai.sqlite");
-    assert!(!target.exists());
-    crate::db::export_legacy_storage_fixture(database, &target);
-    let c = Connection::open(&target).unwrap();
-    let project = root.join("project");
-    let worktree = root.join("mission-worktree");
-    std::fs::create_dir_all(&project).unwrap();
-    std::fs::create_dir_all(worktree.join("src")).unwrap();
-    std::fs::write(worktree.join(path), "selected file\n").unwrap();
-    c.execute("UPDATE camp SET project_path=?1,title='Storage upgrade history',default_lead_agent_id='agent_1' WHERE id='preview-camp'",[project.to_string_lossy().as_ref()]).unwrap();
-    c.execute("INSERT INTO camp_member(camp_id,agent_id,status,capability_overrides_json,version,joined_at) VALUES('preview-camp','agent_1','active','{}',1,'2026-10-01')",[]).unwrap();
-    c.execute("UPDATE agent_run SET status='succeeded',ended_at=updated_at,workspace_json=?1 WHERE id='preview-run'",[json!({"executionRoot":worktree,"access":"write","isolation":"shared"}).to_string()]).unwrap();
-    c.execute(
-        "UPDATE camp_turn SET status='completed',ended_at=updated_at,execution_budget_schema_version=1,execution_budget_accepted_at=created_at,execution_budget_max_agent_run_responsibilities=32,execution_budget_max_accepted_a2a=16,execution_budget_root_agent_run_responsibilities=1 WHERE id='preview-turn'",
-        [],
-    )
-    .unwrap();
-    for n in 0..60 {
-        let id = format!("upgrade-message-{n}");
-        c.execute("INSERT INTO camp_message(id,camp_id,sequence,author_type,author_id,body,structured_content_json,content_digest,address_mode,addressed_agent_ids_json,version,created_at,updated_at) VALUES(?1,'preview-camp',?2,'user','local_user',?3,json_array(json_object('kind','text','text',?3)),'fixture','default','[]',1,'2026-10-01','2026-10-01')",params![id,n+1,format!("Old message {n}")]).unwrap();
-        c.execute("INSERT INTO event_log(event_type,camp_id,entity_type,entity_id,payload_json,created_at) VALUES('camp_message.sent','preview-camp','camp_message',?1,'{}','2026-10-01')",[id]).unwrap();
-    }
-    c.execute(
-        "UPDATE camp SET last_message_sequence=60 WHERE id='preview-camp'",
-        [],
-    )
-    .unwrap();
-    c.execute_batch("BEGIN; PRAGMA defer_foreign_keys=ON;")
-        .unwrap();
-    let camp_id = crate::camp_id::ThreadId::new().to_string();
-    let tables: Vec<String> = c
-        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    for table in tables {
-        let escaped = table.replace('"', "\"\"");
-        let has_camp: bool = c
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name='camp_id')",
-                [&table],
-                |r| r.get(0),
-            )
-            .unwrap();
-        if has_camp {
-            c.execute(
-                &format!("UPDATE \"{escaped}\" SET camp_id=?1 WHERE camp_id='preview-camp'"),
-                [&camp_id],
-            )
-            .unwrap();
-        }
-    }
-    c.execute("UPDATE camp SET id=?1 WHERE id='preview-camp'", [&camp_id])
-        .unwrap();
-    // This synthetic Camp has no attachments. Its test-only empty legacy View
-    // receipt belongs to the source fixture filesystem; do not export that receipt
-    // after relocating the fixture into a different App instance.
-    assert_eq!(
-        c.query_row("SELECT count(*) FROM message_attachment", [], |r| r
-            .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        c.query_row("SELECT count(*) FROM camp_attachment_view_entry", [], |r| r
-            .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    c.execute(
-        "DELETE FROM camp_attachment_view WHERE entry_count=0 AND aggregate_bytes=0",
-        [],
-    )
-    .unwrap();
-    c.execute_batch("COMMIT;").unwrap();
-    drop(c);
-    copy_tree(
-        &data.join("managed-blobs"),
-        &user_data.join("managed-blobs"),
-    );
-    std::fs::write(root.join("fixture.json"),json!({"schema":149,"campId":camp_id,"runId":"preview-run","evidenceId":evidence,"filePath":path,"project":project,"executionRoot":worktree}).to_string()).unwrap();
 }

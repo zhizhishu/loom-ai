@@ -849,12 +849,21 @@ fn structured_startup_error(
 }
 
 fn write_authority_block(output: &OutputTarget, block: &AuthorityBlock) -> Result<()> {
+    let error = match block {
+        AuthorityBlock::LegacyUpgradeUnsupported { message, .. } => Some(structured_startup_error(
+            "authority_legacy_upgrade_unsupported",
+            format!("{message} 不支持旧库升级，请使用全新数据目录重装。"),
+            false,
+            json!({ "stage": "database_admission" }),
+        )),
+        _ => None,
+    };
     write_startup_frame(
         output,
         "blocked",
         None,
         json!({ "kind": "blocked", "reason": block }),
-        None,
+        error,
         None,
     )
 }

@@ -3151,16 +3151,15 @@ mod slow_tests {
             "reopening preserves the fixed boundary"
         );
 
-        // An already-installed schema 156 upgrades without changing its flag or
-        // notification facts; existing history becomes the initial boundary.
-        crate::db::downgrade_notification_boundary_for_test(&database);
+        // Reopening the current baseline preserves the exact preference and
+        // notification facts without rebuilding an initial boundary.
         drop(database);
         let mut database = Database::open(&directory).unwrap();
         let upgraded = crate::task_capability::snapshot(database.connection()).unwrap();
         assert!(upgraded.enabled);
         assert_eq!(
             upgraded.heads_up_after_sequence,
-            late.through_change_sequence
+            boundary.heads_up_after_sequence
         );
         let retained = service
             .inbox(

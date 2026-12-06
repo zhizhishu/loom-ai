@@ -4210,19 +4210,15 @@ mod tests {
             0
         );
         fixture.publish_visible_without_delivery("legacy-second", "system", "run-continuation");
-        crate::db::assert_legacy_request_upgrade(
-            &mut fixture.database,
-            &[
-                (
-                    accepted.result.payload["deliveryId"].as_str().unwrap(),
-                    "legacy-continuation",
-                ),
-                (
-                    another.result.payload["deliveryId"].as_str().unwrap(),
-                    "legacy-second",
-                ),
-            ],
-        );
+        // Continuations are born in their final baseline shape; runtime reads
+        // must not turn the retained published messages into delivery sources.
+        for delivery in [&accepted, &another] {
+            let id = delivery.result.payload["deliveryId"].as_str().unwrap();
+            assert!(fixture.database.connection().query_row(
+                "SELECT source_kind='continuation' AND message_id IS NULL FROM camp_message_delivery WHERE id=?1",
+                [id], |row| row.get::<_, bool>(0),
+            ).unwrap());
+        }
     }
 
     // Keep Task scope in the existing admission owner, but exercise production
@@ -6506,10 +6502,10 @@ mod tests {
         }
     }
 
-    // Owns preservation of populated Mission 064 storage across the collided 199 migration.
+    // Recovery preserves accepted, unknown and unfinished input in the baseline.
     #[test]
     #[cfg(feature = "extended-tests")]
-    fn legacy_steer_upgrade_keeps_accepted_unknown_and_unfinished_sources() {
+    fn baseline_recovery_keeps_accepted_unknown_and_unfinished_sources() {
         use crate::context::{
             CharterDeliveryMode, ContextMaterialization, ContextService, MaterializeContextRequest,
         };
@@ -6584,7 +6580,6 @@ mod tests {
                 _ => {}
             }
         }
-        crate::db::assert_legacy_steer_upgrade(&mut f.database);
         assert_eq!(
             f.database
                 .connection()

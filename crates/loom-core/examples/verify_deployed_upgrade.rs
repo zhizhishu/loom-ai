@@ -1,13 +1,12 @@
-//! Explicit isolated-copy acceptance. Runs production admission/migration, never
-//! Core startup, Runtime recovery, channels, or a Skill Library.
+//! Isolated-copy zero-migration admission acceptance. Never starts Core or a Runtime.
 fn main() -> anyhow::Result<()> {
     use loom_core::{
-        authority_migration::AuthorityMigrationRunner,
         core_data_dir_lock::CoreDataDirLease,
         database_admission::{AdmissionAssessment, DatabaseAdmission},
-        read_model::ReadModelService,
     };
-    use std::{path::Path, time::Instant};
+    use sha2::{Digest, Sha256};
+    use std::path::Path;
+
     let args: Vec<_> = std::env::args().collect();
     anyhow::ensure!(
         args.len() == 4 && args[1] == "--isolated-copy",
@@ -17,36 +16,22 @@ fn main() -> anyhow::Result<()> {
     let temporary = std::env::temp_dir().canonicalize()?;
     anyhow::ensure!(
         root.starts_with(&temporary)
-            && root
-                .file_name()
-                .and_then(|v| v.to_str())
+            && root.file_name().and_then(|v| v.to_str())
                 .is_some_and(|v| v.starts_with("rovai-joined-upgrade-")),
         "only explicitly named copies under the OS temporary directory are accepted"
     );
-    anyhow::ensure!(
-        root.join("rovai.sqlite").is_file(),
-        "an existing copied database is required"
-    );
+    let path = root.join("rovai.sqlite");
+    let before = Sha256::digest(std::fs::read(&path)?);
     let lease = CoreDataDirLease::acquire(&root)?;
-    let AdmissionAssessment::RequiresMigration(ticket) = DatabaseAdmission::assess(&lease)? else {
-        anyhow::bail!("copy must be an admitted migration source");
-    };
-    let started = Instant::now();
-    let mut database = AuthorityMigrationRunner::run(
-        *ticket,
-        &root.join("runtime-files"),
-        "isolated-upgrade-acceptance",
-    )?;
-    let migration_ms = started.elapsed().as_secs_f64() * 1000.;
-    let started = Instant::now();
-    let projection = ReadModelService.camp_open_projection(&mut database, &args[3])?;
-    println!(
-        "{}",
-        serde_json::json!({
-            "migrationMs": migration_ms, "campOpenMs": started.elapsed().as_secs_f64()*1000.,
-            "runs": projection.agent_runs.len(), "passed": true,
-            "scope": "Production admission/migration/Camp Open on an isolated copy; no Core startup or Runtime"
-        })
+    anyhow::ensure!(
+        matches!(DatabaseAdmission::assess(&lease)?, AdmissionAssessment::Blocked(_)),
+        "historical stores must be refused, never upgraded"
     );
+    anyhow::ensure!(before == Sha256::digest(std::fs::read(&path)?), "refusal changed the database");
+    anyhow::ensure!(!root.join(".rovai-authority-migration-backups").exists(), "refusal created an upgrade backup");
+    println!("{}", serde_json::json!({
+        "legacyRefused": true, "databaseUnchanged": true,
+        "scope": "read-only admission of an isolated historical copy; no migration or startup"
+    }));
     Ok(())
 }

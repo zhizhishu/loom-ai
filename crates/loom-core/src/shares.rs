@@ -35,9 +35,9 @@ pub const SHARE_TOKEN_PREFIX: &str = "lo_";
 /// The one table this feature owns (approved 2026-12-03: exactly one new table).
 pub const SHARE_TABLE: &str = "share";
 
-/// The schema version the shares migration (244) records on `rovai_data_contract`.
-pub const SHARES_PROJECTION_SCHEMA_VERSION: i64 = 188;
-/// The schema version the rollback restores.
+/// Shares are built directly into the current zero-migration baseline.
+pub const SHARES_PROJECTION_SCHEMA_VERSION: i64 = crate::db::CURRENT_PROJECTION_SCHEMA_VERSION;
+/// Historical fixture marker only; this version is never admitted or restored.
 pub const PRE_SHARES_PROJECTION_SCHEMA_VERSION: i64 = 187;
 
 /// The only accepted expiry choices: 1 / 7 / 30 days, or never (`None`).
@@ -676,43 +676,12 @@ fn resolve_object(
     }))
 }
 
-/// The rollback the approved migration keeps: drop only the `share` table, remove
-/// only the 244 marker and restore the old projection version. Old data in every
-/// other table is untouched, and the pre-migration database file remains in the
-/// timestamped backup directory. Runs on a shared `&Connection` (ops/tool
-/// friendly); the deferred transaction is acceptable for this rare, small write.
-pub fn rollback_shares_migration(connection: &Connection) -> Result<()> {
-    let transaction = connection.unchecked_transaction()?;
-    transaction.execute_batch(&format!(
-        "DROP TABLE IF EXISTS {SHARE_TABLE};
-         DELETE FROM schema_migration WHERE version = 244;
-         UPDATE rovai_data_contract
-            SET projection_schema_version = {PRE_SHARES_PROJECTION_SCHEMA_VERSION},
-                updated_at = datetime('now')
-          WHERE singleton = 1
-            AND projection_schema_version = {SHARES_PROJECTION_SCHEMA_VERSION};"
-    ))?;
-    let marker: i64 = transaction.query_row(
-        "SELECT projection_schema_version FROM rovai_data_contract WHERE singleton = 1",
-        [],
-        |row| row.get(0),
-    )?;
-    let applied: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM schema_migration WHERE version = 244)",
-        [],
-        |row| row.get(0),
-    )?;
-    let table_present: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-        [SHARE_TABLE],
-        |row| row.get(0),
-    )?;
-    ensure!(
-        marker == PRE_SHARES_PROJECTION_SCHEMA_VERSION && !applied && !table_present,
-        "shares rollback did not restore the pre-shares schema state"
-    );
-    transaction.commit()?;
-    Ok(())
+/// Compatibility entry point: the baseline has no downgrade path and this call
+/// never writes to the connection. Shares are an integral part of a fresh store.
+pub fn rollback_shares_migration(_connection: &Connection) -> Result<()> {
+    anyhow::bail!(
+        "authority_legacy_upgrade_unsupported: database migration and rollback are unsupported; use a fresh data directory to reinstall"
+    )
 }
 
 #[cfg(test)]
@@ -973,6 +942,28 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn baseline_rollback_refuses_without_changing_schema_or_data() {
+        let directory = std::env::temp_dir()
+            .join(format!("loom-shares-no-rollback-{}", uuid::Uuid::new_v4()));
+        let database = fresh_schema_database_fast_at(&directory);
+        let schema = |connection: &Connection| -> Vec<(String, Option<String>)> {
+            connection.prepare("SELECT name,sql FROM sqlite_master ORDER BY type,name").unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap()
+                .collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let before = schema(database.connection());
+        assert!(rollback_shares_migration(database.connection()).unwrap_err()
+            .to_string().contains("authority_legacy_upgrade_unsupported"));
+        assert_eq!(schema(database.connection()), before);
+        assert_eq!(database.connection().query_row(
+            "SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1",
+            [], |row| row.get::<_, i64>(0),
+        ).unwrap(), SHARES_PROJECTION_SCHEMA_VERSION);
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

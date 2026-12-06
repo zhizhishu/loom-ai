@@ -4,7 +4,6 @@
 fn interruption_admission_is_atomic_and_thread_acknowledgement_is_bounded() {
     let (directory, mut db) = test_database();
     let service = NotificationEpisodeService::default();
-    crate::db::assert_interruption_upgrade(&mut db);
     for (id, status, reason, error, expected) in [
         (
             "stop",
@@ -111,7 +110,12 @@ fn interruption_admission_is_atomic_and_thread_acknowledgement_is_bounded() {
     }
     insert_camp(&db, "legacy-stop", "Legacy stop");
     insert_batch_run(&db, "legacy-stop", "legacy-stop");
-    crate::db::assert_exit_attention_upgrade(&mut db, "legacy-stop");
+    // A user stop is not an unread interruption on the baseline schema.
+    db.connection().execute_batch(
+        "UPDATE agent_run SET status='cancelled',cancel_requested_at=datetime('now'),
+         cancel_reason_code='user_requested_agent_run_stop',ended_at=datetime('now')
+         WHERE id='legacy-stop';",
+    ).unwrap();
     assert!(!service.thread_interruptions(&mut db, CURRENT_USER_ID, &["legacy-stop".into()])
         .unwrap().threads[0].has_unread_interruption);
     let ids = vec!["shutdown".to_string(), "lost".to_string()];

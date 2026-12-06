@@ -15,7 +15,6 @@ use crate::{
     },
 };
 
-const AUTHORITY_BUSY_TIMEOUT: Duration = Duration::from_millis(250);
 pub(crate) const AUTHORITY_MIGRATION_MANIFEST_FILE: &str = ".rovai-authority-migration-v1.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +101,13 @@ pub enum AuthorityBlock {
     DataDirectoryIdentityChanged,
     MigrationRecoveryRequired {
         manifest: PathBuf,
+        message: String,
+    },
+    /// The authority exists but is not the current zero-migration baseline.
+    /// This build never upgrades it: the Host must show the machine code
+    /// `legacy_upgrade_unsupported` plus the reinstall instruction.
+    LegacyUpgradeUnsupported {
+        target: PathBuf,
         message: String,
     },
 }
@@ -528,12 +534,12 @@ impl DatabaseAdmission {
         let migration_manifest = lease.data_dir().join(AUTHORITY_MIGRATION_MANIFEST_FILE);
         match std::fs::symlink_metadata(&migration_manifest) {
             Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
-                return Ok(AdmissionAssessment::RequiresMigration(Box::new(
-                    MigrationAuthorityTicket {
-                        lease,
-                        state: MigrationTicketState::Interrupted {
-                            manifest: migration_manifest,
-                        },
+                // A legacy authority-migration marker is never recovered: this
+                // build refuses the store untouched and asks for a reinstall.
+                return Ok(AdmissionAssessment::Blocked(Box::new(
+                    AuthorityBlock::LegacyUpgradeUnsupported {
+                        target: migration_manifest,
+                        message: "legacy authority migration marker present; historical data is never migrated or rewritten. Move the old data directory aside and reinstall into a new, empty directory.".to_string(),
                     },
                 )));
             }
@@ -603,6 +609,16 @@ impl DatabaseAdmission {
         } else {
             (AuthorityNamespace::Lumen, &observed.lumen, &observed.rovai)
         };
+        // The legacy lumen authority is never admitted, not even with a current
+        // marker: it is refused by name before any probe, WAL read or write.
+        if namespace == AuthorityNamespace::Lumen {
+            return Ok(AdmissionAssessment::Blocked(Box::new(
+                AuthorityBlock::LegacyUpgradeUnsupported {
+                    target: artifacts.main_path(),
+                    message: "legacy lumen authority is unsupported; historical data is never migrated, rewritten or backed up. Move the old data directory aside and reinstall into a new, empty directory.".to_string(),
+                },
+            )));
+        }
         let other_incomplete = other.authoritative_sidecars();
         if !other_incomplete.is_empty() {
             return Ok(AdmissionAssessment::Blocked(Box::new(
@@ -612,34 +628,21 @@ impl DatabaseAdmission {
             )));
         }
 
-        let (classification, source_receipts) =
+        let (classification, _source_receipts) =
             match probe_contract(artifacts, OpenFlags::SQLITE_OPEN_READ_ONLY) {
                 Ok(probe) => probe,
                 Err(error) => {
-                    if let Some(recovery) = error.recovery_kind() {
-                        // One engine recovery per assessment. If a new writer makes
-                        // recovery necessary again, retry admission rather than
-                        // misreporting a read-only probe as a filesystem denial.
-                        if !allow_recovery {
-                            return Ok(AdmissionAssessment::Blocked(Box::new(
-                                AuthorityBlock::Busy {
-                                    stage: BusyStage::Revalidation,
-                                },
-                            )));
-                        }
-                        match recover_sqlite_journal(lease, &observed, namespace, recovery) {
-                            Ok(()) => {
-                                return Self::assess_with_recovery(
-                                    lease,
-                                    false,
-                                    allow_macos_provenance_refresh,
-                                );
-                            }
-                            Err(ObservationFailure::Blocked(block)) => {
-                                return Ok(AdmissionAssessment::Blocked(Box::new(block)));
-                            }
-                            Err(ObservationFailure::Infrastructure(error)) => return Err(error),
-                        }
+                    if error.recovery_kind().is_some() {
+                        // Never run SQLite recovery before the data contract is
+                        // known: recovery writes (rollback/WAL) would touch an old
+                        // store. Refuse untouched and let the user restart the
+                        // current writer or reinstall into a new directory.
+                        return Ok(AdmissionAssessment::Blocked(Box::new(
+                            AuthorityBlock::WalRecoveryRequired {
+                                target: artifacts.main_path(),
+                                message: "authority requires SQLite journal/WAL recovery before it can be classified; this build never recovers, migrates or rewrites historical data. Reopen with the current writer or move the old data directory aside and reinstall into a new, empty directory.".to_string(),
+                            },
+                        )));
                     }
                     return Ok(AdmissionAssessment::Blocked(Box::new(
                         error.into_block(artifacts),
@@ -677,20 +680,18 @@ impl DatabaseAdmission {
                     artifacts: refreshed,
                 })),
             ),
-            DatabaseContractClassification::SupportedMigrationSource(source_contract) => Ok(
-                AdmissionAssessment::RequiresMigration(Box::new(MigrationAuthorityTicket {
-                    lease,
-                    state: MigrationTicketState::Upgrade {
-                        namespace,
-                        artifacts: Box::new(refreshed),
-                        source_contract,
-                        source_receipts: source_receipts
-                            .expect("supported source has a receipt snapshot"),
-                    },
-                })),
-            ),
+            // This build has no upgrade path: a historical source is refused
+            // as-is, before any backup, rewrite or WAL pragma.
+            DatabaseContractClassification::SupportedMigrationSource(marker) => {
+                Ok(AdmissionAssessment::Blocked(Box::new(
+                    legacy_upgrade_unsupported_block(artifacts.main_path(), Some(&marker)),
+                )))
+            }
             DatabaseContractClassification::Unknown(marker) => Ok(AdmissionAssessment::Blocked(
-                Box::new(unknown_contract_block(artifacts.main_path(), marker)),
+                Box::new(legacy_upgrade_unsupported_block(
+                    artifacts.main_path(),
+                    marker.as_ref(),
+                )),
             )),
         }
     }
@@ -1191,6 +1192,7 @@ enum SqliteJournalRecovery {
 struct ContractProbeFailure {
     stage: BusyStage,
     error: rusqlite::Error,
+    filesystem_error: Option<io::Error>,
 }
 
 impl ContractProbeFailure {
@@ -1206,6 +1208,16 @@ impl ContractProbeFailure {
     }
 
     fn into_block(self, artifacts: &NamespaceArtifactSet) -> AuthorityBlock {
+        if let Some(error) = self.filesystem_error {
+            return if io_error_is_transient(&error) {
+                AuthorityBlock::Busy { stage: self.stage }
+            } else {
+                AuthorityBlock::PermissionDenied {
+                    path: artifacts.main_path(),
+                    operation: format!("read authority into a private admission probe: {error}"),
+                }
+            };
+        }
         sqlite_block(
             &artifacts.main_path(),
             self.stage,
@@ -1217,7 +1229,7 @@ impl ContractProbeFailure {
 
 fn probe_contract(
     artifacts: &NamespaceArtifactSet,
-    access: OpenFlags,
+    _access: OpenFlags,
 ) -> Result<
     (
         DatabaseContractClassification,
@@ -1226,118 +1238,26 @@ fn probe_contract(
     ContractProbeFailure,
 > {
     let target = artifacts.main_path();
-    let flags = access | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-    let connection =
-        Connection::open_with_flags(&target, flags).map_err(|error| ContractProbeFailure {
-            stage: BusyStage::Open,
-            error,
-        })?;
-    connection
-        .busy_timeout(AUTHORITY_BUSY_TIMEOUT)
-        .map_err(|error| ContractProbeFailure {
-            stage: BusyStage::Open,
-            error,
-        })?;
-    connection
-        .execute_batch("PRAGMA query_only = ON; PRAGMA foreign_keys = ON;")
-        .map_err(|error| ContractProbeFailure {
-            stage: BusyStage::ContractQuery,
-            error,
-        })?;
-    let inspect = || -> rusqlite::Result<_> {
-        // The classification and ledger must describe one read snapshot.
+    // SQLite READ_ONLY alone is not zero-write: it can rebuild the source SHM.
+    // Inspect a private main+WAL copy, then revalidate the original identities in
+    // assess(). Neither legacy refusal nor recovery ever SQLite-opens the source.
+    crate::db::inspect_authority_copy(&target, |connection| {
+        connection.execute_batch("PRAGMA query_only = ON;")?;
         let transaction = connection.unchecked_transaction()?;
         let classification = classify_database_contract(&transaction)?;
-        let receipts = if matches!(
-            classification,
-            DatabaseContractClassification::SupportedMigrationSource(_)
-        ) {
-            Some(MigrationReceiptSnapshot::read(&transaction)?)
-        } else {
-            None
-        };
         transaction.commit()?;
-        Ok((classification, receipts))
-    };
-    inspect().map_err(|error| ContractProbeFailure {
-        stage: BusyStage::ContractQuery,
-        error,
+        Ok((classification, None))
+    }).map_err(|error| {
+        let (error, filesystem_error) = match error.downcast::<rusqlite::Error>() {
+            Ok(error) => (error, None),
+            Err(error) => match error.downcast::<io::Error>() {
+                Ok(error) => (rusqlite::Error::InvalidQuery, Some(error)),
+                Err(error) => (rusqlite::Error::InvalidQuery,
+                    Some(io::Error::other(error.to_string()))),
+            },
+        };
+        ContractProbeFailure { stage: BusyStage::ContractQuery, error, filesystem_error }
     })
-}
-
-fn recover_sqlite_journal(
-    lease: &CoreDataDirLease,
-    expected: &CompleteArtifactObservation,
-    namespace: AuthorityNamespace,
-    recovery: SqliteJournalRecovery,
-) -> Result<(), ObservationFailure> {
-    let artifacts = expected.namespace(namespace);
-    let changed = || {
-        ObservationFailure::Blocked(AuthorityBlock::IdentityChanged {
-            target: artifacts.main_path(),
-            stage: BusyStage::Revalidation,
-        })
-    };
-    let map_ticket_error = |error| match error {
-        TicketValidationError::Blocked(block) => ObservationFailure::Blocked(*block),
-        TicketValidationError::Infrastructure(error) => ObservationFailure::Infrastructure(error),
-    };
-    revalidate_lease(lease).map_err(map_ticket_error)?;
-    let current = observe_all(lease)?;
-    if !expected.rovai.authority_unchanged(&current.rovai)
-        || !expected.lumen.authority_unchanged(&current.lumen)
-        || match recovery {
-            SqliteJournalRecovery::Rollback => artifacts.rollback_journal.is_none(),
-            SqliteJournalRecovery::Wal => artifacts.wal.is_none(),
-        }
-    {
-        return Err(changed());
-    }
-
-    // This is SQLite's own transaction recovery, not an application write or
-    // migration. No CREATE flag, no schema changes, no manual journal deletion.
-    // query_only prevents application DML while SQLite may recover before SELECT.
-    probe_contract(artifacts, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|error| ObservationFailure::Blocked(error.into_block(artifacts)))?;
-
-    revalidate_lease(lease).map_err(map_ticket_error)?;
-    let recovered = observe_all(lease)?;
-    let after = recovered.namespace(namespace);
-    if artifacts
-        .main
-        .as_ref()
-        .map(|artifact| &artifact.identity.object)
-        != after
-            .main
-            .as_ref()
-            .map(|artifact| &artifact.identity.object)
-    {
-        return Err(changed());
-    }
-    // Recovery can rewrite/truncate bytes and remove sidecars, but cannot
-    // replace main or a surviving sidecar with a different filesystem object.
-    for (before, after) in [
-        (&artifacts.wal, &after.wal),
-        (&artifacts.rollback_journal, &after.rollback_journal),
-    ] {
-        if let Some(after) = after
-            && before.as_ref().map(|artifact| &artifact.identity.object)
-                != Some(&after.identity.object)
-        {
-            return Err(changed());
-        }
-    }
-    let other = match namespace {
-        AuthorityNamespace::Rovai => AuthorityNamespace::Lumen,
-        AuthorityNamespace::Lumen => AuthorityNamespace::Rovai,
-    };
-    if !expected
-        .namespace(other)
-        .authority_unchanged(recovered.namespace(other))
-    {
-        return Err(changed());
-    }
-    Ok(())
 }
 
 pub(crate) fn sqlite_error_is_transient(error: &rusqlite::Error) -> bool {
@@ -1394,19 +1314,29 @@ fn sqlite_block(
     }
 }
 
-fn unknown_contract_block(
+
+/// Legacy/old/future/corrupt authority refusal: one machine block for every
+/// store this zero-migration build refuses to touch.
+fn legacy_upgrade_unsupported_block(
     target: PathBuf,
-    marker: Option<DatabaseContractMarker>,
+    marker: Option<&DatabaseContractMarker>,
 ) -> AuthorityBlock {
-    AuthorityBlock::UnknownDataContract {
+    let observed = marker.map_or_else(
+        || "without a readable current data-contract marker".to_string(),
+        |marker| {
+            format!(
+                "with data contract {}, projection schema {} and classifier {}",
+                marker.contract_version,
+                marker.projection_schema_version,
+                marker.classifier_version
+            )
+        },
+    );
+    AuthorityBlock::LegacyUpgradeUnsupported {
+        message: format!(
+            "authority database is not a current baseline {observed}; historical data is never migrated, rewritten or backed up. Move the old data directory aside and reinstall into a new, empty directory."
+        ),
         target,
-        contract_version: marker
-            .as_ref()
-            .map(|marker| marker.contract_version.clone()),
-        projection_schema_version: marker
-            .as_ref()
-            .map(|marker| marker.projection_schema_version),
-        classifier_version: marker.map(|marker| marker.classifier_version),
     }
 }
 
@@ -1639,7 +1569,7 @@ mod tests {
     // This process seam owns SQLite crash recovery, not migration-switch recovery:
     // dropping a Connection would roll back cleanly and could never expose this regression.
     #[test]
-    fn crashed_sqlite_writer_is_recovered_and_readmitted() {
+    fn unclassified_crashed_writer_is_refused_without_recovery_writes() {
         for (mode, namespace) in [
             ("DELETE", AuthorityNamespace::Rovai),
             ("DELETE", AuthorityNamespace::Lumen),
@@ -1700,37 +1630,15 @@ mod tests {
                 assert!(matches!(error, rusqlite::Error::SqliteFailure(sqlite, _)
                     if sqlite.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK));
             }
+            use sha2::{Digest, Sha256};
+            let before = Sha256::digest(std::fs::read(&path).unwrap());
+            let journal = PathBuf::from(format!("{}-journal", path.display()));
+            let journal_before = std::fs::read(&journal).ok();
             let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
-            let reopened = match DatabaseAdmission::assess(&lease).unwrap() {
-                AdmissionAssessment::AdmittedExisting(ticket) => {
-                    crate::db::Database::open_admitted(*ticket).unwrap()
-                }
-                other => {
-                    panic!("SQLite must recover and readmit {namespace:?}/{mode}, got {other:?}")
-                }
-            };
-            crate::test_support::assert_production_database_configuration(&reopened);
-            let committed: i64 = reopened
-                .connection()
-                .query_row(
-                    "SELECT count(*) FROM admission_recovery_probe WHERE value LIKE 'committed-%'",
-                    [],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert_eq!(
-                committed, 8,
-                "the interrupted transaction must not replace committed data"
-            );
-            let integrity: String = reopened
-                .connection()
-                .query_row("PRAGMA quick_check", [], |row| row.get(0))
-                .unwrap();
-            assert_eq!(integrity, "ok");
-            assert_eq!(
-                reopened.path(),
-                lease.data_dir().join(namespace.main_file_name())
-            );
+            assert!(matches!(DatabaseAdmission::assess(&lease).unwrap(), AdmissionAssessment::Blocked(_)));
+            assert_eq!(before, Sha256::digest(std::fs::read(&path).unwrap()));
+            assert_eq!(journal_before, std::fs::read(&journal).ok(), "admission must never recover an unclassified store");
+            assert!(!directory.0.join(".rovai-authority-migration-backups").exists());
             if namespace == AuthorityNamespace::Lumen {
                 assert!(!directory.0.join("rovai.sqlite").exists());
             }
@@ -1821,7 +1729,7 @@ mod tests {
         assert!(matches!(
             DatabaseAdmission::assess(&lease).unwrap(),
             AdmissionAssessment::Blocked(block)
-                if matches!(*block, AuthorityBlock::UnknownDataContract { .. })
+                if matches!(*block, AuthorityBlock::LegacyUpgradeUnsupported { .. })
         ));
         assert!(!directory.0.join("rovai.sqlite").exists());
     }
@@ -1991,7 +1899,7 @@ mod tests {
     }
 
     #[test]
-    fn a_current_lumen_database_opens_exactly_without_creating_rovai() {
+    fn even_a_current_lumen_database_is_refused_without_creating_rovai() {
         let directory = TestDirectory::new("current-lumen-exact");
         let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
         let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap()
@@ -2005,13 +1913,12 @@ mod tests {
         )
         .unwrap();
 
-        let AdmissionAssessment::AdmittedExisting(ticket) =
-            DatabaseAdmission::assess(&lease).unwrap()
-        else {
-            panic!("current legacy-named authority must be admitted exactly");
-        };
-        let database = crate::db::Database::open_admitted(*ticket).unwrap();
-        assert_eq!(database.path(), lease.data_dir().join("lumen.sqlite"));
+        use sha2::{Digest, Sha256};
+        let path = lease.data_dir().join("lumen.sqlite");
+        let before = Sha256::digest(std::fs::read(&path).unwrap());
+        assert!(matches!(DatabaseAdmission::assess(&lease).unwrap(),
+            AdmissionAssessment::Blocked(block) if matches!(*block, AuthorityBlock::LegacyUpgradeUnsupported { .. })));
+        assert_eq!(before, Sha256::digest(std::fs::read(&path).unwrap()));
         assert!(!lease.data_dir().join("rovai.sqlite").exists());
     }
 }

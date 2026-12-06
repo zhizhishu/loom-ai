@@ -11471,7 +11471,20 @@ mod slow_tests {
             "SECOND_HISTORY_CAMP",
         );
         let run = materialize_history_fixture(&mut fixture);
-        crate::db::assert_legacy_history_directory_upgrade(&mut fixture.database);
+        // A retained frozen-directory payload can still be read in a fresh store.
+        // Build only that payload fixture; no historical schema is opened or upgraded.
+        fixture.database.connection().execute_batch(
+            "DROP TRIGGER context_directory_mode_immutable;
+             UPDATE context_manifest SET live_history_directory=0;
+             CREATE TRIGGER context_directory_mode_immutable BEFORE UPDATE OF live_history_directory ON context_manifest
+                 WHEN NEW.live_history_directory <> OLD.live_history_directory
+                 BEGIN SELECT RAISE(ABORT, 'history directory mode is fixed at creation'); END;
+             INSERT INTO context_manifest_history_camp
+                 SELECT manifest.id,camp.id,camp.title,camp.created_at FROM context_manifest AS manifest
+                 JOIN agent_run AS run ON run.id=manifest.agent_run_id
+                 LEFT JOIN camp_turn ON camp_turn.id=run.camp_turn_id
+                 JOIN camp ON camp.id <> COALESCE(run.camp_id,camp_turn.camp_id);",
+        ).unwrap();
         let manifest_id: String = fixture
             .database
             .connection()
@@ -12287,9 +12300,9 @@ mod slow_tests {
         fixture.cleanup();
     }
 
-    // A claimed input without a Manifest must survive an upgrade using its frozen formatter.
+    // Retained payload formats remain readable without any schema upgrade.
     #[test]
-    fn claimed_legacy_batch_keeps_its_format_after_context_upgrades() {
+    fn claimed_legacy_batch_keeps_its_frozen_format_on_baseline() {
         for expected_version in [32, 33, 36, 38] {
             let mut fixture = fixture();
             fixture.database.connection().execute(
@@ -12308,14 +12321,14 @@ mod slow_tests {
             if expected_version >= 36 {
                 fixture.database.connection().execute("UPDATE camp_message SET author_type='agent',author_id='agent_2' WHERE id=(SELECT message_id FROM agent_run_input WHERE agent_run_id=?1)", [&fixture.run_id]).unwrap();
                 freeze_fixture_claim(&mut fixture);
-                if expected_version == 38 {
-                    // Construct an actual historical claim; the current fixture now claims v40.
+                {
+                    // Construct retained payload data directly in the current baseline.
                     let connection = fixture.database.connection();
                     let guard: String = connection.query_row("SELECT sql FROM sqlite_master WHERE name='agent_run_input_context_projection_immutable'", [], |row| row.get(0)).unwrap();
                     let tx = connection.unchecked_transaction().unwrap();
                     tx.execute_batch("DROP TRIGGER agent_run_input_context_projection_immutable")
                         .unwrap();
-                    tx.execute("UPDATE agent_run_input SET context_manifest_version=38 WHERE agent_run_id=?1", [&fixture.run_id]).unwrap();
+                    tx.execute("UPDATE agent_run_input SET context_manifest_version=?2 WHERE agent_run_id=?1", params![fixture.run_id, expected_version]).unwrap();
                     tx.execute_batch(&guard).unwrap();
                     tx.commit().unwrap();
                 }
@@ -12334,7 +12347,6 @@ mod slow_tests {
                     .unwrap();
                     claimed.persist(&tx, &fixture.run_id).unwrap();
                     tx.commit().unwrap();
-                    crate::db::upgrade_message_senders_fixture(&mut fixture.database);
                 }
                 // A later profile change and departure cannot change already claimed names.
                 fixture
@@ -12345,11 +12357,18 @@ mod slow_tests {
                     UPDATE camp_member SET status='left' WHERE agent_id='agent_2';",
                     )
                     .unwrap();
-            } else if expected_version == 32 {
-                crate::db::downgrade_message_mentions_fixture(&fixture.database);
-                crate::db::upgrade_message_mentions_fixture(&mut fixture.database);
             } else {
-                crate::db::upgrade_member_routing_fixture(&mut fixture.database);
+                let connection = fixture.database.connection();
+                let guard: String = connection.query_row(
+                    "SELECT sql FROM sqlite_master WHERE name='agent_run_input_context_projection_immutable'",
+                    [], |row| row.get(0),
+                ).unwrap();
+                let tx = connection.unchecked_transaction().unwrap();
+                tx.execute_batch("DROP TRIGGER agent_run_input_context_projection_immutable").unwrap();
+                tx.execute("UPDATE agent_run_input SET context_manifest_version=?2 WHERE agent_run_id=?1", params![fixture.run_id, expected_version]).unwrap();
+                tx.execute("DELETE FROM agent_run_claim_context WHERE agent_run_id=?1", [&fixture.run_id]).unwrap();
+                tx.execute_batch(&guard).unwrap();
+                tx.commit().unwrap();
             }
             let store = ManagedBlobStore::new(&fixture.directory);
             let request = MaterializeContextRequest {
@@ -13474,7 +13493,6 @@ mod slow_tests {
             "UPDATE context_manifest SET message_projection_audience='agent_v1', a2a_guidance_evidence_json=?1, a2a_guidance_evidence_digest=?2 WHERE id=?3",
             params![old_guidance.to_string(), canonical_json_digest(&old_guidance).unwrap(), prepared.manifest_id],
         ).unwrap();
-        crate::db::upgrade_user_projection_fixture(&mut fixture.database);
         let retained_audience: String = fixture
             .database
             .connection()
@@ -15629,7 +15647,21 @@ mod slow_tests {
                 params![legacy_blob.id, prepared.manifest_id],
             )
             .unwrap();
-        crate::db::assert_single_chat_facts_upgrade(&mut fixture.database);
+        // The runtime reader supports frozen v41 payload data in the baseline;
+        // downgrade only this synthetic row, never the database contract/schema.
+        let connection = fixture.database.connection();
+        let guard: String = connection.query_row(
+            "SELECT sql FROM sqlite_master WHERE name='context_manifest_version_immutable'",
+            [], |row| row.get(0),
+        ).unwrap();
+        let tx = connection.unchecked_transaction().unwrap();
+        tx.execute_batch("DROP TRIGGER context_manifest_version_immutable").unwrap();
+        tx.execute(
+            "UPDATE context_manifest SET context_manifest_version=41,formatter_version=41,run_facts_schema_version=12 WHERE id=?1",
+            [&prepared.manifest_id],
+        ).unwrap();
+        tx.execute_batch(&guard).unwrap();
+        tx.commit().unwrap();
         let ContextMaterialization::Ready(legacy) = ContextService
             .materialize(
                 &mut fixture.database,
