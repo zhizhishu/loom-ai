@@ -3,9 +3,9 @@
 // Run (Root, from loom/): node --test --test-force-exit --test-timeout=120000 scripts/loom-v2-workflow-tool.test.mjs
 //
 // What this proves (no network, no model, no real CLI process, no user data):
-//   1  the operation table is exactly the managed operation set (ten LOOM business operations, the
-//      three workspace RPC operations and one group send), and argv is fixed words taken from that
-//      table — never model text, never a shell, never `--input-file`;
+//   1  the operation table is exactly the managed operation set (ten LOOM business operations, one
+//      bounded read-only child, the three workspace RPC operations and one group send), and argv is
+//      fixed words taken from that table — never model text, never a shell, never `--input-file`;
 //   2  the tool parameters are closed: `operation` plus an `input` object whose keys follow the existing
 //      Core schemas; Run/bot/Mission/creator/command identity is refused before any child starts;
 //   3  a call only plans when the live grant is bound to this Run, still grants the tool, and has not
@@ -49,9 +49,12 @@ import {
   MAX_WRITE_BYTES,
   REQUEST_ID_ENV,
   RUN_TMP_ENV,
+  SUBAGENT_OPERATION,
+  SUBAGENT_TIMEOUT_MS,
   WORKSPACE_PROVIDER_KEYS,
   deriveRequestId,
   evidencePathProblem,
+  invocationTimeoutMs,
   loomToolDescription,
   loomToolParameters as nativeToolParameters,
   materializeReadBack,
@@ -399,6 +402,7 @@ const LOOM_OPERATION_NAMES = [
   'loom.submit',
   'loom.inspect',
   'loom.stage-review',
+  'loom.subagent.run',
   'loom.workspace.list',
   'loom.workspace.read',
   'loom.workspace.write',
@@ -420,6 +424,7 @@ const EXPECTED_ARGV = {
   'loom.submit': ['loom', 'submit'],
   'loom.inspect': ['loom', 'inspect'],
   'loom.stage-review': ['loom', 'stage-review'],
+  'loom.subagent.run': ['loom', 'subagent-run'],
   'loom.workspace.list': ['workspace', 'list'],
   'loom.workspace.read': ['workspace', 'read'],
   'loom.workspace.write': ['workspace', 'write'],
@@ -1535,6 +1540,115 @@ test('13 · an aborted child that never closes is reported as unknown, not as a 
     assert.equal(fake.calls[0].killed, true)
     assert.ok(Date.now() - started >= 30, 'the result must wait for the bounded kill confirmation')
     assert.equal(/\b\d{3,}\b/.test(result.text), false, 'no pid or other process fact is reported')
+  } finally {
+    await rm(current.root, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// 18 · the bounded read-only child
+// ---------------------------------------------------------------------------
+
+test('18 · subagent.run is one bounded read-only call with its own long budget', async () => {
+  const current = fixture()
+  try {
+    // Positive: one task, fixed argv, stdin-only parameters, and the bridge request id.
+    const planned = plan(current, {
+      operation: 'loom.subagent.run',
+      input: { task: 'Summarize the README.', focus: 'build only', timeoutSeconds: 90, maxSummaryChars: 2048 },
+    })
+    assert.equal(planned.ok, true)
+    assert.deepEqual([...planned.plan.argv], ['loom', 'subagent-run'])
+    assert.deepEqual(JSON.parse(planned.plan.stdin), {
+      task: 'Summarize the README.', focus: 'build only', timeoutSeconds: 90, maxSummaryChars: 2048,
+    })
+    assert.equal(planned.plan.env[REQUEST_ID_ENV], planned.plan.requestId)
+
+    // The one 120 s operation gets a bounded bridge window longer than Core's budget; every other
+    // operation keeps the ordinary default.
+    assert.equal(SUBAGENT_OPERATION, 'loom.subagent.run')
+    assert.ok(SUBAGENT_TIMEOUT_MS > 120_000, 'the bridge must outlive the 120 s Core budget')
+    assert.equal(invocationTimeoutMs('loom.subagent.run'), SUBAGENT_TIMEOUT_MS)
+    assert.equal(invocationTimeoutMs('loom.status'), 60_000)
+
+    // Closed input: no identity, no depth/model/cwd/tool parameter, and no null coercion.
+    for (const refused of [
+      {},
+      { task: '' },
+      { task: '   \n\t ' },
+      { task: 'a'.repeat(16_385) },
+      { task: 'é'.repeat(8_193) },
+      { task: 't', focus: null },
+      { task: 't', focus: 'é'.repeat(2_049) },
+      { task: 't', timeoutSeconds: 0 },
+      { task: 't', timeoutSeconds: 121 },
+      { task: 't', timeoutSeconds: 1.5 },
+      { task: 't', maxSummaryChars: 0 },
+      { task: 't', maxSummaryChars: 8_193 },
+      { task: 't', timeoutSeconds: null },
+      { task: 't', maxSummaryChars: null },
+      { task: 't', agentRunId: 'run-1' },
+      { task: 't', depth: 1 },
+      { task: 't', model: 'gpt-4' },
+      { task: 't', cwd: '/' },
+      { task: 't', toolId: 'shell.command' },
+      { task: 't', childCallId: 'child-1' },
+    ]) {
+      assert.equal(
+        validateLoomParams({ operation: 'loom.subagent.run', input: refused }).ok,
+        false,
+        JSON.stringify(refused).slice(0, 80),
+      )
+    }
+    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: '   \n\t ' } }).code, 'loom_subagent_task_empty')
+    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 'a'.repeat(16_385) } }).code, 'loom_subagent_task_too_large')
+    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', focus: 'x'.repeat(4_097) } }).code, 'loom_subagent_focus_too_large')
+    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', timeoutSeconds: 121 } }).code, 'loom_subagent_timeout_invalid')
+    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', maxSummaryChars: 0 } }).code, 'loom_subagent_max_summary_chars_invalid')
+    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', agentRunId: 'run-1' } }).code, 'loom_identity_not_allowed:agentRunId')
+    assert.equal(validateLoomParams({ operation: 'loom.subagent.run', input: { task: 't', model: 'gpt-4' } }).code, 'loom_input_not_allowed:model')
+
+    // No grant at all still refuses before a child can exist.
+    assert.equal(plan(current, { operation: 'loom.subagent.run', input: { task: 't' } }, { grant: null }).code, 'loom_grant_missing')
+
+    // A pre-aborted call never spawns, even for the long operation.
+    const aborted = fakeSpawn()
+    const controller = new AbortController()
+    controller.abort()
+    const cancelled = await runInvocation({
+      spawn: aborted.spawn,
+      plan: planned.plan,
+      signal: controller.signal,
+      timeoutMs: 5_000,
+    })
+    assert.equal(cancelled.code, 'loom_cancelled')
+    assert.equal(cancelled.indeterminate, false)
+    assert.equal(aborted.calls.length, 0)
+
+    // Every contracted terminal status is an ordinary successful result, never an error mapping.
+    for (const status of ['completed', 'failed', 'cancelled', 'timed_out', 'budget_exceeded']) {
+      const fake = fakeSpawn()
+      const result = {
+        childCallId: 'child-1',
+        status,
+        summary: 'bounded',
+        usage: {
+          inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0,
+          costUsd: 0.01, contextTokens: 3, turns: 1,
+        },
+        artifactRef: null,
+      }
+      fake.onEnd((_record, emit) => {
+        emit('stdout', JSON.stringify({
+          contractVersion: 2, ok: true, operation: 'loom.subagent.run',
+          requestId: planned.plan.requestId, result,
+        }))
+        emit('close', 0)
+      })
+      const outcome = await runInvocation({ spawn: fake.spawn, plan: planned.plan, timeoutMs: 5_000 })
+      assert.equal(outcome.isError, false, status)
+      assert.deepEqual(JSON.parse(outcome.text), result, status)
+    }
   } finally {
     await rm(current.root, { recursive: true, force: true })
   }

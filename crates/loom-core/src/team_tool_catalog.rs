@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 use anyhow::{Result, bail};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
@@ -71,6 +72,21 @@ pub fn validate_builtin_tool_input(canonical_name: &str, input: &Value) -> Resul
             Some("shell.command")=>args.is_some_and(|args|args.len()==1 && args[0].as_str().is_some_and(|text|!text.trim().is_empty() && !text.contains('\0'))),
             _=>false,
         },"workspace command arguments are invalid");
+    }
+    if canonical_name == LOOM_SUBAGENT_RUN_TOOL_NAME {
+        // `Option` would otherwise coerce an explicit JSON `null` into "omitted"; the contract
+        // wants the key absent, so a caller can never name a bound as null. The byte bounds and
+        // the non-whitespace task rule are the part of this contract JSON Schema cannot express.
+        for key in ["focus", "timeoutSeconds", "maxSummaryChars"] {
+            anyhow::ensure!(
+                input.get(key).is_none_or(|value| !value.is_null()),
+                "{canonical_name} input does not match its schema"
+            );
+        }
+        return serde_json::from_value::<LoomSubagentRunInput>(input.clone())
+            .map_err(anyhow::Error::from)
+            .and_then(|input| input.validate())
+            .map_err(|_| anyhow::anyhow!("{canonical_name} input does not match its schema"));
     }
     let valid = match canonical_name {
         "loom.workspace.list"
@@ -156,12 +172,112 @@ pub fn validate_builtin_tool_input(canonical_name: &str, input: &Value) -> Resul
         // closed camelCase shape above is the whole contract, and `application::share_page` re-reads
         // the same fields with `deny_unknown_fields` before it touches the staged page.
         "share.page.request" | "share.page.confirm" | "share.page.cancel" => Ok(()),
+        LOOM_SUBAGENT_RUN_TOOL_NAME => Ok(()),
         name if crate::loom_tool::is_loom_tool(name) => {
             return crate::loom_tool::validate_input(name, input);
         }
         _ => bail!("unknown built-in operation: {canonical_name}"),
     };
     valid.map_err(|_| anyhow::anyhow!("{canonical_name} input does not match its schema"))
+}
+
+/// The one managed read-only child-agent operation. Core mints the child call identity; the model
+/// supplies only the task text and two optional bounds that may narrow, never widen, the defaults.
+pub const LOOM_SUBAGENT_RUN_TOOL_NAME: &str = "loom.subagent.run";
+pub const LOOM_SUBAGENT_TASK_MAX_BYTES: usize = 16_384;
+pub const LOOM_SUBAGENT_FOCUS_MAX_BYTES: usize = 4_096;
+pub const LOOM_SUBAGENT_TIMEOUT_SECONDS_MAX: u32 = 120;
+pub const LOOM_SUBAGENT_SUMMARY_CHARS_MAX: u32 = 8_192;
+/// The child summary budget in UTF-8 bytes, independent of the caller's `maxSummaryChars`.
+pub const LOOM_SUBAGENT_SUMMARY_MAX_BYTES: usize = 8_192;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LoomSubagentRunInput {
+    pub task: String,
+    #[serde(default)]
+    pub focus: Option<String>,
+    #[serde(default)]
+    pub timeout_seconds: Option<u32>,
+    #[serde(default)]
+    pub max_summary_chars: Option<u32>,
+}
+
+impl LoomSubagentRunInput {
+    /// The JSON Schema can bound code points but not UTF-8 bytes, so the byte bounds and the
+    /// "not only whitespace" rule are enforced here, on the exact value the CLI sent.
+    pub fn validate(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.task.trim().is_empty(),
+            "subagent task must contain non-whitespace text"
+        );
+        anyhow::ensure!(
+            self.task.len() <= LOOM_SUBAGENT_TASK_MAX_BYTES,
+            "subagent task exceeds its UTF-8 byte bound"
+        );
+        if let Some(focus) = &self.focus {
+            anyhow::ensure!(
+                focus.len() <= LOOM_SUBAGENT_FOCUS_MAX_BYTES,
+                "subagent focus exceeds its UTF-8 byte bound"
+            );
+        }
+        if let Some(timeout) = self.timeout_seconds {
+            anyhow::ensure!(
+                (1..=LOOM_SUBAGENT_TIMEOUT_SECONDS_MAX).contains(&timeout),
+                "subagent timeoutSeconds is out of range"
+            );
+        }
+        if let Some(chars) = self.max_summary_chars {
+            anyhow::ensure!(
+                (1..=LOOM_SUBAGENT_SUMMARY_CHARS_MAX).contains(&chars),
+                "subagent maxSummaryChars is out of range"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The closed output contract of `loom.subagent.run`: a completed, failed, cancelled, timed-out or
+/// budget-exhausted child still returns exactly one document; `Err` alone means no child ran.
+/// `artifactRef` is reserved for a later read-only artifact and is `null` in the current MVP.
+fn loom_subagent_run_definition() -> Value {
+    json!({
+        "name": LOOM_SUBAGENT_RUN_TOOL_NAME,
+        "title": "Run one read-only child agent",
+        "description": "Run one bounded, read-only child of this Run for research or summarization. The child inherits this Run's workspace boundary and can only read: it cannot write files, run workspace commands, message, or claim work. One call is synchronous and may take up to 120 seconds; timeoutSeconds and maxSummaryChars may only narrow their defaults. Core chooses the child's identity and model. Inspect status before acting on the summary: failed, cancelled, timed_out and budget_exceeded are real outcomes, and a call without a result is unknown rather than retryable.",
+        "inputSchema": {
+            "type": "object", "additionalProperties": false, "required": ["task"],
+            "properties": {
+                "task": {"type": "string", "minLength": 1, "maxLength": 16384},
+                "focus": {"type": "string", "maxLength": 4096},
+                "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 120},
+                "maxSummaryChars": {"type": "integer", "minimum": 1, "maximum": 8192}
+            }
+        },
+        "outputSchema": {
+            "type": "object", "additionalProperties": false,
+            "required": ["childCallId", "status", "summary", "usage", "artifactRef"],
+            "properties": {
+                "childCallId": {"type": "string", "minLength": 1, "maxLength": 128},
+                "status": {"type": "string", "enum": ["completed", "failed", "cancelled", "timed_out", "budget_exceeded"]},
+                "summary": {"type": "string", "maxLength": 8192},
+                "usage": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd", "contextTokens", "turns"],
+                    "properties": {
+                        "inputTokens": {"type": "number", "minimum": 0, "default": 0},
+                        "outputTokens": {"type": "number", "minimum": 0, "default": 0},
+                        "cacheReadTokens": {"type": "number", "minimum": 0, "default": 0},
+                        "cacheWriteTokens": {"type": "number", "minimum": 0, "default": 0},
+                        "costUsd": {"type": "number", "minimum": 0, "default": 0},
+                        "contextTokens": {"type": "number", "minimum": 0, "default": 0},
+                        "turns": {"type": "number", "minimum": 0, "default": 0}
+                    }
+                },
+                "artifactRef": {"type": ["string", "null"], "minLength": 1, "maxLength": 128}
+            }
+        }
+    })
 }
 
 fn camp_list_success_schema() -> Value {
@@ -1658,6 +1774,7 @@ fn build_builtin_tool_definitions() -> Vec<Value> {
         after_mission..after_mission,
         crate::loom_tool::tool_definitions()
             .into_iter()
+            .chain([loom_subagent_run_definition()])
             .chain(workspace_rpc_definitions())
             .chain(share_page_definitions()),
     );
@@ -2394,5 +2511,126 @@ mod workspace_rpc_contract_tests {
         let mut over = result.clone();
         over["events"][1]["body"]["result"]["bytesWritten"] = json!(1_048_577);
         assert!(validate_schema(&over, &schema).is_err());
+    }
+
+    /// The read-only child takes one bounded task and two narrowing bounds. The JSON Schema bounds
+    /// code points only, so the UTF-8 byte rule and the explicit-null refusal are proven here.
+    #[test]
+    fn subagent_run_accepts_one_bounded_task_and_refuses_identity_depth_or_unbounded_input() {
+        let definition = builtin_tool_definitions()
+            .iter()
+            .find(|definition| definition["name"] == LOOM_SUBAGENT_RUN_TOOL_NAME)
+            .expect("the catalog must define loom.subagent.run");
+        for accepted in [
+            json!({"task": "Summarize the current Mission."}),
+            json!({"task": "Read the README", "focus": "only the build section"}),
+            json!({"task": "t", "timeoutSeconds": 1, "maxSummaryChars": 1}),
+            json!({"task": "t", "timeoutSeconds": 120, "maxSummaryChars": 8192}),
+        ] {
+            validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &accepted)
+                .unwrap_or_else(|error| panic!("{accepted} must be accepted: {error:#}"));
+            validate_schema(&accepted, &definition["inputSchema"]).unwrap();
+        }
+        let max_task = "a".repeat(LOOM_SUBAGENT_TASK_MAX_BYTES);
+        validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &json!({"task": max_task})).unwrap();
+        let max_focus = "f".repeat(LOOM_SUBAGENT_FOCUS_MAX_BYTES);
+        validate_builtin_tool_input(
+            LOOM_SUBAGENT_RUN_TOOL_NAME,
+            &json!({"task": "t", "focus": max_focus}),
+        )
+        .unwrap();
+        // 8192 two-byte characters are exactly 16384 UTF-8 bytes; the schema sees only 8192 chars,
+        // so acceptance here proves the byte rule, and the next case proves the byte refusal.
+        let multibyte = "é".repeat(LOOM_SUBAGENT_TASK_MAX_BYTES / 2);
+        assert_eq!(multibyte.len(), LOOM_SUBAGENT_TASK_MAX_BYTES);
+        validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &json!({"task": multibyte})).unwrap();
+        for refused in [
+            json!({}),
+            json!({"task": null}),
+            json!({"task": ""}),
+            json!({"task": "   \n\t "}),
+            json!({"task": "a".repeat(LOOM_SUBAGENT_TASK_MAX_BYTES + 1)}),
+            json!({"task": "é".repeat(LOOM_SUBAGENT_TASK_MAX_BYTES / 2 + 1)}),
+            json!({"task": "t", "focus": null}),
+            json!({"task": "t", "focus": "é".repeat(LOOM_SUBAGENT_FOCUS_MAX_BYTES / 2 + 1)}),
+            json!({"task": "t", "timeoutSeconds": null}),
+            json!({"task": "t", "timeoutSeconds": 0}),
+            json!({"task": "t", "timeoutSeconds": 121}),
+            json!({"task": "t", "timeoutSeconds": 1.5}),
+            json!({"task": "t", "maxSummaryChars": null}),
+            json!({"task": "t", "maxSummaryChars": 0}),
+            json!({"task": "t", "maxSummaryChars": 8193}),
+            json!({"task": "t", "maxSummaryChars": "8192"}),
+            json!({"task": "t", "childCallId": "child-1"}),
+            json!({"task": "t", "status": "completed"}),
+            json!({"task": "t", "summary": "already done"}),
+            json!({"task": "t", "usage": {}}),
+            json!({"task": "t", "artifactRef": null}),
+            json!({"task": "t", "agentRunId": "run-1"}),
+            json!({"task": "t", "depth": 1}),
+            json!({"task": "t", "model": "gpt-4"}),
+            json!({"task": "t", "cwd": "/"}),
+            json!({"task": "t", "toolId": "shell.command"}),
+            json!({"task": "t", "taskId": "task-1"}),
+        ] {
+            assert!(
+                validate_builtin_tool_input(LOOM_SUBAGENT_RUN_TOOL_NAME, &refused).is_err(),
+                "{refused} must be refused"
+            );
+        }
+    }
+
+    /// One child always reports its terminal status and seven nonnegative usage numbers; the audit
+    /// surface never receives the task, the focus or the summary text as a field of this schema.
+    #[test]
+    fn subagent_run_result_is_one_closed_child_document() {
+        let definition = builtin_tool_definitions()
+            .iter()
+            .find(|definition| definition["name"] == LOOM_SUBAGENT_RUN_TOOL_NAME)
+            .expect("the catalog must define loom.subagent.run");
+        let schema = &definition["outputSchema"];
+        let usage = json!({
+            "inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0,
+            "cacheWriteTokens": 0, "costUsd": 0, "contextTokens": 0, "turns": 0
+        });
+        for status in ["completed", "failed", "cancelled", "timed_out", "budget_exceeded"] {
+            validate_schema(
+                &json!({
+                    "childCallId": "child-1", "status": status, "summary": "",
+                    "usage": usage, "artifactRef": null
+                }),
+                schema,
+            )
+            .unwrap_or_else(|error| panic!("{status} must be a contract status: {error:#}"));
+        }
+        let base = json!({
+            "childCallId": "child-1", "status": "completed", "summary": "done",
+            "usage": usage, "artifactRef": null
+        });
+        validate_schema(&base, schema).unwrap();
+        for extra in ["task", "focus", "status_text", "model", "depth", "cwd", "toolId", "agentRunId"] {
+            let mut value = base.clone();
+            value[extra] = json!("leak");
+            assert!(validate_schema(&value, schema).is_err(), "{extra} must be refused");
+        }
+        let mut unknown_status = base.clone();
+        unknown_status["status"] = json!("ok");
+        assert!(validate_schema(&unknown_status, schema).is_err());
+        let mut negative = base.clone();
+        negative["usage"]["inputTokens"] = json!(-1);
+        assert!(validate_schema(&negative, schema).is_err());
+        let mut missing_usage = base.clone();
+        missing_usage["usage"].as_object_mut().unwrap().remove("turns");
+        assert!(validate_schema(&missing_usage, schema).is_err());
+        let mut extra_usage = base.clone();
+        extra_usage["usage"]["totalTokens"] = json!(1);
+        assert!(validate_schema(&extra_usage, schema).is_err());
+        let mut long_summary = base.clone();
+        long_summary["summary"] = json!("x".repeat(8_193));
+        assert!(validate_schema(&long_summary, schema).is_err());
+        // `artifactRef` is null in the MVP but the schema reserves a bounded string for a later path.
+        let mut artifact = base.clone();
+        artifact["artifactRef"] = json!("artifact-1");
+        validate_schema(&artifact, schema).unwrap();
     }
 }

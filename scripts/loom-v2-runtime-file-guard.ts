@@ -57,6 +57,10 @@ const LOOM_OPERATIONS = Object.freeze([
   'loom.status', 'loom.skill_suggest', 'loom.plan', 'loom.release', 'loom.claim',
   'loom.claim_heartbeat',
   'loom.evidence', 'loom.submit', 'loom.inspect', 'loom.stage-review',
+  // Core-owned read-only child dispatch. The child derivation (parent loom_loom grant, `read`-only
+  // tools, same workspace/guard, depth 0->1, two slots, shared 120s, byte budgets) is enforced in
+  // Rust; this guard only admits the operation NAME for a workflow parent and never a path.
+  'loom.subagent.run',
   'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write',
   'loom.workspace.run', 'loom.workspace.poll', 'loom.workspace.cancel',
   'thread.message.send',

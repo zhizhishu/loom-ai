@@ -405,6 +405,37 @@
       }
     },
     {
+      "operation": "loom.subagent.run",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          },
+          "focus": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120
+          },
+          "maxSummaryChars": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          }
+        }
+      }
+    },
+    {
       "operation": "loom.workspace.list",
       "inputSchema": {
         "type": "object",

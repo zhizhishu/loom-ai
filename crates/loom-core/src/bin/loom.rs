@@ -33,6 +33,7 @@ use loom_core::member_avatar::{
     MAXIMUM_DECODED_PIXELS, MAXIMUM_GIF_FRAMES, SELECTED_FILE_BYTES,
 };
 use loom_core::platform::local_ipc::LocalIpcClientStream;
+use loom_core::team_tool_catalog::LOOM_SUBAGENT_RUN_TOOL_NAME;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
@@ -43,6 +44,9 @@ mod app_cli;
 
 const CORE_TIMEOUT: Duration = Duration::from_secs(30);
 const CORE_ATTEMPTS: usize = 3;
+/// `loom.subagent.run` is one synchronous call whose child budget is at most 120 s. The CLI gives
+/// it one 130 s attempt so it never re-dispatches a still-running child and never times out first.
+const SUBAGENT_RUN_CORE_TIMEOUT: Duration = Duration::from_secs(130);
 const COMPACTION_HOOK_TIMEOUT: Duration = Duration::from_millis(500);
 const COMPACTION_HOOK_ATTEMPTS: usize = 3;
 
@@ -1513,9 +1517,19 @@ async fn send_with_retry(
 ) -> std::result::Result<BuiltinToolIpcResponse, BuiltinToolIpcFailure> {
     let serialized =
         serde_json::to_vec(request).map_err(|_| BuiltinToolIpcFailure::BeforeDispatch)?;
+    // Only the read-only child gets the longer, single-attempt budget; every other operation keeps
+    // the existing 30 s x 3 behaviour byte for byte.
+    let (timeout, attempts) = match &request.body {
+        BuiltinToolIpcRequestBody::Invoke { operation, .. }
+            if operation == LOOM_SUBAGENT_RUN_TOOL_NAME =>
+        {
+            (SUBAGENT_RUN_CORE_TIMEOUT, 1)
+        }
+        _ => (CORE_TIMEOUT, CORE_ATTEMPTS),
+    };
     let mut dispatch_became_indeterminate = false;
-    for attempt in 0..CORE_ATTEMPTS {
-        match exchange_local_ipc_frame(endpoint, &serialized, CORE_TIMEOUT).await {
+    for attempt in 0..attempts {
+        match exchange_local_ipc_frame(endpoint, &serialized, timeout).await {
             Err((LocalIpcRoundTripFailure::InvalidFrame, _)) => {
                 return Err(BuiltinToolIpcFailure::Predictable);
             }
@@ -1528,7 +1542,7 @@ async fn send_with_retry(
                 Err(_) => return Err(BuiltinToolIpcFailure::Predictable),
             },
         }
-        if attempt + 1 < CORE_ATTEMPTS {
+        if attempt + 1 < attempts {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -1622,7 +1636,7 @@ fn print_root_help() {
 }
 
 fn root_help_text(managed_runtime: bool, tasks_enabled: bool) -> String {
-    let mut text = "LOOM CLI\n\nAgent operations:\n  loom send\n  loom member list|get|create|update\n  loom task create|get|list|update\n  loom thread list|search|read|runs\n  loom history search\n  loom memory view|search|read|write\n  loom automation list|get|create|run|close|update|delete\n  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n  loom share-page request|confirm|cancel\n\nRun an Agent operation's exact `--help` for its closed inputs.\n".to_string();
+    let mut text = "LOOM CLI\n\nAgent operations:\n  loom send\n  loom member list|get|create|update\n  loom task create|get|list|update\n  loom thread list|search|read|runs\n  loom history search\n  loom memory view|search|read|write\n  loom automation list|get|create|run|close|update|delete\n  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review|subagent-run\n  loom workspace list|read|write|run|poll|cancel\n  loom share-page request|confirm|cancel\n\nRun an Agent operation's exact `--help` for its closed inputs.\n".to_string();
     if !tasks_enabled {
         text = text.replace("  loom task create|get|list|update\n", "");
     }
@@ -1639,7 +1653,7 @@ fn task_family_help_text() -> &'static str {
 /// Confirmed r1 text of the `model-context-change-loom-accp` change note (v1.72 history, not a
 /// current document; the governing rule is `docs/development/model-context-change-governance.md`).
 fn loom_family_help_text() -> &'static str {
-    "loom loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n\nUse loom loom <command> --help for arguments.\n"
+    "loom loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n  subagent-run  Run one bounded read-only child and return its summary.\n\nUse loom loom <command> --help for arguments.\n"
 }
 
 fn user_automation_available_in_current_process() -> bool {
@@ -2285,6 +2299,10 @@ fn operation_help_examples(operation: &str) -> &'static [&'static str] {
         "loom.submit" => &["loom loom submit --task-id report-draft --evidence-ids <artifactId>"],
         "loom.inspect" => &["loom loom inspect --task-id t1"],
         "loom.stage-review" => &["loom loom stage-review --input-file review.json"],
+        "loom.subagent.run" => &[
+            "loom loom subagent-run --task 'Summarize the repository README'",
+            "loom loom subagent-run --input-file subagent.json",
+        ],
         "thread.message.send" => &CAMP_MESSAGE_SEND_HELP_EXAMPLES,
         "member.list" => &["loom member list"],
         "member.get" => &["loom member get --agent-id agent_27"],
@@ -2668,10 +2686,10 @@ mod tests {
         assert!(!is_family_help(&loom_help));
         assert_eq!(
             loom_family_help_text(),
-            "loom loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n\nUse loom loom <command> --help for arguments.\n"
+            "loom loom\n\nUse LOOM when a Mission needs a plan whose tasks, claims, deliveries and User acceptance stay on record.\nThe target is always the current Thread's Mission. Only the User accepts or rejects a delivery, in the Mission's Delivery tab.\n\n  status    Read the current Mission's plan, tasks and claims.\n  skill-suggest  Record a reusable procedure as a pending-review Skill.\n  plan      Import the Mission's one plan (Default Lead only).\n  release   Make planned tasks claimable (Default Lead only).\n  claim     Claim a released task for this Run.\n  evidence  Register a file you produced as delivery evidence.\n  submit    Submit a claimed task's delivery for User acceptance.\n  inspect       Read a task's latest candidate and review authorization.\n  stage-review  Record an authorized internal review; never User acceptance.\n  subagent-run  Run one bounded read-only child and return its summary.\n\nUse loom loom <command> --help for arguments.\n"
         );
         assert!(root_help_text(true, true).contains(
-            "  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review\n  loom workspace list|read|write|run|poll|cancel\n  loom share-page request|confirm|cancel\n\n"
+            "  loom mission list|get|update|status\n  loom loom status|skill-suggest|plan|release|claim|evidence|submit|inspect|stage-review|subagent-run\n  loom workspace list|read|write|run|poll|cancel\n  loom share-page request|confirm|cancel\n\n"
         ));
         assert_eq!(
             task_family_help_text(),
@@ -2721,6 +2739,7 @@ mod tests {
             &["loom", "submit", "--help"],
             &["loom", "inspect", "--help"],
             &["loom", "stage-review", "--help"],
+            &["loom", "subagent-run", "--help"],
             &["workspace", "list", "--help"],
             &["workspace", "read", "--help"],
             &["workspace", "write", "--help"],
@@ -2731,7 +2750,7 @@ mod tests {
             &["share-page", "confirm", "--help"],
             &["share-page", "cancel", "--help"],
         ];
-        assert_eq!(exact_paths.len(), 47);
+        assert_eq!(exact_paths.len(), 48);
         for path in exact_paths {
             let args = path
                 .iter()

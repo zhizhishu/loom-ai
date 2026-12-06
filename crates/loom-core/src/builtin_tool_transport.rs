@@ -34,11 +34,12 @@ pub const LOOM_ATTACHMENT_OUTPUT_DIR_ENV: &str = "LOOM_ATTACHMENT_OUTPUT_DIR";
 /// request-id behaviour.
 pub const LOOM_BUILTIN_REQUEST_ID_ENV: &str = "LOOM_BUILTIN_REQUEST_ID";
 /// The complete operation set the managed workflow tool may reach: the ten LOOM business
-/// operations the CLI already ships, plus the three workspace RPC operations a managed Run needs
-/// to move real bytes into and out of its authorized workspace, plus the one ordinary group send
-/// that turns those bytes into an attachment, plus approved workspace run/poll/cancel.
+/// operations the CLI already ships, plus the one bounded read-only child (`loom.subagent.run`),
+/// plus the three workspace RPC operations a managed Run needs to move real bytes into and out of
+/// its authorized workspace, plus the one ordinary group send that turns those bytes into an
+/// attachment, plus approved workspace run/poll/cancel.
 /// Native `bash`, MCP and every other operation stay outside it.
-pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 17] = [
+pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 18] = [
     "loom.status",
     "loom.skill_suggest",
     "loom.plan",
@@ -49,6 +50,7 @@ pub const MANAGED_WORKFLOW_OPERATIONS: [&str; 17] = [
     "loom.submit",
     "loom.inspect",
     "loom.stage-review",
+    "loom.subagent.run",
     "loom.workspace.list",
     "loom.workspace.read",
     "loom.workspace.write",
@@ -201,7 +203,7 @@ pub struct BuiltinToolCliIdentity {
     pub action: &'static str,
 }
 
-pub const BUILTIN_TOOL_CLI_IDENTITIES: [BuiltinToolCliIdentity; 49] = [
+pub const BUILTIN_TOOL_CLI_IDENTITIES: [BuiltinToolCliIdentity; 50] = [
     BuiltinToolCliIdentity {
         operation: "share.page.request",
         group: "share-page",
@@ -383,6 +385,11 @@ pub const BUILTIN_TOOL_CLI_IDENTITIES: [BuiltinToolCliIdentity; 49] = [
         operation: "loom.stage-review",
         group: "loom",
         action: "stage-review",
+    },
+    BuiltinToolCliIdentity {
+        operation: "loom.subagent.run",
+        group: "loom",
+        action: "subagent-run",
     },
     BuiltinToolCliIdentity {
         operation: "loom.workspace.list",
@@ -1278,6 +1285,7 @@ pub fn projection_identity(operation: &str) -> Result<&'static str> {
         | "loom.submit"
         | "loom.inspect"
         | "loom.stage-review"
+        | "loom.subagent.run"
         | "loom.workspace.list"
         | "loom.workspace.read"
         | "loom.workspace.write"
@@ -1412,7 +1420,18 @@ mod tests {
 
     #[test]
     fn managed_workflow_operations_are_the_loom_business_operations_plus_workspace_and_send() {
-        assert_eq!(MANAGED_WORKFLOW_OPERATIONS.len(), 17);
+        assert_eq!(MANAGED_WORKFLOW_OPERATIONS.len(), 18);
+        // The read-only child is one managed operation like any other: it takes the bridge-supplied
+        // request id and is reachable only through the closed catalog identity.
+        assert!(is_managed_workflow_operation("loom.subagent.run"));
+        assert!(accepts_managed_request_id("loom.subagent.run"));
+        assert!(
+            BUILTIN_TOOL_CLI_IDENTITIES
+                .iter()
+                .any(|identity| identity.operation == "loom.subagent.run"
+                    && identity.group == "loom"
+                    && identity.action == "subagent-run")
+        );
         for operation in MANAGED_WORKFLOW_OPERATIONS {
             assert!(is_managed_workflow_operation(operation));
             // Every one of them is a CLI operation the transport already ships.

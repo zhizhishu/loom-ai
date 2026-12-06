@@ -1177,6 +1177,38 @@
       "changed": true
     }
   },
+  "loom.subagent.run": {
+    "canonicalResult": {
+      "childCallId": "child-call-1",
+      "status": "completed",
+      "summary": "The README describes the local build and test commands.",
+      "usage": {
+        "inputTokens": 1200,
+        "outputTokens": 340,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "costUsd": 0.0042,
+        "contextTokens": 4096,
+        "turns": 2
+      },
+      "artifactRef": null
+    },
+    "agentOutput": {
+      "childCallId": "child-call-1",
+      "status": "completed",
+      "summary": "The README describes the local build and test commands.",
+      "usage": {
+        "inputTokens": 1200,
+        "outputTokens": 340,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "costUsd": 0.0042,
+        "contextTokens": 4096,
+        "turns": 2
+      },
+      "artifactRef": null
+    }
+  },
   "loom.workspace.list": {
     "canonicalResult": {
       "requestId": "wrpc_1111111111111111111111111111111111111111111111111111111111111111",

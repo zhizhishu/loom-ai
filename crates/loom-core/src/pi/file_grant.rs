@@ -12,9 +12,10 @@
 //   single source of truth for absolute/`..`/UNC/ADS/symlink/junction/hardlink/sensitive-file rules.
 //
 // Modes:
-// - `native` (default / absent): unchanged legacy behaviour. No guard is loaded, no `--tools`
+// - `native` (EXPLICIT only): unchanged legacy behaviour. No guard is loaded, no `--tools`
 //   allowlist is applied. This is honest: Pi keeps its native tool permissions with NO workspace
-//   boundary, and the UI descriptor says exactly that.
+//   boundary, and the UI descriptor says exactly that. A member must ask for it by name; absence
+//   no longer selects it (see `mode_from_permissions`).
 // - `workspace_read_only`: conservative, explicitly chosen. The grant allows only the native `read`
 //   tool, inside the canonical cwd, and the guard refuses `bash`/`write`/`edit`/every undeclared
 //   extension tool (including MCP). Nothing is migrated or enabled implicitly.
@@ -121,14 +122,18 @@ impl PiFileAccessMode {
     }
 }
 
-/// Read the frozen permission policy. Absent → `Native` (legacy behaviour, never migrated).
+/// Read the frozen permission policy.
+///
+/// Absent → `workspace_read_write`: a Pi Run without an explicit policy is still bounded to its
+/// canonical workspace with the native `read`/`write`/`edit` tools. `native` is only reachable when
+/// a member writes it explicitly; it is never inherited from a missing key.
 ///
 /// Strictness: the `loom_file_access` value is either a mode string or an object with exactly one
 /// `mode` key. Any unknown key or unknown mode is an error — a typo must never silently fall back to
-/// the unguarded legacy behaviour.
+/// the unguarded policy.
 pub(crate) fn mode_from_permissions(values: &Value) -> Result<PiFileAccessMode> {
     let Some(raw) = values.get(PI_FILE_ACCESS_KEY) else {
-        return Ok(PiFileAccessMode::Native);
+        return Ok(PiFileAccessMode::WorkspaceReadWrite);
     };
     let mode = match raw {
         Value::String(mode) => mode.as_str(),
@@ -300,6 +305,92 @@ impl PiFileGrant {
         self.run_id == run_id && self.bot_id == bot_id && self.execution_epoch == execution_epoch
     }
 
+    /// Everything a re-issued grant must keep byte-identical (the shared guard's
+    /// `sameGrantIdentity`). Only the claim triple and `requiresClaim` may move.
+    pub(crate) fn same_identity(&self, other: &Self) -> bool {
+        self.schema == other.schema
+            && self.run_id == other.run_id
+            && self.bot_id == other.bot_id
+            && self.execution_epoch == other.execution_epoch
+            && self.workspace_real == other.workspace_real
+            && self.allowed_tools == other.allowed_tools
+            && self.log_path == other.log_path
+            && self.expires_at_epoch_ms == other.expires_at_epoch_ms
+    }
+
+    /// Parse the live grant document the shared guard reads, refusing anything that is not the
+    /// launch identity this Host was issued. The guard re-reads the same file before every tool
+    /// decision, so a re-issue may move only the claim triple and `requiresClaim` (see
+    /// [`Self::reissued_for_claim`]); every other field is compared verbatim here.
+    pub(crate) fn live_document(&self, bytes: &[u8]) -> Result<Self> {
+        anyhow::ensure!(!bytes.is_empty(), "Pi file grant document is empty");
+        anyhow::ensure!(
+            bytes.len() <= 64 * 1024,
+            "Pi file grant document exceeds its size bound"
+        );
+        let live: Self = serde_json::from_slice(bytes)
+            .context("Pi file grant document is unparsable")?;
+        anyhow::ensure!(
+            self.same_identity(&live),
+            "Pi file grant document identity changed"
+        );
+        Ok(live)
+    }
+
+    /// Derive the one read-only child grant a Pi subagent may run under.
+    ///
+    /// The child is never a new authorization: it inherits the parent's Run/bot/epoch binding,
+    /// canonical workspace, guard log identity and claim triple, and the tool set is narrowed to the
+    /// single native `read` tool. The expiry may only narrow the parent's, and the child call id must
+    /// identify this dispatch (never reuse the parent's Run id).
+    pub(crate) fn read_only_child(
+        &self,
+        child_call_id: &str,
+        expires_at_epoch_ms: i64,
+        log_path: &Path,
+    ) -> Result<Self> {
+        let trimmed = child_call_id.trim();
+        anyhow::ensure!(!trimmed.is_empty(), "Pi subagent requires a non-empty child call id");
+        anyhow::ensure!(
+            trimmed == child_call_id && child_call_id.len() <= 128,
+            "Pi subagent child call id is not a bounded identity"
+        );
+        anyhow::ensure!(
+            !child_call_id.chars().any(char::is_control),
+            "Pi subagent child call id contains control characters"
+        );
+        anyhow::ensure!(
+            child_call_id != self.run_id,
+            "Pi subagent child call id must not reuse the parent Run id"
+        );
+        anyhow::ensure!(
+            self.allowed_tools.iter().any(|tool| tool == "read"),
+            "Pi subagent parent grant does not include read"
+        );
+        anyhow::ensure!(
+            expires_at_epoch_ms > 0 && expires_at_epoch_ms <= self.expires_at_epoch_ms,
+            "Pi subagent expiry may only narrow the parent grant"
+        );
+        anyhow::ensure!(log_path.is_absolute(), "Pi subagent guard log must be absolute");
+        Ok(Self {
+            schema: self.schema.clone(),
+            run_id: child_call_id.to_string(),
+            bot_id: self.bot_id.clone(),
+            execution_epoch: self.execution_epoch,
+            workspace_real: self.workspace_real.clone(),
+            allowed_tools: PI_FILE_GRANT_READ_ONLY_TOOLS
+                .iter()
+                .map(|tool| (*tool).to_string())
+                .collect(),
+            expires_at_epoch_ms,
+            log_path: log_path.to_string_lossy().into_owned(),
+            claim_id: self.claim_id.clone(),
+            fence_generation: self.fence_generation,
+            lease_expires_at_epoch_ms: self.lease_expires_at_epoch_ms,
+            requires_claim: self.requires_claim,
+        })
+    }
+
     pub(crate) fn to_document(&self) -> Result<Value> {
         serde_json::to_value(self).context("Pi file grant is not serializable")
     }
@@ -381,8 +472,18 @@ mod tests {
     }
 
     #[test]
-    fn absent_policy_stays_native() {
-        assert_eq!(mode_from_permissions(&json!({})).unwrap(), PiFileAccessMode::Native);
+    fn absent_policy_defaults_to_read_write_but_explicit_native_is_unchanged() {
+        // Absence is no longer the unguarded policy: a Run without a policy key is bounded to its
+        // workspace with the three native file tools.
+        assert_eq!(
+            mode_from_permissions(&json!({})).unwrap(),
+            PiFileAccessMode::WorkspaceReadWrite
+        );
+        assert_eq!(
+            mode_from_permissions(&json!({ "unrelated": true })).unwrap(),
+            PiFileAccessMode::WorkspaceReadWrite
+        );
+        // Only an explicit `native` keeps the legacy unguarded behaviour.
         assert_eq!(
             mode_from_permissions(&json!({ "loom_file_access": "native" })).unwrap(),
             PiFileAccessMode::Native
@@ -391,6 +492,135 @@ mod tests {
             mode_from_permissions(&json!({ "loom_file_access": { "mode": "native" } })).unwrap(),
             PiFileAccessMode::Native
         );
+    }
+
+    /// The child grant is narrowed by construction: same Run/bot/epoch/workspace/claim identity,
+    /// exactly the `read` tool, and an expiry that can only shrink. Nothing a caller supplies can
+    /// widen it (the tool set is a constant here, not an argument).
+    #[test]
+    fn read_only_child_grant_copies_identity_and_narrows_tools_and_expiry() {
+        let workspace = temp_workspace("subagent-child");
+        let now = 1_700_000_000_000;
+        let parent = PiFileGrant::for_run(
+            PiFileAccessMode::WorkspaceWorkflow,
+            "run-1",
+            "bot-1",
+            7,
+            &workspace,
+            &workspace.join("parent-guard.jsonl"),
+            now,
+            None,
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        let log = workspace.join("child-guard.jsonl");
+        let child = parent
+            .read_only_child("call-1", parent.expires_at_epoch_ms - 60_000, &log)
+            .unwrap();
+        assert_eq!(child.run_id, "call-1");
+        assert_eq!(child.bot_id, parent.bot_id);
+        assert_eq!(child.execution_epoch, parent.execution_epoch);
+        assert_eq!(child.workspace_real, parent.workspace_real);
+        assert_eq!(child.allowed_tools, ["read"]);
+        assert_eq!(child.log_path, log.to_string_lossy().into_owned());
+        assert_eq!(child.claim_id, parent.claim_id);
+        assert_eq!(child.fence_generation, parent.fence_generation);
+        assert_eq!(child.lease_expires_at_epoch_ms, parent.lease_expires_at_epoch_ms);
+        assert_eq!(child.requires_claim, parent.requires_claim);
+        assert_eq!(child.expires_at_epoch_ms, parent.expires_at_epoch_ms - 60_000);
+        // The child document is the same 12-key shape the shared guard validates.
+        let document = child.to_document().unwrap();
+        assert_eq!(document.as_object().unwrap().len(), 12);
+        assert_eq!(document["allowedTools"], json!(["read"]));
+        // Widening or re-pointing the grant is refused, not clamped.
+        assert!(parent
+            .read_only_child("call-1", parent.expires_at_epoch_ms + 1, &log)
+            .is_err());
+        assert!(parent
+            .read_only_child("call-1", parent.expires_at_epoch_ms, Path::new("relative.jsonl"))
+            .is_err());
+        assert!(parent
+            .read_only_child("", parent.expires_at_epoch_ms - 1, &log)
+            .is_err());
+        assert!(parent
+            .read_only_child("   ", parent.expires_at_epoch_ms - 1, &log)
+            .is_err());
+        assert!(parent
+            .read_only_child("run-1", parent.expires_at_epoch_ms - 1, &log)
+            .is_err());
+        assert!(parent
+            .read_only_child(&"a".repeat(129), parent.expires_at_epoch_ms - 1, &log)
+            .is_err());
+        std::fs::remove_dir_all(workspace).ok();
+    }
+
+    /// A parent grant that lost `read` can never derive a read child.
+    #[test]
+    fn read_only_child_requires_the_parent_to_carry_read() {
+        let workspace = temp_workspace("subagent-no-read");
+        let now = 1_700_000_000_000;
+        let mut parent = PiFileGrant::for_run(
+            PiFileAccessMode::WorkspaceReadOnly,
+            "run-1",
+            "bot-1",
+            1,
+            &workspace,
+            &workspace.join("guard.jsonl"),
+            now,
+            None,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        parent.allowed_tools = vec!["write".to_string()];
+        assert!(parent
+            .read_only_child("call-1", parent.expires_at_epoch_ms - 1, &workspace.join("child.jsonl"))
+            .is_err());
+        std::fs::remove_dir_all(workspace).ok();
+    }
+
+    /// The live document the guard re-reads may move only the claim; anything else is a different
+    /// grant and must be refused instead of silently trusted.
+    #[test]
+    fn live_document_matches_the_launch_identity_exactly() {
+        let workspace = temp_workspace("live-document");
+        let now = 1_700_000_000_000;
+        let launched = PiFileGrant::for_run(
+            PiFileAccessMode::WorkspaceReadOnly,
+            "run-1",
+            "bot-1",
+            3,
+            &workspace,
+            &workspace.join("guard.jsonl"),
+            now,
+            None,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        let bytes = serde_json::to_vec(&launched.to_document().unwrap()).unwrap();
+        assert_eq!(launched.live_document(&bytes).unwrap(), launched);
+        // A moved claim is still the same grant identity.
+        let claim = live_claim("run-1", "claim-1", 2, now + 90_000);
+        let reissued = launched.reissued_for_claim(Some(&claim), true, now).unwrap();
+        let moved = serde_json::to_vec(&reissued.to_document().unwrap()).unwrap();
+        assert_eq!(launched.live_document(&moved).unwrap(), reissued);
+        // A different Run/workspace/tool set/expiry/log is not this Host's document.
+        let mut foreign = reissued.clone();
+        foreign.run_id = "run-2".to_string();
+        let bytes = serde_json::to_vec(&foreign.to_document().unwrap()).unwrap();
+        assert!(launched.live_document(&bytes).is_err());
+        let mut foreign = reissued.clone();
+        foreign.allowed_tools = vec!["read".to_string(), "write".to_string()];
+        let bytes = serde_json::to_vec(&foreign.to_document().unwrap()).unwrap();
+        assert!(launched.live_document(&bytes).is_err());
+        assert!(launched.live_document(b"").is_err());
+        assert!(launched.live_document(b"not json").is_err());
+        assert!(launched
+            .live_document(&vec![b' '; 64 * 1024 + 1])
+            .is_err());
+        std::fs::remove_dir_all(workspace).ok();
     }
 
     #[test]

@@ -7536,6 +7536,8 @@ impl Core {
                     operation.as_str(),
                     MEMBER_GET_TOOL_NAME | MEMBER_UPDATE_TOOL_NAME
                 ) {
+                    // Includes loom.subagent.run: do not hold the lease mutation gate while
+                    // waiting for a child; parent cancellation/revocation must remain runnable.
                     drop(invocation_guard.take());
                 }
                 if !source_files.is_empty() {
@@ -8372,6 +8374,35 @@ impl Core {
                         );
                         command_execution_payload(execution)
                     }
+                }
+                "loom.subagent.run" => {
+                    // Authority and remaining time come only from the authenticated parent Run.
+                    // No task-supplied model, path, identity or deadline enters this bridge.
+                    let deadline: Option<String> = database.connection().query_row(
+                        "SELECT camp_turn.execution_budget_deadline_at FROM agent_run
+                         JOIN camp_turn ON camp_turn.id = agent_run.camp_turn_id
+                         WHERE agent_run.id = ?1 AND agent_run.execution_epoch = ?2",
+                        rusqlite::params![authenticated_run.agent_run_id, authenticated_run.execution_epoch],
+                        |row| row.get(0),
+                    )?;
+                    let deadline_ms = deadline.as_deref()
+                        .map(chrono::DateTime::parse_from_rfc3339)
+                        .transpose()
+                        .context("Pi subagent parent deadline is invalid")?
+                        .map(|deadline| deadline.timestamp_millis());
+                    drop(database);
+                    let runtime = self.pi.get_agent_run(
+                        &authenticated_run.agent_run_id, authenticated_run.execution_epoch,
+                    ).await.ok_or_else(|| automation_tool_error(
+                        "loom.subagent.parent_unavailable", "A live managed Pi parent is required",
+                    ))?;
+                    // The digest is a bounded, Core-derived identity scoped to the parent Run
+                    // and operation; never expose an arbitrarily long provider call id to Pi.
+                    runtime.run_subagent(
+                        tool_call_id, request.input, deadline_ms,
+                    ).await.map_err(|error| automation_tool_error(
+                        "loom.subagent.rejected", &error.to_string(),
+                    ))
                 }
                 "loom.workspace.list" | "loom.workspace.read" | "loom.workspace.write"
                 | "loom.workspace.run" | "loom.workspace.poll" | "loom.workspace.cancel" => {
@@ -24477,6 +24508,45 @@ async fn process_pi_events(
                 )
                 .await;
             }
+            PiIncoming::SubagentAudit {
+                agent_run_id,
+                execution_epoch,
+                event_type,
+                payload,
+            } => {
+                // Only Core constructs this variant; Pi JSON frames cannot forge audit records.
+                let recorded: Result<()> = async {
+                    anyhow::ensure!(matches!(event_type.as_str(),
+                        "loom.subagent.started" | "loom.subagent.terminal"
+                        | "loom.subagent.usage" | "loom.subagent.rejected"),
+                        "invalid Pi subagent audit event");
+                    let mut database = core.database.lock().await;
+                    let (camp_id, agent_id): (String, String) = database.connection().query_row(
+                        "SELECT camp_turn.camp_id, agent_run.agent_id FROM agent_run
+                         JOIN camp_turn ON camp_turn.id = agent_run.camp_turn_id
+                         WHERE agent_run.id = ?1",
+                        [&agent_run_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?;
+                    let transaction = database.connection_mut().transaction()?;
+                    crate::collaboration::append_domain_event(
+                        &transaction, &event_type, Some(&camp_id),
+                        Some(("agent_run", &agent_run_id)),
+                        &ActorRef::Agent { agent_id, source_agent_run_id: agent_run_id.clone() },
+                        Some(execution_epoch), &payload,
+                    )?;
+                    transaction.commit()?;
+                    Ok(())
+                }.await;
+                if let Err(error) = recorded {
+                    eprintln!("failed to persist Pi subagent audit for {agent_run_id}: {error:#}");
+                } else {
+                    emit(&output, &event_type, json!({
+                        "agentRunId": agent_run_id, "executionEpoch": execution_epoch,
+                        "payload": payload,
+                    }));
+                }
+            }
             PiIncoming::Diagnostic {
                 host_instance_id,
                 agent_run_id,
@@ -30659,7 +30729,23 @@ async fn handle_builtin_tool_connection(core: Arc<Core>, stream: LocalIpcStream)
                 let response = match value
                     .and_then(|value| serde_json::from_value::<BuiltinToolIpcRequest>(value).ok())
                 {
-                    Some(request) => core.handle_builtin_tool_ipc(request).await,
+                    Some(request) => {
+                        let subagent = matches!(&request.body,
+                            BuiltinToolIpcRequestBody::Invoke { operation, .. }
+                                if operation == "loom.subagent.run");
+                        if subagent {
+                            // This protocol has one request per connection. EOF, a read error,
+                            // or unexpected trailing bytes cancels only this invocation. Dropping
+                            // its future signals the owned child cleanup task, which retains the
+                            // slot until the process tree has really exited.
+                            tokio::select! {
+                                response = core.handle_builtin_tool_ipc(request) => response,
+                                _ = reader.fill_buf() => return Ok(()),
+                            }
+                        } else {
+                            core.handle_builtin_tool_ipc(request).await
+                        }
+                    }
                     None => BuiltinToolIpcResponse::ipc_error(
                         "builtin_tool.invalid_ipc_request",
                         "Built-in Tool IPC request is malformed",

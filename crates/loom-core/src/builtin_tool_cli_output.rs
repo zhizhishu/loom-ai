@@ -132,6 +132,7 @@ pub fn agent_output_schema(operation: &str) -> Result<Value> {
         | "loom.submit"
         | "loom.inspect"
         | "loom.stage-review"
+        | "loom.subagent.run"
         | "loom.workspace.list"
         | "loom.workspace.read"
         | "loom.workspace.write"
@@ -284,6 +285,7 @@ fn project_success(operation: &str, result: Value) -> Result<Value> {
         | "loom.submit"
         | "loom.inspect"
         | "loom.stage-review"
+        | "loom.subagent.run"
         | "loom.workspace.list"
         | "loom.workspace.read"
         | "loom.workspace.write"
@@ -1229,5 +1231,60 @@ mod tests {
                 "{operation} Envelope projection drifted from its golden output"
             );
         }
+    }
+
+    /// The read-only child is projected as its own closed document: the seven usage numbers are
+    /// nonnegative, every terminal status reaches the model unchanged, and no extra field (a task,
+    /// a model, a path) can ride along through the Agent output.
+    #[test]
+    fn subagent_run_agent_output_is_the_contracted_child_document() {
+        let usage = json!({
+            "inputTokens": 12, "outputTokens": 34, "cacheReadTokens": 0,
+            "cacheWriteTokens": 5, "costUsd": 0.25, "contextTokens": 4096, "turns": 2
+        });
+        for status in ["completed", "failed", "cancelled", "timed_out", "budget_exceeded"] {
+            let result = json!({
+                "childCallId": "child-call-1", "status": status, "summary": "bounded summary",
+                "usage": usage, "artifactRef": null
+            });
+            let projected = project_envelope(
+                BuiltinToolInvocationEnvelope::success(
+                    "loom.subagent.run",
+                    "7b5db24c-4a43-4cab-9217-d982b08f7691",
+                    result.clone(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(projected, result, "{status} must project unchanged");
+            validate_projected_document("loom.subagent.run", true, &projected).unwrap();
+        }
+        let base = json!({
+            "childCallId": "child-call-1", "status": "completed", "summary": "bounded summary",
+            "usage": usage, "artifactRef": null
+        });
+        for leaked in ["task", "focus", "model", "cwd", "toolId", "agentRunId"] {
+            let mut result = base.clone();
+            result[leaked] = json!("leak");
+            let envelope = BuiltinToolInvocationEnvelope::success(
+                "loom.subagent.run",
+                "7b5db24c-4a43-4cab-9217-d982b08f7691",
+                result,
+            )
+            .unwrap();
+            assert!(
+                project_envelope(envelope).is_err(),
+                "{leaked} must not be accepted as Agent output"
+            );
+        }
+        let mut negative_usage = base.clone();
+        negative_usage["usage"]["costUsd"] = json!(-0.01);
+        let envelope = BuiltinToolInvocationEnvelope::success(
+            "loom.subagent.run",
+            "7b5db24c-4a43-4cab-9217-d982b08f7691",
+            negative_usage,
+        )
+        .unwrap();
+        assert!(project_envelope(envelope).is_err());
     }
 }

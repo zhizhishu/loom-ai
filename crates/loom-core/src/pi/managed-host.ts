@@ -12,6 +12,7 @@ import {
   WORKFLOW_CONTRACT_FILE,
   applyReadbackForCall,
   awaitWorkspaceRun,
+  invocationTimeoutMs,
   loomToolDescription,
   loomToolParameters,
   piToolResult,
@@ -439,7 +440,7 @@ function loomRegistration(pi: any): void {
     name: LOOM_TOOL_NAME,
     label: "LOOM workflow",
     description: loomToolDescription(contracts),
-    promptSnippet: "loom_loom — record delivery evidence, submit a claimed task, move real workspace bytes and attach them (17 managed operations; remote commands require Core approval)",
+    promptSnippet: "loom_loom — record delivery evidence, submit a claimed task, move real workspace bytes, attach them, and run one read-only child (18 managed operations; remote commands require Core approval)",
     parameters: loomToolParameters(contracts),
     async execute(toolCallId: string, params: any, signal?: AbortSignal) {
       let binding: any;
@@ -478,8 +479,10 @@ function loomRegistration(pi: any): void {
         spawn: spawnFn as any,
         plan: planned.plan,
         // The runner checks pre-launch abort after lazy import, then preserves a launched
-        // run until its durable request id is known so cancellation can reach B.
+        // run until its durable request id is known so cancellation can reach B. A read-only
+        // child gets the one longer bounded window; every other operation keeps the 60 s default.
         signal,
+        timeoutMs: invocationTimeoutMs(planned.plan.operation),
       });
       if (planned.plan.operation === "loom.workspace.run") {
         result = await awaitWorkspaceRun({ initial: result, signal,

@@ -190,6 +190,19 @@ fn project_input(operation: &str, input: &Value) -> Result<Value> {
                 projected.insert("criterionCount".into(), json!(results.len()));
             }
         }
+        // The child's task and focus are model text: the audit records only their bounded size,
+        // never the strings themselves.
+        "loom.subagent.run" => {
+            if let Some(task) = input.get("task").and_then(Value::as_str) {
+                projected.insert("taskCharCount".into(), json!(task.chars().count()));
+                projected.insert("taskBytes".into(), json!(task.len()));
+            }
+            if let Some(focus) = input.get("focus").and_then(Value::as_str) {
+                projected.insert("focusCharCount".into(), json!(focus.chars().count()));
+            }
+            insert_i64(&mut projected, "timeoutSeconds", input.get("timeoutSeconds"));
+            insert_i64(&mut projected, "maxSummaryChars", input.get("maxSummaryChars"));
+        }
         CAMP_MESSAGE_SEND_TOOL_NAME => {
             insert_string_array(&mut projected, "recipientAgentIds", input.get("to"));
             insert_bool(
@@ -572,6 +585,30 @@ fn project_result(operation: &str, result: &Value) -> Result<Value> {
             insert_enum(&mut projected, "taskStatus", result.get("taskStatus"));
             insert_bool(&mut projected, "replayed", result.get("replayed"));
         }
+        // The child's summary is model text too: only its size and the seven usage numbers are
+        // admitted to Execution Evidence.
+        "loom.subagent.run" => {
+            insert_identifier(&mut projected, "childCallId", result.get("childCallId"));
+            insert_enum(&mut projected, "status", result.get("status"));
+            if let Some(summary) = result.get("summary").and_then(Value::as_str) {
+                projected.insert("summaryCharCount".into(), json!(summary.chars().count()));
+                projected.insert("summaryBytes".into(), json!(summary.len()));
+            }
+            if let Some(usage) = result.get("usage").and_then(Value::as_object) {
+                for field in [
+                    "inputTokens",
+                    "outputTokens",
+                    "cacheReadTokens",
+                    "cacheWriteTokens",
+                    "costUsd",
+                    "contextTokens",
+                    "turns",
+                ] {
+                    insert_number(&mut projected, field, usage.get(field));
+                }
+            }
+            insert_identifier(&mut projected, "artifactRef", result.get("artifactRef"));
+        }
         CAMP_MESSAGE_SEND_TOOL_NAME => {
             insert_enum(&mut projected, "status", result.get("status"));
             insert_identifier(&mut projected, "messageId", result.get("messageId"));
@@ -935,6 +972,19 @@ fn insert_i64(projected: &mut Map<String, Value>, field: &str, value: Option<&Va
     if let Some(value) = value.and_then(Value::as_i64) {
         projected.insert(field.to_string(), json!(value));
     }
+}
+
+/// A nonnegative number that may be fractional (`costUsd`) while the token counters are integers.
+fn insert_number(projected: &mut Map<String, Value>, field: &str, value: Option<&Value>) {
+    let Some(value) = value else {
+        return;
+    };
+    let number = match (value.as_i64(), value.as_f64()) {
+        (Some(integer), _) if integer >= 0 => json!(integer),
+        (None, Some(number)) if number >= 0.0 && number.is_finite() => json!(number),
+        _ => return,
+    };
+    projected.insert(field.to_string(), number);
 }
 
 fn insert_string_array(projected: &mut Map<String, Value>, field: &str, value: Option<&Value>) {
@@ -1633,5 +1683,49 @@ mod workspace_rpc_evidence_tests {
             assert_eq!(projection["canonicalResult"]["archiveCount"], 1);
             assert_eq!(projection["canonicalResult"]["requestId"], "wrpc_id");
         }
+    }
+
+    /// The audit surface keeps the bounded shape of the one read-only child call: sizes instead of
+    /// task/focus/summary text, and the seven nonnegative usage numbers.
+    #[test]
+    fn subagent_run_evidence_keeps_counts_and_never_the_task_focus_or_summary_text() {
+        let input = json!({
+            "task": "private task text",
+            "focus": "private focus text",
+            "timeoutSeconds": 90,
+            "maxSummaryChars": 2048
+        });
+        let result = json!({
+            "childCallId": "child-1",
+            "status": "completed",
+            "summary": "private summary text",
+            "usage": {
+                "inputTokens": 12, "outputTokens": 34, "cacheReadTokens": 0,
+                "cacheWriteTokens": 5, "costUsd": 0.25, "contextTokens": 4096, "turns": 2
+            },
+            "artifactRef": null
+        });
+        let projected = projection("loom.subagent.run", input, result);
+        let serialized = serde_json::to_string(&projected).unwrap();
+        for text in ["private task text", "private focus text", "private summary text"] {
+            assert!(!serialized.contains(text), "{text} must never enter evidence");
+        }
+        assert_eq!(projected["canonicalInput"]["taskCharCount"], 17);
+        assert_eq!(projected["canonicalInput"]["taskBytes"], 17);
+        assert_eq!(projected["canonicalInput"]["focusCharCount"], 18);
+        assert_eq!(projected["canonicalInput"]["timeoutSeconds"], 90);
+        assert_eq!(projected["canonicalInput"]["maxSummaryChars"], 2048);
+        assert_eq!(projected["canonicalResult"]["childCallId"], "child-1");
+        assert_eq!(projected["canonicalResult"]["status"], "completed");
+        assert_eq!(projected["canonicalResult"]["summaryCharCount"], 20);
+        assert_eq!(projected["canonicalResult"]["summaryBytes"], 20);
+        assert_eq!(projected["canonicalResult"]["inputTokens"], 12);
+        assert_eq!(projected["canonicalResult"]["cacheWriteTokens"], 5);
+        assert_eq!(projected["canonicalResult"]["costUsd"], 0.25);
+        assert_eq!(projected["canonicalResult"]["turns"], 2);
+        assert!(projected["canonicalResult"].get("summary").is_none());
+        assert!(projected["canonicalResult"].get("task").is_none());
+        assert!(projected["canonicalInput"].get("task").is_none());
+        assert!(projected["canonicalInput"].get("focus").is_none());
     }
 }

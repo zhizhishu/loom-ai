@@ -51,7 +51,7 @@ pub const TEAM_CREATE_TASK_TOOL_NAME: &str = "team.create_task";
 pub const TEAM_GET_TASK_TOOL_NAME: &str = "team.get_task";
 pub const TEAM_UPDATE_TASK_TOOL_NAME: &str = "team.update_task";
 pub const TEAM_LIST_TASKS_TOOL_NAME: &str = "team.list_tasks";
-pub const TEAM_TOOL_NAMES: [&str; 49] = [
+pub const TEAM_TOOL_NAMES: [&str; 50] = [
     "mission.list",
     "mission.get",
     "mission.update",
@@ -66,6 +66,7 @@ pub const TEAM_TOOL_NAMES: [&str; 49] = [
     "loom.submit",
     "loom.inspect",
     "loom.stage-review",
+    "loom.subagent.run",
     "loom.workspace.list",
     "loom.workspace.read",
     "loom.workspace.write",

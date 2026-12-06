@@ -1,6 +1,7 @@
 mod extension_ui;
 mod file_grant;
 mod host;
+pub(crate) mod subagent;
 pub(crate) use extension_ui::{ExtensionUiAnswer, ExtensionUiRequest};
 
 use std::{fmt, path::Path, time::Duration};
@@ -356,6 +357,13 @@ pub enum PiIncoming {
         execution_epoch: Option<i64>,
         phase: String,
         message: String,
+    },
+    /// Core-produced lifecycle evidence, never decoded from the Pi stdout protocol.
+    SubagentAudit {
+        agent_run_id: String,
+        execution_epoch: i64,
+        event_type: String,
+        payload: Value,
     },
     IngressFlushed {
         acknowledgement: tokio::sync::oneshot::Sender<()>,
@@ -1466,7 +1474,7 @@ mod managed_workflow_source_tests {
             fixture["operations"].as_array().unwrap().len(),
             crate::builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS.len()
         );
-        assert_eq!(fixture["operations"].as_array().unwrap().len(), 17);
+        assert_eq!(fixture["operations"].as_array().unwrap().len(), 18);
         // The name and the operation set live in three places that MUST agree: the Rust contract
         // (file_grant.rs / builtin_tool_transport.rs), the managed Host extension that registers the
         // tool, and the shared guard that re-checks every call. A drift here is a silent policy hole,
@@ -1524,6 +1532,26 @@ mod managed_workflow_source_tests {
                 crate::pi::file_grant::PI_SHARE_PAGE_TOOL_NAME,
             ]
         );
+    }
+
+    #[test]
+    fn subagent_contract_keeps_identity_and_capabilities_core_owned() {
+        let contract = managed_workflow_contract();
+        let schema = &contract["operations"].as_array().unwrap().iter()
+            .find(|entry| entry["operation"] == "loom.subagent.run")
+            .expect("managed subagent contract")["inputSchema"];
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(schema["required"], json!(["task"]));
+        let properties = schema["properties"].as_object().unwrap();
+        assert_eq!(properties.len(), 4);
+        for key in ["task", "focus", "timeoutSeconds", "maxSummaryChars"] {
+            assert!(properties.contains_key(key), "missing {key}");
+        }
+        assert_eq!(properties["timeoutSeconds"]["maximum"], 120);
+        assert_eq!(properties["maxSummaryChars"]["maximum"], 8192);
+        for forbidden in ["runId", "depth", "tools", "model", "cwd", "workspaceReal"] {
+            assert!(!properties.contains_key(forbidden));
+        }
     }
 
     /// P0 step 2: the grant document carries the LOOM claim triple on both ends of one contract, and

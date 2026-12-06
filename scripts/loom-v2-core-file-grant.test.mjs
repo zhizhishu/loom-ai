@@ -348,7 +348,7 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
     // Every managed operation without a local path argument is allowed. `loom.workspace.read/write`
     // name a workspace-relative path that Core's RPC validates, and `thread.message.send` names local
     // attachment sources that Core's `camp_attachment` resolves (workspace or LOOM_RUN_TMP only).
-    for (const operation of ['loom.status', 'loom.skill_suggest', 'loom.plan', 'loom.release', 'loom.claim', 'loom.submit', 'loom.inspect', 'loom.stage-review', 'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write', 'thread.message.send']) {
+    for (const operation of ['loom.status', 'loom.skill_suggest', 'loom.plan', 'loom.release', 'loom.claim', 'loom.submit', 'loom.inspect', 'loom.stage-review', 'loom.subagent.run', 'loom.workspace.list', 'loom.workspace.read', 'loom.workspace.write', 'thread.message.send']) {
       assert.equal(
         workflow(toolEvent('loom_loom', `op_${operation}`, { operation, input: {} }), ctx),
         undefined,
@@ -423,6 +423,66 @@ test('workflow policy: the managed loom tool reaches the eight operations only, 
     assert.ok(log.includes('loom_operation_granted'), 'allowed operations must be recorded')
     assert.ok(log.includes('"operation":"loom.evidence"'), 'evidence decisions must name the operation')
     assert.equal(log.includes('secret.txt'), false, 'outside paths never reach the log')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// 4b · the derived read-only child grant admits only `read` in the SAME workspace
+// ---------------------------------------------------------------------------
+
+test('core child grant: the subagent grant admits read only in the parent workspace', { timeout: 60_000, concurrency: false }, async () => {
+  const root = freshDir('loom-child-grant-')
+  const workspace = join(root, 'ws')
+  const outside = join(root, 'outside')
+  mkdirSync(workspace)
+  mkdirSync(outside)
+  writeFileSync(join(workspace, 'notes.md'), 'in scope\n', 'utf8')
+  writeFileSync(join(outside, 'secret.txt'), 'outside secret\n', 'utf8')
+  const workspaceReal = realpathSync(workspace)
+  const logPath = join(root, 'child-guard.jsonl')
+  const grantFile = join(root, 'child-grant.json')
+  const ctx = { cwd: workspaceReal }
+  try {
+    // The EXACT document Core derives: parent bot/epoch/workspace/claim copied, runId is the child
+    // call digest, tools narrowed to ['read'] and expiry narrowed to the shared deadline.
+    writeFileSync(grantFile, JSON.stringify(grantDocument({
+      workspaceReal,
+      logPath,
+      runId: 'sha256:' + 'a'.repeat(64),
+      tools: ['read'],
+      requiresClaim: true,
+      claimId: 'claim-1',
+      fenceGeneration: 2,
+      leaseExpiresAtEpochMs: Date.now() + 60_000
+    })), 'utf8')
+    const child = await loadGuard({ grantFile })
+    assert.equal(child(toolEvent('read', 'c_read', { path: 'notes.md' }), ctx), undefined, 'in-workspace read must be allowed')
+    for (const [toolName, input, reasonPattern] of [
+      ['write', { path: 'notes.md', content: 'x' }, /tool_not_granted/],
+      ['edit', { path: 'notes.md', oldText: 'in', newText: 'out' }, /tool_not_granted/],
+      ['bash', { command: 'echo hi' }, /tool_not_allowed/],
+      ['loom_loom', { operation: 'loom.subagent.run', input: {} }, /tool_not_granted/]
+    ]) {
+      const outcome = child(toolEvent(toolName, `c_${toolName}`, input), ctx)
+      assert.equal(outcome?.block, true, `${toolName} must never be granted to a child`)
+      assert.match(String(outcome.reason), reasonPattern)
+    }
+    const outsideRead = child(toolEvent('read', 'c_outside', { path: join(outside, 'secret.txt') }), ctx)
+    assert.equal(outsideRead?.block, true, 'a child read outside the parent workspace must be refused')
+    assert.match(String(outsideRead.reason), /path_outside_workspace/)
+
+    // The guard only admits exact grant sets. The protection against a WIDENED child is Core's
+    // `read_only_child` derivation (Rust tests), but a hand-forged non-set document still fails load.
+    for (const tools of [['read', 'write'], ['write'], ['bash'], ['loom_loom'], ['read', 'bash']]) {
+      const forged = join(root, `forged-${tools.join('_')}.json`)
+      writeFileSync(forged, JSON.stringify(grantDocument({ workspaceReal, logPath, runId: 'child-forged', tools, requiresClaim: true, claimId: 'claim-1', fenceGeneration: 2, leaseExpiresAtEpochMs: Date.now() + 60_000 })), 'utf8')
+      const blocked = await loadGuard({ grantFile: forged })
+      const outcome = blocked(toolEvent('read', 'f_read', { path: 'notes.md' }), ctx)
+      assert.equal(outcome?.block, true, `${tools.join(',')} must fail closed`)
+      assert.match(String(outcome.reason), /guard_tools_not_permitted/)
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

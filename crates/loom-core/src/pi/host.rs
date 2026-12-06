@@ -60,6 +60,7 @@ use super::{
     PiIncoming, PiTransportFailure, PI_LOOM_TOOL_NAME, mode_from_permissions, now_epoch_ms,
     assistant_message_text, completed_action, read_jsonl_record, value_id,
 };
+use super::subagent::{SUBAGENT_STOP_BUDGET, SubagentAbortReason, SubagentGate};
 
 const MANAGED_HOST_EXTENSION: &str = include_str!("managed-host.ts");
 pub(crate) const QUESTION_EXTENSION: &str = include_str!("adapted/ask-user-question.mjs");
@@ -429,6 +430,15 @@ pub(crate) struct PiHost {
     /// updated after every ack-verified mid-turn refresh, so later re-issues patch from the live
     /// baseline instead of replaying stale immutable settings.
     active_grant: std::sync::Mutex<Option<loom_protocol::run_bundle::PiRemoteFileGrantV1>>,
+    /// The resolved launch environment this Host was started with. A read-only subagent child is the
+    /// same member and needs the same provider credentials, so it is re-applied (never widened) to
+    /// the child command instead of inheriting ambient Core environment.
+    launch_environment: Option<loom_core::member_environment::LaunchEnvironment>,
+    /// The admitted private runtime root (`host-config/` lives below it). The subagent child gets
+    /// its own private directory there; never a workspace path.
+    private_runtime_dir: PathBuf,
+    /// Per-parent-Run read-only subagent slots and the shared 120s dispatch window.
+    subagents: Arc<SubagentGate>,
 }
 
 struct PiHostLaunch<'a> {
@@ -454,6 +464,8 @@ struct PiHostLaunch<'a> {
     /// launching Core named none, and the bridge then declines to write rather than falling back to
     /// the retired run directory.
     attachment_output_root: Option<&'a Path>,
+    /// The parent Run's shared subagent gate (adapter-owned, so a replacement Host keeps the window).
+    subagents: Arc<SubagentGate>,
 }
 
 struct PiProbeRootCleanup(PathBuf);
@@ -651,7 +663,7 @@ fn append_host_arguments(
     }
 }
 
-fn configure_host_working_directory(command: &mut Command, cwd: &Path) -> Result<()> {
+pub(crate) fn configure_host_working_directory(command: &mut Command, cwd: &Path) -> Result<()> {
     #[cfg(windows)]
     let cwd = {
         // Pi encodes cwd into its native Session directory name, retaining the
@@ -841,6 +853,9 @@ impl PiHost {
             cwd: launch.cwd.to_path_buf(),
             remote_settings: None,
             active_grant: std::sync::Mutex::new(None),
+            launch_environment: launch.environment.cloned(),
+            private_runtime_dir: launch.private_runtime_dir.to_path_buf(),
+            subagents: launch.subagents.clone(),
         });
         PiHost::spawn_stdout_reader(host.clone(), stdout);
         PiHost::spawn_stderr_reader(host.clone(), stderr);
@@ -904,6 +919,9 @@ impl PiHost {
             model_identity: RwLock::new(None), cwd: PathBuf::from(&remote.frozen.target.workspace_root),
             active_grant: std::sync::Mutex::new(settings.file_grant.clone()),
             remote_settings: Some(settings),
+            launch_environment: None,
+            private_runtime_dir: PathBuf::new(),
+            subagents: SubagentGate::new(),
         });
         PiHost::spawn_stdout_reader(host.clone(), stdout);
         PiHost::spawn_stderr_reader(host.clone(), stderr);
@@ -1046,6 +1064,7 @@ impl PiHost {
                 host.route_message(message).await;
             }
             host.alive.store(false, Ordering::Release);
+            host.abort_subagents(SubagentAbortReason::ParentExited);
             for (_, pending) in host.pending.lock().await.drain() {
                 let error = failure
                     .map(anyhow::Error::new)
@@ -1104,7 +1123,7 @@ impl PiHost {
         });
     }
 
-    fn redact_text(&self, text: &str) -> String {
+    pub(crate) fn redact_text(&self, text: &str) -> String {
         self.credential_redactor
             .as_ref()
             .map_or_else(|| text.to_owned(), |redactor| redactor.text(text))
@@ -1766,11 +1785,23 @@ impl PiHost {
         if current.is_some() {
             bail!("Pi Host already has an active AgentRun owner");
         }
+        // The subagent window/slots/abort state belong to one parent Run. Rebinding resets them
+        // only when the previous Run left nothing unsettled; otherwise the Host must be stopped.
+        self.subagents
+            .reset(&owner.agent_run_id, owner.execution_epoch)
+            .context("Pi Host cannot be rebound with an unsettled read-only child")?;
         *current = Some(owner);
         Ok(())
     }
 
     async fn unbind_and_clear(&self, owner: &PiRuntimeOwner) -> Result<()> {
+        // A released Host must never leave a read-only child behind, and the slot is only released
+        // after the child's process tree is confirmed empty. Do this BEFORE taking the owner lock:
+        // child teardown never reads it.
+        self.abort_subagents(SubagentAbortReason::ParentExited);
+        if !self.drain_subagents(SUBAGENT_STOP_BUDGET).await {
+            bail!("Pi Host release could not confirm the read-only subagent teardown");
+        }
         let mut current = self.owner.write().await;
         if current.as_ref().is_some_and(|current| current != owner) {
             bail!("Pi Host owner changed before cleanup");
@@ -1843,6 +1874,67 @@ impl PiHost {
         &self.executable_path
     }
 
+    pub(crate) fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// The provider/model/thinking identity the parent activated. A read-only child must select the
+    /// SAME model explicitly; it cannot rely on Pi's default choice.
+    pub(crate) async fn model_identity(&self) -> Option<(String, String, String)> {
+        self.model_identity.read().await.clone()
+    }
+
+    pub(crate) fn private_runtime_dir(&self) -> &Path {
+        &self.private_runtime_dir
+    }
+
+    pub(crate) fn launch_environment(
+        &self,
+    ) -> Option<&loom_core::member_environment::LaunchEnvironment> {
+        self.launch_environment.as_ref()
+    }
+
+    pub(crate) fn subagent_gate(&self) -> &Arc<SubagentGate> {
+        &self.subagents
+    }
+
+    pub(crate) fn abort_subagents(&self, reason: SubagentAbortReason) {
+        self.subagents.abort(reason);
+    }
+
+    pub(crate) async fn drain_subagents(&self, budget: Duration) -> bool {
+        self.subagents.wait_drained(budget).await
+    }
+
+    /// Clone-able handle of the existing Pi ingress channel; a Core-owned subagent audit is sent
+    /// through it as [`PiIncoming::SubagentAudit`], never through a second channel or inbox.
+    pub(crate) fn audit_sender(&self) -> mpsc::UnboundedSender<PiIncoming> {
+        self.incoming.clone()
+    }
+
+    /// The guard grant this Host is running under *now*.
+    ///
+    /// The launch-time grant is only the baseline: `loom.claim` (and a takeover fence) re-issues
+    /// `guard-grant.json` in place. A child derivation must read that same live document, because a
+    /// read-only child is still the parent Run's authorization and can never be derived from a stale
+    /// snapshot. A missing or identity-changed document is an error (fail closed).
+    pub(crate) fn live_file_grant(&self) -> Result<Option<PiFileGrant>> {
+        let Some(launch) = self.file_grant.as_ref() else {
+            return Ok(None);
+        };
+        let path = self.config_root.join(GUARD_GRANT_FILE_NAME);
+        let bytes = std::fs::read(&path).with_context(|| {
+            format!(
+                "Pi parent file grant document is unreadable: {}",
+                path.display()
+            )
+        })?;
+        let live = launch
+            .live_document(&bytes)
+            .context("Pi parent file grant document is not this Run's grant")?;
+        Ok(Some(live))
+    }
+
     pub(crate) fn builtin_tool_process_config(&self) -> Option<&BuiltinToolProcessConfig> {
         self.builtin_tools.as_ref()
     }
@@ -1864,6 +1956,7 @@ impl PiHost {
 
     pub(crate) async fn force_reap_until(&self, deadline: tokio::time::Instant) -> bool {
         self.alive.store(false, Ordering::Release);
+        self.abort_subagents(SubagentAbortReason::ParentExited);
         let Ok(mut child) = tokio::time::timeout_at(deadline, self.child.lock()).await else {
             return false;
         };
@@ -1875,10 +1968,17 @@ impl PiHost {
         if self.remote_settings.is_some() {
             // A remote receipt can land after the stop budget: give it a 2s floor.
             let budget = deadline.saturating_duration_since(tokio::time::Instant::now());
-            return child.confirm_remote_cleanup(budget.max(Duration::from_secs(2))).await.is_ok();
+            let receipt = child.confirm_remote_cleanup(budget.max(Duration::from_secs(2))).await.is_ok();
+            let drained = self
+                .drain_subagents(deadline.saturating_duration_since(tokio::time::Instant::now()))
+                .await;
+            return receipt && drained;
         }
         let _ = std::fs::remove_dir_all(&self.config_root);
-        reaped
+        let drained = self
+            .drain_subagents(deadline.saturating_duration_since(tokio::time::Instant::now()))
+            .await;
+        reaped && drained
     }
 
     /// Deliver one claim patch through the existing native `prompt` RPC as an extension command.
@@ -1980,6 +2080,7 @@ impl PiHost {
                     continue;
                 }
                 host.poisoned.store(true, Ordering::Release);
+                host.abort_subagents(SubagentAbortReason::ParentExited);
                 let _ = host.incoming.send(PiIncoming::Exited {
                     host_instance_id: host.host_instance_id.clone(),
                     agent_run_id: owner.agent_run_id,
@@ -1993,6 +2094,7 @@ impl PiHost {
 
     async fn shutdown_and_reap_with_status(&self) -> bool {
         self.alive.store(false, Ordering::Release);
+        self.abort_subagents(SubagentAbortReason::ParentExited);
         if self.remote_settings.is_some() {
             // Remote R08: the ≤5s cancel budget covers ONE bounded teardown — straight to force,
             // no staged graceful wait, and the receipt confirmation never holds the child mutex
@@ -2002,7 +2104,9 @@ impl PiHost {
                 let _ = child.force_terminate_tree();
                 child.confirm_remote_cleanup(Duration::from_secs(5))
             };
-            return pending.await.is_ok();
+            let receipt = pending.await.is_ok();
+            let drained = self.drain_subagents(SUBAGENT_STOP_BUDGET).await;
+            return receipt && drained;
         }
         let reaped_gracefully = {
             let mut child = self.child.lock().await;
@@ -2021,7 +2125,8 @@ impl PiHost {
             let _ = child.force_terminate_tree();
         }
         let _ = std::fs::remove_dir_all(&self.config_root);
-        reaped_gracefully
+        let drained = self.drain_subagents(SUBAGENT_STOP_BUDGET).await;
+        reaped_gracefully && drained
     }
 
     pub(crate) async fn shutdown_and_reap(&self) {
@@ -2411,6 +2516,10 @@ impl PiRuntime {
     pub async fn cancel(&self) -> Result<()> {
         self.stopping.store(true, Ordering::Release);
         self.pending_ui.lock().await.clear();
+        // Cancellation owns the read-only children too: abort first so their loop kills the real
+        // process tree, then wait for confirmed teardown after the native abort below.
+        self.host
+            .abort_subagents(SubagentAbortReason::Cancelled);
         self.host.streaming.store(false, Ordering::Release);
         let _submission = self.input_submission.lock().await;
         // Pi abort may drain queued input. This path must remove it first;
@@ -2419,6 +2528,9 @@ impl PiRuntime {
             self.host.clear_steering_queue().await?;
         }
         self.host.command("abort", json!({})).await?;
+        if !self.host.drain_subagents(SUBAGENT_STOP_BUDGET).await {
+            bail!("subagent_cleanup_unconfirmed");
+        }
         Ok(())
     }
 
@@ -2606,6 +2718,48 @@ impl PiRuntime {
         self.host.builtin_tool_process_config()
     }
 
+    pub(crate) fn host(&self) -> &Arc<PiHost> {
+        &self.host
+    }
+
+    pub(crate) fn agent_run_id(&self) -> &str {
+        &self.owner.agent_run_id
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    /// Whether this Runtime is still the authenticated owner of its live Host. A read-only child is
+    /// only ever dispatched from that exact binding; a fenced/stopped/poisoned Host refuses.
+    pub(crate) async fn authorizes_subagent(&self) -> bool {
+        self.host.is_alive()
+            && !self.stopping.load(Ordering::Acquire)
+            && self.host.owner.read().await.as_ref() == Some(&self.owner)
+    }
+
+    /// The single Core entry point for the read-only Pi subagent MVP.
+    ///
+    /// `call_id` is a Core-minted child call identity, `input` is the `loom.subagent.run` input
+    /// object, and `parent_deadline_epoch_ms` is the parent's own budget deadline (already min'd by
+    /// the caller). The returned document is the contracted output; `Err` means no child ran.
+    pub(crate) async fn run_subagent(
+        &self,
+        call_id: &str,
+        input: Value,
+        parent_deadline_epoch_ms: Option<i64>,
+    ) -> Result<Value> {
+        super::subagent::run(self, call_id, input, parent_deadline_epoch_ms).await
+    }
+
+    /// Revoke every in-flight read-only child of this parent Run and wait for confirmed teardown.
+    /// `false` means the process tree could not be proven gone; the slot is never released in that
+    /// case, so no further child can start under this Run.
+    pub(crate) async fn revoke_subagents(&self) -> bool {
+        self.host.abort_subagents(SubagentAbortReason::Revoked);
+        self.host.drain_subagents(SUBAGENT_STOP_BUDGET).await
+    }
+
     /// Re-issue the grant document the shared guard reads for this Run (P0 step 3).
     ///
     /// See [`PiHost::reissue_guard_grant`]. `Ok(false)` means nothing moved (no guarded grant, or the
@@ -2691,8 +2845,7 @@ impl PiRuntime {
 /// One file, one writer (`write_private_json` publishes atomically), and the guard re-reads it before
 /// every tool decision — which is what makes a re-issue after `loom.claim` take effect in a Host that
 /// is already running.
-const GUARD_GRANT_FILE_NAME: &str = "guard-grant.json";
-
+pub(crate) const GUARD_GRANT_FILE_NAME: &str = "guard-grant.json";
 /// Re-issue the guard grant document for the claim the Run holds now (P0 step 3, producer side).
 ///
 /// Only the claim triple and `requiresClaim` may move (see `PiFileGrant::reissued_for_claim`): the
@@ -2744,6 +2897,10 @@ fn guarded_compatibility_digest(base: &str, mode: PiFileAccessMode, grant: &PiFi
 pub struct PiRpcRuntimeAdapter {
     active: Mutex<HashMap<String, Arc<PiRuntime>>>,
     runtime_creation: StdMutex<HashMap<PiRuntimeCreationKey, PiRuntimeCreationGate>>,
+    /// One shared subagent window/slot gate per parent Run, keyed by (run id, execution epoch).
+    /// It lives on the adapter (the existing runtime identity registry) so a replacement Host for
+    /// the SAME Run keeps the SAME 120s window and the SAME durable abort; it is not a scheduler.
+    subagent_gates: StdMutex<HashMap<(String, i64), Arc<SubagentGate>>>,
     incoming: mpsc::UnboundedSender<PiIncoming>,
     fleet: Arc<AgentRuntimeFleetManager>,
     private_runtime_dir: PathBuf,
@@ -2794,6 +2951,26 @@ pub struct PiAgentRunRuntimeRequest<'a> {
 }
 
 impl PiRpcRuntimeAdapter {
+    fn subagent_gate_for(&self, run_id: &str, execution_epoch: i64) -> Arc<SubagentGate> {
+        let mut gates = self
+            .subagent_gates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(
+            gates
+                .entry((run_id.to_string(), execution_epoch))
+                .or_insert_with(SubagentGate::new),
+        )
+    }
+
+    fn release_subagent_gate(&self, run_id: &str, execution_epoch: i64) {
+        let mut gates = self
+            .subagent_gates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        gates.remove(&(run_id.to_string(), execution_epoch));
+    }
+
     pub fn deferred(
         data_dir: &Path,
         incoming: mpsc::UnboundedSender<PiIncoming>,
@@ -2802,6 +2979,7 @@ impl PiRpcRuntimeAdapter {
         Self {
             active: Mutex::new(HashMap::new()),
             runtime_creation: StdMutex::new(HashMap::new()),
+            subagent_gates: StdMutex::new(HashMap::new()),
             incoming,
             fleet,
             private_runtime_dir: private_runtime_directory(data_dir),
@@ -2944,6 +3122,7 @@ impl PiRpcRuntimeAdapter {
             ),
             None => request.runtime_compatibility_digest.to_string(),
         };
+        let subagent_gate = self.subagent_gate_for(request.agent_run_id, request.execution_epoch);
         let lease = self
             .fleet
             .acquire(
@@ -2988,6 +3167,7 @@ impl PiRpcRuntimeAdapter {
                         file_grant: spawn_file_grant.as_ref(),
                         pi_purge: spawn_purge.as_ref(),
                         require_builtin_tools,
+                        subagents: subagent_gate,
                         attachment_output_root: Some(&spawn_attachment_output_root),
                     })
                     .await?;
@@ -3216,6 +3396,7 @@ impl PiRpcRuntimeAdapter {
         self.fleet
             .release(agent_run_id, execution_epoch, disposition)
             .await;
+        self.release_subagent_gate(agent_run_id, execution_epoch);
     }
 
     pub async fn forget_agent_run(&self, agent_run_id: &str, execution_epoch: i64) {
@@ -3225,6 +3406,7 @@ impl PiRpcRuntimeAdapter {
         self.fleet
             .release(agent_run_id, execution_epoch, FleetReleaseDisposition::Stop)
             .await;
+        self.release_subagent_gate(agent_run_id, execution_epoch);
     }
 
     async fn take_runtime(
@@ -3277,6 +3459,10 @@ impl PiRpcRuntimeAdapter {
         for runtime in runtimes {
             let _ = runtime.cleanup_for_release().await;
         }
+        self.subagent_gates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
     }
 }
 
@@ -3342,6 +3528,7 @@ async fn spawn_probe_host(executable: &Path) -> Result<(Arc<PiHost>, PiProbeRoot
         file_grant: None,
         pi_purge: None,
         require_builtin_tools: false,
+        subagents: SubagentGate::new(),
         attachment_output_root: None,
     })
     .await?;
@@ -3841,13 +4028,13 @@ fn validate_native_session_file(path: &Path, id: &str, cwd: &Path, must_exist: b
 }
 
 #[cfg(windows)]
-fn create_private_directory(path: &Path) -> Result<()> {
+pub(crate) fn create_private_directory(path: &Path) -> Result<()> {
     loom_core::platform::prepare_private_directory(path)?;
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn create_private_directory(path: &Path) -> Result<()> {
+pub(crate) fn create_private_directory(path: &Path) -> Result<()> {
     std::fs::create_dir_all(path)
         .with_context(|| format!("failed to create private Pi directory {}", path.display()))?;
     #[cfg(unix)]
@@ -3858,7 +4045,7 @@ fn create_private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_private_json(path: &Path, value: &impl Serialize) -> Result<()> {
+pub(crate) fn write_private_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let mut bytes = serde_json::to_vec(value)?;
     bytes.push(b'\n');
     write_private_file(path, &bytes)
@@ -3918,7 +4105,7 @@ pub(crate) fn pi_mcp_environment(
 }
 
 #[cfg(windows)]
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     // Windows does not support Unix directory fsync. The shared primitive
     // flushes a private sibling and publishes via MOVEFILE_WRITE_THROUGH,
     // including replacement of resident Host binding/locator documents.
@@ -3926,7 +4113,7 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("private Pi file has no parent")?;
     create_private_directory(parent)?;
     let temporary = parent.join(format!(
@@ -4746,6 +4933,7 @@ done
             file_grant: None,
             pi_purge: None,
             require_builtin_tools: false,
+            subagents: SubagentGate::new(),
             attachment_output_root: None,
         })
         .await
@@ -4987,6 +5175,7 @@ done
                 file_grant: None,
                 pi_purge: None,
                 require_builtin_tools: false,
+                subagents: SubagentGate::new(),
                 attachment_output_root: None,
             })
             .await
@@ -5345,6 +5534,7 @@ done
                 file_grant: None,
                 pi_purge: None,
                 require_builtin_tools: false,
+                subagents: SubagentGate::new(),
                 attachment_output_root: None,
             })
             .await?;
@@ -5737,6 +5927,9 @@ done
             cwd: PathBuf::from("/ws"),
             active_grant: std::sync::Mutex::new(settings.file_grant.clone()),
             remote_settings: Some(settings),
+            launch_environment: None,
+            private_runtime_dir: PathBuf::new(),
+            subagents: SubagentGate::new(),
         });
         // The real reader tasks must run: without them the responder's replies are never
         // correlated and every RPC would wait out the 45s command timeout.
@@ -5849,6 +6042,7 @@ done
                         break;
                     }
                     PiIncoming::Diagnostic { .. } => continue,
+                    PiIncoming::SubagentAudit { .. } => continue,
                     PiIncoming::Message { .. } | PiIncoming::IngressFlushed { .. } => {
                         panic!("unexpected runtime event during settle")
                     }
@@ -5898,6 +6092,7 @@ done
         while let Ok(event) = receiver.try_recv() {
             match event {
                 PiIncoming::Diagnostic { .. } => continue,
+                PiIncoming::SubagentAudit { .. } => continue,
                 PiIncoming::Message { .. } | PiIncoming::IngressFlushed { .. } | PiIncoming::Exited { .. } => {
                     panic!("cancel itself must not emit lifecycle events")
                 }
@@ -5945,6 +6140,7 @@ done
                         break;
                     }
                     PiIncoming::Diagnostic { .. } => continue,
+                    PiIncoming::SubagentAudit { .. } => continue,
                     PiIncoming::Message { .. } | PiIncoming::IngressFlushed { .. } => {
                         panic!("unexpected runtime event during probe failure")
                     }

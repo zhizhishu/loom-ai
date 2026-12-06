@@ -8,11 +8,11 @@
  *   deliberately outside every guarded policy. The result was that a human/test host recorded the
  *   Run's own artifacts for it.
  * - This module is the *typed bridge* for exactly that gap: one tool (`loom_loom`) that can reach
- *   only the fourteen operations Core already ships for a managed delivery — the ten `loom.*`
- *   business operations, the three `loom.workspace.*` RPC operations that move real bytes into and
- *   out of the Run's authorized workspace, and one ordinary `thread.message.send` — spawned as a
- *   fixed trusted executable with no shell, with the operation parameters on stdin as one JSON
- *   object.
+ *   only the managed operations Core already ships for a managed delivery — the ten `loom.*`
+ *   business operations, one bounded read-only `loom.subagent.run`, the six `loom.workspace.*` RPC
+ *   operations that move real bytes into and out of the Run's authorized workspace, and one
+ *   ordinary `thread.message.send` — spawned as a fixed trusted executable with no shell, with the
+ *   operation parameters on stdin as one JSON object.
  *
  * Binary deliveries: Pi's own `write` tool is text-only, so a Run cannot materialize a `.docx` with
  * it. After an untruncated `loom.workspace.read`, this bridge decodes the returned bytes itself and
@@ -59,8 +59,8 @@ export const CLI_ENV = "LOOM_AGENT_CLI"
 
 /**
  * The only operations this tool may reach, in Core's catalog order: the ten `loom.*` business
- * operations, the three workspace RPC operations a managed delivery needs, and the one ordinary
- * group send plus approved remote run/poll/cancel. Native `bash` and MCP stay outside it.
+ * operations, the one bounded read-only `loom.subagent.run`, the six workspace RPC operations a
+ * managed delivery needs, and the one ordinary group send. Native `bash` and MCP stay outside it.
  */
 export const LOOM_OPERATIONS = Object.freeze([
   "loom.status",
@@ -73,6 +73,7 @@ export const LOOM_OPERATIONS = Object.freeze([
   "loom.submit",
   "loom.inspect",
   "loom.stage-review",
+  "loom.subagent.run",
   "loom.workspace.list",
   "loom.workspace.read",
   "loom.workspace.write",
@@ -94,6 +95,8 @@ export const LOOM_OPERATION_ARGV: Readonly<Record<string, readonly string[]>> = 
   "loom.submit": ["loom", "submit"],
   "loom.inspect": ["loom", "inspect"],
   "loom.stage-review": ["loom", "stage-review"],
+  // One bounded read-only child of this Run; Core mints the child call identity.
+  "loom.subagent.run": ["loom", "subagent-run"],
   "loom.workspace.list": ["workspace", "list"],
   "loom.workspace.read": ["workspace", "read"],
   "loom.workspace.write": ["workspace", "write"],
@@ -135,6 +138,8 @@ export const LOOM_INPUT_KEYS: Readonly<Record<string, readonly string[]>> = Obje
     "reason",
     "criteriaResults",
   ],
+  // The read-only child takes one task and two bounds that may only narrow Core's defaults.
+  "loom.subagent.run": ["task", "focus", "timeoutSeconds", "maxSummaryChars"],
   // The workspace keys are Core's own closed catalog keys, never a second registry. `data` is the
   // complete base64 payload of one write; there is no mode, append, delete or output-path key.
   "loom.workspace.list": ["workspaceId", "path", "limit", "requestId", "timeoutMs"],
@@ -218,6 +223,24 @@ const CODE_FEATURE_DISABLED = "task.feature_disabled"
 const CODE_OUTCOME_INDETERMINATE = "builtin_tool.outcome_indeterminate"
 const CODE_INVALID_OUTPUT = "builtin_tool.invalid_output"
 export const DEFAULT_TIMEOUT_MS = 60_000
+/**
+ * The one managed operation whose single call may take its full 120 s Core budget.
+ *
+ * Core refuses to run a child longer than 120 s (`timeoutSeconds` maximum). The CLI waits 130 s for
+ * one attempt, and this bridge waits 140 s, so the CLI can always produce its own determinate
+ * envelope before the bridge kills it. Only this operation gets the longer budget.
+ */
+export const SUBAGENT_OPERATION = "loom.subagent.run"
+export const SUBAGENT_TIMEOUT_MS = 140_000
+export const SUBAGENT_TASK_MAX_BYTES = 16_384
+export const SUBAGENT_FOCUS_MAX_BYTES = 4_096
+export const SUBAGENT_TIMEOUT_SECONDS_MAX = 120
+export const SUBAGENT_SUMMARY_CHARS_MAX = 8_192
+
+/** The bridge-side budget for one operation: the child gets its longer bounded window, others keep 60 s. */
+export function invocationTimeoutMs(operation: string): number {
+  return operation === SUBAGENT_OPERATION ? SUBAGENT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS
+}
 const MAX_CHILD_STREAM_BYTES = 128 * 1024
 const REQUEST_ID_NAMESPACE = "loom.loom.request-id.v1"
 const RESERVED_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
@@ -500,7 +523,35 @@ export function validateLoomParams(
     const problem = attachmentFilesProblem(rawInput.files, sendPaths)
     if (problem) return { ok: false, code: `loom_send_${problem}` }
   }
+  if (operation === SUBAGENT_OPERATION) {
+    // The provider schema bounds the shape; this pre-check refuses the byte and integer rules Core
+    // will refuse anyway, before a child exists. Core remains the authority.
+    const problem = subagentInputProblem(rawInput)
+    if (problem) return { ok: false, code: `loom_subagent_${problem}` }
+  }
   return { ok: true, call: { operation, input: rawInput } }
+}
+
+/**
+ * Pre-check the one read-only child call: the task must carry non-whitespace text and every present
+ * field must respect the same UTF-8 byte / integer bounds Core enforces. An explicit `null` is a
+ * present value and is refused, never coerced into "omitted".
+ */
+export function subagentInputProblem(input: Record<string, unknown>): string | null {
+  const task = input.task
+  if (typeof task !== "string" || task.trim().length === 0) return "task_empty"
+  if (Buffer.byteLength(task, "utf8") > SUBAGENT_TASK_MAX_BYTES) return "task_too_large"
+  if (input.focus !== undefined) {
+    if (typeof input.focus !== "string") return "focus_not_string"
+    if (Buffer.byteLength(input.focus, "utf8") > SUBAGENT_FOCUS_MAX_BYTES) return "focus_too_large"
+  }
+  if (input.timeoutSeconds !== undefined
+    && !(Number.isInteger(input.timeoutSeconds) && (input.timeoutSeconds as number) >= 1
+      && (input.timeoutSeconds as number) <= SUBAGENT_TIMEOUT_SECONDS_MAX)) return "timeout_invalid"
+  if (input.maxSummaryChars !== undefined
+    && !(Number.isInteger(input.maxSummaryChars) && (input.maxSummaryChars as number) >= 1
+      && (input.maxSummaryChars as number) <= SUBAGENT_SUMMARY_CHARS_MAX)) return "max_summary_chars_invalid"
+  return null
 }
 
 /**
@@ -671,6 +722,7 @@ export function loomToolDescription(contracts: WorkflowContracts): string {
     "loom.submit": { taskId: "task-1", evidenceIds: ["artifact-from-evidence"] },
     "loom.inspect": { taskId: "task-1" },
     "loom.stage-review": { taskId: "task-1", candidateId: "candidate-from-inspect", policyRevision: 1, manifestHash: "0".repeat(64), verdict: "pass", reason: "The inspected evidence meets the criteria", criteriaResults: [{ criterionId: "file", satisfied: true }] },
+    "loom.subagent.run": { task: "Summarize the current Mission's README for the delivery summary." },
     "loom.workspace.list": { workspaceId: "mission-workspace-id" },
     "loom.workspace.read": { workspaceId: "mission-workspace-id", path: "deliverables/report.docx" },
     "loom.workspace.write": { workspaceId: "mission-workspace-id", path: "deliverables/report.md", data: "IyBSZXBvcnQ=" },
@@ -688,6 +740,7 @@ export function loomToolDescription(contracts: WorkflowContracts): string {
     "To deliver real bytes (for example a .docx) into the group: call loom.workspace.read with offset 0 and a maxBytes large enough for the whole file. When the read is not truncated this bridge writes one run-private copy and returns its absolute `localFile` path. Pass exactly that path in thread.message.send files; never invent an output path and never paste binary content into body. If the read reports truncated, re-read with a larger maxBytes; there is no local copy for a partial file.",
     "Remote commands run only on the selected workspace Node. shell.command takes one command text; default is user approval. Directory grants constrain cwd only, not filesystem access. Poll/cancel refer to the observed request, not a new execution. Unknown never means retry the command.",
     "thread.message.send files accepts only a path relative to the Mission workspace or that returned run-private `localFile` path; any other absolute host path is refused.",
+    "loom.subagent.run starts one synchronous read-only child for research or summarization and returns {childCallId,status,summary,usage,artifactRef}. The child inherits this Run's workspace boundary and can only read: it cannot write, run workspace commands, message or claim work. timeoutSeconds (1-120, default 120) and maxSummaryChars (1-8192, default 8192) may only narrow those defaults, and Core chooses the child's identity and model. Inspect status before acting on summary; failed, cancelled, timed_out and budget_exceeded are real outcomes, and a call without a result is unknown rather than retryable.",
   ]
   for (const operation of LOOM_OPERATIONS) {
     const schema = contracts[operation]
@@ -1200,7 +1253,7 @@ export async function runInvocation(options: {
   if (options.signal?.aborted) return failure("loom_cancelled", "LOOM tool call was cancelled before launch.", false)
   const signal = plan.operation === "loom.workspace.run" ? undefined : options.signal
   const timeoutMs =
-    typeof options.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS
+    typeof options.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : invocationTimeoutMs(plan.operation)
   const killConfirmMs =
     typeof options.killConfirmMs === "number" && options.killConfirmMs > 0 ? options.killConfirmMs : KILL_CONFIRM_MS
 
