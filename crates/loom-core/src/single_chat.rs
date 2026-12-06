@@ -40,8 +40,8 @@ pub const SINGLE_CHAT_HISTORY_TOOL_NAME: &str = "single_chat.history";
 const SINGLE_CHAT_HISTORY_DEFAULT_LIMIT: usize = 20;
 const SINGLE_CHAT_HISTORY_MAX_LIMIT: usize = 50;
 const SINGLE_CHAT_FILTERED_BUNDLED_SKILL_SOURCE_IDENTITIES: [&str; 2] = [
-    "rovai://bundled/cli-operations",
-    "rovai://bundled/memory-stewardship",
+    "loom://bundled/cli-operations",
+    "loom://bundled/memory-stewardship",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2716,7 +2716,7 @@ pub fn authorize_builtin_operation(
         return Ok(Some(CommandHandlerResult::rejected(
             "single_chat.operation_denied",
             json!({
-                "message": "This Rovai operation is unavailable in Single Chat.",
+                "message": "This LOOM operation is unavailable in Single Chat.",
                 "operation": operation,
                 "operationPolicy": SINGLE_CHAT_OPERATION_POLICY,
             }),
@@ -2942,7 +2942,7 @@ mod tests {
                      base_branch, branch, base_sha, preparation_token, generation, state,
                      created_at, updated_at)
                  VALUES ('ws-sc', 'sc-remote-mission', ?1, 'node-sc', ?2, ?2, ?3, ?4, ?4,
-                     'main', 'rovai/sc/001', 'base-sha', 'sc-token', 3, 'ready', ?5, ?5)",
+                     'main', 'loom/sc/001', 'base-sha', 'sc-token', 3, 'ready', ?5, ?5)",
                 rusqlite::params![
                     camp_id,
                     format!("{SC_REMOTE_ROOT}-src"),
@@ -4393,7 +4393,7 @@ mod tests {
             &run_id,
             1,
             "thread.search",
-            &json!({"threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf"}),
+            &json!({"threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf"}),
         )
         .unwrap()
         .unwrap();

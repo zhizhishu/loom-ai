@@ -1393,12 +1393,12 @@ impl CospanClient {
     }
     pub(crate) fn set_projection_environment(&mut self, input: &ManagedProjectionInput) -> Result<()> {
         // `environment.values` is the full ambient host process environment (PATH, HOME, TMPDIR,
-        // LOOM_*, ROVAI_*...) captured by `member_environment::launch_with_host`; only
+        // LOOM_*...) captured by `member_environment::launch_with_host`; only
         // `environment.overlay` carries the member's explicit launch overrides.
         if let Some(overlay) = input.runtime.environment.as_ref().and_then(|env| env.overlay.as_ref()) {
             for (key, value) in overlay {
                 let name = key.to_ascii_uppercase();
-                ensure!(!["NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_", "COSPAN_", "ROVAI_", "LOOM_"].iter().any(|prefix| name.starts_with(prefix))
+                ensure!(!["NODE_", "LD_", "DYLD_", "OPENSSL_", "UV_", "MALLOC_", "COSPAN_", "LOOM_"].iter().any(|prefix| name.starts_with(prefix))
                     && !matches!(name.as_str(), "PATH" | "HOME" | "TMPDIR" | "TMP" | "TEMP" | "GLIBC_TUNABLES" | "GCONV_PATH" | "ICU_DATA" | "SSLKEYLOGFILE" | "TZDIR" | "LOCPATH" | "GETCONF_DIR" | "HOSTALIASES" | "RESOLV_HOST_CONF" | "NLSPATH")
                     && !key.contains(['=', '\0']) && !value.contains('\0'),
                     "unsupported managed launch environment override");
@@ -1606,7 +1606,7 @@ impl CospanClient {
                     && !root.starts_with(&self.workspace), "invalid frozen DSH skill directory");
             }
             // Reuse the native skill-root patcher without the ACP startup/bootstrap rows.
-            let patch_path = dir.join("rovai.patch.json");
+            let patch_path = dir.join("loom.patch.json");
             atomic_write_private_bytes(&patch_path, &serde_json::to_vec(&patch)?)?;
             crate::dsh::configure_skill_roots(&dir, Some(roots))?;
             patch = serde_json::from_slice(&fs::read(&patch_path)?)?;

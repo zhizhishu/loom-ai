@@ -97,7 +97,7 @@ impl Aggregate<Option<String>, Option<String>> for DecimalSum {
 pub(crate) fn register_monitoring_sql_functions(connection: &Connection) -> Result<()> {
     connection
         .create_aggregate_function(
-            "rovai_decimal_sum",
+            "loom_decimal_sum",
             1,
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             DecimalSum,
@@ -657,7 +657,7 @@ pub(crate) fn context_acceptance_trace(value: impl FnOnce() -> Value) {
     if context_acceptance_trace_enabled() {
         // Serialize before writing: Electron prefixes stderr chunks, so a
         // streaming JSON formatter could fragment one scalar record.
-        let line = format!("ROVAI_CONTEXT_ACCEPTANCE {}", value());
+        let line = format!("LOOM_CONTEXT_ACCEPTANCE {}", value());
         eprintln!("{line}");
     }
 }
@@ -665,8 +665,8 @@ pub(crate) fn context_acceptance_trace(value: impl FnOnce() -> Value) {
 fn context_acceptance_trace_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {
-        std::env::var("ROVAI_ALLOW_ISOLATED_INSTANCE").as_deref() == Ok("1")
-            && std::env::var("ROVAI_INTERNAL_CONTEXT_ACCEPTANCE_TRACE").as_deref() == Ok("1")
+        std::env::var("LOOM_ALLOW_ISOLATED_INSTANCE").as_deref() == Ok("1")
+            && std::env::var("LOOM_INTERNAL_CONTEXT_ACCEPTANCE_TRACE").as_deref() == Ok("1")
     })
 }
 
@@ -2302,7 +2302,7 @@ fn load_run_cost(connection: &Connection, scope: &Scope) -> Result<Vec<Money>> {
     let mut sql = format!(
         r#"
         SELECT cost_currency, cost_kind, cost_source,
-               rovai_decimal_sum(cost_amount_decimal)
+               loom_decimal_sum(cost_amount_decimal)
         FROM runtime_usage_run_summary
         WHERE {} AND cost_amount_decimal IS NOT NULL
         "#,
@@ -2337,7 +2337,7 @@ struct ReconciliationCost {
 fn load_reconciliation_cost(connection: &Connection, scope: &Scope) -> Result<ReconciliationCost> {
     let mut sql = String::from(
         r#"
-        SELECT currency, rovai_decimal_sum(provider_cost_decimal),
+        SELECT currency, loom_decimal_sum(provider_cost_decimal),
                MAX(reconciled_through_at)
         FROM runtime_cost_reconciliation_bucket
         WHERE collection_epoch = ? AND bucket_end_at > ? AND bucket_start_at < ?
@@ -2527,7 +2527,7 @@ fn attach_breakdown_cost(
     let mut sql = format!(
         r#"
         SELECT {select}, cost_currency, cost_kind, cost_source,
-               rovai_decimal_sum(cost_amount_decimal)
+               loom_decimal_sum(cost_amount_decimal)
         FROM runtime_usage_run_summary
         WHERE {} AND cost_amount_decimal IS NOT NULL
         "#,
@@ -2730,7 +2730,7 @@ fn load_trend(connection: &Connection, scope: &Scope) -> Result<Vec<Value>> {
     let mut cost_sql = format!(
         r#"
         SELECT {summary_bucket}, cost_currency, cost_kind, cost_source,
-               rovai_decimal_sum(cost_amount_decimal)
+               loom_decimal_sum(cost_amount_decimal)
         FROM runtime_usage_run_summary
         WHERE {} AND cost_amount_decimal IS NOT NULL
         "#,
@@ -3226,7 +3226,7 @@ pub fn parse_acp_usage_message(
         }];
     }
     if adapter_kind == AdapterKind::CopilotCli {
-        if method == "rovai/acp_prompt_completed" {
+        if method == "loom/acp_prompt_completed" {
             // Native ACP JTn(session.usage) restates earlier prompts in this
             // process. Subscribed per-call events own this Run's consumption.
             return Vec::new();
@@ -3654,7 +3654,7 @@ pub fn parse_acp_usage_message(
         return observations;
     }
 
-    if method != "rovai/acp_prompt_completed" {
+    if method != "loom/acp_prompt_completed" {
         return Vec::new();
     }
     if adapter_kind == AdapterKind::OpencodeCli
@@ -3823,7 +3823,7 @@ pub fn acp_usage_source_identity(
                 })
             })
         }
-        (AdapterKind::OpencodeCli, "rovai/acp_prompt_completed") => {
+        (AdapterKind::OpencodeCli, "loom/acp_prompt_completed") => {
             let usage = params.pointer("/result/usage");
             let prompt_id = params.get("promptId");
             prompt_id.or(usage).map(|identity| {
@@ -3860,7 +3860,7 @@ pub fn parse_pi_usage_message(
     native_session_id: &str,
     native_prompt_id: &str,
 ) -> Vec<ParsedRuntimeUsage> {
-    if event.get("type").and_then(Value::as_str) == Some("rovai.context_usage") {
+    if event.get("type").and_then(Value::as_str) == Some("loom.context_usage") {
         return vec![ParsedRuntimeUsage {
             identity_suffix: "context".to_string(),
             dialect_id: "pi-native-context-estimate-v1".to_string(),
@@ -4225,7 +4225,7 @@ mod tests {
             eligible_mask(AdapterKind::Pi, None)
         );
         let gauge = parse_pi_usage_message(
-            &json!({"type":"rovai.context_usage","usedTokens":32,"windowTokens":100}),
+            &json!({"type":"loom.context_usage","usedTokens":32,"windowTokens":100}),
             "session-pi",
             "prompt-pi",
         );
@@ -4236,7 +4236,7 @@ mod tests {
             "native context estimate never enters billing"
         );
         let unknown = parse_pi_usage_message(
-            &json!({"type":"rovai.context_usage","usedTokens":null,"windowTokens":100}),
+            &json!({"type":"loom.context_usage","usedTokens":null,"windowTokens":100}),
             "session-pi",
             "prompt-pi",
         );
@@ -4720,7 +4720,7 @@ mod tests {
     #[test]
     fn call_normalization_and_request_counts_do_not_depend_on_flush_partition() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-usage-partitions-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-usage-partitions-{}", uuid::Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
         let (epoch, started_at) = collection_identity(&database).unwrap();
         let fixture: Value = serde_json::from_str(include_str!(
@@ -4857,7 +4857,7 @@ mod tests {
     #[test]
     fn cumulative_checkpoint_dedupes_resets_resume_and_late_terminal_batches() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-runtime-usage-checkpoint-{}",
+            "loom-runtime-usage-checkpoint-{}",
             uuid::Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
@@ -5047,7 +5047,7 @@ mod tests {
     #[test]
     fn codex_complete_buckets_project_versioned_public_price_without_double_charging_reasoning() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-codex-price-projection-{}",
+            "loom-codex-price-projection-{}",
             uuid::Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
@@ -5153,7 +5153,7 @@ mod tests {
         let hermes = parse_acp_usage_message(
             AdapterKind::HermesCli,
             Some("0.22.4"),
-            "rovai/acp_prompt_completed",
+            "loom/acp_prompt_completed",
             &json!({"sessionId":"hermes","promptId":"turn-2",
             "result":{"usage":{"inputTokens":100,"outputTokens":12,"cachedReadTokens":40,"thoughtTokens":2}}}),
         );
@@ -5164,7 +5164,7 @@ mod tests {
         let failed = parse_acp_usage_message(
             AdapterKind::HermesCli,
             Some("0.22.4"),
-            "rovai/acp_prompt_completed",
+            "loom/acp_prompt_completed",
             &json!({"sessionId":"hermes","promptId":"failed-turn","error":"API failed",
                 "hermesExecution":{"admissionId":"admission","executionGeneration":2,
                     "usage":{"inputTokens":100,"outputTokens":12,"cachedReadTokens":40}}}),
@@ -5181,7 +5181,7 @@ mod tests {
                 parse_acp_usage_message(
                     AdapterKind::OpencodeCli,
                     version,
-                    "rovai/acp_prompt_completed",
+                    "loom/acp_prompt_completed",
                     &root_prompt
                 )
                 .is_empty()
@@ -5190,7 +5190,7 @@ mod tests {
         let parsed = parse_acp_usage_message(
             AdapterKind::OpencodeCli,
             Some("opencode v2.0.26"),
-            "rovai/acp_prompt_completed",
+            "loom/acp_prompt_completed",
             &root_prompt,
         );
         assert_eq!(parsed.len(), 1);
@@ -5208,7 +5208,7 @@ mod tests {
             for usage in parse_acp_usage_message(
                 AdapterKind::OpencodeCli,
                 Some("2.99.0"),
-                "rovai/acp_prompt_completed",
+                "loom/acp_prompt_completed",
                 &sparse,
             ) {
                 assert_eq!(usage.fields.cache_read_input_tokens, None);
@@ -5222,7 +5222,7 @@ mod tests {
             parse_acp_usage_message(
                 AdapterKind::OpencodeCli,
                 Some("2.0.26"),
-                "rovai/acp_prompt_completed",
+                "loom/acp_prompt_completed",
                 &child
             )
             .is_empty()
@@ -5742,7 +5742,7 @@ mod tests {
         let parsed = parse_acp_usage_message(
             AdapterKind::CommandCodeCli,
             Some("1.74.1"),
-            "rovai/acp_prompt_completed",
+            "loom/acp_prompt_completed",
             &command,
         );
         assert_eq!(parsed.len(), 1);
@@ -5759,7 +5759,7 @@ mod tests {
             parse_acp_usage_message(
                 AdapterKind::CommandCodeCli,
                 None,
-                "rovai/acp_prompt_completed",
+                "loom/acp_prompt_completed",
                 &command
             )
             .is_empty()
@@ -6343,7 +6343,7 @@ mod tests {
     #[test]
     fn snapshot_contract_contains_usage_only() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-runtime-usage-snapshot-{}",
+            "loom-runtime-usage-snapshot-{}",
             uuid::Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();

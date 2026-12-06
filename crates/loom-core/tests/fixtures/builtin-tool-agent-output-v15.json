@@ -153,13 +153,13 @@
     "canonicalResult": {
       "status": "started",
       "runId": "rvar_123",
-      "threadId": "rvcamp_123",
+      "threadId": "loomcamp_123",
       "reason": null
     },
     "agentOutput": {
       "status": "started",
       "runId": "rvar_123",
-      "threadId": "rvcamp_123",
+      "threadId": "loomcamp_123",
       "reason": null
     }
   },
@@ -296,20 +296,20 @@
     "canonicalResult": {
       "agentId": "agent_27",
       "version": 1,
-      "avatarRef": "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
+      "avatarRef": "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
       "avatarStatus": "saved"
     },
     "agentOutput": {
       "agentId": "agent_27",
       "version": 1,
-      "avatarRef": "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
+      "avatarRef": "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
       "avatarStatus": "saved"
     }
   },
   "team.create_task": {
     "canonicalResult": {
       "taskId": "task_123",
-      "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "title": "Prepare release",
       "description": "",
       "status": "pending",
@@ -340,7 +340,7 @@
   "team.get_task": {
     "canonicalResult": {
       "taskId": "task_123",
-      "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "title": "Prepare release",
       "description": "",
       "status": "pending",
@@ -401,7 +401,7 @@
   "team.update_task": {
     "canonicalResult": {
       "taskId": "task_123",
-      "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "title": "Prepare release",
       "description": "",
       "status": "pending",
@@ -445,7 +445,7 @@
     "canonicalResult": {
       "results": [
         {
-          "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+          "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
           "messageId": "msg_123",
           "sequence": 1,
           "senderType": "agent",
@@ -462,7 +462,7 @@
     "agentOutput": {
       "results": [
         {
-          "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+          "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
           "messageId": "msg_123",
           "sequence": 1,
           "senderType": "agent",
@@ -479,7 +479,7 @@
   },
   "thread.read": {
     "canonicalResult": {
-      "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "mode": "item",
       "items": [
         {
@@ -517,7 +517,7 @@
       ]
     },
     "agentOutput": {
-      "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "mode": "item",
       "items": [
         {
@@ -559,7 +559,7 @@
     "canonicalResult": {
       "results": [
         {
-          "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+          "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
           "messageId": "msg_123",
           "sequence": 1,
           "senderType": "agent",
@@ -577,7 +577,7 @@
     "agentOutput": {
       "results": [
         {
-          "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+          "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
           "messageId": "msg_123",
           "sequence": 1,
           "senderType": "agent",
@@ -682,7 +682,7 @@
       "missions": [
         {
           "missionId": "rvm_example",
-          "threadId": "rvcamp_example",
+          "threadId": "loomcamp_example",
           "title": "使命",
           "status": "in_progress",
           "updatedAt": "2026-09-19T00:00:00Z"
@@ -695,7 +695,7 @@
       "missions": [
         {
           "missionId": "rvm_example",
-          "threadId": "rvcamp_example",
+          "threadId": "loomcamp_example",
           "title": "使命",
           "status": "in_progress",
           "updatedAt": "2026-09-19T00:00:00Z"
@@ -963,7 +963,7 @@
   },
   "thread.runs": {
     "canonicalResult": {
-      "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "observedAt": "2026-10-03T00:00:01Z",
       "items": [
         {
@@ -1003,7 +1003,7 @@
       "nextCursor": null
     },
     "agentOutput": {
-      "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "observedAt": "2026-10-03T00:00:01Z",
       "items": [
         {
@@ -1045,7 +1045,7 @@
   },
   "member.list": {
     "canonicalResult": {
-      "threadId": "rvcamp_example",
+      "threadId": "loomcamp_example",
       "items": [
         {
           "agentId": "agent_1",
@@ -1056,7 +1056,7 @@
       ]
     },
     "agentOutput": {
-      "threadId": "rvcamp_example",
+      "threadId": "loomcamp_example",
       "items": [
         {
           "agentId": "agent_1",

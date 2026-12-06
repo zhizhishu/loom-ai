@@ -8,44 +8,44 @@ use crate::{agent_profile::AdapterKind, platform::HostPlatformKey};
 /// that evidence even when their Adapter identity exists in the Product Catalog.
 /// Every register revision receives a new digest.
 pub const MACOS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION: &str =
-    "sha256:d5ea2891549d606d3b6f6c384d8fc085cfb467bfa8fa1ebb1d812a0e8f186138";
+    "sha256:4dc9c658f2dfeb65ec9315ef7c421045cd2f73806e3da193d7e9571851b09560";
 
 /// Immutable digest of the sanitized, adapter-scoped Windows x64 evidence.
 /// The source qualifies only the Runtime rows named in that evidence; shared
 /// Windows process infrastructure cannot promote any other Adapter.
 pub const WINDOWS_RUNTIME_COMPATIBILITY_EVIDENCE_REVISION: &str =
-    "sha256:fe7e375313d4ba0eeefd0ad69304523414ebd2a0bd72efba8814af3732382054";
+    "sha256:8037f2ae684bedfde877a251b3425d04123870bea51df08294fdced56f0b8a04";
 
 pub const GROK_BUILD_MACOS_ARM64_EVIDENCE_REVISION: &str =
-    "sha256:6a2a96944ca7021f6e4c9c7289cdacde0e2077736a8e8af6bd247ce929e92b1e";
+    "sha256:667f49755c89cecb5834199828fab505d17cfe0c497c77bd97dea20256b68ed7";
 pub const GROK_BUILD_WINDOWS_X64_EVIDENCE_REVISION: &str =
-    "sha256:66f80ed14dc6c2903f86af29f8209c6bee6aa72340f09a8b2b52da335242c66b";
+    "sha256:db39a3fb5100ecb699381fc6b4a6b6a85f435729296f921515270b64d6cb46c7";
 
 pub const GROK_BUILD_MACOS_X64_EVIDENCE_REVISION: &str =
-    "sha256:6ce70fc844ef6f18327e5a23396072566fd907c972f273aeccfd987c87398879";
+    "sha256:66292b8cd57db1c2e9fd558ac1bd4bd509f0bb647d0dcfcee4bfdc2431d6fad0";
 
 pub const PI_MACOS_ARM64_EVIDENCE_REVISION: &str =
-    "sha256:2e2055166f592a5e6fc6db6ac74b5f91315d0d01324f49ad71bd53e69d47b65c";
+    "sha256:eec8fe64d1a45d9890510504a8f09e93bfce75a8a6e0dc62e91e0c6752ec80be";
 pub const PI_MACOS_X64_EVIDENCE_REVISION: &str =
-    "sha256:5dc85386653d2170979d34b6c32bd3df72707b63deff394174775dd2eca64301";
+    "sha256:8edce8800f09590be01523ec31d399179b24a5306393460dcabde53c18403831";
 pub const PI_WINDOWS_X64_EVIDENCE_REVISION: &str =
-    "sha256:2dec32c61673793e06c80e9c55fb9631473a418cb773b309f9e075216b3362b8";
+    "sha256:d1ef9c6d79c80eca8ac3ff7b347fb4afd11b701cfbe93ac90aca7198e758df60";
 
 pub const MINIMAX_CODE_MACOS_X64_EVIDENCE_REVISION: &str =
-    "sha256:906e763f1cace769603565a07a2cef020b3d47a36030312997eec9be7947a703";
+    "sha256:9c0ecd93d611a8fff6ea100d9be98a2b5713b5194767179ba4bd312d42446939";
 pub const MINIMAX_CODE_LINUX_X64_EVIDENCE_REVISION: &str =
-    "sha256:3658c79fa5afa73f029eaa90208f0e268d9f9f43e6e0fa1b366ac34329404930";
+    "sha256:d0f9dd56728f2edd01a6906165aaf9e75e96e78da3fd9baec9279cee72386c76";
 pub const MINIMAX_CODE_WINDOWS_X64_EVIDENCE_REVISION: &str =
-    "sha256:8e6eddd306b3e1d145767f0912facefe4cd255f1e5768e3f2369bc900a566426";
+    "sha256:c082ed9dd8b9a1670a6b59b28f3f7282fcf98bec87879b7d808ddf4042fc9720";
 
 pub const DSH_MACOS_ARM64_EVIDENCE_REVISION: &str =
-    "sha256:dd71b2f77ac67a15edb202515b1577faae25a862d03e6cb7cb05204e181e3071";
+    "sha256:a34028ceb45289012769223adf45e170ff939b177d0ce787e5de24353e83c5e8";
 pub const DSH_MACOS_X64_EVIDENCE_REVISION: &str =
-    "sha256:de01e77a089da05a3b1f129cdeecd9941628a78bd7a5cd65ccb6baf98f7fb9ac";
+    "sha256:645a1555cab098ee7c875126bcd3c688c7064bf8047e2e2212a854c99ac454b2";
 pub const DSH_LINUX_X64_EVIDENCE_REVISION: &str =
-    "sha256:650152f89baf1fd4eeff8a8cab753538118b1416aea1bd643f60bd915045f197";
+    "sha256:098facd8799363c00473078e9df5f29313d6bca2cd2dd1f5ab4adcf13c2d9170";
 pub const DSH_WINDOWS_X64_EVIDENCE_REVISION: &str =
-    "sha256:b9487ab252e464c4f3b8b23b5b88bfb1d3d821d83a7d500c1aeef106c63f59a0";
+    "sha256:3687cfc6d66d3718dd68c13fd1e9117a8962d602a11c3a1fa02ffd5d82429358";
 
 pub const ZCODE_MACOS_ARM64_EVIDENCE_REVISION: &str =
     "sha256:562fdd8f53df752832dce2c1cd2e9ffd6a664c6cadd5100feaff294657a56a4b";

@@ -30,7 +30,7 @@ use std::{
 #[command(
     name = "loom-node",
     version,
-    about = "Outbound execution node. Dials Rovai Server without an inbound network listener."
+    about = "Outbound execution node. Dials LOOM Server without an inbound network listener."
 )]
 struct Cli {
     /// Private directory for this node's credential file. Not a product database.
@@ -45,7 +45,7 @@ struct Cli {
     /// Read one pairing code from stdin, keeping it out of process arguments.
     #[arg(long, conflicts_with = "pair_code")]
     pair_code_stdin: bool,
-    /// Local Rovai CLI helper; defaults to loom beside loom-node.
+    /// Local LOOM CLI helper; defaults to loom beside loom-node.
     #[arg(long, conflicts_with = "device_only")]
     agent_cli: Option<PathBuf>,
     /// Run as a pure device daemon: no Agent CLI discovery or probe, no R1
@@ -179,10 +179,10 @@ async fn load_builtin_bridge(
     };
     match builtin_bridge::BuiltinBridge::new(data_dir, &helper).await {
         Ok(bridge) => Ok(Some(bridge)),
-        Err(code) if requested.is_some() => bail!("local Rovai CLI helper rejected ({code})"),
+        Err(code) if requested.is_some() => bail!("local LOOM CLI helper rejected ({code})"),
         Err(code) => {
             eprintln!(
-                "loom-node: persistent native sessions unavailable ({code}); install the matching Rovai CLI beside loom-node or set --agent-cli"
+                "loom-node: persistent native sessions unavailable ({code}); install the matching LOOM CLI beside loom-node or set --agent-cli"
             );
             Ok(None)
         }

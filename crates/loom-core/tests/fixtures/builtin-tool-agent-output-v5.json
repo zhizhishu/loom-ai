@@ -153,15 +153,15 @@
     "canonicalResult": {
       "status": "started",
       "runId": "rvar_123",
-      "campId": "rvcamp_123",
-      "conversationId": "rvcamp_123",
+      "campId": "loomcamp_123",
+      "conversationId": "loomcamp_123",
       "reason": null
     },
     "agentOutput": {
       "status": "started",
       "runId": "rvar_123",
-      "campId": "rvcamp_123",
-      "conversationId": "rvcamp_123",
+      "campId": "loomcamp_123",
+      "conversationId": "loomcamp_123",
       "reason": null
     }
   },
@@ -298,20 +298,20 @@
     "canonicalResult": {
       "agentId": "agent_27",
       "version": 1,
-      "avatarRef": "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
+      "avatarRef": "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
       "avatarStatus": "saved"
     },
     "agentOutput": {
       "agentId": "agent_27",
       "version": 1,
-      "avatarRef": "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
+      "avatarRef": "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
       "avatarStatus": "saved"
     }
   },
   "team.create_task": {
     "canonicalResult": {
       "taskId": "task_123",
-      "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "title": "Prepare release",
       "description": "",
       "status": "pending",
@@ -342,7 +342,7 @@
   "team.get_task": {
     "canonicalResult": {
       "taskId": "task_123",
-      "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "title": "Prepare release",
       "description": "",
       "status": "pending",
@@ -403,7 +403,7 @@
   "team.update_task": {
     "canonicalResult": {
       "taskId": "task_123",
-      "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "title": "Prepare release",
       "description": "",
       "status": "pending",
@@ -457,7 +457,7 @@
   },
   "camp.read": {
     "canonicalResult": {
-      "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "mode": "item",
       "items": [
         {
@@ -491,7 +491,7 @@
       ]
     },
     "agentOutput": {
-      "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
       "mode": "item",
       "items": [
         {
@@ -626,7 +626,7 @@
       "missions": [
         {
           "missionId": "rvm_example",
-          "campId": "rvcamp_example",
+          "campId": "loomcamp_example",
           "title": "使命",
           "status": "in_progress",
           "updatedAt": "2026-09-19T00:00:00Z"
@@ -639,7 +639,7 @@
       "missions": [
         {
           "missionId": "rvm_example",
-          "campId": "rvcamp_example",
+          "campId": "loomcamp_example",
           "title": "使命",
           "status": "in_progress",
           "updatedAt": "2026-09-19T00:00:00Z"

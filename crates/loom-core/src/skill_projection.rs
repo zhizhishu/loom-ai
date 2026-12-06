@@ -28,19 +28,13 @@ use crate::{
 #[path = "skill_projection/windows.rs"]
 mod windows_projection;
 
-const GIT_EXCLUDE_BEGIN: &str = "# BEGIN ROVAI MANAGED SKILL PROJECTIONS";
-const GIT_EXCLUDE_END: &str = "# END ROVAI MANAGED SKILL PROJECTIONS";
-const MANAGED_GIT_EXCLUDE_MARKERS: [(&str, &str); 3] = [
-    (GIT_EXCLUDE_BEGIN, GIT_EXCLUDE_END),
-    (
-        "# BEGIN HORIZONWARD MANAGED SKILL PROJECTIONS",
-        "# END HORIZONWARD MANAGED SKILL PROJECTIONS",
-    ),
-    (
-        "# BEGIN LUMEN MANAGED SKILL PROJECTIONS",
-        "# END LUMEN MANAGED SKILL PROJECTIONS",
-    ),
-];
+const GIT_EXCLUDE_BEGIN: &str = "# BEGIN LOOM MANAGED SKILL PROJECTIONS";
+const GIT_EXCLUDE_END: &str = "# END LOOM MANAGED SKILL PROJECTIONS";
+
+/// Only this build's own block is recognized, stripped or written. A block that
+/// another product left in `info/exclude` is ordinary project content: it is
+/// never scanned, repaired or removed.
+const MANAGED_GIT_EXCLUDE_MARKERS: [(&str, &str); 1] = [(GIT_EXCLUDE_BEGIN, GIT_EXCLUDE_END)];
 #[cfg(windows)]
 const WINDOWS_LEGACY_NAMED_CLEANUP_SKILLS: [&str; 9] = [
     "analyze-agent-codebase",
@@ -54,7 +48,7 @@ const WINDOWS_LEGACY_NAMED_CLEANUP_SKILLS: [&str; 9] = [
     "worktree",
 ];
 #[cfg(unix)]
-const MANAGED_TEMP_PREFIX: &str = ".rovai-skill-projection-";
+const MANAGED_TEMP_PREFIX: &str = ".loom-skill-projection-";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -220,11 +214,6 @@ enum EntryState {
     ProjectOwned(&'static str),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReconcileRepairPolicy {
-    PreserveProjectEntries,
-    RepairRetiredLumenLinks,
-}
 
 #[derive(Debug, Default)]
 pub struct SkillProjectionReconciler;
@@ -434,7 +423,6 @@ impl SkillProjectionReconciler {
                 execution_root,
                 &[],
                 None,
-                ReconcileRepairPolicy::PreserveProjectEntries,
             ) {
                 Ok(report) => {
                     if finish_reconciliation_state(database, &report)? {
@@ -558,7 +546,6 @@ impl SkillProjectionReconciler {
             &execution_root,
             &required_delivery_groups,
             None,
-            ReconcileRepairPolicy::PreserveProjectEntries,
         )?;
         if finish_reconciliation_state(database, &report)? {
             self.finalize_deleting_skills(database, library)?;
@@ -661,7 +648,6 @@ impl SkillProjectionReconciler {
                     Path::new(&requirement.execution_root),
                     &requirement.delivery_groups,
                     None,
-                    ReconcileRepairPolicy::RepairRetiredLumenLinks,
                 )
                 .and_then(|report| {
                     finish_reconciliation_state(database, &report)?;
@@ -741,7 +727,6 @@ impl SkillProjectionReconciler {
             &canonical_root,
             &delivery_groups.iter().copied().collect::<Vec<_>>(),
             Some(agent_run_id),
-            ReconcileRepairPolicy::PreserveProjectEntries,
         )?;
         let reconciliation_finished = finish_reconciliation_state(database, &report)?;
         #[cfg(windows)]
@@ -886,7 +871,6 @@ impl SkillProjectionReconciler {
             execution_root,
             required_delivery_groups,
             None,
-            ReconcileRepairPolicy::PreserveProjectEntries,
         )?;
         finish_reconciliation_state(database, &report)?;
         Ok(report)
@@ -899,7 +883,6 @@ impl SkillProjectionReconciler {
         execution_root: &Path,
         required_delivery_groups: &[SkillDeliveryGroupKey],
         ignored_agent_run_id: Option<&str>,
-        repair_policy: ReconcileRepairPolicy,
     ) -> Result<SkillProjectionReport> {
         let execution_root = execution_root.canonicalize().with_context(|| {
             format!(
@@ -969,14 +952,6 @@ impl SkillProjectionReconciler {
                         .iter()
                         .any(|assignment| assignment.group_key == group_key);
                 let entry_path = native_root.join(&skill.name);
-                repair_retired_lumen_link_if_recorded(
-                    database,
-                    &execution_root_text,
-                    group_key,
-                    skill,
-                    &entry_path,
-                    repair_policy,
-                )?;
                 let state = inspect_entry(database, library, &entry_path)?;
                 let claude_observation = if desired
                     && matches!(
@@ -1343,7 +1318,7 @@ impl SkillProjectionReconciler {
                             skill,
                             observation,
                             "shadowed",
-                            "entry_owned_by_another_rovai_skill",
+                            "entry_owned_by_another_loom_skill",
                             &now,
                         )),
                         EntryState::ProjectOwned(reason) => issues.push(issue_from_observation(
@@ -2011,7 +1986,7 @@ fn reconcile_desired_entry(
             &skill.current_revision.id,
             entry_path,
             "shadowed",
-            Some("entry_owned_by_another_rovai_skill"),
+            Some("entry_owned_by_another_loom_skill"),
         ),
     }
 }
@@ -2098,92 +2073,6 @@ fn reconcile_undesired_entry(
             delete_observation(database, execution_root, group_key, &skill.id)
         }
     }
-}
-
-#[cfg(unix)]
-fn repair_retired_lumen_link_if_recorded(
-    database: &Database,
-    execution_root: &str,
-    group_key: SkillDeliveryGroupKey,
-    skill: &SkillView,
-    entry_path: &Path,
-    repair_policy: ReconcileRepairPolicy,
-) -> Result<()> {
-    if repair_policy != ReconcileRepairPolicy::RepairRetiredLumenLinks {
-        return Ok(());
-    }
-    let Some(observation) = load_observation(database, execution_root, group_key, &skill.id)?
-    else {
-        return Ok(());
-    };
-    if Path::new(&observation.entry_path) != entry_path {
-        return Ok(());
-    }
-    let metadata = match fs::symlink_metadata(entry_path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    if !metadata.file_type().is_symlink() {
-        return Ok(());
-    }
-    let raw_target = fs::read_link(entry_path)?;
-    let target = if raw_target.is_absolute() {
-        raw_target
-    } else {
-        entry_path
-            .parent()
-            .context("Skill projection entry has no parent")?
-            .join(raw_target)
-    };
-    if target
-        .components()
-        .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-    {
-        return Ok(());
-    }
-    match fs::metadata(&target) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Ok(_) | Err(_) => return Ok(()),
-    }
-    let Some(home) = dirs::home_dir() else {
-        return Ok(());
-    };
-    let retired_revision_root = home.join(".lumen/skills/revisions");
-    let Ok(relative) = target.strip_prefix(&retired_revision_root) else {
-        return Ok(());
-    };
-    let components = relative
-        .components()
-        .map(|component| match component {
-            Component::Normal(value) => value.to_str(),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>();
-    let Some([skill_id, revision_id]) = components.as_deref() else {
-        return Ok(());
-    };
-    if Uuid::parse_str(skill_id).is_err() || Uuid::parse_str(revision_id).is_err() {
-        return Ok(());
-    }
-    fs::remove_file(entry_path).with_context(|| {
-        format!(
-            "failed to remove recorded retired .lumen Skill projection {}",
-            entry_path.display()
-        )
-    })
-}
-
-#[cfg(not(unix))]
-fn repair_retired_lumen_link_if_recorded(
-    _database: &Database,
-    _execution_root: &str,
-    _group_key: SkillDeliveryGroupKey,
-    _skill: &SkillView,
-    _entry_path: &Path,
-    _repair_policy: ReconcileRepairPolicy,
-) -> Result<()> {
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -3073,7 +2962,7 @@ fn update_git_exclude(execution_root: &Path, managed_entries: &BTreeSet<PathBuf>
     let mode = fs::metadata(&exclude)
         .map(|metadata| metadata.permissions().mode() & 0o777)
         .unwrap_or(0o644);
-    let temporary = parent.join(format!(".rovai-info-exclude-{}.tmp", Uuid::new_v4()));
+    let temporary = parent.join(format!(".loom-info-exclude-{}.tmp", Uuid::new_v4()));
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -3140,7 +3029,7 @@ fn strip_managed_exclude_block(content: &str) -> Result<(String, bool)> {
             .find(|(begin, _)| line == *begin)
         {
             if expected_end.is_some() {
-                anyhow::bail!("Git info/exclude contains a nested Rovai-ai managed block");
+                anyhow::bail!("Git info/exclude contains a nested LOOM managed block");
             }
             expected_end = Some(*end);
             block_count += 1;
@@ -3151,7 +3040,7 @@ fn strip_managed_exclude_block(content: &str) -> Result<(String, bool)> {
             .any(|(_, end)| line == *end)
         {
             if expected_end != Some(line) {
-                anyhow::bail!("Git info/exclude contains an unmatched Rovai-ai end marker");
+                anyhow::bail!("Git info/exclude contains an unmatched LOOM end marker");
             }
             expected_end = None;
             continue;
@@ -3161,7 +3050,7 @@ fn strip_managed_exclude_block(content: &str) -> Result<(String, bool)> {
         }
     }
     if expected_end.is_some() {
-        anyhow::bail!("Git info/exclude contains an unterminated Rovai-ai managed block");
+        anyhow::bail!("Git info/exclude contains an unterminated LOOM managed block");
     }
     Ok((output, block_count > 0))
 }
@@ -3224,11 +3113,11 @@ mod slow_tests {
 
     #[test]
     fn missing_git_executable_does_not_block_non_git_skill_projection() {
-        let root = temporary_directory("rovai-projection-without-git");
+        let root = temporary_directory("loom-projection-without-git");
         let result = run_git_path_with_executable(
             &root,
             &["rev-parse", "--show-toplevel"],
-            std::ffi::OsStr::new("/missing/rovai-git"),
+            std::ffi::OsStr::new("/missing/loom-git"),
         )
         .unwrap();
         assert_eq!(result, None);
@@ -3462,17 +3351,17 @@ mod slow_tests {
     #[test]
     fn explicit_legacy_cleanup_preserves_run_launch_and_unverified_entries_on_repeat() {
         let (mut database, data) = crate::test_support::seeded_runtime_database_fast();
-        let library_root = temporary_directory("rovai-legacy-cleanup-library");
+        let library_root = temporary_directory("loom-legacy-cleanup-library");
         let library = SkillLibraryService::new(library_root.clone()).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
         let mut roots = (0..7)
             .map(|_| {
-                temporary_directory("rovai-legacy-cleanup-root")
+                temporary_directory("loom-legacy-cleanup-root")
                     .canonicalize()
                     .unwrap()
             })
             .collect::<Vec<_>>();
-        let unavailable_parent = temporary_directory("rovai-legacy-cleanup-unavailable-parent");
+        let unavailable_parent = temporary_directory("loom-legacy-cleanup-unavailable-parent");
         let unavailable_root = unavailable_parent.join("project");
         fs::create_dir(&unavailable_root).unwrap();
         roots.push(unavailable_root.canonicalize().unwrap());
@@ -3797,9 +3686,9 @@ mod slow_tests {
 
     #[test]
     fn projection_uses_minimum_native_roots_and_preserves_git_exclude_content() {
-        let root = temporary_directory("rovai-projection-root");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-root");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         initialize_git(&root);
         let exclude = root.join(".git/info/exclude");
         fs::write(&exclude, "# user rule\n/local-only\n").unwrap();
@@ -3869,9 +3758,9 @@ mod slow_tests {
 
     #[test]
     fn audit_detects_missing_managed_link_without_repairing_it() {
-        let root = temporary_directory("rovai-projection-audit-root");
-        let data = temporary_directory("rovai-projection-audit-db");
-        let library_root = temporary_directory("rovai-projection-audit-library");
+        let root = temporary_directory("loom-projection-audit-root");
+        let data = temporary_directory("loom-projection-audit-db");
+        let library_root = temporary_directory("loom-projection-audit-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         let skill =
@@ -3907,9 +3796,9 @@ mod slow_tests {
 
     #[test]
     fn run_preflight_records_project_owned_shadowing_without_overwriting_it() {
-        let root = temporary_directory("rovai-projection-exposure");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-exposure");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -3950,8 +3839,8 @@ mod slow_tests {
 
     #[test]
     fn turnless_batch_run_is_an_active_projection_reader() {
-        let root = temporary_directory("rovai-projection-batch-lock");
-        let data = temporary_directory("rovai-projection-batch-db");
+        let root = temporary_directory("loom-projection-batch-lock");
+        let data = temporary_directory("loom-projection-batch-db");
         let database = crate::test_support::fresh_schema_database_fast_at(&data);
         insert_active_run(&database, &root);
         convert_active_run_to_batch(&database);
@@ -3964,8 +3853,8 @@ mod slow_tests {
 
     #[test]
     fn waiting_native_session_is_an_active_projection_reader() {
-        let root = temporary_directory("rovai-projection-wait-lock");
-        let data = temporary_directory("rovai-projection-db");
+        let root = temporary_directory("loom-projection-wait-lock");
+        let data = temporary_directory("loom-projection-db");
         let database = crate::test_support::fresh_schema_database_fast_at(&data);
         insert_active_run(&database, &root);
         database
@@ -3997,9 +3886,9 @@ mod slow_tests {
 
     #[test]
     fn project_owned_entry_wins_and_lost_observation_is_rebuilt_safely() {
-        let root = temporary_directory("rovai-projection-conflict");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-conflict");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -4068,10 +3957,10 @@ mod slow_tests {
 
     #[test]
     fn imported_delete_finishes_after_current_root_reconcile_removes_the_projection() {
-        let root = temporary_directory("rovai-projection-delete");
-        let source = temporary_directory("rovai-projection-source");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-delete");
+        let source = temporary_directory("loom-projection-source");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         let skill = import_skill(&mut database, &library, &source, "delete-me");
@@ -4123,9 +4012,9 @@ mod slow_tests {
 
     #[test]
     fn disabling_marks_projection_dirty_without_touching_the_execution_root() {
-        let root = temporary_directory("rovai-projection-dirty");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-dirty");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -4174,9 +4063,9 @@ mod slow_tests {
 
     #[test]
     fn new_run_does_not_reconcile_legacy_projection_while_an_older_run_continues() {
-        let root = temporary_directory("rovai-projection-new-run-latest");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-new-run-latest");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -4235,10 +4124,10 @@ mod slow_tests {
 
     #[test]
     fn new_run_does_not_project_a_new_revision_into_an_older_execution_root() {
-        let root = temporary_directory("rovai-projection-new-revision");
-        let source = temporary_directory("rovai-projection-source");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-new-revision");
+        let source = temporary_directory("loom-projection-source");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         let original = import_skill(&mut database, &library, &source, "revision-change");
@@ -4301,9 +4190,9 @@ mod slow_tests {
 
     #[test]
     fn observation_history_does_not_schedule_an_execution_root() {
-        let root = temporary_directory("rovai-projection-observation-only");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-observation-only");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -4326,10 +4215,10 @@ mod slow_tests {
 
     #[test]
     fn startup_access_sync_records_a_missing_removed_root_without_resolving_it() {
-        let data = temporary_directory("rovai-projection-db");
+        let data = temporary_directory("loom-projection-db");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let missing = std::env::temp_dir()
-            .join(format!("rovai-removed-missing-{}", Uuid::new_v4()))
+            .join(format!("loom-removed-missing-{}", Uuid::new_v4()))
             .to_string_lossy()
             .to_string();
         assert!(!Path::new(&missing).exists());
@@ -4348,10 +4237,10 @@ mod slow_tests {
 
     #[test]
     fn startup_access_sync_does_not_turn_db_only_dirty_state_into_removed_root_cleanup() {
-        let data = temporary_directory("rovai-projection-db");
+        let data = temporary_directory("loom-projection-db");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let missing = std::env::temp_dir()
-            .join(format!("rovai-removed-dirty-missing-{}", Uuid::new_v4()))
+            .join(format!("loom-removed-dirty-missing-{}", Uuid::new_v4()))
             .to_string_lossy()
             .to_string();
         assert!(!Path::new(&missing).exists());
@@ -4379,10 +4268,10 @@ mod slow_tests {
 
     #[test]
     fn startup_access_sync_restores_mislabelled_project_without_removing_its_legacy_entry() {
-        let root = temporary_directory("rovai-projection-mislabelled-root");
+        let root = temporary_directory("loom-projection-mislabelled-root");
         let canonical_root = root.canonicalize().unwrap();
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -4405,7 +4294,7 @@ mod slow_tests {
             true,
         )
         .unwrap();
-        let actual_removed = temporary_directory("rovai-projection-actual-removed")
+        let actual_removed = temporary_directory("loom-projection-actual-removed")
             .canonicalize()
             .unwrap()
             .to_string_lossy()
@@ -4448,10 +4337,10 @@ mod slow_tests {
 
     #[test]
     fn removed_root_waits_for_its_active_run_cleans_once_and_restores_without_resolving() {
-        let root = temporary_directory("rovai-projection-removed-root");
+        let root = temporary_directory("loom-projection-removed-root");
         let canonical_root = root.canonicalize().unwrap();
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -4510,9 +4399,9 @@ mod slow_tests {
 
     #[test]
     fn run_preflight_repairs_a_deleted_managed_projection() {
-        let root = temporary_directory("rovai-projection-preflight-repair");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-preflight-repair");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -4544,9 +4433,9 @@ mod slow_tests {
 
     #[test]
     fn run_preflight_rejects_a_corrupted_library_revision() {
-        let root = temporary_directory("rovai-projection-preflight-corrupted");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-preflight-corrupted");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         let skill =
@@ -4576,10 +4465,10 @@ mod slow_tests {
     }
 
     #[test]
-    fn explicit_reconciliation_unions_active_adapters_and_repairs_recorded_lumen_links() {
-        let root = temporary_directory("rovai-projection-known-root");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+    fn explicit_reconciliation_unions_active_adapters_and_preserves_foreign_links() {
+        let root = temporary_directory("loom-projection-known-root");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         let skill = install_official_and_assign(
@@ -4700,13 +4589,15 @@ mod slow_tests {
 
         let codex_entry = root.join(".codex/skills/analyze-agent-codebase");
         fs::remove_file(&codex_entry).unwrap();
-        let old_lumen_target = dirs::home_dir()
-            .unwrap()
-            .join(".lumen/skills/revisions")
+        // A store this build does not own: any path outside the LOOM Skill
+        // Library. Nothing here may be adopted, rewritten or deleted.
+        let foreign_target = std::env::temp_dir()
+            .join(format!("foreign-skill-store-{}", Uuid::new_v4()))
+            .join("revisions")
             .join(Uuid::new_v4().to_string())
             .join(Uuid::new_v4().to_string());
-        assert!(!old_lumen_target.exists());
-        symlink(&old_lumen_target, &codex_entry).unwrap();
+        assert!(!foreign_target.exists());
+        symlink(&foreign_target, &codex_entry).unwrap();
 
         let automatic_report = SkillProjectionReconciler
             .reconcile_root(
@@ -4716,7 +4607,7 @@ mod slow_tests {
                 &[SkillDeliveryGroupKey::Codex],
             )
             .unwrap();
-        assert_eq!(fs::read_link(&codex_entry).unwrap(), old_lumen_target);
+        assert_eq!(fs::read_link(&codex_entry).unwrap(), foreign_target);
         assert!(automatic_report.observations.iter().any(|observation| {
             observation.group_key == SkillDeliveryGroupKey::Codex
                 && observation.skill_id == skill.id
@@ -4724,20 +4615,25 @@ mod slow_tests {
                 && observation.last_error_code.as_deref() == Some("broken_or_unavailable_symlink")
         }));
 
-        SkillProjectionReconciler
+        // The explicit Diagnostics reconciliation must reach the same verdict:
+        // it never removes or overwrites an entry pointing outside our layout.
+        let explicit_report = SkillProjectionReconciler
             .reconcile_known_roots(&mut database, &library)
             .unwrap();
         assert_eq!(
-            codex_entry.canonicalize().unwrap(),
-            library
-                .revision_content_path(&skill.id, &skill.current_revision.id)
-                .canonicalize()
-                .unwrap()
+            fs::read_link(&codex_entry).unwrap(),
+            foreign_target,
+            "explicit reconciliation must preserve a foreign projection entry"
         );
+        assert!(explicit_report.iter().flat_map(|report| &report.observations).any(
+            |observation| observation.skill_id == skill.id
+                && observation.last_error_code.as_deref()
+                    == Some("broken_or_unavailable_symlink")
+        ));
 
         fs::remove_file(&codex_entry).unwrap();
         let external_broken_target =
-            std::env::temp_dir().join(format!("rovai-external-broken-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-external-broken-{}", Uuid::new_v4()));
         symlink(&external_broken_target, &codex_entry).unwrap();
         SkillProjectionReconciler
             .reconcile_known_roots(&mut database, &library)
@@ -4745,15 +4641,15 @@ mod slow_tests {
         assert_eq!(
             fs::read_link(&codex_entry).unwrap(),
             external_broken_target,
-            "explicit repair must preserve broken links outside the retired .lumen revision tree"
+            "explicit reconciliation must preserve broken links outside the LOOM library"
         );
     }
 
     #[test]
     fn opencode_and_copilot_reuse_a_healthy_claude_projection_then_fall_back() {
-        let root = temporary_directory("rovai-projection-overlap");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-overlap");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(
@@ -4827,9 +4723,9 @@ mod slow_tests {
 
     #[test]
     fn agents_native_duplicate_is_observed_but_never_managed() {
-        let root = temporary_directory("rovai-projection-native-duplicate");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+        let root = temporary_directory("loom-projection-native-duplicate");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);
@@ -4873,27 +4769,26 @@ mod slow_tests {
             strip_managed_exclude_block(&with_block).unwrap(),
             ("# user rule\n\n/local-only\n\n".to_string(), true)
         );
-        let legacy_blocks = concat!(
-            "# BEGIN HORIZONWARD MANAGED SKILL PROJECTIONS\n",
+        let foreign_blocks = concat!(
+            "# BEGIN FOREIGN MANAGED SKILL PROJECTIONS\n",
             "/.agents/skills/recent\n",
-            "# END HORIZONWARD MANAGED SKILL PROJECTIONS\n",
-            "# BEGIN LUMEN MANAGED SKILL PROJECTIONS\n",
-            "/.agents/skills/old\n",
-            "# END LUMEN MANAGED SKILL PROJECTIONS\n",
+            "# END FOREIGN MANAGED SKILL PROJECTIONS\n",
             "/user-owned\n",
         );
+        // Another product's block is project content: it is never recognized,
+        // nested-checked or stripped by this build.
         assert_eq!(
-            strip_managed_exclude_block(legacy_blocks).unwrap(),
-            ("/user-owned\n".to_string(), true)
+            strip_managed_exclude_block(foreign_blocks).unwrap(),
+            (foreign_blocks.to_string(), false)
         );
     }
 
     #[test]
-    fn replaced_external_symlink_is_never_removed_as_a_rovai_projection() {
-        let root = temporary_directory("rovai-projection-external-link");
-        let external = temporary_directory("rovai-projection-external-target");
-        let data = temporary_directory("rovai-projection-db");
-        let library_root = temporary_directory("rovai-projection-library");
+    fn replaced_external_symlink_is_never_removed_as_a_loom_projection() {
+        let root = temporary_directory("loom-projection-external-link");
+        let external = temporary_directory("loom-projection-external-target");
+        let data = temporary_directory("loom-projection-db");
+        let library_root = temporary_directory("loom-projection-library");
         let mut database = crate::test_support::fresh_schema_database_fast_at(&data);
         let library = SkillLibraryService::new(library_root).unwrap();
         install_official_and_assign(&mut database, &library, &[SkillDeliveryGroupKey::Codex]);

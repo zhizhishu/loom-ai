@@ -82,13 +82,13 @@ const TENANT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const TENANT_MAX_USER_ID: usize = 64;
 const TENANT_MAX_RELATED_PATH_BYTES: usize = 4096;
 
-/// The only database file names this module admits.
+/// The only database file name this module admits.
 ///
-/// `rovai.sqlite` is the preferred name and `lumen.sqlite` the admitted legacy name
-/// (`crates/loom-core/src/database_admission.rs:29-35`,
-/// `crates/loom-core/src/db.rs:8263-8267`). Anything else is not ours to read, and
-/// two admitted files in one directory is an ambiguous authority, so it fails closed.
-pub const TENANT_DATABASE_ADMISSION_NAMES: [&str; 2] = ["rovai.sqlite", "lumen.sqlite"];
+/// `loom.sqlite` is the current name (`crates/loom-core/src/storage_layout.rs`,
+/// `crates/loom-core/src/database_admission.rs`). Anything else is not ours to
+/// read, and two admitted files in one directory is an ambiguous authority, so it
+/// fails closed.
+pub const TENANT_DATABASE_ADMISSION_NAMES: [&str; 1] = ["loom.sqlite"];
 
 /// Managed blob layout, mirrored from
 /// `crates/loom-core/src/managed_blob.rs:59` (`<data_dir>/managed-blobs`) and
@@ -2241,12 +2241,12 @@ mod tests {
         assert!(business_file_prefix("attachments/abc").is_ok());
         // Environment, credentials, the whole core directory and home are refused.
         for refused in [
-            "core/rovai.sqlite",
-            "core/lumen.sqlite",
+            "core/loom.sqlite",
+            "core/loom.sqlite-wal",
             "core/managed-blobs/sha256/ab/x",
             "home/.ssh/id_ed25519",
             ".env",
-            "../users/other/core/lumen.sqlite",
+            "../users/other/core/loom.sqlite",
             "/etc/passwd",
             "skills/x",
             "",
@@ -2270,11 +2270,15 @@ mod tests {
 
     #[test]
     fn database_admission_accepts_only_the_real_names() {
-        assert_eq!(TENANT_DATABASE_ADMISSION_NAMES, ["rovai.sqlite", "lumen.sqlite"]);
-        // No glob and no guessing: an unlisted name is simply not admitted.
+        assert_eq!(TENANT_DATABASE_ADMISSION_NAMES, ["loom.sqlite"]);
+        // No glob and no guessing: an unlisted name is simply not admitted, and a
+        // pre-rename database file is not scanned, opened or migrated.
         assert!(!TENANT_DATABASE_ADMISSION_NAMES
             .iter()
             .any(|name| name.contains('*')));
+        for legacy in ["legacy.sqlite", "core/legacy.sqlite", "loom.sqlite-wal"] {
+            assert!(!TENANT_DATABASE_ADMISSION_NAMES.contains(&legacy));
+        }
     }
 
     #[test]

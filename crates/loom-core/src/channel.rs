@@ -2046,8 +2046,8 @@ impl ChannelService {
                            trigger_principal.display_name,
                            CASE trigger_message.author_type
                                WHEN 'user' THEN 'Owner'
-                               WHEN 'system' THEN 'Rovai'
-                               ELSE 'Rovai'
+                               WHEN 'system' THEN 'LOOM'
+                               ELSE 'LOOM'
                            END
                        ),
                        COALESCE(trigger_message.created_at, run.created_at),
@@ -2055,7 +2055,7 @@ impl ChannelService {
                            WHEN '{provider}' THEN '飞书'
                            WHEN 'lark' THEN 'Lark'
                            WHEN 'dingtalk' THEN '钉钉'
-                           ELSE 'Rovai'
+                           ELSE 'LOOM'
                        END,
                        history_console.terminal_snapshot_json
                 FROM agent_run AS run
@@ -5046,7 +5046,7 @@ impl ChannelService {
             let Some((owner_principal_id, owner_display_name)) = owner else {
                 return Ok(rejected(
                     "owner_identity_unverified",
-                    "This Bot cannot prove the connected Rovai owner identity",
+                    "This Bot cannot prove the connected LOOM owner identity",
                 ));
             };
             let app_targets_agent: bool = transaction.query_row(
@@ -5448,7 +5448,7 @@ impl ChannelService {
             let FeishuOwnerClassification::Owner { principal_id } = owner else {
                 return Ok(rejected(
                     "channel.owner_required",
-                    "Only the verified Rovai owner can trigger a channel human message",
+                    "Only the verified LOOM owner can trigger a channel human message",
                 ));
             };
             let target_agent_ids = resolve_observation_targets(transaction, &envelope.payload)?;
@@ -6292,7 +6292,7 @@ impl ChannelService {
             )? {
                 return Ok(rejected(
                     "channel.binding.owner_required",
-                    "Only the verified Rovai owner can operate this project card",
+                    "Only the verified LOOM owner can operate this project card",
                 ));
             }
             if pending.status != "pending" {
@@ -6451,7 +6451,7 @@ impl ChannelService {
                     return Ok(CommandHandlerResult::rejected(
                         "channel.project_unavailable",
                         json!({
-                            "message": "The selected Rovai project is no longer available",
+                            "message": "The selected LOOM project is no longer available",
                             "pendingBindingId": pending.id,
                             "expectedVersion": next_version,
                             "projectOptions": project_options,
@@ -6469,7 +6469,7 @@ impl ChannelService {
                     return Ok(CommandHandlerResult::rejected(
                         "channel.project_unavailable",
                         json!({
-                            "message": "The selected Rovai project directory is unavailable",
+                            "message": "The selected LOOM project directory is unavailable",
                             "pendingBindingId": pending.id,
                             "expectedVersion": next_version,
                             "projectOptions": project_options,
@@ -6780,7 +6780,7 @@ impl ChannelService {
             let Some(owner_principal_id) = projection.owner_principal_id.as_deref() else {
                 return Ok(rejected(
                     "channel.execution_console.owner_required",
-                    "Only the verified Rovai Owner can operate this execution console card",
+                    "Only the verified LOOM Owner can operate this execution console card",
                 ));
             };
             let now = Utc::now().to_rfc3339();
@@ -6796,7 +6796,7 @@ impl ChannelService {
             )? {
                 return Ok(rejected(
                     "channel.execution_console.owner_required",
-                    "Only the verified Rovai Owner can operate this execution console card",
+                    "Only the verified LOOM Owner can operate this execution console card",
                 ));
             }
             if projection.state != "terminal_sealed"
@@ -6879,7 +6879,7 @@ impl ChannelService {
             let Some(owner_principal_id) = projection.owner_principal_id.as_deref() else {
                 return Ok(rejected(
                     "channel.execution_console.owner_required",
-                    "Only the verified Rovai Owner can operate this execution console card",
+                    "Only the verified LOOM Owner can operate this execution console card",
                 ));
             };
             let now = Utc::now().to_rfc3339();
@@ -6895,7 +6895,7 @@ impl ChannelService {
             )? {
                 return Ok(rejected(
                     "channel.execution_console.owner_required",
-                    "Only the verified Rovai Owner can operate this execution console card",
+                    "Only the verified LOOM Owner can operate this execution console card",
                 ));
             }
             Ok(CommandHandlerResult::accepted(
@@ -6964,7 +6964,7 @@ impl ChannelService {
             let Some(owner_principal_id) = projection.owner_principal_id.as_deref() else {
                 return Ok(rejected(
                     "channel.execution_console.owner_required",
-                    "Only the verified Rovai Owner can stop this AgentRun",
+                    "Only the verified LOOM Owner can stop this AgentRun",
                 ));
             };
             let now = Utc::now().to_rfc3339();
@@ -6980,7 +6980,7 @@ impl ChannelService {
             )? {
                 return Ok(rejected(
                     "channel.execution_console.owner_required",
-                    "Only the verified Rovai Owner can stop this AgentRun",
+                    "Only the verified LOOM Owner can stop this AgentRun",
                 ));
             }
             if matches!(
@@ -19121,7 +19121,7 @@ mod tests {
         }
         assert_eq!(claim_waiting_runs(&mut database).len(), 1);
 
-        // A public `rovai send` in this bound Camp has no inbound Request. Its
+        // A public `loom send` in this bound Camp has no inbound Request. Its
         // private DingTalk recipient must still resolve to a user ID, not chat ID.
         let (binding_id, source_message_id): (String, String) = database
             .connection()

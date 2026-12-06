@@ -23,7 +23,7 @@ const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
 const SETTLEMENT_GRACE: Duration = Duration::from_secs(5);
-const CONTEXT_ENV: &str = "ROVAI_APP_AUTOMATION_CONTEXT";
+const CONTEXT_ENV: &str = "LOOM_APP_AUTOMATION_CONTEXT";
 
 #[derive(Debug)]
 struct CliError {
@@ -1470,8 +1470,8 @@ async fn invoke(operation: &str, params: Value) -> Result<Value> {
         LocalIpcClientStream::connect(&context.endpoint),
     )
     .await
-    .map_err(|_| CliError::new("app_not_running", "Rovai Desktop is not responding."))?
-    .map_err(|_| CliError::new("app_not_running", "Rovai Desktop is not running."))?;
+    .map_err(|_| CliError::new("app_not_running", "LOOM Desktop is not responding."))?
+    .map_err(|_| CliError::new("app_not_running", "LOOM Desktop is not running."))?;
     tokio::time::timeout(REQUEST_TIMEOUT, async {
         stream.write_all(&serialized).await?;
         stream.write_all(b"\n").await?;
@@ -1509,23 +1509,36 @@ async fn invoke(operation: &str, params: Value) -> Result<Value> {
     }
 }
 
+/// The single CLI-visible Automation context location under the host data
+/// root. The Windows host resolves `%LOCALAPPDATA%\LOOM`, so the leaf names
+/// below are the frozen contract between Desktop and this CLI.
+fn automation_context_path(data_root: &Path) -> PathBuf {
+    data_root
+        .join("LOOM")
+        .join("automation-v1")
+        .join("connection-v1.json")
+}
+
+/// Trial journals live beside the context, never inside the Core data
+/// directory: the CLI must not write into an authority root it does not own.
+fn trial_journal_root(data_root: &Path) -> PathBuf {
+    data_root.join("LOOM").join("automation-v1").join("trials")
+}
+
 fn load_automation_context() -> Result<AutomationContext> {
+    // The Desktop writes its Automation context under the Windows
+    // `%LOCALAPPDATA%\LOOM` host layout, so the convention fallback resolves
+    // the same Known Folder instead of the roaming profile.
     let path = env::var_os(CONTEXT_ENV)
         .map(PathBuf::from)
-        .or_else(|| {
-            dirs::data_dir().map(|root| {
-                root.join("Rovai AI")
-                    .join("automation-v1")
-                    .join("connection-v1.json")
-            })
-        })
-        .ok_or_else(|| CliError::new("app_not_running", "Rovai Desktop is not running."))?;
+        .or_else(|| dirs::data_local_dir().map(|root| automation_context_path(&root)))
+        .ok_or_else(|| CliError::new("app_not_running", "LOOM Desktop is not running."))?;
     let raw = fs::read(&path)
-        .map_err(|_| CliError::new("app_not_running", "Rovai Desktop is not running."))?;
+        .map_err(|_| CliError::new("app_not_running", "LOOM Desktop is not running."))?;
     let context: AutomationContext = serde_json::from_slice(&raw).map_err(|_| {
         CliError::new(
             "automation_context_invalid",
-            "The Rovai Desktop Automation context is invalid.",
+            "The LOOM Desktop Automation context is invalid.",
         )
     })?;
     if context.contract_version != AUTOMATION_CONTRACT_VERSION
@@ -1872,11 +1885,8 @@ fn write_trial_bundle(
 }
 
 fn trial_journal_path(trial_id: &str) -> Result<PathBuf> {
-    let root = dirs::data_dir()
-        .context("User data directory is unavailable")?
-        .join("Rovai AI")
-        .join("automation-v1")
-        .join("trials");
+    let data_root = dirs::data_local_dir().context("User data directory is unavailable")?;
+    let root = trial_journal_root(&data_root);
     fs::create_dir_all(&root)?;
     restrict_private_directory(&root)?;
     Ok(root.join(format!("{trial_id}.journal.json")))
@@ -1928,18 +1938,59 @@ mod tests {
     #[cfg(windows)]
     use super::atomic_write_private_json;
     use super::{
-        Flags, camp_create_params, command_result_exit_code, event_belongs_to_run,
-        launch_result_exit_code, member_create_params, member_runtime_set_params,
-        parse_duration_seconds, terminal_exit_code, terminal_status, trace_export_params,
+        Flags, automation_context_path, camp_create_params, command_result_exit_code,
+        event_belongs_to_run, launch_result_exit_code, member_create_params,
+        member_runtime_set_params, parse_duration_seconds, terminal_exit_code, terminal_status,
+        trace_export_params, trial_journal_root,
     };
     use loom_core::agent_profile::AdapterKind;
     use serde_json::json;
+    use std::path::Path;
+
+    #[test]
+    fn cli_automation_layout_is_loom_scoped_under_the_host_data_root() {
+        let root = Path::new("host-data-root");
+        assert_eq!(
+            automation_context_path(root),
+            root.join("LOOM")
+                .join("automation-v1")
+                .join("connection-v1.json")
+        );
+        assert_eq!(
+            trial_journal_root(root),
+            root.join("LOOM").join("automation-v1").join("trials")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cli_layout_uses_the_local_app_data_known_folder() {
+        let Some(root) = dirs::data_local_dir() else {
+            return;
+        };
+        let context = automation_context_path(&root);
+        assert!(context.starts_with(&root));
+        let leaf = |offset: usize| {
+            context
+                .components()
+                .rev()
+                .nth(offset)
+                .unwrap()
+                .as_os_str()
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(leaf(0), "connection-v1.json");
+        assert_eq!(leaf(1), "automation-v1");
+        assert_eq!(leaf(2), "LOOM");
+        assert_eq!(trial_journal_root(&root).parent(), Some(context.parent().unwrap()));
+    }
 
     #[cfg(windows)]
     #[test]
     fn atomic_private_journal_write_does_not_open_a_windows_directory_as_a_file() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-automation-journal-test-{}",
+            "loom-automation-journal-test-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir(&directory).unwrap();

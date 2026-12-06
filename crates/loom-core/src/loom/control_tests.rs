@@ -3822,7 +3822,7 @@ fn select_remote_node(
                                            worktree_path,working_directory,base_branch,branch,
                                            base_sha,preparation_token,preparation_kind,generation,
                                            state,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?5,?6,?5,?5,'main','rovai/mission/remote','base',
+             VALUES(?1,?2,?3,?4,?5,?5,?6,?5,?5,'main','loom/mission/remote','base',
                     'loom-remote-preparation','create',1,'ready',?7,?7)",
             params![
                 workspace_id,
@@ -3877,7 +3877,7 @@ fn mission_batch_workspaces(
     };
     let fact = serde_json::json!({
         "workingDirectory": project_path,
-        "branch": "rovai/mission/fixture",
+        "branch": "loom/mission/fixture",
     });
     let prepared =
         crate::delivery_queue::capture_prepared_batch_workspace(database, camp_id, workspace, fact)

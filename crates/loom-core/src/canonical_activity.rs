@@ -634,7 +634,7 @@ mod tests {
                     "source": "runtime_reported",
                     "status": "available",
                     "operationKind": "write",
-                    "path": "rovai-runtime-validation/qoder-cli.txt"
+                    "path": "loom-runtime-validation/qoder-cli.txt"
                 },
                 "runtimeDiff": null
             }),

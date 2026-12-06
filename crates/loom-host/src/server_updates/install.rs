@@ -26,19 +26,59 @@ pub(super) struct Handoff {
     pipe: std::process::ChildStdin,
 }
 
-/// The program an existing installation actually runs. Packages renamed the
-/// executable from `rovai-server` to `loom-server`, so an update must read, lease,
-/// and fall back to whichever name the installed root still carries. The new
-/// program after a successful switch is always `loom-server`.
-fn active_program(root: &Path) -> Option<PathBuf> {
-    ["loom-server", "rovai-server"]
-        .into_iter()
-        .map(|name| root.join(program(name)))
-        .find(|path| path.is_file())
+/// The one program name an installed root runs and an update leases. The switch
+/// to `loom-server` is a hard cut: a root that only carries a pre-rename program
+/// is not an update target, so the lease below fails closed instead of switching
+/// a package this contract never installed.
+fn existing_program(root: &Path) -> PathBuf {
+    root.join(program("loom-server"))
 }
 
-fn existing_program(root: &Path) -> PathBuf {
-    active_program(root).unwrap_or_else(|| root.join(program("loom-server")))
+/// What one program directory is allowed to prove about its installer owner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnerMarker {
+    /// Installer-owned `revisions/<rev>`: the marker must exist.
+    Required,
+    /// Portable package directory: no marker is expected, but a marker that is
+    /// present must still name this product.
+    Optional,
+}
+
+/// Admits one program directory only when it can prove this product owns it.
+///
+/// `symlink_metadata` is the only reader. A symlink is refused even when it
+/// dangles: `Path::try_exists` follows links and would answer `false` for a
+/// dangling marker, which must fail closed instead of reading as "no marker".
+/// Nothing here scans a parent or sibling directory for another brand's layout,
+/// and an explicit non-empty target without the current LOOM marker is refused.
+fn require_installation_owner(parent: &Path, marker: OwnerMarker) -> Result<()> {
+    let path = parent.join("INSTALLER-V1");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            ensure!(
+                marker == OwnerMarker::Optional,
+                "unknown installation owner"
+            );
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(anyhow::Error::new(error)
+                .context("installation marker is unreadable"));
+        }
+    };
+    ensure!(
+        metadata.is_file() && !metadata.file_type().is_symlink(),
+        "unknown installation owner"
+    );
+    ensure!(
+        fs::read_to_string(&path)
+            .context("installation marker is unreadable")?
+            .trim()
+            == "loom-server",
+        "unknown installation owner"
+    );
+    Ok(())
 }
 
 /// Releases the advisory lock explicitly before closing the file. On Unix a
@@ -70,6 +110,12 @@ pub(super) fn prepare(
 ) -> Result<Prepared> {
     let expected_info = fs::read_to_string(root.join("package-info"))
         .context("Updates require a complete installed Server package")?;
+    // Provenance before anything is staged: only a root that already runs the
+    // current program is an update target.
+    ensure!(
+        existing_program(root).is_file(),
+        "Updates require the installed LOOM program"
+    );
     ensure!(
         expected_info
             .lines()
@@ -161,10 +207,8 @@ pub(super) fn prepare(
             .parent()
             .and_then(Path::parent)
             .context("managed installation root")?;
-        ensure!(
-            fs::read_to_string(parent.join("INSTALLER-V1"))?.trim() == "rovai-server",
-            "unknown installation owner"
-        );
+        // Installer-owned roots must carry the marker, exactly as before.
+        require_installation_owner(parent, OwnerMarker::Required)?;
         Some(parent.to_owned())
     } else {
         None
@@ -172,7 +216,11 @@ pub(super) fn prepare(
     let parent = managed_prefix
         .as_deref()
         .unwrap_or(root.parent().context("program parent")?);
-    let incoming = parent.join(format!(".rovai-update-{}", loom_web::new_token()?));
+    if managed_prefix.is_none() {
+        // Portable packages carry no marker; installer-owned roots must.
+        require_installation_owner(parent, OwnerMarker::Optional)?;
+    }
+    let incoming = parent.join(format!(".loom-update-{}", loom_web::new_token()?));
     let result = copy_tree(&payload, &incoming);
     if result.is_err() {
         let _ = fs::remove_dir_all(&incoming);
@@ -224,7 +272,7 @@ impl Prepared {
         #[cfg(windows)]
         let pipe = {
             use std::os::windows::process::CommandExt;
-            let executable = self.staging.join("rovai-update-helper.exe");
+            let executable = self.staging.join("loom-update-helper.exe");
             let _ = fs::remove_file(self.staging.join("helper-ready"));
             fs::copy(std::env::current_exe()?, &executable)?;
             let mut child = Command::new(executable)
@@ -271,13 +319,22 @@ impl Prepared {
             .managed_prefix
             .as_deref()
             .unwrap_or(self.root.parent().context("program parent")?);
+        // Re-validate the owner at switch time, not only at staging time.
+        require_installation_owner(
+            parent,
+            if self.managed_prefix.is_some() {
+                OwnerMarker::Required
+            } else {
+                OwnerMarker::Optional
+            },
+        )?;
         let _update_lock = ScopedFileLock::acquire(
             fs::OpenOptions::new()
                 .read(true)
                 .write(true)
                 .create(true)
                 .truncate(false)
-                .open(parent.join(".rovai-update.lock"))?,
+                .open(parent.join(".loom-update.lock"))?,
         )
         .context("another Server update is in progress")?;
         #[cfg(windows)]
@@ -286,10 +343,6 @@ impl Prepared {
             if self.root.file_name().is_some_and(|name| name == "current")
                 && parent.join("INSTALLER-V1").is_file()
             {
-                ensure!(
-                    fs::read_to_string(parent.join("INSTALLER-V1"))?.trim() == "rovai-server",
-                    "unknown installation owner"
-                );
                 Some(
                     fs::OpenOptions::new()
                         .read(true)
@@ -334,7 +387,7 @@ impl Prepared {
         // still prevent the directory move if an instance starts during this switch.
         #[cfg(windows)]
         drop(_program_lease);
-        let backup = parent.join(format!(".rovai-previous-{}", loom_web::new_token()?));
+        let backup = parent.join(format!(".loom-previous-{}", loom_web::new_token()?));
         switch_directory(&self.root, &self.incoming, &backup)?;
         Ok(self.root.join(program("loom-server")))
     }
@@ -463,7 +516,7 @@ mod tests {
     #[test]
     fn directory_switch_restores_old_program_on_failure_and_retains_it_on_success() {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-update-switch-{}",
+            "loom-update-switch-{}",
             loom_web::new_token().unwrap()
         ));
         let root = fixture.join("program");
@@ -517,6 +570,23 @@ mod tests {
                 arguments: vec![],
                 data: fixture.clone(),
             };
+            // An installer-owned root must carry the marker. Without it, or with
+            // another brand's value, the switch is refused and nothing changes.
+            assert!(
+                prepared.apply().is_err(),
+                "a managed root without the marker is not owned"
+            );
+            for foreign in ["other-installer", "loom-personal"] {
+                fs::write(prefix.join("INSTALLER-V1"), format!("{foreign}\n")).unwrap();
+                assert!(prepared.apply().is_err(), "{foreign} is not our marker");
+                assert_eq!(
+                    fs::canonicalize(prefix.join("current")).unwrap(),
+                    prepared.root
+                );
+                assert_eq!(fs::read_to_string(old.join("package-info")).unwrap(), "old");
+                assert!(!prefix.join("revisions/new").exists());
+            }
+            fs::write(prefix.join("INSTALLER-V1"), "loom-server\n").unwrap();
             fs::create_dir(prefix.join(".install-lock")).unwrap();
             assert!(
                 prepared.apply().is_err(),
@@ -544,30 +614,25 @@ mod tests {
         fs::remove_dir_all(fixture).unwrap();
     }
 
-    // The rename to `loom-server` cannot strand an installed pre-rename package:
-    // the lease, the failed-apply relaunch, and the Windows helper all act on the
-    // program the installed root really carries, while a success lands on loom-server.
+    // The switch to `loom-server` is a hard cut: a root carrying only some other
+    // installer's program is not an update target. The lease must fail closed,
+    // leave that root untouched, and never fabricate a program to fall back to.
     #[test]
-    fn pre_rename_rovai_server_install_can_apply_and_fall_back_to_its_own_program() {
+    fn only_the_loom_program_name_is_an_update_target() {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-update-legacy-program-{}",
+            "loom-update-foreign-program-{}",
             loom_web::new_token().unwrap()
         ));
         let root = fixture.join("program");
         let incoming = fixture.join("incoming");
         fs::create_dir_all(&root).unwrap();
         fs::create_dir_all(&incoming).unwrap();
-        // Only the pre-rename executable exists in the installed root.
-        fs::write(root.join(program("rovai-server")), "old").unwrap();
+        // Only a foreign program exists in the installed root.
+        fs::write(root.join(program("other-server")), "old").unwrap();
         fs::write(root.join("package-info"), "old").unwrap();
         fs::write(incoming.join(program("loom-server")), "new").unwrap();
         fs::write(incoming.join("package-info"), "new").unwrap();
-        assert!(!root.join(program("loom-server")).exists());
-        assert_eq!(
-            active_program(&root),
-            Some(root.join(program("rovai-server")))
-        );
-        assert_eq!(existing_program(&root), root.join(program("rovai-server")));
+        assert!(!existing_program(&root).is_file());
         let prepared = Prepared {
             version: "999.0.0".into(),
             staging: fixture.clone(),
@@ -579,24 +644,132 @@ mod tests {
             arguments: vec![],
             data: fixture.clone(),
         };
-        // The lease must be taken on the installed executable, not a file that
-        // does not exist; a held lease from that path still fails the apply.
-        let blocked = fs::File::open(root.join(program("rovai-server"))).unwrap();
-        blocked.try_lock().unwrap();
+        // The lease targets an absent program, so the switch is refused rather
+        // than performed against a directory this contract does not own.
         assert!(prepared.apply().is_err());
         assert_eq!(
             fs::read_to_string(root.join("package-info")).unwrap(),
             "old"
         );
-        drop(blocked);
-        assert_eq!(prepared.apply().unwrap(), root.join(program("loom-server")));
+        assert!(root.join(program("other-server")).is_file());
+        assert!(!root.join(program("loom-server")).exists());
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
+    // Portable targets need no marker; installer-owned targets require it. A
+    // marker that is present must be a plain file naming this product, so a
+    // symlink - including one that dangles, where `try_exists` answers `false` -
+    // is refused instead of reading as "no marker". Nothing outside the named
+    // directory is read.
+    #[test]
+    fn installation_owner_requires_a_plain_current_marker() {
+        let fixture = std::env::temp_dir().join(format!(
+            "loom-update-marker-{}",
+            loom_web::new_token().unwrap()
+        ));
+        let target = fixture.join("program");
+        fs::create_dir_all(&target).unwrap();
+        // Portable: no marker is expected.
+        require_installation_owner(&target, OwnerMarker::Optional).unwrap();
+        // Installer-owned: the marker is mandatory.
+        assert!(
+            require_installation_owner(&target, OwnerMarker::Required).is_err(),
+            "a managed root without the marker must fail closed"
+        );
+        fs::write(target.join("INSTALLER-V1"), "loom-server\n").unwrap();
+        require_installation_owner(&target, OwnerMarker::Optional).unwrap();
+        require_installation_owner(&target, OwnerMarker::Required).unwrap();
+        for foreign in ["other-installer", "loom-personal", ""] {
+            fs::write(target.join("INSTALLER-V1"), format!("{foreign}\n")).unwrap();
+            assert!(
+                require_installation_owner(&target, OwnerMarker::Optional).is_err(),
+                "{foreign:?} must not be an installation owner"
+            );
+            assert!(
+                require_installation_owner(&target, OwnerMarker::Required).is_err(),
+                "{foreign:?} must not be an installation owner"
+            );
+        }
+        #[cfg(unix)]
+        {
+            fs::remove_file(target.join("INSTALLER-V1")).unwrap();
+            fs::create_dir(target.join("INSTALLER-V1")).unwrap();
+            assert!(require_installation_owner(&target, OwnerMarker::Optional).is_err());
+            fs::remove_dir(target.join("INSTALLER-V1")).unwrap();
+            let plain = fixture.join("plain-marker");
+            fs::write(&plain, "loom-server\n").unwrap();
+            std::os::unix::fs::symlink(&plain, target.join("INSTALLER-V1")).unwrap();
+            assert!(require_installation_owner(&target, OwnerMarker::Optional).is_err());
+            assert!(require_installation_owner(&target, OwnerMarker::Required).is_err());
+            fs::remove_file(target.join("INSTALLER-V1")).unwrap();
+            // A dangling link is exactly where `try_exists` answers `false`; it
+            // must still be refused instead of reading as an absent marker.
+            std::os::unix::fs::symlink(fixture.join("absent"), target.join("INSTALLER-V1"))
+                .unwrap();
+            assert!(!target.join("INSTALLER-V1").try_exists().unwrap());
+            assert!(require_installation_owner(&target, OwnerMarker::Optional).is_err());
+            assert!(require_installation_owner(&target, OwnerMarker::Required).is_err());
+        }
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
+    // The portable path stays a LOOM self-update: the switch replaces the program
+    // in place, retains the previous program as a private backup, and never reads
+    // or moves business data.
+    #[test]
+    fn a_portable_loom_install_still_updates_itself_atomically() {
+        let fixture = std::env::temp_dir().join(format!(
+            "loom-update-portable-{}",
+            loom_web::new_token().unwrap()
+        ));
+        let root = fixture.join("program");
+        let incoming = fixture.join("incoming");
+        let data = fixture.join("data");
+        for path in [&root, &incoming, &data] {
+            fs::create_dir_all(path).unwrap();
+        }
+        fs::write(root.join(program("loom-server")), "old").unwrap();
+        fs::write(root.join("package-info"), "old").unwrap();
+        fs::write(incoming.join(program("loom-server")), "new").unwrap();
+        fs::write(incoming.join("package-info"), "new").unwrap();
+        fs::write(data.join("sentinel"), "retained data").unwrap();
+        let prepared = Prepared {
+            version: "999.0.0".into(),
+            staging: fixture.clone(),
+            incoming,
+            root: root.clone(),
+            expected_info: "old".into(),
+            managed_prefix: None,
+            revision: "c".repeat(64),
+            arguments: vec![],
+            data: data.clone(),
+        };
         assert_eq!(
-            fs::read_to_string(root.join("package-info")).unwrap(),
+            prepared.apply().unwrap(),
+            root.join(program("loom-server"))
+        );
+        assert_eq!(fs::read_to_string(root.join("package-info")).unwrap(), "new");
+        assert_eq!(
+            fs::read_to_string(root.join(program("loom-server"))).unwrap(),
             "new"
         );
         assert_eq!(
-            active_program(&root),
-            Some(root.join(program("loom-server")))
+            fs::read_to_string(data.join("sentinel")).unwrap(),
+            "retained data"
+        );
+        let backup = fs::read_dir(&fixture)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".loom-previous-")
+            })
+            .expect("the previous program is retained under a private backup name");
+        assert_eq!(
+            fs::read_to_string(backup.path().join(program("loom-server"))).unwrap(),
+            "old"
         );
         fs::remove_dir_all(fixture).unwrap();
     }
@@ -608,7 +781,7 @@ mod tests {
     fn handoff_requires_settlement_then_runs_the_new_program_with_original_arguments() {
         use std::io::Write;
         const TEST: &str = "server_updates::install::tests::handoff_requires_settlement_then_runs_the_new_program_with_original_arguments";
-        if let Some(path) = std::env::var_os("ROVAI_TEST_UPDATE_PLAN") {
+        if let Some(path) = std::env::var_os("LOOM_TEST_UPDATE_PLAN") {
             let path = PathBuf::from(path);
             let plan: Prepared = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             if fs::canonicalize(std::env::current_exe().unwrap().parent().unwrap()).unwrap()
@@ -625,7 +798,7 @@ mod tests {
             return;
         }
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-update-handoff-{}",
+            "loom-update-handoff-{}",
             loom_web::new_token().unwrap()
         ));
         let root = fixture.join("program");
@@ -667,7 +840,7 @@ mod tests {
         let run = |armed: bool| {
             let mut child = Command::new(std::env::current_exe().unwrap())
                 .args(&arguments)
-                .env("ROVAI_TEST_UPDATE_PLAN", &plan)
+                .env("LOOM_TEST_UPDATE_PLAN", &plan)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())

@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn pid_version_and_restart_ledger_preserve_process_ownership() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-macos-owner-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-macos-owner-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let mut other = Command::new("/bin/sleep").arg("30").spawn().unwrap();
         let other_identity = identity(other.id() as i32).unwrap().unwrap();
@@ -406,7 +406,7 @@ mod tests {
                 "managed_process::process_tree::tests::crash_owner_helper",
                 "--nocapture",
             ])
-            .env("ROVAI_TEST_MACOS_OWNER_DIR", &directory)
+            .env("LOOM_TEST_MACOS_OWNER_DIR", &directory)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn crash_owner_helper() {
-        let Some(directory) = std::env::var_os("ROVAI_TEST_MACOS_OWNER_DIR") else {
+        let Some(directory) = std::env::var_os("LOOM_TEST_MACOS_OWNER_DIR") else {
             return;
         };
         let directory = PathBuf::from(directory);

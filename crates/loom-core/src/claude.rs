@@ -669,7 +669,7 @@ impl ClaudeCodeCliRuntimeAdapter {
         let legacy_read_only = request.permission_semantics == PermissionSemantics::CoreEnforcedV1
             && request.workspace.access == "read_only";
         let permission_mode = if legacy_read_only {
-            // `plan` also suppresses Rovai-ai's explicitly pre-authorized Team
+            // `plan` also suppresses LOOM's explicitly pre-authorized Team
             // Tool. `dontAsk` fails closed for every action that would require
             // a prompt, while `--allowedTools` below can still admit the one
             // binding-authenticated collaboration tool.
@@ -3091,7 +3091,7 @@ mod tests {
 
     fn claude_fixture() -> (PathBuf, PathBuf) {
         let root =
-            std::env::temp_dir().join(format!("rovai-claude-lifecycle-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-claude-lifecycle-{}", uuid::Uuid::new_v4()));
         loom_core::platform::private_storage::prepare_private_directory(&root).unwrap();
         let workspace = root.join("workspace");
         std::fs::create_dir(&workspace).unwrap();
@@ -3263,7 +3263,7 @@ mod tests {
     #[test]
     fn appends_complete_bootstrap_for_new_and_resumed_sessions() {
         let root =
-            std::env::temp_dir().join(format!("rovai-claude-launch-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-claude-launch-{}", uuid::Uuid::new_v4()));
         loom_core::platform::private_storage::prepare_private_directory(&root).unwrap();
         for bootstrap in ["single line", "中文\nline \"two\"", "中文\r\n100% complete"] {
             for resume in [None, Some("resume-id")] {
@@ -3742,7 +3742,7 @@ mod tests {
                 let script = root.join("claude-root.cmd");
                 std::fs::write(
                     &script,
-                    "@echo off\r\n\"%ROVAI_TEST_EXE%\" --exact managed_process::tests::windows_job_child_helper --ignored --nocapture\r\n",
+                    "@echo off\r\n\"%LOOM_TEST_EXE%\" --exact managed_process::tests::windows_job_child_helper --ignored --nocapture\r\n",
                 )
                 .unwrap();
                 Command::new(script)
@@ -3758,9 +3758,9 @@ mod tests {
             };
             command
                 .current_dir(&root)
-                .env("ROVAI_TEST_EXE", &test_exe)
-                .env("ROVAI_MANAGED_PROCESS_HELPER_MODE", "child")
-                .env("ROVAI_MANAGED_PROCESS_HELPER_FILE", &handshake);
+                .env("LOOM_TEST_EXE", &test_exe)
+                .env("LOOM_MANAGED_PROCESS_HELPER_MODE", "child")
+                .env("LOOM_MANAGED_PROCESS_HELPER_FILE", &handshake);
             let spec = ManagedProcessLaunchSpec::capture(
                 &command,
                 ManagedProcessPurpose::RuntimeOneShot,
@@ -3859,7 +3859,7 @@ mod tests {
                 .flat_map(move |fast| [false, true].map(move |resume| (explicit, fast, resume)))
         }) {
             let root = std::env::temp_dir().join(format!(
-                "rovai-claude-nonzero-structured-failure-test-{}",
+                "loom-claude-nonzero-structured-failure-test-{}",
                 uuid::Uuid::new_v4()
             ));
             let workspace = root.join("workspace");
@@ -5598,7 +5598,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Some(control.clone()),
         ));
-        let tool_input = json!({"command":"rovai send --public-only --body same"});
+        let tool_input = json!({"command":"loom send --public-only --body same"});
         let frames = [
             json!({"type":"system","subtype":"session_state_changed","session_id":session,"state":"running"}),
             json!({"type":"control_request","request_id":"approval","request":{"subtype":"can_use_tool",

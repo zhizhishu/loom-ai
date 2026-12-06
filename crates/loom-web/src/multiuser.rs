@@ -1149,7 +1149,7 @@ mod tests {
     #[test]
     fn sidecar_persists_reopens_and_fails_closed_on_corruption() {
         let root =
-            std::env::temp_dir().join(format!("rovai-multiuser-{}", crate::new_token().unwrap()));
+            std::env::temp_dir().join(format!("loom-multiuser-{}", crate::new_token().unwrap()));
         std::fs::create_dir_all(&root).unwrap();
         let store = Multiuser::open(&root, Arc::new(2usize)).unwrap();
         store.record_camp("camp-a", "owner").unwrap();

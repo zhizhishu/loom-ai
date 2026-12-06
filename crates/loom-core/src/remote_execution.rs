@@ -545,7 +545,7 @@ fn ensure_remote_installation(
         i64::try_from(catalog.installation_generation).context("remote_installation_generation")?;
     // A local probe can never execute this URI. The actual Node program remains
     // in remote_runtime_installation and the immutable FrozenRemoteTarget.
-    let local_placeholder = format!("rovai-remote://{}/{}", catalog.node_id, adapter.as_str());
+    let local_placeholder = format!("loom-remote://{}/{}", catalog.node_id, adapter.as_str());
     transaction.execute(
         "INSERT INTO adapter_installation(
             id,adapter_kind,executable_path,command_name,installation_class,source,
@@ -986,13 +986,13 @@ pub(crate) fn authority_table_available(connection: &Connection, table: &str) ->
         return Ok(true);
     }
     let contract_exists: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rovai_data_contract')",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='loom_data_contract')",
         [], |row| row.get(0),
     )?;
     if contract_exists {
         let schema: Option<i64> = connection
             .query_row(
-                "SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1",
+                "SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1",
                 [],
                 |row| row.get(0),
             )
@@ -1188,8 +1188,8 @@ mod terminal_path_tests {
         connection
             .execute_batch(
                 "
-            CREATE TABLE rovai_data_contract(singleton INTEGER,projection_schema_version INTEGER);
-            INSERT INTO rovai_data_contract VALUES(1,181);
+            CREATE TABLE loom_data_contract(singleton INTEGER,projection_schema_version INTEGER);
+            INSERT INTO loom_data_contract VALUES(1,181);
             DROP TABLE remote_runtime_installation;
         ",
             )

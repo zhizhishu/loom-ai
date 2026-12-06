@@ -6,7 +6,7 @@ use crate::{
 
 fn database() -> (Database, PathBuf) {
     let root =
-        std::env::temp_dir().join(format!("rovai-member-environment-{}", uuid::Uuid::new_v4()));
+        std::env::temp_dir().join(format!("loom-member-environment-{}", uuid::Uuid::new_v4()));
     let database = crate::test_support::fresh_schema_database_at(&root);
     (database, root)
 }

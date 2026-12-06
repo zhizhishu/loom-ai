@@ -625,7 +625,7 @@ pub fn project_structured_quote_text(
         // source collisions as well as raw ones before inserting the token.
         let source = markdown(content, &mut member_name)?;
         let projected_source = project_quote_text(&source);
-        let mut token = "ROVAICURRENTUSER".to_string();
+        let mut token = "LOOMCURRENTUSER".to_string();
         while source.contains(&token) || projected_source.contains(&token) {
             token.push('X');
         }

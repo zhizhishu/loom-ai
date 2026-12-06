@@ -1,4 +1,4 @@
-//! Two processes, two data directories: `rovai-server` dispatches `codex-cli`
+//! Two processes, two data directories: `loom-server` dispatches `codex-cli`
 //! to an outbound `loom-node`, and the node never listens.
 
 use anyhow::{Context, Result, bail};
@@ -103,7 +103,7 @@ fn acceptance_at(root: &Path) -> Result<()> {
             .stdout(Stdio::from(fs::File::create(&server_out)?))
             .stderr(Stdio::from(fs::File::create(&server_err)?))
             .spawn()
-            .context("failed to start rovai-server")?,
+            .context("failed to start loom-server")?,
     );
     let server_pid = processes.server.as_ref().unwrap().id();
 
@@ -112,13 +112,13 @@ fn acceptance_at(root: &Path) -> Result<()> {
     while !listener.exists() {
         if processes.server.as_mut().unwrap().try_wait()?.is_some() {
             bail!(
-                "rovai-server exited before listening\n{}",
+                "loom-server exited before listening\n{}",
                 fs::read_to_string(&server_err).unwrap_or_default()
             );
         }
         if ready.elapsed() > Duration::from_secs(180) {
             bail!(
-                "rovai-server did not publish a listener\n{}",
+                "loom-server did not publish a listener\n{}",
                 fs::read_to_string(&server_err).unwrap_or_default()
             );
         }
@@ -224,7 +224,7 @@ fn acceptance_at(root: &Path) -> Result<()> {
         .any(|addr| addr.starts_with("0100007F:"))
     {
         bail!(
-            "rovai-server is not listening on 127.0.0.1: {}",
+            "loom-server is not listening on 127.0.0.1: {}",
             describe_sockets(server_pid)
         );
     }

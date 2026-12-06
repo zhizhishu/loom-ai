@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 /// explicit package selection: a verified bundle leads the Pi candidate list, so
 /// a saved PATH-derived entry or a login-shell npm shim cannot displace it,
 /// while native Pi stays available as a later candidate.
-pub const EMBEDDED_PI_ROOT_ENV: &str = "ROVAI_EMBEDDED_PI_ROOT";
+pub const EMBEDDED_PI_ROOT_ENV: &str = "LOOM_EMBEDDED_PI_ROOT";
 /// The only Pi version this crate admits for the embedded runtime.
 pub const EMBEDDED_PI_VERSION: &str = "0.85.1";
 pub const EMBEDDED_PI_MANIFEST_FILE: &str = "pi-bundle.json";
@@ -313,7 +313,7 @@ pub fn embedded_pi_search_directories() -> Vec<PathBuf> {
 /// Owner-configured packaged Pi runtime, resolved through the full manifest and
 /// per-file hash verification.
 ///
-/// `override_root` is the raw `ROVAI_EMBEDDED_PI_ROOT` value, passed in so the
+/// `override_root` is the raw `LOOM_EMBEDDED_PI_ROOT` value, passed in so the
 /// decision is testable without process environment state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExplicitEmbeddedPi {
@@ -564,7 +564,7 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let root = std::env::temp_dir().join(format!(
-                "rovai-embedded-pi-{}",
+                "loom-embedded-pi-{}",
                 uuid::Uuid::new_v4()
             ));
             std::fs::create_dir_all(&root).unwrap();
@@ -730,7 +730,7 @@ mod tests {
         let fixture = Fixture::new();
         fixture.build();
         let outside = std::env::temp_dir().join(format!(
-            "rovai-embedded-pi-outside-{}",
+            "loom-embedded-pi-outside-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::write(&outside, b"outside").unwrap();
@@ -802,7 +802,7 @@ mod tests {
     #[test]
     fn explicit_override_is_unset_verified_or_refused_never_silently_ignored() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-embedded-pi-explicit-{}",
+            "loom-embedded-pi-explicit-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();

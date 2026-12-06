@@ -61,7 +61,7 @@ impl BootstrapContents {
             },
             session_charter,
             platform_skills: format!(
-                "[ROVAI_PLATFORM_SKILLS]\n{}\n[/ROVAI_PLATFORM_SKILLS]",
+                "[LOOM_PLATFORM_SKILLS]\n{}\n[/LOOM_PLATFORM_SKILLS]",
                 managed.index_json(&entries)?
             ),
             memory_entrypoint,

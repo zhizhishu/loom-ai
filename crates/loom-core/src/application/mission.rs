@@ -1429,7 +1429,7 @@ async fn select_candidate(
             format!("-{suffix}")
         };
         let mission_number = format!("{:03}", mission.number);
-        let branch = format!("rovai/mission/{mission_number}{suffix}");
+        let branch = format!("loom/mission/{mission_number}{suffix}");
         let path = parent.join(format!("{name}-mission-{mission_number}{suffix}"));
         if !git.candidate_available(repository, &path, &branch).await? {
             continue;
@@ -1490,7 +1490,7 @@ mod tests {
             worktree_path: "/worktree".into(),
             working_directory: "/worktree/project".into(),
             base_branch: Some("main".into()),
-            branch: "rovai/mission/001".into(),
+            branch: "loom/mission/001".into(),
             base_sha: "base".into(),
             preparation_token: "token".into(),
             preparation_kind: "create".into(),

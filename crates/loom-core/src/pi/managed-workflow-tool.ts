@@ -4,10 +4,10 @@
  * Why this file exists:
  * - `workspace_read_only` / `workspace_read_write` give a Pi Run a workspace boundary but only Pi's
  *   own native `read`/`write`/`edit`. A Run that produces a deliverable could therefore not register
- *   evidence or submit it, because `rovai loom evidence|submit` needs a process — and `bash` is
+ *   evidence or submit it, because `loom loom evidence|submit` needs a process — and `bash` is
  *   deliberately outside every guarded policy. The result was that a human/test host recorded the
  *   Run's own artifacts for it.
- * - This module is the *typed bridge* for exactly that gap: one tool (`rovai_loom`) that can reach
+ * - This module is the *typed bridge* for exactly that gap: one tool (`loom_loom`) that can reach
  *   only the fourteen operations Core already ships for a managed delivery — the ten `loom.*`
  *   business operations, the three `loom.workspace.*` RPC operations that move real bytes into and
  *   out of the Run's authorized workspace, and one ordinary `thread.message.send` — spawned as a
@@ -17,7 +17,7 @@
  * Binary deliveries: Pi's own `write` tool is text-only, so a Run cannot materialize a `.docx` with
  * it. After an untruncated `loom.workspace.read`, this bridge decodes the returned bytes itself and
  * writes one generated copy under this Run's durable attachment output root
- * (`ROVAI_ATTACHMENT_OUTPUT_DIR`, the Camp `attachmentOutputRoot` Core already exposes) with mode
+ * (`LOOM_ATTACHMENT_OUTPUT_DIR`, the Camp `attachmentOutputRoot` Core already exposes) with mode
  * 0600, exclusive create and a content-addressed name, then reports that absolute path. That root
  * outlives the Run: the process-private run-tmp tree is retired when the Run ends, so a copy left
  * there would make a group attachment's `sourcePath` dangle. `thread.message.send` `files` is the
@@ -48,14 +48,14 @@ import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, 
 import { extname, isAbsolute, join, resolve, sep } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 
-export const LOOM_TOOL_NAME = "rovai_loom"
+export const LOOM_TOOL_NAME = "loom_loom"
 export const WORKFLOW_CONTRACT_FILE = "loom-workflow-contract.json"
 export const WORKFLOW_POLICY = "workspace_workflow"
 export const FILE_GRANT_SCHEMA = "loom.runtime.file-guard.v1"
 /** Set by this bridge on the exact child it spawns; never on `process.env`. */
-export const REQUEST_ID_ENV = "ROVAI_BUILTIN_REQUEST_ID"
-/** Core-filled absolute path of the bundled Rovai Agent CLI for this Run. */
-export const CLI_ENV = "ROVAI_AGENT_CLI"
+export const REQUEST_ID_ENV = "LOOM_BUILTIN_REQUEST_ID"
+/** Core-filled absolute path of the bundled LOOM Agent CLI for this Run. */
+export const CLI_ENV = "LOOM_AGENT_CLI"
 
 /**
  * The only operations this tool may reach, in Core's catalog order: the ten `loom.*` business
@@ -100,14 +100,14 @@ export const LOOM_OPERATION_ARGV: Readonly<Record<string, readonly string[]>> = 
   "loom.workspace.run": ["workspace", "run"],
   "loom.workspace.poll": ["workspace", "poll"],
   "loom.workspace.cancel": ["workspace", "cancel"],
-  // The one operation outside the `rovai loom` family: the ordinary group send whose `files` names
-  // the local copy this bridge materialized under ROVAI_ATTACHMENT_OUTPUT_DIR.
+  // The one operation outside the `loom loom` family: the ordinary group send whose `files` names
+  // the local copy this bridge materialized under LOOM_ATTACHMENT_OUTPUT_DIR.
   "thread.message.send": ["send"],
 })
 
 /**
  * The exact parameter keys each operation may carry, mirroring Core's closed input schemas
- * (`crates/rovai-core/src/loom_tool.rs`). Anything else — `agentRunId`, `commandId`, `missionId`,
+ * (`crates/loom-core/src/loom_tool.rs`). Anything else — `agentRunId`, `commandId`, `missionId`,
  * `creatorId`, `executionEpoch`, … — is rejected before a child is started, and Core's
  * `additionalProperties: false` schemas reject it again on the wire.
  *
@@ -210,22 +210,22 @@ export const MAX_ENVELOPE_BYTES = 2 * 1024 * 1024
 export const MAX_STDIN_BYTES = 2 * 1024 * 1024
 /** How long a killed child gets to confirm its own close before the outcome is called unknown. */
 export const KILL_CONFIRM_MS = 2_000
-/** Must match `BUILTIN_TOOL_ENVELOPE_VERSION` in crates/rovai-core/src/builtin_tool_transport.rs. */
+/** Must match `BUILTIN_TOOL_ENVELOPE_VERSION` in crates/loom-core/src/builtin_tool_transport.rs. */
 export const ENVELOPE_VERSION = 2
-/** Exit-code contract of the CLI (`envelope_exit_code` in bin/rovai.rs). */
+/** Exit-code contract of the CLI (`envelope_exit_code` in bin/loom.rs). */
 export const EXIT_CODES = Object.freeze({ ok: 0, rejection: 1, featureDisabled: 2, outcomeIndeterminate: 3 })
 const CODE_FEATURE_DISABLED = "task.feature_disabled"
 const CODE_OUTCOME_INDETERMINATE = "builtin_tool.outcome_indeterminate"
 const CODE_INVALID_OUTPUT = "builtin_tool.invalid_output"
 export const DEFAULT_TIMEOUT_MS = 60_000
 const MAX_CHILD_STREAM_BYTES = 128 * 1024
-const REQUEST_ID_NAMESPACE = "rovai.loom.request-id.v1"
+const REQUEST_ID_NAMESPACE = "loom.loom.request-id.v1"
 const RESERVED_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
 /** Interpreters, not executables: a child started through one is an arbitrary-command surface. */
 const SCRIPT_EXTENSIONS = [".cmd", ".bat", ".com", ".ps1", ".vbs", ".js", ".mjs", ".cjs", ".sh", ".py"]
 const IS_WIN = process.platform === "win32"
 /** The run-private directory Core already fills for this Run (readable; retired when the Run ends). */
-export const RUN_TMP_ENV = "ROVAI_RUN_TMP"
+export const RUN_TMP_ENV = "LOOM_RUN_TMP"
 /**
  * This Run's durable Camp attachment output root — the only place this module writes.
  *
@@ -233,7 +233,7 @@ export const RUN_TMP_ENV = "ROVAI_RUN_TMP"
  * `attachmentOutputRoot`, so a generated copy survives the Run (and the run-tmp retirement that
  * follows it) and stays attachable. A Host without it neither guesses nor falls back to run-tmp.
  */
-export const ATTACHMENT_OUTPUT_DIR_ENV = "ROVAI_ATTACHMENT_OUTPUT_DIR"
+export const ATTACHMENT_OUTPUT_DIR_ENV = "LOOM_ATTACHMENT_OUTPUT_DIR"
 /** The one operation whose untruncated result bytes become a local file. */
 export const MATERIALIZE_OPERATION = "loom.workspace.read"
 /** Mirrors `MAX_WRITE_BYTES` / `MAX_READ_BYTES` in crates/loom-protocol/src/workspace_rpc.rs. */
@@ -911,7 +911,7 @@ function materializeFs(): MaterializeFs {
  * Turn the bytes of one untruncated read into a durable copy under the Run's attachment output root.
  *
  * The root is the Camp `attachmentOutputRoot` Core handed this Host; it is the ONLY directory this
- * bridge writes, and it is never `ROVAI_RUN_TMP`: the run-tmp tree is retired with the Run, which is
+ * bridge writes, and it is never `LOOM_RUN_TMP`: the run-tmp tree is retired with the Run, which is
  * exactly what made an attached `sourcePath` dangle. A Host without a usable output root reports a
  * fail-safe note and writes nothing — there is no run-tmp fallback.
  *
@@ -932,7 +932,7 @@ export function materializeReadBack(options: {
   const fsApi = options.fsApi ?? materializeFs()
   const withNote = (code: string): RunResult => ({
     ...result,
-    text: `${result.text}\n[rovai] No local attachment copy: ${code}. Use a smaller maxBytes with offset 0 and retry the read if the file must be attached.`,
+    text: `${result.text}\n[loom] No local attachment copy: ${code}. Use a smaller maxBytes with offset 0 and retry the read if the file must be attached.`,
   })
   const outputRoot = options.attachmentOutputRoot
   const root = typeof outputRoot === "string" && outputRoot.length > 0 ? fsApi.canonicalDirectory(outputRoot) : null
@@ -964,7 +964,7 @@ export function materializeReadBack(options: {
   return {
     ...result,
     localFile: file,
-    text: `${header}\n\n[rovai] local file: ${file.path}\n`
+    text: `${header}\n\n[loom] local file: ${file.path}\n`
       + `${bytes.length} bytes, sha256 ${sha256}, ${reused ? "already materialized" : "written"} under this Run's attachment output root, untruncated read from offset 0.`
       + ` Pass exactly this path in thread.message.send files to attach it.`,
   }
@@ -973,7 +973,7 @@ export function materializeReadBack(options: {
 /**
  * Production wiring for one finished call: the extension hands over the planned operation, the raw
  * provider parameters and its own environment, and this resolves the inputs the readback needs (the
- * requested workspace path and `ROVAI_ATTACHMENT_OUTPUT_DIR`) in ONE place a unit test can drive.
+ * requested workspace path and `LOOM_ATTACHMENT_OUTPUT_DIR`) in ONE place a unit test can drive.
  *
  * `recordMaterialized` is the extension's own allow-list: it is called with the canonical path of
  * every file this bridge wrote, so a later `thread.message.send` can name exactly that file and
@@ -1412,5 +1412,5 @@ Do not retry automatically; re-read LOOM status first.`,
 
 /** Bounded, secret-free registration diagnostic for Core's stderr diagnostics channel. */
 export function registrationFailureLine(code: string): string {
-  return `[rovai-pi-host] ${LOOM_TOOL_NAME} not registered: ${String(code).slice(0, 120)}\n`
+  return `[loom-pi-host] ${LOOM_TOOL_NAME} not registered: ${String(code).slice(0, 120)}\n`
 }

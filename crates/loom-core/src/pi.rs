@@ -176,7 +176,7 @@ pub(crate) fn remote_grant_refresh_document(
 
 /// Whether a business prompt would collide with the managed extension's reserved control command.
 ///
-/// `/rovai_grant_reissue` is an ordinary native user slash command: whatever reaches the prompt RPC
+/// `/loom_grant_reissue` is an ordinary native user slash command: whatever reaches the prompt RPC
 /// with that exact first token is intercepted by the handler, so a business message could forge a
 /// claim lease. Core therefore refuses the reserved first token on EVERY business send path
 /// (`start_prompt`/`steer`); only the internal control method delivers it, matched against the
@@ -185,7 +185,7 @@ pub(crate) fn remote_grant_refresh_document(
 /// business text.
 pub(crate) fn is_reserved_control_prompt(message: &str) -> bool {
     let Some(text) = message.strip_prefix('/') else { return false };
-    text.split(' ').next() == Some(ROVAI_GRANT_REISSUE_COMMAND)
+    text.split(' ').next() == Some(LOOM_GRANT_REISSUE_COMMAND)
 }
 
 pub(crate) const PI_PROTOCOL_VERSION: &str = "pi-jsonl-rpc-v1";
@@ -193,7 +193,7 @@ pub(crate) const PI_PROTOCOL_VERSION: &str = "pi-jsonl-rpc-v1";
 /// shared guard re-reads. Delivered over the EXISTING native `prompt` RPC; Pi intercepts `/`
 /// commands in the prompt preflight before the streaming queue, so it can never queue a business
 /// prompt. Registered unconditionally so an unmatched command name is impossible on a live Host.
-pub(crate) const ROVAI_GRANT_REISSUE_COMMAND: &str = "rovai_grant_reissue";
+pub(crate) const LOOM_GRANT_REISSUE_COMMAND: &str = "loom_grant_reissue";
 /// Bounded liveness probe cadence for remote Hosts. Not an event-stream idle timeout: it sends the
 /// existing native `get_state` RPC and only fails when the transport or CLI cannot answer.
 pub(crate) const REMOTE_LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(10);
@@ -201,8 +201,8 @@ pub(crate) const REMOTE_LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(
 /// handler rejections (whose errors the CLI swallows) and missing acks all resolve inside it; on
 /// expiry the Host is stopped explicitly instead of consuming a possibly-queued control prompt.
 pub(crate) const REMOTE_GRANT_REFRESH_BUDGET: Duration = Duration::from_secs(3);
-pub(crate) const PI_HOST_EXTENSION_VERSION: &str = "rovai-pi-host-v13";
-/// The schema version of the `rovai-managed-guard-state` acknowledgement (the grant receipt).
+pub(crate) const PI_HOST_EXTENSION_VERSION: &str = "loom-pi-host-v13";
+/// The schema version of the `loom-managed-guard-state` acknowledgement (the grant receipt).
 ///
 /// P0 step 2 / plan decision E2: the grant carries the LOOM claim triple
 /// (`claimId`/`fenceGeneration`/`leaseExpiresAtEpochMs`), so the receipt moved from v3 to v4 and
@@ -214,11 +214,11 @@ pub(crate) const PI_HOST_EXTENSION_VERSION: &str = "rovai-pi-host-v13";
 /// `GRANT_SCHEMA_VERSION`. Both ends must move together — drift here makes `await_guard_ready` refuse
 /// every guarded Run.
 pub(crate) const PI_MANAGED_GUARD_SCHEMA_VERSION: i64 = 5;
-// The managed Host extension validates the OPTIONAL per-Run file grant (`ROVAI_PI_FILE_GRANT_FILE`)
-// and publishes `rovai-managed-guard-state`. v10 widened the accepted grant to the two exact frozen
+// The managed Host extension validates the OPTIONAL per-Run file grant (`LOOM_PI_FILE_GRANT_FILE`)
+// and publishes `loom-managed-guard-state`. v10 widened the accepted grant to the two exact frozen
 // tool sets (`read` or `read`/`write`/`edit`); v11 adds the third, explicitly chosen
-// `workspace_workflow` set (`read`/`write`/`edit` plus the one managed `rovai_loom` business tool)
-// and registers that tool at extension load time. v13 adds the managed `rovai_share_page` tool to
+// `workspace_workflow` set (`read`/`write`/`edit` plus the one managed `loom_loom` business tool)
+// and registers that tool at extension load time. v13 adds the managed `loom_share_page` tool to
 // that set (the four-tool spelling stays admitted so older grants still load); every hard-coded
 // copy of the version string was updated in the same change (agent_runtime_adapter host-config
 // metadata, the Host test fixture, and `scripts/smoke-member-environment-upgrade.mjs`).
@@ -228,7 +228,7 @@ pub(crate) const PI_MANAGED_GUARD_SCHEMA_VERSION: i64 = 5;
 /// The digest participates in the Host compatibility digest, never just a wrapper hash.
 pub(crate) const PI_FILE_GUARD_EXTENSION_SOURCE: &str =
     include_str!("../../../scripts/loom-v2-runtime-file-guard.ts");
-pub(crate) const PI_FILE_GUARD_EXTENSION_NAME: &str = "rovai-pi-file-guard.ts";
+pub(crate) const PI_FILE_GUARD_EXTENSION_NAME: &str = "loom-pi-file-guard.ts";
 /// The managed LOOM workflow bridge is the single canonical source of the one Core business tool the
 /// `workspace_workflow` policy adds. It is embedded here, written next to the managed Host extension,
 /// and imported by it, so production and the Node contract test validate the SAME bytes and the same
@@ -263,7 +263,7 @@ pub(crate) fn managed_workflow_contract() -> Value {
 }
 /// The managed Pi MCP extension is a generated bundle: `scripts/build-pi-mcp.mjs`
 /// inlines the maintained MCP client so the Pi process needs no node_modules tree.
-pub(crate) const PI_MCP_EXTENSION_VERSION: &str = "rovai-pi-mcp-v1";
+pub(crate) const PI_MCP_EXTENSION_VERSION: &str = "loom-pi-mcp-v1";
 pub(crate) const MANAGED_MCP_EXTENSION: &str = include_str!("pi/managed-mcp.bundle.mjs");
 pub(crate) const PI_MCP_DOCUMENT_SCHEMA_VERSION: u32 = 1;
 const PI_MCP_MAX_SERVERS: usize = 32;
@@ -287,7 +287,7 @@ impl PiTransportFailure {
     pub fn public_failure(self) -> RuntimeFailureView {
         let (origin, code, summary) = match self {
             Self::FrameTooLarge { .. } => (
-                RuntimeFailureOrigin::Rovai,
+                RuntimeFailureOrigin::Loom,
                 "pi_rpc_frame_too_large",
                 "Pi 返回消息超出接收上限",
             ),
@@ -1055,7 +1055,7 @@ mod tests {
                 let public = failure.public_failure();
                 public.validate().unwrap();
                 assert_eq!(public.code, "pi_rpc_frame_too_large");
-                assert_eq!(public.origin, RuntimeFailureOrigin::Rovai);
+                assert_eq!(public.origin, RuntimeFailureOrigin::Loom);
                 assert!(!public.retryable);
             }
         }
@@ -1073,7 +1073,7 @@ mod tests {
         assert_eq!(source.matches("pi.registerTool(").count(), 1);
         assert!(source.contains("name: LOOM_TOOL_NAME"));
         assert!(!source.contains("namespacedToolName"));
-        assert!(!source.contains("Rovai MCP bridge"));
+        assert!(!source.contains("LOOM MCP bridge"));
         assert!(!source.contains("pi.setActiveTools"));
         assert!(!source.contains("resources_discover"));
         assert!(!source.contains("skillPaths"));
@@ -1089,12 +1089,12 @@ mod tests {
         assert!(!source.contains("SettingsManager"));
         assert!(!source.contains("getAgentDir"));
         assert!(!source.contains("getShellConfig"));
-        assert!(!source.contains("Rovai partial approval"));
-        assert!(!source.contains("Rovai managed input receipt"));
+        assert!(!source.contains("LOOM partial approval"));
+        assert!(!source.contains("LOOM managed input receipt"));
         assert!(!source.contains("approvedBindingDigest"));
         assert_eq!(source.matches("pi.on(").count(), 4);
         assert!(source.contains("ctx.getContextUsage()"));
-        assert!(source.contains("rovai-managed-context-usage"));
+        assert!(source.contains("loom-managed-context-usage"));
         assert!(source.contains("pi.on(\"session_start\""));
         assert!(source.contains("pi.on(\"before_agent_start\""));
         assert!(source.contains("const current = loadBinding()"));
@@ -1365,7 +1365,7 @@ mod remote_grant_refresh_tests {
         // for older harnesses): a `/` message can never fall through to the streaming queue
         // (which would deliver it later as a user message).
         assert!(source.contains("typeof pi.registerCommand === \"function\""));
-        assert!(source.contains("pi.registerCommand(ROVAI_GRANT_REISSUE_COMMAND"));
+        assert!(source.contains("pi.registerCommand(LOOM_GRANT_REISSUE_COMMAND"));
         assert!(source.find("pi.registerCommand(").unwrap() < source.find("loomRegistration(pi)").unwrap());
         // Fail-closed validation: only the non-path identity keys are echo-checked (B-native
         // workspaceReal/logPath never cross A and are preserved), an explicit path key is refused,
@@ -1438,11 +1438,11 @@ mod remote_grant_refresh_tests {
     #[test]
     fn reserved_control_prompt_is_refused_on_business_send_paths_only() {
         // Exactly the token Pi's command parser would intercept (first space-delimited token).
-        assert!(super::is_reserved_control_prompt("/rovai_grant_reissue {\"claimId\":\"x\"}"));
-        assert!(super::is_reserved_control_prompt("/rovai_grant_reissue"));
+        assert!(super::is_reserved_control_prompt("/loom_grant_reissue {\"claimId\":\"x\"}"));
+        assert!(super::is_reserved_control_prompt("/loom_grant_reissue"));
         // Anything Pi would NOT intercept stays legal business text.
-        assert!(!super::is_reserved_control_prompt("/rovai_grant_reissueX"));
-        assert!(!super::is_reserved_control_prompt("/rovai_grant_reissue\t{}"));
+        assert!(!super::is_reserved_control_prompt("/loom_grant_reissueX"));
+        assert!(!super::is_reserved_control_prompt("/loom_grant_reissue\t{}"));
         assert!(!super::is_reserved_control_prompt("/other_command hello"));
         assert!(!super::is_reserved_control_prompt("plain user text"));
         assert!(!super::is_reserved_control_prompt(""));
@@ -1469,13 +1469,13 @@ mod managed_workflow_source_tests {
         // (file_grant.rs / builtin_tool_transport.rs), the managed Host extension that registers the
         // tool, and the shared guard that re-checks every call. A drift here is a silent policy hole,
         // so it is asserted rather than trusted.
-        assert_eq!(PI_LOOM_TOOL_NAME, "rovai_loom");
+        assert_eq!(PI_LOOM_TOOL_NAME, "loom_loom");
         for source in [
             include_str!("pi/managed-host.ts"),
             MANAGED_WORKFLOW_TOOL_EXTENSION,
             PI_FILE_GUARD_EXTENSION_SOURCE,
         ] {
-            assert!(source.contains("rovai_loom"), "a managed source lost the tool name");
+            assert!(source.contains("loom_loom"), "a managed source lost the tool name");
         }
         for operation in crate::builtin_tool_transport::MANAGED_WORKFLOW_OPERATIONS {
             for source in [MANAGED_WORKFLOW_TOOL_EXTENSION, PI_FILE_GUARD_EXTENSION_SOURCE] {
@@ -1593,24 +1593,24 @@ mod managed_workflow_source_tests {
 
     /// The durable readback root travels by one environment name on both ends of the same contract.
     ///
-    /// The Rust side sets `ROVAI_ATTACHMENT_OUTPUT_DIR` from `attachment_authorization.output_root`;
+    /// The Rust side sets `LOOM_ATTACHMENT_OUTPUT_DIR` from `attachment_authorization.output_root`;
     /// the embedded bridge reads that exact name. A drift here would silently send every materialized
     /// copy back to the run-tmp tree that is retired with the Run.
     #[test]
     fn the_bridge_and_the_host_agree_on_the_attachment_output_root_name() {
         assert_eq!(
-            crate::builtin_tool_transport::ROVAI_ATTACHMENT_OUTPUT_DIR_ENV,
-            "ROVAI_ATTACHMENT_OUTPUT_DIR"
+            crate::builtin_tool_transport::LOOM_ATTACHMENT_OUTPUT_DIR_ENV,
+            "LOOM_ATTACHMENT_OUTPUT_DIR"
         );
         assert!(
             MANAGED_WORKFLOW_TOOL_EXTENSION
-                .contains("ATTACHMENT_OUTPUT_DIR_ENV = \"ROVAI_ATTACHMENT_OUTPUT_DIR\"")
+                .contains("ATTACHMENT_OUTPUT_DIR_ENV = \"LOOM_ATTACHMENT_OUTPUT_DIR\"")
         );
         // The managed extension records what it materialized; the bridge refuses any other absolute
         // path. run-tmp is no longer the write root, and it is no longer an absolute-send authority.
         assert!(include_str!("pi/managed-host.ts").contains("recordMaterialized"));
         assert!(MANAGED_WORKFLOW_TOOL_EXTENSION.contains("loom_attachment_output_unavailable"));
-        assert!(!MANAGED_WORKFLOW_TOOL_EXTENSION.contains("under ROVAI_RUN_TMP"));
+        assert!(!MANAGED_WORKFLOW_TOOL_EXTENSION.contains("under LOOM_RUN_TMP"));
     }
 
     /// P0 step 3: the document the shared guard reads is re-issued for the claim the Run holds now,
@@ -1622,7 +1622,7 @@ mod managed_workflow_source_tests {
         use crate::loom::LiveClaim;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-pi-guard-grant-reissue-{}",
+            "loom-pi-guard-grant-reissue-{}",
             std::process::id()
         ));
         let config_root = root.join("host-config").join("instance");

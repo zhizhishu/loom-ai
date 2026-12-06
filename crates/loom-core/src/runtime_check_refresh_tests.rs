@@ -32,7 +32,7 @@ impl Fixture {
 
     fn with_capture(capture: Option<TestSearchCapture>) -> Self {
         let root =
-            std::env::temp_dir().join(format!("rovai-check-refresh-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-check-refresh-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let root =
             loom_core::runtime_discovery::runtime_visible_path(root.canonicalize().unwrap());

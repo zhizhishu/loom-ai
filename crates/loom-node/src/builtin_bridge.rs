@@ -1,5 +1,5 @@
-//! Node-owned IPC for the EXISTING Rovai CLI binary.
-//! The CLI parser and output contract remain in rovai. Local credentials never
+//! Node-owned IPC for the EXISTING LOOM CLI binary.
+//! The CLI parser and output contract remain in loom. Local credentials never
 //! cross the Node channel; A resolves its own current Core lease from the
 //! authenticated process key, owner and monotonic binding receipt.
 use std::{
@@ -93,9 +93,9 @@ impl PreparedBuiltin {
         let visible = |path: &Path| crate::run_bundle::native_path(path)
             .map(OsString::from).map_err(|_| "builtin_native_path");
         Ok(BTreeMap::from([
-            (OsString::from("ROVAI_AGENT_CLI"), visible(&self.helper)?),
-            (OsString::from("ROVAI_CLI_CONTEXT"), visible(&self.lease.context_path)?),
-            (OsString::from("ROVAI_RUN_TMP"), visible(&self.lease.run_tmp)?),
+            (OsString::from("LOOM_AGENT_CLI"), visible(&self.helper)?),
+            (OsString::from("LOOM_CLI_CONTEXT"), visible(&self.lease.context_path)?),
+            (OsString::from("LOOM_RUN_TMP"), visible(&self.lease.run_tmp)?),
         ]))
     }
 }
@@ -141,7 +141,7 @@ impl BuiltinBridge {
         }) })
     }
     /// Test-only native IPC/actor fixture. This deliberately does not prove the
-    /// installed Rovai helper's --version or capabilities; the real CLI seam does.
+    /// installed LOOM helper's --version or capabilities; the real CLI seam does.
     #[cfg(test)]
     pub(crate) fn from_verified_test_spec(root: PathBuf, helper: ProcessSpec) -> BuiltinResult<Self> {
         Self::from_verified(root, helper)
@@ -341,7 +341,7 @@ fn local_endpoint(root: &Path) -> BuiltinResult<LocalIpcEndpoint> {
     {
         let _ = root;
         Ok(LocalIpcEndpoint::WindowsNamedPipe { name: format!(
-            r"\\.\pipe\rovai-ai-{}-{}", std::process::id(), uuid::Uuid::new_v4()) })
+            r"\\.\pipe\loom-ai-{}-{}", std::process::id(), uuid::Uuid::new_v4()) })
     }
     #[cfg(unix)]
     {
@@ -372,13 +372,7 @@ async fn verify_helper(spec: &ProcessSpec) -> BuiltinResult<()> {
         read_out.map_err(|_| "builtin_helper_read")?;
         read_err.map_err(|_| "builtin_helper_read")?;
         if !status.success() || out.len() > 4096 || err.len() > 4096 { return Err("builtin_helper_contract"); }
-        let version = std::str::from_utf8(&out).map_err(|_| "builtin_helper_contract")?;
-        let fields: Vec<_> = version.split_whitespace().collect();
-        if fields.len() != 4 || fields[0] != "rovai"
-            || fields[2] != format!("contract-v{CONTRACT_VERSION}")
-            || fields[3] != format!("ipc-v{IPC_VERSION}") {
-            return Err("builtin_helper_contract");
-        }
+        helper_contract_line(&out)?;
         Ok(())
     }).await.map_err(|_| "builtin_helper_timeout").and_then(|result| result);
     // Even a --version helper must not leave descendants behind.
@@ -386,6 +380,24 @@ async fn verify_helper(spec: &ProcessSpec) -> BuiltinResult<()> {
         .map_err(|_| "builtin_helper_cleanup_unconfirmed")?;
     if !cleanup.tree_empty { return Err("builtin_helper_cleanup_unconfirmed"); }
     result
+}
+/// The installed CLI's `--version` line: `<program> <version> contract-vN ipc-vM`.
+///
+/// The first field is the LOOM program name and is matched exactly, so a binary
+/// carrying a pre-rename spelling can never bind a lease on this Node. Contract
+/// and IPC versions keep their own exact fields; nothing here is a prefix or a
+/// range match.
+fn helper_contract_line(stdout: &[u8]) -> BuiltinResult<()> {
+    let version = std::str::from_utf8(stdout).map_err(|_| "builtin_helper_contract")?;
+    let fields: Vec<_> = version.split_whitespace().collect();
+    if fields.len() != 4
+        || fields[0] != "loom"
+        || fields[2] != format!("contract-v{CONTRACT_VERSION}")
+        || fields[3] != format!("ipc-v{IPC_VERSION}")
+    {
+        return Err("builtin_helper_contract");
+    }
+    Ok(())
 }
 async fn listen(mut listener: LocalIpcListener, lease: Weak<ProcessLease>, mut closed: watch::Receiver<bool>) {
     loop {

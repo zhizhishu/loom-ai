@@ -59,7 +59,7 @@ pub fn resolve_skill_preview_source(
     if active == 0 {
         return Ok(None);
     }
-    let root = if let Some(name) = skill_id.strip_prefix("rovai:") {
+    let root = if let Some(name) = skill_id.strip_prefix("loom:") {
         if !TOOLBOX_SKILLS.contains(&name) {
             return Ok(None);
         }
@@ -892,7 +892,7 @@ mod tests {
 
     fn run_workspace_fixture() -> (Database, PathBuf, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!(
-            "rovai-file-preview-run-workspace-test-{}",
+            "loom-file-preview-run-workspace-test-{}",
             Uuid::new_v4()
         ));
         let project_root = root.join("project");

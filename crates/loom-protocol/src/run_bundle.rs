@@ -82,7 +82,7 @@ const RESERVED_MCP_REFERENCE_NAMES: [&str; 38] = [
     "NO_PROXY",
 ];
 const RESERVED_MCP_REFERENCE_PREFIXES: [&str; 6] =
-    ["ROVAI_", "CODEX_", "CLAUDE_", "DSH_", "LD_", "DYLD_"];
+    ["LOOM_", "CODEX_", "CLAUDE_", "DSH_", "LD_", "DYLD_"];
 
 /// Strict ASCII uppercase `[A-Z][A-Z0-9_]{0,63}`, minus the reserved names and
 /// prefixes. Never a credential value and never an interpolation.
@@ -320,7 +320,7 @@ pub fn pi_remote_settings(bundle: &RunBundleV1) -> Result<Option<PiRemoteSetting
         .map_err(|_| BundleReject::Content)?;
     let binding = &settings.binding;
     if settings.schema_version != 1 || settings.adapter_kind != ADAPTER_PI
-        || binding.schema_version != 3 || binding.extension_version != "rovai-pi-host-v13"
+        || binding.schema_version != 3 || binding.extension_version != "loom-pi-host-v13"
         || binding.host_binding_generation != 1 || binding.execution_epoch < 1
         || binding.execution_epoch > (1_i64 << 53) - 1
         || !(1..=(1_i64 << 53) - 1).contains(&binding.native_binding_generation)
@@ -338,7 +338,7 @@ pub fn pi_remote_settings(bundle: &RunBundleV1) -> Result<Option<PiRemoteSetting
         let tools = grant.allowed_tools.iter().map(String::as_str).collect::<Vec<_>>();
         if grant.schema != "loom.runtime.file-guard.v1" || grant.run_id != bundle.run_id
             || grant.bot_id != bundle.agent_id || grant.execution_epoch != binding.execution_epoch
-            || !matches!(tools.as_slice(), ["read"] | ["read", "write", "edit"] | ["read", "write", "edit", "rovai_loom"] | ["read", "write", "edit", "rovai_loom", "rovai_share_page"])
+            || !matches!(tools.as_slice(), ["read"] | ["read", "write", "edit"] | ["read", "write", "edit", "loom_loom"] | ["read", "write", "edit", "loom_loom", "loom_share_page"])
             || !(1..=(1_i64 << 53) - 1).contains(&grant.expires_at_epoch_ms)
             || !(0..=(1_i64 << 53) - 1).contains(&grant.fence_generation)
             || !(0..=(1_i64 << 53) - 1).contains(&grant.lease_expires_at_epoch_ms)
@@ -1046,7 +1046,7 @@ pub fn relocate_skill_roots(
         .collect::<BTreeSet<_>>();
     let mut result = text.to_string();
     let mut seen_names = BTreeSet::new();
-    for section in ["ROVAI_PLATFORM_SKILLS", "ROVAI_ADDITIONAL_SKILLS"] {
+    for section in ["LOOM_PLATFORM_SKILLS", "LOOM_ADDITIONAL_SKILLS"] {
         let open = format!("[{section}]\n");
         let close = format!("\n[/{section}]");
         let Some(start) = result.find(&open) else {
@@ -1061,8 +1061,8 @@ pub fn relocate_skill_roots(
             .map(|offset| payload_start + offset)
             .ok_or("bundle_skill_index")?;
         let payload = &result[payload_start..end];
-        let (prefix, json_text) = if section == "ROVAI_ADDITIONAL_SKILLS" {
-            let prefix = "Current for this run; replaces any earlier Rovai Additional Skills.\n";
+        let (prefix, json_text) = if section == "LOOM_ADDITIONAL_SKILLS" {
+            let prefix = "Current for this run; replaces any earlier LOOM Additional Skills.\n";
             (
                 prefix,
                 payload.strip_prefix(prefix).ok_or("bundle_skill_index")?,
@@ -1252,7 +1252,7 @@ mod tests {
         let settings = PiRemoteSettingsV1 {
             schema_version: 1, adapter_kind: ADAPTER_PI.into(),
             binding: PiRemoteBindingV1 {
-                schema_version: 3, extension_version: "rovai-pi-host-v13".into(),
+                schema_version: 3, extension_version: "loom-pi-host-v13".into(),
                 host_instance_id: "host_fixture".into(), host_binding_generation: 1,
                 agent_run_id: packet.run_id.clone(), execution_epoch: 7,
                 native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
@@ -2055,7 +2055,7 @@ mod tests {
 
     #[test]
     fn reserved_and_malformed_reference_names_are_refused() {
-        for name in ["PATH", "HOME", "USERPROFILE", "SystemRoot", "NODE_OPTIONS", "PYTHONPATH", "PYTHONHOME", "ROVAI_MCP_TOKEN", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "DSH_TOKEN", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "api_key", "1KEY", "KEY-NAME", "", &"K".repeat(65)] {
+        for name in ["PATH", "HOME", "USERPROFILE", "SystemRoot", "NODE_OPTIONS", "PYTHONPATH", "PYTHONHOME", "LOOM_MCP_TOKEN", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "DSH_TOKEN", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "api_key", "1KEY", "KEY-NAME", "", &"K".repeat(65)] {
             assert!(!valid_mcp_reference_name(name), "{name} accepted");
         }
         for name in ["API_KEY", "GITHUB_TOKEN", "A", "DOCS_ACCESS_TOKEN_2", &"K".repeat(64)] {

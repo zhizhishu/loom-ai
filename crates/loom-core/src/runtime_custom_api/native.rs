@@ -495,7 +495,7 @@ pub fn read(context: &NativeContext, _selected: Option<ConnectionMode>) -> Resul
                 mechanism: "aws".into(),
             };
         } else if !ps("env_key").is_empty() {
-            source = if ps("env_key") == "ROVAI_UNCONFIGURED_API_KEY" {
+            source = if ps("env_key") == "LOOM_UNCONFIGURED_API_KEY" {
                 CredentialSource::Missing
             } else {
                 CredentialSource::Environment {
@@ -583,7 +583,7 @@ pub fn read(context: &NativeContext, _selected: Option<ConnectionMode>) -> Resul
                 .as_array()
                 .ok_or_else(|| anyhow::anyhow!("Codex model_catalog_json 不是完整原生目录。"))?;
             for entry in entries.iter().filter(|e| {
-                catalog["rovai_model_ids"]
+                catalog["loom_model_ids"]
                     .as_array()
                     .map(|ids| ids.contains(&e["slug"]))
                     .unwrap_or_else(|| e["visibility"] == "list")
@@ -641,7 +641,7 @@ pub fn read(context: &NativeContext, _selected: Option<ConnectionMode>) -> Resul
             json!({"config": doc, "catalog": catalog, "auth": auth}),
         )
     };
-    // No read writes files or imports a key; stale Rovai mode metadata is ignored.
+    // No read writes files or imports a key; stale LOOM mode metadata is ignored.
     if let Ok(url) = url::Url::parse(configuration.base_url()) {
         ensure!(
             url.username().is_empty() && url.password().is_none(),
@@ -651,7 +651,7 @@ pub fn read(context: &NativeContext, _selected: Option<ConnectionMode>) -> Resul
     let (_, credential_version) = credential_value(&source, context)?;
     let configured_model_ids = if configuration.mode() != Some(ConnectionMode::OfficialLogin)
         && evidence
-            .pointer("/catalog/rovai_managed_model_list")
+            .pointer("/catalog/loom_managed_model_list")
             .and_then(Value::as_bool)
             == Some(true)
     {
@@ -784,8 +784,8 @@ fn execution_catalog(catalog: &Value) -> Value {
     if let Some(fields) = catalog.as_object_mut() {
         // Editor ownership is tracked separately by configured_model_ids; a
         // label save adding this marker cannot change the native connection.
-        fields.remove("rovai_managed_model_list");
-        fields.remove("rovai_model_ids");
+        fields.remove("loom_managed_model_list");
+        fields.remove("loom_model_ids");
     }
     if let Some(models) = catalog.get_mut("models").and_then(Value::as_array_mut) {
         for entry in models {

@@ -560,7 +560,7 @@ fn spawn_server(
         .stdout(Stdio::from(fs::File::create(stdout)?))
         .stderr(Stdio::from(fs::File::create(stderr)?))
         .spawn()
-        .context("failed to start rovai-server")
+        .context("failed to start loom-server")
 }
 
 #[cfg(target_os = "linux")]
@@ -644,13 +644,13 @@ fn wait_listener(
             .is_some()
         {
             bail!(
-                "rovai-server exited before listening\n{}",
+                "loom-server exited before listening\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }
         if started.elapsed() > limit {
             bail!(
-                "rovai-server did not publish a listener\n{}",
+                "loom-server did not publish a listener\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }

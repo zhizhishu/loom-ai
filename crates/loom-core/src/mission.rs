@@ -2380,7 +2380,7 @@ mod tests {
             )
             .unwrap();
         db.connection().execute(
-            "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,state,created_at,updated_at) VALUES('projection-workspace',?1,?2,?3,?4,?4,?5,?6,?6,'main','rovai/mission/001','base','owner','ready','created','updated')",
+            "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,state,created_at,updated_at) VALUES('projection-workspace',?1,?2,?3,?4,?4,?5,?6,?6,'main','loom/mission/001','base','owner','ready','created','updated')",
             params![mission_id, camp_id, host, crate::test_support::absolute_test_path("/repo"), crate::test_support::absolute_test_path("/repo/.git"), crate::test_support::absolute_test_path("/worktree")],
         ).unwrap();
         let idle = service.get(&db, &mission_id).unwrap().unwrap();
@@ -2442,7 +2442,7 @@ mod tests {
         let other_mission_id = other.result.payload["missionId"].as_str().unwrap();
         let other_camp_id = other.result.payload["threadId"].as_str().unwrap();
         db.connection().execute(
-            "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,state,created_at,updated_at) VALUES('projection-workspace-other',?1,?2,?3,?4,?4,?5,?6,?6,'main','rovai/mission/002','base','owner','ready','created','updated')",
+            "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,state,created_at,updated_at) VALUES('projection-workspace-other',?1,?2,?3,?4,?4,?5,?6,?6,'main','loom/mission/002','base','owner','ready','created','updated')",
             params![other_mission_id, other_camp_id, host, crate::test_support::absolute_test_path("/other/repo"), crate::test_support::absolute_test_path("/other/repo/.git"), crate::test_support::absolute_test_path("/other-worktree")],
         ).unwrap();
         service

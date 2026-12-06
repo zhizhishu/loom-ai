@@ -41,7 +41,6 @@ pub mod agent_profile;
 pub mod agent_run_file_change;
 pub mod agent_run_image;
 pub mod agent_runtime_adapter;
-pub mod authority_migration;
 pub mod automation;
 mod automation_clock;
 pub mod automation_naming;

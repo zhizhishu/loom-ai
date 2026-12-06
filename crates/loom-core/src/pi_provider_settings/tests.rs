@@ -1,7 +1,7 @@
 use super::*;
 
 fn data_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("rovai-pi-provider-{}", uuid::Uuid::new_v4()))
+    std::env::temp_dir().join(format!("loom-pi-provider-{}", uuid::Uuid::new_v4()))
 }
 
 fn write(path: &Path, text: &str) {

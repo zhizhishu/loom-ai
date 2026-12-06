@@ -688,7 +688,7 @@ mod tests {
     #[test]
     fn accepted_receipt_and_operation_survive_the_camp_aggregate() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-camp-deletion-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-camp-deletion-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
         let camp_id = crate::camp_id::ThreadId::new().to_string();
         insert_test_camp(&database, &camp_id);
@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn accepted_deletion_adopts_an_existing_mission_cleanup() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-camp-deletion-mission-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-camp-deletion-mission-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
         let camp_id = crate::camp_id::ThreadId::new().to_string();
         insert_test_camp(&database, &camp_id);
@@ -761,7 +761,7 @@ mod tests {
         database
             .connection()
             .execute(
-                "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,state,cleanup_command_id,created_at,updated_at) VALUES('workspace-delete-adopt','mission-delete-adopt',?1,?2,'/repo','/repo','/repo/.git','/worktree','/worktree','main','rovai/mission/001','base','owner','cleanup_pending','prior-cleanup-command','created','updated')",
+                "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,state,cleanup_command_id,created_at,updated_at) VALUES('workspace-delete-adopt','mission-delete-adopt',?1,?2,'/repo','/repo','/repo/.git','/worktree','/worktree','main','loom/mission/001','base','owner','cleanup_pending','prior-cleanup-command','created','updated')",
                 params![camp_id, host_id],
             )
             .unwrap();

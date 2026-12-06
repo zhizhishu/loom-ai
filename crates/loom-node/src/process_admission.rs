@@ -40,7 +40,7 @@ pub(crate) fn prepare(
     environment.extend(materials.environment().iter().map(|(name, value)| (name.into(), value.into())));
     if builtin_environment.len() != 3
         || builtin_environment.keys().any(|key| {
-            !["ROVAI_AGENT_CLI", "ROVAI_CLI_CONTEXT", "ROVAI_RUN_TMP"]
+            !["LOOM_AGENT_CLI", "LOOM_CLI_CONTEXT", "LOOM_RUN_TMP"]
                 .iter()
                 .any(|name| key == &OsString::from(name))
         })
@@ -139,7 +139,7 @@ pub(crate) fn local_environment_for_adapter_with(
     let mut environment = BTreeMap::new();
     // This is the B host's native configuration boundary. Its normal home
     // directories remain available to the native CLI (including native assets),
-    // while A credentials, arbitrary inherited variables and ROVAI auth never
+    // while A credentials, arbitrary inherited variables and LOOM auth never
     // travel into this environment.
     for name in [
         "PATH",

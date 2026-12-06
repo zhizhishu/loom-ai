@@ -1,36 +1,186 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    core_data_dir_lock::{CoreDataDirLease, FilesystemObjectIdentity},
+    core_data_dir_lock::{CORE_DATA_DIR_LOCK_FILE, CoreDataDirLease, FilesystemObjectIdentity},
     db::{
-        DatabaseContractClassification, DatabaseContractMarker, MigrationReceiptSnapshot,
+        AUTHORITY_MAIN_FILE_NAME, DatabaseContractClassification, DatabaseContractMarker,
         classify_database_contract,
     },
 };
 
-pub(crate) const AUTHORITY_MIGRATION_MANIFEST_FILE: &str = ".rovai-authority-migration-v1.json";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AuthorityNamespace {
-    Rovai,
-    Lumen,
+/// Entries that stop a data directory from being initialized.
+///
+/// A directory may be initialized in exactly two states:
+///
+/// 1. It holds nothing but the process lock this build's own lease creates. The
+///    lock is not a brand marker and never authorizes anything; it only keeps two
+///    writers apart.
+/// 2. It holds this build's own standalone-root marker (`server-layout.json` with
+///    the LOOM product id, current schema and a private, non-symlinked file) plus
+///    at most the entries that layout creates before the authority exists: the
+///    `skills` and `logs` directories and the `server-token`/`mcp.json` files.
+///
+/// Anything else — a foreign database, a note, an unknown directory — is
+/// returned so admission refuses. This build never adopts, migrates, rewrites or
+/// deletes a directory it did not mark itself.
+pub(crate) fn unmarked_directory_entries(data_dir: &Path) -> io::Result<Vec<String>> {
+    unmarked_directory_entries_with_runtime_root(data_dir, None)
 }
 
-impl AuthorityNamespace {
-    fn main_file_name(self) -> &'static str {
-        match self {
-            Self::Rovai => "rovai.sqlite",
-            Self::Lumen => "lumen.sqlite",
+/// Same rule as [`unmarked_directory_entries`], plus one allowance: a runtime
+/// root this process already admitted for exactly this data directory.
+///
+/// The allowance never widens to "any directory with that name". It needs
+/// [`crate::camp_attachment_view::verify_admitted_runtime_root`] to prove the
+/// root (exact per-platform layout path plus the marker written by
+/// `ThreadAttachmentViewStore::admit`), and then only the exact chain between the
+/// data directory and that root is skippable — every level of the chain must hold
+/// nothing but the next component.
+pub(crate) fn unmarked_directory_entries_with_runtime_root(
+    data_dir: &Path,
+    runtime_root: Option<&Path>,
+) -> io::Result<Vec<String>> {
+    let metadata = match std::fs::symlink_metadata(data_dir) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(io::Error::other(format!(
+            "{} is not a plain directory",
+            data_dir.display()
+        )));
+    }
+    // A present-but-invalid marker simply does not mark the directory: it then
+    // shows up as an unrecognized entry and admission refuses it deterministically.
+    let marked = matches!(
+        crate::storage_layout::read_server_layout_marker(data_dir),
+        Ok(Some(_))
+    );
+    let runtime_chain = runtime_root.and_then(|root| runtime_root_chain(data_dir, root));
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(data_dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == CORE_DATA_DIR_LOCK_FILE {
+            continue;
+        }
+        if marked && pre_initialization_entry_is_ours(&entry, &name)? {
+            continue;
+        }
+        if let Some(chain) = runtime_chain.as_deref()
+            && runtime_chain_matches(data_dir, chain, &entry, &name)?
+        {
+            continue;
+        }
+        entries.push(name);
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+/// The components between `data_dir` and a runtime root that this build admitted.
+///
+/// `None` means "not provable", and then nothing is skipped: a foreign directory
+/// that happens to be named `runtime-files` or `instances` stays unrecognized.
+fn runtime_root_chain(data_dir: &Path, runtime_root: &Path) -> Option<Vec<String>> {
+    crate::camp_attachment_view::verify_admitted_runtime_root(runtime_root, data_dir).ok()?;
+    let canonical_data_dir = std::fs::canonicalize(data_dir).ok()?;
+    let canonical_root = std::fs::canonicalize(runtime_root).ok()?;
+    let relative = canonical_root.strip_prefix(&canonical_data_dir).ok()?;
+    let components = relative
+        .components()
+        .map(|component| match component {
+            std::path::Component::Normal(value) => value.to_str().map(str::to_string),
+            _ => None,
+        })
+        .collect::<Option<Vec<String>>>()?;
+    match components.as_slice() {
+        [runtime_files] if runtime_files == "runtime-files" => Some(components),
+        [instances, _, runtime_files]
+            if instances == "instances" && runtime_files == "runtime-files" =>
+        {
+            Some(components)
+        }
+        // A root outside the data directory (macOS Desktop) lives nowhere near
+        // the authority, so there is nothing to skip.
+        _ => None,
+    }
+}
+
+/// True only for the exact chain: each level holds nothing but the next
+/// component, every level is a plain directory, and no symbolic link is involved.
+fn runtime_chain_matches(
+    data_dir: &Path,
+    chain: &[String],
+    entry: &std::fs::DirEntry,
+    name: &str,
+) -> io::Result<bool> {
+    if chain.first().map(String::as_str) != Some(name) {
+        return Ok(false);
+    }
+    if entry.file_type()?.is_symlink() || !entry.file_type()?.is_dir() {
+        return Ok(false);
+    }
+    let mut current = data_dir.to_path_buf();
+    for (index, component) in chain.iter().enumerate() {
+        current.push(component);
+        match chain.get(index + 1) {
+            Some(expected) => {
+                let mut children = Vec::new();
+                for child in std::fs::read_dir(&current)? {
+                    let child = child?;
+                    children.push(child.file_name().to_string_lossy().into_owned());
+                }
+                if children.len() != 1 || children.first() != Some(expected) {
+                    return Ok(false);
+                }
+            }
+            None => {
+                let metadata = std::fs::symlink_metadata(&current)?;
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    return Ok(false);
+                }
+            }
         }
     }
+    Ok(true)
+}
+
+/// The entries the standalone layout creates before Core owns an authority.
+///
+/// `DirEntry::file_type` inspects the link itself, so a symlinked `skills` or
+/// `server-token` never counts as ours.
+fn pre_initialization_entry_is_ours(entry: &std::fs::DirEntry, name: &str) -> io::Result<bool> {
+    let file_type = entry.file_type()?;
+    if file_type.is_symlink() {
+        return Ok(false);
+    }
+    let ours = match name {
+        "skills" | "logs" => file_type.is_dir(),
+        "server-token" | "mcp.json" => file_type.is_file(),
+        crate::storage_layout::SERVER_LAYOUT_MARKER_FILE => file_type.is_file(),
+        _ => false,
+    };
+    Ok(ours)
+}
+
+const MAX_REPORTED_UNMARKED_ENTRIES: usize = 16;
+
+/// The refusal is decided on the full list; only the reported copy is bounded so
+/// a directory with many unknown entries can never look acceptable.
+fn report_entries(entries: &[String]) -> Vec<String> {
+    entries
+        .iter()
+        .take(MAX_REPORTED_UNMARKED_ENTRIES)
+        .cloned()
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +195,6 @@ pub enum AuthorityArtifactKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthorityArtifactSummary {
-    pub namespace: AuthorityNamespace,
     pub kind: AuthorityArtifactKind,
     pub path: PathBuf,
     pub byte_length: u64,
@@ -62,8 +211,12 @@ pub enum BusyStage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AuthorityBlock {
-    AmbiguousAuthorityCandidates {
-        candidates: Vec<AuthorityArtifactSummary>,
+    /// The target holds entries but no current LOOM authority. This build never
+    /// adopts, rewrites or deletes a foreign data directory, so the only safe
+    /// answer is a refusal that names what it found.
+    NonemptyUnmarkedDirectory {
+        target: PathBuf,
+        entries: Vec<String>,
     },
     IncompleteAuthorityArtifacts {
         artifacts: Vec<AuthorityArtifactSummary>,
@@ -99,10 +252,6 @@ pub enum AuthorityBlock {
         stage: BusyStage,
     },
     DataDirectoryIdentityChanged,
-    MigrationRecoveryRequired {
-        manifest: PathBuf,
-        message: String,
-    },
     /// The authority exists but is not the current zero-migration baseline.
     /// This build never upgrades it: the Host must show the machine code
     /// `legacy_upgrade_unsupported` plus the reinstall instruction.
@@ -159,62 +308,26 @@ impl std::error::Error for TicketValidationError {}
 pub enum AdmissionAssessment<'lease> {
     AdmittedExisting(Box<ExistingAuthorityTicket<'lease>>),
     Initializable(Box<NewAuthorityTicket<'lease>>),
-    RequiresMigration(Box<MigrationAuthorityTicket<'lease>>),
     Blocked(Box<AuthorityBlock>),
-}
-
-impl AdmissionAssessment<'_> {
-    pub fn source_contract_version(&self) -> Option<&str> {
-        match self {
-            Self::AdmittedExisting(_) => Some(crate::db::CURRENT_DATA_CONTRACT_VERSION),
-            Self::RequiresMigration(ticket) => match &ticket.state {
-                MigrationTicketState::Upgrade {
-                    source_contract, ..
-                } => Some(&source_contract.contract_version),
-                MigrationTicketState::Interrupted { .. } => None,
-            },
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug)]
 pub struct ExistingAuthorityTicket<'lease> {
     lease: &'lease CoreDataDirLease,
-    namespace: AuthorityNamespace,
-    artifacts: NamespaceArtifactSet,
+    artifacts: AuthorityArtifactSet,
 }
 
 #[derive(Debug)]
 pub struct NewAuthorityTicket<'lease> {
     lease: &'lease CoreDataDirLease,
-    observed: CompleteArtifactObservation,
-}
-
-#[derive(Debug)]
-pub struct MigrationAuthorityTicket<'lease> {
-    lease: &'lease CoreDataDirLease,
-    state: MigrationTicketState,
-}
-
-#[derive(Debug)]
-enum MigrationTicketState {
-    Upgrade {
-        namespace: AuthorityNamespace,
-        artifacts: Box<NamespaceArtifactSet>,
-        source_contract: DatabaseContractMarker,
-        source_receipts: MigrationReceiptSnapshot,
-    },
-    Interrupted {
-        manifest: PathBuf,
-    },
+    observed: AuthorityArtifactSet,
 }
 
 #[derive(Debug)]
 pub(crate) struct ExistingAuthorityOpen<'lease> {
     lease: &'lease CoreDataDirLease,
     pub path: PathBuf,
-    artifacts: NamespaceArtifactSet,
+    artifacts: AuthorityArtifactSet,
 }
 
 #[derive(Debug)]
@@ -223,27 +336,10 @@ pub(crate) struct NewAuthorityOpen<'lease> {
     pub path: PathBuf,
 }
 
-#[derive(Debug)]
-pub(crate) enum MigrationAuthorityOpen<'lease> {
-    Upgrade {
-        lease: &'lease CoreDataDirLease,
-        path: PathBuf,
-        namespace: AuthorityNamespace,
-        source_contract: DatabaseContractMarker,
-        source_receipts: MigrationReceiptSnapshot,
-        artifacts: Box<NamespaceArtifactSet>,
-    },
-    Interrupted {
-        lease: &'lease CoreDataDirLease,
-        manifest: PathBuf,
-    },
-}
-
 impl<'lease> ExistingAuthorityTicket<'lease> {
     pub(crate) fn into_open(self) -> Result<ExistingAuthorityOpen<'lease>, TicketValidationError> {
-        debug_assert_eq!(self.namespace, self.artifacts.namespace);
         revalidate_lease(self.lease)?;
-        revalidate_namespace_artifacts(self.lease, &self.artifacts, BusyStage::Revalidation)?;
+        revalidate_authority_artifacts(self.lease, &self.artifacts, BusyStage::Revalidation)?;
         Ok(ExistingAuthorityOpen {
             lease: self.lease,
             path: self.artifacts.main_path(),
@@ -255,23 +351,33 @@ impl<'lease> ExistingAuthorityTicket<'lease> {
 impl ExistingAuthorityOpen<'_> {
     pub(crate) fn revalidate(&self) -> Result<(), TicketValidationError> {
         revalidate_lease(self.lease)?;
-        revalidate_namespace_artifacts(self.lease, &self.artifacts, BusyStage::Revalidation)
+        revalidate_authority_artifacts(self.lease, &self.artifacts, BusyStage::Revalidation)
     }
 }
 
 impl<'lease> NewAuthorityTicket<'lease> {
+    pub(crate) fn data_dir(&self) -> &Path {
+        self.lease.data_dir()
+    }
+
+    #[cfg(test)]
     pub(crate) fn into_initialization(
         self,
     ) -> Result<NewAuthorityOpen<'lease>, TicketValidationError> {
+        self.into_initialization_with_runtime_root(None)
+    }
+
+    /// `runtime_root` is the Runtime Camp Files root this process admitted before
+    /// the authority existed. It may stand beside a fresh authority only when it
+    /// proves itself as this build's admitted root for this data directory; every
+    /// other entry still blocks initialization.
+    pub(crate) fn into_initialization_with_runtime_root(
+        self,
+        runtime_root: Option<&Path>,
+    ) -> Result<NewAuthorityOpen<'lease>, TicketValidationError> {
         revalidate_lease(self.lease)?;
-        let current = observe_all(self.lease).map_err(observation_to_ticket_error)?;
-        if current.rovai.main.is_some()
-            || current.lumen.main.is_some()
-            || current.rovai.wal.is_some()
-            || current.lumen.wal.is_some()
-            || current.rovai.rollback_journal.is_some()
-            || current.lumen.rollback_journal.is_some()
-        {
+        let current = observe_authority(self.lease).map_err(observation_to_ticket_error)?;
+        if current.main.is_some() || current.wal.is_some() || current.rollback_journal.is_some() {
             return Err(TicketValidationError::Blocked(Box::new(
                 AuthorityBlock::IdentityChanged {
                     target: self.lease.data_dir().to_path_buf(),
@@ -279,9 +385,8 @@ impl<'lease> NewAuthorityTicket<'lease> {
                 },
             )));
         }
-        revalidate_optional_shm(&self.observed.rovai.shm, &current.rovai.shm)?;
-        revalidate_optional_shm(&self.observed.lumen.shm, &current.lumen.shm)?;
-        for shm in [current.rovai.shm, current.lumen.shm].into_iter().flatten() {
+        revalidate_optional_shm(&self.observed.shm, &current.shm)?;
+        if let Some(shm) = current.shm {
             std::fs::remove_file(&shm.path).map_err(|error| {
                 TicketValidationError::Infrastructure(AdmissionInfrastructureError::filesystem(
                     "remove confirmed orphan SHM",
@@ -290,21 +395,39 @@ impl<'lease> NewAuthorityTicket<'lease> {
                 ))
             })?;
         }
-        let final_observation = observe_all(self.lease).map_err(observation_to_ticket_error)?;
-        if !final_observation.has_no_authority_artifacts() {
-            return Err(TicketValidationError::Blocked(Box::new(
+        // Nothing else may appear in the directory: an unmarked target is only
+        // initializable while it holds nothing but this process's own lock, the
+        // layout marker+tools of this build, or the runtime root this process just
+        // admitted.
+        let foreign =
+            unmarked_directory_entries_with_runtime_root(self.lease.data_dir(), runtime_root)
+                .map_err(|error| {
+                    TicketValidationError::Infrastructure(
+                        AdmissionInfrastructureError::filesystem(
+                            "inspect data directory before initialization",
+                            self.lease.data_dir(),
+                            &error,
+                        ),
+                    )
+                })?;
+        let final_observation = observe_authority(self.lease).map_err(observation_to_ticket_error)?;
+        if !foreign.is_empty() || !final_observation.has_no_authority_artifacts() {
+            let block = if final_observation.has_no_authority_artifacts() {
+                AuthorityBlock::NonemptyUnmarkedDirectory {
+                    target: self.lease.data_dir().to_path_buf(),
+                    entries: report_entries(&foreign),
+                }
+            } else {
                 AuthorityBlock::IdentityChanged {
                     target: self.lease.data_dir().to_path_buf(),
                     stage: BusyStage::Revalidation,
-                },
-            )));
+                }
+            };
+            return Err(TicketValidationError::Blocked(Box::new(block)));
         }
         Ok(NewAuthorityOpen {
             lease: self.lease,
-            path: self
-                .lease
-                .data_dir()
-                .join(AuthorityNamespace::Rovai.main_file_name()),
+            path: self.lease.data_dir().join(AUTHORITY_MAIN_FILE_NAME),
         })
     }
 }
@@ -312,7 +435,7 @@ impl<'lease> NewAuthorityTicket<'lease> {
 impl NewAuthorityOpen<'_> {
     pub(crate) fn revalidate_absence(&self) -> Result<(), TicketValidationError> {
         revalidate_lease(self.lease)?;
-        let current = observe_all(self.lease).map_err(observation_to_ticket_error)?;
+        let current = observe_authority(self.lease).map_err(observation_to_ticket_error)?;
         if current.has_no_authority_artifacts() {
             Ok(())
         } else {
@@ -326,198 +449,17 @@ impl NewAuthorityOpen<'_> {
     }
 }
 
-impl<'lease> MigrationAuthorityTicket<'lease> {
-    #[cfg(all(test, feature = "extended-tests", target_os = "macos"))]
-    pub(crate) fn with_initially_absent_macos_provenance_for_test(mut self) -> Self {
-        let MigrationTicketState::Upgrade { artifacts, .. } = &mut self.state else {
-            panic!("the provenance fixture requires an upgrade ticket");
-        };
-        // Some hosts attach provenance to every new file, and removing the xattr
-        // immediately recreates it. Control only this initial observation; inode,
-        // bytes, timestamps, permissions, receipts and the later OS probe stay real.
-        artifacts.main.as_mut().unwrap().macos_provenance =
-            Some(MacosProvenanceStamp { present: false });
-        self
-    }
-
-    pub(crate) fn matches_macos_provenance_refresh(
-        &self,
-        previous: &MigrationAuthorityOpen<'_>,
-    ) -> bool {
-        let (
-            MigrationTicketState::Upgrade {
-                namespace: current_namespace,
-                artifacts: current_artifacts,
-                source_contract: current_contract,
-                source_receipts: current_receipts,
-            },
-            MigrationAuthorityOpen::Upgrade {
-                namespace: previous_namespace,
-                artifacts: previous_artifacts,
-                source_contract: previous_contract,
-                source_receipts: previous_receipts,
-                ..
-            },
-        ) = (&self.state, previous)
-        else {
-            return false;
-        };
-        current_namespace == previous_namespace
-            && current_contract == previous_contract
-            && current_receipts == previous_receipts
-            && previous_artifacts.macos_provenance_only_change(current_artifacts)
-    }
-
-    pub(crate) fn into_migration(
-        self,
-    ) -> Result<MigrationAuthorityOpen<'lease>, TicketValidationError> {
-        revalidate_lease(self.lease)?;
-        match self.state {
-            MigrationTicketState::Upgrade {
-                namespace,
-                artifacts,
-                source_contract,
-                source_receipts,
-            } => {
-                revalidate_namespace_artifacts(self.lease, &artifacts, BusyStage::Revalidation)?;
-                Ok(MigrationAuthorityOpen::Upgrade {
-                    lease: self.lease,
-                    path: artifacts.main_path(),
-                    namespace,
-                    source_contract,
-                    source_receipts,
-                    artifacts,
-                })
-            }
-            MigrationTicketState::Interrupted { manifest } => {
-                let metadata = std::fs::symlink_metadata(&manifest).map_err(|error| {
-                    TicketValidationError::Infrastructure(AdmissionInfrastructureError::filesystem(
-                        "revalidate migration manifest",
-                        &manifest,
-                        &error,
-                    ))
-                })?;
-                if metadata.file_type().is_symlink() || !metadata.is_file() {
-                    return Err(TicketValidationError::Blocked(Box::new(
-                        AuthorityBlock::MigrationRecoveryRequired {
-                            manifest,
-                            message: "migration manifest is not a regular file".to_string(),
-                        },
-                    )));
-                }
-                Ok(MigrationAuthorityOpen::Interrupted {
-                    lease: self.lease,
-                    manifest,
-                })
-            }
-        }
-    }
-}
-
-impl MigrationAuthorityOpen<'_> {
-    pub(crate) fn macos_provenance_transition_observed(&self) -> bool {
-        let Self::Upgrade {
-            lease,
-            namespace,
-            artifacts,
-            ..
-        } = self
-        else {
-            return false;
-        };
-        if !matches!(lease.revalidate_identity(), Ok(true)) {
-            return false;
-        }
-        let Ok(observed) = observe_all(lease) else {
-            return false;
-        };
-        let other = observed.namespace(match namespace {
-            AuthorityNamespace::Rovai => AuthorityNamespace::Lumen,
-            AuthorityNamespace::Lumen => AuthorityNamespace::Rovai,
-        });
-        other.main.is_none()
-            && other.authoritative_sidecars().is_empty()
-            && artifacts.macos_provenance_only_change(observed.namespace(*namespace))
-    }
-
-    /// Writes may change bytes and WAL state, never the authority's namespace or
-    /// main-file object. Use this fence around reassessment after our commits.
-    pub(crate) fn revalidate_migrated_identity(&self) -> Result<(), TicketValidationError> {
-        let Self::Upgrade {
-            lease,
-            artifacts,
-            namespace,
-            ..
-        } = self
-        else {
-            return self.revalidate();
-        };
-        revalidate_lease(lease)?;
-        let actual = observe_all(lease).map_err(observation_to_ticket_error)?;
-        let other = actual.namespace(match namespace {
-            AuthorityNamespace::Rovai => AuthorityNamespace::Lumen,
-            AuthorityNamespace::Lumen => AuthorityNamespace::Rovai,
-        });
-        if artifacts.main.as_ref().map(|main| &main.identity.object)
-            != actual
-                .namespace(*namespace)
-                .main
-                .as_ref()
-                .map(|main| &main.identity.object)
-            || other.main.is_some()
-            || !other.authoritative_sidecars().is_empty()
-        {
-            return Err(TicketValidationError::Blocked(Box::new(
-                AuthorityBlock::IdentityChanged {
-                    target: artifacts.main_path(),
-                    stage: BusyStage::Revalidation,
-                },
-            )));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn revalidate(&self) -> Result<(), TicketValidationError> {
-        match self {
-            Self::Upgrade {
-                lease,
-                artifacts,
-                namespace,
-                ..
-            } => {
-                debug_assert_eq!(*namespace, artifacts.namespace);
-                revalidate_lease(lease)?;
-                revalidate_namespace_artifacts(lease, artifacts, BusyStage::Revalidation)
-            }
-            Self::Interrupted { lease, manifest } => {
-                revalidate_lease(lease)?;
-                if manifest.is_file() {
-                    Ok(())
-                } else {
-                    Err(TicketValidationError::Blocked(Box::new(
-                        AuthorityBlock::MigrationRecoveryRequired {
-                            manifest: manifest.clone(),
-                            message: "migration manifest disappeared before recovery".to_string(),
-                        },
-                    )))
-                }
-            }
-        }
-    }
-}
-
 pub struct DatabaseAdmission;
 
 impl DatabaseAdmission {
     pub fn assess<'lease>(
         lease: &'lease CoreDataDirLease,
     ) -> Result<AdmissionAssessment<'lease>, AdmissionInfrastructureError> {
-        Self::assess_with_recovery(lease, true, true)
+        Self::assess_with_recovery(lease, true)
     }
 
     fn assess_with_recovery<'lease>(
         lease: &'lease CoreDataDirLease,
-        allow_recovery: bool,
         allow_macos_provenance_refresh: bool,
     ) -> Result<AdmissionAssessment<'lease>, AdmissionInfrastructureError> {
         if !lease.revalidate_identity().map_err(|error| {
@@ -531,44 +473,7 @@ impl DatabaseAdmission {
                 AuthorityBlock::DataDirectoryIdentityChanged,
             )));
         }
-        let migration_manifest = lease.data_dir().join(AUTHORITY_MIGRATION_MANIFEST_FILE);
-        match std::fs::symlink_metadata(&migration_manifest) {
-            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
-                // A legacy authority-migration marker is never recovered: this
-                // build refuses the store untouched and asks for a reinstall.
-                return Ok(AdmissionAssessment::Blocked(Box::new(
-                    AuthorityBlock::LegacyUpgradeUnsupported {
-                        target: migration_manifest,
-                        message: "legacy authority migration marker present; historical data is never migrated or rewritten. Move the old data directory aside and reinstall into a new, empty directory.".to_string(),
-                    },
-                )));
-            }
-            Ok(_) => {
-                return Ok(AdmissionAssessment::Blocked(Box::new(
-                    AuthorityBlock::MigrationRecoveryRequired {
-                        manifest: migration_manifest,
-                        message: "migration manifest is not a regular file".to_string(),
-                    },
-                )));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                return Ok(AdmissionAssessment::Blocked(Box::new(
-                    AuthorityBlock::PermissionDenied {
-                        path: migration_manifest,
-                        operation: "inspect migration manifest".to_string(),
-                    },
-                )));
-            }
-            Err(error) => {
-                return Err(AdmissionInfrastructureError::filesystem(
-                    "inspect migration manifest",
-                    &migration_manifest,
-                    &error,
-                ));
-            }
-        }
-        let observed = match observe_all(lease) {
+        let observed = match observe_authority(lease) {
             Ok(observed) => observed,
             Err(ObservationFailure::Blocked(block)) => {
                 return Ok(AdmissionAssessment::Blocked(Box::new(block)));
@@ -576,21 +481,7 @@ impl DatabaseAdmission {
             Err(ObservationFailure::Infrastructure(error)) => return Err(error),
         };
 
-        let main_candidates = [observed.rovai.main.as_ref(), observed.lumen.main.as_ref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        if main_candidates.len() > 1 {
-            return Ok(AdmissionAssessment::Blocked(Box::new(
-                AuthorityBlock::AmbiguousAuthorityCandidates {
-                    candidates: main_candidates
-                        .into_iter()
-                        .map(ObservedArtifact::summary)
-                        .collect(),
-                },
-            )));
-        }
-        if main_candidates.is_empty() {
+        if observed.main.is_none() {
             let incomplete = observed.authoritative_sidecars();
             if !incomplete.is_empty() {
                 return Ok(AdmissionAssessment::Blocked(Box::new(
@@ -599,57 +490,54 @@ impl DatabaseAdmission {
                     },
                 )));
             }
+            // No current LOOM authority: the directory must hold nothing but
+            // this process's own lock, or this build's own standalone-root marker
+            // plus the entries that layout creates before the authority exists.
+            // Any other entry — a foreign database, a note, an unknown directory
+            // — is never adopted, rewritten or deleted, so initialization is
+            // refused instead of guessed.
+            let entries = unmarked_directory_entries(lease.data_dir()).map_err(|error| {
+                AdmissionInfrastructureError::filesystem(
+                    "inspect data directory for unmarked entries",
+                    lease.data_dir(),
+                    &error,
+                )
+            })?;
+            if !entries.is_empty() {
+                return Ok(AdmissionAssessment::Blocked(Box::new(
+                    AuthorityBlock::NonemptyUnmarkedDirectory {
+                        target: lease.data_dir().to_path_buf(),
+                        entries: report_entries(&entries),
+                    },
+                )));
+            }
             return Ok(AdmissionAssessment::Initializable(Box::new(
                 NewAuthorityTicket { lease, observed },
             )));
         }
 
-        let (namespace, artifacts, other) = if observed.rovai.main.is_some() {
-            (AuthorityNamespace::Rovai, &observed.rovai, &observed.lumen)
-        } else {
-            (AuthorityNamespace::Lumen, &observed.lumen, &observed.rovai)
-        };
-        // The legacy lumen authority is never admitted, not even with a current
-        // marker: it is refused by name before any probe, WAL read or write.
-        if namespace == AuthorityNamespace::Lumen {
-            return Ok(AdmissionAssessment::Blocked(Box::new(
-                AuthorityBlock::LegacyUpgradeUnsupported {
-                    target: artifacts.main_path(),
-                    message: "legacy lumen authority is unsupported; historical data is never migrated, rewritten or backed up. Move the old data directory aside and reinstall into a new, empty directory.".to_string(),
-                },
-            )));
-        }
-        let other_incomplete = other.authoritative_sidecars();
-        if !other_incomplete.is_empty() {
-            return Ok(AdmissionAssessment::Blocked(Box::new(
-                AuthorityBlock::IncompleteAuthorityArtifacts {
-                    artifacts: other_incomplete,
-                },
-            )));
-        }
-
-        let (classification, _source_receipts) =
-            match probe_contract(artifacts, OpenFlags::SQLITE_OPEN_READ_ONLY) {
-                Ok(probe) => probe,
-                Err(error) => {
-                    if error.recovery_kind().is_some() {
-                        // Never run SQLite recovery before the data contract is
-                        // known: recovery writes (rollback/WAL) would touch an old
-                        // store. Refuse untouched and let the user restart the
-                        // current writer or reinstall into a new directory.
-                        return Ok(AdmissionAssessment::Blocked(Box::new(
-                            AuthorityBlock::WalRecoveryRequired {
-                                target: artifacts.main_path(),
-                                message: "authority requires SQLite journal/WAL recovery before it can be classified; this build never recovers, migrates or rewrites historical data. Reopen with the current writer or move the old data directory aside and reinstall into a new, empty directory.".to_string(),
-                            },
-                        )));
-                    }
+        let artifacts = observed;
+        let classification = match probe_contract(&artifacts, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+            Ok(probe) => probe,
+            Err(error) => {
+                if error.recovery_kind().is_some() {
+                    // Never run SQLite recovery before the data contract is
+                    // known: recovery writes (rollback/WAL) would touch an old
+                    // store. Refuse untouched and let the user restart the
+                    // current writer or reinstall into a new directory.
                     return Ok(AdmissionAssessment::Blocked(Box::new(
-                        error.into_block(artifacts),
+                        AuthorityBlock::WalRecoveryRequired {
+                            target: artifacts.main_path(),
+                            message: "authority requires SQLite journal/WAL recovery before it can be classified; this build never recovers, migrates or rewrites historical data. Reopen with the current writer or move the old data directory aside and reinstall into a new, empty directory.".to_string(),
+                        },
                     )));
                 }
-            };
-        let refreshed = match observe_namespace(lease, namespace) {
+                return Ok(AdmissionAssessment::Blocked(Box::new(
+                    error.into_block(&artifacts),
+                )));
+            }
+        };
+        let refreshed = match observe_authority(lease) {
             Ok(refreshed) => refreshed,
             Err(ObservationFailure::Blocked(block)) => {
                 return Ok(AdmissionAssessment::Blocked(Box::new(block)));
@@ -660,9 +548,9 @@ impl DatabaseAdmission {
             if allow_macos_provenance_refresh && artifacts.macos_provenance_only_change(&refreshed)
             {
                 // macOS may attach its one-time provenance xattr while SQLite
-                // probes an older App's database. Discard the stale observation
-                // and issue a new ticket only after a full fresh admission.
-                return Self::assess_with_recovery(lease, allow_recovery, false);
+                // probes an initially untagged database. Discard the stale
+                // observation and issue a new ticket after a full re-admission.
+                return Self::assess_with_recovery(lease, false);
             }
             return Ok(AdmissionAssessment::Blocked(Box::new(
                 AuthorityBlock::IdentityChanged {
@@ -676,17 +564,11 @@ impl DatabaseAdmission {
             DatabaseContractClassification::Current(_) => Ok(
                 AdmissionAssessment::AdmittedExisting(Box::new(ExistingAuthorityTicket {
                     lease,
-                    namespace,
                     artifacts: refreshed,
                 })),
             ),
-            // This build has no upgrade path: a historical source is refused
-            // as-is, before any backup, rewrite or WAL pragma.
-            DatabaseContractClassification::SupportedMigrationSource(marker) => {
-                Ok(AdmissionAssessment::Blocked(Box::new(
-                    legacy_upgrade_unsupported_block(artifacts.main_path(), Some(&marker)),
-                )))
-            }
+            // This build has no upgrade path: any store that is not the current
+            // baseline is refused as-is, before any backup, rewrite or pragma.
             DatabaseContractClassification::Unknown(marker) => Ok(AdmissionAssessment::Blocked(
                 Box::new(legacy_upgrade_unsupported_block(
                     artifacts.main_path(),
@@ -773,7 +655,6 @@ impl AuthorityArtifactIdentityToken {
 
 #[derive(Debug, Clone)]
 struct ObservedArtifact {
-    namespace: AuthorityNamespace,
     kind: AuthorityArtifactKind,
     path: PathBuf,
     identity: ArtifactIdentity,
@@ -792,7 +673,6 @@ struct MacosProvenanceStamp {
 impl ObservedArtifact {
     fn summary(&self) -> AuthorityArtifactSummary {
         AuthorityArtifactSummary {
-            namespace: self.namespace,
             kind: self.kind,
             path: self.path.clone(),
             byte_length: self.identity.byte_length,
@@ -801,15 +681,21 @@ impl ObservedArtifact {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct NamespaceArtifactSet {
-    namespace: AuthorityNamespace,
+pub(crate) struct AuthorityArtifactSet {
     main: Option<ObservedArtifact>,
     wal: Option<ObservedArtifact>,
     rollback_journal: Option<ObservedArtifact>,
     shm: Option<ObservedArtifact>,
 }
 
-impl NamespaceArtifactSet {
+impl AuthorityArtifactSet {
+    fn has_no_authority_artifacts(&self) -> bool {
+        self.main.is_none()
+            && self.wal.is_none()
+            && self.rollback_journal.is_none()
+            && self.shm.is_none()
+    }
+
     /// Admission's own identity fence. A ctime-only difference is not evidence of
     /// a replacement: see `ArtifactIdentity::unchanged_by_admission`. Sidecar
     /// presence must still match exactly.
@@ -910,8 +796,7 @@ impl NamespaceArtifactSet {
                     })
                 )
         );
-        self.namespace == other.namespace
-            && before.identity.object == after.identity.object
+        before.identity.object == after.identity.object
             && before.identity.byte_length == after.identity.byte_length
             && same_mtime(&before.identity.state_key, &after.identity.state_key)
             && before.macos_provenance.is_some_and(|stamp| !stamp.present)
@@ -927,40 +812,6 @@ impl NamespaceArtifactSet {
     }
 }
 
-#[derive(Debug, Clone)]
-struct CompleteArtifactObservation {
-    rovai: NamespaceArtifactSet,
-    lumen: NamespaceArtifactSet,
-}
-
-impl CompleteArtifactObservation {
-    fn namespace(&self, namespace: AuthorityNamespace) -> &NamespaceArtifactSet {
-        match namespace {
-            AuthorityNamespace::Rovai => &self.rovai,
-            AuthorityNamespace::Lumen => &self.lumen,
-        }
-    }
-
-    fn authoritative_sidecars(&self) -> Vec<AuthorityArtifactSummary> {
-        self.rovai
-            .authoritative_sidecars()
-            .into_iter()
-            .chain(self.lumen.authoritative_sidecars())
-            .collect()
-    }
-
-    fn has_no_authority_artifacts(&self) -> bool {
-        self.rovai.main.is_none()
-            && self.rovai.wal.is_none()
-            && self.rovai.rollback_journal.is_none()
-            && self.rovai.shm.is_none()
-            && self.lumen.main.is_none()
-            && self.lumen.wal.is_none()
-            && self.lumen.rollback_journal.is_none()
-            && self.lumen.shm.is_none()
-    }
-}
-
 enum ObservationFailure {
     Blocked(AuthorityBlock),
     Infrastructure(AdmissionInfrastructureError),
@@ -973,40 +824,25 @@ fn observation_to_ticket_error(error: ObservationFailure) -> TicketValidationErr
     }
 }
 
-fn observe_all(
+fn observe_authority(
     lease: &CoreDataDirLease,
-) -> Result<CompleteArtifactObservation, ObservationFailure> {
-    Ok(CompleteArtifactObservation {
-        rovai: observe_namespace(lease, AuthorityNamespace::Rovai)?,
-        lumen: observe_namespace(lease, AuthorityNamespace::Lumen)?,
-    })
-}
-
-fn observe_namespace(
-    lease: &CoreDataDirLease,
-    namespace: AuthorityNamespace,
-) -> Result<NamespaceArtifactSet, ObservationFailure> {
-    let main_name = namespace.main_file_name();
-    Ok(NamespaceArtifactSet {
-        namespace,
+) -> Result<AuthorityArtifactSet, ObservationFailure> {
+    let main_name = AUTHORITY_MAIN_FILE_NAME;
+    Ok(AuthorityArtifactSet {
         main: observe_artifact(
             lease.data_dir().join(main_name),
-            namespace,
             AuthorityArtifactKind::Main,
         )?,
         wal: observe_artifact(
             lease.data_dir().join(format!("{main_name}-wal")),
-            namespace,
             AuthorityArtifactKind::Wal,
         )?,
         rollback_journal: observe_artifact(
             lease.data_dir().join(format!("{main_name}-journal")),
-            namespace,
             AuthorityArtifactKind::RollbackJournal,
         )?,
         shm: observe_artifact(
             lease.data_dir().join(format!("{main_name}-shm")),
-            namespace,
             AuthorityArtifactKind::Shm,
         )?,
     })
@@ -1014,7 +850,6 @@ fn observe_namespace(
 
 fn observe_artifact(
     path: PathBuf,
-    namespace: AuthorityNamespace,
     kind: AuthorityArtifactKind,
 ) -> Result<Option<ObservedArtifact>, ObservationFailure> {
     let metadata = match std::fs::symlink_metadata(&path) {
@@ -1048,7 +883,6 @@ fn observe_artifact(
         }
     };
     let summary = AuthorityArtifactSummary {
-        namespace,
         kind,
         path: path.clone(),
         byte_length: metadata.len(),
@@ -1085,7 +919,6 @@ fn observe_artifact(
         None
     };
     Ok(Some(ObservedArtifact {
-        namespace,
         kind,
         path,
         identity: ArtifactIdentity {
@@ -1207,7 +1040,7 @@ impl ContractProbeFailure {
         }
     }
 
-    fn into_block(self, artifacts: &NamespaceArtifactSet) -> AuthorityBlock {
+    fn into_block(self, artifacts: &AuthorityArtifactSet) -> AuthorityBlock {
         if let Some(error) = self.filesystem_error {
             return if io_error_is_transient(&error) {
                 AuthorityBlock::Busy { stage: self.stage }
@@ -1228,15 +1061,9 @@ impl ContractProbeFailure {
 }
 
 fn probe_contract(
-    artifacts: &NamespaceArtifactSet,
+    artifacts: &AuthorityArtifactSet,
     _access: OpenFlags,
-) -> Result<
-    (
-        DatabaseContractClassification,
-        Option<MigrationReceiptSnapshot>,
-    ),
-    ContractProbeFailure,
-> {
+) -> Result<DatabaseContractClassification, ContractProbeFailure> {
     let target = artifacts.main_path();
     // SQLite READ_ONLY alone is not zero-write: it can rebuild the source SHM.
     // Inspect a private main+WAL copy, then revalidate the original identities in
@@ -1246,7 +1073,7 @@ fn probe_contract(
         let transaction = connection.unchecked_transaction()?;
         let classification = classify_database_contract(&transaction)?;
         transaction.commit()?;
-        Ok((classification, None))
+        Ok(classification)
     }).map_err(|error| {
         let (error, filesystem_error) = match error.downcast::<rusqlite::Error>() {
             Ok(error) => (error, None),
@@ -1356,21 +1183,13 @@ fn revalidate_lease(lease: &CoreDataDirLease) -> Result<(), TicketValidationErro
     }
 }
 
-fn revalidate_namespace_artifacts(
+fn revalidate_authority_artifacts(
     lease: &CoreDataDirLease,
-    expected: &NamespaceArtifactSet,
+    expected: &AuthorityArtifactSet,
     stage: BusyStage,
 ) -> Result<(), TicketValidationError> {
-    let all = observe_all(lease).map_err(observation_to_ticket_error)?;
-    let actual = all.namespace(expected.namespace);
-    let other = all.namespace(match expected.namespace {
-        AuthorityNamespace::Rovai => AuthorityNamespace::Lumen,
-        AuthorityNamespace::Lumen => AuthorityNamespace::Rovai,
-    });
-    if expected.authority_unchanged(actual)
-        && other.main.is_none()
-        && other.authoritative_sidecars().is_empty()
-    {
+    let actual = observe_authority(lease).map_err(observation_to_ticket_error)?;
+    if expected.authority_unchanged(&actual) {
         Ok(())
     } else {
         Err(TicketValidationError::Blocked(Box::new(
@@ -1409,7 +1228,10 @@ fn revalidate_optional_shm(
 mod tests {
     use super::*;
     use crate::core_data_dir_lock::CoreDataDirLease;
-    use std::process::{Child, Command, Stdio};
+    use std::{
+        process::{Child, Command, Stdio},
+        time::Duration,
+    };
 
     #[test]
     fn legacy_rename_explains_only_ctime_not_replacement_or_content_changes() {
@@ -1451,11 +1273,11 @@ mod tests {
 
         let directory = TestDirectory::new("ctime-only-revalidation");
         let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
-        let main = directory.0.join("rovai.sqlite");
-        let wal = directory.0.join("rovai.sqlite-wal");
+        let main = directory.0.join("loom.sqlite");
+        let wal = directory.0.join("loom.sqlite-wal");
         std::fs::write(&main, b"authority bytes").unwrap();
         std::fs::write(&wal, b"frames").unwrap();
-        let before = observe_namespace(&lease, AuthorityNamespace::Rovai)
+        let before = observe_authority(&lease)
             .ok()
             .unwrap();
         assert!(
@@ -1545,7 +1367,7 @@ mod tests {
     impl TestDirectory {
         fn new(label: &str) -> Self {
             Self(std::env::temp_dir().join(format!(
-                "rovai-database-admission-{label}-{}",
+                "loom-database-admission-{label}-{}",
                 uuid::Uuid::new_v4()
             )))
         }
@@ -1566,14 +1388,14 @@ mod tests {
         }
     }
 
-    // This process seam owns SQLite crash recovery, not migration-switch recovery:
+    // This process seam owns SQLite crash recovery, not authority adoption:
     // dropping a Connection would roll back cleanly and could never expose this regression.
     #[test]
     fn unclassified_crashed_writer_is_refused_without_recovery_writes() {
-        for (mode, namespace) in [
-            ("DELETE", AuthorityNamespace::Rovai),
-            ("DELETE", AuthorityNamespace::Lumen),
-            ("WAL", AuthorityNamespace::Rovai),
+        for (mode, main_name) in [
+            ("DELETE", AUTHORITY_MAIN_FILE_NAME),
+            ("WAL", AUTHORITY_MAIN_FILE_NAME),
+            ("DELETE", "foreign.sqlite"),
         ] {
             let directory = TestDirectory::new("crashed-writer");
             crate::platform::private_storage::prepare_private_directory(&directory.0).unwrap();
@@ -1588,9 +1410,9 @@ mod tests {
                 ).unwrap();
             }
             drop(database);
-            let path = directory.0.join(namespace.main_file_name());
-            if namespace == AuthorityNamespace::Lumen {
-                std::fs::rename(directory.0.join("rovai.sqlite"), &path).unwrap();
+            let path = directory.0.join(main_name);
+            if main_name != AUTHORITY_MAIN_FILE_NAME {
+                std::fs::rename(directory.0.join(AUTHORITY_MAIN_FILE_NAME), &path).unwrap();
             }
             let marker = directory.0.join("writer-active.test-marker");
             let mut child = CrashWriter(
@@ -1600,8 +1422,9 @@ mod tests {
                         "database_admission::tests::sqlite_crash_writer_helper",
                         "--nocapture",
                     ])
-                    .env("ROVAI_SQLITE_CRASH_TEST_DATA_DIR", &directory.0)
-                    .env("ROVAI_SQLITE_CRASH_TEST_JOURNAL_MODE", mode)
+                    .env("LOOM_SQLITE_CRASH_TEST_DATA_DIR", &directory.0)
+                    .env("LOOM_SQLITE_CRASH_TEST_MAIN", main_name)
+                    .env("LOOM_SQLITE_CRASH_TEST_JOURNAL_MODE", mode)
                     .stdout(Stdio::null())
                     .stderr(Stdio::inherit())
                     .spawn()
@@ -1622,6 +1445,8 @@ mod tests {
             child.0.kill().unwrap();
             assert!(!child.0.wait().unwrap().success());
             drop(child);
+            // The marker is this fixture's own bookkeeping, never authority data.
+            std::fs::remove_file(&marker).unwrap();
 
             if mode == "DELETE" {
                 let read_only =
@@ -1635,32 +1460,38 @@ mod tests {
             let journal = PathBuf::from(format!("{}-journal", path.display()));
             let journal_before = std::fs::read(&journal).ok();
             let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
-            assert!(matches!(DatabaseAdmission::assess(&lease).unwrap(), AdmissionAssessment::Blocked(_)));
+            assert!(matches!(
+                DatabaseAdmission::assess(&lease).unwrap(),
+                AdmissionAssessment::Blocked(_)
+            ));
             assert_eq!(before, Sha256::digest(std::fs::read(&path).unwrap()));
-            assert_eq!(journal_before, std::fs::read(&journal).ok(), "admission must never recover an unclassified store");
-            assert!(!directory.0.join(".rovai-authority-migration-backups").exists());
-            if namespace == AuthorityNamespace::Lumen {
-                assert!(!directory.0.join("rovai.sqlite").exists());
+            assert_eq!(
+                journal_before,
+                std::fs::read(&journal).ok(),
+                "admission must never recover an unclassified store"
+            );
+            if main_name != AUTHORITY_MAIN_FILE_NAME {
+                assert!(
+                    !directory.0.join(AUTHORITY_MAIN_FILE_NAME).exists(),
+                    "a refused foreign authority must never gain a LOOM authority"
+                );
             }
         }
     }
 
     #[test]
     fn sqlite_crash_writer_helper() {
-        let Some(directory) = std::env::var_os("ROVAI_SQLITE_CRASH_TEST_DATA_DIR") else {
+        let Some(directory) = std::env::var_os("LOOM_SQLITE_CRASH_TEST_DATA_DIR") else {
             return;
         };
         let directory = PathBuf::from(directory);
         // Only the parent exercises Core admission. This child owns a live SQLite
         // write transaction; opening Core here makes its handshake depend on
         // unrelated startup work when the full test suite runs concurrently.
-        let path = directory.join(if directory.join("lumen.sqlite").exists() {
-            "lumen.sqlite"
-        } else {
-            "rovai.sqlite"
-        });
+        let main_name = std::env::var("LOOM_SQLITE_CRASH_TEST_MAIN").unwrap();
+        let path = directory.join(main_name);
         let database = Connection::open(path).unwrap();
-        let mode = std::env::var("ROVAI_SQLITE_CRASH_TEST_JOURNAL_MODE").unwrap();
+        let mode = std::env::var("LOOM_SQLITE_CRASH_TEST_JOURNAL_MODE").unwrap();
         assert!(matches!(mode.as_str(), "DELETE" | "WAL"));
         database
             .execute_batch(&format!(
@@ -1685,29 +1516,93 @@ mod tests {
             DatabaseAdmission::assess(&lease).unwrap(),
             AdmissionAssessment::Initializable(_)
         ));
-        assert!(!directory.0.join("rovai.sqlite").exists());
-        assert!(!directory.0.join("lumen.sqlite").exists());
+        assert!(!directory.0.join(AUTHORITY_MAIN_FILE_NAME).exists());
+    }
+
+    #[test]
+    fn an_unmarked_directory_with_unrelated_entries_is_never_initializable() {
+        for entry in ["notes.txt", "notes", "foreign.sqlite", "config"] {
+            let directory = TestDirectory::new("unmarked-entry");
+            let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
+            if entry.contains('.') {
+                std::fs::write(directory.0.join(entry), b"foreign").unwrap();
+            } else {
+                std::fs::create_dir_all(directory.0.join(entry)).unwrap();
+            }
+
+            assert!(
+                matches!(
+                    DatabaseAdmission::assess(&lease).unwrap(),
+                    AdmissionAssessment::Blocked(block)
+                        if matches!(*block, AuthorityBlock::NonemptyUnmarkedDirectory { .. })
+                ),
+                "{entry} must block initialization without a current LOOM authority"
+            );
+            assert!(!directory.0.join(AUTHORITY_MAIN_FILE_NAME).exists());
+            assert!(directory.0.join(entry).exists(), "refusal never deletes {entry}");
+        }
+    }
+
+    #[test]
+    fn only_this_process_lock_may_precede_a_fresh_authority() {
+        let directory = TestDirectory::new("lock-only");
+        let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
+        assert!(directory.0.join(CORE_DATA_DIR_LOCK_FILE).exists());
+        assert!(matches!(
+            DatabaseAdmission::assess(&lease).unwrap(),
+            AdmissionAssessment::Initializable(_)
+        ));
+    }
+
+    #[test]
+    fn a_symlinked_authority_artifact_is_refused() {
+        let directory = TestDirectory::new("symlinked-authority");
+        let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
+        let outside = directory.0.join("outside.sqlite");
+        std::fs::write(&outside, b"foreign bytes").unwrap();
+        #[cfg(unix)]
+        let linked = {
+            std::os::unix::fs::symlink(&outside, directory.0.join(AUTHORITY_MAIN_FILE_NAME)).unwrap();
+            true
+        };
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(
+            &outside,
+            directory.0.join(AUTHORITY_MAIN_FILE_NAME),
+        )
+        .is_ok();
+        if !linked {
+            // Some Windows hosts cannot create a link without extra privileges.
+            return;
+        }
+
+        assert!(matches!(
+            DatabaseAdmission::assess(&lease).unwrap(),
+            AdmissionAssessment::Blocked(block)
+                if matches!(*block, AuthorityBlock::UnsupportedAuthorityArtifact { .. })
+        ));
+        assert_eq!(std::fs::read(&outside).unwrap(), b"foreign bytes");
     }
 
     #[test]
     fn orphan_wal_blocks_initialization() {
         let directory = TestDirectory::new("orphan-wal");
         let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
-        std::fs::write(directory.0.join("rovai.sqlite-wal"), b"retained authority").unwrap();
+        std::fs::write(directory.0.join("loom.sqlite-wal"), b"retained authority").unwrap();
 
         assert!(matches!(
             DatabaseAdmission::assess(&lease).unwrap(),
             AdmissionAssessment::Blocked(block)
                 if matches!(*block, AuthorityBlock::IncompleteAuthorityArtifacts { .. })
         ));
-        assert!(!directory.0.join("rovai.sqlite").exists());
+        assert!(!directory.0.join("loom.sqlite").exists());
     }
 
     #[test]
     fn orphan_shm_is_a_ticketed_initialization_cleanup() {
         let directory = TestDirectory::new("orphan-shm");
         let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
-        let shm = directory.0.join("rovai.sqlite-shm");
+        let shm = directory.0.join("loom.sqlite-shm");
         std::fs::write(&shm, b"ephemeral").unwrap();
 
         let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap()
@@ -1715,30 +1610,30 @@ mod tests {
             panic!("orphan SHM alone must remain initializable");
         };
         let open = ticket.into_initialization().unwrap();
-        assert_eq!(open.path, lease.data_dir().join("rovai.sqlite"));
+        assert_eq!(open.path, lease.data_dir().join("loom.sqlite"));
         assert!(!shm.exists());
         assert!(!open.path.exists());
     }
 
     #[test]
-    fn a_lumen_main_never_causes_a_rovai_main_to_be_created_during_assessment() {
-        let directory = TestDirectory::new("lumen-exact-target");
+    fn a_foreign_authority_never_causes_a_loom_authority_to_be_created() {
+        let directory = TestDirectory::new("foreign-exact-target");
         let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
-        Connection::open(directory.0.join("lumen.sqlite")).unwrap();
+        Connection::open(directory.0.join("foreign.sqlite")).unwrap();
 
         assert!(matches!(
             DatabaseAdmission::assess(&lease).unwrap(),
             AdmissionAssessment::Blocked(block)
-                if matches!(*block, AuthorityBlock::LegacyUpgradeUnsupported { .. })
+                if matches!(*block, AuthorityBlock::NonemptyUnmarkedDirectory { .. })
         ));
-        assert!(!directory.0.join("rovai.sqlite").exists());
+        assert!(!directory.0.join(AUTHORITY_MAIN_FILE_NAME).exists());
     }
 
     #[test]
     fn changing_an_orphan_shm_invalidates_the_ticket_instead_of_deleting_it() {
         let directory = TestDirectory::new("shm-race");
         let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
-        let shm = directory.0.join("rovai.sqlite-shm");
+        let shm = directory.0.join("loom.sqlite-shm");
         std::fs::write(&shm, b"first").unwrap();
         let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap()
         else {
@@ -1758,14 +1653,14 @@ mod tests {
     fn read_probe_tolerates_only_a_new_empty_wal_not_authority_changes() {
         let directory = TestDirectory::new("read-probe-side-effects");
         let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
-        let main = directory.0.join("rovai.sqlite");
-        let wal = directory.0.join("rovai.sqlite-wal");
+        let main = directory.0.join("loom.sqlite");
+        let wal = directory.0.join("loom.sqlite-wal");
         std::fs::write(&main, b"unchanged authority").unwrap();
-        let before = observe_namespace(&lease, AuthorityNamespace::Rovai)
+        let before = observe_authority(&lease)
             .ok()
             .unwrap();
         std::fs::write(&wal, b"").unwrap();
-        let empty_wal = observe_namespace(&lease, AuthorityNamespace::Rovai)
+        let empty_wal = observe_authority(&lease)
             .ok()
             .unwrap();
         assert!(before.matches_read_probe(&empty_wal));
@@ -1774,11 +1669,10 @@ mod tests {
         // A post-probe ticket must fence even this newly observed empty WAL.
         let ticket = ExistingAuthorityTicket {
             lease: &lease,
-            namespace: AuthorityNamespace::Rovai,
             artifacts: empty_wal.clone(),
         };
         std::fs::write(&wal, b"concurrent frames").unwrap();
-        let nonempty_wal = observe_namespace(&lease, AuthorityNamespace::Rovai)
+        let nonempty_wal = observe_authority(&lease)
             .ok()
             .unwrap();
         assert!(!before.matches_read_probe(&nonempty_wal));
@@ -1837,7 +1731,7 @@ mod tests {
                 },
                 0
             );
-            let tagged = observe_namespace(&lease, AuthorityNamespace::Rovai)
+            let tagged = observe_authority(&lease)
                 .ok()
                 .unwrap();
             assert!(untagged_wal.authority_unchanged(&tagged));
@@ -1846,7 +1740,7 @@ mod tests {
             // not by the identity comparison.
             assert!(untagged_wal.macos_provenance_only_change(&tagged));
             std::fs::write(&main, b"changed authority").unwrap();
-            let changed = observe_namespace(&lease, AuthorityNamespace::Rovai)
+            let changed = observe_authority(&lease)
                 .ok()
                 .unwrap();
             assert!(!untagged_wal.macos_provenance_only_change(&changed));
@@ -1882,7 +1776,7 @@ mod tests {
         };
         let initialized = crate::db::Database::initialize_new(*ticket).unwrap();
         crate::test_support::assert_production_database_configuration(&initialized);
-        assert_eq!(initialized.path(), lease.data_dir().join("rovai.sqlite"));
+        assert_eq!(initialized.path(), lease.data_dir().join("loom.sqlite"));
         assert!(matches!(
             classify_database_contract(initialized.connection()).unwrap(),
             DatabaseContractClassification::Current(_)
@@ -1895,12 +1789,12 @@ mod tests {
         };
         let reopened = crate::db::Database::open_admitted(*ticket).unwrap();
         crate::test_support::assert_production_database_configuration(&reopened);
-        assert_eq!(reopened.path(), lease.data_dir().join("rovai.sqlite"));
+        assert_eq!(reopened.path(), lease.data_dir().join("loom.sqlite"));
     }
 
     #[test]
-    fn even_a_current_lumen_database_is_refused_without_creating_rovai() {
-        let directory = TestDirectory::new("current-lumen-exact");
+    fn a_current_foreign_authority_is_refused_without_bytes_or_new_authority() {
+        let directory = TestDirectory::new("current-foreign-exact");
         let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
         let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap()
         else {
@@ -1908,17 +1802,131 @@ mod tests {
         };
         drop(crate::db::Database::initialize_new(*ticket).unwrap());
         std::fs::rename(
-            lease.data_dir().join("rovai.sqlite"),
-            lease.data_dir().join("lumen.sqlite"),
+            lease.data_dir().join(AUTHORITY_MAIN_FILE_NAME),
+            lease.data_dir().join("foreign.sqlite"),
         )
         .unwrap();
 
         use sha2::{Digest, Sha256};
-        let path = lease.data_dir().join("lumen.sqlite");
+        let path = lease.data_dir().join("foreign.sqlite");
         let before = Sha256::digest(std::fs::read(&path).unwrap());
         assert!(matches!(DatabaseAdmission::assess(&lease).unwrap(),
-            AdmissionAssessment::Blocked(block) if matches!(*block, AuthorityBlock::LegacyUpgradeUnsupported { .. })));
+            AdmissionAssessment::Blocked(block) if matches!(*block, AuthorityBlock::NonemptyUnmarkedDirectory { .. })));
         assert_eq!(before, Sha256::digest(std::fs::read(&path).unwrap()));
-        assert!(!lease.data_dir().join("rovai.sqlite").exists());
+        assert!(!lease.data_dir().join(AUTHORITY_MAIN_FILE_NAME).exists());
+    }
+
+    // Real Desktop/Windows startup order: assess, then Runtime storage is
+    // admitted (which creates data_dir/runtime-files), then the first authority
+    // is created. Initialization must accept exactly that root.
+    //
+    // Windows only: `ThreadAttachmentViewStore::admit` accepts an in-data-dir
+    // root on Windows only. Linux/macOS reject that overlap and use an external
+    // root, which is covered by the all-platform Server-layout regression.
+    #[cfg(windows)]
+    #[test]
+    fn runtime_root_admitted_after_assessment_is_allowed_at_initialization() {
+        let directory = TestDirectory::new("runtime-root-first-run");
+        let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
+        let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("empty data directory must be initializable");
+        };
+        let root = lease.data_dir().join("runtime-files");
+        let store =
+            crate::camp_attachment_view::ThreadAttachmentViewStore::admit(&root, lease.data_dir(), &[])
+                .unwrap();
+        let root_identity = store.root_identity_digest().to_string();
+        drop(store);
+
+        let database = crate::db::Database::initialize_new_with_runtime_camp_files_root(
+            *ticket,
+            &root,
+            &root_identity,
+        )
+        .unwrap();
+        crate::test_support::assert_production_database_configuration(&database);
+        assert_eq!(database.path(), lease.data_dir().join(AUTHORITY_MAIN_FILE_NAME));
+        drop(database);
+
+        let AdmissionAssessment::AdmittedExisting(ticket) =
+            DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("the initialized authority must reopen");
+        };
+        let reopened = crate::db::Database::open_admitted_with_runtime_camp_files_root(
+            *ticket,
+            &root,
+            &root_identity,
+        )
+        .unwrap();
+        assert_eq!(reopened.path(), lease.data_dir().join(AUTHORITY_MAIN_FILE_NAME));
+    }
+
+    // A directory that merely looks like our runtime root is not our root: the
+    // root marker written by the admitted store is the only proof.
+    #[test]
+    fn a_foreign_directory_named_like_the_runtime_root_is_refused() {
+        let directory = TestDirectory::new("foreign-runtime-files");
+        let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
+        let AdmissionAssessment::Initializable(ticket) = DatabaseAdmission::assess(&lease).unwrap()
+        else {
+            panic!("empty data directory must be initializable");
+        };
+        let root = lease.data_dir().join("runtime-files");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("foreign.bin"), b"foreign bytes").unwrap();
+
+        assert!(matches!(
+            ticket.into_initialization_with_runtime_root(Some(&root)),
+            Err(TicketValidationError::Blocked(block))
+                if matches!(*block, AuthorityBlock::NonemptyUnmarkedDirectory { .. })
+        ));
+        assert_eq!(std::fs::read(root.join("foreign.bin")).unwrap(), b"foreign bytes");
+        assert!(!lease.data_dir().join(AUTHORITY_MAIN_FILE_NAME).exists());
+    }
+
+    // A crash between Runtime storage admission and the first authority write
+    // leaves a root no ticket can prove. That is refused, and nothing is read,
+    // repaired or deleted to make it pass.
+    //
+    // Windows only, for the same reason as the first-run case above.
+    #[cfg(windows)]
+    #[test]
+    fn a_runtime_root_left_by_a_crash_is_refused_and_never_cleaned() {
+        let directory = TestDirectory::new("runtime-root-crash");
+        let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
+        let root = lease.data_dir().join("runtime-files");
+        let store =
+            crate::camp_attachment_view::ThreadAttachmentViewStore::admit(&root, lease.data_dir(), &[])
+                .unwrap();
+        drop(store);
+        let marker = root.join(".runtime-camp-files-root.json");
+        let marker_before = std::fs::read(&marker).unwrap();
+        let entries_before = std::fs::read_dir(&root).unwrap().count();
+
+        assert!(matches!(
+            DatabaseAdmission::assess(&lease).unwrap(),
+            AdmissionAssessment::Blocked(block)
+                if matches!(*block, AuthorityBlock::NonemptyUnmarkedDirectory { .. })
+        ));
+        assert_eq!(std::fs::read(&marker).unwrap(), marker_before);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), entries_before);
+        assert!(!lease.data_dir().join(AUTHORITY_MAIN_FILE_NAME).exists());
+    }
+
+    #[test]
+    fn many_unknown_entries_still_refuse_although_the_report_is_bounded() {
+        let directory = TestDirectory::new("many-unknown");
+        let lease = CoreDataDirLease::acquire(&directory.0).unwrap();
+        for index in 0..40 {
+            std::fs::write(directory.0.join(format!("unknown-{index:02}.txt")), b"x").unwrap();
+        }
+        assert!(matches!(
+            DatabaseAdmission::assess(&lease).unwrap(),
+            AdmissionAssessment::Blocked(block)
+                if matches!(&*block, AuthorityBlock::NonemptyUnmarkedDirectory { entries, .. }
+                    if entries.len() == MAX_REPORTED_UNMARKED_ENTRIES)
+        ));
     }
 }

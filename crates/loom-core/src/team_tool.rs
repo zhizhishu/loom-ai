@@ -613,7 +613,7 @@ impl TeamToolService {
                     "maxItems": MAX_PREPARED_ATTACHMENTS,
                     "uniqueItems": true,
                     "items": {"type": "string", "minLength": 1},
-                    "description": "Optional local file or directory paths to attach, in order. Pass each actual path directly. Rovai registers a reference without copying, moving, linking or changing permissions. Later reads use the current file at that path. Temporary files may become unavailable when their source is cleaned up."
+                    "description": "Optional local file or directory paths to attach, in order. Pass each actual path directly. LOOM registers a reference without copying, moving, linking or changing permissions. Later reads use the current file at that path. Temporary files may become unavailable when their source is cleaned up."
                 }
             }
         })
@@ -722,9 +722,9 @@ impl TeamToolService {
     }
 
     /// Reserves or reuses the Native Binding and derives its private Core
-    /// credential for this Rovai-ai process. The credential is stable for the
+    /// credential for this LOOM process. The credential is stable for the
     /// lifetime of a compatible Native Binding and changes when that Binding is
-    /// replaced or after Rovai-ai restarts. A newly reserved Binding is
+    /// replaced or after LOOM restarts. A newly reserved Binding is
     /// deliberately unusable until the Adapter attaches a concrete Native
     /// Session through `BindNativeSessionCommand`.
     pub fn prepare_binding_credential(
@@ -1711,7 +1711,7 @@ fn binding_credential(native_binding_id: &str, native_binding_generation: i64) -
         )
     });
     let mut digest = Sha256::new();
-    digest.update(b"rovai-team-binding-v1\0");
+    digest.update(b"loom-team-binding-v1\0");
     digest.update(process_secret.as_bytes());
     digest.update([0]);
     digest.update(native_binding_id.as_bytes());
@@ -1846,7 +1846,7 @@ mod tests {
 
     fn assert_memory_export_isolated(database: &Database, forbidden_values: &[&str]) -> Value {
         let exported = MemoryService::default().export(database).unwrap();
-        assert_eq!(exported["format"], "rovai-memory-export-v3");
+        assert_eq!(exported["format"], "loom-memory-export-v3");
         assert!(exported.get("hearthReviewItems").is_none());
         let encoded = serde_json::to_string(&exported).unwrap();
         for field in [

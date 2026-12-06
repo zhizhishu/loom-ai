@@ -391,8 +391,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.to_string(), "remote_target_storage_unavailable");
         connection.execute_batch(
-            "CREATE TABLE rovai_data_contract(singleton INTEGER,projection_schema_version INTEGER);
-             INSERT INTO rovai_data_contract VALUES(1,181);
+            "CREATE TABLE loom_data_contract(singleton INTEGER,projection_schema_version INTEGER);
+             INSERT INTO loom_data_contract VALUES(1,181);
              DROP TABLE member_execution_target;"
         ).unwrap();
         assert!(

@@ -40,7 +40,7 @@ use crate::{
     },
 };
 
-/// The stable, built-in boundary between Rovai-ai runtime configuration and a
+/// The stable, built-in boundary between LOOM runtime configuration and a
 /// provider-specific protocol implementation. v0.03 intentionally keeps this
 /// registry compile-time: it is not a plugin ABI.
 pub trait AgentRuntimeAdapter {
@@ -533,7 +533,7 @@ pub enum ExternalMcpProjection {
 #[serde(rename_all = "snake_case")]
 pub enum McpSameNamePolicy {
     NativeWinsSkip,
-    RovaiWins,
+    LoomWins,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -659,7 +659,7 @@ pub const PI_NATIVE_SESSION_COMPATIBILITY_KEY: &str = "pi-jsonl-rpc-v1:managed-s
 /// the Runtime's current model untouched.
 pub const TRAE_RUNTIME_DEFAULT_MODEL_ID: &str = "trae-cn-cli://runtime-default";
 pub const CURSOR_RUNTIME_DEFAULT_MODEL_ID: &str = "cursor-agent://runtime-default";
-pub const KIRO_ADDITIVE_AGENT_NAME: &str = "rovai";
+pub const KIRO_ADDITIVE_AGENT_NAME: &str = "loom";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcpClientTerminalMode {
@@ -673,9 +673,9 @@ impl AcpClientTerminalMode {
     }
 }
 
-/// Writes the Kiro custom Agent used by Rovai-ai ACP Hosts. Native MCP sources
+/// Writes the Kiro custom Agent used by LOOM ACP Hosts. Native MCP sources
 /// remain enabled; the Agent's `mcpServers` table contains only this Run's
-/// additive Rovai definitions.
+/// additive LOOM definitions.
 pub fn write_kiro_additive_agent_config(
     launch_root: &Path,
     mcp_servers: &BTreeMap<String, McpServerDefinition>,
@@ -692,7 +692,7 @@ pub fn write_kiro_additive_agent_config(
         &path,
         serde_json::to_vec_pretty(&json!({
             "name": KIRO_ADDITIVE_AGENT_NAME,
-            "description": "Rovai-ai additive per-AgentRun ACP host",
+            "description": "LOOM additive per-AgentRun ACP host",
             "prompt": null,
             "mcpServers": mcp_servers.iter().map(|(name, definition)| {
                 let value = match definition {
@@ -1138,13 +1138,13 @@ impl AgentRuntimeAdapterRegistry {
             | AdapterKind::MinimaxCodeCli
             | AdapterKind::ZcodeApp
             | AdapterKind::DeepseekHarness
-            | AdapterKind::ClineCli => additive_native_mcp_projection(McpSameNamePolicy::RovaiWins),
+            | AdapterKind::ClineCli => additive_native_mcp_projection(McpSameNamePolicy::LoomWins),
             AdapterKind::HermesCli => McpProjectionCapability {
                 supports_stdio: true,
                 supports_streamable_http: true,
                 external_mcp_projection: ExternalMcpProjection::AdditivePerRun,
                 // Native config and editor MCP are separate upstream sources.
-                // Rovai no longer edits config to impose a same-name winner.
+                // LOOM no longer edits config to impose a same-name winner.
                 same_name_policy: None,
                 approval_control: McpApprovalControl::RuntimeNative,
             },
@@ -1777,7 +1777,7 @@ fn codex_permission_options() -> Vec<PermissionOptionDescriptor> {
             key: "approval_policy".to_string(),
             label: "approval_policy".to_string(),
             description:
-                "Codex approval policy. on-request keeps structured requests in Rovai-ai Approval."
+                "Codex approval policy. on-request keeps structured requests in LOOM Approval."
                     .to_string(),
             value_type: "enum".to_string(),
             choices: vec![
@@ -2033,7 +2033,7 @@ impl ClaudeCodeCliAdapterPolicy {
                     capabilities.push(capability.to_string());
                 }
             }
-            append_additive_mcp_axes(&mut capabilities, McpSameNamePolicy::RovaiWins);
+            append_additive_mcp_axes(&mut capabilities, McpSameNamePolicy::LoomWins);
         }
         capabilities.sort();
         capabilities.dedup();
@@ -2749,7 +2749,7 @@ fn append_additive_mcp_axes(capabilities: &mut Vec<String>, same_name_policy: Mc
         "mcp.same_name_policy.{}",
         match same_name_policy {
             McpSameNamePolicy::NativeWinsSkip => "native_wins_skip",
-            McpSameNamePolicy::RovaiWins => "rovai_wins",
+            McpSameNamePolicy::LoomWins => "loom_wins",
         }
     ));
 }
@@ -2878,7 +2878,7 @@ pub fn acp_model_catalog_for_adapter(
         for model in &mut models {
             // MiniMax advertises effort for the selected model only.
             model.options = if let Some(options) = session_result
-                .pointer("/_meta/rovaiMinimaxModelOptions")
+                .pointer("/_meta/loomMinimaxModelOptions")
                 .and_then(|all| all.get(&model.id))
             {
                 serde_json::from_value(options.clone())?
@@ -2942,7 +2942,7 @@ pub fn acp_model_catalog_for_adapter(
             } else {
                 model.runtime_metadata = Some(json!({"dshOptionsResolved": true}));
                 for option in &mut model.options {
-                    // Empty is DSH's provider-default sentinel. Rovai represents
+                    // Empty is DSH's provider-default sentinel. LOOM represents
                     // model default by omitting the override altogether.
                     option.values.retain(|choice| !choice.value.is_empty());
                     option.default_value = None;
@@ -2950,7 +2950,7 @@ pub fn acp_model_catalog_for_adapter(
                 model.options.retain(|option| !option.values.is_empty());
             }
             if let Some(default) = session_result
-                .pointer("/_meta/rovaiDshDefaultModel")
+                .pointer("/_meta/loomDshDefaultModel")
                 .and_then(Value::as_str)
             {
                 model.is_default = model.id == default;
@@ -2958,7 +2958,7 @@ pub fn acp_model_catalog_for_adapter(
         }
     }
     if adapter_kind == AdapterKind::DeepseekHarness
-        && let Some(preparation) = session_result.pointer("/_meta/rovaiDshModels")
+        && let Some(preparation) = session_result.pointer("/_meta/loomDshModels")
     {
         models.retain(|model| {
             crate::dsh::selected_route_available(
@@ -2972,10 +2972,10 @@ pub fn acp_model_catalog_for_adapter(
             model.runtime_metadata.get_or_insert_with(|| json!({}))["dshSource"] = json!(origin);
             let metadata = model.runtime_metadata.as_mut().unwrap();
             metadata["dshOptionsContext"] =
-                session_result["_meta"]["rovaiDshOptionsContext"].clone();
+                session_result["_meta"]["loomDshOptionsContext"].clone();
             if metadata["dshOptionsResolved"] == true {
                 metadata["dshOptionsObservedAt"] =
-                    session_result["_meta"]["rovaiDshOptionsObservedAt"].clone();
+                    session_result["_meta"]["loomDshOptionsObservedAt"].clone();
             }
             model.description = crate::dsh::preparation_diagnostic(preparation).map(str::to_owned);
         }
@@ -3481,7 +3481,7 @@ fn trae_permission_options(session_result: &Value) -> Result<Vec<PermissionOptio
     Ok(vec![PermissionOptionDescriptor {
         key: "permission_mode".to_string(),
         label: "permission-mode".to_string(),
-        description: "TRAE CLI's native permission mode reported by the current ACP Session. Rovai does not enable --yolo by default.".to_string(),
+        description: "TRAE CLI's native permission mode reported by the current ACP Session. LOOM does not enable --yolo by default.".to_string(),
         value_type: "enum".to_string(),
         choices,
         recommended_value: json!("default"),
@@ -3545,7 +3545,7 @@ fn zcode_permission_options() -> Vec<PermissionOptionDescriptor> {
 /// working directory; `bash`/`write`/`edit` and every undeclared extension/MCP tool are refused.
 /// `workspace_read_write` keeps the same workspace boundary and adds Pi's other two native file tools
 /// `write`/`edit`; `bash` and every extension/MCP tool stay refused. `workspace_workflow` is the same
-/// file boundary plus exactly one managed Core business tool (`rovai_loom`) that reaches only the ten
+/// file boundary plus exactly one managed Core business tool (`loom_loom`) that reaches only the ten
 /// `loom.*` operations Core already ships — never `bash`, never an arbitrary CLI or MCP server.
 fn pi_permission_options() -> Vec<PermissionOptionDescriptor> {
     vec![PermissionOptionDescriptor {
@@ -3586,7 +3586,7 @@ fn claude_code_permission_options() -> Vec<PermissionOptionDescriptor> {
     vec![PermissionOptionDescriptor {
         key: "permission_mode".to_string(),
         label: "permission-mode".to_string(),
-        description: "Claude Code's native permission mode for writable non-interactive Runs. A read-only Workspace is narrowed to dontAsk and denies Runtime-native write/Shell tools; Rovai built-in operations remain available through the binding-authenticated bundled CLI.".to_string(),
+        description: "Claude Code's native permission mode for writable non-interactive Runs. A read-only Workspace is narrowed to dontAsk and denies Runtime-native write/Shell tools; LOOM built-in operations remain available through the binding-authenticated bundled CLI.".to_string(),
         value_type: "enum".to_string(),
         choices: vec![
             choice("manual", "manual"),
@@ -3626,7 +3626,7 @@ fn antigravity_permission_options() -> Vec<PermissionOptionDescriptor> {
         PermissionOptionDescriptor {
             key: "sandbox".to_string(),
             label: "sandbox".to_string(),
-            description: "Whether Rovai-ai passes the Antigravity companion CLI's native --sandbox flag for terminal restrictions. Rovai-ai does not modify Antigravity App's global settings.".to_string(),
+            description: "Whether LOOM passes the Antigravity companion CLI's native --sandbox flag for terminal restrictions. LOOM does not modify Antigravity App's global settings.".to_string(),
             value_type: "enum".to_string(),
             choices: vec![choice("on", "on"), choice("off", "off")],
             recommended_value: json!("on"),
@@ -3639,7 +3639,7 @@ fn antigravity_permission_options() -> Vec<PermissionOptionDescriptor> {
         PermissionOptionDescriptor {
             key: "dangerously_skip_permissions".to_string(),
             label: "dangerously-skip-permissions".to_string(),
-            description: "The Antigravity companion CLI's native auto-approve flag. This process integration has no structured approval callback, so off is recommended; on permits side effects that Rovai-ai cannot pre-authorize individually.".to_string(),
+            description: "The Antigravity companion CLI's native auto-approve flag. This process integration has no structured approval callback, so off is recommended; on permits side effects that LOOM cannot pre-authorize individually.".to_string(),
             value_type: "enum".to_string(),
             choices: vec![
                 choice("off", "off"),
@@ -3684,7 +3684,7 @@ fn resolve_pi_runtime(
         "runtimeEntrypoint": runtime_entrypoint_compatibility(&input)?,
         "authScope": input.auth_scope,
         "protocolVersion": protocol_version,
-        "managedExtension": "rovai-pi-host-v13",
+        "managedExtension": "loom-pi-host-v13",
     }))?;
     Ok(AdapterRuntimeProjection {
         protocol_version,
@@ -3805,7 +3805,7 @@ impl AgentRuntimeAdapter for OpenCodeCliAdapterPolicy {
     }
 
     fn mcp_projection(&self) -> McpProjectionCapability {
-        additive_native_mcp_projection(McpSameNamePolicy::RovaiWins)
+        additive_native_mcp_projection(McpSameNamePolicy::LoomWins)
     }
 
     fn resolve_runtime(
@@ -3832,7 +3832,7 @@ impl AgentRuntimeAdapter for CopilotCliAdapterPolicy {
     }
 
     fn mcp_projection(&self) -> McpProjectionCapability {
-        additive_native_mcp_projection(McpSameNamePolicy::RovaiWins)
+        additive_native_mcp_projection(McpSameNamePolicy::LoomWins)
     }
 
     fn resolve_runtime(
@@ -3856,7 +3856,7 @@ impl AgentRuntimeAdapter for ClaudeCodeCliAdapterPolicy {
     }
 
     fn mcp_projection(&self) -> McpProjectionCapability {
-        additive_native_mcp_projection(McpSameNamePolicy::RovaiWins)
+        additive_native_mcp_projection(McpSameNamePolicy::LoomWins)
     }
 
     fn resolve_runtime(
@@ -4261,7 +4261,7 @@ mod tests {
                 .any(|capability| capability == "session.set_config_option")
         );
         for old in [
-            "mcp.same_name_policy.rovai_wins",
+            "mcp.same_name_policy.loom_wins",
             "context.compaction.signal_driven",
             "context.compaction.best_effort",
             "context.charter.managed_system_prompt",
@@ -4380,7 +4380,7 @@ mod tests {
         let session = json!({"configOptions":[{"id":"model","options":[
             {"group":"native","options":[{"value":native_id,"name":"Same"}]},
             {"group":"web","options":[{"value":web_id,"name":"Same"}]}
-        ]}],"_meta":{"rovaiDshOptionsContext":"context-a","rovaiDshModels":{"webProviders":["web"],"rejectedProviders":[],"diagnostics":[]}}});
+        ]}],"_meta":{"loomDshOptionsContext":"context-a","loomDshModels":{"webProviders":["web"],"rejectedProviders":[],"diagnostics":[]}}});
         let models = acp_model_catalog_for_adapter(AdapterKind::DeepseekHarness, &session).unwrap();
         assert_eq!(models.len(), 2);
         assert_eq!(
@@ -4401,7 +4401,7 @@ mod tests {
             None
         );
         let mut rejected = session;
-        rejected["_meta"]["rovaiDshModels"]["rejectedProviders"] = json!(["web"]);
+        rejected["_meta"]["loomDshModels"]["rejectedProviders"] = json!(["web"]);
         let models =
             acp_model_catalog_for_adapter(AdapterKind::DeepseekHarness, &rejected).unwrap();
         assert_eq!(models.len(), 1);
@@ -4409,8 +4409,8 @@ mod tests {
         assert!(validate_live_model_selection(&models, web_id, &json!({})).is_err());
         // Once the supplement is withdrawn, ACP may still advertise a native
         // model with that ID. It stays selectable with its native provenance.
-        rejected["_meta"]["rovaiDshModels"]["webProviders"] = json!([]);
-        rejected["_meta"]["rovaiDshModels"]["webUnavailable"] = json!(true);
+        rejected["_meta"]["loomDshModels"]["webProviders"] = json!([]);
+        rejected["_meta"]["loomDshModels"]["webUnavailable"] = json!(true);
         let native =
             acp_model_catalog_for_adapter(AdapterKind::DeepseekHarness, &rejected).unwrap();
         assert_eq!(native.len(), 2);
@@ -4459,7 +4459,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let path =
-            std::env::temp_dir().join(format!("rovai-runtime-identity-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-runtime-identity-{}", uuid::Uuid::new_v4()));
         std::fs::write(&path, b"runtime-v1").expect("write runtime fixture");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
             .expect("make runtime fixture executable");
@@ -4503,7 +4503,7 @@ mod tests {
     #[test]
     fn windows_identity_combines_opened_volume_and_file_id() {
         let path = std::env::temp_dir().join(format!(
-            "rovai-runtime-identity-{}.exe",
+            "loom-runtime-identity-{}.exe",
             uuid::Uuid::new_v4()
         ));
         std::fs::write(&path, b"runtime-fixture").expect("write Runtime fixture");
@@ -4524,7 +4524,7 @@ mod tests {
     #[test]
     fn windows_command_shim_compatibility_exposes_every_fenced_identity_component() {
         let path = std::env::temp_dir().join(format!(
-            "rovai-runtime-command-shim-{}.cmd",
+            "loom-runtime-command-shim-{}.cmd",
             uuid::Uuid::new_v4()
         ));
         std::fs::write(&path, b"@echo runtime 1.0.0\r\n").unwrap();
@@ -4952,7 +4952,7 @@ mod tests {
         assert!(
             snapshot
                 .capabilities
-                .contains(&"mcp.same_name_policy.rovai_wins".to_string())
+                .contains(&"mcp.same_name_policy.loom_wins".to_string())
         );
         assert!(
             snapshot
@@ -5005,7 +5005,7 @@ mod tests {
         assert!(
             !snapshot
                 .capabilities
-                .contains(&"mcp.same_name_policy.rovai_wins".to_string())
+                .contains(&"mcp.same_name_policy.loom_wins".to_string())
         );
         assert!(
             snapshot
@@ -5818,7 +5818,7 @@ mod tests {
                     if matches!(kind, AdapterKind::CodexCli | AdapterKind::GrokBuild) {
                         McpSameNamePolicy::NativeWinsSkip
                     } else {
-                        McpSameNamePolicy::RovaiWins
+                        McpSameNamePolicy::LoomWins
                     }
                 )
             );

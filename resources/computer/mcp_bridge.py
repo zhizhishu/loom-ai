@@ -79,7 +79,7 @@ REPLAY_TEXT = (
 REPLAY_ERRORS = frozenset({"computer_agent_request_replayed"})
 
 # The runtimes whose MCP projection can reach this bridge, kept identical to the Host's
-# `RUNTIMES` (crates/rovai-web/src/computer_agent.rs). `claude-code-cli` is refused by
+# `RUNTIMES` (crates/loom-web/src/computer_agent.rs). `claude-code-cli` is refused by
 # product policy and is deliberately absent rather than merely gated.
 RUNTIMES = ("pi", "codex-cli", "deepseek-harness")
 DISABLED_RUNTIMES = frozenset({"claude-code-cli"})

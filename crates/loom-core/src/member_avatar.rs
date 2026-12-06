@@ -76,7 +76,7 @@ fn is_canonical_bot_color(color: &str) -> bool {
 
 pub fn parse_member_avatar_ref(value: &str) -> Result<MemberAvatarReference> {
     let url = Url::parse(value).map_err(|_| invalid_avatar_ref())?;
-    if url.scheme() != "rovai"
+    if url.scheme() != "loom"
         || url.host_str() != Some("member-avatar")
         || !url.username().is_empty()
         || url.password().is_some()
@@ -93,7 +93,7 @@ pub fn parse_member_avatar_ref(value: &str) -> Result<MemberAvatarReference> {
     match segments.as_slice() {
         ["managed", asset_id] => {
             let asset_id = Uuid::parse_str(asset_id).map_err(|_| invalid_avatar_ref())?;
-            let canonical = format!("rovai://member-avatar/managed/{}", asset_id.hyphenated());
+            let canonical = format!("loom://member-avatar/managed/{}", asset_id.hyphenated());
             if value != canonical {
                 return Err(invalid_avatar_ref());
             }
@@ -107,7 +107,7 @@ pub fn parse_member_avatar_ref(value: &str) -> Result<MemberAvatarReference> {
             // the lower-case hyphenated form is canonical in a stored value.
             let asset_id = Uuid::parse_str(asset_id).map_err(|_| invalid_avatar_ref())?;
             let canonical = format!(
-                "rovai://member-avatar/bot/{slug}/{color}/{}/v1",
+                "loom://member-avatar/bot/{slug}/{color}/{}/v1",
                 asset_id.hyphenated()
             );
             if value != canonical {
@@ -331,7 +331,7 @@ pub fn prepare_member_avatar(
     // A pre-upgrade request can be retried with its old immutable asset ID.
     // Verify against the original source/crop instead of changing that asset to
     // schema 3 or re-encoding its icon. New IDs never enter this branch.
-    let avatar_ref = format!("rovai://member-avatar/managed/{asset_id}");
+    let avatar_ref = format!("loom://member-avatar/managed/{asset_id}");
     if let Some(existing) = read_managed_member_avatar(data_dir, &avatar_ref, false)? {
         if existing.display_crop.is_none() {
             use base64::Engine;
@@ -567,7 +567,7 @@ fn publish_single_avatar(
             return Err(MemberAvatarImportError::conflict().into());
         }
         return Ok(ManagedMemberAvatarSummary {
-            avatar_ref: format!("rovai://member-avatar/managed/{id}"),
+            avatar_ref: format!("loom://member-avatar/managed/{id}"),
             source_width: width,
             source_height: height,
             crop,
@@ -1187,7 +1187,7 @@ fn publish_managed_member_avatar_with(
             Ok(true)
         ) {
             return Ok(ManagedMemberAvatarSummary {
-                avatar_ref: format!("rovai://member-avatar/managed/{asset_id}"),
+                avatar_ref: format!("loom://member-avatar/managed/{asset_id}"),
                 source_width,
                 source_height,
                 crop,
@@ -1243,7 +1243,7 @@ fn publish_managed_member_avatar_with(
     write_result?;
 
     Ok(ManagedMemberAvatarSummary {
-        avatar_ref: format!("rovai://member-avatar/managed/{asset_id}"),
+        avatar_ref: format!("loom://member-avatar/managed/{asset_id}"),
         source_width,
         source_height,
         crop,
@@ -2091,7 +2091,7 @@ fn read_existing_regular_file(
 
 fn invalid_avatar_ref() -> anyhow::Error {
     anyhow::anyhow!(
-        "AgentProfile avatarRef must be null or a supported rovai://member-avatar reference"
+        "AgentProfile avatarRef must be null or a supported loom://member-avatar reference"
     )
 }
 
@@ -2211,12 +2211,12 @@ mod tests {
     #[test]
     fn parses_managed_and_bot_references() {
         let asset_id = Uuid::new_v4();
-        let value = format!("rovai://member-avatar/managed/{asset_id}");
+        let value = format!("loom://member-avatar/managed/{asset_id}");
         assert_eq!(
             parse_member_avatar_ref(&value).unwrap(),
             MemberAvatarReference::Managed(asset_id)
         );
-        let bot = format!("rovai://member-avatar/bot/harbor-scout/3fa9c1/{asset_id}/v1");
+        let bot = format!("loom://member-avatar/bot/harbor-scout/3fa9c1/{asset_id}/v1");
         assert_eq!(
             parse_member_avatar_ref(&bot).unwrap(),
             MemberAvatarReference::Bot {
@@ -2227,7 +2227,7 @@ mod tests {
         );
         // The slug alphabet is [a-z][a-z0-9-]{0,47}; both ends are accepted.
         for slug in ["a".to_string(), format!("{}{}", "a".repeat(46), "-z")] {
-            let value = format!("rovai://member-avatar/bot/{slug}/000000/{asset_id}/v1");
+            let value = format!("loom://member-avatar/bot/{slug}/000000/{asset_id}/v1");
             assert_eq!(
                 parse_member_avatar_ref(&value).unwrap(),
                 MemberAvatarReference::Bot {
@@ -2249,26 +2249,26 @@ mod tests {
             "https://example.com/avatar.png",
             "data:image/png;base64,AAAA",
             "/tmp/avatar.png",
-            "rovai://member-avatar/managed/------------------------------------",
-            "rovai://member-avatar/managed/2B945F3F-4B45-4AE5-92B2-739FCE600338",
-            "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338/extra",
-            "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338%2Fextra",
-            "rovai://member-avatar/bot/Harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
-            "rovai://member-avatar/bot/-harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
-            "rovai://member-avatar/bot/9harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
-            "rovai://member-avatar/bot/harbor_scout/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
-            "rovai://member-avatar/bot/harbor.scout/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
-            "rovai://member-avatar/bot/harbor/3FA9C1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
-            "rovai://member-avatar/bot/harbor/#3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
-            "rovai://member-avatar/bot/harbor/3fa9c/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
-            "rovai://member-avatar/bot/harbor/3fa9c1/2B945F3F-4B45-4AE5-92B2-739FCE600338/v1",
-            "rovai://member-avatar/bot/harbor/3fa9c1/2b945f3f4b454ae592b2739fce600338/v1",
-            "rovai://member-avatar/bot/harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v2",
-            "rovai://member-avatar/bot/harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338",
-            "rovai://member-avatar/bot/harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1/extra",
-            "rovai://member-avatar/bot/harbor/3fa9c1//v1",
-            "rovai://member-avatar/bot/harbor/3fa9c1/../../../etc/passwd/v1",
-            "rovai://member-avatar/bot!/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/managed/------------------------------------",
+            "loom://member-avatar/managed/2B945F3F-4B45-4AE5-92B2-739FCE600338",
+            "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338/extra",
+            "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338%2Fextra",
+            "loom://member-avatar/bot/Harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/bot/-harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/bot/9harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/bot/harbor_scout/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/bot/harbor.scout/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/bot/harbor/3FA9C1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/bot/harbor/#3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/bot/harbor/3fa9c/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
+            "loom://member-avatar/bot/harbor/3fa9c1/2B945F3F-4B45-4AE5-92B2-739FCE600338/v1",
+            "loom://member-avatar/bot/harbor/3fa9c1/2b945f3f4b454ae592b2739fce600338/v1",
+            "loom://member-avatar/bot/harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v2",
+            "loom://member-avatar/bot/harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338",
+            "loom://member-avatar/bot/harbor/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1/extra",
+            "loom://member-avatar/bot/harbor/3fa9c1//v1",
+            "loom://member-avatar/bot/harbor/3fa9c1/../../../etc/passwd/v1",
+            "loom://member-avatar/bot!/3fa9c1/2b945f3f-4b45-4ae5-92b2-739fce600338/v1",
         ] {
             assert!(parse_member_avatar_ref(value).is_err(), "{value}");
         }
@@ -2276,14 +2276,14 @@ mod tests {
         for value in [
             // 49-character slug exceeds the documented ceiling.
             format!(
-                "rovai://member-avatar/bot/{}/3fa9c1/{asset_id}/v1",
+                "loom://member-avatar/bot/{}/3fa9c1/{asset_id}/v1",
                 "a".repeat(49)
             ),
-            format!("rovai://member-avatar/bot/harbor%2Fescape/3fa9c1/{asset_id}/v1"),
-            format!("rovai://member-avatar/bot/harbor/3fa9c1/{asset_id}/v1?size=32"),
-            format!("rovai://member-avatar/bot/harbor/3fa9c1/{asset_id}/v1#preview"),
-            format!("ROVAI://member-avatar/bot/harbor/3fa9c1/{asset_id}/v1"),
-            format!("rovai://user@member-avatar/bot/harbor/3fa9c1/{asset_id}/v1"),
+            format!("loom://member-avatar/bot/harbor%2Fescape/3fa9c1/{asset_id}/v1"),
+            format!("loom://member-avatar/bot/harbor/3fa9c1/{asset_id}/v1?size=32"),
+            format!("loom://member-avatar/bot/harbor/3fa9c1/{asset_id}/v1#preview"),
+            format!("LOOM://member-avatar/bot/harbor/3fa9c1/{asset_id}/v1"),
+            format!("loom://user@member-avatar/bot/harbor/3fa9c1/{asset_id}/v1"),
         ] {
             assert!(parse_member_avatar_ref(&value).is_err(), "{value}");
         }
@@ -2296,7 +2296,7 @@ mod tests {
         assert!(validate_member_avatar_update(None, legacy).is_err());
         assert!(validate_member_avatar_update(legacy, None).is_ok());
         let managed = format!(
-            "rovai://member-avatar/managed/{}",
+            "loom://member-avatar/managed/{}",
             Uuid::new_v4()
         );
         assert!(validate_member_avatar_update(legacy, Some(&managed)).is_ok());
@@ -2321,7 +2321,7 @@ mod tests {
         let saved =
             save_member_avatar_image(&directory, &source_png, 400, 500, crop.clone()).unwrap();
         let asset_id = saved.avatar_ref.rsplit('/').next().unwrap();
-        let bot_ref = format!("rovai://member-avatar/bot/harbor-scout/3fa9c1/{asset_id}/v1");
+        let bot_ref = format!("loom://member-avatar/bot/harbor-scout/3fa9c1/{asset_id}/v1");
         assert!(validate_new_member_avatar_ref(Some(&bot_ref)).is_ok());
 
         // Icon, portrait, export and materialization resolve to the managed file.
@@ -2368,7 +2368,7 @@ mod tests {
         ));
         // An absent asset is unavailable; nothing falls back to another avatar.
         let missing = format!(
-            "rovai://member-avatar/bot/harbor-scout/3fa9c1/{}/v1",
+            "loom://member-avatar/bot/harbor-scout/3fa9c1/{}/v1",
             Uuid::new_v4()
         );
         assert!(
@@ -2405,7 +2405,7 @@ mod tests {
         assert_eq!(first.crop.size, 1.0);
         assert_eq!(
             first.avatar_ref,
-            format!("rovai://member-avatar/managed/{asset_id}")
+            format!("loom://member-avatar/managed/{asset_id}")
         );
         let replay = import_managed_member_avatar(&directory, asset_id, &input).unwrap();
         assert_eq!(replay, first);

@@ -782,7 +782,7 @@ impl ManagedProcess {
         #[cfg(all(unix, not(target_os = "macos")))]
         if let Some(process_group_id) = self.process_group_id.filter(|value| *value > 1) {
             // SAFETY: the process was created as the leader of a fresh group by
-            // this module; the ID cannot name Rovai's own process group.
+            // this module; the ID cannot name LOOM's own process group.
             let result = unsafe { libc::killpg(process_group_id, libc::SIGTERM) };
             if result == 0 {
                 #[cfg(target_os = "linux")]
@@ -1017,13 +1017,13 @@ mod tests {
     use std::time::Duration;
 
     #[cfg(windows)]
-    const WINDOWS_HELPER_MODE: &str = "ROVAI_MANAGED_PROCESS_HELPER_MODE";
+    const WINDOWS_HELPER_MODE: &str = "LOOM_MANAGED_PROCESS_HELPER_MODE";
     #[cfg(windows)]
-    const WINDOWS_HELPER_FILE: &str = "ROVAI_MANAGED_PROCESS_HELPER_FILE";
+    const WINDOWS_HELPER_FILE: &str = "LOOM_MANAGED_PROCESS_HELPER_FILE";
     #[cfg(windows)]
-    const WINDOWS_HELPER_HANDLE: &str = "ROVAI_MANAGED_PROCESS_HELPER_HANDLE";
+    const WINDOWS_HELPER_HANDLE: &str = "LOOM_MANAGED_PROCESS_HELPER_HANDLE";
     #[cfg(windows)]
-    const WINDOWS_HELPER_IDENTITY: &str = "ROVAI_MANAGED_PROCESS_HELPER_IDENTITY";
+    const WINDOWS_HELPER_IDENTITY: &str = "LOOM_MANAGED_PROCESS_HELPER_IDENTITY";
 
     #[test]
     fn capture_requires_absolute_application_and_nonempty_owner() {
@@ -1062,7 +1062,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-managed-derived-command-{}",
+            "loom-managed-derived-command-{}",
             uuid::Uuid::new_v4()
         ));
         let host_cwd = root.join("host");
@@ -1198,7 +1198,7 @@ mod tests {
     #[test]
     fn windows_derived_runtime_one_shot_uses_final_path_and_command_shim_identity() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-derived-command-shim-{}",
+            "loom-derived-command-shim-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -1457,7 +1457,7 @@ mod tests {
     #[tokio::test]
     async fn windows_bat_entrypoint_uses_system_cmd_and_preserves_batch_safe_argv() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai command shim %ROVAI_SHIM_PATH% ! & ^ {}",
+            "loom command shim %LOOM_SHIM_PATH% ! & ^ {}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -1491,7 +1491,7 @@ mod tests {
             "two words",
             r"middle\slash",
             "amp&pipe|angle<>caret^",
-            "bang!ROVAI_SHIM_PATH!",
+            "bang!LOOM_SHIM_PATH!",
             "Unicode雪",
         ];
         let mut command = Command::new(&script);
@@ -1500,7 +1500,7 @@ mod tests {
             // Real workspace admission returns a verbatim local path. cmd.exe
             // must not misclassify it as UNC and fall back to Windows/System32.
             .current_dir(directory.canonicalize().unwrap())
-            .env("ROVAI_SHIM_PATH", "must-not-rewrite-script-path");
+            .env("LOOM_SHIM_PATH", "must-not-rewrite-script-path");
         let spec = ManagedProcessLaunchSpec::capture(
             &command,
             ManagedProcessPurpose::RuntimeProbe,
@@ -1554,7 +1554,7 @@ mod tests {
                 "1=two%20words\n",
                 "2=middle%5Cslash\n",
                 "3=amp%26pipe%7Cangle%3C%3Ecaret%5E\n",
-                "4=bang!ROVAI_SHIM_PATH!\n",
+                "4=bang!LOOM_SHIM_PATH!\n",
                 "5=Unicode%E9%9B%AA\n"
             )
         );
@@ -1565,13 +1565,13 @@ mod tests {
     #[test]
     fn windows_command_shim_rejects_quote_and_percent_before_process_creation() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai command shim rejected argv {}",
+            "loom command shim rejected argv {}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
         let script = directory.join("runtime.cmd");
         std::fs::write(&script, "@echo off\r\nexit /b 0\r\n").unwrap();
-        for argument in ["say\"quoted", "%ROVAI_ARGUMENT%", "trailing\\"] {
+        for argument in ["say\"quoted", "%LOOM_ARGUMENT%", "trailing\\"] {
             let mut command = Command::new(&script);
             command.arg(argument);
             let spec = ManagedProcessLaunchSpec::capture(
@@ -1598,7 +1598,7 @@ mod tests {
     #[tokio::test]
     async fn windows_command_shim_arguments_cannot_inject_cmd_metacharacters() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai command shim injection {}",
+            "loom command shim injection {}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -1612,13 +1612,13 @@ mod tests {
             "> injected.txt".to_string(),
             "< injected.txt".to_string(),
             format!("^& {injected_command}"),
-            "!ROVAI_CMD_INJECTION!".to_string(),
+            "!LOOM_CMD_INJECTION!".to_string(),
         ];
         let mut command = Command::new(&script);
         command
             .args(arguments)
             .current_dir(&directory)
-            .env("ROVAI_CMD_INJECTION", injected_command);
+            .env("LOOM_CMD_INJECTION", injected_command);
         let spec = ManagedProcessLaunchSpec::capture(
             &command,
             ManagedProcessPurpose::RuntimeProbe,
@@ -1642,18 +1642,18 @@ mod tests {
     #[tokio::test]
     async fn windows_bat_entrypoint_job_owns_the_complete_child_tree() {
         let directory =
-            std::env::temp_dir().join(format!("rovai command shim tree {}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom command shim tree {}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let handshake = directory.join("grandchild.pid");
         let script = directory.join("runtime tree.bat");
         std::fs::write(
             &script,
-            "@echo off\r\n\"%ROVAI_TEST_EXE%\" --exact managed_process::tests::windows_job_child_helper --ignored --nocapture\r\n",
+            "@echo off\r\n\"%LOOM_TEST_EXE%\" --exact managed_process::tests::windows_job_child_helper --ignored --nocapture\r\n",
         )
         .unwrap();
         let mut command = Command::new(&script);
         command
-            .env("ROVAI_TEST_EXE", std::env::current_exe().unwrap())
+            .env("LOOM_TEST_EXE", std::env::current_exe().unwrap())
             .env(WINDOWS_HELPER_MODE, "child")
             .env(WINDOWS_HELPER_FILE, &handshake);
         let spec = ManagedProcessLaunchSpec::capture(
@@ -1701,7 +1701,7 @@ mod tests {
     #[test]
     fn windows_command_shim_change_invalidates_captured_launch() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-command-shim-change-{}",
+            "loom-command-shim-change-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -1732,7 +1732,7 @@ mod tests {
     #[tokio::test]
     async fn windows_job_contains_an_immediate_grandchild_after_leader_exit() {
         let handshake = std::env::temp_dir().join(format!(
-            "rovai-managed-process-grandchild-{}.pid",
+            "loom-managed-process-grandchild-{}.pid",
             uuid::Uuid::new_v4()
         ));
         let mut command = Command::new(std::env::current_exe().unwrap());
@@ -1744,7 +1744,7 @@ mod tests {
                 "--nocapture",
             ])
             .env(WINDOWS_HELPER_MODE, "child")
-            .env("ROVAI_MANAGED_PROCESS_FORK_AFTER_PROBE", "1")
+            .env("LOOM_MANAGED_PROCESS_FORK_AFTER_PROBE", "1")
             .env(WINDOWS_HELPER_FILE, &handshake);
         let spec = ManagedProcessLaunchSpec::capture(
             &command,
@@ -1834,7 +1834,7 @@ mod tests {
     #[tokio::test]
     async fn windows_handle_list_excludes_unrelated_inheritable_handle() {
         let sentinel_path = std::env::temp_dir().join(format!(
-            "rovai-managed-process-handle-{}.sentinel",
+            "loom-managed-process-handle-{}.sentinel",
             uuid::Uuid::new_v4()
         ));
         let sentinel = std::fs::OpenOptions::new()
@@ -1902,7 +1902,7 @@ mod tests {
     #[tokio::test]
     async fn windows_job_closes_when_its_core_owner_is_force_killed() {
         let handshake = std::env::temp_dir().join(format!(
-            "rovai-managed-process-owner-kill-{}.pid",
+            "loom-managed-process-owner-kill-{}.pid",
             uuid::Uuid::new_v4()
         ));
         let job_receipt = handshake.with_extension("job");
@@ -1951,7 +1951,7 @@ mod tests {
     #[tokio::test]
     async fn windows_main_force_kill_closes_core_stdin_and_runtime_job() {
         let handshake = std::env::temp_dir().join(format!(
-            "rovai-managed-process-main-kill-{}.pid",
+            "loom-managed-process-main-kill-{}.pid",
             uuid::Uuid::new_v4()
         ));
         let mut main_owner = std::process::Command::new(std::env::current_exe().unwrap())
@@ -2028,7 +2028,7 @@ mod tests {
         let handshake = std::env::var_os(WINDOWS_HELPER_FILE).expect("missing helper file");
         std::fs::write(&handshake, std::process::id().to_string())
             .expect("failed to write grandchild handshake");
-        if std::env::var_os("ROVAI_MANAGED_PROCESS_FORK_AFTER_PROBE").is_some() {
+        if std::env::var_os("LOOM_MANAGED_PROCESS_FORK_AFTER_PROBE").is_some() {
             let path = PathBuf::from(&handshake);
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
             while !path.with_extension("fork").exists() && std::time::Instant::now() < deadline {

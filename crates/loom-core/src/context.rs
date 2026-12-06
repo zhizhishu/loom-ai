@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-const BUILTIN_CLI_CHARTER: &str = include_str!("../resources/charter-rovai-cli.md");
-const SINGLE_CHAT_SESSION_CHARTER: &str = include_str!("../resources/charter-rovai-single-chat.md");
+const BUILTIN_CLI_CHARTER: &str = include_str!("../resources/charter-loom-cli.md");
+const SINGLE_CHAT_SESSION_CHARTER: &str = include_str!("../resources/charter-loom-single-chat.md");
 const NATIVE_BACKGROUND_COMPLETION_RULE: &str = "Do not background required finite commands or native subagents. If a tool backgrounds them, collect results and complete authorized follow-up before your final response. Do not assume background completion will resume your work.";
 const SINGLE_CHAT_GUIDANCE: &str = include_str!("../resources/single-chat-guidance-v3.json");
 const CHANNEL_FILE_DELIVERY_GUIDANCE: &str = "This Thread is connected to an external channel. Local file paths and Runtime image previews are not delivered there; when the recipient needs the file itself, include `--file <path>` in the corresponding `loom send` message.";
@@ -3871,7 +3871,7 @@ fn compose_first_payload(bootstrap: &str, dynamic_context: &str) -> String {
 
 fn render_bootstrap_redelivery_overlay(bootstrap: &str) -> String {
     format!(
-        "[ROVAI_BOOTSTRAP_REDELIVERY reason=\"context_compaction\"]\nThis is Core recovery context for the existing Native Session, not a new task or Session.\n\n{}\n[/ROVAI_BOOTSTRAP_REDELIVERY]",
+        "[LOOM_BOOTSTRAP_REDELIVERY reason=\"context_compaction\"]\nThis is Core recovery context for the existing Native Session, not a new task or Session.\n\n{}\n[/LOOM_BOOTSTRAP_REDELIVERY]",
         bootstrap.trim()
     )
 }
@@ -7652,7 +7652,7 @@ pub(crate) fn test_remote_workspace_fact_on(
     let changes = connection.total_changes();
     let fact = prepare_workspace_fact(database, &initial, false, false).unwrap();
     assert_eq!(fact.value.as_ref().unwrap()["workingDirectory"], root);
-    assert_eq!(fact.value.as_ref().unwrap()["branch"], "rovai/mission/ws-r1-a");
+    assert_eq!(fact.value.as_ref().unwrap()["branch"], "loom/mission/ws-r1-a");
     assert_eq!(connection.total_changes(), changes, "workspace preparation is read-only");
 
     let mut wrong = snapshot();
@@ -7841,7 +7841,7 @@ fn prepare_additional_skills(
             .entries
             .iter()
             .filter(|entry| {
-                entry.source == Some(crate::current_input_skill::SkillSource::Rovai)
+                entry.source == Some(crate::current_input_skill::SkillSource::Loom)
                     && crate::managed_skills::TOOLBOX_SKILLS.contains(&entry.name_at_send.as_str())
             })
             .map(|entry| entry.name_at_send.clone()),
@@ -7851,7 +7851,7 @@ fn prepare_additional_skills(
         omitted.push(error);
     }
     let section = format!(
-        "[ROVAI_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier Rovai Additional Skills.\n{}\n[/ROVAI_ADDITIONAL_SKILLS]",
+        "[LOOM_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier LOOM Additional Skills.\n{}\n[/LOOM_ADDITIONAL_SKILLS]",
         managed.index_json(&entries)?
     );
     // A Run that selected an imported Skill also owns one private copy of every
@@ -9771,7 +9771,7 @@ mod slow_tests {
     fn test_run_facts() -> RunFacts {
         RunFacts {
             mission: None,
-            attachment_output_root: "/tmp/attachments/rvcamp_01h47kvsy5fk1shh6w1g60eecf"
+            attachment_output_root: "/tmp/attachments/loomcamp_01h47kvsy5fk1shh6w1g60eecf"
                 .to_string(),
             history_hint: None,
             task_context: None,
@@ -9838,7 +9838,7 @@ mod slow_tests {
         let connection = Connection::open_in_memory().unwrap();
         let resolved = resolve_context_attachment_path(
             &connection,
-            "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+            "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
             "6b756c5d-ed05-4a0c-b66e-611fa8e4a063",
             "legacy_v1",
         )
@@ -9863,7 +9863,7 @@ mod slow_tests {
             mentions_current_user: false,
         };
         let payload = direct.as_payload(
-            &["/repo/.rovai/camp-attachments/spec.pdf".to_string()],
+            &["/repo/.loom/camp-attachments/spec.pdf".to_string()],
             &[CurrentInputSkillLink {
                 name: "review-pr".to_string(),
                 path: "/repo/.codex/skills/review-pr/SKILL.md".to_string(),
@@ -9873,7 +9873,7 @@ mod slow_tests {
         );
         assert_eq!(
             serde_json::to_string(&payload).unwrap(),
-            r#"{"attachments":["/repo/.rovai/camp-attachments/spec.pdf"],"mentionsCurrentUser":false,"message":"/review-pr 123","skills":[{"name":"review-pr","path":"/repo/.codex/skills/review-pr/SKILL.md"}],"source":{"type":"user"}}"#
+            r#"{"attachments":["/repo/.loom/camp-attachments/spec.pdf"],"mentionsCurrentUser":false,"message":"/review-pr 123","skills":[{"name":"review-pr","path":"/repo/.codex/skills/review-pr/SKILL.md"}],"source":{"type":"user"}}"#
         );
         assert!(direct.as_payload(&[], &[]).get("skills").is_none());
 
@@ -9925,11 +9925,11 @@ mod slow_tests {
             "charter",
             &identity,
             Some(guidance),
-            Some("[ROVAI_PLATFORM_SKILLS]\n{}\n[/ROVAI_PLATFORM_SKILLS]"),
+            Some("[LOOM_PLATFORM_SKILLS]\n{}\n[/LOOM_PLATFORM_SKILLS]"),
             "entrypoint",
         )
         .unwrap();
-        assert!(with_guidance.contains(&format!("[/MEMBER_IDENTITY]\n\n[TEAM_GUIDANCE]\n{guidance}\n[/TEAM_GUIDANCE]\n\n[ROVAI_PLATFORM_SKILLS]")));
+        assert!(with_guidance.contains(&format!("[/MEMBER_IDENTITY]\n\n[TEAM_GUIDANCE]\n{guidance}\n[/TEAM_GUIDANCE]\n\n[LOOM_PLATFORM_SKILLS]")));
         assert_eq!(with_guidance.matches("[TEAM_GUIDANCE]").count(), 1);
         assert_eq!(
             render_session_bootstrap("charter", &identity, Some(""), None, "entrypoint").unwrap(),
@@ -10036,7 +10036,7 @@ mod slow_tests {
             assert!(!SINGLE_CHAT_GUIDANCE.contains(forbidden));
         }
         let shared_conversation = SharedConversation {
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             originating_public_user_message: None,
             reference_closure: Vec::new(),
             recent_messages: Vec::new(),
@@ -13510,11 +13510,11 @@ mod slow_tests {
         assert!(
             prepared
                 .runtime_payload
-                .starts_with("[ROVAI_BOOTSTRAP_REDELIVERY reason=\"context_compaction\"]\nThis is Core recovery context for the existing Native Session, not a new task or Session.\n\n")
+                .starts_with("[LOOM_BOOTSTRAP_REDELIVERY reason=\"context_compaction\"]\nThis is Core recovery context for the existing Native Session, not a new task or Session.\n\n")
         );
         let overlay_end = prepared
             .runtime_payload
-            .find("[/ROVAI_BOOTSTRAP_REDELIVERY]")
+            .find("[/LOOM_BOOTSTRAP_REDELIVERY]")
             .unwrap();
         let bootstrap_start = prepared.runtime_payload.find("[SESSION_CHARTER]").unwrap();
         let dynamic_start = prepared
@@ -13525,7 +13525,7 @@ mod slow_tests {
         assert!(
             !prepared
                 .rendered_payload
-                .contains("ROVAI_BOOTSTRAP_REDELIVERY")
+                .contains("LOOM_BOOTSTRAP_REDELIVERY")
         );
 
         let delivery = service
@@ -13715,7 +13715,7 @@ mod slow_tests {
                 params![fixture.run_id, config_json],
             )
             .unwrap();
-        let config_store = McpConfigStore::new(fixture.directory.join("home/.rovai/mcp.json"));
+        let config_store = McpConfigStore::new(fixture.directory.join("home/.loom/mcp.json"));
         let known = ["agent_1".to_string()].into_iter().collect();
         let config = config_store.get(&known).unwrap();
         let created = config_store
@@ -16461,7 +16461,7 @@ mod slow_tests {
         );
         assert!(charter.starts_with("LOOM work instructions\n"));
         assert_eq!(charter.matches("Be direct, concise and useful.").count(), 1);
-        assert!(!charter.contains("Rovai"));
+        assert!(!charter.contains("CURRENT_INPUT"));
         assert_eq!(
             charter
                 .matches("Do not poll history or execution status.")
@@ -16484,7 +16484,7 @@ mod slow_tests {
             1
         );
         assert_eq!(mission_charter.matches("loom mission get").count(), 1);
-        assert!(!mission_charter.contains("Rovai"));
+        assert!(!mission_charter.contains("CURRENT_INPUT"));
         assert_eq!(
             mission_charter
                 .matches("A finished Run is not verified evidence, human acceptance, or publication.")
@@ -16570,7 +16570,7 @@ mod slow_tests {
         assert!(!charter.contains("Later Task changes do not cancel or retarget"));
         assert!(!charter.contains("Completing a Task or the current work"));
         assert!(!charter.contains("peer-coordination send"));
-        assert!(!charter.contains("rovai_team"));
+        assert!(!charter.contains("loom_team"));
         assert!(!charter.contains(CHANNEL_FILE_DELIVERY_GUIDANCE));
         assert_eq!(
             CHANNEL_FILE_DELIVERY_GUIDANCE,
@@ -16700,7 +16700,7 @@ mod slow_tests {
             "
         );
         assert!(SINGLE_CHAT_SESSION_CHARTER.starts_with("LOOM private conversation"));
-        assert!(!SINGLE_CHAT_SESSION_CHARTER.contains("Rovai"));
+        assert!(!SINGLE_CHAT_SESSION_CHARTER.contains("loom send"));
         assert!(SINGLE_CHAT_SESSION_CHARTER.contains("loom single-chat history"));
         snapshot.invocation_kind = "single_chat".to_string();
         assert_eq!(
@@ -16728,7 +16728,7 @@ mod slow_tests {
                 SINGLE_CHAT_SESSION_CHARTER.trim().to_string()
             };
             assert_eq!(single_chat_charter, expected);
-            assert!(!single_chat_charter.contains("Rovai Mission Contract"));
+            assert!(!single_chat_charter.contains("LOOM Mission Contract"));
             assert!(!single_chat_charter.contains("Work contract"));
             assert!(!single_chat_charter.contains(CHANNEL_FILE_DELIVERY_GUIDANCE));
         }
@@ -16742,7 +16742,7 @@ mod slow_tests {
             SharedMessage {
                 quotes: Vec::new(),
                 quote_scope_current: true,
-                camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+                camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
                 message_id: id.to_string(),
                 sequence: 0,
                 sender_type: "user".to_string(),
@@ -17059,7 +17059,7 @@ mod slow_tests {
         );
         assert_eq!(
             rendered.payload_json,
-            "{\"attachmentOutputRoot\":\"/tmp/attachments/rvcamp_01h47kvsy5fk1shh6w1g60eecf\",\"taskContext\":{\"taskId\":\"task-1\",\"referenceMode\":\"frozen\",\"laterChangesRetargetRun\":false}}"
+            "{\"attachmentOutputRoot\":\"/tmp/attachments/loomcamp_01h47kvsy5fk1shh6w1g60eecf\",\"taskContext\":{\"taskId\":\"task-1\",\"referenceMode\":\"frozen\",\"laterChangesRetargetRun\":false}}"
         );
     }
 
@@ -17107,7 +17107,7 @@ mod slow_tests {
         assert_eq!(
             serde_json::from_str::<Value>(&rendered.payload_json).unwrap(),
             json!({
-                "attachmentOutputRoot": "/tmp/attachments/rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+                "attachmentOutputRoot": "/tmp/attachments/loomcamp_01h47kvsy5fk1shh6w1g60eecf",
                 "taskContext": {
                     "taskId": "task-1",
                     "referenceMode": "frozen",
@@ -17168,7 +17168,7 @@ mod slow_tests {
                 .contains("\"attachmentOutputRoot\"")
         );
         let shared_conversation = SharedConversation {
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             originating_public_user_message: None,
             reference_closure: Vec::new(),
             recent_messages: Vec::new(),

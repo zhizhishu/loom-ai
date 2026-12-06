@@ -6,9 +6,11 @@ last_updated: 2026-10-26
 
 # Agent Runtime 兼容性清单
 
+> LOOM 硬切编辑说明：本文的产品名、CLI、环境变量和业务标识按当前命名归一；历史日期、实测范围、失败记录及上游来源不因此变成新的 LOOM 运行验收。原始记录以 Git 历史与冻结证据为准。
+
 ## 2026-10-26 Copilot ACP 启动参数兼容
 
-Rovai 的生产 ACP 启动与健康检查统一移除 `--no-remote`、`--no-remote-export`，
+LOOM 的生产 ACP 启动与健康检查统一移除 `--no-remote`、`--no-remote-export`，
 ACP reconciliation 实验脚本同步；不按版本分支，不添加 `--sync-session` 或注入 `/remote off`。
 保留 `--acp --stdio --no-auto-update --no-color --log-level error`，权限参数仍由原有策略决定。
 
@@ -86,7 +88,7 @@ V1.72 验证记录（历史）。
 
 macOS arm64、Qwen **0.25.0** 的 ACP 实测确认 `--exclude-tools=ask_user_question` 从模型工具集合
 移除问卷，普通 Shell 和原生 Session 恢复保留。正式 Core 的新建、后继原生恢复与 Core 重启恢复均通过；
-Kimi **2.1.1** 的 Skip/取消不终止原生整轮执行，Rovai 的未承接问卷失败规则保持。
+Kimi **2.1.1** 的 Skip/取消不终止原生整轮执行，LOOM 的未承接问卷失败规则保持。
 这是本地脚本化 Provider 配合真实 CLI 的协议验证，不扩大外部模型或跨平台资格。
 范围、启动 wire 和证据见 V1.72 增量验证记录（历史）。
 
@@ -185,7 +187,7 @@ User seq34：官方原生 Qoder 从 1.1.65 升级为 1.1.71，普通 ACP 可用�
 当时产品 Steer 支持为八种，TRAE 通道已通过但产品待适配。
 
 按当前接线核查：Pi 依赖 0.99.0 新增的 RPC disposition，整体 Runtime 门槛 0.84.4 不能代表 Steer；
-Qwen 的 ACP drain 始于 0.18.0，但 Rovai 使用的结构化 items 回包从 0.18.4 才支持。
+Qwen 的 ACP drain 始于 0.18.0，但 LOOM 使用的结构化 items 回包从 0.18.4 才支持。
 Grok 的现有整体门槛为 1.0.0，同版本源码已含 interject；这些源码边界不等于旧版本完整 LLM 验收。
 Kiro 2.6.0 无对应方法，2.7.0 安装包新增方法与注入事件，但三个旧版边界探针均超时，未宣称历史 ACP 成功。
 其他精确首发版本仍有证据缺口，保留实测版本，不直接写成最低版本。
@@ -205,7 +207,7 @@ Kimi 2.1.1、OpenCode 2.0.25、DeepSeek Harness 0.2.1-alpha.1 的当前 ACP 没�
 官方 OpenCode v2.0.29、DeepSeek Harness 0.2.1-alpha.3 代码仍拒绝重叠 prompt。
 User seq32 授权将本机 TRAE CN 从 0.120.52 升级到官方 0.209.1；补齐迁移遗漏的企业登录配置并完成 SSO 后，
 ACP `_session/steering` 返回 injected，真实模型在原 prompt 结束前采用更正，通道同轮验证通过。
-Rovai 的 TRAE Steer 投递尚未接入，产品范围仍为八种；0.209.1 也不是已证明的首次支持版本。
+LOOM 的 TRAE Steer 投递尚未接入，产品范围仍为八种；0.209.1 也不是已证明的首次支持版本。
 修正 Health/Dispatch Probe 与正式执行的全局参数顺序：`--permission-mode` 必须位于 `acp serve` 前。
 旧 0.120.52 同样接受此顺序。升级、企业认证纠正与产品边界见[最新复核](research/runtime-monitoring/steer-trae-upgrade-2026-10-14.md)。
 
@@ -224,7 +226,7 @@ loopback Provider 完成开启／关闭对照：开启组向实际模型请求�
 项目规则仍在。用户与项目配置保持原字节；Claude 的项目 env 和 Codex 的受信任项目层均证实已加载。
 Codex `config/read` 三项 false 与执行请求和新 Thread 的 `memory_mode=disabled` 相互印证。
 有意提供 Thread 级 true 覆盖时，读回仍为 false，但该 Thread 恢复注入，证明不能把 `config/read` 当作通用执行快照。
-Rovai 的 Thread 请求没有这些反向覆盖。
+LOOM 的 Thread 请求没有这些反向覆盖。
 
 隔离 Core 下首次、多轮与重启恢复保持原 Native ID / Binding / generation，内置 Memory 写入、读取和搜索仍有效。
 Claude 新会话的保存指引随关闭消失；旧会话恢复仍可能保留缓存中的旧指引和内容，不追溯清理。
@@ -271,9 +273,9 @@ Roadmap 或用户可见能力来源；正式目录以代码中的 `AdapterKind`�
 [Runtime Catalog 与 Installation 不变量](architecture/foundational-invariants.md#runtime-catalog-installation)与
 [Runtime Catalog Boundaries](architecture/runtime-catalog-boundaries.md)。
 
-兼容性清单中的自然语言结论本身不会自动创建产品类型。v0.42 起，Rovai-owned built-in
+兼容性清单中的自然语言结论本身不会自动创建产品类型。v0.42 起，LOOM-owned built-in
 operations 的正式准入基线是 [Built-in 运输不变量](architecture/foundational-invariants.md#skills-builtin-transport)：
-Runtime 必须能执行 bundled `rovai` CLI，经 private local IPC 调用 Core Router。旧 Team、
+Runtime 必须能执行 bundled `loom` CLI，经 private local IPC 调用 Core Router。旧 Team、
 Context、Memory MCP transport、Bridge、Plugin 与 Runtime-native built-in MCP config 已完全
 退出当前架构；用户 External MCP 是另一条独立能力，不参与 built-in tool 准入判断。
 
@@ -300,7 +302,7 @@ User 97 明确授权升级后，日常命令改用官方 npm 3.0.70，原 Homebr
 原生 CLI 目录和 `--model` 正常，ACP 目录缺少 BYOK；OpenCode 1.18.32 ACP 与 Pi 0.84.4 RPC
 的合成 Provider 对照可正确切换同名跨 Provider 模型，并保留拒绝后的选择与 cold 状态。
 详见[逐项报告](research/command-code-runtime/model-selection-2026-10-09.md)；没有变更 Command 生产后端或日常安装，
-没有修复或重新宣称 MCP、刷新与完整资格。上游 #993 仍开放，Rovai 保留原生默认哨兵。
+没有修复或重新宣称 MCP、刷新与完整资格。上游 #993 仍开放，LOOM 保留原生默认哨兵。
 
 ## 2026-10-06 Command / Cline 此前补验
 
@@ -313,7 +315,7 @@ Cline 3.0.65 改用 managed System Rule；真实 System B 恰好一次/user B �
 
 ## Command Code 接入实施状态
 
-Command Code 1.64.0 已在 macOS arm64 隔离 Home 与本机模型 fixture 下观察到 headless NDJSON、完整 UUID 精确恢复、Mod 缺失/异常后的继续请求，以及部分原生 Tool/权限事件；细节和复现入口见[研究记录](research/command-code-runtime/README.md)与[Parity Matrix](research/command-code-runtime/parity-matrix.md)。2026-09-25 又用官方 1.65.2、隔离的现有 BYOK 配置和 `sub2api/gpt-6-sol` 真实完成原生生成、同 UUID 续接、read/edit/command 与手动 compact 后恢复；范围及失败语义见[真实 Smoke](research/command-code-runtime/real-byok-smoke-2026-09-25.md)。这些调用没有经过 Rovai AgentRun 或 App Camp。其曾在 v1.68 基线确认的普通 Prompt 引导见[研究提案 revision 3](research/command-code-runtime/prompt-guidance-proposal.md)；合并后的 revision 4已在 2026-09-27 确认，复用共享 first_payload。以上属于旧 headless 路径；当前产品路径见下段。
+Command Code 1.64.0 已在 macOS arm64 隔离 Home 与本机模型 fixture 下观察到 headless NDJSON、完整 UUID 精确恢复、Mod 缺失/异常后的继续请求，以及部分原生 Tool/权限事件；细节和复现入口见[研究记录](research/command-code-runtime/README.md)与[Parity Matrix](research/command-code-runtime/parity-matrix.md)。2026-09-25 又用官方 1.65.2、隔离的现有 BYOK 配置和 `sub2api/gpt-6-sol` 真实完成原生生成、同 UUID 续接、read/edit/command 与手动 compact 后恢复；范围及失败语义见[真实 Smoke](research/command-code-runtime/real-byok-smoke-2026-09-25.md)。这些调用没有经过 LOOM AgentRun 或 App Camp。其曾在 v1.68 基线确认的普通 Prompt 引导见[研究提案 revision 3](research/command-code-runtime/prompt-guidance-proposal.md)；合并后的 revision 4已在 2026-09-27 确认，复用共享 first_payload。以上属于旧 headless 路径；当前产品路径见下段。
 
 2026-10-04 使用官方 1.66.0 经 Core headless transport 完成真实首次、精确恢复与多工具调用：四个 token 桶的逐调用和与原生 result 完全对齐，最新调用输入独立形成运行中的 Context used。窗口/比例/成本未知；仍无 Product AgentRun 和 App 证据。见[数值验收](research/runtime-monitoring/command-cline-verification-2026-10-04.md)。
 
@@ -485,9 +487,9 @@ External MCP 继续为 accepted `Unsupported`，结构化 Web Search 与 Camp Fa
 | Auth / Model | 官方 native default MiniMax M3 请求成功；Core catalog/default 与 explicit set/get validator 有 deterministic coverage | 正式 Run 只继承 Pi 官方配置；不借 Claude provider/Home |
 | Session / Host | First Run 后停止 Core，重启后同 full Native Session ID cold exact resume；下一 Run 复用同 Host/Session；跨 Camp A→B→A 使用同 workspace Host、两个 full Session ID 严格分离并准确切回；两个并发 Run 使用不同 Host | `resident_multi_session` 实现成立；复用 identity 是 workspace/process，当前 Camp/member invalidation scope 单独更新；公共 Fleet 用计入容量的 Starting reservation 在锁外并发 spawn，同 Run 等待同一结果；Core planned shutdown 后 descendant 与 Host config 为零 |
 | Bootstrap / lifecycle | 历史 smoke 的首次、cold resume、warm reuse 曾通过 managed-input receipt；公开 events/stderr 不含 `sessionFile` 或 `nativeSessionFile` | 当前 v7 每轮重新读取 binding 并追加 `managed_system_prompt`，失败只诊断；新 Run 不生成或读取 Receipt。首个 owner-fenced `agent_start` 接受 Delivery 并发布 started，`agent_settled` 结算 |
-| Action / cancel | 历史受管 smoke 覆盖 stdout、stderr、mixed、empty、exit 7、>50KB/2500 行、allow/deny 与 sleep cancel；2026-09-07 只读核验确认成功 edit 终态携带 path-bound 原生 patch，而 write 没有等价内容字段 | 当前所有 Built-in/Extension Tool 按 Pi 原生语义执行；无 Rovai Approval、shell envelope、permission option 或 sandbox。Action 继续由原生结构化 Tool events 归一，cancel 仍使用 correlated `abort`；edit patch 可形成统一 Diff 与真实 `+ / -`，write 保持 path-only |
+| Action / cancel | 历史受管 smoke 覆盖 stdout、stderr、mixed、empty、exit 7、>50KB/2500 行、allow/deny 与 sleep cancel；2026-09-07 只读核验确认成功 edit 终态携带 path-bound 原生 patch，而 write 没有等价内容字段 | 当前所有 Built-in/Extension Tool 按 Pi 原生语义执行；无 LOOM Approval、shell envelope、permission option 或 sandbox。Action 继续由原生结构化 Tool events 归一，cancel 仍使用 correlated `abort`；edit patch 可形成统一 Diff 与真实 `+ / -`，write 保持 path-only |
 | MCP | 上游没有原生 External MCP；通用 Extension Tool API 不作为产品 MCP transport | `Unsupported`；Pi 静默忽略已保存 Assignment，不读取配置、不投影或启动 Server、不注册 proxy Tool，MCP 变化不参与 Host/LRU/resume |
-| Skills / Built-in | 2026-09-07 在 macOS arm64 以 Pi 0.84.4 / `pi://runtime-default` 真实调用 `.pi/skills` 私有随机标记 Skill，并覆盖导入、Revision update、disable/re-enable、unassign/restore、hard delete、Core 重启、project-owned 同名 shadow 与同 Host 相邻 Session no-leak；Built-in CLI 15-operation full Run 与 resumed/new-lease Run 既有证据通过 | Rovai managed `.pi/skills` 投递、原生发现、调用与生命周期为 `Verified + Implemented`。发现仍只由 Pi 原生 ResourceLoader/workspace trust 决定，Rovai 不追加 path、不读取 `get_commands`、不声明完整 native catalog attestation；Built-in 既有 Verified 证据不变 |
+| Skills / Built-in | 2026-09-07 在 macOS arm64 以 Pi 0.84.4 / `pi://runtime-default` 真实调用 `.pi/skills` 私有随机标记 Skill，并覆盖导入、Revision update、disable/re-enable、unassign/restore、hard delete、Core 重启、project-owned 同名 shadow 与同 Host 相邻 Session no-leak；Built-in CLI 15-operation full Run 与 resumed/new-lease Run 既有证据通过 | LOOM managed `.pi/skills` 投递、原生发现、调用与生命周期为 `Verified + Implemented`。发现仍只由 Pi 原生 ResourceLoader/workspace trust 决定，LOOM 不追加 path、不读取 `get_commands`、不声明完整 native catalog attestation；Built-in 既有 Verified 证据不变 |
 | Final / Usage | `agent_settled` 后唯一成功；terminal assistant `message_end.message.usage` 在 Monitoring 得到 input/output；cancel 不触发成功 | streamed update/session totals 不计量；reasoning/cost 缺失保持 unknown |
 | Compaction | 上游源码与 wire 定义显示 system prompt 独立于被压缩 message history，且有结构化 compaction lifecycle | 策略为 `native_system_prompt_preserved`；manual/threshold/overflow+retry/cancel 的完整真实产品 smoke 待完成 |
 
@@ -537,7 +539,7 @@ Runtime Evidence，不使用 Git 或工作区扫描；因此 path-only、标准 
 
 ### 2026-10-10 Kimi Code `2.1.1` 官方 Provider 配置
 
-按 [Runtime Launch v56](contracts/runtime-launch-and-verification-v56.md) 移除 Rovai 私有 env 注入。
+按 [Runtime Launch v56](contracts/runtime-launch-and-verification-v56.md) 移除 LOOM 私有 env 注入。
 本机 macOS arm64 的真实 `kimi acp` 在独立 Home、临时 workspace 和假凭据下完成 initialize、
 `session/new`、进程退出后 initialize + 指定原 ID 的 `session/resume`。两次响应均选择官方
 `config.toml` 的 `native-fixture`，目录只有配置的原生模型，没有 env 临时模型；TOML 字节保持不变。
@@ -558,11 +560,11 @@ macOS arm64 一样进入普通 discovery、检查、成员配置和 AgentRun 路
 
 ### 2026-08-24 Kimi Code `0.38.0` ACP Client Terminal macOS arm64 产品 Smoke
 
-本机通过 Homebrew 将 `/opt/homebrew/bin/kimi` 从 `0.32.0` 升级到 `0.38.0`。Rovai 隔离开发 App 使用独立
+本机通过 Homebrew 将 `/opt/homebrew/bin/kimi` 从 `0.32.0` 升级到 `0.38.0`。LOOM 隔离开发 App 使用独立
 `userData` 与 managed Skill Library，Runtime Discovery 解析到 0.38.0 Cellar executable，Deep Probe 返回
 `authenticated / ready`。随后经 User Automation 创建专用 Kimi 成员、directory Camp 并投递真实 AgentRun；
 Runtime 建立新的 ACP Session，两次结构化 Bash 均以 `shell.execute / succeeded` 结束，实际返回 canonical
-workspace cwd 与 `ROVAI_KIMI_038_TERMINAL_OK`，AgentRun 最终为 `succeeded` 并发布 Camp final。
+workspace cwd 与 `LOOM_KIMI_038_TERMINAL_OK`，AgentRun 最终为 `succeeded` 并发布 Camp final。
 
 该 workspace 除 Runtime 受管 Skill projection 外没有测试命令产生的写入；Run 结束后进程检查没有 Kimi 或
 Terminal 子进程。Kimi 0.38.0 在 `terminal=false` 时会走已确认的 capability-unavailable 分支，因此本次真实
@@ -573,33 +575,33 @@ v1.28 合并验收又以当前 `0.38.0` 重跑 Missing-Send 三场景：zero-sen
 
 ### 2026-08-22 Kimi Code `0.32.0` + MiniMax M3 macOS arm64 完整资格复核
 
-本机 `/opt/homebrew/bin/kimi` 报告 `0.32.0`。Rovai 没有改写用户 `~/.kimi/config.toml`，而是从
+本机 `/opt/homebrew/bin/kimi` 报告 `0.32.0`。LOOM 没有改写用户 `~/.kimi/config.toml`，而是从
 权限 `0600` 的仓库外私有文件向目标子进程注入 MiniMax provider。真实 token 未进入仓库、fixture、数据库、
 diagnostics 或本文。国内 `https://api.minimaxi.com/v1` 接受该 Token Plan；国际 endpoint 对同一 token 返回
 未认证，因此本次只使用国内 OpenAI-compatible endpoint。
 
-`KIMI_MODEL_CAPABILITIES=thinking` 只声明 provider 能力；Rovai 不强制关闭 Kimi/MiniMax thinking，也不再
+`KIMI_MODEL_CAPABILITIES=thinking` 只声明 provider 能力；LOOM 不强制关闭 Kimi/MiniMax thinking，也不再
 按 provider 或 `<think>` 标签清洗返回文本。Runtime 作为普通 `agent_message_chunk` 发出的内容原样进入执行台
 Evidence、terminal final 与 Missing-Send candidate。
 
 | 能力轴 | 本次证据 | 当前产品边界 |
 | --- | --- | --- |
-| Identity / launch | `kimi --version` 为 `0.32.0`；`kimi acp` 完成 ACP v1 initialize/session-new | canonical executable 为 `kimi`，wire identity 为 `kimi-code-cli`，覆盖键为 `ROVAI_KIMI_BIN` |
+| Identity / launch | `kimi --version` 为 `0.32.0`；`kimi acp` 完成 ACP v1 initialize/session-new | canonical executable 为 `kimi`，wire identity 为 `kimi-code-cli`，覆盖键为 `LOOM_KIMI_BIN` |
 | Provider / model | 私有配置注入 `MiniMax-M3`、`openai` provider、国内 endpoint；真实 Prompt `end_turn` 成功 | 六个 `KIMI_MODEL_*` 键严格 allowlist；Unix group/other 可访问、未知/重复/缺失键均 fail closed |
 | Prompt / final | 隔离 ACP 和项目级 Core AgentRun 都返回固定答案；v1.28 generic fixture 证明 `<think>` text 原样保留 | Kimi streamed text 走普通 `agent.text.delta`；terminal 与 Missing-Send candidate 不做 provider 清洗 |
 | Tool / permission | 显式 `permission_mode=default` 的 Shell allow-once、deny 与六类 terminal output 矩阵通过；另一个真实 smoke 直接读取 Core `memberRuntimeDefaults` 得到 `permission_mode=yolo`，固定 Prompt、Shell command 和文件写入均成功且产生 0 次交互式 Approval | 新队员默认原生最高权限 `yolo`，descriptor recommendation 保持 `default`，已有保存值不自动扩权，read-only effective mode 强制 `plan`；最高 Runtime 权限不绕过 Core 自有路径、凭据、Binding 与 execution fence |
-| Deny / filesystem | 独立 Camp 中真实 deny Approval 返回 `rovai_approval_denied`，Tool 为 `failed/not_executed`，目标文件不存在；旧 Core 曾另以 one-time authorization 拒绝 Client FS 写入 | 当前 Client FS/Terminal 权限由 Runtime 拥有，Core 不再把 permission response 映射为文件 token，也不做 execution-root containment；Runtime Tool 前的原生预拒绝仍可单独如实记录 |
+| Deny / filesystem | 独立 Camp 中真实 deny Approval 返回 `loom_approval_denied`，Tool 为 `failed/not_executed`，目标文件不存在；旧 Core 曾另以 one-time authorization 拒绝 Client FS 写入 | 当前 Client FS/Terminal 权限由 Runtime 拥有，Core 不再把 permission response 映射为文件 token，也不做 execution-root containment；Runtime Tool 前的原生预拒绝仍可单独如实记录 |
 | Cancel / cleanup | `sleep 30` 获准后发送 `session/cancel`，约 6 ms 返回 `cancelled`，无目标残留进程 | cancel、terminal、planned shutdown、Camp 删除与 App shutdown 都停止私有 Host/进程树 |
 | Session / Home | 同 Host 同 Session 多轮精确回忆通过；同 Host 两个 Session 的 marker 无串话；新进程复用同一 `KIMI_CODE_HOME` 时，`session/resume` 与 `session/load` 都保持精确 Session ID 并回忆 marker；换用隔离 Home 后 resume 返回 `-32602 Unknown sessionId`；用户原生 Home 的真实 Core smoke 证明固定 command、allow 写入与 deny 三个连续兼容 Run 复用同一 Host/Session，显式停止后新 Host exact resume 且 Session ID 不变 | 正式 AgentRun 不设置 `HOME` / `KIMI_CODE_HOME`，继承用户原生状态根；Deep Probe 使用一次性临时 Home。含 AgentRun identity 的 Run-local MCP projection/evidence digest 不进入 Host compatibility，完整 Server 定义仍进入；停止或淘汰后新 Host 优先 exact resume，load-only 时进入 replay quarantine；v22 旧私有 Home 不自动迁移或删除 |
 | Catalog | `session/new.configOptions` 报告 synthetic env model、thinking `on/off` 与四种 mode；Idle `available_commands_update` 报告内建 command 和 Skill command | Runtime advertisement 为 Verified；Host 安全路由为私有 async metadata。当前产品不消费该 catalog，不建立产品 snapshot，也不列为遗留问题 |
 | Skill | `.kimi-code/skills` 两次都被发现并返回唯一 marker，且正确选择 canonical `--to-principal` 但不触发当前用户注意力 | managed Skill discovery/invocation 与消息局部注意力教学均为 Verified |
-| External MCP | 原始 ACP stdio 与相邻空 Session 隔离通过；产品 smoke 经 Core、Assignment、AgentRun Projection、ContextManifest 和 MiniMax M3 真实 Tool call，同时返回 Rovai stdio、Streamable HTTP 与额外 stdio 三个 marker，项目同名 native 定义均未覆盖 Rovai 定义 | `AdditivePerRun / RovaiWins`；标准 ACP `session/new/resume/load.mcpServers`，三项 Manifest exposure 均为 `ready`，不写 Runtime 用户级配置 |
+| External MCP | 原始 ACP stdio 与相邻空 Session 隔离通过；产品 smoke 经 Core、Assignment、AgentRun Projection、ContextManifest 和 MiniMax M3 真实 Tool call，同时返回 LOOM stdio、Streamable HTTP 与额外 stdio 三个 marker，项目同名 native 定义均未覆盖 LOOM 定义 | `AdditivePerRun / LoomWins`；标准 ACP `session/new/resume/load.mcpServers`，三项 Manifest exposure 均为 `ready`，不写 Runtime 用户级配置 |
 | Missing-Send | zero-send publication、accepted-send suppression、ACP tool→final 三场景通过；v1.28 generic agent-text fixture 覆盖 Kimi/Grok 原样 `<think>` text | `IfNoAcceptedSend` 使用通用 ACP assistant suffix 与既有 suppression gate，不做 provider 清洗 |
 | Usage / compaction | 多轮 Prompt、resume/load 与 MCP 调用均未观察到 `usage_update`；Kimi `0.32.0` 安装包与官方 `main` 证明 compact lifecycle 会降格为同形 text chunk，自动 compact 可与 Active Prompt 重叠；确定性 Host 回归已覆盖 started→blocked→completed | Usage/Cost Disabled；Compaction `best_effort`，Active Prompt 使用 Kimi-only exact lifecycle correlation，idle/detached 保留官方四行 completion detector；blocked 保持 pending，frame 不污染 final/Missing-Send；无 Hook、用户配置或 token heuristic；真实自动/手动完整 Core observation smoke 待执行 |
 | Built-in CLI | 早期 `0/15` fixture 把 legacy stdin 非法输入的当前退出码 `2` 错写为 `1`，Kimi 实际已执行 Shell 并在首项 canonical operation 前退出；修正后十五项 operation、三种输入、Gather、exact successor read、conflict、initial/resumed lease fencing、logical/native continuation 全部通过，共 56 条 full-run evidence | macOS arm64 Built-in transport 为 Verified；snapshot 声明 capability，默认 Built-in 与 Skill 资格集合包含 Kimi |
 
-项目级最终固定输出为 `ROVAI_KIMI_ACP_OK`，命令 output marker 为
-`ROVAI_KIMI_CODE_CLI_PRINTF_OK`，allow 与 deny 都完成真实 Approval roundtrip。基础 AgentRun 可用于隔离诊断，
+项目级最终固定输出为 `LOOM_KIMI_ACP_OK`，命令 output marker 为
+`LOOM_KIMI_CODE_CLI_PRINTF_OK`，allow 与 deny 都完成真实 Approval roundtrip。基础 AgentRun 可用于隔离诊断，
 修正过期 fixture 后 Built-in hard gate 已通过，所以 macOS arm64 为 digest-bound `qualified`；snapshot 声明
 Built-in transport，普通产品与默认资格 Smoke 包含 Kimi。External MCP 与兼容 warm Host 已由独立产品矩阵
 启用；Kimi Compaction compatibility detector 独立以 `best_effort` 启用。该次 2026-08-22 arm64 结论当时
@@ -621,7 +623,7 @@ login、没有发送模型 Prompt，也没有读写日常数据库。
 | Authentication / Session | `authenticate(cursor_login)` 在 15 秒内未完成；跳过认证的 `session/new` 返回 Authentication required | Ready validator 要求 authenticate + 非空 Session；当前没有 Ready evidence |
 | Cursor extensions | 官方文档列出 ask/create-plan requests 与 todo/task/image notifications | 唯一 Active Prompt 路由、skip/reject 与 private notification 隔离已由 fixture 实现；没有真实 Agent 行为 Smoke |
 | Permission / workspace | 官方文档提供 agent/plan/ask 与 auto-review/force | 静态配置已实现；read-only 强制 plan 并移除高权限 flag；尚无 allow/deny 副作用证据 |
-| Skill | 官方文档列出项目 `.cursor/skills` 与 `.agents/skills` | Rovai 只拥有 `.cursor/skills` projection；Runtime load/invocation 为 DocumentationOnly |
+| Skill | 官方文档列出项目 `.cursor/skills` 与 `.agents/skills` | LOOM 只拥有 `.cursor/skills` projection；Runtime load/invocation 为 DocumentationOnly |
 | MCP / continuation | 官方文档只确认 Cursor 配置面；本轮未获得 authenticated Session | External MCP、session/load/resume、warm reuse 均 Disabled；完成 Run 后停止 Host |
 | Activity / final / usage | 无 authenticated Prompt、Tool 或 terminal transcript；官方现已记录 observation-only `preCompact` 及 current/window/usage token 字段 | Activity baseline 为 `run_level`；Missing-Send、Usage/Cost 与 Bootstrap Compaction detector 均 Disabled。执行台当前无展示入口，本次需求不新增其协议接入 |
 
@@ -646,32 +648,32 @@ Slash Commands 为 `agent-new`、`init`、`loop`、`compact`，其余 13 项来�
 prompt”，将 Session 标记为 `ProtocolViolated`。当前 Host 已把 `available_commands_update`、config/mode/
 session-info catalog、Idle usage metadata 和已知 lifecycle extension 分流为 Session metadata：不进入 Prompt
 output，不因没有 Active Prompt 违规。Runtime advertisement evidence 为 `Verified`，安全路由实现为
-`Implemented`；Rovai 尚未把异步 update 维护为按 Host + Native Session ID + generation fencing 的权威 catalog
+`Implemented`；LOOM 尚未把异步 update 维护为按 Host + Native Session ID + generation fencing 的权威 catalog
 snapshot，产品 catalog consumption 为 `NotImplemented`，首条 update 前也没有可消费的 `Pending/Unknown`
 状态。
 
 当前 Host 对未知标准 method/`sessionUpdate` variant 仍 fail closed；它也会把结构合法的未知 ACP `_...`
 custom notification 标记为 `ProtocolViolated`，尚未按 ACP extensibility 规则私有忽略，并且尚未对未知
 `_...` request 返回 `-32601`。这是基线 `2e8ddc3539470770a6f1942c93344cd236f5768f` 的已确认 parser/路由缺口，
-Rovai implementation 为 `NotImplemented`，不能写成 Runtime 不提供能力。`session/load` response 后另有有界
+LOOM implementation 为 `NotImplemented`，不能写成 Runtime 不提供能力。`session/load` response 后另有有界
 settling/quiet window，迟到 replay 不会污染下一 Prompt。
 
 Skill 三层能力的当前证据如下：
 
 | 能力/路径 | 状态 | 实测边界 |
 | --- | --- | --- |
-| Rovai managed 项目 `.trae/skills` | `Verified` | 唯一 Skill 在新 Session catalog 出现，精确 `/skill` 调用返回唯一 marker；作为唯一 TRAE delivery group |
-| Runtime 项目 `.agents/skills` | `Verified`（Runtime discovery/load） | catalog 出现且精确调用通过；不是 Rovai-owned TRAE 投影路径 |
-| Runtime 项目 `.traecli/skills` | `Verified`（Runtime discovery/load） | catalog 出现且精确调用通过；未见公开文档，不作为 Rovai-owned 路径 |
+| LOOM managed 项目 `.trae/skills` | `Verified` | 唯一 Skill 在新 Session catalog 出现，精确 `/skill` 调用返回唯一 marker；作为唯一 TRAE delivery group |
+| Runtime 项目 `.agents/skills` | `Verified`（Runtime discovery/load） | catalog 出现且精确调用通过；不是 LOOM-owned TRAE 投影路径 |
+| Runtime 项目 `.traecli/skills` | `Verified`（Runtime discovery/load） | catalog 出现且精确调用通过；未见公开文档，不作为 LOOM-owned 路径 |
 | Runtime 项目 `.coco/skills` | `NotObserved` | 唯一 Skill 未出现在 catalog |
 | Runtime 用户 `~/.trae/skills`、`~/.trae-cn/skills`、`~/.traecli/skills`、`~/.agents/skills` | `Verified`（discovery/advertisement）；调用 `Unverified` | 隔离 HOME 均出现唯一 catalog entry；调用环境因 model catalog 为空而在 Prompt 前失败，未据此宣称 load/invocation pass |
 | Runtime 用户 `~/.coco/skills` | `NotObserved` | 唯一 Skill 未出现在 catalog |
 
 项目 `.trae/skills` 的同名 `documentation-lookup` 覆盖用户 `~/.agents/skills` 版本，advertisement 与实际响应
 都来自项目 marker。扫描发生在 `session/new` / `session/load`：warm Host 的新 Session 能看到刚加入的 Skill，
-既有 Idle Session 在 5 秒窗口内没有动态 refresh，cold Host `session/load` 能看到。Rovai 不修改用户全局
+既有 Idle Session 在 5 秒窗口内没有动态 refresh，cold Host `session/load` 能看到。LOOM 不修改用户全局
 目录，并且不把 Runtime 的多路径兼容扫描合并成 managed delivery Verified。Runtime discovery/load evidence
-为 `Verified`，Rovai `.trae/skills` managed delivery 为 `Implemented`。
+为 `Verified`，LOOM `.trae/skills` managed delivery 为 `Implemented`。
 
 同一源码基线已经把 `PreparedSkillExposure.digest` 写入 ContextManifest，但 Native Session 新建判断仍只核对
 Binding identity/generation 与 Session ID，ACP Host compatibility digest 也没有纳入 Skill exposure。由于 TRAE
@@ -695,7 +697,7 @@ Compaction 仍为 `CompactionDetectorPolicy::Disabled`。`compact` 虽在 advert
 `/compact` 只产生普通 Session updates 与 assistant 文本 `Compaction Completed`；把自动阈值设为 `0.01` 后
 发生的重复自动压缩也没有标准 `compaction_update`、TRAE 私有 started/completed method、稳定 occurrence ID
 或去重 key。上游文档存在 `pre_compact` / `post_compact` Hook，但项目 Hook 及控制 Hook 在 `acp serve` 下都
-未触发。当前结论是 Runtime structured completion signal evidence `NotObserved`、Rovai detector
+未触发。当前结论是 Runtime structured completion signal evidence `NotObserved`、LOOM detector
 implementation `Disabled`，不是 `Unsupported`；usage/token 变化、历史长度和模型正文均不参与推断。
 
 ### Windows x64 平台准入
@@ -744,7 +746,7 @@ accepted-send suppression、tool→final 与打包 App planned shutdown。当前
 在 8143ms 自然退出、Job 回收 7 个后代进程、协议 v2 收敛，重启后 fenced Run 恢复为 cancelled 且没有伪造
 terminal。凭据、原始 Prompt、本机用户路径、Session/Run ID 均未进入冻结文件。
 
-Codex、OpenCode、Copilot、Kiro、Qoder、CodeBuddy、Qwen、TRAE 与 Kimi 都在各自隔离 Rovai Camp 完成两轮；
+Codex、OpenCode、Copilot、Kiro、Qoder、CodeBuddy、Qwen、TRAE 与 Kimi 都在各自隔离 LOOM Camp 完成两轮；
 第二轮与第一轮绑定同一 Native Session。除 Codex、Kimi 使用两轮纯消息外，其余当前可重复 Runtime 还确认了
 终端输出投影。Antigravity 按操作员明确确认复用此前成功运行，本次 companion 在当前额度状态下未返回模型
 输出；这一限制原样写入冻结证据。Cursor 不在本轮设置页范围，仍为唯一 Windows `not_qualified` 行；Pi 是唯一
@@ -805,11 +807,11 @@ Windows 10 POSIX disposition 立即 unlink，并只在平台/文件系统不支�
 打开的 `SKILL.md` handle、撤销投影，并验证目录项与 observation 均已消失。修正后的 Qwen→TRAE 同进程边界、
 TRAE 独立 Built-in 和十 Runtime Skill 矩阵均通过。
 
-同一轮 Windows Built-in 还修正了 native `rovai.exe --input-file` 的路径边界：Git Bash 继续使用 POSIX
+同一轮 Windows Built-in 还修正了 native `loom.exe --input-file` 的路径边界：Git Bash 继续使用 POSIX
 `RUN_TMP` 做重定向，但传给 native CLI 和 `jq.exe` 的文件参数必须显式转换为 Win32 path；CodeBuddy 会设置
 `MSYS2_ARG_CONV_EXCL=*`，不能依赖 MSYS 隐式 argv 转换。修正后 CodeBuddy 的 15 项 direct flags/stdin/
 input-file、successor exact read、stale conflict、lease fence 与 Native Session continuation 全部通过。Windows
-Missing-Send fixture 同时把 PowerShell `$env:ROVAI_AGENT_CLI` 隔离在 Bash 不展开的单引号 payload 中；Qwen/TRAE
+Missing-Send fixture 同时把 PowerShell `$env:LOOM_AGENT_CLI` 隔离在 Bash 不展开的单引号 payload 中；Qwen/TRAE
 使用直接 `cmd.exe` 投递，并明确禁止模拟/跳过 Tool。十 Runtime 的 zero-send、accepted-send suppression 和七个
 ACP tool→final 场景由此完成聚合复核。
 
@@ -831,7 +833,7 @@ ACP tool→final 场景由此完成聚合复核。
 完成上述补充点测后，用户明确授权继续使用 DeepSeek。本机 OpenCode、CodeBuddy、Qwen 与 TRAE 已恢复
 `deepseek-v4-flash`，仍不使用 DK V4 Pro；Gemini/Groq 凭据与调用方式只作为桌面备用。Qoder `1.1.28` 最终改用
 CLI 官方向导已经登记并验证的 DeepSeek Flash BYOK 条目 `deepseek/deepseek-v4-flash-pg`，默认直连与全部适用
-Rovai smoke 通过；此前手写的无效重复 custom model 已从用户配置移除。Claude 的 Anthropic-style transport 不
+LOOM smoke 通过；此前手写的无效重复 custom model 已从用户配置移除。Claude 的 Anthropic-style transport 不
 伪装成 OpenAI-compatible endpoint。后续若要把新 Provider 结果提升
 为完整发布证据，必须在相应账号额度恢复后重新执行原矩阵，而不是复用本次点测。
 
@@ -851,7 +853,7 @@ IdleWarm Host/Session 在两个可靠 terminal 之间观察由正式 publication
 
 OpenCode `1.18.15` 的官方 `buildUsage()` 把 `inputTokens` 定义为 non-cached Input，并仅在正值时输出
 `thoughtTokens`、`cachedReadTokens`、`cachedWriteTokens`。同 tag 的 ACP service 成功 `end_turn` Fixture
-返回 Input 100、visible Output 40、Thought 7、Cache Read 11、Cache Write 13；Rovai 因而对该版本声明
+返回 Input 100、visible Output 40、Thought 7、Cache Read 11、Cache Write 13；LOOM 因而对该版本声明
 Prompt Total、Uncached、Read、Write、Output、Reasoning 和 request cache hit Eligibility，并把省略的三个
 可选桶归一为零。字段畸形、版本未知或核心 Input/Output 不完整时仍保持未知。
 
@@ -879,15 +881,15 @@ Fast/Enterprise rate、long-context multiplier、regional uplift 或 Tool fee。
 `6756e52a9238b6d493928e55b05127957dbfefb4`、build date `2026-08-12T01:31:30Z`。本次没有修改
 用户级 TRAE 配置，也没有把当前模型、Session 或 instruction 路径写为静态产品能力。
 
-| 能力轴 | 实测结论 | Rovai v0.83 边界 |
+| 能力轴 | 实测结论 | LOOM v0.83 边界 |
 | --- | --- | --- |
 | Protocol / auth | `initialize.protocolVersion = 1`；当前登录态 `authMethods=[]`；stdout 仅合法 JSON-RPC | 明确认证错误映射 `authentication_required`；协议/shape 缺失映射 `incompatible`；I/O/timeout 保持 transient |
 | Session / model | `session/new` 返回稳定 ID、动态 model select（本次 16 项）和 `default/bypass_permissions/plan` modes；跨 Host `session/load` 通过 | Catalog 每次从 Session 建立；v1.01 新队员默认 `bypass_permissions`，首次真实 Session 缺少该值时配置进入 needs-attention |
 | Prompt / cancel | 普通 prompt 返回 `end_turn`；tool 期间 cancel 返回 `cancelled` 且目标文件未出现 | 进入既有 ACP terminal/cancel 边界；第一版 Run 完成后停止 Host，不声称 warm reuse |
 | Tool / Approval | `toolCallId` 生命周期稳定；结构化 permission request 的 option ID 可执行 allow/reject | 映射现有 Action/Approval；拒绝后无文件，allow-once 后只有目标写入 |
-| External MCP | Session A 通过 `mcpServers` 追加 fixture 并真实调用；同 Host 未配置 Session B 不可见 | 沿用 `AdditivePerRun / RovaiWins`，不新增 Transport、全局配置副本或额外 MCP 隔离层 |
+| External MCP | Session A 通过 `mcpServers` 追加 fixture 并真实调用；同 Host 未配置 Session B 不可见 | 沿用 `AdditivePerRun / LoomWins`，不新增 Transport、全局配置副本或额外 MCP 隔离层 |
 | System prompt / Charter | `append_system_prompt` 实际形成独立 system message，marker Probe 通过；冲突实验中模型仍可能选择 user 指令 | capability 保留为观察证据；正式 AgentRun 沿用 `FirstPayload` Charter，不写 TRAE 配置，也不把 native append 当作唯一正确性边界 |
-| Skill / recovery | TRAE 会读取原生用户 instruction，但未证明 Rovai Skill 路径；ACP `end_turn` assistant suffix 稳定 | Skill discovery 保持 documentation-only empty；Missing-Send Recovery 的 zero-send、accepted-send suppression、tool→final 三场景通过 |
+| Skill / recovery | TRAE 会读取原生用户 instruction，但未证明 LOOM Skill 路径；ACP `end_turn` assistant suffix 稳定 | Skill discovery 保持 documentation-only empty；Missing-Send Recovery 的 zero-send、accepted-send suppression、tool→final 三场景通过 |
 
 脱敏 Snapshot、Probe 步骤和分类限制见
 [TRAE CLI CN ACP Probe](research/trae-cli-runtime/probe/README.md)。这组 v0.83 主动 Probe 是历史准入证据，
@@ -895,7 +897,7 @@ Fast/Enterprise rate、long-context multiplier、regional uplift 或 Tool fee。
 
 同日定向正式验收通过：`smoke:acp-runtime` 完成 completion、Native Session 续接、Approval
 allow-once/deny；`smoke:missing-send-recovery` 在 tool→final 场景观察 8 个结构化 ACP tool event；
-`smoke:mcp-projection` 返回 `rovai-projection:trae_cn`。TRAE Host 在 durable terminal 对后继 Run
+`smoke:mcp-projection` 返回 `loom-projection:trae_cn`。TRAE Host 在 durable terminal 对后继 Run
 可见前停止，后继 Host 再以 `session/load` 恢复同一 Session，避免 cwd、权限或 Run 配置跨 Host 延伸。
 
 ### v0.87 静态检查与执行期再验证
@@ -959,7 +961,7 @@ Missing-Send Recovery、Compaction 或 Renderer。匹配 `session/prompt` reques
 ACP input ACK 权威；无 Prompt correlation 的 `session/update` 与 permission request 不再提前确认。
 当前规范入口是 [Runtime Launch and Verification v5](contracts/runtime-launch-and-verification-v5.md)。
 
-2026-08-17 使用本机真实 TRAE 执行 `ROVAI_ACP_SMOKE_ADAPTER=trae-cn-cli pnpm
+2026-08-17 使用本机真实 TRAE 执行 `LOOM_ACP_SMOKE_ADAPTER=trae-cn-cli pnpm
 smoke:acp-runtime` 通过：completion、allow-once 写入与 deny 三个连续 AgentRun 使用同一
 `hostInstanceId` 和同一 Native Session；批准写入内容正确，拒绝写入未创建文件。该结果同时验证
 TRAE terminal 后进入 LRU、后继 Run 直接复用 warm Session，以及历史 replay 未进入后继 Run 的
@@ -1008,7 +1010,7 @@ Health/Dispatch 与持久化回归测试拥有当前产品行为；当前规范�
 不把 `terminalId`、Diff 或未知结构投影成 command output。只有没有公开 Content Text 时，才从
 `rawOutput` 顶层白名单字段 `stdout`、`stderr`、`output`、`text` 提取文本；其他字段仍只参与私有摘要，
 不得进入 `runtime.action.payload.output`。OpenCode、GitHub Copilot 与 TRAE 的固定 `printf` smoke
-断言已加入 `smoke:acp-runtime`；`ROVAI_ACP_COMMAND_OUTPUT_ONLY=1` 可在 command output 结算后停止，
+断言已加入 `smoke:acp-runtime`；`LOOM_ACP_COMMAND_OUTPUT_ONLY=1` 可在 command output 结算后停止，
 仍保留默认完整 approval/write/deny 回归。脚本现在会在 Run 前显式应用自身声明的 `ask/off/default`
 权限；此前只声明但未写入成员配置的漂移已修正，OpenCode 完整 allow/deny 回归随后通过。
 
@@ -1055,20 +1057,20 @@ Antigravity 的健康探测仅在 `--help` 同时声明 `--output-format` 与 `s
 
 | Runtime | 实测版本 / model | 原生工具与固定输出 | 关联与结论 |
 | --- | --- | --- | --- |
-| OpenCode | `1.18.15` / `opencode/big-pickle` | terminal/Bash；`ROVAI_OPENCODE_CLI_PRINTF_OK\n` | command output pass；完整 ask/allow/deny pass |
-| GitHub Copilot CLI | `1.0.79` / `claude-sonnet-5` | shell；`ROVAI_COPILOT_CLI_PRINTF_OK\n`，另含 exit-code terminal 状态 | `allow_all=off` 下审批 1 次；pass |
-| TRAE CLI CN | 当前安装、静态版本按策略为 `null` / runtime default | Bash；`ROVAI_TRAE_CN_CLI_PRINTF_OK\n` | 审批 1 次；pass |
-| Claude Code | `2.1.220` / runtime default | `Bash`；`ROVAI_CLAUDE_PRINTF_OK` | 原生 tool-use ID 与同 Session/Conversation continuation；pass |
-| Antigravity | `1.1.13` / runtime default | `run_command`；`ROVAI_AGY_PRINTF_OK\n` | 结构化 step ID、同 Session continuation、AGY→Codex handoff；pass |
+| OpenCode | `1.18.15` / `opencode/big-pickle` | terminal/Bash；`LOOM_OPENCODE_CLI_PRINTF_OK\n` | command output pass；完整 ask/allow/deny pass |
+| GitHub Copilot CLI | `1.0.79` / `claude-sonnet-5` | shell；`LOOM_COPILOT_CLI_PRINTF_OK\n`，另含 exit-code terminal 状态 | `allow_all=off` 下审批 1 次；pass |
+| TRAE CLI CN | 当前安装、静态版本按策略为 `null` / runtime default | Bash；`LOOM_TRAE_CN_CLI_PRINTF_OK\n` | 审批 1 次；pass |
+| Claude Code | `2.1.220` / runtime default | `Bash`；`LOOM_CLAUDE_PRINTF_OK` | 原生 tool-use ID 与同 Session/Conversation continuation；pass |
+| Antigravity | `1.1.13` / runtime default | `run_command`；`LOOM_AGY_PRINTF_OK\n` | 结构化 step ID、同 Session continuation、AGY→Codex handoff；pass |
 
 这些结果直接来自真实 Runtime 的公开协议事件和 canonical `runtime.action`，没有使用私有日志、workspace
-diff 或最终回复文本补猜 command output。验收未启动、停止或替换 `/Applications/Rovai AI.app`，也未接触
+diff 或最终回复文本补猜 command output。验收未启动、停止或替换 `/Applications/LOOM AI.app`，也未接触
 日常数据库；一次实测不扩大为其他版本、模型或未上报事件的能力结论。
 
 ### v0.89 Transport v13 当前基线
 
 当前字段级合同已推进到 [Built-in Tool Transport v14](contracts/builtin-tool-transport-v14.md)，固定十五项
-operation；在 v12 的 `member.create` 之外新增异步 `team.gather -> rovai gather`。catalog、CLI
+operation；在 v12 的 `member.create` 之外新增异步 `team.gather -> loom gather`。catalog、CLI
 help/projection、幂等重放、Gather completion、Evidence 脱敏和十 Runtime qualification 脚本均已完成
 确定性门禁与脚本对齐。
 
@@ -1105,8 +1107,8 @@ stale-version recovery、完成后的旧 lease fencing 和后继 AgentRun 新 le
 `local_user` 或 Notification ID。
 
 同日 `pnpm smoke:skills` 为九个 Runtime 分别验证 `cli-operations` 的复杂协调触发。真实模型从 managed
-Skill projection 读取该 Skill，运行 `rovai task create --help` 与 `rovai send --help`，输出 exact
-`--to-user`，且没有制造 `rovai task --help`、多余的 `task update` 或
+Skill projection 读取该 Skill，运行 `loom task create --help` 与 `loom send --help`，输出 exact
+`--to-user`，且没有制造 `loom task --help`、多余的 `task update` 或
 `--request-user-attention` 等不存在/不适用的入口。
 该矩阵同时验证七项 official inventory、默认九组和 managed symlink；不是把 prompt 中的静态答案当作
 Skill 使用证据。
@@ -1130,7 +1132,7 @@ Skill 使用证据。
 metric，不是兼容性门槛。Antigravity 的 `agent_run.started` 在首轮日志确认前没有 Session ID，因此
 联合脚本以随后持久绑定的 `agent_run.native_session_bound` 为准；修复后的专项
 `pnpm smoke:antigravity-runtime` 实测两次 Run 使用同一 Native Session。Kiro `2.16.1` 的 focused
-`ROVAI_BUILTIN_CLI_ADAPTERS=kiro-cli pnpm smoke:builtin-cli` 复测也证明 successor Run 复用同一
+`LOOM_BUILTIN_CLI_ADAPTERS=kiro-cli pnpm smoke:builtin-cli` 复测也证明 successor Run 复用同一
 Native Session：Adapter 在终态对外可见前停止持有 Session lock 的 per-Run Host，再由新 Host 执行
 `session/load`；smoke 现以 session ID 相等作为硬断言。transport-independent response-loss、
 `outcome_indeterminate` 与无 locator stop 继续由确定性 CLI/Core 测试覆盖。
@@ -1181,8 +1183,8 @@ fencing；每个完整 AgentRun 观察到 14 条 Core Evidence，Envelope/Projec
 ## Missing-Send Recovery Publication
 
 2026-08-12 的 v0.59 验收使用 `pnpm smoke:missing-send-recovery`，为每种 Runtime 分别创建临时
-Core `data-dir` 和临时 Git workspace。每个真实 Runtime 都完成：零次 `rovai send` 时由 Core 发布
-一条 recipient-free recovery，以及一次 accepted `rovai send` 后抑制不同 Runtime final。六个 ACP
+Core `data-dir` 和临时 Git workspace。每个真实 Runtime 都完成：零次 `loom send` 时由 Core 发布
+一条 recipient-free recovery，以及一次 accepted `loom send` 后抑制不同 Runtime final。六个 ACP
 Runtime 还必须用原生文件工具读取请求中未披露的随机 token，再以 `end_turn` 返回该 token；验收同时
 要求数据库中存在真实 tool activity，并把实际 ACP 事件交给独立 Node 协议重建器。断言直接读取
 SQLite 中的 source Run、author、literal Text、source operation、recipient arrays、Delivery count、
@@ -1201,7 +1203,7 @@ terminal decision 和 `finalCampMessageId`，不以 Renderer 或 stdout 文本�
 | Qwen Code | `0.21.5` / `deepseek-v4-flash(openai)` | pass | pass | pass / pass（3 tool events） | pass |
 
 最终统一报告与六份 ACP 协议 fixture 位于
-`<local-output>/Rovai-ai-comparison-2026-08-12/acceptance/missing-send-recovery-v059/final-all-nine/`。
+`<local-output>/LOOM-ai-comparison-2026-08-12/acceptance/missing-send-recovery-v059/final-all-nine/`。
 Copilot 默认 `claude-sonnet-5` 的 zero-send 路径通过，但该模型三次拒绝从 Camp 输入执行 shell，因此
 不把其模型拒绝冒充 suppression pass；最终统一矩阵为 Copilot Adapter 显式选择同一真实 Runtime
 model catalog 中的 `gpt-5.6-sol`，报告记录了实际选择。该模型行为观察不改变 Core 的全 send 抑制
@@ -1259,7 +1261,7 @@ ACP prompt response shape，须重新执行对应真实 Runtime smoke。
 
 | 验收 | 结果与范围 |
 | --- | --- |
-| 真实 Core 审批 Smoke | `ROVAI_CLAUDE_APPROVAL_ONLY=1 node scripts/smoke-claude-runtime.mjs` 通过。允许一次后 Action 根据实际工具结果为 `succeeded`；拒绝和待审批取消均为 `not_executed`，没有发送消息或 Core 发送回执 |
+| 真实 Core 审批 Smoke | `LOOM_CLAUDE_APPROVAL_ONLY=1 node scripts/smoke-claude-runtime.mjs` 通过。允许一次后 Action 根据实际工具结果为 `succeeded`；拒绝和待审批取消均为 `not_executed`，没有发送消息或 Core 发送回执 |
 | 真实发送核对 | 允许 Run `c500309b-efcc-41ee-8609-9dbde89f520a` 的 Core 回执为 `sha256:f762d3263afc1f235bfe71a51ea77252e9185ccffd87bad172a800eb8ec78d9d`，对应消息 `b418615c-74c0-452c-bb09-c1efe90b4af6`；检查 durable Evidence 和消息的 source Run，未使用模型最终文本充当发送证明 |
 | 实际 Desktop 审批点击 | `node scripts/accept-claude-permission.mjs` 在 `pnpm dev` 的独立 userData、Skill Library、MCP 和 Git workspace 中通过。先在既有 Dock 点击“允许一次”，再 resume 同一 Native Session、重复完全相同命令并点击“拒绝”；分别真实发送和未发送，截图与 JSON 记录均已保存 |
 | Desktop 发送核对 | 允许 Run `ead59cff-6707-4e14-b835-38c93ac1011e` 的消息为 `363f5535-cfac-4c35-b96a-13842be97704`，Core 回执 `sha256:b6d9f081db56530d72f8871829417f3816ca356a45fc3946d03d5916bbdb9ed5`；拒绝 Run `dd1b68ee-1e9f-45d9-a8d9-ae049b8e21e2` 没有新增消息或回执 |
@@ -1285,7 +1287,7 @@ response-before-forward、forward-without-response、new/resumed Session、早�
 
 ## Native Session compaction detector
 
-2026-08-08 的 v0.48 qualification 对六个目标 Runtime 执行真实 compaction，并观察 Rovai 选择的
+2026-08-08 的 v0.48 qualification 对六个目标 Runtime 执行真实 compaction，并观察 LOOM 选择的
 官方结构化 surface；v1.27 另以 Kimi `0.32.0` 安装包、官方源码/E2E 和已有手动 wire 建立精确文本
 compatibility surface；v1.28 以 Grok `0.2.118` no-leader live wire 与真实产品强制压缩建立 event-ID
 structured surface。detector 是 `best_effort` 内部增强能力；此表记录各目标版本的证据强度，不把
@@ -1304,12 +1306,12 @@ detector readiness 提升为 Runtime admission 条件。
 | TRAE CLI CN | `0.120.52` | advertised `/compact`、手动与自动阈值场景均已运行；只见普通 update/assistant completion text | `Disabled`；无 detector transport | Runtime signal evidence `NotObserved`；ACP 无结构化 qualified lifecycle edge、occurrence ID 或去重 key，project/control Hook 在 `acp serve` 下未触发；不是 `Unsupported` |
 
 Claude Code 与 Codex CLI 的 Bootstrap 位于普通 compaction 不触及的 instruction layer，不建立
-detector。Antigravity v0.48 与 TRAE 当前 policy 为 `disabled`，因为尚无合格 compaction lifecycle event；Rovai 不
+detector。Antigravity v0.48 与 TRAE 当前 policy 为 `disabled`，因为尚无合格 compaction lifecycle event；LOOM 不
 使用 token 数或 context telemetry 猜测 compaction。detector 建立失败、短暂中断或恢复都不改变 Product
 Runtime 的 Built-in CLI 兼容性结论。完整时序与持久边界见
 [Native Session Bootstrap Redelivery](architecture/native-session-bootstrap-redelivery.md)。
 
-执行台 display sidecar 与本节 detector 资格独立，但只复用 Rovai 当前已经能够捕获的原生事件；展示功能不得为尚未接入的
+执行台 display sidecar 与本节 detector 资格独立，但只复用 LOOM 当前已经能够捕获的原生事件；展示功能不得为尚未接入的
 Runtime 安装 Hook、Plugin、配置 Overlay，或改变其启动环境。当前展示范围为：
 
 | Runtime | 当前展示 | 现有数据来源 | 可展开内容 |
@@ -1341,19 +1343,19 @@ External MCP Library、Assignment 与 Runtime-native Projection 保持独立。v
 | Runtime | Projection / 同名策略 | 当前动态通道 | 实机发布证据 |
 |---|---|---|---|
 | Codex CLI | `AdditivePerRun` / `NativeWinsSkip` | app-server `config/read` discovery + thread `config.mcp_servers` | 待 v0.43 矩阵 |
-| OpenCode | `AdditivePerRun` / `RovaiWins` | ACP Session `mcpServers`，保留 native config roots | 待 v0.43 矩阵 |
-| GitHub Copilot | `AdditivePerRun` / `RovaiWins` | `--additional-mcp-config` | 待 v0.43 矩阵 |
-| Claude Code | `AdditivePerRun` / `RovaiWins` | `--mcp-config`，不使用 strict | 待 v0.43 矩阵 |
-| Kiro | `AdditivePerRun` / `RovaiWins` | Custom Agent `mcpServers` + `includeMcpJson: true` | 待 v0.43 矩阵 |
-| Qoder | `AdditivePerRun` / `RovaiWins` | native `--mcp-config`，不使用 strict/allowlist | 待 v0.43 矩阵 |
-| CodeBuddy | `AdditivePerRun` / `RovaiWins` | native `--mcp-config`，不使用 strict | 待 v0.43 矩阵 |
-| Qwen Code | `AdditivePerRun` / `RovaiWins` | native `--mcp-config`，不使用 allowlist | 待 v0.43 矩阵 |
-| TRAE CLI CN | `AdditivePerRun` / `RovaiWins` | 首次 ACP `session/new.mcpServers`；后续只有 compatibility digest 相同时复用 warm Host/Session | `0.120.52` 原生 Session A/B 追加与不泄漏 Probe、正式 Core smoke 均通过 |
+| OpenCode | `AdditivePerRun` / `LoomWins` | ACP Session `mcpServers`，保留 native config roots | 待 v0.43 矩阵 |
+| GitHub Copilot | `AdditivePerRun` / `LoomWins` | `--additional-mcp-config` | 待 v0.43 矩阵 |
+| Claude Code | `AdditivePerRun` / `LoomWins` | `--mcp-config`，不使用 strict | 待 v0.43 矩阵 |
+| Kiro | `AdditivePerRun` / `LoomWins` | Custom Agent `mcpServers` + `includeMcpJson: true` | 待 v0.43 矩阵 |
+| Qoder | `AdditivePerRun` / `LoomWins` | native `--mcp-config`，不使用 strict/allowlist | 待 v0.43 矩阵 |
+| CodeBuddy | `AdditivePerRun` / `LoomWins` | native `--mcp-config`，不使用 strict | 待 v0.43 矩阵 |
+| Qwen Code | `AdditivePerRun` / `LoomWins` | native `--mcp-config`，不使用 allowlist | 待 v0.43 矩阵 |
+| TRAE CLI CN | `AdditivePerRun` / `LoomWins` | 首次 ACP `session/new.mcpServers`；后续只有 compatibility digest 相同时复用 warm Host/Session | `0.120.52` 原生 Session A/B 追加与不泄漏 Probe、正式 Core smoke 均通过 |
 | Antigravity | `Unsupported` | 无不修改 Global/Workspace 文件的逐 Run 动态通道 | 诊断披露；配置页保持中立 |
 | Cursor Agent | `Unsupported` | 当前未准入，不注入 External MCP | 完整 authenticated Session 与 same-name matrix 前保持 Disabled |
 | Pi Coding Agent | `Unsupported` | 不读取或投影 Assignment；不启动 Server、不注册 proxy Tool；MCP 不参与 compatibility、LRU 或 exact resume | 当前产品接受差异；配置与 Assignment 保留，切换到支持 Runtime 后继续生效 |
-| Kimi Code | `AdditivePerRun` / `RovaiWins` | ACP `session/new/resume/load.mcpServers`，不写用户级配置 | `0.32.0` + MiniMax M3 真实 Core smoke 已通过 stdio、Streamable HTTP、同名整项优先与三项 `ready` Manifest exposure |
-| Grok Build | `AdditivePerRun` / `NativeWinsSkip` | `0.2.118` 忽略 ACP Session `mcpServers`；Core 使用权限收窄的临时 Plugin 与 process `--plugin-dir`，不写 project/user config | MiniMax-M3 产品 smoke 保留两个原生同名 Server、skip 两个冲突 Assignment，并真实调用第三个不同名 Rovai stdio Server；三项 Manifest exposure 与 cleanup 通过 |
+| Kimi Code | `AdditivePerRun` / `LoomWins` | ACP `session/new/resume/load.mcpServers`，不写用户级配置 | `0.32.0` + MiniMax M3 真实 Core smoke 已通过 stdio、Streamable HTTP、同名整项优先与三项 `ready` Manifest exposure |
+| Grok Build | `AdditivePerRun` / `NativeWinsSkip` | `0.2.118` 忽略 ACP Session `mcpServers`；Core 使用权限收窄的临时 Plugin 与 process `--plugin-dir`，不写 project/user config | MiniMax-M3 产品 smoke 保留两个原生同名 Server、skip 两个冲突 Assignment，并真实调用第三个不同名 LOOM stdio Server；三项 Manifest exposure 与 cleanup 通过 |
 
 ## Grok Build `>= 1.0.0` 当前支持合同
 
@@ -1386,11 +1388,11 @@ active Grok execution，native stop 返回可靠 `planned_shutdown_cancelled` te
 
 macOS x64 客户端以原生 x86_64 `grok 1.0.5 (5115b46bc909)` 重复同级矩阵：Deep Probe、exact-ID cold resume、
 恢复后 Tool/Approval/cancel、坏 ID 单次 fallback、Built-in v20 十五项、Skill、External MCP、Missing-Send、六类
-Shell 输出和 structured compaction Redelivery 均通过。x64 打包 App 的包内 `rovai app` 自动创建成员和 Runtime，
+Shell 输出和 structured compaction Redelivery 均通过。x64 打包 App 的包内 `loom app` 自动创建成员和 Runtime，
 真实 AgentRun 分别调用 `/bin/bash`、`/bin/sh` 与 `/bin/cat`；三个非空 Tool ID 均从 `in_progress` 收敛为
 `completed`，View 为 `succeeded`。受控 App Quit 以 shutdown protocol v2 自然回收 App/Core/Grok/Helper，未使用
 forced signal。一次 cold-resume 初始 marker Run 在 Resume 前遇到 MiniMax 空 Tool 名；同一原命令立即完整通过，
-原始失败保持 `toolName=null / Tool not found`，不增加 Rovai 特例。
+原始失败保持 `toolName=null / Tool not found`，不增加 LOOM 特例。
 
 当前三个 adapter-scoped 证据分别为
 [`macos-arm64-grok-build-v2.json`](../qualification/runtime-platform/macos-arm64-grok-build-v2.json)、
@@ -1467,7 +1469,7 @@ Cursor 本机仍为不支持 ACP 的旧版，不升级、不提高准入资格�
 
 | 复核日期 / 版本 | 已观察证据 | 当前实现结论 | 仍需复核的边界 |
 |---|---|---|---|
-| 2026-08-01 / `agy 1.1.9`（v0.30 历史证据） | 专属 Plugin 可启动无凭据 MCP；Bridge 是 `agy` 直接子进程；macOS kernel peer PID/start/parent/path 可读取；当时的精确 `mcp(rovai_team/post_message)` 在真实 headless model call 生效；调用 `_meta` 有稳定 conversation/progress identity；Bridge 崩溃后 `agy` 不重启；真实 A→B→A 与普通终端负例通过 | 证明 Attested Bridge 拓扑与无凭据进程绑定可行，不证明 v0.32 `call_member` 协议 | 该历史证据自身不能证明新 alias、Schema、Return Obligation、Outcome 或自动 Resume；v0.32 复核见下方，不能改写本行冒充新协议实测 |
+| 2026-08-01 / `agy 1.1.9`（v0.30 历史证据） | 专属 Plugin 可启动无凭据 MCP；Bridge 是 `agy` 直接子进程；macOS kernel peer PID/start/parent/path 可读取；当时的精确 `mcp(loom_team/post_message)` 在真实 headless model call 生效；调用 `_meta` 有稳定 conversation/progress identity；Bridge 崩溃后 `agy` 不重启；真实 A→B→A 与普通终端负例通过 | 证明 Attested Bridge 拓扑与无凭据进程绑定可行，不证明 v0.32 `call_member` 协议 | 该历史证据自身不能证明新 alias、Schema、Return Obligation、Outcome 或自动 Resume；v0.32 复核见下方，不能改写本行冒充新协议实测 |
 | 2026-08-02 / `agy 1.1.9`（v0.31 历史证据） | packaged Core 上真实模型依次完成 13 个 canonical Team/Context/Memory tool receipt、A2A leaf、Task version 2、Context Summary、1 个 Memory Revision、1 个 pending Hearth proposal 与 Core restart 无重复；普通 `agy` 的 `tools/list` 为空、13 个 direct call 全为 `run_not_bound`、领域写入为零；同一 Core 上 Codex `0.146.0` 与 OpenCode `1.18.5` 的十三工具回归通过。修复配置的 CAL-001 又真实完成 Context/Memory/Task/Team reply、文件编辑与测试，四角色以 7 AgentRun / 6 A2A 在原预算内收敛 | 增加 `BuiltInMcpToolParity::Complete`；十三条 exact permission bundle、catalog/protocol/Schema/Session compatibility 与统一 Core handler 已落地。AGY execution/attachment workspace、Prepared Binding 授权、非交互权限和 final-output 结算已修复；Qualification 显式使用 per-run skip-permissions。该结论只表示内置工具运输与语义对等，不提升 External MCP，也不改变 `PreservedUncontrolled` | 原始 `delivery_unknown` 有效失败仍保留；修复后校准为 valid pass，但十二次自主 Trial 尚未运行。`sandbox=on` 与 auto-approved bypass 不是严格安全隔离。上游 CLI、模型、Plugin/权限格式或父子进程行为变化后仍须整套复核 |
 | 2026-08-02–03 / `agy 1.1.9`、Codex CLI `0.146.0`、OpenCode `1.18.5`（v0.32） | 新 `call_member` Schema 分别在真实 Codex→Codex 与 AGY→AGY Smoke 上完成 A→B→A；重启后无重复物化。普通未绑定 AGY 的 `tools/list` 为空，13 次直接调用均为 `run_not_bound`。随后 Team Pack revision 4 校准通过，12 个正式 Trial 共观察到 72 Run、60 Member Call、30 显式 Return、30 completed Task；12/12 协作审计、12/12 同成员单槽、0 轮询，4 个 Trial 直接捕获忙时 pending Input | v0.32 breaking alias、持久 Input、显式 Return、忙时 FIFO、自动 Resume、Attested Protocol 3 与 Alias Map 2 已获得跨三种 Runtime 的正式执行证据。OpenCode 使用 `opencode/big-pickle`；此前 `north-mini-code-free` 的真实 Spike 漏掉 Task、测试和返回，不再作为默认 tester | safe Core Outcome 和 pre-materialization Outcome 已由事务/集成测试覆盖；本轮正式 Trial 全走显式 Return，仍需专门的真实 Outcome/重启 Case。正式 Pass Rate 4/12，功能 6/12、边界 10/12、协作 12/12；协议可用不代表最终业务整合稳定。`sandbox=on` 与正式 Runner 的 skip-permissions 仍不构成严格安全隔离 |
 
@@ -1475,7 +1477,7 @@ Cursor 本机仍为不支持 ACP 的旧版，不升级、不提高准入资格�
 复核。编译、单元/集成测试和静态契约仍不能替代这条实测；反过来，一次真实显式 return
 链路也不能替代 Outcome、取消、容量与 crash 分支的确定性测试。
 
-这些历史证据不证明当前 CLI 合同；旧 Plugin、Bridge、permission bundle、`rovai_team`
+这些历史证据不证明当前 CLI 合同；旧 Plugin、Bridge、permission bundle、`loom_team`
 保留名与 ambient built-in MCP attachment 都已在 v0.42 删除。单工具历史验收见
 v0.30，完整十三工具与 Qualification 结果见
 v0.31。
@@ -1492,14 +1494,14 @@ ADR-0189 只允许 Runtime 设置页追加严格 presentation-only 的 Preview�
 
 ## 后续准入规则
 
-- 新增 Runtime 的 built-in tool 准入要求真实模型能执行 bundled `rovai` CLI，并通过固定命令、
+- 新增 Runtime 的 built-in tool 准入要求真实模型能执行 bundled `loom` CLI，并通过固定命令、
   十三项调用、旧输入负向、冲突 recovery、Envelope Evidence、lease fencing 与后续 AgentRun 验证；具有 shell/
   bash 能力但尚未通过矩阵，只能视为待验证，不能以理论支持替代证据。
-- Runtime 不得通过内置 MCP、native Plugin、stdio Bridge 或 ambient MCP 获得 Rovai built-in
+- Runtime 不得通过内置 MCP、native Plugin、stdio Bridge 或 ambient MCP 获得 LOOM built-in
   operations；也不得在 CLI 失败时静默回退到旧运输。
 - External MCP 继续以独立的 additive per-Run 投影合同验收；必须证明 native preservation、
   Adapter-specific same-name policy、最终 Exposure 与 Ready 注入失败路径，且不能用于承载或模拟
-  Rovai built-in operations。
+  LOOM built-in operations。
 - 已准入 Runtime 可以担任 Lead；兼容性差异不进入角色系统。
 
 ## 官方入口
@@ -1521,7 +1523,7 @@ ADR-0189 只允许 Runtime 设置页追加严格 presentation-only 的 Preview�
 ## 官方 ZCode App 接入（2026-09-10）
 
 - 来源：Homebrew 官方 cask `zcode` 3.11.2，未修改内核 `glm/zcode.cjs` 0.16.5；独立 Node.js 26.8.1。
-- 启动：所有版本检测、能力 Probe 和正式 Host 均为独立 Node → Rovai 生命周期 prelude → 未修改的官方内核。
+- 启动：所有版本检测、能力 Probe 和正式 Host 均为独立 Node → LOOM 生命周期 prelude → 未修改的官方内核。
   App 仅提供文件；社区 `zcode-app-cli`、`zcode-acp` 不参与。真实权限/会话/冷恢复/强杀验收的 App 注册监测均为 0。
   bridge `zcode-native-node-transport-v3` 的独立 companion 回收原生 detached Bash 组；实际 Core 和原生 Host
   分别 SIGKILL 后，观察到的子进程全部退出，等待 35 秒没有延迟文件。普通 cold resume/取消回归也通过。
@@ -1561,10 +1563,10 @@ ADR-0189 只允许 Runtime 设置页追加严格 presentation-only 的 Preview�
 
 后台任务以原生 taskId/ToolCallId/Session/Input/Turn 保持原始 Run/epoch 归属，`backgrounded` 保持运行且退出码未知。
 前台可完成并撤销原 Run 的 bundled CLI lease；Host 有后台工作时不被 TTL/容量回收或跨成员复用，原成员优先续接原 Host。
-请求进入时固定 Rovai CLI context，并沿 Node 异步执行链传给命令；下一 Run 重绑 Host 不续期旧后台命令的 lease。
+请求进入时固定 LOOM CLI context，并沿 Node 异步执行链传给命令；下一 Run 重绑 Host 不续期旧后台命令的 lease。
 无请求归属的启动使用空 lease。真实 OS 子进程回归覆盖延迟启动和 context 重绑，普通 Probe 不创建这类内部快照。
 取消仅处理当前 input 的任务，取消收口保留后台观察；明确关闭 Host 才清理其受管组，并写回中断或清理未确认的事实。
-原生无 Rovai Input 的自动模型结果通知轮次不能获得新业务授权，按结构化来源和精确执行 ID 请求停止并留下诊断；
+原生无 LOOM Input 的自动模型结果通知轮次不能获得新业务授权，按结构化来源和精确执行 ID 请求停止并留下诊断；
 它不作为已接入的自动新 Run 能力。任务实际结果仍保留在原 Run。
 
 v4 的文件矩阵已重新通过：Read、Write、Edit、空文件与历史投影；Edit 的原生 Diff 为真实 +1/-1，

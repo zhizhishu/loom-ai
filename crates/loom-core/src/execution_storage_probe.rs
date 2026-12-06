@@ -61,7 +61,7 @@ pub(crate) fn compare(seed: &Database, camp: &str, run: &str, parent: &Path) {
         let directory = parent.join(format!("storage-probe-{format}"));
         std::fs::create_dir_all(&directory).unwrap();
         seed.connection()
-            .backup("main", directory.join("rovai.sqlite"), None)
+            .backup("main", directory.join("loom.sqlite"), None)
             .unwrap();
         let mut db = Database::open(&directory).unwrap();
         db.connection()
@@ -167,7 +167,7 @@ pub(crate) fn compare(seed: &Database, camp: &str, run: &str, parent: &Path) {
                         }
                     }
                     write_bytes += operation_json_bytes(&db, &recorded.id);
-                    peak_wal = peak_wal.max(file_size(&directory.join("rovai.sqlite-wal")));
+                    peak_wal = peak_wal.max(file_size(&directory.join("loom.sqlite-wal")));
                     events += 1;
                 }
             }
@@ -198,7 +198,7 @@ pub(crate) fn compare(seed: &Database, camp: &str, run: &str, parent: &Path) {
                 progress_changed_rows += 1;
             }
             progress_samples.push(sample);
-            peak_wal = peak_wal.max(file_size(&directory.join("rovai.sqlite-wal")));
+            peak_wal = peak_wal.max(file_size(&directory.join("loom.sqlite-wal")));
         }
         let mut read_samples = Vec::new();
         for _ in 0..READ_SAMPLES {
@@ -314,7 +314,7 @@ pub(crate) fn compare(seed: &Database, camp: &str, run: &str, parent: &Path) {
         drop(db);
         std::fs::remove_dir_all(directory).unwrap();
     }
-    let path = std::env::temp_dir().join("rovai-storage-pr3-comparison.json");
+    let path = std::env::temp_dir().join("loom-storage-pr3-comparison.json");
     std::fs::write(&path, serde_json::to_vec_pretty(&reports).unwrap()).unwrap();
     eprintln!("storage comparison: {}", path.display());
 }

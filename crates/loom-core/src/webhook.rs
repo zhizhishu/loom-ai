@@ -327,7 +327,7 @@ mod tests {
     fn webhook_input_uses_pi_bot_field_limits_and_requires_object_payload() {
         let mut value = json!({
             "requestId": "request-1",
-            "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+            "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
             "botId": "agent_1",
             "routeName": "deploy",
             "instruction": "handle it",

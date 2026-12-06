@@ -686,7 +686,7 @@ impl RuntimeSearchEnvironment {
             }
             return candidates;
         }
-        // An owner-configured packaged Pi bundle (`ROVAI_EMBEDDED_PI_ROOT`) is an
+        // An owner-configured packaged Pi bundle (`LOOM_EMBEDDED_PI_ROOT`) is an
         // explicit, fully verified package selection, not a global native
         // default change: it leads the candidate list so a previously saved
         // PATH-derived entry or a login-shell npm shim cannot displace it, while
@@ -1598,7 +1598,7 @@ fn capture_shell_path_from(
     let shell_name = shell_path
         .file_name()
         .map(|value| value.to_string_lossy().to_string());
-    let marker = format!("__ROVAI_PATH_{}__", Uuid::new_v4().simple());
+    let marker = format!("__LOOM_PATH_{}__", Uuid::new_v4().simple());
     let script = format!("printf '%s\\n%s\\n%s\\n' '{marker}' \"$PATH\" '{marker}'");
     let mut command = Command::new(shell_path);
     command
@@ -2248,7 +2248,7 @@ mod tests {
 
     #[test]
     fn windows_directory_search_materializes_only_exe_cmd_and_bat_in_order() {
-        let directory = env::temp_dir().join(format!("rovai-windows-search-{}", Uuid::new_v4()));
+        let directory = env::temp_dir().join(format!("loom-windows-search-{}", Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join("codex.exe"), b"native fixture").unwrap();
         fs::write(directory.join("codex.cmd"), b"script fixture").unwrap();
@@ -2282,7 +2282,7 @@ mod tests {
     #[test]
     fn command_resolution_returns_the_first_executable_as_an_absolute_path() {
         let directory =
-            env::temp_dir().join(format!("rovai-command-resolution-{}", Uuid::new_v4()));
+            env::temp_dir().join(format!("loom-command-resolution-{}", Uuid::new_v4()));
         let first = directory.join("first");
         let second = directory.join("second");
         fs::create_dir_all(&first).unwrap();
@@ -2311,7 +2311,7 @@ mod tests {
 
     #[test]
     fn verified_explicit_embedded_pi_leads_and_refusal_yields_no_candidates() {
-        let root = env::temp_dir().join(format!("rovai-explicit-embedded-pi-{}", Uuid::new_v4()));
+        let root = env::temp_dir().join(format!("loom-explicit-embedded-pi-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let bundle_root = root.join("bundle");
         fs::create_dir_all(&bundle_root).unwrap();
@@ -2409,7 +2409,7 @@ mod tests {
 
     #[test]
     fn verified_explicit_embedded_dsh_leads_and_refusal_yields_no_candidates() {
-        let root = env::temp_dir().join(format!("rovai-explicit-embedded-dsh-{}", Uuid::new_v4()));
+        let root = env::temp_dir().join(format!("loom-explicit-embedded-dsh-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let bundle_root = root.join("bundle");
         fs::create_dir_all(&bundle_root).unwrap();
@@ -2540,7 +2540,7 @@ mod tests {
     #[test]
     fn candidate_priority_is_manual_then_override_then_inherited_shell_and_known() {
         let directory =
-            env::temp_dir().join(format!("rovai-discovery-priority-{}", Uuid::new_v4()));
+            env::temp_dir().join(format!("loom-discovery-priority-{}", Uuid::new_v4()));
         let sources = [
             ("manual", SearchPathSource::KnownLocation),
             ("override", SearchPathSource::KnownLocation),
@@ -2621,7 +2621,7 @@ mod tests {
 
     #[test]
     fn shell_path_capture_uses_interactive_login_and_bounds_failures() {
-        let directory = env::temp_dir().join(format!("rovai-shell-timeout-{}", Uuid::new_v4()));
+        let directory = env::temp_dir().join(format!("loom-shell-timeout-{}", Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let shell = directory.join("fixture-shell");
         let tools = directory.join("tools with spaces");
@@ -2689,7 +2689,7 @@ mod tests {
     #[tokio::test]
     async fn installed_catalog_discovery_runs_only_bounded_identity_commands() {
         let directory = env::temp_dir().join(format!(
-            "rovai-discovery-catalog-light-only-{}",
+            "loom-discovery-catalog-light-only-{}",
             Uuid::new_v4()
         ));
         fs::create_dir_all(&directory).unwrap();
@@ -2904,7 +2904,7 @@ mod tests {
     #[tokio::test]
     async fn cursor_agent_alias_rejects_an_unrelated_agent_binary() {
         let directory =
-            env::temp_dir().join(format!("rovai-cursor-agent-collision-{}", Uuid::new_v4()));
+            env::temp_dir().join(format!("loom-cursor-agent-collision-{}", Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         executable(
             &directory.join("agent"),
@@ -2985,7 +2985,7 @@ mod tests {
 
     #[test]
     fn trae_static_version_accepts_bundle_and_go_module_metadata_only() {
-        let directory = env::temp_dir().join(format!("rovai-trae-version-{}", Uuid::new_v4()));
+        let directory = env::temp_dir().join(format!("loom-trae-version-{}", Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
 
         #[cfg(target_os = "macos")]
@@ -3047,7 +3047,7 @@ mod windows_path_tests {
     #[test]
     fn normalized_runtime_path_entries_do_not_expose_verbatim_prefixes() {
         let directory = env::temp_dir().join(format!(
-            "rovai-runtime-visible-path-test-{}",
+            "loom-runtime-visible-path-test-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&directory).unwrap();
@@ -3171,7 +3171,7 @@ mod windows_tests {
     #[test]
     fn windows_entrypoint_gate_keeps_native_and_command_shim_identity_distinct() {
         let directory =
-            env::temp_dir().join(format!("rovai-windows-executable-{}", uuid::Uuid::new_v4()));
+            env::temp_dir().join(format!("loom-windows-executable-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let executable = directory.join("runtime.exe");
         let command_shim = directory.join("runtime.cmd");
@@ -3189,7 +3189,7 @@ mod windows_tests {
     #[test]
     fn windows_known_locations_include_codex_installer_directory() {
         let local_app_data = env::temp_dir().join(format!(
-            "rovai-windows-codex-location-{}",
+            "loom-windows-codex-location-{}",
             uuid::Uuid::new_v4()
         ));
         let codex_bin = local_app_data.join("Programs/OpenAI/Codex/bin");
@@ -3210,7 +3210,7 @@ mod windows_tests {
     #[test]
     fn windows_npm_shim_discovery_binds_path_and_fingerprint_to_real_executable() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-npm-discovery-{}",
+            "loom-windows-npm-discovery-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -3271,7 +3271,7 @@ mod windows_tests {
     #[test]
     fn resolved_npm_shim_content_change_invalidates_locator_identity_and_snapshot_key() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-npm-locator-change-{}",
+            "loom-windows-npm-locator-change-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -3405,7 +3405,7 @@ mod windows_tests {
     #[test]
     fn windows_native_codex_executable_precedes_cmd_shim_in_same_directory() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-native-codex-priority-{}",
+            "loom-windows-native-codex-priority-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -3443,7 +3443,7 @@ mod windows_tests {
     #[test]
     fn explicit_invalid_codex_cmd_fails_closed_without_path_fallback() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-explicit-codex-shim-{}",
+            "loom-windows-explicit-codex-shim-{}",
             uuid::Uuid::new_v4()
         ));
         let explicit = root.join("explicit");
@@ -3506,7 +3506,7 @@ mod windows_tests {
     #[test]
     fn windows_rescan_hydrates_new_user_path_without_restart() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-user-path-rescan-{}",
+            "loom-windows-user-path-rescan-{}",
             uuid::Uuid::new_v4()
         ));
         let inherited = root.join("inherited");
@@ -3566,7 +3566,7 @@ mod windows_tests {
     #[test]
     fn windows_hydration_order_is_inherited_user_machine_then_known() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-path-priority-{}",
+            "loom-windows-path-priority-{}",
             uuid::Uuid::new_v4()
         ));
         let inherited = root.join("inherited-current");
@@ -3652,7 +3652,7 @@ mod windows_tests {
     #[test]
     fn windows_entrypoint_priority_is_exe_then_cmd_then_bat_and_ps1_is_closed() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-entrypoint-priority-{}",
+            "loom-windows-entrypoint-priority-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -3717,7 +3717,7 @@ mod windows_tests {
     #[test]
     fn windows_command_shim_content_changes_compatibility_fingerprint() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-shim-fingerprint-{}",
+            "loom-windows-shim-fingerprint-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -3735,7 +3735,7 @@ mod windows_tests {
     #[tokio::test]
     async fn hydrated_path_reaches_bat_version_probe_and_agent_run_command_snapshot() {
         let root = env::temp_dir().join(format!(
-            "rovai-windows-hydrated-child-path-{}",
+            "loom-windows-hydrated-child-path-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();

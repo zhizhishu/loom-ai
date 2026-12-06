@@ -201,7 +201,7 @@ pub fn diagnostics_export_v5(
     aggregate: Value,
 ) -> Value {
     let value = json!({
-        "format": "rovai-diagnostics-v5",
+        "format": "loom-diagnostics-v5",
         "exportedAt": Utc::now().to_rfc3339(),
         "appVersion": app_version,
         "redaction": {
@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn database_check_is_read_only_and_reports_ok() {
-        let root = std::env::temp_dir().join(format!("rovai-diagnostics-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-diagnostics-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let database = Database::open(&root).unwrap();
         let before = fs::metadata(database.path()).unwrap().len();
@@ -387,13 +387,13 @@ mod tests {
             "0.0.1",
             &report,
             json!({
-                "databasePath": "/Users/example/Library/Application Support/Rovai-ai/rovai.db",
+                "databasePath": "/Users/example/Library/Application Support/LOOM/loom.db",
                 "token": "secret",
                 "count": 2,
             }),
         );
         let serialized = serde_json::to_string(&exported).unwrap();
-        assert!(serialized.contains("rovai-diagnostics-v5"));
+        assert!(serialized.contains("loom-diagnostics-v5"));
         assert!(serialized.contains("1.2.3"));
         assert!(!serialized.contains("/Users/example"));
         assert!(!serialized.contains("secret"));

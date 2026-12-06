@@ -9889,7 +9889,7 @@ mod tests {
             "command_one",
         );
         let workspace = std::env::temp_dir()
-            .join(format!("rovai-loom-pi-grant-claim-{}", std::process::id()));
+            .join(format!("loom-loom-pi-grant-claim-{}", std::process::id()));
         std::fs::create_dir_all(&workspace).unwrap();
         let build = |claim: Option<&LiveClaim>| {
             PiFileGrant::for_run(
@@ -10018,7 +10018,7 @@ mod tests {
         let mut database = fixture();
         let mission_id = create_mission(&mut database, "LOOM pi grant reissue");
         let workspace = std::env::temp_dir()
-            .join(format!("rovai-loom-pi-grant-reissue-{}", std::process::id()));
+            .join(format!("loom-loom-pi-grant-reissue-{}", std::process::id()));
         std::fs::create_dir_all(&workspace).unwrap();
         let log = workspace.join("guard.jsonl");
         let now = now_epoch_ms();
@@ -10103,7 +10103,7 @@ mod tests {
         let mut database = fixture();
         let mission_id = create_mission(&mut database, "LOOM pi grant heartbeat");
         let workspace = std::env::temp_dir().join(format!(
-            "rovai-loom-pi-grant-heartbeat-{}",
+            "loom-loom-pi-grant-heartbeat-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&workspace).unwrap();
@@ -10231,7 +10231,7 @@ mod tests {
         let mut database = fixture();
         let mission_id = create_mission(&mut database, "LOOM pi grant takeover");
         let workspace = std::env::temp_dir().join(format!(
-            "rovai-loom-pi-grant-takeover-{}",
+            "loom-loom-pi-grant-takeover-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&workspace).unwrap();

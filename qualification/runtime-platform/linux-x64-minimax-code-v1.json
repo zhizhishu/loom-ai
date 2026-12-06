@@ -1,4 +1,5 @@
 {
+  "nomenclatureNote": "LOOM labels and product identifiers are editorial normalization only; the capture date, tested revision, source paths, source digests and recorded scope remain historical. This is not a new runtime qualification.",
   "schemaVersion": 1,
   "evidenceId": "linux-x64-minimax-code-v1",
   "capturedAt": "2026-10-18",
@@ -93,7 +94,7 @@
       "externalMcp": {
         "runtimeEvidence": "Verified",
         "implementation": "Implemented",
-        "result": "Actual stdio and authenticated HTTP, whole-definition RovaiWins, updates, unassign/native restoration, reassign/delete and adjacent/cold isolation; native cancellation reaps a held mutation server and a 37-second observation finds no delayed write.",
+        "result": "Actual stdio and authenticated HTTP, whole-definition LoomWins, updates, unassign/native restoration, reassign/delete and adjacent/cold isolation; native cancellation reaps a held mutation server and a 37-second observation finds no delayed write.",
         "sourceBatches": [
           "capabilities-attempt5",
           "mcp",
@@ -132,7 +133,7 @@
           "plan-attempt2"
         ]
       },
-      "builtinRovaiCli": {
+      "builtinLoomCli": {
         "runtimeEvidence": "Verified",
         "implementation": "Implemented",
         "result": "All 30 current contract-v42 / IPC-v3 operation identities have committed real Core evidence, including actual private single-chat history, expired lease rejection and a working successor lease.",

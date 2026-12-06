@@ -28,18 +28,18 @@ import {
 } from "./managed-share-tool.ts";
 
 const SCHEMA_VERSION = 3;
-// P0 step 2 / Core's plan decision E2: the guard acknowledgement (`rovai-managed-guard-state`)
+// P0 step 2 / Core's plan decision E2: the guard acknowledgement (`loom-managed-guard-state`)
 // carries the LOOM claim the grant was issued under.
 // P0 step 3: it also carries `requiresClaim`, the boolean that makes every `write`/`edit` require a
 // live claim, so THAT receipt is v5 while the binding and session-state documents keep v3 (they did
 // not change). Core's matching constant is `PI_MANAGED_GUARD_SCHEMA_VERSION` in `pi.rs`; the two must
 // move together or every guarded Run is refused by `await_guard_ready`.
 const GRANT_SCHEMA_VERSION = 5;
-const EXTENSION_VERSION = "rovai-pi-host-v13";
+const EXTENSION_VERSION = "loom-pi-host-v13";
 // Optional per-Run file-access policy. Absent => the unchanged legacy native policy (no guard).
 // Core writes the grant to a private file and points this env var at it; the same file is what the
 // shared guard reads, so the extension and the guard can never disagree about the policy.
-const FILE_GRANT_FILE_ENV = "ROVAI_PI_FILE_GRANT_FILE";
+const FILE_GRANT_FILE_ENV = "LOOM_PI_FILE_GRANT_FILE";
 const FILE_GRANT_SCHEMA = "loom.runtime.file-guard.v1";
 // The only three tool sets a Core-written grant may carry: the conservative read-only policy, the
 // read-write policy over Pi's three native file tools, and the explicitly chosen workflow policy that
@@ -49,7 +49,7 @@ const FILE_GRANT_SCHEMA = "loom.runtime.file-guard.v1";
 const FILE_GRANT_READ_ONLY_TOOLS = ["read"];
 const FILE_GRANT_READ_WRITE_TOOLS = ["read", "write", "edit"];
 // The workflow policy's managed business tools. The frozen sets keep their exact order: the
-// read-write set plus `rovai_loom`, and the current set that also carries the share tool. The
+// read-write set plus `loom_loom`, and the current set that also carries the share tool. The
 // four-tool spelling stays admitted so a grant written before the share tool existed still
 // loads (it simply registers no share tool); Core only ever writes the five-tool set now.
 const FILE_GRANT_WORKFLOW_BASE_TOOLS = ["read", "write", "edit", LOOM_TOOL_NAME];
@@ -82,7 +82,7 @@ const FILE_GRANT_ALL_KEYS = [...FILE_GRANT_KEYS, ...FILE_GRANT_CLAIM_KEYS];
 // B-native paths that never cross A: they stay whatever the current file says.
 const FILE_GRANT_PATCH_IDENTITY_KEYS = ["schema", "runId", "botId", "executionEpoch", "allowedTools", "expiresAtEpochMs"];
 // The Core-controlled refresh command registered by this extension (see reissueGrant).
-const ROVAI_GRANT_REISSUE_COMMAND = "rovai_grant_reissue";
+const LOOM_GRANT_REISSUE_COMMAND = "loom_grant_reissue";
 
 /**
  * Read the Core-written grant. `null` means the legacy native policy: no guard, no restriction.
@@ -132,7 +132,7 @@ function nonEmpty(value: unknown): value is string {
 }
 
 function loadBinding(): any {
-  const bindingPath = process.env.ROVAI_PI_HOST_BINDING_FILE;
+  const bindingPath = process.env.LOOM_PI_HOST_BINDING_FILE;
   if (!bindingPath || !path.isAbsolute(bindingPath)) throw new Error("missing binding path");
   const metadata = lstatSync(bindingPath);
   if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error("invalid binding file");
@@ -177,7 +177,7 @@ function loadBinding(): any {
  * - `workspace_read_only` / `workspace_read_write`: a fully typed `runGrant` is mandatory and must be
  *   bound to THIS run, to one of the exact frozen tool sets, and to a future expiry. Anything else
  *   fails the extension load.
- * - `workspace_workflow`: the read-write set plus the one managed `rovai_loom` business tool. Only this
+ * - `workspace_workflow`: the read-write set plus the one managed `loom_loom` business tool. Only this
  *   grant shape registers that tool; every other policy registers nothing.
  */
 function validateFileAccess(binding: any): void {
@@ -241,7 +241,7 @@ function publishGuardState(ctx: any, binding: any, nativeReceipt?: any): void {
   const grant = readRunGrant();
   if (grant === null) return;
   ctx.ui.setStatus(
-    "rovai-managed-guard-state",
+    "loom-managed-guard-state",
     JSON.stringify({
       schemaVersion: GRANT_SCHEMA_VERSION,
       extensionVersion: EXTENSION_VERSION,
@@ -271,7 +271,7 @@ function publishManagedSessionState(ctx: any, current: any, native?: any): void 
     throw new Error("Pi managed Session state is incomplete");
   }
   ctx.ui.setStatus(
-    "rovai-managed-session-state",
+    "loom-managed-session-state",
     JSON.stringify({
       schemaVersion: SCHEMA_VERSION,
       extensionVersion: EXTENSION_VERSION,
@@ -353,7 +353,7 @@ async function publishRemoteNativeState(ctx: any, binding: any): Promise<void> {
 
 function publishFailure(ctx: any, binding: any, phase: string, error: unknown): void {  const message = error instanceof Error ? error.message : String(error);
   ctx.ui.setStatus(
-    "rovai-managed-failure",
+    "loom-managed-failure",
     JSON.stringify({
       schemaVersion: 1,
       extensionVersion: EXTENSION_VERSION,
@@ -380,7 +380,7 @@ function publishContextUsage(ctx: any): void {
     if (used === null && window === null) return;
     const sessionId = ctx.sessionManager.getSessionId();
     if (!nonEmpty(sessionId) || !nonEmpty(ctx.model?.provider) || !nonEmpty(ctx.model?.id)) return;
-    ctx.ui.setStatus("rovai-managed-context-usage", JSON.stringify({
+    ctx.ui.setStatus("loom-managed-context-usage", JSON.stringify({
       schemaVersion: 1, extensionVersion: EXTENSION_VERSION,
       hostInstanceId: current.hostInstanceId, hostBindingGeneration: current.hostBindingGeneration,
       agentRunId: current.agentRunId, executionEpoch: current.executionEpoch,
@@ -431,7 +431,7 @@ function loomRegistration(pi: any): void {
     materializedByRoot.set(root, known);
   };
   // This adjacent file contains only Core's public input schemas, not binding credentials.
-  const bindingFile = process.env.ROVAI_PI_HOST_BINDING_FILE;
+  const bindingFile = process.env.LOOM_PI_HOST_BINDING_FILE;
   if (!bindingFile || !path.isAbsolute(bindingFile)) throw new Error("loom_contract_path_invalid");
   const contracts = readWorkflowContracts(path.join(path.dirname(bindingFile), WORKFLOW_CONTRACT_FILE));
 
@@ -439,7 +439,7 @@ function loomRegistration(pi: any): void {
     name: LOOM_TOOL_NAME,
     label: "LOOM workflow",
     description: loomToolDescription(contracts),
-    promptSnippet: "rovai_loom — record delivery evidence, submit a claimed task, move real workspace bytes and attach them (17 managed operations; remote commands require Core approval)",
+    promptSnippet: "loom_loom — record delivery evidence, submit a claimed task, move real workspace bytes and attach them (17 managed operations; remote commands require Core approval)",
     parameters: loomToolParameters(contracts),
     async execute(toolCallId: string, params: any, signal?: AbortSignal) {
       let binding: any;
@@ -515,7 +515,7 @@ function loomRegistration(pi: any): void {
 }
 
 /**
- * Register the managed share tool (`rovai_share_page`) when the grant carries it — the same
+ * Register the managed share tool (`loom_share_page`) when the grant carries it — the same
  * load-time, grant-gated rule as the workflow tool. The whole user-confirmation contract lives
  * in `managed-share-tool.ts`: Core composes the dialog strings (with the confirm marker) and
  * this Host shows them verbatim through `ctx.ui.confirm`; Core mints only after the human
@@ -545,7 +545,7 @@ function shareRegistration(pi: any): void {
       "Call it with {title, html, expiry}. The user always answers a confirmation dialog showing " +
       "the exact title, size, expiry and content fingerprint before Core mints the link; a decline " +
       "creates nothing. Expiry is one of 1d, 7d, 30d, never. Run and owner identity come from Core authentication.",
-    promptSnippet: "rovai_share_page — generate a web page and share it after real user confirmation (3 managed operations only)",
+    promptSnippet: "loom_share_page — generate a web page and share it after real user confirmation (3 managed operations only)",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -683,11 +683,11 @@ function writeLoadDiagnostic(code: string): void {
 }
 
 export default function (pi: any) {
-  // Registered before anything else and on every API that supports it: a `/rovai_grant_reissue`
+  // Registered before anything else and on every API that supports it: a `/loom_grant_reissue`
   // message must always be intercepted by this handler — if it ever fell through, Pi would queue
   // it as steering input instead. Without a guarded Host the handler refuses; it never queues.
   if (typeof pi.registerCommand === "function") {
-    pi.registerCommand(ROVAI_GRANT_REISSUE_COMMAND, {
+    pi.registerCommand(LOOM_GRANT_REISSUE_COMMAND, {
       description: "Core-controlled file-grant re-issue (internal; args are a Core-issued claim patch)",
       handler: async (args: string, ctx: any) => {
         reissueGrant(args, ctx);
@@ -702,7 +702,7 @@ export default function (pi: any) {
   pi.on("session_start", async (_event: any, ctx: any) => {
     try {
       const binding = loadBinding();
-      if (process.env.ROVAI_PI_REMOTE_HOST === "1") {
+      if (process.env.LOOM_PI_REMOTE_HOST === "1") {
         // Run after all native session_start handlers, including guard/Purge, can publish evidence.
         setTimeout(() => { void publishRemoteNativeState(ctx, binding).catch(error =>
           publishFailure(ctx, binding, "remote_session_start", error)); }, 0);

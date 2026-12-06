@@ -572,7 +572,7 @@ fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 
 fn preview_key(handle: &Handle) -> String {
     let mut key = Sha256::new();
-    key.update(b"rovai-web-preview-v1\0");
+    key.update(b"loom-web-preview-v1\0");
     key.update(handle.client.as_bytes());
     key.update(handle.path.as_os_str().as_encoded_bytes());
     format!("web:{:x}", key.finalize())
@@ -1100,10 +1100,10 @@ pub async fn binary(
         let mut response = ([(header::CONTENT_TYPE, mime)], bytes).into_response();
         response
             .headers_mut()
-            .insert("x-rovai-content-generation", generation.parse()?);
+            .insert("x-loom-content-generation", generation.parse()?);
         response
             .headers_mut()
-            .insert("x-rovai-content-version", version.to_string().parse()?);
+            .insert("x-loom-content-version", version.to_string().parse()?);
         if body.action == "download" {
             response.headers_mut().insert(
                 header::CONTENT_DISPOSITION,

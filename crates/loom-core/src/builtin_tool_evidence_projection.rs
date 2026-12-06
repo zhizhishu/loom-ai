@@ -1061,7 +1061,7 @@ mod tests {
             json!({"query": "handoff decision", "limit": 4}),
             json!({
                 "results": [{
-                    "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+                    "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
                     "messageId": "message-1",
                     "sequence": 9,
                     "snippet": "private full search result"
@@ -1380,7 +1380,7 @@ mod tests {
             json!({
                 "agentId": "agent_27",
                 "version": 1,
-                "avatarRef": "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
+                "avatarRef": "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338",
                 "avatarStatus": "saved"
             }),
         );
@@ -1539,7 +1539,7 @@ mod tests {
             json!({"query": "find the review", "limit": 20}),
             json!({
                 "results": (0..100).map(|index| json!({
-                    "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+                    "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
                     "messageId": format!("message-{index}"),
                     "sequence": index,
                     "body": "RAW_BODY_MUST_NOT_PERSIST",

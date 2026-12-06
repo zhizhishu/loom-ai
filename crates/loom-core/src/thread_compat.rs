@@ -194,7 +194,7 @@ pub(crate) fn project_builtin_result(operation: &str, result: &mut Value) -> Res
     Ok(())
 }
 
-/// Model quote metadata is owned by Rovai; quoted text and capture snapshots are opaque.
+/// Model quote metadata is owned by LOOM; quoted text and capture snapshots are opaque.
 pub(crate) fn project_quote_scopes(message: &mut Value, legacy: bool) {
     if let Some(quotes) = message.get_mut("quotes").and_then(Value::as_array_mut) {
         for quote in quotes {

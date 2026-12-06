@@ -74,7 +74,7 @@ pub(crate) fn inspect_runtime_attachment_copy(path: &Path) -> Result<RuntimeAtta
         entry_count: 0,
         byte_size: 0,
     };
-    state.hasher.update(b"rovai-directory-snapshot-v1\0");
+    state.hasher.update(b"loom-directory-snapshot-v1\0");
     inspect_open_directory_snapshot(
         &source,
         Path::new(""),
@@ -281,7 +281,7 @@ fn copy_directory_snapshot(source: &File, destination: &Path) -> Result<LocalAtt
         entry_count: 0,
         byte_size: 0,
     };
-    state.hasher.update(b"rovai-directory-snapshot-v1\0");
+    state.hasher.update(b"loom-directory-snapshot-v1\0");
     copy_open_directory(
         source,
         destination,

@@ -8,7 +8,7 @@
     "sourcePath": "packages/opencode/test/acp/service-session.test.ts",
     "note": "OpenCode's successful end_turn ACP service fixture; local DeepSeek and OpenCode Zen probes did not report a positive cache-write bucket."
   },
-  "method": "rovai/acp_prompt_completed",
+  "method": "loom/acp_prompt_completed",
   "params": {
     "sessionId": "opencode-session-cache-write-fixture",
     "promptId": "00000000-0000-4000-8000-000000000001",

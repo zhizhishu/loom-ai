@@ -1,10 +1,10 @@
-/// The sole durable identity for the current local Rovai user.
+/// The sole durable identity for the current local LOOM user.
 ///
 /// This value is a Core-owned domain identity. Agent input and Renderer code
 /// must never choose or infer it from display text.
 pub const CURRENT_USER_ID: &str = "local_user";
 
-/// Rovai does not yet expose an editable current-user profile. Keep the
+/// LOOM does not yet expose an editable current-user profile. Keep the
 /// presentation fallback separate from the durable identity so future locale
 /// or profile projection cannot alter semantic message content.
 pub const CURRENT_USER_DISPLAY_NAME_ZH: &str = "你";

@@ -105,8 +105,8 @@ impl RuntimeStartupConfiguration {
                 "变量名需以字母或下划线开头，只含字母、数字、下划线。"
             );
             ensure!(
-                !variable.name.to_ascii_uppercase().starts_with("ROVAI_"),
-                "ROVAI_ 开头的变量由应用管理，请使用其他变量名。"
+                !variable.name.to_ascii_uppercase().starts_with("LOOM_"),
+                "LOOM_ 开头的变量由应用管理，请使用其他变量名。"
             );
             let name = if windows {
                 variable.name.to_ascii_uppercase()
@@ -672,8 +672,8 @@ mod tests {
             &[""][..],
             &["1KEY"],
             &["BAD-NAME"],
-            &["ROVAI_CONTEXT"],
-            &["rovai_context"],
+            &["LOOM_CONTEXT"],
+            &["loom_context"],
             &["KEY", " KEY "],
         ] {
             assert!(config(names).validated(false).is_err(), "{names:?}");

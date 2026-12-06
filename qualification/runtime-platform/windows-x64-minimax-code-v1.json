@@ -1,4 +1,5 @@
 {
+  "nomenclatureNote": "LOOM labels and product identifiers are editorial normalization only; the capture date, tested revision, source paths, source digests and recorded scope remain historical. This is not a new runtime qualification.",
   "schemaVersion": 1,
   "evidenceId": "windows-x64-minimax-code-v1",
   "capturedAt": "2026-10-18T10:29:40.022Z",
@@ -424,21 +425,21 @@
     "basis": "Persisted native-call identity checkpoints reduce exactly to Run totals; missing observations stay null, including after compaction history replacement.",
     "result": [
       {
-        "name": "rovai-minimax-control-KOWnid",
+        "name": "loom-minimax-control-KOWnid",
         "observed": 14,
         "unknown": 1,
         "duplicateIdentities": 0,
         "reasoningAndCost": "unknown"
       },
       {
-        "name": "rovai-minimax-control-FpQ6NK",
+        "name": "loom-minimax-control-FpQ6NK",
         "observed": 3,
         "unknown": 1,
         "duplicateIdentities": 0,
         "reasoningAndCost": "unknown"
       },
       {
-        "name": "rovai-minimax-win-compaction-CWy0xZ",
+        "name": "loom-minimax-win-compaction-CWy0xZ",
         "observed": 1,
         "unknown": 2,
         "duplicateIdentities": 0,
@@ -462,14 +463,14 @@
   },
   "acceptance": {
     "status": "qualified",
-    "scope": "minimax-code-cli 0.6.12 on Windows x64 through the Rovai product path",
+    "scope": "minimax-code-cli 0.6.12 on Windows x64 through the LOOM product path",
     "admissionMetadata": "The execution candidates used temporary Windows preview admission; the final Qualified row binds this frozen record. Machine authentication, model, installation and readiness checks remain independent."
   },
   "limitations": [
     "No qualification is inherited by another Runtime or platform; target host filesystem was NTFS.",
     "Official MiniMax account requests failed for insufficient balance. Real model evidence uses the explicitly authorized native BYOK sub2api Provider.",
     "Scripted Provider responses exercise the actual official CLI deterministically and are separately labeled; they do not replace the recorded real model flows.",
-    "Direct upstream ACP /compact session/cancel did not settle in ten seconds. Rovai does not expose that direct manual command; cancellation of a product Run during native automatic summary settled in 235 ms and exact cold resume passed.",
+    "Direct upstream ACP /compact session/cancel did not settle in ten seconds. LOOM does not expose that direct manual command; cancellation of a product Run during native automatic summary settled in 235 ms and exact cold resume passed.",
     "Native Usage is partially observed. Short turns and journal replacement during compaction may remain NULL; no cost, reasoning or missing token estimate is substituted.",
     "Native questionnaire forms are dismissed without fabricated answers under the accepted product policy, with runtime_questionnaire_unsupported and no automatic replay. Already published messages remain.",
     "No Fast or ACP additionalDirectories support is claimed. Native plan mode acceptance is not a claim of an additional read-only filesystem sandbox.",

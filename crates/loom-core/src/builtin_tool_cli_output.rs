@@ -880,7 +880,7 @@ mod tests {
             &json!({
                 "missions": [{
                     "missionId": "rvm_example",
-                    "threadId": "rvcamp_example",
+                    "threadId": "loomcamp_example",
                     "title": "使命",
                     "status": "in_progress",
                     "updatedAt": "2026-09-19T00:00:00Z"

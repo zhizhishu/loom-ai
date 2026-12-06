@@ -469,7 +469,7 @@ mod tests {
     #[tokio::test]
     async fn native_database_supplements_only_the_current_completed_call() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-numbers-{}",
+            "loom-antigravity-numbers-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir(&root).unwrap();

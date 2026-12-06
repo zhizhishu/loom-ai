@@ -1178,7 +1178,7 @@ mod tests {
 
     #[test]
     fn resolver_returns_exact_stored_paths_for_files_and_directories() {
-        let root = std::env::temp_dir().join(format!("rovai-source-resolver-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-source-resolver-{}", Uuid::new_v4()));
         let directory = root.join("directory");
         fs::create_dir_all(&directory).unwrap();
         let display_name = "report_2026-10-19 14:17:26.txt";
@@ -1226,8 +1226,8 @@ mod tests {
 
     #[test]
     fn resolver_writes_extracted_office_text_inside_the_run_workspace() {
-        let root = std::env::temp_dir().join(format!("rovai-office-extract-root-{}", Uuid::new_v4()));
-        let source_root = std::env::temp_dir().join(format!("rovai-office-source-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-office-extract-root-{}", Uuid::new_v4()));
+        let source_root = std::env::temp_dir().join(format!("loom-office-source-{}", Uuid::new_v4()));
         fs::create_dir_all(&source_root).unwrap();
         let source = source_root.join("sample.docx");
         fs::write(&source, b"ooxml bytes").unwrap();
@@ -1253,7 +1253,7 @@ mod tests {
     fn resolver_preserves_a_top_level_symlink_path_after_following_its_kind() {
         use std::os::unix::fs::symlink;
 
-        let root = std::env::temp_dir().join(format!("rovai-source-symlink-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-source-symlink-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let target = root.join("target.txt");
         fs::write(&target, b"target").unwrap();
@@ -1294,7 +1294,7 @@ mod tests {
     #[test]
     fn resolver_rechecks_missing_and_kind_changed_without_hashing_content() {
         let root =
-            std::env::temp_dir().join(format!("rovai-source-validation-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-source-validation-test-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("mutable.txt");
         fs::write(&path, b"before").unwrap();

@@ -65,7 +65,7 @@ const WINDOWS_ENVIRONMENT_BLOCK_LIMIT: usize = 32_767;
 const MANAGED_PROCESS_TERMINATION_CODE: u32 = 1;
 // Keep launch identities independent of the Windows logon session. The name
 // is diagnostic ownership metadata, never an exit receipt.
-const RUNTIME_JOB_NAME_PREFIX: &str = "Global\\Rovai.Runtime.";
+const RUNTIME_JOB_NAME_PREFIX: &str = "Global\\LOOM.Runtime.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WindowsApplicationIdentity {
@@ -960,7 +960,7 @@ mod tests {
 
     #[test]
     fn command_line_limit_fails_before_create_process() {
-        let application = OsString::from("C:\\Rovai\\rovai.exe");
+        let application = OsString::from("C:\\LOOM\\loom.exe");
         let argument = OsString::from("x".repeat(WINDOWS_COMMAND_LINE_LIMIT));
         let error = serialize_command_line(
             ManagedWindowsArgvDialect::MicrosoftCrt,
@@ -978,17 +978,17 @@ mod tests {
     #[test]
     fn environment_serializer_accepts_only_windows_drive_current_directory_keys() {
         let environment = std::collections::BTreeMap::from([
-            (OsString::from("=C:"), OsString::from("C:\\Rovai")),
+            (OsString::from("=C:"), OsString::from("C:\\LOOM")),
             (OsString::from("Path"), OsString::from("C:\\Windows")),
         ]);
         let block = serialize_environment(&environment).unwrap();
         assert_eq!(
             String::from_utf16(&block[..block.len() - 1]).unwrap(),
-            "=C:=C:\\Rovai\0Path=C:\\Windows\0"
+            "=C:=C:\\LOOM\0Path=C:\\Windows\0"
         );
 
         let invalid = std::collections::BTreeMap::from([(
-            OsString::from("ROVAI=INJECTED"),
+            OsString::from("LOOM=INJECTED"),
             OsString::from("value"),
         )]);
         assert!(serialize_environment(&invalid).is_err());

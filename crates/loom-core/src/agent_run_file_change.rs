@@ -268,7 +268,7 @@ impl AgentRunFileChangeProjector {
         let blob = blob_store.put_bytes_candidate(
             database,
             &encoded,
-            "application/vnd.rovai.agent-run-file-changes+json",
+            "application/vnd.loom.agent-run-file-changes+json",
             "sensitive",
             GC_OWNER_FILE_CHANGE_PROJECTION,
         )?;
@@ -771,7 +771,7 @@ fn legacy_evidence_file_id(
 ) -> String {
     let mut digest = Sha256::new();
     for component in [
-        "rovai-evidence-file-id-v1".to_string(),
+        "loom-evidence-file-id-v1".to_string(),
         camp_id.to_string(),
         agent_run_id.to_string(),
         execution_epoch.to_string(),
@@ -1040,7 +1040,7 @@ fn file_fact_source_error(evidence: &[SequencedEvidence]) -> Option<&'static str
         }
         if item
             .payload
-            .pointer("/_rovaiLifecycle/terminalConflict")
+            .pointer("/_loomLifecycle/terminalConflict")
             .and_then(Value::as_bool)
             == Some(true)
         {
@@ -1048,7 +1048,7 @@ fn file_fact_source_error(evidence: &[SequencedEvidence]) -> Option<&'static str
         }
         if item
             .payload
-            .pointer("/_rovaiContent/complete")
+            .pointer("/_loomContent/complete")
             .and_then(Value::as_bool)
             == Some(false)
         {
@@ -1943,14 +1943,14 @@ mod tests {
         for (marker, expected) in [
             (
                 json!({
-                    "_rovaiContent": {"state": "too_large", "complete": false},
+                    "_loomContent": {"state": "too_large", "complete": false},
                     "runtimeDiff": {"status": "available", "entries": []}
                 }),
                 "source_content_incomplete",
             ),
             (
                 json!({
-                    "_rovaiLifecycle": {"terminalConflict": true},
+                    "_loomLifecycle": {"terminalConflict": true},
                     "runtimeFileOperation": {
                         "status": "available",
                         "operationKind": "write",
@@ -1968,7 +1968,7 @@ mod tests {
         assert_eq!(
             file_fact_source_error(&[evidence(
                 1,
-                json!({"_rovaiContent": {"state": "too_large", "complete": false}}),
+                json!({"_loomContent": {"state": "too_large", "complete": false}}),
             )]),
             None,
             "an unrelated large command output must not block valid file projection"
@@ -2198,10 +2198,10 @@ mod tests {
     fn single_terminal_diff_uses_the_matching_file_operation_path_identity() {
         for (diff_path, operation_path) in [
             (
-                "/private/tmp/rovai-outside/outside-alpha.txt",
-                "/tmp/rovai-outside/outside-alpha.txt",
+                "/private/tmp/loom-outside/outside-alpha.txt",
+                "/tmp/loom-outside/outside-alpha.txt",
             ),
-            ("outside-alpha.txt", "/tmp/rovai-outside/outside-alpha.txt"),
+            ("outside-alpha.txt", "/tmp/loom-outside/outside-alpha.txt"),
         ] {
             let projection = aggregate_evidence(
                 "run-1",
@@ -2277,7 +2277,7 @@ mod tests {
                     },
                     "runtimeFileOperation": {
                         "status": "available",
-                        "path": "/tmp/rovai-outside/outside-alpha.txt",
+                        "path": "/tmp/loom-outside/outside-alpha.txt",
                         "changeKind": "update"
                     }
                 }),
@@ -2294,7 +2294,7 @@ mod tests {
         assert_eq!(paths.len(), 3);
         assert!(paths.contains("src/a.ts"));
         assert!(paths.contains("src/b.ts"));
-        assert!(paths.contains("/tmp/rovai-outside/outside-alpha.txt"));
+        assert!(paths.contains("/tmp/loom-outside/outside-alpha.txt"));
     }
 
     #[test]
@@ -2416,7 +2416,7 @@ mod tests {
     #[test]
     fn terminal_runs_in_a_non_git_directory_project_independent_replayable_cards() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-run-file-changes-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-run-file-changes-test-{}", Uuid::new_v4()));
         let execution_root = directory.join("plain-directory");
         std::fs::create_dir_all(&execution_root).unwrap();
         assert!(!execution_root.join(".git").exists());

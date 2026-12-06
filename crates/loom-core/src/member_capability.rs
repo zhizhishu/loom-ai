@@ -1448,7 +1448,7 @@ mod tests {
     }
     use crate::mcp::{
         CreateMcpServerParams, MCP_SCHEMA_VERSION, McpConfigFile, McpConfigStore, McpRiskLevel,
-        McpRovaiMetadata, McpServerDefinition, McpServerMetadata, McpServerSource,
+        McpLoomMetadata, McpServerDefinition, McpServerMetadata, McpServerSource,
     };
     use std::fs;
 
@@ -1490,7 +1490,7 @@ mod tests {
     #[test]
     fn selected_rules_match_the_projected_selection_truth() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-selected-rules-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-selected-rules-{}", Uuid::new_v4()));
         let directory =
             crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
         let database = Database::open(&directory).unwrap();
@@ -1557,7 +1557,7 @@ mod tests {
     #[test]
     fn selection_keeps_inherited_defaults_records_explicit_overrides_and_projects_them() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-member-capability-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-member-capability-{}", Uuid::new_v4()));
         let directory =
             crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
         let mut database = Database::open(&directory).unwrap();
@@ -2408,7 +2408,7 @@ mod tests {
     // from the existing combined catalog projection owner above.
     #[test]
     fn exact_hook_review_survives_only_identical_definitions_and_workspace_scope() {
-        let directory = std::env::temp_dir().join(format!("rovai-hook-review-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-hook-review-{}", Uuid::new_v4()));
         let directory =
             crate::platform::private_storage::prepare_private_directory(&directory).unwrap();
         let mut database = Database::open(&directory).unwrap();
@@ -2995,7 +2995,7 @@ mod tests {
     fn write_high_risk_server(store: &McpConfigStore) {
         let mut config = McpConfigFile {
             mcp_servers: BTreeMap::new(),
-            rovai: McpRovaiMetadata {
+            loom: McpLoomMetadata {
                 schema_version: MCP_SCHEMA_VERSION,
                 servers: BTreeMap::new(),
                 assignments: Vec::new(),
@@ -3010,7 +3010,7 @@ mod tests {
                 env: BTreeMap::new(),
             },
         );
-        config.rovai.servers.insert(
+        config.loom.servers.insert(
             "browser".to_string(),
             McpServerMetadata {
                 server_id: "6f0b6b1e-7c2a-4f1d-9a55-2b0e4d8c9a11".to_string(),

@@ -53,7 +53,7 @@ use crate::{
 };
 
 pub(crate) const DRAFT_RETENTION_DAYS: i64 = 7;
-const ATTACHMENT_METADATA_FILE: &str = ".rovai-attachment.json";
+const ATTACHMENT_METADATA_FILE: &str = ".loom-attachment.json";
 const ATTACHMENT_METADATA_SCHEMA_VERSION: u32 = 1;
 type ThreadAuthorityIngressGate = Arc<Mutex<()>>;
 type ThreadAuthorityIngressGateRegistry = Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>;
@@ -544,7 +544,7 @@ impl ThreadAttachmentStore {
         }
         let workspace_root = fs::canonicalize(execution_workspace)
             .context("AgentRun execution workspace is unavailable")?;
-        let run_tmp_root = fs::canonicalize(run_tmp).context("ROVAI_RUN_TMP is unavailable")?;
+        let run_tmp_root = fs::canonicalize(run_tmp).context("LOOM_RUN_TMP is unavailable")?;
         let gate = self.authority_ingress_gate(camp_id)?;
         let admission = lock_unpoisoned(&gate);
         let camp_root = self.camp_root_with_admission(camp_id, &admission)?;
@@ -585,11 +585,11 @@ impl ThreadAttachmentStore {
                         let relative = source
                             .strip_prefix(run_tmp)
                             .or_else(|_| source.strip_prefix(&run_tmp_root))
-                            .context("Attachment source uses an unsafe ROVAI_RUN_TMP root alias")?;
+                            .context("Attachment source uses an unsafe LOOM_RUN_TMP root alias")?;
                         (&run_tmp_root, run_tmp_root.join(relative))
                     } else {
                         anyhow::bail!(
-                            "Attachment source is outside the AgentRun workspace and ROVAI_RUN_TMP"
+                            "Attachment source is outside the AgentRun workspace and LOOM_RUN_TMP"
                         );
                     };
                 reject_symlink_path(admitted_root, &checked_source)?;
@@ -2206,7 +2206,7 @@ pub(crate) fn copy_agent_sources_to_managed_staging(
     }
     let workspace_root = fs::canonicalize(execution_workspace)
         .context("AgentRun execution workspace is unavailable")?;
-    let run_tmp_root = fs::canonicalize(run_tmp).context("ROVAI_RUN_TMP is unavailable")?;
+    let run_tmp_root = fs::canonicalize(run_tmp).context("LOOM_RUN_TMP is unavailable")?;
     ensure_directory(staging_root)?;
     let copied = (|| -> Result<Vec<StagedAgentAttachment>> {
         let mut staged = Vec::with_capacity(requested_paths.len());
@@ -2243,11 +2243,11 @@ pub(crate) fn copy_agent_sources_to_managed_staging(
                 let relative = source
                     .strip_prefix(run_tmp)
                     .or_else(|_| source.strip_prefix(&run_tmp_root))
-                    .context("Attachment source uses an unsafe ROVAI_RUN_TMP root alias")?;
+                    .context("Attachment source uses an unsafe LOOM_RUN_TMP root alias")?;
                 (&run_tmp_root, run_tmp_root.join(relative))
             } else {
                 anyhow::bail!(
-                    "Attachment source is outside the AgentRun workspace and ROVAI_RUN_TMP"
+                    "Attachment source is outside the AgentRun workspace and LOOM_RUN_TMP"
                 );
             };
             reject_symlink_path(admitted_root, &checked_source)?;
@@ -3632,7 +3632,7 @@ mod agent_source_tests {
         let root = std::env::temp_dir().join(format!("tenant-upload-send-{}", Uuid::new_v4()));
         let data = root.join("users/alice/core");
         let mut database = Database::open(&data).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         let client = DraftClient::verified_web(&"a".repeat(64)).unwrap();
         let upload_id = Uuid::new_v4().to_string();
@@ -3718,7 +3718,7 @@ mod agent_source_tests {
 
     #[test]
     fn source_attachment_desktop_target_allows_path_after_source_validation() {
-        let root = std::env::temp_dir().join(format!("rovai-source-path-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-source-path-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let source = root.join("plan.md");
         fs::write(&source, b"# plan").unwrap();
@@ -3741,13 +3741,13 @@ mod agent_source_tests {
     #[test]
     fn authority_ingress_gate_is_shared_per_camp_and_exclusive() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-authority-ingress-gate-test-{}",
+            "loom-authority-ingress-gate-test-{}",
             Uuid::new_v4()
         ));
         let first_store = ThreadAttachmentStore::new(&directory);
         let second_store = ThreadAttachmentStore::new(&directory);
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
-        let other_camp_id = "rvcamp_01m0evhykseprr56s0b940zrr3";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let other_camp_id = "loomcamp_01m0evhykseprr56s0b940zrr3";
 
         let first = first_store.authority_ingress_gate(camp_id).unwrap();
         let same_camp = second_store.authority_ingress_gate(camp_id).unwrap();
@@ -3766,7 +3766,7 @@ mod agent_source_tests {
     #[test]
     fn agent_sources_are_frozen_only_from_the_exact_run_workspace_or_tmp() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-agent-attachment-source-test-{}",
+            "loom-agent-attachment-source-test-{}",
             Uuid::new_v4()
         ));
         let workspace = directory.join("workspace");
@@ -3779,7 +3779,7 @@ mod agent_source_tests {
         fs::write(run_tmp.join("generated.txt"), b"run tmp source").unwrap();
         fs::write(outside.join("secret.txt"), b"outside source").unwrap();
 
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         let store = ThreadAttachmentStore::new(&directory);
         let frozen = store
             .freeze_agent_sources(
@@ -3853,7 +3853,7 @@ mod agent_source_tests {
     #[test]
     fn desktop_open_risk_classifies_installers_scripts_and_executable_magic() {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-attachment-open-risk-test-{}",
+            "loom-attachment-open-risk-test-{}",
             Uuid::new_v4()
         ));
         fs::create_dir_all(&fixture).unwrap();
@@ -3920,7 +3920,7 @@ mod windows_attachment_tests {
     #[test]
     fn windows_attachment_directory_snapshot_is_deterministic() {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-windows-attachment-snapshot-{}",
+            "loom-windows-attachment-snapshot-{}",
             Uuid::new_v4()
         ));
         let source = fixture.join("项目资料");
@@ -3956,7 +3956,7 @@ mod windows_attachment_tests {
     #[test]
     fn windows_attachment_directory_rejects_junctions_and_cleans_only_owned_tree() {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-windows-attachment-reparse-{}",
+            "loom-windows-attachment-reparse-{}",
             Uuid::new_v4()
         ));
         let source = fixture.join("source");
@@ -4099,7 +4099,7 @@ mod slow_tests {
     #[test]
     fn agent_freeze_aggregate_failure_cleans_every_operation_owned_directory() {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-agent-freeze-aggregate-cleanup-{}",
+            "loom-agent-freeze-aggregate-cleanup-{}",
             Uuid::new_v4()
         ));
         let data_directory = fixture.join("data");
@@ -4118,7 +4118,7 @@ mod slow_tests {
                 .unwrap();
         }
 
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         let store = ThreadAttachmentStore::new(&data_directory);
         let error = store
             .freeze_agent_sources(
@@ -4151,7 +4151,7 @@ mod slow_tests {
     #[test]
     fn desktop_open_target_is_published_camp_scoped_and_runtime_state_independent() {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-desktop-attachment-open-test-{}",
+            "loom-desktop-attachment-open-test-{}",
             Uuid::new_v4()
         ));
         let data_directory = fixture.join("data");
@@ -4164,8 +4164,8 @@ mod slow_tests {
         fs::write(&source, &png).unwrap();
 
         let mut database = Database::open(&data_directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
-        let other_camp_id = "rvcamp_01m0evhykseprr56s0b940zrr3";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let other_camp_id = "loomcamp_01m0evhykseprr56s0b940zrr3";
         insert_test_camp(&database, camp_id);
         insert_test_camp(&database, other_camp_id);
         let store = ThreadAttachmentStore::new(&data_directory);
@@ -4343,9 +4343,9 @@ mod slow_tests {
     #[test]
     fn structured_draft_save_uses_exact_monotonic_revisions() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-draft-revision-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-draft-revision-test-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         let store = ThreadAttachmentStore::new(&directory);
 
@@ -4509,9 +4509,9 @@ mod slow_tests {
     #[test]
     fn reply_mutations_keep_reference_and_recipient_resolution_in_one_exact_draft() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-draft-reply-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-draft-reply-test-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_2");
         insert_test_member(&database, camp_id, "agent_3");
@@ -4693,11 +4693,11 @@ mod slow_tests {
     #[test]
     fn unavailable_reply_author_never_inserts_an_invalid_mention() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-draft-unavailable-reply-test-{}",
+            "loom-draft-unavailable-reply-test-{}",
             Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_2");
         insert_test_message(
@@ -4745,11 +4745,11 @@ mod slow_tests {
     #[test]
     fn continuation_candidate_uses_only_the_latest_successful_user_route() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-draft-continuation-source-test-{}",
+            "loom-draft-continuation-source-test-{}",
             Uuid::new_v4()
         ));
         let database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
         insert_test_member(&database, camp_id, "agent_2");
@@ -4834,11 +4834,11 @@ mod slow_tests {
     #[test]
     fn continuation_dismissal_and_manual_recipient_changes_do_not_reappear() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-draft-continuation-dismiss-test-{}",
+            "loom-draft-continuation-dismiss-test-{}",
             Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
         insert_test_member(&database, camp_id, "agent_2");
@@ -4897,11 +4897,11 @@ mod slow_tests {
     #[test]
     fn unavailable_continuation_keeps_payload_and_requires_explicit_repair() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-draft-continuation-repair-test-{}",
+            "loom-draft-continuation-repair-test-{}",
             Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
         insert_test_member(&database, camp_id, "agent_2");
@@ -4958,11 +4958,11 @@ mod slow_tests {
     #[test]
     fn unavailable_continuation_treats_source_attachment_only_draft_as_payload() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-draft-source-attachment-continuation-repair-test-{}",
+            "loom-draft-source-attachment-continuation-repair-test-{}",
             Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
         insert_test_member(&database, camp_id, "agent_2");
@@ -5037,11 +5037,11 @@ mod slow_tests {
     #[test]
     fn unavailable_blank_candidate_never_appears_after_the_draft_becomes_meaningful() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-draft-continuation-blank-unavailable-test-{}",
+            "loom-draft-continuation-blank-unavailable-test-{}",
             Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
         insert_test_member(&database, camp_id, "agent_2");
@@ -5107,11 +5107,11 @@ mod slow_tests {
     #[test]
     fn reply_temporarily_hides_continuation_but_cancel_keeps_its_mention_rules() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-draft-continuation-reply-priority-test-{}",
+            "loom-draft-continuation-reply-priority-test-{}",
             Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         insert_test_member(&database, camp_id, "agent_1");
         insert_test_member(&database, camp_id, "agent_2");
@@ -5192,9 +5192,9 @@ mod slow_tests {
     #[test]
     fn structured_draft_rejects_invalid_atom_identity_without_mutation() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-draft-user-mention-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-draft-user-mention-test-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         let store = ThreadAttachmentStore::new(&directory);
 
@@ -5235,11 +5235,11 @@ mod slow_tests {
     #[test]
     fn attachment_mutations_share_the_exact_draft_revision() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-draft-attachment-revision-{}",
+            "loom-draft-attachment-revision-{}",
             Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         let store = ThreadAttachmentStore::new(&directory);
         let saved = store
@@ -5293,11 +5293,11 @@ mod slow_tests {
     #[test]
     fn legacy_prepared_draft_exhausts_before_source_refs_can_be_added() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-legacy-draft-source-cutover-{}",
+            "loom-legacy-draft-source-cutover-{}",
             Uuid::new_v4()
         ));
         let mut database = Database::open(&directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         let store = ThreadAttachmentStore::new(&directory);
         let legacy_source = directory.join("legacy.txt");
@@ -5363,7 +5363,7 @@ mod slow_tests {
     #[test]
     fn directory_attachment_is_one_frozen_hierarchical_snapshot() {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-directory-attachment-test-{}",
+            "loom-directory-attachment-test-{}",
             Uuid::new_v4()
         ));
         let data_directory = fixture.join("data");
@@ -5374,7 +5374,7 @@ mod slow_tests {
         fs::write(source.join(".env.example"), b"TOKEN=example").unwrap();
 
         let mut database = Database::open(&data_directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         let store = ThreadAttachmentStore::new(&data_directory);
         let draft = store
@@ -5440,7 +5440,7 @@ mod slow_tests {
         use std::os::unix::fs::symlink;
 
         let fixture =
-            std::env::temp_dir().join(format!("rovai-directory-symlink-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-directory-symlink-test-{}", Uuid::new_v4()));
         let data_directory = fixture.join("data");
         let source = fixture.join("source");
         fs::create_dir_all(&source).unwrap();
@@ -5449,7 +5449,7 @@ mod slow_tests {
         symlink(&outside, source.join("linked-secret.txt")).unwrap();
 
         let mut database = Database::open(&data_directory).unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         insert_test_camp(&database, camp_id);
         let store = ThreadAttachmentStore::new(&data_directory);
         let error = store

@@ -229,7 +229,7 @@ fn export_snapshot(
         "coverage": {
             "population": "retained_records_in_requested_scope",
             "originClassification": "unclassified_except_explicit_exclusions",
-            "perRunRovaiBuild": "unavailable",
+            "perRunLoomBuild": "unavailable",
             "memoryCounters": "unavailable",
             "deliveryHistory": "retained_terminal_and_retry_events_in_window",
             "toolCoverage": "current_classifier_observed_operations_only",

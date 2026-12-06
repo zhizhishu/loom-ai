@@ -2315,7 +2315,7 @@ pub(crate) async fn grant(
         }
     };
     let mut hasher = Sha256::new();
-    hasher.update(b"rovai-computer-agent-v1\0");
+    hasher.update(b"loom-computer-agent-v1\0");
     hasher.update(token.as_bytes());
     let digest: [u8; 32] = hasher.finalize().into();
     // The authority identity is fixed here, once, from reviewed Host state: the browser
@@ -2642,7 +2642,7 @@ pub(crate) async fn rpc(
         return rpc_error(&body.request_id, "computer_agent_grant_unknown");
     };
     let mut hasher = Sha256::new();
-    hasher.update(b"rovai-computer-agent-v1\0");
+    hasher.update(b"loom-computer-agent-v1\0");
     hasher.update(token.as_bytes());
     let digest: [u8; 32] = hasher.finalize().into();
     let now = wall_clock();
@@ -5760,7 +5760,7 @@ fn a_definition_that_is_not_this_grant_is_refused() {
         let assistant = grant.authority.bot_id.clone();
         let known: std::collections::BTreeSet<String> = [assistant.clone()].into_iter().collect();
         let root = std::env::temp_dir().join(format!("loom-mcp-{}", crate::new_token().unwrap()));
-        let store = McpConfigStore::new(root.join(".rovai/mcp.json"));
+        let store = McpConfigStore::new(root.join(".loom/mcp.json"));
 
         // Mint through the real store exactly what this grant recorded.
         let definition = fixture_definition(&grant.id).to_string();

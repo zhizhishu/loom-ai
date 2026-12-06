@@ -94,9 +94,6 @@ use loom_core::{
         PiProbeObservation, executable_fingerprint as fingerprint_executable,
         observe_executable_file_identity, verify_executable_integrity,
     },
-    authority_migration::{
-        AuthorityMigrationProgress, AuthorityMigrationRunner, trace_startup_stage,
-    },
     automation::{
         AUTOMATION_CLOSE_TOOL_NAME, AUTOMATION_CREATE_TOOL_NAME, AUTOMATION_DELETE_TOOL_NAME,
         AUTOMATION_GET_TOOL_NAME, AUTOMATION_LIST_TOOL_NAME, AUTOMATION_RUN_TOOL_NAME,
@@ -182,7 +179,7 @@ use loom_core::{
     core_data_dir_lock::{CoreDataDirLease, CoreDataDirLeaseAcquisition},
     current_user::CURRENT_USER_ID,
     database_admission::{AdmissionAssessment, AuthorityBlock, DatabaseAdmission},
-    db::{Database, DatabaseInitializeError, DatabaseMigrationError, DatabaseOpenError},
+    db::{Database, DatabaseInitializeError, DatabaseOpenError, trace_startup_stage},
     delivery_queue::{has_pending_delivery_batch_work, has_waiting_delivery_batch_work},
     diagnostics::{
         DiagnosticCheck, DiagnosticGroup, DiagnosticStatus, DiagnosticsReport, aggregate_counts,
@@ -904,29 +901,6 @@ fn write_database_initialize_refusal(
             error.to_string(),
             false,
             json!({ "stage": "database_initialize" }),
-        )),
-        None,
-    )
-}
-
-fn write_database_migration_refusal(
-    output: &OutputTarget,
-    error: &DatabaseMigrationError,
-) -> Result<()> {
-    let authority_state = match error.authority_block() {
-        Some(block) => json!({ "kind": "blocked", "reason": block }),
-        None => json!({ "kind": "migration_failed" }),
-    };
-    write_startup_frame(
-        output,
-        "blocked",
-        Some("migration_failed"),
-        authority_state,
-        Some(structured_startup_error(
-            error.code(),
-            error.to_string(),
-            error.retryable(),
-            json!({ "stage": "database_migration" }),
         )),
         None,
     )
@@ -2640,7 +2614,7 @@ fn windows_runtime_qualification_allows(runtime_kind: AdapterKind) -> bool {
     }
     #[cfg(all(debug_assertions, target_os = "windows"))]
     {
-        std::env::var("ROVAI_WINDOWS_RUNTIME_QUALIFICATION_ADAPTER")
+        std::env::var("LOOM_WINDOWS_RUNTIME_QUALIFICATION_ADAPTER")
             .ok()
             .is_some_and(|candidates| {
                 candidates
@@ -7268,7 +7242,7 @@ impl Core {
                     operation,
                     request_id,
                     "builtin_tool.run_not_bound",
-                    "Hermes Session does not identify one active Rovai Run.",
+                    "Hermes Session does not identify one active LOOM Run.",
                 );
             }
         };
@@ -10877,7 +10851,7 @@ impl Core {
                 Ok(snapshot)
             }
             "app.info" => Ok(json!({
-                "name": "Rovai-ai",
+                "name": "LOOM",
                 "version": env!("CARGO_PKG_VERSION"),
                 "dataDir": self.data_dir,
             })),
@@ -11689,7 +11663,7 @@ impl Core {
                     errors.push(format!("LOOM Skills: {error:#}"));
                 }
                 for (name, member_id) in toolbox_rows {
-                    let id = format!("rovai:{name}");
+                    let id = format!("loom:{name}");
                     member_sets.entry(id.clone()).or_default().insert(member_id);
                     if !candidates.contains_key(&id) {
                         let (entries, omitted) = managed.index([&name]);
@@ -22393,7 +22367,7 @@ pub fn run_stdio() -> Result<()> {
     }
     let startup_started_at = Instant::now();
     // This snapshot is intentionally captured before Tokio exists. Runtime discovery and every
-    // child launch receive it explicitly; Rovai never mutates process-global PATH.
+    // child launch receive it explicitly; LOOM never mutates process-global PATH.
     let runtime_search_started_at = Instant::now();
     let runtime_search_environment = Arc::new(RuntimeSearchEnvironment::capture_initial());
     runtime_search_environment.activate_for_runtime_commands();
@@ -22550,16 +22524,7 @@ async fn run_core(
     )?;
     let assessment_started = Instant::now();
     let assessment = DatabaseAdmission::assess(&data_dir_lease);
-    let source_contract = assessment
-        .as_ref()
-        .ok()
-        .and_then(AdmissionAssessment::source_contract_version)
-        .map(str::to_string);
-    trace_startup_stage(
-        "authority_assessment",
-        assessment_started.elapsed(),
-        source_contract.as_deref(),
-    );
+    trace_startup_stage("authority_assessment", assessment_started.elapsed(), None);
     let admission = match assessment {
         Ok(AdmissionAssessment::Blocked(block)) => {
             write_authority_block(&output_target, &block)?;
@@ -22601,7 +22566,6 @@ async fn run_core(
     }
     let assessed_authority = match &admission {
         AdmissionAssessment::AdmittedExisting(_) => json!({ "kind": "admitted" }),
-        AdmissionAssessment::RequiresMigration(_) => json!({ "kind": "migration_required" }),
         AdmissionAssessment::Initializable(_) => json!({ "kind": "confirmed_absent" }),
         AdmissionAssessment::Blocked(_) => unreachable!("blocked assessment already returned"),
     };
@@ -22655,11 +22619,7 @@ async fn run_core(
                 attachment_views.root(),
                 attachment_views.root_identity_digest(),
             );
-            trace_startup_stage(
-                "authority_open",
-                opening_started.elapsed(),
-                source_contract.as_deref(),
-            );
+            trace_startup_stage("authority_open", opening_started.elapsed(), None);
             match opened {
                 Ok(database) => (database, "existing"),
                 Err(error) => {
@@ -22685,38 +22645,6 @@ async fn run_core(
                 Ok(database) => (database, "initialized"),
                 Err(error) => {
                     write_database_initialize_refusal(&output_target, &error)?;
-                    return Ok(());
-                }
-            }
-        }
-        AdmissionAssessment::RequiresMigration(ticket) => {
-            write_startup_frame(
-                &output_target,
-                "phase",
-                Some("migrating_authority"),
-                json!({ "kind": "migration_required" }),
-                None,
-                None,
-            )?;
-            let migration = AuthorityMigrationRunner::run_with_progress(
-                *ticket,
-                attachment_views.root(),
-                attachment_views.root_identity_digest(),
-                |progress: AuthorityMigrationProgress| {
-                    let _ = write_startup_frame(
-                        &output_target,
-                        "phase",
-                        Some("migrating_authority"),
-                        json!({ "kind": "migration_required" }),
-                        None,
-                        serde_json::to_value(progress).ok(),
-                    );
-                },
-            );
-            match migration {
-                Ok(database) => (database, "migrated"),
-                Err(error) => {
-                    write_database_migration_refusal(&output_target, &error)?;
                     return Ok(());
                 }
             }
@@ -23178,12 +23106,8 @@ async fn run_core(
         "[startup] stage=core_ready elapsed_ms={}",
         startup_started_at.elapsed().as_millis(),
     );
-    trace_startup_stage(
-        "core_ready",
-        startup_started_at.elapsed(),
-        source_contract.as_deref(),
-    );
-    eprintln!("rovai-core {} ready", env!("CARGO_PKG_VERSION"));
+    trace_startup_stage("core_ready", startup_started_at.elapsed(), None);
+    eprintln!("loom-core {} ready", env!("CARGO_PKG_VERSION"));
     let runtime_discovery_core = core.clone();
     let mut runtime_discovery_handle = tokio::spawn(async move {
         runtime_discovery_core
@@ -24623,7 +24547,7 @@ async fn process_agent_run_pi_message(
         .to_string();
     let usage = parse_pi_usage_message(&message, native_session_id, native_prompt_id);
     if !usage.is_empty() {
-        let source = if message_type == "rovai.context_usage" {
+        let source = if message_type == "loom.context_usage" {
             Ok(Some(format!(
                 "pi-context:{host_instance_id}:{native_prompt_id}:{sequence}"
             )))
@@ -24650,7 +24574,7 @@ async fn process_agent_run_pi_message(
             ),
         }
     }
-    if message_type == "rovai.context_usage" {
+    if message_type == "loom.context_usage" {
         return Ok(());
     }
     let (message, completed_action) = runtime.observe(message).await?;
@@ -26380,7 +26304,7 @@ async fn process_agent_run_acp_message(
         }
         return;
     }
-    if method != "rovai/acp_prompt_completed" {
+    if method != "loom/acp_prompt_completed" {
         return;
     }
     if let Some(reader) = runtime.native_usage_tail(native_prompt_id).await {
@@ -26417,7 +26341,7 @@ fn normalize_acp_event_with_completion(
     params: &Value,
     completion: Option<&acp::CompletedAcpAction>,
 ) -> (&'static str, Value) {
-    if method == "rovai/acp_prompt_completed" {
+    if method == "loom/acp_prompt_completed" {
         return ("runtime.turn.completed", params.clone());
     }
     if method != "session/update" {
@@ -26586,14 +26510,14 @@ fn normalize_acp_event_with_completion(
             }
             if adapter_kind == AdapterKind::CommandCodeCli
                 && public_status == "completed"
-                && let Some(entries) = update.pointer("/_meta/rovaiCommandMutation/entries")
+                && let Some(entries) = update.pointer("/_meta/loomCommandMutation/entries")
             {
                 payload["runtimeDiff"] = json!({"adapterKind":adapter_kind.as_str(),"protocolFamily":"acp-v1",
                     "sourceEventKind":"session/update.tool_call_update.completed.edit_file", "semanticKind":"reported_mutation", "entries":entries});
             }
             if adapter_kind == AdapterKind::ClineCli
                 && public_status == "completed"
-                && let Some(mutation) = update.pointer("/_meta/rovaiClineMutation")
+                && let Some(mutation) = update.pointer("/_meta/loomClineMutation")
                 && let Some(tool @ ("apply_patch" | "editor")) = mutation["tool"].as_str()
                 && let Some(entries) = mutation.get("entries")
             {
@@ -26676,7 +26600,7 @@ async fn record_runtime_fast_default(
     let Some(fast) = execution.runtime.camp_fast.as_ref() else {
         return;
     };
-    // An overridden Host describes Rovai's request, not the native default.
+    // An overridden Host describes LOOM's request, not the native default.
     if fast.fast_override.is_some() {
         return;
     }
@@ -28993,7 +28917,7 @@ async fn process_agent_run_codex_message(
         } else {
             RuntimeFailureView::new(
                 AdapterKind::CodexCli,
-                RuntimeFailureOrigin::Rovai,
+                RuntimeFailureOrigin::Loom,
                 RuntimeFailurePhase::Terminal,
                 &base_error_code,
                 "Codex CLI 未能交付最终回复",
@@ -30400,7 +30324,7 @@ fn agent_run_public_failure(
             false,
         ),
         "runtime_configuration_invalid" => (
-            RuntimeFailureOrigin::Rovai,
+            RuntimeFailureOrigin::Loom,
             RuntimeFailurePhase::Spawn,
             "LOOM 无法生成有效的 Runtime 配置".to_string(),
             false,
@@ -31110,7 +31034,7 @@ fn parse_data_dir_from(args: impl IntoIterator<Item = String>) -> Result<PathBuf
         }
     }
     data_dir.context(
-        "rovai-core requires an explicit absolute --data-dir; refusing to infer daily userData",
+        "loom-core requires an explicit absolute --data-dir; refusing to infer daily userData",
     )
 }
 
@@ -31139,7 +31063,7 @@ fn parse_runtime_camp_files_root_from(args: impl IntoIterator<Item = String>) ->
         }
     }
     root.context(
-        "rovai-core requires an explicit absolute --runtime-camp-files-root; refusing to infer a shared Home root",
+        "loom-core requires an explicit absolute --runtime-camp-files-root; refusing to infer a shared Home root",
     )
 }
 
@@ -31188,7 +31112,7 @@ fn parse_skill_library_root_from(
         (Some(root), false) => Ok(SkillLibraryRootSelection::Explicit(root)),
         (None, true) => Ok(SkillLibraryRootSelection::Default),
         (None, false) => anyhow::bail!(
-            "rovai-core requires exactly one Skill Library selection: pass an explicit absolute --skill-library-root for isolated instances or --use-default-skill-library for the daily App"
+            "loom-core requires exactly one Skill Library selection: pass an explicit absolute --skill-library-root for isolated instances or --use-default-skill-library for the daily App"
         ),
     }
 }
@@ -31632,7 +31556,7 @@ mod tests {
     async fn renderer_source_attachment_observation_keeps_the_native_path_without_managed_storage()
     {
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-composer-database-lock-test-{}",
+            "loom-composer-database-lock-test-{}",
             uuid::Uuid::new_v4()
         ));
         let data_dir = fixture.join("data");
@@ -31641,7 +31565,7 @@ mod tests {
         fs::write(&source, b"lock-free filesystem phase").unwrap();
 
         let database = Mutex::new(Database::open(&data_dir).unwrap());
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         {
             let database = database.lock().await;
             loom_core::camp_attachment::insert_test_camp(&database, camp_id);
@@ -32189,7 +32113,7 @@ mod tests {
     async fn launch_version_uses_the_frozen_program_without_blocking_ordinary_execution() {
         use std::os::unix::fs::PermissionsExt;
         let root =
-            std::env::temp_dir().join(format!("rovai-launch-version-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-launch-version-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("pi");
         let calls = root.join("calls");
@@ -32653,7 +32577,7 @@ mod tests {
     async fn runtime_configuration_writes_preserve_startups_and_retire_changed_command_hosts() {
         for method in ["members.runtime.set", "members.runtime.clear"] {
             let root = std::env::temp_dir().join(format!(
-                "rovai-runtime-write-fleet-test-{}-{}",
+                "loom-runtime-write-fleet-test-{}-{}",
                 method.replace('.', "-"),
                 uuid::Uuid::new_v4()
             ));
@@ -32786,7 +32710,7 @@ mod tests {
         // Installation retirement must release the database before waiting for
         // a starting Host, whose cold preparation reads that same database.
         let root =
-            std::env::temp_dir().join(format!("rovai-installation-write-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-installation-write-{}", uuid::Uuid::new_v4()));
         let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
         let installation = {
             let database = core.database.lock().await;
@@ -32937,7 +32861,7 @@ mod tests {
         // into Fleet. A rejected write must preserve the warm Host, while the UI's
         // assignment/revocation route retires it after its current Run.
         let root =
-            std::env::temp_dir().join(format!("rovai-command-mcp-write-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-command-mcp-write-{}", uuid::Uuid::new_v4()));
         let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
         let known_agents = {
             let database = core.database.lock().await;
@@ -33276,7 +33200,7 @@ while IFS= read -r _ignored; do :; done
         // Unique owner for Pi's no-health bootstrap, manager coalescing and SQL
         // readback. The Codex owner intentionally requires a Ready snapshot and
         // permits full-check fallback, so it cannot own this opposite contract.
-        let root = std::env::temp_dir().join(format!("rovai-pi-catalog-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-pi-catalog-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let root = root.canonicalize().unwrap();
         let executable = root.join("pi");
@@ -33619,14 +33543,14 @@ done
         // The existing Core + temporary process fixture owns real manager
         // coalescing and writeback fencing; a pure cache test cannot cover these.
         let root =
-            std::env::temp_dir().join(format!("rovai-codex-catalog-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-codex-catalog-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let root = root.canonicalize().unwrap();
         let executable = root.join("codex");
         let script = r#"#!/bin/sh
 root='__ROOT__'
 printf '%s\n' "$*" >> "$root/calls"
-printf '%s\n' "$ROVAI_CATALOG_FIXTURE" >> "$root/environment"
+printf '%s\n' "$LOOM_CATALOG_FIXTURE" >> "$root/environment"
 if [ "$1" = '--version' ]; then
   echo 'codex-cli fixture'; exit 0
 fi
@@ -33671,7 +33595,7 @@ done
                     common_environment_unavailable: false,
                     program_path: Some(executable.to_string_lossy().into_owned()),
                     environment: vec![loom_core::runtime_startup::RuntimeEnvironmentVariable {
-                        name: "ROVAI_CATALOG_FIXTURE".into(),
+                        name: "LOOM_CATALOG_FIXTURE".into(),
                         value: "catalog-snapshot".into(),
                     }],
                 },
@@ -33970,7 +33894,7 @@ done
             .unwrap()
             .block_on(async {
                 let root = std::env::temp_dir().join(format!(
-                    "rovai-runtime-discovery-lock-{}",
+                    "loom-runtime-discovery-lock-{}",
                     uuid::Uuid::new_v4()
                 ));
                 std::fs::create_dir_all(&root).unwrap();
@@ -34221,7 +34145,7 @@ done
     #[tokio::test]
     async fn runtime_check_manager_rebinds_after_version_replacement_and_commits_ready() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-runtime-manager-rebind-ready-{}",
+            "loom-runtime-manager-rebind-ready-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -34305,7 +34229,7 @@ done
     #[tokio::test]
     async fn runtime_check_manager_binds_stable_failure_to_rebound_fingerprint() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-runtime-manager-rebind-failure-{}",
+            "loom-runtime-manager-rebind-failure-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -34432,7 +34356,7 @@ done
         }
 
         let directory = std::env::temp_dir().join(format!(
-            "rovai-runtime-probe-identity-test-{}",
+            "loom-runtime-probe-identity-test-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -34583,7 +34507,7 @@ done
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-channel-attachment-root-test-{}",
+            "loom-channel-attachment-root-test-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -34664,7 +34588,7 @@ done
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-dispatch-attachment-degradation-test-{}",
+            "loom-dispatch-attachment-degradation-test-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -34851,7 +34775,7 @@ done
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-source-ref-legacy-view-degradation-test-{}",
+            "loom-source-ref-legacy-view-degradation-test-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -34975,15 +34899,15 @@ done
 
     #[test]
     fn agent_run_attachment_admission_is_camp_scoped_without_a_generation_gate() {
-        let admission = ThreadAttachmentReadAdmission::for_camp("rvcamp_test");
-        admission.prove("rvcamp_test").unwrap();
-        assert!(admission.prove("rvcamp_other").is_err());
+        let admission = ThreadAttachmentReadAdmission::for_camp("loomcamp_test");
+        admission.prove("loomcamp_test").unwrap();
+        assert!(admission.prove("loomcamp_other").is_err());
         let (projection_tx, mut projection_rx) = mpsc::unbounded_channel();
         assert!(release_agent_run_attachment_admission(
             admission,
             &projection_tx
         ));
-        assert_eq!(projection_rx.try_recv().as_deref(), Ok("rvcamp_test"));
+        assert_eq!(projection_rx.try_recv().as_deref(), Ok("loomcamp_test"));
     }
 
     #[test]
@@ -35368,7 +35292,7 @@ done
 
     #[test]
     fn core_data_directory_must_be_explicit_absolute_and_unique() {
-        let directory = std::env::temp_dir().join("rovai-core-explicit-data");
+        let directory = std::env::temp_dir().join("loom-core-explicit-data");
         assert_eq!(
             parse_data_dir_from(vec![
                 "--data-dir".to_string(),
@@ -35488,7 +35412,7 @@ done
 
     #[test]
     fn runtime_camp_files_root_must_be_explicit_normalized_absolute_and_unique() {
-        let root = std::env::temp_dir().join("rovai-runtime-camp-files-root");
+        let root = std::env::temp_dir().join("loom-runtime-camp-files-root");
         assert_eq!(
             parse_runtime_camp_files_root_from(vec![
                 "--runtime-camp-files-root".to_string(),
@@ -35536,7 +35460,7 @@ done
 
     #[test]
     fn windows_data_root_preparation_is_explicit_absolute_and_exclusive() {
-        let root = std::env::temp_dir().join("rovai-windows-data-root");
+        let root = std::env::temp_dir().join("loom-windows-data-root");
         assert_eq!(
             parse_windows_data_root_preparation_from(vec![
                 "--prepare-windows-data-root".to_string(),
@@ -35590,7 +35514,7 @@ done
                 .to_string()
                 .contains("requires exactly one Skill Library selection")
         );
-        let directory = std::env::temp_dir().join("rovai-core-isolated-skill-library");
+        let directory = std::env::temp_dir().join("loom-core-isolated-skill-library");
         assert_eq!(
             parse_skill_library_root_from(vec![
                 "--skill-library-root".to_string(),
@@ -35646,12 +35570,12 @@ done
 
     #[test]
     fn removed_skill_project_roots_are_explicit_normalized_and_deduplicated() {
-        let first = std::env::temp_dir().join("rovai-removed-project-a");
-        let second = std::env::temp_dir().join("rovai-removed-project-b");
+        let first = std::env::temp_dir().join("loom-removed-project-a");
+        let second = std::env::temp_dir().join("loom-removed-project-b");
         let parsed = parse_removed_skill_project_roots_from(vec![
             "--data-dir".to_string(),
             std::env::temp_dir()
-                .join("rovai-core-data")
+                .join("loom-core-data")
                 .to_string_lossy()
                 .into_owned(),
             "--removed-skill-project-root".to_string(),
@@ -35685,7 +35609,7 @@ done
             vec!["--removed-skill-project-root"],
             vec!["--removed-skill-project-root", "relative/project"],
         ] {
-            let directory = std::env::temp_dir().join("rovai-config-no-io");
+            let directory = std::env::temp_dir().join("loom-config-no-io");
             let mut args = Vec::new();
             for (flag, suffix) in [
                 ("--data-dir", "data"),
@@ -36322,7 +36246,7 @@ done
 
         // 机器可读证据：没有任何 Claude 进程被登记过。
         let directory = std::env::temp_dir().join(format!(
-            "rovai-claude-disabled-policy-{}",
+            "loom-claude-disabled-policy-{}",
             uuid::Uuid::new_v4()
         ));
         let adapter = crate::claude::ClaudeCodeCliRuntimeAdapter::deferred(&directory);
@@ -36501,7 +36425,7 @@ done
         }
         let installed_barrier = InstalledBarrier(barrier.clone());
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "rovai-execution-page-dispatch-{}",
+            "loom-execution-page-dispatch-{}",
             uuid::Uuid::new_v4()
         ));
         let data_dir = root.join("data");
@@ -36610,7 +36534,7 @@ done
                 .request(
                     "agentRunExecution.page",
                     json!({
-                        "threadId": "rvcamp_dispatch_test",
+                        "threadId": "loomcamp_dispatch_test",
                         "agentRunId": "run-dispatch-test",
                         "beforeSequence": null,
                         "limit": 24
@@ -37157,7 +37081,7 @@ done
         }
 
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "rovai-mission-git-dispatch-{}",
+            "loom-mission-git-dispatch-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -37323,7 +37247,7 @@ done
             worktree_path: worktree.to_string_lossy().into_owned(),
             working_directory: worktree.to_string_lossy().into_owned(),
             base_branch: repository.base_branch,
-            branch: format!("rovai/mission/dispatch-{}", uuid::Uuid::new_v4()),
+            branch: format!("loom/mission/dispatch-{}", uuid::Uuid::new_v4()),
             base_sha: repository.base_sha,
             preparation_token: uuid::Uuid::new_v4().to_string(),
             preparation_kind: "create".into(),
@@ -37706,18 +37630,18 @@ done
             &json!({ "status": "applied" })
         ));
         for params in [
-            json!({ "threadId": "rvcamp_test" }),
-            json!({ "campId": "rvcamp_test" }),
-            json!({ "command": { "threadId": "rvcamp_test" } }),
-            json!({ "command": { "campId": "rvcamp_test" } }),
+            json!({ "threadId": "loomcamp_test" }),
+            json!({ "campId": "loomcamp_test" }),
+            json!({ "command": { "threadId": "loomcamp_test" } }),
+            json!({ "command": { "campId": "loomcamp_test" } }),
         ] {
-            assert_eq!(navigation_request_camp_id(&params), Some("rvcamp_test"));
+            assert_eq!(navigation_request_camp_id(&params), Some("loomcamp_test"));
         }
 
         let (output, mut receiver) = mpsc::unbounded_channel();
         emit_agent_run_terminal(
             &output,
-            Some("rvcamp_test"),
+            Some("loomcamp_test"),
             json!({ "agentRunId": "run-test" }),
         );
         let terminal: Value = serde_json::from_str(&receiver.try_recv().unwrap()).unwrap();
@@ -37726,12 +37650,12 @@ done
         let invalidation: Value = serde_json::from_str(&receiver.try_recv().unwrap()).unwrap();
         assert_eq!(invalidation["method"], "navigation.invalidated");
         assert_eq!(invalidation["params"]["reason"], "agent_run.terminal");
-        assert_eq!(invalidation["params"]["threadId"], "rvcamp_test");
+        assert_eq!(invalidation["params"]["threadId"], "loomcamp_test");
         assert_eq!(invalidation["params"]["scope"], "camp");
         emit_navigation_group_invalidated(
             &output,
             "camp.deleted",
-            Some("rvcamp_test"),
+            Some("loomcamp_test"),
             Some("directory:/repo"),
         );
         let deleted: Value = serde_json::from_str(&receiver.try_recv().unwrap()).unwrap();
@@ -37747,7 +37671,7 @@ done
     #[tokio::test]
     async fn late_mission_preparation_cannot_erase_camp_deletion_cleanup_owner() {
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "rovai-camp-delete-mission-race-{}",
+            "loom-camp-delete-mission-race-{}",
             uuid::Uuid::new_v4()
         ));
         let source = root.join("source");
@@ -38927,7 +38851,7 @@ process.stdin.on('end', () => {
     async fn task_discovery_refresh_scopes_bindings_and_repairs_saved_preferences() {
         use std::os::unix::fs::PermissionsExt;
         let root =
-            std::env::temp_dir().join(format!("rovai-task-discovery-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-task-discovery-{}", uuid::Uuid::new_v4()));
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
@@ -39070,7 +38994,7 @@ process.stdin.on('end', () => {
         // Both launch-error routes must retain unknown effects and the cleanup gate.
         for delivered_failure in [false, true] {
             let root =
-                std::env::temp_dir().join(format!("rovai-claude-ended-{}", uuid::Uuid::new_v4()));
+                std::env::temp_dir().join(format!("loom-claude-ended-{}", uuid::Uuid::new_v4()));
             let workspace = root.join("workspace");
             fs::create_dir_all(&workspace).unwrap();
             let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
@@ -39339,7 +39263,7 @@ process.stdin.on('end', () => {
     async fn runtime_fast_initialization_reaches_member_projection_on_real_schema() {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!(
-            "rovai-fast-initialization-{}",
+            "loom-fast-initialization-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");
@@ -39404,7 +39328,7 @@ process.stdin.on('end', () => {
     async fn network_recovery_dispatch_defers_claims_and_finishes_rejections() {
         use std::os::unix::fs::PermissionsExt;
         let root =
-            std::env::temp_dir().join(format!("rovai-recovery-dispatch-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-recovery-dispatch-{}", uuid::Uuid::new_v4()));
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
@@ -39633,7 +39557,7 @@ process.stdin.on('end', () => {
             ("interrupted", false, "failed", false),
         ] {
             let root =
-                std::env::temp_dir().join(format!("rovai-codex-terminal-{}", uuid::Uuid::new_v4()));
+                std::env::temp_dir().join(format!("loom-codex-terminal-{}", uuid::Uuid::new_v4()));
             let workspace = root.join("workspace");
             fs::create_dir_all(&workspace).unwrap();
             let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
@@ -39840,7 +39764,7 @@ for line in sys.stdin:
     async fn native_failure_gates_already_queued_input_until_managed_reap() {
         use std::os::unix::fs::PermissionsExt;
         let root =
-            std::env::temp_dir().join(format!("rovai-terminal-cleanup-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-terminal-cleanup-{}", uuid::Uuid::new_v4()));
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
@@ -39999,7 +39923,7 @@ for line in sys.stdin:
         use std::os::unix::fs::PermissionsExt;
 
         let root =
-            std::env::temp_dir().join(format!("rovai-cleanup-dispatch-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-cleanup-dispatch-{}", uuid::Uuid::new_v4()));
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         let core = Arc::new(runtime_resolution_test_core(&root).unwrap());
@@ -40133,7 +40057,7 @@ for line in sys.stdin:
     async fn cancellation_covers_launch_without_a_handle_and_has_one_total_deadline() {
         assert_eq!(RUNTIME_CANCELLATION_TOTAL_TIMEOUT, Duration::from_secs(3));
         let root =
-            std::env::temp_dir().join(format!("rovai-cleanup-launch-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-cleanup-launch-{}", uuid::Uuid::new_v4()));
         let core = runtime_resolution_test_core(&root).unwrap();
         let permit = core.planned_shutdown.enter_launch().await.unwrap();
         let key = ActiveExecutionKey::new("launching", 1);
@@ -40361,7 +40285,7 @@ for line in sys.stdin:
             }
             update["status"] = json!("completed");
             loom_core::command_code_acp::enrich_tool_update(&mut update, Some(&initial));
-            assert!(update.pointer("/_meta/rovaiCommandMutation").is_none());
+            assert!(update.pointer("/_meta/loomCommandMutation").is_none());
         }
 
         // edit_file can prove creation; write_file's created receipt proves only
@@ -41324,7 +41248,7 @@ for line in sys.stdin:
                 },
                 json!({
                     "workingDirectory": project_path.clone(),
-                    "branch": "rovai/mission/fixture",
+                    "branch": "loom/mission/fixture",
                 }),
             )
             .unwrap();

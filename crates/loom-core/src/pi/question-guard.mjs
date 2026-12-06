@@ -1,6 +1,6 @@
 // Keep the existing file guard byte-for-byte intact. The managed question tool
 // only interacts with the user; every other call still passes the original guard.
-import fileGuard from './rovai-pi-file-guard.ts'
+import fileGuard from './loom-pi-file-guard.ts'
 export default function questionGuard(pi) {
   return fileGuard(new Proxy(pi, {
     get(target, key) {

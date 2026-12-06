@@ -1927,7 +1927,7 @@ mod tests {
         // tree, so a read-only checkout cannot turn this invariant into a
         // filesystem-permission failure.
         let dir = std::env::temp_dir().join(format!(
-            "rovai-workspace-rpc-admission-{}",
+            "loom-workspace-rpc-admission-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&dir).unwrap();

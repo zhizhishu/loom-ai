@@ -337,7 +337,7 @@ pub fn configure_host(
         root.join("bindings"),
         root.join("bootstrap"),
         root.join("observations"),
-        root.join("config/plugins/rovai"),
+        root.join("config/plugins/loom"),
     ] {
         fs::create_dir_all(&directory)?;
         private_mode(&directory, 0o700)?;
@@ -379,9 +379,9 @@ pub fn configure_host(
     let mut plugins = native_plugin_paths(&paths.config.join("plugins"))?;
     plugins.push(observer);
     write_private(
-        &private_config.join("plugins/rovai/package.json"),
+        &private_config.join("plugins/loom/package.json"),
         &serde_json::to_vec(&json!({
-            "name": "rovai-cline-host", "private": true,
+            "name": "loom-cline-host", "private": true,
             "cline": {"plugins": [{"paths": plugins}]}
         }))?,
     )?;
@@ -393,7 +393,7 @@ pub fn configure_host(
         .context("cline_native_mcp_config_invalid")?;
     for (name, definition) in servers {
         // Whole-definition precedence; never retain native credentials/options
-        // under a same-name Rovai assignment.
+        // under a same-name LOOM assignment.
         let mut value = serde_json::to_value(definition)?;
         if value.get("url").is_some() {
             value["type"] = json!("streamableHttp");
@@ -414,7 +414,7 @@ pub fn configure_host(
         .env("CLINE_PROVIDER_SETTINGS_PATH", &paths.providers)
         .env("CLINE_GLOBAL_SETTINGS_PATH", &paths.settings)
         .env("CLINE_MCP_SETTINGS_PATH", private_mcp)
-        .env("ROVAI_CLINE_OBSERVER_ROOT", root);
+        .env("LOOM_CLINE_OBSERVER_ROOT", root);
     Ok(())
 }
 
@@ -580,9 +580,9 @@ pub fn bind_bootstrap(root: &Path, session_id: &str, bootstrap: &str) -> Result<
             && bootstrap.len() <= crate::context::MAX_SESSION_BOOTSTRAP_BYTES,
         "cline_bootstrap_binding_invalid"
     );
-    let rule_path = root.join("config/rules/rovai-managed-bootstrap.md");
+    let rule_path = root.join("config/rules/loom-managed-bootstrap.md");
     let rule = format!(
-        "<!-- Rovai frozen native Rule -->\n{bootstrap}\n<!-- End Rovai frozen native Rule -->\n"
+        "<!-- LOOM frozen native Rule -->\n{bootstrap}\n<!-- End LOOM frozen native Rule -->\n"
     );
     if rule_path.exists() {
         ensure!(
@@ -704,7 +704,7 @@ pub fn read_observations(
 pub fn enrich_tool_update(update: &mut Value, initial: Option<&Value>) {
     // This field is owned by the profile, never by an unvalidated wire payload.
     if let Some(meta) = update.get_mut("_meta").and_then(Value::as_object_mut) {
-        meta.remove("rovaiClineMutation");
+        meta.remove("loomClineMutation");
     }
     if let Some(initial) = initial {
         if update["title"].is_null() && initial["title"].is_string() {
@@ -783,7 +783,7 @@ pub fn enrich_tool_update(update: &mut Value, initial: Option<&Value>) {
                 if !update["_meta"].is_object() {
                     update["_meta"] = json!({});
                 }
-                update["_meta"]["rovaiClineMutation"] = json!({"tool":name,"entries":entries});
+                update["_meta"]["loomClineMutation"] = json!({"tool":name,"entries":entries});
             }
         }
     }
@@ -1059,7 +1059,7 @@ mod tests {
     #[test]
     fn long_bootstrap_bindings_preserve_utf8_and_enforce_body_limits() {
         let root =
-            std::env::temp_dir().join(format!("rovai-bootstrap-capacity-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-bootstrap-capacity-{}", uuid::Uuid::new_v4()));
         let text = format!(
             "[MEMBER_IDENTITY]\n{}\n[/MEMBER_IDENTITY]",
             serde_json::to_string(&json!({"professionalResponsibilities":"😀".repeat(10_000)}))
@@ -1071,7 +1071,7 @@ mod tests {
         bind_bootstrap(&root, "long-session", &text).unwrap();
         bind_bootstrap(&root, "long-session", &text).unwrap();
         assert!(
-            fs::read_to_string(root.join("config/rules/rovai-managed-bootstrap.md"))
+            fs::read_to_string(root.join("config/rules/loom-managed-bootstrap.md"))
                 .unwrap()
                 .contains(&text)
         );
@@ -1197,7 +1197,7 @@ mod tests {
     #[test]
     fn host_overlay_preserves_native_paths_and_fences_config_changes() {
         let temp =
-            std::env::temp_dir().join(format!("rovai-cline-config-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-cline-config-{}", uuid::Uuid::new_v4()));
         let paths = NativePaths::resolve(&temp, |_| None);
         for directory in [
             paths.data.join("settings"),
@@ -1255,7 +1255,7 @@ mod tests {
                 .is_symlink()
         );
         let manifest: Value = serde_json::from_slice(
-            &fs::read(root.join("config/plugins/rovai/package.json")).unwrap(),
+            &fs::read(root.join("config/plugins/loom/package.json")).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -1273,19 +1273,19 @@ mod tests {
         configure_host(&mut Command::new("cline"), &second, &paths, false, &servers).unwrap();
         bind_bootstrap(&second, "session-B", "Identity B").unwrap();
         assert!(
-            fs::read_to_string(root.join("config/rules/rovai-managed-bootstrap.md"))
+            fs::read_to_string(root.join("config/rules/loom-managed-bootstrap.md"))
                 .unwrap()
                 .contains("Identity A")
         );
         assert!(
-            !fs::read_to_string(root.join("config/rules/rovai-managed-bootstrap.md"))
+            !fs::read_to_string(root.join("config/rules/loom-managed-bootstrap.md"))
                 .unwrap()
                 .contains("Identity B")
         );
         assert!(
             !paths
                 .config
-                .join("rules/rovai-managed-bootstrap.md")
+                .join("rules/loom-managed-bootstrap.md")
                 .exists()
         );
         assert!(!root.join("providers.json").exists());

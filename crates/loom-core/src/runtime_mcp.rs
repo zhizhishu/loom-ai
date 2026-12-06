@@ -63,7 +63,7 @@ pub(crate) fn write_ephemeral_grok_mcp_plugin(
     let result = (|| -> Result<()> {
         write_private_json(
             &root.join("plugin.json"),
-            &json!({"name": "rovai-external-mcp", "version": "1.0.0"}),
+            &json!({"name": "loom-external-mcp", "version": "1.0.0"}),
         )?;
         let servers = external_servers
             .iter()
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn external_configs_are_private_and_removed_on_drop() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-runtime-mcp-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-runtime-mcp-test-{}", uuid::Uuid::new_v4()));
         let files = [
             write_ephemeral_copilot_config(&directory, &external_servers()).unwrap(),
             write_ephemeral_additive_mcp_config(&directory, &external_servers()).unwrap(),
@@ -342,7 +342,7 @@ mod tests {
             let path = file.path().to_path_buf();
             let body = std::fs::read_to_string(&path).unwrap();
             assert!(body.contains("Bearer secret"));
-            assert!(!body.contains("rovai_team"));
+            assert!(!body.contains("loom_team"));
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn grok_plugin_is_private_additive_and_removed_on_drop() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-runtime-grok-mcp-test-{}",
+            "loom-runtime-grok-mcp-test-{}",
             uuid::Uuid::new_v4()
         ));
         let external = directory.join("external-mcp");
@@ -405,7 +405,7 @@ mod tests {
         );
         let manifest = std::fs::read_to_string(root.join("plugin.json")).unwrap();
         let servers = std::fs::read_to_string(root.join(".mcp.json")).unwrap();
-        assert!(manifest.contains("rovai-external-mcp"));
+        assert!(manifest.contains("loom-external-mcp"));
         assert!(manifest.contains("1.0.0"));
         assert!(servers.contains("docs"));
         assert!(servers.contains("remote"));

@@ -280,10 +280,10 @@ mod tests {
 
     #[test]
     fn native_permission_ids_and_exact_input_bind_frozen_approval_options() {
-        let execution_root = std::env::temp_dir().join("rovai-claude-permission-project");
+        let execution_root = std::env::temp_dir().join("loom-claude-permission-project");
         let request = json!({"type":"control_request", "request_id":"request-1", "session_id":"session-1",
             "request":{"subtype":"can_use_tool", "tool_use_id":"tool-1", "tool_name":"Bash",
-                "input":{"command":"rovai send --public-only --body hello", "description":"Send update"}}});
+                "input":{"command":"loom send --public-only --body hello", "description":"Send update"}}});
         let convert = |request: &Value| {
             intercepted_action_request("run-1", 3, "session-1", &execution_root, request)
         };
@@ -292,7 +292,7 @@ mod tests {
             CanonicalActionInput::ShellCommand { argv, cwd, .. } => {
                 assert_eq!(
                     argv,
-                    &vec!["rovai send --public-only --body hello".to_string()]
+                    &vec!["loom send --public-only --body hello".to_string()]
                 );
                 assert_eq!(cwd.as_str(), execution_root.to_str().unwrap());
             }
@@ -343,7 +343,7 @@ mod tests {
         assert_eq!(second.runtime_request.native_item_id, "tool-2");
 
         let suggestion = json!({"type":"addRules", "behavior":"allow", "destination":"localSettings",
-            "rules":[{"toolName":"Bash", "ruleContent":"rovai send *"}]});
+            "rules":[{"toolName":"Bash", "ruleContent":"loom send *"}]});
         let mut remember = request.clone();
         remember["request"]["permission_suggestions"] = json!([suggestion, suggestion]);
         let remembered = convert(&remember).unwrap();
@@ -355,11 +355,11 @@ mod tests {
         );
         assert_eq!(
             options[2].label,
-            "Yes, and don’t ask again for: rovai send *"
+            "Yes, and don’t ask again for: loom send *"
         );
         assert_eq!(
             options[2].consequence,
-            "Bash(rovai send *)\nlocalSettings · .claude/settings.local.json"
+            "Bash(loom send *)\nlocalSettings · .claude/settings.local.json"
         );
         assert!(options[2].allows_action);
         assert_eq!(
@@ -418,14 +418,14 @@ mod tests {
         }
         let mut multiple = suggestion.clone();
         multiple["rules"] =
-            json!([{"toolName":"Bash", "ruleContent":"rovai send *"}, {"toolName":"Read"}]);
+            json!([{"toolName":"Bash", "ruleContent":"loom send *"}, {"toolName":"Read"}]);
         remember["request"]["permission_suggestions"] = json!([suggestion, multiple]);
         let options = convert(&remember).unwrap().runtime_request.options;
         assert_eq!(options.len(), 4);
         assert_ne!(options[2].option_id, options[3].option_id);
         assert_eq!(
             options[3].consequence,
-            "Bash(rovai send *)\nRead\nlocalSettings · .claude/settings.local.json"
+            "Bash(loom send *)\nRead\nlocalSettings · .claude/settings.local.json"
         );
         assert_eq!(
             options[3].native_response["updatedPermissions"],

@@ -727,7 +727,7 @@ fn normalize_reference_syntax(source: McpImportSourceKind, value: &str) -> Optio
         }
         if rest.starts_with("${") {
             match source {
-                // These maps contain literal strings, not Rovai references.
+                // These maps contain literal strings, not LOOM references.
                 Codex | Opencode => {
                     let end = rest.find('}')?;
                     result.push('$');
@@ -735,11 +735,11 @@ fn normalize_reference_syntax(source: McpImportSourceKind, value: &str) -> Optio
                     rest = &rest[end + 1..];
                     continue;
                 }
-                // Other source placeholders are not silently passed to Rovai's resolver.
+                // Other source placeholders are not silently passed to LOOM's resolver.
                 _ => return None,
             }
         }
-        // A source dollar before a reference must not become Rovai's escape operator.
+        // A source dollar before a reference must not become LOOM's escape operator.
         if rest.starts_with("$${") && matches!(source, ClaudeCode | Copilot | Cursor) {
             return None;
         }
@@ -1042,7 +1042,7 @@ mod tests {
     use uuid::Uuid;
 
     fn fixture_root() -> PathBuf {
-        env::temp_dir().join(format!("rovai-mcp-import-{}", Uuid::new_v4()))
+        env::temp_dir().join(format!("loom-mcp-import-{}", Uuid::new_v4()))
     }
 
     fn agents() -> BTreeSet<String> {
@@ -1072,14 +1072,14 @@ mod tests {
                 docs: {
                   type: "local",
                   command: ["npx", "-y", "@example/mcp"],
-                  environment: { TOKEN: "do-not-leak", SAFE_REF: "{env:ROVAI_MCP_IMPORT_TEST_MISSING}", REGION: "cn", EMPTY: "", PADDED: "  info  " },
+                  environment: { TOKEN: "do-not-leak", SAFE_REF: "{env:LOOM_MCP_IMPORT_TEST_MISSING}", REGION: "cn", EMPTY: "", PADDED: "  info  " },
                   enabled: true
                 }
               }
             }"#,
         )
         .unwrap();
-        let store = McpConfigStore::new(root.join(".rovai/mcp.json"));
+        let store = McpConfigStore::new(root.join(".loom/mcp.json"));
         let inspection = McpImportScanner
             .scan_specs(
                 &store,
@@ -1097,7 +1097,7 @@ mod tests {
         assert_eq!(public["mcpServers"]["docs"]["env"]["EMPTY"], "");
         assert_eq!(public["mcpServers"]["docs"]["env"]["PADDED"], "  info  ");
         assert!(!serialized.contains("MCP_DOCS_TOKEN"));
-        assert!(serialized.contains("${ROVAI_MCP_IMPORT_TEST_MISSING}"));
+        assert!(serialized.contains("${LOOM_MCP_IMPORT_TEST_MISSING}"));
         assert!(
             candidate
                 .issues
@@ -1205,7 +1205,7 @@ mod tests {
             "docs": {"command": "/bin/sh", "args": ["-c", "test \"$API_TOKEN\" = \"$EXPECTED_TOKEN\" && test \"$PADDED\" = '  info  ' && test \"${EMPTY+x}\" = x && test -z \"$EMPTY\""],
                 "env": {"API_TOKEN": token, "EMPTY": "", "PADDED": "  info  ", "REGION": "cn"}},
             "remote": {"url": url, "headers": {"Authorization": auth, "X-Empty": ""}},
-            "missing": {"command": "/bin/sh", "env": {"API_TOKEN": "${ROVAI_MCP_IMPORT_TEST_MISSING}"}},
+            "missing": {"command": "/bin/sh", "env": {"API_TOKEN": "${LOOM_MCP_IMPORT_TEST_MISSING}"}},
             "incompatible": {"command": "/bin/sh", "env": {"API_TOKEN": "${TOKEN:-fallback}"}}
         }});
         fs::write(&source, serde_json::to_vec(&source_json).unwrap()).unwrap();
@@ -1271,7 +1271,7 @@ mod tests {
         assert!(
             missing.configuration_issues[0]
                 .message
-                .contains("ROVAI_MCP_IMPORT_TEST_MISSING")
+                .contains("LOOM_MCP_IMPORT_TEST_MISSING")
         );
         assert!(
             config
@@ -1595,7 +1595,7 @@ mod tests {
             }}"#,
         )
         .unwrap();
-        let store = McpConfigStore::new(root.join(".rovai/mcp.json"));
+        let store = McpConfigStore::new(root.join(".loom/mcp.json"));
         let inspection = McpImportScanner
             .scan_specs(
                 &store,
@@ -1628,7 +1628,7 @@ mod tests {
             r#"{"mcpServers":{"docs":{"command":"node","timeout":30,"required":true}}}"#,
         )
         .unwrap();
-        let store = McpConfigStore::new(root.join(".rovai/mcp.json"));
+        let store = McpConfigStore::new(root.join(".loom/mcp.json"));
         let inspection = McpImportScanner
             .scan_specs(
                 &store,
@@ -1668,7 +1668,7 @@ mod tests {
             r#"{"mcpServers":{"remote":{"type":"http","url":"https://example.com/mcp"}}}"#,
         )
         .unwrap();
-        let store = McpConfigStore::new(root.join(".rovai/mcp.json"));
+        let store = McpConfigStore::new(root.join(".loom/mcp.json"));
         let inspection = McpImportScanner
             .scan_specs(
                 &store,

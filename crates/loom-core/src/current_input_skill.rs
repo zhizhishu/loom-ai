@@ -20,7 +20,7 @@ pub const EMPTY_SKILL_SELECTION_JSON: &str = r#"{"entries":[],"schemaVersion":2}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillSource {
-    Rovai,
+    Loom,
     Native,
     Legacy,
 }
@@ -453,11 +453,11 @@ fn freeze_skill_selection_v2(
         if !seen.insert(skill_id.as_str()) {
             continue;
         }
-        let (source, source_path) = if let Some(name) = skill_id.strip_prefix("rovai:") {
+        let (source, source_path) = if let Some(name) = skill_id.strip_prefix("loom:") {
             let trusted =
                 name == name_at_send && crate::managed_skills::TOOLBOX_SKILLS.contains(&name);
             (
-                SkillSource::Rovai,
+                SkillSource::Loom,
                 trusted
                     .then(|| {
                         managed_root.as_ref().map(|root| {
@@ -778,8 +778,8 @@ fn resolve_v2_source(
         return Ok(Err(Reason::SourceUnreadable));
     }
     match source {
-        SkillSource::Rovai => {
-            let Some(name) = selected.skill_id.strip_prefix("rovai:") else {
+        SkillSource::Loom => {
+            let Some(name) = selected.skill_id.strip_prefix("loom:") else {
                 return Ok(Err(Reason::SourceMissing));
             };
             if name != selected.name_at_send
@@ -1229,7 +1229,7 @@ mod tests {
         let selection_digest = selection.canonical_digest().unwrap();
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-current-input-skill-resolution-{}",
+            "loom-current-input-skill-resolution-{}",
             Uuid::new_v4()
         ));
         let opencode = root.join("opencode/review-pr");

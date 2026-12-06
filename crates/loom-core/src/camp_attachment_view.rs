@@ -39,7 +39,7 @@ const ROOT_LOCK: &str = ".runtime-camp-files.lock";
 const MANAGED_V2_DIRECTORY: &str = ".managed-v2";
 const LEGACY_ROOT_MARKER_SCHEMA_VERSION: i64 = 1;
 const ROOT_MARKER_SCHEMA_VERSION: i64 = 2;
-const INSTANCE_KEY_DOMAIN: &[u8] = b"rovai-runtime-camp-files-instance-v1\0";
+const INSTANCE_KEY_DOMAIN: &[u8] = b"loom-runtime-camp-files-instance-v1\0";
 const LEGACY_VIEW_NOT_REQUIRED_REVISION: i64 = -1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -399,7 +399,7 @@ impl ThreadAttachmentViewStore {
             let canonical_home = fs::canonicalize(home)
                 .context("runtime_camp_files_root_invalid: current user Home is unavailable")?;
             let expected = canonical_home
-                .join(".rovai")
+                .join(".loom")
                 .join("instances")
                 .join(&instance_key)
                 .join("runtime-files");
@@ -3778,7 +3778,7 @@ pub fn resolve_published_attachment_path(
             FROM camp_attachment_view_entry AS entry
             JOIN camp_attachment_view AS view ON view.camp_id = entry.camp_id
             WHERE entry.camp_id = ?1 AND entry.attachment_id = ?2
-              AND view.state = 'ready' AND view.root_identity_digest = rovai_runtime_camp_files_root_identity_digest()
+              AND view.state = 'ready' AND view.root_identity_digest = loom_runtime_camp_files_root_identity_digest()
               AND EXISTS(
                   SELECT 1 FROM message_attachment AS attachment
                   WHERE attachment.camp_id = entry.camp_id
@@ -3890,7 +3890,7 @@ pub fn runtime_camp_root_attachment_auth_receipt(
     ThreadId::parse(camp_id)?;
     let root_identity_digest = connection
         .query_row(
-            "SELECT rovai_runtime_camp_files_root_identity_digest()",
+            "SELECT loom_runtime_camp_files_root_identity_digest()",
             [],
             |row| row.get::<_, String>(0),
         )
@@ -4069,10 +4069,86 @@ pub(crate) fn runtime_root_identity_digest_for_database(root: &Path) -> Result<S
         directory_identity_digest(root)
     } else {
         let mut hasher = Sha256::new();
-        hasher.update(b"rovai-runtime-camp-files-unmaterialized-root-v1\0");
+        hasher.update(b"loom-runtime-camp-files-unmaterialized-root-v1\0");
         hasher.update(root.to_string_lossy().as_bytes());
         Ok(format!("sha256:{:x}", hasher.finalize()))
     }
+}
+
+/// Read-only proof that `root` is the Runtime Camp Files root this build admits
+/// for `data_dir`.
+///
+/// Runtime storage is admitted before the first authority database exists, so a
+/// fresh authority may find that root on disk. It must not treat the root as a
+/// foreign directory, and it must not accept a look-alike either: only the exact
+/// per-platform layout path plus the marker written by
+/// `ThreadAttachmentViewStore::admit` proves it. This function never creates,
+/// repairs, locks, lists or deletes anything inside the root.
+pub(crate) fn verify_admitted_runtime_root(root: &Path, data_dir: &Path) -> Result<()> {
+    validate_normalized_absolute(root, "runtime_camp_files_root_invalid")?;
+    validate_normalized_absolute(data_dir, "runtime_camp_files_root_invalid")?;
+    reject_existing_symlink_components(root)?;
+    reject_existing_symlink_components(data_dir)?;
+    let canonical_data_dir = fs::canonicalize(data_dir)
+        .context("runtime_camp_files_root_invalid: data_dir is unavailable")?;
+    let canonical_root =
+        fs::canonicalize(root).context("runtime_camp_files_root_invalid: root is unavailable")?;
+    let instance_key = instance_key(&canonical_data_dir)?;
+
+    let server_root = crate::storage_layout::server_runtime_root(&canonical_data_dir)?;
+    let mut layout_ok =
+        normalize_existing_or_lexical(root)? == normalize_existing_or_lexical(&server_root)?;
+    #[cfg(target_os = "macos")]
+    if !layout_ok {
+        let home = dirs::home_dir()
+            .context("runtime_camp_files_root_invalid: current user Home is unavailable")?;
+        let canonical_home = fs::canonicalize(home)
+            .context("runtime_camp_files_root_invalid: current user Home is unavailable")?;
+        let expected = canonical_home
+            .join(".loom")
+            .join("instances")
+            .join(&instance_key)
+            .join("runtime-files");
+        layout_ok =
+            normalize_existing_or_lexical(root)? == normalize_existing_or_lexical(&expected)?;
+    }
+    // The accepted path set mirrors `ThreadAttachmentViewStore::admit` exactly:
+    // outside the standalone (Server) layout only Windows admits an in-data-dir
+    // root. Linux/macOS Desktop roots live outside the data directory (or are
+    // rejected as overlapping), so they are not accepted here either — this only
+    // narrows what may be skipped, never what may be admitted.
+    #[cfg(windows)]
+    if !layout_ok {
+        let expected = canonical_data_dir.join("runtime-files");
+        layout_ok =
+            normalize_existing_or_lexical(root)? == normalize_existing_or_lexical(&expected)?;
+    }
+    if !layout_ok {
+        anyhow::bail!(
+            "runtime_camp_files_root_invalid: root is not this data directory's layout path"
+        );
+    }
+
+    let marker_path = canonical_root.join(ROOT_MARKER);
+    let marker_metadata = fs::symlink_metadata(&marker_path)
+        .context("runtime_camp_files_root_invalid: root marker is missing")?;
+    if marker_metadata.file_type().is_symlink()
+        || !marker_metadata.is_file()
+        || marker_metadata.len() > 16 * 1024
+    {
+        anyhow::bail!("runtime_camp_files_root_invalid: root marker is unsafe");
+    }
+    let marker: RuntimeFilesRootMarker = serde_json::from_slice(&fs::read(&marker_path)?)
+        .context("runtime_camp_files_root_invalid: root marker is invalid")?;
+    if marker.schema_version != ROOT_MARKER_SCHEMA_VERSION
+        || marker.instance_key != instance_key
+        || marker.platform != std::env::consts::OS
+        || marker.data_dir_identity_digest != directory_identity_digest(&canonical_data_dir)?
+        || marker.root_identity_digest != directory_identity_digest(&canonical_root)?
+    {
+        anyhow::bail!("runtime_camp_files_root_invalid: root marker identity mismatch");
+    }
+    Ok(())
 }
 
 pub(crate) fn preflight_empty_runtime_root_for_v99(root: &Path) -> Result<()> {
@@ -4292,7 +4368,7 @@ fn commit_operation_entries(
         SET state = 'ready', generation = ?3, entry_count = ?4,
             aggregate_bytes = ?5, catalog_digest = ?6,
             catalog_revision = ?7, semantic_catalog_digest = ?8,
-            root_identity_digest = rovai_runtime_camp_files_root_identity_digest(),
+            root_identity_digest = loom_runtime_camp_files_root_identity_digest(),
             active_operation_id = NULL, last_error_code = NULL, updated_at = ?9
         WHERE camp_id = ?1 AND active_operation_id = ?2 AND state = 'mutating'
         "#,
@@ -5341,7 +5417,7 @@ fn load_view_entry_ids(
 
 fn runtime_files_root_from_connection(connection: &Connection) -> Result<PathBuf> {
     connection
-        .query_row("SELECT rovai_runtime_camp_files_root()", [], |row| {
+        .query_row("SELECT loom_runtime_camp_files_root()", [], |row| {
             row.get::<_, String>(0)
         })
         .map(PathBuf::from)
@@ -6166,7 +6242,7 @@ mod tests {
     #[test]
     fn no_legacy_references_need_no_legacy_view_row_or_state() {
         let connection = Connection::open_in_memory().unwrap();
-        let camp_id = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
+        let camp_id = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
         let (receipt, digest) =
             load_camp_attachment_view_receipt(&connection, camp_id, Vec::new()).unwrap();
 
@@ -6695,7 +6771,7 @@ mod tests {
 
     #[test]
     fn instance_key_uses_full_domain_separated_sha256() {
-        let path = Path::new("/tmp/rovai-user-data");
+        let path = Path::new("/tmp/loom-user-data");
         let key = instance_key(path).unwrap();
         assert!(key.starts_with("v1-"));
         assert_eq!(key.len(), 67);
@@ -6706,7 +6782,7 @@ mod tests {
         );
         assert_ne!(
             key,
-            instance_key(Path::new("/tmp/rovai-user-data-2")).unwrap()
+            instance_key(Path::new("/tmp/loom-user-data-2")).unwrap()
         );
     }
 
@@ -6757,7 +6833,7 @@ mod tests {
         );
 
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-runtime-root-device-drift-test-{}",
+            "loom-runtime-root-device-drift-test-{}",
             Uuid::new_v4()
         ));
         fs::create_dir(&fixture).unwrap();
@@ -6801,7 +6877,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let fixture = std::env::temp_dir().join(format!(
-            "rovai-runtime-root-admission-test-{}",
+            "loom-runtime-root-admission-test-{}",
             Uuid::new_v4()
         ));
         fs::create_dir_all(&fixture).unwrap();
@@ -7092,7 +7168,7 @@ mod tests {
                 !view
                     .root()
                     .join(final_entry_relative(&camp_id, attachment_id))
-                    .join(".rovai-attachment.json")
+                    .join(".loom-attachment.json")
                     .exists()
             );
             validate_runtime_tree_modes(Path::new(&resolved)).unwrap();

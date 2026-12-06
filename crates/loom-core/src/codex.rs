@@ -604,7 +604,7 @@ impl CodexHost {
         if let Some(config) = &builtin_tools {
             config.configure_command(&mut command)?;
             // Keep the Host's Run-bound CLI PATH. A second login initialization
-            // can put a different installed rovai ahead of this process's CLI.
+            // can put a different installed loom ahead of this process's CLI.
             if relay.is_none() { command.args(["-c", "allow_login_shell=false"]); }
         }
         if let Some(relay) = &relay {
@@ -790,7 +790,7 @@ impl CodexHost {
     async fn initialize(&self) -> Result<()> {
         self.initialized.get_or_try_init(|| async {
             if let Err(error) = self.rpc("initialize", json!({
-                "clientInfo": {"name": "rovai", "title": "LOOM", "version": env!("CARGO_PKG_VERSION")},
+                "clientInfo": {"name": "loom", "title": "LOOM", "version": env!("CARGO_PKG_VERSION")},
                 "capabilities": {"experimentalApi": true}
             })).await {
                 // Only this request is sent before any thread route exists, so it
@@ -2441,7 +2441,7 @@ pub(crate) fn remote_runtime_matches_target(
     frozen_runtime: &FrozenAgentRuntimeConfig,
     target: &FrozenRemoteTarget,
 ) -> bool {
-    let expected_executable = format!("rovai-remote://{}/codex-cli", target.node_id);
+    let expected_executable = format!("loom-remote://{}/codex-cli", target.node_id);
     let expected_auth_scope = format!("remote_node:{}", target.node_id);
     let expected_session_key = format!(
         "remote:{}:codex-cli:{}:{}:{}",
@@ -3509,14 +3509,14 @@ mod tests {
     #[tokio::test]
     async fn run_local_changes_reuse_codex_host_and_host_change_reaps_old_writer() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-codex-process-compatibility-{}",
+            "loom-codex-process-compatibility-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("codex");
         make_test_executable(
             &executable,
-            "#!/bin/sh\n[ -f \"$ROVAI_CLI_CONTEXT\" ] && [ -d \"$ROVAI_RUN_TMP\" ] || exit 1\nIFS= read -r initialize || exit 1\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nIFS= read -r initialized || exit 1\nwhile IFS= read -r ignored; do :; done\n",
+            "#!/bin/sh\n[ -f \"$LOOM_CLI_CONTEXT\" ] && [ -d \"$LOOM_RUN_TMP\" ] || exit 1\nIFS= read -r initialize || exit 1\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nIFS= read -r initialized || exit 1\nwhile IFS= read -r ignored; do :; done\n",
         );
         let attachment_authorization = ThreadOutputDirectory {
             camp_id: "camp-process-compatibility".to_string(),
@@ -3695,7 +3695,7 @@ mod tests {
             ("unknown_error", false),
         ] {
             let root =
-                std::env::temp_dir().join(format!("rovai-codex-recovery-{}", uuid::Uuid::new_v4()));
+                std::env::temp_dir().join(format!("loom-codex-recovery-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             std::fs::write(root.join("credentials"), "fixture-v1").unwrap();
             let executable = root.join("codex");
@@ -4102,7 +4102,7 @@ for line in sys.stdin:
     #[test]
     fn start_and_resume_requests_both_include_developer_instructions() {
         let (start_method, start) = thread_start_or_resume_request(
-            Path::new("/tmp/rovai-codex-test"),
+            Path::new("/tmp/loom-codex-test"),
             None,
             bootstrap_thread_options("bootstrap-start"),
         )
@@ -4112,7 +4112,7 @@ for line in sys.stdin:
         assert!(start.get("threadId").is_none());
 
         let (resume_method, resume) = thread_start_or_resume_request(
-            Path::new("/tmp/rovai-codex-test"),
+            Path::new("/tmp/loom-codex-test"),
             Some("thread-existing"),
             bootstrap_thread_options("bootstrap-latest"),
         )
@@ -4124,7 +4124,7 @@ for line in sys.stdin:
             for with_mcp in [false, true] {
                 let config = with_mcp.then(|| {
                     codex_mcp_session_config(&BTreeMap::from([(
-                        "rovai_docs".into(),
+                        "loom_docs".into(),
                         McpServerDefinition::StreamableHttp {
                             url: "https://example.test/mcp".into(),
                             headers: BTreeMap::new(),
@@ -4135,7 +4135,7 @@ for line in sys.stdin:
                 let mut options = bootstrap_thread_options("bootstrap");
                 options.config = config.clone();
                 let (_, request) = thread_start_or_resume_request(
-                    Path::new("/tmp/rovai-codex-test"),
+                    Path::new("/tmp/loom-codex-test"),
                     existing,
                     options,
                 )
@@ -4152,14 +4152,14 @@ for line in sys.stdin:
     fn agent_workspace_roots_include_execution_attachment_and_run_tmp() {
         assert_eq!(
             agent_runtime_workspace_roots(
-                Path::new("/tmp/rovai-workspace"),
-                Path::new("/tmp/rovai-attachments"),
-                Path::new("/tmp/rovai-run-tmp"),
+                Path::new("/tmp/loom-workspace"),
+                Path::new("/tmp/loom-attachments"),
+                Path::new("/tmp/loom-run-tmp"),
             ),
             vec![
-                "/tmp/rovai-workspace".to_string(),
-                "/tmp/rovai-attachments".to_string(),
-                "/tmp/rovai-run-tmp".to_string(),
+                "/tmp/loom-workspace".to_string(),
+                "/tmp/loom-attachments".to_string(),
+                "/tmp/loom-run-tmp".to_string(),
             ]
         );
     }
@@ -4246,7 +4246,7 @@ for line in sys.stdin:
     #[test]
     fn session_config_contains_only_finalized_additive_servers() {
         let config = codex_mcp_session_config(&BTreeMap::from([(
-            "rovai_docs".to_string(),
+            "loom_docs".to_string(),
             McpServerDefinition::StreamableHttp {
                 url: "https://example.test/mcp".to_string(),
                 headers: BTreeMap::new(),
@@ -4254,7 +4254,7 @@ for line in sys.stdin:
         )]))
         .unwrap();
         assert_eq!(
-            config.pointer("/mcp_servers/rovai_docs/url"),
+            config.pointer("/mcp_servers/loom_docs/url"),
             Some(&json!("https://example.test/mcp"))
         );
         // Real native Codex accepts an omitted cwd and an explicit directory,
@@ -4297,7 +4297,7 @@ for line in sys.stdin:
             "sandbox_mismatch",
         ] {
             let root = std::env::temp_dir()
-                .join(format!("rovai-codex-live-launch-{}", uuid::Uuid::new_v4()));
+                .join(format!("loom-codex-live-launch-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             let executable = root.join("codex");
             make_test_executable(&executable, &r#"#!/usr/bin/python3
@@ -4621,7 +4621,7 @@ for line in sys.stdin:
     async fn agent_runs_use_distinct_processes_and_native_home_sessions() {
         let executable = crate::health::find_codex().expect("Codex CLI must be installed");
         let directory = std::env::temp_dir().join(format!(
-            "rovai-codex-agent-run-process-smoke-{}",
+            "loom-codex-agent-run-process-smoke-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = directory.join("workspace");
@@ -5067,7 +5067,7 @@ for line in sys.stdin:
                 execution_epoch: 7,
                 expected_thread_id: "thread-1",
                 expected_turn_id: "turn-1",
-                execution_root: Path::new("/tmp/rovai-workspace"),
+                execution_root: Path::new("/tmp/loom-workspace"),
             },
             "item/commandExecution/requestApproval",
             json!(91),
@@ -5076,7 +5076,7 @@ for line in sys.stdin:
                 "turnId": "turn-1",
                 "itemId": "item-1",
                 "command": "cargo test",
-                "cwd": "/tmp/rovai-workspace",
+                "cwd": "/tmp/loom-workspace",
                 "startedAtMs": 1,
             }),
             None,
@@ -5089,7 +5089,7 @@ for line in sys.stdin:
             request.input,
             CanonicalActionInput::ShellCommand { ref argv, ref cwd, .. }
                 if argv == &["/bin/zsh", "-lc", "cargo test"]
-                    && cwd == "/tmp/rovai-workspace"
+                    && cwd == "/tmp/loom-workspace"
         ));
 
         let fenced = intercepted_action_request(
@@ -5098,7 +5098,7 @@ for line in sys.stdin:
                 execution_epoch: 7,
                 expected_thread_id: "thread-1",
                 expected_turn_id: "turn-1",
-                execution_root: Path::new("/tmp/rovai-workspace"),
+                execution_root: Path::new("/tmp/loom-workspace"),
             },
             "item/commandExecution/requestApproval",
             json!(92),
@@ -5107,7 +5107,7 @@ for line in sys.stdin:
                 "turnId": "turn-1",
                 "itemId": "item-2",
                 "command": "cargo test",
-                "cwd": "/tmp/rovai-workspace",
+                "cwd": "/tmp/loom-workspace",
                 "startedAtMs": 1,
             }),
             None,
@@ -5123,7 +5123,7 @@ for line in sys.stdin:
                 execution_epoch: 7,
                 expected_thread_id: "thread-1",
                 expected_turn_id: "turn-1",
-                execution_root: Path::new("/tmp/rovai-workspace"),
+                execution_root: Path::new("/tmp/loom-workspace"),
             },
             "item/commandExecution/requestApproval",
             json!(93),
@@ -5131,7 +5131,7 @@ for line in sys.stdin:
                 "threadId": "thread-1",
                 "turnId": "turn-1",
                 "itemId": "item-3",
-                "cwd": "/tmp/rovai-workspace",
+                "cwd": "/tmp/loom-workspace",
             }),
             Some(&json!({
                 "id": "item-3",
@@ -5155,7 +5155,7 @@ for line in sys.stdin:
                 execution_epoch: 7,
                 expected_thread_id: "thread-1",
                 expected_turn_id: "turn-1",
-                execution_root: Path::new("/tmp/rovai-workspace"),
+                execution_root: Path::new("/tmp/loom-workspace"),
             },
             "item/commandExecution/requestApproval",
             json!(94),

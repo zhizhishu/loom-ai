@@ -153,13 +153,13 @@ pub(crate) fn capture_in_existing_transaction(
             .as_ref()
             .ok_or_else(|| BundleSourceError::error("bundle_selected_mcp_unavailable", name))?;
         let metadata = raw
-            .rovai
+            .loom
             .servers
             .get(name)
             .ok_or_else(|| BundleSourceError::error("bundle_selected_mcp_unavailable", name))?;
         if !metadata.enabled
             || metadata.server_id != *id
-            || !raw.rovai.assignments.iter().any(|assignment| {
+            || !raw.loom.assignments.iter().any(|assignment| {
                 assignment.server_id == *id && assignment.agent_id == profile.agent_id
             })
         {
@@ -380,7 +380,7 @@ pub(crate) fn capture_in_existing_transaction(
     let mut manifest = json!({
         "schemaVersion":1, "selectionRevision":catalog.revision,
         "mcpSourceDigest":mcp_view.config_digest, "assets":assets,
-        "optionalAssetScope":"rovai-member-selection",
+        "optionalAssetScope":"loom-member-selection",
         "nativeHostConfiguration":"independent",
         "credentialPolicy":credential_policy,
         "capabilitySetFingerprint":capability_set_fingerprint,
@@ -1203,7 +1203,7 @@ mod tests {
     // This owner exercises real catalog selection plus real managed Skill
     // source capture. Pure builder fixtures cannot catch accidental inclusion
     // of an unselected catalog entry, stale source reads or preview reuse.
-    // Smallest command: cargo test -p rovai-core --lib remote_run_bundle::source::
+    // Smallest command: cargo test -p loom-core --lib remote_run_bundle::source::
     #[test]
     fn catalog_capture_freezes_selected_sources_and_next_run_observes_deselection() {
         let directory =
@@ -1905,11 +1905,11 @@ mod tests {
         let index: Value = serde_json::from_str(
             section
                 .split_once(
-                    "\nCurrent for this run; replaces any earlier Rovai Additional Skills.\n",
+                    "\nCurrent for this run; replaces any earlier LOOM Additional Skills.\n",
                 )
                 .unwrap()
                 .1
-                .strip_suffix("\n[/ROVAI_ADDITIONAL_SKILLS]")
+                .strip_suffix("\n[/LOOM_ADDITIONAL_SKILLS]")
                 .unwrap(),
         )
         .unwrap();

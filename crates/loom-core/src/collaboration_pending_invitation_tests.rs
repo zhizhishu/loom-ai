@@ -409,7 +409,7 @@ fn pending_invitations_commit_with_first_message_and_roll_back_every_failure() {
         .unwrap();
         assert_eq!(
             projected
-                .matches(&format!("rovai://thread/{source_id}"))
+                .matches(&format!("loom://thread/{source_id}"))
                 .count(),
             2
         );

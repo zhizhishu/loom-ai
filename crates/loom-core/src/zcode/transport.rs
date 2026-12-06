@@ -57,9 +57,9 @@ pub async fn probe(
         .arg("app-server")
         .current_dir(&root.0)
         .env("TMPDIR", &root.0)
-        .env_remove("ROVAI_ZCODE_CLI_CONTEXT_DIR")
+        .env_remove("LOOM_ZCODE_CLI_CONTEXT_DIR")
         .env(
-            "ROVAI_ZCODE_OWNER_REPORT",
+            "LOOM_ZCODE_OWNER_REPORT",
             root.0.join("owner-cleanup.json"),
         );
     let spec = ManagedProcessLaunchSpec::capture(
@@ -392,14 +392,14 @@ where
                 for task_id in cancel_tasks {
                     finish_bridge.cancel_background_task(&session_id,&task_id).await?;
                 }
-                if terminal.is_ok() && std::env::var("ROVAI_INTERNAL_ZCODE_COMPACTION_ACCEPTANCE").as_deref()==Ok("1")
+                if terminal.is_ok() && std::env::var("LOOM_INTERNAL_ZCODE_COMPACTION_ACCEPTANCE").as_deref()==Ok("1")
                     && !finish_bridge.acceptance_compacted.swap(true,Ordering::AcqRel) {
                     // Explicit isolated smoke seam, analogous to Grok's native
                     // compaction acceptance hook. It invokes the real official
                     // operation; the normal event observer must prove redelivery.
                     let (tx,rx) = oneshot::channel();
                     finish_bridge.sessions.lock().await.get_mut(&session_id).context("ZCode acceptance Session missing")?.acceptance_compaction = Some(tx);
-                    finish_bridge.call("session/compact",json!({"sessionId":session_id,"inputId":format!("rovai-compact-{}",uuid::Uuid::new_v4()),"instructions":"Preserve the session charter, member identity and current task facts."})).await?;
+                    finish_bridge.call("session/compact",json!({"sessionId":session_id,"inputId":format!("loom-compact-{}",uuid::Uuid::new_v4()),"instructions":"Preserve the session charter, member identity and current task facts."})).await?;
                     tokio::time::timeout(Duration::from_secs(90),rx).await.context("ZCode acceptance compaction timed out")?.context("ZCode acceptance compaction closed")?;
                 }
                 if let Some(reply) = reply { let _ = reply.send(terminal); }
@@ -509,7 +509,7 @@ impl Bridge {
             .call(
                 "v4/command",
                 json!({
-                    "commandId":command_id,"clientId":"rovai","sessionId":session,
+                    "commandId":command_id,"clientId":"loom","sessionId":session,
                     "type":kind,"payload":payload,"issuedAt":chrono::Utc::now().timestamp_millis()
                 }),
             )
@@ -797,7 +797,7 @@ impl Bridge {
                     }
                     text.push(block["text"].as_str().context("Invalid ZCode text block")?);
                 }
-                let input_id = format!("rovai-{}", uuid::Uuid::new_v4());
+                let input_id = format!("loom-{}", uuid::Uuid::new_v4());
                 let (tx, rx) = oneshot::channel();
                 {
                     let mut sessions = self.sessions.lock().await;
@@ -922,7 +922,7 @@ impl Bridge {
         self.command(
             Some(session_id),
             "stop",
-            &format!("rovai-stop-{}", uuid::Uuid::new_v4()),
+            &format!("loom-stop-{}", uuid::Uuid::new_v4()),
             json!({}),
         )
         .await?;
@@ -1076,11 +1076,11 @@ impl Bridge {
                 }
                 return write_frame(
                     &self.native,
-                    &json!({"id":id,"result":{"decision":"deny","reason":"No active Rovai owner"}}),
+                    &json!({"id":id,"result":{"decision":"deny","reason":"No active LOOM owner"}}),
                 )
                 .await;
             }
-            return write_frame(&self.native, &json!({"id":id,"error":{"code":-32601,"message":"Unsupported Rovai host interaction"}})).await;
+            return write_frame(&self.native, &json!({"id":id,"error":{"code":-32601,"message":"Unsupported LOOM host interaction"}})).await;
         }
         if method != "session/event" {
             return Ok(());
@@ -1110,14 +1110,14 @@ impl Bridge {
                 == Some("background_task")
         {
             // Native completion notifications start an extra model Turn without
-            // a Rovai Input. Stop only that exact native foreground execution;
+            // a LOOM Input. Stop only that exact native foreground execution;
             // the background service and its real result keep their own scope.
             let foreground = params
                 .pointer("/payload/foregroundExecutionId")
                 .and_then(Value::as_str)
                 .context("ZCode background notification execution ID missing")?;
-            let result = self.call("v4/command", json!({"commandId":format!("rovai-notification-stop-{}",uuid::Uuid::new_v4()),
-                "clientId":"rovai","sessionId":session_id,"type":"stop", "payload":{"expectedForegroundExecutionId":foreground},
+            let result = self.call("v4/command", json!({"commandId":format!("loom-notification-stop-{}",uuid::Uuid::new_v4()),
+                "clientId":"loom","sessionId":session_id,"type":"stop", "payload":{"expectedForegroundExecutionId":foreground},
                 "issuedAt":chrono::Utc::now().timestamp_millis()})).await?;
             write_frame(&self.core, &json!({"method":"_zcode/backgroundNotificationStop","params":{
                 "sessionId":session_id,"nativeTurnId":params["turnId"],"foregroundExecutionId":foreground,"commandStatus":result["status"]}})).await?;
@@ -2049,7 +2049,7 @@ mod tests {
     #[tokio::test]
     async fn artifact_output_is_bounded_and_bound_to_the_native_session_and_tool() {
         let root =
-            std::env::temp_dir().join(format!("rovai-zcode-output-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-zcode-output-{}", uuid::Uuid::new_v4()));
         tokio::fs::create_dir_all(root.join("session"))
             .await
             .unwrap();

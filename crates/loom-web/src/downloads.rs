@@ -42,12 +42,12 @@ struct Ticket {
 }
 impl Downloads {
     pub fn new() -> Result<Self> {
-        let max_bytes = std::env::var("ROVAI_WEB_DOWNLOAD_MAX_BYTES")
+        let max_bytes = std::env::var("LOOM_WEB_DOWNLOAD_MAX_BYTES")
             .ok()
             .map(|value| {
                 value
                     .parse::<u64>()
-                    .context("ROVAI_WEB_DOWNLOAD_MAX_BYTES must be an unsigned byte count")
+                    .context("LOOM_WEB_DOWNLOAD_MAX_BYTES must be an unsigned byte count")
             })
             .transpose()?;
         Ok(Self {

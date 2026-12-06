@@ -162,7 +162,7 @@ impl Deref for RecordedExecutionEvidence {
 pub(crate) fn register_preview_function(connection: &rusqlite::Connection) -> Result<()> {
     for arity in [4, 5] {
         connection.create_scalar_function(
-            "rovai_execution_preview",
+            "loom_execution_preview",
             arity,
             rusqlite::functions::FunctionFlags::SQLITE_UTF8
                 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
@@ -1331,7 +1331,7 @@ impl ExecutionEvidenceService {
         let mut next_output_truncated = existing.as_ref().and_then(|row| row.output_truncated);
         if !incoming_is_start {
             let incoming_result = json_difference(payload, &next_input).unwrap_or_else(
-                || serde_json::json!({"_rovaiLifecycle": {"resultObserved": true}}),
+                || serde_json::json!({"_loomLifecycle": {"resultObserved": true}}),
             );
             next_result = Some(match next_result {
                 Some(mut old) if terminal_conflict => {
@@ -1346,7 +1346,7 @@ impl ExecutionEvidenceService {
                         }
                     }
                     old["status"] = Value::String("unsettled".to_string());
-                    old["_rovaiLifecycle"] = serde_json::json!({
+                    old["_loomLifecycle"] = serde_json::json!({
                         "terminalConflict": true,
                         "observedStatuses": statuses,
                     });
@@ -2358,14 +2358,14 @@ fn lifecycle_terminal_status(payload: &Value) -> Option<String> {
 
 fn lifecycle_has_terminal_conflict(payload: &Value) -> bool {
     payload
-        .pointer("/_rovaiLifecycle/terminalConflict")
+        .pointer("/_loomLifecycle/terminalConflict")
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
 
 fn lifecycle_observed_terminal_statuses(payload: &Value) -> Vec<String> {
     payload
-        .pointer("/_rovaiLifecycle/observedStatuses")
+        .pointer("/_loomLifecycle/observedStatuses")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -2403,14 +2403,14 @@ fn file_fact_projection(payload: &Value) -> Value {
     if has_file_facts {
         projection["trustState"] = serde_json::json!({
             "terminalConflict": payload
-                .pointer("/_rovaiLifecycle/terminalConflict")
+                .pointer("/_loomLifecycle/terminalConflict")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             "contentComplete": payload
-                .pointer("/_rovaiContent/complete")
+                .pointer("/_loomContent/complete")
                 .and_then(Value::as_bool),
             "contentState": payload
-                .pointer("/_rovaiContent/state")
+                .pointer("/_loomContent/state")
                 .and_then(Value::as_str),
         });
     }
@@ -2439,7 +2439,7 @@ fn lifecycle_part_preview(
             if !preview.is_object() {
                 preview = serde_json::json!({"value":preview});
             }
-            preview["_rovaiContent"] = metadata;
+            preview["_loomContent"] = metadata;
             preview = compact_storage::preview(&preview);
         }
         return Ok(serde_json::to_string(&preview)?);
@@ -2454,7 +2454,7 @@ fn lifecycle_part_preview(
         if !preview.is_object() {
             preview = serde_json::json!({"value": preview});
         }
-        preview["_rovaiContent"] = serde_json::json!({
+        preview["_loomContent"] = serde_json::json!({
             "state": state,
             "complete": false,
             "byteCount": byte_count,
@@ -2534,7 +2534,7 @@ fn load_lifecycle_part(
                 if !unavailable.is_object() {
                     unavailable = serde_json::json!({"value": unavailable});
                 }
-                unavailable["_rovaiContent"] = serde_json::json!({
+                unavailable["_loomContent"] = serde_json::json!({
                     "state": "unavailable",
                     "complete": false,
                     "byteCount": byte_count,
@@ -3363,7 +3363,7 @@ fn bounded_preview_with(value: &Value, full_payload_hint: bool) -> Value {
             for (key, value) in values.iter().take(PREVIEW_ARRAY_LIMIT) {
                 preview.insert(key.clone(), bounded_preview_with(value, full_payload_hint));
             }
-            preview.insert("_rovaiTruncated".to_string(), Value::Bool(true));
+            preview.insert("_loomTruncated".to_string(), Value::Bool(true));
             Value::Object(preview)
         }
         value => value.clone(),
@@ -3390,7 +3390,7 @@ fn load_by_source_key(
         .query_row(
             r#"
             SELECT id, agent_run_id, execution_epoch, sequence,
-                   event_type, kind, phase, rovai_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest),
+                   event_type, kind, phase, loom_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest),
                    content_blob_id, content_byte_count, is_truncated, occurred_at,
                    operation_id, revision, change_sequence, output_truncated
             FROM agent_run_execution_evidence
@@ -4298,7 +4298,7 @@ mod tests {
     #[test]
     fn an_inflight_v1_operation_keeps_settling_into_its_v1_projection() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-execution-evidence-v1-continuity-test-{}",
+            "loom-execution-evidence-v1-continuity-test-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
@@ -4426,7 +4426,7 @@ mod tests {
     #[test]
     fn inflight_v2_and_v3_command_reads_keep_their_frozen_classifier() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-execution-evidence-v2-continuity-test-{}",
+            "loom-execution-evidence-v2-continuity-test-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
@@ -4798,7 +4798,7 @@ mod tests {
                     "protocolFamily": "acp-v1",
                     "sourceEventKind": "session/update.tool_call_update.completed",
                     "operationKind": "write",
-                    "path": absolute_test_path("/repo/rovai-runtime-validation/qoder-cli.txt")
+                    "path": absolute_test_path("/repo/loom-runtime-validation/qoder-cli.txt")
                 }
             }),
         );
@@ -4820,7 +4820,7 @@ mod tests {
         assert_eq!(payload["runtimeFileOperation"]["status"], "available");
         assert_eq!(
             payload["runtimeFileOperation"]["path"],
-            "rovai-runtime-validation/qoder-cli.txt"
+            "loom-runtime-validation/qoder-cli.txt"
         );
         assert!(payload["runtimeDiff"].is_null());
         assert!(runtime_diff::projection_from_evidence(&payload, "evidence-qoder").is_none());
@@ -4870,7 +4870,7 @@ mod tests {
                     "protocolFamily": "acp-v1",
                     "sourceEventKind": "session/update.tool_call_update.completed",
                     "operationKind": "write",
-                    "path": absolute_test_path("/rovai/runtime/builtin-tools/process/run-tmp/report.html")
+                    "path": absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp/report.html")
                 }
             }),
         );
@@ -4880,7 +4880,7 @@ mod tests {
             Some("qoder-cli"),
             Some("1.1.28"),
             Some(Path::new(&absolute_test_path(
-                "/rovai/runtime/builtin-tools/process/run-tmp",
+                "/loom/runtime/builtin-tools/process/run-tmp",
             ))),
         );
         assert_eq!(
@@ -4973,7 +4973,7 @@ mod tests {
                     "protocolFamily": "acp-v1",
                     "sourceEventKind": "session/update.tool_call_update.completed",
                     "operationKind": "write",
-                    "path": absolute_test_path("/repo/rovai-runtime-validation/kiro-cli.txt")
+                    "path": absolute_test_path("/repo/loom-runtime-validation/kiro-cli.txt")
                 },
                 "runtimeDiff": {
                     "adapterKind": "kiro-cli",
@@ -4981,7 +4981,7 @@ mod tests {
                     "sourceEventKind": "session/update.tool_call_update.completed",
                     "semanticKind": "complete_before_after",
                     "entries": [{
-                        "path": absolute_test_path("/rovai-runtime-validation/kiro-cli.txt"),
+                        "path": absolute_test_path("/loom-runtime-validation/kiro-cli.txt"),
                         "oldText": "state=before\n",
                         "newText": "state=after\n"
                     }]
@@ -5006,13 +5006,13 @@ mod tests {
         assert_eq!(payload["runtimeDiff"]["status"], "available");
         assert_eq!(
             payload["runtimeDiff"]["entries"][0]["path"],
-            "rovai-runtime-validation/kiro-cli.txt"
+            "loom-runtime-validation/kiro-cli.txt"
         );
         let projection = runtime_diff::projection_from_evidence(&payload, "evidence-kiro")
             .expect("Kiro diff should project after structured path reconciliation");
         assert_eq!(
             projection.entries.as_ref().unwrap()[0].path,
-            "rovai-runtime-validation/kiro-cli.txt"
+            "loom-runtime-validation/kiro-cli.txt"
         );
 
         let mut managed_payload = normalize_public_payload(
@@ -5026,7 +5026,7 @@ mod tests {
                     "protocolFamily": "acp-v1",
                     "sourceEventKind": "session/update.tool_call_update.completed",
                     "operationKind": "write",
-                    "path": absolute_test_path("/rovai/runtime/builtin-tools/process/run-tmp/report.html")
+                    "path": absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp/report.html")
                 },
                 "runtimeDiff": {
                     "adapterKind": "kiro-cli",
@@ -5042,7 +5042,7 @@ mod tests {
             }),
         );
         let managed_output_path =
-            absolute_test_path("/rovai/runtime/builtin-tools/process/run-tmp");
+            absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp");
         let managed_output_root = Path::new(&managed_output_path);
         normalize_runtime_file_operation_evidence(
             &mut managed_payload,
@@ -5076,7 +5076,7 @@ mod tests {
     #[test]
     fn terminal_run_snapshot_drops_managed_output_before_it_becomes_durable_evidence() {
         let managed_output_path =
-            absolute_test_path("/rovai/runtime/builtin-tools/process/run-tmp");
+            absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp");
         let managed_output_root = Path::new(&managed_output_path);
         let mut payload = normalize_public_payload(
             "runtime.file_changes.snapshot",
@@ -5088,12 +5088,12 @@ mod tests {
                     "diff": concat!(
                         "diff --git a/src/app.ts b/src/app.ts\n",
                         "--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new\n",
-                        "diff --git a//rovai/runtime/builtin-tools/process/run-tmp/report.html ",
-                        "b//rovai/runtime/builtin-tools/process/run-tmp/report.html\n",
+                        "diff --git a//loom/runtime/builtin-tools/process/run-tmp/report.html ",
+                        "b//loom/runtime/builtin-tools/process/run-tmp/report.html\n",
                         "new file mode 100644\n--- /dev/null\n",
-                        "+++ b//rovai/runtime/builtin-tools/process/run-tmp/report.html\n",
+                        "+++ b//loom/runtime/builtin-tools/process/run-tmp/report.html\n",
                         "@@ -0,0 +1 @@\n+temporary\n"
-                    ).replace("/rovai/", &format!("{}/", absolute_test_path("/rovai")))
+                    ).replace("/loom/", &format!("{}/", absolute_test_path("/loom")))
                 }
             }),
         );
@@ -5109,7 +5109,7 @@ mod tests {
         payload["runtimeRunDiff"] = json!({
             "status": "available",
             "semanticKind": "unified_diff_snapshot",
-            "diff": "not a structured diff /rovai/runtime/builtin-tools/process/run-tmp/report.html"
+            "diff": "not a structured diff /loom/runtime/builtin-tools/process/run-tmp/report.html"
         });
         normalize_runtime_run_diff_evidence(
             &mut payload,
@@ -6539,7 +6539,7 @@ mod tests {
         assert!(blob_store.read_bytes(&database, &action_blob.id).is_ok());
         let sizes: (i64,i64,i64) = database.connection().query_row(
             "SELECT count(*),sum(length(CAST(payload_preview_json AS BLOB))),
-                sum(length(CAST(rovai_execution_preview(storage_version,payload_preview_json,input_preview_json,result_preview_json,result_digest) AS BLOB)))
+                sum(length(CAST(loom_execution_preview(storage_version,payload_preview_json,input_preview_json,result_preview_json,result_digest) AS BLOB)))
              FROM agent_run_execution_evidence WHERE storage_version IN (3,4)", [],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
         println!(

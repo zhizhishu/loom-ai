@@ -2196,7 +2196,7 @@ impl AcpHost {
                 "terminal": host.client_terminal_mode.is_available()
             },
             "clientInfo": {
-                "name": "rovai",
+                "name": "loom",
                 "title": "LOOM",
                 "version": env!("CARGO_PKG_VERSION")
             }
@@ -2454,7 +2454,7 @@ impl AcpHost {
                             && method.is_some_and(is_cursor_private_notification)
                         {
                             // Cursor's non-standard progress notifications do
-                            // not carry ACP Session semantics that Rovai can
+                            // not carry ACP Session semantics that LOOM can
                             // safely publish or use as execution evidence.
                             continue;
                         }
@@ -3089,7 +3089,7 @@ impl AcpHost {
                         sequence,
                         json!({
                             "jsonrpc": "2.0",
-                            "method": "rovai/acp_prompt_completed",
+                            "method": "loom/acp_prompt_completed",
                             "params": params
                         }),
                     ));
@@ -3228,7 +3228,7 @@ impl AcpHost {
         if event.phase == RuntimeCompactionDisplayPhase::Completed {
             self.forward_compaction_observation(
                 session_id,
-                &json!({"method":"_rovai/cline_plugin_compaction","params":{
+                &json!({"method":"_loom/cline_plugin_compaction","params":{
                     "sessionId":session_id,"compactionId":event.compaction_id,"status":"completed"
                 }}),
                 AcpCompactionSignalSurface::ActivePrompt,
@@ -4708,7 +4708,7 @@ fn detect_acp_compaction_signal(
         }),
         AdapterKind::ClineCli
             if surface == AcpCompactionSignalSurface::ActivePrompt
-                && method == "_rovai/cline_plugin_compaction"
+                && method == "_loom/cline_plugin_compaction"
                 && message["params"]["status"] == "completed" =>
         {
             Some(DetectedAcpCompactionSignal {
@@ -5353,7 +5353,7 @@ impl AcpRuntime {
                 })
                 .collect()
         } else {
-            // These adapters receive Rovai servers through their native
+            // These adapters receive LOOM servers through their native
             // additive configuration channel rather than ACP session fields.
             Vec::new()
         };
@@ -6319,7 +6319,7 @@ impl AcpRuntime {
 
     pub async fn arm_grok_auto_compact_for_acceptance_if_requested(&self) -> Result<bool> {
         if self.host.adapter_kind != AdapterKind::GrokBuild
-            || std::env::var("ROVAI_INTERNAL_GROK_COMPACTION_ACCEPTANCE").as_deref() != Ok("1")
+            || std::env::var("LOOM_INTERNAL_GROK_COMPACTION_ACCEPTANCE").as_deref() != Ok("1")
             || self
                 .host
                 .grok_acceptance_auto_compact_armed
@@ -7733,8 +7733,8 @@ fn configure_runtime_command(
             command
                 .arg("app-server")
                 .env("TMPDIR", root)
-                .env("ROVAI_ZCODE_OWNER_REPORT", root.join("owner-cleanup.json"))
-                .env("ROVAI_ZCODE_CLI_CONTEXT_DIR", root.join("cli-contexts"));
+                .env("LOOM_ZCODE_OWNER_REPORT", root.join("owner-cleanup.json"))
+                .env("LOOM_ZCODE_CLI_CONTEXT_DIR", root.join("cli-contexts"));
         }
         AdapterKind::OpencodeCli => {
             let configured = values
@@ -7748,7 +7748,7 @@ fn configure_runtime_command(
                 crate::opencode_compat::Generation::require(runtime.reported_version.as_deref())?;
             generation.configure_command(command);
             crate::opencode_compat::configure_permissions(generation, command, effective)?;
-            // OpenCode receives Rovai servers through ACP session/new or
+            // OpenCode receives LOOM servers through ACP session/new or
             // session/load while preserving its native configuration roots.
         }
         AdapterKind::CopilotCli => {
@@ -7801,9 +7801,9 @@ fn configure_runtime_command(
                 trust_all_tools,
                 runtime.reported_version.as_deref(),
             )?;
-            // Kiro discovers the Rovai Agent from the Host process working
+            // Kiro discovers the LOOM Agent from the Host process working
             // directory. Native mcp.json sources remain enabled and the Agent
-            // adds the Rovai definitions with whole-definition precedence.
+            // adds the LOOM definitions with whole-definition precedence.
         }
         AdapterKind::QoderCli | AdapterKind::CodebuddyCli | AdapterKind::QwenCode => {
             let configured = match runtime.adapter_kind {
@@ -7895,7 +7895,7 @@ fn configure_runtime_command(
                 false,
                 runtime.reported_version.as_deref(),
             )?;
-            // TRAE receives Rovai MCP definitions through session/new or
+            // TRAE receives LOOM MCP definitions through session/new or
             // session/load. Native MCP configuration remains untouched.
         }
         AdapterKind::CursorAgent => {
@@ -7999,7 +7999,7 @@ fn configure_runtime_command(
                 .arg(if read_only { "plan" } else { permission_mode });
             // Grok's permission mode is a top-level option and must precede
             // the `agent stdio` subcommand added by the ACP launcher. Dedicated
-            // no-leader Hosts keep process ownership inside Rovai's Fleet LRU.
+            // no-leader Hosts keep process ownership inside LOOM's Fleet LRU.
             let plugin = if external_mcp_servers.is_empty() {
                 None
             } else {
@@ -8382,7 +8382,7 @@ fn configure_compaction_detector_command(
         write_private_text_file(
             &plugin_path,
             &format!(
-                r#"export const RovaiCompactionObserver = async () => ({{
+                r#"export const LoomCompactionObserver = async () => ({{
   event: async ({{ event }}) => {{
     if (event?.type !== "session.compacted") return
     const sessionId = event?.properties?.sessionID
@@ -8481,8 +8481,8 @@ fn configure_compaction_detector_command(
                 write_private_json_file(
                     &plugin_root.join("plugin.json"),
                     &json!({
-                        "name": "rovai-bootstrap-redelivery-observer",
-                        "description": "Rovai Native Session compaction observer",
+                        "name": "loom-bootstrap-redelivery-observer",
+                        "description": "LOOM Native Session compaction observer",
                         "version": "0.48.0",
                         "hooks": "hooks.json"
                     }),
@@ -8522,8 +8522,8 @@ fn configure_compaction_detector_command(
                 write_private_json_file(
                     &manifest_root.join("plugin.json"),
                     &json!({
-                        "name": "rovai-bootstrap-redelivery-observer",
-                        "description": "Rovai Native Session compaction observer",
+                        "name": "loom-bootstrap-redelivery-observer",
+                        "description": "LOOM Native Session compaction observer",
                         "version": "0.48.0",
                         "hooks": "./hooks/hooks.json"
                     }),
@@ -8604,7 +8604,7 @@ fn append_post_compact_hook(settings: &mut Value, hook_command: &str) -> Result<
         "hooks": [{
             "type": "command",
             "command": hook_command,
-            "name": "rovai-bootstrap-redelivery-observer",
+            "name": "loom-bootstrap-redelivery-observer",
             "timeout": 3000,
             "async": false
         }]
@@ -9955,7 +9955,7 @@ mod route_policy_tests {
     #[tokio::test]
     async fn private_host_config_is_scoped_to_profiles_that_require_it() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-private-host-config-{}",
+            "loom-private-host-config-{}",
             uuid::Uuid::new_v4()
         ));
         let kiro_one = prepare_private_host_config(&root, AdapterKind::KiroCli)
@@ -10305,7 +10305,7 @@ mod route_policy_tests {
         let mcp_server_initialized = json!({
             "jsonrpc": "2.0",
             "method": "_kiro.dev/mcp/server_initialized",
-            "params": { "sessionId": "session-kiro", "serverName": "rovai_smoke" }
+            "params": { "sessionId": "session-kiro", "serverName": "loom_smoke" }
         });
         assert!(is_known_session_lifecycle_extension(
             AdapterKind::KiroCli,
@@ -10394,14 +10394,14 @@ mod compaction_detector_tests {
             "plugin": ["existing-plugin"]
         });
         let root = loom_core::platform::private_storage::prepare_private_directory(
-            &std::env::temp_dir().join(format!("rovai-opencode-{} 空格 #%", uuid::Uuid::new_v4())),
+            &std::env::temp_dir().join(format!("loom-opencode-{} 空格 #%", uuid::Uuid::new_v4())),
         )
         .unwrap();
-        let cli = root.join("Rovai's CLI.exe");
+        let cli = root.join("LOOM's CLI.exe");
         std::fs::write(&cli, "fixture CLI; not executed").unwrap();
         #[cfg(windows)]
         let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::WindowsNamedPipe {
-            name: format!(r"\\.\pipe\rovai-ai-1-{}", uuid::Uuid::new_v4()),
+            name: format!(r"\\.\pipe\loom-ai-1-{}", uuid::Uuid::new_v4()),
         };
         #[cfg(not(windows))]
         let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
@@ -10683,7 +10683,7 @@ mod tests {
     #[tokio::test]
     async fn codebuddy_restore_verifies_only_the_exact_file_in_the_launch_environment() {
         let root =
-            std::env::temp_dir().join(format!("rovai-codebuddy-restore-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-codebuddy-restore-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let mut command = Command::new("/bin/sh");
         command
@@ -10753,7 +10753,7 @@ mod tests {
     }
 
     fn exact_builtin_tool_factory(root: &Path) -> BuiltinToolProcessConfigFactory {
-        let cli = root.join("rovai");
+        let cli = root.join("loom");
         make_executable(&cli, "#!/bin/sh\nexit 0\n");
         let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: root.join("core.sock").to_string_lossy().into_owned(),
@@ -10949,7 +10949,7 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command
             .current_dir(root)
-            .env("ROVAI_TERMINAL_BASE", "base-environment");
+            .env("LOOM_TERMINAL_BASE", "base-environment");
         let template = ManagedProcessLaunchSpec::capture(
             &command,
             ManagedProcessPurpose::RuntimeHost,
@@ -11023,11 +11023,11 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn runtime_policy_negotiates_only_required_client_capabilities() {
         let kimi_root = std::env::temp_dir().join(format!(
-            "rovai-acp-terminal-capability-kimi-{}",
+            "loom-acp-terminal-capability-kimi-{}",
             uuid::Uuid::new_v4()
         ));
         let trae_root = std::env::temp_dir().join(format!(
-            "rovai-acp-terminal-capability-trae-{}",
+            "loom-acp-terminal-capability-trae-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&kimi_root).unwrap();
@@ -11046,7 +11046,7 @@ while IFS= read -r ignored; do :; done
         std::fs::remove_dir_all(trae_root).unwrap();
 
         let copilot_root = std::env::temp_dir().join(format!(
-            "rovai-acp-capabilities-copilot-{}",
+            "loom-acp-capabilities-copilot-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&copilot_root).unwrap();
@@ -11085,7 +11085,7 @@ while IFS= read -r ignored; do :; done
     async fn opencode_host_keeps_prepared_generation_and_stops_conflicting_handshakes() {
         for advertised in ["2.0.26", "2.99.1", "dev", "1.18.32", "3.0.0"] {
             let root = std::env::temp_dir()
-                .join(format!("rovai-opencode-identity-{}", uuid::Uuid::new_v4()));
+                .join(format!("loom-opencode-identity-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             let executable = root.join("selected-opencode");
             let log = root.join("protocol.jsonl");
@@ -11183,9 +11183,9 @@ while IFS= read -r request; do printf '%s\n' "$request" >> '{}'; done
     #[tokio::test]
     async fn client_filesystem_proxies_runtime_paths_without_core_file_authorization() {
         let root =
-            std::env::temp_dir().join(format!("rovai-acp-client-fs-root-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-acp-client-fs-root-{}", uuid::Uuid::new_v4()));
         let outside = std::env::temp_dir().join(format!(
-            "rovai-acp-client-fs-outside-{}",
+            "loom-acp-client-fs-outside-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -11261,7 +11261,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn kimi_038_fixture_uses_the_standard_terminal_wire_lifecycle() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-kimi-038-wire-{}",
+            "loom-acp-client-terminal-kimi-038-wire-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -11298,9 +11298,9 @@ printf '%s\n' "$mode" >> '{}'
 printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":null}}'
 IFS= read -r prompt || exit 1
 printf '%s\n' "$prompt" >> '{}'
-cat <<'ROVAI_CREATE_TERMINAL_REQUEST'
+cat <<'LOOM_CREATE_TERMINAL_REQUEST'
 {}
-ROVAI_CREATE_TERMINAL_REQUEST
+LOOM_CREATE_TERMINAL_REQUEST
 IFS= read -r create_response || exit 1
 printf '%s\n' "$create_response" >> '{}'
 terminal_id=$(printf '%s' "$create_response" | sed -n 's/.*"terminalId":"\([^"]*\)".*/\1/p')
@@ -11543,11 +11543,11 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn client_terminal_create_output_wait_and_release_use_the_run_context() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-lifecycle-{}",
+            "loom-acp-client-terminal-lifecycle-{}",
             uuid::Uuid::new_v4()
         ));
         let external_cwd = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-external-cwd-{}",
+            "loom-acp-client-terminal-external-cwd-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -11563,7 +11563,7 @@ while IFS= read -r ignored; do :; done
                     "command": "/bin/sh",
                     "args": [
                         "-c",
-                        "printf 'stdout:%s:%s:%s' \"$PWD\" \"$ROVAI_TERMINAL_BASE\" \"$TERMINAL_OVERRIDE\"; printf ':stderr' >&2; exit 7"
+                        "printf 'stdout:%s:%s:%s' \"$PWD\" \"$LOOM_TERMINAL_BASE\" \"$TERMINAL_OVERRIDE\"; printf ':stderr' >&2; exit 7"
                     ],
                     "env": [{"name": "TERMINAL_OVERRIDE", "value": "request-environment"}],
                     "cwd": external_cwd,
@@ -11651,7 +11651,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn client_terminal_resolves_commands_after_request_cwd_and_env_are_final() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-command-context-{}",
+            "loom-acp-client-terminal-command-context-{}",
             uuid::Uuid::new_v4()
         ));
         let request_cwd = root.join("request-cwd");
@@ -11740,7 +11740,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn client_terminal_kill_is_safe_and_keeps_the_handle_until_release() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-kill-{}",
+            "loom-acp-client-terminal-kill-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -11791,7 +11791,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn client_terminal_host_cleanup_reaps_processes_and_closes_the_bridge() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-host-cleanup-{}",
+            "loom-acp-client-terminal-host-cleanup-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -11850,11 +11850,11 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn client_terminal_rejects_invalid_cwd_and_cleans_a_run_session() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-scope-{}",
+            "loom-acp-client-terminal-scope-{}",
             uuid::Uuid::new_v4()
         ));
         let missing = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-missing-{}",
+            "loom-acp-client-terminal-missing-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -11921,7 +11921,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn runtime_cancellation_terminates_and_releases_client_terminals() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-client-terminal-cancel-{}",
+            "loom-acp-client-terminal-cancel-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -11978,17 +11978,17 @@ printf '%s\n' "$mode" >> '{}'
 printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":null}}'
 IFS= read -r prompt || exit 1
 printf '%s\n' "$prompt" >> '{}'
-cat <<'ROVAI_TERMINAL_REQUEST'
+cat <<'LOOM_TERMINAL_REQUEST'
 {}
-ROVAI_TERMINAL_REQUEST
+LOOM_TERMINAL_REQUEST
 IFS= read -r terminal_response || exit 1
 printf '%s\n' "$terminal_response" >> '{}'
 while IFS= read -r message; do
   printf '%s\n' "$message" >> '{}'
   if printf '%s' "$message" | grep -q '"method":"session/cancel"'; then
-    cat <<'ROVAI_LATE_TERMINAL_REQUEST'
+    cat <<'LOOM_LATE_TERMINAL_REQUEST'
 {}
-ROVAI_LATE_TERMINAL_REQUEST
+LOOM_LATE_TERMINAL_REQUEST
     IFS= read -r late_terminal_response || exit 1
     printf '%s\n' "$late_terminal_response" >> '{}'
   fi
@@ -12126,10 +12126,10 @@ done
     async fn grok_official_model_config_resolves_only_referenced_secure_environment() {
         // A subprocess owns the changed Host environment; the parallel test runner
         // and daily application never have their global environment mutated.
-        if std::env::var_os("ROVAI_GROK_ENV_FIXTURE").is_none() {
+        if std::env::var_os("LOOM_GROK_ENV_FIXTURE").is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "acp::tests::grok_official_model_config_resolves_only_referenced_secure_environment", "--nocapture"])
-                .env("ROVAI_GROK_ENV_FIXTURE", "1")
+                .env("LOOM_GROK_ENV_FIXTURE", "1")
                 .env("XAI_API_KEY", "fixture-current-host")
                 .env("GROK_CODE_XAI_API_KEY", "fixture-added-after-session")
                 .output().unwrap();
@@ -12141,7 +12141,7 @@ done
             return;
         }
         let root = std::env::temp_dir().join(format!(
-            "rovai-grok-provider-config-{}",
+            "loom-grok-provider-config-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -12270,9 +12270,9 @@ done
     }
 
     #[test]
-    fn grok_official_literal_api_key_is_byok_without_a_rovai_translation() {
+    fn grok_official_literal_api_key_is_byok_without_a_loom_translation() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-grok-provider-config-literal-{}",
+            "loom-grok-provider-config-literal-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -12306,7 +12306,7 @@ done
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-grok-provider-config-permissions-{}",
+            "loom-grok-provider-config-permissions-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -12363,7 +12363,7 @@ done
         session["models"]["currentModelId"] = Value::Null;
         assert!(codebuddy_context_model(&session).is_none());
         let root =
-            std::env::temp_dir().join(format!("rovai-codebuddy-policy-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-codebuddy-policy-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join(".codebuddy")).unwrap();
         // Native settings, including parse errors, belong to the CLI. Launch
         // preparation must not read or copy any of these files.
@@ -12465,7 +12465,7 @@ done
     #[test]
     fn cursor_effective_launch_preserves_native_permissions_and_narrows_read_only() {
         let root =
-            std::env::temp_dir().join(format!("rovai-cursor-launch-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-cursor-launch-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let runtime = frozen_cursor_runtime(Path::new("/usr/bin/true"));
         let attachment_root = exact_attachment_root(&root);
@@ -12529,7 +12529,7 @@ done
     #[tokio::test]
     async fn cursor_private_requests_route_to_the_unique_prompt_and_notifications_stay_private() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-cursor-private-routing-{}",
+            "loom-cursor-private-routing-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -12657,7 +12657,7 @@ while IFS= read -r ignored; do :; done
             receiver.recv().await,
             Some(AcpIncoming::Message { message, .. })
                 if message.get("method").and_then(Value::as_str)
-                    == Some("rovai/acp_prompt_completed")
+                    == Some("loom/acp_prompt_completed")
         ));
         assert!(receiver.try_recv().is_err());
         assert!(!host.protocol_violated.load(Ordering::Acquire));
@@ -12674,7 +12674,7 @@ while IFS= read -r ignored; do :; done
 
     #[test]
     fn kiro_effective_launch_trusts_all_only_for_non_legacy_read_only_runs() {
-        let root = std::env::temp_dir().join(format!("rovai-kiro-launch-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-kiro-launch-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let runtime = frozen_kiro_runtime();
         let configure = |workspace: &AgentRunWorkspace| {
@@ -12726,7 +12726,7 @@ while IFS= read -r ignored; do :; done
                 incoming,
                 AcpIncoming::Message { ref message, .. }
                     if message.get("method").and_then(Value::as_str)
-                        == Some("rovai/acp_prompt_completed")
+                        == Some("loom/acp_prompt_completed")
             ) {
                 return;
             }
@@ -12740,10 +12740,10 @@ while IFS= read -r ignored; do :; done
     async fn isolated_command_code_acp_direct_bootstrap_and_cold_resume() {
         use crate::runtime_startup::{RuntimeEnvironmentVariable, RuntimeStartupConfiguration};
         let root = PathBuf::from(
-            std::env::var_os("ROVAI_COMMAND_CODE_SMOKE_ROOT").expect("isolated root required"),
+            std::env::var_os("LOOM_COMMAND_CODE_SMOKE_ROOT").expect("isolated root required"),
         );
         let executable = PathBuf::from(
-            std::env::var_os("ROVAI_COMMAND_CODE_SMOKE_EXECUTABLE")
+            std::env::var_os("LOOM_COMMAND_CODE_SMOKE_EXECUTABLE")
                 .expect("isolated executable required"),
         );
         assert!(root.is_absolute() && root.join("home/.commandcode/providers.json").is_file());
@@ -12777,11 +12777,11 @@ while IFS= read -r ignored; do :; done
                 let mut previous_pid = None;
                 // Same-Host A→B→A, a full-budget value, then a new Host/exact ID.
                 for (host_index, bodies) in [
-                    vec!["ROVAI_DIRECT_A\n合成指令 \"引号\" \\ = ${literal}".to_owned(),
-                         "ROVAI_DIRECT_B\n下一轮指令".into(),
-                         "ROVAI_DIRECT_A\n合成指令 \"引号\" \\ = ${literal}".into(),
+                    vec!["LOOM_DIRECT_A\n合成指令 \"引号\" \\ = ${literal}".to_owned(),
+                         "LOOM_DIRECT_B\n下一轮指令".into(),
+                         "LOOM_DIRECT_A\n合成指令 \"引号\" \\ = ${literal}".into(),
                          "\"".repeat(crate::context::MAX_SESSION_BOOTSTRAP_BYTES)],
-                    vec!["ROVAI_DIRECT_C\n冷恢复指令".to_owned()],
+                    vec!["LOOM_DIRECT_C\n冷恢复指令".to_owned()],
                 ].into_iter().enumerate() {
                     let (incoming, mut receiver) = mpsc::unbounded_channel();
                     let host = AcpHost::spawn(
@@ -12792,7 +12792,7 @@ while IFS= read -r ignored; do :; done
                     ).await.unwrap();
                     let host_root = host.private_config_root.as_ref().unwrap();
                     assert_eq!(std::fs::read_dir(host_root).unwrap().count(), 1);
-                    assert!(host_root.join("rovai-bootstrap.mjs").is_file());
+                    assert!(host_root.join("loom-bootstrap.mjs").is_file());
                     assert!(!host_root.join("bindings").exists());
                     let pid = host.pid();
                     assert_ne!(pid, previous_pid);
@@ -12816,13 +12816,13 @@ while IFS= read -r ignored; do :; done
                                 host.rpc("session/set_mode", json!({"sessionId":id, "modeId":mode}))
                                     .await.unwrap();
                             }
-                            host.rpc("session/set_model", json!({"sessionId":id, "modelId":"rovai-probe/model"}))
+                            host.rpc("session/set_model", json!({"sessionId":id, "modelId":"loom-probe/model"}))
                                 .await.unwrap();
                         }
                         if host_index == 0 && run_index == 1 {
                             for args in ["PRIVATE_INVALID_JSON", "42", "null", "{}"] {
                                 let error = host.rpc("session/prompt", json!({"sessionId":id,
-                                    "prompt":[{"type":"text","text":format!("/rovai-bootstrap {args}")}]}))
+                                    "prompt":[{"type":"text","text":format!("/loom-bootstrap {args}")}]}))
                                     .await.unwrap_err();
                                 assert!(error.to_string().contains("command_code_bootstrap_invalid"));
                                 assert!(!error.to_string().contains(args));
@@ -12854,7 +12854,7 @@ while IFS= read -r ignored; do :; done
                                     if message["params"]["update"]["sessionUpdate"] == "agent_message_chunk" {
                                         output.push_str(message["params"]["update"]["content"]["text"].as_str().unwrap());
                                     }
-                                    if message["method"] == "rovai/acp_prompt_completed" {
+                                    if message["method"] == "loom/acp_prompt_completed" {
                                         assert_eq!(message["params"]["result"]["stopReason"], "end_turn");
                                         break;
                                     }
@@ -12884,12 +12884,12 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     #[ignore = "requires explicitly selected installed Cline and an authorized native Provider"]
     async fn isolated_cline_acp_host_observes_warm_and_exact_cold_prompts() {
-        let executable = std::env::var_os("ROVAI_CLINE_SMOKE_EXECUTABLE")
+        let executable = std::env::var_os("LOOM_CLINE_SMOKE_EXECUTABLE")
             .map(PathBuf::from)
-            .expect("ROVAI_CLINE_SMOKE_EXECUTABLE is required");
-        let root = std::env::var_os("ROVAI_CLINE_SMOKE_ROOT")
+            .expect("LOOM_CLINE_SMOKE_EXECUTABLE is required");
+        let root = std::env::var_os("LOOM_CLINE_SMOKE_ROOT")
             .map(PathBuf::from)
-            .expect("ROVAI_CLINE_SMOKE_ROOT is required");
+            .expect("LOOM_CLINE_SMOKE_ROOT is required");
         let workspace_root = root.join("workspace");
         std::fs::create_dir_all(&workspace_root).unwrap();
         let workspace =
@@ -12952,7 +12952,7 @@ while IFS= read -r ignored; do :; done
                             }
                         }
                     }
-                    if message["method"] == "rovai/acp_prompt_completed" {
+                    if message["method"] == "loom/acp_prompt_completed" {
                         assert_eq!(message["params"]["result"]["stopReason"], "end_turn");
                         completed = true;
                     }
@@ -13009,7 +13009,7 @@ while IFS= read -r ignored; do :; done
             )
             .await
             .unwrap();
-        for (turn, marker) in ["ROVAI_CLINE_CORE_FIRST", "ROVAI_CLINE_CORE_WARM"]
+        for (turn, marker) in ["LOOM_CLINE_CORE_FIRST", "LOOM_CLINE_CORE_WARM"]
             .into_iter()
             .enumerate()
         {
@@ -13072,11 +13072,11 @@ while IFS= read -r ignored; do :; done
         let prompt_b = session_b
             .start_prompt(
                 "delivery-b",
-                "Reply exactly ROVAI_CLINE_CORE_SESSION_B. Do not use tools.",
+                "Reply exactly LOOM_CLINE_CORE_SESSION_B. Do not use tools.",
             )
             .await
             .unwrap();
-        collect_prompt(&mut receiver, &prompt_b, "ROVAI_CLINE_CORE_SESSION_B").await;
+        collect_prompt(&mut receiver, &prompt_b, "LOOM_CLINE_CORE_SESSION_B").await;
         session_b.detach().await;
         assert_eq!(
             runtime
@@ -13098,11 +13098,11 @@ while IFS= read -r ignored; do :; done
         let prompt_a = runtime
             .start_prompt(
                 "delivery-a-return",
-                "Reply exactly ROVAI_CLINE_CORE_A_RETURN. Do not use tools.",
+                "Reply exactly LOOM_CLINE_CORE_A_RETURN. Do not use tools.",
             )
             .await
             .unwrap();
-        collect_prompt(&mut receiver, &prompt_a, "ROVAI_CLINE_CORE_A_RETURN").await;
+        collect_prompt(&mut receiver, &prompt_a, "LOOM_CLINE_CORE_A_RETURN").await;
         runtime.detach().await;
         std::fs::write(
             workspace_root.join("sample.txt"),
@@ -13126,7 +13126,7 @@ while IFS= read -r ignored; do :; done
         let tool_prompt = runtime
             .start_prompt(
                 "delivery-tools",
-                "Use read_files to read sample.txt, then use apply_patch to change its only line to 'Cline Core after edit.'. Then use run_commands to execute exactly: sleep 6; printf 'ROVAI_CLINE_CORE_STDOUT\\n'; printf 'ROVAI_CLINE_CORE_STDERR\\n' >&2; exit 7 . The failure is intentional; do not retry. Report briefly.",
+                "Use read_files to read sample.txt, then use apply_patch to change its only line to 'Cline Core after edit.'. Then use run_commands to execute exactly: sleep 6; printf 'LOOM_CLINE_CORE_STDOUT\\n'; printf 'LOOM_CLINE_CORE_STDERR\\n' >&2; exit 7 . The failure is intentional; do not retry. Report briefly.",
             )
             .await
             .unwrap();
@@ -13150,7 +13150,7 @@ while IFS= read -r ignored; do :; done
             if native_prompt_id != tool_prompt {
                 continue;
             }
-            if message["method"] == "rovai/acp_prompt_completed" {
+            if message["method"] == "loom/acp_prompt_completed" {
                 assert_eq!(message["params"]["result"]["stopReason"], "end_turn");
                 break;
             }
@@ -13184,8 +13184,8 @@ while IFS= read -r ignored; do :; done
                     let text = &message["params"]["update"]["content"];
                     command_failed_with_output =
                         matches!(completed.outcome, ActionResultOutcome::Failed)
-                            && text.to_string().contains("ROVAI_CLINE_CORE_STDOUT")
-                            && text.to_string().contains("ROVAI_CLINE_CORE_STDERR");
+                            && text.to_string().contains("LOOM_CLINE_CORE_STDOUT")
+                            && text.to_string().contains("LOOM_CLINE_CORE_STDERR");
                 }
             }
         }
@@ -13280,7 +13280,7 @@ while IFS= read -r ignored; do :; done
                 ));
             }
             assert_ne!(
-                message["method"], "rovai/acp_prompt_completed",
+                message["method"], "loom/acp_prompt_completed",
                 "Cline completed before the cancel tool started: {cancel_stages:?}"
             );
             if (update["sessionUpdate"] == "tool_call"
@@ -13308,7 +13308,7 @@ while IFS= read -r ignored; do :; done
                 continue;
             };
             if native_prompt_id == cancel_prompt
-                && message["method"] == "rovai/acp_prompt_completed"
+                && message["method"] == "loom/acp_prompt_completed"
             {
                 assert_eq!(message["params"]["result"]["stopReason"], "cancelled");
                 break;
@@ -13374,11 +13374,11 @@ while IFS= read -r ignored; do :; done
         let prompt_id = cold_runtime
             .start_prompt(
                 "delivery-cold",
-                "Reply exactly ROVAI_CLINE_CORE_COLD. Do not use tools.",
+                "Reply exactly LOOM_CLINE_CORE_COLD. Do not use tools.",
             )
             .await
             .unwrap();
-        collect_prompt(&mut receiver, &prompt_id, "ROVAI_CLINE_CORE_COLD").await;
+        collect_prompt(&mut receiver, &prompt_id, "LOOM_CLINE_CORE_COLD").await;
         cold_host.shutdown().await;
     }
 
@@ -13422,7 +13422,7 @@ while IFS= read -r ignored; do :; done
                     continue;
                 }
                 let root =
-                    std::env::temp_dir().join(format!("rovai-acp-steer-{}", uuid::Uuid::new_v4()));
+                    std::env::temp_dir().join(format!("loom-acp-steer-{}", uuid::Uuid::new_v4()));
                 std::fs::create_dir_all(&root).unwrap();
                 let executable = root.join("fake-agent");
                 let requests = root.join("supplements.jsonl");
@@ -13684,7 +13684,7 @@ while IFS= read -r ignored; do :; done
                     ));
                     while let Ok(event) = receiver.try_recv() {
                         assert!(
-                            !matches!(event, AcpIncoming::Message { message, .. } if message["method"] == "rovai/acp_prompt_completed")
+                            !matches!(event, AcpIncoming::Message { message, .. } if message["method"] == "loom/acp_prompt_completed")
                         );
                     }
                     host.notify("fixture/finish", json!({})).await.unwrap();
@@ -13802,7 +13802,7 @@ while IFS= read -r ignored; do :; done
                 json!({ "error": provider_detail })
             };
             let root = std::env::temp_dir().join(format!(
-                "rovai-acp-prompt-error-{case_name}-{}",
+                "loom-acp-prompt-error-{case_name}-{}",
                 uuid::Uuid::new_v4()
             ));
             std::fs::create_dir_all(&root).unwrap();
@@ -13904,7 +13904,7 @@ while IFS= read -r ignored; do :; done
                 receiver.recv().await,
                 Some(AcpIncoming::Message { message, .. })
                     if message.get("method").and_then(Value::as_str)
-                        == Some("rovai/acp_prompt_completed")
+                        == Some("loom/acp_prompt_completed")
                         && message.pointer("/params/nativeErrorCode").and_then(Value::as_i64)
                             == Some(error_code)
                         && message.pointer("/params/inputDisposition").and_then(Value::as_str)
@@ -13921,7 +13921,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn trae_execution_uses_one_session_host_and_a_bounded_numeric_catalog() {
         let root =
-            std::env::temp_dir().join(format!("rovai-trae-agent-process-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-trae-agent-process-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("traecli");
         let invocation_log = root.join("invocations");
@@ -14051,7 +14051,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn idle_session_metadata_stays_out_of_prompt_output_and_preserves_the_session() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-idle-session-metadata-{}",
+            "loom-acp-idle-session-metadata-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -14167,7 +14167,7 @@ while IFS= read -r ignored; do :; done
     async fn real_acp_session_model_selection_respects_native_adapter_boundaries() {
         for configuration_rejected in [false, true] {
             let root = std::env::temp_dir().join(format!(
-                "rovai-acp-live-model-validation-{}",
+                "loom-acp-live-model-validation-{}",
                 uuid::Uuid::new_v4()
             ));
             std::fs::create_dir_all(&root).unwrap();
@@ -14345,7 +14345,7 @@ while IFS= read -r ignored; do :; done
                 ),
             ] {
                 let root = std::env::temp_dir()
-                    .join(format!("rovai-hermes-model-{}", uuid::Uuid::new_v4()));
+                    .join(format!("loom-hermes-model-{}", uuid::Uuid::new_v4()));
                 std::fs::create_dir_all(&root).unwrap();
                 let executable = root.join("hermes.py");
                 let log = root.join("requests.jsonl");
@@ -14529,7 +14529,7 @@ for line in sys.stdin:
             (AdapterKind::CommandCodeCli, "cancelled"),
         ] {
             let root = std::env::temp_dir().join(format!(
-                "rovai-acp-resume-quarantine-{}",
+                "loom-acp-resume-quarantine-{}",
                 uuid::Uuid::new_v4()
             ));
             std::fs::create_dir_all(&root).unwrap();
@@ -14544,8 +14544,8 @@ for line in sys.stdin:
                 &executable,
                 &format!(
                     r#"#!/bin/sh
-if [ -n "$ROVAI_COMMAND_CODE_BOOTSTRAP_ROOT" ]; then
-  printf '{{"revision":"command-code-system-bootstrap-v2","nonce":"%s","pid":%s}}' "$ROVAI_COMMAND_CODE_BOOTSTRAP_NONCE" "$$" > "$ROVAI_COMMAND_CODE_BOOTSTRAP_ROOT/ready.json"
+if [ -n "$LOOM_COMMAND_CODE_BOOTSTRAP_ROOT" ]; then
+  printf '{{"revision":"command-code-system-bootstrap-v2","nonce":"%s","pid":%s}}' "$LOOM_COMMAND_CODE_BOOTSTRAP_NONCE" "$$" > "$LOOM_COMMAND_CODE_BOOTSTRAP_ROOT/ready.json"
 fi
 IFS= read -r initialize || exit 1
 printf '%s\n' "$initialize" >> '{}'
@@ -14556,7 +14556,7 @@ printf '%s\n' '{{"jsonrpc":"2.0","id":90,"method":"session/request_permission","
 IFS= read -r quarantined_permission || exit 1
 printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"modes":{{"currentModeId":"default","availableModes":[{{"id":"default","name":"Default"}}]}}}}}}'
 prompt_id=3
-if [ -n "$ROVAI_COMMAND_CODE_BOOTSTRAP_ROOT" ]; then
+if [ -n "$LOOM_COMMAND_CODE_BOOTSTRAP_ROOT" ]; then
   IFS= read -r mode || exit 1
   printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{}}}}'
   prompt_id=4
@@ -14565,7 +14565,7 @@ sleep 0.2
 printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"session-old","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"historical"}}}}}}}}'
 printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"session-old","update":{{"sessionUpdate":"tool_call","toolCallId":"historical-tool","kind":"execute","title":"historical"}}}}}}'
 printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"session-old","update":{{"sessionUpdate":"usage_update","used":999}}}}}}'
-if [ -n "$ROVAI_COMMAND_CODE_BOOTSTRAP_ROOT" ]; then
+if [ -n "$LOOM_COMMAND_CODE_BOOTSTRAP_ROOT" ]; then
   IFS= read -r control || exit 1
   printf '%s\n' "$control" >> '{}'
   printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"session-old","update":{{"sessionUpdate":"usage_update","used":999999,"size":1000000}}}}}}'
@@ -14665,7 +14665,7 @@ while IFS= read -r ignored; do :; done
                 let text = control["params"]["prompt"][0]["text"].as_str().unwrap();
                 assert_eq!(control["method"], "session/prompt");
                 assert_eq!(
-                    serde_json::from_str::<String>(text.strip_prefix("/rovai-bootstrap ").unwrap())
+                    serde_json::from_str::<String>(text.strip_prefix("/loom-bootstrap ").unwrap())
                         .unwrap(),
                     "  Charter 中文\n\"literal\" = ${value}  "
                 );
@@ -14728,7 +14728,7 @@ while IFS= read -r ignored; do :; done
                     message,
                     ..
                 }) if message.get("method").and_then(Value::as_str)
-                    == Some("rovai/acp_prompt_completed")
+                    == Some("loom/acp_prompt_completed")
             ));
             host.shutdown().await;
 
@@ -14751,7 +14751,7 @@ while IFS= read -r ignored; do :; done
             ),
         ] {
             let root = std::env::temp_dir().join(format!(
-                "rovai-acp-history-restore-{case_name}-{}",
+                "loom-acp-history-restore-{case_name}-{}",
                 uuid::Uuid::new_v4()
             ));
             std::fs::create_dir_all(&root).unwrap();
@@ -14844,7 +14844,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn trae_completed_run_enters_lru_and_reuses_the_same_host_session() {
         let root =
-            std::env::temp_dir().join(format!("rovai-trae-warm-lru-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-trae-warm-lru-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("traecli");
         let protocol_log = root.join("protocol.jsonl");
@@ -14881,7 +14881,7 @@ while IFS= read -r ignored; do :; done
                 protocol_log.display(),
             ),
         );
-        let cli = root.join("rovai");
+        let cli = root.join("loom");
         make_executable(&cli, "#!/bin/sh\nexit 0\n");
         let endpoint = loom_core::builtin_tool_transport::LocalIpcEndpoint::UnixSocket {
             path: root.join("core.sock").to_string_lossy().into_owned(),
@@ -15070,7 +15070,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn kimi_completed_run_keeps_the_warm_session_and_idle_compaction_observer() {
         let root =
-            std::env::temp_dir().join(format!("rovai-kimi-warm-lru-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-kimi-warm-lru-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("kimi");
         let protocol_log = root.join("protocol.jsonl");
@@ -15113,7 +15113,7 @@ while IFS= read -r ignored; do :; done
         let workspace = AgentRunWorkspace::runtime_managed_path(root.to_string_lossy().to_string());
         let attachment_root = exact_attachment_root(&root);
         let external_mcp_servers = BTreeMap::from([(
-            "rovai-test".to_string(),
+            "loom-test".to_string(),
             McpServerDefinition::Stdio {
                 command: "/usr/bin/printf".to_string(),
                 args: vec!["mcp".to_string()],
@@ -15286,7 +15286,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn kimi_active_prompt_compaction_is_observed_without_polluting_public_text() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-kimi-active-prompt-compaction-{}",
+            "loom-kimi-active-prompt-compaction-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -15422,7 +15422,7 @@ while IFS= read -r ignored; do :; done
                     ..
                 } => {
                     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
-                    if method == "rovai/acp_prompt_completed" {
+                    if method == "loom/acp_prompt_completed" {
                         break;
                     }
                     if method == "session/update" {
@@ -15472,7 +15472,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn final_agent_message_uses_complete_assistant_suffix_after_last_tool_activity() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-final-assistant-suffix-{}",
+            "loom-acp-final-assistant-suffix-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -15644,7 +15644,7 @@ while IFS= read -r ignored; do :; done
     async fn leader_exit_reaps_inherited_pipes_and_preserves_buffered_response() {
         for completed in [false, true] {
             let root = std::env::temp_dir()
-                .join(format!("rovai-acp-leader-exit-{}", uuid::Uuid::new_v4()));
+                .join(format!("loom-acp-leader-exit-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             let executable = root.join("agent");
             let late = root.join("late");
@@ -16210,8 +16210,8 @@ while IFS= read -r ignored; do :; done
                 "PostCompact": [{"matcher": "manual", "hooks": []}]
             }
         });
-        append_post_compact_hook(&mut settings, "'/private/rovai' __compaction-hook")
-            .expect("Rovai hook should append");
+        append_post_compact_hook(&mut settings, "'/private/loom' __compaction-hook")
+            .expect("LOOM hook should append");
         assert_eq!(settings["managed"], true);
         assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
         assert_eq!(
@@ -16227,24 +16227,24 @@ while IFS= read -r ignored; do :; done
 
     #[test]
     fn hook_matcher_follows_runtime_lifecycle_contract() {
-        let qoder = qoder_post_compact_hook_settings("rovai hook");
+        let qoder = qoder_post_compact_hook_settings("loom hook");
         assert_eq!(qoder["hooks"]["PostCompact"][0]["matcher"], "manual|auto");
-        let codebuddy = codebuddy_compaction_hook_settings("rovai hook");
+        let codebuddy = codebuddy_compaction_hook_settings("loom hook");
         assert_eq!(codebuddy["hooks"]["SessionStart"][0]["matcher"], "compact");
     }
 
     #[test]
     fn hook_relay_command_quotes_shell_metacharacters() {
         assert_eq!(
-            quote_posix_shell_word("/tmp/Rovai's CLI"),
-            "'/tmp/Rovai'\"'\"'s CLI'"
+            quote_posix_shell_word("/tmp/LOOM's CLI"),
+            "'/tmp/LOOM'\"'\"'s CLI'"
         );
     }
 
     #[test]
     fn every_acp_session_receives_exact_attachment_and_run_tmp_roots() {
-        let root = Path::new("/tmp/rovai-camp-attachments/camp-id");
-        let run_tmp = Path::new("/tmp/rovai-process/run-tmp");
+        let root = Path::new("/tmp/loom-camp-attachments/camp-id");
+        let run_tmp = Path::new("/tmp/loom-process/run-tmp");
         assert_eq!(
             session_additional_directories(Some(root), Some(run_tmp)).unwrap(),
             vec![
@@ -16414,11 +16414,11 @@ while IFS= read -r ignored; do :; done
     #[test]
     fn warm_compatibility_matches_process_inputs_across_acp_adapters() {
         let root =
-            std::env::temp_dir().join(format!("rovai-trae-compatibility-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-trae-compatibility-{}", uuid::Uuid::new_v4()));
         let attachments = root.join("attachments");
         std::fs::create_dir_all(&attachments).unwrap();
         let attachment_authorization = ThreadOutputDirectory {
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             output_root: attachments,
         };
         let executable = root.join("traecli");
@@ -16831,7 +16831,7 @@ while IFS= read -r ignored; do :; done
     #[test]
     fn grok_resume_compatibility_fences_native_binding_inputs() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-grok-resume-compatibility-{}",
+            "loom-grok-resume-compatibility-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -17210,7 +17210,7 @@ while IFS= read -r ignored; do :; done
 
     #[test]
     fn acp_edit_request_becomes_a_stable_file_action() {
-        let root = std::env::temp_dir().join(format!("rovai-acp-action-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-acp-action-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).expect("temporary action root should exist");
         let target = root.join("source.rs");
         let request = json!({
@@ -17248,7 +17248,7 @@ while IFS= read -r ignored; do :; done
     #[test]
     fn opencode_external_directory_request_keeps_file_write_semantics() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-opencode-action-{}",
+            "loom-acp-opencode-action-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).expect("temporary action root should exist");
@@ -17291,7 +17291,7 @@ while IFS= read -r ignored; do :; done
     #[test]
     fn permission_request_reuses_the_matching_structured_tool_update() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-acp-observed-action-{}",
+            "loom-acp-observed-action-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).expect("temporary action root should exist");
@@ -17715,7 +17715,7 @@ while IFS= read -r ignored; do :; done
             );
             assert!(
                 first
-                    .pointer("/params/update/_meta/rovaiClineMutation")
+                    .pointer("/params/update/_meta/loomClineMutation")
                     .is_none()
             );
             let mut repeat = failure;

@@ -76,7 +76,7 @@ fn release_coordinates_and_checksums_admit_only_exact_stable_server_assets() {
         digest
     );
     for text in [
-        format!("{digest}  Rovai-AI.dmg\n"),
+        format!("{digest}  LOOM-AI.dmg\n"),
         format!("{digest}  {asset}\n{digest}  {asset}\n"),
         format!("bad  {asset}"),
     ] {
@@ -89,13 +89,13 @@ fn release_coordinates_and_checksums_admit_only_exact_stable_server_assets() {
 async fn update_pipeline_keeps_the_running_program_until_verified_and_durably_settled() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = std::env::temp_dir().join(format!(
-        "rovai-update-test-{}",
+        "loom-update-test-{}",
         loom_web::new_token().unwrap()
     ));
     fs::create_dir(&fixture).unwrap();
     let root = fixture.join("program");
     let data = fixture.join("data");
-    let package = fixture.join("payload/rovai-server");
+    let package = fixture.join("payload/loom-server");
     fs::create_dir_all(&root).unwrap();
     fs::create_dir_all(&data).unwrap();
     fs::create_dir_all(package.join("web-ui")).unwrap();
@@ -108,6 +108,8 @@ async fn update_pipeline_keeps_the_running_program_until_verified_and_durably_se
         env!("CARGO_PKG_VERSION")
     );
     fs::write(root.join("package-info"), &old).unwrap();
+    // A complete installed package always carries its own current program.
+    fs::write(root.join("loom-server"), "old").unwrap();
     let nested_data = root.join("data");
     fs::create_dir(&nested_data).unwrap();
     let alias = fixture.join("program-alias");
@@ -154,7 +156,7 @@ async fn update_pipeline_keeps_the_running_program_until_verified_and_durably_se
             .arg(&archive)
             .arg("-C")
             .arg(fixture.join("payload"))
-            .arg("rovai-server")
+            .arg("loom-server")
             .status()
             .unwrap()
             .success()

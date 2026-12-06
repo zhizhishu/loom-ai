@@ -620,7 +620,7 @@ mod tests {
     }
 
     fn temporary_root(label: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("rovai-unix-{label}-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-unix-{label}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         root.canonicalize().unwrap()
     }

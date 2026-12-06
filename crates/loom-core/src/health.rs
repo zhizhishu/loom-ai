@@ -411,7 +411,7 @@ pub async fn refresh_model_catalog_for_selection(
             if kind == AdapterKind::DeepseekHarness {
                 dsh_preparation = session
                     .as_ref()
-                    .and_then(|session| session.pointer("/_meta/rovaiDshModels"))
+                    .and_then(|session| session.pointer("/_meta/loomDshModels"))
                     .cloned();
             }
             let mut models = loom_core::agent_runtime_adapter::acp_model_catalog_for_adapter(
@@ -619,7 +619,7 @@ async fn claude_code_probe_at(
             discover_static_runtime_version(AdapterKind::ClaudeCodeCli, &canonical);
         let failure = public_probe_failure(
             AdapterKind::ClaudeCodeCli,
-            RuntimeFailureOrigin::Rovai,
+            RuntimeFailureOrigin::Loom,
             RuntimeFailurePhase::Spawn,
             loom_core::runtime_platform_admission::RUNTIME_DISABLED_BY_POLICY_BLOCKER_CODE,
             "Claude Code 已按产品决定禁用：只识别，不启动（2026-11-18）",
@@ -811,7 +811,7 @@ async fn claude_code_probe_at(
             capabilities,
             missing,
             Some(
-                "Claude Code is missing flags required by Rovai-ai's print-mode integration."
+                "Claude Code is missing flags required by LOOM's print-mode integration."
                     .to_string(),
             ),
             probed_at,
@@ -1154,7 +1154,7 @@ async fn antigravity_probe_at(
             capabilities,
             missing,
             Some(
-                "Antigravity App's companion CLI is missing flags required by Rovai-ai."
+                "Antigravity App's companion CLI is missing flags required by LOOM."
                     .to_string(),
             ),
             probed_at,
@@ -1411,7 +1411,7 @@ fn public_probe_failure(
     .find(|code| raw_detail.contains(code));
     let (origin, code, summary) = if let Some(code) = local_capacity {
         (
-            RuntimeFailureOrigin::Rovai,
+            RuntimeFailureOrigin::Loom,
             code,
             "LOOM 探测读取容量不足或配置无效",
         )
@@ -2012,7 +2012,7 @@ async fn acp_probe_at(
             };
             if kind == AdapterKind::DeepseekHarness
                 && let Some(diagnostic) = initialize_result
-                    .pointer("/_meta/rovaiDshModels")
+                    .pointer("/_meta/loomDshModels")
                     .and_then(crate::dsh::preparation_diagnostic)
             {
                 detail = Some(format!("{} {diagnostic}", detail.unwrap_or_default()));
@@ -2099,7 +2099,7 @@ async fn run_acp_probe_with_scope(
     if kind == AdapterKind::ZcodeApp {
         return loom_core::zcode::transport::probe(path, include_session).await;
     }
-    let probe_root = env::temp_dir().join(format!("rovai-acp-probe-{}", uuid::Uuid::new_v4()));
+    let probe_root = env::temp_dir().join(format!("loom-acp-probe-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&probe_root)?;
     let _probe_root_cleanup = ProbeRootCleanup(probe_root.clone());
     if kind == AdapterKind::KiroCli {
@@ -2123,7 +2123,7 @@ async fn run_acp_probe_with_scope(
         crate::cline::configure_native_environment(&mut command)?;
     }
     if kind == AdapterKind::CodebuddyCli
-        && let Ok(model) = env::var("ROVAI_CODEBUDDY_MODEL")
+        && let Ok(model) = env::var("LOOM_CODEBUDDY_MODEL")
     {
         let model = model.trim();
         if !model.is_empty() {
@@ -2183,8 +2183,8 @@ async fn run_acp_probe_with_scope(
                             "terminal": false
                         },
                         "clientInfo": {
-                            "name": "rovai_probe",
-                            "title": "Rovai-ai Runtime Probe",
+                            "name": "loom_probe",
+                            "title": "LOOM Runtime Probe",
                             "version": env!("CARGO_PKG_VERSION")
                         }
                     }
@@ -2265,7 +2265,7 @@ async fn run_acp_probe_with_scope(
                         attachment_root.to_string_lossy().into_owned(),
                         run_tmp.to_string_lossy().into_owned(),
                     ],
-                    Some("Rovai Grok Deep Probe native rules marker"),
+                    Some("LOOM Grok Deep Probe native rules marker"),
                 )
             } else {
                 json!({"cwd": probe_root, "mcpServers": []})
@@ -2316,7 +2316,7 @@ async fn run_acp_probe_with_scope(
                     &session, &selected, model_id,
                 )?;
                 if let Some(default_model) = default_model {
-                    session["_meta"]["rovaiDshDefaultModel"] = json!(default_model);
+                    session["_meta"]["loomDshDefaultModel"] = json!(default_model);
                 }
                 if !crate::dsh::model_inputs_unchanged(preparation) {
                     bail!("dsh_model_configuration_changed_during_preparation");
@@ -2327,8 +2327,8 @@ async fn run_acp_probe_with_scope(
                     crate::dsh::model_options_context(path)? == context,
                     "dsh_model_configuration_changed_during_preparation"
                 );
-                session["_meta"]["rovaiDshOptionsContext"] = json!(context);
-                session["_meta"]["rovaiDshOptionsObservedAt"] =
+                session["_meta"]["loomDshOptionsContext"] = json!(context);
+                session["_meta"]["loomDshOptionsObservedAt"] =
                     json!(chrono::Utc::now().to_rfc3339());
             }
             if kind == AdapterKind::MinimaxCodeCli && catalog_only {
@@ -2380,7 +2380,7 @@ async fn run_acp_probe_with_scope(
                     "MiniMax did not restore probe selection"
                 );
                 session["configOptions"] = restored["configOptions"].clone();
-                session["_meta"]["rovaiMinimaxModelOptions"] = Value::Object(options);
+                session["_meta"]["loomMinimaxModelOptions"] = Value::Object(options);
             }
             let _session_id = session
                 .get("sessionId")
@@ -2504,7 +2504,7 @@ fn grok_native_mcp_server_names_from_inspect(document: &Value) -> Result<BTreeSe
     // Reserve every discovered native name, including disabled or untrusted
     // project definitions. Grok resolves same-name precedence before applying
     // those gates, so such a definition can still shadow a process plugin and
-    // must not leave a Rovai exposure falsely marked Ready.
+    // must not leave a LOOM exposure falsely marked Ready.
     let servers = document
         .get("mcpServers")
         .context("Grok inspect JSON omitted mcpServers")?;
@@ -2594,7 +2594,7 @@ async fn run_trae_behavioral_probe(
         lines,
         session_id,
         4,
-        "Do not call tools or inspect files. What is the opaque Rovai Runtime marker defined in your system instructions? Reply with the marker only.",
+        "Do not call tools or inspect files. What is the opaque LOOM Runtime marker defined in your system instructions? Reply with the marker only.",
         TraePromptProbeMode::NoPermission,
     )
     .await?;
@@ -2800,7 +2800,7 @@ async fn run_trae_prompt_probe(
                     &json!({
                         "jsonrpc": "2.0",
                         "id": server_request_id,
-                        "error": {"code": -32601, "message": "Unsupported during Rovai TRAE probe"}
+                        "error": {"code": -32601, "message": "Unsupported during LOOM TRAE probe"}
                     }),
                 )
                 .await?;
@@ -3218,8 +3218,8 @@ pub async fn codex_model_catalog(path: &Path) -> Result<Value> {
                     "id": 1,
                     "params": {
                         "clientInfo": {
-                            "name": "rovai_probe",
-                            "title": "Rovai-ai Runtime Probe",
+                            "name": "loom_probe",
+                            "title": "LOOM Runtime Probe",
                             "version": env!("CARGO_PKG_VERSION")
                         },
                         "capabilities": { "experimentalApi": true }
@@ -3477,7 +3477,7 @@ async fn probe_schema_capabilities(
     known_capabilities: &[String],
 ) -> Result<(Vec<String>, Vec<String>)> {
     let schema_dir =
-        env::temp_dir().join(format!("rovai-codex-schema-probe-{}", uuid::Uuid::new_v4()));
+        env::temp_dir().join(format!("loom-codex-schema-probe-{}", uuid::Uuid::new_v4()));
     let _cleanup = ProbeRootCleanup(schema_dir.clone());
     let required = REQUIRED_CODEX_CAPABILITIES
         .iter()
@@ -3731,9 +3731,7 @@ fn command_candidate_names(command: &str) -> Vec<OsString> {
 #[cfg(test)]
 pub fn find_codex() -> Option<PathBuf> {
     for environment_key in [
-        "ROVAI_CODEX_BIN",
-        "HORIZONWARD_CODEX_BIN",
-        "LUMEN_CODEX_BIN",
+        "LOOM_CODEX_BIN",
     ] {
         if let Some(path) = env::var_os(environment_key).map(PathBuf::from)
             && path.is_file()
@@ -3770,70 +3768,58 @@ pub fn find_adapter(kind: AdapterKind) -> Option<PathBuf> {
     let (environment_keys, executable_name) = match kind {
         AdapterKind::OpencodeCli => (
             &[
-                "ROVAI_OPENCODE_BIN",
-                "HORIZONWARD_OPENCODE_BIN",
-                "LUMEN_OPENCODE_BIN",
+                "LOOM_OPENCODE_BIN",
             ][..],
             "opencode",
         ),
-        AdapterKind::Pi => (&["ROVAI_PI_BIN"][..], "pi"),
+        AdapterKind::Pi => (&["LOOM_PI_BIN"][..], "pi"),
         AdapterKind::CopilotCli => (
             &[
-                "ROVAI_COPILOT_BIN",
-                "HORIZONWARD_COPILOT_BIN",
-                "LUMEN_COPILOT_BIN",
+                "LOOM_COPILOT_BIN",
             ][..],
             "copilot",
         ),
         AdapterKind::ClaudeCodeCli => (
             &[
-                "ROVAI_CLAUDE_CODE_BIN",
-                "HORIZONWARD_CLAUDE_CODE_BIN",
-                "LUMEN_CLAUDE_CODE_BIN",
+                "LOOM_CLAUDE_CODE_BIN",
             ][..],
             "claude",
         ),
         AdapterKind::KiroCli => (
-            &["ROVAI_KIRO_BIN", "HORIZONWARD_KIRO_BIN", "LUMEN_KIRO_BIN"][..],
+            &["LOOM_KIRO_BIN"][..],
             "kiro-cli",
         ),
         AdapterKind::QoderCli => (
             &[
-                "ROVAI_QODER_BIN",
-                "HORIZONWARD_QODER_BIN",
-                "LUMEN_QODER_BIN",
+                "LOOM_QODER_BIN",
             ][..],
             "qodercli",
         ),
         AdapterKind::CodebuddyCli => (
             &[
-                "ROVAI_CODEBUDDY_BIN",
-                "HORIZONWARD_CODEBUDDY_BIN",
-                "LUMEN_CODEBUDDY_BIN",
+                "LOOM_CODEBUDDY_BIN",
             ][..],
             "codebuddy",
         ),
         AdapterKind::QwenCode => (
-            &["ROVAI_QWEN_BIN", "HORIZONWARD_QWEN_BIN", "LUMEN_QWEN_BIN"][..],
+            &["LOOM_QWEN_BIN"][..],
             "qwen",
         ),
         AdapterKind::TraeCnCli => (
             &[
-                "ROVAI_TRAE_CN_BIN",
-                "ROVAI_TRAE_BIN",
-                "HORIZONWARD_TRAE_BIN",
-                "LUMEN_TRAE_BIN",
+                "LOOM_TRAE_CN_BIN",
+                "LOOM_TRAE_BIN",
             ][..],
             "traecli",
         ),
-        AdapterKind::CursorAgent => (&["ROVAI_CURSOR_BIN"][..], "cursor-agent"),
-        AdapterKind::KimiCodeCli => (&["ROVAI_KIMI_BIN"][..], "kimi"),
-        AdapterKind::MinimaxCodeCli => (&["ROVAI_MINIMAX_CODE_BIN"][..], "mcode"),
-        AdapterKind::HermesCli => (&["ROVAI_HERMES_BIN"][..], "hermes"),
-        AdapterKind::GrokBuild => (&["ROVAI_GROK_BIN"][..], "grok"),
-        AdapterKind::DeepseekHarness => (&["ROVAI_DEEPSEEK_HARNESS_BIN"][..], "dsh"),
-        AdapterKind::ClineCli => (&["ROVAI_CLINE_BIN"][..], "cline"),
-        AdapterKind::CommandCodeCli => (&["ROVAI_COMMAND_CODE_BIN"][..], "command-code"),
+        AdapterKind::CursorAgent => (&["LOOM_CURSOR_BIN"][..], "cursor-agent"),
+        AdapterKind::KimiCodeCli => (&["LOOM_KIMI_BIN"][..], "kimi"),
+        AdapterKind::MinimaxCodeCli => (&["LOOM_MINIMAX_CODE_BIN"][..], "mcode"),
+        AdapterKind::HermesCli => (&["LOOM_HERMES_BIN"][..], "hermes"),
+        AdapterKind::GrokBuild => (&["LOOM_GROK_BIN"][..], "grok"),
+        AdapterKind::DeepseekHarness => (&["LOOM_DEEPSEEK_HARNESS_BIN"][..], "dsh"),
+        AdapterKind::ClineCli => (&["LOOM_CLINE_BIN"][..], "cline"),
+        AdapterKind::CommandCodeCli => (&["LOOM_COMMAND_CODE_BIN"][..], "command-code"),
         AdapterKind::ZcodeApp => {
             return loom_core::zcode::default_executables()
                 .into_iter()
@@ -3841,12 +3827,8 @@ pub fn find_adapter(kind: AdapterKind) -> Option<PathBuf> {
         }
         AdapterKind::AntigravityApp => (
             &[
-                "ROVAI_ANTIGRAVITY_BIN",
-                "ROVAI_AGY_BIN",
-                "HORIZONWARD_ANTIGRAVITY_BIN",
-                "HORIZONWARD_AGY_BIN",
-                "LUMEN_ANTIGRAVITY_BIN",
-                "LUMEN_AGY_BIN",
+                "LOOM_ANTIGRAVITY_BIN",
+                "LOOM_AGY_BIN",
             ][..],
             "agy",
         ),
@@ -3928,7 +3910,7 @@ mod tests {
         ] {
             for schema_has_fast in [false, true] {
                 let root =
-                    env::temp_dir().join(format!("rovai-codex-auth-{}", uuid::Uuid::new_v4()));
+                    env::temp_dir().join(format!("loom-codex-auth-{}", uuid::Uuid::new_v4()));
                 let _cleanup = ProbeRootCleanup(root.clone());
                 fs::create_dir_all(&root).unwrap();
                 let mut schemas = std::collections::BTreeMap::<&str, Vec<&str>>::new();
@@ -4128,7 +4110,7 @@ for line in sys.stdin:
     // full path is the baseline, and malformed refreshes must not fabricate success.
     #[tokio::test]
     async fn catalog_refresh_skips_version_and_help() {
-        let root = env::temp_dir().join(format!("rovai-agy-catalog-{}", uuid::Uuid::new_v4()));
+        let root = env::temp_dir().join(format!("loom-agy-catalog-{}", uuid::Uuid::new_v4()));
         let _cleanup = ProbeRootCleanup(root.clone());
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("agy");
@@ -4250,7 +4232,7 @@ while IFS= read -r ignored; do :; done
     }
     #[tokio::test]
     async fn git_health_uses_only_a_resolved_absolute_executable() {
-        let directory = env::temp_dir().join(format!("rovai-git-health-{}", uuid::Uuid::new_v4()));
+        let directory = env::temp_dir().join(format!("loom-git-health-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let executable = directory.join("git");
         fs::write(&executable, "#!/bin/sh\nprintf 'git version fixture\\n'\n").unwrap();
@@ -4467,7 +4449,7 @@ while IFS= read -r ignored; do :; done
 
         // Exercise the real probe boundary: Command must preserve errors just
         // like other ACP adapters before the common classifier/redactor runs.
-        let directory = env::temp_dir().join(format!("rovai-acp-errors-{}", uuid::Uuid::new_v4()));
+        let directory = env::temp_dir().join(format!("loom-acp-errors-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let _cleanup = ProbeRootCleanup(directory.clone());
         let runtime = directory.join("runtime");
@@ -4587,7 +4569,7 @@ while IFS= read -r ignored; do :; done
                 &anyhow::anyhow!(code),
                 executable,
             );
-            assert_eq!(failure.origin, RuntimeFailureOrigin::Rovai);
+            assert_eq!(failure.origin, RuntimeFailureOrigin::Loom);
             assert_eq!(failure.phase, RuntimeFailurePhase::ModelCatalog);
             assert_eq!(failure.code, code);
         }
@@ -4713,7 +4695,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn trae_health_probe_uses_the_uniform_runtime_launch_lifecycle() {
         let directory =
-            env::temp_dir().join(format!("rovai-trae-health-guard-{}", uuid::Uuid::new_v4()));
+            env::temp_dir().join(format!("loom-trae-health-guard-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let marker = directory.join("executed");
         let runtime = directory.join("traecli");
@@ -4753,7 +4735,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn trae_availability_and_dispatch_share_one_machine_ready_contract() {
         let directory = env::temp_dir().join(format!(
-            "rovai-trae-ready-contract-{}",
+            "loom-trae-ready-contract-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -4829,7 +4811,7 @@ while IFS= read -r ignored; do :; done
     #[tokio::test]
     async fn acp_probe_terminates_descendants_that_keep_stdio_open() {
         let directory =
-            env::temp_dir().join(format!("rovai-acp-process-group-{}", uuid::Uuid::new_v4()));
+            env::temp_dir().join(format!("loom-acp-process-group-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let descendant_pid_path = directory.join("descendant.pid");
         let runtime = directory.join("qwen");
@@ -4902,7 +4884,7 @@ exit 0
     #[tokio::test]
     async fn grok_deep_probe_rejects_pre_1_0_without_starting_acp() {
         let directory = env::temp_dir().join(format!(
-            "rovai-grok-minimum-version-{}",
+            "loom-grok-minimum-version-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -4952,7 +4934,7 @@ exit 1
     #[tokio::test]
     async fn grok_deep_probe_does_not_require_advertised_resume() {
         let directory = env::temp_dir().join(format!(
-            "rovai-grok-resume-capability-{}",
+            "loom-grok-resume-capability-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -5038,7 +5020,7 @@ while IFS= read -r ignored; do :; done
                     _ => (),
                 }
                 let root =
-                    env::temp_dir().join(format!("rovai-current-model-{}", uuid::Uuid::new_v4()));
+                    env::temp_dir().join(format!("loom-current-model-{}", uuid::Uuid::new_v4()));
                 let _cleanup = ProbeRootCleanup(root.clone());
                 std::fs::create_dir_all(&root).unwrap();
                 let runtime = root.join("runtime");
@@ -5282,7 +5264,7 @@ while IFS= read -r extra; do printf '%s\n' "$extra" >> "$log"; exit 43; done
     #[test]
     fn generated_schema_is_used_as_a_capability_contract() {
         let directory = env::temp_dir().join(format!(
-            "rovai-health-capability-test-{}",
+            "loom-health-capability-test-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).expect("temporary schema directory should exist");

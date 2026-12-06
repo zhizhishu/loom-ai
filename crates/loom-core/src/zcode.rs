@@ -1,5 +1,5 @@
 //! Official ZCode bundle identity and native configuration. No community CLI,
-//! credential broker, user-home copy, or provider settings owned by Rovai.
+//! credential broker, user-home copy, or provider settings owned by LOOM.
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -149,7 +149,7 @@ pub fn node_executable() -> Result<PathBuf> {
         .and_then(|(_, value)| value.map(std::ffi::OsStr::to_os_string))
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();
-    let candidates = match std::env::var_os("ROVAI_ZCODE_NODE_BIN") {
+    let candidates = match std::env::var_os("LOOM_ZCODE_NODE_BIN") {
         Some(path) => vec![PathBuf::from(path)],
         None => std::env::split_paths(&search_path)
             .filter(|path| path.is_absolute())
@@ -744,7 +744,7 @@ impl NativeConfig {
                             vec![
                                 json!("-c"),
                                 json!("cd -- \"$1\" && shift && exec \"$@\""),
-                                json!("rovai-zcode-mcp"),
+                                json!("loom-zcode-mcp"),
                                 json!(cwd),
                                 json!(command),
                             ],
@@ -973,7 +973,7 @@ fn app_provider_configuration(mut app: Value, selection: &Value) -> Result<Value
         }
         // Official App sorts provider IDs and model priorities ascending. For
         // equal priorities the canonical model ID gives a stable default; users
-        // may select any native catalog model explicitly in Rovai.
+        // may select any native catalog model explicitly in LOOM.
         if default.is_none() {
             default = models
                 .iter()
@@ -1100,7 +1100,7 @@ mod tests {
     #[test]
     fn native_layers_preserve_byok_precedence_mcp_cwd_and_catalog_authority() {
         let root =
-            std::env::temp_dir().join(format!("rovai-zcode-config-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-zcode-config-{}", uuid::Uuid::new_v4()));
         let home = root.join("home");
         let project = root.join("project");
         let cwd = project.join("nested");
@@ -1149,13 +1149,13 @@ mod tests {
         );
         let assigned = native
             .mcp_servers_with_node(
-                Some(&json!([{"name":"same","command":"rovai-server","args":[],"env":[]}])),
+                Some(&json!([{"name":"same","command":"loom-server","args":[],"env":[]}])),
                 || Ok(root.join("node.exe")),
             )
             .unwrap();
         assert_eq!(
             assigned.iter().find(|s| s["name"] == "same").unwrap()["command"],
-            "rovai-server"
+            "loom-server"
         );
         let snapshot = json!({"settings":{"model":{"current":{"providerId":"byok","modelId":"alias"},"available":[{"ref":{"providerId":"byok","modelId":"alias"},"label":"Model"},{"ref":{"providerId":"unknown","modelId":"unconfigured"}}]}}});
         let public = native.session_catalog("session", &snapshot).unwrap();
@@ -1192,7 +1192,7 @@ mod tests {
         }
         // Official terminal /login writes these Coding Plan provider shapes.
         // Account login and manual BYOK share the native config carrier; no
-        // caller-supplied key or separate Rovai provider record is required.
+        // caller-supplied key or separate LOOM provider record is required.
         for (provider, endpoint) in [
             ("zai", "https://api.z.ai/api/anthropic"),
             ("bigmodel", "https://open.bigmodel.cn/api/anthropic"),

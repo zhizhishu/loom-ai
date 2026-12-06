@@ -29,7 +29,7 @@ use crate::platform::private_storage::{
 };
 
 pub const MCP_SCHEMA_VERSION: u32 = 2;
-pub const PRESERVE_STORED_VALUE_MARKER: &str = "__ROVAI_PRESERVE_STORED_VALUE__";
+pub const PRESERVE_STORED_VALUE_MARKER: &str = "__LOOM_PRESERVE_STORED_VALUE__";
 pub(crate) const READ_ONLY_MASK: &str = "********";
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 const MAX_SERVERS: usize = 128;
@@ -42,15 +42,15 @@ const MAX_STRING_BYTES: usize = 64 * 1024;
 pub struct McpConfigFile {
     #[serde(default)]
     pub mcp_servers: BTreeMap<String, McpServerDefinition>,
-    #[serde(rename = "_rovai")]
-    pub rovai: McpRovaiMetadata,
+    #[serde(rename = "_loom")]
+    pub loom: McpLoomMetadata,
 }
 
 impl McpConfigFile {
     fn empty() -> Self {
         Self {
             mcp_servers: BTreeMap::new(),
-            rovai: McpRovaiMetadata {
+            loom: McpLoomMetadata {
                 schema_version: MCP_SCHEMA_VERSION,
                 servers: BTreeMap::new(),
                 assignments: Vec::new(),
@@ -59,7 +59,7 @@ impl McpConfigFile {
     }
 
     fn metadata_by_id(&self, server_id: &str) -> Option<(&String, &McpServerMetadata)> {
-        self.rovai
+        self.loom
             .servers
             .iter()
             .find(|(_, metadata)| metadata.server_id == server_id)
@@ -67,15 +67,15 @@ impl McpConfigFile {
 
     fn metadata_by_id_mut(&mut self, server_id: &str) -> Option<(String, &mut McpServerMetadata)> {
         let name =
-            self.rovai.servers.iter().find_map(|(name, metadata)| {
+            self.loom.servers.iter().find_map(|(name, metadata)| {
                 (metadata.server_id == server_id).then(|| name.clone())
             })?;
-        let metadata = self.rovai.servers.get_mut(&name)?;
+        let metadata = self.loom.servers.get_mut(&name)?;
         Some((name, metadata))
     }
 
     fn assignment_ids(&self, server_id: &str) -> Vec<String> {
-        self.rovai
+        self.loom
             .assignments
             .iter()
             .filter(|assignment| assignment.server_id == server_id)
@@ -86,7 +86,7 @@ impl McpConfigFile {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct McpRovaiMetadata {
+pub struct McpLoomMetadata {
     pub schema_version: u32,
     pub servers: BTreeMap<String, McpServerMetadata>,
     #[serde(default)]
@@ -387,8 +387,8 @@ impl McpConfigStore {
 
     pub fn default_path() -> Result<PathBuf> {
         let home = dirs::home_dir()
-            .context("could not determine the home directory for ~/.rovai/mcp.json")?;
-        Ok(home.join(".rovai").join("mcp.json"))
+            .context("could not determine the home directory for ~/.loom/mcp.json")?;
+        Ok(home.join(".loom").join("mcp.json"))
     }
 
     pub fn path(&self) -> &Path {
@@ -422,10 +422,10 @@ impl McpConfigStore {
         let Some(Value::Object(mut mcp_servers)) = document.remove("mcpServers") else {
             return self.reset_invalid_pre_release_config();
         };
-        let Some(Value::Object(mut rovai)) = document.remove("_rovai") else {
+        let Some(Value::Object(mut loom)) = document.remove("_loom") else {
             return self.reset_invalid_pre_release_config();
         };
-        let Some(Value::Object(server_metadata)) = rovai.get_mut("servers") else {
+        let Some(Value::Object(server_metadata)) = loom.get_mut("servers") else {
             return self.reset_invalid_pre_release_config();
         };
 
@@ -452,7 +452,7 @@ impl McpConfigStore {
                 mcp_servers.remove(name);
                 server_metadata.remove(name);
             }
-            let Some(Value::Array(assignments)) = rovai.get_mut("assignments") else {
+            let Some(Value::Array(assignments)) = loom.get_mut("assignments") else {
                 return self.reset_invalid_pre_release_config();
             };
             assignments.retain(|assignment| {
@@ -462,7 +462,7 @@ impl McpConfigStore {
         }
 
         document.insert("mcpServers".to_string(), Value::Object(mcp_servers));
-        document.insert("_rovai".to_string(), Value::Object(rovai));
+        document.insert("_loom".to_string(), Value::Object(loom));
         let mut config = match serde_json::from_value::<McpConfigFile>(Value::Object(document)) {
             Ok(config) => config,
             Err(_) => return self.reset_invalid_pre_release_config(),
@@ -502,7 +502,7 @@ impl McpConfigStore {
                 })
         })?;
         let mut changed = false;
-        for assignment in &mut config.rovai.assignments {
+        for assignment in &mut config.loom.assignments {
             if let Some(current) = mappings.get(&assignment.agent_id) {
                 assignment.agent_id = current.clone();
                 changed = true;
@@ -630,11 +630,11 @@ impl McpConfigStore {
                 metadata.risk_acknowledged = true;
             }
             config
-                .rovai
+                .loom
                 .assignments
                 .retain(|assignment| assignment.server_id != params.server_id);
             config
-                .rovai
+                .loom
                 .assignments
                 .extend(members.into_iter().map(|agent_id| McpAssignment {
                     server_id: params.server_id.clone(),
@@ -707,7 +707,7 @@ impl McpConfigStore {
                 )]));
             }
             config.mcp_servers.insert(name.clone(), definition);
-            config.rovai.servers.insert(
+            config.loom.servers.insert(
                 name,
                 McpServerMetadata {
                     server_id: Uuid::new_v4().to_string(),
@@ -741,7 +741,7 @@ impl McpConfigStore {
                 MutationError::Invalid(vec![McpConfigIssue::new(
                     "mcp.metadata_parity_invalid",
                     "MCP Server metadata no longer matches its definition",
-                    Some("_rovai.servers".to_string()),
+                    Some("_loom.servers".to_string()),
                 )])
             })?;
             let (new_name, definition) = parse_single_public_entry(
@@ -773,9 +773,9 @@ impl McpConfigStore {
                 BTreeSet::new()
             };
             config.mcp_servers.remove(&old_name);
-            config.rovai.servers.remove(&old_name);
+            config.loom.servers.remove(&old_name);
             config.mcp_servers.insert(new_name.clone(), definition);
-            config.rovai.servers.insert(new_name, metadata);
+            config.loom.servers.insert(new_name, metadata);
             Ok(Some(affected))
         })
     }
@@ -844,7 +844,7 @@ impl McpConfigStore {
                 server_id: params.server_id.clone(),
                 agent_id: params.agent_id.clone(),
             };
-            let exists = config.rovai.assignments.contains(&assignment);
+            let exists = config.loom.assignments.contains(&assignment);
             if exists == params.assigned {
                 return Ok(None);
             }
@@ -865,10 +865,10 @@ impl McpConfigStore {
                     .risk_acknowledged = true;
             }
             if params.assigned {
-                config.rovai.assignments.push(assignment);
+                config.loom.assignments.push(assignment);
             } else {
                 config
-                    .rovai
+                    .loom
                     .assignments
                     .retain(|current| current != &assignment);
             }
@@ -901,9 +901,9 @@ impl McpConfigStore {
                 BTreeSet::new()
             };
             config.mcp_servers.remove(&name);
-            config.rovai.servers.remove(&name);
+            config.loom.servers.remove(&name);
             config
-                .rovai
+                .loom
                 .assignments
                 .retain(|assignment| assignment.server_id != params.server_id);
             Ok(Some(affected))
@@ -961,7 +961,7 @@ impl McpConfigStore {
                             )]));
                         }
                         config.mcp_servers.insert(name.clone(), definition);
-                        config.rovai.servers.insert(
+                        config.loom.servers.insert(
                             name,
                             McpServerMetadata {
                                 server_id: Uuid::new_v4().to_string(),
@@ -1009,9 +1009,9 @@ impl McpConfigStore {
                             affected.extend(config.assignment_ids(&server_id));
                         }
                         config.mcp_servers.remove(&old_name);
-                        config.rovai.servers.remove(&old_name);
+                        config.loom.servers.remove(&old_name);
                         config.mcp_servers.insert(name.clone(), definition);
-                        config.rovai.servers.insert(name, metadata);
+                        config.loom.servers.insert(name, metadata);
                         changed = true;
                     }
                 }
@@ -1202,7 +1202,7 @@ impl McpConfigStore {
                 .iter()
                 .map(|(name, definition)| -> Result<McpServerView> {
                     let metadata = config
-                        .rovai
+                        .loom
                         .servers
                         .get(name)
                         .context("MCP metadata parity was lost")?;
@@ -1496,27 +1496,27 @@ fn materialize_preserved_values(
 }
 
 fn normalize_config(config: &mut McpConfigFile) {
-    config.rovai.assignments.sort();
-    config.rovai.assignments.dedup();
+    config.loom.assignments.sort();
+    config.loom.assignments.dedup();
 }
 
 fn prune_unknown_assignments(config: &mut McpConfigFile, known_agent_ids: &BTreeSet<String>) {
     config
-        .rovai
+        .loom
         .assignments
         .retain(|assignment| known_agent_ids.contains(&assignment.agent_id));
 }
 
 fn validate_config(config: &McpConfigFile) -> Vec<McpConfigIssue> {
     let mut issues = Vec::new();
-    if config.rovai.schema_version != MCP_SCHEMA_VERSION {
+    if config.loom.schema_version != MCP_SCHEMA_VERSION {
         issues.push(McpConfigIssue::new(
             "mcp.unsupported_schema_version",
             format!(
                 "Unsupported MCP schema version {}; expected {}",
-                config.rovai.schema_version, MCP_SCHEMA_VERSION
+                config.loom.schema_version, MCP_SCHEMA_VERSION
             ),
-            Some("_rovai.schemaVersion".to_string()),
+            Some("_loom.schemaVersion".to_string()),
         ));
     }
     if config.mcp_servers.len() > MAX_SERVERS {
@@ -1527,12 +1527,12 @@ fn validate_config(config: &McpConfigFile) -> Vec<McpConfigIssue> {
         ));
     }
     let definition_names = config.mcp_servers.keys().collect::<BTreeSet<_>>();
-    let metadata_names = config.rovai.servers.keys().collect::<BTreeSet<_>>();
+    let metadata_names = config.loom.servers.keys().collect::<BTreeSet<_>>();
     if definition_names != metadata_names {
         issues.push(McpConfigIssue::new(
             "mcp.metadata_parity_invalid",
-            "mcpServers and _rovai.servers must contain exactly the same names",
-            Some("_rovai.servers".to_string()),
+            "mcpServers and _loom.servers must contain exactly the same names",
+            Some("_loom.servers".to_string()),
         ));
     }
     let mut folded_names = BTreeSet::new();
@@ -1556,44 +1556,44 @@ fn validate_config(config: &McpConfigFile) -> Vec<McpConfigIssue> {
                     issue
                 }),
         );
-        if let Some(metadata) = config.rovai.servers.get(name) {
+        if let Some(metadata) = config.loom.servers.get(name) {
             if Uuid::parse_str(&metadata.server_id).is_err() {
                 issues.push(McpConfigIssue::new(
                     "mcp.server_id_invalid",
                     "MCP Server ID must be an opaque UUID",
-                    Some(format!("_rovai.servers.{name}.serverId")),
+                    Some(format!("_loom.servers.{name}.serverId")),
                 ));
             }
             if !server_ids.insert(metadata.server_id.clone()) {
                 issues.push(McpConfigIssue::new(
                     "mcp.server_id_duplicate",
                     "MCP Server IDs must be unique",
-                    Some(format!("_rovai.servers.{name}.serverId")),
+                    Some(format!("_loom.servers.{name}.serverId")),
                 ));
             }
         }
     }
     let mut assignments = BTreeSet::new();
-    for assignment in &config.rovai.assignments {
+    for assignment in &config.loom.assignments {
         if !server_ids.contains(&assignment.server_id) {
             issues.push(McpConfigIssue::new(
                 "mcp.assignment_server_missing",
                 "MCP Assignment references an unknown Server ID",
-                Some("_rovai.assignments".to_string()),
+                Some("_loom.assignments".to_string()),
             ));
         }
         if assignment.agent_id.trim().is_empty() {
             issues.push(McpConfigIssue::new(
                 "mcp.assignment_agent_invalid",
                 "MCP Assignment requires an Agent ID",
-                Some("_rovai.assignments".to_string()),
+                Some("_loom.assignments".to_string()),
             ));
         }
         if !assignments.insert((assignment.server_id.clone(), assignment.agent_id.clone())) {
             issues.push(McpConfigIssue::new(
                 "mcp.assignment_duplicate",
                 "MCP Assignments must be unique",
-                Some("_rovai.assignments".to_string()),
+                Some("_loom.assignments".to_string()),
             ));
         }
     }
@@ -2008,8 +2008,8 @@ mod slow_tests {
     use super::*;
 
     fn temporary_store(name: &str) -> (PathBuf, McpConfigStore) {
-        let root = std::env::temp_dir().join(format!("rovai-mcp-{name}-{}", Uuid::new_v4()));
-        let store = McpConfigStore::new(root.join(".rovai/mcp.json"));
+        let root = std::env::temp_dir().join(format!("loom-mcp-{name}-{}", Uuid::new_v4()));
+        let store = McpConfigStore::new(root.join(".loom/mcp.json"));
         (root, store)
     }
 
@@ -2048,7 +2048,7 @@ mod slow_tests {
                 env: BTreeMap::new(),
             },
         );
-        config.rovai.servers.insert(
+        config.loom.servers.insert(
             name.to_string(),
             McpServerMetadata {
                 server_id: Uuid::new_v4().to_string(),
@@ -2084,11 +2084,11 @@ mod slow_tests {
             assert!(!view.permission_issue);
             assert!(view.servers.is_empty());
             assert_eq!(view.public_config_json, "{\n  \"mcpServers\": {}\n}\n");
-            assert!(!view.public_config_json.contains("_rovai"));
+            assert!(!view.public_config_json.contains("_loom"));
             let raw = fs::read_to_string(store.path()).unwrap();
             assert_eq!(
                 raw,
-                "{\n  \"mcpServers\": {},\n  \"_rovai\": {\n    \"schemaVersion\": 2,\n    \"servers\": {},\n    \"assignments\": []\n  }\n}\n"
+                "{\n  \"mcpServers\": {},\n  \"_loom\": {\n    \"schemaVersion\": 2,\n    \"servers\": {},\n    \"assignments\": []\n  }\n}\n"
             );
             #[cfg(unix)]
             assert_eq!(
@@ -2106,14 +2106,14 @@ mod slow_tests {
         let (root, store) = temporary_store("agent-id-migration");
         let mut config = config_with_server("docs", McpServerSource::User, McpRiskLevel::Standard);
         let server_id = config
-            .rovai
+            .loom
             .servers
             .values()
             .next()
             .unwrap()
             .server_id
             .clone();
-        config.rovai.assignments = vec![McpAssignment {
+        config.loom.assignments = vec![McpAssignment {
             server_id: server_id.clone(),
             agent_id: "agent-muwa".to_string(),
         }];
@@ -2129,9 +2129,9 @@ mod slow_tests {
         );
         let migrated = store.load().unwrap().config.unwrap();
         assert_eq!(migrated.mcp_servers, config.mcp_servers);
-        assert_eq!(migrated.rovai.servers, config.rovai.servers);
+        assert_eq!(migrated.loom.servers, config.loom.servers);
         assert_eq!(
-            migrated.rovai.assignments,
+            migrated.loom.assignments,
             [McpAssignment {
                 server_id,
                 agent_id: "agent_2".to_string(),
@@ -2160,7 +2160,7 @@ mod slow_tests {
                 "context7": {"url": "https://user.example/mcp"},
                 "playwright": {"command": "imported-browser"}
               },
-              "_rovai": {
+              "_loom": {
                 "schemaVersion": 2,
                 "servers": {
                   "builtin-renamed": {
@@ -2204,7 +2204,7 @@ mod slow_tests {
             ["context7".to_string(), "playwright".to_string()]
         );
         assert_eq!(
-            migrated.rovai.assignments,
+            migrated.loom.assignments,
             [
                 McpAssignment {
                     server_id: "22222222-2222-4222-8222-222222222222".to_string(),
@@ -2363,7 +2363,7 @@ mod slow_tests {
 
     #[test]
     fn duplicate_keys_case_conflicts_and_unknown_definition_fields_fail_closed() {
-        let duplicate = br#"{"mcpServers":{"docs":{"command":"a"},"docs":{"command":"b"}},"_rovai":{"schemaVersion":2,"servers":{},"assignments":[]}}"#;
+        let duplicate = br#"{"mcpServers":{"docs":{"command":"a"},"docs":{"command":"b"}},"_loom":{"schemaVersion":2,"servers":{},"assignments":[]}}"#;
         assert!(parse_json_no_duplicates::<McpConfigFile>(duplicate).is_err());
 
         let (root, store) = temporary_store("invalid-public");

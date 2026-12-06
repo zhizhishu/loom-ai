@@ -596,7 +596,7 @@ mod tests {
     // This owner covers the new in-process transport lifetime, which the existing
     // stdio subprocess tests cannot exercise.
     fn transport() -> (CoreService, CoreRunner) {
-        let root = std::env::temp_dir().join("rovai-in-process-transport-no-io");
+        let root = std::env::temp_dir().join("loom-in-process-transport-no-io");
         embedded(
             CoreConfig {
                 data_dir: root.join("data"),

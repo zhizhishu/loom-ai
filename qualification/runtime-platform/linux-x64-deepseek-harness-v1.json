@@ -1,4 +1,5 @@
 {
+  "nomenclatureNote": "LOOM labels and product identifiers are editorial normalization only; the capture date, tested revision, source paths, source digests and recorded scope remain historical. This is not a new runtime qualification.",
   "schemaVersion": 1,
   "evidenceId": "linux-x64-deepseek-harness-v1",
   "capturedAt": "2026-09-17",
@@ -21,7 +22,7 @@
     "protocol": "acp-v1",
     "bridgeVersion": "0.0.1",
     "nodeVersion": "24.21.0",
-    "launch": "dsh --profile acp --patch <private-rovai-patch>",
+    "launch": "dsh --profile acp --patch <private-loom-patch>",
     "package": "@deepseek-ai/dsh@0.1.5-rc.2",
     "packageIntegrity": "sha512-8Xc8hCQHcIWRmTCVU/xZdp6/qMsWMeAd2ObChKDEsfhUPJFXx6H0lgeb1DxUMD86HZrrVN+1bCvn1ppjZ/fOxw==",
     "executableFingerprint": "sha256:0ff7f1d72c4e0cbe14001709c81e20a04b70464118a7f78568952988e28f2ac5",
@@ -66,7 +67,7 @@
       "externalMcp": {
         "runtimeEvidence": "Verified",
         "implementation": "Implemented",
-        "result": "Whole-definition RovaiWins projection, Host update and fencing, exact Session resume, adjacent isolation, unassign, reassign, delete and native restoration passed through real DSH/Core MCP lifecycle; deterministic model fixture produced three native effects and zero Core-synthesized approvals."
+        "result": "Whole-definition LoomWins projection, Host update and fencing, exact Session resume, adjacent isolation, unassign, reassign, delete and native restoration passed through real DSH/Core MCP lifecycle; deterministic model fixture produced three native effects and zero Core-synthesized approvals."
       },
       "toolActionCommandOutput": {
         "runtimeEvidence": "Verified",
@@ -83,7 +84,7 @@
         "implementation": "Implemented",
         "result": "Frozen sandbox and approval values; real workspace-write file and Bash inside the workspace succeed, outside writes fail, read-only writes and Bash fail, and cancelled Shell produces no delayed file after 32 seconds."
       },
-      "builtinRovaiCli": {
+      "builtinLoomCli": {
         "runtimeEvidence": "Verified",
         "implementation": "Implemented",
         "result": "Current contract-v25 all 22 operations, 70 evidence rows and 35 output samples through native Bash and bundled CLI; three input sources, A2A, Gather, history and attachments, initial and successor Run lease fencing, and original Session continuation."

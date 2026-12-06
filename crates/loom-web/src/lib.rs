@@ -70,7 +70,17 @@ use tokio::{
     task::JoinHandle,
 };
 
-pub const HOST_WEB_PROTOCOL_VERSION: u32 = 5;
+pub const HOST_WEB_PROTOCOL_VERSION: u32 = 6;
+
+/// The one wire-version admission for both Host/Web login entries.
+///
+/// The brand hard cut is destructive: a client that still sends the pre-rename
+/// version 5 is refused at login with `protocol_incompatible` instead of being
+/// served under a namespace that no longer exists. This is exact equality, never
+/// a range or a floor, so no older or newer version is admitted by accident.
+pub(crate) fn host_web_protocol_admitted(version: u32) -> bool {
+    version == HOST_WEB_PROTOCOL_VERSION
+}
 
 /// How this Web boundary was deployed.
 ///
@@ -1228,7 +1238,7 @@ async fn login(
     if !state.deployment.is_personal() {
         return error(StatusCode::NOT_FOUND, "resource_not_found");
     }
-    if body.protocol_version != HOST_WEB_PROTOCOL_VERSION {
+    if !host_web_protocol_admitted(body.protocol_version) {
         return error(StatusCode::CONFLICT, "protocol_incompatible");
     }
     let grant = match state
@@ -1278,7 +1288,7 @@ async fn redeem_login_ticket(
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, "invalid_login");
     };
-    if body.protocol_version != HOST_WEB_PROTOCOL_VERSION {
+    if !host_web_protocol_admitted(body.protocol_version) {
         return error(StatusCode::CONFLICT, "protocol_incompatible");
     }
     let grant = match state.sessions.authorize_ticket(&body.ticket) {
@@ -2602,7 +2612,7 @@ async fn static_file(state: &WebState, relative: &str) -> Response {
                     return error(StatusCode::INTERNAL_SERVER_ERROR, "invalid_web_entry");
                 };
                 html.replace(
-                    "__ROVAI_HOST_KIND__",
+                    "__LOOM_HOST_KIND__",
                     if state.channels.is_some() {
                         "desktop"
                     } else {
@@ -3465,10 +3475,27 @@ async fn auth_me_credential_delete(
 #[cfg(test)]
 mod tests {
     use super::{
-        CURSOR_MAX_LEN, EVENT_LOG_CAPACITY, EventCursor, EventLog, HubEvent, Method, event_id,
-        is_settings_deep_link, json, last_event_id, parse_cursor,
+        CURSOR_MAX_LEN, EVENT_LOG_CAPACITY, EventCursor, EventLog, HOST_WEB_PROTOCOL_VERSION,
+        HubEvent, Method, event_id, host_web_protocol_admitted, is_settings_deep_link, json,
+        last_event_id, parse_cursor,
     };
     use axum::http::{HeaderMap, HeaderValue};
+
+    // The brand hard cut raises the Host/Web wire version, so both login entries
+    // must refuse the pre-rename 5 and admit only the current one. Behaviour is
+    // asserted through the same predicate the handlers call; no range or floor may
+    // creep in, and a future bump must come with its own explicit expectation.
+    #[test]
+    fn host_web_protocol_admission_refuses_the_pre_rename_five() {
+        assert_eq!(HOST_WEB_PROTOCOL_VERSION, 6);
+        assert!(host_web_protocol_admitted(HOST_WEB_PROTOCOL_VERSION));
+        for refused in [5, 4, 7, 0, u32::MAX] {
+            assert!(
+                !host_web_protocol_admitted(refused),
+                "wire version {refused} must be refused at login"
+            );
+        }
+    }
 
     // New HTTP seam owner: real JSON extraction, error/status mapping and shared
     // issuance/reset fence. Store owns the input matrix; no Core/service fixture.

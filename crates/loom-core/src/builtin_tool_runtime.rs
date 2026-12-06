@@ -17,7 +17,7 @@ use loom_core::{
     builtin_tool_transport::{
         BUILTIN_TOOL_CONTRACT_VERSION, BUILTIN_TOOL_IPC_PROTOCOL_VERSION, BuiltinToolAuth,
         BuiltinToolCliContext, BuiltinToolInvocationEnvelope, BuiltinToolLeaseContext,
-        LocalIpcEndpoint, ROVAI_AGENT_CLI_ENV, ROVAI_CLI_CONTEXT_ENV, ROVAI_RUN_TMP_ENV,
+        LocalIpcEndpoint, LOOM_AGENT_CLI_ENV, LOOM_CLI_CONTEXT_ENV, LOOM_RUN_TMP_ENV,
     },
     command::canonical_json_digest,
     team_tool::BuiltinToolBindingCredential,
@@ -149,7 +149,7 @@ impl BuiltinToolProcessConfig {
         core_endpoint.validate()?;
         if remote_process.is_none() && !cli_executable.is_file() {
             bail!(
-                "bundled Rovai Agent CLI is unavailable: {}",
+                "bundled LOOM Agent CLI is unavailable: {}",
                 cli_executable.display()
             );
         }
@@ -272,7 +272,7 @@ impl BuiltinToolProcessConfig {
             .inner
             .cli_executable
             .parent()
-            .context("Rovai Agent CLI has no parent directory")?;
+            .context("LOOM Agent CLI has no parent directory")?;
         let current_path = command
             .as_std()
             .get_envs()
@@ -288,9 +288,9 @@ impl BuiltinToolProcessConfig {
         let path = std::env::join_paths(paths).context("failed to construct Runtime CLI PATH")?;
         command
             .env("PATH", path)
-            .env(ROVAI_AGENT_CLI_ENV, &self.inner.cli_executable)
-            .env(ROVAI_CLI_CONTEXT_ENV, context_path)
-            .env(ROVAI_RUN_TMP_ENV, &self.inner.run_tmp);
+            .env(LOOM_AGENT_CLI_ENV, &self.inner.cli_executable)
+            .env(LOOM_CLI_CONTEXT_ENV, context_path)
+            .env(LOOM_RUN_TMP_ENV, &self.inner.run_tmp);
         Ok(())
     }
 
@@ -931,7 +931,7 @@ pub(crate) fn bundled_cli_executable() -> Result<PathBuf> {
         .parent()
         .context("loom-core executable has no parent directory")?;
     // The bundled Agent CLI ships beside the Core as the `loom` program. Its
-    // `--version` first field stays the frozen `rovai` contract token.
+    // `--version` first field stays the frozen `loom` contract token.
     let name: OsString = if cfg!(windows) {
         "loom.exe".into()
     } else {
@@ -976,7 +976,7 @@ pub(crate) fn builtin_tool_endpoint() -> LocalIpcEndpoint {
             {
                 LocalIpcEndpoint::WindowsNamedPipe {
                     name: format!(
-                        r"\\.\pipe\rovai-ai-{}-{}",
+                        r"\\.\pipe\loom-ai-{}-{}",
                         std::process::id(),
                         uuid::Uuid::new_v4()
                     ),
@@ -986,7 +986,7 @@ pub(crate) fn builtin_tool_endpoint() -> LocalIpcEndpoint {
             {
                 LocalIpcEndpoint::UnixSocket {
                     path: PathBuf::from("/tmp")
-                        .join(format!("rovai-builtin-{}", std::process::id()))
+                        .join(format!("loom-builtin-{}", std::process::id()))
                         .join("core.sock")
                         .to_string_lossy()
                         .into_owned(),
@@ -1002,7 +1002,7 @@ pub(crate) fn request_digest(
     send_input_file_path: Option<&str>,
 ) -> Result<String> {
     let mut request = json!({
-        "domain": "rovai.builtin-tool-request.v1",
+        "domain": "loom.builtin-tool-request.v1",
         "operation": crate::thread_compat::stored_operation(operation),
         "input": crate::thread_compat::stored_builtin_input(operation, input)?,
     });
@@ -1167,7 +1167,7 @@ mod tests {
     async fn lease_rotates_fences_and_replays_exact_request() {
         let legacy = json!({"campId":"same-id", "thread":"same-message", "limit":20});
         let current = json!({"threadId":"same-id", "replyChain":"same-message", "limit":20});
-        let expected = canonical_json_digest(&json!({"domain":"rovai.builtin-tool-request.v1", "operation":"camp.read", "input":legacy})).unwrap();
+        let expected = canonical_json_digest(&json!({"domain":"loom.builtin-tool-request.v1", "operation":"camp.read", "input":legacy})).unwrap();
         assert_eq!(
             request_digest("camp.read", &legacy, None).unwrap(),
             expected
@@ -1180,7 +1180,7 @@ mod tests {
             request_digest("thread.read", &json!({"campId":"a","threadId":"a"}), None).is_err()
         );
         let root =
-            std::env::temp_dir().join(format!("rovai-builtin-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-builtin-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let endpoint = LocalIpcEndpoint::UnixSocket {
             path: root.join("core.sock").to_string_lossy().into_owned(),
@@ -1540,7 +1540,7 @@ mod tests {
     #[tokio::test]
     async fn run_tmp_cleanup_does_not_hold_the_global_invocation_gate() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-builtin-cleanup-lock-test-{}",
+            "loom-builtin-cleanup-lock-test-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();

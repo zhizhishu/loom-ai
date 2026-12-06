@@ -982,7 +982,7 @@ pub fn resolve_managed_attachment_path(
         .context("Managed Attachment is unavailable")?;
     let relative = validate_root_relative_path(&relative)?;
     let root: String =
-        connection.query_row("SELECT rovai_runtime_camp_files_root()", [], |row| {
+        connection.query_row("SELECT loom_runtime_camp_files_root()", [], |row| {
             row.get(0)
         })?;
     Ok(PathBuf::from(root)
@@ -1474,7 +1474,7 @@ mod tests {
 
     fn fixture() -> (Database, PathBuf, String) {
         let directory =
-            std::env::temp_dir().join(format!("rovai-managed-attachment-v2-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-managed-attachment-v2-{}", Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
         let runtime_root = directory.join("runtime-files");
         let view = ThreadAttachmentViewStore::for_isolated_test_root(&runtime_root).unwrap();

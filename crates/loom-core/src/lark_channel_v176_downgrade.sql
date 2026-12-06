@@ -127,4 +127,4 @@ CREATE INDEX automation_notification_claim_idx
                 WHERE status IN ('pending', 'attempting');
 
 DELETE FROM schema_migration WHERE version=176;
-UPDATE rovai_data_contract SET contract_version='v1.71', projection_schema_version=125 WHERE singleton=1;
+UPDATE loom_data_contract SET contract_version='v1.71', projection_schema_version=125 WHERE singleton=1;

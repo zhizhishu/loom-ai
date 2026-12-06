@@ -1,4 +1,5 @@
 {
+  "nomenclatureNote": "LOOM labels and product identifiers are editorial normalization only; the capture date, tested revision, source paths, source digests and recorded scope remain historical. This is not a new runtime qualification.",
   "schemaVersion": 1,
   "evidenceId": "windows-x64-deepseek-harness-v1",
   "capturedAt": "2026-09-17",
@@ -78,7 +79,7 @@
         "implementation": "Implemented",
         "result": "All six frozen sandbox and approval combinations passed with native PowerShell and file tools. Post-compaction workspace-write plus never denied an owned out-of-workspace write with zero side effects and zero synthetic Approvals."
       },
-      "builtinRovaiCli": {
+      "builtinLoomCli": {
         "runtimeEvidence": "Verified",
         "implementation": "Implemented",
         "result": "Current contract-v25 and ipc-v2 passed all 22 catalog operations, 70 evidence rows and 35 output-reduction samples through the native terminal, including three input sources, exact addressing, Gather, history, attachments and initial/successor Run lease fencing."
@@ -137,7 +138,7 @@
       "windowsManagedProcess": "12 passed; 7 subprocess helper tests ignored by design",
       "processIdentityNodeOwners": "3 passed",
       "rustfmt": "passed",
-      "cargoCheckRovaiCore": "passed",
+      "cargoCheckLoomCore": "passed",
       "nodeSyntax": "passed for all changed qualification scripts",
       "realFileOperationMatrix": "passed",
       "realCommandOutputMatrix": "passed",

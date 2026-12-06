@@ -193,7 +193,7 @@ pub enum ServerMessage {
         args: Vec<String>,
         cwd: String,
         env: Vec<(String, String)>,
-        /// Per-run credential for the `rovai` shim. Not the node token.
+        /// Per-run credential for the `loom` shim. Not the node token.
         shim_token: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bundle: Option<run_bundle::RunBundleV1>,

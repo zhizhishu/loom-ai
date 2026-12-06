@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::db::Database;
 
 pub(crate) const COMMAND_RESULT_STORAGE_MARKER_JSON: &str =
-    r#"{"_rovaiStorage":"command-result-columns-v1"}"#;
+    r#"{"_loomStorage":"command-result-columns-v1"}"#;
 const COMMAND_RESULT_STORAGE_MARKER: &str = "command-result-columns-v1";
 
 pub(crate) mod sealed {
@@ -540,7 +540,7 @@ pub(crate) fn project_persisted_command_result_event_payload(
         .context("failed to decode persisted command result event payload")?;
     let Some(marker) = stored_payload
         .as_object()
-        .and_then(|object| object.get("_rovaiStorage"))
+        .and_then(|object| object.get("_loomStorage"))
     else {
         return Ok(stored_payload);
     };
@@ -708,7 +708,7 @@ mod tests {
     }
 
     fn database() -> (Database, std::path::PathBuf) {
-        let directory = std::env::temp_dir().join(format!("rovai-command-test-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-command-test-{}", Uuid::new_v4()));
         let database = Database::open(&directory).expect("database should open");
         (database, directory)
     }
@@ -934,7 +934,7 @@ mod tests {
 
         for (payload_json, command_type, status, code, result_json, entity_type, entity_id) in [
             (
-                r#"{"_rovaiStorage":"command-result-columns-v2"}"#,
+                r#"{"_loomStorage":"command-result-columns-v2"}"#,
                 Some("test.command"),
                 Some("applied"),
                 Some("ok"),
@@ -943,7 +943,7 @@ mod tests {
                 None,
             ),
             (
-                r#"{"_rovaiStorage":"command-result-columns-v1","extra":true}"#,
+                r#"{"_loomStorage":"command-result-columns-v1","extra":true}"#,
                 Some("test.command"),
                 Some("applied"),
                 Some("ok"),

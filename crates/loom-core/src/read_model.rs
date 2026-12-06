@@ -1674,7 +1674,7 @@ impl ReadModelService {
             let mut statement = transaction.prepare(&format!(
                 r#"
                 SELECT id, agent_run_id, execution_epoch, sequence,
-                       event_type, kind, phase, rovai_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest),
+                       event_type, kind, phase, loom_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest),
                        content_blob_id, content_byte_count,
                        is_truncated, occurred_at,
                        operation_id, revision, change_sequence, output_truncated
@@ -3718,7 +3718,7 @@ fn load_execution_evidence(
         )
         SELECT evidence.id, evidence.agent_run_id, evidence.execution_epoch,
                evidence.sequence, evidence.event_type, evidence.kind, evidence.phase,
-               rovai_execution_preview(evidence.storage_version, evidence.payload_preview_json, evidence.input_preview_json, evidence.result_preview_json, evidence.result_digest),
+               loom_execution_preview(evidence.storage_version, evidence.payload_preview_json, evidence.input_preview_json, evidence.result_preview_json, evidence.result_digest),
                evidence.content_blob_id, evidence.content_byte_count, evidence.is_truncated, evidence.occurred_at,
                evidence.operation_id, evidence.revision, evidence.change_sequence, evidence.output_truncated
         FROM selected JOIN agent_run_execution_evidence AS evidence ON evidence.id=selected.id
@@ -3780,7 +3780,7 @@ fn load_sealed_thought_blocks(
         )
         SELECT evidence.id, evidence.agent_run_id, evidence.execution_epoch,
                evidence.sequence, evidence.event_type, evidence.kind, evidence.phase,
-               rovai_execution_preview(evidence.storage_version, evidence.payload_preview_json, evidence.input_preview_json, evidence.result_preview_json, evidence.result_digest),
+               loom_execution_preview(evidence.storage_version, evidence.payload_preview_json, evidence.input_preview_json, evidence.result_preview_json, evidence.result_digest),
                evidence.content_blob_id, evidence.content_byte_count, evidence.is_truncated, evidence.occurred_at,
                evidence.operation_id, evidence.revision, evidence.change_sequence, evidence.output_truncated
         FROM selected JOIN agent_run_execution_evidence AS evidence ON evidence.id=selected.id
@@ -3808,7 +3808,7 @@ pub(crate) fn public_execution_evidence_for_agent_run(
         r#"
         SELECT evidence.id, evidence.agent_run_id, evidence.execution_epoch,
                evidence.sequence, evidence.event_type, evidence.kind,
-               evidence.phase, rovai_execution_preview(evidence.storage_version, evidence.payload_preview_json, evidence.input_preview_json, evidence.result_preview_json, evidence.result_digest),
+               evidence.phase, loom_execution_preview(evidence.storage_version, evidence.payload_preview_json, evidence.input_preview_json, evidence.result_preview_json, evidence.result_digest),
                evidence.content_blob_id, evidence.content_byte_count,
                evidence.is_truncated, evidence.occurred_at,
                evidence.operation_id, evidence.revision, evidence.change_sequence,
@@ -5009,7 +5009,7 @@ mod slow_tests {
     #[test]
     fn snapshot_projects_current_names_from_structured_mentions() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-read-model-structured-message-{}",
+            "loom-read-model-structured-message-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
@@ -5147,7 +5147,7 @@ mod slow_tests {
     #[test]
     fn snapshot_treats_accepted_input_without_shutdown_error_as_settled() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-read-model-null-unsettled-effect-{}",
+            "loom-read-model-null-unsettled-effect-{}",
             Uuid::new_v4()
         ));
         let workspace = directory.join("workspace");
@@ -5235,7 +5235,7 @@ mod slow_tests {
     #[test]
     fn message_around_reads_a_bounded_old_window_without_leaking_unavailable_sources() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-read-model-message-around-{}",
+            "loom-read-model-message-around-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
@@ -5877,9 +5877,9 @@ mod slow_tests {
     #[test]
     fn navigation_groups_camps_and_reads_requested_prefixes_with_default_five() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-navigation-groups-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-navigation-groups-test-{}", Uuid::new_v4()));
         let quick_chat_root = directory.join("quick-chat");
-        let project_root = directory.join("rovai-ai");
+        let project_root = directory.join("loom-ai");
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
         let collaboration = CollaborationService::default();
         for index in 0..6 {
@@ -5909,7 +5909,7 @@ mod slow_tests {
         assert_eq!(snapshot.quick_chat.total_count, 6);
         assert_eq!(snapshot.quick_chat.recent_camps.len(), 5);
         assert_eq!(snapshot.projects.len(), 1);
-        assert_eq!(snapshot.projects[0].name, "rovai-ai");
+        assert_eq!(snapshot.projects[0].name, "loom-ai");
         assert_eq!(snapshot.projects[0].total_count, 6);
         assert_eq!(snapshot.projects[0].recent_camps.len(), 5);
         assert!(
@@ -6062,7 +6062,7 @@ mod slow_tests {
     #[test]
     fn navigation_order_advances_only_for_published_human_messages() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-navigation-human-order-test-{}",
+            "loom-navigation-human-order-test-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
@@ -6168,7 +6168,7 @@ mod slow_tests {
     #[test]
     fn navigation_reply_marker_requires_publication_and_view_ack_is_monotonic() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-navigation-marker-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-navigation-marker-test-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
         configure_test_runtime(&database, &["agent_1"]);
         let collaboration = CollaborationService::default();
@@ -6341,7 +6341,7 @@ mod slow_tests {
     #[test]
     fn snapshot_marker_and_incremental_events_have_no_lost_window() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-read-model-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-read-model-test-{}", Uuid::new_v4()));
         let workspace = directory.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
@@ -6470,7 +6470,7 @@ mod slow_tests {
     #[test]
     fn execution_evidence_is_counted_in_snapshot_and_paged_by_agent_run() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-evidence-page-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-evidence-page-test-{}", Uuid::new_v4()));
         let workspace = directory.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
@@ -7387,7 +7387,7 @@ mod slow_tests {
     #[test]
     fn agent_run_diagnostic_projects_only_safe_frozen_and_public_facts() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-agent-run-diagnostic-test-{}",
+            "loom-agent-run-diagnostic-test-{}",
             Uuid::new_v4()
         ));
         let workspace = directory.join("workspace");
@@ -7443,7 +7443,7 @@ mod slow_tests {
     #[test]
     fn snapshot_batches_canonical_activity_for_the_full_evidence_window() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-evidence-batch-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-evidence-batch-test-{}", Uuid::new_v4()));
         let workspace = directory.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
@@ -7553,7 +7553,7 @@ mod slow_tests {
     #[test]
     fn event_reader_requests_snapshot_after_retention_gap() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-read-gap-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-read-gap-test-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
         for sequence in 0..6 {
             database
@@ -7741,7 +7741,7 @@ mod slow_tests {
         database
             .connection()
             .execute(
-                "UPDATE event_log SET payload_json='{\"_rovaiStorage\":\"command-result-columns-v2\"}'
+                "UPDATE event_log SET payload_json='{\"_loomStorage\":\"command-result-columns-v2\"}'
                  WHERE event_id='mixed-new-command'",
                 [],
             )

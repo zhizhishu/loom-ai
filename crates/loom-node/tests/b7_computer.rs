@@ -14,9 +14,9 @@
 //!
 //! The functional transport proof lives where it can be real:
 //!
-//! * `rovai-web/src/nodes.rs` — Hub capability + connection-generation routing
+//! * `loom-web/src/nodes.rs` — Hub capability + connection-generation routing
 //!   on send and on receive, and pending-request failure on detach;
-//! * `rovai-web/src/computer/node_provider.rs` — remote codes never map to a
+//! * `loom-web/src/computer/node_provider.rs` — remote codes never map to a
 //!   confirmed release or a clean input;
 //! * `loom-node/src/computer_provider.rs` — epoch-enforced cancellation: a queued
 //!   old-epoch input never starts, an active helper is killed and reaped on

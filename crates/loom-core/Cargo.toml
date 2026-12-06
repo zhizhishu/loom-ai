@@ -7,20 +7,19 @@ license.workspace = true
 # The crate/package name is `loom-core`; the user-visible program names also use
 # LOOM spelling. Explicit targets keep the existing sources: the
 # delivered Core stdio executable stays `src/main.rs`, and the bundled Agent CLI
-# helper comes from `src/bin/rovai.rs` (which owns the `rovai/app_cli.rs` module).
+# helper comes from `src/bin/loom.rs` (which owns the `loom/app_cli.rs` module).
 [[bin]]
 name = "loom-core"
 path = "src/main.rs"
 
 [[bin]]
 name = "loom"
-path = "src/bin/rovai.rs"
+path = "src/bin/loom.rs"
 
 [features]
 default = []
 extended-tests = ["loom-private-storage/extended-tests"]
 slow-tests = ["extended-tests"]
-legacy-migration-tests = ["slow-tests"]
 
 [dependencies]
 loom-protocol = { path = "../loom-protocol" }

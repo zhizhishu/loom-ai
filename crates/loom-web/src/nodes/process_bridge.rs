@@ -52,7 +52,7 @@ impl Hub {
             core.install_workspace_rpc_transport(rpc.clone())?;
             return Ok(hub);
         }
-        let hub = Self::start(sessions, NodeStore::open(&directory.join("rovai.sqlite"))?);
+        let hub = Self::start(sessions, NodeStore::open(&directory.join("loom.sqlite"))?);
         hub.core
             .set(core.clone())
             .map_err(|_| anyhow::anyhow!("node core already installed"))?;

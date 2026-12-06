@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 // preserve native bytes, credential provenance, redaction and connection fencing.
 #[test]
 fn native_sources_are_read_only_and_keep_secrets_out_of_snapshots() {
-    let root = std::env::temp_dir().join(format!("rovai-native-read-{}", uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir().join(format!("loom-native-read-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     for kind in [AdapterKind::ClaudeCodeCli, AdapterKind::CodexCli] {
         let context = native::NativeContext {

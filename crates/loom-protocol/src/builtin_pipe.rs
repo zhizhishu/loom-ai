@@ -1,4 +1,4 @@
-//! Native Rovai CLI calls from Node-local IPC over the authenticated Node channel.
+//! Native LOOM CLI calls from Node-local IPC over the authenticated Node channel.
 //! No Core process/lease credentials are serialized in these messages.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

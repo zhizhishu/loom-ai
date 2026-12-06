@@ -7787,7 +7787,7 @@ mod tests {
     ) -> AgentRunExecution {
         AgentRunExecution {
             agent_run_id: "run-resume".to_string(),
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             camp_turn_id: "turn-resume".to_string(),
             conversation_id: "conversation-resume".to_string(),
             conversation_version: 1,
@@ -11930,7 +11930,7 @@ mod tests {
                         git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,
                         preparation_token,preparation_kind,generation,state,created_at,updated_at
                      ) VALUES(?1,'mission_runtime_scope',?2,?3,'/source','/source','/source/.git',
-                        ?4,?4,'main','rovai/mission/runtime_scope','base','token','create',1,?5,
+                        ?4,?4,'main','loom/mission/runtime_scope','base','token','create',1,?5,
                         '2026-01-01T00:00:01Z','2026-01-01T00:00:01Z')",
                     params![id, camp_id, host, format!("/srv/{id}"), state],
                 )

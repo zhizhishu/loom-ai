@@ -74,7 +74,7 @@ pub fn validate_workspace_directory(
 
     let canonical_data_dir = fs::canonicalize(application_data_dir).with_context(|| {
         format!(
-            "Rovai-ai application data directory is unavailable: {}",
+            "LOOM application data directory is unavailable: {}",
             application_data_dir.display()
         )
     })?;
@@ -82,7 +82,7 @@ pub fn validate_workspace_directory(
     if canonical.starts_with(&canonical_data_dir)
         && !(allow_managed_quick_chat && canonical_quick_chat.as_ref() == Some(&canonical))
     {
-        bail!("Rovai-ai managed data cannot be used as a project workspace");
+        bail!("LOOM managed data cannot be used as a project workspace");
     }
     if is_git_metadata_path(&canonical) {
         bail!("Git metadata directories cannot be used as a project workspace");
@@ -367,7 +367,7 @@ mod tests {
         #[cfg(not(windows))]
         let temp_dir = fs::canonicalize(&temp_dir)
             .expect("the platform temporary directory should have a canonical path");
-        temp_dir.join(format!("rovai-git-{name}-{}", Uuid::new_v4()))
+        temp_dir.join(format!("loom-git-{name}-{}", Uuid::new_v4()))
     }
 
     async fn run_git(path: &Path, args: &[&str]) {
@@ -437,8 +437,8 @@ mod tests {
         fs::create_dir_all(data_dir.join("quick-chat")).unwrap();
         fs::create_dir_all(&project).unwrap();
         run_git(&project, &["init"]).await;
-        run_git(&project, &["config", "user.email", "tests@rovai.local"]).await;
-        run_git(&project, &["config", "user.name", "Rovai Tests"]).await;
+        run_git(&project, &["config", "user.email", "tests@loom.local"]).await;
+        run_git(&project, &["config", "user.name", "LOOM Tests"]).await;
         fs::write(project.join("README.md"), "hello\n").unwrap();
         run_git(&project, &["add", "README.md"]).await;
         run_git(&project, &["commit", "-m", "initial"]).await;
@@ -465,7 +465,7 @@ mod tests {
         let project = root.join("project");
         fs::create_dir_all(data_dir.join("quick-chat")).unwrap();
         fs::create_dir_all(&project).unwrap();
-        fs::write(project.join(".git"), "gitdir: /missing/rovai-git-dir\n").unwrap();
+        fs::write(project.join(".git"), "gitdir: /missing/loom-git-dir\n").unwrap();
 
         let inspection = inspect_workspace(&project, &data_dir, false).await.unwrap();
         assert_eq!(

@@ -130,7 +130,7 @@ pub(super) fn assert_storage(
         assert_eq!(revisions.len(), if format == 4 { 1 } else { 128 });
         assert_eq!(updates.1, if format == 4 { 0 } else { 127 });
         assert_eq!(updates.2, if format == 4 { 1 } else { 128 });
-        let persisted_preview:String=db.connection().query_row("SELECT rovai_execution_preview(storage_version,payload_preview_json,input_preview_json,result_preview_json,result_digest) FROM agent_run_execution_evidence WHERE id=?1",[&last.id],|r|r.get(0)).unwrap();
+        let persisted_preview:String=db.connection().query_row("SELECT loom_execution_preview(storage_version,payload_preview_json,input_preview_json,result_preview_json,result_digest) FROM agent_run_execution_evidence WHERE id=?1",[&last.id],|r|r.get(0)).unwrap();
         let persisted_preview: Value = serde_json::from_str(&persisted_preview).unwrap();
         assert_eq!(
             persisted_preview["resultDigest"],

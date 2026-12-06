@@ -17,7 +17,7 @@ const BOOTSTRAP: &str = include_str!("command_code/bootstrap.mjs");
 /// an existing empty file: it proves an empty previous body, not creation.
 pub fn enrich_tool_update(update: &mut Value, initial: Option<&Value>) {
     if let Some(meta) = update.get_mut("_meta").and_then(Value::as_object_mut) {
-        meta.remove("rovaiCommandMutation");
+        meta.remove("loomCommandMutation");
     }
     if let Some(initial) = initial {
         for field in ["title", "kind", "rawInput", "locations"] {
@@ -83,7 +83,7 @@ pub fn enrich_tool_update(update: &mut Value, initial: Option<&Value>) {
     if !update["_meta"].is_object() {
         update["_meta"] = json!({});
     }
-    update["_meta"]["rovaiCommandMutation"] = mutation;
+    update["_meta"]["loomCommandMutation"] = mutation;
 }
 
 fn has_text_result(update: &Value, expected: &str) -> bool {
@@ -101,15 +101,15 @@ fn has_text_result(update: &Value, expected: &str) -> bool {
 /// The returned nonce belongs only to the initialize handshake.
 pub fn configure_host(command: &mut tokio::process::Command, root: &Path) -> Result<String> {
     fs::create_dir_all(root)?;
-    let plugin = root.join("rovai-bootstrap.mjs");
+    let plugin = root.join("loom-bootstrap.mjs");
     write_private(&plugin, BOOTSTRAP.as_bytes())?;
     let nonce = uuid::Uuid::new_v4().to_string();
     command
         .arg("--mod")
         .arg(plugin)
         .env("COMMANDCODE_SKIP_UPDATES", "1")
-        .env("ROVAI_COMMAND_CODE_BOOTSTRAP_ROOT", root)
-        .env("ROVAI_COMMAND_CODE_BOOTSTRAP_NONCE", &nonce);
+        .env("LOOM_COMMAND_CODE_BOOTSTRAP_ROOT", root)
+        .env("LOOM_COMMAND_CODE_BOOTSTRAP_NONCE", &nonce);
     Ok(nonce)
 }
 
@@ -185,7 +185,7 @@ pub fn bootstrap_prompt(bootstrap: &str) -> Result<String> {
         "command_code_bootstrap_invalid"
     );
     Ok(format!(
-        "/rovai-bootstrap {}",
+        "/loom-bootstrap {}",
         serde_json::to_string(bootstrap)?
     ))
 }
@@ -303,7 +303,7 @@ mod tests {
             command.as_std().get_args().collect::<Vec<_>>(),
             vec![
                 std::ffi::OsStr::new("--mod"),
-                root.join("rovai-bootstrap.mjs").as_os_str()
+                root.join("loom-bootstrap.mjs").as_os_str()
             ]
         );
         let ready = root.join("ready.json");
@@ -355,7 +355,7 @@ mod tests {
             let prompt = bootstrap_prompt(&text).unwrap();
             assert!(!prompt.contains('\n'));
             assert_eq!(
-                serde_json::from_str::<String>(prompt.strip_prefix("/rovai-bootstrap ").unwrap())
+                serde_json::from_str::<String>(prompt.strip_prefix("/loom-bootstrap ").unwrap())
                     .unwrap(),
                 text
             );

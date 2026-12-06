@@ -14,7 +14,7 @@ use std::{
     about = "Run the LOOM Host with one standalone data root"
 )]
 struct Cli {
-    /// All LOOM Server data. Defaults to ~/.rovai-server, independently of cwd.
+    /// All LOOM Server data. Defaults to ~/.loom-server, independently of cwd.
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     #[arg(long, default_value = "127.0.0.1:8767")]
@@ -59,7 +59,7 @@ enum Command {
         /// Arguments after `--` are the remote CLI argv.
         #[arg(last = true, required = true)]
         args: Vec<String>,
-        /// Mission on A that the run's `rovai` shim may read.
+        /// Mission on A that the run's `loom` shim may read.
         #[arg(long)]
         mission: Option<String>,
         /// Member the shim credential is scoped to.
@@ -94,32 +94,16 @@ enum Command {
 }
 
 pub fn run() -> Result<()> {
-    // A copied compatibility executable still has Clap's canonical loom-server
-    // metadata. The one consumer of the legacy spelling is a pre-rename
-    // installer's exact `--version` validation; answer it only when the program
-    // was actually invoked through that legacy filename.
-    let arguments = std::env::args().collect::<Vec<_>>();
-    let legacy_invocation = arguments
-        .first()
-        .and_then(|program| PathBuf::from(program).file_name().map(|name| name.to_string_lossy().into_owned()))
-        .is_some_and(|name| name == "rovai-server" || name == "rovai-server.exe");
-    if legacy_invocation && arguments.len() == 2 && arguments[1] == "--version" {
-        println!("rovai-server {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
     let cli = Cli::parse();
     if let Some(Command::UpdateHelper { plan }) = cli.command {
         return super::server_updates::ServerUpdates::helper(plan);
     }
     let home = dirs::home_dir().context("Current account's Home is unavailable")?;
-    let default_root = home.join(".rovai-server");
+    let default_root = home.join(".loom-server");
     let data_dir = cli.data_dir.unwrap_or_else(|| default_root.clone());
-    if data_dir == default_root && !default_root.join("rovai.sqlite").try_exists()? {
-        ensure!(
-            !home.join(".rovai/server/rovai.sqlite").try_exists()?,
-            "server_legacy_layout: previous preview data exists at ~/.rovai/server. No empty default instance was created. Keep its original Host invocation until the complete instance is migrated."
-        );
-    }
+    // No sibling-layout probing here: `ServerPaths::prepare` owns the one
+    // fail-closed admission (a non-empty root must carry the current LOOM
+    // `server-layout.json` marker). A pre-rename tree is never read or adopted.
     if matches!(cli.command, Some(Command::Paths)) {
         println!(
             "{}",

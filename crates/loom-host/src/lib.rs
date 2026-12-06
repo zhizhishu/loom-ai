@@ -302,7 +302,7 @@ pub fn run_host() -> Result<()> {
                     let home = std::fs::canonicalize(
                         dirs::home_dir().context("current Home is unavailable")?,
                     )?;
-                    home.join(".rovai/instances")
+                    home.join(".loom/instances")
                         .join(loom_core::camp_attachment_view::instance_key(&data)?)
                         .join("runtime-files")
                 };

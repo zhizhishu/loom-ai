@@ -7,16 +7,16 @@ fn root()->PathBuf {
 }
 fn spec(mode:&str,cwd:PathBuf)->ProcessSpec {
     ProcessSpec::new(std::env::current_exe().unwrap(),vec!["--exact".into(),"linux_tests::owned_child_fixture".into(),"--ignored".into(),"--nocapture".into()],
-        cwd,BTreeMap::from([("ROVAI_LINUX_FIXTURE".into(),mode.into())]),StdinPolicy::Null).unwrap()
+        cwd,BTreeMap::from([("LOOM_LINUX_FIXTURE".into(),mode.into())]),StdinPolicy::Null).unwrap()
 }
 #[test]
 #[ignore="only invoked as an owned fixture process by the two owners below"]
 fn owned_child_fixture() {
-    let mode=std::env::var("ROVAI_LINUX_FIXTURE").unwrap();
+    let mode=std::env::var("LOOM_LINUX_FIXTURE").unwrap();
     if mode=="sleep" {std::thread::sleep(Duration::from_secs(30)); return;}
     let mut child=Command::new(std::env::current_exe().unwrap())
         .args(["--exact","linux_tests::owned_child_fixture","--ignored","--nocapture"])
-        .env("ROVAI_LINUX_FIXTURE","sleep").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        .env("LOOM_LINUX_FIXTURE","sleep").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     println!("CHILD:{}",child.id());std::io::stdout().flush().unwrap();
     // This fixture must leave the child alive for the process-group owners
     // below; reap it only if the fixture itself outlives the child.

@@ -10,7 +10,7 @@
 //!
 //! * `render_session_bootstrap` output arrives frozen in the request; the
 //!   renderer is not called and no marker is added.
-//! * `[ROVAI_ADDITIONAL_SKILLS]` keeps the exact byte format and JSON shape of
+//! * `[LOOM_ADDITIONAL_SKILLS]` keeps the exact byte format and JSON shape of
 //!   `ContextService::prepare_additional_skills`, rendered here from the actual
 //!   selected `SkillIndexEntry` values and the frozen A-side skill root.
 //! * Selected rule snippets are real additive instructions: their exact bodies
@@ -122,7 +122,7 @@ pub(crate) enum RemoteRunBundleError {
     ReservedPlatformSkill {
         name: String,
     },
-    /// The bootstrap's own `[ROVAI_PLATFORM_SKILLS]` index is not this Run's.
+    /// The bootstrap's own `[LOOM_PLATFORM_SKILLS]` index is not this Run's.
     PlatformIndexMismatch,
     RuleBodyEmpty {
         name: String,
@@ -281,7 +281,7 @@ pub(crate) fn build_remote_run_bundle(request: &RunBundleBuildRequest<'_>) -> Re
     // Additive instructions: the frozen bootstrap, then the established
     // additional-skills section, then the selected rule bodies. No new markers.
     // Only the optional selection adds a section: the two mandatory platform
-    // skills already live in the bootstrap's own `[ROVAI_PLATFORM_SKILLS]`
+    // skills already live in the bootstrap's own `[LOOM_PLATFORM_SKILLS]`
     // block, whose bytes this module never rewrites.
     let mut instructions = request.bootstrap.to_string();
     if !selection.optional.is_empty() {
@@ -413,7 +413,7 @@ pub(crate) fn additional_skills_section(root: &str, entries: &[SkillIndexEntry])
     })
     .map_err(|_| RemoteRunBundleError::invalid("skills_section"))?;
     Ok(format!(
-        "[ROVAI_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier Rovai Additional Skills.\n{json}\n[/ROVAI_ADDITIONAL_SKILLS]"
+        "[LOOM_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier LOOM Additional Skills.\n{json}\n[/LOOM_ADDITIONAL_SKILLS]"
     ))
 }
 
@@ -539,12 +539,12 @@ struct FrozenSkillEntry {
     desc: String,
 }
 
-/// Parse the bootstrap's `[ROVAI_PLATFORM_SKILLS]` block. The block stays where
+/// Parse the bootstrap's `[LOOM_PLATFORM_SKILLS]` block. The block stays where
 /// the renderer put it and keeps its bytes; this only proves which platform
 /// skills it indexes.
 fn frozen_platform_index(bootstrap: &str) -> Result<FrozenSkillIndex> {
-    const OPEN: &str = "[ROVAI_PLATFORM_SKILLS]\n";
-    const CLOSE: &str = "\n[/ROVAI_PLATFORM_SKILLS]";
+    const OPEN: &str = "[LOOM_PLATFORM_SKILLS]\n";
+    const CLOSE: &str = "\n[/LOOM_PLATFORM_SKILLS]";
     let start = bootstrap
         .find(OPEN)
         .map(|index| index + OPEN.len())
@@ -1004,7 +1004,7 @@ mod tests {
                 agent_id: "agent_1",
                 adapter_kind: self.adapter_kind,
                 selection_revision: "rev_7",
-                source_skill_root: "/srv/rovai/skills",
+                source_skill_root: "/srv/loom/skills",
                 bootstrap: self.bootstrap,
                 selected_skills: self.selected_skills,
                 platform_skill_index: self.platform_skill_index,
@@ -1068,7 +1068,7 @@ mod tests {
             skills: entries,
         })
         .expect("platform index json");
-        format!("{BOOTSTRAP}\n\n[ROVAI_PLATFORM_SKILLS]\n{json}\n[/ROVAI_PLATFORM_SKILLS]")
+        format!("{BOOTSTRAP}\n\n[LOOM_PLATFORM_SKILLS]\n{json}\n[/LOOM_PLATFORM_SKILLS]")
     }
 
     #[test]
@@ -1096,7 +1096,7 @@ mod tests {
         assert_eq!(bundle.bundle_id, "run_ab12cd-1");
         assert_eq!(
             bundle.source_skill_root.as_deref(),
-            Some("/srv/rovai/skills")
+            Some("/srv/loom/skills")
         );
         // Canonical order: bootstrap, mcp, skills.
         assert_eq!(
@@ -1111,13 +1111,13 @@ mod tests {
         let instructions = text(&bundle, BundleArtifact::BootstrapPrompt);
         assert!(instructions.starts_with(BOOTSTRAP));
         assert!(instructions.contains(
-            "[ROVAI_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier Rovai Additional Skills.\n\
-             {\"root\":\"/srv/rovai/skills\",\"skills\":[{\"name\":\"campfire\",\"desc\":\"desc of campfire\"}]}\n\
-             [/ROVAI_ADDITIONAL_SKILLS]"
+            "[LOOM_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier LOOM Additional Skills.\n\
+             {\"root\":\"/srv/loom/skills\",\"skills\":[{\"name\":\"campfire\",\"desc\":\"desc of campfire\"}]}\n\
+             [/LOOM_ADDITIONAL_SKILLS]"
         ));
         // Rule text reaches the model, outside every marker.
-        assert!(instructions.ends_with("[/ROVAI_ADDITIONAL_SKILLS]\n\nPrefer short answers."));
-        assert_eq!(instructions.matches("[ROVAI_ADDITIONAL_SKILLS]").count(), 1);
+        assert!(instructions.ends_with("[/LOOM_ADDITIONAL_SKILLS]\n\nPrefer short answers."));
+        assert_eq!(instructions.matches("[LOOM_ADDITIONAL_SKILLS]").count(), 1);
 
         // The MCP document is the established Claude helper, unchanged.
         let expected = serde_json::to_vec(&additive_mcp_config_document(&servers)).unwrap();
@@ -1654,7 +1654,7 @@ mod tests {
         // bootstrap bytes, and no additional-skills section appears.
         let platform = platform_entries();
         let files = platform_files();
-        let bootstrap = bootstrap_with_platform(&platform, "/srv/rovai/skills");
+        let bootstrap = bootstrap_with_platform(&platform, "/srv/loom/skills");
         let mandatory = build_remote_run_bundle(
             &Fixture {
                 selected_skills: &files,
@@ -1678,14 +1678,14 @@ mod tests {
         );
         let instructions = text(&mandatory, BundleArtifact::BootstrapPrompt);
         assert_eq!(instructions, bootstrap);
-        assert!(!instructions.contains("[ROVAI_ADDITIONAL_SKILLS]"));
+        assert!(!instructions.contains("[LOOM_ADDITIONAL_SKILLS]"));
         assert!(!mandatory.files.iter().any(|file| matches!(
             file.artifact,
             BundleArtifact::McpConfig | BundleArtifact::RuntimeSettings
         )));
         assert_eq!(
             mandatory.source_skill_root.as_deref(),
-            Some("/srv/rovai/skills")
+            Some("/srv/loom/skills")
         );
     }
 
@@ -1747,7 +1747,7 @@ mod tests {
         // The mandatory platform set must be exactly the one the bootstrap froze.
         let platform = platform_entries();
         let files = platform_files();
-        let bootstrap = bootstrap_with_platform(&platform, "/srv/rovai/skills");
+        let bootstrap = bootstrap_with_platform(&platform, "/srv/loom/skills");
         assert!(
             build_remote_run_bundle(
                 &Fixture {
@@ -1876,7 +1876,7 @@ mod tests {
     #[test]
     fn pi_and_dsh_freeze_bootstrap_rules_and_skills_without_native_settings() {
         let platform = platform_entries();
-        let bootstrap = bootstrap_with_platform(&platform, "/srv/rovai/skills");
+        let bootstrap = bootstrap_with_platform(&platform, "/srv/loom/skills");
         let mut files = platform_files();
         files.push(skill_file("campfire", "SKILL.md", b"# campfire\n"));
         let index = vec![skill_index("campfire")];
@@ -1914,7 +1914,7 @@ mod tests {
                 text(&bundle, BundleArtifact::BootstrapPrompt),
                 format!(
                     "{bootstrap}\n\n{}\n\n{}",
-                    additional_skills_section("/srv/rovai/skills", &index).unwrap(),
+                    additional_skills_section("/srv/loom/skills", &index).unwrap(),
                     rules[0].body
                 ),
             );

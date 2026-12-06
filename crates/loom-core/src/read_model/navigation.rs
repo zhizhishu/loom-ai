@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn navigation_reads_no_history_and_scoped_work_does_not_grow_with_other_groups() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-navigation-volume-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-navigation-volume-{}", uuid::Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_at(&directory);
         database
             .connection()

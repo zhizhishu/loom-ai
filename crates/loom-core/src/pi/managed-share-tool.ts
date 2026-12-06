@@ -1,13 +1,13 @@
 /**
  * LOOM V2 — the managed Core share tool: "generate a single-file web page and
- * share it" (`rovai_share_page`), added by the `workspace_workflow` policy.
+ * share it" (`loom_share_page`), added by the `workspace_workflow` policy.
  *
  * Why this file exists:
  * - A Run that produced a web page could hand bytes over with `loom.workspace.write`, but
  *   publishing a public link is an OWNER decision, not a model decision. This bridge is the
  *   typed path for exactly that: one tool whose every call ends in a real user dialog through
  *   the existing Pi extension-UI channel (`ctx.ui.confirm`), and whose mint happens in Core
- *   through the same trusted bound CLI the `rovai_loom` bridge uses — no second transport, no
+ *   through the same trusted bound CLI the `loom_loom` bridge uses — no second transport, no
  *   new approval system, no model-supplied identity.
  *
  * The confirmation contract (core-observable, never a model boolean):
@@ -16,7 +16,7 @@
  * - `share-page request` hands the page to Core, which reads the bytes, hashes them and
  *   creates one pending request bound to THIS Run's (runId, executionEpoch). Core composes
  *   the exact dialog title and message — including the human-readable title, size, expiry,
- *   content fingerprint and the `rovai-share-confirm:<requestId>` marker line.
+ *   content fingerprint and the `loom-share-confirm:<requestId>` marker line.
  * - This bridge shows that Core-composed message VERBATIM through `ctx.ui.confirm`. It never
  *   edits, translates or wraps the message; a dialog the user answers is therefore exactly
  *   the dialog Core minted.
@@ -36,7 +36,7 @@
  * - No `bash`, no shell, no model text in argv. The argv is fixed words from a closed table;
  *   the parameters travel on stdin only.
  * - The only file this module ever creates is one temporary copy of the page under this Run's
- *   `ROVAI_RUN_TMP` (exclusive, 0600, name derived from the content digest), removed when the
+ *   `LOOM_RUN_TMP` (exclusive, 0600, name derived from the content digest), removed when the
  *   flow ends. Core reads it during `request`; nothing outside that directory is written.
  * - No silent retry: an unknown outcome is reported as indeterminate instead of being re-sent
  *   with a fresh request id.
@@ -54,7 +54,7 @@ import { createHash } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, openSync, realpathSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
-export const SHARE_PAGE_TOOL_NAME = "rovai_share_page";
+export const SHARE_PAGE_TOOL_NAME = "loom_share_page";
 /** Set by Core's `file_grant.rs` for the workflow policy (mirrored there). */
 export const SHARE_PAGE_GRANT_SCHEMA = "loom.runtime.file-guard.v1";
 export const SHARE_EXPIRIES = Object.freeze(["1d", "7d", "30d", "never"]);
@@ -72,14 +72,14 @@ export function shareExpiryLabel(expiry: ShareExpiry): string {
 export const MAX_SHARE_PAGE_BYTES = 2 * 1024 * 1024
 export const MAX_SHARE_TITLE_CHARS = 200
 /** The exact dialog marker Core embeds in the confirm message. */
-export const SHARE_CONFIRM_MARKER_PREFIX = "rovai-share-confirm:"
+export const SHARE_CONFIRM_MARKER_PREFIX = "loom-share-confirm:"
 /** Fixed CLI words. Never assembled from model text. */
 export const SHARE_REQUEST_ARGV = Object.freeze(["share-page", "request"])
 export const SHARE_CONFIRM_ARGV = Object.freeze(["share-page", "confirm"])
 export const SHARE_CANCEL_ARGV = Object.freeze(["share-page", "cancel"])
 /** How long the user's confirm dialog stays open before the flow gives up. */
 export const DIALOG_CONFIRM_TIMEOUT_MS = 10 * 60_000
-const SHARE_REQUEST_ID_NAMESPACE = "rovai.share.request-id.v1"
+const SHARE_REQUEST_ID_NAMESPACE = "loom.share.request-id.v1"
 /** The request result must echo the marker for THIS request. */
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const SHARE_TEMP_PREFIX = "share-page-"

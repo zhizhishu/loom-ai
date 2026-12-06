@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 /// Explicit root of a packaged DSH runtime. `runtime_discovery` resolves it as
 /// an explicit package selection: a verified bundle leads the DSH candidate
 /// list, while native DSH stays available as a later candidate.
-pub const EMBEDDED_DSH_ROOT_ENV: &str = "ROVAI_EMBEDDED_DSH_ROOT";
+pub const EMBEDDED_DSH_ROOT_ENV: &str = "LOOM_EMBEDDED_DSH_ROOT";
 /// The only DSH version this crate admits for the embedded runtime.
 pub const EMBEDDED_DSH_VERSION: &str = crate::dsh::MINIMUM_VERSION;
 pub const EMBEDDED_DSH_MANIFEST_FILE: &str = "dsh-runtime-bundle.json";
@@ -262,7 +262,7 @@ pub fn embedded_dsh_search_directories() -> Vec<PathBuf> {
 /// Owner-configured packaged DSH runtime, resolved through the full manifest,
 /// per-file hash verification, and closed-tree check.
 ///
-/// `override_root` is the raw `ROVAI_EMBEDDED_DSH_ROOT` value, passed in so the
+/// `override_root` is the raw `LOOM_EMBEDDED_DSH_ROOT` value, passed in so the
 /// decision is testable without process environment state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExplicitEmbeddedDsh {
@@ -526,7 +526,7 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let root =
-                std::env::temp_dir().join(format!("rovai-embedded-dsh-{}", uuid::Uuid::new_v4()));
+                std::env::temp_dir().join(format!("loom-embedded-dsh-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             Self { root }
         }
@@ -685,7 +685,7 @@ mod tests {
         let fixture = Fixture::new();
         fixture.build();
         let outside = std::env::temp_dir().join(format!(
-            "rovai-embedded-dsh-outside-{}",
+            "loom-embedded-dsh-outside-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::write(&outside, b"outside").unwrap();
@@ -732,7 +732,7 @@ mod tests {
     #[test]
     fn explicit_override_is_unset_verified_or_refused_never_silently_ignored() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-embedded-dsh-explicit-{}",
+            "loom-embedded-dsh-explicit-{}",
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&root).unwrap();

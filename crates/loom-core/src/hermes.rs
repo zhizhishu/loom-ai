@@ -48,7 +48,7 @@ pub fn configure_command(command: &mut Command) -> Result<()> {
         .env("HERMES_HOME", home.join(".hermes"))
         .env_remove("HERMES_PROFILE")
         .env_remove("HERMES_DATA_DIR_SUFFIX");
-    for key in ["ROVAI_CLI_CONTEXT", "ROVAI_AGENT_CLI", "ROVAI_RUN_TMP"] {
+    for key in ["LOOM_CLI_CONTEXT", "LOOM_AGENT_CLI", "LOOM_RUN_TMP"] {
         command.env_remove(key);
     }
     Ok(())

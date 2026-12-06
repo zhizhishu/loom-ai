@@ -111,7 +111,7 @@ impl ClaudeControl {
             credential_redactor: None,
             session_id,
             permission_mode,
-            initialize_id: format!("rovai-initialize-{}", uuid::Uuid::new_v4()),
+            initialize_id: format!("loom-initialize-{}", uuid::Uuid::new_v4()),
             initialization: Mutex::new(Some(initialized)),
             state: Mutex::new(ControlState::default()),
             writer,
@@ -744,7 +744,7 @@ mod tests {
     fn permission(id: &str, tool_id: Value) -> Value {
         json!({"type":"control_request","request_id":id,"request":{
             "subtype":"can_use_tool","tool_use_id":tool_id,"tool_name":"Bash",
-            "input":{"command":"rovai send --public-only --body same"}}})
+            "input":{"command":"loom send --public-only --body same"}}})
     }
 
     #[test]
@@ -853,7 +853,7 @@ mod tests {
             .set_credential_redactor(Some(
                 loom_core::runtime_custom_api::CredentialRedactor::from_values(vec![
                     "tool-a".into(),
-                    "rovai send".into(),
+                    "loom send".into(),
                 ]),
             ));
         let (stdin, output) = tokio::io::duplex(8192);
@@ -907,7 +907,7 @@ mod tests {
                 "type":"tool_use","id":format!("ordinary-{index}"),"name":"Read","input":{"file_path":"file"}}]}})).unwrap();
         }
         let suggestion = json!({"type":"addRules", "behavior":"allow", "destination":"localSettings",
-            "rules":[{"toolName":"Bash", "ruleContent":"rovai send *"}]});
+            "rules":[{"toolName":"Bash", "ruleContent":"loom send *"}]});
         for (id, tool) in [("request-a", "tool-a"), ("request-b", "tool-b")] {
             let mut frame = permission(id, json!(tool));
             if id == "request-a" {
@@ -926,7 +926,7 @@ mod tests {
             control.run_end_deadline().is_none(),
             "user Approval pauses the end timer"
         );
-        let allow = json!({"behavior":"allow","updatedInput":{"command":"rovai send --public-only --body same"}});
+        let allow = json!({"behavior":"allow","updatedInput":{"command":"loom send --public-only --body same"}});
         let mut remember = allow.clone();
         remember["updatedPermissions"] = json!([suggestion]);
         assert!(
@@ -1337,8 +1337,8 @@ mod tests {
             .unwrap();
         control.state.lock().unwrap().prompt_sent = true;
         let suggestion = json!({"type":"addRules", "behavior":"allow", "destination":"localSettings",
-            "rules":[{"toolName":"Bash", "ruleContent":"rovai send *"}]});
-        let allow = json!({"behavior":"allow","updatedInput":{"command":"rovai send --public-only --body same"},
+            "rules":[{"toolName":"Bash", "ruleContent":"loom send *"}]});
+        let allow = json!({"behavior":"allow","updatedInput":{"command":"loom send --public-only --body same"},
             "updatedPermissions":[suggestion]});
         for disconnected in [false, true] {
             let mut frame = permission("pending", json!("tool"));

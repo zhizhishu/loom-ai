@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::platform::private_storage::{open_private_read_write_file, prepare_private_directory};
 
-pub const CORE_DATA_DIR_LOCK_FILE: &str = ".rovai-core-instance.lock";
+pub const CORE_DATA_DIR_LOCK_FILE: &str = ".loom-core-instance.lock";
 const MAX_OWNER_METADATA_BYTES: u64 = 8 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -149,7 +149,7 @@ pub enum CoreDataDirLeaseAcquisition {
     },
 }
 
-/// Holds the process-wide exclusive lease for one Rovai data directory.
+/// Holds the process-wide exclusive lease for one LOOM data directory.
 ///
 /// The lock file is intentionally retained after shutdown. Removing a locked
 /// file would allow another process to create and lock a different inode for
@@ -170,7 +170,7 @@ impl CoreDataDirLease {
             CoreDataDirLeaseInfrastructureError {
                 stage: CoreDataDirLeaseInfrastructureStage::PrepareDirectory,
                 message: format!(
-                    "failed to prepare Rovai Core data directory before locking {}: {error:#}",
+                    "failed to prepare LOOM Core data directory before locking {}: {error:#}",
                     data_dir.display()
                 ),
             }
@@ -180,7 +180,7 @@ impl CoreDataDirLease {
                 CoreDataDirLeaseInfrastructureError {
                     stage: CoreDataDirLeaseInfrastructureStage::ObserveIdentity,
                     message: format!(
-                        "failed to observe Rovai Core data-directory identity {}: {error}",
+                        "failed to observe LOOM Core data-directory identity {}: {error}",
                         canonical_data_dir.display()
                     ),
                 }
@@ -208,7 +208,7 @@ impl CoreDataDirLease {
                 return Err(CoreDataDirLeaseInfrastructureError {
                     stage: CoreDataDirLeaseInfrastructureStage::AcquireLock,
                     message: format!(
-                        "failed to lock Rovai Core data directory {}: {error}",
+                        "failed to lock LOOM Core data directory {}: {error}",
                         canonical_data_dir.display()
                     ),
                 });
@@ -226,7 +226,7 @@ impl CoreDataDirLease {
         write_owner(&mut file, &owner).map_err(|error| CoreDataDirLeaseInfrastructureError {
             stage: CoreDataDirLeaseInfrastructureStage::RecordOwner,
             message: format!(
-                "failed to record Rovai Core data-directory owner in {}: {error:#}",
+                "failed to record LOOM Core data-directory owner in {}: {error:#}",
                 lock_path.display()
             ),
         })?;
@@ -251,7 +251,7 @@ impl CoreDataDirLease {
                     })
                     .unwrap_or_else(|| "owner metadata unavailable".to_string());
                 anyhow::bail!(
-                    "Rovai Core refused to open data directory {} because another Core owns it ({owner}). Use a distinct --data-dir for development and acceptance; no SQLite recovery was attempted",
+                    "LOOM Core refused to open data directory {} because another Core owns it ({owner}). Use a distinct --data-dir for development and acceptance; no SQLite recovery was attempted",
                     data_dir.display(),
                 );
             }
@@ -353,7 +353,7 @@ mod tests {
     impl TestDirectory {
         fn new(label: &str) -> Self {
             let path = std::env::temp_dir().join(format!(
-                "rovai-core-data-lock-{label}-{}",
+                "loom-core-data-lock-{label}-{}",
                 uuid::Uuid::new_v4()
             ));
             #[cfg(unix)]

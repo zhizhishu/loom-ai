@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const root = process.env.ROVAI_CLINE_OBSERVER_ROOT;
+const root = process.env.LOOM_CLINE_OBSERVER_ROOT;
 const hash = value => createHash("sha256").update(value).digest("hex");
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 let sessionId;
@@ -40,7 +40,7 @@ function emit(kind, payload) {
 }
 
 export default {
-  name: "rovai-cline-observer-v4",
+  name: "loom-cline-observer-v4",
   manifest: { capabilities: ["hooks"] },
   setup(_api, context) {
     sessionId = context?.session?.sessionId;

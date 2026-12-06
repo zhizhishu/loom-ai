@@ -16,7 +16,7 @@ async function fixture(action) {
       bootstrap: 'frozen bootstrap', bootstrapPayloadDigest: digest('frozen bootstrap'), localHook: null,
       workspaceRoot: root, bindingRoot: join(root, 'bindings'), observationRoot: join(root, 'observations'), modelResultPath: join(root, 'models.json') }
     const session = { id: 'session-1', header: { cwd: root, parentSession: null } }
-    const ctx = { rovaiDshReady: { ready: true }, sessions: { get: id => id === session.id ? session : undefined } }
+    const ctx = { loomDshReady: { ready: true }, sessions: { get: id => id === session.id ? session : undefined } }
     let input
     const output = []
     const native = { readable: new ReadableStream({ start(controller) { input = controller } }),
@@ -133,7 +133,7 @@ test('root binding exists before new response and tool observation is exact and 
 }))
 
 test('missing native readiness fails instead of publishing ready', () => fixture(async ({ ctx, request, writer, output }) => {
-  ctx.rovaiDshReady = undefined
+  ctx.loomDshReady = undefined
   await request({ id: 1, method: 'initialize' })
   await assert.rejects(writer.write({ id: 1, result: { protocolVersion: 1 } }), /dsh_remote_mcp_not_ready/)
   assert.equal(output.length, 0)

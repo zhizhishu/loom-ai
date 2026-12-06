@@ -321,7 +321,7 @@ function createCodexAppServerRpc({ opts, state }) {
         id: 1,
         method: 'initialize',
         params: {
-          clientInfo: { name: 'rovai', title: 'LOOM', version: '0.1.0' },
+          clientInfo: { name: 'loom', title: 'LOOM', version: '0.1.0' },
           capabilities: { experimentalApi: true },
         },
       });

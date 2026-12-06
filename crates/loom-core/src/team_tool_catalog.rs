@@ -1324,7 +1324,7 @@ fn build_builtin_tool_definitions() -> Vec<Value> {
         json!({
             "name": "mission.list",
             "title": "List Missions",
-            "description": "List all Missions in this Rovai instance, newest first. Use mission get for details.",
+            "description": "List all Missions in this LOOM instance, newest first. Use mission get for details.",
             "inputSchema": {
                 "type": "object", "additionalProperties": false,
                 "properties": {
@@ -1339,7 +1339,7 @@ fn build_builtin_tool_definitions() -> Vec<Value> {
         json!({
             "name": "mission.get",
             "title": "Read a Mission",
-            "description": "Read any Mission in this Rovai instance. Omit --mission-id for the current Thread's Mission. Reading does not switch context.\n\nAttachments include saved metadata and source paths, not live file checks.",
+            "description": "Read any Mission in this LOOM instance. Omit --mission-id for the current Thread's Mission. Reading does not switch context.\n\nAttachments include saved metadata and source paths, not live file checks.",
             "inputSchema": {
                 "type": "object", "additionalProperties": false,
                 "properties": {
@@ -1522,7 +1522,7 @@ fn build_builtin_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": MEMBER_CREATE_TOOL_NAME,
-            "title": "Create a confirmed Rovai member",
+            "title": "Create a confirmed LOOM member",
             "description": "Create one member from the complete card explicitly confirmed by the User in this direct user-triggered Run.",
             "inputSchema": member_create_input_schema(),
             "outputSchema": member_create_success_schema()
@@ -1681,10 +1681,10 @@ mod tests {
             TEAM_TOOL_NAMES
         );
         let serialized = serde_json::to_string(&definitions).unwrap();
-        assert!(!serialized.contains("\"rovaiTeamTool\""));
-        assert!(!serialized.contains("\"rovaiTeamReceipt\""));
+        assert!(!serialized.contains("\"loomTeamTool\""));
+        assert!(!serialized.contains("\"loomTeamReceipt\""));
         assert!(!serialized.contains("team.call_member"));
-        assert!(!serialized.contains("rovai member call"));
+        assert!(!serialized.contains("loom member call"));
     }
 
     /// The three managed share-page operations reach the same closed admission path as every other
@@ -1869,7 +1869,7 @@ mod tests {
             validate_builtin_tool_input(
                 "context.read",
                 &json!({
-                    "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+                    "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
                     "messageId": "message-1"
                 })
             )
@@ -1889,7 +1889,7 @@ mod tests {
         }
         for invalid in [
             json!({"conversationId": "conversation-1"}),
-            json!({"threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf"}),
+            json!({"threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf"}),
             json!({"agentId": "agent_1"}),
             json!({"beforeSequence": 0}),
             json!({"limit": 51}),
@@ -2052,10 +2052,10 @@ mod tests {
         for operation in ["camp.read", "thread.read"] {
             validate_builtin_tool_input(
                 operation,
-                &json!({"campId":"rvcamp_01h47kvsy5fk1shh6w1g60eecf", "thread":"message_123"}),
+                &json!({"campId":"loomcamp_01h47kvsy5fk1shh6w1g60eecf", "thread":"message_123"}),
             )
             .unwrap();
-            validate_builtin_tool_input(operation, &json!({"threadId":"rvcamp_01h47kvsy5fk1shh6w1g60eecf", "replyChain":"message_123"})).unwrap();
+            validate_builtin_tool_input(operation, &json!({"threadId":"loomcamp_01h47kvsy5fk1shh6w1g60eecf", "replyChain":"message_123"})).unwrap();
             for mixed in [
                 json!({"campId":"a", "threadId":"a"}),
                 json!({"thread":"a", "replyChain":"a"}),

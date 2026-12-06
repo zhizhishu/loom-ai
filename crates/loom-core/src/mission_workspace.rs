@@ -424,7 +424,7 @@ impl MissionGit {
             .parent()
             .context("mission.repository_parent_missing")?
             .join(format!(
-                ".rovai-mission-prepare-{}",
+                ".loom-mission-prepare-{}",
                 workspace.preparation_token
             )))
     }
@@ -483,7 +483,7 @@ impl MissionGit {
         );
         if require_marker {
             ensure!(
-                fs::read_to_string(admin.join("rovai-mission-owner"))?
+                fs::read_to_string(admin.join("loom-mission-owner"))?
                     == workspace.preparation_token,
                 "mission.worktree_owner_mismatch"
             );
@@ -562,7 +562,7 @@ impl MissionGit {
             "mission.preparing_branch_mismatch"
         );
         let admin = self.admin_dir(&checkout).await?;
-        let owner_path = admin.join("rovai-mission-owner");
+        let owner_path = admin.join("loom-mission-owner");
         if owner_path.exists() {
             ensure!(
                 fs::read_to_string(&owner_path)? == workspace.preparation_token,
@@ -863,7 +863,7 @@ impl MissionGit {
             "mission.worktree_registration_mismatch"
         );
         ensure!(
-            fs::read_to_string(admin_dir.join("rovai-mission-owner"))?
+            fs::read_to_string(admin_dir.join("loom-mission-owner"))?
                 == workspace.preparation_token,
             "mission.worktree_owner_mismatch"
         );
@@ -1124,7 +1124,7 @@ impl MissionGit {
                         !entry.file_type()?.is_symlink(),
                         "mission.cleanup_registration_mismatch"
                     );
-                    let marker = entry.path().join("rovai-mission-owner");
+                    let marker = entry.path().join("loom-mission-owner");
                     if !path_occupied(&marker)? {
                         continue;
                     }
@@ -1315,7 +1315,7 @@ impl MissionGit {
             "mission.worktree_registration_mismatch"
         );
         ensure!(
-            fs::read_to_string(admin.join("rovai-mission-owner"))? == workspace.preparation_token,
+            fs::read_to_string(admin.join("loom-mission-owner"))? == workspace.preparation_token,
             "mission.worktree_owner_mismatch"
         );
         let head = fields[4 + split_index_offset].to_string();
@@ -1846,7 +1846,7 @@ struct TemporaryIndex {
 }
 impl TemporaryIndex {
     fn new() -> Result<Self> {
-        let root = std::env::temp_dir().join(format!("rovai-mission-index-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-mission-index-{}", Uuid::new_v4()));
         fs::create_dir(&root)?;
         #[cfg(unix)]
         {
@@ -2065,7 +2065,7 @@ mod tests {
                 .expect("Git required for real worktree test"),
         )
         .unwrap();
-        let root = std::env::temp_dir().join(format!("rovai-mission-git-test-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-mission-git-test-{}", Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let repo = root.join("app");
@@ -2106,7 +2106,7 @@ mod tests {
             worktree_path: path.to_str().unwrap().into(),
             working_directory: path.join("src").to_str().unwrap().into(),
             base_branch: repository.base_branch.clone(),
-            branch: "rovai/mission/rvm_test".into(),
+            branch: "loom/mission/rvm_test".into(),
             base_sha: repository.base_sha.clone(),
             preparation_token: Uuid::new_v4().to_string(),
             preparation_kind: "create".into(),
@@ -2895,7 +2895,7 @@ mod tests {
                         preparation_token,preparation_kind,generation,state,diagnostic,
                         created_at,updated_at
                      ) VALUES(?1,'mission_host_scope',?2,?3,'/source','/source','/source/.git',
-                        ?4,?4,'main','rovai/mission/host_scope','base','token','create',1,?5,?6,?7,?7)",
+                        ?4,?4,'main','loom/mission/host_scope','base','token','create',1,?5,?6,?7,?7)",
                     rusqlite::params![id, camp_id, host, worktree, state, diagnostic, created_at],
                 )
                 .unwrap();

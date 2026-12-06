@@ -308,7 +308,7 @@ for node_id, role in rows:
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .output()
         .context("could not read the execution host")?;
     if !output.status.success() {
@@ -443,7 +443,7 @@ fn spawn_server(
         .stdout(Stdio::from(fs::File::create(stdout)?))
         .stderr(Stdio::from(fs::File::create(stderr)?))
         .spawn()
-        .context("failed to start rovai-server")
+        .context("failed to start loom-server")
 }
 
 #[cfg(target_os = "linux")]
@@ -490,13 +490,13 @@ fn wait_listener(
             .is_some()
         {
             bail!(
-                "rovai-server exited before listening\n{}",
+                "loom-server exited before listening\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }
         if started.elapsed() > limit {
             bail!(
-                "rovai-server did not publish a listener\n{}",
+                "loom-server did not publish a listener\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }

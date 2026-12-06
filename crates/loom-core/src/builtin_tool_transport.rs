@@ -16,15 +16,15 @@ pub const BUILTIN_TOOL_ENVELOPE_VERSION: u32 = 2;
 pub const BUILTIN_TOOL_CLI_COMMAND_VERSION: u32 = 46;
 pub const BUILTIN_TOOL_AGENT_OUTPUT_CONTRACT_VERSION: u32 = 15;
 pub const BUILTIN_TOOL_RUNTIME_CAPABILITY: &str = "builtin_cli.transport.v46";
-pub const ROVAI_AGENT_CLI_ENV: &str = "ROVAI_AGENT_CLI";
-pub const ROVAI_CLI_CONTEXT_ENV: &str = "ROVAI_CLI_CONTEXT";
-pub const ROVAI_RUN_TMP_ENV: &str = "ROVAI_RUN_TMP";
+pub const LOOM_AGENT_CLI_ENV: &str = "LOOM_AGENT_CLI";
+pub const LOOM_CLI_CONTEXT_ENV: &str = "LOOM_CLI_CONTEXT";
+pub const LOOM_RUN_TMP_ENV: &str = "LOOM_RUN_TMP";
 /// This Run's durable Camp attachment output root (`attachment_authorization.output_root`).
 ///
 /// Core sets it on a Pi Host launch so the managed bridge can materialize generated copies where
 /// they outlive the Run. It carries no new authority: it is the same directory `RUN_FACTS` already
 /// publishes to the Run as `attachmentOutputRoot`.
-pub const ROVAI_ATTACHMENT_OUTPUT_DIR_ENV: &str = "ROVAI_ATTACHMENT_OUTPUT_DIR";
+pub const LOOM_ATTACHMENT_OUTPUT_DIR_ENV: &str = "LOOM_ATTACHMENT_OUTPUT_DIR";
 /// Per-invocation request identity for the managed LOOM workflow tool.
 ///
 /// The Pi managed bridge sets this on the exact child process it spawns, derived from the provider
@@ -32,7 +32,7 @@ pub const ROVAI_ATTACHMENT_OUTPUT_DIR_ENV: &str = "ROVAI_ATTACHMENT_OUTPUT_DIR";
 /// output, so a payload can never name its own command identity. The CLI accepts it for the managed
 /// operations only (`accepts_managed_request_id`); every other operation keeps its previous
 /// request-id behaviour.
-pub const ROVAI_BUILTIN_REQUEST_ID_ENV: &str = "ROVAI_BUILTIN_REQUEST_ID";
+pub const LOOM_BUILTIN_REQUEST_ID_ENV: &str = "LOOM_BUILTIN_REQUEST_ID";
 /// The complete operation set the managed workflow tool may reach: the ten LOOM business
 /// operations the CLI already ships, plus the three workspace RPC operations a managed Run needs
 /// to move real bytes into and out of its authorized workspace, plus the one ordinary group send
@@ -62,11 +62,11 @@ pub fn is_managed_workflow_operation(operation: &str) -> bool {
     MANAGED_WORKFLOW_OPERATIONS.contains(&operation)
 }
 
-/// The three managed share-page operations the `rovai_share_page` tool reaches: request → user
+/// The three managed share-page operations the `loom_share_page` tool reaches: request → user
 /// dialog → confirm/cancel. They are their own managed bridge, so they stay outside
 /// [`MANAGED_WORKFLOW_OPERATIONS`] — that set IS the workflow Host contract
 /// (`pi::managed_workflow_contract`) and its published fixture — while still taking their request
-/// identity from `ROVAI_BUILTIN_REQUEST_ID` exactly like the workflow tool.
+/// identity from `LOOM_BUILTIN_REQUEST_ID` exactly like the workflow tool.
 pub const MANAGED_SHARE_PAGE_OPERATIONS: [&str; 3] = [
     "share.page.request",
     "share.page.confirm",
@@ -74,7 +74,7 @@ pub const MANAGED_SHARE_PAGE_OPERATIONS: [&str; 3] = [
 ];
 
 /// Whether the CLI accepts a bridge-supplied request identity for this operation. A managed bridge
-/// names each call's request id through `ROVAI_BUILTIN_REQUEST_ID`; every other operation keeps its
+/// names each call's request id through `LOOM_BUILTIN_REQUEST_ID`; every other operation keeps its
 /// previous request-id behaviour, so an inherited value can never name another tool's command.
 pub fn accepts_managed_request_id(operation: &str) -> bool {
     is_managed_workflow_operation(operation) || MANAGED_SHARE_PAGE_OPERATIONS.contains(&operation)
@@ -512,10 +512,12 @@ pub enum HermesSessionSource {
 }
 
 /// One endpoint for the current Core instance, never a Session/Run map.
+/// The Windows host layout resolves to `%LOCALAPPDATA%\LOOM`; `data_local_dir`
+/// is the same Known Folder this build's private storage already uses.
 pub fn builtin_tool_discovery_path() -> Result<std::path::PathBuf> {
-    Ok(dirs::data_dir()
-        .context("Rovai data directory is unavailable")?
-        .join("Rovai AI")
+    Ok(dirs::data_local_dir()
+        .context("LOOM data directory is unavailable")?
+        .join("LOOM")
         .join("builtin-tools")
         .join("connection.json"))
 }
@@ -843,7 +845,7 @@ fn validate_canonical_operation_result(value: &Value, operation: Option<&str>) -
     let result = value
         .as_object()
         .context("Canonical Operation Result must be an object")?;
-    for forbidden in ["rovaiTeamTool", "rovaiTeamReceipt", "task"] {
+    for forbidden in ["loomTeamTool", "loomTeamReceipt", "task"] {
         if forbidden == "task" && operation == Some("loom.inspect") {
             continue;
         }
@@ -1151,7 +1153,7 @@ fn error_contracts(operation: &str) -> Vec<BuiltinToolErrorContract> {
                 recovery: BuiltinToolRecovery::Stop,
             });
         }
-        // Refresh: the plan moved on; read `rovai loom status` before deciding.
+        // Refresh: the plan moved on; read `loom loom status` before deciding.
         for code in [
             "loom.plan_exists",
             "loom.plan_not_found",
@@ -1423,7 +1425,7 @@ mod tests {
         }
         // The managed share-page tool names its request identity the same way as the workflow tool,
         // but it is its own managed bridge: the three share operations must NOT enter the workflow
-        // Host contract, and they must still accept the bridge-supplied request id (`rovai share-page`
+        // Host contract, and they must still accept the bridge-supplied request id (`loom share-page`
         // prints the managed envelope only then; without it the bridge reported invalid output).
         for operation in [
             "share.page.request",
@@ -1486,30 +1488,30 @@ mod tests {
     #[test]
     fn local_ipc_endpoint_is_one_closed_tagged_transport() {
         let unix = LocalIpcEndpoint::UnixSocket {
-            path: "/tmp/rovai-builtin-7/core.sock".to_string(),
+            path: "/tmp/loom-builtin-7/core.sock".to_string(),
         };
         assert_eq!(
             serde_json::to_value(&unix).unwrap(),
-            json!({"transport": "unix_socket", "path": "/tmp/rovai-builtin-7/core.sock"})
+            json!({"transport": "unix_socket", "path": "/tmp/loom-builtin-7/core.sock"})
         );
         #[cfg(unix)]
         unix.validate().unwrap();
         let windows = LocalIpcEndpoint::WindowsNamedPipe {
-            name: r"\\.\pipe\rovai-ai-42-7b5db24c-4a43-4cab-9217-d982b08f7691".to_string(),
+            name: r"\\.\pipe\loom-ai-42-7b5db24c-4a43-4cab-9217-d982b08f7691".to_string(),
         };
         assert_eq!(
             serde_json::to_value(&windows).unwrap(),
             json!({
                 "transport": "windows_named_pipe",
-                "name": r"\\.\pipe\rovai-ai-42-7b5db24c-4a43-4cab-9217-d982b08f7691"
+                "name": r"\\.\pipe\loom-ai-42-7b5db24c-4a43-4cab-9217-d982b08f7691"
             })
         );
         #[cfg(windows)]
         windows.validate().unwrap();
         for invalid in [
-            r"\\server\pipe\rovai-ai-42-7b5db24c-4a43-4cab-9217-d982b08f7691",
-            r"\\.\pipe\rovai-ai-zero-7b5db24c-4a43-4cab-9217-d982b08f7691",
-            r"\\.\pipe\rovai-ai-42-not-a-uuid",
+            r"\\server\pipe\loom-ai-42-7b5db24c-4a43-4cab-9217-d982b08f7691",
+            r"\\.\pipe\loom-ai-zero-7b5db24c-4a43-4cab-9217-d982b08f7691",
+            r"\\.\pipe\loom-ai-42-not-a-uuid",
         ] {
             assert!(
                 LocalIpcEndpoint::WindowsNamedPipe {
@@ -1544,7 +1546,7 @@ mod tests {
             assert_eq!(with_task.is_ok(), identity.operation == "loom.inspect");
         }
         assert!(canonical_operation_result(json!({"task": {}})).is_err());
-        for forbidden in ["rovaiTeamTool", "rovaiTeamReceipt"] {
+        for forbidden in ["loomTeamTool", "loomTeamReceipt"] {
             assert!(BuiltinToolInvocationEnvelope::success(
                 "loom.inspect",
                 "7b5db24c-4a43-4cab-9217-d982b08f7691",

@@ -1479,7 +1479,7 @@ impl ActionSafetyService {
     }
 
     /// Records a side effect that a permissive native Runtime performed before
-    /// Rovai-ai received a protocol-level authorization request. This is an
+    /// LOOM received a protocol-level authorization request. This is an
     /// explicit degradation from intercepted execution: it never fabricates an
     /// Approval, Policy decision, dispatch Attempt, or exactly-once guarantee.
     pub fn record_observed_action(
@@ -5150,7 +5150,7 @@ mod tests {
 
     #[test]
     fn workspace_scope_rejects_parent_traversal() {
-        let directory = std::env::temp_dir().join(format!("rovai-action-scope-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-action-scope-{}", Uuid::new_v4()));
         let workspace_root = directory.join("workspace");
         std::fs::create_dir_all(&workspace_root).unwrap();
         let workspace = json!({
@@ -5402,7 +5402,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let directory =
-            std::env::temp_dir().join(format!("rovai-permission-scope-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-permission-scope-{}", Uuid::new_v4()));
         let workspace_root = directory.join("workspace");
         let outside_root = directory.join("outside");
         std::fs::create_dir_all(&workspace_root).unwrap();

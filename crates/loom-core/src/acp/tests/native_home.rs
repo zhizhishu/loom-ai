@@ -2,13 +2,13 @@ use super::*;
 
 #[tokio::test]
 async fn kimi_stopped_host_inherits_native_home_and_exactly_resumes() {
-    const FIXTURE_ENV: &str = "ROVAI_TEST_KIMI_NATIVE_CONFIG_ROOT";
+    const FIXTURE_ENV: &str = "LOOM_TEST_KIMI_NATIVE_CONFIG_ROOT";
     if std::env::var_os(FIXTURE_ENV).is_none() {
         // Exercise the production launch path with an obsolete overlay,
         // without ever reading the developer's credentials or changing env
         // in this shared test process.
         let fixture =
-            std::env::temp_dir().join(format!("rovai-kimi-native-config-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-kimi-native-config-{}", uuid::Uuid::new_v4()));
         let home = fixture.join("home");
         let kimi_home = fixture.join("native kimi 中文");
         std::fs::create_dir_all(&home).unwrap();
@@ -30,7 +30,7 @@ async fn kimi_stopped_host_inherits_native_home_and_exactly_resumes() {
                     .env("PATH", "/usr/bin:/bin")
                     .env("HOME", &home)
                     .env("KIMI_CODE_HOME", &kimi_home)
-                    .env("ROVAI_KIMI_CONFIG", &legacy)
+                    .env("LOOM_KIMI_CONFIG", &legacy)
                     .env(FIXTURE_ENV, &fixture)
                     .kill_on_drop(true)
                     .output(),
@@ -53,7 +53,7 @@ async fn kimi_stopped_host_inherits_native_home_and_exactly_resumes() {
         return;
     }
     let root =
-        std::env::temp_dir().join(format!("rovai-kimi-cold-resume-{}", uuid::Uuid::new_v4()));
+        std::env::temp_dir().join(format!("loom-kimi-cold-resume-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let executable = root.join("kimi");
     let protocol_log = root.join("protocol.jsonl");
@@ -103,7 +103,7 @@ while IFS= read -r ignored; do :; done
     let workspace = AgentRunWorkspace::runtime_managed_path(root.to_string_lossy().to_string());
     let attachment_root = exact_attachment_root(&root);
     let external_mcp_servers = BTreeMap::from([(
-        "rovai-test".to_string(),
+        "loom-test".to_string(),
         McpServerDefinition::Stdio {
             command: "/usr/bin/printf".to_string(),
             args: vec!["mcp".to_string()],
@@ -221,7 +221,7 @@ while IFS= read -r ignored; do :; done
     let protocol = std::fs::read_to_string(&protocol_log).unwrap();
     assert_eq!(protocol.matches("\"method\":\"session/new\"").count(), 1);
     assert_eq!(protocol.matches("\"method\":\"session/resume\"").count(), 1);
-    assert_eq!(protocol.matches("\"name\":\"rovai-test\"").count(), 2);
+    assert_eq!(protocol.matches("\"name\":\"loom-test\"").count(), 2);
     assert!(!protocol.contains("\"method\":\"session/load\""));
     assert!(native_state_home.exists());
     assert!(!private_runtime_dir.join("home").exists());

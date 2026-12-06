@@ -13,7 +13,7 @@
       },
       "generateImage": {
         "prompt": "A blue paper boat on a cream background",
-        "imageName": "rovai_image_acceptance",
+        "imageName": "loom_image_acceptance",
         "modelName": "gemini-3.1-flash-image",
         "generatedMedia": {
           "mimeType": "image/jpeg",

@@ -664,7 +664,7 @@ mod tests {
     async fn non_batch_preparation_rechecks_coalesced_wakes_once_without_spinning() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let root =
-            std::env::temp_dir().join(format!("rovai-preparation-wake-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-preparation-wake-{}", uuid::Uuid::new_v4()));
         let workspace = root.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         let core = Arc::new(super::super::tests::runtime_resolution_test_core(&root).unwrap());
@@ -843,7 +843,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn idle_drivers_do_not_scan_and_skipped_backlog_drains_without_ticks() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        let root = std::env::temp_dir().join(format!("rovai-heartbeat-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-heartbeat-{}", uuid::Uuid::new_v4()));
         let core = Arc::new(super::super::tests::runtime_resolution_test_core(&root).unwrap());
         let operations = Arc::new(AtomicUsize::new(0));
         {

@@ -1361,7 +1361,7 @@ mod slow_tests {
 
     #[test]
     fn user_memory_has_single_effective_revision_with_actor_and_keys() {
-        let directory = std::env::temp_dir().join(format!("rovai-memory-v2-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-memory-v2-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         configure_test_runtime(&database, &["agent_1"]);
         let execution = MemoryService::default()
@@ -1506,7 +1506,7 @@ mod slow_tests {
     #[test]
     fn companion_count_capacity_remains_32_and_rejections_are_durable() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-memory-capacity-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-memory-capacity-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         configure_test_runtime(&database, &["agent_1"]);
         let service = MemoryService::default();
@@ -1591,7 +1591,7 @@ mod slow_tests {
     #[test]
     fn companion_body_quota_checks_transaction_final_state_and_lifecycle_release() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-memory-body-capacity-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-memory-body-capacity-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         configure_test_runtime(&database, &["agent_1"]);
         let service = MemoryService::default();
@@ -1809,7 +1809,7 @@ mod slow_tests {
     #[test]
     fn companion_and_relationship_body_quotas_are_identity_scoped() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-memory-identity-body-capacity-{}",
+            "loom-memory-identity-body-capacity-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
@@ -1957,7 +1957,7 @@ mod slow_tests {
     #[test]
     fn created_supersession_changes_scope_and_commits_one_complete_transition() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-memory-supersession-atomic-{}",
+            "loom-memory-supersession-atomic-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
@@ -2082,7 +2082,7 @@ mod slow_tests {
     #[test]
     fn rejected_created_supersession_does_not_publish_before_final_capacity_check() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-memory-supersession-capacity-{}",
+            "loom-memory-supersession-capacity-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
@@ -2203,7 +2203,7 @@ mod slow_tests {
     #[test]
     fn forget_clears_body_keys_and_search_index() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-memory-forget-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-memory-forget-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         configure_test_runtime(&database, &["agent_1"]);
         let created = MemoryService::default()
@@ -2925,7 +2925,7 @@ fn active_exact_memory_exists(
 
 fn hearth_add_digest(kind: MemoryKind, body: &str) -> Result<String> {
     canonical_json_digest(&json!({
-        "domain": "rovai.memory.hearth-review.v1",
+        "domain": "loom.memory.hearth-review.v1",
         "action": "add",
         "scope": "hearth",
         "kind": kind,
@@ -2941,7 +2941,7 @@ fn hearth_revise_digest(
     retrieval_keys: &[String],
 ) -> Result<String> {
     canonical_json_digest(&json!({
-        "domain": "rovai.memory.hearth-review.v1",
+        "domain": "loom.memory.hearth-review.v1",
         "action": "revise",
         "targetMemoryId": target_memory_id,
         "baseRevisionId": base_revision_id,
@@ -4330,7 +4330,7 @@ impl MemoryService {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({
-            "format": "rovai-memory-export-v3",
+            "format": "loom-memory-export-v3",
             "exportedAt": Utc::now().to_rfc3339(),
             "memories": memories,
             "supersessions": supersessions,

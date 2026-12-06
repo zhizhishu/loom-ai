@@ -262,7 +262,7 @@ pub(super) fn verify_upgraded_file_reads() {
     report["measurementBoundary"] = json!(
         "before: previous PR authorization SQL against the actual upgraded UNION view; after: production resolve_file_preview_source including scope/root checks. File bytes read outside measured interval. No view substitution, no Blob/full detail read for authorization. Old selected diff remains read, new diff authorization only reads selected small metadata. Small warmed samples, not a stable speedup or P95 claim."
     );
-    if let Ok(path) = std::env::var("ROVAI_FILE_AUTHORITY_PROBE_OUTPUT") {
+    if let Ok(path) = std::env::var("LOOM_FILE_AUTHORITY_PROBE_OUTPUT") {
         std::fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     }
     for kind in ["allOld", "appendOnlyOld", "mixedOld", "mixedNew"] {

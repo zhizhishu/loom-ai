@@ -64,7 +64,7 @@ fn install_fake_claude(root: &Path) -> PathBuf {
 #[test]
 fn claude_gateway_probe_contract_runs_in_an_isolated_child() {
     let root = std::env::temp_dir().join(format!(
-        "rovai-claude-gateway-probe-{}",
+        "loom-claude-gateway-probe-{}",
         uuid::Uuid::new_v4()
     ));
     fs::create_dir_all(&root).expect("isolated probe root should be created");

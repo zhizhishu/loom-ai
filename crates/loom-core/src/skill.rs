@@ -823,7 +823,7 @@ fn bundled_definition(name: &str) -> Option<&'static BundledDefinition> {
 }
 
 pub(crate) fn bundled_skill_source_identity(name: &str) -> Option<String> {
-    bundled_definition(name).map(|definition| format!("rovai://bundled/{}", definition.name))
+    bundled_definition(name).map(|definition| format!("loom://bundled/{}", definition.name))
 }
 
 fn skill_management_policy(origin: &SkillOrigin, name: &str) -> SkillManagementPolicy {
@@ -850,27 +850,15 @@ pub struct SkillLibraryService {
 impl SkillLibraryService {
     pub fn default_root() -> Result<PathBuf> {
         #[cfg(debug_assertions)]
-        if let Some(root) = std::env::var_os("ROVAI_SKILL_LIBRARY_ROOT")
-            .or_else(|| std::env::var_os("HORIZONWARD_SKILL_LIBRARY_ROOT"))
-            .or_else(|| std::env::var_os("LUMEN_SKILL_LIBRARY_ROOT"))
-        {
+        if let Some(root) = std::env::var_os("LOOM_SKILL_LIBRARY_ROOT") {
             return Ok(PathBuf::from(root));
         }
+        // Exactly one location. No existing directory is probed or adopted: a
+        // Revision Library left by another product or build is never opened,
+        // mounted or repaired from here.
         let home = dirs::home_dir()
-            .context("could not determine the home directory for the legacy Skill Library")?;
-        // v1.68 publishes ordinary managed resources at ~/.rovai/skills. That
-        // directory must never make an existing Revision Library switch roots
-        // on the next launch. Identify old Libraries by their revisions tree.
-        for root in [
-            home.join(".rovai").join("skills"),
-            home.join(".horizonward").join("skills"),
-            home.join(".lumen").join("skills"),
-        ] {
-            if root.join("revisions").is_dir() {
-                return Ok(root);
-            }
-        }
-        Ok(home.join(".rovai").join("skill-library"))
+            .context("could not determine the home directory for the Skill Library")?;
+        Ok(home.join(".loom").join("skill-library"))
     }
 
     pub fn new(root: PathBuf) -> Result<Self> {
@@ -2065,8 +2053,8 @@ impl SkillLibraryService {
         definition: &BundledDefinition,
         report: &mut BundledSkillBootstrapReport,
     ) -> Result<PlannedBundledSkill> {
-        if definition.name.starts_with("rovai-") {
-            anyhow::bail!("official Skill names must not use the rovai- prefix");
+        if definition.name.starts_with("loom-") {
+            anyhow::bail!("official Skill names must not use the loom- prefix");
         }
         let promoted = promote_imported_skill_to_official(database, definition.name)?;
         report.changed |= promoted;
@@ -2284,7 +2272,7 @@ impl SkillLibraryService {
             risk_summary: verified.risk_summary,
             file_count: verified.file_count,
             total_bytes: verified.total_bytes,
-            source_path: "rovai://bundled".to_string(),
+            source_path: "loom://bundled".to_string(),
             relative_content_path: String::new(),
         };
         let skill_id_for_handler = skill_id.clone();
@@ -3813,7 +3801,7 @@ fn inspect_candidate_node(
 
 fn digest_records(records: &[FileDigestRecord]) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"rovai-skill-revision-v1\0");
+    digest.update(b"loom-skill-revision-v1\0");
     for record in records {
         digest.update((record.path.len() as u64).to_be_bytes());
         digest.update(record.path.as_bytes());
@@ -4129,7 +4117,7 @@ fn strip_official_skill_name_prefixes(database: &mut Database) -> Result<bool> {
         component_id: "skill-library-bootstrap".to_string(),
     };
     for definition in BUNDLED_SKILLS {
-        let prefixed_name = format!("rovai-{}", definition.name);
+        let prefixed_name = format!("loom-{}", definition.name);
         let existing_id = transaction
             .query_row(
                 "SELECT id FROM skill WHERE name = ?1 AND origin = 'official'",
@@ -4380,7 +4368,7 @@ mod windows_skill_library_tests {
 
     #[test]
     fn windows_skill_library_copies_and_reverifies_a_unicode_tree() {
-        let sandbox = temporary_directory("rovai-windows-skill-tree");
+        let sandbox = temporary_directory("loom-windows-skill-tree");
         let source = write_fixture(&sandbox);
         let destination = sandbox.join("private-staging");
         let staged = stage_candidate(&source, "windows-tree", &destination).unwrap();
@@ -4414,7 +4402,7 @@ mod windows_skill_library_tests {
 
     #[test]
     fn windows_skill_library_rejects_a_junction_inside_the_source() {
-        let sandbox = temporary_directory("rovai-windows-skill-reparse");
+        let sandbox = temporary_directory("loom-windows-skill-reparse");
         let source = write_fixture(&sandbox);
         let outside = sandbox.join("outside");
         fs::create_dir_all(&outside).unwrap();
@@ -4440,7 +4428,7 @@ mod windows_skill_library_tests {
 
     #[test]
     fn windows_skill_library_bootstraps_and_fast_paths_all_bundled_revisions() {
-        let sandbox = temporary_directory("rovai-windows-skill-bootstrap");
+        let sandbox = temporary_directory("loom-windows-skill-bootstrap");
         let mut database = Database::open(&sandbox.join("database")).unwrap();
         let service = SkillLibraryService::new(sandbox.join("library")).unwrap();
 
@@ -4663,7 +4651,7 @@ mod slow_tests {
     // Owner: the new read-only content contract binds output to an inspected or installed digest.
     #[test]
     fn content_preview_reads_only_verified_managed_files_without_changing_skill_state() {
-        let sandbox = temporary_directory("rovai-skill-preview");
+        let sandbox = temporary_directory("loom-skill-preview");
         let mut database = Database::open(&sandbox.join("data")).unwrap();
         let service = SkillLibraryService::new(sandbox.join("library")).unwrap();
         let source = write_skill(&sandbox.join("source"), "preview-skill", "Readable body");
@@ -4783,9 +4771,9 @@ mod slow_tests {
 
     #[test]
     fn imports_default_to_all_groups_and_updates_preserve_user_changes() {
-        let root = temporary_directory("rovai-skill-library");
-        let source = temporary_directory("rovai-skill-source");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let source = temporary_directory("loom-skill-source");
+        let data = temporary_directory("loom-skill-db");
         let mut database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         let skill_path = write_skill(&source, "test-skill", "first");
@@ -4886,9 +4874,9 @@ mod slow_tests {
 
     #[test]
     fn collection_import_rejects_symlinks_without_losing_valid_candidates() {
-        let root = temporary_directory("rovai-skill-library");
-        let source = temporary_directory("rovai-skill-source");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let source = temporary_directory("loom-skill-source");
+        let data = temporary_directory("loom-skill-db");
         let database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         write_skill(&source, "valid-skill", "valid");
@@ -4906,9 +4894,9 @@ mod slow_tests {
 
     #[test]
     fn nested_discovery_stages_skill_from_repository_root() {
-        let root = temporary_directory("rovai-skill-library");
-        let source = temporary_directory("rovai-skill-source");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let source = temporary_directory("loom-skill-source");
+        let data = temporary_directory("loom-skill-db");
         let database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         let skill_path = write_skill(
@@ -4933,7 +4921,7 @@ mod slow_tests {
 
     #[test]
     fn nested_discovery_combines_shallow_and_deep_candidates() {
-        let source = temporary_directory("rovai-skill-source");
+        let source = temporary_directory("loom-skill-source");
         let shallow = write_skill(&source, "shallow-skill", "shallow");
         let deep = write_skill(&source.join("category"), "deep-skill", "deep");
 
@@ -4948,7 +4936,7 @@ mod slow_tests {
 
     #[test]
     fn nested_discovery_stops_below_discovered_skill_root() {
-        let source = temporary_directory("rovai-skill-source");
+        let source = temporary_directory("loom-skill-source");
         let outer = write_skill(&source.join("category"), "outer-skill", "outer");
         write_skill(&outer, "inner-skill", "inner");
 
@@ -4960,7 +4948,7 @@ mod slow_tests {
 
     #[test]
     fn nested_discovery_skips_ignored_directories() {
-        let source = temporary_directory("rovai-skill-source");
+        let source = temporary_directory("loom-skill-source");
         let valid = write_skill(
             &source.join("skills").join(".curated"),
             "valid-skill",
@@ -4987,7 +4975,7 @@ mod slow_tests {
 
     #[test]
     fn nested_discovery_enforces_maximum_depth() {
-        let source = temporary_directory("rovai-skill-source");
+        let source = temporary_directory("loom-skill-source");
         let mut allowed_parent = source.clone();
         for level in 1..MAX_SKILL_DISCOVERY_DEPTH {
             allowed_parent = allowed_parent.join(format!("allowed-group-{level}"));
@@ -5007,7 +4995,7 @@ mod slow_tests {
 
     #[test]
     fn nested_discovery_reports_not_found_after_bounded_scan() {
-        let source = temporary_directory("rovai-skill-source");
+        let source = temporary_directory("loom-skill-source");
         fs::create_dir_all(source.join("skills").join("category")).unwrap();
 
         let error = discover_source_candidates(&source).unwrap_err();
@@ -5019,8 +5007,8 @@ mod slow_tests {
 
     #[test]
     fn official_skills_apply_management_policy_and_preserve_user_managed_changes() {
-        let root = temporary_directory("rovai-skill-library");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let data = temporary_directory("loom-skill-db");
         let mut database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         let initial_bootstrap = service.install_bundled_skills(&mut database).unwrap();
@@ -5287,7 +5275,7 @@ mod slow_tests {
     // metadata change between filesystem preparation and the checked DB commit.
     #[test]
     fn bundled_preparation_does_not_overwrite_a_newer_library_configuration() {
-        let root = temporary_directory("rovai-bundled-preparation");
+        let root = temporary_directory("loom-bundled-preparation");
         let mut database = Database::open(&root.join("database")).unwrap();
         let service = SkillLibraryService::new(root.join("library")).unwrap();
         let original = service
@@ -5343,7 +5331,7 @@ mod slow_tests {
     fn retiring_bundled_github_skills_defers_projection_cleanup_and_preserves_manual_imports() {
         use crate::skill_projection::SkillProjectionReconciler;
 
-        let sandbox = temporary_directory("rovai-retired-skill-bootstrap");
+        let sandbox = temporary_directory("loom-retired-skill-bootstrap");
         let source = sandbox.join("source");
         let project = sandbox.join("project");
         fs::create_dir_all(&project).unwrap();
@@ -5500,8 +5488,8 @@ mod slow_tests {
 
     #[test]
     fn prefixed_official_skill_names_are_stripped_in_place() {
-        let root = temporary_directory("rovai-skill-library");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let data = temporary_directory("loom-skill-db");
         let mut database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         service.install_bundled_skills(&mut database).unwrap();
@@ -5514,7 +5502,7 @@ mod slow_tests {
         database
             .connection()
             .execute(
-                "UPDATE skill SET name = 'rovai-memory-stewardship' WHERE id = ?1",
+                "UPDATE skill SET name = 'loom-memory-stewardship' WHERE id = ?1",
                 [&original.id],
             )
             .unwrap();
@@ -5523,7 +5511,7 @@ mod slow_tests {
 
         let skills = service.list(&database).unwrap();
         assert_eq!(skills.len(), BUNDLED_SKILLS.len());
-        assert!(skills.iter().all(|skill| !skill.name.starts_with("rovai-")));
+        assert!(skills.iter().all(|skill| !skill.name.starts_with("loom-")));
         let restored = skills
             .iter()
             .find(|skill| skill.name == "memory-stewardship")
@@ -5545,8 +5533,8 @@ mod slow_tests {
 
     #[test]
     fn reveal_location_resolves_only_the_verified_managed_revision() {
-        let root = temporary_directory("rovai-skill-library");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let data = temporary_directory("loom-skill-db");
         let mut database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         service.install_bundled_skills(&mut database).unwrap();
@@ -5569,9 +5557,9 @@ mod slow_tests {
 
     #[test]
     fn bootstrap_promotes_a_preexisting_import_when_inventory_claims_its_name() {
-        let root = temporary_directory("rovai-skill-library");
-        let source = temporary_directory("rovai-skill-source");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let source = temporary_directory("loom-skill-source");
+        let data = temporary_directory("loom-skill-db");
         let mut database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         let definition = BUNDLED_SKILLS
@@ -5636,9 +5624,9 @@ mod slow_tests {
 
     #[test]
     fn imports_cannot_claim_an_official_name_even_with_identical_content() {
-        let root = temporary_directory("rovai-skill-library");
-        let source = temporary_directory("rovai-skill-source");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let source = temporary_directory("loom-skill-source");
+        let data = temporary_directory("loom-skill-db");
         let mut database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         service.install_bundled_skills(&mut database).unwrap();
@@ -5680,8 +5668,8 @@ mod slow_tests {
 
     #[test]
     fn startup_gc_skips_missing_tree_and_removes_only_uuid_shaped_orphans() {
-        let root = temporary_directory("rovai-skill-library");
-        let data = temporary_directory("rovai-skill-db");
+        let root = temporary_directory("loom-skill-library");
+        let data = temporary_directory("loom-skill-db");
         let database = Database::open(&data).unwrap();
         let service = SkillLibraryService::new(root.clone()).unwrap();
         let orphan_skill_id = Uuid::new_v4().to_string();

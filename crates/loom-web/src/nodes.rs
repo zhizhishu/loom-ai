@@ -59,9 +59,9 @@ const MAX_FRAME: usize = 2 * 1024 * 1024;
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 const OUTPUT_PAGE: usize = 1000;
 const OUTBOUND_QUEUE: usize = 64;
-const NODE_KIND: &[u8] = b"rovai-node-v1\0";
-const RUN_KIND: &[u8] = b"rovai-node-run-v1\0";
-const PAIRING_KIND: &[u8] = b"rovai-node-pairing-v1\0";
+const NODE_KIND: &[u8] = b"loom-node-v1\0";
+const RUN_KIND: &[u8] = b"loom-node-run-v1\0";
+const PAIRING_KIND: &[u8] = b"loom-node-pairing-v1\0";
 
 /// Failed pairing attempts allowed from one TCP peer inside [`PAIRING_WINDOW`].
 const PAIRING_FAILURES_PER_ADDRESS: usize = 8;
@@ -2315,7 +2315,7 @@ pub(crate) struct ExecRequest {
     args: Vec<String>,
     #[serde(default)]
     run_id: Option<String>,
-    /// Mission the shim's `rovai loom status` reads on A. Absent means no mission.
+    /// Mission the shim's `loom loom status` reads on A. Absent means no mission.
     #[serde(default)]
     mission_id: Option<String>,
     /// Member the shim credential acts as. The child cannot choose another one.
@@ -3193,7 +3193,7 @@ pub(crate) struct ShimRequest {
     args: Vec<String>,
 }
 
-/// The `rovai` shim on a node calls this with its per-run token. Administrator
+/// The `loom` shim on a node calls this with its per-run token. Administrator
 /// tokens and node tokens are rejected. The mission and member come from the
 /// credential, not from the request.
 pub(crate) async fn shim(
@@ -3665,7 +3665,7 @@ mod tests {
     // This owner crosses capability negotiation, dispatch persistence and retry.
     // A pure packet/store owner cannot catch a Start that silently drops a
     // bundle or rereads a later catalog. No process/network/provider is started.
-    // Smallest command: cargo test -p rovai-web --lib bundle_dispatch
+    // Smallest command: cargo test -p loom-web --lib bundle_dispatch
     #[tokio::test]
     async fn bundle_dispatch_requires_capability_and_retries_the_original_snapshot() {
         use loom_protocol::run_bundle::{BundleArtifact, BundleFile};

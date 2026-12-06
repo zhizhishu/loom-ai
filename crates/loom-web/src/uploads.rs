@@ -50,10 +50,10 @@ const MIN_CONFIGURED_MAX_BYTES: usize = 1024 * 1024;
 const MAX_CONFIGURED_MAX_BYTES: usize = 512 * 1024 * 1024;
 const MAX_PASTED_TEXT_BYTES: usize = 25 * 1024 * 1024;
 
-/// Default stays 30 MiB; operators may configure `ROVAI_WEB_UPLOAD_MAX_BYTES`
-/// within 1..=512 MiB (mirroring `ROVAI_WEB_DOWNLOAD_MAX_BYTES` in downloads).
+/// Default stays 30 MiB; operators may configure `LOOM_WEB_UPLOAD_MAX_BYTES`
+/// within 1..=512 MiB (mirroring `LOOM_WEB_DOWNLOAD_MAX_BYTES` in downloads).
 pub fn max_bytes() -> usize {
-    std::env::var("ROVAI_WEB_UPLOAD_MAX_BYTES")
+    std::env::var("LOOM_WEB_UPLOAD_MAX_BYTES")
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .filter(|&bytes| (MIN_CONFIGURED_MAX_BYTES..=MAX_CONFIGURED_MAX_BYTES).contains(&bytes))
@@ -158,7 +158,7 @@ impl TemporaryUpload {
             resources::check_tenant_path(context.tenant_root.as_ref().context("tenant_unavailable")?, &tenant.uploads_dir())?;
             directory
         } else {
-            std::env::temp_dir().join(format!("rovai-web-upload-{}", new_token()?))
+            std::env::temp_dir().join(format!("loom-web-upload-{}", new_token()?))
         };
         #[cfg(unix)]
         {
@@ -373,7 +373,7 @@ pub async fn upload(
     };
     let attempt_client = attempt_client(&session);
     let command = headers
-        .get("x-rovai-upload-command-id")
+        .get("x-loom-upload-command-id")
         .and_then(|value| value.to_str().ok());
     let mut attempt = match command
         .map(|id| Attempt::begin(&state.upload_attempts, &attempt_client, id))

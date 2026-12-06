@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 
-export const name = 'rovai-bootstrap'
+export const name = 'loom-bootstrap'
 export const inject = ['loader', 'systemPrompt', 'tools']
-export const readinessService = 'rovaiDshReady'
+export const readinessService = 'loomDshReady'
 const MAX_OBSERVED_FILE_CONTENT_BYTES = 2 * 1024 * 1024
 const DSH_MCP_CLIENT = '@deepseek-ai/dsh-mcp-client'
 
@@ -74,7 +74,7 @@ export async function apply(ctx, config) {
       const value = event.data.usage[field]
       if (Number.isSafeInteger(value) && value >= 0) usage[field] = value
     }
-    if (!Number.isSafeInteger(event.seq) || !Number.isSafeInteger(turn)) throw new Error('rovai_dsh_usage_identity_invalid')
+    if (!Number.isSafeInteger(event.seq) || !Number.isSafeInteger(turn)) throw new Error('loom_dsh_usage_identity_invalid')
     const key = createHash('sha256').update(session.id).digest('hex')
     const target = join(config.observationRoot, `${key}.usage-${event.seq}.json`)
     writeFileSync(`${target}.tmp`, JSON.stringify({ schemaVersion: 1, sessionId: session.id,
@@ -115,10 +115,10 @@ export async function apply(ctx, config) {
     writeFileSync(`${target}.tmp`, JSON.stringify(status), { mode: 0o600 })
     renameSync(`${target}.tmp`, target)
   })
-  ctx.systemPrompt.variable('rovai_bootstrap', ({ agent }) => {
+  ctx.systemPrompt.variable('loom_bootstrap', ({ agent }) => {
     const sessionId = agent?.session.id
     if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(sessionId)) {
-      throw new Error('rovai_dsh_bootstrap_session_invalid')
+      throw new Error('loom_dsh_bootstrap_session_invalid')
     }
     // Native child agents receive their own delegation context, not the Camp
     // member's self identity. Only the ACP root is bound by Core.
@@ -127,11 +127,11 @@ export async function apply(ctx, config) {
     if (binding.schemaVersion !== 1 || binding.sessionId !== sessionId
       || typeof binding.bootstrap !== 'string' || binding.bootstrap.trim() === ''
       || createHash('sha256').update(binding.bootstrap).digest('hex') !== binding.sha256) {
-      throw new Error('rovai_dsh_bootstrap_binding_invalid')
+      throw new Error('loom_dsh_bootstrap_binding_invalid')
     }
     return binding.bootstrap
   })
-  ctx.systemPrompt.section({ name: 'rovai:bootstrap', order: 11000, text: '{{rovai_bootstrap}}' })
+  ctx.systemPrompt.section({ name: 'loom:bootstrap', order: 11000, text: '{{loom_bootstrap}}' })
   await awaitNativeMcpReadiness(ctx)
   if (config.localHook) {
     const { installLocalHooks } = await import('./local-hooks.mjs')

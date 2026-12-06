@@ -103,7 +103,7 @@ pub(crate) fn clear_deleted_team(connection: &Connection, id: &str) -> Result<()
 }
 
 pub fn owner_permission(data_dir: &Path, key: &str) -> Option<String> {
-    let database_path = data_dir.join("rovai.sqlite");
+    let database_path = data_dir.join("loom.sqlite");
     if !database_path.exists() {
         return None;
     }
@@ -143,7 +143,7 @@ pub(crate) fn workspace_run_permission(connection: &Connection) -> Result<&'stat
 }
 
 pub fn bot_control_mode(data_dir: &Path, agent_id: &str) -> String {
-    let database_path = data_dir.join("rovai.sqlite");
+    let database_path = data_dir.join("loom.sqlite");
     if !database_path.exists() {
         return "ask".to_string();
     }
@@ -173,7 +173,7 @@ pub fn set_bot_control_mode(data_dir: &Path, agent_id: &str, mode: &str) -> Resu
         !agent_id.is_empty() && matches!(mode, "ask" | "full"),
         "Invalid Bot control mode"
     );
-    let connection = rusqlite::Connection::open(data_dir.join("rovai.sqlite"))?;
+    let connection = rusqlite::Connection::open(data_dir.join("loom.sqlite"))?;
     let text: Option<String> = connection
         .query_row(
             "SELECT state_json FROM creation_preferences WHERE singleton=1",

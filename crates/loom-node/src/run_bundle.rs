@@ -419,7 +419,7 @@ fn materialize_pi(
     { return Err("pi_launch_settings_scope"); }
     // Pi Purge materializes below, after this private run root exists. The
     // initial grant materializes with its frozen claim triple for B's native
-    // reissue channel (rovai_grant_reissue) and is never rewritten here; the
+    // reissue channel (loom_grant_reissue) and is never rewritten here; the
     // guarded workflow tool materializes with its exact adjacent Core contract.
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "pi_clock")?.as_millis();
@@ -490,16 +490,16 @@ fn materialize_pi(
         write_pi_file(&path, &bytes)?;
     }
     for (name, source) in [
-        ("rovai-pi-host.ts", include_str!("../../loom-core/src/pi/managed-host.ts")),
+        ("loom-pi-host.ts", include_str!("../../loom-core/src/pi/managed-host.ts")),
         ("managed-workflow-tool.ts", include_str!("../../loom-core/src/pi/managed-workflow-tool.ts")),
         ("managed-share-tool.ts", include_str!("../../loom-core/src/pi/managed-share-tool.ts")),
         ("ask-user-question.mjs", include_str!("../../loom-core/src/pi/adapted/ask-user-question.mjs")),
     ] { write_pi_file(&prepared.root.join(name), source.as_bytes())?; }
     let binding_path = prepared.root.join("binding.json");
     write_pi_file(&binding_path, &serde_json::to_vec(&settings.binding).map_err(|_| "pi_binding")?)?;
-    prepared.environment.push(("ROVAI_PI_HOST_BINDING_FILE".into(), native_path(&binding_path)?));
+    prepared.environment.push(("LOOM_PI_HOST_BINDING_FILE".into(), native_path(&binding_path)?));
     prepared.environment.push(("PI_TELEMETRY".into(), "0".into()));
-    prepared.environment.push(("ROVAI_PI_REMOTE_HOST".into(), "1".into()));
+    prepared.environment.push(("LOOM_PI_REMOTE_HOST".into(), "1".into()));
     prepared.args.extend(["--mode".into(), "rpc".into(), "--no-themes".into(),
         "--approve".into(), "--no-extensions".into(), "--session-dir".into(), native_path(&sessions)?]);
     let session_file = match resume {
@@ -519,29 +519,29 @@ fn materialize_pi(
         document["logPath"] = Value::String(native_path(&prepared.root.join("guard.jsonl"))?);
         let grant_path = prepared.root.join("file-grant.json");
         write_pi_file(&grant_path, &serde_json::to_vec(&document).map_err(|_| "pi_file_grant")?)?;
-        write_pi_file(&prepared.root.join("rovai-pi-file-guard.ts"), include_str!("../../../scripts/loom-v2-runtime-file-guard.ts").as_bytes())?;
+        write_pi_file(&prepared.root.join("loom-pi-file-guard.ts"), include_str!("../../../scripts/loom-v2-runtime-file-guard.ts").as_bytes())?;
         write_pi_file(&prepared.root.join("question-guard.mjs"), include_str!("../../loom-core/src/pi/question-guard.mjs").as_bytes())?;
         // The managed workflow tool registers only when the frozen grant carries
-        // rovai_loom, and then reads exactly this adjacent contract (public Core
+        // loom_loom, and then reads exactly this adjacent contract (public Core
         // input schemas, no credentials).
-        if grant.allowed_tools.iter().any(|tool| tool == "rovai_loom") {
+        if grant.allowed_tools.iter().any(|tool| tool == "loom_loom") {
             write_pi_file(&prepared.root.join("loom-workflow-contract.json"),
                 LOOM_WORKFLOW_CONTRACT_BYTES.as_bytes())?;
         }
         prepared.args.extend(["--tools".into(), format!("{},ask_user_question", grant.allowed_tools.join(",")),
             "--extension".into(), native_path(&prepared.root.join("question-guard.mjs"))?]);
-        prepared.environment.push(("ROVAI_PI_FILE_GRANT_FILE".into(), native_path(&grant_path)?));
+        prepared.environment.push(("LOOM_PI_FILE_GRANT_FILE".into(), native_path(&grant_path)?));
     }
-    let mut entry = "rovai-pi-host.ts";
+    let mut entry = "loom-pi-host.ts";
     if let Some(mcp) = bundle.files.iter().find(|file| file.artifact == BundleArtifact::McpConfig) {
         write_pi_file(&prepared.root.join("managed-mcp.bundle.mjs"), include_str!("../../loom-core/src/pi/managed-mcp.bundle.mjs").as_bytes())?;
-        write_pi_file(&prepared.root.join("index.mjs"), b"import host from './rovai-pi-host.ts';\nimport mcp from './managed-mcp.bundle.mjs';\nexport default async function(pi) { host(pi); await mcp(pi); }\n")?;
+        write_pi_file(&prepared.root.join("index.mjs"), b"import host from './loom-pi-host.ts';\nimport mcp from './managed-mcp.bundle.mjs';\nexport default async function(pi) { host(pi); await mcp(pi); }\n")?;
         let bytes = decode_file(mcp).map_err(|error| error.code())?;
         prepared.environment.extend([
-            ("ROVAI_PI_MCP_ROOT".into(), native_path(&prepared.root)?),
-            ("ROVAI_PI_MCP_FILE".into(), native_path(&prepared.root.join("mcp.json"))?),
-            ("ROVAI_PI_MCP_DIGEST".into(), format!("sha256:{:x}", Sha256::digest(bytes))),
-            ("ROVAI_PI_MCP_WORKSPACE".into(), native_path(&cwd)?),
+            ("LOOM_PI_MCP_ROOT".into(), native_path(&prepared.root)?),
+            ("LOOM_PI_MCP_FILE".into(), native_path(&prepared.root.join("mcp.json"))?),
+            ("LOOM_PI_MCP_DIGEST".into(), format!("sha256:{:x}", Sha256::digest(bytes))),
+            ("LOOM_PI_MCP_WORKSPACE".into(), native_path(&cwd)?),
         ]);
         entry = "index.mjs";
     }
@@ -618,9 +618,9 @@ const PI_PURGE_UPSTREAM_MAX_BYTES: u64 = 256 * 1024;
 
 /// The exact Core public input schemas the managed workflow tool reads from the
 /// file adjacent to `binding.json` (`managed-host.ts` reads
-/// `dirname(ROVAI_PI_HOST_BINDING_FILE)/loom-workflow-contract.json`). Same
+/// `dirname(LOOM_PI_HOST_BINDING_FILE)/loom-workflow-contract.json`). Same
 /// fixture bytes `pi.rs` pins to its generated contract; written only when the
-/// frozen grant actually carries `rovai_loom`.
+/// frozen grant actually carries `loom_loom`.
 const LOOM_WORKFLOW_CONTRACT_BYTES: &str =
     include_str!("../../../scripts/fixtures/pi-workflow/core-input-contract.json");
 
@@ -748,7 +748,7 @@ fn materialize_dsh(
         {"id":"permission","disabled":true},
         {"id":"acp","disabled":true},
         {"insert":[{"id":"loom-remote-acp","name":native_path(&prepared.root.join("remote-acp.mjs"))?,
-         "inject":["acpAppStartup","rovaiDshReady"],
+         "inject":["acpAppStartup","loomDshReady"],
          "config":{
             "schemaVersion":1,"adapterKind":"deepseek-harness","agentRunId":settings.agent_run_id,
             "executionEpoch":settings.execution_epoch,"nativeBindingId":settings.native_binding_id,
@@ -760,13 +760,13 @@ fn materialize_dsh(
             "modelResultPath":native_path(&prepared.root.join("models.result.json"))?,
             "officialModulePath":native_path(&modules.official)?,"sdkModulePath":native_path(&modules.sdk)?,
             "nativeConfigEntryId":"acp","localHook":null}}]},
-        {"insert":[{"id":"rovai-bootstrap","name":native_path(&prepared.root.join("bootstrap.mjs"))?,
+        {"insert":[{"id":"loom-bootstrap","name":native_path(&prepared.root.join("bootstrap.mjs"))?,
             "config":{"bindingRoot":native_path(&binding_root)?,"observationRoot":native_path(&observation_root)?,"mcpServerNames":[]}}]},
-        {"insert":[{"id":"rovai-model-configuration","name":native_path(&prepared.root.join("models.mjs"))?,
+        {"insert":[{"id":"loom-model-configuration","name":native_path(&prepared.root.join("models.mjs"))?,
             "config":{"resultPath":native_path(&prepared.root.join("models.result.json"))?}}]},
         {"id":"skill-filesystem","config":{"customSkillDirs":[prepared.skill_root()?],"includeDefaultRoots":false,"watch":false}}
     ]);
-    let patch_path = prepared.root.join("rovai.patch.json");
+    let patch_path = prepared.root.join("loom.patch.json");
     write_pi_file(&patch_path, &serde_json::to_vec(&patch).map_err(|_| "dsh_patch")?)?;
     prepared.args = vec!["--profile".into(), "acp".into(), "--patch".into(), native_path(&patch_path)?];
     #[cfg(windows)]
@@ -1103,7 +1103,7 @@ mod tests {
         let settings = PiRemoteSettingsV1 {
             schema_version: 1, adapter_kind: ADAPTER_PI.into(),
             binding: PiRemoteBindingV1 {
-                schema_version: 3, extension_version: "rovai-pi-host-v13".into(),
+                schema_version: 3, extension_version: "loom-pi-host-v13".into(),
                 host_instance_id: "host_fixture".into(), host_binding_generation: 1,
                 agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
                 native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
@@ -1131,7 +1131,7 @@ mod tests {
         let sessions = PathBuf::from(&prepared.args()[session_index + 1]);
         let binding: Value = serde_json::from_slice(&fs::read(prepared.root().join("binding.json")).unwrap()).unwrap();
         assert_eq!(binding["bootstrapPayloadDigest"].as_str(), Some(settings.binding.bootstrap_payload_digest.as_str()));
-        assert!(prepared.environment().iter().any(|(key, path)| key == "ROVAI_PI_HOST_BINDING_FILE"
+        assert!(prepared.environment().iter().any(|(key, path)| key == "LOOM_PI_HOST_BINDING_FILE"
             && Path::new(path).starts_with(prepared.root())));
         let root = prepared.root().to_path_buf();
         drop(prepared);
@@ -1223,7 +1223,7 @@ mod tests {
         // deterministic seam test below.
         assert_eq!(materialize_pipe(&parent, &launch).err(), Some("pi_purge_pinned_source_unavailable"));
         let mut indexed = fixture(ADAPTER_PI);
-        let text = "[ROVAI_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier Rovai Additional Skills.\n{\"root\":\"/a/skills\",\"skills\":[{\"name\":\"fixture\",\"desc\":\"fixture\"}]}\n[/ROVAI_ADDITIONAL_SKILLS]";
+        let text = "[LOOM_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier LOOM Additional Skills.\n{\"root\":\"/a/skills\",\"skills\":[{\"name\":\"fixture\",\"desc\":\"fixture\"}]}\n[/LOOM_ADDITIONAL_SKILLS]";
         indexed.source_skill_root = Some("/a/skills".into());
         indexed.files[0].bytes = text.len(); indexed.files[0].content = STANDARD.encode(text);
         indexed.files.push(BundleFile { artifact:BundleArtifact::SkillFile,
@@ -1288,7 +1288,7 @@ mod tests {
         let prepared = materialize_pipe_with_dsh(&parent, &launch, Some(&modules)).unwrap();
         assert_eq!(prepared.args()[0], "--profile"); assert_eq!(prepared.args()[1], "acp");
         assert!(!prepared.args().iter().any(|arg| arg == "-c"));
-        let patch:Value = serde_json::from_slice(&fs::read(prepared.root().join("rovai.patch.json")).unwrap()).unwrap();
+        let patch:Value = serde_json::from_slice(&fs::read(prepared.root().join("loom.patch.json")).unwrap()).unwrap();
         let rows = patch.as_array().unwrap();
         let native = rows.iter().find(|row| row["id"] == "acp").unwrap();
         assert_eq!(native, &serde_json::json!({"id":"acp","disabled":true}));
@@ -1298,7 +1298,7 @@ mod tests {
         let acp = active[0];
         assert_eq!(acp["config"]["nativeConfigEntryId"], "acp");
         assert!(acp["config"].get("nativeConfig").is_none());
-        assert_eq!(acp["inject"], serde_json::json!(["acpAppStartup","rovaiDshReady"]));
+        assert_eq!(acp["inject"], serde_json::json!(["acpAppStartup","loomDshReady"]));
         assert_eq!(acp["config"]["bootstrapPayloadDigest"].as_str(), Some(settings.bootstrap_payload_digest.as_str()));
         assert_eq!(acp["config"]["localHook"], Value::Null);
         assert!(Path::new(acp["config"]["bindingRoot"].as_str().unwrap()).starts_with(prepared.root()));
@@ -1412,7 +1412,7 @@ mod tests {
 
         // Positive relocation preserves renderer key order, whitespace and an
         // unrelated occurrence of the A root in a rule.
-        let original = "[SESSION_CHARTER]\nfixture\n[/SESSION_CHARTER]\n\n[ROVAI_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier Rovai Additional Skills.\n{\"root\":\"C:/frozen/skills\",\"skills\":[{\"name\":\"fixture\",\"desc\":\"unchanged description\"}]}\n[/ROVAI_ADDITIONAL_SKILLS]\n\n  Rule keeps C:/frozen/skills literally.  ";
+        let original = "[SESSION_CHARTER]\nfixture\n[/SESSION_CHARTER]\n\n[LOOM_ADDITIONAL_SKILLS]\nCurrent for this run; replaces any earlier LOOM Additional Skills.\n{\"root\":\"C:/frozen/skills\",\"skills\":[{\"name\":\"fixture\",\"desc\":\"unchanged description\"}]}\n[/LOOM_ADDITIONAL_SKILLS]\n\n  Rule keeps C:/frozen/skills literally.  ";
         let mut indexed = invalid_index;
         indexed.files[0].bytes = original.len();
         indexed.files[0].content = STANDARD.encode(original);
@@ -1812,7 +1812,7 @@ mod tests {
             let settings = PiRemoteSettingsV1 {
                 schema_version: 1, adapter_kind: ADAPTER_PI.into(),
                 binding: PiRemoteBindingV1 {
-                    schema_version: 3, extension_version: "rovai-pi-host-v13".into(),
+                    schema_version: 3, extension_version: "loom-pi-host-v13".into(),
                     host_instance_id: "host_fixture".into(), host_binding_generation: 1,
                     agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
                     native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
@@ -1834,7 +1834,7 @@ mod tests {
                 bundle: Some(bundle), codex_hook_grant: None,
             }
         };
-        let prepared = materialize_pipe(&parent, &make_launch(&["read", "write", "edit", "rovai_loom"])).unwrap();
+        let prepared = materialize_pipe(&parent, &make_launch(&["read", "write", "edit", "loom_loom"])).unwrap();
         let contract_path = prepared.root().join("loom-workflow-contract.json");
         assert_eq!(
             fs::read(&contract_path).unwrap(),
@@ -1846,7 +1846,7 @@ mod tests {
         assert!(contract["operations"].as_array().is_some_and(|operations| !operations.is_empty()));
         drop(prepared);
 
-        // Without rovai_loom the sidecar is never written.
+        // Without loom_loom the sidecar is never written.
         let prepared = materialize_pipe(&parent, &make_launch(&["read"])).unwrap();
         assert!(!prepared.root().join("loom-workflow-contract.json").exists());
         drop(prepared);
@@ -1883,7 +1883,7 @@ mod tests {
     }
 
     // Worker2 dynamic-claim contract: the initial frozen grant materializes
-    // with its claim triple for B's native reissue channel (rovai_grant_reissue,
+    // with its claim triple for B's native reissue channel (loom_grant_reissue,
     // atomic B-local patch + guard ACK). A pre-claim required grant (empty
     // triple) and a live coherent triple are both admitted, and the written
     // file-grant.json is checked field by field — not only source strings.
@@ -1914,7 +1914,7 @@ mod tests {
             let settings = PiRemoteSettingsV1 {
                 schema_version: 1, adapter_kind: ADAPTER_PI.into(),
                 binding: PiRemoteBindingV1 {
-                    schema_version: 3, extension_version: "rovai-pi-host-v13".into(),
+                    schema_version: 3, extension_version: "loom-pi-host-v13".into(),
                     host_instance_id: "host_fixture".into(), host_binding_generation: 1,
                     agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
                     native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
@@ -1973,7 +1973,7 @@ mod tests {
         let bad_settings = PiRemoteSettingsV1 {
             schema_version: 1, adapter_kind: ADAPTER_PI.into(),
             binding: PiRemoteBindingV1 {
-                schema_version: 3, extension_version: "rovai-pi-host-v13".into(),
+                schema_version: 3, extension_version: "loom-pi-host-v13".into(),
                 host_instance_id: "host_fixture".into(), host_binding_generation: 1,
                 agent_run_id: bad_bundle.run_id.clone(), execution_epoch: 7,
                 native_binding_id: "binding_fixture".into(), native_binding_generation: 1,
@@ -2011,7 +2011,7 @@ mod tests {
         let settings = PiRemoteSettingsV1 {
             schema_version: 1, adapter_kind: ADAPTER_PI.into(),
             binding: PiRemoteBindingV1 {
-                schema_version: 3, extension_version: "rovai-pi-host-v13".into(),
+                schema_version: 3, extension_version: "loom-pi-host-v13".into(),
                 host_instance_id: "host_fixture".into(), host_binding_generation: 1,
                 agent_run_id: bundle.run_id.clone(), execution_epoch: 7,
                 native_binding_id: "binding_fixture".into(), native_binding_generation: 1,

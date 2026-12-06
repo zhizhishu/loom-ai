@@ -5,7 +5,7 @@
 //! Flow (one tool call = three CLI operations through the trusted bound CLI):
 //! 1. `share.page.request` — Core reads the page bytes, hashes them and stores a
 //!    pending request bound to (run, epoch). Core composes the exact dialog title
-//!    and message, ending with the `rovai-share-confirm:<requestId>` marker line.
+//!    and message, ending with the `loom-share-confirm:<requestId>` marker line.
 //! 2. The Pi bridge shows that message verbatim through `ctx.ui.confirm`; the
 //!    user's real answer arrives through the existing extension-UI channel
 //!    (`pi.extensionUi.respond`), which calls [`PendingShares::record_dialog_confirm`].
@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use crate::{db::Database, share_snapshot};
 
 /// Must mirror `SHARE_CONFIRM_MARKER_PREFIX` in `pi/managed-share-tool.ts`.
-pub const SHARE_CONFIRM_MARKER_PREFIX: &str = "rovai-share-confirm:";
+pub const SHARE_CONFIRM_MARKER_PREFIX: &str = "loom-share-confirm:";
 
 /// Extract the PENDING REQUEST id embedded in a dialog message's marker line.
 /// The Pi dialog id is a different identifier — the share tool's pending

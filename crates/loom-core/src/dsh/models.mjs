@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-export const name = 'rovai-model-configuration'
+export const name = 'loom-model-configuration'
 export const inject = ['loader']
 const MODEL_ENTRY = 'llm-pi-ai'
 const MODEL_PLUGIN = '@deepseek-ai/dsh-llm-pi-ai'
@@ -66,7 +66,7 @@ export function observeNativeImport(settings, profile, diagnostics) {
         const hash = createHash('sha256').update(bytes).digest('hex')
         const root = join(profile.home, 'backups')
         mkdirSync(root, { recursive: true, mode: 0o700 })
-        const backup = join(root, `rovai-settings-${hash}.yaml`)
+        const backup = join(root, `loom-settings-${hash}.yaml`)
         try { writeFileSync(backup, bytes, { flag: 'wx', mode: 0o600 }) }
         catch (error) {
           if (error.code !== 'EEXIST' || !lstatSync(backup).isFile()

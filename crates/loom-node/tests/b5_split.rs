@@ -216,7 +216,7 @@ con.commit()
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .arg(local_id)
         .arg(remote_id)
         .output()
@@ -249,7 +249,7 @@ print(clis[0] if clis else 0)
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .arg(local_id)
         .output();
     let output = match output {
@@ -295,7 +295,7 @@ con.commit()
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .arg(task_id)
         .arg(host_id)
         .output()
@@ -320,7 +320,7 @@ print(row[0] if row else "")
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .arg(run_id)
         .output()
         .context("could not read the dispatch")?;
@@ -348,7 +348,7 @@ print(host[0] if host else "")
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .output()
         .context("could not read the execution host")?;
     if !output.status.success() {
@@ -444,7 +444,7 @@ fn spawn_server(
         .stdout(Stdio::from(fs::File::create(stdout)?))
         .stderr(Stdio::from(fs::File::create(stderr)?))
         .spawn()
-        .context("failed to start rovai-server")
+        .context("failed to start loom-server")
 }
 
 #[cfg(target_os = "linux")]
@@ -491,13 +491,13 @@ fn wait_listener(
             .is_some()
         {
             bail!(
-                "rovai-server exited before listening\n{}",
+                "loom-server exited before listening\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }
         if started.elapsed() > limit {
             bail!(
-                "rovai-server did not publish a listener\n{}",
+                "loom-server did not publish a listener\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }

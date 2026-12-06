@@ -36,8 +36,8 @@ const MAX_TOOL_NAME_LENGTH = 64;
 const DEFAULT_CALL_TIMEOUT_MS = 120_000;
 const MAX_RESULT_TEXT_CHARS = 64 * 1024;
 const MAX_RESULT_IMAGE_BYTES = 8 * 1024 * 1024;
-const STATUS_KEY = "rovai-managed-mcp";
-const STATUS_VERSION = "rovai-pi-mcp-v1";
+const STATUS_KEY = "loom-managed-mcp";
+const STATUS_VERSION = "loom-pi-mcp-v1";
 
 export type FrozenMcpServer =
   | {
@@ -304,7 +304,7 @@ export function createManagedMcpExtension(
     server: FrozenMcpServer
   ): Promise<{ client: RegisteredConnection["client"]; transport: unknown; pid: number | null }> {
     const client = new sdk.McpClient({
-      name: "rovai-managed-mcp",
+      name: "loom-managed-mcp",
       version: STATUS_VERSION,
       requestTimeoutMs: options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
       roots: [{ uri: pathToFileUrl(options.workspaceRoot), name: "workspace" }]
@@ -529,10 +529,10 @@ export function createManagedMcpExtension(
 
 /** Default Pi loader: reads the two env values Core set for this Host and runs the factory. */
 export default async function (pi: any): Promise<void> {
-  const documentPath = process.env.ROVAI_PI_MCP_FILE ?? "";
-  const documentDigest = process.env.ROVAI_PI_MCP_DIGEST ?? "";
-  const privateRoot = process.env.ROVAI_PI_MCP_ROOT ?? "";
-  const workspaceRoot = process.env.ROVAI_PI_MCP_WORKSPACE ?? process.cwd();
+  const documentPath = process.env.LOOM_PI_MCP_FILE ?? "";
+  const documentDigest = process.env.LOOM_PI_MCP_DIGEST ?? "";
+  const privateRoot = process.env.LOOM_PI_MCP_ROOT ?? "";
+  const workspaceRoot = process.env.LOOM_PI_MCP_WORKSPACE ?? process.cwd();
   if (!documentPath || !documentDigest || !privateRoot) {
     // No selected MCP for this Run: no extension behaviour, no status, no spawn.
     return;
@@ -542,8 +542,8 @@ export default async function (pi: any): Promise<void> {
     { documentPath, documentDigest, privateRoot, workspaceRoot },
     piMcp as unknown as McpSdk,
     {
-      info: (message) => process.stderr.write(`[rovai-mcp] ${message}\n`),
-      failure: (message) => process.stderr.write(`[rovai-mcp] ${message}\n`)
+      info: (message) => process.stderr.write(`[loom-mcp] ${message}\n`),
+      failure: (message) => process.stderr.write(`[loom-mcp] ${message}\n`)
     }
   );
 }

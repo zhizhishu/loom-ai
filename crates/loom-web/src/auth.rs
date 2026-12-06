@@ -452,7 +452,7 @@ impl CloudUsers {
             {
                 continue;
             }
-            if !digests.insert(digest(b"rovai-cloud-user-v1\0", token)) {
+            if !digests.insert(digest(b"loom-cloud-user-v1\0", token)) {
                 continue;
             }
             users.members.push(CloudUser {
@@ -831,7 +831,7 @@ impl Sessions {
         Ok(Self {
             state: Mutex::new(SessionState {
                 enabled: true,
-                administrator: digest(b"rovai-administrator-v1\0", administrator),
+                administrator: digest(b"loom-administrator-v1\0", administrator),
                 administrator_plaintext: administrator.to_owned(),
                 sessions: HashMap::new(),
                 devices: Vec::new(),
@@ -1010,7 +1010,7 @@ impl Sessions {
         state.sessions = sessions;
         state.devices = devices;
         state.cloud_users.durable = members;
-        state.administrator = digest(b"rovai-administrator-v1\0", token);
+        state.administrator = digest(b"loom-administrator-v1\0", token);
         state.administrator_plaintext = token.to_owned();
         Ok(())
     }
@@ -1057,7 +1057,7 @@ impl Sessions {
     pub fn authorize_login(&self, administrator: &str) -> std::result::Result<u64, LoginFailure> {
         let mut state = self.state.lock().expect("session registry poisoned");
         Self::admit_login(&mut state, Instant::now())?;
-        let candidate = digest(b"rovai-administrator-v1\0", administrator);
+        let candidate = digest(b"loom-administrator-v1\0", administrator);
         if !valid_token(administrator) || !bool::from(state.administrator.ct_eq(&candidate)) {
             return Err(LoginFailure::Unauthorized);
         }
@@ -1077,7 +1077,7 @@ impl Sessions {
     ) -> std::result::Result<CloudLogin, LoginFailure> {
         let mut state = self.state.lock().expect("session registry poisoned");
         Self::admit_login(&mut state, Instant::now())?;
-        let candidate = digest(b"rovai-administrator-v1\0", token);
+        let candidate = digest(b"loom-administrator-v1\0", token);
         if !valid_token(token) || !bool::from(state.administrator.ct_eq(&candidate)) {
             return Err(LoginFailure::Unauthorized);
         }
@@ -1144,7 +1144,7 @@ impl Sessions {
             state.tickets.remove(oldest);
         }
         state.tickets.push(LoginTicket {
-            digest: digest(b"rovai-login-ticket-v1\0", &token),
+            digest: digest(b"loom-login-ticket-v1\0", &token),
             expires_at: now + LOGIN_TICKET_LIFETIME,
             cloud_user_id: user_id.to_owned(),
         });
@@ -1166,7 +1166,7 @@ impl Sessions {
         if !valid_token(ticket) {
             return Err(LoginFailure::Unauthorized);
         }
-        let candidate = digest(b"rovai-login-ticket-v1\0", ticket);
+        let candidate = digest(b"loom-login-ticket-v1\0", ticket);
         let Some(stored) = state
             .tickets
             .iter()
@@ -1437,7 +1437,7 @@ impl Sessions {
         }
         let token = new_token().map_err(|_| DeviceLoginFailure::Login(LoginFailure::Capacity))?;
         let session = Session::new(client_id, cloud_user_id, device_id, expiry, now);
-        next.insert(digest(b"rovai-session-v1\0", &token), session.clone());
+        next.insert(digest(b"loom-session-v1\0", &token), session.clone());
         let administrator = state.administrator_plaintext.clone();
         let members = state.cloud_users.durable.clone();
         self.replace_all(state, &administrator, next, devices, members)
@@ -1630,7 +1630,7 @@ impl Sessions {
         let member = StoredMember {
             id: id.to_owned(),
             display_name,
-            digest: digest(b"rovai-cloud-user-v1\0", &salt),
+            digest: digest(b"loom-cloud-user-v1\0", &salt),
             created_at: self.now(),
         };
         let mut members = state.cloud_users.durable.clone();
@@ -1903,7 +1903,7 @@ impl Sessions {
             return false;
         }
         let state = self.state.lock().expect("session registry poisoned");
-        let candidate = digest(b"rovai-administrator-v1\0", token);
+        let candidate = digest(b"loom-administrator-v1\0", token);
         bool::from(state.administrator.ct_eq(&candidate))
     }
     pub fn authenticate(&self, token: &str) -> Option<Arc<Session>> {
@@ -1911,7 +1911,7 @@ impl Sessions {
             return None;
         }
         let state = self.state.lock().expect("session registry poisoned");
-        let session = state.sessions.get(&digest(b"rovai-session-v1\0", token))?;
+        let session = state.sessions.get(&digest(b"loom-session-v1\0", token))?;
         self.live(&state, session).then(|| {
             session.last_used_at.store(self.now(), Ordering::Relaxed);
             session.clone()
@@ -2155,7 +2155,7 @@ mod tests {
         ));
         let (expired_token, expired) = sessions.login(&replacement).ok().unwrap();
         drop(expired);
-        let key = digest(b"rovai-session-v1\0", &expired_token);
+        let key = digest(b"loom-session-v1\0", &expired_token);
         sessions
             .state
             .lock()
@@ -2189,7 +2189,7 @@ mod tests {
     fn authentication_reopen_preserves_renewals_and_never_resurrects_revocation() {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
@@ -2535,7 +2535,7 @@ mod tests {
     #[test]
     fn stored_sessions_reopen_with_cloud_identity_and_legacy_as_owner() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-cloud-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-cloud-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let member_token = new_token().unwrap();
         let cloud = CloudUsers::parse(&format!("boba={member_token}"));
@@ -2594,7 +2594,7 @@ mod tests {
     fn v1_store_migrates_forward_to_v2_with_legacy_credentials_live() {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-v1-forward-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-v1-forward-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
@@ -2609,7 +2609,7 @@ mod tests {
             version: 1,
             administrator_token: administrator.clone(),
             sessions: vec![StoredSessionV1 {
-                digest: digest(b"rovai-session-v1\0", &legacy_bearer),
+                digest: digest(b"loom-session-v1\0", &legacy_bearer),
                 client_id: legacy_client.clone(),
                 expires_at: now.load(Ordering::SeqCst) + milliseconds(SESSION_LIFETIME),
                 last_used_at: legacy_last_used,
@@ -2675,7 +2675,7 @@ mod tests {
     fn v2_downgrade_rewrites_v1_before_the_old_binary_starts() {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-v2-down-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-v2-down-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
@@ -2777,7 +2777,7 @@ mod tests {
     fn revoking_a_device_kills_all_its_sessions_and_never_resurrects_them() {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-device-revoke-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-device-revoke-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
@@ -2859,7 +2859,7 @@ mod tests {
     #[test]
     fn revoked_device_ids_are_rejected_for_password_and_ticket_login() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-device-fence-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-device-fence-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let registry = Sessions::open(&root, None).unwrap();
         let administrator = registry.administrator_token();
@@ -3121,7 +3121,7 @@ mod tests {
     #[test]
     fn v2_schema_rejects_malformed_devices_and_dangling_session_bindings() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-v2-schema-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-v2-schema-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let administrator = new_token().unwrap();
         let bearer = new_token().unwrap();
@@ -3132,7 +3132,7 @@ mod tests {
             "version": 2,
             "administratorToken": administrator,
             "sessions": [{
-                "digest": serde_json::to_value(digest(b"rovai-session-v1\0", &bearer)).unwrap(),
+                "digest": serde_json::to_value(digest(b"loom-session-v1\0", &bearer)).unwrap(),
                 "clientId": client,
                 "expiresAt": now + milliseconds(SESSION_LIFETIME),
                 "lastUsedAt": now,
@@ -3416,7 +3416,7 @@ mod tests {
     fn deleting_a_member_atomically_revokes_sessions_devices_and_reserves_the_id() {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-member-delete-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-member-delete-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {
@@ -3552,7 +3552,7 @@ mod tests {
     #[test]
     fn durable_members_persist_as_opaque_rows_and_reopen_without_configuration() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-member-store-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-member-store-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let registry = Sessions::open_with_cloud_users(&root, None, CloudUsers::default()).unwrap();
         let administrator = registry.administrator_token();
@@ -3695,7 +3695,7 @@ mod tests {
     #[test]
     fn v2_schema_rejects_malformed_member_tables() {
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-member-schema-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-member-schema-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let administrator = new_token().unwrap();
         let now = wall_clock();
@@ -3863,7 +3863,7 @@ mod tests {
     fn revoking_one_identity_is_atomic_and_never_touches_the_owner() {
         use std::sync::atomic::{AtomicU64, Ordering};
         let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let root = parent.join(format!("rovai-auth-user-revoke-{}", new_token().unwrap()));
+        let root = parent.join(format!("loom-auth-user-revoke-{}", new_token().unwrap()));
         loom_core::platform::prepare_private_directory(&root).unwrap();
         let now = Arc::new(AtomicU64::new(1_800_000_000_000));
         let clock: Arc<dyn Fn() -> u64 + Send + Sync> = {

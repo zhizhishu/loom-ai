@@ -2533,7 +2533,7 @@ mod tests {
                 process_id: process_id.to_string(),
                 adapter_kind: AdapterKind::CodexCli,
                 compatibility: RuntimeCompatibilityKey::member(
-                    "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+                    "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
                     "agent-1",
                     "digest-1",
                 ),
@@ -3747,7 +3747,7 @@ mod tests {
             );
         }
         let mut successor =
-            acquire_request("blocked-successor", "rvcamp_01h47kvsy5fk1shh6w1g60eecf");
+            acquire_request("blocked-successor", "loomcamp_01h47kvsy5fk1shh6w1g60eecf");
         successor.adapter_kind = AdapterKind::CodexCli;
         assert!(
             fleet
@@ -3839,7 +3839,7 @@ mod tests {
     #[tokio::test]
     async fn scoped_cleanup_receipt_survives_restart_until_durable_ack() {
         let root =
-            std::env::temp_dir().join(format!("rovai-stop-receipt-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-stop-receipt-{}", uuid::Uuid::new_v4()));
         crate::platform::prepare_private_directory(&root).unwrap();
         let store = RuntimeOwnerRecordStore::new(&root).unwrap();
         let key = RunLeaseKey {
@@ -3915,7 +3915,7 @@ mod tests {
                     "managed_process::tests::windows_owned_runtime_helper",
                     "--ignored",
                 ])
-                .env_remove("ROVAI_MANAGED_PROCESS_HELPER_MODE")
+                .env_remove("LOOM_MANAGED_PROCESS_HELPER_MODE")
                 .current_dir(&root);
             let spec = ManagedProcessLaunchSpec::capture(
                 &command,
@@ -3966,8 +3966,8 @@ mod tests {
                     "managed_process::tests::windows_owned_runtime_helper",
                     "--ignored",
                 ])
-                .env("ROVAI_MANAGED_PROCESS_HELPER_MODE", "owned-runtime")
-                .env("ROVAI_MANAGED_PROCESS_HELPER_FILE", &handshake)
+                .env("LOOM_MANAGED_PROCESS_HELPER_MODE", "owned-runtime")
+                .env("LOOM_MANAGED_PROCESS_HELPER_FILE", &handshake)
                 .current_dir(&root);
             let live_spec = ManagedProcessLaunchSpec::capture(
                 &live_command,
@@ -4168,7 +4168,7 @@ mod tests {
         // that Fleet prepares every parent and preserves legacy scoped records.
         for legacy in [false, true] {
             let root =
-                std::env::temp_dir().join(format!("rovai-owner-storage-{}", uuid::Uuid::new_v4()));
+                std::env::temp_dir().join(format!("loom-owner-storage-{}", uuid::Uuid::new_v4()));
             crate::platform::prepare_private_directory(&root).unwrap();
             let fleet_root = root.join("runtime-fleet");
             let owners = fleet_root.join("owners");
@@ -4236,7 +4236,7 @@ mod tests {
         // child and must not be rewritten or silently ignored. Grant Everyone
         // explicitly so this case does not depend on the machine's TEMP ACL.
         let root =
-            std::env::temp_dir().join(format!("rovai-owner-untrusted-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-owner-untrusted-{}", uuid::Uuid::new_v4()));
         crate::platform::prepare_private_directory(&root).unwrap();
         let destination = root.join("runtime-fleet");
         crate::platform::prepare_private_directory(&destination).unwrap();
@@ -4262,7 +4262,7 @@ mod tests {
         use std::process::Command;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-runtime-owner-force-kill-{}",
+            "loom-runtime-owner-force-kill-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();

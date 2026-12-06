@@ -1,5 +1,5 @@
 //! Read-only discovery of Skills in the executing Host's native Harness paths.
-//! Discovery neither projects Rovai content into a project nor mutates a
+//! Discovery neither projects LOOM content into a project nor mutates a
 //! Harness configuration. A cache entry is only a candidate view, never an
 //! authority for a frozen message or a Runtime's actual loaded state.
 
@@ -826,7 +826,7 @@ mod tests {
 
     #[test]
     fn native_skill_file_preview_stays_inside_its_source_directory() {
-        let fixture = std::env::temp_dir().join(format!("rovai-native-preview-{}", Uuid::new_v4()));
+        let fixture = std::env::temp_dir().join(format!("loom-native-preview-{}", Uuid::new_v4()));
         let skill = fixture.join("skill");
         fs::create_dir_all(skill.join("references")).unwrap();
         fs::write(skill.join("SKILL.md"), "# Guide\n").unwrap();
@@ -852,7 +852,7 @@ mod tests {
     #[test]
     fn native_reference_batch_rolls_back_when_one_source_is_invalid() {
         let fixture =
-            std::env::temp_dir().join(format!("rovai-native-register-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-native-register-{}", Uuid::new_v4()));
         let mut database = Database::open(&fixture).unwrap();
         let valid = NativeSkill {
             id: "native:valid".to_string(),
@@ -883,7 +883,7 @@ mod tests {
     #[test]
     fn runtime_directory_overrides_change_native_candidates_without_explicit_refresh() {
         let fixture =
-            std::env::temp_dir().join(format!("rovai-native-roots-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-native-roots-{}", uuid::Uuid::new_v4()));
         let home = fixture.join("home");
         let first = fixture.join("first");
         let second = fixture.join("second");
@@ -1060,7 +1060,7 @@ mod tests {
     #[test]
     fn codex_explicit_disable_removes_candidate_and_config_change_invalidates_cache() {
         let fixture =
-            std::env::temp_dir().join(format!("rovai-native-disabled-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-native-disabled-{}", uuid::Uuid::new_v4()));
         let home = fixture.join("home");
         let codex_home = home.join(".codex");
         let skill_dir = codex_home.join("skills/review");
@@ -1141,7 +1141,7 @@ mod tests {
     #[test]
     fn same_name_sources_keep_separate_identities_and_bad_entries_are_reported() {
         let fixture =
-            std::env::temp_dir().join(format!("rovai-native-skills-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-native-skills-{}", uuid::Uuid::new_v4()));
         let user_root = fixture.join("user");
         let project_root = fixture.join("project");
         for root in [&user_root, &project_root] {
@@ -1238,7 +1238,7 @@ mod tests {
 
     #[test]
     fn shared_directory_keeps_runtime_paths_and_refreshes_once_per_request() {
-        let fixture = std::env::temp_dir().join(format!("rovai-native-shared-{}", Uuid::new_v4()));
+        let fixture = std::env::temp_dir().join(format!("loom-native-shared-{}", Uuid::new_v4()));
         let home = fixture.join("home");
         let shared = home.join(".agents/skills");
         let entry = shared.join("review/SKILL.md");

@@ -19,7 +19,7 @@ use loom_core::builtin_tool_transport::{
     BuiltinToolIpcRequestBody, BuiltinToolIpcResponse, COMPACTION_HOOK_IPC_PROTOCOL_VERSION,
     COMPACTION_OBSERVATION_IPC_KIND, COMPACTION_OBSERVATION_OUTBOX_SCHEMA_VERSION,
     CompactionHookIpcRequest, CompactionHookIpcResponse, CompactionObservationOutboxRecord,
-    LocalIpcEndpoint, ROVAI_BUILTIN_REQUEST_ID_ENV, ROVAI_CLI_CONTEXT_ENV, ROVAI_RUN_TMP_ENV,
+    LocalIpcEndpoint, LOOM_BUILTIN_REQUEST_ID_ENV, LOOM_CLI_CONTEXT_ENV, LOOM_RUN_TMP_ENV,
     accepts_managed_request_id, builtin_tool_description, builtin_tool_identity_by_command,
 };
 use loom_core::camp_message_send_teaching::{
@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use uuid::Uuid;
 
-#[path = "rovai/app_cli.rs"]
+#[path = "loom/app_cli.rs"]
 mod app_cli;
 
 const CORE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -79,7 +79,7 @@ fn main() -> ExitCode {
         .enable_time()
         .build();
     let result = runtime
-        .context("failed to initialize the Rovai CLI local IPC runtime")
+        .context("failed to initialize the LOOM CLI local IPC runtime")
         .and_then(|runtime| runtime.block_on(run()));
     match result {
         Ok(code) => ExitCode::from(code),
@@ -108,7 +108,7 @@ async fn run() -> Result<u8> {
     }
     if args.as_slice() == ["--version"] || args.as_slice() == ["version"] {
         println!(
-            "rovai {} contract-v{} ipc-v{}",
+            "loom {} contract-v{} ipc-v{}",
             env!("CARGO_PKG_VERSION"),
             BUILTIN_TOOL_CONTRACT_VERSION,
             BUILTIN_TOOL_IPC_PROTOCOL_VERSION
@@ -183,7 +183,7 @@ async fn run() -> Result<u8> {
     // unchanged.
     let managed_workflow_receipt = managed_workflow_request_id(
         &operation,
-        env::var(ROVAI_BUILTIN_REQUEST_ID_ENV).ok().as_deref(),
+        env::var(LOOM_BUILTIN_REQUEST_ID_ENV).ok().as_deref(),
     )?
     .is_some();
     let request_id = invocation_request_id(&operation, &input)?;
@@ -274,9 +274,9 @@ async fn run_compaction_hook(args: &[String]) -> Result<()> {
     {
         bail!("invalid internal compaction hook identity");
     }
-    let context_path = env::var_os(ROVAI_CLI_CONTEXT_ENV)
+    let context_path = env::var_os(LOOM_CLI_CONTEXT_ENV)
         .map(PathBuf::from)
-        .context("ROVAI_CLI_CONTEXT is not set")?;
+        .context("LOOM_CLI_CONTEXT is not set")?;
     let context = load_context()?;
     let (process_id, process_token) = context.process_auth()?;
     let display_auth = context.auth().ok();
@@ -520,7 +520,7 @@ fn is_family_help(args: &[String]) -> bool {
 
 fn hermes_session_source() -> Option<String> {
     // Existing Runtime context callers retain their transport unchanged.
-    if env::var_os(ROVAI_CLI_CONTEXT_ENV).is_some() {
+    if env::var_os(LOOM_CLI_CONTEXT_ENV).is_some() {
         return None;
     }
     loom_core::hermes::native_session_id(
@@ -544,9 +544,9 @@ fn discover_tasks_enabled() -> bool {
 }
 
 fn load_context() -> Result<BuiltinToolCliContext> {
-    let path = env::var_os(ROVAI_CLI_CONTEXT_ENV)
+    let path = env::var_os(LOOM_CLI_CONTEXT_ENV)
         .map(std::path::PathBuf::from)
-        .context("ROVAI_CLI_CONTEXT is not set")?;
+        .context("LOOM_CLI_CONTEXT is not set")?;
     let bytes = fs::read(&path)
         .with_context(|| format!("failed to read Built-in Tool context {}", path.display()))?;
     serde_json::from_slice(&bytes)
@@ -1644,8 +1644,8 @@ fn loom_family_help_text() -> &'static str {
 
 fn user_automation_available_in_current_process() -> bool {
     user_automation_available_in_process(
-        env::var(ROVAI_CLI_CONTEXT_ENV).ok().as_deref(),
-        env::var(ROVAI_RUN_TMP_ENV).ok().as_deref(),
+        env::var(LOOM_CLI_CONTEXT_ENV).ok().as_deref(),
+        env::var(LOOM_RUN_TMP_ENV).ok().as_deref(),
         hermes_session_source().is_some(),
     )
 }
@@ -1691,7 +1691,7 @@ fn print_safe_cli_error() {
 }
 
 fn record_output_contract_mismatch(operation: &str, error: &anyhow::Error) {
-    let Some(run_tmp) = env::var_os(ROVAI_RUN_TMP_ENV) else {
+    let Some(run_tmp) = env::var_os(LOOM_RUN_TMP_ENV) else {
         return;
     };
     let _ = write_output_contract_mismatch_diagnostic(Path::new(&run_tmp), operation, error);
@@ -2187,7 +2187,7 @@ fn write_indented_help(output: &mut String, help: &str) {
 #[allow(clippy::collapsible_if)]
 fn invocation_request_id(operation: &str, input: &Value) -> Result<String> {
     if let Some(request_id) =
-        managed_workflow_request_id(operation, env::var(ROVAI_BUILTIN_REQUEST_ID_ENV).ok().as_deref())?
+        managed_workflow_request_id(operation, env::var(LOOM_BUILTIN_REQUEST_ID_ENV).ok().as_deref())?
     {
         return Ok(request_id);
     }
@@ -2776,7 +2776,7 @@ mod tests {
                 input["requestId"] = json!("51d668e1-6dc7-4f39-80b2-0555f823715a");
             }
             let path = std::env::temp_dir()
-                .join(format!("rovai-member-input-{}.json", uuid::Uuid::new_v4()));
+                .join(format!("loom-member-input-{}.json", uuid::Uuid::new_v4()));
             std::fs::write(&path, input.to_string()).unwrap();
             let normalized = parse_and_validate_operation_input(
                 &description,
@@ -2912,7 +2912,7 @@ mod tests {
     #[test]
     fn output_contract_mismatch_keeps_full_error_in_a_private_local_diagnostic() {
         let directory = env::temp_dir().join(format!(
-            "rovai-output-contract-mismatch-test-{}",
+            "loom-output-contract-mismatch-test-{}",
             Uuid::new_v4()
         ));
         fs::create_dir(&directory).unwrap();
@@ -2945,7 +2945,7 @@ mod tests {
     #[test]
     fn send_file_input_preserves_text_and_complete_schema_requests() {
         let description = builtin_tool_description("thread.message.send", true).unwrap();
-        let path = env::temp_dir().join(format!("rovai-send-{}", Uuid::new_v4()));
+        let path = env::temp_dir().join(format!("loom-send-{}", Uuid::new_v4()));
         let file_args = vec!["--input-file".into(), path.to_string_lossy().into_owned()];
         let expected_source = path.to_string_lossy().replace('\\', "/");
         let texts = [
@@ -3087,7 +3087,7 @@ mod tests {
 
     #[test]
     fn send_file_reader_accepts_only_regular_utf8_text_and_removes_one_bom() {
-        let directory = env::temp_dir().join(format!("rovai-send-files-{}", Uuid::new_v4()));
+        let directory = env::temp_dir().join(format!("loom-send-files-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
         let path = directory.join("body.pdf"); // Extension does not select the parser.
         assert!(read_send_body_file(&path).is_err());
@@ -3239,14 +3239,14 @@ mod tests {
                 &description,
                 &[
                     "--file".to_string(),
-                    "$ROVAI_RUN_TMP/report.pdf".to_string(),
+                    "$LOOM_RUN_TMP/report.pdf".to_string(),
                 ]
             )
             .unwrap(),
-            json!({"files": ["$ROVAI_RUN_TMP/report.pdf"]})
+            json!({"files": ["$LOOM_RUN_TMP/report.pdf"]})
         );
         let input_file =
-            std::env::temp_dir().join(format!("rovai-send-v4-input-{}.json", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-send-v4-input-{}.json", Uuid::new_v4()));
         std::fs::write(
             &input_file,
             r#"{"body":"First paragraph.\n\nSecond paragraph.","mentionUser":true}"#,
@@ -3298,10 +3298,10 @@ mod tests {
         assert!(help.contains("For multiline or complex text, use a file-write tool to write the reply text itself, with real newlines, to a UTF-8 file."));
         assert!(help.contains("After a successful send, delete files you created solely as temporary input for that send."));
         assert!(!help.contains("JSON"));
-        assert!(!help.contains("ROVAI_RUN_TMP"));
+        assert!(!help.contains("LOOM_RUN_TMP"));
         assert!(help.contains("Examples:\n  loom send --public-only --body 'Updated [src/example.rs](src/example.rs).'\n  Write a temporary body file (e.g. reply.md):\n    Result:\n\n    Updated [src/example.rs](src/example.rs).\n  After the write succeeds:\n    loom send --public-only --input-file reply.md"));
         assert!(help.contains(CAMP_MESSAGE_SEND_FILE_HELP));
-        assert!(!help.contains("Rovai privately snapshots"));
+        assert!(!help.contains("LOOM privately snapshots"));
         assert!(help.contains("It may be combined with --to-user."));
         assert!(!help.contains("--to-principal"));
         assert!(!help.contains("--to agent_5 --public-only"));
@@ -3451,7 +3451,7 @@ mod tests {
     fn windows_test_endpoint() -> LocalIpcEndpoint {
         LocalIpcEndpoint::WindowsNamedPipe {
             name: format!(
-                r"\\.\pipe\rovai-ai-{}-{}",
+                r"\\.\pipe\loom-ai-{}-{}",
                 std::process::id(),
                 Uuid::new_v4()
             ),
@@ -3566,7 +3566,7 @@ mod tests {
 
     #[test]
     fn compaction_hook_stages_only_lifecycle_metadata_for_uncertain_recovery() {
-        let root = std::env::temp_dir().join(format!("rovai-hook-outbox-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-hook-outbox-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let context_path = root.join("context.json");
         let request_id = Uuid::new_v4().to_string();
@@ -3698,7 +3698,7 @@ mod managed_workflow_request_id_tests {
         let prepared = json!({
             "requestId": "f8d3a1c2-0000-4000-8000-000000000001",
             "dialogTitle": "分享网页 · Share a web page",
-            "dialogMessage": "助手想把一个网页分享为公开链接，需要你确认。\nrovai-share-confirm:f8d3a1c2-0000-4000-8000-000000000001",
+            "dialogMessage": "助手想把一个网页分享为公开链接，需要你确认。\nloom-share-confirm:f8d3a1c2-0000-4000-8000-000000000001",
             "title": "本周总结",
             "expiry": "7d",
             "sha256": format!("3a1f{}", "0".repeat(60)),

@@ -79,6 +79,40 @@ fn pending(bridge: &BuiltinBridge) -> Vec<BuiltinCallV1> {
     bridge.pending_dispatches().unwrap().into_iter().map(|item| item.call).collect()
 }
 
+// Unique owner: the Node admits exactly one installed CLI program name in the
+// helper's `--version` line. A pre-rename spelling, a different case, a missing
+// field or a drifted contract/IPC version must be refused, because this line is
+// what authorizes a lease-bearing local IPC endpoint.
+#[test]
+fn helper_contract_line_admits_only_the_loom_program_name() {
+    let line = |program: &str| {
+        format!("{program} 1.2.3 contract-v{CONTRACT_VERSION} ipc-v{IPC_VERSION}")
+    };
+    assert_eq!(helper_contract_line(line("loom").as_bytes()), Ok(()));
+    for refused in [
+        line("LOOM"),
+        line("Loom"),
+        line("loom-server"),
+        line("loomx"),
+        line("other"),
+        format!("loom 1.2.3 contract-v{} ipc-v{IPC_VERSION}", CONTRACT_VERSION + 1),
+        format!("loom 1.2.3 contract-v{CONTRACT_VERSION} ipc-v{}", IPC_VERSION + 1),
+        format!("loom 1.2.3 contract-v{CONTRACT_VERSION}"),
+        format!("loom 1.2.3 contract-v{CONTRACT_VERSION} ipc-v{IPC_VERSION} extra"),
+        String::new(),
+    ] {
+        assert_eq!(
+            helper_contract_line(refused.as_bytes()),
+            Err("builtin_helper_contract"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        helper_contract_line(&[0xff, 0xfe]),
+        Err("builtin_helper_contract")
+    );
+}
+
 // Unique owner: actual OS IPC credentials are exchanged for the current Run
 // binding; stale credentials, unbind and guard release cannot publish new work.
 #[tokio::test]
@@ -95,8 +129,8 @@ async fn native_ipc_rotates_local_lease_and_never_exports_core_credentials() {
         assert!(!value.to_str().unwrap().starts_with(r"\\?\"));
         assert!(!value.to_str().unwrap().starts_with(r"\\.\"));
     }
-    let displayed_context = PathBuf::from(env.get(&OsString::from("ROVAI_CLI_CONTEXT")).unwrap());
-    let displayed_tmp = PathBuf::from(env.get(&OsString::from("ROVAI_RUN_TMP")).unwrap());
+    let displayed_context = PathBuf::from(env.get(&OsString::from("LOOM_CLI_CONTEXT")).unwrap());
+    let displayed_tmp = PathBuf::from(env.get(&OsString::from("LOOM_RUN_TMP")).unwrap());
     assert_eq!(displayed_context.canonicalize().unwrap(), prepared.lease.context_path.canonicalize().unwrap());
     assert_eq!(displayed_tmp.canonicalize().unwrap(), prepared.lease.run_tmp.canonicalize().unwrap());
     let same_context: Value = serde_json::from_slice(&std::fs::read(displayed_context).unwrap()).unwrap();
@@ -105,7 +139,7 @@ async fn native_ipc_rotates_local_lease_and_never_exports_core_credentials() {
 
     assert_eq!(env.len(), 3);
     assert!(env.keys().all(|key| matches!(key.to_str(),
-        Some("ROVAI_AGENT_CLI" | "ROVAI_CLI_CONTEXT" | "ROVAI_RUN_TMP"))));
+        Some("LOOM_AGENT_CLI" | "LOOM_CLI_CONTEXT" | "LOOM_RUN_TMP"))));
     let stream = send(&endpoint, &request(&first, "request-one")).await;
     until(|| pending(&fixture.bridge).len() == 1).await;
     let call = pending(&fixture.bridge).remove(0);

@@ -234,7 +234,7 @@ fn model_preparation_patch(root: &Path) -> Result<Value> {
     fs::write(&plugin, MODEL_PLUGIN)?;
     private_file(&plugin)?;
     Ok(
-        json!({"insert":[{"id":"rovai-model-configuration","name":plugin,
+        json!({"insert":[{"id":"loom-model-configuration","name":plugin,
         "config":{"resultPath":root.join("models.result.json")}}]}),
     )
 }
@@ -297,7 +297,7 @@ pub fn model_inputs_unchanged(result: &Value) -> bool {
 
 pub fn annotate_session(session: &mut Value, preparation: &Value) {
     // Private result contains only identities, hashes and fixed diagnostic codes.
-    session["_meta"]["rovaiDshModels"] = preparation.clone();
+    session["_meta"]["loomDshModels"] = preparation.clone();
 }
 
 pub fn model_provider(model: &str) -> Option<String> {
@@ -516,7 +516,7 @@ pub fn resolve_frozen_skill_roots(
 pub fn configure_skill_roots(root: &Path, bootstrap: Option<&str>) -> Result<()> {
     let payload = bootstrap.context("dsh_skill_roots_missing")?;
     let roots = FrozenSkillRoots::decode(payload)?;
-    let path = root.join("rovai.patch.json");
+    let path = root.join("loom.patch.json");
     let mut patches: Value = serde_json::from_slice(&fs::read(&path)?)?;
     let patches = patches.as_array_mut().context("dsh_skill_patch_invalid")?;
     anyhow::ensure!(
@@ -544,7 +544,7 @@ pub fn configure_skill_roots(root: &Path, bootstrap: Option<&str>) -> Result<()>
 }
 
 /// The private patch this Host's native provider loads.
-const HOST_PATCH_FILE: &str = "rovai.patch.json";
+const HOST_PATCH_FILE: &str = "loom.patch.json";
 /// The only transport the managed cospan relay is allowed to speak.
 pub const COSPAN_TRANSPORT: &str = "cospan-dsh-native-stdio:v1";
 /// cospan distribution layout: `<dist>/bin/cospan.mjs` and its sibling relay.
@@ -832,8 +832,8 @@ pub(crate) fn prepare_host_patch(
         // DSH's ACP app may accept stdio before sibling Loader entries finish.
         // The bootstrap publishes this service only after configured native MCP
         // clients complete their official entry lifecycle.
-        {"id":"acp","inject":["acpAppStartup","rovaiDshReady"]},
-        {"insert":[{"id":"rovai-bootstrap","name":plugin_path,"config":{"bindingRoot":binding_root,"observationRoot":observation_root,"mcpServerNames":mcp_server_names}}]}
+        {"id":"acp","inject":["acpAppStartup","loomDshReady"]},
+        {"insert":[{"id":"loom-bootstrap","name":plugin_path,"config":{"bindingRoot":binding_root,"observationRoot":observation_root,"mcpServerNames":mcp_server_names}}]}
     ]);
     // Model overrides are applied only in memory after native initialization.
     // A CLI llm-pi-ai override here can be absorbed into DSH's Profile import.
@@ -980,7 +980,7 @@ pub(crate) fn configure_local_hooks(
         launch.schema_version == 1 && launch.execution_epoch >= 0,
         "local_hook_launch_invalid"
     );
-    let path = root.join("rovai.patch.json");
+    let path = root.join("loom.patch.json");
     let mut patches: Value = serde_json::from_slice(&fs::read(&path)?)?;
     let bootstrap = patches
         .as_array_mut()
@@ -988,7 +988,7 @@ pub(crate) fn configure_local_hooks(
         .iter_mut()
         .filter_map(|p| p.get_mut("insert").and_then(Value::as_array_mut))
         .flat_map(|v| v.iter_mut())
-        .find(|p| p["id"] == "rovai-bootstrap")
+        .find(|p| p["id"] == "loom-bootstrap")
         .context("local_hook_bootstrap_missing")?;
     anyhow::ensure!(
         bootstrap["config"].get("localHook").is_none(),
@@ -1367,7 +1367,7 @@ mod tests {
 
     #[tokio::test]
     async fn dsh_native_configuration_fences_profile_and_credentials() {
-        let root = std::env::temp_dir().join(format!("rovai-dsh-config-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-dsh-config-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("profiles/acp")).unwrap();
         fs::create_dir_all(root.join("profiles/web")).unwrap();
         let mut previous = configuration_digest(&root, &root).unwrap();
@@ -1431,7 +1431,7 @@ mod tests {
         };
         use crate::runtime_startup::{RuntimeEnvironmentVariable, RuntimeStartupConfiguration};
 
-        let root = std::env::temp_dir().join(format!("rovai-dsh-context-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-dsh-context-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let executable = root.join("dsh.cmd");
         fs::write(&executable, "fixture-executable").unwrap();
@@ -1478,7 +1478,7 @@ mod tests {
         changed_environment
             .environment
             .push(RuntimeEnvironmentVariable {
-                name: "ROVAI_DSH_CONTEXT_FIXTURE".to_string(),
+                name: "LOOM_DSH_CONTEXT_FIXTURE".to_string(),
                 value: "changed".to_string(),
             });
         let changed_search = search.with_startup_configuration(kind, changed_environment);
@@ -1523,7 +1523,7 @@ mod tests {
     #[test]
     fn dsh_observation_is_exact_consumed_once_and_never_infers_exit_from_text() {
         let root =
-            std::env::temp_dir().join(format!("rovai-dsh-observation-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-dsh-observation-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("observations")).unwrap();
         let key = format!(
             "{:x}",
@@ -1739,7 +1739,7 @@ mod tests {
             Some(DshModelSource::Native)
         ));
         let root =
-            std::env::temp_dir().join(format!("rovai-dsh-responses-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-dsh-responses-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("settings.yaml");
         let settings = json!({
@@ -1767,7 +1767,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        let patch = fs::read_to_string(root.join("rovai.patch.json")).unwrap();
+        let patch = fs::read_to_string(root.join("loom.patch.json")).unwrap();
         assert!(!patch.contains("private-test"));
         assert!(!patch.contains("private.invalid"));
         assert!(!patch.contains("\"models\""));
@@ -1779,7 +1779,7 @@ mod tests {
                 .iter()
                 .all(|row| row["id"] != "llm-pi-ai")
         );
-        assert_eq!(rows[5]["insert"][0]["id"], "rovai-model-configuration");
+        assert_eq!(rows[5]["insert"][0]["id"], "loom-model-configuration");
         let mut probe = Command::new("dsh");
         configure_probe(&mut probe, &root).unwrap();
         let probe_patch: Value =
@@ -1800,7 +1800,7 @@ mod tests {
     #[test]
     fn frozen_permissions_preserve_native_values_without_rewriting_native_home() {
         let root =
-            std::env::temp_dir().join(format!("rovai-dsh-permissions-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-dsh-permissions-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         for sandbox in ["read-only", "workspace-write", "danger-full-access"] {
             for approval in ["ask", "never"] {
@@ -1814,14 +1814,14 @@ mod tests {
                 )
                 .unwrap();
                 let patch: Value =
-                    serde_json::from_slice(&fs::read(root.join("rovai.patch.json")).unwrap())
+                    serde_json::from_slice(&fs::read(root.join("loom.patch.json")).unwrap())
                         .unwrap();
                 assert_eq!(patch[0]["config"]["mode"], sandbox);
                 assert_eq!(patch[1]["config"]["policy"], approval);
                 assert_eq!(patch[2], json!({"id":"permission","disabled":true}));
                 assert_eq!(
                     patch[3],
-                    json!({"id":"acp","inject":["acpAppStartup","rovaiDshReady"]})
+                    json!({"id":"acp","inject":["acpAppStartup","loomDshReady"]})
                 );
                 assert!(patch[4]["insert"][0]["config"].get("readOnly").is_none());
                 assert!(
@@ -1898,7 +1898,7 @@ mod tests {
     #[test]
     fn cospan_dsh_relay_rejects_unverified_path_launcher() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-cospan-dsh-launcher-{}",
+            "loom-cospan-dsh-launcher-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");
@@ -2032,7 +2032,7 @@ mod tests {
             relay
                 .configure_command(
                     &mut Command::new(&executable),
-                    Path::new("rovai.patch.json"),
+                    Path::new("loom.patch.json"),
                     &patch_sha256
                 )
                 .is_err()

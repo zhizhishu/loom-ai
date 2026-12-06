@@ -4,16 +4,16 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const root = process.env.ROVAI_COMMAND_CODE_BOOTSTRAP_ROOT;
+const root = process.env.LOOM_COMMAND_CODE_BOOTSTRAP_ROOT;
 const revision = 'command-code-system-bootstrap-v2';
 
 export default function (cmd) {
-  const nonce = process.env.ROVAI_COMMAND_CODE_BOOTSTRAP_NONCE;
+  const nonce = process.env.LOOM_COMMAND_CODE_BOOTSTRAP_NONCE;
   if (!root || !nonce) throw new Error('command_code_bootstrap_environment_missing');
   let bootstrap = '';
   cmd.addCommand({
-    name: 'rovai-bootstrap',
-    description: 'Set instructions for the next Rovai Run.',
+    name: 'loom-bootstrap',
+    description: 'Set instructions for the next LOOM Run.',
     handler({ args }) {
       let next;
       try {

@@ -193,7 +193,7 @@ impl ThreadRunsInput {
             return Err(invalid("limit must be between 1 and 100."));
         }
         if let Some(id) = trimmed(self.thread_id.as_deref())? {
-            ThreadId::parse(&id).map_err(|_| invalid("threadId must be a Rovai Thread ID."))?;
+            ThreadId::parse(&id).map_err(|_| invalid("threadId must be a LOOM Thread ID."))?;
         }
         trimmed(self.agent_id.as_deref())?;
         trimmed(self.cursor.as_deref())?;
@@ -433,7 +433,7 @@ const CANDIDATES_SQL: &str = r#"
             SELECT r.id AS run_id, c.agent_id, r.status, r.invocation_kind = 'batch' AS batch,
                    r.created_at, r.started_at, r.ended_at, r.cancel_requested_at,
                    NULL AS message_count, NULL AS first_message,
-                   rovai_thread_run_time_key(r.created_at) AS created_key,
+                   loom_thread_run_time_key(r.created_at) AS created_key,
                    1 AS source, r.id AS identity
             FROM agent_run r JOIN conversation c ON c.id = r.conversation_id
             WHERE r.camp_id = ?1
@@ -446,7 +446,7 @@ const CANDIDATES_SQL: &str = r#"
             SELECT r.id AS run_id, c.agent_id, r.status, r.invocation_kind = 'batch' AS batch,
                    r.created_at, r.started_at, r.ended_at, r.cancel_requested_at,
                    NULL AS message_count, NULL AS first_message,
-                   rovai_thread_run_time_key(r.created_at) AS created_key,
+                   loom_thread_run_time_key(r.created_at) AS created_key,
                    1 AS source, r.id AS identity
             FROM camp_turn turn JOIN agent_run r ON r.camp_turn_id = turn.id
             JOIN conversation c ON c.id = r.conversation_id
@@ -473,7 +473,7 @@ const CANDIDATES_SQL: &str = r#"
                      SELECT message_id FROM agent_run_input
                      WHERE agent_run_id = continuation.source_agent_run_id ORDER BY ordinal LIMIT 1
                    )) AS first_message,
-                   rovai_thread_run_time_key(delivery.created_at) AS created_key,
+                   loom_thread_run_time_key(delivery.created_at) AS created_key,
                    0 AS source, waiting.agent_id AS identity
             -- Drive head lookups from the aggregate, not from every waiting delivery.
             FROM waiting CROSS JOIN camp_message_delivery delivery
@@ -505,7 +505,7 @@ fn candidates(
     take: usize,
 ) -> Result<Vec<Candidate>> {
     transaction.create_scalar_function(
-        "rovai_thread_run_time_key",
+        "loom_thread_run_time_key",
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |context| {
@@ -1026,7 +1026,7 @@ pub(crate) fn active_run_wait_reasons(
 }
 
 /// The stored `created_at` instant in the same order-preserving form
-/// `rovai_thread_run_time_key` returns for `thread.runs` pagination.
+/// `loom_thread_run_time_key` returns for `thread.runs` pagination.
 fn instant_sort_key(value: &str) -> Option<Vec<u8>> {
     parse_timestamp(value).ok().map(|value| timestamp_key(&value))
 }
@@ -1507,8 +1507,8 @@ mod read_tests {
     use super::*;
     use rusqlite::Connection;
 
-    const THREAD: &str = "rvcamp_01h47kvsy5fk1shh6w1g60eecf";
-    const OTHER: &str = "rvcamp_01h47kvsy5fk1shh6w1g60eecg";
+    const THREAD: &str = "loomcamp_01h47kvsy5fk1shh6w1g60eecf";
+    const OTHER: &str = "loomcamp_01h47kvsy5fk1shh6w1g60eecg";
 
     fn read_fixture() -> Connection {
         let connection = Connection::open_in_memory().unwrap();

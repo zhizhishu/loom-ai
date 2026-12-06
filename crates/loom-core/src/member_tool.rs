@@ -238,7 +238,7 @@ pub fn update_member(
     let prepared_avatar_ref = input
         .avatar_file
         .as_ref()
-        .map(|_| format!("rovai://member-avatar/managed/{}", input.request_id));
+        .map(|_| format!("loom://member-avatar/managed/{}", input.request_id));
     let avatar_input_digest = input
         .avatar_file
         .as_ref()

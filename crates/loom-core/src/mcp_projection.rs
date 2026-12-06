@@ -515,7 +515,7 @@ fn materialize_projection_reading(
         });
     };
     for (name, definition) in config.mcp_servers {
-        let Some(metadata) = config.rovai.servers.get(&name) else {
+        let Some(metadata) = config.loom.servers.get(&name) else {
             exposure
                 .warnings
                 .push("mcp_metadata_parity_invalid".to_string());
@@ -533,7 +533,7 @@ fn materialize_projection_reading(
         };
         if !metadata.enabled {
             entry.status = McpExposureStatus::Disabled;
-        } else if !config.rovai.assignments.iter().any(|assignment| {
+        } else if !config.loom.assignments.iter().any(|assignment| {
             assignment.server_id == metadata.server_id && assignment.agent_id == request.agent_id
         }) {
             entry.status = McpExposureStatus::Unassigned;
@@ -1059,10 +1059,10 @@ mod tests {
     };
 
     fn fixture() -> (PathBuf, Database, McpConfigStore, McpProjectionService) {
-        let root = std::env::temp_dir().join(format!("rovai-mcp-projection-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-mcp-projection-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let database = Database::open(&root.join("data")).unwrap();
-        let store = McpConfigStore::new(root.join("home/.rovai/mcp.json"));
+        let store = McpConfigStore::new(root.join("home/.loom/mcp.json"));
         let service = McpProjectionService::new(&root.join("data"));
         (root, database, store, service)
     }
@@ -1253,7 +1253,7 @@ mod tests {
     fn concurrent_run_snapshot_publishers_reuse_one_complete_winner() {
         // This filesystem race owns publication, independently of SQLite and
         // Context recovery. Either configuration may win, but both must read it.
-        let root = std::env::temp_dir().join(format!("rovai-mcp-race-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-mcp-race-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let service = McpProjectionService::new(&root);
         let run_id = Uuid::new_v4().to_string();
@@ -1374,7 +1374,7 @@ mod tests {
         create_effective(
             &store,
             "remote",
-            r#"{"url":"https://example.com/mcp","headers":{"Authorization":"Bearer ${ROVAI_TEST_ENVIRONMENT_THAT_MUST_NOT_EXIST}"}}"#,
+            r#"{"url":"https://example.com/mcp","headers":{"Authorization":"Bearer ${LOOM_TEST_ENVIRONMENT_THAT_MUST_NOT_EXIST}"}}"#,
         );
         let run_id = Uuid::new_v4().to_string();
         let prepared = service

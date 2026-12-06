@@ -2165,7 +2165,7 @@ mod tests {
             assert!(
                 initial
                     .rendered_payload
-                    .contains("[ROVAI_ADDITIONAL_SKILLS]")
+                    .contains("[LOOM_ADDITIONAL_SKILLS]")
             );
             let frozen_target =
                 crate::remote_execution::load_run_target(self.database.connection(), run).unwrap();
@@ -2225,11 +2225,11 @@ mod tests {
             assert_eq!(
                 active
                     .rendered_payload
-                    .contains("[ROVAI_ADDITIONAL_SKILLS]"),
+                    .contains("[LOOM_ADDITIONAL_SKILLS]"),
                 included
             );
             assert_eq!(
-                active.runtime_payload.contains("[ROVAI_ADDITIONAL_SKILLS]"),
+                active.runtime_payload.contains("[LOOM_ADDITIONAL_SKILLS]"),
                 included
             );
             assert!(
@@ -2580,7 +2580,7 @@ mod tests {
                         base_sha, preparation_token, state, created_at, updated_at
                     ) VALUES (
                         'delivery-queue-mission-workspace', 'delivery-queue-mission', ?1, ?2,
-                        ?3, ?3, ?4, ?5, ?5, 'main', 'rovai/mission/001',
+                        ?3, ?3, ?4, ?5, ?5, 'main', 'loom/mission/001',
                         'base-sha', 'owner-token', 'ready', ?6, ?6
                     )
                     "#,
@@ -2734,7 +2734,7 @@ mod tests {
                 access: "write".into(),
                 isolation: "git_worktree".into(),
             };
-            let fact = json!({"workingDirectory": worktree, "branch": "rovai/mission/001"});
+            let fact = json!({"workingDirectory": worktree, "branch": "loom/mission/001"});
             let prepared =
                 capture_prepared_batch_workspace(&self.database, &self.camp_id, workspace, fact)
                     .unwrap();
@@ -2892,7 +2892,7 @@ mod tests {
 
         // A file-only runtime must not be ordered to run a CLI it may not expose, and no Candidate may
         // be promised on its behalf.
-        assert!(instructions.contains("If this Run exposes the loom LOOM CLI"));
+        assert!(instructions.contains("If this Run exposes the LOOM CLI"));
         assert!(
             !instructions.contains("Read current state with"),
             "an execute handoff must not demand a CLI unconditionally: {instructions}"
@@ -5209,7 +5209,7 @@ mod tests {
         assert!(
             initial
                 .runtime_payload
-                .contains(&format!("rovai://thread/{reference_id}"))
+                .contains(&format!("loom://thread/{reference_id}"))
         );
         fixture.database.connection().execute("UPDATE conversation SET native_session_id='steer-session' WHERE id='delivery-queue-agent-1'", []).unwrap();
         let first = ContextService
@@ -5495,7 +5495,7 @@ mod tests {
         .unwrap();
         assert_eq!(projected["messages"].as_array().unwrap().len(), 1);
         let body = projected["messages"][0]["body"].as_str().unwrap();
-        assert!(body.contains(&format!("rovai://thread/{reference_id}")));
+        assert!(body.contains(&format!("loom://thread/{reference_id}")));
         assert!(body.contains("登录 \\[发布标题\\]"));
         assert!(projected["messages"][0].get("references").is_none());
         assert_eq!(
@@ -7391,7 +7391,7 @@ mod tests {
                         format!("{root}-src"),
                         format!("{root}-src/.git"),
                         root,
-                        format!("rovai/mission/{workspace_id}"),
+                        format!("loom/mission/{workspace_id}"),
                         now
                     ],
                 )
@@ -7580,7 +7580,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(enabled, 0);
-        assert_eq!(path, format!("rovai-remote://{node}/claude-code-cli"));
+        assert_eq!(path, format!("loom-remote://{node}/claude-code-cli"));
 
         // Other Run-creation paths must report the missing integration, not pick a local CLI.
         let transaction = fixture.database.connection_mut().transaction().unwrap();
@@ -8205,7 +8205,7 @@ mod tests {
         #[cfg(feature = "extended-tests")]
         {
             let context = fixture.materialize_run(run);
-            assert!(context.rendered_payload.contains("rovai/mission/ws-r1-a"));
+            assert!(context.rendered_payload.contains("loom/mission/ws-r1-a"));
             assert!(!context.rendered_payload.contains("wrong-local-branch"));
             crate::context::test_remote_workspace_fact_on(&fixture.database, run, epoch);
         }
@@ -8339,7 +8339,7 @@ mod tests {
                 rendered_workspace, fact,
                 "the complete rendered workspace fact preserves the actual path and branch"
             );
-            assert!(!context.rendered_payload.contains("rovai/mission/001"));
+            assert!(!context.rendered_payload.contains("loom/mission/001"));
             // This storage owner models the local Runtime's start observation.
             // The initial claim fact alone is not an active-input observation.
             let observed = crate::git::GitObservation {
@@ -8759,7 +8759,7 @@ mod tests {
         .unwrap();
         selected.enqueue("material-1", "$campfire claim the selected skills");
         let mention = vec![StructuredThreadMessageSegment::SkillMention {
-            skill_id: "rovai:campfire".to_string(),
+            skill_id: "loom:campfire".to_string(),
             name_at_send: "campfire".to_string(),
         }];
         selected
@@ -8793,11 +8793,11 @@ mod tests {
         let index: serde_json::Value = serde_json::from_str(
             section
                 .split_once(
-                    "\nCurrent for this run; replaces any earlier Rovai Additional Skills.\n",
+                    "\nCurrent for this run; replaces any earlier LOOM Additional Skills.\n",
                 )
                 .expect("additional skills envelope")
                 .1
-                .strip_suffix("\n[/ROVAI_ADDITIONAL_SKILLS]")
+                .strip_suffix("\n[/LOOM_ADDITIONAL_SKILLS]")
                 .expect("additional skills envelope end"),
         )
         .unwrap();
@@ -9204,7 +9204,7 @@ mod tests {
         assert_eq!(failure.code, "context_payload_too_large");
         assert_eq!(
             failure.origin,
-            crate::runtime_failure::RuntimeFailureOrigin::Rovai
+            crate::runtime_failure::RuntimeFailureOrigin::Loom
         );
         assert_eq!(
             failure.runtime_kind,
@@ -9894,7 +9894,7 @@ mod tests {
                         git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,
                         preparation_token,preparation_kind,generation,state,created_at,updated_at
                      ) VALUES(?1,'mission_delivery_fence',?2,?3,'/source','/source','/source/.git',
-                        ?4,?4,'main','rovai/mission/delivery_fence','base','token','create',1,
+                        ?4,?4,'main','loom/mission/delivery_fence','base','token','create',1,
                         'ready',?5,?5)",
                     rusqlite::params![id, fixture.camp_id, host, format!("/srv/{id}"), created_at],
                 )

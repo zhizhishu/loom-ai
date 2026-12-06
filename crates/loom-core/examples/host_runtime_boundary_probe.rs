@@ -51,7 +51,7 @@ fn main() -> Result<()> {
         "this diagnostic accepts no external paths"
     );
     let root = prepare_private_directory(
-        &std::env::temp_dir().join(format!("rovai-boundary-probe-{}", uuid::Uuid::new_v4())),
+        &std::env::temp_dir().join(format!("loom-boundary-probe-{}", uuid::Uuid::new_v4())),
     )?;
     struct Cleanup(PathBuf);
     impl Drop for Cleanup {
@@ -85,7 +85,7 @@ fn main() -> Result<()> {
         let isolated = observation["privateFixtureReadable"] == false && observation["descendant"]["privateFixtureReadable"] == false;
         println!("{}", serde_json::to_string_pretty(&json!({
             "schemaVersion":1, "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
-            "scope":"Rovai ManagedProcess private-file and descendant probe; disposable fixture only",
+            "scope":"LOOM ManagedProcess private-file and descendant probe; disposable fixture only",
             "observation":observation,"treeStopRequested":tree_stop,
             "privateFileIsolationSatisfied":isolated,
             "releaseQualified":false,

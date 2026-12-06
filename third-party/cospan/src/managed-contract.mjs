@@ -152,7 +152,7 @@ export function verifiedProjectedInvocation(spec,{home=process.env.COSPAN_HOME,r
       requireThat(actual[member]===frozen[member],`projected ${key} mismatch`);
       external(actual[member],member==='runTmp'||member==='outputRoot');
     }
-    if (key==='builtinTools') builtinEnv={ROVAI_AGENT_CLI:actual.cliExecutable,ROVAI_CLI_CONTEXT:actual.contextPath,ROVAI_RUN_TMP:actual.runTmp};
+    if (key==='builtinTools') builtinEnv={LOOM_AGENT_CLI:actual.cliExecutable,LOOM_CLI_CONTEXT:actual.contextPath,LOOM_RUN_TMP:actual.runTmp};
   }
   const config=JSON.parse(artifact(manifest.nativeConfigPath,manifest.nativeConfigSha256,'native config'));
   requireThat(config && Object.keys(config).join(',')==='args' && Array.isArray(config.args) && config.args.length>0 && config.args.every(arg=>typeof arg==='string' && !arg.includes('\0')),'invalid native argv');

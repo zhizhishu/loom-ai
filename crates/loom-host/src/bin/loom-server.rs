@@ -9,7 +9,7 @@ fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            let _ = writeln!(std::io::stderr().lock(), "Rovai Server failed: {error}");
+            let _ = writeln!(std::io::stderr().lock(), "LOOM Server failed: {error}");
             std::process::ExitCode::FAILURE
         }
     }

@@ -325,7 +325,7 @@ async fn connect_admin(data_dir: &Path) -> Result<(String, reqwest::Client, Stri
         }))
         .send()
         .await
-        .context("could not reach the running Rovai Server")?;
+        .context("could not reach the running LOOM Server")?;
     let login = expect_json::<LoginResponse>(response).await?;
     Ok((listener.origin, client, login.token))
 }
@@ -334,14 +334,14 @@ fn read_listener(data_dir: &Path) -> Result<ListenerFile> {
     let path = listener_path(data_dir);
     let bytes = std::fs::read(&path).with_context(|| {
         format!(
-            "Rovai Server is not running for {}; start it before node-pair or node-exec",
+            "LOOM Server is not running for {}; start it before node-pair or node-exec",
             data_dir.display()
         )
     })?;
     let listener: ListenerFile =
         serde_json::from_slice(&bytes).context("node listener file is invalid")?;
     if !process_alive(listener.pid) {
-        bail!("Rovai Server is not running for {}", data_dir.display());
+        bail!("LOOM Server is not running for {}", data_dir.display());
     }
     if !(listener.origin.starts_with("http://") || listener.origin.starts_with("https://")) {
         bail!("node listener origin is invalid");

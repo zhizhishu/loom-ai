@@ -22,7 +22,7 @@ pub enum RuntimeFailureOrigin {
     Runtime,
     Compatibility,
     Environment,
-    Rovai,
+    Loom,
     Unknown,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +52,7 @@ pub struct RuntimeFailureView {
 pub fn context_payload_too_large_failure(runtime_kind: AdapterKind) -> RuntimeFailureView {
     RuntimeFailureView::new(
         runtime_kind,
-        RuntimeFailureOrigin::Rovai,
+        RuntimeFailureOrigin::Loom,
         RuntimeFailurePhase::Execution,
         "context_payload_too_large",
         "输入内容过大，未开始执行。",

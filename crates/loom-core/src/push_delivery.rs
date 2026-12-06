@@ -56,14 +56,14 @@
 //!
 //! | input | meaning |
 //! | --- | --- |
-//! | `ROVAI_PUSH_ENABLED` | `0` refuses all egress; defaults to "any channel configured" |
-//! | `ROVAI_PUSH_BARK_URL` (+ `ROVAI_PUSH_BARK_KEY`) | the complete push link copied from the Bark app |
-//! | `ROVAI_PUSH_BARK_ICON_URL` | optional icon for Bark banners |
-//! | `ROVAI_PUSH_WEB_PUSH_SUBSCRIPTION` / `_ENDPOINT` + `_P256DH` + `_AUTH` | one browser subscription from the environment |
-//! | `ROVAI_PUSH_VAPID_PRIVATE_KEY` / `_PUBLIC_KEY` / `_SUBJECT` | RFC 8292 key pair and contact |
-//! | `ROVAI_PUSH_APNS_TOPIC` | reserved bundle id for the stub provider |
-//! | `ROVAI_PUSH_DEEP_LINK_BASE` | absolute application URL used for click-through |
-//! | `ROVAI_PUSH_POLL_SECONDS` | change journal poll interval, 5–3600 s, default 20 |
+//! | `LOOM_PUSH_ENABLED` | `0` refuses all egress; defaults to "any channel configured" |
+//! | `LOOM_PUSH_BARK_URL` (+ `LOOM_PUSH_BARK_KEY`) | the complete push link copied from the Bark app |
+//! | `LOOM_PUSH_BARK_ICON_URL` | optional icon for Bark banners |
+//! | `LOOM_PUSH_WEB_PUSH_SUBSCRIPTION` / `_ENDPOINT` + `_P256DH` + `_AUTH` | one browser subscription from the environment |
+//! | `LOOM_PUSH_VAPID_PRIVATE_KEY` / `_PUBLIC_KEY` / `_SUBJECT` | RFC 8292 key pair and contact |
+//! | `LOOM_PUSH_APNS_TOPIC` | reserved bundle id for the stub provider |
+//! | `LOOM_PUSH_DEEP_LINK_BASE` | absolute application URL used for click-through |
+//! | `LOOM_PUSH_POLL_SECONDS` | change journal poll interval, 5–3600 s, default 20 |
 //!
 //! A credential lives in [`Secret`], which redacts itself in `Debug`, has no
 //! `Display` and no `Serialize`. Provider outcome text is built only from static
@@ -138,20 +138,20 @@ const WEB_PUSH_CEK_INFO: &[u8] = b"Content-Encoding: aes128gcm\0";
 const WEB_PUSH_NONCE_INFO: &[u8] = b"Content-Encoding: nonce\0";
 const WEB_PUSH_RECORD_DELIMITER: u8 = 0x02;
 
-const ENV_ENABLED: &str = "ROVAI_PUSH_ENABLED";
-const ENV_BARK_URL: &str = "ROVAI_PUSH_BARK_URL";
-const ENV_BARK_KEY: &str = "ROVAI_PUSH_BARK_KEY";
-const ENV_BARK_ICON_URL: &str = "ROVAI_PUSH_BARK_ICON_URL";
-const ENV_WEB_PUSH_SUBSCRIPTION: &str = "ROVAI_PUSH_WEB_PUSH_SUBSCRIPTION";
-const ENV_WEB_PUSH_ENDPOINT: &str = "ROVAI_PUSH_WEB_PUSH_ENDPOINT";
-const ENV_WEB_PUSH_P256DH: &str = "ROVAI_PUSH_WEB_PUSH_P256DH";
-const ENV_WEB_PUSH_AUTH: &str = "ROVAI_PUSH_WEB_PUSH_AUTH";
-const ENV_VAPID_PRIVATE_KEY: &str = "ROVAI_PUSH_VAPID_PRIVATE_KEY";
-const ENV_VAPID_PUBLIC_KEY: &str = "ROVAI_PUSH_VAPID_PUBLIC_KEY";
-const ENV_VAPID_SUBJECT: &str = "ROVAI_PUSH_VAPID_SUBJECT";
-const ENV_APNS_TOPIC: &str = "ROVAI_PUSH_APNS_TOPIC";
-const ENV_DEEP_LINK_BASE: &str = "ROVAI_PUSH_DEEP_LINK_BASE";
-const ENV_POLL_SECONDS: &str = "ROVAI_PUSH_POLL_SECONDS";
+const ENV_ENABLED: &str = "LOOM_PUSH_ENABLED";
+const ENV_BARK_URL: &str = "LOOM_PUSH_BARK_URL";
+const ENV_BARK_KEY: &str = "LOOM_PUSH_BARK_KEY";
+const ENV_BARK_ICON_URL: &str = "LOOM_PUSH_BARK_ICON_URL";
+const ENV_WEB_PUSH_SUBSCRIPTION: &str = "LOOM_PUSH_WEB_PUSH_SUBSCRIPTION";
+const ENV_WEB_PUSH_ENDPOINT: &str = "LOOM_PUSH_WEB_PUSH_ENDPOINT";
+const ENV_WEB_PUSH_P256DH: &str = "LOOM_PUSH_WEB_PUSH_P256DH";
+const ENV_WEB_PUSH_AUTH: &str = "LOOM_PUSH_WEB_PUSH_AUTH";
+const ENV_VAPID_PRIVATE_KEY: &str = "LOOM_PUSH_VAPID_PRIVATE_KEY";
+const ENV_VAPID_PUBLIC_KEY: &str = "LOOM_PUSH_VAPID_PUBLIC_KEY";
+const ENV_VAPID_SUBJECT: &str = "LOOM_PUSH_VAPID_SUBJECT";
+const ENV_APNS_TOPIC: &str = "LOOM_PUSH_APNS_TOPIC";
+const ENV_DEEP_LINK_BASE: &str = "LOOM_PUSH_DEEP_LINK_BASE";
+const ENV_POLL_SECONDS: &str = "LOOM_PUSH_POLL_SECONDS";
 
 /// Reported when only part of `public`/`private`/`subject` is configured.
 const VAPID_INCOMPLETE_ISSUE: &str = "VAPID public/private/subject 必须同时配置";
@@ -448,7 +448,7 @@ async fn pinned_push_client(endpoint: &Url, label: &str) -> Result<(reqwest::Cli
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
-        .user_agent("Rovai-Push/1")
+        .user_agent("LOOM-Push/1")
         .connect_timeout(HTTP_CONNECT_TIMEOUT)
         .timeout(HTTP_TIMEOUT);
     if literal.is_none() {
@@ -885,7 +885,7 @@ impl BarkTarget {
             "device_key": self.key.expose_text(),
             "title": event.title,
             "body": event.body,
-            "group": "Rovai",
+            "group": "LOOM",
             "id": event.tag(),
             "isArchive": "1",
         });
@@ -2753,7 +2753,7 @@ mod tests {
     #[test]
     fn the_first_poll_only_establishes_a_baseline_and_advances_while_idle() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-push-delivery-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-push-delivery-{}", uuid::Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         let mut worker = PushDeliveryWorker::new();
         assert_eq!(worker.cursor(), None);

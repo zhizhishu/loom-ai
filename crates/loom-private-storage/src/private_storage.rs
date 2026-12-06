@@ -97,7 +97,7 @@ pub fn prepare_windows_bootstrap_root(instance_key: &str) -> Result<WindowsBoots
     {
         let base = dirs::data_local_dir()
             .context("windows_storage.host_unsupported: LocalAppData Known Folder unavailable")?;
-        prepare_windows_bootstrap_layout(&base.join("Rovai AI Bootstrap").join(instance_key))
+        prepare_windows_bootstrap_layout(&base.join("LOOM Bootstrap").join(instance_key))
     }
     #[cfg(not(windows))]
     anyhow::bail!("windows_storage.host_unsupported: bootstrap storage requires Windows")
@@ -381,7 +381,7 @@ fn prepare_private_directory_platform(path: &Path) -> Result<PathBuf> {
 
     std::fs::create_dir_all(path).with_context(|| {
         format!(
-            "failed to create private Rovai data directory {}",
+            "failed to create private LOOM data directory {}",
             path.display()
         )
     })?;
@@ -389,7 +389,7 @@ fn prepare_private_directory_platform(path: &Path) -> Result<PathBuf> {
         .with_context(|| format!("failed to restrict private directory {}", path.display()))?;
     path.canonicalize().with_context(|| {
         format!(
-            "failed to resolve private Rovai data directory {}",
+            "failed to resolve private LOOM data directory {}",
             path.display()
         )
     })
@@ -1327,22 +1327,22 @@ fn commit_private_temporary(source: &Path, destination: &Path) -> Result<()> {
 
 #[cfg(not(any(unix, windows)))]
 fn prepare_private_directory_platform(_path: &Path) -> Result<PathBuf> {
-    anyhow::bail!("private Rovai storage is unsupported on this platform")
+    anyhow::bail!("private LOOM storage is unsupported on this platform")
 }
 
 #[cfg(not(any(unix, windows)))]
 fn open_private_read_write_file_platform(_path: &Path, _append: bool) -> Result<File> {
-    anyhow::bail!("private Rovai storage is unsupported on this platform")
+    anyhow::bail!("private LOOM storage is unsupported on this platform")
 }
 
 #[cfg(not(any(unix, windows)))]
 fn create_private_new_file_platform(_path: &Path) -> Result<File> {
-    anyhow::bail!("private Rovai storage is unsupported on this platform")
+    anyhow::bail!("private LOOM storage is unsupported on this platform")
 }
 
 #[cfg(not(any(unix, windows)))]
 fn commit_private_temporary(_source: &Path, _destination: &Path) -> Result<()> {
-    anyhow::bail!("private Rovai storage is unsupported on this platform")
+    anyhow::bail!("private LOOM storage is unsupported on this platform")
 }
 
 #[cfg(test)]
@@ -1351,7 +1351,7 @@ mod tests {
 
     #[test]
     fn windows_data_root_layout_has_closed_children() {
-        let root = std::env::temp_dir().join("rovai-windows-layout");
+        let root = std::env::temp_dir().join("loom-windows-layout");
         let layout = WindowsDataRootLayout::from_root(&root).unwrap();
         assert_eq!(layout.root, root);
         assert_eq!(layout.core, root.join("Core"));
@@ -1377,7 +1377,7 @@ mod tests {
     #[test]
     fn new_private_publish_never_replaces_an_existing_destination() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-private-new-publish-{}",
+            "loom-private-new-publish-{}",
             uuid::Uuid::new_v4()
         ));
         prepare_private_directory(&root).unwrap();
@@ -1396,7 +1396,7 @@ mod tests {
     #[test]
     fn windows_data_root_is_created_as_one_private_closed_layout() {
         let root =
-            std::env::temp_dir().join(format!("rovai-windows-data-root-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-windows-data-root-{}", uuid::Uuid::new_v4()));
         let layout = prepare_windows_data_root(&root).unwrap();
         for directory in [
             &layout.root,
@@ -1416,7 +1416,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_bootstrap_root_prepares_only_private_shell_directories() {
-        let root = std::env::temp_dir().join(format!("rovai-windows-bootstrap-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-windows-bootstrap-{}", Uuid::new_v4()));
         let layout = prepare_windows_bootstrap_layout(&root).unwrap();
         for directory in [
             &layout.root,
@@ -1429,7 +1429,7 @@ mod tests {
             admit_private_directory(directory).unwrap();
         }
         assert!(!root.join("Core").exists());
-        assert!(!root.join("rovai.sqlite").exists());
+        assert!(!root.join("loom.sqlite").exists());
         assert!(serde_json::to_value(&layout).unwrap().get("core").is_none());
         assert_eq!(prepare_windows_bootstrap_layout(&root).unwrap(), layout);
         std::fs::remove_dir_all(root).unwrap();
@@ -1439,7 +1439,7 @@ mod tests {
     #[test]
     fn private_json_replacement_remains_admissible() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-windows-private-json-{}",
+            "loom-windows-private-json-{}",
             uuid::Uuid::new_v4()
         ));
         prepare_private_directory(&root).unwrap();
@@ -1456,11 +1456,11 @@ mod tests {
     }
 
     // Owns only the Web-specific optional hardening boundary and actual native
-    // replace failures; session durability belongs to rovai-web's reopen test.
+    // replace failures; session durability belongs to loom-web's reopen test.
     #[cfg(windows)]
     #[test]
     fn web_auth_hardening_failure_preserves_atomic_io_and_path_checks() {
-        let root = std::env::temp_dir().join(format!("rovai-web-auth-storage-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-web-auth-storage-{}", Uuid::new_v4()));
         prepare_private_directory(&root).unwrap();
         let path = root.join("web-auth.json");
         let unavailable = |_: &std::os::windows::io::OwnedHandle| {

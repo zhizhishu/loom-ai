@@ -3,9 +3,8 @@
 //! It is a launcher for this same binary. The per-run token lives in a 0600
 //! file next to the launcher, never in the child environment, and the node
 //! token is not written there either. The launcher dials A; it does not listen.
-//! Every launcher name below installs the same content, so a Run may invoke the
-//! current `loom` spelling; `rovai` is kept only so instructions written before
-//! the rename keep resolving to the same dialer instead of failing to execute.
+//! Exactly one launcher name exists, so a Run cannot resolve a second spelling of
+//! the same dialer.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -37,10 +36,9 @@ pub(crate) struct Installed {
     pub(crate) bin_dir: PathBuf,
 }
 
-/// Launcher names installed into one Run's `bin`. The first entry is the
-/// current Agent CLI name; the rest are compatibility aliases carrying the
-/// identical launcher content.
-pub(crate) const LAUNCHER_NAMES: [&str; 2] = ["loom", "rovai"];
+/// The one Agent CLI launcher name installed into a Run's `bin`. No compatibility
+/// alias exists: a pre-rename name must fail to execute rather than reach the dialer.
+pub(crate) const LAUNCHER_NAMES: [&str; 1] = ["loom"];
 
 impl Installed {
     pub(crate) fn root(&self) -> &Path { &self.root }
@@ -120,7 +118,7 @@ pub(crate) fn http_url(server: &str) -> Result<String> {
     Ok(format!("{scheme}://{authority}/api/v1/nodes/shim"))
 }
 
-/// Write the launcher names from `LAUNCHER_NAMES` and a sibling credential
+/// Write the launcher name from `LAUNCHER_NAMES` and a sibling credential
 /// file. The launcher script names the credential path; it does not contain the
 /// token.
 pub(crate) fn install(
@@ -162,15 +160,6 @@ pub(crate) fn install(
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
-    }
-    for alias in &LAUNCHER_NAMES[1..] {
-        let path = bin_dir.join(alias);
-        write_private(&path, script.as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-        }
     }
     Ok(installed)
 }
@@ -268,8 +257,8 @@ mod tests {
         let script = fs::read_to_string(installed.bin_dir.join("loom")).unwrap();
         assert!(!script.contains(&token));
         assert!(script.contains("--shim"));
-        // The current spelling and its compatibility alias carry one launcher
-        // content, so both dial the same credential without exposing it.
+        // The one admitted spelling carries the launcher content, so it dials the
+        // credential without exposing it and no second name exists.
         for name in LAUNCHER_NAMES {
             let path = installed.bin_dir.join(name);
             assert_eq!(fs::read_to_string(&path).unwrap(), script, "{name} differs");
@@ -281,6 +270,12 @@ mod tests {
                 assert_eq!(mode & 0o777, 0o700, "{name} is not private/executable");
             }
         }
+        // Exactly one launcher name exists in the Run's bin, so no pre-rename
+        // spelling can resolve to this dialer.
+        assert_eq!(
+            fs::read_dir(&installed.bin_dir).unwrap().count(),
+            LAUNCHER_NAMES.len()
+        );
         let credential_path = installed.root.join("credential");
         // Native private-file admission includes Windows DACLs / Unix mode.
         drop(loom_private_storage::open_private_read_file(&credential_path).unwrap());

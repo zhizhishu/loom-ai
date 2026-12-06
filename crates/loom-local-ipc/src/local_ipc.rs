@@ -34,7 +34,7 @@ impl LocalIpcEndpoint {
                 }
             }
             Self::WindowsNamedPipe { name } => {
-                let Some(suffix) = name.strip_prefix(r"\\.\pipe\rovai-ai-") else {
+                let Some(suffix) = name.strip_prefix(r"\\.\pipe\loom-ai-") else {
                     bail!("Built-in Tool Windows named pipe endpoint is invalid");
                 };
                 let Some((process_id, instance_id)) = suffix.split_once('-') else {
@@ -214,7 +214,7 @@ pub struct LocalIpcStream {
     stream: NamedPipeServer,
 }
 
-/// Platform-neutral client stream for the bundled `rovai` CLI.
+/// Platform-neutral client stream for the bundled `loom` CLI.
 ///
 /// The caller owns framing, authentication, retries, and timeouts. This seam
 /// owns only endpoint selection and platform handle admission so Unix and
@@ -505,7 +505,7 @@ mod windows_tests {
     fn test_endpoint() -> LocalIpcEndpoint {
         LocalIpcEndpoint::WindowsNamedPipe {
             name: format!(
-                r"\\.\pipe\rovai-ai-{}-{}",
+                r"\\.\pipe\loom-ai-{}-{}",
                 std::process::id(),
                 uuid::Uuid::new_v4()
             ),

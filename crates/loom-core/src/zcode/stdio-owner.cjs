@@ -8,8 +8,8 @@ const crypto = require('node:crypto')
 const { AsyncLocalStorage } = require('node:async_hooks')
 const cliScope = new AsyncLocalStorage()
 function snapshotCliContext(active) {
-  const root = process.env.ROVAI_ZCODE_CLI_CONTEXT_DIR
-  const source = process.env.ROVAI_CLI_CONTEXT
+  const root = process.env.LOOM_ZCODE_CLI_CONTEXT_DIR
+  const source = process.env.LOOM_CLI_CONTEXT
   if (!root || !source) return undefined
   let bytes = fs.readFileSync(source)
   if (!active) bytes = Buffer.from(JSON.stringify({ ...JSON.parse(bytes), lease: null }))
@@ -20,7 +20,7 @@ function snapshotCliContext(active) {
   catch (error) { if (error.code !== 'EEXIST' || !fs.readFileSync(snapshot).equals(bytes)) throw new Error('ZCode CLI context snapshot unavailable') }
   return snapshot
 }
-if (process.env.ROVAI_ZCODE_CLI_CONTEXT_DIR) {
+if (process.env.LOOM_ZCODE_CLI_CONTEXT_DIR) {
   const emit = process.stdin.emit
   // Native NDJSON dispatch attaches its promise chain inside the data callback.
   // Keep the initiating Run's lease through async subagents and delayed spawns,
@@ -31,17 +31,17 @@ if (process.env.ROVAI_ZCODE_CLI_CONTEXT_DIR) {
   }
 }
 function freezeCliContext(args) {
-  const root = process.env.ROVAI_ZCODE_CLI_CONTEXT_DIR
+  const root = process.env.LOOM_ZCODE_CLI_CONTEXT_DIR
   if (!root) return args // Ordinary Probe never enables credential snapshots.
   const index = Array.isArray(args[1]) ? 2 : 1
   const options = args[index] ?? {}
   const env = options.env ?? process.env
-  if (!env.ROVAI_CLI_CONTEXT) return args
+  if (!env.LOOM_CLI_CONTEXT) return args
   // Unscoped initialization/timers get no business lease. Never fall back to
   // whichever newer Run happens to be bound when a delayed child starts.
   const snapshot = cliScope.getStore() ?? snapshotCliContext(false)
   const next = [...args]
-  next[index] = { ...options, env: { ...env, ROVAI_CLI_CONTEXT: snapshot } }
+  next[index] = { ...options, env: { ...env, LOOM_CLI_CONTEXT: snapshot } }
   return next
 }
 if (process.platform === 'win32') {
@@ -78,7 +78,7 @@ function watchOwner() {
   const owner = Number(process.argv[1])
   if (!Number.isSafeInteger(owner) || owner <= 1) process.exit(70)
   process.stdout.on('error', () => {}) // Owner may die before the EOF cleanup callback.
-  const report = process.env.ROVAI_ZCODE_OWNER_REPORT
+  const report = process.env.LOOM_ZCODE_OWNER_REPORT
   const groups = new Set([owner])
   const closedLeaders = new Set()
   let buffered = ''

@@ -22,7 +22,7 @@
 //   `read`/`write`/`edit`. `bash` and every extension/MCP tool stay outside the grant; the tool set is
 //   derived here from the frozen mode, never from the caller.
 // - `workspace_workflow`: the same three native file tools plus exactly one managed Core business
-//   tool (`rovai_loom`) that reaches only the managed operation set Core already ships. The
+//   tool (`loom_loom`) that reaches only the managed operation set Core already ships. The
 //   additional tool can never be composed by a caller: the name and the operation set live here (Rust)
 //   and in the shared guard / managed Host extension (TypeScript), and a Run without this frozen mode
 //   neither loads nor may call it. `bash`, arbitrary CLI, MCP and every other tool stay outside.
@@ -62,11 +62,11 @@ pub(crate) const PI_FILE_ACCESS_WORKSPACE_WORKFLOW: &str = "workspace_workflow";
 
 /// The one managed Core business tool the workflow policy adds. It is a Core-owned, typed bridge to
 /// the managed operation set — never `bash`, never an arbitrary command, never MCP.
-pub(crate) const PI_LOOM_TOOL_NAME: &str = "rovai_loom";
+pub(crate) const PI_LOOM_TOOL_NAME: &str = "loom_loom";
 /// The managed share tool the workflow policy also carries: "generate a single-file web page and
 /// share it". Every call ends in a real user confirmation through the existing extension-UI
 /// channel; Core mints the link only after that answer (S3's `share_tool.rs`).
-pub(crate) const PI_SHARE_PAGE_TOOL_NAME: &str = "rovai_share_page";
+pub(crate) const PI_SHARE_PAGE_TOOL_NAME: &str = "loom_share_page";
 
 /// Must match `RUNTIME_GUARD_SCHEMA` in scripts/loom-v2-runtime-execution.mjs.
 pub(crate) const PI_FILE_GRANT_SCHEMA: &str = "loom.runtime.file-guard.v1";
@@ -362,7 +362,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_workspace(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("rovai-pi-file-grant-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("loom-pi-file-grant-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         root
     }
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn missing_workspace_is_rejected() {
-        let missing = std::env::temp_dir().join(format!("rovai-pi-file-grant-missing-{}", std::process::id()));
+        let missing = std::env::temp_dir().join(format!("loom-pi-file-grant-missing-{}", std::process::id()));
         let error = PiFileGrant::for_run(
             PiFileAccessMode::WorkspaceReadOnly,
             "run-1",

@@ -14,7 +14,7 @@ async fn claude_catalog_probe_is_refused_by_policy_before_any_process() {
         "这个用例断言默认策略（Claude 已禁用）；LOOM_CLAUDE_RUNTIME_ENABLED=1 是\
          经渠道网关（如 oct）的手工测试开关，不要在测试进程里设置"
     );
-    let root = env::temp_dir().join(format!("rovai-claude-catalog-{}", uuid::Uuid::new_v4()));
+    let root = env::temp_dir().join(format!("loom-claude-catalog-{}", uuid::Uuid::new_v4()));
     let _cleanup = ProbeRootCleanup(root.clone());
     fs::create_dir_all(&root).unwrap();
     let executable = root.join("claude-fixture");

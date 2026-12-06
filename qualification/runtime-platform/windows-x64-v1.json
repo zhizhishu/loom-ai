@@ -1,4 +1,5 @@
 {
+  "nomenclatureNote": "LOOM labels and product identifiers are editorial normalization only; the capture date, tested revision, source paths, source digests and recorded scope remain historical. This is not a new runtime qualification.",
   "schemaVersion": 2,
   "evidenceId": "windows-x64-v1",
   "capturedAt": "2026-08-23",
@@ -26,7 +27,7 @@
   ],
   "commonCurrentConfirmation": {
     "runner": "scripts/smoke-acp-runtime.mjs",
-    "isolation": "one fresh Rovai data root, workspace, and Camp per Runtime",
+    "isolation": "one fresh LOOM data root, workspace, and Camp per Runtime",
     "firstTurn": "exact response completed",
     "secondTurn": "completed in the same native Runtime Session",
     "credentials": "existing Runtime-owned authentication; secrets redacted"

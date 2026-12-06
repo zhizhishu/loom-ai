@@ -1398,7 +1398,7 @@ mod tests {
 
     #[test]
     fn cross_root_diffs_keep_user_files_and_exclude_managed_run_output() {
-        let managed_output_root = Path::new("/rovai/runtime/builtin-tools/process/run-tmp");
+        let managed_output_root = Path::new("/loom/runtime/builtin-tools/process/run-tmp");
         let result = admit_runtime_diff_with_file_operation_path_and_managed_output_root(
             &json!({
                 "runtimeDiff": {
@@ -1409,7 +1409,7 @@ mod tests {
                     "entries": [
                         {"path": "../secret", "kind": {"type": "update"}, "diff": "+x"},
                         {
-                            "path": "/rovai/runtime/builtin-tools/process/run-tmp/report.html",
+                            "path": "/loom/runtime/builtin-tools/process/run-tmp/report.html",
                             "kind": {"type": "add"},
                             "diff": "temporary\n"
                         }
@@ -1434,7 +1434,7 @@ mod tests {
                     "sourceEventKind": "item/completed.fileChange.completed",
                     "semanticKind": "codex_file_change_snapshot",
                     "entries": [{
-                        "path": "/rovai/runtime/builtin-tools/process/run-tmp/report.html",
+                        "path": "/loom/runtime/builtin-tools/process/run-tmp/report.html",
                         "kind": {"type": "add"},
                         "diff": "temporary\n"
                     }]
@@ -1449,16 +1449,16 @@ mod tests {
         assert_eq!(managed_only, Err(RUNTIME_DIFF_MANAGED_OUTPUT_ROOT));
 
         let managed_snapshot = concat!(
-            "diff --git a//rovai/runtime/builtin-tools/process/run-tmp/report.html ",
-            "b//rovai/runtime/builtin-tools/process/run-tmp/report.html\n",
+            "diff --git a//loom/runtime/builtin-tools/process/run-tmp/report.html ",
+            "b//loom/runtime/builtin-tools/process/run-tmp/report.html\n",
             "new file mode 100644\n--- /dev/null\n",
-            "+++ b//rovai/runtime/builtin-tools/process/run-tmp/report.html\n@@ -0,0 +1 @@\n+x\n",
+            "+++ b//loom/runtime/builtin-tools/process/run-tmp/report.html\n@@ -0,0 +1 @@\n+x\n",
         );
         let managed_source_snapshot = concat!(
-            "diff --git a//rovai/runtime/builtin-tools/process/run-tmp/source.html ",
+            "diff --git a//loom/runtime/builtin-tools/process/run-tmp/source.html ",
             "b/src/published.html\n",
             "similarity index 100%\n",
-            "rename from /rovai/runtime/builtin-tools/process/run-tmp/source.html\n",
+            "rename from /loom/runtime/builtin-tools/process/run-tmp/source.html\n",
             "rename to src/published.html\n",
         );
         let snapshot = format!(
@@ -1548,16 +1548,16 @@ mod tests {
     fn windows_managed_output_exclusion_uses_exact_path_components() {
         let execution_root = Path::new(r"C:\workspace");
         let managed_output_root = Path::new(
-            r"C:\Users\murray\AppData\Local\Rovai AI\Core\runtime\builtin-tools\process\run-tmp",
+            r"C:\Users\murray\AppData\Local\LOOM\Core\runtime\builtin-tools\process\run-tmp",
         );
         assert!(reported_path_is_within_root(
             execution_root,
-            r"c:/Users/murray/AppData/Local/ROVAI AI/Core/runtime/builtin-tools/process/run-tmp/report.html",
+            r"c:/Users/murray/AppData/Local/loom/Core/runtime/builtin-tools/process/run-tmp/report.html",
             managed_output_root,
         ));
         assert!(!reported_path_is_within_root(
             execution_root,
-            r"C:\Users\murray\AppData\Local\Rovai AI\Core\runtime\builtin-tools\process\run-tmp-copy\report.html",
+            r"C:\Users\murray\AppData\Local\LOOM\Core\runtime\builtin-tools\process\run-tmp-copy\report.html",
             managed_output_root,
         ));
     }

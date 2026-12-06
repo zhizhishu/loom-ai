@@ -15,11 +15,11 @@ use windows_sys::Win32::{
 
 const MAX_WINDOWS_COMMAND_SHIM_BYTES: u64 = 128 * 1024;
 const WINDOWS_COMMAND_LINE_LIMIT: usize = 32_767;
-const WINDOWS_COMMAND_SHIM_FINGERPRINT_DOMAIN: &[u8] = b"rovai.windows-command-shim.v1\0";
+const WINDOWS_COMMAND_SHIM_FINGERPRINT_DOMAIN: &[u8] = b"loom.windows-command-shim.v1\0";
 const WINDOWS_RESOLVED_COMMAND_SHIM_FINGERPRINT_DOMAIN: &[u8] =
-    b"rovai.windows-resolved-command-shim.v1\0";
+    b"loom.windows-resolved-command-shim.v1\0";
 pub(crate) const WINDOWS_COMMAND_SHIM_PATH_ENVIRONMENT_KEY: &str =
-    "ROVAI_INTERNAL_WINDOWS_COMMAND_SHIM";
+    "LOOM_INTERNAL_WINDOWS_COMMAND_SHIM";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WindowsCommandShimExtension {
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn cmd_argument_builder_rejects_unrepresentable_quote_percent_and_trailing_backslash() {
-        for value in ["say\"quoted", "%ROVAI_ARGUMENT%", "trailing\\"] {
+        for value in ["say\"quoted", "%LOOM_ARGUMENT%", "trailing\\"] {
             assert!(
                 append_command_shim_argument(&mut Vec::new(), OsStr::new(value), false).is_err(),
                 "{value:?} must fail closed instead of changing batch argv semantics"
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn command_shim_capture_is_bounded_and_binds_system_interpreter() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-command-shim-identity-{}",
+            "loom-command-shim-identity-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();
@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn resolved_command_shim_identity_binds_locator_interpreter_and_native_target() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-resolved-command-shim-identity-{}",
+            "loom-resolved-command-shim-identity-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&directory).unwrap();

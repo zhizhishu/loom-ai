@@ -676,7 +676,7 @@ mod tests {
     }
 
     fn temporary_directory(label: &str) -> PathBuf {
-        env::temp_dir().join(format!("rovai-{label}-{}", Uuid::new_v4()))
+        env::temp_dir().join(format!("loom-{label}-{}", Uuid::new_v4()))
     }
 
     fn install_package_fixture(shim_root: &Path, package_relative: &Path) -> CodexPackageFixture {
@@ -1104,7 +1104,7 @@ mod claude_native_tests {
     use super::*;
     #[test]
     fn exact_native_claude_shim_is_resolved_without_running_script_content() {
-        let root = env::temp_dir().join(format!("rovai-claude-native-shim-{}", uuid::Uuid::new_v4()));
+        let root = env::temp_dir().join(format!("loom-claude-native-shim-{}", uuid::Uuid::new_v4()));
         let package = root.join("node_modules/@anthropic-ai/claude-code");
         fs::create_dir_all(package.join("bin")).unwrap();
         let executable = package.join("bin/claude.exe");

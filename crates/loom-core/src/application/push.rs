@@ -24,8 +24,8 @@
 //! physically gone instead of surviving as an older revision.
 //!
 //! The environment always wins, but it is a *run-time* override, never a stored
-//! value: `ROVAI_PUSH_BARK_URL` alone, or a server plus `ROVAI_PUSH_BARK_KEY`, and
-//! the VAPID triple `ROVAI_PUSH_VAPID_PUBLIC_KEY`/`_PRIVATE_KEY`/`_SUBJECT`, usable
+//! value: `LOOM_PUSH_BARK_URL` alone, or a server plus `LOOM_PUSH_BARK_KEY`, and
+//! the VAPID triple `LOOM_PUSH_VAPID_PUBLIC_KEY`/`_PRIVATE_KEY`/`_SUBJECT`, usable
 //! only complete, are read first and only then the in-memory/SQLite fallback.
 //! Because the environment is never sealed, the operator's variables keep working
 //! across a restart without a copy of them outliving them, and a channel the user
@@ -71,11 +71,11 @@ const CHANNEL_NOT_CONFIGURED: &str = "推送通道未配置或已停用";
 /// ledger right after the click instead of after a full poll interval.
 const GESTURE_SETTLE: Duration = Duration::from_secs(1);
 
-const BARK_URL_ENV: &str = "ROVAI_PUSH_BARK_URL";
-const BARK_KEY_ENV: &str = "ROVAI_PUSH_BARK_KEY";
-const VAPID_PUBLIC_ENV: &str = "ROVAI_PUSH_VAPID_PUBLIC_KEY";
-const VAPID_PRIVATE_ENV: &str = "ROVAI_PUSH_VAPID_PRIVATE_KEY";
-const VAPID_SUBJECT_ENV: &str = "ROVAI_PUSH_VAPID_SUBJECT";
+const BARK_URL_ENV: &str = "LOOM_PUSH_BARK_URL";
+const BARK_KEY_ENV: &str = "LOOM_PUSH_BARK_KEY";
+const VAPID_PUBLIC_ENV: &str = "LOOM_PUSH_VAPID_PUBLIC_KEY";
+const VAPID_PRIVATE_ENV: &str = "LOOM_PUSH_VAPID_PRIVATE_KEY";
+const VAPID_SUBJECT_ENV: &str = "LOOM_PUSH_VAPID_SUBJECT";
 /// Refused save: a stored key belongs to the server it was saved with.
 const BARK_SERVER_CHANGED: &str =
     "更换 Bark 服务器时必须重新填写设备 key：已保存的 key 不会发送到新的服务器";
@@ -730,8 +730,8 @@ pub(crate) fn record_delivery(
 }
 
 /// The Bark push link the delivery worker parses. An operator's
-/// `ROVAI_PUSH_BARK_URL` wins and is passed through verbatim (it may already
-/// embed the device key, or `ROVAI_PUSH_BARK_KEY` splits it out); otherwise the
+/// `LOOM_PUSH_BARK_URL` wins and is passed through verbatim (it may already
+/// embed the device key, or `LOOM_PUSH_BARK_KEY` splits it out); otherwise the
 /// server and key this process knows — from the section's save or from the
 /// encrypted slot — are composed into the same shape. The environment is a
 /// run-time override: it wins for the round it is set in and is never sealed
@@ -1164,7 +1164,7 @@ mod tests {
     /// One isolated Host database per case: the encrypted fallback lives in a
     /// real table, so a test cannot prove its story without one.
     fn database() -> (Database, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("rovai-push-config-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-push-config-{}", uuid::Uuid::new_v4()));
         let database = loom_core::test_support::fresh_schema_database_fast_at(&root);
         (database, root)
     }
@@ -2398,7 +2398,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    // The delivery round only reads the slot. With `ROVAI_PUSH_*` set and nothing
+    // The delivery round only reads the slot. With `LOOM_PUSH_*` set and nothing
     // saved, a complete environment must not be written back: otherwise the next
     // round would resurrect a channel the user just cleared.
     #[test]

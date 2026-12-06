@@ -350,7 +350,7 @@ mod tests {
             std::fs::canonicalize(std::env::temp_dir())
                 .unwrap()
                 .join(format!(
-                    "rovai-content-test-{}",
+                    "loom-content-test-{}",
                     crate::new_token().unwrap()
                 )),
         );

@@ -200,8 +200,8 @@ pub(super) fn publish_managed_copy(
         .parent()
         .context("Windows Skill projection entry has no parent")?;
     ensure_directory_chain(execution_root, parent)?;
-    let staging_path = parent.join(format!(".rovai-skill-projection-{operation_id}.staging"));
-    let backup_path = parent.join(format!(".rovai-skill-projection-{operation_id}.backup"));
+    let staging_path = parent.join(format!(".loom-skill-projection-{operation_id}.staging"));
+    let backup_path = parent.join(format!(".loom-skill-projection-{operation_id}.backup"));
     require_absent(&staging_path, "staging")?;
     require_absent(&backup_path, "backup")?;
 
@@ -887,8 +887,8 @@ fn validate_journal(
     if entry_path.file_name().and_then(|value| value.to_str()) != Some(skill.name.as_str()) {
         return recovery_bail("journal entry name does not match the Skill name");
     }
-    let expected_staging = format!(".rovai-skill-projection-{}.staging", journal.operation_id);
-    let expected_backup = format!(".rovai-skill-projection-{}.backup", journal.operation_id);
+    let expected_staging = format!(".loom-skill-projection-{}.staging", journal.operation_id);
+    let expected_backup = format!(".loom-skill-projection-{}.backup", journal.operation_id);
     if staging_path.file_name().and_then(|value| value.to_str()) != Some(expected_staging.as_str())
         || backup_path.file_name().and_then(|value| value.to_str())
             != Some(expected_backup.as_str())
@@ -1368,7 +1368,7 @@ fn journal_path(library: &SkillLibraryService, operation_id: &str) -> Result<Pat
 
 fn temporary_operation_id(name: &std::ffi::OsStr) -> Option<&str> {
     let name = name.to_str()?;
-    let rest = name.strip_prefix(".rovai-skill-projection-")?;
+    let rest = name.strip_prefix(".loom-skill-projection-")?;
     let operation_id = rest
         .strip_suffix(".staging")
         .or_else(|| rest.strip_suffix(".backup"))?;
@@ -1779,7 +1779,7 @@ mod tests {
         }
 
         fn run_crash_recovery_case(point: CrashPoint, expect_ambiguous_orphan: bool) {
-            let paths = TestPaths::new(&format!("rovai-windows-projection-crash-{point:?}"));
+            let paths = TestPaths::new(&format!("loom-windows-projection-crash-{point:?}"));
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-projection-crash";
@@ -1883,7 +1883,7 @@ mod tests {
 
         #[test]
         fn windows_skill_projection_ambiguous_recovery_preserves_every_path() {
-            let paths = TestPaths::new("rovai-windows-projection-ambiguous");
+            let paths = TestPaths::new("loom-windows-projection-ambiguous");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-projection-ambiguous";
@@ -1950,7 +1950,7 @@ mod tests {
 
         #[test]
         fn windows_skill_projection_publishes_replaces_and_removes_owned_copy() {
-            let paths = TestPaths::new("rovai-windows-projection-lifecycle");
+            let paths = TestPaths::new("loom-windows-projection-lifecycle");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-projection-fixture";
@@ -2039,7 +2039,7 @@ mod tests {
 
         #[test]
         fn removing_projection_unlinks_a_file_held_by_a_warm_runtime() {
-            let paths = TestPaths::new("rovai-windows-projection-warm-runtime-handle");
+            let paths = TestPaths::new("loom-windows-projection-warm-runtime-handle");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-warm-runtime-handle";
@@ -2081,7 +2081,7 @@ mod tests {
 
         #[test]
         fn deleting_shadowed_skill_releases_observation_and_preserves_project_copy() {
-            let paths = TestPaths::new("rovai-windows-projection-delete-shadowed");
+            let paths = TestPaths::new("loom-windows-projection-delete-shadowed");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-shadowed-delete";
@@ -2141,7 +2141,7 @@ mod tests {
         #[cfg(feature = "slow-tests")]
         #[test]
         fn explicit_legacy_cleanup_uses_official_names_for_shadowed_windows_copies() {
-            let paths = TestPaths::new("rovai-windows-legacy-named-cleanup");
+            let paths = TestPaths::new("loom-windows-legacy-named-cleanup");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let official = library
@@ -2264,7 +2264,7 @@ mod tests {
         #[cfg(feature = "slow-tests")]
         #[test]
         fn explicit_legacy_cleanup_finds_unobserved_official_copies_in_known_groups() {
-            let paths = TestPaths::new("rovai-windows-unobserved-dsh-cleanup");
+            let paths = TestPaths::new("loom-windows-unobserved-dsh-cleanup");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             SkillProjectionReconciler
@@ -2317,7 +2317,7 @@ mod tests {
 
         #[test]
         fn shadowed_claude_projection_falls_back_to_direct_opencode_copy() {
-            let paths = TestPaths::new("rovai-windows-projection-opencode-fallback");
+            let paths = TestPaths::new("loom-windows-projection-opencode-fallback");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-opencode-fallback";
@@ -2380,7 +2380,7 @@ mod tests {
 
         #[test]
         fn windows_skill_projection_preserves_git_exclude_and_hides_managed_copy() {
-            let paths = TestPaths::new("rovai-windows-projection-git");
+            let paths = TestPaths::new("loom-windows-projection-git");
             let initialized = std::process::Command::new("git")
                 .args(["init", "-b", "main"])
                 .current_dir(&paths.root)
@@ -2421,7 +2421,7 @@ mod tests {
 
         #[test]
         fn windows_skill_projection_preserves_externally_changed_copy() {
-            let paths = TestPaths::new("rovai-windows-projection-drift");
+            let paths = TestPaths::new("loom-windows-projection-drift");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-projection-drift";
@@ -2464,7 +2464,7 @@ mod tests {
 
         #[test]
         fn windows_skill_projection_rejects_same_content_with_a_new_file_identity() {
-            let paths = TestPaths::new("rovai-windows-projection-identity-drift");
+            let paths = TestPaths::new("loom-windows-projection-identity-drift");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-projection-identity-drift";
@@ -2514,7 +2514,7 @@ mod tests {
 
         #[test]
         fn windows_skill_projection_defers_update_until_active_run_is_terminal() {
-            let paths = TestPaths::new("rovai-windows-projection-gate");
+            let paths = TestPaths::new("loom-windows-projection-gate");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             let name = "windows-projection-gate";
@@ -2615,7 +2615,7 @@ mod tests {
 
         #[test]
         fn windows_skill_projection_registers_turnless_batch_run() {
-            let paths = TestPaths::new("rovai-windows-projection-batch-run");
+            let paths = TestPaths::new("loom-windows-projection-batch-run");
             let mut database = crate::test_support::fresh_schema_database_fast_at(&paths.data);
             let library = SkillLibraryService::new(paths.library.clone()).unwrap();
             write_source(

@@ -57,7 +57,7 @@
 -- Baseline contract:
 --   schema_migration        : exactly one row, version 245 (the zero-migration
 --                             baseline receipt; no historical 1..244 replay);
---   rovai_data_contract     : projection_schema_version 189 (databases at
+--   loom_data_contract     : projection_schema_version 189 (databases at
 --                             188 or older are refused, never upgraded),
 --                             classifier activity-v4.
 
@@ -105,7 +105,7 @@ INSERT INTO notification_preference(
 -- Data contract marker: the zero-migration baseline is projection schema 189.
 -- contract_version stays v1.72 so CURRENT_DATA_CONTRACT_VERSION does not have to
 -- move in the same change; admission is decided by projection_schema_version.
-INSERT INTO rovai_data_contract(
+INSERT INTO loom_data_contract(
     singleton, contract_version, projection_schema_version,
     classifier_version, reset_reason, created_at, updated_at
 ) VALUES (

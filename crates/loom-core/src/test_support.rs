@@ -140,7 +140,7 @@ impl Drop for OwnedTestDatabase {
 fn unique_directory(kind: &str) -> PathBuf {
     std::fs::canonicalize(std::env::temp_dir())
         .expect("test temp directory should resolve")
-        .join(format!("rovai-{kind}-{}", Uuid::new_v4()))
+        .join(format!("loom-{kind}-{}", Uuid::new_v4()))
 }
 
 /// Test-only fixture members used by the shared database templates.
@@ -238,7 +238,7 @@ pub(crate) fn seed_test_members(database: &Database) -> rusqlite::Result<()> {
 
 fn build_template(kind: &str, seed_runtime: bool) -> TestDatabaseTemplate {
     let directory = unique_directory(kind);
-    let database_path = directory.join("rovai.sqlite");
+    let database_path = directory.join("loom.sqlite");
     let database = Database::open(&directory).expect("test database template should open");
     // Every template states its fixture contract explicitly even though the
     // test-only open path already seeds the same idempotent rows.
@@ -276,11 +276,11 @@ fn build_template(kind: &str, seed_runtime: bool) -> TestDatabaseTemplate {
 fn assert_clean_template(directory: &Path, database_path: &Path) {
     assert!(database_path.is_file(), "template database should exist");
     assert!(
-        !directory.join("rovai.sqlite-wal").exists(),
+        !directory.join("loom.sqlite-wal").exists(),
         "template must not retain a WAL"
     );
     assert!(
-        !directory.join("rovai.sqlite-shm").exists(),
+        !directory.join("loom.sqlite-shm").exists(),
         "template must not retain shared-memory state"
     );
 }
@@ -317,7 +317,7 @@ fn clone_template_to(
     // freeze the synthetic "unmaterialized" identity and then change it later.
     crate::platform::private_storage::prepare_private_directory(&directory.join("runtime-files"))
         .expect("test Runtime Files Root should be private before database open");
-    std::fs::copy(&template.database_path, directory.join("rovai.sqlite"))
+    std::fs::copy(&template.database_path, directory.join("loom.sqlite"))
         .expect("test database template should copy");
     Database::open_verified_test_clone(directory, mode)
         .expect("cloned test database should fast open")

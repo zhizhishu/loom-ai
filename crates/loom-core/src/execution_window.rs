@@ -469,7 +469,7 @@ fn supporting_builtin_invocation(
     };
     let payload_json: Option<String> = connection
         .query_row(
-            "SELECT rovai_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest) FROM agent_run_execution_evidence WHERE id = ?1",
+            "SELECT loom_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest) FROM agent_run_execution_evidence WHERE id = ?1",
             [&item.id],
             |row| row.get(0),
         )
@@ -502,7 +502,7 @@ fn supporting_builtin_invocation(
         return Ok(None);
     }
     let mut statement = connection.prepare(
-        "SELECT c.operation_id, rovai_execution_preview(e.storage_version, e.payload_preview_json, e.input_preview_json, e.result_preview_json, e.result_digest) FROM execution_activity c
+        "SELECT c.operation_id, loom_execution_preview(e.storage_version, e.payload_preview_json, e.input_preview_json, e.result_preview_json, e.result_digest) FROM execution_activity c
          JOIN json_each(c.source_evidence_ids_json) source
          JOIN agent_run_execution_evidence e ON e.id = source.value
          WHERE c.agent_run_id = ?1 AND c.execution_epoch = ?2
@@ -611,9 +611,9 @@ fn load_summaries(
     let mut statement = connection.prepare(
         r#"SELECT id, agent_run_id, execution_epoch, sequence, event_type, kind, phase,
            CASE WHEN event_type IN ('activity.started', 'activity.completed', 'runtime.action')
-             THEN json_remove(rovai_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest), '$.output', '$.item.aggregatedOutput', '$.item.output',
+             THEN json_remove(loom_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest), '$.output', '$.item.aggregatedOutput', '$.item.output',
                '$.item.changes', '$.changes', '$.patch', '$.runtimeDiff', '$.coreEnvelope', '$.operationProjection.canonicalResult')
-             ELSE rovai_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest) END,
+             ELSE loom_execution_preview(storage_version, payload_preview_json, input_preview_json, result_preview_json, result_digest) END,
            content_blob_id, content_byte_count,
            CASE WHEN event_type IN ('activity.started', 'activity.completed', 'runtime.action') THEN 1 ELSE is_truncated END,
            occurred_at, operation_id, revision, change_sequence

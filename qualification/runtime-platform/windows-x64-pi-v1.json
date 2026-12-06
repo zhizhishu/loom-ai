@@ -1,4 +1,5 @@
 {
+  "nomenclatureNote": "LOOM labels and product identifiers are editorial normalization only; the capture date, tested revision, source paths, source digests and recorded scope remain historical. This is not a new runtime qualification.",
   "schemaVersion": 1,
   "evidenceId": "windows-x64-pi-v1",
   "capturedAt": "2026-09-05",
@@ -21,7 +22,7 @@
     "runtimeVersion": "0.84.4",
     "minimumVersion": ">=0.84.4",
     "protocol": "pi-jsonl-rpc-v1",
-    "launch": "pi --mode rpc --no-themes --approve --extension <rovai-pi-host-v7>",
+    "launch": "pi --mode rpc --no-themes --approve --extension <loom-pi-host-v7>",
     "authentication": "Pi official minimax-cn configuration with MiniMax-M3",
     "sessionStrategy": "resident_multi_session with exact private Session-file switch and full-ID verification",
     "bootstrapStrategy": "managed_system_prompt through before_agent_start",
@@ -42,7 +43,7 @@
   "limitations": [
     "Credentials, prompts, machine paths, Native Session identifiers, Run identifiers, and raw host logs are intentionally excluded.",
     "External MCP, structured Web Search, and Camp Fast remain unsupported or hidden exactly as documented; platform qualification does not add those capabilities.",
-    "Pi skill discovery remains owned by the native ResourceLoader and workspace trust rather than a Rovai catalog attestation.",
+    "Pi skill discovery remains owned by the native ResourceLoader and workspace trust rather than a LOOM catalog attestation.",
     "Usage retains only terminal assistant token evidence; unreported reasoning and cost remain unknown."
   ]
 }

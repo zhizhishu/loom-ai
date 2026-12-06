@@ -16,7 +16,7 @@ fn child_env(mode: &str) -> BTreeMap<OsString, OsString> {
     for key in ["SystemRoot", "TEMP", "TMP"] {
         if let Some(v) = std::env::var_os(key) { env.insert(key.into(), v); }
     }
-    env.insert("ROVAI_BOUNDARY_FIXTURE".into(), mode.into());
+    env.insert("LOOM_BOUNDARY_FIXTURE".into(), mode.into());
     env
 }
 fn spec(mode: &str, stdin: StdinPolicy) -> ProcessSpec {
@@ -86,7 +86,7 @@ async fn node_script_identity_binds_all_members_and_refuses_script_mutation_befo
 #[test]
 #[ignore = "private child entry point invoked only by native ownership tests"]
 fn boundary_process_fixture() {
-    let mode = std::env::var("ROVAI_BOUNDARY_FIXTURE").expect("child fixture mode");
+    let mode = std::env::var("LOOM_BOUNDARY_FIXTURE").expect("child fixture mode");
     if mode == "grandchild" {
         std::thread::sleep(Duration::from_secs(30));
         return;
@@ -105,7 +105,7 @@ fn boundary_process_fixture() {
     }
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact","tests::boundary_process_fixture","--ignored","--nocapture"])
-        .env("ROVAI_BOUNDARY_FIXTURE","grandchild")
+        .env("LOOM_BOUNDARY_FIXTURE","grandchild")
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null()).spawn().unwrap();
     // This write occurs immediately after grandchild spawn, proving that the
@@ -130,7 +130,7 @@ async fn native_job_owns_early_grandchild_and_confirms_tree_empty_after_leader_e
     let mut process=NativeProcess::spawn(&spec("parent-exits",StdinPolicy::Null)).unwrap();
     let leader=process.id();
     let job=process.windows_job_name().unwrap().to_owned();
-    assert!(job.starts_with("Global\\Rovai.Boundary."));
+    assert!(job.starts_with("Global\\LOOM.Boundary."));
     assert!(process.start_identity().is_some());
     let child=child_pid(&mut process).await;
     let pinned=windows::TestProcess::open(child).unwrap();

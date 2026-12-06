@@ -3072,7 +3072,7 @@ impl CollaborationService {
         }]);
         let execution = ExecutionRequest {
             task_id: None,
-            purpose: "This is a scheduled Rovai run. Execute the saved instruction once and return the final result."
+            purpose: "This is a scheduled LOOM run. Execute the saved instruction once and return the final result."
                 .to_string(),
             completion_role: required_completion_role(),
             budget: None,
@@ -4254,7 +4254,7 @@ fn loom_handoff_body(
 fn loom_handoff_guidance(kind: &str) -> &'static str {
     match kind {
         "EXECUTE" | "REWORK" => {
-            "The JSON line above is this Task's definition: title, description, revision, assignee and its acceptance criteria, read by Core from the approved plan. Work only on this Task, inside this Mission's working directory, with the file tools your runtime actually grants; do not guess a parent directory, a database path or a file name that the definition does not name. If this Run exposes the loom LOOM CLI, `loom loom status` and `loom loom inspect --task-id <taskId>` read the same state. Core has already claimed this Task for this Run before your first tool call, and claiming it again returns that same claim and fence instead of taking a new one. If, and only if, this Run exposes a LOOM evidence or submit tool, register the file you wrote and submit it under the Task's criteria; if it does not, stop after writing, report the absolute path you wrote, and state that submission is unresolved for the authenticated Host. This handoff does not prove that a Candidate was recorded, accepted or published; only the corresponding Core receipt proves such a change."
+            "The JSON line above is this Task's definition: title, description, revision, assignee and its acceptance criteria, read by Core from the approved plan. Work only on this Task, inside this Mission's working directory, with the file tools your runtime actually grants; do not guess a parent directory, a database path or a file name that the definition does not name. If this Run exposes the LOOM CLI, `loom loom status` and `loom loom inspect --task-id <taskId>` read the same state. Core has already claimed this Task for this Run before your first tool call, and claiming it again returns that same claim and fence instead of taking a new one. If, and only if, this Run exposes a LOOM evidence or submit tool, register the file you wrote and submit it under the Task's criteria; if it does not, stop after writing, report the absolute path you wrote, and state that submission is unresolved for the authenticated Host. This handoff does not prove that a Candidate was recorded, accepted or published; only the corresponding Core receipt proves such a change."
         }
         _ => "Read current state with `loom loom status` and `loom loom inspect --task-id <taskId>` before acting.",
     }
@@ -7982,7 +7982,7 @@ mod slow_tests {
     #[test]
     fn add_camp_member_command_defaults_capability_overrides_to_an_object() {
         let command: AddThreadMemberCommand = serde_json::from_value(json!({
-            "threadId": "rvcamp_01m0wzxbb8e1ht984tsbjmysfe",
+            "threadId": "loomcamp_01m0wzxbb8e1ht984tsbjmysfe",
             "agentId": "agent_2",
             "expectedMembershipGeneration": 1
         }))
@@ -9173,7 +9173,7 @@ mod slow_tests {
     fn adding_or_readding_a_member_is_generation_fenced_idempotent_and_conversation_free() {
         assert!(
             serde_json::from_value::<AddThreadMemberCommand>(json!({
-                "threadId": "rvcamp_01k2ez7xpfe0zsx9nz0wxr9dby",
+                "threadId": "loomcamp_01k2ez7xpfe0zsx9nz0wxr9dby",
                 "agentId": "agent_2"
             }))
             .is_err(),
@@ -10549,7 +10549,7 @@ mod slow_tests {
             [&camp_id],
         ).unwrap();
         database.connection().execute(
-            "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,state,diagnostic,created_at,updated_at) VALUES('workspace-before-delete','mission-before-delete',?1,?2,'/repo','/repo','/repo/.git','/worktree','/worktree','main','rovai/mission/001','base','owner','ready','old diagnostic','created','updated')",
+            "INSERT INTO mission_workspace(id,mission_id,camp_id,execution_host_id,source_directory,repository_root,git_common_dir,worktree_path,working_directory,base_branch,branch,base_sha,preparation_token,state,diagnostic,created_at,updated_at) VALUES('workspace-before-delete','mission-before-delete',?1,?2,'/repo','/repo','/repo/.git','/worktree','/worktree','main','loom/mission/001','base','owner','ready','old diagnostic','created','updated')",
             params![camp_id, execution_host_id],
         ).unwrap();
         let delete_version = camp_version(&database, &camp_id);

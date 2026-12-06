@@ -34,8 +34,8 @@ fn exact_field(key: &str) -> bool {
 fn priority(key: &str) -> u8 {
     match key {
         key if exact_field(key) => 0,
-        "_rovaiContent"
-        | "_rovaiLifecycle"
+        "_loomContent"
+        | "_loomLifecycle"
         | "zcodeBackground"
         | "runtimeFileOperation"
         | "coreEnvelope"
@@ -60,7 +60,7 @@ fn reserved_bytes(key: &str, value: &Value) -> usize {
         let bytes = size(value);
         return if bytes <= 4096 { bytes } else { 0 };
     }
-    if matches!(key, "_rovaiContent" | "_rovaiLifecycle") {
+    if matches!(key, "_loomContent" | "_loomLifecycle") {
         return size(value).min(1024);
     }
     if matches!(
@@ -98,14 +98,14 @@ fn fit(value: &Value, budget: usize, key: &str, depth: usize) -> Option<Value> {
     match value {
         Value::Object(fields) => {
             let mut out = Map::new();
-            out.insert("_rovaiTruncated".into(), Value::Bool(true));
+            out.insert("_loomTruncated".into(), Value::Bool(true));
             let mut used = size(&Value::Object(out.clone()));
             if used > budget {
                 return None;
             }
             let mut fields: Vec<_> = fields
                 .iter()
-                .filter(|(k, _)| k.as_str() != "_rovaiTruncated")
+                .filter(|(k, _)| k.as_str() != "_loomTruncated")
                 .collect();
             fields.sort_by_key(|(key, _)| (priority(key), key.as_str()));
             fields.truncate(24);

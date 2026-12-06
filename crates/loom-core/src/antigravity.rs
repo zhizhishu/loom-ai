@@ -1961,7 +1961,7 @@ mod tests {
     // cases live in agent_run_image; no SQLite or real Runtime is needed here.
     #[tokio::test]
     async fn completed_image_step_queries_once_and_api_failure_does_not_fail_the_run() {
-        let root = std::env::temp_dir().join(format!("rovai-agy-image-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-agy-image-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let log_path = root.join("child.log");
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -2231,7 +2231,7 @@ mod tests {
     #[test]
     fn workspace_roots_include_canonical_execution_attachment_and_run_tmp_directories() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-workspace-roots-test-{}",
+            "loom-antigravity-workspace-roots-test-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");
@@ -2276,7 +2276,7 @@ mod tests {
         let executable = crate::health::find_adapter(AdapterKind::AntigravityApp)
             .expect("Antigravity companion must be installed");
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-compaction-smoke-{}",
+            "loom-antigravity-compaction-smoke-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");
@@ -2284,7 +2284,7 @@ mod tests {
         let adapter = AntigravityAppRuntimeAdapter::new(&root).expect("Adapter should initialize");
         // Opt-in acceptance of the native deadline boundary; ordinary tests use
         // deterministic protocol fixtures and never wait five minutes.
-        let long_turn = std::env::var_os("ROVAI_ANTIGRAVITY_LONG_TURN_SMOKE").is_some();
+        let long_turn = std::env::var_os("LOOM_ANTIGRAVITY_LONG_TURN_SMOKE").is_some();
         let expected = if long_turn {
             "AGY_LONG_TURN_OK"
         } else {
@@ -2376,7 +2376,7 @@ mod tests {
     #[test]
     fn extracts_created_and_resumed_conversation_ids_without_retaining_log_content() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-log-test-{}",
+            "loom-antigravity-log-test-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).expect("test directory should be created");
@@ -2429,7 +2429,7 @@ mod tests {
     #[test]
     fn extracts_only_known_error_lines_from_private_logs() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-private-error-test-{}",
+            "loom-antigravity-private-error-test-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).expect("test directory should be created");
@@ -2572,7 +2572,7 @@ mod tests {
         // initialization/input boundary with real pipes, including cancellation.
         for mode in ["missing", "foreign", "fenced", "aborted", "released"] {
             let root =
-                std::env::temp_dir().join(format!("rovai-agy-gate-{}", uuid::Uuid::new_v4()));
+                std::env::temp_dir().join(format!("loom-agy-gate-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             let executable = root.join("agy");
             let session = "0bdd2166-d420-40c6-94be-70b93eb290c5";
@@ -2694,7 +2694,7 @@ printf '%s\n' '{{"event":"result","result":{{"conversation_id":"{session}","stat
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-early-acceptance-test-{}",
+            "loom-antigravity-early-acceptance-test-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");
@@ -2782,7 +2782,7 @@ echo "finished"
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-stream-json-test-{}",
+            "loom-antigravity-stream-json-test-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");
@@ -2962,7 +2962,7 @@ printf '%s\n' 'warning: tool timeout recovered; returning partial catalog' >&2
         ] {
             result["conversation_id"] = json!("0bdd2166-d420-40c6-94be-70b93eb290c5");
             let root = std::env::temp_dir().join(format!(
-                "rovai-antigravity-structured-failure-test-{}",
+                "loom-antigravity-structured-failure-test-{}",
                 uuid::Uuid::new_v4()
             ));
             let workspace = root.join("workspace");
@@ -3035,7 +3035,7 @@ printf '%s\n' '__STDERR__' >&2
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-accepted-terminal-failure-test-{}",
+            "loom-antigravity-accepted-terminal-failure-test-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");
@@ -3099,7 +3099,7 @@ exit 7
         use serde_json::json;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-delivered-failure-test-{}",
+            "loom-antigravity-delivered-failure-test-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");
@@ -3208,7 +3208,7 @@ echo "Created conversation 0bdd2166-d420-40c6-94be-70b93eb290c5" > "$log_file"
         use serde_json::json;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-antigravity-interrupt-test-{}",
+            "loom-antigravity-interrupt-test-{}",
             uuid::Uuid::new_v4()
         ));
         let workspace = root.join("workspace");

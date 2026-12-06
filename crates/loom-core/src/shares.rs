@@ -959,7 +959,7 @@ mod tests {
             .to_string().contains("authority_legacy_upgrade_unsupported"));
         assert_eq!(schema(database.connection()), before);
         assert_eq!(database.connection().query_row(
-            "SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1",
+            "SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1",
             [], |row| row.get::<_, i64>(0),
         ).unwrap(), SHARES_PROJECTION_SCHEMA_VERSION);
         drop(database);

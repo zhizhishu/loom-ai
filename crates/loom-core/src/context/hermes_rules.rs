@@ -10,10 +10,10 @@ pub struct HermesRulesEvidence {
 
 pub(super) fn envelope(kind: &str, bootstrap: &str) -> String {
     let (label, introduction) = match kind {
-        "initial" => ("Rovai 协作规则", ""),
+        "initial" => ("LOOM 协作规则", ""),
         "update" => (
-            "Rovai 协作规则更新",
-            "以下规则替换此前的 Rovai 协作规则，继续当前会话与任务。\n\n",
+            "LOOM 协作规则更新",
+            "以下规则替换此前的 LOOM 协作规则，继续当前会话与任务。\n\n",
         ),
         _ => unreachable!("unknown Hermes rules envelope"),
     };

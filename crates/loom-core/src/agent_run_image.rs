@@ -1511,7 +1511,7 @@ mod tests {
     #[test]
     fn ordinary_symlink_targets_are_readable_and_temp_aliases_are_persisted() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-image-path-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-image-path-test-{}", Uuid::new_v4()));
         let tmp = directory.join("tmp");
         fs::create_dir_all(&tmp).unwrap();
         let target = tmp.join("image.png");

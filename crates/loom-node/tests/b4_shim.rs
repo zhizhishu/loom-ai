@@ -1,4 +1,4 @@
-//! B4: a run on B calls `rovai loom status` through a shim, and the answer is
+//! B4: a run on B calls `loom loom status` through a shim, and the answer is
 //! read from A's database. The shim credential is not an administrator token
 //! or the node token, and it stops working when the run ends or the node is
 //! revoked.
@@ -84,19 +84,19 @@ def write_private(target, text):
 if "--version" in sys.argv:
     print("b4-codex 0")
     raise SystemExit(0)
-rovai = shutil.which("rovai")
-if not rovai:
+loom = shutil.which("loom")
+if not loom:
     sys.stderr.write("NO_SHIM\n")
     raise SystemExit(9)
-cred = json.loads(pathlib.Path(rovai).resolve().parent.parent.joinpath("credential").read_text())
+cred = json.loads(pathlib.Path(loom).resolve().parent.parent.joinpath("credential").read_text())
 token = cred["token"]
 write_private({capture}, token)
 write_private({env_dump}, "\n".join(f"{{key}}={{value}}" for key, value in sorted(os.environ.items())))
-write_private({which_dump}, rovai + "\n" + os.environ.get("PATH", ""))
+write_private({which_dump}, loom + "\n" + os.environ.get("PATH", ""))
 if "sleep" in sys.argv:
     time.sleep(45)
     raise SystemExit(0)
-os.execvp(rovai, ["rovai", "loom", "status"])
+os.execvp(loom, ["loom", "loom", "status"])
 "#,
             capture = serde_json::to_string(&capture.display().to_string())?,
             env_dump = serde_json::to_string(&env_dump.display().to_string())?,
@@ -208,7 +208,7 @@ os.execvp(rovai, ["rovai", "loom", "status"])
     }
     let stdout = decode_b64(status["stdout"].as_str().context("stdout")?)?;
     if !stdout.contains("LOOM_B4_GOAL_FROM_A") || !stdout.contains("mission_b4") {
-        bail!("rovai loom status did not read A's plan: {stdout}");
+        bail!("loom loom status did not read A's plan: {stdout}");
     }
     let run_token = fs::read_to_string(&capture).context("status run did not capture a token")?;
     let env_text =
@@ -218,8 +218,8 @@ os.execvp(rovai, ["rovai", "loom", "status"])
     }
     let which = fs::read_to_string(&which_dump)?;
     let shim_path = which.lines().next().unwrap_or("");
-    if !shim_path.contains(&b.display().to_string()) || !shim_path.ends_with("/rovai") {
-        bail!("rovai on the child PATH was not the shim: {which}");
+    if !shim_path.contains(&b.display().to_string()) || !shim_path.ends_with("/loom") {
+        bail!("loom on the child PATH was not the shim: {which}");
     }
     let path_line = which.lines().nth(1).unwrap_or("");
     let shim_dir = Path::new(shim_path)
@@ -349,7 +349,7 @@ con.commit()
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .output()
         .context("could not seed A's plan")?;
     if !output.status.success() {
@@ -375,7 +375,7 @@ for member_id, mission_id, revoked, digest in rows:
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .output()
         .context("could not read shim credentials")?;
     if !output.status.success() {
@@ -397,7 +397,7 @@ for member_id, mission_id, revoked, digest in rows:
     if got_member != member || got_mission != mission || revoked != "1" || digest.len() != 64 {
         bail!("shim credential was not scoped and revoked: {line}");
     }
-    let bytes = fs::read(data_dir.join("rovai.sqlite"))?;
+    let bytes = fs::read(data_dir.join("loom.sqlite"))?;
     if bytes
         .windows(token.trim().len())
         .any(|window| window == token.trim().as_bytes())
@@ -507,7 +507,7 @@ for node_id, role in con.execute("select node_id, role from execution_node"):
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .output()
         .context("could not read the execution host")?;
     if !output.status.success() {
@@ -562,7 +562,7 @@ fn spawn_server(
         .stdout(Stdio::from(fs::File::create(stdout)?))
         .stderr(Stdio::from(fs::File::create(stderr)?))
         .spawn()
-        .context("failed to start rovai-server")
+        .context("failed to start loom-server")
 }
 
 #[cfg(target_os = "linux")]
@@ -613,13 +613,13 @@ fn wait_listener(
             .is_some()
         {
             bail!(
-                "rovai-server exited before listening\n{}",
+                "loom-server exited before listening\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }
         if started.elapsed() > limit {
             bail!(
-                "rovai-server did not publish a listener\n{}",
+                "loom-server did not publish a listener\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }

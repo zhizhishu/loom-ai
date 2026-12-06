@@ -2,7 +2,7 @@
 --
 -- Generated from the verified S_A fresh-database oracle
 --   source commit : f3c742628a433d80a5737cd9c1a5e0b2a3b8bf03
---   oracle file   : rovai.sqlite
+--   oracle file   : loom.sqlite
 --
 -- Contents (identical to a freshly initialized authority database):
 --   213 concrete tables (incl. 2 FTS5 virtual tables)
@@ -4076,7 +4076,7 @@ CREATE TABLE project (
                 last_opened_at TEXT NOT NULL
             );
 
-CREATE TABLE rovai_data_contract (
+CREATE TABLE loom_data_contract (
                 singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
                 contract_version TEXT NOT NULL,
                 projection_schema_version INTEGER NOT NULL,
@@ -6091,7 +6091,7 @@ CREATE TRIGGER camp_attachment_view_camp_insert
                         created_at, updated_at
                     ) VALUES (
                         NEW.id, 'ready', 1, 'camps/' || NEW.id || '/attachments',
-                        rovai_runtime_camp_files_root_identity_digest(),
+                        loom_runtime_camp_files_root_identity_digest(),
                         0, 0,
                         '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
                         0,

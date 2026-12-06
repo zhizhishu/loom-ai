@@ -15,7 +15,7 @@ use crate::managed_process::{
 
 pub const DEFAULT_CAPTURE_LIMIT: usize = 64 * 1024;
 pub const DEFAULT_PROTOCOL_FRAME_BYTES: usize = 64 * 1024 * 1024;
-pub const PROTOCOL_FRAME_BYTES_ENV: &str = "ROVAI_RUNTIME_PROBE_MAX_FRAME_BYTES";
+pub const PROTOCOL_FRAME_BYTES_ENV: &str = "LOOM_RUNTIME_PROBE_MAX_FRAME_BYTES";
 pub const DEFAULT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Core-owned read capacity, independent of native Runtime configuration.
@@ -303,7 +303,7 @@ impl<R: AsyncRead + Unpin> BoundedLineReader<R> {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         format!(
-                            "runtime_probe_frame_capacity_exceeded: protocol frame exceeds {} bytes; increase {PROTOCOL_FRAME_BYTES_ENV} in the Rovai Core environment and retry",
+                            "runtime_probe_frame_capacity_exceeded: protocol frame exceeds {} bytes; increase {PROTOCOL_FRAME_BYTES_ENV} in the LOOM Core environment and retry",
                             self.max_frame_bytes
                         ),
                     ));
@@ -327,7 +327,7 @@ impl<R: AsyncRead + Unpin> BoundedLineReader<R> {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "runtime_probe_frame_capacity_exceeded: protocol frame exceeds {} bytes; increase {PROTOCOL_FRAME_BYTES_ENV} in the Rovai Core environment and retry",
+                        "runtime_probe_frame_capacity_exceeded: protocol frame exceeds {} bytes; increase {PROTOCOL_FRAME_BYTES_ENV} in the LOOM Core environment and retry",
                         self.max_frame_bytes
                     ),
                 ));
@@ -518,7 +518,7 @@ mod tests {
     async fn cancelling_the_owner_kills_the_spawned_process_group() {
         for protocol in [false, true] {
             let directory = std::env::temp_dir().join(format!(
-                "rovai-runtime-probe-cancel-{}",
+                "loom-runtime-probe-cancel-{}",
                 uuid::Uuid::new_v4()
             ));
             std::fs::create_dir_all(&directory).unwrap();
@@ -580,7 +580,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn timed_out_bat_probe_cleans_its_complete_process_tree() {
         let directory =
-            std::env::temp_dir().join(format!("rovai bat probe timeout {}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom bat probe timeout {}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let script = directory.join("runtime probe.bat");
         let pid_file = directory.join("descendant.pid");
@@ -588,7 +588,7 @@ mod tests {
             &script,
             concat!(
                 "@echo off\r\n",
-                "\"%ROVAI_TEST_EXE%\" --exact managed_process::tests::windows_job_child_helper --ignored --nocapture\r\n",
+                "\"%LOOM_TEST_EXE%\" --exact managed_process::tests::windows_job_child_helper --ignored --nocapture\r\n",
                 "\"%SystemRoot%\\System32\\ping.exe\" -t 127.0.0.1 >nul\r\n"
             ),
         )
@@ -599,9 +599,9 @@ mod tests {
             async move {
                 let mut command = Command::new(script);
                 command
-                    .env("ROVAI_TEST_EXE", std::env::current_exe().unwrap())
-                    .env("ROVAI_MANAGED_PROCESS_HELPER_MODE", "child")
-                    .env("ROVAI_MANAGED_PROCESS_HELPER_FILE", pid_file);
+                    .env("LOOM_TEST_EXE", std::env::current_exe().unwrap())
+                    .env("LOOM_MANAGED_PROCESS_HELPER_MODE", "child")
+                    .env("LOOM_MANAGED_PROCESS_HELPER_FILE", pid_file);
                 run_bounded_command(
                     &mut command,
                     ProbeCommandLimits {

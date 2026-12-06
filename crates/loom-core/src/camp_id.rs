@@ -4,14 +4,14 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use uuid::{Uuid, Variant};
 
-const PREFIX: &str = "rvcamp_";
+const PREFIX: &str = "loomcamp_";
 const SUFFIX_LENGTH: usize = 26;
 const TOTAL_LENGTH: usize = PREFIX.len() + SUFFIX_LENGTH;
 const CROCKFORD: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
-pub const CAMP_ID_PATTERN: &str = "^rvcamp_[0-7][0123456789abcdefghjkmnpqrstvwxyz]{25}$";
+pub const CAMP_ID_PATTERN: &str = "^loomcamp_[0-7][0123456789abcdefghjkmnpqrstvwxyz]{25}$";
 
-/// The sole durable and public identity of a Rovai Camp.
+/// The sole durable and public identity of a LOOM Camp.
 ///
 /// `ThreadId` accepts only canonical lower-case TypeID spelling whose 128-bit
 /// payload is an RFC-compatible UUIDv7. A parsed value is therefore safe to
@@ -46,7 +46,7 @@ impl ThreadId {
     pub fn parse(value: &str) -> Result<Self, ThreadIdParseError> {
         if value.len() != TOTAL_LENGTH || !value.starts_with(PREFIX) {
             return Err(ThreadIdParseError::new(
-                "expected rvcamp_ followed by 26 canonical base32 characters",
+                "expected loomcamp_ followed by 26 canonical base32 characters",
             ));
         }
         let suffix = &value.as_bytes()[PREFIX.len()..];
@@ -180,7 +180,7 @@ mod tests {
     fn parser_rejects_noncanonical_or_non_v7_payloads() {
         let valid = ThreadId::new().to_string();
         assert!(ThreadId::parse(&valid.to_uppercase()).is_err());
-        assert!(ThreadId::parse("rvcamp_81h47kvsy5fk1shh6w1g60eecf").is_err());
+        assert!(ThreadId::parse("loomcamp_81h47kvsy5fk1shh6w1g60eecf").is_err());
 
         let mut forbidden = valid.into_bytes();
         forbidden[PREFIX.len() + 1] = b'i';
@@ -188,7 +188,7 @@ mod tests {
 
         let encoded_v4 = format!("{PREFIX}{}", encode_uuid(Uuid::new_v4()));
         assert!(ThreadId::parse(&encoded_v4).is_err());
-        assert!(ThreadId::parse("rvcamp_01h47kvsy5fk1hhh6w1g60eecf").is_err());
+        assert!(ThreadId::parse("loomcamp_01h47kvsy5fk1hhh6w1g60eecf").is_err());
     }
 
     #[test]

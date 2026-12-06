@@ -112,7 +112,7 @@ pub fn render_link(kind: ReferenceKind, id: &str, title: &str) -> String {
         }
         escaped.push(c);
     }
-    format!("[{escaped}](rovai://{}/{id})", kind.path())
+    format!("[{escaped}](loom://{}/{id})", kind.path())
 }
 
 fn target(
@@ -207,7 +207,7 @@ pub fn list(connection: &Connection, params: ListParams) -> Result<ReferencePage
     // SQLite lower() is ASCII-only. Both sides must use the same Unicode rules as
     // the picker; this scalar function preserves keyset paging and literal %/_ searches.
     connection.create_scalar_function(
-        "rovai_reference_match",
+        "loom_reference_match",
         2,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| {
@@ -228,7 +228,7 @@ pub fn list(connection: &Connection, params: ListParams) -> Result<ReferencePage
     };
     let activity = "COALESCE(c.navigation_activity_at,c.created_at)";
     let sql = format!(
-        "SELECT {id},{title},c.project_binding_kind,c.project_path,{activity} FROM camp c {join} WHERE c.id<>?1 AND c.deletion_operation_id IS NULL {visible} AND (?2='' OR rovai_reference_match({title},?2)) AND (?3 IS NULL OR {activity}<?3 OR ({activity}=?3 AND {id}>?4)) ORDER BY {activity} DESC,{id} LIMIT 9"
+        "SELECT {id},{title},c.project_binding_kind,c.project_path,{activity} FROM camp c {join} WHERE c.id<>?1 AND c.deletion_operation_id IS NULL {visible} AND (?2='' OR loom_reference_match({title},?2)) AND (?3 IS NULL OR {activity}<?3 OR ({activity}=?3 AND {id}>?4)) ORDER BY {activity} DESC,{id} LIMIT 9"
     );
     let mut statement = connection.prepare(&sql)?;
     let mut rows = statement
@@ -533,10 +533,10 @@ mod tests {
         assert_eq!(content[0], content[1]);
         crate::camp_content::validate_content(&content).unwrap();
         let rendered = crate::camp_content::render_plain_text(&content, |_| None).unwrap();
-        assert!(rendered.starts_with("[登录 使命](rovai://mission/"));
+        assert!(rendered.starts_with("[登录 使命](loom://mission/"));
         assert_eq!(
             rendered
-                .matches(&format!("rovai://mission/{mission_id}"))
+                .matches(&format!("loom://mission/{mission_id}"))
                 .count(),
             2
         );

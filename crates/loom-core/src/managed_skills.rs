@@ -1,4 +1,4 @@
-//! Rovai's published Skill files. The old Skill Library and its revisions are
+//! LOOM's published Skill files. The old Skill Library and its revisions are
 //! separate historical storage; this directory is ordinary, repairable data.
 
 use std::{
@@ -97,19 +97,15 @@ pub fn managed_skills_root(data_dir: &Path) -> Result<PathBuf> {
         data_dir.is_absolute(),
         "Core data directory must be absolute"
     );
-    #[cfg(target_os = "macos")]
-    if dirs::data_dir().is_some_and(|base| data_dir == base.join("Rovai-ai")) {
-        return Ok(dirs::home_dir()
-            .context("cannot resolve the executing Host home directory")?
-            .join(".rovai")
-            .join("skills"));
-    }
+    // The Skill Library lives inside the admitted data directory only. There is
+    // deliberately no host-level or legacy-brand location: a second root would
+    // let this build read or repair a tree it never created.
     Ok(data_dir.join("skills"))
 }
 
 pub fn bundled_skill_resources() -> Result<PathBuf> {
     #[cfg(debug_assertions)]
-    if let Some(path) = std::env::var_os("ROVAI_BUNDLED_SKILLS_ROOT") {
+    if let Some(path) = std::env::var_os("LOOM_BUNDLED_SKILLS_ROOT") {
         let path = PathBuf::from(path);
         ensure!(path.is_absolute(), "bundled Skills root must be absolute");
         return Ok(path);
@@ -167,7 +163,7 @@ impl ManagedSkills {
         &self.root
     }
 
-    /// Restores only named Rovai resources. Unknown entries and old revisions
+    /// Restores only named LOOM resources. Unknown entries and old revisions
     /// are left alone. A concurrent Core process is already fenced by data-dir
     /// admission; the lock also avoids two in-process preparations racing.
     pub fn sync(&self) -> Result<()> {
@@ -192,7 +188,7 @@ impl ManagedSkills {
     pub fn entry_path(&self, name: &str) -> Result<PathBuf> {
         ensure!(
             PUBLISHED_SKILLS.contains(&name),
-            "unknown Rovai managed Skill"
+            "unknown LOOM managed Skill"
         );
         Ok(self.root.join(name).join("SKILL.md"))
     }
@@ -428,7 +424,7 @@ fn sync_directory(source: &Path, target: &Path) -> Result<()> {
             {
                 continue;
             }
-            let temporary = target.join(format!(".rovai-managed-{}", Uuid::new_v4()));
+            let temporary = target.join(format!(".loom-managed-{}", Uuid::new_v4()));
             fs::write(&temporary, &expected)?;
             #[cfg(unix)]
             {
@@ -451,7 +447,7 @@ mod tests {
     #[cfg(feature = "extended-tests")]
     fn insert_member(connection: &Connection, id: &str, order: i64) {
         connection.execute(
-            "INSERT INTO agent_profile(id, slug, handle, display_name, avatar_ref, team_role, professional_responsibilities, personality_traits_json, working_principles, growth_topic, default_capabilities_json, accent, runtime_enabled, profile_status, member_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'rovai://member-avatar/managed/123e4567-e89b-12d3-a456-426614174000', 'role', 'responsibility', '[]', 'principles', 'growth', '[]', '#123456', 0, 'away', ?5, '2026-09-24T00:00:00Z', '2026-09-24T00:00:00Z')",
+            "INSERT INTO agent_profile(id, slug, handle, display_name, avatar_ref, team_role, professional_responsibilities, personality_traits_json, working_principles, growth_topic, default_capabilities_json, accent, runtime_enabled, profile_status, member_order, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 'loom://member-avatar/managed/123e4567-e89b-12d3-a456-426614174000', 'role', 'responsibility', '[]', 'principles', 'growth', '[]', '#123456', 0, 'away', ?5, '2026-09-24T00:00:00Z', '2026-09-24T00:00:00Z')",
             params![id, id, id, id, order],
         ).unwrap();
     }
@@ -459,7 +455,7 @@ mod tests {
     #[cfg(feature = "extended-tests")]
     #[test]
     fn stale_toolbox_command_preserves_new_members_default_and_replays_rejection() {
-        let directory = std::env::temp_dir().join(format!("rovai-toolbox-cas-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-toolbox-cas-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
         insert_member(database.connection(), "agent-first", 1);
         let initial = toolbox_member_ids(database.connection(), "member-studio").unwrap();
@@ -495,7 +491,7 @@ mod tests {
 
     #[test]
     fn frontmatter_preserves_yaml_scalar_value_in_model_index() {
-        let root = std::env::temp_dir().join(format!("rovai-frontmatter-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-frontmatter-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("SKILL.md");
         fs::write(
@@ -536,7 +532,7 @@ mod tests {
 
     #[test]
     fn synchronization_repairs_owned_files_and_keeps_unknown_content() {
-        let root = std::env::temp_dir().join(format!("rovai-managed-skills-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-managed-skills-{}", Uuid::new_v4()));
         let resources = root.join("resources");
         let managed_root = root.join("instance").join("skills");
         for name in PUBLISHED_SKILLS {

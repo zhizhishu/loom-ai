@@ -62,7 +62,7 @@ pub struct DesiredCompactionDetectorPolicies {
 }
 
 impl DesiredCompactionDetectorPolicies {
-    /// Reads Rovai-owned, release-level environment switches. Invalid internal
+    /// Reads LOOM-owned, release-level environment switches. Invalid internal
     /// values disable only that detector; they never prevent Core or AgentRun
     /// startup.
     pub fn from_process_environment() -> Self {
@@ -142,17 +142,17 @@ pub const fn release_default_policy(adapter_kind: AdapterKind) -> CompactionDete
 
 pub const fn detector_policy_environment_key(adapter_kind: AdapterKind) -> &'static str {
     match adapter_kind {
-        AdapterKind::CopilotCli => "ROVAI_INTERNAL_COPILOT_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::ClineCli => "ROVAI_INTERNAL_CLINE_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::OpencodeCli => "ROVAI_INTERNAL_OPENCODE_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::KiroCli => "ROVAI_INTERNAL_KIRO_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::QoderCli => "ROVAI_INTERNAL_QODER_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::CodebuddyCli => "ROVAI_INTERNAL_CODEBUDDY_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::QwenCode => "ROVAI_INTERNAL_QWEN_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::KimiCodeCli => "ROVAI_INTERNAL_KIMI_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::GrokBuild => "ROVAI_INTERNAL_GROK_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::ZcodeApp => "ROVAI_INTERNAL_ZCODE_COMPACTION_DETECTOR_POLICY",
-        AdapterKind::AntigravityApp => "ROVAI_INTERNAL_ANTIGRAVITY_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::CopilotCli => "LOOM_INTERNAL_COPILOT_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::ClineCli => "LOOM_INTERNAL_CLINE_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::OpencodeCli => "LOOM_INTERNAL_OPENCODE_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::KiroCli => "LOOM_INTERNAL_KIRO_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::QoderCli => "LOOM_INTERNAL_QODER_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::CodebuddyCli => "LOOM_INTERNAL_CODEBUDDY_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::QwenCode => "LOOM_INTERNAL_QWEN_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::KimiCodeCli => "LOOM_INTERNAL_KIMI_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::GrokBuild => "LOOM_INTERNAL_GROK_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::ZcodeApp => "LOOM_INTERNAL_ZCODE_COMPACTION_DETECTOR_POLICY",
+        AdapterKind::AntigravityApp => "LOOM_INTERNAL_ANTIGRAVITY_COMPACTION_DETECTOR_POLICY",
         AdapterKind::HermesCli
         | AdapterKind::CodexCli
         | AdapterKind::Pi
@@ -161,7 +161,7 @@ pub const fn detector_policy_environment_key(adapter_kind: AdapterKind) -> &'sta
         | AdapterKind::TraeCnCli
         | AdapterKind::CommandCodeCli
         | AdapterKind::MinimaxCodeCli
-        | AdapterKind::CursorAgent => "ROVAI_INTERNAL_UNUSED_COMPACTION_DETECTOR_POLICY",
+        | AdapterKind::CursorAgent => "LOOM_INTERNAL_UNUSED_COMPACTION_DETECTOR_POLICY",
     }
 }
 
@@ -1142,7 +1142,7 @@ mod tests {
     #[test]
     fn policy_reconciliation_is_idempotent_and_epochs_real_changes() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-compaction-policy-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-compaction-policy-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let mut database = Database::open(&directory).unwrap();
         let initial = reconcile_detector_policies(&mut database, &release_policies()).unwrap();

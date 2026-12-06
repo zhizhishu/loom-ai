@@ -254,26 +254,26 @@ impl AdapterKind {
 
     pub fn override_environment_key(self) -> &'static str {
         match self {
-            Self::CodexCli => "ROVAI_CODEX_BIN",
-            Self::Pi => "ROVAI_PI_BIN",
-            Self::OpencodeCli => "ROVAI_OPENCODE_BIN",
-            Self::CopilotCli => "ROVAI_COPILOT_BIN",
-            Self::ClaudeCodeCli => "ROVAI_CLAUDE_CODE_BIN",
-            Self::ClineCli => "ROVAI_CLINE_BIN",
-            Self::CommandCodeCli => "ROVAI_COMMAND_CODE_BIN",
-            Self::KiroCli => "ROVAI_KIRO_BIN",
-            Self::QoderCli => "ROVAI_QODER_BIN",
-            Self::CodebuddyCli => "ROVAI_CODEBUDDY_BIN",
-            Self::QwenCode => "ROVAI_QWEN_BIN",
-            Self::TraeCnCli => "ROVAI_TRAE_CN_BIN",
-            Self::CursorAgent => "ROVAI_CURSOR_BIN",
-            Self::KimiCodeCli => "ROVAI_KIMI_BIN",
-            Self::MinimaxCodeCli => "ROVAI_MINIMAX_CODE_BIN",
-            Self::HermesCli => "ROVAI_HERMES_BIN",
-            Self::GrokBuild => "ROVAI_GROK_BIN",
-            Self::DeepseekHarness => "ROVAI_DEEPSEEK_HARNESS_BIN",
-            Self::ZcodeApp => "ROVAI_ZCODE_BIN",
-            Self::AntigravityApp => "ROVAI_ANTIGRAVITY_BIN",
+            Self::CodexCli => "LOOM_CODEX_BIN",
+            Self::Pi => "LOOM_PI_BIN",
+            Self::OpencodeCli => "LOOM_OPENCODE_BIN",
+            Self::CopilotCli => "LOOM_COPILOT_BIN",
+            Self::ClaudeCodeCli => "LOOM_CLAUDE_CODE_BIN",
+            Self::ClineCli => "LOOM_CLINE_BIN",
+            Self::CommandCodeCli => "LOOM_COMMAND_CODE_BIN",
+            Self::KiroCli => "LOOM_KIRO_BIN",
+            Self::QoderCli => "LOOM_QODER_BIN",
+            Self::CodebuddyCli => "LOOM_CODEBUDDY_BIN",
+            Self::QwenCode => "LOOM_QWEN_BIN",
+            Self::TraeCnCli => "LOOM_TRAE_CN_BIN",
+            Self::CursorAgent => "LOOM_CURSOR_BIN",
+            Self::KimiCodeCli => "LOOM_KIMI_BIN",
+            Self::MinimaxCodeCli => "LOOM_MINIMAX_CODE_BIN",
+            Self::HermesCli => "LOOM_HERMES_BIN",
+            Self::GrokBuild => "LOOM_GROK_BIN",
+            Self::DeepseekHarness => "LOOM_DEEPSEEK_HARNESS_BIN",
+            Self::ZcodeApp => "LOOM_ZCODE_BIN",
+            Self::AntigravityApp => "LOOM_ANTIGRAVITY_BIN",
         }
     }
 
@@ -5437,7 +5437,7 @@ pub(crate) fn resolve_remote_frozen_runtime(
               AND installation.generation = remote.installation_generation
               AND installation.source = 'custom'
               AND installation.executable_path =
-                    'rovai-remote://' || remote.node_id || '/' || remote.adapter_kind
+                    'loom-remote://' || remote.node_id || '/' || remote.adapter_kind
               AND installation.auth_scope = 'remote_node:' || remote.node_id
             "#,
             [&installation_id],
@@ -6906,10 +6906,10 @@ mod remote_selection_pi_purge_tests {
                  generation INTEGER NOT NULL, enabled INTEGER NOT NULL, source TEXT NOT NULL,
                  auth_scope TEXT NOT NULL);
              INSERT INTO remote_runtime_installation VALUES(
-                 'remote_fixture','node_fixture','pi','rovai-remote://node_fixture/pi',
+                 'remote_fixture','node_fixture','pi','loom-remote://node_fixture/pi',
                  'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,'0.73.1');
              INSERT INTO adapter_installation VALUES(
-                 'remote_fixture','pi','rovai-remote://node_fixture/pi',1,0,'custom','remote_node:node_fixture');",
+                 'remote_fixture','pi','loom-remote://node_fixture/pi',1,0,'custom','remote_node:node_fixture');",
         ).unwrap();
         // Some(None) = the member row exists with a NULL saved column (the
         // common unconfigured member); None = no member row at all. The two are
@@ -6946,7 +6946,7 @@ mod remote_selection_pi_purge_tests {
                 workspace_id: "workspace_fixture".into(),
                 workspace_root: "C:/node/workspace".into(),
                 adapter_kind: "pi".into(),
-                program: "rovai-remote://node_fixture/pi".into(),
+                program: "loom-remote://node_fixture/pi".into(),
                 program_identity: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
                 configuration_digest: "sha256:configuration".into(),
             },
@@ -7343,7 +7343,7 @@ mod slow_tests {
 
     fn startup_database() -> (Database, std::path::PathBuf) {
         let directory =
-            std::env::temp_dir().join(format!("rovai-agent-profile-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-agent-profile-test-{}", Uuid::new_v4()));
         let database = Database::open(&directory).expect("database should open");
         (database, directory)
     }
@@ -8741,7 +8741,7 @@ mod slow_tests {
                         agent_id: updated.agent_id,
                         expected_version: updated.version,
                         avatar_ref: Some(
-                            "rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338"
+                            "loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338"
                                 .to_string(),
                         ),
                     },

@@ -6,9 +6,9 @@ use std::{fs, os::unix::fs::PermissionsExt};
 // The retired Grok config-copy test has no production contract after this change.
 #[tokio::test]
 async fn acp_probes_keep_native_homes_without_prompting() {
-    const ROOT_ENV: &str = "ROVAI_TEST_ACP_PROBE_ROOT";
-    const CASE_ENV: &str = "ROVAI_TEST_ACP_PROBE_CASE";
-    const CATALOG_ENV: &str = "ROVAI_TEST_ACP_CATALOG_ONLY";
+    const ROOT_ENV: &str = "LOOM_TEST_ACP_PROBE_ROOT";
+    const CASE_ENV: &str = "LOOM_TEST_ACP_PROBE_CASE";
+    const CATALOG_ENV: &str = "LOOM_TEST_ACP_CATALOG_ONLY";
     const HOME_KEYS: [&str; 5] = [
         "HOME",
         "USERPROFILE",
@@ -53,7 +53,7 @@ async fn acp_probes_keep_native_homes_without_prompting() {
             .await
             .map(|_| ())
         };
-        let rejected = env::var("ROVAI_TEST_ACP_PROBE_REJECT").unwrap() == "1";
+        let rejected = env::var("LOOM_TEST_ACP_PROBE_REJECT").unwrap() == "1";
         assert_eq!(result.is_err(), rejected, "{case}: {result:?}");
         let observed = fs::read_to_string(root.join("environment")).unwrap();
         let expected = HOME_KEYS
@@ -72,7 +72,7 @@ async fn acp_probes_keep_native_homes_without_prompting() {
             cwd.file_name()
                 .unwrap()
                 .to_string_lossy()
-                .starts_with("rovai-acp-probe-")
+                .starts_with("loom-acp-probe-")
         );
         assert!(
             !cwd.exists(),
@@ -120,7 +120,7 @@ async fn acp_probes_keep_native_homes_without_prompting() {
             assert_eq!(agent["mcpServers"], json!({}));
             assert_eq!(
                 fs::read_to_string(root.join("argv")).unwrap(),
-                "acp\n--agent\nrovai\n"
+                "acp\n--agent\nloom\n"
             );
         }
         return;
@@ -150,7 +150,7 @@ async fn acp_probes_keep_native_homes_without_prompting() {
                         continue;
                     }
                     let root = env::temp_dir()
-                        .join(format!("rovai-native-home-test-{}", uuid::Uuid::new_v4()));
+                        .join(format!("loom-native-home-test-{}", uuid::Uuid::new_v4()));
                     let _cleanup = ProbeRootCleanup(root.clone());
                     let home = root.join("home");
                     fs::create_dir_all(&home).unwrap();
@@ -188,7 +188,7 @@ async fn acp_probes_keep_native_homes_without_prompting() {
                     fs::write(kimi_home.join("config.toml"), kimi_config).unwrap();
                     // Both retired entry points must be ignored, including an
                     // invalid default file that used to block native launches.
-                    let legacy_dir = home.join(".config/rovai");
+                    let legacy_dir = home.join(".config/loom");
                     fs::create_dir_all(&legacy_dir).unwrap();
                     let legacy_default = legacy_dir.join("kimi-code.env");
                     fs::write(&legacy_default, "obsolete provider file\n").unwrap();
@@ -198,17 +198,17 @@ async fn acp_probes_keep_native_homes_without_prompting() {
                         .unwrap();
                     let runtime = root.join("runtime");
                     fs::write(&runtime, r#"#!/bin/sh
-log="$ROVAI_TEST_ACP_PROBE_ROOT"
+log="$LOOM_TEST_ACP_PROBE_ROOT"
 printf '%s\n' "$HOME" "${USERPROFILE-__UNSET__}" "${GROK_HOME-__UNSET__}" "${KIMI_CODE_HOME-__UNSET__}" "${KIRO_HOME-__UNSET__}" > "$log/environment"
 printf '%s\n' "$PWD" > "$log/cwd"
 printf '%s\n' "$@" > "$log/argv"
-case "$ROVAI_TEST_ACP_PROBE_CASE" in
+case "$LOOM_TEST_ACP_PROBE_CASE" in
   grok-byok) test "$FIXTURE_GROK_API_KEY" = test-only-key || exit 81 ;;
   kimi)
     test -z "${KIMI_MODEL_NAME+x}${KIMI_MODEL_PROVIDER_TYPE+x}${KIMI_MODEL_API_KEY+x}${KIMI_MODEL_BASE_URL+x}${KIMI_MODEL_MAX_CONTEXT_SIZE+x}${KIMI_MODEL_CAPABILITIES+x}" || exit 82
-    cmp "${KIMI_CODE_HOME:-$HOME/.kimi-code}/config.toml" "$ROVAI_TEST_KIMI_CONFIG" || exit 85
+    cmp "${KIMI_CODE_HOME:-$HOME/.kimi-code}/config.toml" "$LOOM_TEST_KIMI_CONFIG" || exit 85
     ;;
-  kiro) cat .kiro/agents/rovai.json > "$log/agent.json" || exit 83 ;;
+  kiro) cat .kiro/agents/loom.json > "$log/agent.json" || exit 83 ;;
 esac
 id=0
 while IFS= read -r request; do
@@ -218,7 +218,7 @@ while IFS= read -r request; do
     *'"method":"initialize"'*) result='{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}},"authMethods":[{"id":"cached_token"},{"id":"xai.api_key"},{"id":"cursor_login"}],"_meta":{"defaultAuthMethodId":"cached_token"}}' ;;
     *'"method":"authenticate"'*) result='{}' ;;
     *'"method":"session/new"'*)
-      if [ "$ROVAI_TEST_ACP_PROBE_REJECT" = 1 ]; then
+      if [ "$LOOM_TEST_ACP_PROBE_REJECT" = 1 ]; then
         printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"fixture rejected Session"}}\n' "$id"
         continue
       fi
@@ -246,16 +246,16 @@ done
                         .env(CASE_ENV, case)
                         .env(CATALOG_ENV, if catalog_only { "1" } else { "0" })
                         .env(
-                            "ROVAI_TEST_ACP_PROBE_REJECT",
+                            "LOOM_TEST_ACP_PROBE_REJECT",
                             if rejected { "1" } else { "0" },
                         )
-                        .env("ROVAI_TEST_KIMI_CONFIG", kimi_home.join("config.toml"))
+                        .env("LOOM_TEST_KIMI_CONFIG", kimi_home.join("config.toml"))
                         .kill_on_drop(true);
                     if custom_home {
                         command
                             .env("GROK_HOME", &grok_home)
                             .env("KIMI_CODE_HOME", &kimi_home)
-                            .env("ROVAI_KIMI_CONFIG", &legacy_override)
+                            .env("LOOM_KIMI_CONFIG", &legacy_override)
                             .env("KIRO_HOME", root.join("custom kiro 中文"));
                     }
                     let output = timeout(Duration::from_secs(15), command.output())

@@ -1,6 +1,6 @@
 //! Real native actor + private IPC + bounded wire owners. The helper contract
 //! check is intentionally bypassed only by the bridge's cfg(test) factory;
-//! the installed Rovai CLI and real Core/Node E2E have separate acceptance.
+//! the installed LOOM CLI and real Core/Node E2E have separate acceptance.
 use super::*;
 use crate::builtin_bridge::BuiltinBridge;
 use loom_protocol::builtin_pipe::{BUILTIN_PIPE_VERSION, BuiltinCallV1, BuiltinReplyV1};
@@ -113,7 +113,7 @@ impl Fixture {
             materials
                 .environment()
                 .unwrap()
-                .get(&OsString::from("ROVAI_CLI_CONTEXT"))
+                .get(&OsString::from("LOOM_CLI_CONTEXT"))
                 .unwrap(),
         );
         let context: Value =

@@ -399,7 +399,7 @@ impl UpdateHost for ServerUpdates {
 fn client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .https_only(!cfg!(test))
-        .user_agent("Rovai-Server-Updater")
+        .user_agent("LOOM-Server-Updater")
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(600))
         .build()?)
@@ -468,7 +468,7 @@ fn target() -> Option<&'static str> {
 }
 fn asset_name(version: &str, target: &str) -> String {
     format!(
-        "rovai-server-{version}-{target}.{}",
+        "loom-server-{version}-{target}.{}",
         if target == "windows-x64" {
             "zip"
         } else {

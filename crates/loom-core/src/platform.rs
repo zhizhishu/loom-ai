@@ -15,7 +15,7 @@ pub use private_storage::{
     prepare_windows_data_root,
 };
 
-/// Closed identity for build targets Rovai can ship.
+/// Closed identity for build targets LOOM can ship.
 ///
 /// This is not host-envelope or Runtime Platform Admission evidence. Callers
 /// must evaluate those authorities separately before enabling execution.

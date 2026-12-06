@@ -187,7 +187,7 @@ mod slow_tests {
     #[test]
     fn rebuilt_index_matches_incremental_references_mentions_and_live_fts() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-context-index-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-context-index-test-{}", Uuid::new_v4()));
         let mut database = Database::open(&directory).unwrap();
         let collaboration = CollaborationService::default();
         let created = collaboration

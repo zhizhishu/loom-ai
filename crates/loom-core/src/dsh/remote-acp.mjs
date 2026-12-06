@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { Readable, Writable } from 'node:stream'
 
 export const name = 'loom-remote-acp'
-export const inject = ['agents', 'llm', 'sessionPersistence', 'sessions', 'loader', 'rovaiDshReady']
+export const inject = ['agents', 'llm', 'sessionPersistence', 'sessions', 'loader', 'loomDshReady']
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const requireFact = (condition, code) => { if (!condition) throw new Error(code) }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -147,7 +147,7 @@ export function createRemoteAcpStream(ctx, config, nativeStream) {
             if (request.method === 'initialize') {
               // Readiness is injected before this entry starts; model publication is
               // after Loader completion, so wait here, not in the plugin lifecycle.
-              requireFact(ctx.rovaiDshReady?.ready === true, 'dsh_remote_mcp_not_ready')
+              requireFact(ctx.loomDshReady?.ready === true, 'dsh_remote_mcp_not_ready')
               const prepared = await modelReadiness(config)
               message.result._meta = { ...message.result._meta, loomDsh: { ...scope(config),
                 readiness: { mcp: true, hooks: 'not_requested' }, modelPreparation: prepared } }

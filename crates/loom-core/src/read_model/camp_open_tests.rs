@@ -1067,7 +1067,7 @@ fn user_anchor_preview_resolves_first_valid_direct_reply() {
         .connection()
         .execute(
             "UPDATE agent_profile SET display_name = '实际回复队员',
-        avatar_ref = 'rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338' WHERE id = 'agent_2'",
+        avatar_ref = 'loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338' WHERE id = 'agent_2'",
             [],
         )
         .unwrap();
@@ -1085,7 +1085,7 @@ fn user_anchor_preview_resolves_first_valid_direct_reply() {
     assert_eq!(author.display_name, "实际回复队员");
     assert_eq!(
         author.avatar_ref.as_deref(),
-        Some("rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338")
+        Some("loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338")
     );
     // Identity belongs to the same detached read as the summary, even if a profile
     // changes before formatting outside the database guard.

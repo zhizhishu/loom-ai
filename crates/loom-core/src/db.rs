@@ -68,6 +68,22 @@ pub(crate) const CURRENT_PROJECTION_SCHEMA_VERSION: i64 = 189;
 /// authority ledger contains exactly this row and nothing else.
 pub(crate) const BASELINE_LEDGER_VERSION: i64 = 245;
 
+/// The single authority file name this build creates or admits. A directory
+/// that holds any other authority database is never opened: the file name is the
+/// brand marker admission proves before a single read.
+pub(crate) const AUTHORITY_MAIN_FILE_NAME: &str = "loom.sqlite";
+
+/// Local diagnostic timing only: never include paths, SQL or credential rows.
+pub(crate) fn trace_startup_stage(stage: &str, elapsed: Duration, source_contract: Option<&str>) {
+    eprintln!(
+        "[startup] {}",
+        serde_json::json!({
+            "stage": stage, "elapsedMs": elapsed.as_millis(),
+            "sourceContract": source_contract, "targetContract": CURRENT_DATA_CONTRACT_VERSION,
+        })
+    );
+}
+
 /// Fresh authority SQL owned by the baseline schema and seeds. A fresh database
 /// executes these two scripts once and never replays a historical migration.
 const BASELINE_SCHEMA_SQL: &str = include_str!("baseline_schema.sql");
@@ -77,7 +93,7 @@ const BASELINE_SEEDS_SQL: &str = include_str!("baseline_seeds.sql");
 /// current shape is owned by `baseline_schema.sql`; admission only proves these
 /// anchors, exact schema objects, contract marker and single baseline receipt.
 const BASELINE_REQUIRED_TABLES: &[&str] = &[
-    "rovai_data_contract",
+    "loom_data_contract",
     "schema_migration",
     "canonical_runtime_activity",
     "agent_profile",
@@ -241,54 +257,6 @@ impl std::fmt::Display for DatabaseInitializeError {
 
 impl std::error::Error for DatabaseInitializeError {}
 
-#[derive(Debug)]
-pub struct DatabaseMigrationError {
-    pub(crate) code: String,
-    pub(crate) message: String,
-    pub(crate) retryable: bool,
-    pub(crate) authority_block: Option<Box<AuthorityBlock>>,
-}
-
-impl DatabaseMigrationError {
-    pub fn code(&self) -> &str {
-        &self.code
-    }
-
-    pub fn retryable(&self) -> bool {
-        self.retryable
-    }
-
-    pub fn authority_block(&self) -> Option<&AuthorityBlock> {
-        self.authority_block.as_deref()
-    }
-
-    pub(crate) fn operation(code: &str, message: &str, retryable: bool) -> Self {
-        Self {
-            code: code.to_string(),
-            message: message.to_string(),
-            retryable,
-            authority_block: None,
-        }
-    }
-
-    pub(crate) fn blocked(block: AuthorityBlock, message: &str) -> Self {
-        Self {
-            code: "authority_migration_blocked".to_string(),
-            message: message.to_string(),
-            retryable: matches!(block, AuthorityBlock::Busy { .. }),
-            authority_block: Some(Box::new(block)),
-        }
-    }
-}
-
-impl std::fmt::Display for DatabaseMigrationError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for DatabaseMigrationError {}
-
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TestDatabaseOpenMode {
@@ -304,30 +272,9 @@ pub(crate) struct DatabaseContractMarker {
     pub classifier_version: String,
 }
 
-/// Small, read-only admission evidence, not a second migration ledger. Even a
-/// receipt timestamp or DDL change must invalidate an already issued ticket.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MigrationReceiptSnapshot {
-    schema_cookie: i64,
-    receipts: Vec<(i64, String)>,
-}
-
-impl MigrationReceiptSnapshot {
-    pub(crate) fn read(connection: &Connection) -> rusqlite::Result<Self> {
-        Ok(Self {
-            schema_cookie: connection.query_row("PRAGMA schema_version", [], |row| row.get(0))?,
-            receipts: connection
-                .prepare("SELECT version, applied_at FROM schema_migration ORDER BY version")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?,
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DatabaseContractClassification {
     Current(DatabaseContractMarker),
-    SupportedMigrationSource(DatabaseContractMarker),
     Unknown(Option<DatabaseContractMarker>),
 }
 
@@ -413,13 +360,13 @@ fn baseline_schema_matches(connection: &Connection) -> rusqlite::Result<bool> {
 
 /// Classifies an authority without writing. `Current` (exactly projection 189
 /// with the single baseline receipt) is the only pass: every historical store
-/// (`<= 188`), future store (`> 189`), versionless store, legacy lumen or
-/// authority-migration marker and corrupt store is `Unknown` and is refused by
-/// admission before a single application write, backup or WAL pragma.
+/// (`<= 188`), future store (`> 189`), versionless store, foreign-brand store and
+/// corrupt store is `Unknown` and is refused by admission before a single
+/// application write, backup or WAL pragma.
 pub(crate) fn classify_database_contract(
     connection: &Connection,
 ) -> rusqlite::Result<DatabaseContractClassification> {
-    if !table_exists(connection, "rovai_data_contract")?
+    if !table_exists(connection, "loom_data_contract")?
         || !table_exists(connection, "schema_migration")?
     {
         return Ok(DatabaseContractClassification::Unknown(None));
@@ -428,7 +375,7 @@ pub(crate) fn classify_database_contract(
         .query_row(
             r#"
             SELECT contract_version, projection_schema_version, classifier_version
-            FROM rovai_data_contract
+            FROM loom_data_contract
             WHERE singleton = 1
             "#,
             [],
@@ -473,13 +420,13 @@ fn register_runtime_camp_files_functions(
         .to_string();
     let identity = root_identity_digest.to_string();
     connection.create_scalar_function(
-        "rovai_runtime_camp_files_root",
+        "loom_runtime_camp_files_root",
         0,
         rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
         move |_| Ok(root.clone()),
     )?;
     connection.create_scalar_function(
-        "rovai_runtime_camp_files_root_identity_digest",
+        "loom_runtime_camp_files_root_identity_digest",
         0,
         rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
         move |_| Ok(identity.clone()),
@@ -789,9 +736,6 @@ impl Database {
                 )
             })? {
                 DatabaseContractClassification::Current(_) => {}
-                DatabaseContractClassification::SupportedMigrationSource(_) => {
-                    return Err(DatabaseOpenError::unsupported_database_version(&path, None));
-                }
                 DatabaseContractClassification::Unknown(marker) => {
                     return Err(DatabaseOpenError::unsupported_database_version(
                         &path,
@@ -845,14 +789,7 @@ impl Database {
     pub fn initialize_new(
         ticket: NewAuthorityTicket<'_>,
     ) -> std::result::Result<Self, DatabaseInitializeError> {
-        let open = ticket.into_initialization()?;
-        let data_dir = open.path.parent().ok_or_else(|| {
-            DatabaseInitializeError(DatabaseOpenError {
-                code: "authority_target_parent_missing",
-                message: format!("authority target has no parent: {}", open.path.display()),
-                authority_block: None,
-            })
-        })?;
+        let data_dir = ticket.data_dir().to_path_buf();
         let runtime_camp_files_root = data_dir.join("runtime-files");
         let root_identity = crate::camp_attachment_view::runtime_root_identity_digest_for_database(
             &runtime_camp_files_root,
@@ -865,6 +802,7 @@ impl Database {
                 error,
             ))
         })?;
+        let open = ticket.into_initialization_with_runtime_root(Some(&runtime_camp_files_root))?;
         Self::initialize_new_parts(open, &runtime_camp_files_root, &root_identity)
     }
 
@@ -873,7 +811,7 @@ impl Database {
         runtime_camp_files_root: &Path,
         runtime_camp_files_root_identity_digest: &str,
     ) -> std::result::Result<Self, DatabaseInitializeError> {
-        let open = ticket.into_initialization()?;
+        let open = ticket.into_initialization_with_runtime_root(Some(runtime_camp_files_root))?;
         Self::initialize_new_parts(
             open,
             runtime_camp_files_root,
@@ -895,7 +833,7 @@ impl Database {
             })
         })?;
         let temporary = parent.join(format!(
-            ".rovai-authority-initialize-{}.sqlite",
+            ".loom-authority-initialize-{}.sqlite",
             Uuid::new_v4()
         ));
         let result = (|| -> std::result::Result<(), DatabaseInitializeError> {
@@ -1093,18 +1031,25 @@ impl Database {
         // Fixture entry point with the production rules: a missing authority is
         // created from the baseline, an existing one must already be current.
         // Historical stores are refused before any RW open, WAL or FK pragma.
-        std::fs::create_dir_all(data_dir)
+        // A directory that is not empty except for the process lock is never
+        // adopted: it may belong to another product or a foreign authority.
+        // The directory is created through private storage so Windows gets its
+        // protected DACL here too instead of an inherited one.
+        crate::platform::private_storage::prepare_private_directory(data_dir)
             .with_context(|| format!("failed to create data dir {}", data_dir.display()))?;
-        let path = data_dir.join("rovai.sqlite");
-        let legacy_path = data_dir.join("lumen.sqlite");
-        if data_dir.join(crate::database_admission::AUTHORITY_MIGRATION_MANIFEST_FILE).exists() {
-            anyhow::bail!("authority_legacy_upgrade_unsupported: legacy migration marker; reinstall into a new, empty directory");
-        }
-        if legacy_path.exists() {
-            anyhow::bail!(
-                "legacy lumen authority {} is unsupported; move the old data directory aside and reinstall into a new, empty directory",
-                legacy_path.display()
-            );
+        let path = data_dir.join(AUTHORITY_MAIN_FILE_NAME);
+        if !path.exists() {
+            let foreign = crate::database_admission::unmarked_directory_entries(data_dir)
+                .map_err(|error| anyhow::anyhow!(
+                    "failed to inspect data directory {}: {error}",
+                    data_dir.display()
+                ))?;
+            if let Some(entry) = foreign.first() {
+                anyhow::bail!(
+                    "data_directory_not_empty_without_current_authority: {} already contains {entry}; LOOM never adopts, migrates or deletes a foreign data directory. Use a new, empty directory.",
+                    data_dir.display()
+                );
+            }
         }
         if path.exists() {
             let probe = open_read_only_authority_connection(&path)?;
@@ -1155,7 +1100,7 @@ impl Database {
         data_dir: &Path,
         mode: TestDatabaseOpenMode,
     ) -> Result<Self> {
-        let path = data_dir.join("rovai.sqlite");
+        let path = data_dir.join("loom.sqlite");
         if !path.is_file() {
             anyhow::bail!(
                 "verified test clone requires an existing SQLite database at {}",
@@ -1727,13 +1672,13 @@ mod tests {
     #[test]
     fn current_schema_uses_delivery_first_multi_input_agent_runs() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-v160-delivery-schema-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-v160-delivery-schema-{}", Uuid::new_v4()));
         let database = crate::test_support::fresh_schema_database_fast_at(&directory);
         assert!(baseline_schema_matches(database.connection()).unwrap());
         let marker = database
             .connection()
             .query_row(
-                "SELECT contract_version, projection_schema_version FROM rovai_data_contract WHERE singleton = 1",
+                "SELECT contract_version, projection_schema_version FROM loom_data_contract WHERE singleton = 1",
                 [],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
@@ -1823,7 +1768,7 @@ mod tests {
     }
     #[test]
     fn initialize_new_seeds_only_the_pi_lead_member() {
-        let directory = std::env::temp_dir().join(format!("rovai-pi-only-init-{}", Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!("loom-pi-only-init-{}", Uuid::new_v4()));
         // The production directory lease owns initialization and reopening.
         let lease = crate::core_data_dir_lock::CoreDataDirLease::acquire(&directory).unwrap();
         let crate::database_admission::AdmissionAssessment::Initializable(ticket) =
@@ -1924,7 +1869,7 @@ mod tests {
     #[test]
     fn builtin_lead_member_allocation_keeps_the_seeded_four_and_appends_one_member() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-lead-member-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-lead-member-test-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         let before: Vec<(String, i64)> = {
             let connection = database.connection();
@@ -2028,7 +1973,7 @@ mod tests {
     #[test]
     fn builtin_lead_member_slug_does_not_collide_with_an_existing_custom_profile() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-lead-member-slug-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-lead-member-slug-test-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         // Mirrors the user-create path (agent_profile::create_profile), which
         // stores the allocated Agent ID as the immutable slug.
@@ -2103,7 +2048,7 @@ mod tests {
     #[test]
     fn current_schema_contains_required_contract_objects() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-current-schema-test-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-current-schema-test-{}", Uuid::new_v4()));
         let database = crate::test_support::fresh_schema_database_fast_at(&directory);
         let connection = database.connection();
 
@@ -2452,7 +2397,7 @@ mod tests {
 
         let contract: (String, i64) = connection
             .query_row(
-                "SELECT contract_version, projection_schema_version FROM rovai_data_contract WHERE singleton = 1",
+                "SELECT contract_version, projection_schema_version FROM loom_data_contract WHERE singleton = 1",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -2592,7 +2537,7 @@ mod baseline_contract_tests {
         let marker: (String, i64, String) = connection
             .query_row(
                 "SELECT contract_version, projection_schema_version, classifier_version
-                 FROM rovai_data_contract WHERE singleton = 1",
+                 FROM loom_data_contract WHERE singleton = 1",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
@@ -2643,7 +2588,7 @@ mod baseline_contract_tests {
             let connection = baseline_connection();
             connection
                 .execute(
-                    "UPDATE rovai_data_contract SET projection_schema_version = ?1 WHERE singleton = 1",
+                    "UPDATE loom_data_contract SET projection_schema_version = ?1 WHERE singleton = 1",
                     [projection],
                 )
                 .unwrap();
@@ -2659,7 +2604,7 @@ mod baseline_contract_tests {
         let future = baseline_connection();
         future
             .execute(
-                "UPDATE rovai_data_contract SET projection_schema_version = 190 WHERE singleton = 1",
+                "UPDATE loom_data_contract SET projection_schema_version = 190 WHERE singleton = 1",
                 [],
             )
             .unwrap();
@@ -2669,7 +2614,7 @@ mod baseline_contract_tests {
         ));
         let versionless = baseline_connection();
         versionless
-            .execute("DELETE FROM rovai_data_contract", [])
+            .execute("DELETE FROM loom_data_contract", [])
             .unwrap();
         assert_eq!(
             classify_database_contract(&versionless).unwrap(),
@@ -2705,8 +2650,10 @@ mod baseline_contract_tests {
     }
 
     fn baseline_file(dir: &std::path::Path, projection: i64) -> std::path::PathBuf {
-        std::fs::create_dir_all(dir).unwrap();
-        let path = dir.join("rovai.sqlite");
+        // Same Windows rule as `scratch_dir`: a fixture directory that the lease
+        // later admits must already satisfy the private-storage DACL contract.
+        crate::platform::private_storage::prepare_private_directory(dir).unwrap();
+        let path = dir.join("loom.sqlite");
         let connection = Connection::open(&path).unwrap();
         connection.execute_batch(BASELINE_SCHEMA_SQL).unwrap();
         connection.execute_batch(BASELINE_SEEDS_SQL).unwrap();
@@ -2730,7 +2677,7 @@ mod baseline_contract_tests {
             .unwrap();
         connection
             .execute(
-                "UPDATE rovai_data_contract SET projection_schema_version = ?1 WHERE singleton = 1",
+                "UPDATE loom_data_contract SET projection_schema_version = ?1 WHERE singleton = 1",
                 [projection],
             )
             .unwrap();
@@ -2756,7 +2703,10 @@ mod baseline_contract_tests {
             "loom-baseline-{name}-{}",
             uuid::Uuid::new_v4()
         ));
-        std::fs::create_dir_all(&dir).unwrap();
+        // Windows creates the leaf with a protected DACL and later admission
+        // verifies it; `create_dir_all` would produce an inherited-ACL directory
+        // that the private-storage contract rejects.
+        crate::platform::private_storage::prepare_private_directory(&dir).unwrap();
         dir
     }
 
@@ -2820,8 +2770,7 @@ mod baseline_contract_tests {
             assert_eq!(dir_entries(&dir), entries, "refusal created or removed files");
             assert!(
                 !dir_entries(&dir).iter().any(|entry| {
-                    entry.contains("migration-backups")
-                        || entry.ends_with("-wal")
+                    entry.ends_with("-wal")
                         || entry.ends_with("-shm")
                         || entry.ends_with("-journal")
                 }),
@@ -2837,41 +2786,65 @@ mod baseline_contract_tests {
         let path = baseline_file(&dir, 188);
         let writer = Connection::open(&path).unwrap();
         writer.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
-            UPDATE rovai_data_contract SET updated_at='old-wal-fixture' WHERE singleton=1;").unwrap();
+            UPDATE loom_data_contract SET updated_at='old-wal-fixture' WHERE singleton=1;").unwrap();
         let paths = [path.clone(), PathBuf::from(format!("{}-wal", path.display())),
             PathBuf::from(format!("{}-shm", path.display()))];
         let before = paths.iter().map(|path| std::fs::read(path).unwrap()).collect::<Vec<_>>();
         let lease = crate::core_data_dir_lock::CoreDataDirLease::acquire(&dir).unwrap();
+        // The lease creates the lock entry; snapshot after it so only refusal
+        // side effects are compared.
+        let entries = dir_entries(&dir);
         assert!(matches!(crate::database_admission::DatabaseAdmission::assess(&lease).unwrap(),
             crate::database_admission::AdmissionAssessment::Blocked(_)));
         assert!(Database::open(&dir).is_err());
         assert_eq!(paths.iter().map(|path| std::fs::read(path).unwrap()).collect::<Vec<_>>(), before);
-        assert!(!dir.join(".rovai-authority-migration-backups").exists());
+        assert_eq!(dir_entries(&dir), entries, "refusal created or removed files");
         drop(lease);
         drop(writer);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn legacy_lumen_is_refused_irrespective_of_marker() {
-        let dir = scratch_dir("lumen");
-        let path = dir.join("lumen.sqlite");
+    fn foreign_authority_is_refused_without_creating_the_loom_authority() {
+        let dir = scratch_dir("foreign");
+        let path = dir.join("foreign.sqlite");
         let connection = Connection::open(&path).unwrap();
         connection.execute_batch(BASELINE_SCHEMA_SQL).unwrap();
         connection.execute_batch(BASELINE_SEEDS_SQL).unwrap();
         drop(connection);
         let before = sha256_of(&path);
+        let entries = dir_entries(&dir);
         let refused = Database::open(&dir);
-        assert!(refused.is_err(), "legacy lumen must be refused even when current");
-        assert_eq!(sha256_of(&path), before, "legacy lumen bytes changed");
-        assert!(!dir.join("rovai.sqlite").exists(), "lumen refusal created rovai.sqlite");
+        assert!(
+            refused.is_err(),
+            "a foreign authority must be refused even when its schema matches the baseline"
+        );
+        assert_eq!(sha256_of(&path), before, "foreign authority bytes changed");
+        assert_eq!(dir_entries(&dir), entries, "refusal created or removed files");
+        assert!(
+            !dir.join(AUTHORITY_MAIN_FILE_NAME).exists(),
+            "refusal created the LOOM authority next to foreign data"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn unmarked_directory_with_unrelated_content_is_refused() {
+        let dir = scratch_dir("unmarked-dir");
+        crate::platform::private_storage::prepare_private_directory(&dir.join("notes")).unwrap();
+        std::fs::write(dir.join("notes.txt"), b"foreign notes").unwrap();
+        let entries = dir_entries(&dir);
+        let refused = Database::open(&dir);
+        assert!(refused.is_err(), "an unmarked non-empty directory is never adopted");
+        assert_eq!(dir_entries(&dir), entries, "refusal created or removed files");
+        assert!(!dir.join(AUTHORITY_MAIN_FILE_NAME).exists());
         std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
     fn corrupt_authority_is_refused_untouched() {
         let dir = scratch_dir("corrupt");
-        let path = dir.join("rovai.sqlite");
+        let path = dir.join("loom.sqlite");
         std::fs::write(&path, b"not a sqlite database").unwrap();
         let before = sha256_of(&path);
         let refused = Database::open(&dir);

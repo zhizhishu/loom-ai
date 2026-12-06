@@ -1,4 +1,4 @@
-//! A display-only proof: a Shell carrying exactly one Rovai invocation may count with its
+//! A display-only proof: a Shell carrying exactly one LOOM invocation may count with its
 //! verified Core operation. Dynamic syntax, extra commands and incomplete stdin stay separate.
 #[derive(Clone)]
 struct Token {

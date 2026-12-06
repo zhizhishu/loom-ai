@@ -611,7 +611,7 @@ fn validate_requested_camps(values: Option<&[String]>) -> Result<Option<Vec<Stri
     for value in values {
         if ThreadId::parse(value).is_err() || !unique.insert(value.clone()) {
             return Err(invalid_argument(
-                "threadIds must contain 1 to 20 unique Rovai Thread IDs",
+                "threadIds must contain 1 to 20 unique LOOM Thread IDs",
             ));
         }
     }
@@ -623,7 +623,7 @@ fn validate_requested_camp_id(value: Option<&str>) -> Result<Option<String>> {
         .map(|value| {
             ThreadId::parse(value)
                 .map(|camp_id| camp_id.to_string())
-                .map_err(|_| invalid_argument("threadId must be a Rovai Thread ID"))
+                .map_err(|_| invalid_argument("threadId must be a LOOM Thread ID"))
         })
         .transpose()
 }
@@ -2602,7 +2602,7 @@ mod slow_tests {
             .map(|sequence| MessageRow {
                 member_names: BTreeMap::new(),
                 id: format!("message-{sequence}"),
-                camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+                camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
                 sequence,
                 author_type: "user".to_string(),
                 author_id: "local_user".to_string(),
@@ -2662,7 +2662,7 @@ mod slow_tests {
         for sequence in 1..=9 {
             connection
                 .execute(
-                    "INSERT INTO camp_message(id, camp_id, sequence, author_type, author_id, body, created_at) VALUES (?1, 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', ?2, 'user', 'local_user', 'x', '2026-08-01T00:00:00Z')",
+                    "INSERT INTO camp_message(id, camp_id, sequence, author_type, author_id, body, created_at) VALUES (?1, 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', ?2, 'user', 'local_user', 'x', '2026-08-01T00:00:00Z')",
                     params![format!("short-{sequence}"), sequence],
                 )
                 .unwrap();
@@ -2672,7 +2672,7 @@ mod slow_tests {
             &transaction,
             &RunFence {
                 manifest_id: "manifest-1".to_string(),
-                current_camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+                current_camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
                 current_boundary: 100,
                 global_boundary: 100,
                 live_directory: false,
@@ -2690,7 +2690,7 @@ mod slow_tests {
         let row = |id: &str, body: &str, recency: i64| MessageRow {
             member_names: BTreeMap::new(),
             id: id.to_string(),
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             sequence: recency,
             author_type: "user".to_string(),
             author_id: "local_user".to_string(),
@@ -2774,7 +2774,7 @@ mod slow_tests {
                     id, camp_id, sequence, author_type, author_id,
                     body, structured_content_json, created_at
                 ) VALUES (
-                    'message-projection', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 1, 'agent', 'agent_1',
+                    'message-projection', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 1, 'agent', 'agent_1',
                     'CORRUPTED CACHE',
                     '[{"kind":"current_user_mention","userId":"local_user"},{"kind":"text","text":"authoritative body"}]',
                     '2026-08-01T00:00:00Z'
@@ -2786,7 +2786,7 @@ mod slow_tests {
         let row = MessageRow {
             member_names: BTreeMap::new(),
             id: "message-projection".to_string(),
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             sequence: 1,
             author_type: "agent".to_string(),
             author_id: "agent_1".to_string(),
@@ -2814,7 +2814,7 @@ mod slow_tests {
                     &transaction,
                     &RunFence {
                         manifest_id: "manifest-1".to_string(),
-                        current_camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+                        current_camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
                         current_boundary: 1,
                         global_boundary: 1,
                         live_directory: false,
@@ -2839,7 +2839,7 @@ mod slow_tests {
         let rows = load_ordered_messages(
             &transaction,
             &ThreadTarget {
-                camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+                camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
                 fence: MessageFence::Current { boundary: 1 },
                 viewer_agent_id: "agent_1".to_string(),
             },
@@ -2981,43 +2981,43 @@ mod slow_tests {
                     source_agent_run_id, source_operation_id, body,
                     structured_content_json, created_at, tombstoned_at
                 ) VALUES
-                    ('self-send', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 2, 'agent', 'agent-1', 'run-1',
+                    ('self-send', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 2, 'agent', 'agent-1', 'run-1',
                      'operation-self', 'body-self-send',
                      '[{"kind":"text","text":"body-self-send"}]',
                      '2026-08-13T00:00:00Z', NULL),
-                    ('other-run', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 3, 'agent', 'agent-2', 'run-2',
+                    ('other-run', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 3, 'agent', 'agent-2', 'run-2',
                      'operation-other-run', 'other run',
                      '[{"kind":"text","text":"other run"}]',
                      '2026-08-13T00:00:00Z', NULL),
-                    ('user-message', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 4, 'user', 'local_user', 'run-1',
+                    ('user-message', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 4, 'user', 'local_user', 'run-1',
                      'operation-user-message', 'user body',
                      '[{"kind":"text","text":"user body"}]',
                      '2026-08-13T00:00:00Z', NULL),
-                    ('null-operation', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 5, 'agent', 'agent-1', 'run-1',
+                    ('null-operation', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 5, 'agent', 'agent-1', 'run-1',
                      NULL, 'null operation',
                      '[{"kind":"text","text":"null operation"}]',
                      '2026-08-13T00:00:00Z', NULL),
-                    ('fake-operation', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 6, 'agent', 'agent-1', 'run-1',
+                    ('fake-operation', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 6, 'agent', 'agent-1', 'run-1',
                      'operation-without-outcome', 'fake operation',
                      '[{"kind":"text","text":"fake operation"}]',
                      '2026-08-13T00:00:00Z', NULL),
-                    ('outcome-other-run', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 7, 'agent', 'agent-1', 'run-1',
+                    ('outcome-other-run', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 7, 'agent', 'agent-1', 'run-1',
                      'operation-outcome-other-run', 'other outcome',
                      '[{"kind":"text","text":"other outcome"}]',
                      '2026-08-13T00:00:00Z', NULL),
-                    ('wrong-epoch', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 8, 'agent', 'agent-1', 'run-1',
+                    ('wrong-epoch', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 8, 'agent', 'agent-1', 'run-1',
                      'operation-wrong-epoch', 'wrong epoch',
                      '[{"kind":"text","text":"wrong epoch"}]',
                      '2026-08-13T00:00:00Z', NULL),
-                    ('wrong-command', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 9, 'agent', 'agent-1', 'run-1',
+                    ('wrong-command', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 9, 'agent', 'agent-1', 'run-1',
                      'operation-wrong-command', 'wrong command',
                      '[{"kind":"text","text":"wrong command"}]',
                      '2026-08-13T00:00:00Z', NULL),
-                    ('tombstoned-self-send', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 10, 'agent', 'agent-1', 'run-1',
+                    ('tombstoned-self-send', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 10, 'agent', 'agent-1', 'run-1',
                      'operation-tombstoned', 'tombstoned',
                      '[{"kind":"text","text":"tombstoned"}]',
                      '2026-08-13T00:00:00Z', '2026-08-13T00:01:00Z'),
-                    ('other-camp', 'rvcamp_01h47kvsy5fk1shh6w1g60eec0', 2, 'agent', 'agent-1', 'run-1',
+                    ('other-camp', 'loomcamp_01h47kvsy5fk1shh6w1g60eec0', 2, 'agent', 'agent-1', 'run-1',
                      'operation-other-camp', 'other camp',
                      '[{"kind":"text","text":"other camp"}]',
                      '2026-08-13T00:00:00Z', NULL);
@@ -3029,41 +3029,41 @@ mod slow_tests {
                 ) VALUES
                     ('command.result', 'operation-self', 'thread.message.send', 'accepted',
                      'camp_message.send_accepted', '{"messageId":"self-send"}',
-                     'camp_message', 'self-send', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 7),
+                     'camp_message', 'self-send', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 7),
                     ('command.result', 'operation-other-run', 'thread.message.send', 'accepted',
                      'camp_message.send_accepted', '{"messageId":"other-run"}',
-                     'camp_message', 'other-run', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-2', 'run-2', 7),
+                     'camp_message', 'other-run', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-2', 'run-2', 7),
                     ('command.result', 'operation-user-message', 'thread.message.send', 'accepted',
                      'camp_message.send_accepted', '{"messageId":"user-message"}',
-                     'camp_message', 'user-message', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 7),
+                     'camp_message', 'user-message', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 7),
                     ('command.result', 'operation-outcome-other-run', 'thread.message.send', 'accepted',
                      'camp_message.send_accepted', '{"messageId":"outcome-other-run"}',
-                     'camp_message', 'outcome-other-run', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-2', 7),
+                     'camp_message', 'outcome-other-run', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-2', 7),
                     ('command.result', 'operation-wrong-epoch', 'thread.message.send', 'accepted',
                      'camp_message.send_accepted', '{"messageId":"wrong-epoch"}',
-                     'camp_message', 'wrong-epoch', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 8),
+                     'camp_message', 'wrong-epoch', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 8),
                     ('command.result', 'operation-wrong-command', 'team.create_task', 'accepted',
                      'camp_message.send_accepted', '{"messageId":"wrong-command"}',
-                     'camp_message', 'wrong-command', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 7),
+                     'camp_message', 'wrong-command', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 7),
                     ('command.result', 'operation-tombstoned', 'thread.message.send', 'accepted',
                      'camp_message.send_accepted', '{"messageId":"tombstoned-self-send"}',
-                     'camp_message', 'tombstoned-self-send', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 7),
+                     'camp_message', 'tombstoned-self-send', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 'agent', 'agent-1', 'run-1', 7),
                     ('command.result', 'operation-other-camp', 'thread.message.send', 'accepted',
                      'camp_message.send_accepted', '{"messageId":"other-camp"}',
-                     'camp_message', 'other-camp', 'rvcamp_01h47kvsy5fk1shh6w1g60eec0', 'agent', 'agent-1', 'run-1', 7);
+                     'camp_message', 'other-camp', 'loomcamp_01h47kvsy5fk1shh6w1g60eec0', 'agent', 'agent-1', 'run-1', 7);
                 "#,
             )
             .unwrap();
 
         let transaction = connection.transaction().unwrap();
         let run = AuthenticatedTeamToolRun {
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             agent_id: "agent-1".to_string(),
             agent_run_id: "run-1".to_string(),
             execution_epoch: 7,
         };
         let target = ThreadTarget {
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             fence: MessageFence::Current { boundary: 1 },
             viewer_agent_id: "agent-1".to_string(),
         };
@@ -3094,7 +3094,7 @@ mod slow_tests {
         }
 
         let other_camp_target = ThreadTarget {
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eec0".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eec0".to_string(),
             fence: MessageFence::Current { boundary: 1 },
             viewer_agent_id: "agent-1".to_string(),
         };
@@ -3182,7 +3182,7 @@ mod slow_tests {
                     structured_content_json, source_attachments_json,
                     effective_recipient_ids_json, created_at
                 ) VALUES (
-                    'message-1', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 1, 'user', 'local_user', 'A😀中B',
+                    'message-1', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 1, 'user', 'local_user', 'A😀中B',
                     '[{"kind":"current_user_mention","userId":"local_user"},{"kind":"text","text":"A😀中B"}]',
                     '[{"id":"00000000-0000-4000-8000-000000000001","sourcePath":"/private/definitely-missing-source.txt","displayName":"source.txt","kind":"file","mediaType":"text/plain","observedByteSize":17}]',
                     '["agent_5"]',
@@ -3193,10 +3193,10 @@ mod slow_tests {
                     structured_content_json, effective_recipient_ids_json,
                     created_at, recall_state
                 ) VALUES
-                    ('message-2', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 2, 'user', 'local_user',
+                    ('message-2', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 2, 'user', 'local_user',
                      'waiting claim', '[{"kind":"text","text":"waiting claim"}]', '["agent_1"]',
                      '2026-08-01T00:00:01Z', 'recallable'),
-                    ('message-3', 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 3, 'user', 'local_user',
+                    ('message-3', 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 3, 'user', 'local_user',
                      '', '[]', '[]', '2026-08-01T00:00:02Z', 'withdrawn');
                 INSERT INTO camp_message_delivery(message_id, recipient_agent_id, status)
                 VALUES ('message-2', 'agent_1', 'waiting');
@@ -3211,7 +3211,7 @@ mod slow_tests {
                         id, camp_id, camp_message_id, position, display_name, media_type,
                         byte_size, content_digest, storage_path, preview_kind,
                         created_by_type, created_by_id, created_at
-                    ) VALUES (?1, 'rvcamp_01h47kvsy5fk1shh6w1g60eecf', 'message-1', ?2, ?3, ?4, 10,
+                    ) VALUES (?1, 'loomcamp_01h47kvsy5fk1shh6w1g60eecf', 'message-1', ?2, ?3, ?4, 10,
                                'sha256:attachment', ?5, 'none', 'user', 'local_user',
                                '2026-08-01T00:00:00Z')
                     "#,
@@ -3228,12 +3228,12 @@ mod slow_tests {
 
         let transaction = connection.transaction().unwrap();
         let target = ThreadTarget {
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             fence: MessageFence::Current { boundary: 1 },
             viewer_agent_id: "agent_1".to_string(),
         };
         let run = AuthenticatedTeamToolRun {
-            camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+            camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
             agent_id: "agent_1".to_string(),
             agent_run_id: "run-1".to_string(),
             execution_epoch: 1,
@@ -3512,7 +3512,7 @@ mod slow_tests {
             .map(|sequence| MessageRow {
                 member_names: BTreeMap::new(),
                 id: format!("message-{sequence}"),
-                camp_id: "rvcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
+                camp_id: "loomcamp_01h47kvsy5fk1shh6w1g60eecf".to_string(),
                 sequence,
                 author_type: "user".to_string(),
                 author_id: "local_user".to_string(),
@@ -3529,7 +3529,7 @@ mod slow_tests {
             &target,
             rows,
             json!({
-                "threadId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
+                "threadId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
                 "mode": "timeline",
                 "direction": "after",
                 "items": [],

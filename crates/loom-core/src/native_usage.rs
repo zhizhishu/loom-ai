@@ -1932,7 +1932,7 @@ mod tests {
         );
         assert_eq!(
             kimi_workspace_key(
-                "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/rovai-observable-kimi-code-cli-QmbRQg/workspace"
+                "/private/var/folders/pm/zmpfxggd0glcm8vx3p3y3mmr0000gq/T/loom-observable-kimi-code-cli-QmbRQg/workspace"
             ),
             "wd_workspace_cbe2b4c8286f"
         );
@@ -2193,7 +2193,7 @@ mod tests {
             Dialect::Minimax,
         ] {
             let root =
-                std::env::temp_dir().join(format!("rovai-native-usage-{}", uuid::Uuid::new_v4()));
+                std::env::temp_dir().join(format!("loom-native-usage-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&root).unwrap();
             let root = fs::canonicalize(root).unwrap();
             let path = if matches!(dialect, Dialect::Minimax) {
@@ -2504,7 +2504,7 @@ mod tests {
             fs::remove_dir_all(root).unwrap();
         }
         let kiro_root =
-            std::env::temp_dir().join(format!("rovai-kiro-window-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-kiro-window-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&kiro_root).unwrap();
         let mut native = json!({"session_id":"native-session","cwd":"/workspace","session_state":{"rts_model_state":{"model_info":{"model_id":"native-model","context_window_tokens":196000},"context_usage_percentage":7.7}},"text":"PRIVATE_KIRO_CANARY"});
         let path = kiro_root.join("native-session.json");
@@ -2561,7 +2561,7 @@ mod tests {
         }
         fs::remove_dir_all(kiro_root).unwrap();
         let root =
-            std::env::temp_dir().join(format!("rovai-trae-identity-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-trae-identity-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("events.jsonl");
         let baseline = || {
@@ -2623,7 +2623,7 @@ mod tests {
     #[test]
     fn opencode_metadata_excludes_old_pending_child_and_repeated_calls() {
         let root =
-            std::env::temp_dir().join(format!("rovai-native-opencode-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-native-opencode-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let path = root.join("opencode.db");

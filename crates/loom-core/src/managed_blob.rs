@@ -1110,7 +1110,7 @@ mod tests {
     #[test]
     fn targeted_gc_uses_detach_time_and_rechecks_all_foreign_key_references() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-managed-blob-targeted-gc-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-managed-blob-targeted-gc-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         let store = ManagedBlobStore::new(&directory);
         let unowned = store
@@ -1254,7 +1254,7 @@ mod tests {
     #[test]
     fn gc_recovery_restores_rolled_back_quarantine_and_removes_committed_quarantine() {
         let directory =
-            std::env::temp_dir().join(format!("rovai-managed-blob-gc-recovery-{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-managed-blob-gc-recovery-{}", Uuid::new_v4()));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);
         let store = ManagedBlobStore::new(&directory);
         let candidate = store
@@ -1295,7 +1295,7 @@ mod tests {
     #[test]
     fn gc_recovery_removes_uncommitted_candidate_write_artifacts() {
         let directory = std::env::temp_dir().join(format!(
-            "rovai-managed-blob-write-recovery-{}",
+            "loom-managed-blob-write-recovery-{}",
             Uuid::new_v4()
         ));
         let mut database = crate::test_support::fresh_schema_database_fast_at(&directory);

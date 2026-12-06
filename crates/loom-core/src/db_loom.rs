@@ -423,7 +423,7 @@ mod tests {
         database
             .connection()
             .query_row(
-                "SELECT projection_schema_version FROM rovai_data_contract WHERE singleton=1",
+                "SELECT projection_schema_version FROM loom_data_contract WHERE singleton=1",
                 [],
                 |row| row.get(0),
             )

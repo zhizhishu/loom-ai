@@ -305,7 +305,7 @@ print("" if row is None else row[0] + "\n" + row[1])
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .arg("mission_b6")
         .output()
         .context("could not read the workspace")?;
@@ -330,7 +330,7 @@ print(host[0] if host else "")
     let output = Command::new("python3")
         .arg("-c")
         .arg(script)
-        .arg(data_dir.join("rovai.sqlite"))
+        .arg(data_dir.join("loom.sqlite"))
         .output()
         .context("could not read the execution host")?;
     let host = String::from_utf8(output.stdout)?.trim().to_owned();
@@ -362,7 +362,7 @@ fn spawn_server(
         .stdout(Stdio::from(fs::File::create(stdout)?))
         .stderr(Stdio::from(fs::File::create(stderr)?))
         .spawn()
-        .context("failed to start rovai-server")
+        .context("failed to start loom-server")
 }
 
 #[cfg(target_os = "linux")]
@@ -407,13 +407,13 @@ fn wait_listener(
             .is_some()
         {
             bail!(
-                "rovai-server exited before listening\n{}",
+                "loom-server exited before listening\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }
         if started.elapsed() > limit {
             bail!(
-                "rovai-server did not publish a listener\n{}",
+                "loom-server did not publish a listener\n{}",
                 fs::read_to_string(server_err).unwrap_or_default()
             );
         }

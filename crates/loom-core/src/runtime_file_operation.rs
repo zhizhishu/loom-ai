@@ -249,7 +249,7 @@ mod tests {
             Path::new(&absolute_test_path("/repo")),
             Some("qoder-cli"),
             Some(Path::new(&absolute_test_path(
-                "/rovai/runtime/builtin-tools/process/run-tmp",
+                "/loom/runtime/builtin-tools/process/run-tmp",
             ))),
         )
         .expect("candidate should exist")
@@ -258,17 +258,17 @@ mod tests {
 
         for (path, expected) in [
             (
-                absolute_test_path("/rovai/runtime/builtin-tools/process/run-tmp"),
+                absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp"),
                 Err(RUNTIME_FILE_OPERATION_MANAGED_OUTPUT_ROOT),
             ),
             (
-                absolute_test_path("/rovai/runtime/builtin-tools/process/run-tmp/report.html"),
+                absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp/report.html"),
                 Err(RUNTIME_FILE_OPERATION_MANAGED_OUTPUT_ROOT),
             ),
             (
-                absolute_test_path("/rovai/runtime/builtin-tools/process/run-tmp-copy/report.html"),
+                absolute_test_path("/loom/runtime/builtin-tools/process/run-tmp-copy/report.html"),
                 Ok(absolute_test_path(
-                    "/rovai/runtime/builtin-tools/process/run-tmp-copy/report.html",
+                    "/loom/runtime/builtin-tools/process/run-tmp-copy/report.html",
                 )),
             ),
         ] {
@@ -285,7 +285,7 @@ mod tests {
                 Path::new(&absolute_test_path("/repo")),
                 Some("qoder-cli"),
                 Some(Path::new(&absolute_test_path(
-                    "/rovai/runtime/builtin-tools/process/run-tmp",
+                    "/loom/runtime/builtin-tools/process/run-tmp",
                 ))),
             )
             .expect("candidate should exist")

@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn intent_is_idempotent_and_cancellation_fences_consumption() {
         let data = std::env::temp_dir().join(format!(
-            "rovai-runtime-resolution-test-{}",
+            "loom-runtime-resolution-test-{}",
             uuid::Uuid::new_v4()
         ));
         let mut database = Database::open(&data).unwrap();
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn recoverable_intents_survive_database_reopen() {
         let data = std::env::temp_dir().join(format!(
-            "rovai-runtime-resolution-reopen-test-{}",
+            "loom-runtime-resolution-reopen-test-{}",
             uuid::Uuid::new_v4()
         ));
         let intent_id = "pending-execution:command-2";
@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn failed_intents_become_recoverable_only_after_their_backoff_expires() {
         let data = std::env::temp_dir().join(format!(
-            "rovai-runtime-resolution-backoff-test-{}",
+            "loom-runtime-resolution-backoff-test-{}",
             uuid::Uuid::new_v4()
         ));
         let mut database = Database::open(&data).unwrap();

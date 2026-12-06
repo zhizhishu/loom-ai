@@ -44,7 +44,7 @@ use url::Url;
 use crate::{
     acp::CompletedAcpAction,
     builtin_tool_runtime::{BuiltinToolProcessConfig, BuiltinToolProcessConfigFactory},
-    builtin_tool_transport::ROVAI_ATTACHMENT_OUTPUT_DIR_ENV,
+    builtin_tool_transport::LOOM_ATTACHMENT_OUTPUT_DIR_ENV,
     loom::LiveClaim,
     runtime_fleet::{
         AgentRuntimeFleetManager, FleetAcquireRequest, FleetReleaseDisposition,
@@ -56,7 +56,7 @@ use crate::{
 use super::{
     PI_COMMAND_TIMEOUT, PI_HOST_EXTENSION_VERSION, PI_MAX_INBOUND_RECORD_BYTES,
     PI_MAX_OUTBOUND_RECORD_BYTES, PI_PROTOCOL_VERSION, REMOTE_GRANT_REFRESH_BUDGET,
-    REMOTE_LIVENESS_PROBE_INTERVAL, ROVAI_GRANT_REISSUE_COMMAND, PiFileAccessMode, PiFileGrant,
+    REMOTE_LIVENESS_PROBE_INTERVAL, LOOM_GRANT_REISSUE_COMMAND, PiFileAccessMode, PiFileGrant,
     PiIncoming, PiTransportFailure, PI_LOOM_TOOL_NAME, mode_from_permissions, now_epoch_ms,
     assistant_message_text, completed_action, read_jsonl_record, value_id,
 };
@@ -309,7 +309,7 @@ impl PiManagedContextUsage {
             native_prompt_id: owner.native_prompt_id,
             delivery_id: owner.delivery_id,
             sequence,
-            message: json!({"type":"rovai.context_usage", "usedTokens":self.used_tokens,
+            message: json!({"type":"loom.context_usage", "usedTokens":self.used_tokens,
                 "windowTokens":self.window_tokens, "provider":self.provider, "modelId":self.model_id}),
         }
     }
@@ -697,7 +697,7 @@ impl PiHost {
             .join("host-config")
             .join(&host_instance_id);
         create_private_directory(&config_root)?;
-        let extension_path = config_root.join("rovai-pi-host.ts");
+        let extension_path = config_root.join("loom-pi-host.ts");
         write_private_file(&extension_path, MANAGED_HOST_EXTENSION.as_bytes())?;
         write_private_file(&config_root.join(QUESTION_EXTENSION_NAME), QUESTION_EXTENSION.as_bytes())?;
         // The managed Host extension imports the workflow bridge from this same private directory. It is
@@ -708,7 +708,7 @@ impl PiHost {
             super::MANAGED_WORKFLOW_TOOL_EXTENSION.as_bytes(),
         )?;
         // The managed share bridge is imported the same way and follows the same rule: written for
-        // every policy, registering only when the grant carries `rovai_share_page`.
+        // every policy, registering only when the grant carries `loom_share_page`.
         write_private_file(
             &config_root.join(super::MANAGED_SHARE_TOOL_EXTENSION_NAME),
             super::MANAGED_SHARE_TOOL_EXTENSION.as_bytes(),
@@ -769,7 +769,7 @@ impl PiHost {
         // The managed bridge writes readback copies here. It is the Run's existing
         // `attachmentOutputRoot`, never the process-private run directory.
         if let Some(output_root) = launch.attachment_output_root {
-            command.env(ROVAI_ATTACHMENT_OUTPUT_DIR_ENV, node_path(output_root));
+            command.env(LOOM_ATTACHMENT_OUTPUT_DIR_ENV, node_path(output_root));
         }
         let entry = managed_mcp.as_ref().map_or(extension_path.as_path(), |(_, _, entry)| entry.as_path());
         append_host_arguments(
@@ -783,10 +783,10 @@ impl PiHost {
         append_session_directory_argument(&mut command, launch.session_dir);
         append_initial_session_argument(&mut command, launch.initial_session_file);
         command
-            .env("ROVAI_PI_HOST_BINDING_FILE", node_path(&binding_path))
+            .env("LOOM_PI_HOST_BINDING_FILE", node_path(&binding_path))
             .env("PI_TELEMETRY", "0");
         if let Some((_, _, grant_path)) = &file_access {
-            command.env("ROVAI_PI_FILE_GRANT_FILE", node_path(grant_path));
+            command.env("LOOM_PI_FILE_GRANT_FILE", node_path(grant_path));
         }
         if let Some(purge) = &prepared_purge {
             command.env("LOOM_PI_PURGE_BINDING_FILE", node_path(&purge.binding_path));
@@ -1124,7 +1124,7 @@ impl PiHost {
         if message.get("type").and_then(Value::as_str) == Some("extension_ui_request")
             && message.get("method").and_then(Value::as_str) == Some("setStatus")
             && message.get("statusKey").and_then(Value::as_str)
-                == Some("rovai-managed-context-usage")
+                == Some("loom-managed-context-usage")
         {
             let Some(binding) = self.binding_document.read().await.clone() else {
                 return;
@@ -1171,7 +1171,7 @@ impl PiHost {
         }
         if message.get("type").and_then(Value::as_str) == Some("extension_ui_request")
             && message.get("method").and_then(Value::as_str) == Some("setStatus")
-            && message.get("statusKey").and_then(Value::as_str) == Some("rovai-managed-failure")
+            && message.get("statusKey").and_then(Value::as_str) == Some("loom-managed-failure")
         {
             self.emit_diagnostic(
                 "activation",
@@ -1186,7 +1186,7 @@ impl PiHost {
         if message.get("type").and_then(Value::as_str) == Some("extension_ui_request")
             && message.get("method").and_then(Value::as_str) == Some("setStatus")
             && message.get("statusKey").and_then(Value::as_str)
-                == Some("rovai-managed-session-state")
+                == Some("loom-managed-session-state")
         {
             let result = self.capture_managed_session_state(&message).await;
             if result.is_err() {
@@ -1197,7 +1197,7 @@ impl PiHost {
         if message.get("type").and_then(Value::as_str) == Some("extension_ui_request")
             && message.get("method").and_then(Value::as_str) == Some("setStatus")
             && message.get("statusKey").and_then(Value::as_str)
-                == Some("rovai-managed-guard-state")
+                == Some("loom-managed-guard-state")
         {
             let result = self.capture_managed_guard_state(&message).await;
             if result.is_err() {
@@ -1263,7 +1263,7 @@ impl PiHost {
         if !self.is_alive() {
             bail!("Pi RPC Host is not alive");
         }
-        let id = format!("rovai-pi-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        let id = format!("loom-pi-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         let mut command = fields.as_object().cloned().unwrap_or_default();
         command.insert("id".to_string(), Value::String(id.clone()));
         command.insert("type".to_string(), Value::String(command_type.to_string()));
@@ -1893,7 +1893,7 @@ impl PiHost {
         let payload = serde_json::to_string(patch).context("remote grant refresh payload")?;
         anyhow::ensure!(!payload.contains('\n'), "remote grant refresh payload must be one line");
         let response = self
-            .command("prompt", json!({"message": format!("/{} {}", ROVAI_GRANT_REISSUE_COMMAND, payload)}))
+            .command("prompt", json!({"message": format!("/{} {}", LOOM_GRANT_REISSUE_COMMAND, payload)}))
             .await?;
         anyhow::ensure!(
             response.get("command").and_then(Value::as_str) == Some("prompt"),
@@ -1907,7 +1907,7 @@ impl PiHost {
 
     /// Verified readback of the refreshed grant: the extension republishes the guard
     /// acknowledgement after the atomic rewrite, and this Host captures every
-    /// `rovai-managed-guard-state` status message mid-stream. Unverified within the budget answers
+    /// `loom-managed-guard-state` status message mid-stream. Unverified within the budget answers
     /// `false` — the caller then fails closed to the between-turn replacement.
     async fn await_remote_grant_ack(&self, patch: &Value, budget: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + budget;
@@ -2629,7 +2629,7 @@ impl PiRuntime {
                 return Ok(false);
             }
             // Controlled NATIVE refresh: the managed Host extension owns the grant file and a
-            // `/rovai_grant_reissue` command over the EXISTING prompt RPC. Pi intercepts `/`
+            // `/loom_grant_reissue` command over the EXISTING prompt RPC. Pi intercepts `/`
             // commands in the prompt preflight, so delivery can never queue a business prompt,
             // and the rewrite lands mid-turn — the shared guard re-reads the file before every
             // tool decision.
@@ -2756,7 +2756,7 @@ pub struct PiMcpProjection {
 }
 
 // One explicitly loaded entry owns the platform host and the selected MCP tools.
-const MANAGED_MCP_ENTRY: &str = "import host from \"./rovai-pi-host.ts\";\nimport mcp from \"./managed-mcp.bundle.mjs\";\nexport default async function (pi) { host(pi); await mcp(pi); }\n";
+const MANAGED_MCP_ENTRY: &str = "import host from \"./loom-pi-host.ts\";\nimport mcp from \"./managed-mcp.bundle.mjs\";\nexport default async function (pi) { host(pi); await mcp(pi); }\n";
 
 pub struct PiAgentRunRuntimeRequest<'a> {
     pub agent_run_id: &'a str,
@@ -2786,7 +2786,7 @@ pub struct PiAgentRunRuntimeRequest<'a> {
     /// This Run's durable Camp attachment output root (`attachment_authorization.output_root`).
     ///
     /// The managed workflow bridge writes its generated readback copies there instead of into the
-    /// process-private `ROVAI_RUN_TMP`, which is retired with the Run and would leave a group
+    /// process-private `LOOM_RUN_TMP`, which is retired with the Run and would leave a group
     /// attachment's `sourcePath` dangling. It is handed to the Host as one environment value; it is
     /// not a new grant, a new record field or a wire change.
     pub attachment_output_root: &'a Path,
@@ -3308,7 +3308,7 @@ pub(crate) struct PiMachineReadyProbe {
 }
 
 async fn spawn_probe_host(executable: &Path) -> Result<(Arc<PiHost>, PiProbeRootCleanup)> {
-    let probe_root = std::env::temp_dir().join(format!("rovai-pi-probe-{}", uuid::Uuid::new_v4()));
+    let probe_root = std::env::temp_dir().join(format!("loom-pi-probe-{}", uuid::Uuid::new_v4()));
     let _probe_root_cleanup = PiProbeRootCleanup(probe_root.clone());
     let private_runtime_dir = probe_root.join("private");
     let session_dir = probe_root.join("sessions");
@@ -3316,7 +3316,7 @@ async fn spawn_probe_host(executable: &Path) -> Result<(Arc<PiHost>, PiProbeRoot
     create_private_directory(&session_dir)?;
     let initial_session_file = session_dir.join("machine-ready-session.jsonl");
     write_private_file(&initial_session_file, b"")?;
-    let bootstrap = "Rovai Pi no-Prompt Machine Ready probe.".to_string();
+    let bootstrap = "LOOM Pi no-Prompt Machine Ready probe.".to_string();
     let seed = PiBindingSeed {
         agent_run_id: uuid::Uuid::new_v4().to_string(),
         execution_epoch: 1,
@@ -3899,7 +3899,7 @@ pub(crate) fn write_pi_mcp_document(
 
 /// The exact environment the managed extension reads, with Node-consumable spelling.
 ///
-/// `ROVAI_PI_MCP_ROOT` is the private config root and `ROVAI_PI_MCP_FILE` is the
+/// `LOOM_PI_MCP_ROOT` is the private config root and `LOOM_PI_MCP_FILE` is the
 /// document inside it: the extension re-resolves both and refuses anything that
 /// escapes the root, so stripping the Windows verbatim prefix does not relax
 /// containment. The workspace is the prepared execution root, never a guess.
@@ -3910,10 +3910,10 @@ pub(crate) fn pi_mcp_environment(
     workspace_root: &Path,
 ) -> Vec<(&'static str, String)> {
     vec![
-        ("ROVAI_PI_MCP_FILE", node_path(document_path)),
-        ("ROVAI_PI_MCP_DIGEST", document_digest.to_string()),
-        ("ROVAI_PI_MCP_ROOT", node_path(config_root)),
-        ("ROVAI_PI_MCP_WORKSPACE", node_path(workspace_root)),
+        ("LOOM_PI_MCP_FILE", node_path(document_path)),
+        ("LOOM_PI_MCP_DIGEST", document_digest.to_string()),
+        ("LOOM_PI_MCP_ROOT", node_path(config_root)),
+        ("LOOM_PI_MCP_WORKSPACE", node_path(workspace_root)),
     ]
 }
 
@@ -4000,7 +4000,7 @@ mod tests {
     // Pure Session validators and Unix-only fake Hosts do not exercise this I/O.
     #[test]
     fn private_files_support_empty_probe_sessions_and_atomic_binding_replacement() {
-        let root = std::env::temp_dir().join(format!("rovai-pi-private-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("loom-pi-private-{}", uuid::Uuid::new_v4()));
         let result = (|| -> Result<()> {
             #[cfg(windows)]
             {
@@ -4232,9 +4232,9 @@ write_session() {
 }
 
 emit_managed_session_state() {
-  host_instance_id=$(/usr/bin/sed -n 's/.*"hostInstanceId":"\([^"]*\)".*/\1/p' "$ROVAI_PI_HOST_BINDING_FILE")
-  host_binding_generation=$(/usr/bin/sed -n 's/.*"hostBindingGeneration":\([0-9][0-9]*\).*/\1/p' "$ROVAI_PI_HOST_BINDING_FILE")
-  event=$(printf '{"type":"extension_ui_request","method":"setStatus","statusKey":"rovai-managed-session-state","statusText":"{\\"schemaVersion\\":3,\\"extensionVersion\\":\\"rovai-pi-host-v13\\",\\"hostInstanceId\\":\\"%s\\",\\"hostBindingGeneration\\":%s,\\"sessionId\\":\\"%s\\",\\"sessionFile\\":\\"%s\\",\\"cwd\\":\\"%s\\"}"}' "$host_instance_id" "$host_binding_generation" "$session_id" "$session_file" "$PWD")
+  host_instance_id=$(/usr/bin/sed -n 's/.*"hostInstanceId":"\([^"]*\)".*/\1/p' "$LOOM_PI_HOST_BINDING_FILE")
+  host_binding_generation=$(/usr/bin/sed -n 's/.*"hostBindingGeneration":\([0-9][0-9]*\).*/\1/p' "$LOOM_PI_HOST_BINDING_FILE")
+  event=$(printf '{"type":"extension_ui_request","method":"setStatus","statusKey":"loom-managed-session-state","statusText":"{\\"schemaVersion\\":3,\\"extensionVersion\\":\\"loom-pi-host-v13\\",\\"hostInstanceId\\":\\"%s\\",\\"hostBindingGeneration\\":%s,\\"sessionId\\":\\"%s\\",\\"sessionFile\\":\\"%s\\",\\"cwd\\":\\"%s\\"}"}' "$host_instance_id" "$host_binding_generation" "$session_id" "$session_file" "$PWD")
   printf '%s\n' "$event" >> "$event_log"
   printf '%s\n' "$event"
 }
@@ -4325,7 +4325,7 @@ done
     #[tokio::test]
     async fn machine_ready_probe_never_sends_a_prompt_or_waits_for_agent_events() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-pi-machine-ready-fixture-{}",
+            "loom-pi-machine-ready-fixture-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -4433,7 +4433,7 @@ done
     #[tokio::test]
     async fn empty_native_model_catalog_is_rejected_without_a_false_ready() {
         let root = std::env::temp_dir().join(format!(
-            "rovai-pi-empty-catalog-fixture-{}",
+            "loom-pi-empty-catalog-fixture-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -4451,7 +4451,7 @@ done
         // The diagnostic names the Core-owned isolated probe root, so an empty
         // catalog is attributable without reading inherited user configuration.
         assert!(
-            catalog_error.contains("rovai-pi-probe-"),
+            catalog_error.contains("loom-pi-probe-"),
             "the diagnostic names the isolated probe root: {catalog_error}"
         );
         assert!(
@@ -4484,7 +4484,7 @@ done
     #[tokio::test]
     async fn activation_preserves_same_model_thinking_and_strictly_verifies_overrides() {
         let root =
-            std::env::temp_dir().join(format!("rovai-pi-activation-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-pi-activation-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let executable = write_pi_host_fixture(&root);
         let (host, _probe_root) = spawn_probe_host(&executable).await.unwrap();
@@ -4618,7 +4618,7 @@ done
     #[tokio::test]
     async fn activation_falls_back_to_current_managed_loom_model_after_catalog_rotation() {
         let root =
-            std::env::temp_dir().join(format!("rovai-pi-catalog-rotation-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-pi-catalog-rotation-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let executable = write_pi_host_fixture(&root);
         let (host, _probe_root) = spawn_probe_host(&executable).await.unwrap();
@@ -4669,7 +4669,7 @@ done
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "rovai-pi-abort-correlation-fixture-{}",
+            "loom-pi-abort-correlation-fixture-{}",
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&root).unwrap();
@@ -4959,7 +4959,7 @@ done
     async fn inbound_image_frames_preserve_host_health_and_typed_loss() {
         for exit_case in ["oversize", "protocol", "eof"] {
             let root =
-                std::env::temp_dir().join(format!("rovai-pi-frame-{}", uuid::Uuid::new_v4()));
+                std::env::temp_dir().join(format!("loom-pi-frame-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
             let executable = write_pi_host_fixture(&root);
             let seed = PiBindingSeed {
@@ -5097,7 +5097,7 @@ done
 
     #[test]
     fn host_launch_adds_probe_session_arguments_only_when_explicitly_requested() {
-        let session_dir = std::env::temp_dir().join("rovai-pi-probe-session-argument");
+        let session_dir = std::env::temp_dir().join("loom-pi-probe-session-argument");
         let session_file = session_dir.join("machine-ready-session.jsonl");
         let mut production = Command::new("pi");
         append_session_directory_argument(&mut production, None);
@@ -5124,7 +5124,7 @@ done
 
     #[test]
     fn production_host_launch_preserves_pi_native_resources() {
-        let extension = Path::new("/private/rovai-pi-host-v13.ts");
+        let extension = Path::new("/private/loom-pi-host-v13.ts");
         let mut production = Command::new("pi");
         append_host_arguments(&mut production, extension, None, None);
         let production_args = production
@@ -5141,7 +5141,7 @@ done
                 "--approve",
                 "--no-extensions",
                 "--extension",
-                "/private/rovai-pi-host-v13.ts",
+                "/private/loom-pi-host-v13.ts",
                 "--extension",
                 "/private/ask-user-question.mjs",
             ]
@@ -5159,12 +5159,12 @@ done
 
     #[test]
     fn guarded_host_launch_adds_only_the_granted_tools_and_the_managed_guard() {
-        let extension = Path::new("/private/rovai-pi-host-v13.ts");
-        let guard = Path::new("/private/rovai-pi-file-guard.ts");
+        let extension = Path::new("/private/loom-pi-host-v13.ts");
+        let guard = Path::new("/private/loom-pi-file-guard.ts");
         // One table over the exact frozen tool sets Core can emit; the joined spelling is what the
         // Host receives, so it is asserted verbatim. The workflow set adds exactly the two managed
         // business tools and still carries the three native file tools.
-        for tools in ["read", "read,write,edit", "read,write,edit,rovai_loom,rovai_share_page"] {
+        for tools in ["read", "read,write,edit", "read,write,edit,loom_loom,loom_share_page"] {
             let mut production = Command::new("pi");
             append_host_arguments(&mut production, extension, Some((guard, tools)), None);
             let production_args = production
@@ -5183,9 +5183,9 @@ done
                     "--tools",
                     &format!("{tools},ask_user_question"),
                     "--extension",
-                    "/private/rovai-pi-file-guard.ts",
+                    "/private/loom-pi-file-guard.ts",
                     "--extension",
-                    "/private/rovai-pi-host-v13.ts",
+                    "/private/loom-pi-host-v13.ts",
                     "--extension",
                     "/private/ask-user-question.mjs",
                 ]
@@ -5211,7 +5211,7 @@ done
     #[test]
     fn guarded_host_reuse_key_carries_the_claim_fence_it_was_issued_under() {
         let workspace = std::env::temp_dir()
-            .join(format!("rovai-pi-host-claim-key-{}", uuid::Uuid::new_v4()));
+            .join(format!("loom-pi-host-claim-key-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&workspace).unwrap();
         let now = now_epoch_ms();
         let build = |claim: Option<&LiveClaim>| {
@@ -5307,10 +5307,10 @@ done
     // prove how an upstream binary interprets the captured Windows cwd.
     #[cfg(windows)]
     #[tokio::test]
-    #[ignore = "requires native Pi via ROVAI_PI_STARTUP_SMOKE_EXE and an isolated ROVAI_PI_STARTUP_SMOKE_ROOT/PI_CODING_AGENT_DIR"]
+    #[ignore = "requires native Pi via LOOM_PI_STARTUP_SMOKE_EXE and an isolated LOOM_PI_STARTUP_SMOKE_ROOT/PI_CODING_AGENT_DIR"]
     async fn native_pi_host_starts_with_canonical_workspace() -> Result<()> {
-        let executable = PathBuf::from(std::env::var("ROVAI_PI_STARTUP_SMOKE_EXE")?);
-        let root = PathBuf::from(std::env::var("ROVAI_PI_STARTUP_SMOKE_ROOT")?);
+        let executable = PathBuf::from(std::env::var("LOOM_PI_STARTUP_SMOKE_EXE")?);
+        let root = PathBuf::from(std::env::var("LOOM_PI_STARTUP_SMOKE_ROOT")?);
         let agent_dir = PathBuf::from(std::env::var("PI_CODING_AGENT_DIR")?);
         anyhow::ensure!(root.is_absolute() && agent_dir == root.join("agent"));
         anyhow::ensure!(executable.extension().is_some_and(|ext| ext == "exe"));
@@ -5363,7 +5363,7 @@ done
     #[test]
     fn prompt_images_keep_authorized_order_mime_and_exact_bytes() {
         let root =
-            std::env::temp_dir().join(format!("rovai-pi-prompt-images-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-pi-prompt-images-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let png = root.join("one.bin");
         let text = root.join("notes.txt");
@@ -5400,7 +5400,7 @@ done
     #[test]
     fn session_header_scan_and_missing_exact_target_are_classified_without_text_guessing() {
         let root =
-            std::env::temp_dir().join(format!("rovai-pi-session-scan-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-pi-session-scan-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let id = "00000000-0000-4000-8000-000000000077";
         let session = root.join("session.jsonl");
@@ -5473,7 +5473,7 @@ done
     #[test]
     fn managed_session_path_comparison_accepts_a_future_regular_file() {
         let root =
-            std::env::temp_dir().join(format!("rovai-pi-future-session-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("loom-pi-future-session-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let future = root.join("session.jsonl");
 
@@ -5502,7 +5502,7 @@ done
     #[tokio::test]
     #[ignore = "requires a qualified local Pi installation and native configuration"]
     async fn real_pi_machine_ready_smoke() {
-        let executable = std::env::var_os("ROVAI_REAL_PI_EXECUTABLE")
+        let executable = std::env::var_os("LOOM_REAL_PI_EXECUTABLE")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/opt/homebrew/bin/pi"));
         let observation = machine_ready_probe(&executable).await.unwrap();
