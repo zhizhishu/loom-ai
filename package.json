@@ -1,5 +1,5 @@
 {
-  "name": "rovai-ai",
+  "name": "loom-ai",
   "productName": "LOOM",
   "version": "0.1.0",
   "private": true,
@@ -21,6 +21,7 @@
     "docs:check": "pnpm docs:check:version && pnpm docs:check:decisions",
     "skills:check": "node scripts/check-skills.mjs",
     "skills:test": "node --test scripts/lib/skill-authoring.test.mjs",
+    "brand:check": "node scripts/check-brand-clean.mjs",
     "core:build": "node scripts/build-core.mjs --release",
     "core:build:debug": "node scripts/build-core.mjs",
     "core:build:macos:arm64": "node scripts/build-core.mjs --release --target-key macos-arm64",
@@ -46,7 +47,7 @@
     "build:windows:x64": "pnpm core:build:windows:x64 && pnpm build:desktop",
     "typecheck": "tsc --noEmit",
     "test:electron-sandbox-capability": "node --test scripts/lib/electron-sandbox-capability.test.mjs",
-    "test:desktop-bridge": "node --test scripts/lib/rovai-request-context-bridge.test.mjs",
+    "test:desktop-bridge": "node --test scripts/lib/loom-request-context-bridge.test.mjs",
     "test:window-close": "node --test scripts/lib/window-close-guard.test.mjs",
     "test:windows-close": "node --test scripts/lib/windows-window-close.test.mjs",
     "test:desktop:integration": "pnpm test:desktop-bridge && pnpm test:window-close && pnpm test:html-preview && pnpm test:release-notes-ui",
@@ -65,7 +66,7 @@
     "smoke:acp-runtime": "pnpm core:build:debug && node scripts/smoke-acp-runtime.mjs",
     "smoke:trae-cold-resume": "pnpm core:build:debug && node scripts/smoke-trae-cold-resume.mjs",
     "smoke:pi-runtime": "pnpm core:build:debug && node scripts/smoke-pi-runtime.mjs",
-    "smoke:grok-cold-resume": "pnpm core:build:debug && ROVAI_COLD_RESUME_ADAPTER=grok-build node scripts/smoke-trae-cold-resume.mjs",
+    "smoke:grok-cold-resume": "pnpm core:build:debug && LOOM_COLD_RESUME_ADAPTER=grok-build node scripts/smoke-trae-cold-resume.mjs",
     "smoke:claude-runtime": "pnpm core:build:debug && node scripts/smoke-claude-runtime.mjs",
     "smoke:grok-runtime": "node scripts/probe-grok-runtime.mjs",
     "smoke:antigravity-runtime": "pnpm core:build:debug && node scripts/smoke-antigravity-runtime.mjs",
@@ -113,8 +114,8 @@
     "accept:structured-mentions-ui": "node scripts/accept-structured-mentions-ui.mjs",
     "accept:task-card-ui": "node scripts/accept-task-card-ui.mjs",
     "accept:runtime-activity-ui": "node scripts/accept-runtime-activity-ui.mjs",
-    "accept:world-map-ui": "ROVAI_RUNTIME_ACTIVITY_ACCEPT_WORLD_MAP_ONLY=1 node scripts/accept-runtime-activity-ui.mjs",
-    "accept:conversation-drop-zone-ui": "ROVAI_RUNTIME_ACTIVITY_ACCEPT_DROP_ZONE_ONLY=1 node scripts/accept-runtime-activity-ui.mjs",
+    "accept:world-map-ui": "LOOM_RUNTIME_ACTIVITY_ACCEPT_WORLD_MAP_ONLY=1 node scripts/accept-runtime-activity-ui.mjs",
+    "accept:conversation-drop-zone-ui": "LOOM_RUNTIME_ACTIVITY_ACCEPT_DROP_ZONE_ONLY=1 node scripts/accept-runtime-activity-ui.mjs",
     "accept:planned-shutdown": "node scripts/accept-planned-shutdown.mjs",
     "accept:network-recovery": "cargo build --package loom-core --bins && node scripts/accept-network-interruption-recovery.mjs",
     "accept:windows:installer-shutdown": "node scripts/accept-windows-installer-shutdown.mjs",
@@ -224,7 +225,7 @@
     "vitest": "4.1.10"
   },
   "build": {
-    "appId": "ai.rovai.desktop",
+    "appId": "ai.loom.desktop",
     "productName": "LOOM",
     "asar": true,
     "directories": {

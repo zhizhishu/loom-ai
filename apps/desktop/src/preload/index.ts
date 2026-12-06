@@ -54,7 +54,7 @@ ipcRenderer.on(APP_PREPARE_QUIT_CHANNEL, (event) => {
 })
 
 async function invokeHostWeb<T>(operation: string, input?: unknown): Promise<T> {
-  const transport = await ipcRenderer.invoke('rovai:host-web', operation, input) as LoomRequestTransport<T>
+  const transport = await ipcRenderer.invoke('loom:host-web', operation, input) as LoomRequestTransport<T>
   // Reuse the cloneable failure envelope: throwing in Main would prepend the
   // Electron remote-method exception and discard the domain error fields.
   if (transport.kind === 'failure') return Promise.reject(transport.failure)
@@ -63,19 +63,19 @@ async function invokeHostWeb<T>(operation: string, input?: unknown): Promise<T> 
 
 const api: LoomApi = {
   shortcuts: {
-    setTasksEnabled: (enabled) => ipcRenderer.invoke('rovai:shortcuts-tasks-enabled', enabled),
-    get: () => ipcRenderer.invoke('rovai:shortcuts-get'),
-    save: input => ipcRenderer.invoke('rovai:shortcuts-save', input),
-    setRecording: recording => ipcRenderer.invoke('rovai:shortcuts-recording', recording),
+    setTasksEnabled: (enabled) => ipcRenderer.invoke('loom:shortcuts-tasks-enabled', enabled),
+    get: () => ipcRenderer.invoke('loom:shortcuts-get'),
+    save: input => ipcRenderer.invoke('loom:shortcuts-save', input),
+    setRecording: recording => ipcRenderer.invoke('loom:shortcuts-recording', recording),
     onChanged(listener) {
       const handler = (_event: Electron.IpcRendererEvent, snapshot: import('@contracts').ShortcutPreferencesSnapshot): void => listener(snapshot)
-      ipcRenderer.on('rovai:shortcuts-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:shortcuts-changed', handler)
+      ipcRenderer.on('loom:shortcuts-changed', handler)
+      return () => ipcRenderer.removeListener('loom:shortcuts-changed', handler)
     },
     onMouseSide(listener) {
       const handler = (_event: Electron.IpcRendererEvent, side: import('@contracts').ShortcutMouseSide): void => listener(side)
-      ipcRenderer.on('rovai:shortcut-mouse', handler)
-      return () => ipcRenderer.removeListener('rovai:shortcut-mouse', handler)
+      ipcRenderer.on('loom:shortcut-mouse', handler)
+      return () => ipcRenderer.removeListener('loom:shortcut-mouse', handler)
     }
   },
   windowClose: createWindowCloseApi(ipcRenderer, process.platform),
@@ -90,20 +90,20 @@ const api: LoomApi = {
   // Main answers with its own `{ok,value}` / `{ok,code}` envelope, so the result
   // crosses the bridge as data instead of a rejected promise.
   remoteHost: {
-    list: () => ipcRenderer.invoke('rovai:remote-hosts', 'list'),
-    add: (input: { address: string; label?: string }) => ipcRenderer.invoke('rovai:remote-hosts', 'add', input),
-    remove: (input: { id: string }) => ipcRenderer.invoke('rovai:remote-hosts', 'remove', input),
-    open: (input: { id: string }) => ipcRenderer.invoke('rovai:remote-hosts', 'open', input)
+    list: () => ipcRenderer.invoke('loom:remote-hosts', 'list'),
+    add: (input: { address: string; label?: string }) => ipcRenderer.invoke('loom:remote-hosts', 'add', input),
+    remove: (input: { id: string }) => ipcRenderer.invoke('loom:remote-hosts', 'remove', input),
+    open: (input: { id: string }) => ipcRenderer.invoke('loom:remote-hosts', 'open', input)
   },
   nodes: {
-    list: () => ipcRenderer.invoke('rovai:nodes', 'list'),
-    pair: () => ipcRenderer.invoke('rovai:nodes', 'pair'),
-    revoke: (nodeId: string) => ipcRenderer.invoke('rovai:nodes', 'revoke', { nodeId }),
-    output: (runId: string, from: number) => ipcRenderer.invoke('rovai:nodes', 'output', { runId, from })
+    list: () => ipcRenderer.invoke('loom:nodes', 'list'),
+    pair: () => ipcRenderer.invoke('loom:nodes', 'pair'),
+    revoke: (nodeId: string) => ipcRenderer.invoke('loom:nodes', 'revoke', { nodeId }),
+    output: (runId: string, from: number) => ipcRenderer.invoke('loom:nodes', 'output', { runId, from })
   },
   async request<T>(method: CoreMethod, params?: unknown): Promise<T> {
     const transport = await ipcRenderer.invoke(
-      'rovai:request',
+      'loom:request',
       method,
       params
     ) as LoomRequestTransport<T>
@@ -116,8 +116,8 @@ const api: LoomApi = {
   },
   onEvent(listener: (event: CoreEvent) => void): () => void {
     const handler = (_event: Electron.IpcRendererEvent, value: CoreEvent): void => listener(value)
-    ipcRenderer.on('rovai:event', handler)
-    return () => ipcRenderer.removeListener('rovai:event', handler)
+    ipcRenderer.on('loom:event', handler)
+    return () => ipcRenderer.removeListener('loom:event', handler)
   },
   appLifecycle: {
     onPrepareQuit(listener) {
@@ -129,18 +129,18 @@ const api: LoomApi = {
   },
   supervisor: {
     getSnapshot() {
-      return ipcRenderer.invoke('rovai:supervisor-get-snapshot') as Promise<SupervisorSnapshot>
+      return ipcRenderer.invoke('loom:supervisor-get-snapshot') as Promise<SupervisorSnapshot>
     },
     retryFullCore() {
-      return ipcRenderer.invoke('rovai:supervisor-retry') as Promise<SupervisorSnapshot>
+      return ipcRenderer.invoke('loom:supervisor-retry') as Promise<SupervisorSnapshot>
     },
     onChanged(listener: (snapshot: SupervisorSnapshot) => void): () => void {
       const handler = (
         _event: Electron.IpcRendererEvent,
         snapshot: SupervisorSnapshot
       ): void => listener(snapshot)
-      ipcRenderer.on('rovai:supervisor-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:supervisor-changed', handler)
+      ipcRenderer.on('loom:supervisor-changed', handler)
+      return () => ipcRenderer.removeListener('loom:supervisor-changed', handler)
     }
   },
   userAutomation: {
@@ -149,212 +149,212 @@ const api: LoomApi = {
         _event: Electron.IpcRendererEvent,
         request: { threadId: string }
       ): void => listener(request)
-      ipcRenderer.on('rovai:user-automation-open-camp', handler)
-      return () => ipcRenderer.removeListener('rovai:user-automation-open-camp', handler)
+      ipcRenderer.on('loom:user-automation-open-camp', handler)
+      return () => ipcRenderer.removeListener('loom:user-automation-open-camp', handler)
     }
   },
   appearance: {
     get() {
-      return ipcRenderer.invoke('rovai:appearance-get') as Promise<AppearanceSnapshot>
+      return ipcRenderer.invoke('loom:appearance-get') as Promise<AppearanceSnapshot>
     },
     setPreference(preference: ThemePreference) {
-      return ipcRenderer.invoke('rovai:appearance-set', preference) as Promise<AppearanceSnapshot>
+      return ipcRenderer.invoke('loom:appearance-set', preference) as Promise<AppearanceSnapshot>
     },
     updatePreferences(preferences: Partial<AppearancePreferences>) {
-      return ipcRenderer.invoke('rovai:appearance-update', preferences) as Promise<AppearanceSnapshot>
+      return ipcRenderer.invoke('loom:appearance-update', preferences) as Promise<AppearanceSnapshot>
     },
     onChanged(listener: (snapshot: AppearanceSnapshot) => void): () => void {
       const handler = (
         _event: Electron.IpcRendererEvent,
         value: AppearanceSnapshot
       ): void => listener(value)
-      ipcRenderer.on('rovai:appearance-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:appearance-changed', handler)
+      ipcRenderer.on('loom:appearance-changed', handler)
+      return () => ipcRenderer.removeListener('loom:appearance-changed', handler)
     }
   },
   appUpdates: {
     setAutoCheck(enabled: boolean) {
-      return ipcRenderer.invoke('rovai:app-updates-set-auto-check', enabled)
+      return ipcRenderer.invoke('loom:app-updates-set-auto-check', enabled)
     },
     get() {
-      return ipcRenderer.invoke('rovai:app-updates-get')
+      return ipcRenderer.invoke('loom:app-updates-get')
     },
     check() {
-      return ipcRenderer.invoke('rovai:app-updates-check')
+      return ipcRenderer.invoke('loom:app-updates-check')
     },
     download() {
-      return ipcRenderer.invoke('rovai:app-updates-download')
+      return ipcRenderer.invoke('loom:app-updates-download')
     },
     install() {
-      return ipcRenderer.invoke('rovai:app-updates-install')
+      return ipcRenderer.invoke('loom:app-updates-install')
     },
     dismissPrompt(promptId: string) {
-      return ipcRenderer.invoke('rovai:app-updates-dismiss-prompt', promptId)
+      return ipcRenderer.invoke('loom:app-updates-dismiss-prompt', promptId)
     },
     onChanged(listener: (snapshot: AppUpdateSnapshot) => void): () => void {
       const handler = (
         _event: Electron.IpcRendererEvent,
         value: AppUpdateSnapshot
       ): void => listener(value)
-      ipcRenderer.on('rovai:app-updates-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:app-updates-changed', handler)
+      ipcRenderer.on('loom:app-updates-changed', handler)
+      return () => ipcRenderer.removeListener('loom:app-updates-changed', handler)
     }
   },
   desktopSession: {
     getStartupSnapshot() {
-      return ipcRenderer.invoke('rovai:desktop-session-get-startup')
+      return ipcRenderer.invoke('loom:desktop-session-get-startup')
     },
     getInterfaceLanguage() {
-      return ipcRenderer.invoke('rovai:desktop-session-get-interface-language')
+      return ipcRenderer.invoke('loom:desktop-session-get-interface-language')
     },
     commitRestorableLocation(location: RestorableLocation) {
-      return ipcRenderer.invoke('rovai:desktop-session-commit-location', location)
+      return ipcRenderer.invoke('loom:desktop-session-commit-location', location)
     }
   },
   currentUserProfile: {
-    get: () => ipcRenderer.invoke('rovai:current-user-profile-get'),
-    save: (profile) => ipcRenderer.invoke('rovai:current-user-profile-save', profile)
+    get: () => ipcRenderer.invoke('loom:current-user-profile-get'),
+    save: (profile) => ipcRenderer.invoke('loom:current-user-profile-save', profile)
   },
   generalPreferences: {
     get() {
-      return ipcRenderer.invoke('rovai:general-preferences-get')
+      return ipcRenderer.invoke('loom:general-preferences-get')
     },
     getInterfaceLanguage() {
-      return ipcRenderer.invoke('rovai:desktop-session-get-interface-language')
+      return ipcRenderer.invoke('loom:desktop-session-get-interface-language')
     },
     onInterfaceLanguageChanged(listener) {
       const handler = (_event: Electron.IpcRendererEvent, snapshot: import('@contracts').InterfaceLanguageSnapshot): void => listener(snapshot)
-      ipcRenderer.on('rovai:interface-language-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:interface-language-changed', handler)
+      ipcRenderer.on('loom:interface-language-changed', handler)
+      return () => ipcRenderer.removeListener('loom:interface-language-changed', handler)
     },
     setInterfaceLanguagePreference(preference: InterfaceLanguagePreference) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-language', preference)
+      return ipcRenderer.invoke('loom:general-preferences-set-language', preference)
     },
     setStartupLocationMode(mode: StartupLocationMode) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-startup', mode)
+      return ipcRenderer.invoke('loom:general-preferences-set-startup', mode)
     },
     setLastSettingsSection(section: SettingsSection) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-section', section)
+      return ipcRenderer.invoke('loom:general-preferences-set-section', section)
     },
     setExecutionConsolePlacement(placement: ExecutionConsolePlacement) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-execution-placement', placement)
+      return ipcRenderer.invoke('loom:general-preferences-set-execution-placement', placement)
     },
     setNewConversationTeam(teamId, enableOneClick = false) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-team', teamId, enableOneClick)
+      return ipcRenderer.invoke('loom:general-preferences-set-team', teamId, enableOneClick)
     },
     setNewConversationDefaults(defaults, enableOneClick = false) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-new-conversation-defaults', defaults, enableOneClick)
+      return ipcRenderer.invoke('loom:general-preferences-set-new-conversation-defaults', defaults, enableOneClick)
     },
     setOneClickNewConversationEnabled(enabled: boolean) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-one-click-new-conversation', enabled)
+      return ipcRenderer.invoke('loom:general-preferences-set-one-click-new-conversation', enabled)
     },
     setOwnerPermission(key: string, value: string) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-owner-permission', key, value)
+      return ipcRenderer.invoke('loom:general-preferences-set-owner-permission', key, value)
     },
     setWorldMapEnabled(enabled: boolean) {
-      return ipcRenderer.invoke('rovai:general-preferences-set-world-map', enabled)
+      return ipcRenderer.invoke('loom:general-preferences-set-world-map', enabled)
     },
     invalidateNewConversationDefaults(expected) {
-      return ipcRenderer.invoke('rovai:general-preferences-invalidate-new-conversation-defaults', expected)
+      return ipcRenderer.invoke('loom:general-preferences-invalidate-new-conversation-defaults', expected)
     }
   },
   channels: {
     get() {
-      return ipcRenderer.invoke('rovai:channels-get') as Promise<ChannelSettingsSnapshot>
+      return ipcRenderer.invoke('loom:channels-get') as Promise<ChannelSettingsSnapshot>
     },
     getExecutionWebSettings() {
-      return ipcRenderer.invoke('rovai:execution-web-settings-get') as Promise<ExecutionWebSettingsSnapshot>
+      return ipcRenderer.invoke('loom:execution-web-settings-get') as Promise<ExecutionWebSettingsSnapshot>
     },
     setExecutionWebSettings(settings) {
-      return ipcRenderer.invoke('rovai:execution-web-settings-set', settings)
+      return ipcRenderer.invoke('loom:execution-web-settings-set', settings)
     },
     connect(kind) {
-      return ipcRenderer.invoke('rovai:channels-connect', kind)
+      return ipcRenderer.invoke('loom:channels-connect', kind)
     },
     disconnect(kind) {
-      return ipcRenderer.invoke('rovai:channels-disconnect', kind)
+      return ipcRenderer.invoke('loom:channels-disconnect', kind)
     },
     publishMemberBot(agentId, kind) {
-      return ipcRenderer.invoke('rovai:channels-publish-member-bot', agentId, kind)
+      return ipcRenderer.invoke('loom:channels-publish-member-bot', agentId, kind)
     },
     retryMemberBot(agentId, kind) {
-      return ipcRenderer.invoke('rovai:channels-retry-member-bot', agentId, kind)
+      return ipcRenderer.invoke('loom:channels-retry-member-bot', agentId, kind)
     },
     selectPublicationApprover(agentId, userId, kind) {
       return ipcRenderer.invoke(
-        'rovai:channels-select-publication-approver',
+        'loom:channels-select-publication-approver',
         agentId,
         userId,
         kind
       )
     },
     cancelQrAttempt(attemptId) {
-      return ipcRenderer.invoke('rovai:channels-cancel-qr', attemptId)
+      return ipcRenderer.invoke('loom:channels-cancel-qr', attemptId)
     },
     setLoginViewBounds(attemptId, bounds) {
-      return ipcRenderer.invoke('rovai:channels-login-view-bounds', attemptId, bounds)
+      return ipcRenderer.invoke('loom:channels-login-view-bounds', attemptId, bounds)
     },
     refreshLoginQr(attemptId) {
-      return ipcRenderer.invoke('rovai:channels-refresh-login-qr', attemptId)
+      return ipcRenderer.invoke('loom:channels-refresh-login-qr', attemptId)
     },
     onChanged(listener) {
       const handler = (
         _event: Electron.IpcRendererEvent,
         value: ChannelSettingsSnapshot
       ): void => listener(value)
-      ipcRenderer.on('rovai:channels-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:channels-changed', handler)
+      ipcRenderer.on('loom:channels-changed', handler)
+      return () => ipcRenderer.removeListener('loom:channels-changed', handler)
     },
     onExecutionWebSettingsChanged(listener) {
       const handler = (
         _event: Electron.IpcRendererEvent,
         value: ExecutionWebSettingsSnapshot
       ): void => listener(value)
-      ipcRenderer.on('rovai:execution-web-settings-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:execution-web-settings-changed', handler)
+      ipcRenderer.on('loom:execution-web-settings-changed', handler)
+      return () => ipcRenderer.removeListener('loom:execution-web-settings-changed', handler)
     }
   },
   onboarding: {
     get() {
-      return ipcRenderer.invoke('rovai:onboarding-get')
+      return ipcRenderer.invoke('loom:onboarding-get')
     },
     showWelcome() {
-      return ipcRenderer.invoke('rovai:onboarding-show-welcome')
+      return ipcRenderer.invoke('loom:onboarding-show-welcome')
     },
     completeWelcome() {
-      return ipcRenderer.invoke('rovai:onboarding-complete-welcome')
+      return ipcRenderer.invoke('loom:onboarding-complete-welcome')
     },
     setRuntimeSelection(selection) {
-      return ipcRenderer.invoke('rovai:onboarding-set-runtime-selection', selection)
+      return ipcRenderer.invoke('loom:onboarding-set-runtime-selection', selection)
     },
     deferRuntimeSetup() {
-      return ipcRenderer.invoke('rovai:onboarding-defer-runtime')
+      return ipcRenderer.invoke('loom:onboarding-defer-runtime')
     },
     beginProvisioning(selection, runtimePermissions, interfaceLanguage) {
       return ipcRenderer.invoke(
-        'rovai:onboarding-begin-provisioning',
+        'loom:onboarding-begin-provisioning',
         selection,
         runtimePermissions,
         interfaceLanguage
       )
     },
     recordProvisionedMember(agentId, version) {
-      return ipcRenderer.invoke('rovai:onboarding-record-member', agentId, version)
+      return ipcRenderer.invoke('loom:onboarding-record-member', agentId, version)
     },
     recordProvisionedRuntime(version) {
-      return ipcRenderer.invoke('rovai:onboarding-record-runtime', version)
+      return ipcRenderer.invoke('loom:onboarding-record-runtime', version)
     },
     prepareRuntimeCopies(targets) {
-      return ipcRenderer.invoke('rovai:onboarding-prepare-runtime-copies', targets)
+      return ipcRenderer.invoke('loom:onboarding-prepare-runtime-copies', targets)
     },
     recordRuntimeCopy(agentId, commandId, outcome) {
-      return ipcRenderer.invoke('rovai:onboarding-record-runtime-copy', agentId, commandId, outcome)
+      return ipcRenderer.invoke('loom:onboarding-record-runtime-copy', agentId, commandId, outcome)
     },
     recordProvisionedThread(threadId) {
-      return ipcRenderer.invoke('rovai:onboarding-record-camp', threadId)
+      return ipcRenderer.invoke('loom:onboarding-record-camp', threadId)
     },
     complete() {
-      return ipcRenderer.invoke('rovai:onboarding-complete')
+      return ipcRenderer.invoke('loom:onboarding-complete')
     }
   },
   windowControls: {
@@ -362,95 +362,95 @@ const api: LoomApi = {
       const handler = (_event: Electron.IpcRendererEvent, direction: unknown): void => {
         if (direction === 'back' || direction === 'forward') listener(direction)
       }
-      ipcRenderer.on('rovai:navigation-requested', handler)
-      return () => ipcRenderer.removeListener('rovai:navigation-requested', handler)
+      ipcRenderer.on('loom:navigation-requested', handler)
+      return () => ipcRenderer.removeListener('loom:navigation-requested', handler)
     },
     onCloseTabRequested: createCloseTabShortcutHandler(ipcRenderer),
     getResetCapability() {
-      return ipcRenderer.invoke('rovai:window-reset-capability')
+      return ipcRenderer.invoke('loom:window-reset-capability')
     },
     resetBounds() {
-      return ipcRenderer.invoke('rovai:window-reset-bounds')
+      return ipcRenderer.invoke('loom:window-reset-bounds')
     },
     popupApplicationMenu(request) {
-      return ipcRenderer.invoke('rovai:window-application-menu-popup', request) as Promise<boolean>
+      return ipcRenderer.invoke('loom:window-application-menu-popup', request) as Promise<boolean>
     },
     onPageZoomChanged(listener) {
       const handler = (_event: Electron.IpcRendererEvent, percentage: unknown): void => {
         if (typeof percentage === 'number' && Number.isFinite(percentage)) listener(percentage)
       }
-      ipcRenderer.on('rovai:page-zoom-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:page-zoom-changed', handler)
+      ipcRenderer.on('loom:page-zoom-changed', handler)
+      return () => ipcRenderer.removeListener('loom:page-zoom-changed', handler)
     }
   },
   navigationPreferences: {
     registerProjects(paths, completeLegacy = false) {
-      return ipcRenderer.invoke('rovai:navigation-preferences-register-projects', paths, completeLegacy)
+      return ipcRenderer.invoke('loom:navigation-preferences-register-projects', paths, completeLegacy)
     },
     setThreadReadState(threadId, state) {
-      return ipcRenderer.invoke('rovai:navigation-preferences-set-thread-read-state', threadId, state)
+      return ipcRenderer.invoke('loom:navigation-preferences-set-thread-read-state', threadId, state)
     },
     onChanged(listener) {
       const handler = (_event: Electron.IpcRendererEvent, snapshot: NavigationPreferencesSnapshot): void => listener(snapshot)
-      ipcRenderer.on('rovai:navigation-preferences-changed', handler)
-      return () => ipcRenderer.removeListener('rovai:navigation-preferences-changed', handler)
+      ipcRenderer.on('loom:navigation-preferences-changed', handler)
+      return () => ipcRenderer.removeListener('loom:navigation-preferences-changed', handler)
     },
     get() {
-      return ipcRenderer.invoke('rovai:navigation-preferences-get') as Promise<NavigationPreferencesSnapshot>
+      return ipcRenderer.invoke('loom:navigation-preferences-get') as Promise<NavigationPreferencesSnapshot>
     },
     replacePins(pins: NavigationPin[]) {
-      return ipcRenderer.invoke('rovai:navigation-preferences-replace-pins', pins) as Promise<NavigationPreferencesSnapshot>
+      return ipcRenderer.invoke('loom:navigation-preferences-replace-pins', pins) as Promise<NavigationPreferencesSnapshot>
     },
     setProjectName(targetKey: string, name: string | null) {
       return ipcRenderer.invoke(
-        'rovai:navigation-preferences-set-project-name',
+        'loom:navigation-preferences-set-project-name',
         targetKey,
         name
       ) as Promise<NavigationPreferencesSnapshot>
     },
     removeProject(targetKey: string, relatedThreadIds: string[]) {
       return ipcRenderer.invoke(
-        'rovai:navigation-preferences-remove-project',
+        'loom:navigation-preferences-remove-project',
         targetKey,
         relatedThreadIds
       ) as Promise<NavigationPreferencesSnapshot>
     },
     restoreProject(targetKey: string) {
       return ipcRenderer.invoke(
-        'rovai:navigation-preferences-restore-project',
+        'loom:navigation-preferences-restore-project',
         targetKey
       ) as Promise<NavigationPreferencesSnapshot>
     }
   },
   memberAvatars: {
     selectSource() {
-      return ipcRenderer.invoke('rovai:member-avatar-select-source')
+      return ipcRenderer.invoke('loom:member-avatar-select-source')
     },
     save(input) {
-      return ipcRenderer.invoke('rovai:member-avatar-save', input)
+      return ipcRenderer.invoke('loom:member-avatar-save', input)
     },
     read(avatarRef, rendition) {
-      return ipcRenderer.invoke('rovai:member-avatar-read', avatarRef, rendition)
+      return ipcRenderer.invoke('loom:member-avatar-read', avatarRef, rendition)
     }
   },
   composerAttachments: {
     async preparePastedText(threadId, file) {
       if (file.size > 25 * 1024 * 1024) throw new Error('附件无效或超过 25 MiB。')
       return ipcRenderer.invoke(
-        'rovai:composer-attachment-prepare-pasted-text',
+        'loom:composer-attachment-prepare-pasted-text',
         threadId,
         file.name,
         new Uint8Array(await file.arrayBuffer())
       )
     },
     removePastedText(threadId, attachmentRefId) {
-      return ipcRenderer.invoke('rovai:composer-attachment-remove-pasted-text', threadId, attachmentRefId)
+      return ipcRenderer.invoke('loom:composer-attachment-remove-pasted-text', threadId, attachmentRefId)
     },
     async prepare(threadId, expectedRevision, file) {
       const sourcePath = webUtils.getPathForFile(file)
       if (sourcePath) {
         return ipcRenderer.invoke(
-          'rovai:composer-attachment-prepare-path',
+          'loom:composer-attachment-prepare-path',
           threadId,
           expectedRevision,
           sourcePath,
@@ -460,7 +460,7 @@ const api: LoomApi = {
       }
       const bytes = new Uint8Array(await file.arrayBuffer())
       return ipcRenderer.invoke(
-        'rovai:composer-attachment-prepare-bytes',
+        'loom:composer-attachment-prepare-bytes',
         threadId,
         expectedRevision,
         file.name,
@@ -469,26 +469,26 @@ const api: LoomApi = {
       )
     },
     preview(locator) {
-      return ipcRenderer.invoke('rovai:composer-attachment-preview', locator)
+      return ipcRenderer.invoke('loom:composer-attachment-preview', locator)
     },
     restore(threadId, attachments) {
-      return ipcRenderer.invoke('rovai:composer-attachment-restore', threadId, attachments)
+      return ipcRenderer.invoke('loom:composer-attachment-restore', threadId, attachments)
     },
     discard(threadId, attachmentRefIds) {
       return ipcRenderer.invoke(
-        'rovai:composer-attachment-discard',
+        'loom:composer-attachment-discard',
         threadId,
         attachmentRefIds
       )
     },
     location(locator) {
-      return ipcRenderer.invoke('rovai:composer-attachment-location', locator)
+      return ipcRenderer.invoke('loom:composer-attachment-location', locator)
     }
   },
   missionAttachments: {
     async create(commandId, command, attachments) {
       return ipcRenderer.invoke(
-        'rovai:mission-create-with-attachments',
+        'loom:mission-create-with-attachments',
         commandId,
         command,
         await Promise.all(attachments.map(async ({ id, file }) => {
@@ -501,7 +501,7 @@ const api: LoomApi = {
     },
     async update(commandId, command, keepAttachmentIds, attachments) {
       return ipcRenderer.invoke(
-        'rovai:mission-update-with-attachments',
+        'loom:mission-update-with-attachments',
         commandId,
         command,
         keepAttachmentIds,
@@ -519,7 +519,7 @@ const api: LoomApi = {
       const sourcePath = webUtils.getPathForFile(file)
       if (sourcePath) {
         return ipcRenderer.invoke(
-          'rovai:single-chat-attachment-prepare-path',
+          'loom:single-chat-attachment-prepare-path',
           conversationId,
           expectedDraftRevision,
           sourcePath,
@@ -529,7 +529,7 @@ const api: LoomApi = {
       }
       const bytes = new Uint8Array(await file.arrayBuffer())
       return ipcRenderer.invoke(
-        'rovai:single-chat-attachment-prepare-bytes',
+        'loom:single-chat-attachment-prepare-bytes',
         conversationId,
         expectedDraftRevision,
         file.name,
@@ -541,7 +541,7 @@ const api: LoomApi = {
       const sourcePath = webUtils.getPathForFile(file)
       if (sourcePath) {
         return ipcRenderer.invoke(
-          'rovai:single-chat-pending-attachment-prepare-path',
+          'loom:single-chat-pending-attachment-prepare-path',
           input,
           sourcePath,
           file.name,
@@ -550,7 +550,7 @@ const api: LoomApi = {
       }
       const bytes = new Uint8Array(await file.arrayBuffer())
       return ipcRenderer.invoke(
-        'rovai:single-chat-pending-attachment-prepare-bytes',
+        'loom:single-chat-pending-attachment-prepare-bytes',
         input,
         file.name,
         file.type || null,
@@ -559,7 +559,7 @@ const api: LoomApi = {
     },
     remove(conversationId, expectedDraftRevision, attachmentRefId) {
       return ipcRenderer.invoke(
-        'rovai:single-chat-attachment-remove',
+        'loom:single-chat-attachment-remove',
         conversationId,
         expectedDraftRevision,
         attachmentRefId
@@ -568,118 +568,118 @@ const api: LoomApi = {
   },
   attachments: {
     open(locator) {
-      return ipcRenderer.invoke('rovai:attachment-open', locator)
+      return ipcRenderer.invoke('loom:attachment-open', locator)
     },
     reveal(locator) {
-      return ipcRenderer.invoke('rovai:attachment-reveal', locator)
+      return ipcRenderer.invoke('loom:attachment-reveal', locator)
     }
   },
   filePreview: {
-    updateRetention(state) { return ipcRenderer.invoke('rovai:file-preview-retention', state) },
+    updateRetention(state) { return ipcRenderer.invoke('loom:file-preview-retention', state) },
     onResourcesReleased(listener) {
       const handler = (_event: Electron.IpcRendererEvent, value: { handleIds: string[] }): void => listener(value)
-      ipcRenderer.on('rovai:file-preview-resources-released', handler)
-      return () => ipcRenderer.removeListener('rovai:file-preview-resources-released', handler)
+      ipcRenderer.on('loom:file-preview-resources-released', handler)
+      return () => ipcRenderer.removeListener('loom:file-preview-resources-released', handler)
     },
     bindThread(threadId) {
-      return ipcRenderer.invoke('rovai:file-preview-bind-camp', threadId)
+      return ipcRenderer.invoke('loom:file-preview-bind-camp', threadId)
     },
     open(request) {
-      return ipcRenderer.invoke('rovai:file-preview-open', request)
+      return ipcRenderer.invoke('loom:file-preview-open', request)
     },
     restore(request) {
-      return ipcRenderer.invoke('rovai:file-preview-restore', request)
+      return ipcRenderer.invoke('loom:file-preview-restore', request)
     },
     reopen(request) {
-      return ipcRenderer.invoke('rovai:file-preview-reopen', request)
+      return ipcRenderer.invoke('loom:file-preview-reopen', request)
     },
     readText(request) {
-      return ipcRenderer.invoke('rovai:file-preview-read-text', request)
+      return ipcRenderer.invoke('loom:file-preview-read-text', request)
     },
     readPage(request) {
-      return ipcRenderer.invoke('rovai:file-preview-read-page', request)
+      return ipcRenderer.invoke('loom:file-preview-read-page', request)
     },
     resolveLine(request) {
-      return ipcRenderer.invoke('rovai:file-preview-resolve-line', request)
+      return ipcRenderer.invoke('loom:file-preview-resolve-line', request)
     },
     readBinary(request) {
-      return ipcRenderer.invoke('rovai:file-preview-read-binary', request)
+      return ipcRenderer.invoke('loom:file-preview-read-binary', request)
     },
     prepareHtmlSite(request) {
-      return ipcRenderer.invoke('rovai:file-preview-prepare-html-site', request)
+      return ipcRenderer.invoke('loom:file-preview-prepare-html-site', request)
     },
     releaseHtmlSite(request) {
-      return ipcRenderer.invoke('rovai:file-preview-release-html-site', request)
+      return ipcRenderer.invoke('loom:file-preview-release-html-site', request)
     },
     prepareHtml(request) {
-      return ipcRenderer.invoke('rovai:file-preview-prepare-html', request)
+      return ipcRenderer.invoke('loom:file-preview-prepare-html', request)
     },
     reload(request) {
-      return ipcRenderer.invoke('rovai:file-preview-reload', request)
+      return ipcRenderer.invoke('loom:file-preview-reload', request)
     },
     release(request) {
-      return ipcRenderer.invoke('rovai:file-preview-release', request)
+      return ipcRenderer.invoke('loom:file-preview-release', request)
     },
     openInSystem(request) {
-      return ipcRenderer.invoke('rovai:file-preview-open-in-system', request)
+      return ipcRenderer.invoke('loom:file-preview-open-in-system', request)
     },
     revealInFolder(request) {
-      return ipcRenderer.invoke('rovai:file-preview-reveal', request)
+      return ipcRenderer.invoke('loom:file-preview-reveal', request)
     },
     copyPath(request) {
-      return ipcRenderer.invoke('rovai:file-preview-copy-path', request)
+      return ipcRenderer.invoke('loom:file-preview-copy-path', request)
     },
     chooseAuthorizedRoot(request) {
-      return ipcRenderer.invoke('rovai:file-preview-choose-root', request)
+      return ipcRenderer.invoke('loom:file-preview-choose-root', request)
     },
     onExternalUpdate(listener) {
       const handler = (
         _event: Electron.IpcRendererEvent,
         value: Parameters<typeof listener>[0]
       ): void => listener(value)
-      ipcRenderer.on('rovai:file-preview-external-update', handler)
-      return () => ipcRenderer.removeListener('rovai:file-preview-external-update', handler)
+      ipcRenderer.on('loom:file-preview-external-update', handler)
+      return () => ipcRenderer.removeListener('loom:file-preview-external-update', handler)
     }
   },
   clipboard: {
     write(input) {
-      return ipcRenderer.invoke('rovai:clipboard-write', input)
+      return ipcRenderer.invoke('loom:clipboard-write', input)
     }
   },
   selectWorkspaceDirectory() {
-    return ipcRenderer.invoke('rovai:select-workspace-directory')
+    return ipcRenderer.invoke('loom:select-workspace-directory')
   },
   selectRuntimeExecutable() {
-    return ipcRenderer.invoke('rovai:select-runtime-executable')
+    return ipcRenderer.invoke('loom:select-runtime-executable')
   },
   selectSkillImportDirectory() {
-    return ipcRenderer.invoke('rovai:select-skill-import-directory')
+    return ipcRenderer.invoke('loom:select-skill-import-directory')
   },
   revealProjectDirectory(projectPath) {
-    return ipcRenderer.invoke('rovai:reveal-project-directory', projectPath)
+    return ipcRenderer.invoke('loom:reveal-project-directory', projectPath)
   },
   revealSkill(skillId: string) {
-    return ipcRenderer.invoke('rovai:reveal-skill', skillId)
+    return ipcRenderer.invoke('loom:reveal-skill', skillId)
   },
   revealMcpConfig() {
-    return ipcRenderer.invoke('rovai:reveal-mcp-config')
+    return ipcRenderer.invoke('loom:reveal-mcp-config')
   },
   exportMemory() {
-    return ipcRenderer.invoke('rovai:export-memory')
+    return ipcRenderer.invoke('loom:export-memory')
   },
   exportDiagnostics() {
-    return ipcRenderer.invoke('rovai:export-diagnostics')
+    return ipcRenderer.invoke('loom:export-diagnostics')
   },
   revealDiagnosticsExport(path: string) {
-    return ipcRenderer.invoke('rovai:reveal-diagnostics-export', path)
+    return ipcRenderer.invoke('loom:reveal-diagnostics-export', path)
   },
   exportMonitoring(filter) {
-    return ipcRenderer.invoke('rovai:export-monitoring', filter)
+    return ipcRenderer.invoke('loom:export-monitoring', filter)
   },
   revealMonitoringExport(path: string) {
-    return ipcRenderer.invoke('rovai:reveal-monitoring-export', path)
+    return ipcRenderer.invoke('loom:reveal-monitoring-export', path)
   },
   platform: process.platform
 }
 
-contextBridge.exposeInMainWorld('rovai', api)
+contextBridge.exposeInMainWorld('loom', api)

@@ -2,7 +2,7 @@ import type { EditingRecovery } from '../../desktop/src/renderer/src/camp-client
 import type { RecoveryStorage } from './tab-recovery'
 
 export function browserEditingRecovery(scope: string, storage: RecoveryStorage = sessionStorage): EditingRecovery {
-  const key = 'rovai.web.edits.v1'
+  const key = 'loom.web.edits.v1'
   const read = (): Record<string, unknown> => {
     const raw = storage.getItem(key)
     if (!raw) return {}

@@ -28,7 +28,7 @@ function fixture(fetcher: typeof fetch) {
     }
   })
   const document = Object.assign(new EventTarget(), { readyState: 'complete', body: {}, querySelectorAll: () => [],
-    currentScript: { getAttribute: () => '/__rovai-preview/bridge/root.js' } })
+    currentScript: { getAttribute: () => '/__loom-preview/bridge/root.js' } })
   for (const [key, value] of Object.entries({ window: frame, parent: host, document, crypto: webcrypto, fetch: fetcher,
     addEventListener: frame.addEventListener.bind(frame), MutationObserver: class { observe() {} disconnect() {} }, scrollTo: vi.fn() })) vi.stubGlobal(key, value)
   const channel = new HtmlPreviewHostChannel(preview, () => frame as unknown as Window)
@@ -43,8 +43,8 @@ function fixture(fetcher: typeof fetch) {
     const event = new Event('securitypolicyviolation')
     const { isTrusted = true, ...fields } = patch
     Object.assign(event, { effectiveDirective: 'connect-src', disposition: 'enforce',
-      blockedURI: preview.origin + '/__rovai-preview/events?documentId=root',
-      sourceFile: preview.origin + '/__rovai-preview/bridge/root.js', ...fields })
+      blockedURI: preview.origin + '/__loom-preview/events?documentId=root',
+      sourceFile: preview.origin + '/__loom-preview/bridge/root.js', ...fields })
     Object.defineProperty(event, 'isTrusted', { value: isTrusted })
     document.dispatchEvent(event)
   }
@@ -102,7 +102,7 @@ it('bounds retries across handshakes and rejects stale diagnostic recovery messa
   expect(fetcher).toHaveBeenCalledTimes(4)
   const count = messages.length
   const event = new Event('message')
-  Object.assign(event, { source: frame, origin: preview.origin, data: { protocol: 'rovai-html-preview-v1',
+  Object.assign(event, { source: frame, origin: preview.origin, data: { protocol: 'loom-html-preview-v1',
     ...preview, type: 'server-diagnostics', state: 'connected', documentId: 'old', connectionId: 'old' } })
   host.dispatchEvent(event)
   expect(messages).toHaveLength(count)
@@ -187,9 +187,9 @@ it.each(['connecting', 'backoff'] as const)('stops only internal diagnostics whe
 })
 
 it.each([
-  { blockedURI: 'http://other.localhost:9000/__rovai-preview/events?documentId=root' },
-  { blockedURI: 'http://preview.localhost:9000/business/__rovai-preview/events?documentId=root' },
-  { blockedURI: 'http://preview.localhost:9000/__rovai-preview/events?documentId=old' },
+  { blockedURI: 'http://other.localhost:9000/__loom-preview/events?documentId=root' },
+  { blockedURI: 'http://preview.localhost:9000/business/__loom-preview/events?documentId=root' },
+  { blockedURI: 'http://preview.localhost:9000/__loom-preview/events?documentId=old' },
   { sourceFile: 'http://preview.localhost:9000/index.html' },
   { sourceFile: '' },
   { effectiveDirective: 'script-src' },

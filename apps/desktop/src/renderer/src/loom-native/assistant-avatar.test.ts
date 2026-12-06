@@ -15,7 +15,7 @@ import {
 } from './assistant-avatar'
 
 const ASSET_ID = '00000000-0000-4000-8000-000000000001'
-const MANAGED_REF = `rovai://member-avatar/managed/${ASSET_ID}`
+const MANAGED_REF = `loom://member-avatar/managed/${ASSET_ID}`
 
 // Canvas/Image are browser-only; the saves themselves are what these tests prove.
 vi.mock('../member-avatar-image', () => ({
@@ -87,7 +87,7 @@ describe('assistant avatar library', () => {
     const bot = botMemberAvatarRef('star', '#f97316', ASSET_ID)
     expect(restoredAssistantAvatarRef(bot)).toBe(bot)
     expect(restoredAssistantAvatarRef(MANAGED_REF)).toBe(MANAGED_REF)
-    expect(restoredAssistantAvatarRef('rovai://member-avatar/builtin/builtin-1/v1')).toBeNull()
+    expect(restoredAssistantAvatarRef('loom://member-avatar/builtin/builtin-1/v1')).toBeNull()
     expect(restoredAssistantAvatarRef(null)).toBeNull()
     expect(restoredAssistantAvatarRef(42)).toBeNull()
   })

@@ -73,8 +73,8 @@ describe('AgentRun context contract', () => {
     expect(fixture.sharedConversationTopLevelFields).toEqual(['campId'])
     expect(isCampId(fixture.sharedConversationExample.campId)).toBe(true)
     expect(isCampId('01890f3d-e7c5-7cc3-98c4-dc0c0c07398f')).toBe(false)
-    expect(isCampId('rvcamp_2n1t201rmv87aae5j4csam8000')).toBe(false)
-    expect(isCampId('rvcamp_01h47kvsy5fk1hhh6w1g60eecf')).toBe(false)
+    expect(isCampId('loomcamp_2n1t201rmv87aae5j4csam8000')).toBe(false)
+    expect(isCampId('loomcamp_01h47kvsy5fk1hhh6w1g60eecf')).toBe(false)
     expect(fixture.modelCampMessageRequiredFields).toEqual([
       'messageId', 'sequence', 'senderType', 'senderId', 'body',
     ])

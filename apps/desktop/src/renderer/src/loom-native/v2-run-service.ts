@@ -199,7 +199,7 @@ export type V2ClaimsAccess = 'declared' | 'observe-readonly'
  */
 const METHOD_UNSUPPORTED_CODES: readonly string[] = ['METHOD_NOT_FOUND', 'METHOD_UNSUPPORTED']
 
-/** 结构化失败回执的最小形状（main 进程 `RovaiRequestError` 的 `code` 字段子集）。 */
+/** 结构化失败回执的最小形状（main 进程 `LoomRequestError` 的 `code` 字段子集）。 */
 function structuredErrorCode(error: unknown): string | null {
   if (!error || typeof error !== 'object' || Array.isArray(error)) return null
   const code = (error as { code?: unknown }).code

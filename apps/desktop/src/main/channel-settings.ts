@@ -346,7 +346,7 @@ export class ChannelSettingsService {
     this.#hostPump = dependencies ? new AdaptiveChannelHostPump({
       run: () => this.#pumpOnce(),
       onError: (error) => {
-        console.warn(`[rovai] ${this.#profile.logLabel} outbox pump failed: ${channelFailureCode(error)}`)
+        console.warn(`[loom] ${this.#profile.logLabel} outbox pump failed: ${channelFailureCode(error)}`)
       },
       classifyCoreEvent: (event) => trackedExecutionCoreEventWake(event, (agentRunId) => {
         const state = this.#executionCardStates.get(agentRunId)
@@ -974,7 +974,7 @@ export class ChannelSettingsService {
         provisioned.ownerOpenId,
         agent.displayName
       ).catch((error) => {
-        console.warn(`[rovai] ${this.#profile.logLabel} member Bot welcome failed: ${channelFailureCode(error)}`)
+        console.warn(`[loom] ${this.#profile.logLabel} member Bot welcome failed: ${channelFailureCode(error)}`)
       })
       timing.recordTotal('ok')
       this.#finishQr()
@@ -1173,7 +1173,7 @@ export class ChannelSettingsService {
           provisioned.ownerOpenId,
           agent.displayName
         ).catch((error) => {
-          console.warn(`[rovai] ${this.#profile.logLabel} member Bot welcome failed: ${channelFailureCode(error)}`)
+          console.warn(`[loom] ${this.#profile.logLabel} member Bot welcome failed: ${channelFailureCode(error)}`)
         })
       }
       timing.recordTotal('ok')
@@ -1485,7 +1485,7 @@ export class ChannelSettingsService {
       appSecret: credential.appSecret,
       domain: this.#profile.sdkDomain,
       transport: 'websocket',
-      source: 'rovai-ai',
+      source: 'loom-ai',
       includeRawEvent: true,
       handshakeTimeoutMs: 20_000,
       policy: { dmMode: 'open', requireMention: true, respondToMentionAll: false },
@@ -2319,7 +2319,7 @@ export class ChannelSettingsService {
             this.#hostPump?.wake()
           }
         }, (error) => {
-          console.warn(`[rovai] ${this.#profile.logLabel} aggregate recovery failed: ${channelFailureCode(error)}`)
+          console.warn(`[loom] ${this.#profile.logLabel} aggregate recovery failed: ${channelFailureCode(error)}`)
         }).finally(() => {
           if (this.#aggregateRecovery === recovery) this.#aggregateRecovery = null
         })
@@ -2335,7 +2335,7 @@ export class ChannelSettingsService {
             this.#hostPump?.wake()
           }
         }, (error) => {
-          console.warn(`[rovai] ${this.#profile.logLabel} roster sweep failed: ${channelFailureCode(error)}`)
+          console.warn(`[loom] ${this.#profile.logLabel} roster sweep failed: ${channelFailureCode(error)}`)
         }).finally(() => {
           if (this.#rosterSweep === sweep) this.#rosterSweep = null
         })
@@ -3106,7 +3106,7 @@ async function externalMessageBody(
     const normalized = await normalize(event, {
       botIdentity: normalization.botIdentity ?? {
         openId: 'external_quote',
-        name: 'Rovai'
+        name: 'LOOM'
       },
       stripBotMentions: false
     })
@@ -3225,13 +3225,13 @@ function projectSelectionOperation(payload: Record<string, unknown>): ProjectSel
 
 function projectCardAction(value: unknown, selectedOption?: string): ProjectCardAction | null {
   if (!isRecord(value)) return null
-  const action = value.rovaiAction === 'bind_project'
+  const action = value.loomAction === 'bind_project'
     ? 'bind'
-    : value.rovaiAction === 'start_quick_chat'
+    : value.loomAction === 'start_quick_chat'
       ? 'quick_chat'
-      : value.rovaiAction === 'cancel_binding'
+      : value.loomAction === 'cancel_binding'
         ? 'cancel'
-        : value.rovaiAction === 'refresh_projects'
+        : value.loomAction === 'refresh_projects'
           ? 'refresh'
           : null
   if (!action
@@ -3286,8 +3286,8 @@ function projectSelectionCard(input: {
   projectOptions: ProjectCardOption[]
   notice?: 'project_unavailable' | 'moved_to_conversation'
 }): Record<string, unknown> {
-  const actionValue = (rovaiAction: string, projectId?: string): Record<string, unknown> => ({
-    rovaiAction,
+  const actionValue = (loomAction: string, projectId?: string): Record<string, unknown> => ({
+    loomAction,
     pendingBindingId: input.pendingBindingId,
     expectedVersion: input.expectedVersion,
     nonce: input.nonce,

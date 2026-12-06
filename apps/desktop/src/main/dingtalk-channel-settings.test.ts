@@ -430,7 +430,7 @@ describe('DingTalk channel account connection', () => {
       expect(fixture.welcomeCard).toHaveBeenCalledOnce()
       expect(fixture.intent()).toMatchObject({ state: 'completed', lastCompletedStep: 'completed' })
       expect(warn).toHaveBeenCalledWith(
-        '[rovai] DingTalk member Bot welcome failed: dingtalk_open_api_http_503'
+        '[loom] DingTalk member Bot welcome failed: dingtalk_open_api_http_503'
       )
     } finally {
       warn.mockRestore()
@@ -438,7 +438,7 @@ describe('DingTalk channel account connection', () => {
   })
 
   it('retries the same publication after an initially missing avatar is supplied', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'rovai-dingtalk-avatar-retry-'))
+    const directory = await mkdtemp(join(tmpdir(), 'loom-dingtalk-avatar-retry-'))
     let avatarRef: string | null = null
     const png240 = minimalMemberPng(240)
     const avatarSource = new ControlledMemberBotAvatarSourceResolver({
@@ -457,7 +457,7 @@ describe('DingTalk channel account connection', () => {
       expect(fixture.intent()).toMatchObject({ state: 'failed_recoverable', publicationIntentId: 'intent-a' })
       expect(await readdir(directory)).toEqual([])
 
-      avatarRef = 'rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338'
+      avatarRef = 'loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338'
       await expect(fixture.service.publish('agent-a')).resolves.toBeUndefined()
       expect(fixture.provision).toHaveBeenCalledOnce()
       expect(fixture.intent()).toMatchObject({ state: 'completed', publicationIntentId: 'intent-a' })
@@ -549,7 +549,7 @@ describe('DingTalk channel account connection', () => {
       deliveries: [{
         ...common,
         deliveryId: 'queue-send', deliveryKind: 'queue_ack',
-        payload: { text: 'Rovai 已接收，正在排队' },
+        payload: { text: 'LOOM 已接收，正在排队' },
         updateMessageId: null, recallMessageId: null
       }, {
         ...common,
@@ -582,7 +582,7 @@ describe('DingTalk channel account connection', () => {
       expect(fixture.welcomeCard).toHaveBeenCalledWith(expect.objectContaining({
         outTrackId,
         space: 'p2p',
-        cardParamMap: expect.objectContaining({ staticMsgContent: 'Rovai 已接收，正在排队' })
+        cardParamMap: expect.objectContaining({ staticMsgContent: 'LOOM 已接收，正在排队' })
       }))
       expect(fixture.welcomeCard).toHaveBeenCalledWith(expect.objectContaining({
         outTrackId: dingtalkOutTrackId('status', 'failure-attention'),
@@ -619,7 +619,7 @@ describe('DingTalk channel account connection', () => {
   })
 
   it('delivers a Core-owned agent file and settles the exact robot message identity', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'rovai-dingtalk-outbound-'))
+    const dir = await mkdtemp(join(tmpdir(), 'loom-dingtalk-outbound-'))
     const path = join(dir, 'report.pdf')
     const bytes = Buffer.from('report bytes')
     await writeFile(path, bytes)
@@ -656,7 +656,7 @@ describe('DingTalk channel account connection', () => {
   })
 
   it('reads an exact message Source Ref and delivers its image to the original group', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'rovai-dingtalk-image-'))
+    const dir = await mkdtemp(join(tmpdir(), 'loom-dingtalk-image-'))
     const path = join(dir, 'image.jpg')
     const bytes = Buffer.from('jpeg bytes')
     await writeFile(path, bytes)
@@ -753,7 +753,7 @@ describe('DingTalk channel account connection', () => {
   })
 
   it('settles an oversized file before reading or uploading bytes', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'rovai-dingtalk-oversize-'))
+    const dir = await mkdtemp(join(tmpdir(), 'loom-dingtalk-oversize-'))
     const path = join(dir, 'oversize.pdf')
     await writeFile(path, '')
     await truncate(path, MAX_DINGTALK_MEDIA_UPLOAD_BYTES + 1)

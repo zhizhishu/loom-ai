@@ -9,7 +9,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
  *
  * 为什么资产地址要分两条路：Electron 生产走 `loadFile`，页面地址是 `file://…/out/renderer/
  * index.html`。`file:` 页面既不能 XHR/fetch 同源文件，也没有可用 CORS，pdf.js 自己去取
- * cmaps/字体/wasm 一定失败；所以 `file:` 下改写成主进程的 `rovai-pdfjs://asset/…`
+ * cmaps/字体/wasm 一定失败；所以 `file:` 下改写成主进程的 `loom-pdfjs://asset/…`
  * （见 `apps/desktop/src/main/pdfjs-asset-protocol.ts`）。开发期页面是 http，Vite 的 public
  * 目录提供 `pdfjs/…`，继续按相对 document.baseURI 解析即可。
  */
@@ -18,7 +18,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 export const PDFJS_ASSET_ROOT = 'pdfjs'
 
 /** 生产只读资产协议：主机名固定 `asset`，根目录是 out/renderer/pdfjs。 */
-export const PDFJS_ASSET_SCHEME = 'rovai-pdfjs'
+export const PDFJS_ASSET_SCHEME = 'loom-pdfjs'
 export const PDFJS_ASSET_ORIGIN = `${PDFJS_ASSET_SCHEME}://asset/`
 
 /** 单页画布像素上限（16Mpx ≈ 64MiB）：极端页面先降采样，一张图吃不掉整个进程。 */
@@ -35,7 +35,7 @@ function documentBase(): string {
  * `pdfjs/<path>` 在两种页面基址下的绝对地址。
  *
  * - http/https（开发、或未来的远程页面）：按 document.baseURI 相对解析，不写死站点根。
- * - `file:`（生产 loadFile）：转成 `rovai-pdfjs://asset/<path>`，协议根就是 `renderer/pdfjs`，
+ * - `file:`（生产 loadFile）：转成 `loom-pdfjs://asset/<path>`，协议根就是 `renderer/pdfjs`，
  *   所以路径里不再带 `pdfjs/` 前缀——前缀由主进程的资产根负责。
  */
 export function pdfjsAssetUrl(path: string, base: string = documentBase()): string {

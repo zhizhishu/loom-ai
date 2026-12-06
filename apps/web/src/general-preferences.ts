@@ -9,7 +9,7 @@ export function browserLanguages(): string[] {
 
 /** A null scope is the unauthenticated, memory-only login preview. */
 export function browserGeneralPreferences(scope: string | null): Omit<GeneralPreferencesApi, 'setNewConversationTeam' | 'setOwnerPermission'> {
-  const key = scope === null ? null : `rovai.presentation:${scope}:general`
+  const key = scope === null ? null : `loom.presentation:${scope}:general`
   let stored = structuredClone(DEFAULT_STORED_GENERAL_PREFERENCES)
   let error: StructuredError | null = null
   let revision = 0
@@ -51,7 +51,7 @@ export function browserGeneralPreferences(scope: string | null): Omit<GeneralPre
         stored = next
         return publish()
       }
-      return key === null ? update() : withBrowserPreferenceWrite(`rovai.presentation:${scope}`, update)
+      return key === null ? update() : withBrowserPreferenceWrite(`loom.presentation:${scope}`, update)
     }
     const result = tail.then(operation)
     tail = result.then(() => undefined, () => undefined)

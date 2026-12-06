@@ -31,7 +31,7 @@ export interface CloudPeopleApi {
   removeCampMember(campId: string, userId: string): Promise<string[]>
 }
 
-/** Only dependencies the production business shell uses; never a replacement window.rovai. */
+/** Only dependencies the production business shell uses; never a replacement window.loom. */
 export interface BusinessEnvironment {
   /** Authenticated optional Host providers; never simulated when absent. */
   workbench?: import('./loom-native/host-services').HostWorkbench

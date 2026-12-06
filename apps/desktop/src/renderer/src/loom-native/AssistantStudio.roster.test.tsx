@@ -39,7 +39,7 @@ vi.mock('./assistant-starters', async original => ({
 
 const environment = { client: { request: vi.fn() } } as unknown as BusinessEnvironment
 const at = '2026-11-20T00:00:00.000Z'
-const managedAvatar = (assetId: string) => `rovai://member-avatar/managed/${assetId}`
+const managedAvatar = (assetId: string) => `loom://member-avatar/managed/${assetId}`
 const novaAvatar = managedAvatar('00000000-0000-0000-0000-000000000001')
 const irisAvatar = managedAvatar('00000000-0000-0000-0000-000000000002')
 
@@ -107,7 +107,7 @@ const claudeReadyCapabilities = [
   'conversation.resume',
   'input.stream_json',
   'mcp.external_projection.additive_per_run',
-  'mcp.same_name_policy.rovai_wins',
+  'mcp.same_name_policy.loom_wins',
   'model.catalog.initialize',
   'model.select',
   'output.json',
@@ -121,7 +121,7 @@ const claudeReadyCapabilities = [
 const claudePermission = {
   key: 'permission_mode',
   label: 'permission-mode',
-  description: "Claude Code's native permission mode for writable non-interactive Runs. A read-only Workspace is narrowed to dontAsk and denies Runtime-native write/Shell tools; Rovai built-in operations remain available through the binding-authenticated bundled CLI.",
+  description: "Claude Code's native permission mode for writable non-interactive Runs. A read-only Workspace is narrowed to dontAsk and denies Runtime-native write/Shell tools; LOOM built-in operations remain available through the binding-authenticated bundled CLI.",
   valueType: 'enum',
   choices: [
     { value: 'manual', label: 'manual' },

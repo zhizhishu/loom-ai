@@ -374,7 +374,7 @@ export function FilePreviewTabs({ compact = false }: { compact?: boolean } = {})
         const index = tabs.findIndex((tab) => tab.id === menu.tabId)
         const tab = tabs[index]
         if (!tab) return null
-        const platform = document.documentElement.dataset.rovaiPlatform
+        const platform = document.documentElement.dataset.loomPlatform
         const revealLabel = platform === 'win32' ? uiAttribute('在文件资源管理器中显示') : uiAttribute('在 Finder 中显示')
         const closeRight = tabs.slice(index + 1).map((entry) => entry.id)
         const closeOthers = tabs.filter((entry) => entry.id !== tab.id).map((entry) => entry.id)

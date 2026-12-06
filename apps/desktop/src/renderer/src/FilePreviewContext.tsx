@@ -90,7 +90,7 @@ function PreviewDeck({ resources, anchor, resolvedTheme, missionActivity, regist
 export function FilePreviewProvider({ threadId, resolvedTheme, api: providedApi, children, missionActivity }: {
   threadId: string | null; resolvedTheme: ResolvedTheme; api?: FilePreviewApi; children: ReactNode; missionActivity?: ReactNode
 }): React.JSX.Element {
-  const api = providedApi ?? (typeof window === 'undefined' || window.rovai ? desktopFilePreviewApi : null)
+  const api = providedApi ?? (typeof window === 'undefined' || window.loom ? desktopFilePreviewApi : null)
   if (!api) throw new Error(uiAttribute('共享文件页面缺少显式资源适配。'))
   const resources = useMemo(() => new FilePreviewResources(api), [api])
   useSyncExternalStore(resources.subscribe, resources.getSnapshot, resources.getSnapshot)

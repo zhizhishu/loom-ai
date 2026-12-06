@@ -3,7 +3,7 @@ import type { NavigationPreferencesSnapshot, NavigationThreadItem } from '@contr
 import { navigationThreadHasUnread, navigationThreadReadState, saveNavigationThreadReadState } from './navigation-unread'
 
 const thread: NavigationThreadItem = {
-  id: 'rvcamp_01h47kvsy5fk1shh6w1g60eec0', title: 'Concurrent replies', activationState: 'active',
+  id: 'loomcamp_01h47kvsy5fk1shh6w1g60eec0', title: 'Concurrent replies', activationState: 'active',
   projectBindingKind: 'quick_chat', projectPath: '', defaultLead: null, marker: 'loading',
   latestCompletionGlobalSequence: 20, lastSeenGlobalSequence: 10,
   lastActivityAt: '', lastActivityGlobalSequence: 0, version: 1

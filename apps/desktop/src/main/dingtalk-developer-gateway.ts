@@ -402,7 +402,7 @@ function mutationSucceeded(value: unknown): void {
   if (value !== undefined && value !== null && value !== true && !record(value)) throw protocolUnverified()
 }
 
-/** The console rejects the middle dot/semicolon in Rovai's normal descriptions. */
+/** The console rejects the middle dot/semicolon in LOOM's normal descriptions. */
 export function dingTalkApplicationPresentation(name: string, description: string): { name: string; description: string } {
   let safeName = [...name.replace(/[^\u4e00-\u9fa5a-zA-Z0-9_#*+\-]/gu, '')].slice(0, 20).join('')
   if (!safeName) safeName = 'LOOMBot'

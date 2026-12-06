@@ -6,7 +6,7 @@ import { changeInterfaceLanguage } from './interface-language'
 import { DEFAULT_GENERAL_PREFERENCES } from '../../shared/general-preferences-model'
 import type { GeneralPreferencesApi } from '@contracts'
 
-const threadId = 'rvcamp_01h47kvsy5fk1shh6w1g60eecf'
+const threadId = 'loomcamp_01h47kvsy5fk1shh6w1g60eecf'
 const target: NavigationThreadTarget = {
   id: threadId,
   title: 'Earlier conversation',
@@ -14,7 +14,7 @@ const target: NavigationThreadTarget = {
   projectBindingKind: 'directory',
   projectPath: '/repo'
 }
-const projects = new Map([['/repo', 'Rovai']])
+const projects = new Map([['/repo', 'LOOM']])
 
 afterEach(() => vi.useRealTimers())
 
@@ -26,8 +26,8 @@ describe('navigation search routing', () => {
     expect(title).not.toHaveBeenCalled()
     for (const query of [
       threadId.slice(0, -1), threadId.toUpperCase(), `${threadId} extra`,
-      'rvcamp_01h47kvsy5fk1hhh6w1g60eecf',
-      'rvcamp_01h47kvsy5fk11hh6w1g60eecf',
+      'loomcamp_01h47kvsy5fk1hhh6w1g60eecf',
+      'loomcamp_01h47kvsy5fk11hh6w1g60eecf',
       '01890f3d-e7c5-7cc3-98c4-dc0c0c07398f'
     ]) {
       expect(navigationThreadSearch(query, [], projects).kind).toBe('text')
@@ -35,7 +35,7 @@ describe('navigation search routing', () => {
   })
 
   it('preserves case-insensitive title/project search and the twelve-result limit', () => {
-    for (const query of ['EARLIER', '  roVAI  ']) {
+    for (const query of ['EARLIER', '  loom  ']) {
       expect(navigationThreadSearch(query, [target], projects)).toEqual({ kind: 'text', threads: [target] })
     }
     expect(navigationThreadSearch('unmatched', [target], projects)).toEqual({ kind: 'text', threads: [] })

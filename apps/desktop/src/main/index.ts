@@ -50,7 +50,7 @@ import type {
 } from '@contracts'
 import {
   CoreClient,
-  RovaiRequestError,
+  LoomRequestError,
   desktopSkillLibraryRoot,
   resolveCoreBinary,
   resolveDesktopBootstrapBinary
@@ -74,7 +74,7 @@ import {
   inspectMemberAvatarSourceFile,
   MemberAvatarAssetService
 } from './member-avatar-assets'
-import { legacyUserDataPath } from './user-data-path'
+import { managedUserDataPath } from './user-data-path'
 import { deleteRetiredManagedDirectory } from './quick-chat-cutover'
 import { CurrentUserProfileStore } from './current-user-profile'
 import { NavigationPreferencesStore } from './navigation-preferences'
@@ -311,7 +311,7 @@ const allowedMethods = new Set<CoreMethod>([
   'missions.create',
   'missions.update',
   'missions.status',
-  // 阶段审查受阻的退回重做：Owner 在 ArtifactView 里点「退回重做」写出的唯一 Loom 写操作，
+  // 阶段审查受阻的退回重做：Owner 在 ArtifactView 里点「退回重做」写出的唯一 LOOM 写操作，
   // Core 侧只接受 CURRENT_USER_ID 注入的身份。读投影不走这条（网络端边界不变）。
   'loom.task.release',
   'missions.start',
@@ -386,15 +386,13 @@ const allowedMethods = new Set<CoreMethod>([
 ])
 // User-visible product name for window titles and native dialogs.
 const APP_DISPLAY_NAME = 'LOOM'
-// Deliberately the historical product name: this string is the on-disk
-// userData directory (`%APPDATA%\Rovai AI`) and ADR-gated data location, not
-// user-visible branding. Renaming it would relocate daily data and force a
-// migration, which the branding change must not do. Keep it verbatim so
-// existing sessions, messages, run history, and settings stay where they are.
-const APP_DATA_NAME = 'Rovai AI'
+// The on-disk userData directory (`%APPDATA%\LOOM`) and the managed Windows
+// `%LOCALAPPDATA%` root share this one name. It is the current product identity,
+// not a migration of an earlier data location.
+const APP_DATA_NAME = 'LOOM'
 app.setName(APP_DATA_NAME)
 protocol.registerSchemesAsPrivileged([{
-  scheme: 'rovai-preview',
+  scheme: 'loom-preview',
   privileges: {
     standard: true,
     secure: true,
@@ -416,7 +414,7 @@ protocol.registerSchemesAsPrivileged([{
 }])
 const hasExplicitUserDataDirectory = app.commandLine.hasSwitch('user-data-dir')
 const isolatedAcceptanceInstance =
-  process.env.ROVAI_ALLOW_ISOLATED_INSTANCE === '1'
+  process.env.LOOM_ALLOW_ISOLATED_INSTANCE === '1'
   && hasExplicitUserDataDirectory
 let coreDataPath: string | null = null
 let windowsBootstrap: WindowsBootstrapAssessment | null = null
@@ -447,12 +445,11 @@ if (process.platform === 'win32') {
       `Core 未启动，也没有创建替代工作区。\n\n${windowsBootstrap.error.message}`)
   }
 } else {
-  const legacyDataPath = legacyUserDataPath(
+  const managedDataPath = managedUserDataPath(
     app.getPath('appData'),
-    APP_DATA_NAME,
     hasExplicitUserDataDirectory
   )
-  if (legacyDataPath) app.setPath('userData', legacyDataPath)
+  if (managedDataPath) app.setPath('userData', managedDataPath)
   coreDataPath = app.getPath('userData')
   primaryInstance = isolatedAcceptanceInstance || app.requestSingleInstanceLock()
 }
@@ -577,7 +574,7 @@ const channelHostLifecycle = new ChannelHostLifecycle({
     )
     if (coreDataPath !== null) {
       await removeRetiredChannelCredentialFiles(coreDataPath).catch((error) => {
-        console.warn('[rovai] Retired channel credential file cleanup failed; Channel Hosts remain available.', error)
+        console.warn('[loom] Retired channel credential file cleanup failed; Channel Hosts remain available.', error)
       })
     }
   },
@@ -585,14 +582,14 @@ const channelHostLifecycle = new ChannelHostLifecycle({
 })
 channelSettings.onChanged((snapshot) => {
   void executionView.setPublishedChannelBotAvailable(hasPublishedChannelBot(snapshot)).catch((error) => {
-    console.warn('[rovai] Execution Web published Bot gate update failed.', error)
+    console.warn('[loom] Execution Web published Bot gate update failed.', error)
   })
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
-  mainWindow.webContents.send('rovai:channels-changed', snapshot)
+  mainWindow.webContents.send('loom:channels-changed', snapshot)
 })
 executionView.onChanged((snapshot) => {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
-  mainWindow.webContents.send('rovai:execution-web-settings-changed', snapshot)
+  mainWindow.webContents.send('loom:execution-web-settings-changed', snapshot)
 })
 const localComposerAttachments = new LocalComposerAttachmentRegistry(
   join(app.getPath('userData'), 'local-composer-attachments-v1.json')
@@ -648,7 +645,7 @@ const filePreview = new FilePreviewService(
     },
     publishResourcesReleased(webContentsId, handleIds) {
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.id === webContentsId)
-        mainWindow.webContents.send('rovai:file-preview-resources-released', { handleIds })
+        mainWindow.webContents.send('loom:file-preview-resources-released', { handleIds })
     },
     publishExternalUpdate(notification) {
       if (
@@ -656,7 +653,7 @@ const filePreview = new FilePreviewService(
         || mainWindow.isDestroyed()
         || mainWindow.webContents.id !== notification.webContentsId
       ) return
-      mainWindow.webContents.send('rovai:file-preview-external-update', {
+      mainWindow.webContents.send('loom:file-preview-external-update', {
         threadId: notification.threadId,
         previewKeys: notification.previewKeys
       })
@@ -670,7 +667,7 @@ function installFilePreviewProtocol(window: BrowserWindow): void {
   const targetSession = window.webContents.session
   if (filePreviewProtocolSessions.has(targetSession)) return
   targetSession.webRequest.onBeforeRequest(
-    { urls: ['rovai-preview://asset/*'] },
+    { urls: ['loom-preview://asset/*'] },
     (details, callback) => {
       callback({
         cancel: !filePreview.authorizeHtmlAsset(
@@ -681,7 +678,7 @@ function installFilePreviewProtocol(window: BrowserWindow): void {
       })
     }
   )
-  targetSession.protocol.handle('rovai-preview', (request) => filePreview.serveHtmlAsset(request))
+  targetSession.protocol.handle('loom-preview', (request) => filePreview.serveHtmlAsset(request))
   filePreviewProtocolSessions.add(targetSession)
 }
 
@@ -690,7 +687,7 @@ function installFilePreviewProtocol(window: BrowserWindow): void {
  *
  * 开发期页面是 http，走 Vite public 目录，不会命中这个协议；生产 `loadFile` 下
  * `file://` 页面无法 fetch/XHR 同源文件，pdf.js 的 cmaps/字体/wasm 只能从这里来。
- * 授权逻辑与 `rovai-preview` 完全分开：这里没有内容句柄，只有固定的只读资产根。
+ * 授权逻辑与 `loom-preview` 完全分开：这里没有内容句柄，只有固定的只读资产根。
  */
 function installPdfjsAssetProtocol(window: BrowserWindow): void {
   const targetSession = window.webContents.session
@@ -757,7 +754,7 @@ async function initializeAppUpdates(): Promise<void> {
       ?? null) as DesktopAutoUpdater | null
     if (!autoUpdater) throw new Error('electron-updater did not expose autoUpdater')
   } catch (error) {
-    console.warn('[rovai] Application updater is unavailable; startup will continue.', error)
+    console.warn('[loom] Application updater is unavailable; startup will continue.', error)
   }
   const service = createAppUpdatesServiceFailOpen({
     currentVersion: () => app.getVersion(),
@@ -766,13 +763,13 @@ async function initializeAppUpdates(): Promise<void> {
     isPackaged: () => app.isPackaged,
     updater: autoUpdater as unknown as DesktopAutoUpdater | null,
     preferencePath: join(app.getPath('userData'), 'update-check.json'),
-    automaticChecksEnabled: process.env.ROVAI_DISABLE_AUTO_UPDATE_CHECKS !== '1'
+    automaticChecksEnabled: process.env.LOOM_DISABLE_AUTO_UPDATE_CHECKS !== '1'
   }, (error) => {
-    console.warn('[rovai] Application updater initialization failed; startup will continue.', error)
+    console.warn('[loom] Application updater initialization failed; startup will continue.', error)
   })
   service.onChanged((snapshot) => {
     if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
-    mainWindow.webContents.send('rovai:app-updates-changed', snapshot)
+    mainWindow.webContents.send('loom:app-updates-changed', snapshot)
   })
   appUpdates = service
 }
@@ -790,7 +787,7 @@ function removeRetiredLoginItemRegistration(): void {
       openAtLogin: false
     })
   } catch (error) {
-    console.warn('[rovai] Retired macOS login item cleanup failed; continuing.', error)
+    console.warn('[loom] Retired macOS login item cleanup failed; continuing.', error)
   }
 }
 
@@ -812,7 +809,7 @@ function publishAppearance(): AppearanceSnapshot {
   if (signature !== lastAppearanceSignature) {
     lastAppearanceSignature = signature
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('rovai:appearance-changed', snapshot)
+      mainWindow.webContents.send('loom:appearance-changed', snapshot)
     }
   }
   return snapshot
@@ -824,7 +821,7 @@ async function updateAppearancePreferences(patch: Partial<AppearancePreferences>
   nativeTheme.themeSource = nativeThemeSource(preferences.preference)
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.setZoomFactor(pageZoomFactor(preferences.zoomPercentage))
-    mainWindow.webContents.send('rovai:page-zoom-changed', preferences.zoomPercentage)
+    mainWindow.webContents.send('loom:page-zoom-changed', preferences.zoomPercentage)
   }
   return publishAppearance()
 }
@@ -894,7 +891,7 @@ function createWindow(): void {
   const publishPageZoom = (): void => {
     if (window.isDestroyed() || window.webContents.isDestroyed()) return
     const percentage = pageZoomPercentage(window.webContents.getZoomFactor())
-    if (percentage !== null) window.webContents.send('rovai:page-zoom-changed', percentage)
+    if (percentage !== null) window.webContents.send('loom:page-zoom-changed', percentage)
   }
   const queuePageZoomFeedback = (): void => {
     if (pageZoomFeedbackTimer !== null) clearTimeout(pageZoomFeedbackTimer)
@@ -910,9 +907,9 @@ function createWindow(): void {
   installCloseTabShortcut(window.webContents, process.platform, () => window.close(), shortcutInput.isRecording)
   installWindowNavigation(window, process.platform)
   installPageZoomShortcut(window.webContents, process.platform, shortcutInput.isRecording, percentage => {
-    window.webContents.send('rovai:page-zoom-changed', percentage)
+    window.webContents.send('loom:page-zoom-changed', percentage)
     void updateAppearancePreferences({ zoomPercentage: percentage }).catch((error) => {
-      console.warn('[rovai] Page zoom preference could not be saved.', error)
+      console.warn('[loom] Page zoom preference could not be saved.', error)
       if (!window.isDestroyed()) {
         window.webContents.setZoomFactor(pageZoomFactor(appearanceSnapshot().zoomPercentage))
         publishPageZoom()
@@ -942,7 +939,7 @@ function createWindow(): void {
     window,
     () => requestRendererQuitPreparation(window, () => new MessageChannelMain()),
     (error) => {
-      console.error('Rovai Renderer window-close preparation failed; the window remains open', error)
+      console.error('LOOM Renderer window-close preparation failed; the window remains open', error)
     }
   )
   let sessionEnding = false
@@ -1018,7 +1015,7 @@ async function openThreadFromAutomation(threadId: string): Promise<{ threadId: s
   window.focus()
   const publish = (): void => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
-      window.webContents.send('rovai:user-automation-open-camp', { threadId })
+      window.webContents.send('loom:user-automation-open-camp', { threadId })
     }
   }
   if (window.webContents.isLoadingMainFrame()) {
@@ -1037,23 +1034,23 @@ if (primaryInstance) void app.whenReady().then(async () => {
     try {
       await installBundledCliEntry(resolveDesktopBootstrapBinary(), app.getPath('home'))
     } catch (error) {
-      console.warn('[rovai] Bundled CLI entry installation failed; existing files were preserved.', error)
+      console.warn('[loom] Bundled CLI entry installation failed; existing files were preserved.', error)
     }
   }
   powerMonitor.on('suspend', () => {
     void core.notifyAutomationSystemSuspending().catch((error) => {
-      console.warn('[rovai] Scheduled Automation scheduler was not paused before suspend.', error)
+      console.warn('[loom] Scheduled Automation scheduler was not paused before suspend.', error)
     })
   })
   powerMonitor.on('resume', () => {
     const resumedAt = new Date().toISOString()
     void core.notifyAutomationSystemResumed(resumedAt).catch((error) => {
-      console.warn('[rovai] Scheduled Automation resume boundary was not updated.', error)
+      console.warn('[loom] Scheduled Automation resume boundary was not updated.', error)
     })
   })
   desktopBackgroundTimer = setInterval(() => {
     void dailyAnalysis?.tick().catch(() => undefined)
-    void evaluationHost?.tick().catch((error) => { console.warn('[rovai] Evaluation Host preparation failed:', error.message) })
+    void evaluationHost?.tick().catch((error) => { console.warn('[loom] Evaluation Host preparation failed:', error.message) })
   }, 500)
   desktopBackgroundTimer.unref()
   const userDataPath = app.getPath('userData')
@@ -1066,7 +1063,7 @@ if (primaryInstance) void app.whenReady().then(async () => {
   const navigationPreferencesPath = join(userDataPath, 'navigation.json')
   const remoteHostsPath = join(userDataPath, 'remote-hosts.json')
   await executionView.start().catch((error) => {
-    console.warn('[rovai] Execution Web service did not start; channel execution remains available.', error)
+    console.warn('[loom] Execution Web service did not start; channel execution remains available.', error)
   })
   generalPreferences = GeneralPreferencesStore.defaults(generalPreferencesPath, () => app.getPreferredSystemLanguages())
   if (process.platform === 'win32') {
@@ -1103,13 +1100,13 @@ if (primaryInstance) void app.whenReady().then(async () => {
         console.warn('Deleted Thread attachment registration cleanup failed', error)
       })
     }
-    mainWindow?.webContents.send('rovai:event', event)
+    mainWindow?.webContents.send('loom:event', event)
   })
   core.onSnapshot((snapshot) => {
-    mainWindow?.webContents.send('rovai:supervisor-changed', snapshot)
+    mainWindow?.webContents.send('loom:supervisor-changed', snapshot)
     maybeInitializeOnboarding(snapshot)
     void channelHostLifecycle.update(snapshot).catch((error) => {
-      console.warn('[rovai] Channel Host transition failed; the App will remain available.', error)
+      console.warn('[loom] Channel Host transition failed; the App will remain available.', error)
     })
   })
   createWindow()
@@ -1147,7 +1144,7 @@ if (primaryInstance) void app.whenReady().then(async () => {
   generalPreferences = loadedGeneralPreferences
   generalPreferences.onInterfaceLanguageChanged(snapshot => {
     for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.webContents.isDestroyed()) window.webContents.send('rovai:interface-language-changed', snapshot)
+      if (!window.webContents.isDestroyed()) window.webContents.send('loom:interface-language-changed', snapshot)
     }
   })
   const refreshLanguage = (): void => generalPreferences?.refreshInterfaceLanguage()
@@ -1225,7 +1222,7 @@ if (primaryInstance) void app.whenReady().then(async () => {
     window.focus()
   })
 }).catch((error: unknown) => {
-  console.error('[rovai] Desktop bootstrap initialization failed.', error)
+  console.error('[loom] Desktop bootstrap initialization failed.', error)
   if (mainWindow && !mainWindow.isDestroyed()) {
     publishLocalDegradations([{
       code: 'desktop_bootstrap_initialization_failed',
@@ -1264,7 +1261,7 @@ app.on('second-instance', () => {
   mainWindow.focus()
 })
 
-ipcMain.handle('rovai:request', async (_event, method: CoreMethod, params?: unknown) => {
+ipcMain.handle('loom:request', async (_event, method: CoreMethod, params?: unknown) => {
   if (!allowedMethods.has(method)) {
     return {
       kind: 'failure',
@@ -1303,7 +1300,7 @@ ipcMain.handle('rovai:request', async (_event, method: CoreMethod, params?: unkn
     }
     return { kind: 'value', value }
   } catch (error) {
-    if (error instanceof RovaiRequestError) {
+    if (error instanceof LoomRequestError) {
       return { kind: 'failure', failure: error.toFailure() }
     }
     return {
@@ -1320,11 +1317,11 @@ ipcMain.handle('rovai:request', async (_event, method: CoreMethod, params?: unkn
   }
 })
 
-ipcMain.handle('rovai:supervisor-get-snapshot', () => core.getSnapshot())
+ipcMain.handle('loom:supervisor-get-snapshot', () => core.getSnapshot())
 
 // Remote Servers are opened by id only: the main process validated and stored the
 // origin, so the renderer can never make the App load an arbitrary URL.
-ipcMain.handle('rovai:remote-hosts', async (event, operation: unknown, value: unknown) => {
+ipcMain.handle('loom:remote-hosts', async (event, operation: unknown, value: unknown) => {
   try {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
       || event.senderFrame !== event.sender.mainFrame) {
@@ -1352,7 +1349,7 @@ ipcMain.handle('rovai:remote-hosts', async (event, operation: unknown, value: un
   }
 })
 
-ipcMain.handle('rovai:host-web', async (event, operation: unknown, value: unknown) => {
+ipcMain.handle('loom:host-web', async (event, operation: unknown, value: unknown) => {
   try {
     const result = await (async () => {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
@@ -1382,7 +1379,7 @@ ipcMain.handle('rovai:host-web', async (event, operation: unknown, value: unknow
     })()
     return { kind: 'value', value: result }
   } catch (error) {
-    if (error instanceof RovaiRequestError) {
+    if (error instanceof LoomRequestError) {
       return { kind: 'failure', failure: error.toFailure() }
     }
     return { kind: 'failure', failure: {
@@ -1393,7 +1390,7 @@ ipcMain.handle('rovai:host-web', async (event, operation: unknown, value: unknow
   }
 })
 
-ipcMain.handle('rovai:nodes', async (event, operation: unknown, value: unknown) => {
+ipcMain.handle('loom:nodes', async (event, operation: unknown, value: unknown) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
     || event.senderFrame !== event.sender.mainFrame) {
     return { ok: false, code: 'nodes_unavailable' }
@@ -1413,7 +1410,7 @@ ipcMain.handle('rovai:nodes', async (event, operation: unknown, value: unknown) 
   }
 })
 
-ipcMain.handle('rovai:supervisor-retry', () => {
+ipcMain.handle('loom:supervisor-retry', () => {
   if (windowsBootstrap?.kind === 'blocked' && core.getSnapshot().capabilities.fullCoreRetry) {
     // sessionData must be bound before ready. Retry the same root in a fresh
     // Desktop process rather than rebinding Chromium or opening a substitute DB.
@@ -1424,119 +1421,119 @@ ipcMain.handle('rovai:supervisor-retry', () => {
   return core.retryFullCore()
 })
 
-ipcMain.handle('rovai:file-preview-retention', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-retention', (event, value: unknown) =>
   filePreview.updateRetention(requireFilePreviewSender(event), parseRetentionState(value)))
 
-ipcMain.handle('rovai:file-preview-bind-camp', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-bind-camp', (event, value: unknown) =>
   filePreview.bindThread(requireFilePreviewSender(event), parseFilePreviewThread(value)))
 
-ipcMain.handle('rovai:file-preview-open', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-open', (event, value: unknown) =>
   filePreview.open(requireFilePreviewSender(event), parseOpenFilePreviewRequest(value)))
 
-ipcMain.handle('rovai:file-preview-restore', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-restore', (event, value: unknown) =>
   filePreview.restore(requireFilePreviewSender(event), parseRestoreFilePreviewRequest(value)))
 
-ipcMain.handle('rovai:file-preview-reopen', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-reopen', (event, value: unknown) =>
   filePreview.reopen(requireFilePreviewSender(event), parseReopenRequest(value)))
 
-ipcMain.handle('rovai:file-preview-read-text', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-read-text', (event, value: unknown) =>
   filePreview.readText(requireFilePreviewSender(event), parseGenerationRequest(value)))
 
-ipcMain.handle('rovai:file-preview-read-page', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-read-page', (event, value: unknown) =>
   filePreview.readPage(requireFilePreviewSender(event), parsePageRequest(value)))
 
-ipcMain.handle('rovai:file-preview-resolve-line', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-resolve-line', (event, value: unknown) =>
   filePreview.resolveLine(requireFilePreviewSender(event), parseLineRequest(value)))
 
-ipcMain.handle('rovai:file-preview-read-binary', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-read-binary', (event, value: unknown) =>
   filePreview.readBinary(requireFilePreviewSender(event), parseGenerationRequest(value)))
 
-ipcMain.handle('rovai:file-preview-prepare-html-site', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-prepare-html-site', (event, value: unknown) =>
   filePreview.prepareHtmlSite(requireFilePreviewSender(event), parseGenerationRequest(value)))
 
-ipcMain.handle('rovai:file-preview-release-html-site', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-release-html-site', (event, value: unknown) =>
   filePreview.releaseHtmlSite(requireFilePreviewSender(event), parseHtmlSiteRequest(value)))
 
-ipcMain.handle('rovai:file-preview-prepare-html', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-prepare-html', (event, value: unknown) =>
   filePreview.prepareHtml(requireFilePreviewSender(event), parseGenerationRequest(value)))
 
-ipcMain.handle('rovai:file-preview-reload', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-reload', (event, value: unknown) =>
   filePreview.reload(requireFilePreviewSender(event), parseReloadRequest(value)))
 
-ipcMain.handle('rovai:file-preview-release', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-release', (event, value: unknown) =>
   filePreview.release(requireFilePreviewSender(event), parseHandleRequest(value)))
 
-ipcMain.handle('rovai:file-preview-open-in-system', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-open-in-system', (event, value: unknown) =>
   filePreview.openInSystem(requireFilePreviewSender(event), parseHandleRequest(value)))
 
-ipcMain.handle('rovai:file-preview-reveal', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-reveal', (event, value: unknown) =>
   filePreview.revealInFolder(requireFilePreviewSender(event), parseHandleRequest(value)))
 
-ipcMain.handle('rovai:file-preview-copy-path', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-copy-path', (event, value: unknown) =>
   filePreview.copyPath(requireFilePreviewSender(event), parseCopyPathRequest(value)))
 
-ipcMain.handle('rovai:file-preview-choose-root', (event, value: unknown) =>
+ipcMain.handle('loom:file-preview-choose-root', (event, value: unknown) =>
   filePreview.chooseAuthorizedRoot(requireFilePreviewSender(event), parseChooseRootRequest(value)))
 
-ipcMain.handle('rovai:clipboard-write', (_event, input: unknown) => {
+ipcMain.handle('loom:clipboard-write', (_event, input: unknown) => {
   clipboard.write(parseClipboardWriteRequest(input))
 })
 
-ipcMain.handle('rovai:current-user-profile-get', async (event) => {
+ipcMain.handle('loom:current-user-profile-get', async (event) => {
   requireMainWindow(event.sender)
   await localStoresLoaded
   if (!currentUserProfile) throw new Error('个人资料尚未加载。')
   return currentUserProfile.get()
 })
 
-ipcMain.handle('rovai:current-user-profile-save', async (event, input: unknown) => {
+ipcMain.handle('loom:current-user-profile-save', async (event, input: unknown) => {
   requireMainWindow(event.sender)
   await localStoresLoaded
   if (!currentUserProfile) throw new Error('个人资料尚未加载。')
   return currentUserProfile.save(input)
 })
 
-ipcMain.handle('rovai:appearance-get', () => appearanceSnapshot())
+ipcMain.handle('loom:appearance-get', () => appearanceSnapshot())
 
-ipcMain.handle('rovai:appearance-set', async (event, preference: unknown) => {
+ipcMain.handle('loom:appearance-set', async (event, preference: unknown) => {
   requireMainWindow(event.sender)
   if (!isThemePreference(preference)) throw new Error('Unsupported theme preference')
   return updateAppearancePreferences({ preference })
 })
 
-ipcMain.handle('rovai:appearance-update', async (event, patch: unknown) => {
+ipcMain.handle('loom:appearance-update', async (event, patch: unknown) => {
   requireMainWindow(event.sender)
   // The store validates the complete allowlisted patch before queueing a write.
   return updateAppearancePreferences(patch as Partial<AppearancePreferences>)
 })
 
-ipcMain.handle('rovai:app-updates-get', (event) => {
+ipcMain.handle('loom:app-updates-get', (event) => {
   requireMainWindow(event.sender)
   return requireAppUpdates().get()
 })
 
-ipcMain.handle('rovai:app-updates-set-auto-check', (event, enabled: unknown) => {
+ipcMain.handle('loom:app-updates-set-auto-check', (event, enabled: unknown) => {
   requireMainWindow(event.sender)
   if (typeof enabled !== 'boolean') throw new Error('Invalid update-check preference')
   return requireAppUpdates().setAutoCheck(enabled)
 })
 
-ipcMain.handle('rovai:app-updates-check', (event) => {
+ipcMain.handle('loom:app-updates-check', (event) => {
   requireMainWindow(event.sender)
   return requireAppUpdates().check('manual')
 })
 
-ipcMain.handle('rovai:app-updates-download', (event) => {
+ipcMain.handle('loom:app-updates-download', (event) => {
   requireMainWindow(event.sender)
   return requireAppUpdates().download()
 })
 
-ipcMain.handle('rovai:app-updates-install', (event) => {
+ipcMain.handle('loom:app-updates-install', (event) => {
   requireMainWindow(event.sender)
   return requireAppUpdates().install()
 })
 
-ipcMain.handle('rovai:app-updates-dismiss-prompt', (event, promptId: unknown) => {
+ipcMain.handle('loom:app-updates-dismiss-prompt', (event, promptId: unknown) => {
   requireMainWindow(event.sender)
   if (typeof promptId !== 'string' || promptId.length === 0 || promptId.length > 200) {
     throw new Error('Invalid application update prompt id')
@@ -1544,7 +1541,7 @@ ipcMain.handle('rovai:app-updates-dismiss-prompt', (event, promptId: unknown) =>
   return requireAppUpdates().dismissPrompt(promptId)
 })
 
-ipcMain.handle('rovai:window-application-menu-popup', (event, input: unknown) => {
+ipcMain.handle('loom:window-application-menu-popup', (event, input: unknown) => {
   if (process.platform !== 'win32') return false
   const request = parseWindowsApplicationMenuPopupRequest(input)
   if (!request) throw new Error('Unsupported Windows application menu request')
@@ -1566,19 +1563,19 @@ ipcMain.handle('rovai:window-application-menu-popup', (event, input: unknown) =>
   return true
 })
 
-ipcMain.handle('rovai:desktop-session-get-startup', async (event) => {
+ipcMain.handle('loom:desktop-session-get-startup', async (event) => {
   const snapshot = await desktopSessions.getWhenReady(event.sender.id)
   if (!snapshot) throw new Error('Main Window Session is unavailable')
   return structuredClone(snapshot)
 })
 
-ipcMain.handle('rovai:desktop-session-get-interface-language', async (event) => {
+ipcMain.handle('loom:desktop-session-get-interface-language', async (event) => {
   requireMainWindow(event.sender)
   await localStoresLoaded
   return requireGeneralPreferences().getInterfaceLanguage()
 })
 
-ipcMain.handle('rovai:desktop-session-commit-location', async (_event, location: unknown) => {
+ipcMain.handle('loom:desktop-session-commit-location', async (_event, location: unknown) => {
   const validated = parseRestorableLocation(location)
   if (!validated) throw new Error('Unsupported restorable location')
   if (!restorableLocations) throw new Error('Restorable Location store is unavailable')
@@ -1589,66 +1586,66 @@ ipcMain.handle(WINDOW_CLOSE_CHANNEL, createWindowCloseRequestHandler(
   process.platform, () => windowsWindowClose, () => mainWindow
 ))
 
-ipcMain.handle('rovai:general-preferences-get', () => hostGeneralPreferences().get())
-ipcMain.handle('rovai:shortcuts-get', async () => { await localStoresLoaded; return requireShortcutPreferences().get() })
-ipcMain.handle('rovai:shortcuts-save', async (_event, input) => {
+ipcMain.handle('loom:general-preferences-get', () => hostGeneralPreferences().get())
+ipcMain.handle('loom:shortcuts-get', async () => { await localStoresLoaded; return requireShortcutPreferences().get() })
+ipcMain.handle('loom:shortcuts-save', async (_event, input) => {
   await localStoresLoaded
   const snapshot = await requireShortcutPreferences().save(input)
-  for (const window of BrowserWindow.getAllWindows()) if (!window.webContents.isDestroyed()) window.webContents.send('rovai:shortcuts-changed', snapshot)
+  for (const window of BrowserWindow.getAllWindows()) if (!window.webContents.isDestroyed()) window.webContents.send('loom:shortcuts-changed', snapshot)
   return snapshot
 })
-ipcMain.handle('rovai:shortcuts-tasks-enabled', (event, enabled) => {
+ipcMain.handle('loom:shortcuts-tasks-enabled', (event, enabled) => {
   if (typeof enabled !== 'boolean') throw new Error('Invalid shortcut capability')
   shortcutInputs.get(event.sender.id)?.setTasksEnabled(enabled)
 })
-ipcMain.handle('rovai:shortcuts-recording', (event, recording) => {
+ipcMain.handle('loom:shortcuts-recording', (event, recording) => {
   if (typeof recording !== 'boolean') throw new Error('Invalid recording state')
   const input = shortcutInputs.get(event.sender.id)
   if (!input) throw new Error('Shortcut recording is unavailable in this window')
   input.setRecording(recording)
 })
 
-ipcMain.handle('rovai:general-preferences-set-language', async (_event, preference: unknown) => {
+ipcMain.handle('loom:general-preferences-set-language', async (_event, preference: unknown) => {
   if (!isInterfaceLanguagePreference(preference)) throw new Error('Unsupported interface language preference')
   await localStoresLoaded
   return hostGeneralPreferences().setInterfaceLanguagePreference(preference)
 })
 
-ipcMain.handle('rovai:general-preferences-set-startup', (_event, mode: unknown) => {
+ipcMain.handle('loom:general-preferences-set-startup', (_event, mode: unknown) => {
   if (!isStartupLocationMode(mode)) throw new Error('Unsupported startup location mode')
   return hostGeneralPreferences().setStartupLocationMode(mode as StartupLocationMode)
 })
 
-ipcMain.handle('rovai:general-preferences-set-section', (_event, section: unknown) => {
+ipcMain.handle('loom:general-preferences-set-section', (_event, section: unknown) => {
   if (!isSettingsSection(section)) throw new Error('Unsupported settings section')
   return hostGeneralPreferences().setLastSettingsSection(section as SettingsSection)
 })
 
-ipcMain.handle('rovai:general-preferences-set-execution-placement', (_event, placement: unknown) => {
+ipcMain.handle('loom:general-preferences-set-execution-placement', (_event, placement: unknown) => {
   if (!isExecutionConsolePlacement(placement)) throw new Error('Unsupported execution console placement')
   return hostGeneralPreferences().setExecutionConsolePlacement(
     placement as ExecutionConsolePlacement
   )
 })
 
-ipcMain.handle('rovai:general-preferences-set-team', (_event, teamId: unknown, enableOneClick: unknown = false) => {
+ipcMain.handle('loom:general-preferences-set-team', (_event, teamId: unknown, enableOneClick: unknown = false) => {
   if (typeof enableOneClick !== 'boolean') throw new Error('Invalid one-click preference')
   if (teamId !== null && (typeof teamId !== 'string' || !teamId || teamId.length > 200)) throw new Error('Invalid Team')
   return hostGeneralPreferences().setNewConversationTeam(teamId as string | null, enableOneClick)
 })
 
-ipcMain.handle('rovai:general-preferences-set-new-conversation-defaults', (_event, defaults: unknown, enableOneClick: unknown = false) => {
+ipcMain.handle('loom:general-preferences-set-new-conversation-defaults', (_event, defaults: unknown, enableOneClick: unknown = false) => {
   if (!isNewConversationDefaults(defaults)) throw new Error('Invalid default new conversation configuration')
   if (typeof enableOneClick !== 'boolean') throw new Error('Invalid one-click new conversation preference')
   return hostGeneralPreferences().setNewConversationDefaults(defaults, enableOneClick)
 })
 
-ipcMain.handle('rovai:general-preferences-set-one-click-new-conversation', (_event, enabled: unknown) => {
+ipcMain.handle('loom:general-preferences-set-one-click-new-conversation', (_event, enabled: unknown) => {
   if (typeof enabled !== 'boolean') throw new Error('Invalid one-click new conversation preference')
   return hostGeneralPreferences().setOneClickNewConversationEnabled(enabled)
 })
 
-ipcMain.handle('rovai:general-preferences-set-owner-permission', (_event, key: unknown, value: unknown) => {
+ipcMain.handle('loom:general-preferences-set-owner-permission', (_event, key: unknown, value: unknown) => {
   const choices: Record<string, string[]> = {
     computer_use: ['allow', 'deny'],
     install_dependency: ['allow', 'ask', 'deny'],
@@ -1662,12 +1659,12 @@ ipcMain.handle('rovai:general-preferences-set-owner-permission', (_event, key: u
   return hostGeneralPreferences().setOwnerPermission(key as never, value as never)
 })
 
-ipcMain.handle('rovai:general-preferences-set-world-map', (_event, enabled: unknown) => {
+ipcMain.handle('loom:general-preferences-set-world-map', (_event, enabled: unknown) => {
   if (typeof enabled !== 'boolean') throw new Error('Invalid world map preference')
   return hostGeneralPreferences().setWorldMapEnabled(enabled)
 })
 
-ipcMain.handle('rovai:general-preferences-invalidate-new-conversation-defaults', (_event, expected: unknown) => {
+ipcMain.handle('loom:general-preferences-invalidate-new-conversation-defaults', (_event, expected: unknown) => {
   if (!expected || typeof expected !== 'object' || !('expectedTeamId' in expected) || !('expectedDefaults' in expected)) throw new Error('Invalid expected conversation defaults')
   const { expectedTeamId, expectedDefaults } = expected
   if (expectedTeamId !== null && (typeof expectedTeamId !== 'string' || !expectedTeamId || expectedTeamId.length > 200)) throw new Error('Invalid expected Team')
@@ -1675,17 +1672,17 @@ ipcMain.handle('rovai:general-preferences-invalidate-new-conversation-defaults',
   return hostGeneralPreferences().invalidateNewConversationDefaults({ expectedTeamId, expectedDefaults })
 })
 
-ipcMain.handle('rovai:channels-get', (event) => {
+ipcMain.handle('loom:channels-get', (event) => {
   requireMainWindow(event.sender)
   return channelSettings.get()
 })
 
-ipcMain.handle('rovai:execution-web-settings-get', (event) => {
+ipcMain.handle('loom:execution-web-settings-get', (event) => {
   requireMainWindow(event.sender)
   return executionView.getSettings()
 })
 
-ipcMain.handle('rovai:execution-web-settings-set', (event, value: unknown) => {
+ipcMain.handle('loom:execution-web-settings-set', (event, value: unknown) => {
   requireMainWindow(event.sender)
   const settings = requireObject(value)
   if (typeof settings.enabled !== 'boolean' || typeof settings.port !== 'number'
@@ -1698,17 +1695,17 @@ ipcMain.handle('rovai:execution-web-settings-set', (event, value: unknown) => {
   } as Pick<ExecutionWebSettingsSnapshot, 'enabled' | 'port'>)
 })
 
-ipcMain.handle('rovai:channels-connect', (event, kind: unknown) => {
+ipcMain.handle('loom:channels-connect', (event, kind: unknown) => {
   requireMainWindow(event.sender)
   return channelSettings.connect(optionalChannelKind(kind))
 })
 
-ipcMain.handle('rovai:channels-disconnect', (event, kind: unknown) => {
+ipcMain.handle('loom:channels-disconnect', (event, kind: unknown) => {
   requireMainWindow(event.sender)
   return channelSettings.disconnect(optionalChannelKind(kind))
 })
 
-ipcMain.handle('rovai:channels-publish-member-bot', (
+ipcMain.handle('loom:channels-publish-member-bot', (
   event,
   agentId: unknown,
   kind: unknown
@@ -1718,13 +1715,13 @@ ipcMain.handle('rovai:channels-publish-member-bot', (
   return channelSettings.publishMemberBot(agentId, optionalChannelKind(kind))
 })
 
-ipcMain.handle('rovai:channels-retry-member-bot', (event, agentId: unknown, kind: unknown) => {
+ipcMain.handle('loom:channels-retry-member-bot', (event, agentId: unknown, kind: unknown) => {
   requireMainWindow(event.sender)
   if (typeof agentId !== 'string' || !agentId) throw new Error('Invalid Agent ID')
   return channelSettings.retryMemberBot(agentId, optionalChannelKind(kind))
 })
 
-ipcMain.handle('rovai:channels-select-publication-approver', (
+ipcMain.handle('loom:channels-select-publication-approver', (
   event,
   agentId: unknown,
   userId: unknown,
@@ -1740,42 +1737,42 @@ ipcMain.handle('rovai:channels-select-publication-approver', (
   )
 })
 
-ipcMain.handle('rovai:channels-cancel-qr', (event, attemptId: unknown) => {
+ipcMain.handle('loom:channels-cancel-qr', (event, attemptId: unknown) => {
   requireMainWindow(event.sender)
   if (typeof attemptId !== 'string' || !attemptId) throw new Error('Invalid QR attempt ID')
   return channelSettings.cancelQrAttempt(attemptId)
 })
 
-ipcMain.handle('rovai:channels-login-view-bounds', (event, attemptId: unknown, bounds: unknown) => {
+ipcMain.handle('loom:channels-login-view-bounds', (event, attemptId: unknown, bounds: unknown) => {
   requireMainWindow(event.sender)
   if (typeof attemptId !== 'string' || !attemptId) throw new Error('Invalid QR attempt ID')
   channelSettings.setLoginViewBounds(attemptId, parseChannelLoginViewBounds(bounds))
 })
 
-ipcMain.handle('rovai:channels-refresh-login-qr', (event, attemptId: unknown) => {
+ipcMain.handle('loom:channels-refresh-login-qr', (event, attemptId: unknown) => {
   requireMainWindow(event.sender)
   if (typeof attemptId !== 'string' || !attemptId) throw new Error('Invalid QR attempt ID')
   return channelSettings.refreshLoginQr(attemptId)
 })
 
-ipcMain.handle('rovai:onboarding-get', async () => {
+ipcMain.handle('loom:onboarding-get', async () => {
   await localStoresLoaded
   return requireOnboarding().getAfterPendingWrites()
 })
 
-ipcMain.handle('rovai:onboarding-show-welcome', () => requireOnboarding().showWelcome())
+ipcMain.handle('loom:onboarding-show-welcome', () => requireOnboarding().showWelcome())
 
-ipcMain.handle('rovai:onboarding-complete-welcome', () => requireOnboarding().completeWelcome())
+ipcMain.handle('loom:onboarding-complete-welcome', () => requireOnboarding().completeWelcome())
 
-ipcMain.handle('rovai:onboarding-set-runtime-selection', (_event, selection: unknown) => {
+ipcMain.handle('loom:onboarding-set-runtime-selection', (_event, selection: unknown) => {
   return requireOnboarding().setRuntimeSelection(selection)
 })
 
-ipcMain.handle('rovai:onboarding-defer-runtime', () => {
+ipcMain.handle('loom:onboarding-defer-runtime', () => {
   return requireOnboarding().deferRuntimeSetup()
 })
 
-ipcMain.handle('rovai:onboarding-begin-provisioning', (
+ipcMain.handle('loom:onboarding-begin-provisioning', (
   _event,
   selection: unknown,
   runtimePermissions: unknown,
@@ -1785,34 +1782,34 @@ ipcMain.handle('rovai:onboarding-begin-provisioning', (
   return requireOnboarding().beginProvisioning(selection, runtimePermissions, interfaceLanguage)
 })
 
-ipcMain.handle('rovai:onboarding-record-member', (_event, agentId: unknown, version: unknown) => {
+ipcMain.handle('loom:onboarding-record-member', (_event, agentId: unknown, version: unknown) => {
   return requireOnboarding().recordProvisionedMember(agentId, version)
 })
 
-ipcMain.handle('rovai:onboarding-record-runtime', (_event, version: unknown) => {
+ipcMain.handle('loom:onboarding-record-runtime', (_event, version: unknown) => {
   return requireOnboarding().recordProvisionedRuntime(version)
 })
 
-ipcMain.handle('rovai:onboarding-prepare-runtime-copies', (_event, targets: unknown) => {
+ipcMain.handle('loom:onboarding-prepare-runtime-copies', (_event, targets: unknown) => {
   return requireOnboarding().prepareRuntimeCopies(targets)
 })
 
-ipcMain.handle('rovai:onboarding-record-runtime-copy', (_event, agentId: unknown, commandId: unknown, outcome: unknown) => {
+ipcMain.handle('loom:onboarding-record-runtime-copy', (_event, agentId: unknown, commandId: unknown, outcome: unknown) => {
   return requireOnboarding().recordRuntimeCopy(agentId, commandId, outcome)
 })
 
-ipcMain.handle('rovai:onboarding-record-camp', (_event, threadId: unknown) => {
+ipcMain.handle('loom:onboarding-record-camp', (_event, threadId: unknown) => {
   return requireOnboarding().recordProvisionedThread(threadId)
 })
 
-ipcMain.handle('rovai:onboarding-complete', () => requireOnboarding().complete())
+ipcMain.handle('loom:onboarding-complete', () => requireOnboarding().complete())
 
-ipcMain.handle('rovai:window-reset-capability', (event) => {
+ipcMain.handle('loom:window-reset-capability', (event) => {
   const window = requireMainWindow(event.sender)
   return windowResetCapability(window.isFullScreen())
 })
 
-ipcMain.handle('rovai:window-reset-bounds', (event) => {
+ipcMain.handle('loom:window-reset-bounds', (event) => {
   const window = requireMainWindow(event.sender)
   const display = screen.getDisplayMatching(window.getBounds()).workArea
   return resetWindowBounds(
@@ -1829,41 +1826,41 @@ ipcMain.handle('rovai:window-reset-bounds', (event) => {
 
 function publishNavigationPreferences(snapshot: NavigationPreferencesSnapshot): NavigationPreferencesSnapshot {
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send('rovai:navigation-preferences-changed', snapshot)
+    if (!window.isDestroyed()) window.webContents.send('loom:navigation-preferences-changed', snapshot)
   }
   return snapshot
 }
 
-ipcMain.handle('rovai:navigation-preferences-register-projects', (_event, paths: string[], completeLegacy: boolean) => {
+ipcMain.handle('loom:navigation-preferences-register-projects', (_event, paths: string[], completeLegacy: boolean) => {
   if (typeof completeLegacy !== 'boolean') throw new Error('Invalid project registration request')
   return projectAccessTransactions.run(async () => publishNavigationPreferences(
     await requireNavigationPreferences().registerProjects(paths, completeLegacy)
   ))
 })
 
-ipcMain.handle('rovai:navigation-preferences-set-thread-read-state', (_event, threadId: unknown, state: unknown) => {
+ipcMain.handle('loom:navigation-preferences-set-thread-read-state', (_event, threadId: unknown, state: unknown) => {
   if (typeof threadId !== 'string' || (state !== null && !isNavigationThreadReadState(state))) {
     throw new Error('Invalid Thread read state request')
   }
   return projectAccessTransactions.run(async () => {
     const snapshot = await requireNavigationPreferences().setThreadReadState(threadId, state)
     for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) window.webContents.send('rovai:navigation-preferences-changed', snapshot)
+      if (!window.isDestroyed()) window.webContents.send('loom:navigation-preferences-changed', snapshot)
     }
     return snapshot
   })
 })
 
-ipcMain.handle('rovai:navigation-preferences-get', () =>
+ipcMain.handle('loom:navigation-preferences-get', () =>
   projectAccessTransactions.run(() => requireNavigationPreferences().reload())
 )
 
-ipcMain.handle('rovai:navigation-preferences-replace-pins', (_event, pins: NavigationPin[]) =>
+ipcMain.handle('loom:navigation-preferences-replace-pins', (_event, pins: NavigationPin[]) =>
   projectAccessTransactions.run(() => requireNavigationPreferences().replacePins(pins).then(publishNavigationPreferences))
 )
 
 ipcMain.handle(
-  'rovai:navigation-preferences-set-project-name',
+  'loom:navigation-preferences-set-project-name',
   (_event, targetKey: unknown, name: unknown) => {
     if (typeof targetKey !== 'string' || (name !== null && typeof name !== 'string')) {
       throw new Error('Invalid Project display name request')
@@ -1875,7 +1872,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:navigation-preferences-remove-project',
+  'loom:navigation-preferences-remove-project',
   async (_event, targetKey: unknown, relatedThreadIds: unknown) => {
     if (typeof targetKey !== 'string' || !Array.isArray(relatedThreadIds)) {
       throw new Error('Invalid Project removal request')
@@ -1898,7 +1895,7 @@ ipcMain.handle(
   }
 )
 
-ipcMain.handle('rovai:navigation-preferences-restore-project', async (_event, targetKey: unknown) => {
+ipcMain.handle('loom:navigation-preferences-restore-project', async (_event, targetKey: unknown) => {
   if (typeof targetKey !== 'string') throw new Error('Invalid Project restore request')
   if (!targetKey.startsWith('directory:')) throw new Error('Invalid Project restore target')
   return projectAccessTransactions.run(async () => {
@@ -1931,7 +1928,7 @@ ipcMain.handle('rovai:navigation-preferences-restore-project', async (_event, ta
   })
 })
 
-ipcMain.handle('rovai:member-avatar-select-source', async () => {
+ipcMain.handle('loom:member-avatar-select-source', async () => {
   const options = {
     title: '选择头像',
     buttonLabel: '选择图片',
@@ -1948,7 +1945,7 @@ ipcMain.handle('rovai:member-avatar-select-source', async () => {
 })
 
 ipcMain.handle(
-  'rovai:member-avatar-save',
+  'loom:member-avatar-save',
   async (_event, input: SaveMemberAvatarAssetInput) => {
     if (input.kind === 'image') {
       return core.request('memberAvatars.save', {
@@ -1975,7 +1972,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:member-avatar-read',
+  'loom:member-avatar-read',
   async (
     _event,
     avatarRef: unknown,
@@ -2013,7 +2010,7 @@ async function resolveDesktopAttachmentTarget(
 }
 
 function attachmentAvailabilityFromError(error: unknown): LocalAttachmentAvailability {
-  if (error instanceof RovaiRequestError) {
+  if (error instanceof LoomRequestError) {
     if (error.code === 'attachment_missing') return 'missing'
     if (error.code === 'attachment_unreadable') return 'unreadable'
     if (error.code === 'attachment_kind_changed') return 'kind_changed'
@@ -2155,7 +2152,7 @@ function temporarySourceAttachmentPath(displayName: string): string {
   const safeExtension = /^\.[a-z0-9]{1,16}$/.test(requestedExtension)
     ? requestedExtension
     : ''
-  return join(app.getPath('temp'), `rovai-${randomUUID()}${safeExtension}`)
+  return join(app.getPath('temp'), `loom-${randomUUID()}${safeExtension}`)
 }
 
 async function stageLocalComposerAttachment(
@@ -2199,7 +2196,7 @@ async function missionAttachmentPathInputs(value: unknown): Promise<{
     }
     const requestedExtension = extname(displayName).toLocaleLowerCase()
     const safeExtension = /^\.[a-z0-9]{1,16}$/.test(requestedExtension) ? requestedExtension : ''
-    const temporaryPath = join(app.getPath('temp'), `rovai-mission-${candidate.id}${safeExtension}`)
+    const temporaryPath = join(app.getPath('temp'), `loom-mission-${candidate.id}${safeExtension}`)
     try {
       await writeFile(temporaryPath, candidate.bytes, { flag: 'wx', mode: 0o600 })
     } catch (error) {
@@ -2213,7 +2210,7 @@ async function missionAttachmentPathInputs(value: unknown): Promise<{
 }
 
 ipcMain.handle(
-  'rovai:mission-create-with-attachments',
+  'loom:mission-create-with-attachments',
   async (_event, commandId: unknown, command: unknown, attachments: unknown) => {
     const prepared = await missionAttachmentPathInputs(attachments)
     let rejected = false
@@ -2232,7 +2229,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:mission-update-with-attachments',
+  'loom:mission-update-with-attachments',
   async (_event, commandId: unknown, command: unknown, keepAttachmentIds: unknown, attachments: unknown) => {
     if (!Array.isArray(keepAttachmentIds) || keepAttachmentIds.some(id => !isAttachmentId(id))) {
       throw new Error('使命附件列表无效。')
@@ -2255,7 +2252,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:composer-attachment-prepare-pasted-text',
+  'loom:composer-attachment-prepare-pasted-text',
   async (_event, threadId: unknown, displayName: unknown, input: unknown) => {
     const resolvedThreadId = requireIpcString(threadId, 'Thread ID')
     const name = requireIpcString(displayName, '附件名称')
@@ -2269,7 +2266,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:composer-attachment-remove-pasted-text',
+  'loom:composer-attachment-remove-pasted-text',
   async (_event, threadId: unknown, attachmentRefId: unknown) => {
     const resolvedThreadId = requireIpcString(threadId, 'Thread ID')
     if (!isAttachmentId(attachmentRefId)) throw new Error('Composer 附件清理范围无效。')
@@ -2280,7 +2277,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:composer-attachment-prepare-path',
+  'loom:composer-attachment-prepare-path',
   async (
     _event,
     threadId: unknown,
@@ -2301,7 +2298,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:composer-attachment-prepare-bytes',
+  'loom:composer-attachment-prepare-bytes',
   async (
     _event,
     threadId: unknown,
@@ -2335,7 +2332,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:composer-attachment-restore',
+  'loom:composer-attachment-restore',
   async (_event, threadId: unknown, attachments: unknown) => {
     const resolvedThreadId = requireIpcString(threadId, 'Thread ID')
     if (!Array.isArray(attachments) || attachments.length > 10) {
@@ -2378,7 +2375,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:composer-attachment-discard',
+  'loom:composer-attachment-discard',
   async (_event, threadId: unknown, attachmentRefIds: unknown) => {
     const resolvedThreadId = requireIpcString(threadId, 'Thread ID')
     if (attachmentRefIds !== undefined && (
@@ -2394,7 +2391,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:composer-attachment-preview',
+  'loom:composer-attachment-preview',
   async (_event, value: unknown) => {
     const locator = requireAttachmentOwnerLocator(value)
     const local = await localComposerAttachments.preview(locator)
@@ -2427,7 +2424,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:composer-attachment-location',
+  'loom:composer-attachment-location',
   async (_event, value: unknown) => {
     const locator = requireAttachmentOwnerLocator(value)
     return localComposerAttachments.location(locator)
@@ -2435,7 +2432,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:single-chat-attachment-prepare-path',
+  'loom:single-chat-attachment-prepare-path',
   async (
     _event,
     conversationId: unknown,
@@ -2455,7 +2452,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:single-chat-attachment-prepare-bytes',
+  'loom:single-chat-attachment-prepare-bytes',
   async (
     _event,
     conversationId: unknown,
@@ -2496,7 +2493,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:single-chat-pending-attachment-prepare-path',
+  'loom:single-chat-pending-attachment-prepare-path',
   async (
     _event,
     owner: unknown,
@@ -2515,7 +2512,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:single-chat-pending-attachment-prepare-bytes',
+  'loom:single-chat-pending-attachment-prepare-bytes',
   async (
     _event,
     owner: unknown,
@@ -2553,7 +2550,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:single-chat-attachment-remove',
+  'loom:single-chat-attachment-remove',
   async (
     _event,
     conversationId: unknown,
@@ -2569,7 +2566,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:attachment-open',
+  'loom:attachment-open',
   async (_event, value: unknown) => {
     const locator = requireAttachmentOwnerLocator(value)
     const resolved = await resolveDesktopAttachmentTarget(locator)
@@ -2605,7 +2602,7 @@ ipcMain.handle(
 )
 
 ipcMain.handle(
-  'rovai:attachment-reveal',
+  'loom:attachment-reveal',
   async (_event, value: unknown) => {
     const locator = requireAttachmentOwnerLocator(value)
     const resolved = await resolveDesktopAttachmentTarget(locator)
@@ -2630,11 +2627,11 @@ ipcMain.handle(
   }
 )
 
-ipcMain.handle('rovai:reveal-project-directory', (_event, projectPath: unknown) =>
+ipcMain.handle('loom:reveal-project-directory', (_event, projectPath: unknown) =>
   revealProjectDirectory(projectPath, path => shell.showItemInFolder(path))
 )
 
-ipcMain.handle('rovai:select-workspace-directory', async () => {
+ipcMain.handle('loom:select-workspace-directory', async () => {
   const options = {
     title: '选择工作目录',
     buttonLabel: '选择目录',
@@ -2647,7 +2644,7 @@ ipcMain.handle('rovai:select-workspace-directory', async () => {
   return core.request('workspaces.validate', { path: result.filePaths[0] })
 })
 
-ipcMain.handle('rovai:select-runtime-executable', async () => {
+ipcMain.handle('loom:select-runtime-executable', async () => {
   const options = {
     title: '选择本机智能体可执行文件',
     buttonLabel: '选择 Runtime',
@@ -2660,7 +2657,7 @@ ipcMain.handle('rovai:select-runtime-executable', async () => {
   return result.filePaths[0]
 })
 
-ipcMain.handle('rovai:select-skill-import-directory', async () => {
+ipcMain.handle('loom:select-skill-import-directory', async () => {
   const options = {
     title: '导入 Skill',
     buttonLabel: '检查目录',
@@ -2673,7 +2670,7 @@ ipcMain.handle('rovai:select-skill-import-directory', async () => {
   return result.filePaths[0]
 })
 
-ipcMain.handle('rovai:reveal-skill', async (_event, skillId: unknown) => {
+ipcMain.handle('loom:reveal-skill', async (_event, skillId: unknown) => {
   if (typeof skillId !== 'string' || !skillId.trim()) {
     throw new Error('Skill ID 无效。')
   }
@@ -2684,7 +2681,7 @@ ipcMain.handle('rovai:reveal-skill', async (_event, skillId: unknown) => {
   shell.showItemInFolder(location.path)
 })
 
-ipcMain.handle('rovai:reveal-mcp-config', async () => {
+ipcMain.handle('loom:reveal-mcp-config', async () => {
   const config = await core.request<{ path: string; exists: boolean }>('mcp.config.get')
   if (config.exists) {
     shell.showItemInFolder(config.path)
@@ -2697,7 +2694,7 @@ ipcMain.handle('rovai:reveal-mcp-config', async () => {
   }
 })
 
-ipcMain.handle('rovai:export-diagnostics', async () => {
+ipcMain.handle('loom:export-diagnostics', async () => {
   const result = mainWindow
     ? await dialog.showSaveDialog(mainWindow, {
         title: '导出 LOOM 诊断数据',
@@ -2722,7 +2719,7 @@ ipcMain.handle('rovai:export-diagnostics', async () => {
         arch: process.arch,
         supervisor
       }
-  const temporary = `${result.filePath}.rovai-${randomUUID()}.tmp`
+  const temporary = `${result.filePath}.loom-${randomUUID()}.tmp`
   try {
     await writeFile(temporary, `${JSON.stringify(diagnostics, null, 2)}\n`, {
       mode: 0o600,
@@ -2739,23 +2736,23 @@ ipcMain.handle('rovai:export-diagnostics', async () => {
   return result.filePath
 })
 
-ipcMain.handle('rovai:reveal-diagnostics-export', (_event, path: unknown) => {
+ipcMain.handle('loom:reveal-diagnostics-export', (_event, path: unknown) => {
   if (typeof path !== 'string' || path !== lastDiagnosticsExportPath) {
     throw new Error('只能显示本次会话刚刚导出的诊断文件。')
   }
   shell.showItemInFolder(path)
 })
 
-ipcMain.handle('rovai:export-monitoring', async (_event, filter: MonitoringFilter) => {
+ipcMain.handle('loom:export-monitoring', async (_event, filter: MonitoringFilter) => {
   const result = mainWindow
     ? await dialog.showSaveDialog(mainWindow, {
         title: '导出 LOOM 运行监控数据',
-        defaultPath: `rovai-runtime-monitoring-${new Date().toISOString().slice(0, 10)}.json`,
+        defaultPath: `loom-runtime-monitoring-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
       })
     : await dialog.showSaveDialog({
         title: '导出 LOOM 运行监控数据',
-        defaultPath: `rovai-runtime-monitoring-${new Date().toISOString().slice(0, 10)}.json`,
+        defaultPath: `loom-runtime-monitoring-${new Date().toISOString().slice(0, 10)}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
       })
   if (result.canceled || !result.filePath) return null
@@ -2764,7 +2761,7 @@ ipcMain.handle('rovai:export-monitoring', async (_event, filter: MonitoringFilte
     exportedAt: new Date().toISOString(),
     ...snapshot
   }
-  const temporary = `${result.filePath}.rovai-${randomUUID()}.tmp`
+  const temporary = `${result.filePath}.loom-${randomUUID()}.tmp`
   try {
     await writeFile(temporary, `${JSON.stringify(payload, null, 2)}\n`, {
       mode: 0o600,
@@ -2781,17 +2778,17 @@ ipcMain.handle('rovai:export-monitoring', async (_event, filter: MonitoringFilte
   return result.filePath
 })
 
-ipcMain.handle('rovai:reveal-monitoring-export', (_event, path: unknown) => {
+ipcMain.handle('loom:reveal-monitoring-export', (_event, path: unknown) => {
   if (typeof path !== 'string' || path !== lastMonitoringExportPath) {
     throw new Error('只能显示本次会话刚刚导出的运行监控文件。')
   }
   shell.showItemInFolder(path)
 })
 
-ipcMain.handle('rovai:export-memory', async () => {
+ipcMain.handle('loom:export-memory', async () => {
   const options = {
     title: '导出 LOOM 记忆',
-    defaultPath: `rovai-memory-${new Date().toISOString().slice(0, 10)}.json`,
+    defaultPath: `loom-memory-${new Date().toISOString().slice(0, 10)}.json`,
     filters: [{ name: 'JSON', extensions: ['json'] }]
   }
   const result = mainWindow
@@ -2799,7 +2796,7 @@ ipcMain.handle('rovai:export-memory', async () => {
     : await dialog.showSaveDialog(options)
   if (result.canceled || !result.filePath) return null
   const exported = await core.request('memory.export')
-  const temporary = `${result.filePath}.rovai-${randomUUID()}.tmp`
+  const temporary = `${result.filePath}.loom-${randomUUID()}.tmp`
   try {
     await writeFile(temporary, `${JSON.stringify(exported, null, 2)}\n`, {
       mode: 0o600,
@@ -2842,16 +2839,16 @@ const appQuitCoordinator = new AppQuitCoordinator({
         executionView.stop()
       ])
     } catch (error) {
-      console.error('Rovai application services shutdown failed', error)
+      console.error('LOOM application services shutdown failed', error)
     }
     const result = await core.shutdown()
-    console.error(`[rovai-core] controlled shutdown result ${JSON.stringify(result)}`)
+    console.error(`[loom-core] controlled shutdown result ${JSON.stringify(result)}`)
   },
   reportFailure: (error) => {
-    console.error('Rovai Core controlled shutdown failed', error)
+    console.error('LOOM Core controlled shutdown failed', error)
   },
   reportPreparationFailure: (error) => {
-    console.error('Rovai Renderer quit preparation failed; the App remains open', error)
+    console.error('LOOM Renderer quit preparation failed; the App remains open', error)
     windowsWindowClose?.quitPreparationFailed()
   },
   finish: () => {

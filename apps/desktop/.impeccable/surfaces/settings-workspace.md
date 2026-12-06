@@ -225,7 +225,7 @@ Renderer-only preview and must not be relabeled “待支持”.
 Kimi Code is a Product Runtime Catalog row and is qualified on macOS arm64, macOS x64 and Windows x64.
 Each platform follows the ordinary machine availability flow after platform admission. Settings never
 imports or renders the private native provider file, stored token or native base URL. The explicit custom
-API form below owns only its user-entered override; there is no Rovai-owned switch that forces Kimi/MiniMax
+API form below owns only its user-entered override; there is no LOOM-owned switch that forces Kimi/MiniMax
 thinking off.
 
 If an existing teammate references an unqualified Runtime, preserve the Runtime/model/permission/parameter
@@ -241,9 +241,9 @@ start deep checks.
 
 Claude Code and Antigravity explicit-check failures keep the existing machine-state badge and add the safe
 public Runtime failure in the same row. The title names the Runtime and follows Core's origin: Runtime returned
-an error, incompatible with the current Rovai version, local environment unavailable, Rovai internal error, or
+an error, incompatible with the current LOOM version, local environment unavailable, LOOM internal error, or
 unable to complete. Show the safe summary and optional detail with wrapping; never expose raw stderr, private
-logs or a digest. Only `origin=rovai` may use the user-facing phrase “Rovai 内部错误”. Startup shallow version
+logs or a digest. Only `origin=loom` may use the user-facing phrase “LOOM 内部错误”. Startup shallow version
 failures without a public failure keep the existing state copy and last-known-good behavior.
 
 DeepSeek Harness is hidden on macOS arm64, macOS x64 and Windows x64. The Runtime settings list currently
@@ -271,7 +271,7 @@ the version selector. Check history follows the notes, collapsed initially with 
 The first viewport keeps the installed version and the primary action visible. Desktop-hosted Web stays
 read-only, and Server retains its reconnect recovery and exact release links.
 
-Packaged Main checks the official stable `murray17/rovai-ai` GitHub Release channel five seconds after the
+Packaged Main checks the official stable `zhizhishu/loom-ai` GitHub Release channel five seconds after the
 first window load and again six hours after each automatic check settles. Checking never starts a download.
 Only explicit user actions start download, installation and restart. A manual page check updates the shared
 snapshot but does not create a global reminder.

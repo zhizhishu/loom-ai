@@ -33,18 +33,18 @@ describe('browser-local language preference', () => {
     expect(await first.getInterfaceLanguage()).toMatchObject({ interfaceLanguage: 'zh-CN' })
     await first.setInterfaceLanguagePreference('en')
     expect(await browserGeneralPreferences('host/user-b').getInterfaceLanguage()).toMatchObject({ interfaceLanguagePreference: 'system', interfaceLanguage: 'zh-CN' })
-    expect(JSON.parse(entries.get('rovai.presentation:host/user-a:general')!)).toEqual({ ...DEFAULT_STORED_GENERAL_PREFERENCES, interfaceLanguagePreference: 'en' })
+    expect(JSON.parse(entries.get('loom.presentation:host/user-a:general')!)).toEqual({ ...DEFAULT_STORED_GENERAL_PREFERENCES, interfaceLanguagePreference: 'en' })
   })
 
   it('preserves schema 5 values while missing storage alone gets the system default', async () => {
     const { entries } = browser()
     const { interfaceLanguagePreference: _preference, newConversationTeamId: _team, ...common } = DEFAULT_STORED_GENERAL_PREFERENCES
     for (const language of ['zh-CN', 'en'] as const) {
-      entries.set('rovai.presentation:owner:general', JSON.stringify({ ...common, schemaVersion: 5, interfaceLanguage: language }))
+      entries.set('loom.presentation:owner:general', JSON.stringify({ ...common, schemaVersion: 5, interfaceLanguage: language }))
       const api = browserGeneralPreferences('owner')
       expect(await api.getInterfaceLanguage()).toMatchObject({ interfaceLanguagePreference: language, interfaceLanguage: language })
       await api.setLastSettingsSection('runtime')
-      expect(JSON.parse(entries.get('rovai.presentation:owner:general')!)).toMatchObject({ schemaVersion: 7, interfaceLanguagePreference: language })
+      expect(JSON.parse(entries.get('loom.presentation:owner:general')!)).toMatchObject({ schemaVersion: 7, interfaceLanguagePreference: language })
     }
   })
 
@@ -52,11 +52,11 @@ describe('browser-local language preference', () => {
     const { entries, storage } = browser()
     const api = browserGeneralPreferences('owner')
     await api.setInterfaceLanguagePreference('zh-CN')
-    entries.set('rovai.presentation:owner:general', '{damaged')
+    entries.set('loom.presentation:owner:general', '{damaged')
     expect(await api.getInterfaceLanguage()).toMatchObject({ interfaceLanguagePreference: 'zh-CN', interfaceLanguage: 'zh-CN', readError: { retryable: true } })
     await expect(api.setLastSettingsSection('runtime')).rejects.toMatchObject({ code: 'general_preferences_unreadable' })
-    expect(entries.get('rovai.presentation:owner:general')).toBe('{damaged')
-    entries.set('rovai.presentation:owner:general', JSON.stringify(DEFAULT_STORED_GENERAL_PREFERENCES))
+    expect(entries.get('loom.presentation:owner:general')).toBe('{damaged')
+    entries.set('loom.presentation:owner:general', JSON.stringify(DEFAULT_STORED_GENERAL_PREFERENCES))
     expect(await api.getInterfaceLanguage()).toMatchObject({ interfaceLanguagePreference: 'system', readError: null })
     storage.setItem.mockImplementationOnce(() => { throw new Error('quota') })
     await expect(api.setInterfaceLanguagePreference('zh-CN')).rejects.toThrow('quota')
@@ -67,13 +67,13 @@ describe('browser-local language preference', () => {
     const { events, navigator, entries } = browser()
     const api = browserGeneralPreferences('owner')
     await api.setInterfaceLanguagePreference('system')
-    const raw = entries.get('rovai.presentation:owner:general')
+    const raw = entries.get('loom.presentation:owner:general')
     const seen = vi.fn()
     const unsubscribe = api.onInterfaceLanguageChanged(seen)
     navigator.languages = ['zh_Hant_TW']
     events.dispatchEvent(new Event('languagechange'))
     expect(seen.mock.lastCall?.[0]).toMatchObject({ interfaceLanguagePreference: 'system', interfaceLanguage: 'zh-CN' })
-    expect(entries.get('rovai.presentation:owner:general')).toBe(raw)
+    expect(entries.get('loom.presentation:owner:general')).toBe(raw)
     await api.setInterfaceLanguagePreference('en')
     navigator.languages = ['zh-HK']
     events.dispatchEvent(new Event('focus'))

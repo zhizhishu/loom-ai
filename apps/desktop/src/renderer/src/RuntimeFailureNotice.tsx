@@ -46,7 +46,7 @@ export function runtimeFailureTitle(failure: RuntimeFailureView): string {
     runtime: uiAttribute('{0} 返回错误', String(runtimeLabel)),
     compatibility: uiAttribute('{0} 与当前 LOOM 版本不兼容', String(runtimeLabel)),
     environment: uiAttribute('{0} 的本机运行环境不可用', String(runtimeLabel)),
-    rovai: uiAttribute('LOOM 内部错误'),
+    loom: uiAttribute('LOOM 内部错误'),
     unknown: uiAttribute('{0} 未能完成运行', String(runtimeLabel))
   }
   const title = titles[failure.origin]

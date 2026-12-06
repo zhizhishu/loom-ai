@@ -76,7 +76,7 @@ function artifact(overrides: Partial<LoomArtifact> & Pick<LoomArtifact, 'artifac
   }
 }
 // Core 只通过 `loom_task JOIN loom_plan` 按 Mission 读取任务
-// （crates/rovai-core/src/loom.rs:269-280），所以有任务的 Bundle 必然带着
+// （crates/loom-core/src/loom.rs:269-280），所以有任务的 Bundle 必然带着
 // 该 Mission 的 plan，且每个 task/artifact 的 planId 指向同一份 plan。
 function plan(record: MissionRecord): LoomPlan {
   return {

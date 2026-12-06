@@ -1,4 +1,4 @@
-/* Rovai Web Push service worker.
+/* LOOM Web Push service worker.
  *
  * Scope is deliberately two events: `push` shows one notification from the
  * payload, `notificationclick` opens that notification's deep link. There is no
@@ -10,8 +10,8 @@
  * Unknown or missing fields fall back to safe defaults; the URL must resolve to
  * this origin, otherwise the notification opens the application root.
  */
-const FALLBACK_TITLE = 'Rovai AI'
-const FALLBACK_TAG = 'rovai-push'
+const FALLBACK_TITLE = 'LOOM'
+const FALLBACK_TAG = 'loom-push'
 const FALLBACK_PATH = '/'
 
 function payloadOf(event) {

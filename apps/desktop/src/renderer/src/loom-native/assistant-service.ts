@@ -240,7 +240,7 @@ export function assistantRuntimeChoice(
 
 /**
  * Permission key Core reads before it will stage a Pi Purge Append Run.
- * Mirrors `PI_FILE_ACCESS_KEY` (crates/rovai-core/src/pi/file_grant.rs:57).
+ * Mirrors `PI_FILE_ACCESS_KEY` (crates/loom-core/src/pi/file_grant.rs:57).
  */
 export const PI_FILE_ACCESS_KEY = 'loom_file_access'
 

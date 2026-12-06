@@ -12,16 +12,16 @@ const PNG_192 = Uint8Array.from([
   0, 0, 0, 0, 73, 69, 78, 68,
   0, 0, 0, 0
 ])
-const MANAGED_AVATAR_REF = 'rovai://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338'
+const MANAGED_AVATAR_REF = 'loom://member-avatar/managed/2b945f3f-4b45-4ae5-92b2-739fce600338'
 
 describe('controlled member Bot avatar source resolver', () => {
   it('fails closed for retired built-in member avatar references', async () => {
     const managed = { read: vi.fn() }
     const resolver = new ControlledMemberBotAvatarSourceResolver(managed)
 
-    await expect(resolver.resolve('rovai://member-avatar/builtin/builtin-1/v1'))
+    await expect(resolver.resolve('loom://member-avatar/builtin/builtin-1/v1'))
       .rejects.toThrow('feishu_member_bot_avatar_ref_invalid')
-    await expect(resolver.resolve('rovai://member-avatar/builtin/builtin-4/v1'))
+    await expect(resolver.resolve('loom://member-avatar/builtin/builtin-4/v1'))
       .rejects.toThrow('feishu_member_bot_avatar_ref_invalid')
     expect(managed.read).not.toHaveBeenCalled()
   })
@@ -49,7 +49,7 @@ describe('controlled member Bot avatar source resolver', () => {
   })
 
   it('freezes publication bytes across changed profiles, restarts and concurrent retries', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'rovai-avatar-export-'))
+    const directory = await mkdtemp(join(tmpdir(), 'loom-avatar-export-'))
     const ref = MANAGED_AVATAR_REF
     const read = vi.fn(async () => ({ mediaType: 'image/png' as const, bytes: PNG_192,
       width: 192, height: 192, crop: { centerX: .5, centerY: .5, size: 1 } }))
@@ -74,7 +74,7 @@ describe('controlled member Bot avatar source resolver', () => {
     } finally { await rm(directory, { recursive: true, force: true }) }
   })
 
-  it('uses the Rovai fallback only when the member has no avatar reference', async () => {
+  it('uses the LOOM fallback only when the member has no avatar reference', async () => {
     const resolver = new ControlledMemberBotAvatarSourceResolver({ read: vi.fn() })
 
     await expect(resolver.resolve(null)).resolves.toBeUndefined()
@@ -95,7 +95,7 @@ describe('controlled member Bot avatar source resolver', () => {
     }
     const resolver = new ControlledMemberBotAvatarSourceResolver(managed)
     const avatarRef =
-      'rovai://member-avatar/bot/star/f97316/2b945f3f-4b45-4ae5-92b2-739fce600338/v1'
+      'loom://member-avatar/bot/star/f97316/2b945f3f-4b45-4ae5-92b2-739fce600338/v1'
 
     await expect(resolver.resolve(avatarRef)).resolves.toEqual({
       pngBytes: bytes,

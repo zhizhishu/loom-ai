@@ -57,10 +57,10 @@ registerWorkspaceFileReader(async (threadId, relative) => {
   const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0))
   return { path: relative, text: new TextDecoder().decode(bytes), size: page.size ?? bytes.length, truncated: Boolean(page.truncated) }
 })
-const entryKind = document.querySelector<HTMLMetaElement>('meta[name="rovai-host-kind"]')?.content
+const entryKind = document.querySelector<HTMLMetaElement>('meta[name="loom-host-kind"]')?.content
 const hostKind = entryKind === 'desktop' || entryKind === 'server' ? entryKind : null
 document.documentElement.dataset.platform = browserPlatform()
-document.documentElement.dataset.rovaiSurface = 'web'
+document.documentElement.dataset.loomSurface = 'web'
 // Web-only route state: the entry serves the authenticated app at `/` (with `?section=`)
 // and the public share page at `/s/<token>` (S1's shares route returns the same bundle).
 // The public path mounts SharePage below and never runs login initialization.

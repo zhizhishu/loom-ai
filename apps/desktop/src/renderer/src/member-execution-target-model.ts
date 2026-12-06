@@ -10,7 +10,7 @@ import { remoteNodes } from './nodes-model'
 
 /**
  * The two Runtimes Core admits for a remote member target
- * (`RemoteMemberSelection::validate` in `crates/rovai-core/src/remote_execution.rs`).
+ * (`RemoteMemberSelection::validate` in `crates/loom-core/src/remote_execution.rs`).
  * This list is a Renderer mirror of that closed set, never a catalog probe.
  */
 export const EXECUTION_TARGET_ADAPTERS = ['claude-code-cli', 'codex-cli'] as const

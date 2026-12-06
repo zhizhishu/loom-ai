@@ -1,4 +1,4 @@
-/** LOOM iOS screenshot Mock Host — an in-memory, simulated Host Web v5 Server.
+/** LOOM iOS screenshot Mock Host — an in-memory, simulated Host Web v6 Server.
  *
  * SIMULATED on purpose: no real provider is contacted anywhere in this fixture. It
  * exists so the Maestro iOS screenshot flows (I01–I07) and the runner's node checks
@@ -22,7 +22,7 @@
  * - GET  /api/v1/auth/status    server deployment status; a foreign Origin → 403
  * - POST /api/v1/auth/login     `{identifier,password}` → one-time ticket
  *                               (401 wrong credentials, 403 foreign Origin)
- * - POST /api/v1/login-ticket   one-time ticket → v5 session; protocolVersion ≠ 5 →
+ * - POST /api/v1/login-ticket   one-time ticket → v6 session; protocolVersion ≠ 6 →
  *                               409 with the ticket NOT consumed; used/unknown → 401
  * - POST /api/v1/request        Bearer; operations: navigation.snapshot,
  *                               navigation.threads, threads.open, thread.messages.page,
@@ -293,7 +293,7 @@ export async function startMockHost({ port = 0 } = {}) {
     const body = parseJsonBody(raw);
     if (body === null) return sendError(response, 400, 'invalid_json', 'Send a JSON login request.');
     if (body.protocolVersion !== HOST_WEB_PROTOCOL_VERSION) {
-      // A version mismatch never burns the ticket: the client may retry with v5.
+      // A version mismatch never burns the ticket: the client may retry with v6.
       return sendError(response, 409, 'protocol_mismatch', 'This Host and app are on different protocol versions.');
     }
     if (typeof body.ticket !== 'string' || !HEX64.test(body.ticket)) {

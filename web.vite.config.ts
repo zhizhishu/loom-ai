@@ -15,7 +15,7 @@ const PDFJS_ASSETS: readonly [string, string][] = [
 
 function pdfjsWebAssets(): Plugin {
   return {
-    name: 'rovai-pdfjs-web-assets',
+    name: 'loom-pdfjs-web-assets',
     apply: 'build',
     async writeBundle(options) {
       if (!options.dir) return
@@ -36,7 +36,7 @@ function pdfjsWebAssets(): Plugin {
 // Only emitted, content-addressed build outputs enter the cache inventory.
 // Public/copied files and page entries do not gain caching from their directory.
 function assetCacheManifest(): Plugin {
-  return { name: 'rovai-asset-cache-manifest', apply: 'build', enforce: 'post', writeBundle: {
+  return { name: 'loom-asset-cache-manifest', apply: 'build', enforce: 'post', writeBundle: {
     order: 'post', async handler(options, bundle) {
       if (!options.dir) throw new Error('Web build requires an output directory')
       const files: Record<string, string> = {}

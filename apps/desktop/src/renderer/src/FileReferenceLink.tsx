@@ -10,7 +10,7 @@ import {
 } from './safe-markdown-model'
 import { WebLink } from './WebLink'
 
-export const FILE_REFERENCE_FRAGMENT = '#rovai-file-reference='
+export const FILE_REFERENCE_FRAGMENT = '#loom-file-reference='
 export type FileReferenceActivation = (rawReference: string, source: HTMLElement, target?: FileLocationTarget) => void
 
 export function FileReferenceLink({

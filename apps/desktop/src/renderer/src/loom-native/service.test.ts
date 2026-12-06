@@ -24,7 +24,7 @@ it.each(['text', 'attachment', 'storage failure'])('observes an in-flight Web %s
   let reconciles = 0
   const dispatches: Array<Record<string, unknown>> = []
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     const request = JSON.parse(String(options?.body))
     if (request.operation === 'commands.reconcile') {
       reconciles++
@@ -64,7 +64,7 @@ it.each(['accepted', 'rejected'])('does not enqueue a Web send with an explicit 
   const threadId = 'web-explicit'
   let params: Record<string, unknown> | undefined
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     const request = JSON.parse(String(options?.body))
     if (request.operation === 'commands.reconcile') return Response.json({ result: { state: 'unknown' } })
     params = request.params
@@ -80,6 +80,16 @@ it.each(['accepted', 'rejected'])('does not enqueue a Web send with an explicit 
   expect(readOutbox(threadId)).toEqual([])
   expect(transport.pendingCommandCount).toBe(0)
   transport.clear()
+})
+
+it('rejects a Host that still answers the retired v5 login handshake', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    return Response.json({})
+  })
+  const transport = new ConsoleClient('http://localhost:4317', fetcher)
+  await expect(transport.login('b'.repeat(64))).rejects.toThrow('网页端与服务的版本不一致')
+  expect(transport.authenticated).toBe(false)
 })
 
 it('queues a known offline failure as unsent and freezes its command identity',async()=>{

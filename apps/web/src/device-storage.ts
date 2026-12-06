@@ -40,7 +40,7 @@ export function browserDeviceLabel(): string {
   return label.slice(0, 60)
 }
 
-const DATABASE = 'rovai-web-device-v1'
+const DATABASE = 'loom-web-device-v1'
 const STORE = 'devices'
 
 let database: Promise<IDBDatabase> | undefined

@@ -56,7 +56,7 @@
   },
   "directUserCurrentInputOptionalFields": {
     "skills": [{"name": "review-pr", "path": "/project/.codex/skills/review-pr/SKILL.md"}],
-    "attachments": ["/Users/test/.rovai/instances/v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/runtime-files/camps/rvcamp_01h47kvsy5fk1shh6w1g60eecf/attachments/00000000-0000-4000-8000-000000000001/payload/spec.pdf"]
+    "attachments": ["/Users/test/.loom/instances/v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/runtime-files/camps/loomcamp_01h47kvsy5fk1shh6w1g60eecf/attachments/00000000-0000-4000-8000-000000000001/payload/spec.pdf"]
   },
   "skillSelectionSnapshot": {
     "schemaVersion": 1,
@@ -70,7 +70,7 @@
   },
   "gatherCompletionManifestEvidence": ["invocationKind", "gatherId", "completionDeliveryId", "requestMessageId", "requestContentDigest", "messageProjectionAudience", "requestProjectedBodyDigest", "requestBodyByteLength", "completionInputSchemaVersion", "completionInputDigest", "completionInputByteLength", "orderedItemRefs", "gatherSnapshotDigest"],
   "sharedConversationTopLevelFields": ["campId"],
-  "sharedConversationExample": {"campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf"},
+  "sharedConversationExample": {"campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf"},
   "modelCampMessageRequiredFields": ["messageId", "sequence", "senderType", "senderId", "body"],
   "modelCampMessageOptionalFields": ["replyToMessageId", "attachments", "mentionsCurrentUser:true", "nextBodyOffset"],
   "modelCampMessageRemovedFields": ["bodyLength", "bodyTruncated", "continuation", "mentionsCurrentUser:false"],
@@ -92,8 +92,8 @@
     "requiredFields": ["campResources"],
     "optionalFields": ["taskContext", "sessionContinuity", "externalEffect", "gather", "delegation"],
     "campResources": {
-      "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
-      "publishedAttachmentRoot": "/Users/test/.rovai/instances/v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/runtime-files/camps/rvcamp_01h47kvsy5fk1shh6w1g60eecf/attachments",
+      "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "publishedAttachmentRoot": "/Users/test/.loom/instances/v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/runtime-files/camps/loomcamp_01h47kvsy5fk1shh6w1g60eecf/attachments",
       "access": "enumerate_and_read",
       "scope": "current_camp",
       "mutability": "read_only"

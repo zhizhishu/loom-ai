@@ -56,7 +56,7 @@
   },
   "directUserCurrentInputOptionalFields": {
     "skills": [{"name": "review-pr", "path": "/project/.codex/skills/review-pr/SKILL.md"}],
-    "attachments": ["/project/.rovai/camp-attachments/spec.pdf"]
+    "attachments": ["/project/.loom/camp-attachments/spec.pdf"]
   },
   "skillSelectionSnapshot": {
     "schemaVersion": 1,
@@ -70,7 +70,7 @@
   },
   "gatherCompletionManifestEvidence": ["invocationKind", "gatherId", "completionDeliveryId", "requestMessageId", "requestContentDigest", "messageProjectionAudience", "requestProjectedBodyDigest", "requestBodyByteLength", "completionInputSchemaVersion", "completionInputDigest", "completionInputByteLength", "orderedItemRefs", "gatherSnapshotDigest"],
   "sharedConversationTopLevelFields": ["campId"],
-  "sharedConversationExample": {"campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf"},
+  "sharedConversationExample": {"campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf"},
   "modelCampMessageRequiredFields": ["messageId", "sequence", "senderType", "senderId", "body"],
   "modelCampMessageOptionalFields": ["replyToMessageId", "attachments", "mentionsCurrentUser:true", "nextBodyOffset"],
   "modelCampMessageRemovedFields": ["bodyLength", "bodyTruncated", "continuation", "mentionsCurrentUser:false"],

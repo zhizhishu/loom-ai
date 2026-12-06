@@ -18,7 +18,7 @@ export function installShortcutInput(window: BrowserWindow, platform: NodeJS.Pla
     const side = command === 'browser-backward' ? 'side1' : command === 'browser-forward' ? 'side2' : null
     if (!side || (!recording && !shortcutAvailable(preferences().mouse[side], tasksEnabled))) return
     event.preventDefault()
-    window.webContents.send('rovai:shortcut-mouse', side)
+    window.webContents.send('loom:shortcut-mouse', side)
   })
   return { setTasksEnabled: (enabled: boolean): void => { tasksEnabled = enabled }, setRecording, isRecording: () => recording }
 }

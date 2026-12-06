@@ -8,7 +8,7 @@ import {
 import { useEffect, useMemo, useRef, type RefObject } from 'react'
 import type { ComposerDocument } from '@contracts'
 import { $replaceEditorWithComposerDocument } from './composer-editor-state'
-import { ComposerDraftSync, ROVAI_INPUT_HISTORY_PREVIEW_TAG } from './composer-draft-sync'
+import { ComposerDraftSync, LOOM_INPUT_HISTORY_PREVIEW_TAG } from './composer-draft-sync'
 import { InputHistoryNavigation, isInputHistoryKey } from './input-history'
 
 export type ComposerHistoryNavigation = InputHistoryNavigation<ComposerDocument, EditorState>
@@ -44,11 +44,11 @@ export function ComposerInputHistoryPlugin({ getHistory, syncRef, navigationRef 
         $replaceEditorWithComposerDocument(content)
         if (boundary === 'start') $getRoot().selectStart()
         else $getRoot().selectEnd()
-      }, { discrete: true, tag: [ROVAI_INPUT_HISTORY_PREVIEW_TAG, HISTORIC_TAG] })
+      }, { discrete: true, tag: [LOOM_INPUT_HISTORY_PREVIEW_TAG, HISTORIC_TAG] })
     },
     restore(snapshot) {
       editor.update(() => {
-        editor.setEditorState(snapshot, { tag: ROVAI_INPUT_HISTORY_PREVIEW_TAG })
+        editor.setEditorState(snapshot, { tag: LOOM_INPUT_HISTORY_PREVIEW_TAG })
         // Browsing/caret moves must not add recalled content to the undo stack.
         $addUpdateTag(HISTORY_MERGE_TAG)
       }, { discrete: true })

@@ -21,7 +21,7 @@ page. Empty state copy describes only the current result.
 
 ## Information architecture
 
-There is one page and no Tab strip. Preserve the established Rovai Settings heading, rail, surface tokens and compact
+There is one page and no Tab strip. Preserve the established LOOM Settings heading, rail, surface tokens and compact
 typography.
 
 Order the content as:

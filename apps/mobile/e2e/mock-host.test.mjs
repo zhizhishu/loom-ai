@@ -130,7 +130,7 @@ async function rawRedeem(host, ticket) {
   const response = await fetch(`${host.url}${OAUTH_TICKET_PATH}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ protocolVersion: 5, ticket }),
+    body: JSON.stringify({ protocolVersion: 6, ticket }),
   });
   assert.equal(response.status, 200, 'raw ticket redemption failed');
   return response.json();
@@ -288,7 +288,7 @@ test('the known OAuth ticket redeems once from its origin-bound callback; a repl
     const rawReplay = await fetch(`${host.url}${OAUTH_TICKET_PATH}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ protocolVersion: 5, ticket: FIXTURE.oauthTicket }),
+      body: JSON.stringify({ protocolVersion: 6, ticket: FIXTURE.oauthTicket }),
     });
     assert.equal(rawReplay.status, 401);
     assert.equal(host.receipts().rejectedTicketAttempts, 2);
@@ -335,6 +335,30 @@ test('a wrong protocol version is refused without burning the ticket', async () 
     });
     assert.equal(mismatch.status, 409);
     assert.equal((await mismatch.json()).error.code, 'protocol_mismatch');
+    assert.equal(host.receipts().oauthRedemptions, 0);
+
+    const client = new LoomMobileClient(host.url);
+    await client.loginTicket(FIXTURE.oauthTicket);
+    assert.equal(client.authenticated, true);
+    assert.equal(host.receipts().oauthRedemptions, 1);
+  } finally {
+    await host.close();
+  }
+});
+
+test('the retired v5 protocol is refused before the ticket is consumed', async () => {
+  // The rename hard-cut raised the Host Web protocol to v6. A v5 client is not a
+  // compatible peer: it is refused with the same 409 and keeps its ticket, so a
+  // later v6 attempt still succeeds. Strict equality, never a range.
+  const host = await startMockHost();
+  try {
+    const retired = await fetch(`${host.url}${OAUTH_TICKET_PATH}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ protocolVersion: 5, ticket: FIXTURE.oauthTicket }),
+    });
+    assert.equal(retired.status, 409);
+    assert.equal((await retired.json()).error.code, 'protocol_mismatch');
     assert.equal(host.receipts().oauthRedemptions, 0);
 
     const client = new LoomMobileClient(host.url);

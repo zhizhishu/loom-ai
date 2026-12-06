@@ -452,7 +452,7 @@ describe('AppUpdatesService', () => {
     })
   })
 
-  it('rejects only the legacy rovai 0.5.x product line', () => {
+  it('rejects only the legacy 0.5.x product line', () => {
     for (const version of ['0.5.0', '0.5.1', '0.5.99']) {
       expect(isLegacyProductLineVersion(version)).toBe(true)
     }

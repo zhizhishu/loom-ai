@@ -59,7 +59,7 @@ describe('native reference frontend boundaries', () => {
     expect(html).toContain('ln-conversation-row is-selected')
     expect(html).toContain('Actual conversation'); expect(html).toContain('Latest actual reply')
     expect(html).toContain('aria-current="page"');expect(html).toContain('ln-unread-dot')
-    expect(html).not.toMatch(/unified-sidebar|camp-nav|mission-rail|Rovai|ROVAI|使命板|项目目录/)
+    expect(html).not.toMatch(/unified-sidebar|camp-nav|mission-rail|使命板|项目目录/)
   })
   it('keeps rich table/code/list structure instead of flattening messages', () => {
     const html=renderToStaticMarkup(createElement(AgentMarkdown,{text:'| PR | Status |\n|---|---|\n| #1 | Review |\n\n1. First\n2. Next\n\n```ts\nconst a = 1\n```'}))
@@ -473,24 +473,24 @@ describe('artifact media preview', () => {
     const fileBase = 'file:///app/out/renderer/index.html'
     // 生产 loadFile：file 页面自己取不到 file:// 兄弟资源（CORS/XHR 都不允许），
     // 改走主进程协议，协议根就是 out/renderer/pdfjs，所以路径里不再带 pdfjs/ 前缀。
-    expect(pdfjsAssetUrl('cmaps/', fileBase)).toBe('rovai-pdfjs://asset/cmaps/')
-    expect(pdfjsAssetUrl('/standard_fonts/', fileBase)).toBe('rovai-pdfjs://asset/standard_fonts/')
-    expect(pdfjsAssetUrl('wasm/', fileBase)).toBe('rovai-pdfjs://asset/wasm/')
-    expect(pdfjsAssetUrl('iccs/', fileBase)).toBe('rovai-pdfjs://asset/iccs/')
-    expect(pdfjsWorkerUrl('6.4.299', fileBase)).toBe('rovai-pdfjs://asset/pdf.worker.min.mjs?v=6.4.299')
+    expect(pdfjsAssetUrl('cmaps/', fileBase)).toBe('loom-pdfjs://asset/cmaps/')
+    expect(pdfjsAssetUrl('/standard_fonts/', fileBase)).toBe('loom-pdfjs://asset/standard_fonts/')
+    expect(pdfjsAssetUrl('wasm/', fileBase)).toBe('loom-pdfjs://asset/wasm/')
+    expect(pdfjsAssetUrl('iccs/', fileBase)).toBe('loom-pdfjs://asset/iccs/')
+    expect(pdfjsWorkerUrl('6.4.299', fileBase)).toBe('loom-pdfjs://asset/pdf.worker.min.mjs?v=6.4.299')
     // 开发期是 http 基址：同一相对路径解析到 dev server，不是站点根，也不是私有协议。
     expect(pdfjsAssetUrl('cmaps/', 'http://localhost:5173/')).toBe('http://localhost:5173/pdfjs/cmaps/')
     expect(pdfjsWorkerUrl('6.4.299', 'http://localhost:5173/'))
       .toBe('http://localhost:5173/pdfjs/pdf.worker.min.mjs?v=6.4.299')
     // 两种形态都不许出现 `file:` 直读，也不许把 pdfjs/ 再嵌一层。
     for (const url of ['cmaps/', 'standard_fonts/', 'wasm/', 'iccs/', 'pdf.worker.min.mjs'].map(path => pdfjsAssetUrl(path, fileBase))) {
-      expect(url.startsWith('rovai-pdfjs://asset/')).toBe(true)
+      expect(url.startsWith('loom-pdfjs://asset/')).toBe(true)
       expect(url.includes('file:')).toBe(false)
       expect(url.includes('pdfjs/pdfjs')).toBe(false)
     }
     // http 形态仍然是「文档基址 + pdfjs/…」：根路径 `/pdfjs` 在生产 loadFile 下会 404。
-    for (const url of ['cmaps/', 'wasm/', 'iccs', 'pdf.worker.min.mjs'].map(path => pdfjsAssetUrl(path, 'https://rovai.example/out/renderer/index.html'))) {
-      expect(url.startsWith('https://rovai.example/out/renderer/pdfjs/')).toBe(true)
+    for (const url of ['cmaps/', 'wasm/', 'iccs', 'pdf.worker.min.mjs'].map(path => pdfjsAssetUrl(path, 'https://loom.example/out/renderer/index.html'))) {
+      expect(url.startsWith('https://loom.example/out/renderer/pdfjs/')).toBe(true)
     }
   })
   it('caps a single page bitmap and keeps the page aspect ratio', () => {

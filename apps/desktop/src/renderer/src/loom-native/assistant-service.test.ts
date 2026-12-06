@@ -116,7 +116,7 @@ function installation(overrides: Partial<AdapterInstallation> = {}): AdapterInst
 const profile: AgentProfile = {
   agentId: 'agent_1',
   displayName: 'Nova',
-  avatarRef: 'rovai://member-avatar/managed/00000000-0000-0000-0000-000000000001',
+  avatarRef: 'loom://member-avatar/managed/00000000-0000-0000-0000-000000000001',
   accent: null,
   teamRole: '开发者',
   professionalResponsibilities: '交付实现',

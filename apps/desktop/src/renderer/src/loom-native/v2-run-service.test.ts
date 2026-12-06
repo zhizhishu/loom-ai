@@ -619,7 +619,7 @@ describe('Goal, Bot, Lead and Run facts are projections, not promises', () => {
 })
 
 describe('observed claims read proves the interface with a real receipt, not a declaration', () => {
-  // 模拟 main 进程 RovaiRequestError：message 之外的 kind/code 才是结构化事实。
+  // 模拟 main 进程 LoomRequestError：message 之外的 kind/code 才是结构化事实。
   const structuredFailure = (code: string, message: string): unknown =>
     Object.assign(new Error(message), { kind: 'infrastructure_failure', code, retryable: false })
 

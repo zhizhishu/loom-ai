@@ -69,9 +69,9 @@ import {
 } from './composer-trigger'
 import {
   ComposerDraftSync,
-  ROVAI_ATOM_PRESENTATION_TAG,
-  ROVAI_COMPOSER_INITIALIZE_TAG,
-  ROVAI_COMPOSER_REPLACE_TAG,
+  LOOM_ATOM_PRESENTATION_TAG,
+  LOOM_COMPOSER_INITIALIZE_TAG,
+  LOOM_COMPOSER_REPLACE_TAG,
   type ComposerFlushResult,
   type ComposerPersistContext
 } from './composer-draft-sync'
@@ -512,7 +512,7 @@ function ComposerBridge({
       else $getRoot().selectEnd()
     }, {
       discrete: true,
-      tag: ROVAI_COMPOSER_REPLACE_TAG,
+      tag: LOOM_COMPOSER_REPLACE_TAG,
       onUpdate: () => {
         syncRef.current?.acceptAuthoritativeState(editor.getEditorState())
         editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined)
@@ -528,7 +528,7 @@ function ComposerBridge({
     const initialDocument = ready ? document : emptyComposerDocument()
     editor.update(() => {
       $replaceEditorWithComposerDocument(initialDocument)
-    }, { discrete: true, tag: ROVAI_COMPOSER_INITIALIZE_TAG })
+    }, { discrete: true, tag: LOOM_COMPOSER_INITIALIZE_TAG })
     const sync = new ComposerDraftSync(editor, editor.getEditorState(), bindings())
     const runtime: ComposerExtensionRuntime<ThreadComposerDraftView> = {
       sync,
@@ -596,7 +596,7 @@ function ComposerBridge({
     // recall preview it must not make a previously viewed entry undoable.
     editor.update(() => {
       for (const atom of $nodesOfType(ComposerAtomNode)) atom.markDirty()
-    }, { tag: [ROVAI_ATOM_PRESENTATION_TAG, HISTORIC_TAG, SKIP_DOM_SELECTION_TAG] })
+    }, { tag: [LOOM_ATOM_PRESENTATION_TAG, HISTORIC_TAG, SKIP_DOM_SELECTION_TAG] })
   }, [bindings, editor, members, skills, referenceAvailability])
 
   useLayoutEffect(() => {
@@ -621,7 +621,7 @@ function ComposerBridge({
       onPersistenceErrorChange?.(new Error(uiAttribute('Host 草稿已变化，本标签页的未保存编辑仍保留，暂未覆盖当前草稿。')))
       return
     }
-    editor.update(() => { $replaceEditorWithComposerDocument(local) }, { discrete: true, tag: ROVAI_COMPOSER_INITIALIZE_TAG })
+    editor.update(() => { $replaceEditorWithComposerDocument(local) }, { discrete: true, tag: LOOM_COMPOSER_INITIALIZE_TAG })
     syncRef.current.restoreLocalState(editor.getEditorState())
   }, [document, ready, recovery, draftIdentity, editor, onPersistenceErrorChange])
 

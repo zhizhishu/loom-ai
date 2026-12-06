@@ -4,7 +4,7 @@ import type { ThreadReadInvalidation } from '@contracts'
 import { RECOVERY_KEY } from './tab-recovery'
 import { newCommandId } from '../../desktop/src/shared/command-id'
 
-const identity = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'owner' }
+const identity = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'owner' }
 const origin = 'http://localhost:4317'
 const storage = () => {
   const values = new Map<string, string>()
@@ -58,7 +58,7 @@ describe('global Web connection recovery', () => {
 
   it('recovers a recorded result after response loss without resending or clearing unrelated draft storage', async () => {
     const saved = storage()
-    saved.setItem('rovai.web.edits.v1', 'unsent draft')
+    saved.setItem('loom.web.edits.v1', 'unsent draft')
     let recorded = false, sends = 0
     const fetcher = vi.fn<typeof fetch>(async (url, init) => {
       if (String(url).endsWith('/login')) return Response.json(identity)
@@ -75,7 +75,7 @@ describe('global Web connection recovery', () => {
     await client.retryPending()
     await expect(pending).resolves.toEqual({ id: 'original-result' })
     expect(sends).toBe(1)
-    expect(saved.getItem('rovai.web.edits.v1')).toBe('unsent draft')
+    expect(saved.getItem('loom.web.edits.v1')).toBe('unsent draft')
     expect(JSON.parse(saved.getItem(RECOVERY_KEY)!).pending).toEqual([])
     client.clear()
   })

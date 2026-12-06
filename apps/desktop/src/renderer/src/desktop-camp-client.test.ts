@@ -12,7 +12,7 @@ it.each(['feishu', 'lark', 'dingtalk'] as const)('forwards %s publish and retry 
     retryMemberBot: vi.fn().mockResolvedValue(snapshot),
     selectPublicationApprover: vi.fn().mockResolvedValue(snapshot)
   }
-  vi.stubGlobal('window', { rovai: { channels } })
+  vi.stubGlobal('window', { loom: { channels } })
 
   await expect(desktopThreadClient.channels!.publishMemberBot('agent-a', kind)).resolves.toBe(snapshot)
   await expect(desktopThreadClient.channels!.retryMemberBot('agent-a', kind)).resolves.toBe(snapshot)

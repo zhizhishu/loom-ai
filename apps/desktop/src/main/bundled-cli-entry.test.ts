@@ -6,7 +6,7 @@ import { installBundledCliEntry } from './bundled-cli-entry'
 
 const roots: string[] = []
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'rovai-cli-install-'))
+  const root = await mkdtemp(join(tmpdir(), 'loom-cli-install-'))
   roots.push(root)
   const cli = join(root, 'LOOM.app', 'Contents', 'Resources', 'bin', 'loom')
   const home = join(root, 'user')

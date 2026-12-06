@@ -10,8 +10,8 @@ import type {
   CoreEvent,
   CoreMethod,
   CoreSubsystemSnapshot,
-  RovaiRequestFailure,
-  RovaiRequestFailureKind,
+  LoomRequestFailure,
+  LoomRequestFailureKind,
   StructuredError,
   SupervisorSnapshot,
   StartupPhase
@@ -37,7 +37,7 @@ type PendingRequest = {
   childToken: ChildToken
   requestId: number
   resolve(value: unknown): void
-  reject(error: RovaiRequestError): void
+  reject(error: LoomRequestError): void
   timer: NodeJS.Timeout
   method: CoreMethod | CoreInternalMethod | HostMethod
   startedAt: number
@@ -100,16 +100,16 @@ export function coreStartupRetryDelay(
   return busy || transient ? STARTUP_RETRY_DELAYS_MS[attempt] ?? null : null
 }
 
-export class RovaiRequestError extends Error implements RovaiRequestFailure {
-  readonly kind: RovaiRequestFailureKind
+export class LoomRequestError extends Error implements LoomRequestFailure {
+  readonly kind: LoomRequestFailureKind
   readonly code: string
   readonly retryable: boolean
   readonly generation: number
   readonly details: unknown
 
-  constructor(failure: RovaiRequestFailure) {
+  constructor(failure: LoomRequestFailure) {
     super(failure.message)
-    this.name = 'RovaiRequestError'
+    this.name = 'LoomRequestError'
     this.kind = failure.kind
     this.code = failure.code
     this.retryable = failure.retryable
@@ -117,7 +117,7 @@ export class RovaiRequestError extends Error implements RovaiRequestFailure {
     this.details = failure.details
   }
 
-  toFailure(): RovaiRequestFailure {
+  toFailure(): LoomRequestFailure {
     return {
       kind: this.kind,
       code: this.code,
@@ -193,12 +193,12 @@ export function runtimeThreadFilesRoot(
   if (platform === 'win32') return win32.join(dataDirectory, 'runtime-files')
   const canonicalUserData = canonicalPath(dataDirectory, platform)
   const instanceKey = `v1-${createHash('sha256')
-    .update('rovai-runtime-camp-files-instance-v1\0', 'utf8')
+    .update('loom-runtime-camp-files-instance-v1\0', 'utf8')
     .update(canonicalUserData, 'utf8')
     .digest('hex')}`
   return posix.join(
     canonicalPath(homeDirectory, platform),
-    '.rovai',
+    '.loom',
     'instances',
     instanceKey,
     'runtime-files'
@@ -291,13 +291,13 @@ function structuredError(
 }
 
 function structuredFailure(
-  kind: RovaiRequestFailureKind,
+  kind: LoomRequestFailureKind,
   code: string,
   message: string,
   retryable: boolean,
   generation: number,
   details: unknown
-): RovaiRequestFailure {
+): LoomRequestFailure {
   return { kind, code, message, retryable, generation, details }
 }
 
@@ -484,7 +484,7 @@ export class CoreClient {
     lines.on('line', (line) => this.#handleLine(generation, token, line))
     child.stderr.on('data', (chunk) => {
       const text = String(chunk).trimEnd()
-      console.error(`[rovai-core] ${text}`)
+      console.error(`[loom-core] ${text}`)
     })
     child.on('error', (error) => this.#handleProcessError(generation, token, error))
     // A child can exit before its last stdout frames are delivered. Keep this generation
@@ -514,7 +514,7 @@ export class CoreClient {
 
   async request<T>(method: CoreMethod | HostMethod, params: unknown = {}): Promise<T> {
     if (this.#stopping) {
-      throw new RovaiRequestError(structuredFailure(
+      throw new LoomRequestError(structuredFailure(
         'shutdown',
         'full_core_shutting_down',
         'Rust Core is shutting down',
@@ -525,7 +525,7 @@ export class CoreClient {
     }
     const active = this.#child
     if (!active?.ready || this.#snapshot.fullCoreState !== 'ready') {
-      throw new RovaiRequestError(structuredFailure(
+      throw new LoomRequestError(structuredFailure(
         'full_core_unavailable',
         'full_core_unavailable',
         'The authoritative workspace is unavailable while LOOM is in bootstrap mode.',
@@ -640,7 +640,7 @@ export class CoreClient {
         if (pending?.generation === active.generation && pending.childToken === active.token) {
           this.#pending.delete(id)
         }
-        reject(new RovaiRequestError(structuredFailure(
+        reject(new LoomRequestError(structuredFailure(
           'infrastructure_failure',
           'core_request_timeout',
           `Rust Core request timed out: ${method}`,
@@ -667,7 +667,7 @@ export class CoreClient {
         if (pending?.generation === active.generation && pending.childToken === active.token) {
           this.#pending.delete(id)
         }
-        reject(new RovaiRequestError(structuredFailure(
+        reject(new LoomRequestError(structuredFailure(
           'infrastructure_failure',
           'core_request_write_failed',
           error.message,
@@ -781,7 +781,7 @@ export class CoreClient {
       )
     }
     if (response.error) {
-      pending.reject(new RovaiRequestError(structuredFailure(
+      pending.reject(new LoomRequestError(structuredFailure(
         response.error.kind ?? 'infrastructure_failure',
         response.error.code ?? 'core_request_failed',
         response.error.message ?? response.error.code ?? 'Core request failed',
@@ -992,12 +992,12 @@ export class CoreClient {
   #failGeneration(
     generation: number,
     childToken: ChildToken,
-    failure: RovaiRequestFailure
+    failure: LoomRequestFailure
   ): void {
     for (const [id, pending] of this.#pending) {
       if (pending.generation !== generation || pending.childToken !== childToken) continue
       clearTimeout(pending.timer)
-      pending.reject(new RovaiRequestError(failure))
+      pending.reject(new LoomRequestError(failure))
       this.#pending.delete(id)
     }
   }
@@ -1005,7 +1005,7 @@ export class CoreClient {
   #failAllForShutdown(message: string): void {
     for (const [id, pending] of this.#pending) {
       clearTimeout(pending.timer)
-      pending.reject(new RovaiRequestError(structuredFailure(
+      pending.reject(new LoomRequestError(structuredFailure(
         'shutdown',
         'full_core_shutting_down',
         message,
@@ -1078,11 +1078,12 @@ export function sidecarExecutableName(
 }
 
 export function resolveCoreBinary(): string {
+  // One LOOM-only override chain: the Host binary first, then the Core binary.
+  // No renamed-predecessor variable is consulted, and no new variable is repeated
+  // as a second LOOM fallback rung.
   return resolveBundledSidecar('loom-host', [
-    process.env.ROVAI_HOST_BIN,
-    process.env.ROVAI_CORE_BIN,
-    process.env.HORIZONWARD_CORE_BIN,
-    process.env.LUMEN_CORE_BIN
+    process.env.LOOM_HOST_BIN,
+    process.env.LOOM_CORE_BIN
   ])
 }
 

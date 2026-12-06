@@ -8,7 +8,7 @@ import type {
   MessageQuoteSnapshot
 } from '@contracts'
 
-const STORAGE_PREFIX = 'rovai.camp-composer-draft.v1:'
+const STORAGE_PREFIX = 'loom.camp-composer-draft.v1:'
 const MAX_STORED_DRAFT_BYTES = 4 * 1024 * 1024
 const MAX_SEGMENTS = 4_096
 export const MAX_LOCAL_COMPOSER_ATTACHMENTS = 10

@@ -168,12 +168,12 @@ describe('mentionScope gates completion to a synced group', () => {
 describe('mention candidates use the roster passed in', () => {
   const roster: MentionMember[] = [
     { agentId: 'a1', displayName: 'Nova' },
-    { agentId: 'a4', displayName: 'Lumen' }
+    { agentId: 'a4', displayName: 'Luna' }
   ]
 
   it('offers exactly the members passed in, keeping the given order', () => {
     expect(mentionOptions(roster, '').map(member => member.agentId)).toEqual(['a1', 'a4'])
-    expect(mentionOptions(roster, 'lum').map(member => member.agentId)).toEqual(['a4'])
+    expect(mentionOptions(roster, 'lun').map(member => member.agentId)).toEqual(['a4'])
   })
 
   it('leaves @ name resolution and inserted text untouched', () => {

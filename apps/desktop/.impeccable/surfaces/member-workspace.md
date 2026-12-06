@@ -149,7 +149,7 @@ The member Runtime chooser displays Pi Coding Agent as “PI” immediately afte
 Pi Coding Agent is a qualified Product Runtime on macOS arm64, macOS x64 and Windows x64. Keep it selectable and
 editable through the ordinary Runtime flow on all three platforms, without an experimental suffix, while continuing
 to show real machine availability independently. Qualification does not weaken installation, model or Dispatch checks.
-Pi tools follow native Pi semantics; Rovai exposes no Pi approval or sandbox configuration. Its member Runtime
+Pi tools follow native Pi semantics; LOOM exposes no Pi approval or sandbox configuration. Its member Runtime
 parameters therefore show model fields only.
 
 ## Removal
@@ -203,7 +203,7 @@ and sliders follow the shared theme action rules. Preserve destructive removal p
 The production-component regression is `node --test scripts/lib/member-editor.test.mjs`. It runs an isolated
 Electron fixture, covers both saves, cross-member drafts, conflicts, inline creation, keyboard focus and
 1440×920 / 1040×700 / 2560×1440 / 200% layouts, and can retain screenshots with
-`ROVAI_KEEP_MEMBER_EDITOR_FIXTURE=1`. This fixture contains explicit test data; production always reads Core.
+`LOOM_KEEP_MEMBER_EDITOR_FIXTURE=1`. This fixture contains explicit test data; production always reads Core.
 
 The Runtime save row also offers “应用到其他队员 →” as an unboxed secondary text action with underline on hover/focus.
 On mobile it occupies a left-aligned row with a 44px touch height. Use the already saved configuration as the immutable source;

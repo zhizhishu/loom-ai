@@ -10,7 +10,7 @@ export function uploadRequest(url: string, token: string, commandId: string, dat
     xhr.open('POST', url)
     xhr.withCredentials = false
     xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-    xhr.setRequestHeader('X-Rovai-Upload-Command-Id', commandId)
+    xhr.setRequestHeader('X-Loom-Upload-Command-Id', commandId)
     xhr.upload.onprogress = event => { if (event.lengthComputable) progress(event.loaded / event.total) }
     xhr.upload.onload = () => progress(1)
     xhr.onerror = () => { cleanup(); reject(new TypeError('上传连接中断，正在核对原结果。')) }

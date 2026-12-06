@@ -7,7 +7,7 @@ The exact package tarball SHA-256 is
 `a813cbb544624f51344ceab00b21c3fb0e760a989453ca447c502098698b1ec2`.
 Twelve local SVGs are byte-identical. Two differ only by one trailing newline.
 The Kimi asset changes the primary glyph from white to dark ink so it remains
-legible on Rovai's required white Runtime logo surface.
+legible on LOOM's required white Runtime logo surface.
 
 | Local file | Comparison to package 1.94.0 |
 |---|---|
@@ -32,7 +32,7 @@ Material SVG changes: `1`.
 
 `pi.svg` is the Pi Coding Agent logo published at
 [`https://pi.dev/logo-auto.svg`](https://pi.dev/logo-auto.svg), retrieved on 2026-08-24. The
-geometry is unchanged; Rovai fixes the adaptive fill to dark ink so the mark remains legible on
+geometry is unchanged; the original adaptation fixes the adaptive fill to dark ink so the mark remains legible on
 the product's required white Runtime-logo surface.
 
 Lobe Icons is distributed under the MIT License:
@@ -59,4 +59,4 @@ SOFTWARE.
 
 Product names and logos remain trademarks or brand assets of their respective
 rights holders. Their inclusion identifies compatible runtime products and
-does not transfer ownership of those marks to Rovai AI.
+does not transfer ownership of those marks to LOOM.

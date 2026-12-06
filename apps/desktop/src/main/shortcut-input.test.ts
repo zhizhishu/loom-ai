@@ -17,13 +17,13 @@ it('leaves both Windows side buttons unbound until explicitly assigned and forwa
   expect(webContents.send).not.toHaveBeenCalled(); expect(event.preventDefault).not.toHaveBeenCalled()
   preferences.mouse.side1 = 'preview'
   window.emit('app-command', event, 'browser-backward'); window.emit('app-command', event, 'browser-forward'); window.emit('app-command', event, 'volume-up')
-  expect(webContents.send.mock.calls).toEqual([['rovai:shortcut-mouse', 'side1']])
+  expect(webContents.send.mock.calls).toEqual([['loom:shortcut-mouse', 'side1']])
   expect(event.preventDefault).toHaveBeenCalledTimes(1)
 })
 it('captures unbound side buttons only while recording and releases native menu suppression on blur / navigation / renderer loss', () => {
   const { window, webContents, input, event } = fixture()
   input.setRecording(true); window.emit('app-command', event, 'browser-forward')
-  expect(webContents.send).toHaveBeenCalledWith('rovai:shortcut-mouse', 'side2')
+  expect(webContents.send).toHaveBeenCalledWith('loom:shortcut-mouse', 'side2')
   for (const [emitter, name] of [[window, 'blur'], [webContents, 'did-start-navigation'], [webContents, 'render-process-gone']] as const) {
     input.setRecording(true); emitter.emit(name); expect(input.isRecording()).toBe(false)
     expect(webContents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(false)

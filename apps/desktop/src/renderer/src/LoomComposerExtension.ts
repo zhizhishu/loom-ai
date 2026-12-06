@@ -41,11 +41,11 @@ import {
 } from './composer-editor-state'
 import type { ComposerDraftSync } from './composer-draft-sync'
 import {
-  ROVAI_ATOM_PRESENTATION_TAG,
-  ROVAI_COMPOSER_INITIALIZE_TAG,
-  ROVAI_COMPOSER_REPLACE_TAG
+  LOOM_ATOM_PRESENTATION_TAG,
+  LOOM_COMPOSER_INITIALIZE_TAG,
+  LOOM_COMPOSER_REPLACE_TAG
 } from './composer-draft-sync'
-import { ROVAI_COMPOSER_CLIPBOARD_MIME } from './composer-document'
+import { LOOM_COMPOSER_CLIPBOARD_MIME } from './composer-document'
 import { isLongTextPaste } from './long-text-paste'
 
 export interface ComposerExtensionRuntime<Result = unknown> {
@@ -80,7 +80,7 @@ export function getComposerExtensionRuntime(
 }
 
 export const ComposerAtomExtension = defineExtension({
-  name: 'rovai:composer-atom',
+  name: 'loom:composer-atom',
   nodes: [ComposerAtomNode],
   register(editor) {
     let selectedElements = new Set<HTMLElement>()
@@ -154,7 +154,7 @@ function moveFromComposerAtomSelection(editor: LexicalEditor, event: KeyboardEve
 }
 
 export const ComposerCommandExtension = defineExtension({
-  name: 'rovai:composer-commands',
+  name: 'loom:composer-commands',
   register(editor) {
     const cleanups = [
       editor.registerCommand(FORMAT_TEXT_COMMAND, () => true, COMMAND_PRIORITY_HIGH),
@@ -225,7 +225,7 @@ export const ComposerCommandExtension = defineExtension({
 })
 
 export const ComposerClipboardExtension = defineExtension({
-  name: 'rovai:composer-clipboard',
+  name: 'loom:composer-clipboard',
   register(editor) {
     const writeSelection = (event: ClipboardEvent | KeyboardEvent | null, cut: boolean): boolean => {
       const runtime = runtimes.get(editor)
@@ -235,7 +235,7 @@ export const ComposerClipboardExtension = defineExtension({
       if (document.segments.length === 0) return false
       const text = runtime.plainText(document)
       clipboard.setData('text/plain', text)
-      clipboard.setData(ROVAI_COMPOSER_CLIPBOARD_MIME, JSON.stringify(document))
+      clipboard.setData(LOOM_COMPOSER_CLIPBOARD_MIME, JSON.stringify(document))
       clipboard.setData('text/html', `<span style="white-space: pre-wrap">${escapeHtml(text)}</span>`)
       event.preventDefault()
       if (cut) {
@@ -259,7 +259,7 @@ export const ComposerClipboardExtension = defineExtension({
           runtime.pasteFiles(files)
           return true
         }
-        const structured = clipboard.getData(ROVAI_COMPOSER_CLIPBOARD_MIME)
+        const structured = clipboard.getData(LOOM_COMPOSER_CLIPBOARD_MIME)
         const document = structured ? runtime.recoverClipboard(structured) : null
         event.preventDefault()
         const hasAtoms = document?.segments.some(segment => segment.kind === 'atom') ?? false
@@ -285,15 +285,15 @@ export const ComposerClipboardExtension = defineExtension({
 })
 
 export const ComposerDraftSyncExtension = defineExtension({
-  name: 'rovai:composer-draft-sync',
+  name: 'loom:composer-draft-sync',
   register(editor) {
     return editor.registerUpdateListener((payload) => runtimes.get(editor)?.sync.handleEditorUpdate(payload))
   }
 })
 
 export const LoomComposerExtension = defineExtension({
-  name: 'rovai:composer',
-  namespace: 'RovaiComposerV2',
+  name: 'loom:composer',
+  namespace: 'LoomComposerV2',
   theme: {
     paragraph: 'structured-mention-paragraph'
   },
@@ -308,9 +308,9 @@ export const LoomComposerExtension = defineExtension({
 })
 
 export {
-  ROVAI_ATOM_PRESENTATION_TAG,
-  ROVAI_COMPOSER_INITIALIZE_TAG,
-  ROVAI_COMPOSER_REPLACE_TAG
+  LOOM_ATOM_PRESENTATION_TAG,
+  LOOM_COMPOSER_INITIALIZE_TAG,
+  LOOM_COMPOSER_REPLACE_TAG
 }
 
 function escapeHtml(value: string): string {

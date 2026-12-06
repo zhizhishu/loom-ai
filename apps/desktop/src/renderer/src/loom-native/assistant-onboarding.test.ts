@@ -145,7 +145,7 @@ describe('identity-first creation',()=>{
  })
  it('submits identity and an explicitly supplied avatar only: no runtime, capability, workspace or room',async()=>{
   // 当前 UI 没有头像选择器；这里验证的是调用方已持有的受控引用被原样转发，而不是伪造一个选择结果。
-  const customAvatar='rovai://member-avatar/managed/00000000-0000-0000-0000-000000000001'
+  const customAvatar='loom://member-avatar/managed/00000000-0000-0000-0000-000000000001'
   const full={...draft(),avatarRef:customAvatar,runtime,capabilityKeys:['skill:a'],workspace:{name:'仓库',projectPath:'/owned/work'} as WorkspaceSelection,openConversation:true}
   const quick=quickCreateDraft(full)
   expect(quick.identity).toEqual(full.identity)

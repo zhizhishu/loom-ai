@@ -118,7 +118,7 @@ const receiptFor = (attempt: ArtifactReviewAttempt, over: Record<string, unknown
   ...over
 } as LoomReviewRecordReceipt)
 
-/** main 进程 RovaiRequestError 形状的精确结构化拒绝。 */
+/** main 进程 LoomRequestError 形状的精确结构化拒绝。 */
 const structuredRejection = () => Object.assign(new Error('LOOM_REVIEW_EXISTS: already reviewed'), {
   kind: 'domain_rejection', code: 'LOOM_REVIEW_EXISTS', retryable: false
 })

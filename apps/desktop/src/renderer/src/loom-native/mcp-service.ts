@@ -62,7 +62,7 @@ function asMcpError(error: unknown): McpRequestError {
 
 /** Core 侧的只读掩码与保留标记；出现在新值里说明调用方把掩码当凭据了。 */
 const READ_ONLY_MASK = '********'
-const PRESERVE_STORED_VALUE_MARKER = '__ROVAI_PRESERVE_STORED_VALUE__'
+const PRESERVE_STORED_VALUE_MARKER = '__LOOM_PRESERVE_STORED_VALUE__'
 
 /** 与 Core 的准入上限同值；本地只做前置拒绝，绝不放宽服务端判断。 */
 const MAX_NAME_LENGTH = 64

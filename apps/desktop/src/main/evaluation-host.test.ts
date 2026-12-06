@@ -10,7 +10,7 @@ import { digest } from '../../../../packages/evaluation/src/daily'
 // Use the same 20s budget for setup, terminal observation and process cleanup.
 // Synthetic worker result: proves Host ownership/lifecycle only, never Agent quality.
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'rovai-evaluation-host-test-')), source = join(root, 'source'), workspace = join(root, 'workspace')
+  const root = await mkdtemp(join(tmpdir(), 'loom-evaluation-host-test-')), source = join(root, 'source'), workspace = join(root, 'workspace')
   for (const path of ['scripts/lib', 'packages/evaluation', 'docs/contracts/schemas', 'qualification/schemas/v0.34', 'qualification/schemas/v0.36']) await mkdir(join(source, path), { recursive: true })
   await mkdir(workspace)
   await writeFile(join(source, 'package.json'), JSON.stringify({ name: 'loom-ai', type: 'module' }))

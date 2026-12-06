@@ -4,7 +4,7 @@ import { desktopFilePreviewApi } from './desktop-file-preview-api'
 import { nodeApiFromChannel } from './nodes-api'
 
 const unavailable = { ok: false as const, code: 'nodes_unavailable' }
-const desktopNodeChannel = () => typeof window === 'undefined' ? undefined : window.rovai?.nodes
+const desktopNodeChannel = () => typeof window === 'undefined' ? undefined : window.loom?.nodes
 
 export const desktopBusinessEnvironment: BusinessEnvironment = {
   client: desktopThreadClient,
@@ -15,8 +15,8 @@ export const desktopBusinessEnvironment: BusinessEnvironment = {
     revoke: nodeId => desktopNodeChannel()?.revoke(nodeId) ?? Promise.resolve(unavailable),
     output: (runId, from) => desktopNodeChannel()?.output(runId, from) ?? Promise.resolve(unavailable)
   }),
-  get preferences() { return window.rovai },
-  get desktop() { return window.rovai },
-  selectWorkspaceDirectory: () => window.rovai.selectWorkspaceDirectory(),
-  revealProjectDirectory: path => window.rovai.revealProjectDirectory(path)
+  get preferences() { return window.loom },
+  get desktop() { return window.loom },
+  selectWorkspaceDirectory: () => window.loom.selectWorkspaceDirectory(),
+  revealProjectDirectory: path => window.loom.revealProjectDirectory(path)
 }

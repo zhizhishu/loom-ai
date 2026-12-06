@@ -47,7 +47,7 @@ export const LOOM_CONTROL_CONFIGURE = 'loom.control.configure' as const
 export const LOOM_CONTROL_PAUSE = 'loom.control.pause' as const
 
 /**
- * Core 源码已证实的「拒绝发生在写入之前」的码（`crates/rovai-core/src/loom/control.rs`）：
+ * Core 源码已证实的「拒绝发生在写入之前」的码（`crates/loom-core/src/loom/control.rs`）：
  * configure 的 Owner/任务/审查者/预算/到期/CAS/命令复用校验，以及 pause 的 Owner/策略/CAS 校验。
  * 只有这些码能证明这次命令没有被写入；其它（包括传输层或 Host 合成的 outcome-unknown 之类）
  * 一律按 unknown 处理并保留同一个 attempt。

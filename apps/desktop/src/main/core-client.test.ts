@@ -13,14 +13,14 @@ vi.mock('node:child_process', async (importOriginal) => ({
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
-    getPath: () => process.env.ROVAI_CORE_TEST_USER_DATA ?? tmpdir(),
+    getPath: () => process.env.LOOM_CORE_TEST_USER_DATA ?? tmpdir(),
     getAppPath: () => process.cwd()
   }
 }))
 
 import {
   CoreClient,
-  RovaiRequestError,
+  LoomRequestError,
   coreProcessHomeDirectory,
   coreStartupRetryDelay,
   coreLaunchArguments,
@@ -63,16 +63,17 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   Object.defineProperty(process, 'platform', { configurable: true, value: originalPlatform })
-  delete process.env.ROVAI_CORE_BIN
-  delete process.env.ROVAI_CORE_TEST_USER_DATA
+  delete process.env.LOOM_CORE_BIN
+  delete process.env.LOOM_HOST_BIN
+  delete process.env.LOOM_CORE_TEST_USER_DATA
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
 describe('CoreClient planned shutdown', () => {
   it('dispatches only channel operations without blocking Core replies and fences late callbacks after stop', async () => {
     useSupportedPosixHost()
-    const root = mkdtempSync(join(tmpdir(), 'rovai-channel-wire-')); temporaryRoots.push(root)
-    process.env.ROVAI_CORE_BIN = process.execPath
+    const root = mkdtempSync(join(tmpdir(), 'loom-channel-wire-')); temporaryRoots.push(root)
+    process.env.LOOM_CORE_BIN = process.execPath
     const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(() => true), killed: false })
     vi.spyOn(childProcess, 'spawn').mockReturnValue(child as unknown as childProcess.ChildProcess)
     const frames: Array<{ id: number; method: string; params: unknown }> = []
@@ -125,7 +126,7 @@ describe('CoreClient planned shutdown', () => {
     { status: 'failed', authorityState: { kind: 'unknown' }, error: { code: 'authority_io_transient', message: 'Interrupted', retryable: true, details: { stage: 'database_admission' } } }
   ])('exhausts startup retries without consuming crash restarts or opening authority (%j)', async refusal => {
     useSupportedPosixHost()
-    const root = mkdtempSync(join(tmpdir(), 'rovai-core-startup-retry-'))
+    const root = mkdtempSync(join(tmpdir(), 'loom-core-startup-retry-'))
     temporaryRoots.push(root)
     const fakeCore = join(root, 'fake-core.sh')
     writeFileSync(fakeCore, `#!/bin/sh
@@ -133,7 +134,7 @@ printf '%s\\n' "$*" >> '${join(root, 'launches.txt')}'
 printf '%s\\n' '${JSON.stringify({ kind: 'core_startup', schemaVersion: 1, ...refusal })}'
 `)
     chmodSync(fakeCore, 0o700)
-    process.env.ROVAI_CORE_BIN = fakeCore
+    process.env.LOOM_CORE_BIN = fakeCore
     const client = new CoreClient(root)
     const snapshots: SupervisorSnapshot[] = []
     client.onSnapshot(snapshot => snapshots.push(snapshot))
@@ -157,9 +158,9 @@ printf '%s\\n' '${JSON.stringify({ kind: 'core_startup', schemaVersion: 1, ...re
     ['admitted', true], ['migration_required', true], ['confirmed_absent', false]
   ] as const)('retains the %s assessment across a later preparation failure', (kind, requiresExisting) => {
     useSupportedPosixHost()
-    const root = mkdtempSync(join(tmpdir(), 'rovai-core-preparation-fence-'))
+    const root = mkdtempSync(join(tmpdir(), 'loom-core-preparation-fence-'))
     temporaryRoots.push(root)
-    process.env.ROVAI_CORE_BIN = process.execPath
+    process.env.LOOM_CORE_BIN = process.execPath
     const children: Array<ReturnType<typeof fakeChild>> = []
     function fakeChild() {
       return Object.assign(new EventEmitter(), {
@@ -228,22 +229,61 @@ printf '%s\\n' '${JSON.stringify({ kind: 'core_startup', schemaVersion: 1, ...re
     expect(sidecarExecutableName('loom-core', 'win32')).toBe('loom-core.exe')
   })
 
-  it.runIf(process.platform !== 'win32')('refuses to launch when only pre-rename executable names exist', () => {
+  it.runIf(process.platform !== 'win32')('refuses unrelated program names in the staged sidecar directory', () => {
     useSupportedPosixHost()
     const root = mkdtempSync(join(tmpdir(), 'loom-core-current-only-'))
     temporaryRoots.push(root)
     const staged = join(root, 'resources', 'bin', sidecarTargetKey('darwin', process.arch))
     mkdirSync(staged, { recursive: true })
-    for (const name of ['rovai-host', 'rovai']) {
-      const legacy = join(staged, name)
-      writeFileSync(legacy, '')
-      chmodSync(legacy, 0o700)
+    // Only unrelated executable names exist: neither resolved nor promoted to an alias.
+    for (const name of ['previous-host', 'previous', 'host']) {
+      const unrelated = join(staged, name)
+      writeFileSync(unrelated, '')
+      chmodSync(unrelated, 0o700)
     }
     const previousCwd = process.cwd()
     process.chdir(root)
     try {
       expect(() => resolveCoreBinary()).toThrow(/LOOM Rust Host binary/)
       expect(() => resolveDesktopBootstrapBinary()).toThrow(/LOOM Desktop bootstrap helper/)
+    } finally {
+      process.chdir(previousCwd)
+    }
+  })
+
+  it.runIf(process.platform !== 'win32')('launches only the current LOOM sidecar names', () => {
+    useSupportedPosixHost()
+    const root = mkdtempSync(join(tmpdir(), 'loom-core-current-names-'))
+    temporaryRoots.push(root)
+    const staged = join(root, 'resources', 'bin', sidecarTargetKey('darwin', process.arch))
+    mkdirSync(staged, { recursive: true })
+    const current = ['loom-host', 'loom'].map((name) => join(staged, name))
+    for (const executable of current) {
+      writeFileSync(executable, '')
+      chmodSync(executable, 0o700)
+    }
+    const previousCwd = process.cwd()
+    process.chdir(root)
+    try {
+      expect(resolveCoreBinary()).toBe(current[0])
+      expect(resolveDesktopBootstrapBinary()).toBe(current[1])
+    } finally {
+      process.chdir(previousCwd)
+    }
+  })
+
+  it.runIf(process.platform !== 'win32')('reads exactly the two LOOM binary overrides and nothing else', () => {
+    useSupportedPosixHost()
+    const root = mkdtempSync(join(tmpdir(), 'loom-core-overrides-'))
+    temporaryRoots.push(root)
+    process.env.LOOM_HOST_BIN = process.execPath
+    process.env.LOOM_CORE_BIN = join(root, 'absent-core')
+    const previousCwd = process.cwd()
+    process.chdir(root)
+    try {
+      expect(resolveCoreBinary()).toBe(process.execPath)
+      delete process.env.LOOM_HOST_BIN
+      expect(() => resolveCoreBinary()).toThrow(/LOOM Rust Host binary/)
     } finally {
       process.chdir(previousCwd)
     }
@@ -261,25 +301,25 @@ printf '%s\\n' '${JSON.stringify({ kind: 'core_startup', schemaVersion: 1, ...re
     expect(coreProcessHomeDirectory('C:\\Users\\system', 'C:\\Temp\\home', 'win32')).toBe(
       'C:\\Users\\system'
     )
-    expect(desktopSkillLibraryRoot('/tmp/rovai-accept/user-data', true)).toBe(
-      join('/tmp/rovai-accept/user-data', 'managed-skill-library')
+    expect(desktopSkillLibraryRoot('/tmp/loom-accept/user-data', true)).toBe(
+      join('/tmp/loom-accept/user-data', 'managed-skill-library')
     )
     expect(desktopSkillLibraryRoot('/daily/user-data', false, 'darwin')).toBeNull()
-    expect(desktopSkillLibraryRoot('C:\\Rovai AI\\Core', false, 'win32')).toBe(
-      'C:\\Rovai AI\\Core\\managed-skill-library'
+    expect(desktopSkillLibraryRoot('C:\\LOOM\\Core', false, 'win32')).toBe(
+      'C:\\LOOM\\Core\\managed-skill-library'
     )
     expect(coreLaunchArguments(
-      '/tmp/rovai-accept/user-data',
-      '/tmp/rovai-accept/runtime-files',
-      '/tmp/rovai-accept/user-data/managed-skill-library',
+      '/tmp/loom-accept/user-data',
+      '/tmp/loom-accept/runtime-files',
+      '/tmp/loom-accept/user-data/managed-skill-library',
       ['/tmp/removed-project']
     )).toEqual([
       '--data-dir',
-      '/tmp/rovai-accept/user-data',
+      '/tmp/loom-accept/user-data',
       '--runtime-camp-files-root',
-      '/tmp/rovai-accept/runtime-files',
+      '/tmp/loom-accept/runtime-files',
       '--skill-library-root',
-      '/tmp/rovai-accept/user-data/managed-skill-library',
+      '/tmp/loom-accept/user-data/managed-skill-library',
       '--removed-skill-project-root',
       '/tmp/removed-project'
     ])
@@ -291,17 +331,17 @@ printf '%s\\n' '${JSON.stringify({ kind: 'core_startup', schemaVersion: 1, ...re
       '--use-default-skill-library'
     ])
     expect(runtimeThreadFilesRoot(
-      'C:\\Rovai AI\\Core',
+      'C:\\LOOM\\Core',
       'C:\\Users\\test',
       'win32'
-    )).toBe('C:\\Rovai AI\\Core\\runtime-files')
+    )).toBe('C:\\LOOM\\Core\\runtime-files')
     const macRoot = runtimeThreadFilesRoot(
-      '/tmp/rovai-accept/user-data',
-      '/tmp/rovai-home',
+      '/tmp/loom-accept/user-data',
+      '/tmp/loom-home',
       'darwin'
     )
     expect(macRoot).toMatch(
-      /^\/tmp\/rovai-home\/\.rovai\/instances\/v1-[0-9a-f]{64}\/runtime-files$/
+      /^\/tmp\/loom-home\/\.loom\/instances\/v1-[0-9a-f]{64}\/runtime-files$/
     )
   })
 
@@ -309,7 +349,7 @@ printf '%s\\n' '${JSON.stringify({ kind: 'core_startup', schemaVersion: 1, ...re
     'reuses one Promise, keeps shutdown Main-only, and waits for the child exit',
     async () => {
       useSupportedPosixHost()
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-client-shutdown-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-client-shutdown-'))
       temporaryRoots.push(root)
       const fakeCore = join(root, 'fake-core.sh')
       writeFileSync(fakeCore, `#!/bin/sh
@@ -324,8 +364,8 @@ while IFS= read -r request; do
 done
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
 
       const events: unknown[] = []
       const client = new CoreClient()
@@ -370,7 +410,7 @@ done
       useSupportedPosixHost()
       vi.useFakeTimers()
       vi.spyOn(console, 'error').mockImplementation(() => undefined)
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-client-sigterm-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-client-sigterm-'))
       temporaryRoots.push(root)
       const fakeCore = join(root, 'fake-core.sh')
       writeFileSync(fakeCore, `#!/bin/sh
@@ -383,8 +423,8 @@ while IFS= read -r request; do
 done
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
 
       const client = new CoreClient()
       client.start()
@@ -407,7 +447,7 @@ done
       useSupportedPosixHost()
       vi.useFakeTimers()
       vi.spyOn(console, 'error').mockImplementation(() => undefined)
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-client-sigkill-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-client-sigkill-'))
       temporaryRoots.push(root)
       const fakeCore = join(root, 'fake-core.sh')
       writeFileSync(fakeCore, `#!/bin/sh
@@ -422,8 +462,8 @@ while IFS= read -r request; do
 done
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
 
       const client = new CoreClient()
       const armed = new Promise<void>((resolve) => {
@@ -448,7 +488,7 @@ describe('CoreClient Supervisor protocol', () => {
     'caches the recovery boundary before readiness and orders suspend/resume controls',
     async () => {
       useSupportedPosixHost()
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-automation-resume-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-automation-resume-'))
       temporaryRoots.push(root)
       const launchPath = join(root, 'launch.txt')
       const requestPath = join(root, 'requests.jsonl')
@@ -468,8 +508,8 @@ printf '%s\n' '{"id":3,"result":{}}'
 while IFS= read -r request; do :; done
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
 
       const client = new CoreClient(
         root,
@@ -516,7 +556,7 @@ while IFS= read -r request; do :; done
     'reuses the Desktop-owned recovery boundary when Core restarts',
     async () => {
       useSupportedPosixHost()
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-automation-restart-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-automation-restart-'))
       temporaryRoots.push(root)
       const launchPath = join(root, 'launches.txt')
       const fakeCore = join(root, 'fake-core.sh')
@@ -527,8 +567,8 @@ sleep 0.1
 exit 1
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
 
       const client = new CoreClient(root, undefined, '2026-09-05T08:00:00.000Z')
       try {
@@ -555,10 +595,10 @@ exit 1
     'restarts a bootstrapping Core with a resume boundary that arrived before readiness',
     async () => {
       useSupportedPosixHost()
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-automation-bootstrap-resume-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-automation-bootstrap-resume-'))
       temporaryRoots.push(root)
-      process.env.ROVAI_CORE_BIN = process.execPath
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = process.execPath
+      process.env.LOOM_CORE_TEST_USER_DATA = root
       const children: Array<ReturnType<typeof fakeChild>> = []
       function fakeChild() {
         return Object.assign(new EventEmitter(), {
@@ -648,7 +688,7 @@ exit 1
     'publishes complete monotonic snapshots and enables authority only after ready',
     async () => {
       useSupportedPosixHost()
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-client-supervisor-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-client-supervisor-'))
       temporaryRoots.push(root)
       const fakeCore = join(root, 'fake-core.sh')
       writeFileSync(fakeCore, `#!/bin/sh
@@ -657,8 +697,8 @@ printf '%s\n' '{"kind":"core_startup","schemaVersion":1,"status":"ready","author
 while IFS= read -r request; do :; done
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
 
       const client = new CoreClient()
       const snapshots: SupervisorSnapshot[] = []
@@ -688,7 +728,7 @@ while IFS= read -r request; do :; done
     'preserves domain rejection details across the Core boundary',
     async () => {
       useSupportedPosixHost()
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-client-domain-error-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-client-domain-error-'))
       temporaryRoots.push(root)
       const fakeCore = join(root, 'fake-core.sh')
       writeFileSync(fakeCore, `#!/bin/sh
@@ -698,8 +738,8 @@ while IFS= read -r request; do
 done
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
 
       const client = new CoreClient()
       const ready = nextSnapshot(client, (snapshot) => snapshot.fullCoreState === 'ready')
@@ -707,7 +747,7 @@ done
       await ready
 
       const failure = await client.request('health.check').catch((error: unknown) => error)
-      expect(failure).toBeInstanceOf(RovaiRequestError)
+      expect(failure).toBeInstanceOf(LoomRequestError)
       expect(failure).toMatchObject({
         kind: 'domain_rejection',
         code: 'camp_not_open',
@@ -723,7 +763,7 @@ done
     'keeps authority ready with optional subsystem failures and clears them when Core stops',
     async () => {
       useSupportedPosixHost()
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-subsystems-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-subsystems-'))
       temporaryRoots.push(root)
       const fakeCore = join(root, 'fake-core.sh')
       writeFileSync(fakeCore, `#!/bin/sh
@@ -734,8 +774,8 @@ while IFS= read -r request; do
 done
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
       const client = new CoreClient()
       try {
         const ready = nextSnapshot(client, (snapshot) => snapshot.fullCoreState === 'ready')
@@ -758,7 +798,7 @@ done
     'does not spend the crash budget on deterministic authority refusal',
     async () => {
       useSupportedPosixHost()
-      const root = mkdtempSync(join(tmpdir(), 'rovai-core-client-blocked-'))
+      const root = mkdtempSync(join(tmpdir(), 'loom-core-client-blocked-'))
       temporaryRoots.push(root)
       const fakeCore = join(root, 'fake-core.sh')
       writeFileSync(fakeCore, `#!/bin/sh
@@ -766,8 +806,8 @@ printf '%s\n' '{"kind":"core_startup","schemaVersion":1,"status":"blocked","phas
 sleep 0.2
 `)
       chmodSync(fakeCore, 0o700)
-      process.env.ROVAI_CORE_BIN = fakeCore
-      process.env.ROVAI_CORE_TEST_USER_DATA = root
+      process.env.LOOM_CORE_BIN = fakeCore
+      process.env.LOOM_CORE_TEST_USER_DATA = root
 
       const client = new CoreClient()
       const blocked = nextSnapshot(client, (snapshot) => snapshot.fullCoreState === 'blocked')

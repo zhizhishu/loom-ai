@@ -223,7 +223,7 @@ describe('ComposerDocument V2', () => {
 
 // One document owner covers identity-preserving edit/copy/recall and routing isolation.
 it('keeps reference identity through editing and clipboard without making it a recipient', () => {
-  const threadId = 'rvcamp_01k87hrb9yfay8vvr14d2pf2db'
+  const threadId = 'loomcamp_01k87hrb9yfay8vvr14d2pf2db'
   const missionId = 'rvm_019abcde123470008000000000000001'
   const document: ComposerDocument = { version: 2, segments: [
     { kind: 'atom', atom: { type: 'thread_reference', threadId, labelFallback: '登录 [旧]' } },
@@ -237,8 +237,8 @@ it('keeps reference identity through editing and clipboard without making it a r
   expect(composerDocumentsEqualDirect(document, recovered)).toBe(true)
   const segments = composerDocumentToStructuredContent(document)
   expect(composerDocumentFromLegacyContent(segments)).toEqual(document)
-  expect(composerDocumentToPlainText(document)).toContain(`[登录 \\[旧\\]](rovai://thread/${threadId})`)
-  expect(composerDocumentToPlainText(document)).toContain(`[登录 使命](rovai://mission/${missionId})`)
+  expect(composerDocumentToPlainText(document)).toContain(`[登录 \\[旧\\]](loom://thread/${threadId})`)
+  expect(composerDocumentToPlainText(document)).toContain(`[登录 使命](loom://mission/${missionId})`)
   expect(composerDocumentStatus(document, members, skills)).toMatchObject({ hasExplicitRecipient: false, memberAgentIds: [] })
   for (const field of ['titleAtSend', 'body', 'sourceText']) {
     const forged = structuredClone(document)

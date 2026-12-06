@@ -17,9 +17,9 @@ it('routes public reference directory and availability reads through the Web ada
   vi.stubGlobal('window', { sessionStorage: storage, history: { state: null } })
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const requests: unknown[] = []
-  const item = { kind: 'thread', id: 'rvcamp_01k87hrb9yfay8vvr14d2pf2db', title: '登录改造', projectBindingKind: 'directory', projectPath: '/project' }
+  const item = { kind: 'thread', id: 'loomcamp_01k87hrb9yfay8vvr14d2pf2db', title: '登录改造', projectBindingKind: 'directory', projectPath: '/project' }
   const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     const request = JSON.parse(String(options?.body))
     requests.push(request)
     return Response.json({ result: request.operation === 'threadReferences.list' ? { items: [item], nextCursor: null } : [item, null] })
@@ -55,7 +55,7 @@ it('loads a command after an initially empty Web Run and refreshes its completio
   let changeSequence = 0
   const operations: string[] = []
   const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     const { operation, params } = JSON.parse(String(options?.body))
     operations.push(operation)
     expect(params.projection).toBe('blocks')
@@ -123,7 +123,7 @@ it('polls changes only while files are open and resumes after reopening', async 
   const actions: string[] = []
   const changed = { threadId: 'camp', previewKeys: ['file-key'] }
   const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     const { action } = JSON.parse(String(options?.body)); actions.push(action)
     if (action === 'open' || action === 'restore') return Response.json({ ok: true, value: { kind: 'file_preview', file: { handleId: action === 'restore' ? 'candidate' : 'file', displayPath: 'file.txt' } } })
     if (action === 'readText') {
@@ -176,7 +176,7 @@ it('confirms uploaded image bindings before reusing local bytes and falls back f
   const source = { id: attachmentId, sourcePath: '/tmp/upload/source', displayName: 'photo.png', kind: 'file', mediaType: 'image/png', observedByteSize: file.size }
   const actions: string[] = []
   const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     if (String(url).endsWith('/uploads')) {
       digest = JSON.parse(String((options!.body as FormData).get('intent'))).sha256
       return Response.json({ draft: source })
@@ -192,7 +192,7 @@ it('confirms uploaded image bindings before reusing local bytes and falls back f
     })
     if (action === 'readBinary') {
       expect(String(url)).toMatch(/\/files\/bytes$/)
-      return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png', 'x-rovai-content-generation': 'c'.repeat(64), 'x-rovai-content-version': '{"size":4,"mtimeMs":1}' } })
+      return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png', 'x-loom-content-generation': 'c'.repeat(64), 'x-loom-content-version': '{"size":4,"mtimeMs":1}' } })
     }
     return Response.json({ released: true })
   })
@@ -241,7 +241,7 @@ it('preserves changed-file download errors for preview refresh without starting 
   vi.stubGlobal('window', { sessionStorage: storage, history: { state: null } })
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const fetcher = vi.fn<typeof fetch>(async url => String(url).endsWith('/login')
-    ? Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', fileTransfers: { nativeDownload: true } })
+    ? Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', fileTransfers: { nativeDownload: true } })
     : Response.json({ error: { code: 'file_changed' } }, { status: 409 }))
   const transport = new ConsoleClient('http://127.0.0.1:8768', fetcher)
   await transport.login('b'.repeat(64))
@@ -262,7 +262,7 @@ it('keeps generated paste identity through local drafts and sends, with explicit
     kind: 'file', mediaType: file.type, observedByteSize: file.size, pastedTextPreview: '😀 text' }
   let failedCleanup = false, uploaded = 0
   const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', fileTransfers: { uploadMaxBytes: 30 * 1024 * 1024 } })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', fileTransfers: { uploadMaxBytes: 30 * 1024 * 1024 } })
     if (String(url).endsWith('/uploads')) {
       uploaded++
       const data = options!.body as FormData
@@ -308,10 +308,10 @@ it('exports diagnostics under the LOOM download name while keeping Host formats 
   const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
   const operations: string[] = []
   const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     const { operation } = JSON.parse(String(options?.body)) as { operation: string }
     operations.push(operation)
-    if (operation === 'diagnostics.export') return Response.json({ result: { format: 'rovai-diagnostics-v5' } })
+    if (operation === 'diagnostics.export') return Response.json({ result: { format: 'loom-diagnostics-v5' } })
     if (operation === 'monitoring.snapshot') return Response.json({ result: { exportedAt: '2026-11-30T00:00:00.000Z' } })
     throw new Error(`unexpected request: ${operation}`)
   })
@@ -323,8 +323,8 @@ it('exports diagnostics under the LOOM download name while keeping Host formats 
     expect(link.download).toBe('loom-diagnostics.json')
     expect(link.click).toHaveBeenCalledOnce()
     expect(await client.exportMonitoring({ range: '24h' })).toEqual({ exported: true })
-    // 监控文件名、协议和导出内容都不随品牌改名；只有诊断下载名按候选迁移。
-    expect(link.download).toBe('rovai-runtime-monitoring.json')
+    // 硬切：监控导出的下载名与诊断一样换成 LOOM，不保留旧品牌文件名。
+    expect(link.download).toBe('loom-runtime-monitoring.json')
     expect(link.click).toHaveBeenCalledTimes(2)
     expect(operations).toEqual(['diagnostics.export', 'monitoring.snapshot'])
     expect(createObjectURL).toHaveBeenCalledTimes(2)

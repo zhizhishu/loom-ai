@@ -159,7 +159,7 @@ export function V2BotStatusPanel({ facts, bundle, onArtifact }: {
         : <ul className="ln-run-list">{runs.map(run=><li key={run.agentRunId} className="ln-run-task">
           <div className="ln-run-line"><strong>{resolveName(run.agentId)}</strong><span className="ln-run-badge">{runLabel(run.status)}</span></div>
           {run.taskId && <p className="ln-run-meta">{titles.get(run.taskId) ?? uiAttribute('关联任务不在当前列表中')}</p>}
-          {run.status === 'waiting' && typeof run.waitReason === 'string' && run.waitReason.trim() !== '' && <p className="ln-run-note">{uiAttribute('等待原因：')}{uiAttribute((agentRunWaitDetail(run.waitReason) ?? (/\p{Script=Han}/u.test(run.waitReason) ? run.waitReason : uiAttribute("等待进一步处理，具体原因见来源与诊断。"))).replaceAll('Rovai AI', 'LOOM'))}</p>}
+          {run.status === 'waiting' && typeof run.waitReason === 'string' && run.waitReason.trim() !== '' && <p className="ln-run-note">{uiAttribute('等待原因：')}{uiAttribute(agentRunWaitDetail(run.waitReason) ?? (/\p{Script=Han}/u.test(run.waitReason) ? run.waitReason : uiAttribute("等待进一步处理，具体原因见来源与诊断。")))}</p>}
         </li>)}</ul>)}
     </Group>
 

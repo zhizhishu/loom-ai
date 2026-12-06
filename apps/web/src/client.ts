@@ -16,7 +16,7 @@ import { notifyUnconfirmedThreadSend } from '../../desktop/src/renderer/src/camp
 import { readShareCreation, readShareRows, type ShareCreation, type ShareExpiryDays, type ShareRow, type ShareSource } from './shares-client'
 import type { ThreadReadInvalidation, ChannelKind, ChannelSettingsSnapshot, ExecutionNodeList, ExecutionNodePairing, ExecutionNodeRevocation, FilePreviewBinaryContent, FilePreviewOperationResult, LocalAttachmentSourceView, NodeOutputPage, LoomRequestFailureKind } from '@contracts'
 
-const HOST_WEB_PROTOCOL_VERSION = 5
+const HOST_WEB_PROTOCOL_VERSION = 6
 
 const transferErrors: Record<string, string> = {
   upload_too_large: '单个上传文件大小超过 30 MiB 上限（31,457,280 字节），请压缩或更换较小的文件后重试。',
@@ -959,7 +959,7 @@ export class ConsoleClient {
       pending: [...this.#pending.values()].map(({ operation, params }) => ({ operation, params })), uploads: [...this.#pendingUploads.values()].map(({ intent }) => intent), receivedUploads: [...this.#receivedUploads.values()] }))
   }
 
-  clearEditingRecovery(): void { this.#storage?.removeItem('rovai.web.edits.v1') }
+  clearEditingRecovery(): void { this.#storage?.removeItem('loom.web.edits.v1') }
 
   async login(administratorToken: string): Promise<void> {
     await this.#login('login', { administratorToken })
@@ -1401,7 +1401,7 @@ export class ConsoleClient {
     if (generation !== this.#generation) throw new DOMException('Connection replaced', 'AbortError')
     const signal = entry.signal ? AbortSignal.any([entry.signal, this.#lifetime.signal]) : this.#lifetime.signal
     // Non-browser test transports retain Fetch; production uses native upload progress.
-    if (typeof XMLHttpRequest === 'undefined') return this.#json('uploads', { method: 'POST', body: entry.data, signal, headers: { 'X-Rovai-Upload-Command-Id': id } }, recovery)
+    if (typeof XMLHttpRequest === 'undefined') return this.#json('uploads', { method: 'POST', body: entry.data, signal, headers: { 'X-Loom-Upload-Command-Id': id } }, recovery)
     if (!recovery) this.#assertConnected(true)
     let response: Response
     try {
@@ -1485,8 +1485,8 @@ export class ConsoleClient {
     const value = response.headers.get('Content-Type')?.includes('application/json')
       ? await this.#readResponse(() => response.json(), generation) as FilePreviewOperationResult<never>
       : { ok: true as const, value: { blob: await this.#readResponse(() => response.blob(), generation), mime: response.headers.get('Content-Type') ?? 'application/octet-stream',
-        contentGeneration: response.headers.get('x-rovai-content-generation') ?? '',
-        contentVersion: JSON.parse(response.headers.get('x-rovai-content-version') ?? 'null') as FilePreviewBinaryContent['contentVersion'],
+        contentGeneration: response.headers.get('x-loom-content-generation') ?? '',
+        contentVersion: JSON.parse(response.headers.get('x-loom-content-version') ?? 'null') as FilePreviewBinaryContent['contentVersion'],
         name: responseFileName(response) } }
     if (generation !== this.#generation) throw new DOMException('Connection replaced', 'AbortError')
     return value
@@ -1566,11 +1566,11 @@ export class ConsoleClient {
     } catch (error) {
       if (!(error instanceof HttpRequestError)) throw error
       const message = error.code === 'channel_session_expired'
-        ? '请在运行此服务的 Rovai Desktop 中重新连接账号，完成后返回本页重试。'
+        ? '请在运行此服务的 LOOM Desktop 中重新连接账号，完成后返回本页重试。'
         : error.code === 'channel_native_interaction'
-          ? '此步骤需要原生页面，请在运行此服务的 Rovai Desktop 中完成后返回。'
+          ? '此步骤需要原生页面，请在运行此服务的 LOOM Desktop 中完成后返回。'
           : error.code === 'channels_unsupported'
-            ? '独立 Server 当前不支持飞书／钉钉渠道。渠道功能请使用 Rovai Desktop。'
+            ? '独立 Server 当前不支持飞书／钉钉渠道。渠道功能请使用 LOOM Desktop。'
             : error.code === 'channel_capacity'
               ? '渠道操作较多，请稍后重新读取状态。'
               : '渠道操作结果暂时无法确认。请重新读取发布状态，再继续原发布流程。'

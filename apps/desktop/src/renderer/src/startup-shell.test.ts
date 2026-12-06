@@ -129,7 +129,7 @@ describe('controlled shutdown surface', () => {
     expect(markup).toContain('shutdown-safe-mark')
     expect(markup).toContain('正在安全退出')
     expect(markup).toContain('LOOM 正在保存本地状态并关闭后台服务')
-    expect(markup).not.toContain('Rovai 正在保存本地状态')
+    expect(markup).not.toContain('正在保存本地状态。')
     expect(markup).toContain('未完成的任务会取消')
     expect(markup).toContain('未确认的改动')
     expect(markup).toContain('待核对记录')
@@ -165,7 +165,7 @@ describe('language-bootstrap first frame', () => {
   it('holds locale-dependent page copy until the local language snapshot is restored', async () => {
     const { App } = await import('./App')
     vi.stubGlobal('document', { documentElement: { dataset: {}, style: {} } })
-    vi.stubGlobal('window', { rovai: { platform: 'darwin' } })
+    vi.stubGlobal('window', { loom: { platform: 'darwin' } })
     try {
       const markup = renderToStaticMarkup(createElement(App))
       expect(markup).toContain('language-bootstrap')
@@ -234,7 +234,7 @@ describe('startup recovery surfaces', () => {
 
   it('mounts the matching route recovery inside the disabled startup workspace', () => {
     vi.stubGlobal('window', {
-      rovai: {
+      loom: {
         platform: 'darwin',
         exportDiagnostics
       }
@@ -304,7 +304,7 @@ describe('startup recovery surfaces', () => {
       expect(markup).toMatch(/<header class="bootstrap-shell-brand" aria-label="LOOM"><span aria-hidden="true"><img class="ln-brand-mark"[^>]*alt="LOOM"/)
       expect(markup).toMatch(/src="[^"]*(?:loom-brand-user-approved-256\.webp|data:image\/webp;base64,)/)
       expect(markup).toContain('alt="LOOM"')
-      expect(markup).not.toContain('Rovai AI')
+      expect(markup).not.toContain('Loom AI')
       expect(markup).toContain('跟随系统')
       expect(markup).toContain('日间')
       expect(markup).toContain('夜间')

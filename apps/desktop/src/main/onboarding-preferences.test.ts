@@ -11,14 +11,14 @@ import {
 } from './onboarding-preferences'
 
 const cleanup: string[] = []
-const CAMP_ID = 'rvcamp_01h47kvsy5fk1shh6w1g60eec0'
+const CAMP_ID = 'loomcamp_01h47kvsy5fk1shh6w1g60eec0'
 
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
 async function temporaryFile(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'rovai-onboarding-'))
+  const directory = await mkdtemp(join(tmpdir(), 'loom-onboarding-'))
   cleanup.push(directory)
   return join(directory, 'onboarding.json')
 }

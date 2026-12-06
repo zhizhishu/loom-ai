@@ -496,6 +496,18 @@ test('approval payload matches roomPermissionParams', () => {
   assert.throws(() => approvalParams({ commandId, threadId: 't1', approvalId: 'a1', expectedVersion: 0, optionId: 'allow' }), LoomProtocolError);
 });
 
+test('a canonical loomcamp_ Thread ID is carried verbatim by sends and approvals', () => {
+  // The rename hard-cut replaced the old camp prefix with `loomcamp_` and kept the
+  // canonical 26-character suffix. The phone is a transport for that id: it neither
+  // re-decodes the suffix nor rewrites the prefix, so the Host's own parser stays the
+  // single authority for Thread ID validity.
+  const threadId = 'loomcamp_01h47kvsy5fk1shh6w1g60eec0';
+  const commandId = newCommandId();
+  assert.equal(threadId.length, 35);
+  assert.equal(sendMessageParams({ commandId, threadId, content: 'hi' }).threadId, threadId);
+  assert.equal(approvalParams({ commandId, threadId, approvalId: 'a1', expectedVersion: 1, optionId: 'allow' }).threadId, threadId);
+});
+
 // ---- client: session and transport -----------------------------------
 test('the constructor binds one exact origin and refuses a rewritten one', () => {
   assert.throws(() => new LoomMobileClient('http://public.example'), /https/);
@@ -504,7 +516,7 @@ test('the constructor binds one exact origin and refuses a rewritten one', () =>
   assert.equal(new LoomMobileClient('https://host.example').connectionState, 'connecting');
 });
 
-test('login sends the v5 envelope once and every later call carries the Session', async () => {
+test('login sends the v6 envelope once and every later call carries the Session', async () => {
   const server = await loopback((request, response) => {
     if (request.url === '/api/v1/login') return json(response, 200, session());
     return json(response, 200, { result: NAVIGATION_SNAPSHOT });
@@ -686,7 +698,7 @@ test('cold start presents the stored pairing, and the Host’s id replaces it', 
       protocolVersion: HOST_WEB_PROTOCOL_VERSION, administratorToken: TOKEN, deviceId: ROTATED, deviceLabel: 'Pixel 9',
     });
 
-    // A client with no store names nothing and keeps the plain v5 request shape.
+    // A client with no store names nothing and keeps the plain v6 request shape.
     await new LoomMobileClient(server.origin, { deviceLabel: 'ignored' }).login(TOKEN);
     assert.deepEqual(server.requests[2].body, { protocolVersion: HOST_WEB_PROTOCOL_VERSION, administratorToken: TOKEN });
   } finally { await server.close(); }

@@ -776,7 +776,7 @@ export type SettingsSidebarGroup<Section extends string = NavigationSettingsSect
 
 /** Remote hosts live in the App main window only; shared/Web mounts keep the entry hidden. */
 export function settingsRemoteHostsAvailable(): boolean {
-  return Boolean(typeof window === 'undefined' ? undefined : window.rovai?.remoteHost)
+  return Boolean(typeof window === 'undefined' ? undefined : window.loom?.remoteHost)
 }
 
 export const SETTINGS_SIDEBAR_GROUPS: SettingsSidebarGroup[] = [

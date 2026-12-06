@@ -121,7 +121,7 @@
       }
     ],
     "attachments": [
-      "/Users/test/.rovai/instances/v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/runtime-files/camps/rvcamp_01h47kvsy5fk1shh6w1g60eecf/attachments/00000000-0000-4000-8000-000000000001/payload/spec.pdf"
+      "/Users/test/.loom/instances/v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/runtime-files/camps/loomcamp_01h47kvsy5fk1shh6w1g60eecf/attachments/00000000-0000-4000-8000-000000000001/payload/spec.pdf"
     ],
     "quotes": [
       {
@@ -177,7 +177,7 @@
     "campId"
   ],
   "sharedConversationExample": {
-    "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf"
+    "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf"
   },
   "modelCampMessageRequiredFields": [
     "messageId",
@@ -263,8 +263,8 @@
       "delegation"
     ],
     "campResources": {
-      "campId": "rvcamp_01h47kvsy5fk1shh6w1g60eecf",
-      "publishedAttachmentRoot": "/Users/test/.rovai/instances/v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/runtime-files/camps/rvcamp_01h47kvsy5fk1shh6w1g60eecf/attachments",
+      "campId": "loomcamp_01h47kvsy5fk1shh6w1g60eecf",
+      "publishedAttachmentRoot": "/Users/test/.loom/instances/v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/runtime-files/camps/loomcamp_01h47kvsy5fk1shh6w1g60eecf/attachments",
       "access": "enumerate_and_read",
       "scope": "current_camp",
       "mutability": "read_only"

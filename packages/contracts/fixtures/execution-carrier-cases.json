@@ -76,7 +76,7 @@
     "operation": null
   },
   {
-    "command": "rovai send --body hello",
+    "command": "other-cli send --body hello",
     "operation": null
   },
   {

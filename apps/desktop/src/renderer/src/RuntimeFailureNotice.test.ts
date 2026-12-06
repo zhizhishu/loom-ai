@@ -33,11 +33,11 @@ describe('RuntimeFailureNotice', () => {
     ['environment', 'Claude Code 的本机运行环境不可用'],
     ['unknown', 'Claude Code 未能完成运行']
   ] satisfies Array<[RuntimeFailureOrigin, string]>)(
-    'attributes Claude Code %s failures without calling them Rovai internal errors',
+    'attributes Claude Code %s failures without calling them LOOM internal errors',
     (origin, title) => {
       const failure = runtimeFailure({ origin })
       expect(runtimeFailureTitle(failure)).toBe(title)
-      expect(renderFailure(failure)).not.toContain('Rovai 内部错误')
+      expect(renderFailure(failure)).not.toContain('LOOM 内部错误')
     }
   )
 
@@ -52,15 +52,15 @@ describe('RuntimeFailureNotice', () => {
   })
 
   it('uses the LOOM internal title only when Core explicitly attributes the origin to LOOM', () => {
-    const failure = runtimeFailure({ origin: 'rovai' })
+    const failure = runtimeFailure({ origin: 'loom' })
     expect(runtimeFailureTitle(failure)).toBe('LOOM 内部错误')
     failure.phase = 'model_catalog'
     failure.code = 'runtime_probe_frame_capacity_exceeded'
-    failure.summary = 'Rovai 探测读取容量不足'
+    failure.summary = 'LOOM 探测读取容量不足'
     expect(runtimeFailureTitle(failure)).toBe('Claude Code 模型目录暂时不可用')
     const markup = renderFailure(failure)
     expect(humanPart(markup)).toContain('Claude Code 模型目录暂时不可用')
-    expect(humanPart(markup)).toContain('Rovai 探测读取容量不足')
+    expect(humanPart(markup)).toContain('LOOM 探测读取容量不足')
     expect(humanPart(markup)).not.toContain('Claude Code 返回错误')
   })
 

@@ -26,7 +26,7 @@ export function projectReference(value: ReferenceAtom | ReferenceSegment): strin
   const title = 'titleAtSend' in value ? value.titleAtSend : value.labelFallback ?? ref.id
   const escaped = title.replace(/[\p{White_Space}\p{Cc}]/gu, ' ')
     .replace(/[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]/gu, '\\$&')
-  return `[${escaped}](rovai://${ref.kind}/${ref.id})`
+  return `[${escaped}](loom://${ref.kind}/${ref.id})`
 }
 export function referenceProject(item: ReferenceCandidate): string {
   return item.projectBindingKind === 'directory' ? item.projectPath.split(/[\\/]/u).filter(Boolean).at(-1) ?? item.projectPath : '快速对话'

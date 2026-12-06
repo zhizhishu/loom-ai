@@ -102,7 +102,7 @@ export class EvaluationHostService {
       const params = input(value, ['source', 'node'])
       const source = await realpath(absolute(params.source)), node = await realpath(absolute(params.node))
       const checkoutName = JSON.parse(await readFile(join(source, 'package.json'), 'utf8')).name
-      if (!['loom-ai', 'rovai-ai'].includes(checkoutName)) throw new Error('Expected a LOOM developer checkout')
+      if (checkoutName !== 'loom-ai') throw new Error('Expected a LOOM developer checkout')
       if (!(await lstat(join(source, 'scripts/eval-host.mjs'))).isFile()) throw new Error('Evaluation Host entry is missing')
       const version = await exec(node, ['--version'], { timeout: 5000, maxBuffer: 1024 })
       if (!/^v(2[4-9]|[3-9]\d)\./.test(version.stdout.trim())) throw new Error('Evaluation requires Node >=24')
@@ -263,7 +263,7 @@ export class EvaluationHostService {
     await mkdir(jobDirectory, { mode: 0o700 })
     await this.#publish(job)
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${dirname(engine.node)}${sep === '/' ? ':' : ';'}${process.env.PATH ?? ''}` }
-    delete env.ROVAI_APP_AUTOMATION_CONTEXT
+    delete env.LOOM_APP_AUTOMATION_CONTEXT
     const child = spawn(engine.node, [join(engine.source, 'scripts/eval-host.mjs'), '--job', join(jobDirectory, 'job.json'), '--parent', String(process.pid)], { cwd: engine.source, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
     let log = ''
     child.stdout?.on('data', chunk => { log = (log + String(chunk)).slice(-65536) })

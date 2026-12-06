@@ -8,7 +8,7 @@
  *
  * Deliberate changes:
  * - No credentials of any kind are stored. The reference kept per-server custom
- *   HTTP headers; the Host Web v5 protocol authenticates with a Bearer Session
+ *   HTTP headers; the Host Web v6 protocol authenticates with a Bearer Session
  *   only, so this store holds nothing but an origin and a display label. A copy of
  *   this document can be synced to iCloud without carrying access material.
  * - Entries are `{ apiBase, label }` under a versioned envelope, so a future

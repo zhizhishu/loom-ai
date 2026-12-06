@@ -6,11 +6,11 @@
   const [previewId, generation] = location.hash.slice(1).split('.');
   const hostOrigin = new URL(location.href).origin;
   if (parent === window || !previewId || !generation) return;
-  const ready = () => parent.postMessage({ protocol: 'rovai-html-preview-v1', type: 'bootstrap-ready', previewId, generation, documentId: 'bootstrap' }, hostOrigin);
+  const ready = () => parent.postMessage({ protocol: 'loom-html-preview-v1', type: 'bootstrap-ready', previewId, generation, documentId: 'bootstrap' }, hostOrigin);
   const receive = event => {
     const data = event.data;
     if (event.source !== parent || event.origin !== hostOrigin || !data || typeof data !== 'object'
-      || data.protocol !== 'rovai-html-preview-v1' || data.previewId !== previewId || data.generation !== generation) return;
+      || data.protocol !== 'loom-html-preview-v1' || data.previewId !== previewId || data.generation !== generation) return;
     if (data.type === 'connect') { ready(); return; }
     if (data.type !== 'initialize' || typeof data.html !== 'string' || data.html.length > 24 * 1024 * 1024) return;
     removeEventListener('message', receive);

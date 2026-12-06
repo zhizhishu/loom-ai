@@ -7,7 +7,7 @@ import { parseBoundLoginTicket, parseLoginErrorFragment, parseLoginTicketUrl } f
 import { isAuthCallbackLink, parseLoomDeepLink } from '../src/loom/deep-link.mjs';
 
 const TICKET = 'e'.repeat(64);
-const SESSION = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'member-1' };
+const SESSION = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'member-1' };
 const STATUS = { deployment: 'server', publicRegistration: false, lockdownActive: false, ownerClaimRequired: false,
   ownerGithubBound: true, allowMemberLogin: true, providers: { github: true, google: true },
   ownerLogin: { github: true }, memberLogin: { password: true, github: true, google: true, inviteRequired: true } };
@@ -63,7 +63,7 @@ test('auth status rejects a followed redirect or transport exception', async () 
   assert.equal((await probeAuthStatus(ORIGIN, { fetch: async () => { throw new Error('secret'); } })).kind, 'probe_error');
 });
 
-test('password full HTTP round trip preserves password and exchanges ticket for strict v5 session', async () => {
+test('password full HTTP round trip preserves password and exchanges ticket for strict v6 session', async () => {
   const host = await loopback((req, res) => json(res, 200, req.url === '/api/v1/auth/login' ? { ticket: TICKET, user: { id: 'member-1' } } : SESSION));
   try {
     const client = new LoomMobileClient(host.origin);
@@ -74,7 +74,7 @@ test('password full HTTP round trip preserves password and exchanges ticket for 
     assert.deepEqual(host.requests[0].body, { identifier: 'member@example.com', password: '  secret \n' });
     assert.equal(host.requests[0].headers.origin, host.origin);
     assert.equal(host.requests[1].url, '/api/v1/login-ticket');
-    assert.deepEqual(host.requests[1].body, { protocolVersion: 5, ticket: TICKET });
+    assert.deepEqual(host.requests[1].body, { protocolVersion: 6, ticket: TICKET });
   } finally { await host.close(); }
 });
 for (const status of [401, 403, 500]) {
@@ -116,7 +116,7 @@ test('password options explicitly request manual redirect; followed responses re
   } });
   await assert.rejects(client.loginWithPassword('member', 'secret'), { code: 'auth_redirect' });
 });
-test('password ticket exchange retains strict v5 validation', async () => {
+test('password ticket exchange retains strict v6 validation', async () => {
   const host = await loopback((req, res) => json(res, 200, req.url === '/api/v1/auth/login' ? { ticket: TICKET } : { ...SESSION, protocolVersion: 4 }));
   try {
     const client = new LoomMobileClient(host.origin);
@@ -125,15 +125,31 @@ test('password ticket exchange retains strict v5 validation', async () => {
     assert.equal(host.requests.length, 2);
   } finally { await host.close(); }
 });
-test('original Host token and ticket flows retain exact v5 request shapes', async () => {
+test('original Host token and ticket flows retain exact v6 request shapes', async () => {
   const host = await loopback((req, res) => json(res, 200, SESSION));
   try {
     await new LoomMobileClient(host.origin).login('owner-token');
     await new LoomMobileClient(host.origin).loginTicket(TICKET);
     assert.deepEqual(host.requests.map(r => [r.url, r.body]), [
-      ['/api/v1/login', { protocolVersion: 5, administratorToken: 'owner-token' }],
-      ['/api/v1/login-ticket', { protocolVersion: 5, ticket: TICKET }],
+      ['/api/v1/login', { protocolVersion: 6, administratorToken: 'owner-token' }],
+      ['/api/v1/login-ticket', { protocolVersion: 6, ticket: TICKET }],
     ]);
+  } finally { await host.close(); }
+});
+
+test('a v6 client refuses a retired v5 session and never downgrades the wire', async () => {
+  // The rename hard-cut raised the Host Web protocol to v6. A Host that answers a
+  // v6 login with a v5 session is a different protocol, not a compatible peer: the
+  // reply is refused and no credential is installed. Strict equality, never a range.
+  const host = await loopback((req, res) => json(res, 200, { ...SESSION, protocolVersion: 5 }));
+  try {
+    const client = new LoomMobileClient(host.origin);
+    await assert.rejects(client.login('owner-token'), { code: 'protocol_mismatch' });
+    assert.equal(client.authenticated, false);
+    assert.deepEqual(host.requests[0].body, { protocolVersion: 6, administratorToken: 'owner-token' });
+    await assert.rejects(client.loginTicket(TICKET), { code: 'protocol_mismatch' });
+    assert.equal(client.authenticated, false);
+    assert.deepEqual(host.requests[1].body, { protocolVersion: 6, ticket: TICKET });
   } finally { await host.close(); }
 });
 

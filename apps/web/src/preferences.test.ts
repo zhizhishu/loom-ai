@@ -20,7 +20,7 @@ it('uses the Host team and one-click flag across browser sessions', async () => 
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   const saved = { newConversationTeamId: null as string | null, newConversationDefaults: { memberAgentIds: ['agent-a', 'agent-b'], defaultLeadAgentId: 'agent-b' }, newConversationDefaultsRequireConfirmation: false, oneClickNewConversationEnabled: true, ownerPermissions: {} }
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     const input = JSON.parse(String(options?.body))
     if (input.operation === 'preferences.newConversation.setTeam') saved.newConversationTeamId = input.params.teamId
     else if (input.operation === 'preferences.newConversation.setOneClick') saved.oneClickNewConversationEnabled = input.params.enabled
@@ -69,7 +69,7 @@ it('persists local unread intent, preserves it across other tab writes, and publ
   const transport = { request: vi.fn() } as unknown as ConsoleClient
   const first = browserPreferences('host-a', transport).preferences.navigationPreferences
   const other = browserPreferences('host-a', transport).preferences.navigationPreferences
-  const id = 'rvcamp_01h47kvsy5fk1shh6w1g60eec0'
+  const id = 'loomcamp_01h47kvsy5fk1shh6w1g60eec0'
   const seen: NavigationPreferencesSnapshot[] = []
   const unsubscribe = first.onChanged(snapshot => seen.push(snapshot))
   await first.setThreadReadState(id, { manualUnread: true, readThroughGlobalSequence: 12 })
@@ -79,7 +79,7 @@ it('persists local unread intent, preserves it across other tab writes, and publ
   expect((await browserPreferences('host-b', transport).preferences.navigationPreferences.get()).threadReadStates).toEqual({})
   await other.setThreadReadState(id, { manualUnread: false, readThroughGlobalSequence: 8 })
   const event = new Event('storage')
-  Object.assign(event, { storageArea: storage, key: 'rovai.presentation:host-a:navigation' })
+  Object.assign(event, { storageArea: storage, key: 'loom.presentation:host-a:navigation' })
   events.dispatchEvent(event)
   expect(seen.at(-1)?.threadReadStates[id]).toEqual({ manualUnread: false, readThroughGlobalSequence: 12 })
   const count = seen.length
@@ -106,7 +106,7 @@ it('merges concurrent directory writes and protects removal, completed migration
   expect(await b.get()).toMatchObject({ registeredProjects: [], legacyProjectsSynced: true })
   await b.restoreProject('directory:/gone')
   expect((await a.get()).registeredProjects).toEqual(['/gone'])
-  const key = 'rovai.presentation:projects:navigation'
+  const key = 'loom.presentation:projects:navigation'
   entries.set(key, '{broken')
   expect((await a.get()).readError).toBeTruthy()
   await expect(a.registerProjects(['/lost'], true)).rejects.toThrow()

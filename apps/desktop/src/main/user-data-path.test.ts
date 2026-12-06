@@ -1,69 +1,93 @@
-import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { legacyUserDataPath } from './user-data-path'
+import { afterEach, describe, expect, it } from 'vitest'
 
-describe('legacyUserDataPath', () => {
-  it('keeps the existing Rovai-ai data directory after the display name changes to Rovai AI', () => {
-    const existing = new Set([
-      join('/application-support', 'Rovai AI'),
-      join('/application-support', 'Rovai-ai')
-    ])
-    expect(
-      legacyUserDataPath(
-        '/application-support',
-        'Rovai AI',
-        false,
-        (path) => existing.has(path)
-      )
-    ).toBe(join('/application-support', 'Rovai-ai'))
+import { USER_DATA_DIRECTORY_NAME, managedUserDataPath } from './user-data-path'
+
+const temporaryRoots: string[] = []
+
+afterEach(() => {
+  while (temporaryRoots.length > 0) {
+    const root = temporaryRoots.pop()
+    if (root) rmSync(root, { recursive: true, force: true })
+  }
+})
+
+function temporaryRoot(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix))
+  temporaryRoots.push(root)
+  return root
+}
+
+type EntrySnapshot = Record<string, string>
+
+function snapshot(root: string): EntrySnapshot {
+  const entries: EntrySnapshot = {}
+  const walk = (directory: string, prefix: string): void => {
+    for (const name of readdirSync(directory, { withFileTypes: true })) {
+      const relative = prefix ? `${prefix}/${name.name}` : name.name
+      const path = join(directory, name.name)
+      if (name.isDirectory()) {
+        entries[`${relative}/`] = 'dir'
+        walk(path, relative)
+      } else {
+        entries[relative] = `${statSync(path).mtimeMs}:${readFileSync(path, 'utf8')}`
+      }
+    }
+  }
+  walk(root, '')
+  return entries
+}
+
+const moduleSource = readFileSync(new URL('./user-data-path.ts', import.meta.url), 'utf8')
+
+describe('managedUserDataPath', () => {
+  it('resolves the single managed LOOM root below appData', () => {
+    expect(USER_DATA_DIRECTORY_NAME).toBe('LOOM')
+    expect(managedUserDataPath('/application-support', false)).toBe(
+      join('/application-support', 'LOOM')
+    )
   })
 
-  it('prefers the most recent existing Horizonward userData directory', () => {
-    const existing = new Set([
-      join('/application-support', 'Horizonward'),
-      join('/application-support', 'Lumen AI')
-    ])
-    expect(
-      legacyUserDataPath(
-        '/application-support',
-        'Rovai-ai',
-        false,
-        (path) => existing.has(path)
-      )
-    ).toBe(join('/application-support', 'Horizonward'))
+  it('leaves an explicit userData directory untouched', () => {
+    expect(managedUserDataPath('/application-support', true)).toBeNull()
+    expect(managedUserDataPath('D:\\explicit-fixtures\\case 01', true)).toBeNull()
   })
 
-  it('keeps an existing Lumen userData directory when Rovai-ai has none', () => {
-    const existing = new Set([join('/application-support', 'Lumen AI')])
-    expect(
-      legacyUserDataPath(
-        '/application-support',
-        'Rovai-ai',
-        false,
-        (path) => existing.has(path)
+  it('does not adopt another product directory that already exists', () => {
+    const appData = temporaryRoot('loom-user-data-')
+    // Generic stand-ins for a foreign install: the resolver must never prefer,
+    // merge with, rename, rewrite or delete any of them.
+    const foreign = [
+      join(appData, 'Legacy Alpha'),
+      join(appData, 'Legacy Beta'),
+      join(appData, 'Legacy Beta AI')
+    ]
+    for (const directory of foreign) {
+      mkdirSync(join(directory, 'Core'), { recursive: true })
+      writeFileSync(join(directory, 'Core', 'workspace.sqlite'), `sentinel:${directory}`)
+      writeFileSync(join(directory, 'session.json'), `session:${directory}`)
+    }
+    const before = snapshot(appData)
+
+    expect(managedUserDataPath(appData, false)).toBe(join(appData, 'LOOM'))
+    expect(managedUserDataPath(appData, true)).toBeNull()
+
+    expect(snapshot(appData)).toEqual(before)
+    for (const directory of foreign) {
+      expect(statSync(directory).isDirectory()).toBe(true)
+      expect(readFileSync(join(directory, 'Core', 'workspace.sqlite'), 'utf8')).toBe(
+        `sentinel:${directory}`
       )
-    ).toBe(join('/application-support', 'Lumen AI'))
+    }
+    expect(readdirSync(appData).includes(USER_DATA_DIRECTORY_NAME)).toBe(false)
   })
 
-  it('prefers the Rovai-ai directory once it exists', () => {
-    const existing = new Set([
-      join('/application-support', 'Rovai-ai'),
-      join('/application-support', 'Horizonward'),
-      join('/application-support', 'Lumen AI')
-    ])
-    expect(
-      legacyUserDataPath(
-        '/application-support',
-        'Rovai-ai',
-        false,
-        (path) => existing.has(path)
-      )
-    ).toBeNull()
-  })
-
-  it('does not override an explicit userData directory', () => {
-    expect(
-      legacyUserDataPath('/application-support', 'Rovai-ai', true, () => true)
-    ).toBeNull()
+  it('never reads the filesystem while resolving, so old directories cannot be probed', () => {
+    expect(moduleSource).not.toMatch(/node:fs/)
+    expect(moduleSource).not.toMatch(
+      /\b(existsSync|readdirSync|readFileSync|statSync|lstatSync|realpathSync|rmSync|rmdirSync|unlinkSync|renameSync|copyFileSync|mkdirSync|accessSync)\b/
+    )
   })
 })

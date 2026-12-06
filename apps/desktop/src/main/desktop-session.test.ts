@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DesktopSessionRegistry, type DesktopSessionSources } from './desktop-session'
 import { DEFAULT_GENERAL_PREFERENCES } from './general-preferences'
 
-const CAMP_ID = 'rvcamp_01h47kvsy5fk1shh6w1g60eec0'
+const CAMP_ID = 'loomcamp_01h47kvsy5fk1shh6w1g60eec0'
 
 function deferredSources(): {
   promise: Promise<DesktopSessionSources>

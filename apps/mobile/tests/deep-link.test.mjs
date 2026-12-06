@@ -46,6 +46,36 @@ test('a thread id is ASCII alnum first, then alnum dot underscore hyphen, at mos
   }
 });
 
+test('a canonical loomcamp_ Thread ID is one route carrying the exact id', () => {
+  // `loomcamp_` plus 26 canonical base32 characters is the whole Thread ID the
+  // Host mints (35 characters). The router never re-decodes it, so the spelling
+  // the Host minted is the spelling the thread screen receives; the canonical
+  // suffix rule itself stays the Host parser's, not a second grammar here.
+  const id = 'loomcamp_01h47kvsy5fk1shh6w1g60eec0';
+  assert.equal(id.length, 35);
+  assert.deepEqual(parseLoomDeepLink(`loom://thread/${id}`), { kind: 'thread', threadId: id });
+  // No case folding and no prefix stripping on the way through.
+  assert.deepEqual(parseLoomDeepLink(`loom://thread/${id.toUpperCase()}`), { kind: 'thread', threadId: id.toUpperCase() });
+
+  // The id is one segment: a suffix, a query, a fragment or a doubled separator
+  // is not a route rather than a repaired id.
+  for (const rejected of [
+    `loom://thread/${id}/extra`,
+    `loom://thread/${id}?x=1`,
+    `loom://thread/${id}#frag`,
+    `loom://thread//${id}`,
+    `loom://thread/${id} extra`,
+  ]) {
+    assert.deepEqual(parseLoomDeepLink(rejected), INVALID, rejected);
+  }
+
+  // The 128-character thread-id bound is unchanged, so a canonical Thread ID has
+  // ample room and a runaway one is still refused.
+  const longest = id.padEnd(MAX_THREAD_ID_LENGTH, 'a');
+  assert.deepEqual(parseLoomDeepLink(`loom://thread/${longest}`), { kind: 'thread', threadId: longest });
+  assert.deepEqual(parseLoomDeepLink(`loom://thread/${id.padEnd(MAX_THREAD_ID_LENGTH + 1, 'a')}`), INVALID);
+});
+
 test('userinfo, escapes, traversal, query, fragment and extra segments are refused, not repaired', () => {
   for (const rejected of [
     'loom://user@thread/t1',

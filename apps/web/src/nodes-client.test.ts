@@ -12,7 +12,7 @@ it('calls the node list, pair, and revoke routes with the browser session', asyn
     const address = String(url)
     calls.push(`${options?.method ?? 'GET'} ${address}`)
     if (address.endsWith('/api/v1/login')) {
-      return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
     }
     expect(new Headers(options?.headers).get('Authorization')).toBe(`Bearer ${'a'.repeat(64)}`)
     if (address.endsWith('/api/v1/nodes')) return Response.json({ nodes: [{ nodeId: 'node_local', displayName: 'loom-a', role: 'local', revocable: false, status: 'online', os: null, arch: null, pairedAt: '2026-11-01T00:00:00.000Z', revokedAt: null, lastHeartbeat: null, activeRunCount: 0, activeRuns: [], clis: [] }] })

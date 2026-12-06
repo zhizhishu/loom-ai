@@ -143,12 +143,12 @@ export function StartupWorkspace({
       : view === 'memory' ? 'memory-content' : 'task-content compose-content'
   return (
     <>
-    <NavigationShell platform={window.rovai.platform} disabled
+    <NavigationShell platform={window.loom.platform} disabled
       className={view === 'camp' ? 'app-shell-camp' : ''}
       data-startup-frame={target?.kind ?? 'location'}
     >
       <ThreadNavigation
-        platform={window.rovai.platform}
+        platform={window.loom.platform}
         view={view}
         state="loading"
         disabled
@@ -182,10 +182,10 @@ export function StartupWorkspace({
               waiting
               error={error}
               onRetry={onRetry}
-              onExportDiagnostics={() => window.rovai.exportDiagnostics()}
+              onExportDiagnostics={() => window.loom.exportDiagnostics()}
             />
           : <StartupGate waiting error={error} onRetry={onRetry}
-              onExportDiagnostics={() => window.rovai.exportDiagnostics()} />)}
+              onExportDiagnostics={() => window.loom.exportDiagnostics()} />)}
       </main>
     </NavigationShell>
     {error === null && <StartupLoadingCanvas
@@ -214,8 +214,8 @@ export function BootstrapShell({
       applyAppearanceSnapshot(document.documentElement, next)
       setAppearance(next)
     }
-    void window.rovai.appearance.get().then(acceptSnapshot).catch(() => undefined)
-    const unsubscribe = window.rovai.appearance.onChanged(acceptSnapshot)
+    void window.loom.appearance.get().then(acceptSnapshot).catch(() => undefined)
+    const unsubscribe = window.loom.appearance.onChanged(acceptSnapshot)
     return () => {
       disposed = true
       unsubscribe?.()
@@ -227,7 +227,7 @@ export function BootstrapShell({
     setBusy('retry')
     setActionError(null)
     try {
-      await window.rovai.supervisor.retryFullCore()
+      await window.loom.supervisor.retryFullCore()
     } catch {
       setActionError(uiAttribute('暂时无法重新打开，请重试。'))
     } finally {
@@ -238,7 +238,7 @@ export function BootstrapShell({
     setBusy('diagnostics')
     setActionError(null)
     try {
-      await window.rovai.exportDiagnostics()
+      await window.loom.exportDiagnostics()
     } catch {
       setActionError(uiAttribute('暂时无法导出诊断，请重试。'))
     } finally {
@@ -248,7 +248,7 @@ export function BootstrapShell({
   const changeAppearance = async (preference: ThemePreference): Promise<void> => {
     setActionError(null)
     try {
-      setAppearance(await window.rovai.appearance.setPreference(preference))
+      setAppearance(await window.loom.appearance.setPreference(preference))
     } catch {
       setActionError(uiAttribute('暂时无法保存外观设置，请重试。'))
     }

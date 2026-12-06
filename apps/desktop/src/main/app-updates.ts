@@ -77,7 +77,7 @@ export function createAppUpdatesServiceFailOpen(
   }
 }
 
-// The previous rovai product line is 0.5.x and is incompatible with LOOM. LOOM itself never
+// The earlier product line is 0.5.x and is incompatible with LOOM. LOOM itself never
 // ships 0.5.x (it goes 0.4 -> 0.6), so the whole line is rejected statically instead of by
 // semver order: semver ranks any 0.5.x above 0.1.0 and would offer a downgrade.
 export function isLegacyProductLineVersion(version: string): boolean {
@@ -158,7 +158,7 @@ export class AppUpdatesService {
         this.#acceptFailure('invalid_release', 'check')
         return
       }
-      // A legacy rovai 0.5.x release on the shared feed must never be offered or installed.
+      // A legacy 0.5.x release on the shared feed must never be offered or installed.
       // Report it as "nothing to update" so the round stays a clean success, not an error.
       if (isLegacyProductLineVersion(release.version)) {
         this.#acceptUpToDate()
@@ -451,11 +451,11 @@ export class AppUpdatesService {
       void this.check(source)
         .then((snapshot) => {
           if (snapshot.status === 'check_failed') {
-            this.#warn(`[rovai] Automatic update check failed (${snapshot.failureReason ?? 'unknown'}).`)
+            this.#warn(`[loom] Automatic update check failed (${snapshot.failureReason ?? 'unknown'}).`)
           }
         })
         .catch((error: unknown) => {
-          this.#warn(`[rovai] Automatic update check failed (${String(error)}).`)
+          this.#warn(`[loom] Automatic update check failed (${String(error)}).`)
         })
         .finally(() => {
           if (!this.#disposed && epoch === this.#timerEpoch) this.#scheduleAutomaticCheck('interval', CHECK_INTERVAL_MS)

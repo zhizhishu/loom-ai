@@ -16,8 +16,7 @@ import { UiText, uiAttribute } from './interface-language'
 import { splitterScale, useCollapsibleSplitter } from './useCollapsibleSplitter'
 import { SplitterFeedback } from './SplitterFeedback'
 
-const STORAGE_KEY = 'rovai-member-roster-width-v2'
-const LEGACY_STORAGE_KEY = 'rovai-member-roster-width-v1'
+const STORAGE_KEY = 'loom-member-roster-width-v2'
 const DEFAULT_WIDTH = 256
 const MIN_WIDTH = 192
 const MAX_WIDTH = 360
@@ -56,7 +55,6 @@ function initialPreference(): RosterPreference {
   const fallback = { width: DEFAULT_WIDTH, collapsed: false }
   if (typeof window === 'undefined') return fallback
   try {
-    fallback.collapsed = window.localStorage.getItem(LEGACY_STORAGE_KEY) === 'collapsed'
     const stored: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null')
     if (!stored || typeof stored !== 'object') return fallback
     const { width, collapsed } = stored as Partial<RosterPreference>

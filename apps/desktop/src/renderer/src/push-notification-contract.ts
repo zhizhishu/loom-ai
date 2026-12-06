@@ -49,7 +49,7 @@ export interface PushStatusWire {
 }
 
 /**
- * `env` — a complete operator environment (`ROVAI_PUSH_VAPID_PUBLIC_KEY` +
+ * `env` — a complete operator environment (`LOOM_PUSH_VAPID_PUBLIC_KEY` +
  * `_PRIVATE_KEY` + `_SUBJECT`) answers, and clearing cannot remove it;
  * `settings` — the Host's own stored configuration answers, so clearing works.
  *

@@ -1,7 +1,7 @@
 import type { IpcRenderer, WebContents } from 'electron'
 
-const CLOSE_TAB_CHANNEL = 'rovai:close-tab-requested'
-const CLOSE_WINDOW_CHANNEL = 'rovai:close-window-shortcut'
+const CLOSE_TAB_CHANNEL = 'loom:close-tab-requested'
+const CLOSE_WINDOW_CHANNEL = 'loom:close-window-shortcut'
 
 export function installCloseTabShortcut(contents: WebContents, platform: NodeJS.Platform, closeWindow: () => void, recording: () => boolean = () => false): void {
   contents.on('before-input-event', (event, input) => {

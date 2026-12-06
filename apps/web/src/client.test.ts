@@ -9,7 +9,7 @@ describe('console transport', () => {
   it('uses Host channel capabilities and fences a channel reply across reauthentication', async () => {
     let pending: ((value: Response) => void) | undefined
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
       return new Promise(resolve => { pending = resolve })
     })
     const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
@@ -20,7 +20,7 @@ describe('console transport', () => {
     pending!(Response.json({ result: { schemaVersion: 4 } }))
     await expect(old).rejects.toMatchObject({ name: 'AbortError' })
     for (const [code, expected] of [
-      ['channel_session_expired', '请在运行此服务的 Rovai Desktop 中重新连接账号'],
+      ['channel_session_expired', '请在运行此服务的 LOOM Desktop 中重新连接账号'],
       ['channel_operation_failed', '请重新读取发布状态']
     ]) {
       const next = client.channel({ operation: 'get' })
@@ -33,7 +33,7 @@ describe('console transport', () => {
   it('sends the Lark provider kind unchanged for publish and retry', async () => {
     const bodies: unknown[] = []
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
       bodies.push(JSON.parse(String(init?.body)))
       return Response.json({ result: { schemaVersion: 4 } })
     })
@@ -54,8 +54,8 @@ describe('console transport', () => {
     await expect(client.login('b'.repeat(64))).rejects.toThrow('网页端与服务的版本不一致，请使用同一版本。')
     await expect(client.request('app.info')).rejects.toBeInstanceOf(SessionRequired)
     expect(fetcher).toHaveBeenCalledOnce()
-    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).protocolVersion).toBe(5)
-    const session = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).protocolVersion).toBe(6)
+    const session = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
     fetcher.mockResolvedValue(Response.json(session))
     await client.login('b'.repeat(64))
     const scope = client.editingScope
@@ -65,9 +65,24 @@ describe('console transport', () => {
     expect(client.editingScope).toBe(scope)
   })
 
+  it('refuses the retired v5 Host protocol instead of negotiating a compatible session', async () => {
+    const retired = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(retired))
+    const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
+    // The request itself announces v6; a v5 reply is a foreign Host, not a downgrade.
+    await expect(client.login('b'.repeat(64))).rejects.toThrow('网页端与服务的版本不一致，请使用同一版本。')
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).protocolVersion).toBe(6)
+    expect(client.authenticated).toBe(false)
+    await expect(client.request('app.info')).rejects.toBeInstanceOf(SessionRequired)
+    // A ticket exchange is held to the same strict equality, never a range.
+    await expect(client.loginTicket('e'.repeat(64))).rejects.toThrow('网页端与服务的版本不一致，请使用同一版本。')
+    expect(client.authenticated).toBe(false)
+    client.clear()
+  })
+
   it('drops a denied editor resume identity and retries login without it', async () => {
-    const first = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
-    const renewed = { protocolVersion: 5, token: 'c'.repeat(64), clientId: 'f'.repeat(64), editorProof: 'f'.repeat(64), ownerId: 'local_user' }
+    const first = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
+    const renewed = { protocolVersion: 6, token: 'c'.repeat(64), clientId: 'f'.repeat(64), editorProof: 'f'.repeat(64), ownerId: 'local_user' }
     const loginBodies: Array<{ editor?: unknown }> = []
     let initial = true
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
@@ -97,12 +112,12 @@ describe('console transport', () => {
     let delayedLogout: ((value: Response) => void) | undefined
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async function (this: typeof globalThis, url, options) {
       expect(this).toBe(globalThis)
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token, clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token, clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       if (String(url).endsWith('/logout')) return new Promise<Response>(resolve => { delayedLogout = resolve })
       if (String(url).endsWith('/request') && JSON.parse(String(options?.body)).params.delayed) {
         return new Promise<Response>((resolve) => { delayed = resolve })
       }
-      return Response.json({ result: { name: 'Rovai' } })
+      return Response.json({ result: { name: 'Loom' } })
     })
     const client = new ConsoleClient('http://127.0.0.1:4317', fetcher)
     await expect(client.request('app.info')).rejects.toBeInstanceOf(SessionRequired)
@@ -115,7 +130,7 @@ describe('console transport', () => {
     expect(JSON.parse(String(resumed?.[1]?.body)).editor).toEqual({ clientId: 'd'.repeat(64), proof: 'e'.repeat(64) })
     delayed!(new Response('', { status: 401 }))
     await expect(old).rejects.toMatchObject({ name: 'AbortError' })
-    await expect(client.request('app.info')).resolves.toEqual({ name: 'Rovai' })
+    await expect(client.request('app.info')).resolves.toEqual({ name: 'Loom' })
     const oldLogout = client.logout()
     await client.login('c'.repeat(64))
     delayedLogout!(new Response(null, { status: 204 }))
@@ -233,7 +248,7 @@ describe('console transport', () => {
     const streams: ReadableStreamDefaultController<Uint8Array>[] = []
     const changes: Array<{ tasksChanged?: boolean }> = []
     const fetcher = vi.fn<typeof fetch>(async (url, init) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       if (String(url).endsWith('/events')) {
         headers.push(new Headers(init?.headers).get('Last-Event-ID'))
         return new Response(new ReadableStream({ start(controller) { streams.push(controller) } }))
@@ -281,7 +296,7 @@ describe('console transport', () => {
     const deviceId = 'c'.repeat(64)
     const fetcher = vi.fn<typeof fetch>(async url => {
       const text = String(url)
-      if (text.endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', deviceId })
+      if (text.endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', deviceId })
       if (text.endsWith('/devices')) return Response.json({ devices: [{ deviceId, label: 'Web 设备', pairedAt: 1, lastUsedAt: 2, revokedAt: null }] })
       throw new Error(`unexpected request: ${text}`)
     })
@@ -311,7 +326,7 @@ describe('console transport', () => {
       const text = String(url)
       if (text.endsWith('/login')) {
         loginBodies.push(JSON.parse(String(init?.body)))
-        return Response.json({ protocolVersion: 5, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+        return Response.json({ protocolVersion: 6, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       }
       if (text.endsWith('/devices')) return Response.json({ devices: [{ deviceId: storedDeviceId, label: '旧设备', pairedAt: 1, lastUsedAt: 2, revokedAt: null, current: true }] })
       throw new Error(`unexpected request: ${text}`)
@@ -335,7 +350,7 @@ describe('console transport', () => {
     const seen: string[] = []
     const fetcher = vi.fn<typeof fetch>(async (url, init) => {
       const text = String(url)
-      if (text.endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (text.endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'b'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       if (text.endsWith('/events')) return new Response(new ReadableStream({ start(controller) { streams.push(controller) } }))
       seen.push(`${init?.method ?? 'GET'} ${new URL(text).pathname}`)
       if (text.endsWith('/devices')) return Response.json({ devices: [{ deviceId, label: '手机', platform: 'ios', userAgent: 'iphone', pairedAt: 1, lastSeenAt: 2, revokedAt: null, current: true }] })
@@ -358,7 +373,7 @@ describe('console transport', () => {
     const params = { commandId: newCommandId(), threadId: 'test', draftRevision: 4, execution: null }
     const result = { commandResult: { status: 'applied', payload: { threadMessageId: 'once' } } }
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       const body = JSON.parse(String(options?.body))
       if (body.operation === 'thread.messages.send') throw new TypeError('connection lost after admission')
       expect(body).toEqual({ operation: 'commands.reconcile', params: { operation: 'thread.messages.send', params } })
@@ -386,7 +401,7 @@ describe('console transport', () => {
     let reply: (value: Response) => void = () => undefined
     let native = true
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => String(url).endsWith('/login')
-      ? Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', fileTransfers: { nativeDownload: native, uploadMaxBytes: 30 * 1024 * 1024 } })
+      ? Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', fileTransfers: { nativeDownload: native, uploadMaxBytes: 30 * 1024 * 1024 } })
       : new Promise(resolve => { reply = resolve }))
     const link = { href: '', download: '', rel: '', referrerPolicy: '', click: vi.fn(), remove: vi.fn() }
     vi.stubGlobal('document', { createElement: () => link, body: { append: vi.fn() } })
@@ -419,7 +434,7 @@ describe('console transport', () => {
   it('uses the advertised per-file upload limit and does not clear existing editing data', async () => {
     let modern = true
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', ...(modern ? { fileTransfers: { uploadMaxBytes: 30 * 1024 * 1024 } } : {}) })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', ...(modern ? { fileTransfers: { uploadMaxBytes: 30 * 1024 * 1024 } } : {}) })
       const intent = JSON.parse(String((options?.body as FormData).get('intent')))
       return Response.json({ draft: { id: intent.commandId, kind: 'file', observedByteSize: intent.byteSize } })
     })
@@ -439,7 +454,7 @@ describe('console transport', () => {
     const values = new Map<string, string>()
     const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) }, removeItem: (key: string) => { values.delete(key) } }
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => {
-      if (String(url).endsWith('/login') || String(url).endsWith('/session')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login') || String(url).endsWith('/session')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       if (String(url).endsWith('/uploads')) throw new TypeError('lost response')
       return Response.json(bound ? { draft: { id: 'received' } } : { state: 'unknown' })
     })
@@ -465,7 +480,7 @@ describe('console transport', () => {
 
   it.each(['request', 'body', 'error body'])('keeps a healthy page usable when cancelling the upload %s with an unknown receipt', async phase => {
     const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       if (String(url).endsWith('/uploads')) {
         if (phase === 'request') return new Promise((_resolve, reject) => {
           options!.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
@@ -499,7 +514,7 @@ describe('console transport', () => {
     let receiptBody: ReadableStreamDefaultController | undefined
     const intents: string[] = []
     const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       if (String(url).endsWith('/uploads')) return new Promise((_resolve, reject) => {
         options!.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
       })
@@ -549,7 +564,7 @@ describe('console transport', () => {
     const intents: string[] = []
     let retrySignal: AbortSignal | null | undefined
     const fetcher = vi.fn<typeof fetch>(async (url, options) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       if (String(url).endsWith('/uploads/reconcile')) return Response.json({ state: 'unknown' })
       intents.push(String((options!.body as FormData).get('intent')))
       if (intents.length === 1) throw new TypeError('connection lost')
@@ -577,7 +592,7 @@ describe('console transport', () => {
     let intent: unknown
     const draft = { id: 'bound', sourcePath: '/tmp/upload/source', displayName: 'input.txt', kind: 'file', mediaType: null, observedByteSize: 5 }
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       if (String(url).endsWith('/uploads')) {
         intent = JSON.parse(String((options?.body as FormData).get('intent')))
         expect(intent).toMatchObject({ threadId: 'test', expectedRevision: 1, displayName: 'input.txt', byteSize: 5 })
@@ -605,7 +620,7 @@ describe('console transport', () => {
     let recorded = false
     let sends = 0
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       const body = JSON.parse(String(options?.body))
       if (body.operation === 'messageQuotes.mutateDraft') { sends++; throw new TypeError('reply lost after rejection was recorded') }
       expect(body.operation).toBe('commands.reconcile')
@@ -637,7 +652,7 @@ describe('console transport', () => {
     let allowRetry = false
     const result = { commandResult: { status: 'applied' }, replayed: true }
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
-      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
+      if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' })
       const body = JSON.parse(String(options?.body))
       if (body.operation === 'commands.reconcile') return Response.json({ result: { state: 'unknown' } })
       if (body.operation === 'app.info') return Response.json({ result: {} })
@@ -668,7 +683,7 @@ describe('tab session recovery', () => {
     const values = new Map<string, string>()
     return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) }, removeItem: (key: string) => { values.delete(key) } }
   }
-  const identity = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'local_user', channels: 'desktop' }
+  const identity = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'local_user', channels: 'desktop' }
   it('reselects lost bytes after refresh using the original unresolved upload intent', async () => {
     const storage = memory()
     const intents: string[] = []
@@ -699,7 +714,7 @@ describe('tab session recovery', () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(identity))
     const first = new ConsoleClient('http://localhost:4317', fetcher, storage)
     await first.login('d'.repeat(64))
-    storage.setItem('rovai.web.edits.v1', 'original unsaved text')
+    storage.setItem('loom.web.edits.v1', 'original unsaved text')
     const next = new ConsoleClient('http://localhost:4317', fetcher, storage)
     const assertTab = vi.fn(async () => undefined)
     fetcher.mockClear()
@@ -711,16 +726,16 @@ describe('tab session recovery', () => {
     expect(fetcher.mock.calls[0][0]).toBe('http://localhost:4317/api/v1/login-ticket')
     const options = fetcher.mock.calls[0][1]!
     expect(options).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store' })
-    expect(JSON.parse(String(options.body))).toEqual({ protocolVersion: 5, ticket: 'e'.repeat(64), editor: { clientId: identity.clientId, proof: identity.editorProof } })
-    expect(storage.getItem('rovai.web.session.v1')).not.toContain('e'.repeat(64))
-    expect(storage.getItem('rovai.web.edits.v1')).toBe('original unsaved text')
+    expect(JSON.parse(String(options.body))).toEqual({ protocolVersion: 6, ticket: 'e'.repeat(64), editor: { clientId: identity.clientId, proof: identity.editorProof } })
+    expect(storage.getItem('loom.web.session.v1')).not.toContain('e'.repeat(64))
+    expect(storage.getItem('loom.web.edits.v1')).toBe('original unsaved text')
     const copy = new ConsoleClient('http://localhost:4317', fetcher, storage)
     await copy.restore(true, async () => undefined, false)
     fetcher.mockResolvedValue(Response.json({ ...identity, token: 'f'.repeat(64), clientId: 'f'.repeat(64) }))
     await copy.loginTicket('e'.repeat(64))
     expect(JSON.parse(String(fetcher.mock.calls.at(-1)![1]?.body)).editor).toBeUndefined()
     expect(copy.editingScope).not.toBe(first.editingScope)
-    expect(storage.getItem('rovai.web.edits.v1')).toBeNull()
+    expect(storage.getItem('loom.web.edits.v1')).toBeNull()
     fetcher.mockResolvedValue(Response.json({ error: { code: 'login_ticket_invalid' } }, { status: 401 }))
     await expect(copy.loginTicket('e'.repeat(64))).rejects.toThrow('过期或已使用')
     expect(copy.authenticated).toBe(false)
@@ -758,7 +773,7 @@ describe('tab session recovery', () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => String(url).endsWith('/logout') ? new Response(null, { status: 204 }) : Response.json(identity))
     const first = new ConsoleClient('http://localhost:4317', fetcher, storage)
     await first.login('d'.repeat(64))
-    expect(storage.getItem('rovai.web.session.v1')).not.toContain('d'.repeat(64))
+    expect(storage.getItem('loom.web.session.v1')).not.toContain('d'.repeat(64))
     const next = new ConsoleClient('http://localhost:4317', fetcher, storage)
     expect(next.authenticated).toBe(false)
     expect(await next.restore()).toBe(true)
@@ -778,12 +793,12 @@ describe('tab session recovery', () => {
       const storage = memory()
       const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(identity))
       await new ConsoleClient('http://localhost:4317', fetcher, storage).login('d'.repeat(64))
-      storage.setItem('rovai.web.edits.v1', 'source unsaved text')
+      storage.setItem('loom.web.edits.v1', 'source unsaved text')
       fetcher.mockResolvedValue(expires ? Response.json({}, { status: 401 }) : Response.json({ ...identity, token: 'e'.repeat(64), clientId: 'f'.repeat(64) }))
       const copy = new ConsoleClient('http://localhost:4317', fetcher, storage)
       expect(await copy.restore(true)).toBe(!expires)
-      expect(storage.getItem('rovai.web.edits.v1')).toBeNull()
-      expect(storage.getItem('rovai.web.session.v1') ?? '').not.toContain(identity.clientId)
+      expect(storage.getItem('loom.web.edits.v1')).toBeNull()
+      expect(storage.getItem('loom.web.session.v1') ?? '').not.toContain(identity.clientId)
       expect(copy.editingScope).toBe(expires ? null : 'http://localhost:4317/local_user/' + 'f'.repeat(64))
       expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/logout'))).toBe(false)
     }
@@ -815,7 +830,7 @@ describe('tab session recovery', () => {
     expect(dispatches).toEqual([params, params])
     recorded = true
     await vi.waitFor(async () => { await next.reconcilePending(); expect(next.pendingCommandCount).toBe(0) })
-    expect(JSON.parse(storage.getItem('rovai.web.session.v1')!).pending).toEqual([])
+    expect(JSON.parse(storage.getItem('loom.web.session.v1')!).pending).toEqual([])
   })
   it('keeps every queued command through a lost reply, a failed retry and a reload', async () => {
     const storage = memory()
@@ -849,7 +864,7 @@ describe('tab session recovery', () => {
     for (const request of inFlight) request.fail(new TypeError('reply lost'))
     await vi.waitFor(() => expect(first.connectionState).toBe('offline'))
     expect(first.pendingCommandCount).toBe(2)
-    expect(JSON.parse(storage.getItem('rovai.web.session.v1')!).pending).toEqual([
+    expect(JSON.parse(storage.getItem('loom.web.session.v1')!).pending).toEqual([
       { operation: 'thread.messages.send', params: sendIntent },
       { operation: 'threads.create', params: createIntent }
     ])
@@ -864,7 +879,7 @@ describe('tab session recovery', () => {
     await expect(next.retryPending()).rejects.toThrow('network down')
     expect(next.pendingCommandCount).toBe(2)
     expect(redispatched).toEqual([])
-    expect(JSON.parse(storage.getItem('rovai.web.session.v1')!).pending).toEqual([
+    expect(JSON.parse(storage.getItem('loom.web.session.v1')!).pending).toEqual([
       { operation: 'thread.messages.send', params: sendIntent },
       { operation: 'threads.create', params: createIntent }
     ])
@@ -877,7 +892,7 @@ describe('tab session recovery', () => {
       { operation: 'threads.create', params: createIntent }
     ])
     expect(next.pendingCommandCount).toBe(0)
-    expect(JSON.parse(storage.getItem('rovai.web.session.v1')!).pending).toEqual([])
+    expect(JSON.parse(storage.getItem('loom.web.session.v1')!).pending).toEqual([])
   })
 })
 
@@ -886,7 +901,7 @@ describe('tab session recovery', () => {
 describe('renewable browser authentication', () => {
   const origin = 'http://localhost:4317'
   const day = 86_400_000
-  const identity = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'owner' }
+  const identity = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'owner' }
   const memory = () => {
     const values = new Map<string, string>()
     return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) }, removeItem: (key: string) => { values.delete(key) } }
@@ -911,7 +926,7 @@ describe('renewable browser authentication', () => {
         expiry = now + 30 * day
         return Response.json(timing())
       }
-      return Response.json({ result: { name: 'Rovai' } })
+      return Response.json({ result: { name: 'Loom' } })
     })
     const storage = memory(), auth = durable()
     const client = new ConsoleClient(origin, fetcher, storage, auth, () => now)
@@ -930,7 +945,7 @@ describe('renewable browser authentication', () => {
     expect(client.editingScope).toBe(scope)
     expect(changes).toBe(0)
     expect(await auth.read()).toMatchObject({ token: identity.token, expiresAt: now + 30 * day })
-    expect(storage.getItem('rovai.web.session.v1')).not.toContain(identity.token)
+    expect(storage.getItem('loom.web.session.v1')).not.toContain(identity.token)
     expect(JSON.stringify(await auth.read())).not.toContain('d'.repeat(64))
     expect(JSON.stringify(await auth.read())).not.toContain(identity.editorProof)
     for (const [url, options] of fetcher.mock.calls) {
@@ -971,12 +986,12 @@ describe('renewable browser authentication', () => {
     })
     const storage = memory(), auth = durable(), client = new ConsoleClient(origin, fetcher, storage, auth, () => now)
     await client.login('d'.repeat(64)); const scope = client.editingScope
-    storage.setItem('rovai.web.edits.v1', 'unsent draft')
+    storage.setItem('loom.web.edits.v1', 'unsent draft')
     now = expiry
     await expect(client.renewIfNeeded()).rejects.toBeInstanceOf(SessionRequired)
     expect(client.authenticated).toBe(false); expect(await auth.read()).toBeNull()
     expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/session/renew'))).toBe(false)
-    expect(storage.getItem('rovai.web.edits.v1')).toBe('unsent draft')
+    expect(storage.getItem('loom.web.edits.v1')).toBe('unsent draft')
     await client.login('d'.repeat(64)); expect(client.editingScope).toBe(scope)
     const loginsBody = fetcher.mock.calls.filter(([url]) => String(url).endsWith('/login')).map(([, options]) => JSON.parse(String(options?.body)))
     expect(loginsBody[1]).toMatchObject({ administratorToken: loginsBody[0].administratorToken, editor: { clientId: identity.clientId, proof: identity.editorProof } })
@@ -985,7 +1000,7 @@ describe('renewable browser authentication', () => {
     const bodies: { path: string; body: Record<string, unknown> }[] = []
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       const path = String(url).replace('http://127.0.0.1:4317', '')
-      if (path.endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
+      if (path.endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user', channels: 'desktop' })
       bodies.push({ path, body: JSON.parse(String(init?.body ?? '{}')) })
       return Response.json({ grantId: 'g'.repeat(64), assistantId: 'agent-a', deviceId: 'sha256:node', scope: 'control', nodeId: 'node_a', serverId: null, expiresAt: 1, validForSeconds: 1, state: 'active' })
     })
@@ -1019,23 +1034,23 @@ describe('renewable browser authentication', () => {
     })
     const auth = durable(), tabA = memory(), tabB = memory()
     const first = new ConsoleClient(origin, fetcher, tabA, auth, () => now)
-    await first.login('d'.repeat(64)); tabA.setItem('rovai.web.edits.v1', 'draft A')
+    await first.login('d'.repeat(64)); tabA.setItem('loom.web.edits.v1', 'draft A')
     const other = new ConsoleClient(origin, fetcher, tabB, auth, () => now)
     expect(await other.restore()).toBe(true)
     expect(JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body))).toEqual({ fork: true })
     expect(other.editingScope).not.toBe(first.editingScope)
-    expect(tabB.getItem('rovai.web.edits.v1')).toBeNull()
-    tabB.setItem('rovai.web.edits.v1', 'draft B')
+    expect(tabB.getItem('loom.web.edits.v1')).toBeNull()
+    tabB.setItem('loom.web.edits.v1', 'draft B')
     const reload = new ConsoleClient(origin, fetcher, tabA, auth, () => now)
     expect(await reload.restore()).toBe(true)
     expect(reload.editingScope).toBe(first.editingScope)
-    expect(tabA.getItem('rovai.web.edits.v1')).toBe('draft A')
+    expect(tabA.getItem('loom.web.edits.v1')).toBe('draft A')
     // A same-tab restore must not take over the other tab's durable candidate.
     // Logout revokes only this Bearer, never the newer independent tab.
     expect((await auth.read())?.token).toBe(child.token)
     await reload.logout()
     expect((await auth.read())?.token).toBe(child.token)
-    expect(other.authenticated).toBe(true); expect(tabB.getItem('rovai.web.edits.v1')).toBe('draft B')
+    expect(other.authenticated).toBe(true); expect(tabB.getItem('loom.web.edits.v1')).toBe('draft B')
     const loggedOut = new ConsoleClient(origin, fetcher, tabA, auth, () => now)
     expect(await loggedOut.restore()).toBe(false)
   })
@@ -1053,12 +1068,12 @@ describe('renewable browser authentication', () => {
   })
   it('migrates a legacy tab Bearer before an offline validation without losing its editor or login', async () => {
     const tab = memory(), auth = durable()
-    tab.setItem('rovai.web.session.v1', JSON.stringify({ version: 1, origin, token: identity.token, editor: { clientId: identity.clientId, proof: identity.editorProof }, ownerId: identity.ownerId }))
+    tab.setItem('loom.web.session.v1', JSON.stringify({ version: 1, origin, token: identity.token, editor: { clientId: identity.clientId, proof: identity.editorProof }, ownerId: identity.ownerId }))
     const fetcher = vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(Response.json(identity))
     const client = new ConsoleClient(origin, fetcher, tab, auth)
     await expect(client.restore()).rejects.toThrow('offline')
-    expect(JSON.parse(tab.getItem('rovai.web.session.v1')!)).toMatchObject({ version: 2, editor: { clientId: identity.clientId } })
-    expect(tab.getItem('rovai.web.session.v1')).not.toContain(identity.token)
+    expect(JSON.parse(tab.getItem('loom.web.session.v1')!)).toMatchObject({ version: 2, editor: { clientId: identity.clientId } })
+    expect(tab.getItem('loom.web.session.v1')).not.toContain(identity.token)
     const reopened = new ConsoleClient(origin, fetcher, tab, auth)
     expect(await reopened.restore()).toBe(true)
     expect((await auth.read())?.token).toBe(identity.token)
@@ -1113,7 +1128,7 @@ describe('renewable browser authentication', () => {
 
 describe('web boundary cloud people', () => {
   const origin = 'http://localhost:4317'
-  const identity = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'owner' }
+  const identity = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'owner' }
   const memory = () => {
     const values = new Map<string, string>()
     return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) }, removeItem: (key: string) => { values.delete(key) } }
@@ -1187,11 +1202,11 @@ describe('web boundary cloud people', () => {
       if (String(url).endsWith('/logout')) return new Response(null, { status: 204 })
       if (String(url).endsWith('/auth/invite/redeem')) return Response.json({ ticket: '9'.repeat(64) })
       if (String(url).endsWith('/login-ticket')) {
-        return Response.json({ protocolVersion: 5, token: 'e'.repeat(64), clientId: memberClientId, cloudUser: memberUser, channels: 'unsupported' })
+        return Response.json({ protocolVersion: 6, token: 'e'.repeat(64), clientId: memberClientId, cloudUser: memberUser, channels: 'unsupported' })
       }
       if (String(url).endsWith('/session')) {
         resumeBodies.push(JSON.parse(String(init?.body ?? '{}')))
-        return Response.json({ protocolVersion: 5, clientId: memberClientId, cloudUser: memberUser, channels: 'unsupported' })
+        return Response.json({ protocolVersion: 6, clientId: memberClientId, cloudUser: memberUser, channels: 'unsupported' })
       }
       return Response.json({ result: {} })
     })
@@ -1216,7 +1231,7 @@ describe('web boundary cloud people', () => {
 // 检查响应必须按真实的 {table, columns, rows} 解析，形状不对就失败，不画成空名单。
 describe('account and admin console wire contracts', () => {
   const origin = 'http://127.0.0.1:4317'
-  const session = { protocolVersion: 5, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
+  const session = { protocolVersion: 6, token: 'a'.repeat(64), clientId: 'd'.repeat(64), editorProof: 'e'.repeat(64), ownerId: 'local_user' }
   type Call = { url: string; method: string; body: unknown }
   const signIn = async (respond: () => Response): Promise<{ client: ConsoleClient; calls: Call[] }> => {
     const calls: Call[] = []

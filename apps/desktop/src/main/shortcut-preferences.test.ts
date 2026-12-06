@@ -8,7 +8,7 @@ import { shortcutDefaults } from '../shared/shortcuts'
 const directories: string[] = []
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
 async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), 'rovai-shortcuts-')); directories.push(directory)
+  const directory = await mkdtemp(join(tmpdir(), 'loom-shortcuts-')); directories.push(directory)
   const path = join(directory, 'shortcuts.json')
   return { path, store: new ShortcutPreferencesStore(path, 'darwin') }
 }

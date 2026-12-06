@@ -136,7 +136,7 @@ describe('Loom Shell carrier presentation', () => {
     expect(steps(events).map(step => step.id)).toEqual(['core-1'])
     expect(steps(events)[0]).toMatchObject({
       builtinOperation: 'thread.message.send', detailOperationId: 'shell-1',
-      activityDomain: 'tool', toolName: 'thread.message.send', iconKind: 'rovai',
+      activityDomain: 'tool', toolName: 'thread.message.send', iconKind: 'loom',
       detail: `$ loom send --to agent-5 --body 'message'\n${JSON.stringify(sent)}`
     })
     expect(executionStepPublicTitle(steps(events)[0])).toBe("loom send --to agent-5 --body 'message'")

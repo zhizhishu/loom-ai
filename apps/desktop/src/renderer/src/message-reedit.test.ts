@@ -75,14 +75,14 @@ describe('withdrawn message local recovery', () => {
   })
   it('bounds size, count and aggregate occupancy without evicting live copies or touching drafts', () => {
     const f = fixture()
-    f.storage.setItem('rovai.camp-composer-draft.v1:thread', 'ordinary draft')
+    f.storage.setItem('loom.camp-composer-draft.v1:thread', 'ordinary draft')
     expect(f.store.stage(command('large'), composerDocumentFromText('x'.repeat(REEDIT_LIMITS.recordBytes)))).toBe(false)
     for (let i = 0; i < REEDIT_LIMITS.records; ++i) expect(f.store.stage(command(String(i)), text)).toBe(true)
     expect(f.store.stage(command('overflow'), text)).toBe(false)
     expect(f.store.requestFor('thread', '0')).toEqual(command('0'))
     f.advance(REEDIT_TTL_MS)
     expect(f.store.stage(command('after-expiry'), text)).toBe(true)
-    expect(f.storage.getItem('rovai.camp-composer-draft.v1:thread')).toBe('ordinary draft')
+    expect(f.storage.getItem('loom.camp-composer-draft.v1:thread')).toBe('ordinary draft')
     const g = fixture(), large = composerDocumentFromText('x'.repeat(25_000))
     let saved = 0
     while (g.store.stage(command(String(saved)), large)) ++saved

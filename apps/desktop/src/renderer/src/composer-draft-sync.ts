@@ -18,10 +18,10 @@ export const COMPOSER_DRAFT_DEBOUNCE_MS = 350
 export const COMPOSER_DRAFT_MAX_WAIT_MS = 1_500
 export const COMPOSER_DRAFT_RETRY_DELAYS_MS = [500, 1_500] as const
 
-export const ROVAI_ATOM_PRESENTATION_TAG = 'rovai:atom-presentation'
-export const ROVAI_COMPOSER_INITIALIZE_TAG = 'rovai:composer-initialize'
-export const ROVAI_COMPOSER_REPLACE_TAG = 'rovai:composer-replace'
-export const ROVAI_INPUT_HISTORY_PREVIEW_TAG = 'rovai:input-history-preview'
+export const LOOM_ATOM_PRESENTATION_TAG = 'loom:atom-presentation'
+export const LOOM_COMPOSER_INITIALIZE_TAG = 'loom:composer-initialize'
+export const LOOM_COMPOSER_REPLACE_TAG = 'loom:composer-replace'
+export const LOOM_INPUT_HISTORY_PREVIEW_TAG = 'loom:input-history-preview'
 
 export interface ComposerPersistContext {
   localVersion: number
@@ -133,13 +133,13 @@ export class ComposerDraftSync<Draft = unknown> {
   }
 
   handleEditorUpdate(payload: UpdateListenerPayload): void {
-    if (payload.tags.has(ROVAI_INPUT_HISTORY_PREVIEW_TAG)) {
+    if (payload.tags.has(LOOM_INPUT_HISTORY_PREVIEW_TAG)) {
       this.previewEditorState = payload.editorState
       this.rebuildContributions(payload.editorState)
       this.bindings.onEffectiveDocumentChange?.(editorStateToComposerDocument(payload.editorState))
       return
     }
-    if (this.previewEditorState && (payload.tags.has(ROVAI_ATOM_PRESENTATION_TAG)
+    if (this.previewEditorState && (payload.tags.has(LOOM_ATOM_PRESENTATION_TAG)
       || (payload.dirtyLeaves.size === 0 && payload.dirtyElements.size === 0))) {
       this.previewEditorState = payload.editorState
       this.rebuildContributions(payload.editorState)
@@ -147,9 +147,9 @@ export class ComposerDraftSync<Draft = unknown> {
     }
     this.latestEditorState = payload.editorState
     if (
-      payload.tags.has(ROVAI_ATOM_PRESENTATION_TAG)
-      || payload.tags.has(ROVAI_COMPOSER_INITIALIZE_TAG)
-      || payload.tags.has(ROVAI_COMPOSER_REPLACE_TAG)
+      payload.tags.has(LOOM_ATOM_PRESENTATION_TAG)
+      || payload.tags.has(LOOM_COMPOSER_INITIALIZE_TAG)
+      || payload.tags.has(LOOM_COMPOSER_REPLACE_TAG)
     ) return
     if (payload.dirtyLeaves.size === 0 && payload.dirtyElements.size === 0) return
 

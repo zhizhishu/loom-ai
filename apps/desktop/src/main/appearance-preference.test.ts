@@ -45,7 +45,7 @@ describe('appearance preference', () => {
   })
 
   it.each(['horizon', 'classic-red', 'ember'] as const)('restores %s with the existing reading preferences', async preference => {
-    const directory = await mkdtemp(join(tmpdir(), 'rovai-appearance-'))
+    const directory = await mkdtemp(join(tmpdir(), 'loom-appearance-'))
     cleanup.push(directory)
     const file = join(directory, 'appearance.json')
     const store = new AppearancePreferencesStore(file)
@@ -55,7 +55,7 @@ describe('appearance preference', () => {
   })
 
   it('persists a valid preference atomically and restores it', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'rovai-appearance-'))
+    const directory = await mkdtemp(join(tmpdir(), 'loom-appearance-'))
     cleanup.push(directory)
     const filePath = join(directory, 'appearance.json')
 
@@ -71,7 +71,7 @@ describe('appearance preference', () => {
   })
 
   it('discards missing, malformed, and obsolete values', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'rovai-appearance-'))
+    const directory = await mkdtemp(join(tmpdir(), 'loom-appearance-'))
     cleanup.push(directory)
     const filePath = join(directory, 'appearance.json')
 
@@ -93,7 +93,7 @@ describe('appearance preference', () => {
 
 describe('appearance reading preferences', () => {
   async function fixture(): Promise<string> {
-    const directory = await mkdtemp(join(tmpdir(), 'rovai-appearance-reading-'))
+    const directory = await mkdtemp(join(tmpdir(), 'loom-appearance-reading-'))
     cleanup.push(directory)
     return join(directory, 'appearance.json')
   }

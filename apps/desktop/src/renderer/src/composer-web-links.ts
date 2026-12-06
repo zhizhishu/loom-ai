@@ -5,7 +5,7 @@ export type ComposerWebLink = { range: Range; target: string; literal: string }
 type TextSpan = { node: Text; key: string; start: number; end: number; offset: number }
 type LinkPoint = { key: string; offset: number }
 type TrackedLink = ComposerWebLink & { start: LinkPoint; end: LinkPoint; nodes: Set<string> }
-const HIGHLIGHT = 'rovai-composer-web-link'
+const HIGHLIGHT = 'loom-composer-web-link'
 const SETTLE_MS = 150
 
 function textSpans(editor: LexicalEditor, key: string, start = 0): TextSpan[] {

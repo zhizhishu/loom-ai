@@ -64,11 +64,11 @@ describe('User Automation transport', () => {
     }
     await dispatchUserAutomation('trace.export', {
       since: '2020-01-01T16:00:00Z', until: '2020-01-02T16:00:00Z',
-      excludeAutomationIds: ['daily-analysis'], excludeThreadIds: ['rvcamp_trial']
+      excludeAutomationIds: ['daily-analysis'], excludeThreadIds: ['loomcamp_trial']
     }, dependencies)
     expect(calls).toEqual([{ method: 'executionTrace.export', params: {
       since: '2020-01-01T16:00:00Z', until: '2020-01-02T16:00:00Z', threadIds: [],
-      excludeAutomationIds: ['daily-analysis'], excludeThreadIds: ['rvcamp_trial']
+      excludeAutomationIds: ['daily-analysis'], excludeThreadIds: ['loomcamp_trial']
     } }])
     await expect(dispatchUserAutomation('trace.export', {
       since: '2020-01-01T16:00:00Z', until: '2020-01-02T16:00:00Z', rawSql: 'SELECT 1'
@@ -111,7 +111,7 @@ describe('User Automation transport', () => {
       'thread.send',
       {
         commandId: 'command-1',
-        threadId: 'rvcamp_test',
+        threadId: 'loomcamp_test',
         agentId: 'agent_1',
         body: 'task',
         executionBudget: {
@@ -159,7 +159,7 @@ describe('User Automation transport', () => {
 
     const result = await dispatchUserAutomation('webhook.submit', {
       requestId: 'request-1',
-      threadId: 'rvcamp_test',
+      threadId: 'loomcamp_test',
       botId: 'agent_1',
       routeName: 'deploy',
       instruction: 'handle the deploy payload',
@@ -169,7 +169,7 @@ describe('User Automation transport', () => {
     expect(result).toMatchObject({ status: 'queued', requestId: 'request-1' })
     expect(calls).toEqual([{ method: 'webhooks.submit', params: {
       requestId: 'request-1',
-      threadId: 'rvcamp_test',
+      threadId: 'loomcamp_test',
       botId: 'agent_1',
       routeName: 'deploy',
       instruction: 'handle the deploy payload',
@@ -178,7 +178,7 @@ describe('User Automation transport', () => {
 
     await expect(dispatchUserAutomation('webhook.submit', {
       requestId: 'request-1',
-      threadId: 'rvcamp_test',
+      threadId: 'loomcamp_test',
       botId: 'agent_1',
       routeName: 'deploy',
       instruction: 'handle the deploy payload',
@@ -187,7 +187,7 @@ describe('User Automation transport', () => {
     }, dependencies)).rejects.toMatchObject({ code: 'automation_invalid_input' })
     await expect(dispatchUserAutomation('webhook.submit', {
       requestId: 'request-1',
-      threadId: 'rvcamp_test',
+      threadId: 'loomcamp_test',
       botId: 'agent_1',
       routeName: 'deploy',
       instruction: 'handle the deploy payload',
@@ -211,7 +211,7 @@ describe('User Automation transport', () => {
 
     await expect(dispatchUserAutomation(
       'thread.send',
-      { commandId: 'c', threadId: 'rvcamp_test', agentId: 'agent_1', body: 'task' },
+      { commandId: 'c', threadId: 'loomcamp_test', agentId: 'agent_1', body: 'task' },
       { core, openThread: async (threadId) => ({ threadId, opened: true }), appVersion: 'test' }
     )).rejects.toMatchObject({ code: 'automation_contract_upgrade_required' })
   })
@@ -365,7 +365,7 @@ describe('User Automation transport', () => {
   it(
     'binds each local IPC request to the published App instance and removes discovery on stop',
     async () => {
-      const root = await mkdtemp(join(tmpdir(), 'rovai-automation-'))
+      const root = await mkdtemp(join(tmpdir(), 'loom-automation-'))
       const previousQualification = process.env[WINDOWS_USER_AUTOMATION_QUALIFICATION_ENV]
       if (process.platform === 'win32') {
         process.env[WINDOWS_USER_AUTOMATION_QUALIFICATION_ENV] = '1'

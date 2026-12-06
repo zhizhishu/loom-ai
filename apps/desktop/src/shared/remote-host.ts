@@ -1,5 +1,5 @@
 /**
- * Remote Rovai Server entries the Desktop can open in an isolated window.
+ * Remote LOOM Server entries the Desktop can open in an isolated window.
  *
  * An entry is only an origin plus a label. Credentials never live here: the remote
  * Server's own login page asks for its token, and the session cookie stays in the

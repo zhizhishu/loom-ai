@@ -5,7 +5,7 @@
  *  1) index.html / manifest / 四个图标文件齐备且互相一致（添加主屏入口）；
  *  2) loom-native 的 native.css / product.css 给出五条流程（看群、任务进度、
  *     发指令、批准、看附件）在 ≤520 窄屏与刘海/圆点条安全区下的规则，
- *     且旧 Rovai shell 选择器没有回流进来；
+ *     且已退役的 shell 选择器没有回流进来；
  *  3) 这些规则要落到真 DOM 钩子上：待批准卡与消息附件卡在 ConversationView
  *     静态渲染里存在，composer 仍是唯一的发送入口。
  *
@@ -295,7 +295,7 @@ describe('phone CSS keeps the five flows usable at 390x844', () => {
     expect(fixedWidths.every(width => width <= 44)).toBe(true)
   })
 
-  it('never reintroduces the retired Rovai shell selectors into the native sheets', () => {
+  it('never reintroduces the retired shell selectors into the native sheets', () => {
     // `.web-login-overlay` 的 auth token（`--conversation-action`）是登录面自己的，不算旧 shell。
     for (const legacy of ['.camp-', '.unified-sidebar', 'app-shell', '.mobile-camp', '.mobile-bottom-navigation']) {
       expect(nativeCss).not.toContain(legacy)

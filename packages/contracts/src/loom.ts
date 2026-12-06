@@ -1,4 +1,4 @@
-// LOOM 控制层类型：从 ACCP 抄的核心概念，适配 Rovai 的 Mission/AgentRun 模型。
+// LOOM 控制层类型：从 ACCP 抄的核心概念，适配 LOOM 的 Mission/AgentRun 模型。
 // 证据：docs/loom/control-plane.md、Pi 工兵 ACCP 盘点、Astra UI 审查。
 
 /**
@@ -92,7 +92,7 @@ export interface LoomPlan {
   revision: number
 }
 
-/** 计划任务：扩展 Rovai TaskView。 */
+/** 计划任务：扩展 LOOM TaskView。 */
 export interface LoomTask {
   /** Task ID */
   taskId: string

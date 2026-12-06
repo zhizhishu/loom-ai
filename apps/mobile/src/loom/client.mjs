@@ -1,4 +1,4 @@
-/** Loom mobile transport for Host Web v5.
+/** Loom mobile transport for Host Web v6.
  *
  * Protocol authority: apps/web/src/client.ts in this worktree (HOST_WEB_PROTOCOL_VERSION,
  * #login, #authorized, #rpc, subscribe, #acceptSession). This module is a transport,
@@ -35,7 +35,7 @@ import { normalizeApiBase } from './endpoint.mjs';
 import { normalizeDeviceLabel } from './device-store.mjs';
 import { InvalidationDecoder, SseLimitExceeded } from './sse.mjs';
 
-export const HOST_WEB_PROTOCOL_VERSION = 5;
+export const HOST_WEB_PROTOCOL_VERSION = 6;
 
 /** The Host mints 64 lowercase hex credentials; nothing else is ever presented. */
 const HEX64 = /^[a-f0-9]{64}$/;
@@ -196,7 +196,7 @@ export class LoomMobileClient {
    * @param options `{ fetch, deviceStore, deviceLabel }`: an injected transport, an
    *   origin-bound pairing store, and this phone's display label. Only a client that
    *   can remember its pairing ever names itself; without a store the request shape
-   *   is byte-identical to a plain v5 login.
+   *   is byte-identical to a plain v6 login.
    */
   constructor(origin, options = {}) {
     const normalized = normalizeApiBase(origin);

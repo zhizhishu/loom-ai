@@ -21,7 +21,8 @@ type StatusShape = {
   addresses?: { origin: string }[]
 }
 
-const HOST_WEB_PROTOCOL_VERSION = 5
+// Host Web accepts exactly this protocol version; an older client is rejected at login.
+const HOST_WEB_PROTOCOL_VERSION = 6
 
 export class NodeChannelError extends Error {
   constructor(readonly code: string) {

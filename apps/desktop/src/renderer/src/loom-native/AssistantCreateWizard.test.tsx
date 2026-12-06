@@ -102,12 +102,12 @@ describe('assistant wizard first screen', () => {
 
 describe('assistant wizard draft recovery', () => {
   it('drops retired built-in avatar refs from older drafts', () => {
-    expect(recoverAssistantDraft(draft({ avatarRef: 'rovai://member-avatar/builtin/builtin-1/v1' }))?.avatarRef).toBeNull()
-    expect(recoverAssistantDraft(draft({ avatarRef: 'rovai://member-avatar/bot/shape/%23fff/asset/v1' }))?.avatarRef).toBeNull()
+    expect(recoverAssistantDraft(draft({ avatarRef: 'loom://member-avatar/builtin/builtin-1/v1' }))?.avatarRef).toBeNull()
+    expect(recoverAssistantDraft(draft({ avatarRef: 'loom://member-avatar/bot/shape/%23fff/asset/v1' }))?.avatarRef).toBeNull()
   })
 
   it('keeps a controlled avatar the user already picked', () => {
-    const bot = 'rovai://member-avatar/bot/cat/f4c026/00000000-0000-4000-8000-000000000001/v1'
+    const bot = 'loom://member-avatar/bot/cat/f4c026/00000000-0000-4000-8000-000000000001/v1'
     expect(recoverAssistantDraft(draft({ avatarRef: bot }))?.avatarRef).toBe(bot)
   })
 })

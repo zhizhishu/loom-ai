@@ -21,8 +21,8 @@ export interface HtmlPreviewSiteOptions {
   idleTimeoutMs?: number | null
 }
 
-const COOKIE = '__Host-rovai-preview'
-const INTERNAL = '/__rovai-preview/'
+const COOKIE = '__Host-loom-preview'
+const INTERNAL = '/__loom-preview/'
 
 function sameSecret(value: string, expected: string): boolean {
   const left = Buffer.from(value), right = Buffer.from(expected)

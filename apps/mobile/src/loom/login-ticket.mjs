@@ -1,6 +1,6 @@
 /** Loom mobile one-time login ticket reader.
  *
- * No reference-repo ancestor: the Host Web v5 reader is the authority here,
+ * No reference-repo ancestor: the Host Web v6 reader is the authority here,
  * apps/web/src/login-ticket.ts (takeLoginTicket, read at head).
  * That reader proves three rules this module keeps:
  * - the ticket lives in the fragment, so it never reaches a request line, a

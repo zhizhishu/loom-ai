@@ -64,7 +64,7 @@ button:disabled { opacity: 0.52; cursor: default; }
 
 .windows-application-menu { display: none; }
 
-html[data-rovai-platform="win32"] #root {
+html[data-loom-platform="win32"] #root {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: env(titlebar-area-height, 32px) minmax(0, 1fr);
@@ -72,7 +72,7 @@ html[data-rovai-platform="win32"] #root {
   background: var(--rail);
 }
 
-html[data-rovai-platform="win32"] .windows-application-menu {
+html[data-loom-platform="win32"] .windows-application-menu {
   display: flex;
   grid-row: 1;
   width: env(titlebar-area-width, calc(100% - 138px));
@@ -127,16 +127,16 @@ html[data-rovai-platform="win32"] .windows-application-menu {
 .navigation-history-button:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
 .navigation-history-button:active:not(:disabled) { transform: translateY(1px); }
 .navigation-history-button svg { stroke-width: 1.7; }
-html:not([data-rovai-platform="win32"]) .navigation-collapsed > .topbar { padding-left: 128px; }
-html:not([data-rovai-platform="win32"]) .navigation-collapsed > .content:is(.compose-content, .settings-content, .members-content, .memory-content, .automations-content) { grid-row: 2; }
+html:not([data-loom-platform="win32"]) .navigation-collapsed > .topbar { padding-left: 128px; }
+html:not([data-loom-platform="win32"]) .navigation-collapsed > .content:is(.compose-content, .settings-content, .members-content, .memory-content, .automations-content) { grid-row: 2; }
 .navigation-resize-handle { position: absolute; z-index: 20; top: 0; bottom: 0; left: max(0px, calc(var(--rail-width) - 4px)); width: 8px; outline: 0; cursor: col-resize; touch-action: none; -webkit-app-region: no-drag; }
 .navigation-resize-handle::after { position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; content: ''; }
 .navigation-collapsed .navigation-resize-handle::after { left: 0; }
 .navigation-resize-handle:hover::after, .navigation-resize-handle:focus-visible::after, .navigation-resizing .navigation-resize-handle::after { background: var(--resize-line); }
 .navigation-resize-handle[aria-disabled="true"] { pointer-events: none; }
 .navigation-resizing, .navigation-resizing * { cursor: col-resize !important; user-select: none !important; }
-html:not([data-rovai-platform="win32"]) .navigation-resize-handle { top: 38px; }
-html:not([data-rovai-platform="win32"]) .navigation-resize-handle::after { top: -38px; }
+html:not([data-loom-platform="win32"]) .navigation-resize-handle { top: 38px; }
+html:not([data-loom-platform="win32"]) .navigation-resize-handle::after { top: -38px; }
 @media (forced-colors: active) {
   :root, :root[data-theme="night"] { --resize-line: ButtonText; }
   .navigation-resize-handle:focus-visible { outline: 1px solid Highlight; outline-offset: -1px; }
@@ -144,7 +144,7 @@ html:not([data-rovai-platform="win32"]) .navigation-resize-handle::after { top: 
 
 .authoritative-workspace { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
 .authoritative-workspace > .app-shell { flex: 1; min-height: 0; height: auto; }
-html[data-rovai-platform="win32"] .authoritative-workspace { grid-row: 2; height: auto; }
+html[data-loom-platform="win32"] .authoritative-workspace { grid-row: 2; height: auto; }
 .core-subsystem-notice { flex: none; max-height: 30%; overflow: auto; padding: 10px 18px; border-top: 1px solid var(--line-strong); color: var(--ink); background: var(--surface-raised); font-size: 12px; -webkit-app-region: no-drag; }
 .core-subsystem-notice-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .core-subsystem-notice p { margin: 0; }
@@ -154,7 +154,7 @@ html[data-rovai-platform="win32"] .authoritative-workspace { grid-row: 2; height
 .core-subsystem-notice li span { display: block; margin-top: 2px; }
 .core-subsystem-notice [role="alert"] { margin-top: 8px; color: var(--danger); }
 
-html[data-rovai-platform="win32"] .app-shell {
+html[data-loom-platform="win32"] .app-shell {
   grid-row: 2;
   width: 100%;
   min-width: 0;
@@ -257,7 +257,7 @@ html[data-rovai-platform="win32"] .app-shell {
   -webkit-app-region: drag;
 }
 
-html[data-rovai-platform="win32"] .unified-sidebar-drag {
+html[data-loom-platform="win32"] .unified-sidebar-drag {
   flex: 0 0 8px;
 }
 .unified-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 14px; }
@@ -796,7 +796,7 @@ html[lang="en"] .settings-app-update-badge svg { display: none; }
   overflow: hidden;
   background: var(--canvas);
 }
-html[data-rovai-platform="win32"] .bootstrap-shell {
+html[data-loom-platform="win32"] .bootstrap-shell {
   grid-row: 2;
   min-height: 0;
   height: auto;
@@ -816,7 +816,7 @@ html[data-rovai-platform="win32"] .bootstrap-shell {
   letter-spacing: -.01em;
   pointer-events: none;
 }
-html[data-rovai-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
+html[data-loom-platform="win32"] .bootstrap-shell-brand { padding-left: 20px; }
 .bootstrap-shell-mark {
   display: grid;
   width: 24px;
@@ -1958,7 +1958,7 @@ html.file-preview-resizing .file-preview-pane { pointer-events: none; }
 .message-web-reference:hover { color: var(--resource-link-hover); }
 .message-web-reference:focus-visible,
 .markdown-web-reference:focus-visible { outline: 1px solid var(--resource-link); outline-offset: 2px; }
-::highlight(rovai-composer-web-link) { color: var(--resource-link); text-decoration: underline; }
+::highlight(loom-composer-web-link) { color: var(--resource-link); text-decoration: underline; }
 .composer-web-link-actions {
   z-index: 100;
   width: max-content;
@@ -4163,7 +4163,7 @@ p.run-completion-artifacts-count { margin: 0; color: var(--muted); font-size: 11
 .file-operation-row.status-waiting { border-color: color-mix(in srgb, var(--attention) 36%, var(--line)); background: color-mix(in srgb, var(--attention) 10%, var(--surface)); }
 .tool-call-disclosure > summary:hover { color: var(--ink); }
 .tool-call-icon { display: inline-grid; width: 16px; height: 28px; place-items: center; color: var(--muted); }
-.tool-call-icon[data-icon-domain="rovai"] { color: var(--rail-logo); }
+.tool-call-icon[data-icon-domain="loom"] { color: var(--rail-logo); }
 .tool-call-icon svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.35; vector-effect: non-scaling-stroke; }
 .tool-call-title { display: flex; min-width: 0; align-items: center; overflow: hidden; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .tool-call-title[title] { display: block; }
@@ -9062,8 +9062,8 @@ html[lang="en"] .runtime-parameter-picker-menu:has(.permission-menu-guidance) { 
 .file-find-scope-row label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .file-find-scope-row input { width: 12px; height: 12px; margin: 0; accent-color: var(--conversation-action); }
 .file-find-error { padding: 5px 10px; border-top: 1px solid var(--line); color: var(--danger); font-size: 10.5px; }
-::highlight(rovai-file-find-match) { color: var(--ink); background-color: var(--conversation-find-match); }
-::highlight(rovai-file-find-current) { color: var(--ink); background-color: var(--conversation-find-current); text-decoration: underline; text-decoration-color: var(--conversation-find-line); }
+::highlight(loom-file-find-match) { color: var(--ink); background-color: var(--conversation-find-match); }
+::highlight(loom-file-find-current) { color: var(--ink); background-color: var(--conversation-find-current); text-decoration: underline; text-decoration-color: var(--conversation-find-line); }
 .run-file-changes-header-actions { display: flex; align-items: center; padding-right: 8px; }
 .run-file-changes-header-actions > .run-file-changes-card-header { min-width: 0; flex: 1; }
 
@@ -9644,8 +9644,8 @@ button.skill-file-current:hover, .skill-file-current[aria-expanded="true"] { bac
 .unified-sidebar-footer { grid-area: footer; }
 
 /* ── 照 PiBot 的用户气泡（_references/pibot/web/src/styles.css:102）──
-   PiBot：padding 12px 16px、radius 20px、无描边；助手消息本身无容器（Rovai 同）。
-   只改形状，保留 Rovai 的主题色。 */
+   PiBot：padding 12px 16px、radius 20px、无描边；助手消息本身无容器（LOOM 同）。
+   只改形状，保留 LOOM 的主题色。 */
 .conversation-bubble:is(.user, .external_principal) .message-bubble {
   padding: 12px 16px;
   border: 0;
@@ -9653,7 +9653,7 @@ button.skill-file-current:hover, .skill-file-current[aria-expanded="true"] { bac
 }
 
 /* ── 左栏会话行密度对齐 PiBot（pibot/web/src/gbot-ui/ConversationRow.tsx 行距与触达尺寸）──
-   Rovai 原为 min-height 28 / font 12，偏紧；PiBot 约 40-44 高、13-14 字。 */
+   LOOM 原为 min-height 28 / font 12，偏紧；PiBot 约 40-44 高、13-14 字。 */
 .camp-nav-row { min-height: 40px; border-radius: 10px; }
 .camp-nav-open {
   min-height: 40px;

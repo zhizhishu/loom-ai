@@ -82,14 +82,14 @@ export function projectWebLinkRanges(source: string): WebLinkRange[] {
   return links
 }
 
-// Check decoded Markdown text as well as raw source: an entity such as &#82;
+// Check decoded Markdown text as well as raw source: an entity such as &#76;
 // must never turn ordinary text into a trusted structured-content placeholder.
 export function markdownInlineContentPrefix(source: string): string {
   // Decode the entire source independently of block syntax. Inserting mentions
   // can turn a definition or HTML region into visible text. Removing escapes
   // deliberately overestimates collisions, including across segment boundaries.
   const decoded = decodeString(source.replaceAll('\\', ''))
-  let prefix = 'ROVAICURRENTUSER'
+  let prefix = 'LOOMCURRENTUSER'
   while (source.includes(prefix) || decoded.includes(prefix)) prefix += 'X'
   return prefix
 }

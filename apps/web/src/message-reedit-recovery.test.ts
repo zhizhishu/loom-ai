@@ -27,7 +27,7 @@ it.each(['lookup', 'late-lookup', 'core-error-lookup', 'retry', 'direct'] as con
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const applied = { status: 'applied' } as StoredCommandResult
   const fetcher = vi.fn<typeof fetch>(async (url, init) => {
-    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 5, token: 'a'.repeat(64),
+    if (String(url).endsWith('/login')) return Response.json({ protocolVersion: 6, token: 'a'.repeat(64),
       clientId: 'b'.repeat(64), editorProof: 'c'.repeat(64), ownerId: 'local_user' })
     const { operation, params } = JSON.parse(String(init?.body))
     if (operation === 'thread.messages.withdraw') {
@@ -70,11 +70,11 @@ it.each(['lookup', 'late-lookup', 'core-error-lookup', 'retry', 'direct'] as con
     expect(requests.every(request => JSON.stringify(request) === JSON.stringify(requests[0]))).toBe(true)
     if (mode === 'late-lookup') {
       expect(store.readReady('thread', 'message')).toBeNull()
-      expect([...values.keys()].some(key => key.startsWith('rovai.message-reedit.v1:'))).toBe(false)
+      expect([...values.keys()].some(key => key.startsWith('loom.message-reedit.v1:'))).toBe(false)
       return
     }
     expect(store.readReady('thread', 'message')).not.toBeNull()
-    const key = [...values.keys()].find(key => key.startsWith('rovai.message-reedit.v1:'))!
+    const key = [...values.keys()].find(key => key.startsWith('loom.message-reedit.v1:'))!
     expect(JSON.parse(values.get(key)!).expiresAt).toBe(1_000_000 + (mode === 'direct' ? 210_000 : 120_000))
     now += 30_000
     if (mode === 'direct') {

@@ -257,7 +257,7 @@ describe('command disclosure presentation', () => {
           status: 'available',
           semanticKind: 'unified_diff_snapshot',
           entries: [{
-            path: 'crates/rovai-core/src/application/mission.rs',
+            path: 'crates/loom-core/src/application/mission.rs',
             changeKind: 'update',
             additions: 1,
             deletions: 1,
@@ -273,7 +273,7 @@ describe('command disclosure presentation', () => {
       filePreview: { open },
       threadId: 'mission-camp',
       evidence: selected.byToolId.get('edit-mission'),
-      path: 'crates/rovai-core/src/application/mission.rs',
+      path: 'crates/loom-core/src/application/mission.rs',
       onError: vi.fn()
     })).resolves.toBe(true)
 
@@ -283,8 +283,8 @@ describe('command disclosure presentation', () => {
       agentRunId: 'direct-camp-run',
       executionEpoch: 1,
       evidenceId: 'diff-evidence',
-      rawReference: 'crates/rovai-core/src/application/mission.rs'
-    }, undefined, { fileName: 'crates/rovai-core/src/application/mission.rs' }, {
+      rawReference: 'crates/loom-core/src/application/mission.rs'
+    }, undefined, { fileName: 'crates/loom-core/src/application/mission.rs' }, {
       commitOnSuccess: true,
       previewOnly: true
     })

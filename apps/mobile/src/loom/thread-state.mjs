@@ -16,7 +16,7 @@
  *   that reads frame text.
  *
  * Deliberate limits:
- * - Nothing is deleted here. The Web v5 rules kept in `sse.mjs` make a `resync` a
+ * - Nothing is deleted here. The Web v6 rules kept in `sse.mjs` make a `resync` a
  *   snapshot handover, so replacing the list is the caller's decision: such a frame is
  *   ignored rather than merged, because merging would keep rows the snapshot no longer
  *   has.

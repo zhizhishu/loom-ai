@@ -13,7 +13,7 @@ import { normalizeProjectDisplayName, projectDisplayNameError } from '../../desk
 export function browserPreferences(scope: string, transport: ConsoleClient): {
   preferences: BusinessEnvironment['preferences']; profile: CurrentUserProfileApi
 } {
-  const key = `rovai.presentation:${scope}`
+  const key = `loom.presentation:${scope}`
   const read = <T>(name: string, fallback: T): T => {
     try { return JSON.parse(localStorage.getItem(`${key}:${name}`) ?? 'null') as T ?? fallback }
     catch { return fallback }

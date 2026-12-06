@@ -12,9 +12,9 @@ import { ComposerAtomNode } from './ComposerAtomNode'
 import {
   ComposerDraftSync,
   COMPOSER_DRAFT_RETRY_DELAYS_MS,
-  ROVAI_ATOM_PRESENTATION_TAG,
-  ROVAI_COMPOSER_INITIALIZE_TAG,
-  ROVAI_INPUT_HISTORY_PREVIEW_TAG,
+  LOOM_ATOM_PRESENTATION_TAG,
+  LOOM_COMPOSER_INITIALIZE_TAG,
+  LOOM_INPUT_HISTORY_PREVIEW_TAG,
   StaleComposerSyncEpochError
 } from './composer-draft-sync'
 import {
@@ -61,7 +61,7 @@ describe('ComposerDraftSync', () => {
     const recovered: ComposerDocument = { version: 2, segments: [
       { kind: 'atom', atom: { type: 'mission_reference', missionId: 'rvm_0199f2ec587a70008000000000000001', labelFallback: '恢复使命' } }
     ] }
-    editor.update(() => $replaceEditorWithComposerDocument(recovered), { discrete: true, tag: ROVAI_COMPOSER_INITIALIZE_TAG })
+    editor.update(() => $replaceEditorWithComposerDocument(recovered), { discrete: true, tag: LOOM_COMPOSER_INITIALIZE_TAG })
     expect(effective).not.toHaveBeenCalled()
     sync.restoreLocalState(editor.getEditorState())
     expect(effective).toHaveBeenLastCalledWith(recovered)
@@ -87,14 +87,14 @@ describe('ComposerDraftSync', () => {
       { kind: 'text', text: ' history' }
     ] }
     editor.update(() => $replaceEditorWithComposerDocument(historical),
-      { discrete: true, tag: ROVAI_INPUT_HISTORY_PREVIEW_TAG })
+      { discrete: true, tag: LOOM_INPUT_HISTORY_PREVIEW_TAG })
     expect(sync.getStatus().memberAgentIds).toEqual(['history-recipient'])
     expect(localChange).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(350)
     expect(persist).toHaveBeenCalledTimes(1)
     expect(editorStateText(persist.mock.calls[0][0])).toBe('unsaved draft')
     expect(editorStateText((await sync.flush()).document)).toBe('unsaved draft')
-    editor.setEditorState(draft, { tag: ROVAI_INPUT_HISTORY_PREVIEW_TAG })
+    editor.setEditorState(draft, { tag: LOOM_INPUT_HISTORY_PREVIEW_TAG })
     sync.restoreHistoryDraft()
     expect(sync.getStatus().memberAgentIds).toEqual([])
     expect(editorStateText((await sync.flush()).document)).toBe('unsaved draft')
@@ -112,7 +112,7 @@ describe('ComposerDraftSync', () => {
     const unregister = editor.registerUpdateListener(payload => sync.handleEditorUpdate(payload))
     const show = (text: string) => editor.update(() => $replaceEditorWithComposerDocument({
       version: 2, segments: [{ kind: 'text', text }]
-    }), { discrete: true, tag: ROVAI_INPUT_HISTORY_PREVIEW_TAG })
+    }), { discrete: true, tag: LOOM_INPUT_HISTORY_PREVIEW_TAG })
     show('send this')
     sync.adoptHistoryPreview()
     expect(editorStateText((await sync.flush()).document)).toBe('send this')
@@ -299,7 +299,7 @@ describe('ComposerDraftSync', () => {
     editor.update(() => {
       const atom = $getRoot().getFirstDescendant()
       if ($isTextNode(atom)) atom.markDirty()
-    }, { discrete: true, tag: ROVAI_ATOM_PRESENTATION_TAG })
+    }, { discrete: true, tag: LOOM_ATOM_PRESENTATION_TAG })
 
     expect(statuses).toEqual([false, true])
     expect(sync.getLocalVersion()).toBe(0)

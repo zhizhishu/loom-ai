@@ -190,8 +190,8 @@ export function PreferencesSection({ environment, theme, onTheme }: SettingsPers
 }
 
 /** 管理员权限的一行：可选取值与「未设置时 Core 采用的值」都来自 Core 自己，不是本界面的猜测
- * （`crates/rovai-core/src/creation_preferences.rs` 的 `valid_owner_permission`，
- * `crates/rovai-core/src/action.rs` 的 `owner_permission_decision`）。 */
+ * （`crates/loom-core/src/creation_preferences.rs` 的 `valid_owner_permission`，
+ * `crates/loom-core/src/action.rs` 的 `owner_permission_decision`）。 */
 type OwnerPermissionRow = {
   key: OwnerPermissionKey
   label: string

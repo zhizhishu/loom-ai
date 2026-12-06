@@ -8,9 +8,9 @@ export type MemberSelectionRole = string
 export * from './current-user-profile'
 export * from './loom'
 
-export const THREAD_ID_PATTERN = /^rvcamp_[0-7][0123456789abcdefghjkmnpqrstvwxyz]{25}$/u
+export const THREAD_ID_PATTERN = /^loomcamp_[0-7][0123456789abcdefghjkmnpqrstvwxyz]{25}$/u
 
-const THREAD_ID_PREFIX_LENGTH = 'rvcamp_'.length
+const THREAD_ID_PREFIX_LENGTH = 'loomcamp_'.length
 const THREAD_ID_CROCKFORD = '0123456789abcdefghjkmnpqrstvwxyz'
 
 export function isThreadId(value: unknown): value is string {
@@ -542,7 +542,7 @@ export type RuntimeFailureOrigin =
   | 'runtime'
   | 'compatibility'
   | 'environment'
-  | 'rovai'
+  | 'loom'
   | 'unknown'
 
 export type RuntimeFailurePhase =
@@ -2389,7 +2389,7 @@ export interface McpExposureSnapshot {
   configDigest: string
   configStatus: 'ready' | 'invalid'
   projectionMode: 'additive_per_run' | 'unsupported'
-  sameNamePolicy: 'native_wins_skip' | 'rovai_wins' | null
+  sameNamePolicy: 'native_wins_skip' | 'loom_wins' | null
   warnings: string[]
   servers: McpExposureEntry[]
 }
@@ -3106,16 +3106,6 @@ export type LoomRequestTransport<T> =
   | { kind: 'value'; value: T }
   | { kind: 'failure'; failure: LoomRequestFailure }
 
-// Compatibility alias removal gate: phase2 2A (SWE-2) removes this after
-// apps/desktop/src/main/core-client.ts is migrated; 1 file still references it.
-export type RovaiRequestFailureKind = LoomRequestFailureKind
-// Compatibility alias removal gate: phase2 2A (SWE-2) removes this after
-// apps/desktop/src/main/core-client.ts is migrated; 1 file still references it.
-export type RovaiRequestFailure = LoomRequestFailure
-// Compatibility alias removal gate: phase2 2A (SWE-2) removes it;
-// 0 files still reference it outside this declaration.
-export type RovaiRequestTransport<T> = LoomRequestTransport<T>
-
 export type RuntimeMode = 'bootstrap_only' | 'full_core'
 export type FullCoreState =
   | 'idle'
@@ -3314,7 +3304,7 @@ export type ChannelConversationKind = 'p2p' | 'group' | 'topic'
 
 export type ChannelQrAttemptPurpose = 'account_login'
 
-/** A presentation-only viewport in the trusted Rovai Renderer, never a URL. */
+/** A presentation-only viewport in the trusted LOOM Renderer, never a URL. */
 export interface ChannelLoginViewBounds {
   x: number
   y: number
@@ -4701,7 +4691,7 @@ export type CoreMethod =
   // Bark device key is write-only, so no answer carries it; APNs has no operation and
   // stays an interface inside the delivery worker. `push.config.save` is also the
   // only clear path — `{bark: {server: null}}` and `{vapid: {clear: true}}` delete the
-  // stored copy instead of leaving an empty revision, and a complete `ROVAI_PUSH_*`
+  // stored copy instead of leaving an empty revision, and a complete `LOOM_PUSH_*`
   // environment is a runtime override that no clear can remove. Wire shapes are owned by
   // `apps/desktop/src/renderer/src/push-notification-contract.ts` and the service
   // worker that receives a delivery is `/push-sw.js` (`{title, body, url, tag}`).
@@ -4835,7 +4825,7 @@ export interface NodeChannelApi {
  */
 export type RemoteHostEntry = { id: string; label: string; origin: string }
 
-/** Mirrors the shared origin errors plus the Main-process codes of `rovai:remote-hosts`. */
+/** Mirrors the shared origin errors plus the Main-process codes of `loom:remote-hosts`. */
 export type RemoteHostCode =
   | 'remote_host_url_invalid'
   | 'remote_host_url_protocol'
@@ -4853,7 +4843,7 @@ export type RemoteHostResult<T> =
   | { ok: true; value: T }
   | { ok: false; code: RemoteHostCode }
 
-/** Saved remote Rovai Servers; origins only, credentials never live here. */
+/** Saved remote LOOM Servers; origins only, credentials never live here. */
 export interface RemoteHostApi {
   list(): Promise<RemoteHostResult<RemoteHostEntry[]>>
   add(input: { address: string; label?: string }): Promise<RemoteHostResult<RemoteHostEntry>>
@@ -4943,10 +4933,6 @@ export interface LoomApi {
   revealMonitoringExport(path: string): Promise<void>
   platform: NodeJS.Platform
 }
-
-// Compatibility alias removal gate: phase2 2A (SWE-2) removes it;
-// 0 files still reference it outside this declaration.
-export type RovaiApi = LoomApi
 
 export type MissionDescriptionContent = Array<
   | { kind: 'text'; text: string }

@@ -3,7 +3,7 @@ import { composerDocumentFromLegacyContent, composerDocumentFromText, normalizeC
 
 export const REEDIT_TTL_MS = 120_000
 export const REEDIT_LIMITS = { recordBytes: 64 * 1024, totalBytes: 512 * 1024, records: 100 } as const
-const PREFIX = 'rovai.message-reedit.v1:'
+const PREFIX = 'loom.message-reedit.v1:'
 type LocalStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'setItem' | 'removeItem'>
 export interface WithdrawalRequest {
   commandId: string

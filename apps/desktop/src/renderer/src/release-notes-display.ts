@@ -20,9 +20,6 @@ function removeReleaseTitle(source: string, release: AppUpdateRelease): string {
     release.releaseName,
     `LOOM v${version}`,
     `LOOM ${version}`,
-    // 历史安装包里的旧品牌标题仍可剥除；只用于识别，不写回任何日志内容。
-    `Rovai AI v${version}`,
-    `Rovai AI ${version}`,
     `v${version}`,
     version
   ].filter((value): value is string => Boolean(value)).map(normalizedTitle)

@@ -77,7 +77,7 @@ function rehypeInlineContent({ tokens }: { tokens: string[] }): (tree: InlineHtm
         const parts = node.value.split(pattern)
         if (parts.length === 1) return [node]
         return parts.filter(Boolean).map((value): InlineHtmlNode => tokenSet.has(value)
-          ? { type: 'element', tagName: 'span', properties: { 'data-rovai-inline-content': value }, children: [] }
+          ? { type: 'element', tagName: 'span', properties: { 'data-loom-inline-content': value }, children: [] }
           : { type: 'text', value })
       })
     }
@@ -100,7 +100,7 @@ function remarkLeadingContent({ enabled, inline }: { enabled: boolean; inline: b
     if (paragraph !== firstBlock) children.unshift(paragraph)
     paragraph.data = {
       ...paragraph.data,
-      hProperties: { ...paragraph.data?.hProperties, 'data-rovai-leading-content': 'true' }
+      hProperties: { ...paragraph.data?.hProperties, 'data-loom-leading-content': 'true' }
     }
   }
 }
@@ -271,13 +271,13 @@ export function SafeMarkdown({
         components={{
           ...headingComponents,
           span({ node, children: spanChildren }) {
-            const token = node?.properties['data-rovai-inline-content']
+            const token = node?.properties['data-loom-inline-content']
             return typeof token === 'string'
               ? <InlineMarkdownContent token={token} />
               : <span>{spanChildren}</span>
           },
           p({ node, children: paragraphChildren }) {
-            const leading = node?.properties['data-rovai-leading-content'] === 'true'
+            const leading = node?.properties['data-loom-leading-content'] === 'true'
             return (
               <p>
                 {leading && <LeadingMarkdownContent />}

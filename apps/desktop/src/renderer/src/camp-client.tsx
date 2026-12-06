@@ -65,10 +65,10 @@ export function ThreadClientProvider({ client, children }: {
 
 export function useThreadClient(): ThreadClient {
   // Existing Desktop mounts retain their real bridge. Browser/review mounts must
-  // inject a client; no global window.rovai shim or empty-result fallback is created.
+  // inject a client; no global window.loom shim or empty-result fallback is created.
   const client = useContext(ThreadClientContext)
   if (client) return client
-  if (typeof window === 'undefined' || window.rovai) return desktopThreadClient
+  if (typeof window === 'undefined' || window.loom) return desktopThreadClient
   throw new Error(uiAttribute('共享页面缺少 ThreadClientProvider；浏览器不能使用 Desktop 默认适配。'))
 }
 

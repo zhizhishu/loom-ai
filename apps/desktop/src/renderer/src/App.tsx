@@ -38,7 +38,7 @@ export function App(): React.JSX.Element {
     setStartupError(null)
     // This snapshot belongs to the local Main Window Session, not to Core. Read it
     // alongside the Supervisor so the target frame never waits for DB admission.
-    void window.rovai.desktopSession.getStartupSnapshot().then((snapshot) => {
+    void window.loom.desktopSession.getStartupSnapshot().then((snapshot) => {
       if (!disposed) setStartupSnapshot(snapshot)
     }).catch((error) => {
       if (!disposed) setStartupError(errorMessage(error))
@@ -46,7 +46,7 @@ export function App(): React.JSX.Element {
     return () => { disposed = true }
   }, [startupReadAttempt])
 
-  useEffect(() => observeInterfaceLanguage(window.rovai.generalPreferences, () => setLanguageReady(true)), [])
+  useEffect(() => observeInterfaceLanguage(window.loom.generalPreferences, () => setLanguageReady(true)), [])
 
   useEffect(() => {
     let disposed = false
@@ -54,11 +54,11 @@ export function App(): React.JSX.Element {
     const apply = (snapshot: AppearanceSnapshot): void => {
       if (!disposed) applyAppearanceSnapshot(document.documentElement, snapshot)
     }
-    const unsubscribe = window.rovai.appearance.onChanged((snapshot) => {
+    const unsubscribe = window.loom.appearance.onChanged((snapshot) => {
       receivedChange = true
       apply(snapshot)
     })
-    void window.rovai.appearance.get().then((snapshot) => {
+    void window.loom.appearance.get().then((snapshot) => {
       if (!receivedChange) apply(snapshot)
     }).catch(() => undefined)
     return () => {
@@ -81,15 +81,15 @@ export function App(): React.JSX.Element {
         }
       })
     }
-    const unsubscribe = window.rovai.supervisor.onChanged(apply)
-    void window.rovai.supervisor.getSnapshot().then(apply).catch(() => undefined)
+    const unsubscribe = window.loom.supervisor.onChanged(apply)
+    void window.loom.supervisor.getSnapshot().then(apply).catch(() => undefined)
     return () => {
       disposed = true
       unsubscribe()
     }
   }, [])
 
-  useEffect(() => window.rovai.onEvent((event: CoreEvent) => {
+  useEffect(() => window.loom.onEvent((event: CoreEvent) => {
     if (event.method !== 'runtime.state') return
     if (stringField(asRecord(event.params), 'status') === 'shutting_down') {
       setRuntimeShuttingDown(true)
@@ -98,7 +98,7 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     const wakeNetworkRecovery = (): void => {
-      void window.rovai.request('runtime.networkRecovery.wake').catch(() => undefined)
+      void window.loom.request('runtime.networkRecovery.wake').catch(() => undefined)
     }
     window.addEventListener('online', wakeNetworkRecovery)
     return () => window.removeEventListener('online', wakeNetworkRecovery)
@@ -138,7 +138,7 @@ export function App(): React.JSX.Element {
   } else {
     workspace = (
       <div className="authoritative-workspace">
-        <ThreadClientProvider client={desktopThreadClient}><ShortcutProvider api={window.rovai.shortcuts} platform={window.rovai.platform}><CurrentUserProfileProvider api={window.rovai.currentUserProfile}>
+        <ThreadClientProvider client={desktopThreadClient}><ShortcutProvider api={window.loom.shortcuts} platform={window.loom.platform}><CurrentUserProfileProvider api={window.loom.currentUserProfile}>
           <FirstRunGate environment={desktopBusinessEnvironment}>
             <LoomApp environment={desktopBusinessEnvironment}
               initialStartupSnapshot={startupSnapshot}
@@ -155,7 +155,7 @@ export function App(): React.JSX.Element {
     <>
       {workspace}
       <LanguagePreferenceReadNotice />
-      {window.rovai.windowClose && <WindowCloseDialog api={window.rovai.windowClose} />}
+      {window.loom.windowClose && <WindowCloseDialog api={window.loom.windowClose} />}
       {shuttingDown && <ControlledShutdownOverlay visible={shutdownFeedbackVisible} />}
     </>
   )

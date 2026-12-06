@@ -13,7 +13,7 @@ import { isWebUrl } from '../web-url'
 import { writePrivateJson } from './general-preferences'
 
 /**
- * The Desktop's list of remote Rovai Servers, kept in userData beside the other
+ * The Desktop's list of remote LOOM Servers, kept in userData beside the other
  * small preference files. Only origins and labels are stored; each remote
  * console signs in through its own login page inside an isolated partition.
  */
@@ -89,7 +89,7 @@ export class RemoteHostWindows {
 
   constructor(options: { createSession?: (id: string) => Session } = {}) {
     this.#createSession = options.createSession
-      ?? (id => electronSession.fromPartition(`persist:rovai-remote-host-${id}`))
+      ?? (id => electronSession.fromPartition(`persist:loom-remote-host-${id}`))
   }
 
   open(entry: RemoteHostEntry): void {

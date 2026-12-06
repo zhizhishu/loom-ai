@@ -28,7 +28,7 @@ describe('member environment JSON boundary', () => {
     }
   })
   it('rejects duplicate decoded keys, Windows aliases, invalid names and reserved variables', () => {
-    for (const text of ['{"A":1,"\\u0041":false}', '[]', 'null', '{"1KEY":"x"}', '{"A-B":"x"}', '{"rovai_TOKEN":"secret"}', '{"CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST":"1"}', '{"X":"\\u0000"}']) {
+    for (const text of ['{"A":1,"\\u0041":false}', '[]', 'null', '{"1KEY":"x"}', '{"A-B":"x"}', '{"loom_TOKEN":"secret"}', '{"CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST":"1"}', '{"X":"\\u0000"}']) {
       expect(() => parse(text)).toThrow()
     }
     expect(() => parse('{"Path":0,"PATH":false}', true)).toThrow()

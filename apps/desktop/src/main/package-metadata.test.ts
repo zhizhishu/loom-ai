@@ -35,7 +35,7 @@ describe('desktop package metadata', () => {
     const localDailyCommand = packageMetadata.scripts['package:mac:daily']
     expect(localDailyCommand).toContain('CSC_IDENTITY_AUTO_DISCOVERY=false')
     expect(localDailyCommand).toContain('identity=-')
-    expect(localDailyCommand).not.toContain('Rovai Release Signing')
+    expect(localDailyCommand).not.toContain('LOOM Release Signing')
     expect(localDailyCommand).not.toContain('forceCodeSigning')
     expect(localDailyCommand).toContain('scripts/verify-macos-app.mjs arm64')
 
@@ -46,7 +46,7 @@ describe('desktop package metadata', () => {
     for (const command of developerIdReleaseCommands) {
       expect(command).toContain('-c.forceCodeSigning=true')
       expect(command).toContain('-c.mac.notarize=true')
-      expect(command).not.toContain('Rovai Release Signing')
+      expect(command).not.toContain('LOOM Release Signing')
       expect(command).not.toContain('identity=-')
     }
     expect(packageMetadata.scripts['install:mac:daily']).toContain(

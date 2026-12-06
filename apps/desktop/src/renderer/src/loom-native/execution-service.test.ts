@@ -184,7 +184,7 @@ describe('远端工作区准备', () => {
   it('prepares with exactly the admitted params, never a browser-named campId', async () => {
     const receipt = {
       missionId: 'm1', campId: 'camp_1', nodeId: 'node-1', ownerName: 'Box', ownerRole: 'remote',
-      worktree: '/srv/ws-1', source: '/srv/source', branch: 'rovai/m1', baseSha: null
+      worktree: '/srv/ws-1', source: '/srv/source', branch: 'loom/m1', baseSha: null
     }
     const { rpc, calls } = recorded(async () => receipt)
     const service = createExecutionService(rpc, null)

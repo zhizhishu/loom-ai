@@ -1,6 +1,6 @@
 /** Loom mobile SSE reader.
  *
- * Ported from the Host Web v5 authority, apps/web/src/client.ts
+ * Ported from the Host Web v6 authority, apps/web/src/client.ts
  * (readCursor + InvalidationDecoder, read at head of this worktree). Rakazo has no
  * equivalent; the reference repo's `network-cache.ts` is a nine-line stub.
  *

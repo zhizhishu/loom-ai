@@ -79,7 +79,7 @@ describe('member avatar default bot shape', () => {
 
   it('renders a managed picture and keeps the initials out of the way', () => {
     mockedManaged.mockReturnValue({ loading: false, url: 'blob:member-avatar', image: null })
-    const markup = render({ avatarRef: `rovai://member-avatar/managed/${ASSET_ID}` })
+    const markup = render({ avatarRef: `loom://member-avatar/managed/${ASSET_ID}` })
     expect(markup).toContain('class="member-avatar-image"')
     expect(markup).toContain('src="blob:member-avatar"')
     expect(markup).not.toContain('open-bot-avatar')
@@ -89,7 +89,7 @@ describe('member avatar default bot shape', () => {
 
   it('falls back to the initial only when the rendition resource is unusable, on a palette color', () => {
     const unknownShape = render({
-      avatarRef: `rovai://member-avatar/bot/retired-shape/abcdef/${ASSET_ID}/v1`
+      avatarRef: `loom://member-avatar/bot/retired-shape/abcdef/${ASSET_ID}/v1`
     })
     expect(unknownShape).toContain('member-avatar-fallback')
     expect(unknownShape).toContain('>N<')

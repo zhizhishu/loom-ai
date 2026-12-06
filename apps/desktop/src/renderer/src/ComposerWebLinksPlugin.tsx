@@ -48,7 +48,7 @@ export function ComposerWebLinksPlugin(): React.JSX.Element {
         const link = index.current().find(link => [...link.range.getClientRects()].some(box =>
           event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom))
         if (!link) return
-        const mac = window.rovai?.platform === 'darwin' || /Mac|iPhone|iPad/u.test(navigator.platform)
+        const mac = window.loom?.platform === 'darwin' || /Mac|iPhone|iPad/u.test(navigator.platform)
         if (mac ? event.metaKey : event.ctrlKey) {
           event.preventDefault()
           openWebLink(link.target, setError)

@@ -6,15 +6,15 @@ import { extname, resolve, sep } from 'node:path'
  *
  * 生产走 `loadFile`，页面地址是 `file://…/out/renderer/index.html`；页面用 fetch/XHR 取
  * `file://` 兄弟文件在 Chromium 里必然失败（file 源既不允许 XHR，也给不出 CORS 头）。
- * 所以这些资产统一改写成 `rovai-pdfjs://asset/<相对路径>`，由主进程按白名单读盘返回。
+ * 所以这些资产统一改写成 `loom-pdfjs://asset/<相对路径>`，由主进程按白名单读盘返回。
  *
  * 越权形状一律拒绝、绝不「修正」：绝对路径、`..` 穿越（含百分号编码）、反斜杠、盘符、
  * 控制字符、非 `asset` 主机都得到 null，随后由调用方变成 404。
  */
 
-export const PDFJS_ASSET_SCHEME = 'rovai-pdfjs'
+export const PDFJS_ASSET_SCHEME = 'loom-pdfjs'
 
-/** 协议里唯一允许的主机名：`rovai-pdfjs://asset/...`。 */
+/** 协议里唯一允许的主机名：`loom-pdfjs://asset/...`。 */
 const ASSET_HOST = 'asset'
 
 /**
@@ -86,7 +86,7 @@ export function resolvePdfjsAssetPath(root: string, rawUrl: string): string | nu
 }
 
 /**
- * 生成 `protocol.handle('rovai-pdfjs', …)` 的处理函数：只服务 GET/HEAD，只读根目录里的文件，
+ * 生成 `protocol.handle('loom-pdfjs', …)` 的处理函数：只服务 GET/HEAD，只读根目录里的文件，
  * 统一带 CORS 与 nosniff，并提供正确的 Content-Type。
  */
 export function createPdfjsAssetHandler(root: string): (request: Request) => Promise<Response> {

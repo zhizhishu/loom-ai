@@ -93,7 +93,7 @@ export type ExecutionPlanStep = {
   status: 'pending' | 'inProgress' | 'completed'
 }
 
-export type ActivityIconKind = 'terminal' | 'file' | 'file-read' | 'file-write' | 'web' | 'tool' | 'rovai' | 'runtime' | 'unknown'
+export type ActivityIconKind = 'terminal' | 'file' | 'file-read' | 'file-write' | 'web' | 'tool' | 'loom' | 'runtime' | 'unknown'
 
 export type ShellReadSummary = {
   title: string
@@ -1456,7 +1456,7 @@ export function activityIconKind(
       canonical.sourceAuthority === 'core'
       && canonical.credibility === 'core_verified'
       && canonical.toolName
-    ) return 'rovai'
+    ) return 'loom'
     return 'tool'
   }
   if (canonical?.activityDomain === 'runtime') return 'runtime'
@@ -1833,7 +1833,7 @@ const COMMANDS_WITH_SUBCOMMAND = new Set([
   'yarn'
 ])
 
-const ROVAI_CAMP_ACTIONS = new Set(['list', 'read', 'search'])
+const LOOM_CAMP_ACTIONS = new Set(['list', 'read', 'search'])
 
 type ShellToken = { value: string; operator: boolean }
 
@@ -2047,7 +2047,7 @@ function shellSegmentLabel(tokens: string[], depth: number): string | null {
       if (safeCommand === 'camp') {
         const action = following[1]
         const safeAction = action && !action.startsWith('-') ? shellLabelPart(action) : null
-        if (safeAction && ROVAI_CAMP_ACTIONS.has(safeAction)) {
+        if (safeAction && LOOM_CAMP_ACTIONS.has(safeAction)) {
           labelParts.push(safeAction)
           displayedArgumentCount = 2
         }

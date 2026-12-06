@@ -39,13 +39,13 @@ export type ControlledMemberAvatarRef =
 
 const CANONICAL_UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const MANAGED_REF_PREFIX = 'rovai://member-avatar/managed/'
+const MANAGED_REF_PREFIX = 'loom://member-avatar/managed/'
 /** Lowercase slug, at most 48 characters, must start with a letter. */
 export const MEMBER_AVATAR_BOT_SHAPE_PATTERN = /^[a-z][a-z0-9-]{0,47}$/
 export const MEMBER_AVATAR_BOT_COLOR_PATTERN = /^#[0-9a-f]{6}$/
-const BOT_REF_PREFIX = 'rovai://member-avatar/bot/'
+const BOT_REF_PREFIX = 'loom://member-avatar/bot/'
 const BOT_REF_PATTERN =
-  /^rovai:\/\/member-avatar\/bot\/([a-z][a-z0-9-]{0,47})\/([0-9a-f]{6})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/v1$/
+  /^loom:\/\/member-avatar\/bot\/([a-z][a-z0-9-]{0,47})\/([0-9a-f]{6})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/v1$/
 
 export function managedMemberAvatarRef(assetId: string): string {
   if (!CANONICAL_UUID_PATTERN.test(assetId)) {
@@ -78,7 +78,7 @@ export function botMemberAvatarRef(
 
 /**
  * Only managed pictures and bot shapes are valid. Retired built-in references
- * (`rovai://member-avatar/builtin/...`) have no contract and parse to null.
+ * (`loom://member-avatar/builtin/...`) have no contract and parse to null.
  */
 export function parseControlledMemberAvatarRef(
   value: string
