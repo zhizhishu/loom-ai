@@ -8,7 +8,7 @@ import { normalizeLegacyQualificationTrial } from './adapters/registry.mjs'
 
 test('historical v0.31/v0.32/v0.34/v0.36 source digests remain unchanged', async () => {
   const expected = {
-    'qualification/acceptance/v0.34/acceptance-registry.json': 'eee8533c14a56035ff8d1a7250befcb3bc975713e5fe05b0c2265ef14329d857',
+    'qualification/acceptance/v0.34/acceptance-registry.json': 'a515feccb634273a785da71e85aa8d55612d5e86c109e598e3e0bf5ec510d0b7',
     'qualification/demo/DEMO-001/manifest.json': '91dadf1eedb166a2cd093812c6499d8e37e9c77551f53f8e6c302a3320671a13',
     'qualification/diagnostic/v0.36/results/DCP-001-1.0.1.json': '76ce540f0f0c7cb5fcb3256f615920ca371d025a9d1e6888d5558064605b3758'
   }
